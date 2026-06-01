@@ -73,11 +73,15 @@ repair worker should do. Diagnostics explain contract blockers and do not
 replace final report evidence.
 
 Default behavior is offline and cheap. It may parse `README.md`, load
-`DiscoveryConfig`, compare shared contract constants, render dry-run prompt and
-task-packet contracts, and inspect repository files or the optional run
-directory. It must not perform live network calls, require credentials, reveal
-hidden seed IDs, reveal hidden stress details, print `.env` values, or expose
-credential-bearing output.
+`DiscoveryConfig`, inspect Typer command registrations, call small public
+artifact-contract probes, compare shared contract constants, render dry-run
+prompt and task-packet contracts, and inspect repository files or the optional
+run directory. CLI command availability is checked through the registered Typer
+app, not decorator-source text. TS2 pass-through and final-report artifact
+paths are checked through shared constants and public contract probes, not
+internal token-string scans. It must not perform live network calls, require
+credentials, reveal hidden seed IDs, reveal hidden stress details, print `.env`
+values, or expose credential-bearing output.
 
 Exit-code semantics:
 
@@ -152,6 +156,16 @@ directory should be removed and regenerated through the owning producer.
 or environment contract is unavailable and must not be routed to source repair.
 `manual_review` means the checker found an ambiguous operator/input or
 sensitive contract state that should not be repaired automatically.
+
+Run-directory planning-artifact scans are visibility-aware. Candidate-visible
+prompt markdown, agent-visible context/selector artifacts, maintainer-only
+metadata, and task-packet contracts receive distinct marker diagnostics and
+owner/consumer routing. Candidate-visible prompt path leaks remain hard
+artifact-contract errors. Maintainer-only metadata drift is still routed to the
+owning producer precisely instead of being reported as a generic prompt or task
+packet leak. Hidden promotion seed IDs, hidden stress details, `.env` paths,
+and credential-like values remain hard fail-closed diagnostics on every
+visibility surface.
 
 ### Contract Ownership Map
 

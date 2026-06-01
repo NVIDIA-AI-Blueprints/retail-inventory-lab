@@ -2,15 +2,15 @@
 
 ## Current Phase
 
-**Current Phase:** Phase 5 - Contract Preflight Precision
+**Current Phase:** Phase 6 - Repair Workflow Skills And Runbook
 
 **Status:** pending
 
-**Next Phase:** Phase 6 - Repair Workflow Skills And Runbook
+**Next Phase:** None
 
-**Approval Gate:** Waiting for explicit Phase 5 approval or parent
-`/implement-whole-plan` coordinator assignment. Do not start Phase 5 from Phase
-4 closeout.
+**Approval Gate:** Waiting for explicit Phase 6 approval or parent
+`/implement-whole-plan` coordinator assignment. Do not start Phase 6 from Phase
+5 closeout.
 
 ## Required Reads For Every Phase
 
@@ -372,6 +372,7 @@ silently.
 - `src/inventory_lab/discovery/analysis.py`
 - `.cursor/skills/run-single-loop/SKILL.md`
 - `docs/discovery_operations.md`
+- `tests/regression/test_agent_governance_docs.py`
 - `tests/regression/test_discovery_workflow.py`
 - `tests/regression/test_discovery_contract_check.py`
 - `tests/regression/test_discovery_runner.py`
@@ -409,7 +410,7 @@ uv run python -m ruff check src/inventory_lab/discovery/workflow.py src/inventor
 source-text and raw-artifact scans with visibility-aware, API-backed contract
 checks where possible.
 
-**Status:** pending
+**Status:** complete
 
 **Scope:**
 

@@ -203,6 +203,7 @@ TS2_PASS_THROUGH_RESULT_PATH = "ts2_pass_through_result.json"
 FINAL_REPORT_DIR = "final_report"
 FINAL_FINDINGS_REPORT_JSON = "final_findings_report.json"
 FINAL_FINDINGS_REPORT_MD = "final_findings_report.md"
+FINAL_REPORT_MISSING_TS2_MANIFEST_CODE = "missing_ts2_pass_through_manifest"
 
 
 def forbidden_mutation_surfaces() -> list[str]:
@@ -630,6 +631,16 @@ def ts2_pass_through_candidate_result_relative_path(node_id: str) -> str:
     return f"{TS2_PASS_THROUGH_OUTPUT_DIR}/{node_id}/{TS2_PASS_THROUGH_RESULT_PATH}"
 
 
+def final_findings_report_json_relative_path() -> str:
+    """Return the canonical run-dir-relative final report JSON path."""
+    return f"{FINAL_REPORT_DIR}/{FINAL_FINDINGS_REPORT_JSON}"
+
+
+def final_findings_report_markdown_relative_path() -> str:
+    """Return the canonical run-dir-relative final report markdown path."""
+    return f"{FINAL_REPORT_DIR}/{FINAL_FINDINGS_REPORT_MD}"
+
+
 __all__ = [
     "CANDIDATE_FORBIDDEN_CALLS",
     "CANDIDATE_LOCAL_MUTATION_SURFACE_OWNER_KEYS",
@@ -637,6 +648,7 @@ __all__ = [
     "FINAL_FINDINGS_REPORT_JSON",
     "FINAL_FINDINGS_REPORT_MD",
     "FINAL_REPORT_DIR",
+    "FINAL_REPORT_MISSING_TS2_MANIFEST_CODE",
     "FORBIDDEN_MUTATION_SURFACES",
     "REQUIRED_REVIEW_AGENT_PROFILE",
     "RUNTIME_HOT_PATH_BUDGET_SOURCE",
@@ -669,6 +681,8 @@ __all__ = [
     "canonical_mutation_surface_entry",
     "canonical_mutation_surface_owner",
     "disallowed_mutation_surfaces",
+    "final_findings_report_json_relative_path",
+    "final_findings_report_markdown_relative_path",
     "forbidden_mutation_surfaces",
     "forbidden_requested_mutation_surfaces",
     "mutation_surface_contract_entries",

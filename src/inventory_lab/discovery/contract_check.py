@@ -8,11 +8,14 @@ report generation.
 
 from __future__ import annotations
 
+import importlib
 import importlib.util
 import json
 import re
 import shlex
+import sys
 from collections.abc import Mapping, Sequence
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
@@ -44,6 +47,10 @@ from .candidate_workspace_contract import (
     task_packet_expected_outputs,
 )
 from .constants import (
+    FINAL_FINDINGS_REPORT_JSON,
+    FINAL_FINDINGS_REPORT_MD,
+    FINAL_REPORT_DIR,
+    FINAL_REPORT_MISSING_TS2_MANIFEST_CODE,
     RUNTIME_HOT_PATH_BUDGET_SOURCE,
     RUNTIME_HOT_PATH_CONTRACT_FIELD,
     RUNTIME_HOT_PATH_CONTRACT_NAME,
@@ -60,6 +67,9 @@ from .constants import (
     TS2_PASS_THROUGH_RESOLUTION_PATH,
     TS2_PASS_THROUGH_RESULT_PATH,
     TS2_PASS_THROUGH_SCENARIO,
+    final_findings_report_json_relative_path,
+    final_findings_report_markdown_relative_path,
+    ts2_pass_through_candidate_result_relative_path,
     ts2_pass_through_manifest_relative_path,
 )
 from .context_pack import assert_context_pack_redacted, validate_context_pack_hash
@@ -156,20 +166,89 @@ _TS1_NEURAL_IMPLEMENTATION_CONTRACT = (
     "src/inventory_lab/discovery/prompts.py ts1_neural_implementation_contract"
 )
 _TS2_PASS_THROUGH_CONTRACT = f"{_DISCOVERY_CONSTANTS_PATH} TS2_PASS_THROUGH_*"
+_FINAL_REPORT_CONTRACT = f"{_DISCOVERY_CONSTANTS_PATH} FINAL_REPORT_*"
 _REPAIR_SKILL_CONTRACT = ".cursor/skills/run-single-loop/SKILL.md"
 _RUN_DIR_OPTION_CONTRACT = (
     "docs/algorithmic-discovery/discovery-subsystem.md Contract Diagnostic Preflight"
 )
 
-_PLANNING_ARTIFACT_FORBIDDEN_MARKERS = (
-    ".env",
+_REQUIRED_CLI_COMMANDS = (
+    "discover-contract-check",
+    "discover-ts2-pass-through",
+    "discover-final-report",
+    "discover-workflow-once",
+    "discover-until-winner",
+)
+_PLANNING_ARTIFACT_REPO_PATH_MARKERS = (
     ".cursor/skills",
     "configs/discovery/seeds",
-    "hidden_promotion",
-    "hidden_stress",
     "src/inventory_lab",
     "tests/",
     "docs/",
+)
+_PLANNING_ARTIFACT_CREDENTIAL_PATH_MARKERS = (".env",)
+_PLANNING_ARTIFACT_HIDDEN_MARKER_RE = re.compile(r"\bhidden_(?:promotion|stress)[A-Za-z0-9_.-]*")
+_PLANNING_ARTIFACT_ALLOWED_HIDDEN_MARKERS = {
+    "hidden_promotion_seed",
+    "hidden_promotion_seed_id",
+    "hidden_promotion_seed_ids",
+    "hidden_promotion_seed_ids_absent",
+    "hidden_promotion_seed_ids_visible",
+    "hidden_seed_ids_absent",
+    "hidden_stress_details",
+    "hidden_stress_details_absent",
+    "hidden_stress_details_in_candidate_context",
+    "hidden_stress_paths",
+    "hidden_stress_paths_absent",
+}
+
+
+@dataclass(frozen=True)
+class _PlanningArtifactSurface:
+    key: str
+    label: str
+    marker_code: str
+    owner: str
+    consumer: str
+    repair_action: ContractRepairAction
+    source_shape_is_hard_error: bool
+
+
+_CANDIDATE_PROMPT_SURFACE = _PlanningArtifactSurface(
+    key="candidate_visible_prompt",
+    label="candidate-visible prompt",
+    marker_code="PLANNING_ARTIFACT_CANDIDATE_PROMPT_MARKER_EXPOSURE",
+    owner="Candidate-visible prompt artifacts",
+    consumer="candidate implementation agent and candidate harness",
+    repair_action="clean_regenerate",
+    source_shape_is_hard_error=True,
+)
+_AGENT_CONTEXT_SURFACE = _PlanningArtifactSurface(
+    key="agent_visible_context",
+    label="agent-visible context",
+    marker_code="PLANNING_ARTIFACT_AGENT_CONTEXT_MARKER_EXPOSURE",
+    owner="Agent-visible planning context artifacts",
+    consumer="Deep Agents planning workflow",
+    repair_action="clean_regenerate",
+    source_shape_is_hard_error=True,
+)
+_MAINTAINER_METADATA_SURFACE = _PlanningArtifactSurface(
+    key="maintainer_metadata",
+    label="maintainer-only metadata",
+    marker_code="PLANNING_ARTIFACT_MAINTAINER_METADATA_MARKER_DRIFT",
+    owner="Maintainer-only planning metadata",
+    consumer="contract preflight and operator repair routing",
+    repair_action="delegate_repair",
+    source_shape_is_hard_error=True,
+)
+_TASK_PACKET_SURFACE = _PlanningArtifactSurface(
+    key="task_packet_contract",
+    label="task-packet contract",
+    marker_code="PLANNING_ARTIFACT_TASK_PACKET_MARKER_EXPOSURE",
+    owner="Coding task-packet artifacts",
+    consumer="candidate implementation agent and candidate harness",
+    repair_action="clean_regenerate",
+    source_shape_is_hard_error=True,
 )
 
 _REQUIRED_README_COMMANDS: tuple[tuple[str, str, tuple[str, ...]], ...] = (
@@ -1457,96 +1536,381 @@ def _check_static_source_contracts(
     analysis_path: Path,
     diagnostics: list[ContractCheckDiagnostic],
 ) -> None:
-    cli_text = _read_source_text(cli_path, diagnostics=diagnostics, code="CLI_SOURCE_UNREADABLE")
-    runner_text = _read_source_text(
+    _check_cli_command_contract(cli_path, diagnostics=diagnostics)
+    _check_ts2_pass_through_public_contract(runner_path, diagnostics=diagnostics)
+    _check_final_report_public_contract(analysis_path, diagnostics=diagnostics)
+
+
+def _check_cli_command_contract(
+    cli_path: Path,
+    *,
+    diagnostics: list[ContractCheckDiagnostic],
+) -> None:
+    module = _load_public_contract_module(
+        cli_path,
+        module_name="inventory_lab._contract_cli_probe",
+        default_module_name="inventory_lab.cli",
+        diagnostics=diagnostics,
+        code="CLI_API_PROBE_FAILED",
+        field="inventory_lab.cli.app",
+        producer="src/inventory_lab/cli.py",
+        consumer="README workflow and repair automation",
+        owner="CLI command surface",
+        owning_contract="src/inventory_lab/cli.py Typer app",
+        hint="Keep the inventory-lab Typer app importable for command preflight.",
+    )
+    if module is None:
+        return
+    typer_app = getattr(module, "app", None)
+    command_names = _typer_command_names(typer_app)
+    if not command_names:
+        diagnostics.append(
+            _diagnostic(
+                code="CLI_DISCOVERY_APP_MISSING",
+                severity="error",
+                field="app.registered_commands",
+                producer="src/inventory_lab/cli.py Typer app",
+                consumer="README workflow and repair automation",
+                owner="CLI command surface",
+                owning_contract="src/inventory_lab/cli.py Typer app",
+                path_or_command="inventory-lab",
+                hint="Expose the Typer app with registered discovery commands.",
+            )
+        )
+        return
+    for command_name in _REQUIRED_CLI_COMMANDS:
+        if command_name not in command_names:
+            diagnostics.append(
+                _diagnostic(
+                    code="CLI_DISCOVERY_COMMAND_MISSING",
+                    severity="error",
+                    field=command_name,
+                    producer="src/inventory_lab/cli.py Typer app",
+                    consumer="README workflow and repair automation",
+                    owner="CLI command surface",
+                    owning_contract="src/inventory_lab/cli.py Typer app",
+                    path_or_command=f"inventory-lab {command_name}",
+                    hint=f"Register inventory-lab {command_name} on the Typer app.",
+                )
+            )
+
+
+def _check_ts2_pass_through_public_contract(
+    runner_path: Path,
+    *,
+    diagnostics: list[ContractCheckDiagnostic],
+) -> None:
+    module = _load_public_contract_module(
         runner_path,
+        module_name="inventory_lab.discovery._contract_runner_probe",
+        default_module_name="inventory_lab.discovery.runner",
         diagnostics=diagnostics,
-        code="RUNNER_SOURCE_UNREADABLE",
+        code="TS2_PASS_THROUGH_API_PROBE_FAILED",
+        field="ts2_pass_through_artifact_contract",
+        producer="src/inventory_lab/discovery/runner.py",
+        consumer="discover-ts2-pass-through and discover-final-report",
+        owner="TS2 pass-through artifacts",
+        owning_contract=_TS2_PASS_THROUGH_CONTRACT,
+        hint="Keep the TS2 pass-through public contract probe importable.",
     )
-    analysis_text = _read_source_text(
+    if module is None:
+        return
+    probe = getattr(module, "ts2_pass_through_artifact_contract", None)
+    if not callable(probe):
+        diagnostics.append(
+            _diagnostic(
+                code="TS2_PASS_THROUGH_API_PROBE_MISSING",
+                severity="error",
+                field="ts2_pass_through_artifact_contract",
+                producer="src/inventory_lab/discovery/runner.py",
+                consumer="discover-ts2-pass-through and discover-final-report",
+                owner="TS2 pass-through artifacts",
+                owning_contract=_TS2_PASS_THROUGH_CONTRACT,
+                path_or_command="src/inventory_lab/discovery/runner.py",
+                hint="Expose ts2_pass_through_artifact_contract() for preflight.",
+            )
+        )
+        return
+    try:
+        contract = dict(probe())
+    except Exception as exc:
+        diagnostics.append(
+            _diagnostic(
+                code="TS2_PASS_THROUGH_API_PROBE_FAILED",
+                severity="error",
+                field="ts2_pass_through_artifact_contract",
+                producer="src/inventory_lab/discovery/runner.py",
+                consumer="discover-ts2-pass-through and discover-final-report",
+                owner="TS2 pass-through artifacts",
+                owning_contract=_TS2_PASS_THROUGH_CONTRACT,
+                path_or_command="ts2_pass_through_artifact_contract",
+                hint=f"Repair the TS2 artifact contract probe; error type: {type(exc).__name__}.",
+            )
+        )
+        return
+    expected = {
+        "gate_name": TS2_PASS_THROUGH_GATE_NAME,
+        "gate_kind": TS2_PASS_THROUGH_GATE_KIND,
+        "scenario": TS2_PASS_THROUGH_SCENARIO,
+        "action_shape": TS2_PASS_THROUGH_ACTION_SHAPE,
+        "output_dir": TS2_PASS_THROUGH_OUTPUT_DIR,
+        "manifest_path": TS2_PASS_THROUGH_MANIFEST_PATH,
+        "manifest_relative_path": ts2_pass_through_manifest_relative_path(),
+        "resolution_path": TS2_PASS_THROUGH_RESOLUTION_PATH,
+        "result_path": TS2_PASS_THROUGH_RESULT_PATH,
+        "candidate_result_relative_path_template": (
+            ts2_pass_through_candidate_result_relative_path("{node_id}")
+        ),
+    }
+    _check_public_contract_mapping(
+        contract,
+        expected,
+        code="TS2_PASS_THROUGH_ARTIFACT_NAME_DRIFT",
+        producer="src/inventory_lab/discovery/runner.py ts2_pass_through_artifact_contract",
+        consumer="discover-ts2-pass-through and discover-final-report",
+        owner="TS2 pass-through artifacts",
+        owning_contract=_TS2_PASS_THROUGH_CONTRACT,
+        path_or_command="ts2_pass_through_artifact_contract",
+        hint="Keep TS2 pass-through gate and artifact paths aligned to shared constants.",
+        diagnostics=diagnostics,
+    )
+    if "/" in TS2_PASS_THROUGH_RESOLUTION_PATH or "/" in TS2_PASS_THROUGH_RESULT_PATH:
+        diagnostics.append(
+            _diagnostic(
+                code="TS2_PASS_THROUGH_ARTIFACT_NAME_DRIFT",
+                severity="error",
+                field="TS2_PASS_THROUGH_*_PATH",
+                producer=_DISCOVERY_CONSTANTS_PATH,
+                consumer="discover-ts2-pass-through, discover-final-report",
+                owner="TS2 pass-through artifacts",
+                owning_contract=_TS2_PASS_THROUGH_CONTRACT,
+                path_or_command=_DISCOVERY_CONSTANTS_PATH,
+                hint="Keep TS2 pass-through artifact filenames workspace-local.",
+            )
+        )
+
+
+def _check_final_report_public_contract(
+    analysis_path: Path,
+    *,
+    diagnostics: list[ContractCheckDiagnostic],
+) -> None:
+    module = _load_public_contract_module(
         analysis_path,
+        module_name="inventory_lab.discovery._contract_analysis_probe",
+        default_module_name="inventory_lab.discovery.analysis",
         diagnostics=diagnostics,
-        code="ANALYSIS_SOURCE_UNREADABLE",
+        code="FINAL_REPORT_API_PROBE_FAILED",
+        field="final_findings_report_artifact_contract",
+        producer="src/inventory_lab/discovery/analysis.py",
+        consumer="inventory-lab discover-final-report",
+        owner="Final findings report",
+        owning_contract=_FINAL_REPORT_CONTRACT,
+        hint="Keep the final findings report public contract probe importable.",
     )
-    if cli_text is not None:
-        for command_name in (
-            "discover-contract-check",
-            "discover-ts2-pass-through",
-            "discover-final-report",
-            "discover-workflow-once",
-            "discover-until-winner",
-        ):
-            if f'@app.command("{command_name}")' not in cli_text:
-                diagnostics.append(
-                    _diagnostic(
-                        code="CLI_DISCOVERY_COMMAND_MISSING",
-                        severity="error",
-                        field=command_name,
-                        producer="src/inventory_lab/cli.py",
-                        consumer="README workflow and repair automation",
-                        owner="CLI command surface",
-                        owning_contract="src/inventory_lab/cli.py",
-                        path_or_command=f"inventory-lab {command_name}",
-                        hint=(
-                            f"Expose inventory-lab {command_name} before documenting the workflow."
-                        ),
-                    )
+    if module is None:
+        return
+    if not callable(getattr(module, "generate_final_findings_report", None)):
+        diagnostics.append(
+            _diagnostic(
+                code="FINAL_REPORT_API_PROBE_MISSING",
+                severity="error",
+                field="generate_final_findings_report",
+                producer="src/inventory_lab/discovery/analysis.py",
+                consumer="inventory-lab discover-final-report",
+                owner="Final findings report",
+                owning_contract=(
+                    "src/inventory_lab/discovery/analysis.py "
+                    "generate_final_findings_report"
+                ),
+                path_or_command="generate_final_findings_report",
+                hint="Expose generate_final_findings_report for final-report CLI execution.",
+            )
+        )
+    probe = getattr(module, "final_findings_report_artifact_contract", None)
+    if not callable(probe):
+        diagnostics.append(
+            _diagnostic(
+                code="FINAL_REPORT_API_PROBE_MISSING",
+                severity="error",
+                field="final_findings_report_artifact_contract",
+                producer="src/inventory_lab/discovery/analysis.py",
+                consumer="inventory-lab discover-final-report",
+                owner="Final findings report",
+                owning_contract=_FINAL_REPORT_CONTRACT,
+                path_or_command="final_findings_report_artifact_contract",
+                hint="Expose final_findings_report_artifact_contract() for preflight.",
+            )
+        )
+        return
+    try:
+        contract = dict(probe())
+    except Exception as exc:
+        diagnostics.append(
+            _diagnostic(
+                code="FINAL_REPORT_API_PROBE_FAILED",
+                severity="error",
+                field="final_findings_report_artifact_contract",
+                producer="src/inventory_lab/discovery/analysis.py",
+                consumer="inventory-lab discover-final-report",
+                owner="Final findings report",
+                owning_contract=_FINAL_REPORT_CONTRACT,
+                path_or_command="final_findings_report_artifact_contract",
+                hint=f"Repair the final-report artifact probe; error type: {type(exc).__name__}.",
+            )
+        )
+        return
+    expected = {
+        "report_dir": FINAL_REPORT_DIR,
+        "json_filename": FINAL_FINDINGS_REPORT_JSON,
+        "markdown_filename": FINAL_FINDINGS_REPORT_MD,
+        "json_relative_path": final_findings_report_json_relative_path(),
+        "markdown_relative_path": final_findings_report_markdown_relative_path(),
+        "ts2_manifest_relative_path": ts2_pass_through_manifest_relative_path(),
+        "missing_ts2_manifest_blocker": FINAL_REPORT_MISSING_TS2_MANIFEST_CODE,
+        "artifact_blocked_classification": "blocked_artifact_contract",
+    }
+    _check_public_contract_mapping(
+        contract,
+        expected,
+        code="FINAL_REPORT_ARTIFACT_CONTRACT_DRIFT",
+        producer="src/inventory_lab/discovery/analysis.py final_findings_report_artifact_contract",
+        consumer="inventory-lab discover-final-report",
+        owner="Final findings report",
+        owning_contract=_FINAL_REPORT_CONTRACT,
+        path_or_command="final_findings_report_artifact_contract",
+        hint="Keep final-report artifact paths and blocker codes aligned to shared constants.",
+        diagnostics=diagnostics,
+    )
+
+
+def _load_public_contract_module(
+    path: Path,
+    *,
+    module_name: str,
+    default_module_name: str,
+    diagnostics: list[ContractCheckDiagnostic],
+    code: str,
+    field: str,
+    producer: str,
+    consumer: str,
+    owner: str,
+    owning_contract: str,
+    hint: str,
+) -> Any | None:
+    try:
+        default_module = importlib.import_module(default_module_name)
+    except Exception:
+        default_module = None
+    default_path = Path(getattr(default_module, "__file__", "")) if default_module else None
+    try:
+        if default_path is not None and path.resolve() == default_path.resolve():
+            return default_module
+    except OSError:
+        pass
+    if not path.exists() or not path.is_file():
+        diagnostics.append(
+            _diagnostic(
+                code=code,
+                severity="error",
+                field=field,
+                producer=producer,
+                consumer=consumer,
+                owner=owner,
+                owning_contract=owning_contract,
+                path_or_command=_safe_path(path),
+                hint=f"{hint} Source path is not a readable file.",
+            )
+        )
+        return None
+    try:
+        unique_name = f"{module_name}_{abs(hash(path.resolve().as_posix()))}"
+    except OSError:
+        unique_name = f"{module_name}_{abs(hash(path.as_posix()))}"
+    spec = importlib.util.spec_from_file_location(unique_name, path)
+    if spec is None or spec.loader is None:
+        diagnostics.append(
+            _diagnostic(
+                code=code,
+                severity="error",
+                field=field,
+                producer=producer,
+                consumer=consumer,
+                owner=owner,
+                owning_contract=owning_contract,
+                path_or_command=_safe_path(path),
+                hint=f"{hint} Python importlib could not create a module spec.",
+            )
+        )
+        return None
+    module = importlib.util.module_from_spec(spec)
+    sys.modules[unique_name] = module
+    try:
+        spec.loader.exec_module(module)
+    except Exception as exc:
+        diagnostics.append(
+            _diagnostic(
+                code=code,
+                severity="error",
+                field=field,
+                producer=producer,
+                consumer=consumer,
+                owner=owner,
+                owning_contract=owning_contract,
+                path_or_command=_safe_path(path),
+                hint=f"{hint} Import error type: {type(exc).__name__}.",
+            )
+        )
+        return None
+    finally:
+        sys.modules.pop(unique_name, None)
+    return module
+
+
+def _typer_command_names(typer_app: Any) -> set[str]:
+    command_names: set[str] = set()
+    for command_info in getattr(typer_app, "registered_commands", ()) or ():
+        name = getattr(command_info, "name", None)
+        callback = getattr(command_info, "callback", None)
+        if name is None and callback is not None:
+            name = str(getattr(callback, "__name__", "")).replace("_", "-")
+        if isinstance(name, str) and name.strip():
+            command_names.add(name.strip())
+    return command_names
+
+
+def _check_public_contract_mapping(
+    contract: Mapping[str, Any],
+    expected: Mapping[str, str],
+    *,
+    code: str,
+    producer: str,
+    consumer: str,
+    owner: str,
+    owning_contract: str,
+    path_or_command: str,
+    hint: str,
+    diagnostics: list[ContractCheckDiagnostic],
+) -> None:
+    for field, expected_value in expected.items():
+        actual_value = contract.get(field)
+        if actual_value != expected_value:
+            diagnostics.append(
+                _diagnostic(
+                    code=code,
+                    severity="error",
+                    field=field,
+                    producer=producer,
+                    consumer=consumer,
+                    owner=owner,
+                    owning_contract=owning_contract,
+                    path_or_command=path_or_command,
+                    hint=(
+                        f"{hint} Field {field} expected {expected_value!r}, "
+                        f"got {actual_value!r}."
+                    ),
                 )
-    if runner_text is not None:
-        for token in (
-            "TS2_PASS_THROUGH_GATE_NAME",
-            "TS2_PASS_THROUGH_GATE_KIND",
-            "TS2_PASS_THROUGH_SCENARIO",
-            "TS2_PASS_THROUGH_ACTION_SHAPE",
-            "TS2_PASS_THROUGH_OUTPUT_DIR",
-            "TS2_PASS_THROUGH_MANIFEST_PATH",
-            "TS2_PASS_THROUGH_RESOLUTION_PATH",
-            "TS2_PASS_THROUGH_RESULT_PATH",
-        ):
-            if token not in runner_text:
-                diagnostics.append(
-                    _diagnostic(
-                        code="TS2_PASS_THROUGH_ARTIFACT_NAME_DRIFT",
-                        severity="error",
-                        field=token,
-                        producer="src/inventory_lab/discovery/runner.py",
-                        consumer="discover-final-report and repair workflow closeout",
-                        owner="TS2 pass-through artifacts",
-                        owning_contract=_TS2_PASS_THROUGH_CONTRACT,
-                        path_or_command="src/inventory_lab/discovery/runner.py",
-                        hint=(
-                            "Import TS2 pass-through gate and artifact names from the "
-                            "shared discovery constants owner."
-                        ),
-                    )
-                )
-    if analysis_text is not None:
-        for token in (
-            "def generate_final_findings_report",
-            "FINAL_FINDINGS_REPORT_JSON",
-            "FINAL_FINDINGS_REPORT_MD",
-            "FINAL_REPORT_DIR",
-            "ts2_pass_through_manifest_relative_path",
-            "blocked_artifact_contract",
-            "missing_ts2_pass_through_manifest",
-        ):
-            if token not in analysis_text:
-                diagnostics.append(
-                    _diagnostic(
-                        code="FINAL_REPORT_ARTIFACT_CONTRACT_DRIFT",
-                        severity="error",
-                        field=token,
-                        producer="src/inventory_lab/discovery/analysis.py",
-                        consumer="inventory-lab discover-final-report",
-                        owner="Final findings report",
-                        owning_contract=_DISCOVERY_CONSTANTS_PATH,
-                        path_or_command="src/inventory_lab/discovery/analysis.py",
-                        hint=(
-                            "Import final-report and TS2 artifact paths from the "
-                            "shared discovery constants owner."
-                        ),
-                    )
-                )
+            )
 
 
 def _check_deep_agents_foundation(
@@ -1889,9 +2253,11 @@ def _check_planning_artifact_contracts(
     if not planning_paths:
         return
     for path in sorted(planning_paths):
+        surface = _planning_artifact_surface(path, run_dir=run_dir)
         _scan_planning_artifact_text(
             path,
             hidden_seed_ids=hidden_seed_ids,
+            surface=surface,
             diagnostics=diagnostics,
         )
     context_pack = _load_context_pack_for_artifact_check(
@@ -2276,10 +2642,27 @@ def _check_task_packet_ts1_contract(
         )
 
 
+def _planning_artifact_surface(path: Path, *, run_dir: Path) -> _PlanningArtifactSurface:
+    try:
+        relative = path.relative_to(run_dir)
+    except ValueError:
+        return _MAINTAINER_METADATA_SURFACE
+    if relative.parts[:1] == ("prompts",) and path.suffix == ".md":
+        return _CANDIDATE_PROMPT_SURFACE
+    if relative.parts[:1] == ("prompts",) and path.suffix == ".json":
+        return _MAINTAINER_METADATA_SURFACE
+    if relative.parts[:1] == ("task_packets",):
+        return _TASK_PACKET_SURFACE
+    if relative.parts[:1] in {("context",), ("selector",)}:
+        return _AGENT_CONTEXT_SURFACE
+    return _MAINTAINER_METADATA_SURFACE
+
+
 def _scan_planning_artifact_text(
     path: Path,
     *,
     hidden_seed_ids: Sequence[int],
+    surface: _PlanningArtifactSurface,
     diagnostics: list[ContractCheckDiagnostic],
 ) -> None:
     if not path.exists() or not path.is_file():
@@ -2290,9 +2673,10 @@ def _scan_planning_artifact_text(
         diagnostics.append(
             _planning_artifact_diag(
                 "PLANNING_ARTIFACT_UNREADABLE",
-                path.name,
+                f"{surface.key}:{path.name}",
                 path,
                 f"Make planning artifact readable; error type: {type(exc).__name__}.",
+                surface=surface,
             )
         )
         return
@@ -2301,22 +2685,57 @@ def _scan_planning_artifact_text(
         diagnostics.append(
             _planning_artifact_diag(
                 "PLANNING_ARTIFACT_HIDDEN_SEED_LEAK",
-                path.name,
+                f"{surface.key}:{path.name}",
                 path,
-                "Regenerate planning artifacts from seed-redacted typed tools.",
+                (
+                    f"Regenerate the {surface.label} from seed-redacted typed tools; "
+                    "hidden promotion seed IDs must stay absent on every surface."
+                ),
+                surface=surface,
+                repair_action="clean_regenerate",
             )
         )
     lowered = text.lower()
-    forbidden_markers = [
-        marker for marker in _PLANNING_ARTIFACT_FORBIDDEN_MARKERS if marker in lowered
-    ]
-    if forbidden_markers:
+    hidden_markers = _hidden_detail_markers(lowered)
+    if hidden_markers:
         diagnostics.append(
             _planning_artifact_diag(
-                "PLANNING_ARTIFACT_FORBIDDEN_MARKER_EXPOSURE",
-                path.name,
+                "PLANNING_ARTIFACT_HIDDEN_STRESS_LEAK",
+                f"{surface.key}:{path.name}",
                 path,
-                "Remove hidden seed, skill, docs, tests, source, or credential path markers.",
+                (
+                    f"Regenerate the {surface.label}; hidden promotion or stress details "
+                    "must stay absent on every surface."
+                ),
+                surface=surface,
+                repair_action="clean_regenerate",
+            )
+        )
+    if _contains_obvious_credential_value(text) or any(
+        marker in lowered for marker in _PLANNING_ARTIFACT_CREDENTIAL_PATH_MARKERS
+    ):
+        diagnostics.append(
+            _planning_artifact_diag(
+                "PLANNING_ARTIFACT_CREDENTIAL_LEAK",
+                f"{surface.key}:{path.name}",
+                path,
+                (
+                    f"Remove credential material or credential-bearing paths from the "
+                    f"{surface.label} before retrying."
+                ),
+                surface=surface,
+                repair_action="manual_review",
+            )
+        )
+    repo_markers = [
+        marker for marker in _PLANNING_ARTIFACT_REPO_PATH_MARKERS if marker in lowered
+    ]
+    if repo_markers:
+        diagnostics.append(
+            _planning_artifact_marker_diag(
+                surface,
+                path,
+                "Remove candidate-invisible repo path markers from this visibility surface.",
             )
         )
     if path.suffix == ".md":
@@ -2325,11 +2744,23 @@ def _scan_planning_artifact_text(
             diagnostics.append(
                 _planning_artifact_diag(
                     "PLANNING_ARTIFACT_CANDIDATE_INVISIBLE_PATH_EXPOSURE",
-                    path.name,
+                    f"{surface.key}:{path.name}",
                     path,
                     "Prompt markdown must not expose candidate-invisible run artifacts.",
+                    surface=surface,
+                    repair_action="clean_regenerate",
                 )
             )
+
+
+def _hidden_detail_markers(lowered_text: str) -> list[str]:
+    return sorted(
+        {
+            marker
+            for marker in _PLANNING_ARTIFACT_HIDDEN_MARKER_RE.findall(lowered_text)
+            if marker not in _PLANNING_ARTIFACT_ALLOWED_HIDDEN_MARKERS
+        }
+    )
 
 
 def _extract_readme_bash_block(readme_text: str) -> str:
@@ -2374,31 +2805,6 @@ def _normalize_command(command: str) -> str:
 
 def _has_command_with_parts(commands: Sequence[str], parts: Sequence[str]) -> bool:
     return any(all(part in command for part in parts) for command in commands)
-
-
-def _read_source_text(
-    path: Path,
-    *,
-    diagnostics: list[ContractCheckDiagnostic],
-    code: str,
-) -> str | None:
-    try:
-        return path.read_text(encoding="utf-8")
-    except OSError as exc:
-        diagnostics.append(
-            _diagnostic(
-                code=code,
-                severity="error",
-                field=_safe_path(path),
-                producer=_safe_path(path),
-                consumer="inventory-lab discover-contract-check",
-                owner="Source contract",
-                owning_contract=_safe_path(path),
-                path_or_command=_safe_path(path),
-                hint=f"Make the source file readable; parser error type: {type(exc).__name__}.",
-            )
-        )
-        return None
 
 
 def _gate_budgets_with_sentinel(raw: Mapping[str, Any]) -> list[tuple[str, dict[str, Any]]]:
@@ -2653,18 +3059,48 @@ def _planning_artifact_diag(
     field: str,
     path: Path,
     hint: str,
+    *,
+    surface: _PlanningArtifactSurface | None = None,
+    repair_action: ContractRepairAction | None = None,
 ) -> ContractCheckDiagnostic:
+    resolved_surface = surface or _TASK_PACKET_SURFACE
     return _diagnostic(
         code=code,
         severity="error",
         field=field,
         producer=_safe_path(path),
-        consumer="Deep Agents planning validator, candidate harness, and contract preflight",
-        owner="Deep Agents planning artifacts",
+        consumer=resolved_surface.consumer,
+        owner=resolved_surface.owner,
         owning_contract=_PLANNING_ARTIFACT_CONTRACT,
         path_or_command=_safe_path(path),
         hint=hint,
-        repair_action="clean_regenerate",
+        repair_action=repair_action or resolved_surface.repair_action,
+    )
+
+
+def _planning_artifact_marker_diag(
+    surface: _PlanningArtifactSurface,
+    path: Path,
+    hint: str,
+) -> ContractCheckDiagnostic:
+    severity: ContractDiagnosticSeverity = (
+        "error" if surface.source_shape_is_hard_error else "warning"
+    )
+    impact: ContractDiagnosticClassificationImpact = (
+        "blocked_artifact_contract" if severity == "error" else "none"
+    )
+    return _diagnostic(
+        code=surface.marker_code,
+        severity=severity,
+        field=f"{surface.key}:{path.name}",
+        producer=_safe_path(path),
+        consumer=surface.consumer,
+        owner=surface.owner,
+        owning_contract=_PLANNING_ARTIFACT_CONTRACT,
+        path_or_command=_safe_path(path),
+        hint=f"{hint} Surface: {surface.label}.",
+        impact=impact,
+        repair_action=surface.repair_action,
     )
 
 

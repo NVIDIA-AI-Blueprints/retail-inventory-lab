@@ -211,8 +211,9 @@ uv run inventory-lab discover-contract-check \
 The command requires `<discovery-yaml>` and accepts optional `--run-dir <path>`,
 `--output <path>`, and `--format human|json`. With no `--run-dir`, the command
 stays static and offline: parse the README runnable workflow contract, load the
-validated discovery config, compare shared prompt/task-packet/candidate
-workspace constants, and dry-run the TS2 and final-report contract surfaces. With
+validated discovery config, inspect the registered Typer command surface,
+compare shared prompt/task-packet/candidate workspace constants, and call small
+public probes for the TS2 and final-report artifact path contracts. With
 `--run-dir`, it may inspect existing artifacts for missing or invalid
 producer/consumer fields. `--output` writes a JSON report; the runnable README
 workflow uses
@@ -244,6 +245,15 @@ from `classification_impact`: source/config/docs drift routes to
 non-blocking diagnostics route to `continue`, and ambiguous or sensitive cases
 route to `manual_review`. The remediation hint and paths must preserve
 hidden-seed, hidden-stress, and credential redaction.
+
+Run-directory marker scans are split by visibility surface:
+candidate-visible prompt markdown, agent-visible context/selector artifacts,
+maintainer-only metadata, and task-packet contracts. Candidate-visible prompt
+path leaks remain hard errors. Maintainer-only metadata marker drift is routed
+to the metadata producer instead of being collapsed into a generic prompt or
+task-packet blocker. Hidden promotion seed IDs, hidden stress details, `.env`
+paths, and credential-like values remain hard fail-closed diagnostics on every
+surface.
 
 Passing preflight example:
 

@@ -52,6 +52,8 @@ from .constants import (
     TS2_PASS_THROUGH_RESOLUTION_PATH,
     TS2_PASS_THROUGH_RESULT_PATH,
     TS2_PASS_THROUGH_SCENARIO,
+    ts2_pass_through_candidate_result_relative_path,
+    ts2_pass_through_manifest_relative_path,
 )
 from .evaluator import (
     DiscoveryEvaluateResult,
@@ -1913,6 +1915,24 @@ def run_ts2_pass_through(
         discovery_config=discovery_config,
     )
     return manifest
+
+
+def ts2_pass_through_artifact_contract() -> dict[str, str]:
+    """Return the public TS2 pass-through artifact path contract."""
+    return {
+        "gate_name": TS2_PASS_THROUGH_GATE_NAME,
+        "gate_kind": TS2_PASS_THROUGH_GATE_KIND,
+        "scenario": TS2_PASS_THROUGH_SCENARIO,
+        "action_shape": TS2_PASS_THROUGH_ACTION_SHAPE,
+        "output_dir": TS2_PASS_THROUGH_OUTPUT_DIR,
+        "manifest_path": TS2_PASS_THROUGH_MANIFEST_PATH,
+        "manifest_relative_path": ts2_pass_through_manifest_relative_path(),
+        "resolution_path": TS2_PASS_THROUGH_RESOLUTION_PATH,
+        "result_path": TS2_PASS_THROUGH_RESULT_PATH,
+        "candidate_result_relative_path_template": (
+            ts2_pass_through_candidate_result_relative_path("{node_id}")
+        ),
+    }
 
 
 def record_ts2_pass_through_experiment_tree(
