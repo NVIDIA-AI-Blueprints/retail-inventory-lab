@@ -782,6 +782,7 @@ def _discovery_config(tmp_path: Path) -> Path:
                 "promotion": str(promotion),
                 "common_random_numbers": True,
             },
+            "workflow": {"target_nn_candidates": 5},
             "gates": [
                 {
                     "name": "static_scan",

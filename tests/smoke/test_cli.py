@@ -34,8 +34,8 @@ runner = CliRunner()
 
 def _workflow_target_summary(
     *,
-    completed: int = 10,
-    target: int = 10,
+    completed: int = 5,
+    target: int = 5,
     artifact_backed: bool = True,
 ) -> SimpleNamespace:
     return SimpleNamespace(
@@ -445,7 +445,7 @@ class TestCLIHelp:
             winner_found=False,
             winner_candidate_ids=[],
             steps=[],
-            target_count_summary=_workflow_target_summary(completed=9),
+            target_count_summary=_workflow_target_summary(completed=4),
         )
         with patch(
             "inventory_lab.run.run_discovery_workflow_once",
@@ -463,7 +463,7 @@ class TestCLIHelp:
             )
 
         assert result.exit_code == 1
-        assert "9/10 completed" in result.stdout
+        assert "4/5 completed" in result.stdout
         assert "success contract unsatisfied" in result.stdout.lower()
 
     def test_discover_until_winner_returns_nonzero_when_bounded_without_winner(
@@ -629,7 +629,7 @@ class TestDiscoverRunCommand:
                 {
                     "nn_study_progress": {
                         "completed_count": 0,
-                        "target_nn_candidates": 10,
+                        "target_nn_candidates": 5,
                     }
                 }
             ),

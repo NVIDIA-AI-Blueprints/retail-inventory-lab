@@ -100,6 +100,7 @@ def _discovery_config(
     device: str = "cpu",
     promotion_seeds: list[int] | None = None,
     automation: dict | None = None,
+    target_nn_candidates: int = 5,
     include_promotion_gate: bool = False,
     include_ts2_gate: bool = False,
     candidate: dict | None = None,
@@ -157,6 +158,7 @@ def _discovery_config(
             "promotion": str(promotion),
             "common_random_numbers": True,
         },
+        "workflow": {"target_nn_candidates": target_nn_candidates},
         "gates": [
             {
                 "name": "static_scan",
@@ -1531,16 +1533,6 @@ def test_nn_study_progress_counts_only_completed_neural_artifacts(tmp_path: Path
             status="passed",
         )
         for idx in range(5)
-    ] + [
-        _write_progress_node(
-            run_dir,
-            sequence=idx,
-            representation="centralized_mlp",
-            source_kind="agent_candidate",
-            implementation_mechanism="agent_candidate",
-            status="passed",
-        )
-        for idx in range(5, 10)
     ]
     smoke = _write_progress_node(
         run_dir,
@@ -1575,17 +1567,17 @@ def test_nn_study_progress_counts_only_completed_neural_artifacts(tmp_path: Path
         run_dir=run_dir,
     )
 
-    assert progress.target_nn_candidates == 10
-    assert progress.completed_count == 10
+    assert progress.target_nn_candidates == 5
+    assert progress.completed_count == 5
     assert progress.remaining_count == 0
     assert progress.target_satisfied is True
     assert progress.completed_node_ids == [node.node_id for node in completed]
-    assert progress.attempted_count == 11
+    assert progress.attempted_count == 6
     assert progress.failed_attempt_count == 1
     assert progress.attempted_failed_node_ids == [failed_training.node_id]
 
     completed_evidence = [item for item in progress.candidates if item.count_status == "completed"]
-    assert len(completed_evidence) == 10
+    assert len(completed_evidence) == 5
     assert all(item.has_configured_baseline_comparison for item in completed_evidence)
     assert all(item.has_trivial_policy_comparison for item in completed_evidence)
     assert all(
@@ -1668,7 +1660,7 @@ def test_search_controller_stops_from_persisted_nn_target_artifacts(tmp_path: Pa
     discovery_config = load_discovery_config(config)
     run_dir = tmp_path / "nn_target_stop"
     store = CandidateStore(run_dir, resume=False)
-    for idx in range(10):
+    for idx in range(5):
         store.upsert(
             _write_progress_node(
                 run_dir,
@@ -1691,7 +1683,7 @@ def test_search_controller_stops_from_persisted_nn_target_artifacts(tmp_path: Pa
 
     assert decision.should_stop is True
     assert decision.reason == "target_nn_candidates_satisfied"
-    assert decision.completed_nn_candidates == 10
+    assert decision.completed_nn_candidates == 5
     assert decision.target_nn_candidates_satisfied is True
     assert decision.budget_remaining > 0
 
@@ -1716,7 +1708,7 @@ def test_search_controller_reserves_in_flight_nn_target_slot(tmp_path: Path) -> 
     discovery_config = load_discovery_config(config)
     run_dir = tmp_path / "nn_target_scheduled"
     store = CandidateStore(run_dir, resume=False)
-    for idx in range(9):
+    for idx in range(4):
         store.upsert(
             _write_progress_node(
                 run_dir,
@@ -1739,7 +1731,7 @@ def test_search_controller_reserves_in_flight_nn_target_slot(tmp_path: Path) -> 
 
     assert decision.should_stop is True
     assert decision.reason == "target_nn_candidates_scheduled"
-    assert decision.completed_nn_candidates == 9
+    assert decision.completed_nn_candidates == 4
     assert decision.remaining_nn_candidates == 1
     assert decision.target_nn_candidates_satisfied is False
 

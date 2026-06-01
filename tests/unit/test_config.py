@@ -197,6 +197,7 @@ class TestExistingYAMLs:
         assert cfg.automation.allow_pr_creation is False
         assert cfg.automation.allow_champion_status is False
         assert cfg.automation.allow_human_decision_synthesis is False
+        assert cfg.workflow.target_nn_candidates == 5
         assert cfg.agent_runtime is not None
         assert cfg.agent_runtime.runtime == "deep_agents"
         assert cfg.agent_runtime.workflow.workflow_config.as_posix() == (
@@ -281,6 +282,24 @@ class TestDiscoveryConfig:
         assert cfg.automation == DiscoveryAutomationConfig()
         assert cfg.automation.enabled is False
         assert cfg.automation.candidate_budget == 100
+
+    def test_discovery_uses_code_default_when_workflow_target_is_omitted(self) -> None:
+        raw = self._baseline_raw()
+        raw.pop("workflow")
+        cfg = DiscoveryConfig(**raw)
+        assert cfg.workflow.target_nn_candidates == 5
+
+    def test_discovery_uses_explicit_workflow_target_from_config(self) -> None:
+        raw = self._baseline_raw()
+        raw["workflow"]["target_nn_candidates"] = 7
+        cfg = DiscoveryConfig(**raw)
+        assert cfg.workflow.target_nn_candidates == 7
+
+    def test_discovery_rejects_nonpositive_workflow_target(self) -> None:
+        raw = self._baseline_raw()
+        raw["workflow"]["target_nn_candidates"] = 0
+        with pytest.raises(ValidationError, match="target_nn_candidates"):
+            DiscoveryConfig(**raw)
 
     def test_discovery_context_budget_defaults_are_bounded_and_unit_explicit(self) -> None:
         cfg = DiscoveryConfig(**self._baseline_raw())

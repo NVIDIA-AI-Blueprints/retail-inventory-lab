@@ -862,7 +862,11 @@ class DiscoveryWorkflowConfig(BaseModel):
 
     model_config = ConfigDict(extra="forbid")
 
-    target_nn_candidates: Literal[10] = 10
+    target_nn_candidates: int = Field(
+        default=5,
+        gt=0,
+        description="Configured completed NN candidate count required for workflow success.",
+    )
 
 
 def _validate_agent_orchestration_permissions(

@@ -1263,7 +1263,7 @@ class FinalReportRedactionAudit(BaseModel):
 
 
 class FinalFindingsReport(BaseModel):
-    """Durable artifact-backed closeout report for the 10-NN discovery study."""
+    """Durable artifact-backed closeout report for the configured-NN discovery study."""
 
     model_config = ConfigDict(extra="forbid")
 

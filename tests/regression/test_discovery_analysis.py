@@ -802,8 +802,8 @@ def test_final_findings_report_classifies_completed_no_winner_from_artifacts(
     report = result.report
     assert report.classification == "completed_no_winner"
     assert report.summary["target_nn_candidates_satisfied"] is True
-    assert report.summary["completed_nn_candidates"] == 10
-    assert len(report.candidates) == 10
+    assert report.summary["completed_nn_candidates"] == 5
+    assert len(report.candidates) == 5
     assert all(not candidate.beat_configured_ss for candidate in report.candidates)
     assert all(not candidate.beat_trivial_policy for candidate in report.candidates)
     assert {report.promotion_package.status} == {"not_applicable"}
@@ -908,7 +908,7 @@ def test_final_findings_report_classifies_no_ts2_passers(tmp_path: Path) -> None
     result = generate_final_findings_report(config_path, run_dir)
 
     assert result.report.classification == "completed_no_ts2_passers"
-    assert result.report.summary["ts2_counts"]["failed"] == 10
+    assert result.report.summary["ts2_counts"]["failed"] == 5
     assert all(candidate.ts2_status["status"] == "failed" for candidate in result.report.candidates)
 
 
@@ -975,7 +975,7 @@ def _final_report_run(
         json.dumps(run_summary, indent=2, sort_keys=True),
         encoding="utf-8",
     )
-    for index in range(10):
+    for index in range(5):
         _write_final_report_candidate(
             run_dir,
             node_id=f"candidate_nn_{index:02d}",
@@ -1057,7 +1057,7 @@ def _final_report_discovery_config(tmp_path: Path) -> Path:
                     "budget": {"timeout_sec": 5, "memory_bytes": -1, "device": "cpu"},
                 },
             ],
-            "workflow": {"target_nn_candidates": 10},
+            "workflow": {"target_nn_candidates": 5},
         },
     )
 
@@ -1481,6 +1481,7 @@ def _discovery_config(tmp_path: Path) -> Path:
                 "promotion": str(promotion),
                 "common_random_numbers": True,
             },
+            "workflow": {"target_nn_candidates": 5},
             "context_budgets": {
                 "analysis_findings": {
                     "max_items": 16,

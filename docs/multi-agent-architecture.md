@@ -158,7 +158,7 @@ agents it invokes. The runnable command order itself is the fenced bash block in
    cheap simulator smoke gate. No agent workflow. No runtime agents. The
    simulator-owned evaluator writes `score.json` and `candidate_record.json`.
 
-### TS1 10-NN Study Sequence
+### TS1 Configured-NN Study Sequence
 
 4. `inventory-lab discover-baseline` - evaluator-owned. Writes
    `baseline/baseline_evidence_pack.json`, baseline `score.json`, resolved

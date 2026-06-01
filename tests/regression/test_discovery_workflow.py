@@ -80,13 +80,13 @@ def test_workflow_target_count_summary_reads_persisted_nn_progress(tmp_path: Pat
                 "schema_version": 1,
                 "nn_study_progress": {
                     "schema_version": 1,
-                    "target_nn_candidates": 10,
-                    "completed_count": 9,
-                    "attempted_count": 9,
+                    "target_nn_candidates": 5,
+                    "completed_count": 4,
+                    "attempted_count": 4,
                     "failed_attempt_count": 0,
                     "remaining_count": 1,
                     "target_satisfied": False,
-                    "completed_node_ids": [f"candidate_{index}" for index in range(9)],
+                    "completed_node_ids": [f"candidate_{index}" for index in range(4)],
                     "attempted_failed_node_ids": [],
                     "non_counting_node_ids": ["builtin_no_order"],
                     "candidates": [],
@@ -101,8 +101,8 @@ def test_workflow_target_count_summary_reads_persisted_nn_progress(tmp_path: Pat
 
     assert summary.artifact_backed is True
     assert summary.source_path == run_dir / "run_summary.json"
-    assert summary.target_nn_candidates == 10
-    assert summary.completed_nn_candidates == 9
+    assert summary.target_nn_candidates == 5
+    assert summary.completed_nn_candidates == 4
     assert summary.remaining_nn_candidates == 1
     assert summary.non_counting_candidates == 1
     assert summary.target_nn_candidates_satisfied is False
@@ -113,7 +113,7 @@ def test_workflow_target_count_summary_reads_persisted_nn_progress(tmp_path: Pat
                 target_count_summary=summary,
             )
         )
-        == "workflow NN target count is unsatisfied (9/10 completed TS1 neural candidates)"
+        == "workflow NN target count is unsatisfied (4/5 completed TS1 neural candidates)"
     )
 
 
@@ -140,8 +140,7 @@ def test_workflow_iterates_agentic_candidate_production_to_nn_target(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     run_dir = tmp_path / "workflow_run"
-    discovery_yaml = tmp_path / "discovery.yaml"
-    discovery_yaml.write_text("name: fixture\n", encoding="utf-8")
+    discovery_yaml = REPO_ROOT / "configs/discovery/baseline.yaml"
     training_experiment = tmp_path / "training.yaml"
     training_experiment.write_text("name: fixture_training\n", encoding="utf-8")
     implemented_packets: list[str] = []
@@ -201,7 +200,7 @@ def test_workflow_iterates_agentic_candidate_production_to_nn_target(
 
     def _fake_runner(*_args, **kwargs):
         runner_budget_caps.append(kwargs.get("max_candidates"))
-        completed = min(10, len(implemented_packets))
+        completed = min(5, len(implemented_packets))
         runner_counts.append(completed)
         run_dir.mkdir(parents=True, exist_ok=True)
         (run_dir / "candidate_store.json").write_text(
@@ -223,12 +222,12 @@ def test_workflow_iterates_agentic_candidate_production_to_nn_target(
                     "schema_version": 1,
                     "nn_study_progress": {
                         "schema_version": 1,
-                        "target_nn_candidates": 10,
+                        "target_nn_candidates": 5,
                         "completed_count": completed,
                         "attempted_count": completed,
                         "failed_attempt_count": 0,
-                        "remaining_count": max(0, 10 - completed),
-                        "target_satisfied": completed >= 10,
+                        "remaining_count": max(0, 5 - completed),
+                        "target_satisfied": completed >= 5,
                         "completed_node_ids": [
                             f"agent_candidate_{index}" for index in range(completed)
                         ],
@@ -240,7 +239,7 @@ def test_workflow_iterates_agentic_candidate_production_to_nn_target(
                         "stop_conditions": {
                             "controller_stop_reason": (
                                 "target_nn_candidates_satisfied"
-                                if completed >= 10
+                                if completed >= 5
                                 else "candidate_budget_reached"
                             )
                         }
@@ -256,7 +255,7 @@ def test_workflow_iterates_agentic_candidate_production_to_nn_target(
                     "stop_decision": {
                         "reason": (
                             "target_nn_candidates_satisfied"
-                            if completed >= 10
+                            if completed >= 5
                             else "candidate_budget_reached"
                         )
                     }
@@ -299,12 +298,12 @@ def test_workflow_iterates_agentic_candidate_production_to_nn_target(
         training_experiment=training_experiment,
     )
 
-    assert planned_counts == [4, 4, 2]
-    assert runner_budget_caps == [4, 8, 10]
-    assert len(implemented_packets) == 10
-    assert runner_counts == [4, 8, 10]
+    assert planned_counts == [4, 1]
+    assert runner_budget_caps == [4, 5]
+    assert len(implemented_packets) == 5
+    assert runner_counts == [4, 5]
     assert result.target_nn_candidates_satisfied is True
-    assert result.target_count_summary.completed_nn_candidates == 10
+    assert result.target_count_summary.completed_nn_candidates == 5
     assert any(step.name == "plan_candidates_02" for step in result.steps)
 
 
@@ -389,13 +388,13 @@ def test_no_resume_preflights_preserves_report_and_cleans_generated_run_artifact
                     "schema_version": 1,
                     "nn_study_progress": {
                         "schema_version": 1,
-                        "target_nn_candidates": 10,
-                        "completed_count": 10,
-                        "attempted_count": 10,
+                        "target_nn_candidates": 5,
+                        "completed_count": 5,
+                        "attempted_count": 5,
                         "failed_attempt_count": 0,
                         "remaining_count": 0,
                         "target_satisfied": True,
-                        "completed_node_ids": [f"agent_candidate_{index}" for index in range(10)],
+                        "completed_node_ids": [f"agent_candidate_{index}" for index in range(5)],
                         "attempted_failed_node_ids": [],
                         "non_counting_node_ids": [],
                         "candidates": [],

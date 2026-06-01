@@ -251,7 +251,7 @@ def test_discovery_workflow_docs_define_revised_10_nn_success_contract() -> None
     subsystem = _text(REPO_ROOT / "docs" / "algorithmic-discovery" / "discovery-subsystem.md")
 
     for text in (readme, operations, subsystem):
-        assert "10" in text
+        assert "workflow.target_nn_candidates" in text
         assert "TS2 pass-through" in text
         assert "final findings report" in text
         assert "completed_no_winner" in text
@@ -263,11 +263,11 @@ def test_discovery_workflow_docs_define_revised_10_nn_success_contract() -> None
     assert "TS1 workflow completion is independent of `(s,S)` outperformance" in subsystem
     assert "repair automation continues to" in readme
     assert "`discover-final-report`" in readme
-    assert "### Live 10-NN Operator Expectations" in readme
+    assert "### Live Configured-NN Operator Expectations" in readme
     assert "Deep Agents" in readme
     assert "final_report/final_findings_report.json" in readme
     assert "unavailable one-candidate promotion-review selection is not a repairable" in operations
-    assert "### Live 10-NN Operator Expectations" in operations
+    assert "### Live Configured-NN Operator Expectations" in operations
     assert "blocked_environment" in operations
     assert "Do not lower production TS1, TS2, or promotion gates" in operations
     assert "One-candidate selector failures on optional promotion" in subsystem
@@ -353,7 +353,7 @@ def test_discovery_contract_diagnostic_schema_and_owner_map_are_documented() -> 
 
     for surface in (
         "README runnable workflow command parsing",
-        "Discovery config target and 10-NN count",
+        "Discovery config target and configured NN count",
         "Prompt and task-packet expected outputs",
         "Runtime-neutral candidate workspace outputs",
         "TS2 pass-through artifacts",

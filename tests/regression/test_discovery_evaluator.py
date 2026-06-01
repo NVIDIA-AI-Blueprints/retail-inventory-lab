@@ -166,6 +166,7 @@ def _discovery_config(tmp_path: Path, *, promotion_seeds: list[int] | None = Non
             "promotion": str(promotion),
             "common_random_numbers": True,
         },
+        "workflow": {"target_nn_candidates": 5},
         "gates": [
             {
                 "name": "static_scan",

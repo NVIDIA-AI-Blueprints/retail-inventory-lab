@@ -26,8 +26,8 @@ evidence. Hidden promotion seed IDs and hidden stress details must not appear in
 candidate prompts, manifests, logs, summaries, or review packages.
 
 The revised unattended discovery study is complete only after the final
-findings report is generated from persisted artifacts. The report must cover 10
-completed TS1 neural-network candidates, TS2 pass-through status for every
+findings report is generated from persisted artifacts. The report must cover the
+configured completed TS1 neural-network candidates, TS2 pass-through status for every
 TS1-passing NN candidate, configured `(s, S)` and trivial-policy comparisons,
 KPI movement, hardware/runtime evidence, redaction checks, and a result
 classification. `(s,S)` outperformance is a required reported metric, not a
@@ -42,7 +42,7 @@ Use the smallest tier that answers the operational question.
 | Tier | Runtime and hardware | Candidate budget | Evidence boundary |
 | --- | --- | --- | --- |
 | Discovery smoke | Minutes on CPU or a single visible GPU. | One reviewed built-in candidate, `baseline_smoke` only. | Non-ranking wiring evidence; no TS1 ranking or promotion claims. |
-| TS1 10-NN study | GPU-visible search and training, typically hours per complete study batch. | 10 completed NN candidates with `ts1_search_ranking` and full TS1 training/evaluation evidence. | Planning context must use ranking-eligible baseline evidence and must redact promotion seeds. The count is enforced from artifacts rather than `--max-candidates` alone. |
+| TS1 configured-NN study | GPU-visible search and training, typically hours per complete study batch. | `workflow.target_nn_candidates` configured completed NN candidates with `ts1_search_ranking` and full TS1 training/evaluation evidence; the code default and baseline discovery config are both 5. | Planning context must use ranking-eligible baseline evidence and must redact promotion seeds. The count is enforced from artifacts rather than `--max-candidates` alone. |
 | Trainable/checkpoint search | GPU training plus evaluator rollout, commonly multi-hour per ranking candidate. | `trainable.ts1_ranking_training` for ranking; `trainable_smoke` only for wiring. | Checkpoint hashes and training config hashes are evidence; training curves alone are not. |
 | TS2 pass-through | Explicit TS2 stress runs after TS1. | Every TS1-passing NN candidate receives TS2 evidence or a typed artifact-backed exclusion. | `discover-ts2-pass-through` requests TS2 explicitly and must not leak hidden promotion seeds or hidden stress details. |
 | Final report and promotion review | Artifact-bound report generation first; optional long-running held-out evaluation for promotion review. | Winner, no-winner, no-TS1-passer, and no-TS2-passer report outcomes; one selected promotion-reviewed candidate only when promotion packaging is attempted. | Hidden held-out summaries only, deterministic package, explicit human review. |
@@ -106,8 +106,8 @@ production multi-GPU batch shape.
 The workflow `--candidate-budget` option controls task-packet materialization
 per planning slice. The runner `--max-candidates` option remains the total
 evaluated-candidate budget and defaults to `automation.candidate_budget` from
-the discovery config. Neither option is the 10-NN target; that target is
-`workflow.target_nn_candidates` and is accepted only from persisted
+the discovery config. Neither option is the configured-NN target; that target is
+owned by `workflow.target_nn_candidates`, defaults to 5 when omitted, and is accepted only from persisted
 `NNStudyProgress` in `run_summary.json`. `discover-workflow-once` exits
 non-zero when the final report classification is `blocked_environment` or
 `blocked_artifact_contract`, or when the persisted NN target evidence is
@@ -145,10 +145,10 @@ Console workflows map to the command tiers:
 
 - Smoke: `discover-review` for `builtin:no_order`, then
   `discover-evaluate --gate baseline_smoke --single-gate`.
-- TS1 10-NN step-through: `discover-baseline --gate ts1_search_ranking`,
+- TS1 configured-NN step-through: `discover-baseline --gate ts1_search_ranking`,
   `discover-suggest`, non-interactive `discover-plan-candidates` from explicit
   `--idea-id` selections, `discover-implement-candidate`, and
-  `discover-analyze`, with artifact-backed 10-NN completion checks.
+  `discover-analyze`, with artifact-backed configured-NN completion checks.
 - TS1 runner: `discover-run` against the selected run directory, with optional
   explicit controls for gate, single-gate, resume, max candidates, and workers.
 - Trainable TS1 checkpoint: `discover-trainable-checkpoint` against the
@@ -199,7 +199,7 @@ for TS2 stress and held-out promotion.
 
 ### Contract Diagnostic Preflight
 
-Before a live 10-NN run or a long unattended repair loop, operators can use the
+Before a live configured-NN run or a long unattended repair loop, operators can use the
 offline preflight contract:
 
 ```bash
@@ -437,9 +437,9 @@ uv run inventory-lab discover-evaluate configs/discovery/baseline.yaml \
   --output artifacts/discovery/smoke/evaluations/builtin_no_order
 ```
 
-### TS1 10-NN Study
+### TS1 Configured-NN Study
 
-The TS1 10-NN study workflow is the normal unattended discovery workflow. It
+The TS1 configured-NN study workflow is the normal unattended discovery workflow. It
 writes ranking-eligible baseline evidence, Deep Agents planning artifacts,
 reviewed implementation handoff artifacts, full TS1 training/evaluation evidence for 10
 completed neural-network candidates, analysis reports, run manifests, and
@@ -448,12 +448,12 @@ review, but it does not run hidden promotion gates or record human acceptance.
 Do not feed `baseline_smoke` packs into TS1 planning; generate the baseline
 pack with `--gate ts1_search_ranking`.
 
-The artifact resolver distinguishes the 10 completed NN candidates from smoke
+The artifact resolver distinguishes configured completed NN candidates from smoke
 probes, built-ins, runner-generated smoke templates, failed candidate-harness
 attempts, failed manifest preparations, and untrained placeholders.
 `discover-plan-candidates --candidate-budget` materializes task packets only;
 `discover-run --max-candidates` is the total evaluated-candidate runner budget.
-Neither value is itself proof that the 10-NN study contract was satisfied.
+Neither value is itself proof that the configured-NN study contract was satisfied.
 Completed no-winner and no-passer outcomes are valid only after
 `NNStudyProgress.target_satisfied` is true and the final report cites internally
 complete artifact evidence.
@@ -542,10 +542,10 @@ launches DDP itself when the training experiment is multi-GPU and
 `candidate_evidence/candidate_evidence_pack.json` for the next planning turn.
 
 Do not use loss curves, smoke checkpoint fixtures, or search-only evidence as
-10-NN completion, TS2 pass-through, final-report, or promotion-readiness
+configured-NN completion, TS2 pass-through, final-report, or promotion-readiness
 evidence. Promotion still requires hidden held-out evaluation and human review.
 
-### Live 10-NN Operator Expectations
+### Live Configured-NN Operator Expectations
 
 Run live studies only after the local environment proves the external contracts.
 The production Deep Agents smoke commands verify runtime packages, model
@@ -573,7 +573,7 @@ cannot reserve the expected multi-hour runtime, record `blocked_environment`
 with the missing contract name instead of fabricating native fallback artifacts.
 
 Expected live runtime depends on the tier. The smoke tier is minutes. A TS1
-10-NN study is GPU-visible and commonly hours because each counted candidate
+configured-NN study is GPU-visible and commonly hours because each counted candidate
 needs TS1 training/evaluation evidence plus configured-baseline and
 trivial-policy comparisons. The configured `ts1_ranking_training` stage allows
 up to 7200 seconds per trainable candidate. The default TS2 pass-through gate

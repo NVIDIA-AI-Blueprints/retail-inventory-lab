@@ -442,12 +442,12 @@ class NNCandidateArtifactEvidence(BaseModel):
 
 
 class NNStudyProgress(BaseModel):
-    """Persisted progress toward the artifact-backed 10-NN TS1 target."""
+    """Persisted progress toward the configured artifact-backed TS1 NN target."""
 
     model_config = ConfigDict(extra="forbid")
 
     schema_version: Literal[1] = 1
-    target_nn_candidates: Literal[10]
+    target_nn_candidates: int = Field(gt=0)
     completed_count: int
     attempted_count: int
     failed_attempt_count: int
@@ -3804,7 +3804,7 @@ def build_nn_study_progress(
     *,
     run_dir: Path,
 ) -> NNStudyProgress:
-    """Classify persisted artifacts against the artifact-backed 10-NN TS1 contract."""
+    """Classify persisted artifacts against the configured artifact-backed TS1 NN contract."""
     target = discovery_config.workflow.target_nn_candidates
     candidates = [
         _nn_candidate_artifact_evidence(node, run_dir=run_dir)
@@ -4071,7 +4071,7 @@ def _nn_progress_diagnostics(
                 missing_or_invalid_field=missing_field,
                 producer="discover-evaluate TS1 artifacts",
                 consumer="discover-run NNStudyProgress and discover-final-report",
-                owner="10-NN progress artifact contract",
+                owner="configured-NN progress artifact contract",
                 owning_contract="src/inventory_lab/discovery/runner.py NNStudyProgress",
                 path_or_command=str(path or "candidate_store.json"),
                 redacted_remediation_hint=(
@@ -4088,7 +4088,7 @@ def _nn_progress_diagnostics(
                 missing_or_invalid_field="DiscoveryScore or CandidateRecord",
                 producer="discover-evaluate TS1 artifacts",
                 consumer="discover-run NNStudyProgress and discover-final-report",
-                owner="10-NN progress artifact contract",
+                owner="configured-NN progress artifact contract",
                 owning_contract="src/inventory_lab/discovery/runner.py NNStudyProgress",
                 path_or_command=str(score_path or record_path or "candidate_store.json"),
                 redacted_remediation_hint=(
@@ -4111,7 +4111,7 @@ def _nn_progress_diagnostics(
                 missing_or_invalid_field=_nn_progress_missing_field(reason),
                 producer="candidate_store.json, DiscoveryScore, and CandidateRecord artifacts",
                 consumer="discover-run NNStudyProgress and discover-final-report",
-                owner="10-NN progress artifact contract",
+                owner="configured-NN progress artifact contract",
                 owning_contract="src/inventory_lab/discovery/runner.py NNStudyProgress",
                 path_or_command=str(score_path or record_path or "candidate_store.json"),
                 redacted_remediation_hint=_nn_progress_hint(reason),
@@ -4125,11 +4125,11 @@ def _nn_progress_diagnostics(
             missing_or_invalid_field="NNStudyProgress.candidates[].count_status",
             producer="candidate_store.json",
             consumer="discover-run NNStudyProgress",
-            owner="10-NN progress candidate eligibility",
+            owner="configured-NN progress candidate eligibility",
             owning_contract="src/inventory_lab/discovery/runner.py NNStudyProgress",
             path_or_command=str(score_path or record_path or "candidate_store.json"),
             redacted_remediation_hint=(
-                "Candidate does not count toward the 10-NN artifact target; this is not "
+                "Candidate does not count toward the configured-NN artifact target; this is not "
                 "a producer/consumer contract defect by itself."
             ),
         )

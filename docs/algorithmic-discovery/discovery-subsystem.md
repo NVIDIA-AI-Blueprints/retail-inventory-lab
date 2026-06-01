@@ -177,7 +177,7 @@ one-off translation paths.
 | Contract surface | Producer | Consumer | Owning contract | Validation surface |
 | --- | --- | --- | --- | --- |
 | README runnable workflow command parsing | `README.md` `### Runnable discovery workflow` bash block | `.cursor/skills/run-single-loop/SKILL.md` bounded discovery loop and repair workflow | `README.md` workflow block plus the shell-shape rules in the repair skill | `tests/regression/test_agent_governance_docs.py` and `scripts/check_discovery_docs.py` |
-| Discovery config target and 10-NN count | `configs/discovery/baseline.yaml` `target`, `candidate.action_shape`, and `workflow.target_nn_candidates` | `load_discovery_config`, evaluator gates, `build_nn_study_progress`, runner manifests, and final report summaries | `src/inventory_lab/config/discovery.py` `DiscoveryConfig` and `DiscoveryWorkflowConfig` | discovery config validators, runner regressions, and docs drift checks |
+| Discovery config target and configured NN count | `configs/discovery/baseline.yaml` `target`, `candidate.action_shape`, and `workflow.target_nn_candidates` | `load_discovery_config`, evaluator gates, `build_nn_study_progress`, runner manifests, and final report summaries | `src/inventory_lab/config/discovery.py` `DiscoveryConfig` and `DiscoveryWorkflowConfig` | discovery config validators, runner regressions, and docs drift checks |
 | Prompt and task-packet expected outputs | `src/inventory_lab/discovery/prompts.py` and `src/inventory_lab/discovery/task_packets.py` | configured agent workflow, candidate workspace, review, and evaluator handoff | `src/inventory_lab/discovery/candidate_workspace_contract.py` `task_packet_expected_outputs()` and prompt contract token helpers | `tests/regression/test_discovery_task_packets.py`, `tests/regression/test_discovery_candidate_harness.py`, and docs drift checks |
 | TS1 neural implementation contract | `src/inventory_lab/discovery/prompts.py` `ts1_neural_implementation_contract()` rendered inside `candidate_api_contract` when a neural policy-search representation is configured | Deep Agents candidate-harness prompt/task-packet inputs, runtime-neutral preflight, static scan, and candidate metadata validation | `src/inventory_lab/discovery/models.py` `Ts1NeuralImplementationContract` plus `src/inventory_lab/discovery/constants.py` TS1 neural prompt tokens | `tests/regression/test_discovery_task_packets.py`, `tests/regression/test_discovery_candidate_harness.py`, `tests/regression/test_discovery_contract_check.py`, and `tests/regression/test_discovery_implement_candidate.py` |
 | Runtime-neutral candidate workspace outputs | candidate-harness manifest preparation, prompt artifacts, and controlled workspace setup | Deep Agents candidate harness prelaunch, boundary, output, metadata, redaction, and source-tree validators | `src/inventory_lab/discovery/candidate_workspace_contract.py` required/allowed output helpers and `CANDIDATE_WORKSPACE_PROMPT_REQUIRED_TOKENS` | `tests/regression/test_discovery_candidate_harness.py`, candidate-harness regressions, and prompt-contract checks |
@@ -859,17 +859,19 @@ own gate-level target so `test_structure_2` resolves through TS2 configs instead
 of reusing the TS1 experiment. Omitting `--gate` defaults to TS1 search ranking;
 operators request TS2 explicitly for pass-through stress evidence.
 
-## Revised 10-NN Study Contract
+## Revised Configured-NN Study Contract
 
-The operator-facing unattended discovery workflow targets exactly 10 completed
-TS1 neural-network candidates. A completed NN candidate has artifact-backed
+The operator-facing unattended discovery workflow targets the completed
+TS1 neural-network candidate count configured by
+`workflow.target_nn_candidates`; the code default and baseline discovery config
+are both 5. A completed NN candidate has artifact-backed
 lineage, a neural policy-search representation (`centralized_mlp`,
 `decentralized_mlp`, or `gnn_policy`), an actual NN implementation mechanism
 such as `agent_candidate`, `trainable_module`, or `trained_checkpoint`, TS1
 training metadata when applicable, evaluator scores, and configured-baseline
 plus trivial-policy comparisons. Smoke probes, built-ins, failed
 candidate-harness runs, failed manifest preparations, and untrained
-placeholders do not satisfy the 10-NN count.
+placeholders do not satisfy the configured-NN count.
 
 TS1 workflow completion is independent of `(s,S)` outperformance. The final
 findings report must state whether each candidate beat the configured `(s, S)`
@@ -909,7 +911,7 @@ be valid no-winner/no-passer evidence only after the parent runs
 
 ### Operator Runbook Expectations
 
-Live 10-NN operation requires the same artifact contract plus the actual
+Live configured-NN operation requires the same artifact contract plus the actual
 external execution contracts: visible CUDA hardware when
 `configs/runtime/compute.yaml` requests `cuda` or `cuda:N`, working Deep Agents
 model profiles and backend credentials, the repo-owned Deep Agents candidate

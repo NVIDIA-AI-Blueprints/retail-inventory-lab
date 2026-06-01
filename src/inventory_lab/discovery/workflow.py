@@ -114,7 +114,7 @@ class DiscoveryWorkflowStepResult:
 
 @dataclass(frozen=True)
 class WorkflowTargetCountSummary:
-    """Workflow-level view of persisted 10-NN target evidence."""
+    """Workflow-level view of persisted configured-NN target evidence."""
 
     source_path: Path
     artifact_backed: bool
@@ -550,12 +550,9 @@ def _task_packet_bundles_for_plan_result(result: Any) -> list[Any]:
 
 
 def _target_nn_candidate_count(discovery_yaml: Path) -> int:
-    try:
-        from inventory_lab.discovery.evaluator import load_discovery_config
+    from inventory_lab.discovery.evaluator import load_discovery_config
 
-        return int(load_discovery_config(discovery_yaml).workflow.target_nn_candidates)
-    except Exception:
-        return 10
+    return int(load_discovery_config(discovery_yaml).workflow.target_nn_candidates)
 
 
 def _workflow_runner_candidate_budget_limit(
@@ -565,12 +562,9 @@ def _workflow_runner_candidate_budget_limit(
 ) -> int:
     if explicit_max_candidates is not None:
         return explicit_max_candidates
-    try:
-        from inventory_lab.discovery.evaluator import load_discovery_config
+    from inventory_lab.discovery.evaluator import load_discovery_config
 
-        return int(load_discovery_config(discovery_yaml).automation.candidate_budget)
-    except Exception:
-        return max(_target_nn_candidate_count(discovery_yaml), 1)
+    return int(load_discovery_config(discovery_yaml).automation.candidate_budget)
 
 
 def _runner_evaluated_candidate_count(run_dir: Path) -> int:

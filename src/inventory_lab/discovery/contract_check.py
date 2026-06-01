@@ -536,10 +536,18 @@ def _check_raw_discovery_config(
     diagnostics: list[ContractCheckDiagnostic],
 ) -> None:
     workflow = raw.get("workflow")
+    if workflow is None or (
+        isinstance(workflow, dict) and "target_nn_candidates" not in workflow
+    ):
+        return
     target_nn_candidates = (
         workflow.get("target_nn_candidates") if isinstance(workflow, dict) else None
     )
-    if target_nn_candidates != 10:
+    if (
+        not isinstance(target_nn_candidates, int)
+        or isinstance(target_nn_candidates, bool)
+        or target_nn_candidates <= 0
+    ):
         diagnostics.append(
             _diagnostic(
                 code="CONFIG_WORKFLOW_TARGET_DRIFT",
@@ -550,7 +558,10 @@ def _check_raw_discovery_config(
                 owner="Discovery workflow config",
                 owning_contract=_DISCOVERY_WORKFLOW_CONTRACT,
                 path_or_command=_safe_path(config_path),
-                hint="Restore the bounded 10-NN study target to workflow.target_nn_candidates: 10.",
+                hint=(
+                    "Set workflow.target_nn_candidates to the positive integer "
+                    "completed-NN target for this discovery config."
+                ),
             )
         )
 
@@ -1445,7 +1456,7 @@ def _check_readme_workflow(
             )
         )
     for token in (
-        "10 completed NN candidates",
+        "configured completed NN candidates",
         "TS2 pass-through",
         "final findings report",
         "blocked_artifact_contract",
@@ -1453,7 +1464,7 @@ def _check_readme_workflow(
         if token not in readme:
             diagnostics.append(
                 _diagnostic(
-                    code="README_10NN_CONTRACT_TEXT_MISSING",
+                    code="README_NN_TARGET_CONTRACT_TEXT_MISSING",
                     severity="error",
                     field=token,
                     producer="README.md",
@@ -1461,7 +1472,7 @@ def _check_readme_workflow(
                     owner="README workflow",
                     owning_contract="README.md ## Discovery Workflow",
                     path_or_command="README.md",
-                    hint="Restore the documented bounded 10-NN workflow contract text.",
+                    hint="Restore the documented configured-NN workflow contract text.",
                 )
             )
 

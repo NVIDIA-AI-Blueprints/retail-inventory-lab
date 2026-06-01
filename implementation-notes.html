@@ -29,6 +29,41 @@
 
     <section id="entries" aria-label="Implementation note entries">
       <article>
+        <h2>2026-06-01 - Config-owned NN workflow target</h2>
+        <ul>
+          <li>
+            <strong>Decisions:</strong> Replaced the fixed 10-candidate
+            contract for the bounded TS1 neural workflow with a configurable
+            target. The code default is 5 for robustness when older configs omit
+            the workflow block, but any explicit
+            <code>workflow.target_nn_candidates</code> value is the source of
+            truth.
+          </li>
+          <li>
+            <strong>Changes:</strong> Set
+            <code>configs/discovery/baseline.yaml</code> to request 5 completed
+            NN candidates, updated the raw contract check to validate explicit
+            positive configured integers, and aligned workflow, runner,
+            final-report, docs, and tests with the configured target.
+          </li>
+          <li>
+            <strong>Tradeoffs:</strong> Existing discovery configs that omit
+            <code>workflow.target_nn_candidates</code> inherit the default of 5.
+            This is less brittle than requiring every legacy config to declare
+            the field, while still letting explicit config values control run
+            size.
+          </li>
+          <li>
+            <strong>Validation:</strong> Targeted config, contract-check,
+            configured-NN smoke, workflow, analysis, CLI, and governance-doc
+            tests passed, plus discovery doc checks and ruff on touched
+            Python/test files.
+          </li>
+          <li><strong>Follow-up:</strong> None.</li>
+        </ul>
+      </article>
+
+      <article>
         <h2>2026-06-01 - Regression gate root-cause fixes</h2>
         <ul>
           <li>
@@ -169,7 +204,7 @@
             existing plan, implementation, trainable-checkpoint, and runner
             commands. The workflow now uses persisted
             <code>NNStudyProgress</code> after each runner pass as the only
-            loop-progress contract for the 10-NN target.
+            loop-progress contract for the configured-NN target.
           </li>
           <li>
             <strong>Changes:</strong> Clarified

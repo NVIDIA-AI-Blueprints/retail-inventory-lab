@@ -274,7 +274,7 @@ def generate_final_findings_report(
     *,
     output: Path | None = None,
 ) -> FinalFindingsReportResult:
-    """Generate the durable final 10-NN study report from persisted artifacts.
+    """Generate the durable final configured-NN study report from persisted artifacts.
 
     The report is a reader over existing discovery artifacts. It does not run
     evaluators, select candidates, invoke agent workflows, or change simulator semantics.
@@ -399,6 +399,7 @@ def generate_final_findings_report(
     summary = _final_report_summary(
         nodes=nodes,
         candidates=candidates,
+        discovery_config=discovery_config,
         ts2_manifest=ts2_manifest,
         nn_progress=nn_progress,
         blockers=blockers,
@@ -1049,18 +1050,22 @@ def _final_report_summary(
     *,
     nodes: list[RunnerNode],
     candidates: list[FinalReportCandidateFinding],
+    discovery_config: Any | None,
     ts2_manifest: TS2PassThroughManifest | None,
     nn_progress: dict[str, Any] | None,
     blockers: list[dict[str, Any]],
 ) -> dict[str, Any]:
     evaluated = [node for node in nodes if node.evaluated]
+    config_target = (
+        discovery_config.workflow.target_nn_candidates if discovery_config is not None else None
+    )
     return {
         "candidate_store_count": len(nodes),
         "evaluated_count": len(evaluated),
         "passed_count": sum(1 for node in evaluated if node.status == "passed"),
         "failed_count": sum(1 for node in evaluated if node.status == "failed"),
         "target_nn_candidates": (
-            nn_progress.get("target_nn_candidates") if nn_progress is not None else 10
+            nn_progress.get("target_nn_candidates") if nn_progress is not None else config_target
         ),
         "completed_nn_candidates": (
             nn_progress.get("completed_count") if nn_progress is not None else None
@@ -1090,8 +1095,15 @@ def _final_report_study_contract(
     ts2_manifest: TS2PassThroughManifest | None,
 ) -> dict[str, Any]:
     config_hash = _hash_path(discovery_config_path)
+    target_nn_candidates = (
+        discovery_config.workflow.target_nn_candidates
+        if discovery_config is not None
+        else nn_progress.get("target_nn_candidates")
+        if nn_progress is not None
+        else None
+    )
     return {
-        "target_nn_candidates": 10,
+        "target_nn_candidates": target_nn_candidates,
         "target_nn_candidates_evidence": nn_progress or {},
         "ts1_first_ranking_target": True,
         "ts2_pass_through_required_for_ts1_passers": True,

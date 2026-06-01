@@ -86,7 +86,7 @@ def test_readme_preflight_runs_before_candidate_and_evaluator_work() -> None:
 def test_json_report_has_stable_repair_fields_for_config_drift(tmp_path: Path) -> None:
     config_path = _mutated_config(
         tmp_path,
-        lambda raw: raw["workflow"].update({"target_nn_candidates": 9}),
+        lambda raw: raw["workflow"].update({"target_nn_candidates": 0}),
     )
 
     payload = json.loads(report_to_json(run_discovery_contract_check(config_path)))
@@ -110,6 +110,18 @@ def test_json_report_has_stable_repair_fields_for_config_drift(tmp_path: Path) -
     assert "producer=" in human
     assert "consumer=" in human
     assert "owner=" in human
+
+
+def test_contract_check_accepts_omitted_workflow_target_default(tmp_path: Path) -> None:
+    config_path = _mutated_config(
+        tmp_path,
+        lambda raw: raw.pop("workflow"),
+    )
+
+    report = run_discovery_contract_check(config_path)
+
+    assert report.status == "passed"
+    assert "CONFIG_WORKFLOW_TARGET_DRIFT" not in _codes(report)
 
 
 def test_contract_check_redacts_credential_like_diagnostic_payload(tmp_path: Path) -> None:

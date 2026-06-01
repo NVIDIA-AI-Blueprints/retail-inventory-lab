@@ -180,7 +180,7 @@ automation:
   allow_human_decision_synthesis: false
 
 workflow:
-  target_nn_candidates: 10
+  target_nn_candidates: 5
 
 agent_runtime:
   runtime: deep_agents
