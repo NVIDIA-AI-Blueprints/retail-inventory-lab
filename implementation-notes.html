@@ -29,6 +29,35 @@
 
     <section id="entries" aria-label="Implementation note entries">
       <article>
+        <h2>2026-06-01 - Deep Agents analyze task results</h2>
+        <ul>
+          <li>
+            <strong>Decisions:</strong> Treat the Deep Agents
+            <code>task</code> ToolMessage from the configured
+            <code>analysis_agent</code> as a valid model-authored analysis
+            result, while continuing to ignore unrelated tool output.
+          </li>
+          <li>
+            <strong>Changes:</strong> The analyze materializer now maps
+            <code>task</code> tool call ids back to <code>analysis_agent</code>,
+            parses report JSON when present, and otherwise uses the subagent's
+            bounded final text as the prose source for
+            <code>write_analysis_report</code>.
+          </li>
+          <li>
+            <strong>Tradeoffs:</strong> This preserves the fail-closed
+            boundary: artifact summaries or other tool messages are not
+            accepted as analysis prose, and candidate id mismatches still fail.
+          </li>
+          <li>
+            <strong>Validation:</strong> Added regressions for accepted
+            analysis-agent task output and rejected non-analysis tool output.
+          </li>
+          <li><strong>Follow-up:</strong> None.</li>
+        </ul>
+      </article>
+
+      <article>
         <h2>2026-06-01 - Deep Agents analyze completion budget</h2>
         <ul>
           <li>

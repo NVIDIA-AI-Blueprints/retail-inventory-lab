@@ -734,6 +734,9 @@ def _model_analysis_response_text(model_result: Mapping[str, Any]) -> str:
             text = _content_text(_message_content(message))
             if text:
                 return text
+        task_text = _model_analysis_task_response_text(model_result)
+        if task_text:
+            return task_text
     for key in ("content", "output", "response", "text"):
         text = _content_text(model_result.get(key))
         if text:
@@ -763,7 +766,91 @@ def _model_analysis_report_payload(
                 "Deep Agents analyze tool call referenced a different candidate"
             )
         return payload
+    task_payload = _model_analysis_task_report_payload(
+        model_result,
+        candidate_id=candidate_id,
+    )
+    if task_payload is not None:
+        return task_payload
     return None
+
+
+def _model_analysis_task_report_payload(
+    model_result: Mapping[str, Any],
+    *,
+    candidate_id: str,
+) -> dict[str, Any] | None:
+    for text in _model_analysis_task_response_texts(model_result):
+        payload = _analysis_report_payload_from_text(text, candidate_id=candidate_id)
+        if payload is not None:
+            return payload
+    return None
+
+
+def _analysis_report_payload_from_text(
+    text: str,
+    *,
+    candidate_id: str,
+) -> dict[str, Any] | None:
+    try:
+        parsed = json.loads(text)
+    except json.JSONDecodeError:
+        return None
+    if not isinstance(parsed, Mapping):
+        return None
+    report = parsed.get("analysis_report")
+    if report is None and {
+        "candidate_id",
+        "prose_summary",
+        "mechanism_interpretation",
+    } <= set(parsed):
+        report = parsed
+    if not isinstance(report, Mapping):
+        return None
+    payload = dict(report)
+    if payload.get("candidate_id") != candidate_id:
+        raise DeepAgentsWorkflowExecutionError(
+            "Deep Agents analyze task result referenced a different candidate"
+        )
+    return payload
+
+
+def _model_analysis_task_response_text(model_result: Mapping[str, Any]) -> str | None:
+    return next(iter(_model_analysis_task_response_texts(model_result)), None)
+
+
+def _model_analysis_task_response_texts(model_result: Mapping[str, Any]) -> list[str]:
+    messages = model_result.get("messages")
+    if not isinstance(messages, list):
+        return []
+    task_call_ids = _analysis_agent_task_tool_call_ids(model_result)
+    if not task_call_ids:
+        return []
+    texts: list[str] = []
+    for message in reversed(messages):
+        if _message_role(message) != "tool":
+            continue
+        tool_call_id = _message_tool_call_id(message)
+        if tool_call_id not in task_call_ids:
+            continue
+        text = _content_text(_message_content(message))
+        if text:
+            texts.append(text)
+    return texts
+
+
+def _analysis_agent_task_tool_call_ids(model_result: Mapping[str, Any]) -> set[str]:
+    call_ids: set[str] = set()
+    for call in _model_tool_calls(model_result):
+        if _tool_call_name(call) != "task":
+            continue
+        args = _tool_call_args(call, tool_name="task")
+        if args.get("subagent_type") != "analysis_agent":
+            continue
+        call_id = _tool_call_id(call)
+        if call_id is not None:
+            call_ids.add(call_id)
+    return call_ids
 
 
 def _model_tool_calls(model_result: Mapping[str, Any]) -> list[Any]:
@@ -805,6 +892,13 @@ def _tool_call_name(call: Any) -> str | None:
     return None
 
 
+def _tool_call_id(call: Any) -> str | None:
+    raw_id = call.get("id") if isinstance(call, Mapping) else getattr(call, "id", None)
+    if isinstance(raw_id, str) and raw_id.strip():
+        return raw_id
+    return None
+
+
 def _tool_call_args(call: Any, *, tool_name: str) -> Mapping[str, Any]:
     raw_args: Any
     if isinstance(call, Mapping):
@@ -842,6 +936,17 @@ def _message_content(message: Any) -> Any:
     if isinstance(message, Mapping):
         return message.get("content")
     return getattr(message, "content", None)
+
+
+def _message_tool_call_id(message: Any) -> str | None:
+    raw_id = (
+        message.get("tool_call_id")
+        if isinstance(message, Mapping)
+        else getattr(message, "tool_call_id", None)
+    )
+    if isinstance(raw_id, str) and raw_id.strip():
+        return raw_id
+    return None
 
 
 def _content_text(content: Any) -> str:
