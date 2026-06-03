@@ -21,6 +21,7 @@ from inventory_lab.config.demand import DemandConfig
 from inventory_lab.config.evaluation import AggregationConfig, EvaluationConfig
 from inventory_lab.config.experiment import ExperimentConfig, load_experiment
 from inventory_lab.config.simulator import SimulatorConfig
+from inventory_lab.envs.factory import _load_env_components
 from inventory_lab.evaluation.monte_carlo import (
     MonteCarloResult,
     _aggregate_summary,
@@ -69,6 +70,21 @@ def _small_experiment_config(device: str = "cpu") -> ExperimentConfig:
     config = config.model_copy(update={"evaluation": EvaluationConfig(**eval_dict)})
 
     return config
+
+
+def _run_ss_monte_carlo(config: ExperimentConfig, **kwargs):
+    """Run Monte Carlo with the example-owned (s, S) policy."""
+    from examples.ss.policy import SSPolicy
+
+    components = _load_env_components(config, device=config.simulator.device)
+    policy = SSPolicy(components.experiment.policy, components.graph)
+    return run_monte_carlo_evaluation(
+        components.experiment,
+        policy=policy,
+        graph=components.graph,
+        device=components.device,
+        **kwargs,
+    )
 
 
 # ---------------------------------------------------------------------------
@@ -170,7 +186,7 @@ class TestMonteCarloIntegration:
 
     @pytest.fixture(scope="class")
     def result(self, config):
-        return run_monte_carlo_evaluation(config)
+        return _run_ss_monte_carlo(config)
 
     def test_runs_and_returns_result(self, result):
         """Monte Carlo evaluation completes and returns MonteCarloResult."""
@@ -190,7 +206,7 @@ class TestMonteCarloIntegration:
         bad_config = config.model_copy(update={"demand": DemandConfig(**demand_dict)})
 
         with pytest.raises(ValueError, match="inconsistent with compiled graph"):
-            run_monte_carlo_evaluation(bad_config)
+            _run_ss_monte_carlo(bad_config)
 
     def test_kpi_values_sensible(self, result):
         """KPIs are in sensible ranges."""
@@ -225,7 +241,7 @@ class TestMonteCarloIntegration:
         """Summary-only callers can avoid retaining rollout and node/SKU payloads."""
         config = _small_experiment_config("cpu")
 
-        result = run_monte_carlo_evaluation(
+        result = _run_ss_monte_carlo(
             config,
             retain_rollout_results=False,
             include_node_sku_records=False,
@@ -255,7 +271,7 @@ class TestSeedProvenance:
 
     def test_master_seed_propagated_to_records(self):
         config = _small_experiment_config("cpu")
-        result = run_monte_carlo_evaluation(config)
+        result = _run_ss_monte_carlo(config)
 
         master_seeds = set(config.evaluation.seeds)
         for rec in result.episode_records:
@@ -283,7 +299,7 @@ class TestSeedProvenance:
             policy_config=config.policy,
         )
 
-        from inventory_lab.policies.ss_policy import SSPolicy
+        from examples.ss.policy import SSPolicy
 
         policy = SSPolicy(config.policy, graph)
 
@@ -334,7 +350,7 @@ class TestSerialization:
 
     def test_save_results_creates_files(self, tmp_path):
         config = _small_experiment_config("cpu")
-        result = run_monte_carlo_evaluation(config)
+        result = _run_ss_monte_carlo(config)
 
         run_dir = save_results(result, output_dir=tmp_path)
 
@@ -346,7 +362,7 @@ class TestSerialization:
 
     def test_summary_json_structure(self, tmp_path):
         config = _small_experiment_config("cpu")
-        result = run_monte_carlo_evaluation(config)
+        result = _run_ss_monte_carlo(config)
 
         run_dir = save_results(result, output_dir=tmp_path)
         with open(run_dir / "summary.json") as f:
@@ -361,7 +377,7 @@ class TestSerialization:
         import pandas as pd
 
         config = _small_experiment_config("cpu")
-        result = run_monte_carlo_evaluation(config)
+        result = _run_ss_monte_carlo(config)
 
         run_dir = save_results(result, output_dir=tmp_path)
         df = pd.read_parquet(run_dir / "episodes.parquet")
@@ -378,7 +394,7 @@ class TestSerialization:
         import pandas as pd
 
         config = _small_experiment_config("cpu")
-        result = run_monte_carlo_evaluation(config)
+        result = _run_ss_monte_carlo(config)
 
         run_dir = save_results(result, output_dir=tmp_path)
         df = pd.read_parquet(run_dir / "node_sku_kpis.parquet")
@@ -393,7 +409,7 @@ class TestSerialization:
 
     def test_save_results_skips_when_no_output_dir(self):
         config = _small_experiment_config("cpu")
-        result = run_monte_carlo_evaluation(config)
+        result = _run_ss_monte_carlo(config)
         run_dir = save_results(result, output_dir=None)
         assert run_dir is None
 
@@ -408,7 +424,7 @@ class TestReporting:
 
     def test_print_summary_table_no_crash(self, capsys):
         config = _small_experiment_config("cpu")
-        result = run_monte_carlo_evaluation(config)
+        result = _run_ss_monte_carlo(config)
         # Should not raise
         print_summary_table(result)
 
@@ -445,7 +461,7 @@ class TestEligibilityEnforcement:
 
         config = _small_experiment_config("cpu")
         graph = compile_graph(config.network, device="cpu")
-        result = run_monte_carlo_evaluation(config)
+        result = _run_ss_monte_carlo(config)
 
         serviceable = graph.serviceable_skus_by_node()
         for rec in result.node_sku_records:
@@ -460,7 +476,7 @@ class TestEligibilityEnforcement:
         """summary.json should contain sku_ids_by_idx and
         serviceable_sku_ids_by_node."""
         config = _small_experiment_config("cpu")
-        result = run_monte_carlo_evaluation(config)
+        result = _run_ss_monte_carlo(config)
         run_dir = save_results(result, output_dir=tmp_path)
 
         with open(run_dir / "summary.json") as f:
@@ -484,7 +500,7 @@ class TestEligibilityEnforcement:
         import pandas as pd
 
         config = _small_experiment_config("cpu")
-        result = run_monte_carlo_evaluation(config)
+        result = _run_ss_monte_carlo(config)
         run_dir = save_results(result, output_dir=tmp_path)
 
         df = pd.read_parquet(run_dir / "node_sku_kpis.parquet")
@@ -507,7 +523,7 @@ class TestCudaFailFast:
 
         config = _small_experiment_config("cuda:0")
         with pytest.raises(RuntimeError, match="CUDA is not available"):
-            run_monte_carlo_evaluation(config)
+            _run_ss_monte_carlo(config)
 
 
 class TestDefaultAggregationSummary:

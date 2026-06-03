@@ -16,14 +16,14 @@ from pathlib import Path
 
 import pytest
 import torch
-
-from inventory_lab.config.policy import SSNodeParams, SSPolicyConfig, SSSkuParams
-from inventory_lab.graph.compiler import compile_graph
-from inventory_lab.policies.ss_policy import (
+from examples.ss.policy import (
     SSPolicy,
     _build_primary_action_map,
     _compute_inventory_position,
 )
+
+from inventory_lab.config.policy import SSNodeParams, SSPolicyConfig, SSSkuParams
+from inventory_lab.graph.compiler import compile_graph
 from inventory_lab.sim.state import SimState
 
 BASELINE_CSV_DIR = (

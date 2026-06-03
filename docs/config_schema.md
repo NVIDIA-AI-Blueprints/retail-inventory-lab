@@ -51,7 +51,6 @@ configs/
     risk_sensitive_costs.yaml
   policies/
     ss_policy.yaml
-    mlp_policy.yaml
   simulator/
     gpu_batched.yaml
   training/
@@ -104,7 +103,6 @@ policy: configs/policies/ss_policy.yaml
 simulator: configs/simulator/gpu_batched.yaml
 training: configs/training/ppo_small.yaml
 evaluation: configs/evaluation/monte_carlo.yaml
-discovery: configs/discovery/baseline.yaml
 ```
 
 ---
@@ -237,19 +235,9 @@ device: cuda:0   # set to 'cpu' for CPU-only hosts; 'cuda:N' to target a specifi
 
 ### Sub-config opt-outs
 
-A sub-config may pin a literal `device` instead of using the sentinel. This is
-the only mechanism for intentional per-component overrides:
-
-```yaml
-# configs/discovery/baseline.yaml (excerpt)
-gates:
-  - name: static_scan
-    budget:
-      device: cpu        # explicit opt-out: static scan is always CPU
-  - name: ts1_search_ranking
-    budget:
-      device_source: experiment_compute   # follows compute.yaml
-```
+A simulator sub-config may pin a literal `device` instead of using the sentinel.
+Most checked-in experiment configs use `device_source: experiment_compute` so
+the runtime device is controlled from `configs/runtime/compute.yaml`.
 
 ### Validation rules
 
@@ -598,24 +586,21 @@ strict_determinism: false
 
 ---
 
-## Training Config Schema
+## Training And Action Defaults Config Schema
 
-This config defines the neural-control training path.
+This config is retained for experiment compatibility and action-decoding
+defaults used by environment factories. Example training scripts own their PPO
+or TorchRL hyperparameters through explicit command-line arguments.
 
 ### Required concepts
 
-- algorithm
-- policy family
-- architecture
-- optimizer
-- rollout length
-- minibatch size
-- update epochs
-- discounting and advantage parameters
-- checkpoint cadence
+- action nonnegativity method
+- action scale
+- integer rounding behavior
+- legacy PPO metadata for existing experiment YAMLs
 
 Device placement is owned by `configs/runtime/compute.yaml` and flows through
-the simulator config. The training runtime config has no device knob.
+the simulator config. The retained runtime config has no device knob.
 
 ### Example
 
@@ -643,9 +628,9 @@ training:
 
 ### Validation rules
 
-- training config must not redefine transition or reward semantics
-- model input size must match observation schema
-- action head size must match action schema
+- config must not redefine transition or reward semantics
+- action scale must be positive
+- action method must match supported environment action decoders
 
 ---
 
@@ -681,261 +666,6 @@ metrics:
   - inventory_turns
   - cvar_95
 ```
-
----
-
-## Discovery Config Schema
-
-This config defines offline candidate evaluation, search-space boundaries, seed
-splits, gate budgets, and artifact output for the planned discovery subsystem.
-Discovery config must not redefine simulator transition, feasibility, cost,
-reward, KPI, graph, demand, or lead-time semantics.
-
-The Pydantic anchor is `src/inventory_lab/config/discovery.py`:
-`DiscoveryConfig` validates the top-level discovery run, target experiment,
-candidate family/import/mutation bounds, seed-split references, gate budgets,
-automation run controls, bounded agent-runtime working-context budgets, and artifact
-root. Score JSON and candidate-record serializers must remain compatible with
-`docs/algorithmic-discovery/discovery-subsystem.md`.
-The same module defines `DiscoverySeedBundleConfig` for named seed bundles,
-including split name, seed IDs, candidate visibility, common-random-number
-support, deterministic replay support, env count, and horizon.
-`DiscoveryContextBudgetConfig` defines explicit context-budget units for
-`DiscoveryContextPack` and shared evidence-pack sections: `max_items`,
-`max_chars_per_item`, `max_total_chars`, and optional `max_bytes`.
-
-### Required concepts
-
-- discovery run name and schema version
-- candidate family, representation, policy-search representation,
-  implementation mechanism, and action format
-- mutation scope and allowed imports
-- evaluator target scenario and referenced experiment config
-- baselines and trivial policies for comparison
-- baseline evidence roles, including `purpose`, `gate_name`,
-  `ranking_eligible`, and `candidate_context_role`
-- primary metric (`mean_total_cost`) and KPI guardrails
-- search, validation, and promotion seed split names
-- common-random-number policy
-- gate cascade and per-gate budgets
-- automation enablement, level, budgets, batch size, planning cadence, and stop
-  conditions
-- configured `agent_runtime` and Deep Agents workflow/profile references
-- bounded agent-runtime working-context budgets by section, with explicit item,
-  character, and optional byte units
-- deterministic search-controller artifact for batches, acquisition decisions,
-  gate requests, stop decisions, and promotion blocking
-- fail-closed promotion permissions, all false by default
-- timeout, memory, and device requirements
-- artifact root and retention policy
-
-### Example
-
-```yaml
-name: discovery_ts1_baseline
-schema_version: 1
-artifact_root: artifacts/discovery
-
-target:
-  scenario: test_structure_1
-  experiment: configs/experiments/ts1_experiment.yaml
-  primary_metric: mean_total_cost
-
-candidate:
-  family: direct_policy
-  representations:
-    [no_order, base_stock, dynamic_threshold, ss_policy_adapter, centralized_mlp,
-     decentralized_mlp, gnn_policy, action_scale_probe]
-  policy_search_representations:
-    [centralized_mlp, decentralized_mlp, gnn_policy, action_scale_probe]
-  implementation_mechanisms: [builtin_policy, agent_candidate, trainable_module, action_scale_probe]
-  action_formats: [simulator_action, raw_representation]
-  action_shape: "(B, 375)"
-  allowed_imports: [torch]
-  mutation_scope:
-    - candidate_policy
-    - candidate_config
-
-seeds:
-  search: configs/discovery/seeds/search_v1.yaml
-  validation: configs/discovery/seeds/validation_v1.yaml
-  promotion: configs/discovery/seeds/hidden_promotion_v1.yaml
-  common_random_numbers: true
-
-automation:
-  enabled: false
-  automation_level: manual
-  candidate_budget: 100
-  wall_clock_budget_sec: null
-  gpu_hour_budget: null
-  batch_size: 1
-  planning_interval: 1
-  max_failure_rate: null
-  max_repeated_failures: null
-  max_no_improvement_batches: null
-  allow_hidden_promotion_gates: false
-  allow_pr_creation: false
-  allow_champion_status: false
-  allow_human_decision_synthesis: false
-
-agent_runtime:
-  runtime: deep_agents
-  workflow_configs:
-    suggest: configs/discovery/deep_agents/suggest.yaml
-    plan_candidates: configs/discovery/deep_agents/plan_candidates.yaml
-    implement_candidate: configs/discovery/deep_agents/implement_candidate.yaml
-    discovery_loop: configs/discovery/deep_agents/discovery_loop.yaml
-    analyze: configs/discovery/deep_agents/analyze.yaml
-    promote: configs/discovery/deep_agents/promote.yaml
-  model_profiles: configs/discovery/deep_agents/base_models.yaml
-  candidate_harness_runtime: deep_agents
-  trace_dir: deep_agents/traces
-
-baseline_evidence:
-  baseline_smoke:
-    evidence_tier: smoke
-    purpose: Cheap baseline wiring smoke for CLI and evaluator diagnostics.
-    gate_name: baseline_smoke
-    ranking_eligible: false
-    candidate_context_role: non_ranking_smoke_wiring_evidence
-  ts1_search_ranking:
-    evidence_tier: ranking
-    purpose: Seed-redacted TS1 search baseline context for planning and ranking.
-    gate_name: ts1_search_ranking
-    ranking_eligible: true
-    candidate_context_role: ts1_search_ranking_baseline_context
-  held_out_promotion:
-    evidence_tier: promotion
-    purpose: Hidden held-out promotion baseline context for human review only.
-    gate_name: held_out_promotion
-    ranking_eligible: true
-    candidate_context_role: hidden_promotion_review_baseline_context
-
-context_budgets:
-  idea_catalog:
-    max_items: 24
-    max_chars_per_item: 1200
-    max_total_chars: 12000
-    max_bytes: 65536
-  candidate_evidence:
-    max_items: 32
-    max_chars_per_item: 1500
-    max_total_chars: 20000
-    max_bytes: 98304
-  analysis_findings:
-    max_items: 16
-    max_chars_per_item: 1500
-    max_total_chars: 12000
-    max_bytes: 65536
-  recent_attempts:
-    max_items: 16
-    max_chars_per_item: 1000
-    max_total_chars: 8000
-    max_bytes: 49152
-  prompt_markdown:
-    max_items: 16
-    max_chars_per_item: 1500
-    max_total_chars: 16000
-    max_bytes: 49152
-  prompt_metadata:
-    max_items: 16
-    max_chars_per_item: 1200
-    max_total_chars: 8000
-    max_bytes: 49152
-  task_packet:
-    max_items: 16
-    max_chars_per_item: 1500
-    max_total_chars: 20000
-    max_bytes: 65536
-
-gates:
-  - name: static_scan
-    seed_split: search
-    budget:
-      timeout_sec: 30
-      memory_bytes: -1
-      device: cpu                       # explicit opt-out: scan is always CPU
-  - name: tiny_invariant_rollout
-    seed_split: search
-    budget:
-      timeout_sec: 120
-      memory_bytes: -1
-      device_source: experiment_compute
-      num_envs: 32
-      episode_horizon: 10
-  - name: ts1_search_ranking
-    kind: ts1_search_ranking
-    seed_split: search
-    budget:
-      timeout_sec: 600
-      memory_bytes: -1
-      device_source: experiment_compute
-      num_envs: 1024
-      episode_horizon: 90
-  - name: ts2_scaled_stress
-    kind: ts2_scaled_ranking
-    seed_split: search
-    target:
-      scenario: test_structure_2
-      experiment: configs/experiments/ts2_smoke_experiment.yaml
-      primary_metric: mean_total_cost
-    budget:
-      timeout_sec: 900
-      memory_bytes: -1
-      device_source: experiment_compute
-      num_envs: 64
-      episode_horizon: 10
-      target_wall_clock_sec: 120
-```
-
-### Validation rules
-
-- `target.experiment` and all referenced configs must exist.
-- `primary_metric` must be `mean_total_cost` unless a human approves a modeling
-  phase change.
-- Automation budgets and stop counts must be positive when set; failure-rate
-  stops must be between 0 and 1 inclusive.
-- Context budgets must be positive and explicit by section. Every section must
-  declare `max_items`, `max_chars_per_item`, `max_total_chars`, and may set
-  `max_bytes` to a positive byte cap or `null` when no byte cap is enforced.
-  Budget reports written by `DiscoveryContextPack` and `DiscoveryEvidencePack`
-  artifacts must include raw source count, included count, omitted count,
-  emitted chars, emitted bytes, truncation reason, and inclusion reason.
-- Promotion automation permissions must remain false in Discovery Mode:
-  `allow_hidden_promotion_gates`, `allow_pr_creation`,
-  `allow_champion_status`, and `allow_human_decision_synthesis`.
-- `BaselineEvidencePack` artifacts must expose `purpose`, `gate_name`,
-  `ranking_eligible`, and `candidate_context_role`. `baseline_smoke` must stay
-  non-ranking smoke wiring evidence. TS1 planning examples must cite a
-  ranking-eligible `ts1_search_ranking` baseline pack, not only a smoke pack.
-- `discover-run` writes `search_controller.json` for deterministic search
-  orchestration. This artifact is runner-owned and must not redefine simulator,
-  evaluator, rollout, seed, score, KPI, or promotion semantics.
-- Promotion seed IDs and hidden stress configs must not be candidate-visible.
-- Candidate action shape must match the target scenario's `|F|`.
-- Candidate `family`, `representation`, `policy_search_representation`,
-  `implementation_mechanism`, and `action_format` are separate enforceable
-  fields. Constant raw-action smoke probes must be labeled with a smoke-only
-  representation such as `action_scale_probe`; they must not be labeled as
-  `centralized_mlp`, `decentralized_mlp`, or `gnn_policy`.
-- `ts2_scaled_ranking` gates on a TS1 discovery config must declare a gate-level
-  `target` with `scenario: test_structure_2`; the evaluator uses that target
-  only for the selected gate and leaves the top-level TS1 ranking target intact.
-- Allowed imports and mutation scope must be explicit.
-- Artifact roots must stay under `artifacts/discovery/` unless explicitly
-  configured for a trusted external store.
-- Gate budgets must define timeout and memory behavior before candidate import:
-  `memory_bytes > 0` is a hard peak-memory cap, while `memory_bytes <= 0` means
-  no enforced cap for that gate.
-- Gate budgets must set exactly one of `device` (literal `cpu`, `cuda`, or
-  `cuda:<idx>`) or `device_source: experiment_compute`. The literal form is
-  the explicit opt-out for gates that intentionally diverge from the
-  experiment-wide device (e.g. `static_scan` stays on CPU).
-- Seed bundles must name the split, seed IDs, candidate visibility, CRN support,
-  env count, and horizon. Promotion bundles must be marked hidden and must not
-  appear in candidate-visible summaries.
-
----
 
 ## Schema Validation Expectations
 

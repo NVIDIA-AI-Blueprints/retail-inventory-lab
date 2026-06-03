@@ -626,7 +626,7 @@ class TestExperimentConfigTracking:
 
 
 # ---------------------------------------------------------------------------
-# Integration: tracker wiring in run.py
+# Integration: tracker wiring in evaluation/reporting
 # ---------------------------------------------------------------------------
 
 
@@ -642,11 +642,27 @@ def _load_cpu_experiment():
     return config
 
 
-class TestRunBaselineTracking:
-    """run_baseline creates TensorBoard events when tracking is configured."""
+def _run_ss_monte_carlo(config):
+    """Run Monte Carlo with the example-owned (s, S) policy."""
+    from examples.ss.policy import SSPolicy
+
+    from inventory_lab.envs.factory import _load_env_components
+    from inventory_lab.evaluation.monte_carlo import run_monte_carlo_evaluation
+
+    components = _load_env_components(config, device=config.simulator.device)
+    policy = SSPolicy(components.experiment.policy, components.graph)
+    return run_monte_carlo_evaluation(
+        components.experiment,
+        policy=policy,
+        graph=components.graph,
+        device=components.device,
+    )
+
+
+class TestBaselineTracking:
+    """Baseline evaluation creates TensorBoard events when tracking is configured."""
 
     def test_baseline_produces_tensorboard_events(self, tmp_path: Path) -> None:
-        from inventory_lab.evaluation.monte_carlo import run_monte_carlo_evaluation
         from inventory_lab.tracking.tracker import create_tracker
 
         config = _load_cpu_experiment()
@@ -665,7 +681,7 @@ class TestRunBaselineTracking:
         tracker = create_tracker(config.tracking)
         tracker.start_run(run_name="test_baseline")
 
-        result = run_monte_carlo_evaluation(config)
+        result = _run_ss_monte_carlo(config)
         tracker.log_summary(result.summary)
         tracker.end_run()
 
@@ -674,7 +690,6 @@ class TestRunBaselineTracking:
         assert len(event_files) > 0
 
     def test_baseline_produces_mlflow_run(self, tmp_path: Path) -> None:
-        from inventory_lab.evaluation.monte_carlo import run_monte_carlo_evaluation
         from inventory_lab.tracking.mlflow_tracker import MLflowTracker
 
         config = _load_cpu_experiment()
@@ -697,7 +712,7 @@ class TestRunBaselineTracking:
             params={"seed": "42", "num_envs": "4"},
         )
 
-        result = run_monte_carlo_evaluation(config)
+        result = _run_ss_monte_carlo(config)
         tracker.log_summary(result.summary)
         tracker.end_run()
 
@@ -718,97 +733,8 @@ class TestArtifactPropagation:
     """Artifacts are propagated via ``tracker.log_artifact`` while
     local-disk persistence is unchanged."""
 
-    def test_ppo_checkpoint_calls_log_artifact(
-        self,
-        tmp_path: Path,
-        monkeypatch: pytest.MonkeyPatch,
-    ) -> None:
-        """``PPOTrainer.save_checkpoint`` propagates the saved file via the
-        tracker after the local write succeeds."""
-        from types import SimpleNamespace
-
-        from inventory_lab.training import ppo as ppo_module
-        from inventory_lab.training.ppo import PPOTrainer
-
-        # Stub torch.save (PPO state contains MagicMocks that won't pickle).
-        # We only need to confirm save_checkpoint invokes log_artifact after
-        # a successful local write.
-        saved: list[Path] = []
-
-        def fake_save(_obj: Any, path: Path) -> None:
-            Path(path).write_bytes(b"stub")
-            saved.append(Path(path))
-
-        monkeypatch.setattr(ppo_module.torch, "save", fake_save)
-
-        import torch as _torch
-
-        spy_tracker = _FakeTracker()
-        trainer = SimpleNamespace(
-            _tracker=spy_tracker,
-            _raw_policy=SimpleNamespace(
-                state_dict=lambda: {},
-                obs_dim=4,
-                action_dim=2,
-                log_std=_torch.zeros(2),
-            ),
-            optimizer=SimpleNamespace(state_dict=lambda: {}),
-            obs_normalizer=None,
-            reward_normalizer=None,
-            _generator=SimpleNamespace(get_state=lambda: b"rng"),
-            device=SimpleNamespace(type="cpu"),
-            config=SimpleNamespace(),
-        )
-
-        ckpt_path = tmp_path / "checkpoint_000001.pt"
-        PPOTrainer.save_checkpoint(trainer, ckpt_path, update_step=1, env_steps=10)
-
-        assert ckpt_path in saved, "local checkpoint must be written"
-        artifact_calls = [c for c in spy_tracker.calls if c[0] == "log_artifact"]
-        assert len(artifact_calls) == 1
-        assert artifact_calls[0][1][0] == ckpt_path
-
-    def test_ppo_checkpoint_without_tracker_still_saves(
-        self,
-        tmp_path: Path,
-        monkeypatch: pytest.MonkeyPatch,
-    ) -> None:
-        """Backward compatibility: trainer with ``tracker=None`` saves locally."""
-        from types import SimpleNamespace
-
-        from inventory_lab.training import ppo as ppo_module
-        from inventory_lab.training.ppo import PPOTrainer
-
-        saved: list[Path] = []
-
-        def fake_save(_obj: Any, path: Path) -> None:
-            Path(path).write_bytes(b"stub")
-            saved.append(Path(path))
-
-        monkeypatch.setattr(ppo_module.torch, "save", fake_save)
-
-        trainer = SimpleNamespace(
-            _tracker=None,
-            _raw_policy=SimpleNamespace(
-                state_dict=lambda: {},
-                obs_dim=4,
-                action_dim=2,
-            ),
-            optimizer=SimpleNamespace(state_dict=lambda: {}),
-            obs_normalizer=None,
-            reward_normalizer=None,
-            _generator=SimpleNamespace(get_state=lambda: b"rng"),
-            device=SimpleNamespace(type="cpu"),
-            config=SimpleNamespace(),
-        )
-
-        ckpt_path = tmp_path / "checkpoint_000001.pt"
-        PPOTrainer.save_checkpoint(trainer, ckpt_path, update_step=1, env_steps=10)
-        assert ckpt_path in saved
-
     def test_save_results_logs_summary_artifact(self, tmp_path: Path) -> None:
         """``save_results`` logs ``summary.json`` to the tracker after writing."""
-        from inventory_lab.evaluation.monte_carlo import run_monte_carlo_evaluation
         from inventory_lab.evaluation.reporting import save_results
 
         config = _load_cpu_experiment()
@@ -817,7 +743,7 @@ class TestArtifactPropagation:
         config.evaluation.num_episodes = 4
         config.evaluation.seeds = [42]
 
-        result = run_monte_carlo_evaluation(config)
+        result = _run_ss_monte_carlo(config)
 
         spy = _FakeTracker()
         run_dir = save_results(result, output_dir=tmp_path, tracker=spy)
@@ -831,7 +757,6 @@ class TestArtifactPropagation:
     def test_save_results_logs_manifest_artifact(self, tmp_path: Path) -> None:
         """``save_results`` logs ``manifest.json`` when a manifest is supplied."""
         from inventory_lab.evaluation.manifest import build_manifest
-        from inventory_lab.evaluation.monte_carlo import run_monte_carlo_evaluation
         from inventory_lab.evaluation.reporting import save_results
 
         config = _load_cpu_experiment()
@@ -840,7 +765,7 @@ class TestArtifactPropagation:
         config.evaluation.num_episodes = 4
         config.evaluation.seeds = [42]
 
-        result = run_monte_carlo_evaluation(config)
+        result = _run_ss_monte_carlo(config)
         manifest = build_manifest(config, run_type="baseline", device="cpu")
         manifest.finalize(wall_clock_seconds=result.wall_clock_seconds)
 
@@ -858,7 +783,6 @@ class TestArtifactPropagation:
 
     def test_save_results_without_tracker_still_writes(self, tmp_path: Path) -> None:
         """``save_results`` works without a tracker (default behavior)."""
-        from inventory_lab.evaluation.monte_carlo import run_monte_carlo_evaluation
         from inventory_lab.evaluation.reporting import save_results
 
         config = _load_cpu_experiment()
@@ -867,57 +791,16 @@ class TestArtifactPropagation:
         config.evaluation.num_episodes = 4
         config.evaluation.seeds = [42]
 
-        result = run_monte_carlo_evaluation(config)
+        result = _run_ss_monte_carlo(config)
         run_dir = save_results(result, output_dir=tmp_path)
         assert run_dir is not None
         assert (run_dir / "summary.json").exists()
-
-    def test_resolved_config_snapshot_writes_and_logs(self, tmp_path: Path) -> None:
-        """``_snapshot_resolved_config`` writes the snapshot next to the run
-        outputs and propagates it via the tracker."""
-        from inventory_lab.config.experiment import load_experiment
-        from inventory_lab.run import _snapshot_resolved_config
-
-        config = load_experiment(EXPERIMENT_YAML)
-        spy = _FakeTracker()
-
-        _snapshot_resolved_config(config, spy, tmp_path)  # type: ignore[arg-type]
-
-        snap = tmp_path / "resolved_config.json"
-        assert snap.exists()
-        artifact_paths = [c[1][0] for c in spy.calls if c[0] == "log_artifact"]
-        assert snap in artifact_paths
-
-        import json as _json
-
-        with open(snap) as f:
-            data = _json.load(f)
-        assert data["metadata"]["name"] == config.metadata.name
-
-    def test_resolved_config_snapshot_uses_temp_when_no_output_dir(
-        self,
-    ) -> None:
-        """When no ``output_dir`` is given, snapshot is logged via temp file
-        and cleaned up afterwards."""
-        from inventory_lab.config.experiment import load_experiment
-        from inventory_lab.run import _snapshot_resolved_config
-
-        config = load_experiment(EXPERIMENT_YAML)
-        spy = _FakeTracker()
-
-        _snapshot_resolved_config(config, spy, None)  # type: ignore[arg-type]
-
-        artifact_paths = [c[1][0] for c in spy.calls if c[0] == "log_artifact"]
-        assert len(artifact_paths) == 1
-        # Temp file should be cleaned up after the call.
-        assert not Path(artifact_paths[0]).exists()
 
 
 class TestReportingLogToTensorboard:
     """reporting.log_to_tensorboard uses TensorBoardTracker internally."""
 
     def test_log_to_tensorboard_creates_events(self, tmp_path: Path) -> None:
-        from inventory_lab.evaluation.monte_carlo import run_monte_carlo_evaluation
         from inventory_lab.evaluation.reporting import log_to_tensorboard
 
         config = _load_cpu_experiment()
@@ -926,7 +809,7 @@ class TestReportingLogToTensorboard:
         config.evaluation.num_episodes = 4
         config.evaluation.seeds = [42]
 
-        result = run_monte_carlo_evaluation(config)
+        result = _run_ss_monte_carlo(config)
 
         tb_dir = tmp_path / "tb_reporting"
         log_to_tensorboard(result, log_dir=tb_dir)
@@ -941,122 +824,7 @@ class TestReportingLogToTensorboard:
 
 
 class TestModelRegistry:
-    """``mlflow.pytorch.log_model`` is invoked from PPO checkpoint saves;
-    ``run_register_policy`` promotes a run's logged model into the registry;
-    ``run_evaluate(model_uri=...)`` loads policies from registry URIs without
-    losing the local-checkpoint code path."""
-
-    def test_ppo_checkpoint_calls_log_model(
-        self,
-        tmp_path: Path,
-        monkeypatch: pytest.MonkeyPatch,
-    ) -> None:
-        """``save_checkpoint`` propagates the policy via ``log_model`` after
-        the local write succeeds, in addition to the raw checkpoint
-        ``log_artifact``."""
-        from types import SimpleNamespace
-
-        import torch
-
-        from inventory_lab.training import ppo as ppo_module
-        from inventory_lab.training.ppo import PPOTrainer
-
-        saved: list[Path] = []
-
-        def fake_save(_obj: Any, path: Path) -> None:
-            Path(path).write_bytes(b"stub")
-            saved.append(Path(path))
-
-        monkeypatch.setattr(ppo_module.torch, "save", fake_save)
-
-        spy = _FakeTracker()
-        raw_policy = SimpleNamespace(
-            state_dict=lambda: {},
-            obs_dim=4,
-            action_dim=2,
-            log_std=torch.zeros(2),
-        )
-        trainer = SimpleNamespace(
-            _tracker=spy,
-            _raw_policy=raw_policy,
-            optimizer=SimpleNamespace(state_dict=lambda: {}),
-            obs_normalizer=None,
-            reward_normalizer=None,
-            _generator=SimpleNamespace(get_state=lambda: b"rng"),
-            device=SimpleNamespace(type="cpu"),
-            config=SimpleNamespace(),
-        )
-
-        ckpt_path = tmp_path / "checkpoint_000001.pt"
-        PPOTrainer.save_checkpoint(trainer, ckpt_path, update_step=1, env_steps=10)
-
-        assert ckpt_path in saved
-        artifact_calls = [c for c in spy.calls if c[0] == "log_artifact"]
-        model_calls = [c for c in spy.calls if c[0] == "log_model"]
-        assert len(artifact_calls) == 1, "raw checkpoint must still be logged"
-        assert len(model_calls) == 1, "log_model must be called once per save"
-        assert model_calls[0][1][0] is raw_policy
-        assert model_calls[0][2]["artifact_path"] == "policy"
-        extra = model_calls[0][2]["extra_state"]
-        assert extra["obs_dim"] == 4
-        assert extra["action_dim"] == 2
-
-    def test_ppo_checkpoint_log_model_includes_obs_normalizer(
-        self,
-        tmp_path: Path,
-        monkeypatch: pytest.MonkeyPatch,
-    ) -> None:
-        """When ``obs_normalizer`` is active, its state is attached to
-        ``log_model`` via ``extra_state`` so registry consumers can match
-        training-time normalization."""
-        from types import SimpleNamespace
-
-        import torch
-
-        from inventory_lab.training import ppo as ppo_module
-        from inventory_lab.training.ppo import PPOTrainer
-
-        monkeypatch.setattr(
-            ppo_module.torch,
-            "save",
-            lambda _o, p: Path(p).write_bytes(b"stub"),
-        )
-
-        spy = _FakeTracker()
-        raw_policy = SimpleNamespace(
-            state_dict=lambda: {},
-            obs_dim=4,
-            action_dim=2,
-            log_std=torch.zeros(2),
-        )
-        obs_norm = SimpleNamespace(
-            mean=torch.zeros(4),
-            var=torch.ones(4),
-            count=torch.tensor(10.0),
-        )
-        trainer = SimpleNamespace(
-            _tracker=spy,
-            _raw_policy=raw_policy,
-            optimizer=SimpleNamespace(state_dict=lambda: {}),
-            obs_normalizer=obs_norm,
-            reward_normalizer=None,
-            _generator=SimpleNamespace(get_state=lambda: b"rng"),
-            device=SimpleNamespace(type="cpu"),
-            config=SimpleNamespace(),
-        )
-
-        PPOTrainer.save_checkpoint(
-            trainer,
-            tmp_path / "ckpt.pt",
-            update_step=1,
-            env_steps=10,
-        )
-
-        model_calls = [c for c in spy.calls if c[0] == "log_model"]
-        extra = model_calls[0][2]["extra_state"]
-        assert "obs_normalizer" in extra
-        assert torch.equal(extra["obs_normalizer"]["mean"], torch.zeros(4))
-        assert torch.equal(extra["obs_normalizer"]["var"], torch.ones(4))
+    """``mlflow.pytorch.log_model`` tracker integration."""
 
     def test_mlflow_log_model_invokes_pytorch_log_model(self) -> None:
         """``MLflowTracker.log_model`` forwards to ``mlflow.pytorch.log_model``
@@ -1180,126 +948,13 @@ class TestModelRegistry:
         )
         assert "obs_normalizer" in loaded
 
-    def test_run_register_policy_promotes_to_stage(
-        self,
-        monkeypatch: pytest.MonkeyPatch,
-    ) -> None:
-        """``run_register_policy`` calls ``mlflow.register_model`` and
-        transitions the resulting version into the requested stage."""
-        import sys
-
-        from inventory_lab import run as run_mod
-
-        mock_mlflow = MagicMock()
-        mock_mlflow.register_model.return_value = MagicMock(version="3")
-        mock_client = MagicMock()
-        mock_client.get_run.return_value = MagicMock(
-            data=MagicMock(
-                params={
-                    "experiment_name": "ts1_train",
-                    "algorithm": "ppo",
-                    "policy_family": "mlp",
-                }
-            )
-        )
-        mock_tracking = MagicMock(MlflowClient=MagicMock(return_value=mock_client))
-        monkeypatch.setitem(sys.modules, "mlflow", mock_mlflow)
-        monkeypatch.setitem(sys.modules, "mlflow.tracking", mock_tracking)
-
-        info = run_mod.run_register_policy("run-abc")
-
-        assert info["name"] == "ts1_train-ppo-mlp"
-        assert info["version"] == "3"
-        assert info["stage"] == "Staging"
-        mock_mlflow.register_model.assert_called_once_with(
-            model_uri="runs:/run-abc/policy",
-            name="ts1_train-ppo-mlp",
-        )
-        mock_client.transition_model_version_stage.assert_called_once_with(
-            name="ts1_train-ppo-mlp",
-            version="3",
-            stage="Staging",
-            archive_existing_versions=False,
-        )
-
-    def test_run_register_policy_explicit_name_overrides_default(
-        self,
-        monkeypatch: pytest.MonkeyPatch,
-    ) -> None:
-        """``--name`` overrides the params-derived default."""
-        import sys
-
-        from inventory_lab import run as run_mod
-
-        mock_mlflow = MagicMock()
-        mock_mlflow.register_model.return_value = MagicMock(version="1")
-        mock_client = MagicMock()
-        mock_client.get_run.return_value = MagicMock(
-            data=MagicMock(params={"experiment_name": "x", "algorithm": "y"}),
-        )
-        mock_tracking = MagicMock(MlflowClient=MagicMock(return_value=mock_client))
-        monkeypatch.setitem(sys.modules, "mlflow", mock_mlflow)
-        monkeypatch.setitem(sys.modules, "mlflow.tracking", mock_tracking)
-
-        info = run_mod.run_register_policy(
-            "run-1",
-            name="custom-name",
-            stage="Production",
-        )
-
-        assert info["name"] == "custom-name"
-        mock_mlflow.register_model.assert_called_once_with(
-            model_uri="runs:/run-1/policy",
-            name="custom-name",
-        )
-        mock_client.transition_model_version_stage.assert_called_once()
-        assert mock_client.transition_model_version_stage.call_args.kwargs["stage"] == "Production"
-
-    def test_default_registry_name_combines_run_params(self) -> None:
-        from inventory_lab.run import _default_registry_name
-
-        assert (
-            _default_registry_name(
-                {"experiment_name": "exp", "algorithm": "ppo", "policy_family": "mlp"}
-            )
-            == "exp-ppo-mlp"
-        )
-
-    def test_default_registry_name_falls_back_to_subset(self) -> None:
-        from inventory_lab.run import _default_registry_name
-
-        assert _default_registry_name({"experiment_name": "exp", "algorithm": "ppo"}) == "exp-ppo"
-
-    def test_default_registry_name_requires_at_least_one_param(self) -> None:
-        from inventory_lab.run import _default_registry_name
-
-        with pytest.raises(ValueError, match="Cannot derive registry name"):
-            _default_registry_name({"unrelated": "x"})
-
-    def test_run_evaluate_rejects_both_checkpoint_and_model_uri(
-        self,
-        tmp_path: Path,
-    ) -> None:
-        """``run_evaluate`` refuses ambiguous policy sources."""
-        from inventory_lab.run import run_evaluate
-
-        with pytest.raises(ValueError, match="not both"):
-            run_evaluate(
-                EXPERIMENT_YAML,
-                checkpoint=tmp_path / "ckpt.pt",
-                model_uri="models:/x/Production",
-            )
-
-
 # ---------------------------------------------------------------------------
 # Sweeps and nested runs
 # ---------------------------------------------------------------------------
 
 
-class TestSweepNestedRuns:
-    """Ray Tune sweeps emit one parent MLflow run plus N child
-    trial runs (linked via the ``mlflow.parentRunId`` tag) while each
-    trial keeps writing its own TensorBoard event file."""
+class TestNestedRunTags:
+    """Trackers accept nested-run tags without requiring sweep orchestration."""
 
     def test_tensorboard_start_run_accepts_tags(self, tmp_path: Path) -> None:
         """TB tracker accepts the ``tags`` kwarg for protocol compatibility
@@ -1376,204 +1031,3 @@ class TestSweepNestedRuns:
             assert tracker.active_run_id is None
         finally:
             mod.mlflow = orig
-
-    def test_start_parent_sweep_run_captures_run_id(
-        self,
-        monkeypatch: pytest.MonkeyPatch,
-    ) -> None:
-        """``_start_parent_sweep_run`` returns the MLflow parent run id
-        from the constructed tracker and starts a parent run with sweep
-        params + ``sweep=parent`` tag."""
-        from inventory_lab.config.tuning import (
-            SchedulerConfig,
-            SearchDimension,
-            TuningConfig,
-        )
-        from inventory_lab.tuning import sweep as sweep_mod
-
-        captured: dict[str, Any] = {}
-
-        class _FakeMLflowBackend:
-            active_run_id = "parent-id-99"
-
-        class _FakeTrackerObj:
-            def __init__(self) -> None:
-                self.trackers = [_FakeMLflowBackend()]
-
-            def start_run(self, **kw: Any) -> None:
-                captured["start"] = kw
-
-            def log_metrics(self, *_a: Any, **_kw: Any) -> None: ...
-            def log_artifact(self, *_a: Any, **_kw: Any) -> None: ...
-            def end_run(self) -> None: ...
-
-        monkeypatch.setattr(
-            sweep_mod,
-            "create_tracker",
-            lambda _cfg: _FakeTrackerObj(),
-            raising=False,
-        )
-        # ``create_tracker`` is imported inside the helper, so patch the
-        # source module too.
-        from inventory_lab.tracking import tracker as tracker_mod
-
-        monkeypatch.setattr(tracker_mod, "create_tracker", lambda _cfg: _FakeTrackerObj())
-
-        tuning_cfg = TuningConfig(
-            experiment_yaml="exp.yaml",
-            search_space={
-                "training.optimizer.lr": SearchDimension(
-                    type="loguniform",
-                    low=1e-5,
-                    high=1e-2,
-                ),
-            },
-            scheduler=SchedulerConfig(name="asha", max_t=20, grace_period=2),
-            num_samples=4,
-            metric="eval_mean_reward",
-            mode="max",
-        )
-
-        from types import SimpleNamespace
-
-        base_cfg = SimpleNamespace(tracking=SimpleNamespace())
-        tracker, parent_id = sweep_mod._start_parent_sweep_run(
-            base_config=base_cfg,
-            tuning_config=tuning_cfg,
-            sweep_name="my-sweep",
-        )
-        assert parent_id == "parent-id-99"
-        assert tracker is not None
-        assert captured["start"]["run_name"] == "my-sweep"
-        assert captured["start"]["tags"]["sweep"] == "parent"
-        params = captured["start"]["params"]
-        assert params["sweep.num_samples"] == 4
-        assert params["sweep.scheduler"] == "asha"
-        assert "training.optimizer.lr" in params["sweep.search_space_keys"]
-
-    def test_start_parent_sweep_run_soft_falls_back(
-        self,
-        monkeypatch: pytest.MonkeyPatch,
-    ) -> None:
-        """A failure constructing the parent tracker degrades to
-        ``(None, None)`` so a misconfigured tracker can never abort a sweep."""
-        from types import SimpleNamespace
-
-        from inventory_lab.config.tuning import SearchDimension, TuningConfig
-        from inventory_lab.tracking import tracker as tracker_mod
-        from inventory_lab.tuning import sweep as sweep_mod
-
-        def _boom(_cfg: Any) -> Any:
-            raise RuntimeError("simulated tracker failure")
-
-        monkeypatch.setattr(tracker_mod, "create_tracker", _boom)
-
-        tuning_cfg = TuningConfig(
-            experiment_yaml="e.yaml",
-            search_space={
-                "x": SearchDimension(type="uniform", low=0.0, high=1.0),
-            },
-        )
-        tracker, parent_id = sweep_mod._start_parent_sweep_run(
-            base_config=SimpleNamespace(tracking=SimpleNamespace()),
-            tuning_config=tuning_cfg,
-            sweep_name="s",
-        )
-        assert tracker is None
-        assert parent_id is None
-
-    def test_end_parent_sweep_run_logs_summary_and_artifact(
-        self,
-        tmp_path: Path,
-    ) -> None:
-        from inventory_lab.tuning import sweep as sweep_mod
-
-        spy = _FakeTracker()
-        artifact = tmp_path / "best_config.json"
-        artifact.write_text("{}")
-        sweep_mod._end_parent_sweep_run(
-            spy,
-            summary={"best_metric": 1.5, "num_trials": 4.0},
-            best_config_path=artifact,
-        )
-        names = [c[0] for c in spy.calls]
-        assert "log_metrics" in names
-        assert "log_artifact" in names
-        assert names[-1] == "end_run"
-
-    def test_end_parent_sweep_run_handles_none_tracker(self) -> None:
-        from inventory_lab.tuning import sweep as sweep_mod
-
-        sweep_mod._end_parent_sweep_run(
-            None,
-            summary={"x": 1.0},
-            best_config_path=None,
-        )
-
-    def test_trial_start_kwargs_include_parent_tag_and_nested_log_dir(
-        self,
-    ) -> None:
-        """A trial that received ``_mlflow_parent_run_id`` must surface it
-        as the ``mlflow.parentRunId`` tag, and its TensorBoard ``log_dir``
-        must nest under ``<base>/<sweep_name>/<trial_name>/`` so all N
-        trials in a sweep are browsable under one ``tensorboard --logdir
-        runs/<sweep>/`` invocation."""
-        from inventory_lab.tuning.trainable import _build_trial_start_kwargs
-
-        tracking = TrackingConfig(
-            tensorboard=TensorBoardConfig(enabled=True, log_dir="runs"),
-            mlflow=MLflowConfig(enabled=True),
-        )
-        kw = _build_trial_start_kwargs(
-            trial_name="trainable_abc",
-            hp_overrides={"training.optimizer.lr": 1e-4},
-            sweep_name="my-sweep",
-            mlflow_parent_run_id="parent-xyz",
-            tracking_config=tracking,
-        )
-        assert kw["run_name"] == "sweep_trainable_abc"
-        assert kw["log_dir"] == str(Path("runs") / "my-sweep" / "trainable_abc")
-        tags = kw["tags"]
-        assert tags["mlflow.parentRunId"] == "parent-xyz"
-        assert tags["sweep"] == "child"
-        assert tags["sweep.name"] == "my-sweep"
-        assert tags["trial_name"] == "trainable_abc"
-        assert kw["params"]["training.optimizer.lr"] == "0.0001"
-        assert kw["params"]["trial_name"] == "trainable_abc"
-
-    def test_trial_start_kwargs_omit_parent_tag_when_no_mlflow(self) -> None:
-        """Non-sweep / TensorBoard-only callers must not receive a
-        ``mlflow.parentRunId`` tag (no parent to link to)."""
-        from inventory_lab.tuning.trainable import _build_trial_start_kwargs
-
-        tracking = TrackingConfig(
-            tensorboard=TensorBoardConfig(enabled=True),
-            mlflow=MLflowConfig(enabled=False),
-        )
-        kw = _build_trial_start_kwargs(
-            trial_name="t0",
-            hp_overrides={},
-            sweep_name=None,
-            mlflow_parent_run_id=None,
-            tracking_config=tracking,
-        )
-        assert kw["log_dir"] is None
-        assert "mlflow.parentRunId" not in kw["tags"]
-        assert "sweep" not in kw["tags"]
-
-    def test_trial_start_kwargs_skip_log_dir_when_tb_disabled(self) -> None:
-        from inventory_lab.tuning.trainable import _build_trial_start_kwargs
-
-        tracking = TrackingConfig(
-            tensorboard=TensorBoardConfig(enabled=False),
-            mlflow=MLflowConfig(enabled=True),
-        )
-        kw = _build_trial_start_kwargs(
-            trial_name="t0",
-            hp_overrides={},
-            sweep_name="my-sweep",
-            mlflow_parent_run_id="p",
-            tracking_config=tracking,
-        )
-        assert kw["log_dir"] is None
-        assert kw["tags"]["mlflow.parentRunId"] == "p"

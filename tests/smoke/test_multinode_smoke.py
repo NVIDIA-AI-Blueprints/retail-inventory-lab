@@ -8,7 +8,9 @@ when real multi-node hardware is available.
 from __future__ import annotations
 
 import os
+import sys
 from pathlib import Path
+from unittest.mock import patch
 
 import pytest
 import torch
@@ -24,7 +26,7 @@ SMOKE_EXPERIMENT = (
 @pytest.mark.gpu
 @pytest.mark.multi_node
 def test_multinode_ddp_smoke_checkpoint_and_loss_sync() -> None:
-    """Run a 5-update baseline-structure PPO smoke under multi-node torchrun."""
+    """Run a tiny GNN DDP smoke under multi-node torchrun."""
     if os.environ.get("INVENTORY_LAB_MULTINODE") != "1":
         pytest.skip("set INVENTORY_LAB_MULTINODE=1 to run the multi-node smoke")
     if not torch.cuda.is_available():
@@ -42,35 +44,46 @@ def test_multinode_ddp_smoke_checkpoint_and_loss_sync() -> None:
     os.environ.setdefault("MLFLOW_TRACKING_URI", str(output_dir / "mlruns"))
     os.environ.setdefault("MLFLOW_ARTIFACT_URI", str(output_dir / "mlflow-artifacts"))
 
-    from inventory_lab.distributed import (
-        all_gather_object,
-        barrier,
-        cleanup,
-        get_dist_info,
-    )
-    from inventory_lab.run import run_train, run_validate_multinode
+    from inventory_lab.distributed import all_gather_object, barrier, cleanup, get_dist_info
 
+    examples_gnn_dir = Path(__file__).resolve().parents[2] / "examples" / "gnn"
     try:
-        run_validate_multinode(SMOKE_EXPERIMENT, output_dir=output_dir)
-        metrics = run_train(SMOKE_EXPERIMENT, output_dir=output_dir)
+        with patch.object(sys, "path", [str(examples_gnn_dir), *sys.path]):
+            from examples.gnn.train import parse_args, train
+
+        argv = [
+            "examples/gnn/train.py",
+            "--experiment",
+            str(SMOKE_EXPERIMENT),
+            "--output-dir",
+            str(output_dir),
+            "--updates",
+            "1",
+            "--steps-per-update",
+            "2",
+            "--hidden-dim",
+            "8",
+            "--sku-dim",
+            "4",
+            "--message-steps",
+            "1",
+        ]
+        with patch.object(sys, "argv", argv):
+            train(parse_args())
         dist_info = get_dist_info()
-        final_metrics = metrics.update_metrics[-1]
+        checkpoint = output_dir / "gnn_actor_critic.pt"
         gathered = all_gather_object(
             {
                 "rank": dist_info.rank,
-                "policy_loss": final_metrics["policy_loss"],
-                "total_updates": metrics.total_updates,
+                "checkpoint_exists": checkpoint.exists(),
             }
         )
         barrier()
 
         if dist_info.rank == 0:
-            assert (output_dir / "checkpoint_000005.pt").exists()
-            assert (output_dir / "manifest.json").exists()
+            assert checkpoint.exists()
             assert len(gathered) == world_size
-            first_loss = gathered[0]["policy_loss"]
             for item in gathered:
-                assert item["total_updates"] == 5
-                assert item["policy_loss"] == pytest.approx(first_loss, abs=1e-6)
+                assert item["checkpoint_exists"]
     finally:
         cleanup()

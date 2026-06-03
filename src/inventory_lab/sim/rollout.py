@@ -34,7 +34,7 @@ class Policy(Protocol):
     """Minimal interface for policies consumed by the rollout runner.
 
     Any callable ``(SimState) -> Tensor`` with shape ``(B, |F|)`` satisfies
-    this protocol.  Both :class:`SSPolicy` and future NN policies work.
+    this protocol.  Example policies and learned policies both work.
     """
 
     def __call__(self, state: SimState) -> Tensor: ...

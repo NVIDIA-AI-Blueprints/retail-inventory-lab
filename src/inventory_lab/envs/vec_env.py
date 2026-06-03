@@ -8,11 +8,15 @@ Observation: flat feature vector built by envs.observations.build_obs().
 Action: continuous non-negative shipment quantities, shape (B, |F|),
 decoded by envs.actions.decode_actions().
 
-All tensors stay on the device specified at construction time.
+The vector env is torch-native so large batched rollouts can stay on the device
+specified at construction time. In the usual GPU training path, simulator state,
+observations, policy actions, rewards, costs, and KPIs can flow
+GPU -> policy -> GPU sim step without per-step CPU/GPU copies.
 """
 
 from __future__ import annotations
 
+from pathlib import Path
 from typing import Any, ClassVar
 
 import gymnasium as gym
@@ -89,6 +93,8 @@ class InventoryVecEnv(gym.Env):  # type: ignore[type-arg]
         action_scale: float = 30.0,
         action_round_to_int: bool = True,
         initial_inventory_fn: Any | None = None,
+        experiment: Any | None = None,
+        experiment_path: Path | None = None,
     ) -> None:
         super().__init__()
 
@@ -107,6 +113,8 @@ class InventoryVecEnv(gym.Env):  # type: ignore[type-arg]
         self._action_method = action_method
         self._action_scale = action_scale
         self._action_round_to_int = action_round_to_int
+        self._experiment = experiment
+        self._experiment_path = experiment_path
 
         # RNG
         self._generator = torch.Generator(device=self._device)
@@ -122,12 +130,26 @@ class InventoryVecEnv(gym.Env):  # type: ignore[type-arg]
             shape=(num_envs, od),
             dtype=np.float32,
         )
+        self.single_observation_space = gym.spaces.Box(
+            low=-np.inf,
+            high=np.inf,
+            shape=(od,),
+            dtype=np.float32,
+        )
         self.action_space = gym.spaces.Box(
             low=0.0,
             high=np.inf,
             shape=(num_envs, F),
             dtype=np.float32,
         )
+        self.single_action_space = gym.spaces.Box(
+            low=0.0,
+            high=np.inf,
+            shape=(F,),
+            dtype=np.float32,
+        )
+        self.observation_dim = od
+        self.num_actions = F
 
         # Lazily initialised state and scratch buffers (created on first reset)
         self._state: SimState | None = None
@@ -145,6 +167,42 @@ class InventoryVecEnv(gym.Env):  # type: ignore[type-arg]
     @property
     def num_envs(self) -> int:
         return self._num_envs
+
+    @property
+    def episode_length(self) -> int:
+        return self._episode_length
+
+    @property
+    def graph(self) -> CompiledGraph:
+        return self._graph
+
+    @property
+    def experiment(self) -> Any | None:
+        return self._experiment
+
+    @property
+    def experiment_path(self) -> Path | None:
+        return self._experiment_path
+
+    @property
+    def device(self) -> torch.device:
+        return self._device
+
+    @property
+    def obs_config(self) -> ObservationConfig:
+        return self._obs_config
+
+    @property
+    def action_method(self) -> NonNegativityMethod:
+        return self._action_method
+
+    @property
+    def action_scale(self) -> float:
+        return self._action_scale
+
+    @property
+    def action_round_to_int(self) -> bool:
+        return self._action_round_to_int
 
     @property
     def state(self) -> SimState:
@@ -224,8 +282,8 @@ class InventoryVecEnv(gym.Env):  # type: ignore[type-arg]
         info = self._build_info()
         return obs, info
 
-    def step(  # type: ignore[override]
-        self, action: Tensor
+    def step(
+        self, action: Tensor | np.ndarray
     ) -> tuple[Tensor, Tensor, Tensor, Tensor, dict[str, Any]]:
         """Execute one step across all environments.
 
@@ -251,6 +309,11 @@ class InventoryVecEnv(gym.Env):  # type: ignore[type-arg]
         """
         assert not self._needs_reset, "Call reset() before step()"
         assert self._state is not None
+
+        if isinstance(action, Tensor):
+            action = action.to(device=self._device, dtype=torch.float32)
+        else:
+            action = torch.as_tensor(action, dtype=torch.float32, device=self._device)
 
         expected_shape = (self._num_envs, self._graph.num_actions)
         if tuple(action.shape) != expected_shape:
@@ -316,6 +379,15 @@ class InventoryVecEnv(gym.Env):  # type: ignore[type-arg]
             self._steps_since_reset = 0
         return obs, reward, terminated, truncated, info
 
+    def close(self) -> None:
+        """Release references to simulator tensors."""
+        self._state = None
+        self._buffers = None
+        self._pipe_buffer = None
+        self._mask_buffer = None
+        self._truncated = None
+        self._needs_reset = True
+
     # ------------------------------------------------------------------
     # Info construction
     # ------------------------------------------------------------------
@@ -343,4 +415,7 @@ class InventoryVecEnv(gym.Env):  # type: ignore[type-arg]
         return info
 
 
-__all__ = ["InventoryVecEnv", "obs_dim"]
+InventoryVectorEnv = InventoryVecEnv
+
+
+__all__ = ["InventoryVecEnv", "InventoryVectorEnv", "obs_dim"]

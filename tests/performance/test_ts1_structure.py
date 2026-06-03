@@ -15,12 +15,12 @@ from pathlib import Path
 import pytest
 import torch
 import yaml
+from examples.ss.policy import SSPolicy
 
 from inventory_lab.config.cost import CostConfig
 from inventory_lab.config.demand import DemandConfig
 from inventory_lab.config.lead_time import LeadTimeConfig
 from inventory_lab.config.policy import SSPolicyConfig
-from inventory_lab.discovery.evaluator import load_discovery_config
 from inventory_lab.graph.compiler import compile_graph
 from inventory_lab.graph.types import (
     NODE_TYPE_DC,
@@ -28,7 +28,6 @@ from inventory_lab.graph.types import (
     NODE_TYPE_SUPPLIER,
     NODE_TYPE_WAREHOUSE,
 )
-from inventory_lab.policies.ss_policy import SSPolicy
 from inventory_lab.sim.costs import CostModule
 from inventory_lab.sim.demand import DemandSampler
 from inventory_lab.sim.lead_time import LeadTimeModule
@@ -296,19 +295,6 @@ class TestConfigLoading:
         for idx in dc_indices:
             # At least some SKUs at DC should have nonzero holding cost
             assert cost_module.holding_costs[idx].max().item() > 0
-
-    def test_discovery_ts1_readiness_is_human_accepted_for_ranking_claims(self):
-        config = load_discovery_config(CONFIGS_DIR / "discovery" / "baseline.yaml")
-        readiness = config.ts1_readiness
-
-        assert readiness.claim_mode == "representation_ranking"
-        assert readiness.baseline_calibration_ready is True
-        assert readiness.observation_feature_ready is True
-        assert readiness.candidate_visible_state_ready is True
-        assert readiness.validation_tests_passed is True
-        assert any(
-            "tests/performance/test_ts1_structure.py" in item for item in readiness.validation_tests
-        )
 
 
 # ---------------------------------------------------------------------------

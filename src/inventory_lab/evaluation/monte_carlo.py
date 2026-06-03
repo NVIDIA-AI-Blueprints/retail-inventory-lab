@@ -7,7 +7,7 @@ a structured result object.
 Usage::
 
     from inventory_lab.evaluation.monte_carlo import run_monte_carlo_evaluation
-    result = run_monte_carlo_evaluation(experiment_config)
+    result = run_monte_carlo_evaluation(experiment_config, policy=policy)
 
 MDP element: objective function (evaluation/reporting side).
 """
@@ -94,7 +94,7 @@ class EpisodeSpec:
 
 def run_monte_carlo_evaluation(
     experiment_config: ExperimentConfig,
-    policy: Any | None = None,
+    policy: Any,
     store_trajectories: bool = False,
     graph: CompiledGraph | None = None,
     device: str | None = None,
@@ -110,9 +110,7 @@ def run_monte_carlo_evaluation(
     experiment_config:
         Fully resolved experiment config.
     policy:
-        A callable satisfying ``Policy(SimState) -> Tensor``.  When
-        ``None``, an :class:`~inventory_lab.policies.ss_policy.SSPolicy`
-        is constructed from ``experiment_config.policy``.
+        A callable satisfying ``Policy(SimState) -> Tensor``.
     store_trajectories:
         Whether to store per-step trajectory snapshots in rollout results.
     graph:
@@ -174,8 +172,8 @@ def run_monte_carlo_evaluation(
 
             device = resolve_device(device)
 
-        # Compile graph and apply capacity constraints (X1/X2) so that
-        # direct API callers get the same semantics as run_evaluate().
+        # Compile graph and apply capacity constraints (X1/X2) so direct API
+        # callers get the same semantics as the example evaluation scripts.
         graph = compile_graph(experiment_config.network, device=device)
 
         sup = experiment_config.simulator.supplier_model
@@ -194,10 +192,6 @@ def run_monte_carlo_evaluation(
     cost_module = CostModule(experiment_config.cost, graph, device=device)
     demand_sampler = DemandSampler(experiment_config.demand, graph, device=device)
     lead_time_module = LeadTimeModule(experiment_config.lead_time, graph, device=device)
-    if policy is None:
-        from inventory_lab.policies.ss_policy import SSPolicy
-
-        policy = SSPolicy(experiment_config.policy, graph)
 
     # Initial inventory function
     initial_inv_fn = build_initial_inventory_fn(
@@ -450,7 +444,7 @@ def _build_graph_view_metadata(
     graph: CompiledGraph,
     experiment_config: ExperimentConfig,
 ) -> dict[str, Any]:
-    """Build graph-view metadata for dashboard network visualization."""
+    """Build graph-view metadata for evaluation artifacts."""
     # --- Node records ---
     node_records: list[dict[str, Any]] = []
     for i in range(graph.num_nodes):
@@ -635,9 +629,9 @@ def episode_records_from_kpi_batch_row(
     master_seed: int,
     graph: CompiledGraph,
 ) -> tuple[dict[str, float], list[dict[str, Any]]]:
-    """Convert one row of batched terminal KPIs into flat + node-SKU dashboard records.
+    """Convert one row of batched terminal KPIs into flat + node-SKU records.
 
-    Used by neural-policy evaluation (:func:`~inventory_lab.run.run_evaluate`) where
+    Used by neural-policy evaluation paths where
     :class:`~inventory_lab.envs.vec_env.InventoryVecEnv` returns batched
     ``info["kpis"]`` for all finished environments in a step.
     """

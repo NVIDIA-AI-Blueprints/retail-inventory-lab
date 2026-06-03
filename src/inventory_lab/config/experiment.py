@@ -73,8 +73,8 @@ class ExperimentConfig(BaseModel):
 
     The ``compute`` field is the single authoritative source for the
     execution device. ``load_experiment`` resolves any
-    ``device_source: experiment_compute`` sentinels in the simulator and
-    discovery gate sub-configs against ``compute.device`` so downstream code
+    ``device_source: experiment_compute`` sentinels in simulator
+    sub-configs against ``compute.device`` so downstream code
     always reads a literal device string.
     """
 
@@ -131,7 +131,7 @@ def load_experiment(
     The ``compute`` field is required and points at a ``ComputeConfig`` YAML
     (default: ``configs/runtime/compute.yaml``). Its ``device`` value is
     substituted into any ``device_source: experiment_compute`` sentinel in the
-    simulator or discovery gate sub-configs before validation.
+    simulator sub-configs before validation.
 
     Args:
         path: Path to the experiment YAML file.

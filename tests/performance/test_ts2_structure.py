@@ -9,7 +9,6 @@ Covers the M6 acceptance criteria from PLAN.md:
   the compiled graph.
 - (s,S) baseline batched rollout completes on a single GPU at smoke
   num_envs.
-- 10-update PPO regression preserves the original M6 smoke acceptance.
 
 The tests intentionally exercise the full ts2 dimensions so any future
 graph-compiler / config-loader regression breaks here. They run on CPU
@@ -24,14 +23,12 @@ from pathlib import Path
 import pytest
 import torch
 import yaml
+from examples.ss.policy import SSPolicy
 
 from inventory_lab.config.cost import CostConfig
 from inventory_lab.config.demand import DemandConfig
 from inventory_lab.config.lead_time import LeadTimeConfig
 from inventory_lab.config.policy import SSPolicyConfig
-from inventory_lab.envs.actions import NonNegativityMethod
-from inventory_lab.envs.observations import ObservationConfig, compute_obs_dim
-from inventory_lab.envs.vec_env import InventoryVecEnv
 from inventory_lab.graph.compiler import compile_graph
 from inventory_lab.graph.types import (
     NODE_TYPE_DC,
@@ -39,13 +36,10 @@ from inventory_lab.graph.types import (
     NODE_TYPE_SUPPLIER,
     NODE_TYPE_WAREHOUSE,
 )
-from inventory_lab.policies.mlp_policy import MLPPolicy
-from inventory_lab.policies.ss_policy import SSPolicy
 from inventory_lab.sim.costs import CostModule
 from inventory_lab.sim.demand import DemandSampler
 from inventory_lab.sim.lead_time import LeadTimeModule
 from inventory_lab.sim.rollout import RolloutResult, run_rollout
-from inventory_lab.training.ppo import PPOConfig, PPOTrainer
 
 # NOTE: Smoke marker is applied per-class so heavy classes are not promoted
 # into ``pytest -m smoke``. Smoke selection covers structure, config loading,
@@ -304,77 +298,6 @@ class TestRolloutSmoke:
             cost_by_comp = ep_kpis["cost_by_component"]
             assert cost_by_comp.shape[-1] == 5
             assert torch.isfinite(cost_by_comp).all()
-
-
-# ---------------------------------------------------------------------------
-# 10-update PPO regression — M6 acceptance
-# ---------------------------------------------------------------------------
-
-
-@pytest.mark.slow
-@pytest.mark.regression
-class TestPPORegression:
-    """A short PPO training cycle completes on the ts2 scaled network.
-
-    PLAN.md M6 acceptance: "10-update PPO smoke completes on single GPU at
-    smoke num_envs." We run 10 updates at SMOKE_B / SMOKE_T to exercise
-    the full collect/update path under ts2's 89,601-dim observations and
-    7,740-dim action space. Now that M6 is complete, keep this heavier
-    acceptance check in regression/full validation instead of the frequent
-    smoke lane.
-    """
-
-    def test_ten_update_training_regression(
-        self, graph, cost_module, demand_sampler, lead_time_module
-    ):
-        device = str(_dev(graph))
-        env = InventoryVecEnv(
-            num_envs=SMOKE_B,
-            episode_length=SMOKE_T,
-            graph=graph,
-            cost_module=cost_module,
-            demand_sampler=demand_sampler,
-            lead_time_module=lead_time_module,
-            device=device,
-            seed=42,
-            action_method=NonNegativityMethod.SOFTPLUS,
-            action_scale=30.0,
-            action_round_to_int=True,
-        )
-        obs_dim_val = compute_obs_dim(graph, ObservationConfig(episode_length=SMOKE_T))
-        action_dim = graph.num_actions
-        # Small hidden sizes — smoke validates wiring, not capacity.
-        mlp = MLPPolicy(obs_dim_val, action_dim, hidden_sizes=(64, 64)).to(device)
-
-        n_updates = 10
-        cfg = PPOConfig(
-            total_steps=SMOKE_B * SMOKE_T * n_updates,
-            rollout_length=SMOKE_T,
-            minibatch_size=SMOKE_B * SMOKE_T,  # one minibatch per epoch
-            update_epochs=1,
-            gamma=0.99,
-            gae_lambda=0.95,
-            clip_ratio=0.2,
-            value_loss_coef=0.5,
-            entropy_coef=0.005,
-            max_grad_norm=0.5,
-            normalize_advantages=True,
-            normalize_rewards=True,
-            normalize_observations=True,
-            lr=2.0e-4,
-            device=device,
-            log_every_updates=10,
-            checkpoint_every_updates=10_000,  # never within the smoke run
-            seed=42,
-        )
-        trainer = PPOTrainer(env=env, policy=mlp, config=cfg)
-        metrics = trainer.train()
-
-        assert metrics.total_updates == n_updates
-        assert len(metrics.update_metrics) == n_updates
-        for um in metrics.update_metrics:
-            for key in ("policy_loss", "value_loss", "entropy"):
-                assert torch.isfinite(torch.tensor(um[key])), f"{key} not finite in update metrics"
 
 
 # ---------------------------------------------------------------------------

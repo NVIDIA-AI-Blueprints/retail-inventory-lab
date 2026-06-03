@@ -40,7 +40,7 @@ ENV_ARTIFACT_URI = "MLFLOW_ARTIFACT_URI"
 # the previous tracker's URI as a user-set override and clobber the YAML
 # default of subsequent trackers in the same process. Snapshotting once
 # captures the user's actual override (set on the shell before launching
-# ``inventory-lab train``) and is immune to MLflow's own writes. Tests
+# training process and is immune to MLflow's own writes. Tests
 # that need to simulate a user-set override should ``monkeypatch.setattr``
 # these module attributes (see ``tests/regression/test_tracking.py``).
 _INITIAL_TRACKING_URI: str | None = os.environ.get(ENV_TRACKING_URI) or None

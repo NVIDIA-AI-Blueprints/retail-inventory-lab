@@ -1,9 +1,9 @@
 """Authoritative compute-device configuration.
 
 A single ``ComputeConfig`` carries the canonical device string used by every
-sub-config in an experiment. Simulator and discovery sub-configs inherit the
-device through the ``device_source: experiment_compute`` sentinel rather than
-hard-coding ``cuda:0`` or ``cpu`` per file.
+sub-config in an experiment. Simulator sub-configs inherit the device through
+the ``device_source: experiment_compute`` sentinel rather than hard-coding
+``cuda:0`` or ``cpu`` per file.
 
 Flipping a host between GPU and CPU should require editing this one file.
 """

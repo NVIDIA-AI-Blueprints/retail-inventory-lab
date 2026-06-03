@@ -1,6 +1,6 @@
 # Documentation Index
 
-## Core Project References
+## Core References
 
 - `agent_governance.md` - canonical agent workflow, simulator boundaries, and
   validation rules.
@@ -11,12 +11,6 @@
   rules.
 - `simulator_tests.md` - testing layers and simulator acceptance guidance.
 - `training_rules.md` - RL integration, PPO scope, observation/action rules.
-- `agent_roles_and_routing.md` - canonical agent policy, remote model routing,
-  and Deep Agents production boundaries.
-- `multi-agent-architecture.md` - Deep Agents architecture, validation
-  appendix, diagrams, artifact schemas, and CLI/config integration notes.
-- `researcher_ui_contract.md` - UI Phase 0 contract for the researcher cockpit,
-  artifact inventory, seed redaction, audit records, and dashboard reuse.
 
 ## Operations And Analysis
 
@@ -24,26 +18,6 @@
 - `future-work.md` - deferred validation, modeling, performance, policy tuning,
   observation, and regularization follow-ups.
 - `mlflow-instructions.md` - MLflow usage notes.
+- `learning-config.md` - training and learning configuration notes.
 - `overhead-analysis.md` - TS2 memory diagnostic and minibatch-generator fix
   notes.
-
-## Algorithmic Discovery
-
-Compact paper distillations and operating guidance for algorithm-discovery
-workflows live in `algorithmic-discovery/`:
-
-- `algorithmic-discovery/alphaevolve.md`
-- `algorithmic-discovery/barbarians-gate.md`
-- `algorithmic-discovery/ai-research-automation.md`
-- `algorithmic-discovery/discovery-subsystem.md` - canonical discovery
-  subsystem contract, including the runtime-neutral candidate workspace,
-  Deep Agents candidate harness, candidate metadata, evaluator artifacts, seed
-  policy, TS1/TS2 targets, and promotion rules.
-
-## Researcher UI
-
-- `researcher_ui_contract.md` - product contract for read-only artifact
-  browsing, dashboard integration, launch previews, agent action cards,
-  promotion review, and ops telemetry.
-- `../src/inventory_lab/researcher_ui/` - Phase 1 read-only artifact browser
-  implementation for discovery and dashboard-ready evaluation artifacts.

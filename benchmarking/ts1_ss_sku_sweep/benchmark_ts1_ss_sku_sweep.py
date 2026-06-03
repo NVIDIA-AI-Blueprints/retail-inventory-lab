@@ -876,10 +876,11 @@ def _run_distributed_rollout_once(
 
 
 def _load_rollout_bundle(generated_dir: Path, sku_count: int, device: str) -> dict[str, Any]:
+    from examples.ss.policy import SSPolicy
+
     from inventory_lab.config.experiment import load_experiment, validate_experiment_consistency
     from inventory_lab.config.simulator import resolve_device
     from inventory_lab.graph.compiler import compile_graph
-    from inventory_lab.policies.ss_policy import SSPolicy
     from inventory_lab.sim.costs import CostModule
     from inventory_lab.sim.demand import DemandSampler
     from inventory_lab.sim.lead_time import LeadTimeModule

@@ -1,0 +1,215 @@
+"""Public environment constructors built from experiment YAMLs."""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Any
+
+import torch
+
+from inventory_lab.config.experiment import (
+    ExperimentConfig,
+    load_experiment,
+    validate_experiment_consistency,
+)
+from inventory_lab.config.simulator import resolve_device
+from inventory_lab.envs.actions import NonNegativityMethod
+from inventory_lab.envs.observations import ObservationConfig
+from inventory_lab.graph.compiler import compile_graph
+from inventory_lab.graph.types import CompiledGraph
+from inventory_lab.sim.costs import CostModule
+from inventory_lab.sim.demand import DemandSampler
+from inventory_lab.sim.lead_time import LeadTimeModule
+from inventory_lab.sim.state import build_initial_inventory_fn
+
+_COMMON_ENV_FACTORY_ARG_NAMES = (
+    "experiment",
+    "num_envs",
+    "episode_length",
+    "device",
+    "seed",
+    "obs_config",
+    "action_method",
+    "action_scale",
+    "action_round_to_int",
+)
+_TORCHRL_ENV_FACTORY_ARG_NAMES = (
+    *_COMMON_ENV_FACTORY_ARG_NAMES,
+    "include_kpis",
+    "run_type_checks",
+)
+
+
+@dataclass(frozen=True)
+class _EnvComponents:
+    """Resolved experiment components used to construct inventory environments."""
+
+    experiment_path: Path | None
+    experiment: ExperimentConfig
+    graph: CompiledGraph
+    cost_module: CostModule
+    demand_sampler: DemandSampler
+    lead_time_module: LeadTimeModule
+    initial_inventory_fn: Any | None
+    device: str
+
+
+def _load_env_components(
+    experiment: str | Path | ExperimentConfig,
+    *,
+    device: str | None = None,
+) -> _EnvComponents:
+    """Load an experiment YAML and build simulator components for envs."""
+    if isinstance(experiment, ExperimentConfig):
+        experiment_path = None
+        experiment_config = experiment
+    else:
+        experiment_path = Path(experiment)
+        experiment_config = load_experiment(experiment_path)
+
+    resolved_device = device or experiment_config.simulator.device
+    if resolved_device is None:
+        raise ValueError(f"Experiment {experiment_path} did not resolve a simulator device.")
+    if resolved_device.startswith("cuda"):
+        resolved_device = resolve_device(resolved_device)
+
+    if resolved_device != experiment_config.simulator.device:
+        simulator = experiment_config.simulator.model_copy(update={"device": resolved_device})
+        experiment_config = experiment_config.model_copy(update={"simulator": simulator})
+
+    graph = compile_graph(experiment_config.network, device=resolved_device)
+    _apply_capacity_config(graph, experiment_config)
+    errors = validate_experiment_consistency(experiment_config, graph)
+    if errors:
+        details = "\n".join(f"- {msg}" for msg in errors)
+        raise ValueError(f"Experiment config is inconsistent with compiled graph:\n{details}")
+
+    return _EnvComponents(
+        experiment_path=experiment_path,
+        experiment=experiment_config,
+        graph=graph,
+        cost_module=CostModule(experiment_config.cost, graph, device=resolved_device),
+        demand_sampler=DemandSampler(experiment_config.demand, graph, device=resolved_device),
+        lead_time_module=LeadTimeModule(experiment_config.lead_time, graph, device=resolved_device),
+        initial_inventory_fn=build_initial_inventory_fn(
+            experiment_config.simulator,
+            graph,
+            resolved_device,
+            policy_config=experiment_config.policy,
+        ),
+        device=resolved_device,
+    )
+
+
+def make_vec_env(
+    *,
+    experiment: str | Path | ExperimentConfig,
+    num_envs: int | None = None,
+    episode_length: int | None = None,
+    device: str | None = None,
+    seed: int | None = None,
+    obs_config: ObservationConfig | None = None,
+    action_method: NonNegativityMethod | str | None = None,
+    action_scale: float | None = None,
+    action_round_to_int: bool | None = None,
+) -> Any:
+    """Create a torch-native batched inventory environment.
+
+    This is the base public constructor surface. Adapter factories such as
+    ``make_torchrl_env`` keep these common arguments in the same order and add
+    adapter-specific options only after them.
+    """
+    from inventory_lab.envs.vec_env import InventoryVecEnv
+
+    components = _load_env_components(experiment, device=device)
+    sim_cfg = components.experiment.simulator
+    action_cfg = components.experiment.training.action
+    method = action_method if action_method is not None else action_cfg.method
+
+    return InventoryVecEnv(
+        num_envs=num_envs or sim_cfg.num_envs,
+        episode_length=episode_length or sim_cfg.episode_horizon,
+        graph=components.graph,
+        cost_module=components.cost_module,
+        demand_sampler=components.demand_sampler,
+        lead_time_module=components.lead_time_module,
+        device=components.device,
+        seed=seed if seed is not None else components.experiment.metadata.seed,
+        obs_config=obs_config,
+        action_method=NonNegativityMethod(method),
+        action_scale=action_scale if action_scale is not None else action_cfg.scale,
+        action_round_to_int=(
+            action_round_to_int if action_round_to_int is not None else action_cfg.round_to_int
+        ),
+        initial_inventory_fn=components.initial_inventory_fn,
+        experiment=components.experiment,
+        experiment_path=components.experiment_path,
+    )
+
+
+def make_torchrl_env(
+    *,
+    experiment: str | Path | ExperimentConfig,
+    num_envs: int | None = None,
+    episode_length: int | None = None,
+    device: str | None = None,
+    seed: int | None = None,
+    obs_config: ObservationConfig | None = None,
+    action_method: NonNegativityMethod | str | None = None,
+    action_scale: float | None = None,
+    action_round_to_int: bool | None = None,
+    include_kpis: bool = False,
+    run_type_checks: bool = False,
+) -> Any:
+    """Create a TorchRL ``EnvBase`` adapter around ``InventoryVecEnv``.
+
+    The simulator-construction arguments intentionally match ``make_vec_env``.
+    Set ``include_kpis=True`` for Monte Carlo evaluation rollouts that need
+    terminal KPI tensors in the returned TensorDict.
+    """
+    from inventory_lab.envs.torchrl_env import InventoryTorchRLEnv
+
+    vec_env = make_vec_env(
+        experiment=experiment,
+        num_envs=num_envs,
+        episode_length=episode_length,
+        device=device,
+        seed=seed,
+        obs_config=obs_config,
+        action_method=action_method,
+        action_scale=action_scale,
+        action_round_to_int=action_round_to_int,
+    )
+    return InventoryTorchRLEnv.from_vec_env(
+        vec_env,
+        seed=seed,
+        include_kpis=include_kpis,
+        run_type_checks=run_type_checks,
+    )
+
+
+def _apply_capacity_config(graph: CompiledGraph, experiment: ExperimentConfig) -> None:
+    """Apply runtime node-capacity config to the compiled graph."""
+    supplier = experiment.simulator.supplier_model
+    if (
+        supplier is not None
+        and supplier.mode == "capacitated"
+        and supplier.capacity_per_period is not None
+    ):
+        graph.supplier_out_cap = torch.where(
+            graph.supplier_mask,
+            torch.tensor(
+                supplier.capacity_per_period,
+                dtype=torch.float32,
+                device=graph.device,
+            ),
+            graph.supplier_out_cap,
+        )
+        graph.has_finite_supplier_cap = True
+
+
+__all__ = [
+    "make_torchrl_env",
+    "make_vec_env",
+]

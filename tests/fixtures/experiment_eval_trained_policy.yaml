@@ -1,6 +1,6 @@
 metadata:
   name: eval_trained_policy_smoke
-  description: Smoke test for trained MLP evaluate + dashboard artifacts.
+  description: Smoke test for trained MLP evaluation artifacts.
   seed: 42
 
 network: configs/networks/baseline_structure

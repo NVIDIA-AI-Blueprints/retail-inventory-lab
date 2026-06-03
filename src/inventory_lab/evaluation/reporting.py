@@ -86,7 +86,7 @@ def save_results(
         tracker.log_artifact(summary_path)
 
     # --- episodes.parquet ---
-    # Always write so the KPI dashboard (strict file check) can load the run.
+    # Always write so downstream analysis can load a stable artifact shape.
     if result.episode_records:
         episodes_df = pd.DataFrame(result.episode_records)
     else:

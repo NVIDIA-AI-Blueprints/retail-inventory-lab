@@ -1,0 +1,6 @@
+- [ ] build simple mlp/ppo example on torch rl
+- [ ] validate (s,S)
+- [ ] validate results of torch rl example
+- [ ] migrate other examples to torch 
+- [ ] move policies out of lab
+- [ ] make configuration more modular

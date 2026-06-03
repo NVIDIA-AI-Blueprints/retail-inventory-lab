@@ -9,12 +9,12 @@ import sys
 from pathlib import Path
 
 import pytest
+from examples.ss.policy import SSPolicy
 
 import benchmarking.ts1_ss_sku_sweep.benchmark_ts1_ss_sku_sweep as benchmark_runner
 from benchmarking.ts1_ss_sku_sweep.generate_ts1_sku_sweep import generate_sku_sweep
 from inventory_lab.config.experiment import load_experiment, validate_experiment_consistency
 from inventory_lab.graph.compiler import compile_graph
-from inventory_lab.policies.ss_policy import SSPolicy
 from inventory_lab.sim.costs import CostModule
 from inventory_lab.sim.demand import DemandSampler
 from inventory_lab.sim.lead_time import LeadTimeModule

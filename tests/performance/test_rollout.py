@@ -18,13 +18,13 @@ from unittest.mock import patch
 import pytest
 import torch
 import yaml
+from examples.ss.policy import SSPolicy
 
 from inventory_lab.config.cost import CostConfig
 from inventory_lab.config.demand import DemandConfig
 from inventory_lab.config.lead_time import LeadTimeConfig
 from inventory_lab.config.policy import SSNodeParams, SSPolicyConfig
 from inventory_lab.graph.compiler import compile_graph
-from inventory_lab.policies.ss_policy import SSPolicy
 from inventory_lab.sim.costs import CostModule
 from inventory_lab.sim.demand import DemandSampler
 from inventory_lab.sim.lead_time import LeadTimeModule

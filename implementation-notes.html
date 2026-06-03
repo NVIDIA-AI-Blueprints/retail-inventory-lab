@@ -29,6 +29,1448 @@
 
     <section id="entries" aria-label="Implementation note entries">
       <article>
+        <h2>2026-06-03 - Pruned project dependency metadata</h2>
+        <ul>
+          <li>
+            <strong>Decisions:</strong> Kept dependencies required by the
+            remaining simulator, environment, evaluation, and tracking surfaces,
+            and removed metadata for deleted tuning/orchestration paths.
+          </li>
+          <li>
+            <strong>Changes:</strong> Removed runtime
+            <code>setuptools</code>, <code>ray[tune]</code>, the redundant
+            standalone <code>tensordict</code> extra, unused analysis extras
+            <code>networkx</code>/<code>scipy</code>, and stale Ray mypy ignore
+            entries. Refreshed <code>uv.lock</code>.
+          </li>
+          <li>
+            <strong>Tradeoffs:</strong> Kept <code>torchrl</code> as the
+            optional extra for example training and TorchRL env usage; its
+            dependency chain provides TensorDict.
+          </li>
+          <li>
+            <strong>Validation:</strong> <code>uv lock --check</code>,
+            <code>import inventory_lab</code>, and Ruff on
+            <code>pyproject.toml</code> passed.
+          </li>
+          <li><strong>Follow-up:</strong> None.</li>
+        </ul>
+      </article>
+
+      <article>
+        <h2>2026-06-03 - Removed package-owned policy training stack</h2>
+        <ul>
+          <li>
+            <strong>Decisions:</strong> Removed the old
+            <code>inventory_lab.policies</code>,
+            <code>inventory_lab.training</code>, and
+            <code>inventory_lab.tuning</code> package stack in one pass so
+            neural policies and PPO training live in copyable examples instead
+            of core library orchestration.
+          </li>
+          <li>
+            <strong>Changes:</strong> Dropped the package directories, their
+            dedicated PPO/MLP/tuning tests, top-level
+            <code>Policy</code>/<code>Trainer</code> exports, stale mypy
+            overrides, Ray Tune config schema, and benchmark imports of the
+            removed core <code>SSPolicy</code>. Remaining benchmark and
+            simulator tests now use the example-owned
+            <code>examples.ss.policy.SSPolicy</code>.
+          </li>
+          <li>
+            <strong>Tradeoffs:</strong> Kept the existing
+            <code>configs/training</code> schema because environment factories
+            still consume its action-decoding defaults and existing experiment
+            YAMLs reference it. This preserves experiment loading while removing
+            package-owned trainers and sweep orchestration.
+          </li>
+          <li>
+            <strong>Validation:</strong> Import check passed for
+            <code>inventory_lab</code>. Ruff passed across
+            <code>src</code>, <code>tests</code>, <code>examples</code>, the
+            TS1 benchmark, and touched docs. Focused pytest passed for
+            <code>tests/unit/test_config.py</code> and
+            <code>tests/smoke/test_vec_env.py</code> with 126 passed and 3
+            skipped. Full pytest collect-only passed with 753 collected tests.
+          </li>
+          <li><strong>Follow-up:</strong> Consider renaming the retained
+            training config to an action/defaults config in a separate
+            experiment-schema migration.</li>
+        </ul>
+      </article>
+
+      <article>
+        <h2>2026-06-03 - Aggregated observation policy wrapper shape</h2>
+        <ul>
+          <li>
+            <strong>Decisions:</strong> Reshaped the aggregated-observation
+            example to match the wrapper pattern used by the MLP and GNN
+            examples while keeping aggregation as policy-local downstream
+            preprocessing.
+          </li>
+          <li>
+            <strong>Changes:</strong> Replaced the public
+            <code>AggregatedObservationPolicy</code> module class with
+            <code>TorchAggregatedObservationPolicy</code>. Moved the trainable
+            grouped-feature actor-critic into private
+            <code>_AggregatedObservationNetwork</code>, added shared
+            TorchRL actor/value adapters, removed the train-local DDP adapter,
+            and updated train/evaluate scripts plus docs to use the new wrapper.
+          </li>
+          <li>
+            <strong>Tradeoffs:</strong> The policy still uses a shared
+            actor-critic network rather than separate actor/value networks, so
+            it remains closest to the GNN shape. The checkpoint payload keeps
+            the same <code>model_state_dict</code> role for the raw trainable
+            network.
+          </li>
+          <li>
+            <strong>Validation:</strong> Ruff passed for
+            <code>examples/aggregated_observation</code>. Tiny CPU train and
+            simulator Monte Carlo evaluate smokes passed for the aggregated
+            example. CUDA/NVML warnings are sandbox GPU-visibility warnings;
+            the Torch/functorch <code>scatter_add_</code> performance warning
+            remains from the vectorized grouping implementation.
+          </li>
+          <li><strong>Follow-up:</strong> Profile the grouping
+          <code>scatter_add_</code> path only if aggregated observations become
+          a throughput-sensitive example.</li>
+        </ul>
+      </article>
+
+      <article>
+        <h2>2026-06-03 - Examples README learning order</h2>
+        <ul>
+          <li>
+            <strong>Decisions:</strong> Reordered the examples README as a
+            learning path: <code>ss</code>, <code>mlp</code>,
+            <code>mlp_visibility</code>, <code>gnn</code>, then
+            <code>aggregated_observation</code>.
+          </li>
+          <li>
+            <strong>Changes:</strong> Moved the aggregated-observation section
+            after GNN and updated the README introduction to explain what each
+            step teaches.
+          </li>
+          <li>
+            <strong>Tradeoffs:</strong> Documentation-only change; no simulator,
+            environment, policy, training, or evaluation behavior changed.
+          </li>
+          <li>
+            <strong>Validation:</strong> Ruff passed for
+            <code>examples</code>.
+          </li>
+          <li><strong>Follow-up:</strong> None.</li>
+        </ul>
+      </article>
+
+      <article>
+        <h2>2026-06-03 - GNN policy docstrings</h2>
+        <ul>
+          <li>
+            <strong>Decisions:</strong> Added explanatory docstrings to the GNN
+            example policy so the wrapper, shared graph network, and TorchRL
+            adapters are easier to understand in isolation.
+          </li>
+          <li>
+            <strong>Changes:</strong> Expanded docstrings in
+            <code>examples/gnn/policy.py</code> for
+            <code>TorchGNNPolicy</code>,
+            <code>_GNNActorCriticNetwork</code>,
+            <code>_ActorParamAdapter</code>, and
+            <code>_ValueAdapter</code>. Added a short local comment explaining
+            that flat-observation parsing is policy-local example behavior.
+          </li>
+          <li>
+            <strong>Tradeoffs:</strong> Documentation-only change; no simulator,
+            environment, action, reward, KPI, or training behavior changed.
+          </li>
+          <li>
+            <strong>Validation:</strong> Ruff passed for
+            <code>examples/gnn</code>.
+          </li>
+          <li><strong>Follow-up:</strong> None.</li>
+        </ul>
+      </article>
+
+      <article>
+        <h2>2026-06-03 - GNN policy wrapper shape</h2>
+        <ul>
+          <li>
+            <strong>Decisions:</strong> Reshaped the GNN example to match the
+            outer policy pattern used by the MLP examples while keeping graph
+            message passing as the custom model-specific code.
+          </li>
+          <li>
+            <strong>Changes:</strong> Replaced the public
+            <code>GNNPolicy</code> module class with a
+            <code>TorchGNNPolicy</code> wrapper that exposes
+            <code>build</code>, <code>load</code>,
+            <code>as_torchrl_modules</code>, <code>trainable_parameters</code>,
+            and simulator-policy <code>__call__</code>. Moved the graph
+            actor-critic network into private
+            <code>_GNNActorCriticNetwork</code>. Updated GNN train/evaluate
+            scripts and docs to use the new wrapper name.
+          </li>
+          <li>
+            <strong>Tradeoffs:</strong> The GNN still uses a shared
+            actor-critic network rather than separate actor/value networks, so
+            it remains slightly different from plain MLP where the architecture
+            naturally splits. The difference is now isolated to the policy
+            network and TorchRL adapters instead of the whole example shape.
+          </li>
+          <li>
+            <strong>Validation:</strong> Ruff passed for
+            <code>examples/gnn</code>. Tiny CPU train and simulator Monte Carlo
+            evaluate smokes passed for <code>examples/gnn/train.py</code> and
+            <code>examples/gnn/evaluate.py</code>. CUDA/NVML warnings are
+            sandbox GPU-visibility warnings; the Torch/functorch
+            <code>scatter_add_</code> performance warning remains from the GNN
+            message-passing implementation.
+          </li>
+          <li><strong>Follow-up:</strong> Profile or rewrite the
+          <code>scatter_add_</code> aggregation only if it becomes a real
+          throughput bottleneck at scale.</li>
+        </ul>
+      </article>
+
+      <article>
+        <h2>2026-06-03 - MLP example multi-node training</h2>
+        <ul>
+          <li>
+            <strong>Decisions:</strong> Made the plain MLP example scale under
+            <code>torchrun</code> like the visibility MLP, GNN, and aggregated
+            observation examples. <code>--num-envs</code> is the global
+            simulator count and is sharded evenly across distributed ranks.
+          </li>
+          <li>
+            <strong>Changes:</strong> Added rank-aware environment sharding,
+            rank-offset seeds, DDP-wrapped actor/value networks, reduced
+            metrics, rank-0 tracking/checkpoint writes, and distributed
+            metadata in the saved MLP checkpoint. Exposed the raw MLP actor and
+            value modules from <code>TorchMLPPolicy</code> so DDP can wrap the
+            trainable networks while TorchRL keeps the actor/value interfaces.
+            Updated MLP, top-level example, root README, and multi-node docs
+            with distributed train/eval guidance.
+          </li>
+          <li>
+            <strong>Tradeoffs:</strong> True multi-node execution remains
+            hardware dependent, so local validation uses the same code path in
+            single-process CPU mode plus lint. The simulator, action decoding,
+            rewards, and KPIs are unchanged.
+          </li>
+          <li>
+            <strong>Validation:</strong> Ruff passed for
+            <code>examples</code>. Tiny CPU train and simulator Monte Carlo
+            evaluate smokes passed for <code>examples/mlp/train.py</code> and
+            <code>examples/mlp/evaluate.py</code>. CUDA/NVML warnings are
+            sandbox GPU-visibility warnings.
+          </li>
+          <li><strong>Follow-up:</strong> Run an actual multi-node smoke on
+          cluster hardware before relying on throughput numbers.</li>
+        </ul>
+      </article>
+
+      <article>
+        <h2>2026-06-03 - TorchRL from vector env constructor</h2>
+        <ul>
+          <li>
+            <strong>Decisions:</strong> Added
+            <code>InventoryTorchRLEnv.from_vec_env</code> so callers with an
+            existing <code>InventoryVecEnv</code> can adapt it to TorchRL
+            without reloading config or rebuilding simulator components.
+          </li>
+          <li>
+            <strong>Changes:</strong> Refactored TorchRL adapter initialization
+            through a private <code>_init_from_vec_env</code> helper and added a
+            focused unit test covering reset/step through the wrapped vector
+            env. Updated <code>make_torchrl_env</code> to build the vector env
+            through <code>make_vec_env</code> and wrap it via
+            <code>InventoryTorchRLEnv.from_vec_env</code>.
+          </li>
+          <li>
+            <strong>Tradeoffs:</strong> The regular
+            <code>InventoryTorchRLEnv(...)</code> constructor remains the
+            experiment-based path; <code>from_vec_env</code> is an explicit
+            adapter path for already-built envs.
+          </li>
+          <li>
+            <strong>Validation:</strong> Focused TorchRL and factory unit tests
+            passed. Ruff passed for the touched env adapter, factory, and test
+            files. CUDA/NVML warnings are sandbox limitations.
+          </li>
+          <li><strong>Follow-up:</strong> None.</li>
+        </ul>
+      </article>
+
+      <article>
+        <h2>2026-06-03 - Env factory common API contract</h2>
+        <ul>
+          <li>
+            <strong>Decisions:</strong> Kept <code>make_vec_env</code> as the
+            base simulator-construction surface and made
+            <code>make_torchrl_env</code> share the same common argument order
+            before adding TorchRL-only options.
+          </li>
+          <li>
+            <strong>Changes:</strong> Added private factory argument-name
+            constants, clarified the constructor docstrings, and added a unit
+            test that guards the shared common signature plus the TorchRL
+            adapter-specific suffix.
+          </li>
+          <li>
+            <strong>Tradeoffs:</strong> The TorchRL factory still exposes
+            <code>include_kpis</code> and <code>run_type_checks</code> because
+            those are adapter concerns and would be misleading no-ops on the
+            vector env factory.
+          </li>
+          <li>
+            <strong>Validation:</strong> Focused unit test passed for
+            <code>tests/unit/test_env_factory.py</code>. Ruff passed for the
+            touched factory and test files. CUDA warnings are sandbox
+            limitations.
+          </li>
+          <li><strong>Follow-up:</strong> None.</li>
+        </ul>
+      </article>
+
+      <article>
+        <h2>2026-06-03 - Private env component loader</h2>
+        <ul>
+          <li>
+            <strong>Decisions:</strong> Made the resolved environment component
+            loader private so users see <code>make_vec_env</code> and
+            <code>make_torchrl_env</code> as the public construction surface.
+          </li>
+          <li>
+            <strong>Changes:</strong> Renamed <code>EnvComponents</code> and
+            <code>load_env_components</code> to private
+            <code>_EnvComponents</code> and <code>_load_env_components</code>
+            inside <code>src/inventory_lab/envs/factory.py</code>. Removed both
+            from <code>inventory_lab</code> and <code>inventory_lab.envs</code>
+            exports. Regression tests that need the low-level loader now import
+            the private helper explicitly from <code>envs.factory</code>.
+          </li>
+          <li>
+            <strong>Tradeoffs:</strong> The factory keeps the helper internally
+            to avoid making <code>make_vec_env</code> do all graph/config/module
+            setup inline, but the helper is no longer part of the user-facing
+            API.
+          </li>
+          <li>
+            <strong>Validation:</strong> Focused Ruff passed for
+            <code>src/inventory_lab/envs</code>,
+            <code>src/inventory_lab/__init__.py</code>, and affected regression
+            tests. Import smoke confirmed <code>load_env_components</code> is
+            not exposed on <code>inventory_lab</code> or
+            <code>inventory_lab.envs</code>, and <code>make_vec_env</code> still
+            constructs the tiny fixture env.
+          </li>
+        </ul>
+      </article>
+
+      <article>
+        <h2>2026-06-03 - Example policies load from env</h2>
+        <ul>
+          <li>
+            <strong>Decisions:</strong> Standardized example policy loading so
+            trained policies use <code>Policy.load(checkpoint, env=env)</code>.
+            <code>build(...)</code> creates a fresh policy; <code>load(...)</code>
+            rebuilds the policy from checkpoint metadata and attaches the env
+            metadata needed for simulator evaluation.
+          </li>
+          <li>
+            <strong>Changes:</strong> Renamed the plain MLP loader from
+            <code>load_for_env</code> to <code>load</code>. Replaced
+            <code>load_for_components</code> in the visibility MLP, GNN, and
+            aggregated-observation policies with env-based <code>load</code>
+            methods. Updated example evaluators to create a
+            <code>make_vec_env</code> surface before loading/evaluating
+            policies.
+          </li>
+          <li>
+            <strong>Tradeoffs:</strong> Example evaluators now construct an env
+            object even when they only need graph/config/device metadata, but
+            the resulting API is easier to understand and matches the way users
+            think about evaluating a policy in an environment.
+          </li>
+          <li>
+            <strong>Validation:</strong> Ruff passed for
+            <code>examples</code>. Tiny CPU train/evaluate smokes passed for
+            MLP, visibility MLP, GNN, and aggregated-observation examples; a
+            tiny CPU evaluate smoke also passed for the <code>(s, S)</code>
+            example. CUDA/NVML warnings were sandbox GPU-visibility warnings.
+          </li>
+        </ul>
+      </article>
+
+      <article>
+        <h2>2026-06-03 - Visibility policy matches MLP policy shape</h2>
+        <ul>
+          <li>
+            <strong>Decisions:</strong> Made
+            <code>VisibilityConstrainedMLPPolicy</code> start from the same
+            shape as <code>TorchMLPPolicy</code>: build an actor, build a value
+            model, expose trainable parameters, load checkpoints, and act as a
+            simulator policy. The visibility example now copies the plain MLP
+            wrapping pattern and swaps the sequential networks for
+            visibility-aware network modules.
+          </li>
+          <li>
+            <strong>Changes:</strong> Updated
+            <code>examples/mlp_visibility/policy.py</code> and
+            <code>examples/mlp_visibility/train.py</code> so
+            <code>_build_actor</code> and <code>_build_value</code> closely
+            match the plain MLP example. The actor uses
+            <code>NormalParamExtractor</code> like the plain MLP actor, after
+            the custom network builds per-action visible features.
+          </li>
+          <li>
+            <strong>Tradeoffs:</strong> The visibility evaluator now loads the
+            same TorchRL-backed policy wrapper as training, so the example
+            evaluation command uses the TorchRL extra.
+          </li>
+          <li>
+            <strong>Validation:</strong> Ruff passed for
+            <code>examples/mlp_visibility</code>. Tiny CPU train and evaluate
+            smokes passed against
+            <code>tests/fixtures/experiment_trainable_tiny.yaml</code>.
+          </li>
+        </ul>
+      </article>
+
+      <article>
+        <h2>2026-06-03 - Custom examples use TorchRL PPO machinery</h2>
+        <ul>
+          <li>
+            <strong>Decisions:</strong> Refactored the custom neural training
+            examples to use TorchRL rollout, GAE, and clipped PPO loss where
+            they are doing PPO-style training.
+          </li>
+          <li>
+            <strong>Changes:</strong>
+            <code>examples/mlp_visibility/train.py</code>,
+            <code>examples/gnn/train.py</code>, and
+            <code>examples/aggregated_observation/train.py</code> now use
+            <code>make_torchrl_env</code>, <code>env.rollout</code>,
+            <code>GAE</code>, and <code>ClipPPOLoss</code>. Their
+            <code>policy.py</code> files expose custom policies as TorchRL
+            actor/value modules while preserving simulator-policy evaluation.
+          </li>
+          <li>
+            <strong>Tradeoffs:</strong> The custom policies still own feature
+            construction, graph message passing, visibility limits, and
+            aggregation. TorchRL owns the reusable PPO mechanics. DDP launch
+            shape is preserved, but true multi-node validation remains hardware
+            dependent.
+          </li>
+          <li>
+            <strong>Validation:</strong> Focused Ruff passed. Tiny CPU
+            train/evaluate smokes passed for visibility MLP, GNN, and
+            aggregated-observation examples. TorchRL/functorch reported
+            performance warnings around <code>scatter_add_</code> in the GNN
+            and aggregated policies; the runs completed successfully.
+          </li>
+          <li>
+            <strong>Follow-up:</strong> If the functorch
+            <code>scatter_add_</code> warning matters at scale, profile the
+            TorchRL GAE value pass and consider a batching-rule-friendly
+            aggregation implementation.
+          </li>
+        </ul>
+      </article>
+
+      <article>
+        <h2>2026-06-03 - MLP example folder rename</h2>
+        <ul>
+          <li>
+            <strong>Decisions:</strong> Renamed the TorchRL-backed plain MLP
+            example folder from <code>examples/torchrl/</code> to
+            <code>examples/mlp/</code>.
+          </li>
+          <li>
+            <strong>Changes:</strong> Updated README, MLflow docs, Ryan notes,
+            and implementation-note command paths to point at
+            <code>examples/mlp/train.py</code> and
+            <code>examples/mlp/evaluate.py</code>.
+          </li>
+          <li>
+            <strong>Tradeoffs:</strong> The folder name now reflects the policy
+            family, while the files still document that TorchRL provides the
+            PPO components used inside the example.
+          </li>
+          <li>
+            <strong>Validation:</strong> Focused Ruff passed for the renamed
+            MLP example and touched docs. Tiny CPU train/evaluate smokes passed
+            through <code>examples/mlp/train.py</code> and
+            <code>examples/mlp/evaluate.py</code>.
+          </li>
+          <li><strong>Follow-up:</strong> None.</li>
+        </ul>
+      </article>
+
+      <article>
+        <h2>2026-06-03 - Policy-shaped custom examples</h2>
+        <ul>
+          <li>
+            <strong>Decisions:</strong> Replaced the legacy MLP example with a
+            TorchRL-backed plain MLP example. Collapsed the custom neural
+            examples around a single policy object per family.
+          </li>
+          <li>
+            <strong>Changes:</strong>
+            <code>VisibilityConstrainedMLPPolicy</code>,
+            <code>TorchAggregatedObservationPolicy</code>, and
+            <code>TorchGNNPolicy</code> now own training forward passes, action
+            distributions, checkpoint loading, and
+            <code>SimState</code>-to-action evaluation. Their train/evaluate
+            scripts instantiate or load those policies directly.
+          </li>
+          <li>
+            <strong>Tradeoffs:</strong> The examples keep policy construction
+            copyable and explicit while delegating reusable PPO mechanics to
+            TorchRL.
+          </li>
+          <li>
+            <strong>Validation:</strong> Focused Ruff passed for the touched
+            examples and multi-node smoke test. Tiny CPU train/evaluate smokes
+            passed for <code>mlp_visibility</code>, <code>gnn</code>, and
+            <code>aggregated_observation</code>. The multi-node smoke test
+            imports and skips normally without external cluster variables.
+          </li>
+          <li>
+            <strong>Follow-up:</strong> Revisit generic tuning now that there
+            is no MLP-only tuning example.
+          </li>
+        </ul>
+      </article>
+
+      <article>
+        <h2>2026-06-03 - TorchRL policy module</h2>
+        <ul>
+          <li>
+            <strong>Decisions:</strong> Added
+            <code>examples/mlp/policy.py</code> so the TorchRL MLP example
+            has an explicit policy module like the other examples.
+          </li>
+          <li>
+            <strong>Changes:</strong> Moved actor construction, critic
+            construction, checkpoint loading, and simulator-policy adaptation
+            into the policy module. <code>train.py</code> now builds a
+            <code>TorchMLPPolicy</code>; <code>evaluate.py</code> loads the
+            same class and passes it directly to Monte Carlo evaluation.
+          </li>
+          <li>
+            <strong>Tradeoffs:</strong> The training script still shows the PPO
+            loop directly, while model and rollout-adapter details live beside
+            the example policy.
+          </li>
+          <li>
+            <strong>Validation:</strong> Ran focused Ruff checks plus tiny
+            TorchRL train and evaluation smokes on CPU.
+          </li>
+          <li><strong>Follow-up:</strong> None.</li>
+        </ul>
+      </article>
+
+      <article>
+        <h2>2026-06-03 - Example-owned SS policy</h2>
+        <ul>
+          <li>
+            <strong>Decisions:</strong> Moved the config-defined
+            <code>(s, S)</code> rollout policy into
+            <code>examples/ss/policy.py</code> so the SS example owns and
+            passes its policy explicitly.
+          </li>
+          <li>
+            <strong>Changes:</strong> Removed the core
+            <code>inventory_lab.policies.ss_policy</code> export, updated
+            <code>examples/ss/evaluate.py</code> to build
+            <code>SSPolicy</code>, and made Monte Carlo evaluation require a
+            supplied policy instead of auto-constructing one when
+            <code>policy=None</code>.
+          </li>
+          <li>
+            <strong>Tradeoffs:</strong> This makes evaluator behavior less
+            magical and keeps heuristic policy code in the example layer while
+            preserving the simulator and config contract.
+          </li>
+          <li>
+            <strong>Validation:</strong> Ran focused lint, the explicit SS
+            evaluation smoke, SS policy unit tests, and targeted Monte Carlo /
+            tracking regressions.
+          </li>
+          <li><strong>Follow-up:</strong> None.</li>
+        </ul>
+      </article>
+
+      <article>
+        <h2>2026-06-03 - Removed legacy run module</h2>
+        <ul>
+          <li>
+            <strong>Decisions:</strong> Removed
+            <code>src/inventory_lab/run.py</code> as legacy command
+            orchestration now that standard workflows live in explicit example
+            scripts and package-level factories.
+          </li>
+          <li>
+            <strong>Changes:</strong> Deleted the module, redirected the
+            multi-node smoke test to <code>examples/gnn/train.py</code>, and
+            removed tests/docs that referenced private <code>run.py</code>
+            helpers or <code>run_evaluate(model_uri=...)</code>.
+          </li>
+          <li>
+            <strong>Tradeoffs:</strong> This keeps the simulator, environment
+            factories, evaluation, tracking, training, and tuning modules as
+            the reusable surfaces while dropping the old one-stop wrapper.
+          </li>
+          <li>
+            <strong>Validation:</strong> Focused lint and smoke checks covered
+            the touched examples, evaluation, training, and tests.
+          </li>
+          <li><strong>Follow-up:</strong> Registry-backed evaluation should be
+          reintroduced through an explicit example if needed.</li>
+        </ul>
+      </article>
+
+      <article>
+        <h2>2026-06-03 - TorchRL MLP eval through simulator Monte Carlo</h2>
+        <ul>
+          <li>
+            <strong>Decisions:</strong> Updated the TorchRL MLP evaluator to
+            use the existing simulator Monte Carlo runner instead of the
+            TorchRL rollout evaluator for now.
+          </li>
+          <li>
+            <strong>Changes:</strong> Added simulator-policy adaptation in the
+            TorchRL MLP policy path that maps <code>SimState</code> to the flat
+            observation, calls the TorchRL actor, and applies the vector env
+            action decoder before returning simulator actions. Added read-only
+            vector-env properties for observation and action-decoding settings.
+          </li>
+          <li>
+            <strong>Tradeoffs:</strong> This keeps the current evaluator on the
+            established simulator-policy Monte Carlo path, but the adapter is
+            specific to actors that consume the standard flat observation.
+            Custom graph, visibility, or aggregated actors may need their own
+            <code>SimState</code>-to-observation adapter.
+          </li>
+          <li>
+            <strong>Validation:</strong> Targeted Ruff and tiny CPU TorchRL
+            train/evaluate smokes were run.
+          </li>
+          <li><strong>Follow-up:</strong> Decide whether learned-policy
+            evaluation should standardize on simulator-policy adapters or the
+            newer env/actor evaluator API before deleting the older evaluation
+            package.</li>
+        </ul>
+      </article>
+
+      <article>
+        <h2>2026-06-03 - Removed temporary evaluator package</h2>
+        <ul>
+          <li>
+            <strong>Decisions:</strong> Removed the temporary env/actor
+            evaluator package after choosing to route TorchRL MLP evaluation
+            through the existing simulator Monte Carlo runner.
+          </li>
+          <li>
+            <strong>Changes:</strong> Deleted the temporary package files and
+            moved <code>(s, S)</code> evaluation back to the simulator-policy
+            Monte Carlo path.
+          </li>
+          <li>
+            <strong>Tradeoffs:</strong> This keeps one active Monte Carlo
+            implementation for now. TorchRL learned actors can still be
+            evaluated by adapting them to the <code>SimState</code> policy
+            interface.
+          </li>
+          <li>
+            <strong>Validation:</strong> Targeted Ruff and CPU smoke checks were
+            rerun after the deletion.
+          </li>
+          <li><strong>Follow-up:</strong> Revisit env/actor-native evaluation
+            only if multiple policy families need it.</li>
+        </ul>
+      </article>
+
+      <article>
+        <h2>2026-06-03 - TorchRL adapter rationale docstring</h2>
+        <ul>
+          <li>
+            <strong>Decisions:</strong> Documented why
+            <code>InventoryTorchRLEnv</code> exists instead of using a generic
+            Gymnasium-to-TorchRL wrapper.
+          </li>
+          <li>
+            <strong>Changes:</strong> Expanded the module and class docstrings
+            in <code>src/inventory_lab/envs/torchrl_env.py</code> to explain
+            that <code>InventoryVecEnv</code> already owns the leading batch
+            dimension and this adapter preserves that TorchRL batch semantics.
+          </li>
+          <li>
+            <strong>Tradeoffs:</strong> Documentation-only change; no simulator,
+            env, action, reward, or KPI behavior changed.
+          </li>
+          <li>
+            <strong>Validation:</strong> Targeted Ruff was run on the TorchRL
+            env adapter.
+          </li>
+          <li><strong>Follow-up:</strong> None.</li>
+        </ul>
+      </article>
+
+      <article>
+        <h2>2026-06-03 - Removed single-env Gymnasium surface</h2>
+        <ul>
+          <li>
+            <strong>Decisions:</strong> Removed the traditional
+            <code>InventoryEnv</code> single-env wrapper and
+            <code>gym.make(...)</code> registration path so the public env
+            surface centers on <code>InventoryVecEnv</code> and the TorchRL
+            adapter.
+          </li>
+          <li>
+            <strong>Changes:</strong> Deleted
+            <code>src/inventory_lab/envs/single_env.py</code>,
+            <code>src/inventory_lab/envs/registration.py</code>,
+            <code>examples/run_episode.py</code>, and
+            <code>tests/unit/test_standard_gym_api.py</code>. Removed
+            <code>make_env</code>, <code>InventoryEnv</code>,
+            <code>ENV_ID</code>, and <code>register_envs</code> exports and
+            updated README/governance/Ryan notes.
+          </li>
+          <li>
+            <strong>Tradeoffs:</strong> The package no longer presents a
+            conventional unbatched Gymnasium entry point. Users who want one
+            simulated world should use <code>make_vec_env(num_envs=1)</code> or
+            <code>make_torchrl_env(num_envs=1)</code>.
+          </li>
+          <li>
+            <strong>Validation:</strong> Targeted Ruff passed for env exports,
+            examples, README, governance, and Ryan notes. Package import passed
+            with <code>make_vec_env</code>/<code>make_torchrl_env</code>. Vector
+            env smoke tests passed; CUDA warning is sandbox-related.
+          </li>
+          <li><strong>Follow-up:</strong> Revisit README wording once the
+            branch's final public API shape is settled.</li>
+        </ul>
+      </article>
+
+      <article>
+        <h2>2026-06-03 - SS evaluation returned to simulator Monte Carlo</h2>
+        <ul>
+          <li>
+            <strong>Decisions:</strong> Moved the <code>(s, S)</code> example
+            back to the existing simulator-policy Monte Carlo runner.
+          </li>
+          <li>
+            <strong>Changes:</strong> Removed the temporary TensorDict policy
+            adapter and updated <code>examples/ss/evaluate.py</code> to call
+            <code>run_monte_carlo_evaluation</code> directly.
+          </li>
+          <li>
+            <strong>Tradeoffs:</strong> The <code>(s, S)</code> policy is a
+            natural <code>SimState</code> policy, so the simulator evaluator is
+            simpler than wrapping it in TorchRL just for evaluation.
+          </li>
+          <li>
+            <strong>Validation:</strong> Targeted Ruff and a CPU smoke run of
+            the <code>(s, S)</code> evaluator were rerun after the change.
+          </li>
+          <li><strong>Follow-up:</strong> None.</li>
+        </ul>
+      </article>
+
+      <article>
+        <h2>2026-06-03 - TorchRL rollout evaluator superseded</h2>
+        <ul>
+          <li>
+            <strong>Decisions:</strong> The temporary TorchRL rollout evaluator
+            was superseded by the simulator-policy adapter used in the TorchRL
+            MLP evaluation example.
+          </li>
+          <li>
+            <strong>Changes:</strong> Kept optional terminal
+            <code>kpi_*</code> fields on <code>InventoryTorchRLEnv</code>, but
+            removed the env/actor Monte Carlo helper and routed the MLP example
+            through <code>run_monte_carlo_evaluation</code>.
+          </li>
+          <li>
+            <strong>Tradeoffs:</strong> This avoids carrying two active Monte
+            Carlo implementations while preserving the TorchRL adapter for
+            training and future integrations.
+          </li>
+          <li>
+            <strong>Validation:</strong> Targeted Ruff and CPU smoke checks were
+            rerun after the replacement.
+          </li>
+          <li><strong>Follow-up:</strong> None.</li>
+        </ul>
+      </article>
+
+      <article>
+        <h2>2026-06-03 - Example-owned SS policy</h2>
+        <ul>
+          <li>
+            <strong>Decisions:</strong> Updated the <code>(s, S)</code>
+            example so the policy implementation lives in
+            <code>examples/ss/evaluate.py</code> rather than importing the
+            package <code>SSPolicy</code>.
+          </li>
+          <li>
+            <strong>Changes:</strong> The example now has an
+            <code>ExampleSSPolicy</code>, local threshold tensor construction,
+            primary inbound action mapping, and inventory-position computation.
+            README text now explains that the policy is built directly from
+            config inside the example.
+          </li>
+          <li>
+            <strong>Tradeoffs:</strong> This duplicates a small amount of policy
+            logic to make the easiest example more transparent. Simulator,
+            graph, config loading, Monte Carlo evaluation, rewards, and KPIs
+            remain package-owned.
+          </li>
+          <li>
+            <strong>Validation:</strong> Targeted Ruff passed for the
+            <code>ss</code> example. A tiny CPU Monte Carlo smoke passed using
+            the example-owned policy. CUDA validation remains hardware
+            dependent.
+          </li>
+          <li><strong>Follow-up:</strong> None.</li>
+        </ul>
+      </article>
+
+      <article>
+        <h2>2026-06-03 - TorchRL train script rename</h2>
+        <ul>
+          <li>
+            <strong>Decisions:</strong> Renamed the TorchRL training example
+            from <code>examples/mlp/train_mlp.py</code> to
+            <code>examples/mlp/train.py</code> because the folder already
+            scopes the example.
+          </li>
+          <li>
+            <strong>Changes:</strong> Updated the evaluator import, TorchRL
+            README command, top-level examples README, and prior implementation
+            notes to use the new path.
+          </li>
+          <li>
+            <strong>Tradeoffs:</strong> The checkpoint filename remains
+            <code>torchrl_mlp.pt</code> because the saved artifact is still an
+            MLP actor/value checkpoint.
+          </li>
+          <li>
+            <strong>Validation:</strong> Targeted Ruff passed for
+            <code>examples/mlp</code>. Tiny CPU train/evaluate smokes passed
+            through <code>examples/mlp/train.py</code> and
+            <code>examples/mlp/evaluate.py</code>. CUDA warnings are sandbox
+            limitations.
+          </li>
+          <li><strong>Follow-up:</strong> None.</li>
+        </ul>
+      </article>
+
+      <article>
+        <h2>2026-06-03 - TorchRL rollout helpers</h2>
+        <ul>
+          <li>
+            <strong>Decisions:</strong> Switched the TorchRL MLP train/evaluate
+            examples from handwritten rollout loops to TorchRL's
+            <code>EnvBase.rollout</code> helper.
+          </li>
+          <li>
+            <strong>Changes:</strong>
+            <code>examples/mlp/train.py</code> now collects PPO batches
+            through <code>env.rollout(..., policy=actor)</code> and lets
+            <code>GAE</code> populate value estimates. The evaluator now uses
+            <code>env.rollout</code> for fixed-horizon reward rollouts. The
+            helper calls are inlined in <code>train()</code> and
+            <code>evaluate()</code> so the example shows the TorchRL API
+            directly. Example docs now call out the TorchRL rollout helper
+            explicitly.
+          </li>
+          <li>
+            <strong>Tradeoffs:</strong> The examples still keep the surrounding
+            training and evaluation flow visible, but rollout stepping itself is
+            delegated to TorchRL.
+          </li>
+          <li>
+            <strong>Validation:</strong> Targeted Ruff passed for
+            <code>examples/mlp</code>. A tiny CPU TorchRL train/evaluate
+            smoke passed with the new rollout helper path. CUDA warnings are
+            sandbox limitations.
+          </li>
+          <li><strong>Follow-up:</strong> Consider TorchRL collectors if this
+            example becomes a larger-scale TorchRL training lane.</li>
+        </ul>
+      </article>
+
+      <article>
+        <h2>2026-06-03 - TorchRL MLP evaluation example</h2>
+        <ul>
+          <li>
+            <strong>Decisions:</strong> Added a lightweight TorchRL evaluator
+            that loads the actor from the TorchRL training checkpoint and runs a
+            fixed-horizon reward rollout through <code>InventoryTorchRLEnv</code>.
+          </li>
+          <li>
+            <strong>Changes:</strong> Added
+            <code>examples/mlp/evaluate.py</code> and documented the command
+            in the TorchRL example README and top-level examples README.
+          </li>
+          <li>
+            <strong>Tradeoffs:</strong> The evaluator reports reward/return
+            metrics from the TorchRL adapter. It does not use the simulator
+            Monte Carlo evaluator or KPI reporting path.
+          </li>
+          <li>
+            <strong>Validation:</strong> Targeted Ruff passed for
+            <code>examples/mlp</code>. A tiny CPU TorchRL train/evaluate
+            smoke created a checkpoint, loaded it through
+            <code>examples/mlp/evaluate.py</code>, printed reward metrics,
+            and saved <code>torchrl_mlp_eval.json</code>. CUDA warnings are
+            sandbox limitations.
+          </li>
+          <li><strong>Follow-up:</strong> None.</li>
+        </ul>
+      </article>
+
+      <article>
+        <h2>2026-06-03 - TorchRL example tracking</h2>
+        <ul>
+          <li>
+            <strong>Decisions:</strong> Added TensorBoard/MLflow tracking to the
+            TorchRL MLP example manually rather than routing it through
+            InventoryLab's built-in <code>PPOTrainer</code>.
+          </li>
+          <li>
+            <strong>Changes:</strong> <code>examples/mlp/train.py</code>
+            now creates the configured tracker, starts a run with training
+            params, logs reward/loss metrics per update, logs the checkpoint
+            artifact, and closes the tracker in a <code>finally</code> block.
+            The optimizer now explicitly lists actor and value parameters.
+          </li>
+          <li>
+            <strong>Tradeoffs:</strong> The example still keeps tracking simple
+            and single-process; it does not adopt the richer trainer-managed
+            checkpoint/model logging from InventoryLab's PPO trainer.
+          </li>
+          <li>
+            <strong>Validation:</strong> Ruff passed for the TorchRL training
+            example. Tiny CPU TorchRL training smoke passed with tracking and
+            checkpoint artifact logging enabled. CUDA warnings are sandbox
+            limitations.
+          </li>
+          <li><strong>Follow-up:</strong> None.</li>
+        </ul>
+      </article>
+
+      <article>
+        <h2>2026-06-03 - TorchRL adapter and MLP example</h2>
+        <ul>
+          <li>
+            <strong>Decisions:</strong> Added TorchRL support as an optional
+            adapter around <code>InventoryVecEnv</code>, not as another
+            simulator implementation. The core package still imports without
+            TorchRL installed.
+          </li>
+          <li>
+            <strong>Changes:</strong> Added
+            <code>src/inventory_lab/envs/torchrl_env.py</code>,
+            <code>make_torchrl_env</code>, an optional
+            <code>torchrl</code> dependency extra, and
+            <code>examples/mlp/train.py</code>. The example trains an
+            MLP with TorchRL <code>ProbabilisticActor</code>,
+            <code>ValueOperator</code>, <code>GAE</code>, and
+            <code>ClipPPOLoss</code> rather than using InventoryLab's
+            <code>PPOTrainer</code>.
+          </li>
+          <li>
+            <strong>Tradeoffs:</strong> The example is intentionally
+            single-process and integration-focused. Multi-node/DDP behavior
+            remains the domain of the built-in torch-native trainer examples
+            unless the TorchRL lane proves worth expanding.
+          </li>
+          <li>
+            <strong>Validation:</strong> Ruff passed for the env package and
+            TorchRL example. Normal package import works without the optional
+            extra. TorchRL reset/step smoke, TorchRL
+            <code>check_env_specs</code>, and a tiny CPU
+            <code>examples/mlp/train.py</code> training smoke passed.
+            CUDA warnings are sandbox limitations.
+          </li>
+          <li>
+            <strong>Follow-up:</strong> If this becomes a supported training
+            lane, add evaluation/resume docs and decide whether TorchRL
+            distributed training should be supported.
+          </li>
+        </ul>
+      </article>
+
+      <article>
+        <h2>2026-06-03 - Removed vector_env shim</h2>
+        <ul>
+          <li>
+            <strong>Decisions:</strong> Removed
+            <code>src/inventory_lab/envs/vector_env.py</code> because it only
+            re-exported symbols from <code>vec_env.py</code> and added a second
+            filename for the same concept.
+          </li>
+          <li>
+            <strong>Changes:</strong> Kept the real implementation and public
+            exports in <code>src/inventory_lab/envs/vec_env.py</code> and
+            <code>src/inventory_lab/envs/__init__.py</code>.
+          </li>
+          <li>
+            <strong>Tradeoffs:</strong> Users should import from
+            <code>inventory_lab.envs</code> or <code>inventory_lab.envs.vec_env</code>.
+            No simulator or environment behavior changed.
+          </li>
+          <li>
+            <strong>Validation:</strong> Checked for stale
+            <code>envs.vector_env</code> references, ran focused Ruff on
+            <code>src/inventory_lab/envs</code> and
+            <code>src/inventory_lab/__init__.py</code>, and verified public
+            vector env imports still resolve.
+          </li>
+          <li><strong>Follow-up:</strong> None.</li>
+        </ul>
+      </article>
+
+      <article>
+        <h2>2026-06-03 - Vector env GPU-native docstring</h2>
+        <ul>
+          <li>
+            <strong>Decisions:</strong> Documented why
+            <code>InventoryVecEnv</code> is torch-native rather than only a
+            traditional Gymnasium single-env wrapper.
+          </li>
+          <li>
+            <strong>Changes:</strong> Updated the
+            <code>src/inventory_lab/envs/vec_env.py</code> module docstring to
+            call out that simulator state, observations, policy actions,
+            rewards, costs, and KPIs can remain on the configured device during
+            batched GPU rollouts.
+          </li>
+          <li>
+            <strong>Tradeoffs:</strong> Documentation-only change; simulator and
+            env behavior are unchanged.
+          </li>
+          <li>
+            <strong>Validation:</strong> Not run; docstring-only update.
+          </li>
+          <li><strong>Follow-up:</strong> None.</li>
+        </ul>
+      </article>
+
+      <article>
+        <h2>2026-06-03 - Aggregated observation example</h2>
+        <ul>
+          <li>
+            <strong>Decisions:</strong> Added state aggregation as a downstream
+            example under <code>examples/aggregated_observation/</code> rather
+            than changing simulator state, Gym observation semantics, or config
+            loading. Retailers are grouped by tensor order; non-retailers remain
+            singleton groups.
+          </li>
+          <li>
+            <strong>Changes:</strong> Added train/evaluate scripts, an
+            aggregated-observation actor-critic policy, README documentation,
+            top-level example documentation, and concise comments across the
+            example code to make the flow easier for coding agents to follow.
+          </li>
+          <li>
+            <strong>Tradeoffs:</strong> The example uses group averages as a
+            simple compression pattern while still returning actions in the
+            simulator's canonical action space. More advanced decoders can be
+            built downstream without changing the simulator.
+          </li>
+          <li>
+            <strong>Validation:</strong> Ruff passed for
+            <code>examples</code>. Tiny CPU train/evaluate smokes passed for the
+            new aggregated-observation example. True CUDA/DDP/multi-node
+            validation remains hardware dependent.
+          </li>
+          <li>
+            <strong>Follow-up:</strong> If aggregation becomes a common use
+            case, consider adding shared example helpers for grouping and action
+            decoding while keeping simulator semantics unchanged.
+          </li>
+        </ul>
+      </article>
+
+      <article>
+        <h2>2026-06-03 - Multinode-ready examples</h2>
+        <ul>
+          <li>
+            <strong>Decisions:</strong> Made the remaining train/evaluate
+            examples follow the distributed pattern expected by the target use
+            case: local smoke testing by default, <code>torchrun</code> scale-out
+            when launched with ranks.
+          </li>
+          <li>
+            <strong>Changes:</strong> Added distributed evaluation handling to
+            <code>ss</code>, <code>mlp_visibility</code>, and
+            <code>gnn</code> evaluators. Added DDP training support to
+            <code>mlp_visibility/train.py</code>. Updated example READMEs with
+            multi-node launch shapes.
+          </li>
+          <li>
+            <strong>Tradeoffs:</strong> Tuning remains follow-up work after the
+            removal of the MLP-only tuning example.
+          </li>
+          <li>
+            <strong>Validation:</strong> Ruff passed for all examples. CPU smoke
+            checks passed for <code>ss/evaluate.py</code>,
+            <code>mlp_visibility/train.py</code>/<code>mlp_visibility/evaluate.py</code>,
+            and <code>gnn/train.py</code>/<code>gnn/evaluate.py</code>. True
+            CUDA/DDP/multi-node validation remains hardware dependent.
+          </li>
+          <li>
+            <strong>Follow-up:</strong> Run the documented multi-node commands
+            on GPU cluster hardware before treating distributed custom examples
+            as accepted at scale.
+          </li>
+        </ul>
+      </article>
+
+      <article>
+        <h2>2026-06-03 - Distributed GNN example training</h2>
+        <ul>
+          <li>
+            <strong>Decisions:</strong> Added DDP support directly to
+            <code>examples/gnn/train.py</code> so the custom GNN example remains
+            example-owned while showing the same scale-out pattern as built-in
+            PPO/MLP training.
+          </li>
+          <li>
+            <strong>Changes:</strong> The GNN trainer now initializes
+            distributed runtime under <code>torchrun</code>, assigns rank-local
+            CUDA devices, shards global <code>num_envs</code>, offsets seeds by
+            rank, wraps the graph actor-critic in
+            <code>DistributedDataParallel</code>, averages printed metrics, and
+            writes checkpoints only on rank 0.
+          </li>
+          <li>
+            <strong>Tradeoffs:</strong> The example keeps its simple
+            actor-critic objective rather than adopting package PPO internals.
+            This preserves the custom-training example while still documenting
+            production scale-out mechanics.
+          </li>
+          <li>
+            <strong>Validation:</strong> Ruff passed for the GNN example files.
+            A tiny CPU train/evaluate smoke passed and verified the checkpoint
+            still loads through <code>examples/gnn/evaluate.py</code>. True DDP
+            CUDA/multi-node validation remains hardware dependent.
+          </li>
+          <li>
+            <strong>Follow-up:</strong> Add real multi-node acceptance coverage
+            for custom example trainers when GPU cluster validation is
+            available.
+          </li>
+        </ul>
+      </article>
+
+      <article>
+        <h2>2026-06-03 - Ryan changes summary</h2>
+        <ul>
+          <li>
+            <strong>Decisions:</strong> Expanded
+            <code>RYAN-CHANGES.md</code> into a compact change summary.
+          </li>
+          <li>
+            <strong>Changes:</strong> Added short sections covering why the
+            cleanup was done, what was removed, moved, added, renamed, and the
+            remaining tuning follow-up.
+          </li>
+          <li>
+            <strong>Tradeoffs:</strong> Kept the note concise and intentionally
+            non-exhaustive at the individual file level.
+          </li>
+          <li>
+            <strong>Validation:</strong> Documentation-only change.
+          </li>
+          <li>
+            <strong>Follow-up:</strong> Keep this note current until the branch
+            is merged or the cleanup summary moves into release notes.
+          </li>
+        </ul>
+      </article>
+
+      <article>
+        <h2>2026-06-03 - MLP tuning example move</h2>
+        <ul>
+          <li>
+            <strong>Decisions:</strong> Moved the PPO tuning example from
+            <code>examples/tune_ppo.py</code> to
+            <code>examples/tune_ppo.py</code> to a policy-family location.
+          </li>
+          <li>
+            <strong>Changes:</strong> Updated README, tuning YAML comments,
+            MLflow docs, the rewrite plan, and Ryan notes. Standardized the
+            documented flag to <code>--config</code> while keeping
+            <code>--tuning</code> as a compatibility alias.
+          </li>
+          <li>
+            <strong>Tradeoffs:</strong> This keeps PPO tuning visible without
+            implying that the same script applies to <code>ss</code>,
+            <code>mlp_visibility</code>, or <code>gnn</code> examples yet.
+          </li>
+          <li>
+            <strong>Validation:</strong> Targeted Ruff passed for the moved MLP
+            tuning example and related example docs. The
+            the tuning script import check passed.
+          </li>
+          <li>
+            <strong>Follow-up:</strong> Future tuning refactor should introduce
+            policy-family trainable adapters before adding tuning scripts for
+            the other example families.
+          </li>
+        </ul>
+      </article>
+
+      <article>
+        <h2>2026-06-03 - Tuning next steps note</h2>
+        <ul>
+          <li>
+            <strong>Decisions:</strong> Added
+            <code>RYAN-CHANGES.md</code> at the repo root as a short follow-up
+            note, not a design doc.
+          </li>
+          <li>
+            <strong>Changes:</strong> Noted that after the first cleanup pass,
+            hyperparameter tuning should be revisited so it can become more
+            generic than the current PPO/MLP-specific path.
+          </li>
+          <li>
+            <strong>Tradeoffs:</strong> Left code unchanged because the request
+            was to preserve a quick next-step reminder rather than implement or
+            design the tuning refactor now.
+          </li>
+          <li>
+            <strong>Validation:</strong> Documentation-only change.
+          </li>
+          <li>
+            <strong>Follow-up:</strong> Revisit generic tuning after the first
+            cleanup round lands.
+          </li>
+        </ul>
+      </article>
+
+      <article>
+        <h2>2026-06-03 - Examples learning path README</h2>
+        <ul>
+          <li>
+            <strong>Decisions:</strong> Added a top-level
+            <code>examples/README.md</code> that orders workflows from
+            config-defined baseline evaluation to progressively more custom
+            neural policy examples.
+          </li>
+          <li>
+            <strong>Changes:</strong> Documented <code>examples/ss/</code>,
+            <code>examples/mlp/</code>,
+            <code>examples/mlp_visibility/</code>, and
+            <code>examples/gnn/</code> with train/evaluate commands and a short
+            explanation of what each step adds.
+          </li>
+          <li>
+            <strong>Tradeoffs:</strong> Kept detailed implementation notes in
+            the family-specific READMEs and made the top-level README a guided
+            index rather than a second full manual.
+          </li>
+          <li>
+            <strong>Validation:</strong> Documentation-only change; no simulator
+            or training validation required.
+          </li>
+          <li>
+            <strong>Follow-up:</strong> Keep this learning path in sync when new
+            example families are added.
+          </li>
+        </ul>
+      </article>
+
+      <article>
+        <h2>2026-06-03 - Policy-family examples split</h2>
+        <ul>
+          <li>
+            <strong>Decisions:</strong> Split example workflows into
+            <code>examples/ss/</code>, <code>examples/mlp/</code>,
+            <code>examples/mlp_visibility/</code>, and
+            <code>examples/gnn/</code>. The <code>(s, S)</code> family has only
+            evaluation because it is a config-defined heuristic, while the
+            neural policy families have both training and evaluation scripts.
+          </li>
+          <li>
+            <strong>Changes:</strong> Replaced the mixed
+            <code>examples/evaluate_policy.py</code> and
+            <code>examples/train_ppo.py</code> paths with family-specific
+            scripts. Added GNN and visibility-constrained MLP rollout adapters
+            so learned custom policies can be evaluated through the simulator
+            Monte Carlo path.
+          </li>
+          <li>
+            <strong>Tradeoffs:</strong> Split the NDA-style visibility example
+            into <code>examples/mlp_visibility/</code> so it does not look like
+            the same checkpoint family as the plain TorchRL MLP example.
+          </li>
+          <li>
+            <strong>Validation:</strong> Ruff passed for
+            <code>src</code>, <code>tests</code>, and <code>examples</code>.
+            Tiny CPU smoke commands passed for <code>ss/evaluate.py</code>,
+            built-in <code>mlp/train.py</code>/<code>mlp/evaluate.py</code>,
+            <code>gnn/train.py</code>/<code>gnn/evaluate.py</code>, and
+            <code>mlp_visibility/train.py</code>/<code>mlp_visibility/evaluate.py</code>.
+          </li>
+          <li>
+            <strong>Follow-up:</strong> Consider extracting shared educational
+            helper code only if the examples start to hide the policy-specific
+            differences they are meant to show.
+          </li>
+        </ul>
+      </article>
+
+      <article>
+        <h2>2026-06-03 - Gymnasium API rewrite</h2>
+        <ul>
+          <li>
+            <strong>Decisions:</strong> Kept simulator, config, graph,
+            tracking, and tuning lineage intact while moving the public
+            Gymnasium construction surface into <code>inventory_lab.envs</code>.
+            Preserved <code>InventoryVecEnv</code> and added
+            <code>InventoryVectorEnv</code> as an alias rather than forcing a
+            rename.
+          </li>
+          <li>
+            <strong>Changes:</strong> Added experiment-YAML-based
+            <code>make_env</code>, <code>make_vec_env</code>, Gymnasium
+            registration, a single-env wrapper, policy/trainer protocols, PPO
+            tuning re-export, and copyable scripts under <code>examples/</code>.
+            Removed the scratch <code>gymnasium_env</code> package.
+          </li>
+          <li>
+            <strong>Tradeoffs:</strong> Tuning remains in-package and now
+            consumes the public environment factory. The package favors example
+            scripts over a custom CLI so users and coding agents can see the
+            ordinary Gymnasium control flow directly.
+          </li>
+          <li>
+            <strong>Validation:</strong> Focused Gymnasium API tests, existing
+            vector-env smoke tests, tuning helper tests, example scripts,
+            repo-wide test collection, and repo-wide Ruff checks passed in the
+            CPU sandbox. CUDA visibility produced sandbox warnings and GPU tests
+            were not executed.
+          </li>
+          <li>
+            <strong>Follow-up:</strong> Add broader packaging/install smoke
+            coverage once the branch is ready for publication.
+          </li>
+        </ul>
+      </article>
+
+      <article>
+        <h2>2026-06-03 - Removed legacy orchestration surfaces</h2>
+        <ul>
+          <li>
+            <strong>Decisions:</strong> Removed the package CLI, dashboard,
+            discovery subsystem, researcher UI, Deep Agents migration assets,
+            and matching tests/docs because they are outside the standard
+            Gymnasium environment target.
+          </li>
+          <li>
+            <strong>Changes:</strong> Removed stale exports, packaging script
+            entry points, heavy dependencies, discovery configs, dashboard/UI
+            modules, discovery-specific tests, agent runbooks, and CLI launch
+            docs. Rewrote the README and agent governance around simulator,
+            env, examples, training, tracking, and tuning.
+          </li>
+          <li>
+            <strong>Tradeoffs:</strong> Preserved simulator, config,
+            experiment, tracking, tuning, training, graph, and evaluation
+            nouns. Removed only surfaces that made the package look like a
+            custom orchestration app instead of a Gymnasium environment.
+          </li>
+          <li>
+            <strong>Validation:</strong> Validation is rerun after cleanup with
+            package import, pytest collection, targeted Gym/vector/tuning tests,
+            example scripts, and Ruff. CUDA tests remain host/sandbox dependent.
+          </li>
+          <li>
+            <strong>Follow-up:</strong> Review whether any historical docs
+            should be archived outside the package repository before merging.
+          </li>
+        </ul>
+      </article>
+
+      <article>
+        <h2>2026-06-03 - Downstream GNN trainer example</h2>
+        <ul>
+          <li>
+            <strong>Decisions:</strong> Added the GNN training example under
+            <code>examples/gnn/</code> rather than adding a new trainer
+            to <code>inventory_lab.training</code>. This keeps the library
+            centered on the Gymnasium environment and simulator while showing
+            how downstream users can build their own graph policy.
+          </li>
+          <li>
+            <strong>Changes:</strong> The example imports
+            <code>make_vec_env</code>, reads topology tensors from
+            <code>env.graph</code>, parses the flat observation layout, performs
+            simple message passing over inventory edges, and emits raw
+            <code>(B, |F|)</code> actions for <code>InventoryVecEnv.step()</code>.
+          </li>
+          <li>
+            <strong>Tradeoffs:</strong> The actor-critic loop is intentionally
+            small and educational. It is not a recommended RL algorithm or a
+            package-owned GNN framework.
+          </li>
+          <li>
+            <strong>Validation:</strong> Ruff passed on the new example and a
+            tiny CPU smoke run completed one update and wrote a checkpoint.
+          </li>
+          <li>
+            <strong>Follow-up:</strong> If GNN support becomes first-class,
+            define reusable graph-observation helpers before adding production
+            training abstractions.
+          </li>
+        </ul>
+      </article>
+
+      <article>
+        <h2>2026-06-03 - Visibility-constrained MLP example</h2>
+        <ul>
+          <li>
+            <strong>Decisions:</strong> Added NDA-style visibility constraints
+            as a downstream example instead of changing simulator state or
+            package observation semantics.
+          </li>
+          <li>
+            <strong>Changes:</strong> The example trains a shared edge-action
+            MLP where each eligible <code>(edge, SKU)</code> action receives
+            only source/destination SKU features, node types, SKU identity, and
+            time. An optional <code>local-plus-global-summary</code> mode adds
+            coarse aggregate system features without exposing unrelated
+            per-node attributes.
+          </li>
+          <li>
+            <strong>Tradeoffs:</strong> This demonstrates the information
+            boundary pattern, not a production RL algorithm. The simulator
+            still owns full state and dynamics.
+          </li>
+          <li>
+            <strong>Validation:</strong> Ruff passed on the example. Tiny CPU
+            smoke runs completed for both visibility modes and wrote
+            checkpoints.
+          </li>
+          <li>
+            <strong>Follow-up:</strong> If this becomes first-class, define
+            visibility masks/configs separately from simulator configs so policy
+            information access remains explicit and auditable.
+          </li>
+        </ul>
+      </article>
+
+      <article>
         <h2>2026-06-01 - Deep Agents analyze task results</h2>
         <ul>
           <li>
