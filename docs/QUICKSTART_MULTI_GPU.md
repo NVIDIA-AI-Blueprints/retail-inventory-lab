@@ -1,4 +1,4 @@
-# Quickstart
+# Quickstart Multi GPU
 
 This repo is centered on explicit environment factories and copyable example
 scripts under `examples/`.
@@ -6,6 +6,10 @@ scripts under `examples/`.
 The experiment YAML is the main entrypoint for every path below. It composes
 the network, simulator, demand, lead times, costs, baseline policy, training,
 evaluation, tracking, seed, and compute-device config.
+
+## Hardware
+
+For this quickstart, it is recomended that you have a machine with 4 GPUs with at least 80GB of RAM each.
 
 ## Install
 
@@ -48,7 +52,7 @@ Use `torchrun` so the global batch is sharded across GPUs. If you only want one
 process, keep the same command shape and set `SLURM_GPUS_ON_NODE=1`.
 
 ```bash
-uv run --extra torchrl torchrun --standalone --nproc_per_node="${SLURM_GPUS_ON_NODE:-1}" \
+uv run --extra torchrl torchrun --standalone --nproc_per_node="${SLURM_GPUS_ON_NODE:-4}" \
   examples/mlp/train.py \
   --experiment configs/experiments/ts1_multigpu_my_run1_repro_experiment.yaml \
   --output-dir runs/my_run_N
@@ -62,18 +66,32 @@ device. The checkpoint is written to:
 runs/my_run_N/torchrl_mlp.pt
 ```
 
+## Monitor Training With TensorBoard
+
+```bash
+uv run --extra torchrl tensorboard --logdir runs/my_run_N --host localhost --port 6006
+```
+
+Open `http://localhost:6006`. If that URL is not reachable from where you are,
+sort out the SSH tunnel, port forwarding, or other networking setup for your
+environment.
+
 ## Evaluate A Learned MLP Policy
 
 ```bash
 uv run --extra torchrl python examples/mlp/evaluate.py \
   --experiment configs/experiments/ts1_multigpu_my_run1_repro_experiment.yaml \
   --checkpoint runs/my_run_N/torchrl_mlp.pt \
-  --output-dir artifacts/mlp_eval
+  --output-dir artifacts/mlp_eval \
+  --stochastic
 ```
 
 The experiment config supplies the simulator and evaluation settings. The
 checkpoint supplies the learned actor weights and the action-decoding metadata
-saved during training.
+saved during training. MLP checkpoint evaluation samples from the learned
+Gaussian policy by default, matching the training-time rollout policy; use
+`--deterministic` only when you specifically want to diagnose the Gaussian mean
+action.
 
 ## Make An Environment In Python
 

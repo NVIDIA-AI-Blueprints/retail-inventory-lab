@@ -13,9 +13,9 @@ optimizer:
   eps: 1.0e-5
 
 training:
-  total_steps: 5000000000 #3317760000 #2654208000
+  total_steps: 5000000000
   rollout_length: 90
-  minibatch_size: 196608 # 131072 #65536 #32768
+  minibatch_size: 196608
   update_epochs: 4
   gamma: 0.997
   gae_lambda: 0.95
@@ -49,16 +49,18 @@ notes:
     with rollout_length set to the episode-aligned TS1 horizon of 90. Pair this
     with gpu_batched_ts1_multigpu_my_run1_repro.yaml.
 
-    Under DDP, minibatch_size is global and is divided by WORLD_SIZE, so the
-    8-GPU value of 32768 gives 4096 samples per rank while preserving the
-    recovered my-run-1 global minibatch size. With global num_envs=16384 and
-    rollout_length=90, each update consumes 1474560 global env steps.
-    total_steps=2654208000 gives exactly 1800 PPO updates.
+    Under DDP, minibatch_size is global and is divided by WORLD_SIZE. The
+    recovered successful artifact used global minibatch_size=196608, which
+    gives 24576 samples per rank at WORLD_SIZE=8. With global num_envs=16384
+    and rollout_length=90, each update consumes 1474560 global env steps.
+    Splitting that rollout into 196608-sample global minibatches gives
+    8 minibatches per epoch and 32 optimizer steps per PPO update at
+    update_epochs=4. total_steps=5000000000 gives 3390 PPO updates.
 
     Values preserved or intentionally adjusted here:
       - global num_envs=16384
       - rollout_length=90 (episode-aligned TS1 horizon)
-      - global minibatch_size=32768
+      - global minibatch_size=196608
       - update_epochs=4
       - lr=2.0e-4 constant
       - entropy_coef=0.005

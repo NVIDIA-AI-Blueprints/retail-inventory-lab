@@ -26,7 +26,7 @@ from inventory_lab.graph.compiler import compile_graph
 from inventory_lab.sim.costs import CostModule
 from inventory_lab.sim.demand import DemandSampler
 from inventory_lab.sim.lead_time import LeadTimeModule
-from inventory_lab.sim.state import SimState
+from inventory_lab.sim.state import INFINITE_SUPPLIER_INVENTORY, SimState
 from inventory_lab.sim.transition import step as sim_step
 
 BASELINE_CSV_DIR = (
@@ -294,6 +294,37 @@ class TestActionMaskTS1:
 
 class TestNormalization:
     """Normalization scales features correctly."""
+
+    def test_infinite_supplier_inventory_is_masked(self, state, graph, default_config):
+        N, K = graph.num_nodes, graph.num_skus
+        supplier_idx = graph.supplier_mask.nonzero(as_tuple=False).flatten()[0].item()
+        state.inventory[:] = 0.0
+        state.inventory[:, supplier_idx, :] = INFINITE_SUPPLIER_INVENTORY
+
+        obs = build_obs(state, graph, default_config)
+        inv_block = obs[:, : N * K].reshape(B, N, K)
+        assert torch.all(inv_block[:, supplier_idx, :] == 0.0)
+
+    def test_finite_supplier_inventory_is_preserved(self, state, graph, default_config):
+        N, K = graph.num_nodes, graph.num_skus
+        supplier_idx = graph.supplier_mask.nonzero(as_tuple=False).flatten()[0].item()
+        state.inventory[:] = 0.0
+        state.inventory[:, supplier_idx, :] = 100.0
+
+        obs = build_obs(state, graph, default_config)
+        inv_block = obs[:, : N * K].reshape(B, N, K)
+        assert torch.all(inv_block[:, supplier_idx, :] == 100.0)
+
+    def test_infinite_supplier_inventory_mask_can_be_disabled(self, state, graph):
+        N, K = graph.num_nodes, graph.num_skus
+        supplier_idx = graph.supplier_mask.nonzero(as_tuple=False).flatten()[0].item()
+        state.inventory[:] = 0.0
+        state.inventory[:, supplier_idx, :] = INFINITE_SUPPLIER_INVENTORY
+        config = ObservationConfig(mask_infinite_supplier_inventory=False)
+
+        obs = build_obs(state, graph, config)
+        inv_block = obs[:, : N * K].reshape(B, N, K)
+        assert torch.all(inv_block[:, supplier_idx, :] == INFINITE_SUPPLIER_INVENTORY)
 
     def test_inventory_scaling(self, state, graph, config_with_normalization):
         N, K = graph.num_nodes, graph.num_skus

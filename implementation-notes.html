@@ -29,6 +29,201 @@
 
     <section id="entries" aria-label="Implementation note entries">
       <article>
+        <h2>2026-06-04 - TorchRL MLP trainer path audit</h2>
+        <ul>
+          <li>
+            <strong>Decisions:</strong> Kept the TorchRL example trainer as the
+            active reproduction path and used the removed original PPO trainer
+            only as a behavioral reference for optimizer dynamics,
+            normalization timing, and loss math.
+          </li>
+          <li>
+            <strong>Changes:</strong> Matched the reference clipped value-loss
+            weighting by passing <code>0.5 * value_loss_coef</code> as the
+            TorchRL critic coefficient, enabled shifted GAE so next values come
+            from the next stored current observation plus the final bootstrap
+            observation, cloned the <code>step_mdp</code> output before
+            in-place rollout normalization to preserve raw observations for the
+            next rollout, and clamped the state-independent actor
+            <code>log_std</code> parameter after optimizer steps.
+          </li>
+          <li>
+            <strong>Bug:</strong> <code>step_mdp(rollout[:, -1])</code> shares
+            storage with <code>rollout["next"]</code>. Normalizing rollout
+            next-observations in-place after deriving the next root TensorDict
+            could feed normalized observations back into the following rollout
+            as though they were raw simulator observations, contaminating the
+            running observation statistics and hurting PPO learning.
+          </li>
+          <li>
+            <strong>Tradeoffs:</strong> The TorchRL path still uses separate
+            actor and value networks instead of the original shared-backbone
+            policy, so policy architecture remains a known reproduction
+            difference.
+          </li>
+          <li>
+            <strong>Validation:</strong> Ran focused Ruff checks for the MLP
+            training/evaluation files and a two-update CPU smoke run. The smoke
+            confirmed the observation normalizer count includes current rollout
+            observations plus the final bootstrap observations, while reward
+            normalization counts only rollout rewards.
+          </li>
+          <li>
+            <strong>Follow-up:</strong> Run a real multi-GPU training/evaluation
+            comparison and decide whether to refactor the TorchRL policy to a
+            shared actor-critic trunk if KPI quality is still far from the
+            known-good checkpoint.
+          </li>
+        </ul>
+      </article>
+
+      <article>
+        <h2>2026-06-04 - Half-budget TS1 MLP run</h2>
+        <ul>
+          <li>
+            <strong>Decisions:</strong> Reduced the TS1 repro training budget
+            from 1,800 PPO updates to 900 updates at the user's request.
+          </li>
+          <li>
+            <strong>Changes:</strong> Set
+            <code>configs/training/ppo_small_ts1_multigpu_my_run1_repro.yaml</code>
+            <code>total_steps</code> to <code>1327104000</code>, which is
+            exactly 900 updates with <code>num_envs=16384</code> and
+            <code>rollout_length=90</code>.
+          </li>
+          <li>
+            <strong>Tradeoffs:</strong> The shorter run is faster but provides
+            less policy-improvement time than the original repro budget.
+          </li>
+          <li>
+            <strong>Validation:</strong> Ran the 4-process
+            <code>torchrun</code> MLP training command to completion and
+            evaluated <code>runs/my_run_half_fixed/torchrl_mlp.pt</code>. The
+            resulting policy no longer showed action explosion, but KPI quality
+            remained worse than the config-defined <code>(s, S)</code> baseline.
+          </li>
+          <li>
+            <strong>Follow-up:</strong> Investigate policy-quality tuning or
+            checkpoint selection before treating this MLP run as a usable
+            replacement for the baseline policy.
+          </li>
+        </ul>
+      </article>
+
+      <article>
+        <h2>2026-06-04 - Shared policy evaluation runner</h2>
+        <ul>
+          <li>
+            <strong>Decisions:</strong> Standardized the duplicated example
+            evaluator orchestration in <code>inventory_lab.evaluation</code>
+            while keeping policy construction and MLP checkpoint observation
+            restoration local to the example scripts.
+          </li>
+          <li>
+            <strong>Changes:</strong> Added
+            <code>PolicyEvaluationConfig</code>,
+            <code>add_policy_evaluation_args</code>, and
+            <code>run_policy_evaluation</code>. Refactored the MLP,
+            visibility MLP, GNN, aggregated-observation, and
+            <code>(s, S)</code> evaluation scripts to use the shared runner.
+            The checkpoint evaluators now share optional
+            <code>--num-envs</code>, <code>--trajectories</code>, and
+            <code>--stochastic</code> flags.
+          </li>
+          <li>
+            <strong>Tradeoffs:</strong> Did not apply the MLP observation
+            normalization fallback to other checkpoint families because their
+            training scripts do not currently persist that observation config;
+            broadening it would change older checkpoint evaluation behavior.
+          </li>
+          <li>
+            <strong>Validation:</strong> Ruff passed for the touched
+            evaluation package, examples, and evaluation regression test.
+            <code>tests/regression/test_evaluation.py</code> passed on CPU;
+            the sandbox emitted a CUDA availability warning only. A CPU
+            <code>examples/ss/evaluate.py</code> CLI smoke also passed with
+            the shared runner.
+          </li>
+          <li><strong>Follow-up:</strong> None.</li>
+        </ul>
+      </article>
+
+      <article>
+        <h2>2026-06-04 - Wire MLP PPO stabilization knobs</h2>
+        <ul>
+          <li>
+            <strong>Decisions:</strong> Treated the continued MLP cost blow-up
+            as a training-consumption bug: the TS1 training config requested
+            normalized observations and bounded policy standard deviation, but
+            the MLP example was not applying those settings.
+          </li>
+          <li>
+            <strong>Changes:</strong> The MLP train/evaluate scripts now use a
+            deterministic scaled <code>ObservationConfig</code> when
+            <code>normalize_observations</code> is enabled, persist that config
+            in checkpoints, and reload it for evaluation. The MLP actor now
+            honors <code>log_std_min</code>/<code>log_std_max</code> for new
+            checkpoints while retaining backward-compatible loading for older
+            checkpoints that used TorchRL's default
+            <code>NormalParamExtractor</code>.
+          </li>
+          <li>
+            <strong>Tradeoffs:</strong> Observation normalization is currently
+            deterministic feature scaling rather than a running normalizer, so
+            there is no cross-rank normalizer state to synchronize or save.
+          </li>
+          <li>
+            <strong>Validation:</strong> Ruff passed for the MLP example and
+            touched source/tests. Observation unit tests passed. Tiny MLP
+            train and evaluate smokes passed, including checkpoint reload with
+            saved observation metadata.
+          </li>
+          <li>
+            <strong>Follow-up:</strong> Consider applying the same training
+            config wiring to the visibility, GNN, and aggregated-observation
+            example families.
+          </li>
+        </ul>
+      </article>
+
+      <article>
+        <h2>2026-06-04 - Mask infinite supplier observation sentinel</h2>
+        <ul>
+          <li>
+            <strong>Decisions:</strong> Treated the uncapacitated supplier's
+            <code>1e9</code> inventory value as a simulator sentinel, not a
+            meaningful neural-policy feature.
+          </li>
+          <li>
+            <strong>Changes:</strong> Named the simulator sentinel as
+            <code>INFINITE_SUPPLIER_INVENTORY</code> and made
+            <code>build_obs</code> replace that sentinel with zero in the
+            observation inventory block by default. Finite supplier inventory
+            is still preserved, and <code>ObservationConfig</code> can disable
+            the mask explicitly.
+          </li>
+          <li>
+            <strong>Tradeoffs:</strong> The observation surface no longer
+            exposes an implementation sentinel for infinite suppliers. This
+            keeps MLP logits numerically sane without changing simulator
+            transition, cost, reward, or KPI semantics.
+          </li>
+          <li>
+            <strong>Validation:</strong> Added unit coverage for masked
+            infinite supplier inventory, preserved finite supplier inventory,
+            and disabling the mask. Ran a CPU probe confirming the TS1 MLP
+            observation max dropped from <code>1e9</code> to ordinary inventory
+            scale.
+          </li>
+          <li>
+            <strong>Follow-up:</strong> The PPO examples still declare reward
+            and observation normalization config knobs that are not fully wired
+            into the TorchRL example loops.
+          </li>
+        </ul>
+      </article>
+
+      <article>
         <h2>2026-06-04 - Config-owned MLP training example</h2>
         <ul>
           <li>

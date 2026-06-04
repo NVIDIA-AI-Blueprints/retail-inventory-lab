@@ -28,7 +28,7 @@ import torch
 from torch import Tensor
 
 from inventory_lab.graph.types import CompiledGraph
-from inventory_lab.sim.state import SimState
+from inventory_lab.sim.state import INFINITE_SUPPLIER_INVENTORY, SimState
 
 
 @dataclass(frozen=True)
@@ -48,6 +48,10 @@ class ObservationConfig:
     episode_length:
         Episode length T for time normalisation (time / T).
         If None, raw time_step is used (no normalisation).
+    mask_infinite_supplier_inventory:
+        If True, replace the simulator's infinite-supplier stock sentinel with
+        zero in observations. The sentinel preserves simulator semantics but is
+        not a useful neural-network feature.
     """
 
     include_action_mask: bool = False
@@ -55,6 +59,7 @@ class ObservationConfig:
     pipeline_scale: float = 1.0
     lost_sales_scale: float = 1.0
     episode_length: int | None = None
+    mask_infinite_supplier_inventory: bool = True
 
 
 def compute_obs_dim(graph: CompiledGraph, config: ObservationConfig) -> int:
@@ -119,7 +124,12 @@ def build_obs(
     B = state.inventory.shape[0]
 
     # --- On-hand inventory: (B, N, K) -> (B, N*K) ---
-    inv = state.inventory.reshape(B, -1)
+    inventory = state.inventory
+    if config.mask_infinite_supplier_inventory:
+        supplier_mask = graph.supplier_mask.view(1, graph.num_nodes, 1)
+        infinite_supplier_mask = supplier_mask & (inventory >= INFINITE_SUPPLIER_INVENTORY)
+        inventory = inventory.masked_fill(infinite_supplier_mask, 0.0)
+    inv = inventory.reshape(B, -1)
     if config.inventory_scale != 1.0:
         inv = inv / config.inventory_scale
 

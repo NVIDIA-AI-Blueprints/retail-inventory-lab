@@ -3,95 +3,87 @@
 from __future__ import annotations
 
 import argparse
-from dataclasses import dataclass
+from typing import Any
 
-import torch
 from policy import TorchMLPPolicy
 
-from inventory_lab.config.experiment import load_experiment
-from inventory_lab.distributed import barrier, init_distributed
-from inventory_lab.envs import make_vec_env
-from inventory_lab.evaluation.monte_carlo import run_monte_carlo_evaluation
-from inventory_lab.evaluation.reporting import print_summary_table, save_results
+from inventory_lab.config.experiment import ExperimentConfig
+from inventory_lab.envs import ObservationConfig
+from inventory_lab.evaluation import (
+    PolicyEvaluationConfig,
+    add_policy_evaluation_args,
+    policy_evaluation_config_from_args,
+    run_policy_evaluation,
+)
+
+OBSERVATION_NORMALIZATION_SCALE = 1_000.0
 
 
-@dataclass(frozen=True)
-class EvalConfig:
-    experiment: str
-    checkpoint: str
-    output_dir: str | None
-    device: str | None
-    num_envs: int | None
-    stochastic: bool
-
-
-def evaluate(config: EvalConfig) -> None:
+def evaluate(config: PolicyEvaluationConfig, *, stochastic: bool = True) -> None:
     """Load a TorchRL actor checkpoint and run Monte Carlo evaluation."""
-    experiment = load_experiment(config.experiment)
-    checkpoint = torch.load(config.checkpoint, map_location="cpu", weights_only=False)
-    train_config = checkpoint.get("train_config", {})
-
-    dist_info = init_distributed(config.device or experiment.simulator.device)
-    device = f"cuda:{dist_info.local_rank}" if dist_info.is_distributed else config.device
-
-    global_num_envs = config.num_envs or experiment.simulator.num_envs
-    if dist_info.is_distributed and global_num_envs % dist_info.world_size != 0:
-        raise ValueError("num_envs must be divisible by WORLD_SIZE for distributed evaluation.")
-    local_num_envs = (
-        global_num_envs // dist_info.world_size if dist_info.is_distributed else global_num_envs
-    )
-
-    # Build the same vector env surface used for training metadata and graph
-    # compilation, then adapt the TorchRL actor to the old simulator-policy API.
-    env = make_vec_env(
-        experiment=config.experiment,
-        num_envs=local_num_envs,
-        device=device,
-        seed=experiment.metadata.seed,
-        action_scale=float(train_config.get("action_scale", 10.0)),
-        action_round_to_int=bool(train_config.get("round_actions", False)),
-    )
-
-    try:
-        # Rebuild the same MLP actor-critic policy that train.py saved.
-        policy = TorchMLPPolicy.load(
+    run_policy_evaluation(
+        config,
+        policy_factory=lambda env, checkpoint: _load_policy(
+            env,
             checkpoint,
-            env=env,
-            stochastic=config.stochastic,
-        )
-
-        result = run_monte_carlo_evaluation(
-            experiment_config=env.experiment,
-            policy=policy,
-            graph=env.graph,
-            device=str(env.device),
-            num_envs_override=local_num_envs,
-            dist_info=dist_info,
-            retain_rollout_results=False,
-        )
-        if dist_info.rank == 0:
-            print_summary_table(result)
-            run_dir = save_results(result, output_dir=config.output_dir)
-            if run_dir is not None:
-                print(f"saved={run_dir}")
-        barrier()
-
-    finally:
-        env.close()
+            stochastic=stochastic,
+        ),
+        checkpoint_required=True,
+        obs_config_factory=_checkpoint_obs_config,
+    )
 
 
-def parse_args() -> EvalConfig:
-    """Parse CLI arguments into the evaluation configuration dataclass."""
+def _load_policy(
+    env: object,
+    checkpoint: dict[str, Any] | None,
+    *,
+    stochastic: bool,
+) -> TorchMLPPolicy:
+    if checkpoint is None:
+        raise ValueError("checkpoint is required for MLP evaluation.")
+    return TorchMLPPolicy.load(checkpoint, env=env, stochastic=stochastic)
+
+
+def main() -> None:
     parser = argparse.ArgumentParser()
-    parser.add_argument("--experiment", required=True)
-    parser.add_argument("--checkpoint", required=True)
-    parser.add_argument("--output-dir")
-    parser.add_argument("--device")
-    parser.add_argument("--num-envs", type=int)
-    parser.add_argument("--stochastic", action="store_true")
+    add_policy_evaluation_args(parser, checkpoint=True)
+    parser.add_argument(
+        "--stochastic",
+        action="store_true",
+        help=(
+            "Evaluate by sampling from the trained Gaussian policy. This is the "
+            "default for MLP checkpoints and is kept for explicit commands."
+        ),
+    )
+    parser.add_argument(
+        "--deterministic",
+        action="store_true",
+        help="Evaluate the Gaussian mean action instead of sampling.",
+    )
     args = parser.parse_args()
-    return EvalConfig(**vars(args))
+    evaluate(
+        policy_evaluation_config_from_args(args),
+        stochastic=not args.deterministic,
+    )
+
+
+def _checkpoint_obs_config(
+    experiment: ExperimentConfig,
+    train_config: dict[str, Any],
+) -> ObservationConfig:
+    saved_obs_config = train_config.get("obs_config")
+    if isinstance(saved_obs_config, dict):
+        return ObservationConfig(**saved_obs_config)
+    training = experiment.training.training
+    if training.normalize_observations:
+        return ObservationConfig(
+            inventory_scale=OBSERVATION_NORMALIZATION_SCALE,
+            pipeline_scale=OBSERVATION_NORMALIZATION_SCALE,
+            lost_sales_scale=OBSERVATION_NORMALIZATION_SCALE,
+            episode_length=experiment.simulator.episode_horizon,
+        )
+    return ObservationConfig(episode_length=experiment.simulator.episode_horizon)
 
 
 if __name__ == "__main__":
-    evaluate(parse_args())
+    main()

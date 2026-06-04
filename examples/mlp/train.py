@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import argparse
 import math
-from dataclasses import dataclass
+from dataclasses import asdict, dataclass
 from pathlib import Path
 
 import torch
@@ -16,15 +16,24 @@ from torchrl.objectives import ClipPPOLoss
 from torchrl.objectives.value import GAE
 
 from inventory_lab.config.experiment import load_experiment
-from inventory_lab.distributed import SEED_STRIDE, allreduce_mean, barrier, init_distributed
-from inventory_lab.envs import make_torchrl_env
+from inventory_lab.distributed import (
+    SEED_STRIDE,
+    allreduce_mean,
+    allreduce_sum,
+    barrier,
+    init_distributed,
+)
+from inventory_lab.envs import ObservationConfig, make_torchrl_env
 from inventory_lab.tracking import CompositeTracker, create_tracker
+
+OBSERVATION_NORMALIZATION_SCALE = 1_000.0
 
 
 @dataclass(frozen=True)
 class TrainConfig:
     experiment: str
     output_dir: str | None
+    checkpoint: str | None = None
 
 
 def train(config: TrainConfig) -> None:
@@ -32,9 +41,11 @@ def train(config: TrainConfig) -> None:
     experiment = load_experiment(config.experiment)
     training_config = experiment.training
     training = training_config.training
+    runtime = training_config.runtime
     policy_config = training_config.policy
     optimizer_config = training_config.optimizer
     action_config = training_config.action
+    obs_config = _training_obs_config(experiment)
 
     # init_distributed() is a no-op for normal `python train.py` runs. Under
     # torchrun, it initializes NCCL and binds each process to LOCAL_RANK.
@@ -76,6 +87,7 @@ def train(config: TrainConfig) -> None:
         num_envs=local_num_envs,
         device=device,
         seed=seed,
+        obs_config=obs_config,
         action_scale=action_config.scale,
         action_round_to_int=action_config.round_to_int,
     )
@@ -88,7 +100,32 @@ def train(config: TrainConfig) -> None:
         device=torch.device(env.device),
         hidden_sizes=policy_config.hidden_sizes,
         activation=policy_config.activation,
+        log_std_min=training.log_std_min,
+        log_std_max=training.log_std_max,
     )
+    obs_normalizer = (
+        RunningMeanStd(
+            shape=(env.observation_dim,),
+            device=str(env.device),
+            dist_info=dist_info,
+        )
+        if training.normalize_observations
+        else None
+    )
+    reward_normalizer = (
+        RunningMeanStd(device=str(env.device), dist_info=dist_info)
+        if training.normalize_rewards
+        else None
+    )
+    warm_start_config: dict[str, object] | None = None
+    if config.checkpoint is not None:
+        warm_start_config = _load_checkpoint_weights(
+            checkpoint_path=Path(config.checkpoint),
+            policy=policy,
+            env=env,
+            obs_normalizer=obs_normalizer,
+            reward_normalizer=reward_normalizer,
+        )
     actor = policy.actor
     value = policy.value
     actor_network: nn.Module = policy.actor_network
@@ -116,6 +153,7 @@ def train(config: TrainConfig) -> None:
             value_network=value_network,
         )
     trainable_params = list(actor_network.parameters()) + list(value_network.parameters())
+    rollout_actor: nn.Module = _ObservationNormalizingActor(actor, obs_normalizer)
 
     # Extract training hyperparameters from the config.
     local_minibatch_size = training.minibatch_size
@@ -138,13 +176,20 @@ def train(config: TrainConfig) -> None:
         if training.normalize_advantages is not None
         else True
     )
+    target_kl = training.target_kl
+    checkpoint_every_updates = (
+        runtime.checkpoint_every_updates
+        if runtime is not None and runtime.checkpoint_every_updates is not None
+        else None
+    )
 
     # TorchRL owns the PPO-specific pieces here: GAE and clipped PPO loss.
     advantage = GAE(
         gamma=training.gamma,
         lmbda=training.gae_lambda,
         value_network=value,
-        average_gae=True,
+        average_gae=False,
+        shifted=True,
     )
     loss_module = ClipPPOLoss(
         actor_network=actor,
@@ -152,9 +197,12 @@ def train(config: TrainConfig) -> None:
         clip_epsilon=training.clip_ratio,
         entropy_bonus=training.entropy_coef > 0.0,
         entropy_coeff=training.entropy_coef,
-        critic_coeff=training.value_loss_coef,
-        loss_critic_type="smooth_l1",
+        # TorchRL's "l2" critic loss is plain MSE. The reference PPO trainer
+        # used 0.5 * MSE before applying value_loss_coef.
+        critic_coeff=0.5 * training.value_loss_coef,
+        loss_critic_type="l2",
         normalize_advantage=normalize_advantages,
+        clip_value=training.clip_ratio,
     )
     optimizer = torch.optim.Adam(
         trainable_params,
@@ -164,6 +212,7 @@ def train(config: TrainConfig) -> None:
     train_config = {
         "experiment": config.experiment,
         "output_dir": config.output_dir,
+        "checkpoint": config.checkpoint,
         "device": experiment.simulator.device,
         "seed": base_seed,
         "num_envs": global_num_envs,
@@ -174,6 +223,7 @@ def train(config: TrainConfig) -> None:
         "local_minibatch_size": local_minibatch_size,
         "hidden_sizes": tuple(policy_config.hidden_sizes),
         "activation": policy_config.activation,
+        "obs_config": asdict(env.vec_env.obs_config),
         "lr": optimizer_config.lr,
         "optimizer_eps": optimizer_config.eps,
         "gamma": training.gamma,
@@ -181,11 +231,21 @@ def train(config: TrainConfig) -> None:
         "clip_epsilon": training.clip_ratio,
         "entropy_coef": training.entropy_coef,
         "critic_coef": training.value_loss_coef,
+        "torchrl_critic_coeff": 0.5 * training.value_loss_coef,
         "max_grad_norm": max_grad_norm,
         "normalize_advantages": normalize_advantages,
+        "normalize_observations": training.normalize_observations,
+        "normalize_rewards": training.normalize_rewards,
+        "log_std_min": training.log_std_min,
+        "log_std_max": training.log_std_max,
+        "actor_std_mode": policy.actor_std_mode,
+        "target_kl": target_kl,
+        "checkpoint_every_updates": checkpoint_every_updates,
         "action_scale": action_config.scale,
         "round_actions": action_config.round_to_int,
     }
+    if warm_start_config is not None:
+        train_config["warm_start_train_config"] = warm_start_config
 
     # Use the same TensorBoard/MLflow tracker config as the built-in trainers.
     tracker = (
@@ -209,18 +269,43 @@ def train(config: TrainConfig) -> None:
             with torch.no_grad(), set_exploration_type(ExplorationType.RANDOM):
                 rollout = env.rollout(
                     max_steps=frames_per_batch,
-                    policy=actor,
+                    policy=rollout_actor,
                     auto_reset=False,
                     tensordict=tensordict,
                     break_when_any_done=False,
                     return_contiguous=True,
                 )
-            tensordict = step_mdp(rollout[:, -1])
+            # step_mdp returns a TensorDict that shares storage with
+            # rollout["next"]. Clone before normalizing rollout data for PPO,
+            # so the next collection starts from the raw env observation.
+            tensordict = step_mdp(rollout[:, -1]).clone()
+            raw_mean_reward = rollout["next", "reward"].mean()
+            if obs_normalizer is not None:
+                next_obs = rollout["next", "observation"]
+                final_next_obs = next_obs[:, -1]
+                obs_normalizer.update(final_next_obs)
+                next_obs[:, -1] = obs_normalizer.normalize(final_next_obs).clamp(
+                    -10.0,
+                    10.0,
+                )
+                rollout["next", "observation"] = next_obs
+            if reward_normalizer is not None:
+                rewards = rollout["next", "reward"]
+                for step in range(rewards.shape[1]):
+                    step_reward = rewards[:, step]
+                    reward_normalizer.update(step_reward)
+                    rewards[:, step] = reward_normalizer.normalize(step_reward).clamp(
+                        -10.0,
+                        10.0,
+                    )
+                rollout["next", "reward"] = rewards
+            advantage(rollout)
 
             # run multiple training epochs on batches of collected data
             latest_loss_values = None
+            optimizer_steps_this_update = 0
+            stopped_for_kl = False
             for _epoch in range(training.update_epochs):
-                advantage(rollout)
                 train_batch = rollout.reshape(-1)
                 # Shuffle the rollout samples, then walk through them in
                 # minibatches. Each minibatch computes a PPO loss and updates
@@ -235,6 +320,12 @@ def train(config: TrainConfig) -> None:
                             "loss_entropy",
                             loss_values["loss_objective"].new_zeros(()),
                         )
+                    latest_loss_values = loss_values
+                    if target_kl is not None and "kl_approx" in loss_values:
+                        global_kl = allreduce_mean(loss_values["kl_approx"].detach())
+                        if float(global_kl.item()) > 1.5 * target_kl:
+                            stopped_for_kl = True
+                            break
                     loss = (
                         loss_values["loss_objective"]
                         + loss_values["loss_critic"]
@@ -249,9 +340,15 @@ def train(config: TrainConfig) -> None:
                         max_grad_norm,
                     )
                     optimizer.step()
-                    latest_loss_values = loss_values
+                    _clamp_state_independent_log_std(
+                        actor_network,
+                        log_std_min=training.log_std_min,
+                        log_std_max=training.log_std_max,
+                    )
+                    optimizer_steps_this_update += 1
+                if stopped_for_kl:
+                    break
 
-            raw_mean_reward = rollout["next", "reward"].mean()
             if latest_loss_values is None:
                 continue
             # Average logging metrics across ranks so rank 0 prints one global
@@ -262,6 +359,10 @@ def train(config: TrainConfig) -> None:
                     latest_loss_values["loss_critic"].detach(),
                     latest_loss_values["loss_entropy"].detach(),
                     raw_mean_reward.detach(),
+                    _loss_metric(latest_loss_values, "kl_approx"),
+                    _loss_metric(latest_loss_values, "clip_fraction"),
+                    raw_mean_reward.new_tensor(float(optimizer_steps_this_update)),
+                    raw_mean_reward.new_tensor(float(stopped_for_kl)),
                 ]
             )
             metric_tensor = allreduce_mean(metric_tensor)
@@ -271,30 +372,55 @@ def train(config: TrainConfig) -> None:
                     "loss/critic": float(metric_tensor[1].item()),
                     "loss/entropy": float(metric_tensor[2].item()),
                     "reward/mean": float(metric_tensor[3].item()),
+                    "ppo/kl_approx": float(metric_tensor[4].item()),
+                    "ppo/clip_fraction": float(metric_tensor[5].item()),
+                    "ppo/optimizer_steps": float(metric_tensor[6].item()),
+                    "ppo/kl_stop": float(metric_tensor[7].item()),
                 }
                 tracker.log_metrics(metrics, step=update)
                 print(
                     f"update={update:04d} "
-                    f"mean_reward={metrics['reward/mean']:.2f}",
+                    f"mean_reward={metrics['reward/mean']:.2f} "
+                    f"kl={metrics['ppo/kl_approx']:.4f} "
+                    f"steps={metrics['ppo/optimizer_steps']:.0f}",
                 )
+            should_checkpoint = (
+                checkpoint_every_updates is not None
+                and checkpoint_every_updates > 0
+                and update % checkpoint_every_updates == 0
+            )
+            if should_checkpoint:
+                if config.output_dir is not None and dist_info.rank == 0:
+                    output_dir = Path(config.output_dir)
+                    output_dir.mkdir(parents=True, exist_ok=True)
+                    path = output_dir / f"torchrl_mlp_update_{update:06d}.pt"
+                    _save_checkpoint(
+                        path=path,
+                        policy=policy,
+                        train_config=train_config,
+                        env=env,
+                        dist_info=dist_info,
+                        global_num_envs=global_num_envs,
+                        local_num_envs=local_num_envs,
+                        obs_normalizer=obs_normalizer,
+                        reward_normalizer=reward_normalizer,
+                    )
+                    tracker.log_artifact(path)
+                    print(f"checkpoint={path}")
+                barrier()
 
         if config.output_dir is not None and dist_info.rank == 0:
             path = Path(config.output_dir) / "torchrl_mlp.pt"
-            torch.save(
-                {
-                    "actor_state_dict": policy.actor.state_dict(),
-                    "value_state_dict": policy.value.state_dict(),
-                    "train_config": train_config,
-                    "graph_name": env.graph.graph_name,
-                    "num_actions": env.num_actions,
-                    "observation_dim": env.observation_dim,
-                    "distributed": {
-                        "world_size": dist_info.world_size,
-                        "global_num_envs": global_num_envs,
-                        "local_num_envs": local_num_envs,
-                    },
-                },
-                path,
+            _save_checkpoint(
+                path=path,
+                policy=policy,
+                train_config=train_config,
+                env=env,
+                dist_info=dist_info,
+                global_num_envs=global_num_envs,
+                local_num_envs=local_num_envs,
+                obs_normalizer=obs_normalizer,
+                reward_normalizer=reward_normalizer,
             )
             tracker.log_artifact(path)
             print(f"saved={path}")
@@ -309,8 +435,240 @@ def parse_args() -> TrainConfig:
     parser = argparse.ArgumentParser()
     parser.add_argument("--experiment", required=True)
     parser.add_argument("--output-dir")
+    parser.add_argument("--checkpoint")
     args = parser.parse_args()
     return TrainConfig(**vars(args))
+
+
+def _training_obs_config(experiment: object) -> ObservationConfig:
+    training = experiment.training.training
+    if training.normalize_observations:
+        return ObservationConfig(
+            inventory_scale=OBSERVATION_NORMALIZATION_SCALE,
+            pipeline_scale=OBSERVATION_NORMALIZATION_SCALE,
+            lost_sales_scale=OBSERVATION_NORMALIZATION_SCALE,
+            episode_length=experiment.simulator.episode_horizon,
+        )
+    return ObservationConfig(episode_length=experiment.simulator.episode_horizon)
+
+
+def _loss_metric(loss_values: object, key: str) -> torch.Tensor:
+    if key in loss_values:
+        return loss_values[key].detach()
+    return loss_values["loss_objective"].detach().new_zeros(())
+
+
+def _clamp_state_independent_log_std(
+    actor_network: nn.Module,
+    *,
+    log_std_min: float | None,
+    log_std_max: float | None,
+) -> None:
+    raw_network = actor_network.module if isinstance(actor_network, DDP) else actor_network
+    log_std = getattr(raw_network, "log_std", None)
+    if isinstance(log_std, torch.Tensor):
+        with torch.no_grad():
+            log_std.clamp_(
+                -20.0 if log_std_min is None else float(log_std_min),
+                2.0 if log_std_max is None else float(log_std_max),
+            )
+
+
+class _ObservationNormalizingActor(nn.Module):
+    """Normalize observations before delegating to a TorchRL actor."""
+
+    def __init__(self, actor: nn.Module, normalizer: object | None) -> None:
+        super().__init__()
+        self.actor = actor
+        self.normalizer = normalizer
+
+    def forward(self, tensordict: object) -> object:
+        if self.normalizer is not None:
+            obs = tensordict["observation"]
+            self.normalizer.update(obs)
+            tensordict["observation"] = self.normalizer.normalize(obs).clamp(-10.0, 10.0)
+        return self.actor(tensordict)
+
+
+def _save_checkpoint(
+    *,
+    path: Path,
+    policy: TorchMLPPolicy,
+    train_config: dict[str, object],
+    env: object,
+    dist_info: object,
+    global_num_envs: int,
+    local_num_envs: int,
+    obs_normalizer: object | None,
+    reward_normalizer: object | None,
+) -> None:
+    torch.save(
+        {
+            "actor_state_dict": policy.actor.state_dict(),
+            "value_state_dict": policy.value.state_dict(),
+            "train_config": train_config,
+            "graph_name": env.graph.graph_name,
+            "num_actions": env.num_actions,
+            "observation_dim": env.observation_dim,
+            "distributed": {
+                "world_size": dist_info.world_size,
+                "global_num_envs": global_num_envs,
+                "local_num_envs": local_num_envs,
+            },
+            "obs_normalizer": (
+                {
+                    "mean": obs_normalizer.mean.detach().cpu(),
+                    "var": obs_normalizer.var.detach().cpu(),
+                    "count": obs_normalizer.count.detach().cpu(),
+                }
+                if obs_normalizer is not None
+                else None
+            ),
+            "reward_normalizer": (
+                {
+                    "mean": reward_normalizer.mean.detach().cpu(),
+                    "var": reward_normalizer.var.detach().cpu(),
+                    "count": reward_normalizer.count.detach().cpu(),
+                }
+                if reward_normalizer is not None
+                else None
+            ),
+        },
+        path,
+    )
+
+
+def _load_checkpoint_weights(
+    *,
+    checkpoint_path: Path,
+    policy: TorchMLPPolicy,
+    env: object,
+    obs_normalizer: object | None,
+    reward_normalizer: object | None,
+) -> dict[str, object]:
+    checkpoint = torch.load(
+        checkpoint_path,
+        map_location=torch.device(env.device),
+        weights_only=False,
+    )
+    if int(checkpoint.get("num_actions", env.num_actions)) != env.num_actions:
+        raise ValueError(
+            "Checkpoint action count does not match this experiment "
+            f"({checkpoint.get('num_actions')} != {env.num_actions})."
+        )
+    if int(checkpoint.get("observation_dim", env.observation_dim)) != env.observation_dim:
+        raise ValueError(
+            "Checkpoint observation dim does not match this experiment "
+            f"({checkpoint.get('observation_dim')} != {env.observation_dim})."
+        )
+    policy.actor.load_state_dict(checkpoint["actor_state_dict"])
+    if policy.value is not None and "value_state_dict" in checkpoint:
+        policy.value.load_state_dict(checkpoint["value_state_dict"])
+    if obs_normalizer is not None and checkpoint.get("obs_normalizer") is not None:
+        normalizer_state = checkpoint["obs_normalizer"]
+        obs_normalizer.mean = normalizer_state["mean"].to(env.device)
+        obs_normalizer.var = normalizer_state["var"].to(env.device)
+        obs_normalizer.count = normalizer_state["count"].to(env.device)
+    if reward_normalizer is not None and checkpoint.get("reward_normalizer") is not None:
+        normalizer_state = checkpoint["reward_normalizer"]
+        reward_normalizer.mean = normalizer_state["mean"].to(env.device)
+        reward_normalizer.var = normalizer_state["var"].to(env.device)
+        reward_normalizer.count = normalizer_state["count"].to(env.device)
+    train_config = checkpoint.get("train_config", {})
+    return dict(train_config) if isinstance(train_config, dict) else {}
+
+
+class RunningMeanStd:
+    """GPU-friendly running mean/variance used for PPO reward normalization."""
+
+    def __init__(
+        self,
+        *,
+        shape: tuple[int, ...] = (),
+        device: str = "cpu",
+        epsilon: float = 1e-8,
+        dist_info: object,
+    ) -> None:
+        self.shape = shape
+        self.device = torch.device(device)
+        self.epsilon = epsilon
+        self._dist_info = dist_info
+        self.mean = torch.zeros(shape, device=self.device)
+        self.var = torch.ones(shape, device=self.device)
+        self.count = torch.zeros(1, device=self.device, dtype=torch.float64)
+
+    def update(self, batch: torch.Tensor) -> None:
+        batch = batch.detach().float()
+        if self._dist_info.is_distributed:
+            batch_mean, batch_var, batch_count = self._distributed_batch_stats(batch)
+        elif self.shape == ():
+            batch = batch.reshape(-1)
+            batch_mean = batch.mean()
+            batch_var = batch.var(correction=0) if batch.numel() > 1 else torch.zeros_like(self.var)
+            batch_count = torch.tensor(
+                float(batch.numel()),
+                device=self.device,
+                dtype=torch.float64,
+            )
+        else:
+            if batch.ndim == 1:
+                batch = batch.unsqueeze(0)
+            batch_mean = batch.mean(dim=0)
+            batch_var = (
+                batch.var(dim=0, correction=0)
+                if batch.shape[0] > 1
+                else torch.zeros_like(self.var)
+            )
+            batch_count = torch.tensor(
+                float(batch.shape[0]),
+                device=self.device,
+                dtype=torch.float64,
+            )
+
+        delta = batch_mean - self.mean
+        total_count = self.count + batch_count
+        new_mean = self.mean + delta * batch_count / total_count.float()
+        m_a = self.var * self.count.float()
+        m_b = batch_var * batch_count
+        m2 = m_a + m_b + delta.pow(2) * self.count.float() * batch_count / total_count.float()
+        self.mean = new_mean
+        self.var = m2 / total_count.float()
+        self.count = total_count
+
+    def _distributed_batch_stats(
+        self,
+        batch: torch.Tensor,
+    ) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor]:
+        if self.shape == ():
+            batch = batch.reshape(-1)
+            local_sum = batch.sum().reshape(())
+            local_sumsq = batch.pow(2).sum().reshape(())
+            local_count = torch.tensor(
+                float(batch.numel()),
+                device=self.device,
+                dtype=torch.float64,
+            )
+        else:
+            if batch.ndim == 1:
+                batch = batch.unsqueeze(0)
+            local_sum = batch.sum(dim=0)
+            local_sumsq = batch.pow(2).sum(dim=0)
+            local_count = torch.tensor(
+                float(batch.shape[0]),
+                device=self.device,
+                dtype=torch.float64,
+            )
+
+        global_sum = allreduce_sum(local_sum)
+        global_sumsq = allreduce_sum(local_sumsq)
+        global_count = allreduce_sum(local_count)
+        count = global_count.clamp_min(1.0).to(dtype=global_sum.dtype)
+        batch_mean = global_sum / count
+        batch_var = (global_sumsq / count - batch_mean.pow(2)).clamp_min(0.0)
+        return batch_mean.to(self.mean.dtype), batch_var.to(self.var.dtype), global_count
+
+    def normalize(self, x: torch.Tensor) -> torch.Tensor:
+        return (x - self.mean) / (self.var.sqrt() + self.epsilon)
 
 
 if __name__ == "__main__":

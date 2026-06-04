@@ -36,6 +36,10 @@ class TorchMLPPolicy:
     action_method: NonNegativityMethod | None = None
     action_scale: float = 1.0
     action_round_to_int: bool = False
+    obs_normalizer: dict[str, torch.Tensor] | None = None
+    log_std_min: float | None = None
+    log_std_max: float | None = None
+    actor_std_mode: str = "state_independent"
     exploration: ExplorationType = ExplorationType.MEAN
 
     @classmethod
@@ -53,6 +57,10 @@ class TorchMLPPolicy:
         action_method: NonNegativityMethod | None = None,
         action_scale: float = 1.0,
         action_round_to_int: bool = False,
+        obs_normalizer: dict[str, torch.Tensor] | None = None,
+        log_std_min: float | None = None,
+        log_std_max: float | None = None,
+        actor_std_mode: str = "state_independent",
         stochastic: bool = False,
     ) -> TorchMLPPolicy:
         """Build matching actor and critic networks."""
@@ -66,6 +74,9 @@ class TorchMLPPolicy:
             hidden_sizes=resolved_hidden_sizes,
             activation=activation,
             device=device,
+            log_std_min=log_std_min,
+            log_std_max=log_std_max,
+            actor_std_mode=actor_std_mode,
         )
         value, value_network = _build_value(
             obs_dim=obs_dim,
@@ -87,6 +98,10 @@ class TorchMLPPolicy:
             action_method=action_method,
             action_scale=action_scale,
             action_round_to_int=action_round_to_int,
+            obs_normalizer=obs_normalizer,
+            log_std_min=log_std_min,
+            log_std_max=log_std_max,
+            actor_std_mode=actor_std_mode,
             exploration=ExplorationType.RANDOM if stochastic else ExplorationType.MEAN,
         )
 
@@ -139,6 +154,10 @@ class TorchMLPPolicy:
             action_method=env.action_method,
             action_scale=env.action_scale,
             action_round_to_int=env.action_round_to_int,
+            obs_normalizer=_checkpoint_obs_normalizer(checkpoint, env.device),
+            log_std_min=train_config.get("log_std_min"),
+            log_std_max=train_config.get("log_std_max"),
+            actor_std_mode=str(train_config.get("actor_std_mode", "state_dependent")),
             stochastic=stochastic,
         )
         policy.actor.load_state_dict(checkpoint["actor_state_dict"])
@@ -194,6 +213,8 @@ class TorchMLPPolicy:
                 "metadata before it can be used as a simulator rollout policy."
             )
         obs = build_obs(state, self.graph, self.obs_config)
+        if self.obs_normalizer is not None:
+            obs = _normalize_obs(obs, self.obs_normalizer)
         tensordict = TensorDict(
             {"observation": obs},
             batch_size=[obs.shape[0]],
@@ -217,8 +238,38 @@ def _build_actor(
     hidden_sizes: tuple[int, ...],
     activation: str,
     device: torch.device,
+    log_std_min: float | None,
+    log_std_max: float | None,
+    actor_std_mode: str,
 ) -> tuple[ProbabilisticActor, nn.Module]:
     """Build the TorchRL stochastic actor that samples raw shipment actions."""
+    if actor_std_mode == "state_independent":
+        network = StateIndependentGaussianActor(
+            obs_dim=obs_dim,
+            action_dim=action_dim,
+            hidden_sizes=hidden_sizes,
+            activation=activation,
+            log_std_min=-20.0 if log_std_min is None else float(log_std_min),
+            log_std_max=2.0 if log_std_max is None else float(log_std_max),
+        ).to(device)
+        module = TensorDictModule(
+            network,
+            in_keys=["observation"],
+            out_keys=["loc", "scale"],
+        )
+        actor = ProbabilisticActor(
+            module=module,
+            in_keys=["loc", "scale"],
+            out_keys=["action"],
+            distribution_class=IndependentNormal,
+            return_log_prob=True,
+        ).to(device)
+        return actor, network
+    if actor_std_mode != "state_dependent":
+        raise ValueError(
+            "actor_std_mode must be 'state_independent' or 'state_dependent', "
+            f"got {actor_std_mode!r}."
+        )
     # NormalParamExtractor splits the final layer into loc/scale tensors and
     # keeps scale positive for a valid Gaussian policy.
     network = nn.Sequential(
@@ -228,7 +279,10 @@ def _build_actor(
             output_dim=2 * action_dim,
             activation=activation,
         ),
-        NormalParamExtractor(),
+        _normal_param_extractor(
+            log_std_min=log_std_min,
+            log_std_max=log_std_max,
+        ),
     ).to(device)
     module = TensorDictModule(
         network,
@@ -243,6 +297,30 @@ def _build_actor(
         return_log_prob=True,
     ).to(device)
     return actor, network
+
+
+def _checkpoint_obs_normalizer(
+    checkpoint: dict[str, Any],
+    device: torch.device | str,
+) -> dict[str, torch.Tensor] | None:
+    state = checkpoint.get("obs_normalizer")
+    if state is None:
+        return None
+    return {
+        "mean": state["mean"].to(device),
+        "var": state["var"].to(device),
+        "count": state["count"].to(device),
+    }
+
+
+def _normalize_obs(
+    obs: torch.Tensor,
+    normalizer: dict[str, torch.Tensor],
+) -> torch.Tensor:
+    return ((obs - normalizer["mean"]) / (normalizer["var"].sqrt() + 1e-8)).clamp(
+        -10.0,
+        10.0,
+    )
 
 
 def _build_value(
@@ -261,6 +339,7 @@ def _build_value(
             activation=activation,
         ),
     ).to(device)
+    _init_ppo_mlp_weights(network, output_gain=1.0)
     value = ValueOperator(
         module=network,
         in_keys=["observation"],
@@ -303,6 +382,57 @@ def _mlp_layers(
     return layers
 
 
+class StateIndependentGaussianActor(nn.Module):
+    """MLP Gaussian actor with main-trainer style global learnable log-std."""
+
+    def __init__(
+        self,
+        *,
+        obs_dim: int,
+        action_dim: int,
+        hidden_sizes: tuple[int, ...],
+        activation: str,
+        log_std_min: float,
+        log_std_max: float,
+    ) -> None:
+        super().__init__()
+        if log_std_min > log_std_max:
+            raise ValueError(
+                f"log_std_min must be <= log_std_max, got {log_std_min} > {log_std_max}."
+            )
+        self.trunk = nn.Sequential(
+            *_mlp_layers(
+                input_dim=obs_dim,
+                hidden_sizes=hidden_sizes,
+                output_dim=hidden_sizes[-1],
+                activation=activation,
+            )[:-1],
+        )
+        self.loc_head = nn.Linear(hidden_sizes[-1], action_dim)
+        self.log_std = nn.Parameter(torch.zeros(action_dim, dtype=torch.float32))
+        self.log_std_min = log_std_min
+        self.log_std_max = log_std_max
+        _init_ppo_mlp_weights(self.trunk, output_gain=2**0.5)
+        nn.init.orthogonal_(self.loc_head.weight, gain=0.01)
+        nn.init.zeros_(self.loc_head.bias)
+
+    def forward(self, obs: torch.Tensor) -> tuple[torch.Tensor, torch.Tensor]:
+        loc = self.loc_head(self.trunk(obs))
+        scale = self.log_std.clamp(self.log_std_min, self.log_std_max).exp()
+        return loc, scale.expand_as(loc)
+
+
+def _init_ppo_mlp_weights(module: nn.Module, *, output_gain: float) -> None:
+    linear_layers = [child for child in module.modules() if isinstance(child, nn.Linear)]
+    if not linear_layers:
+        return
+    for layer in linear_layers[:-1]:
+        nn.init.orthogonal_(layer.weight, gain=2**0.5)
+        nn.init.zeros_(layer.bias)
+    nn.init.orthogonal_(linear_layers[-1].weight, gain=output_gain)
+    nn.init.zeros_(linear_layers[-1].bias)
+
+
 def _activation(name: str) -> nn.Module:
     """Return the activation module named by the training config."""
     match name:
@@ -316,3 +446,34 @@ def _activation(name: str) -> nn.Module:
             return nn.LeakyReLU()
         case _:
             raise ValueError(f"Unsupported activation: {name}")
+
+
+def _normal_param_extractor(
+    *,
+    log_std_min: float | None,
+    log_std_max: float | None,
+) -> nn.Module:
+    if log_std_min is None and log_std_max is None:
+        return NormalParamExtractor()
+    return ClampedNormalParamExtractor(
+        log_std_min=-20.0 if log_std_min is None else float(log_std_min),
+        log_std_max=2.0 if log_std_max is None else float(log_std_max),
+    )
+
+
+class ClampedNormalParamExtractor(nn.Module):
+    """Split loc/log-std output and clamp std to configured PPO bounds."""
+
+    def __init__(self, *, log_std_min: float, log_std_max: float) -> None:
+        super().__init__()
+        if log_std_min > log_std_max:
+            raise ValueError(
+                f"log_std_min must be <= log_std_max, got {log_std_min} > {log_std_max}."
+            )
+        self.log_std_min = log_std_min
+        self.log_std_max = log_std_max
+
+    def forward(self, tensor: torch.Tensor) -> tuple[torch.Tensor, torch.Tensor]:
+        loc, log_std = tensor.chunk(2, dim=-1)
+        scale = log_std.clamp(self.log_std_min, self.log_std_max).exp()
+        return loc, scale

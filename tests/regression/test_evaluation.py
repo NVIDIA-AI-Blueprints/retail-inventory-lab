@@ -29,6 +29,7 @@ from inventory_lab.evaluation.monte_carlo import (
     run_monte_carlo_evaluation,
 )
 from inventory_lab.evaluation.reporting import print_summary_table, save_results
+from inventory_lab.evaluation.runner import PolicyEvaluationConfig, run_policy_evaluation
 
 CONFIGS_DIR = Path(__file__).resolve().parents[2] / "configs"
 
@@ -249,6 +250,34 @@ class TestMonteCarloIntegration:
 
         assert len(result.episode_records) == 16
         assert result.summary["total_cost"]["mean"] >= 0.0
+        assert result.node_sku_records == []
+        assert result.rollout_results == []
+
+    def test_policy_evaluation_runner_builds_env_and_policy(self):
+        """The shared script runner evaluates a policy factory against a vec env."""
+        from examples.ss.policy import SSPolicy
+
+        config = _small_experiment_config("cpu")
+        seen_num_envs = None
+
+        def policy_factory(env, checkpoint):
+            nonlocal seen_num_envs
+            assert checkpoint is None
+            seen_num_envs = env.num_envs
+            return SSPolicy(env.experiment.policy, env.graph)
+
+        result = run_policy_evaluation(
+            PolicyEvaluationConfig(
+                experiment=config,
+                device="cpu",
+                num_envs=4,
+            ),
+            policy_factory=policy_factory,
+            include_node_sku_records=False,
+        )
+
+        assert seen_num_envs == 4
+        assert len(result.episode_records) == 16
         assert result.node_sku_records == []
         assert result.rollout_results == []
 

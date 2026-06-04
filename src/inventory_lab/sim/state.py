@@ -43,6 +43,8 @@ from inventory_lab.graph.types import CompiledGraph
 if TYPE_CHECKING:
     from inventory_lab.config.policy import SSPolicyConfig
 
+INFINITE_SUPPLIER_INVENTORY = 1e9
+
 
 def build_initial_inventory_tensor(
     sim_config: SimulatorConfig,
@@ -129,7 +131,7 @@ def build_initial_inventory_tensor(
 
     supplier_cfg = sim_config.supplier_model
     if supplier_cfg is not None and supplier_cfg.infinite_stock:
-        init_inv[graph.supplier_mask] = 1e9
+        init_inv[graph.supplier_mask] = INFINITE_SUPPLIER_INVENTORY
 
     return init_inv
 

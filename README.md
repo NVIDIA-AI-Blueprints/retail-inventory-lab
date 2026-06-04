@@ -3,8 +3,8 @@
 `inventory-lab` is a reinforcement-learning simulator environment for
 multi-echelon, multi-SKU inventory control.
 
-For the shortest path from install to first evaluation, see
-[`QUICKSTART.md`](QUICKSTART.md).
+For the shortest path from install to multi-GPU training, see
+[`docs/QUICKSTART_MULTI_GPU.md`](docs/QUICKSTART_MULTI_GPU.md).
 
 The simulator is the source of truth. Code in `src/inventory_lab/sim/` owns
 state, stochastic demand and lead times, transition order, feasibility, costs,
