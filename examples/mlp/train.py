@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import argparse
-import math
 from dataclasses import asdict, dataclass
 from pathlib import Path
 
@@ -129,30 +128,42 @@ def train(config: TrainConfig) -> None:
     actor = policy.actor
     value = policy.value
     actor_network: nn.Module = policy.actor_network
+    shared_network: nn.Module | None = policy.shared_network
     if policy.value_network is None:
         raise RuntimeError("TorchMLPPolicy.build() must create a value network for training.")
     value_network: nn.Module = policy.value_network
     if value is None:
         raise RuntimeError("TorchMLPPolicy.build() must create a value operator for training.")
     if dist_info.is_distributed:
-        # DDP wraps the raw nn.Modules. TorchRL's actor/value operators still
-        # need TensorDict interfaces, so we rebuild those wrappers around the
-        # DDP modules after wrapping.
-        actor_network = DDP(
-            policy.actor_network,
-            device_ids=[dist_info.local_rank],
-            output_device=dist_info.local_rank,
-        )
-        value_network = DDP(
-            policy.value_network,
-            device_ids=[dist_info.local_rank],
-            output_device=dist_info.local_rank,
-        )
+        # DDP wraps raw nn.Modules. When the actor and value share a trunk,
+        # wrap the shared module once and rebuild both TorchRL views around it.
+        if shared_network is not None:
+            shared_network = DDP(
+                shared_network,
+                device_ids=[dist_info.local_rank],
+                output_device=dist_info.local_rank,
+            )
+            actor_network, value_network = policy.shared_wrappers(shared_network)
+        else:
+            actor_network = DDP(
+                policy.actor_network,
+                device_ids=[dist_info.local_rank],
+                output_device=dist_info.local_rank,
+            )
+            value_network = DDP(
+                policy.value_network,
+                device_ids=[dist_info.local_rank],
+                output_device=dist_info.local_rank,
+            )
         actor, value = policy.as_torchrl_modules(
             actor_network=actor_network,
             value_network=value_network,
         )
-    trainable_params = list(actor_network.parameters()) + list(value_network.parameters())
+    trainable_params = (
+        list(shared_network.parameters())
+        if shared_network is not None
+        else policy.trainable_parameters()
+    )
     rollout_actor: nn.Module = _ObservationNormalizingActor(actor, obs_normalizer)
 
     # Extract training hyperparameters from the config.
@@ -169,7 +180,12 @@ def train(config: TrainConfig) -> None:
     if local_minibatch_size <= 0:
         raise ValueError(f"local minibatch size must be positive, got {local_minibatch_size}.")
     frames_per_batch = training.rollout_length
-    updates = math.ceil(training.total_steps / (global_num_envs * frames_per_batch))
+    updates = training.total_steps // (global_num_envs * frames_per_batch)
+    if updates <= 0:
+        raise ValueError(
+            f"total_steps ({training.total_steps}) < steps per rollout "
+            f"({global_num_envs * frames_per_batch})."
+        )
     max_grad_norm = training.max_grad_norm if training.max_grad_norm is not None else 1.0
     normalize_advantages = (
         training.normalize_advantages
@@ -239,6 +255,7 @@ def train(config: TrainConfig) -> None:
         "log_std_min": training.log_std_min,
         "log_std_max": training.log_std_max,
         "actor_std_mode": policy.actor_std_mode,
+        "policy_layout": policy.policy_layout,
         "target_kl": target_kl,
         "checkpoint_every_updates": checkpoint_every_updates,
         "action_scale": action_config.scale,
@@ -353,6 +370,7 @@ def train(config: TrainConfig) -> None:
                 continue
             # Average logging metrics across ranks so rank 0 prints one global
             # view of the update instead of its local shard only.
+            log_std_mean, log_std_min, log_std_max = _log_std_stats(actor_network)
             metric_tensor = torch.stack(
                 [
                     latest_loss_values["loss_objective"].detach(),
@@ -363,6 +381,9 @@ def train(config: TrainConfig) -> None:
                     _loss_metric(latest_loss_values, "clip_fraction"),
                     raw_mean_reward.new_tensor(float(optimizer_steps_this_update)),
                     raw_mean_reward.new_tensor(float(stopped_for_kl)),
+                    log_std_mean,
+                    log_std_min,
+                    log_std_max,
                 ]
             )
             metric_tensor = allreduce_mean(metric_tensor)
@@ -376,6 +397,9 @@ def train(config: TrainConfig) -> None:
                     "ppo/clip_fraction": float(metric_tensor[5].item()),
                     "ppo/optimizer_steps": float(metric_tensor[6].item()),
                     "ppo/kl_stop": float(metric_tensor[7].item()),
+                    "policy/log_std_mean": float(metric_tensor[8].item()),
+                    "policy/log_std_min": float(metric_tensor[9].item()),
+                    "policy/log_std_max": float(metric_tensor[10].item()),
                 }
                 tracker.log_metrics(metrics, step=update)
                 print(
@@ -465,13 +489,25 @@ def _clamp_state_independent_log_std(
     log_std_max: float | None,
 ) -> None:
     raw_network = actor_network.module if isinstance(actor_network, DDP) else actor_network
-    log_std = getattr(raw_network, "log_std", None)
-    if isinstance(log_std, torch.Tensor):
-        with torch.no_grad():
-            log_std.clamp_(
-                -20.0 if log_std_min is None else float(log_std_min),
-                2.0 if log_std_max is None else float(log_std_max),
-            )
+    with torch.no_grad():
+        for name, param in raw_network.named_parameters():
+            if name.endswith("log_std"):
+                param.clamp_(
+                    -20.0 if log_std_min is None else float(log_std_min),
+                    2.0 if log_std_max is None else float(log_std_max),
+                )
+                return
+
+
+def _log_std_stats(actor_network: nn.Module) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor]:
+    raw_network = actor_network.module if isinstance(actor_network, DDP) else actor_network
+    for name, param in raw_network.named_parameters():
+        if name.endswith("log_std"):
+            detached = param.detach()
+            return detached.mean(), detached.min(), detached.max()
+    first_param = next(raw_network.parameters())
+    zero = first_param.detach().new_zeros(())
+    return zero, zero, zero
 
 
 class _ObservationNormalizingActor(nn.Module):

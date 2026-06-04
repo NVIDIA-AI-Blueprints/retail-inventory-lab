@@ -29,6 +29,71 @@
 
     <section id="entries" aria-label="Implementation note entries">
       <article>
+        <h2>2026-06-04 - Examples Gym development guidance</h2>
+        <ul>
+          <li>
+            <strong>Decisions:</strong> Documented best practices in the
+            examples README rather than changing training code, because the
+            request was for guidance around developing new Gym/TorchRL example
+            scripts.
+          </li>
+          <li>
+            <strong>Changes:</strong> Added guidance for simulator-owned
+            semantics, config-backed examples, rank-aware tracking,
+            multi-GPU/multi-node readiness, GPU-native rollout hot paths, and
+            thin Gym/TorchRL adapters.
+          </li>
+          <li>
+            <strong>Tradeoffs:</strong> Kept the examples README concise and
+            linked to existing multi-node docs for detailed launch operations.
+          </li>
+          <li>
+            <strong>Validation:</strong> Documentation-only change; no tests
+            were run.
+          </li>
+          <li><strong>Follow-up:</strong> None.</li>
+        </ul>
+      </article>
+
+      <article>
+        <h2>2026-06-04 - Shared TorchRL MLP actor-critic</h2>
+        <ul>
+          <li>
+            <strong>Decisions:</strong> Aligned the TorchRL MLP example with
+            the known-good PPO policy architecture by making new training runs
+            use a shared actor-critic MLP trunk with policy/value heads and a
+            state-independent learned <code>log_std</code>.
+          </li>
+          <li>
+            <strong>Changes:</strong> Added a shared actor-critic network below
+            the TorchRL actor/value wrappers, wrapped the shared module once
+            under DDP, de-duplicated optimizer parameters, persisted
+            <code>policy_layout</code> in checkpoints, retained loading support
+            for older separate actor/value checkpoints, switched the full-run
+            update count to floor division to match the original trainer, and
+            added checkpoint/mode provenance to evaluation summaries.
+          </li>
+          <li>
+            <strong>Tradeoffs:</strong> The shared network is exposed through
+            two TorchRL wrappers, so the implementation remains idiomatic for
+            TorchRL loss/GAE modules while matching the original learnable
+            parameter topology more closely.
+          </li>
+          <li>
+            <strong>Validation:</strong> Ruff passed for the MLP and evaluation
+            files. A single-process CPU smoke trained and saved a
+            <code>shared_actor_critic</code> checkpoint. A legacy
+            <code>separate_actor_critic</code> checkpoint loaded successfully.
+            Focused evaluation regression tests passed for provenance metadata.
+            The full 8-GPU TS1 repro evaluated at <code>5,894,154.0</code>
+            average total cost, matching the known-good <code>~5.94M</code>
+            target.
+          </li>
+          <li><strong>Follow-up:</strong> None.</li>
+        </ul>
+      </article>
+
+      <article>
         <h2>2026-06-04 - TorchRL MLP trainer path audit</h2>
         <ul>
           <li>

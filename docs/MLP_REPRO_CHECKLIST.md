@@ -88,12 +88,15 @@ against the known-good run in `/workspace/og-inventory-lab`.
   Notes:
   - Known-good policy used a shared MLP backbone with separate policy/value
     heads and state-independent learned `log_std`.
-  - Current TorchRL path uses separate actor and value networks.
+  - Current TorchRL path previously used separate actor and value networks.
   - Actor `log_std` behavior has been patched closer to known-good by using a
     state-independent learned parameter and clamping the raw parameter after
     each optimizer step.
-  - Still open: decide whether the TorchRL example should be refactored to use
-    a shared actor-critic trunk to match the known-good `MLPPolicy` exactly.
+  - Fixed: new TorchRL MLP training builds a shared actor-critic network by
+    default, with lightweight actor/value wrappers for TorchRL. Old separate
+    actor/value checkpoints still load as `separate_actor_critic`.
+  - Validated: the full 8-GPU repro produced an eval average total cost of
+    `5,894,154.0`, matching the known-good `checkpoint_003300.pt` target.
 
 - [ ] Observation normalization
 
@@ -166,6 +169,8 @@ against the known-good run in `/workspace/og-inventory-lab`.
     `32` optimizer steps per PPO update.
   - Current patched logs showed `steps=32`; verify this stays true under the
     intended GPU launch.
+  - Fixed: TorchRL update count now uses floor division like the original
+    trainer, so the full TS1 budget yields `3390` updates instead of `3391`.
 
 - [ ] Checkpoint and evaluation contract
 
@@ -188,6 +193,9 @@ against the known-good run in `/workspace/og-inventory-lab`.
   - Original eval artifacts included `manifest.json`.
   - Current example eval outputs should preserve enough config/checkpoint
     metadata to make comparisons reproducible.
+  - Patch in progress: evaluation summaries now include a `policy_evaluation`
+    block with checkpoint path, checkpoint train config, global/local envs, and
+    MLP stochastic/deterministic mode.
 
 ## Open Notes
 
@@ -210,13 +218,12 @@ against the known-good run in `/workspace/og-inventory-lab`.
   the old trainer. It reaches roughly the old trainer's mid-run cost region,
   then fails to continue improving and ends around `13%` worse than the
   known-good MLP checkpoint and slightly worse than the current s,S baseline.
-- Next strongest reproduction hypothesis remains policy architecture: the
-  current TorchRL policy uses separate actor and value networks, while the
-  known-good trainer used one shared MLP backbone with policy/value heads.
-- Secondary cleanup: the TorchRL script computes total updates with `ceil`,
-  yielding `3391` updates for this budget; the old trainer used floor and
-  stopped at `3390`. This is not large enough to explain the KPI gap, but it
-  should be aligned for exact reproduction.
-- Artifact gap: current MLP eval summaries do not record the checkpoint path or
-  deterministic/stochastic mode, so eval provenance has to be inferred from
-  timing and KPI alignment.
+- Final repro result: after switching the TorchRL MLP to the shared
+  actor-critic layout and preserving old checkpoint loading, the full 8-GPU run
+  evaluated at `5,894,154.0` average total cost, slightly better than the
+  known-good `~5.94M` target.
+- Follow-up patch: TorchRL update count now uses floor division, yielding
+  `3390` updates for this budget like the old trainer.
+- Follow-up patch: current MLP eval summaries now record checkpoint path,
+  checkpoint train config, global/local env count, and deterministic/stochastic
+  mode under `policy_evaluation`.

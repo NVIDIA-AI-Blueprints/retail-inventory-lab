@@ -27,6 +27,7 @@ class TorchMLPPolicy:
     value: ValueOperator | None
     actor_network: nn.Module
     value_network: nn.Module | None
+    shared_network: nn.Module | None
     obs_dim: int
     action_dim: int
     hidden_sizes: tuple[int, ...]
@@ -40,6 +41,7 @@ class TorchMLPPolicy:
     log_std_min: float | None = None
     log_std_max: float | None = None
     actor_std_mode: str = "state_independent"
+    policy_layout: str = "shared_actor_critic"
     exploration: ExplorationType = ExplorationType.MEAN
 
     @classmethod
@@ -61,6 +63,7 @@ class TorchMLPPolicy:
         log_std_min: float | None = None,
         log_std_max: float | None = None,
         actor_std_mode: str = "state_independent",
+        policy_layout: str = "shared_actor_critic",
         stochastic: bool = False,
     ) -> TorchMLPPolicy:
         """Build matching actor and critic networks."""
@@ -68,27 +71,54 @@ class TorchMLPPolicy:
             hidden_dim=hidden_dim,
             hidden_sizes=hidden_sizes,
         )
-        actor, actor_network = _build_actor(
-            obs_dim=obs_dim,
-            action_dim=action_dim,
-            hidden_sizes=resolved_hidden_sizes,
-            activation=activation,
-            device=device,
-            log_std_min=log_std_min,
-            log_std_max=log_std_max,
-            actor_std_mode=actor_std_mode,
-        )
-        value, value_network = _build_value(
-            obs_dim=obs_dim,
-            hidden_sizes=resolved_hidden_sizes,
-            activation=activation,
-            device=device,
-        )
+        if policy_layout == "shared_actor_critic":
+            if actor_std_mode != "state_independent":
+                raise ValueError(
+                    "shared_actor_critic layout requires actor_std_mode="
+                    f"'state_independent', got {actor_std_mode!r}."
+                )
+            shared_network = SharedActorCriticNetwork(
+                obs_dim=obs_dim,
+                action_dim=action_dim,
+                hidden_sizes=resolved_hidden_sizes,
+                activation=activation,
+                log_std_min=-20.0 if log_std_min is None else float(log_std_min),
+                log_std_max=2.0 if log_std_max is None else float(log_std_max),
+            ).to(device)
+            actor_network, value_network = _shared_wrappers(shared_network)
+            actor, value = _wrap_actor_value(
+                actor_network=actor_network,
+                value_network=value_network,
+            )
+        elif policy_layout == "separate_actor_critic":
+            shared_network = None
+            actor, actor_network = _build_actor(
+                obs_dim=obs_dim,
+                action_dim=action_dim,
+                hidden_sizes=resolved_hidden_sizes,
+                activation=activation,
+                device=device,
+                log_std_min=log_std_min,
+                log_std_max=log_std_max,
+                actor_std_mode=actor_std_mode,
+            )
+            value, value_network = _build_value(
+                obs_dim=obs_dim,
+                hidden_sizes=resolved_hidden_sizes,
+                activation=activation,
+                device=device,
+            )
+        else:
+            raise ValueError(
+                "policy_layout must be 'shared_actor_critic' or "
+                f"'separate_actor_critic', got {policy_layout!r}."
+            )
         return cls(
             actor=actor,
             value=value,
             actor_network=actor_network,
             value_network=value_network,
+            shared_network=shared_network,
             obs_dim=obs_dim,
             action_dim=action_dim,
             hidden_sizes=resolved_hidden_sizes,
@@ -102,6 +132,7 @@ class TorchMLPPolicy:
             log_std_min=log_std_min,
             log_std_max=log_std_max,
             actor_std_mode=actor_std_mode,
+            policy_layout=policy_layout,
             exploration=ExplorationType.RANDOM if stochastic else ExplorationType.MEAN,
         )
 
@@ -143,6 +174,8 @@ class TorchMLPPolicy:
         if hidden_sizes is None:
             hidden_dim = int(train_config.get("hidden_dim", 64))
             hidden_sizes = (hidden_dim, hidden_dim)
+        actor_std_mode = str(train_config.get("actor_std_mode", "state_dependent"))
+        policy_layout = str(train_config.get("policy_layout", "separate_actor_critic"))
         policy = cls.build(
             obs_dim=env.observation_dim,
             action_dim=env.num_actions,
@@ -157,7 +190,8 @@ class TorchMLPPolicy:
             obs_normalizer=_checkpoint_obs_normalizer(checkpoint, env.device),
             log_std_min=train_config.get("log_std_min"),
             log_std_max=train_config.get("log_std_max"),
-            actor_std_mode=str(train_config.get("actor_std_mode", "state_dependent")),
+            actor_std_mode=actor_std_mode,
+            policy_layout=policy_layout,
             stochastic=stochastic,
         )
         policy.actor.load_state_dict(checkpoint["actor_state_dict"])
@@ -198,12 +232,21 @@ class TorchMLPPolicy:
         ).to(next(critic_network.parameters()).device)
         return actor, value
 
+    def shared_wrappers(
+        self,
+        shared_network: nn.Module | None = None,
+    ) -> tuple[nn.Module, nn.Module]:
+        """Wrap a shared actor-critic module in actor and value interfaces."""
+        shared = shared_network or self.shared_network
+        if shared is None:
+            raise RuntimeError("TorchMLPPolicy does not have a shared network.")
+        return _shared_wrappers(shared)
+
     def trainable_parameters(self) -> list[torch.nn.Parameter]:
         """Return actor and critic parameters for a shared optimizer."""
-        params = list(self.actor.parameters())
-        if self.value is not None:
-            params.extend(self.value.parameters())
-        return params
+        if self.shared_network is not None:
+            return list(self.shared_network.parameters())
+        return _unique_parameters(self.actor_network, self.value_network)
 
     def __call__(self, state: Any) -> torch.Tensor:
         """Build the env observation, run the TorchRL actor, and decode actions."""
@@ -299,6 +342,31 @@ def _build_actor(
     return actor, network
 
 
+def _wrap_actor_value(
+    *,
+    actor_network: nn.Module,
+    value_network: nn.Module,
+) -> tuple[ProbabilisticActor, ValueOperator]:
+    actor_module = TensorDictModule(
+        actor_network,
+        in_keys=["observation"],
+        out_keys=["loc", "scale"],
+    )
+    actor = ProbabilisticActor(
+        module=actor_module,
+        in_keys=["loc", "scale"],
+        out_keys=["action"],
+        distribution_class=IndependentNormal,
+        return_log_prob=True,
+    ).to(next(actor_network.parameters()).device)
+    value = ValueOperator(
+        module=value_network,
+        in_keys=["observation"],
+        out_keys=["state_value"],
+    ).to(next(value_network.parameters()).device)
+    return actor, value
+
+
 def _checkpoint_obs_normalizer(
     checkpoint: dict[str, Any],
     device: torch.device | str,
@@ -346,6 +414,82 @@ def _build_value(
         out_keys=["state_value"],
     ).to(device)
     return value, network
+
+
+def _shared_wrappers(shared_network: nn.Module) -> tuple[nn.Module, nn.Module]:
+    return (
+        SharedGaussianActor(shared_network),
+        SharedValueNetwork(shared_network),
+    )
+
+
+class SharedActorCriticNetwork(nn.Module):
+    """Shared-backbone Gaussian actor and value network matching old PPO."""
+
+    def __init__(
+        self,
+        *,
+        obs_dim: int,
+        action_dim: int,
+        hidden_sizes: tuple[int, ...],
+        activation: str,
+        log_std_min: float,
+        log_std_max: float,
+    ) -> None:
+        super().__init__()
+        if log_std_min > log_std_max:
+            raise ValueError(
+                f"log_std_min must be <= log_std_max, got {log_std_min} > {log_std_max}."
+            )
+        self.backbone = nn.Sequential(
+            *_mlp_layers(
+                input_dim=obs_dim,
+                hidden_sizes=hidden_sizes,
+                output_dim=hidden_sizes[-1],
+                activation=activation,
+            )[:-1],
+        )
+        self.loc_head = nn.Linear(hidden_sizes[-1], action_dim)
+        self.value_head = nn.Linear(hidden_sizes[-1], 1)
+        self.log_std = nn.Parameter(torch.zeros(action_dim, dtype=torch.float32))
+        self.log_std_min = log_std_min
+        self.log_std_max = log_std_max
+        _init_ppo_mlp_weights(self.backbone, output_gain=2**0.5)
+        nn.init.orthogonal_(self.loc_head.weight, gain=0.01)
+        nn.init.zeros_(self.loc_head.bias)
+        nn.init.orthogonal_(self.value_head.weight, gain=1.0)
+        nn.init.zeros_(self.value_head.bias)
+
+    def forward(self, obs: torch.Tensor) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor]:
+        features = self.backbone(obs)
+        loc = self.loc_head(features)
+        scale = self.log_std.clamp(self.log_std_min, self.log_std_max).exp()
+        value = self.value_head(features)
+        return loc, scale.expand_as(loc), value
+
+
+class SharedGaussianActor(nn.Module):
+    """Actor view over a shared actor-critic network."""
+
+    def __init__(self, shared: nn.Module) -> None:
+        super().__init__()
+        self.shared = shared
+
+    def forward(self, obs: torch.Tensor) -> tuple[torch.Tensor, torch.Tensor]:
+        loc, scale, _value = self.shared(obs)
+        return loc, scale
+
+
+class SharedValueNetwork(nn.Module):
+    """Value view over a shared actor-critic network."""
+
+    def __init__(self, shared: nn.Module) -> None:
+        super().__init__()
+        self.shared = shared
+
+    def forward(self, obs: torch.Tensor) -> torch.Tensor:
+        _loc, _scale, value = self.shared(obs)
+        return value
 
 
 def _resolve_hidden_sizes(
@@ -431,6 +575,21 @@ def _init_ppo_mlp_weights(module: nn.Module, *, output_gain: float) -> None:
         nn.init.zeros_(layer.bias)
     nn.init.orthogonal_(linear_layers[-1].weight, gain=output_gain)
     nn.init.zeros_(linear_layers[-1].bias)
+
+
+def _unique_parameters(*modules: nn.Module | None) -> list[nn.Parameter]:
+    params: list[nn.Parameter] = []
+    seen: set[int] = set()
+    for module in modules:
+        if module is None:
+            continue
+        for param in module.parameters():
+            param_id = id(param)
+            if param_id in seen:
+                continue
+            seen.add(param_id)
+            params.append(param)
+    return params
 
 
 def _activation(name: str) -> nn.Module:
