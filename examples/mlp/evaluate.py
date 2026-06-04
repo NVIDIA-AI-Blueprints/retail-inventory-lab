@@ -30,6 +30,10 @@ def evaluate(config: PolicyEvaluationConfig, *, stochastic: bool = True) -> None
         ),
         checkpoint_required=True,
         obs_config_factory=_checkpoint_obs_config,
+        policy_metadata={
+            "policy_family": "mlp",
+            "evaluation_mode": "stochastic" if stochastic else "deterministic",
+        },
     )
 
 

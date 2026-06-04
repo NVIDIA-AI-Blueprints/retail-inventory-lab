@@ -71,6 +71,7 @@ def run_policy_evaluation(
     obs_config_factory: ObservationConfigFactory | None = None,
     retain_rollout_results: bool | None = None,
     include_node_sku_records: bool = True,
+    policy_metadata: Mapping[str, Any] | None = None,
 ) -> MonteCarloResult:
     """Evaluate a policy factory with the standard example-script workflow."""
     experiment = _load_experiment_config(config.experiment)
@@ -123,6 +124,14 @@ def run_policy_evaluation(
             retain_rollout_results=keep_rollouts,
             include_node_sku_records=include_node_sku_records,
         )
+        result.metadata["policy_evaluation"] = _policy_evaluation_metadata(
+            config=config,
+            checkpoint=checkpoint,
+            train_config=train_config,
+            global_num_envs=global_num_envs,
+            local_num_envs=local_num_envs,
+            extra=policy_metadata,
+        )
         if dist_info.rank == 0:
             print_summary_table(result)
             run_dir = save_results(result, output_dir=config.output_dir)
@@ -153,6 +162,41 @@ def _load_checkpoint(
     if not isinstance(loaded, dict):
         raise TypeError(f"checkpoint must load to a dict, got {type(loaded).__name__}.")
     return loaded
+
+
+def _policy_evaluation_metadata(
+    *,
+    config: PolicyEvaluationConfig,
+    checkpoint: dict[str, Any] | None,
+    train_config: dict[str, Any],
+    global_num_envs: int,
+    local_num_envs: int,
+    extra: Mapping[str, Any] | None,
+) -> dict[str, Any]:
+    metadata: dict[str, Any] = {
+        "checkpoint": _checkpoint_reference(config.checkpoint),
+        "checkpoint_graph_name": checkpoint.get("graph_name") if checkpoint is not None else None,
+        "checkpoint_num_actions": (
+            checkpoint.get("num_actions") if checkpoint is not None else None
+        ),
+        "checkpoint_observation_dim": (
+            checkpoint.get("observation_dim") if checkpoint is not None else None
+        ),
+        "checkpoint_train_config": train_config,
+        "global_num_envs": global_num_envs,
+        "local_num_envs": local_num_envs,
+    }
+    if extra is not None:
+        metadata.update(dict(extra))
+    return {key: value for key, value in metadata.items() if value is not None}
+
+
+def _checkpoint_reference(checkpoint: str | Path | Mapping[str, Any] | None) -> str | None:
+    if checkpoint is None:
+        return None
+    if isinstance(checkpoint, Mapping):
+        return "<in-memory>"
+    return str(checkpoint)
 
 
 def _train_config_from_checkpoint(

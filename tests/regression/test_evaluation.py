@@ -274,12 +274,15 @@ class TestMonteCarloIntegration:
             ),
             policy_factory=policy_factory,
             include_node_sku_records=False,
+            policy_metadata={"policy_family": "ss-test"},
         )
 
         assert seen_num_envs == 4
         assert len(result.episode_records) == 16
         assert result.node_sku_records == []
         assert result.rollout_results == []
+        assert result.metadata["policy_evaluation"]["policy_family"] == "ss-test"
+        assert result.metadata["policy_evaluation"]["global_num_envs"] == 4
 
     def test_node_sku_records_values_sensible(self, result):
         """Node-SKU KPI values are in sensible ranges."""
@@ -400,6 +403,7 @@ class TestSerialization:
         assert "experiment_name" in data
         assert "num_episodes" in data
         assert "metrics" in data
+        assert "policy_evaluation" in data
         assert data["num_episodes"] == 16
 
     def test_episodes_parquet_shape(self, tmp_path):

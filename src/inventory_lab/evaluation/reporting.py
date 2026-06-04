@@ -78,6 +78,7 @@ def save_results(
         "graph_nodes": result.metadata.get("graph_nodes", []),
         "graph_edges": result.metadata.get("graph_edges", []),
         "retailer_demand": result.metadata.get("retailer_demand", []),
+        "policy_evaluation": result.metadata.get("policy_evaluation", {}),
     }
     with open(summary_path, "w") as f:
         json.dump(summary_payload, f, indent=2, default=str)
