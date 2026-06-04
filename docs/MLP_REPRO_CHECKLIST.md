@@ -177,8 +177,13 @@ against the known-good run in `/workspace/og-inventory-lab`.
   Notes:
   - Known-good checkpoints include policy weights, optimizer state, RNG state,
     observation normalizer, and reward normalizer.
-  - Current example checkpoints are lighter. Decide whether resume fidelity is
-    required or whether policy/eval fidelity is enough for quickstart.
+  - Fixed: current MLP checkpoints now include policy weights, optimizer state,
+    RNG state, simulator state, the next rollout root TensorDict, observation
+    normalizer, reward normalizer, and completed update count.
+  - Distributed resume writes rank-local sidecars next to the rank-0
+    evaluator-facing checkpoint. `--checkpoint` still accepts the rank-0 path;
+    each rank automatically loads `*.rankXXXX.pt` when present.
+  - Older lightweight checkpoints still load as policy warm-starts.
 
 - [ ] Stochastic evaluation behavior
 

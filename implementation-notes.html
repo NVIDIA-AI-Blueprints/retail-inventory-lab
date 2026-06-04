@@ -29,6 +29,40 @@
 
     <section id="entries" aria-label="Implementation note entries">
       <article>
+        <h2>2026-06-04 - TorchRL MLP checkpoint resume state</h2>
+        <ul>
+          <li>
+            <strong>Decisions:</strong> Promoted MLP example checkpoints from
+            evaluator-only policy artifacts to resumable training artifacts
+            while keeping old lightweight checkpoints loadable as warm-starts.
+          </li>
+          <li>
+            <strong>Changes:</strong> Saved completed update count, optimizer
+            state, torch/CUDA RNG state, simulator generator state, simulator
+            tensors, the next root TensorDict, and observation/reward
+            normalizers. Distributed runs now write rank-local sidecars for
+            resume while rank 0 keeps writing the evaluator-facing checkpoint.
+          </li>
+          <li>
+            <strong>Tradeoffs:</strong> Exact distributed resume requires the
+            sidecar files to be present. If only the rank-0 checkpoint is
+            available, the trainer falls back to policy warm-start behavior so
+            copied/evaluator checkpoints remain usable.
+          </li>
+          <li>
+            <strong>Validation:</strong> Focused Ruff check passed for the MLP
+            train/policy/evaluate files. A tiny CPU training smoke wrote a
+            schema-v2 checkpoint with optimizer, env, root TensorDict, and RNG
+            state; a follow-up resume smoke loaded it with
+            <code>checkpoint_resume_mode=resume</code> and saved a final
+            checkpoint. A continued-update smoke from restored state also
+            completed one PPO update.
+          </li>
+          <li><strong>Follow-up:</strong> None.</li>
+        </ul>
+      </article>
+
+      <article>
         <h2>2026-06-04 - Examples Gym development guidance</h2>
         <ul>
           <li>

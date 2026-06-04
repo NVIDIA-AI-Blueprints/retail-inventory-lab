@@ -5,9 +5,11 @@ from __future__ import annotations
 import argparse
 from dataclasses import asdict, dataclass
 from pathlib import Path
+from typing import Any
 
 import torch
 from policy import TorchMLPPolicy
+from tensordict import TensorDict
 from torch import nn
 from torch.nn.parallel import DistributedDataParallel as DDP
 from torchrl.envs.utils import ExplorationType, set_exploration_type, step_mdp
@@ -26,6 +28,24 @@ from inventory_lab.envs import ObservationConfig, make_torchrl_env
 from inventory_lab.tracking import CompositeTracker, create_tracker
 
 OBSERVATION_NORMALIZATION_SCALE = 1_000.0
+CHECKPOINT_SCHEMA_VERSION = 2
+_SIM_STATE_FIELDS = (
+    "inventory",
+    "pipeline",
+    "time_step",
+    "done",
+    "lost_sales",
+    "demand",
+    "costs",
+    "realized_shipments",
+    "cumulative_cost",
+    "cumulative_costs_by_component",
+    "cumulative_lost_sales",
+    "cumulative_demand",
+    "stockout_steps",
+    "cumulative_inventory",
+    "inventory_after_arrivals",
+)
 
 
 @dataclass(frozen=True)
@@ -116,10 +136,29 @@ def train(config: TrainConfig) -> None:
         if training.normalize_rewards
         else None
     )
+    loaded_checkpoint: dict[str, Any] | None = None
+    loaded_checkpoint_path: Path | None = None
+    loaded_rank_local_checkpoint = False
     warm_start_config: dict[str, object] | None = None
     if config.checkpoint is not None:
+        requested_checkpoint = Path(config.checkpoint)
+        loaded_checkpoint_path = _checkpoint_path_for_rank(
+            requested_checkpoint,
+            dist_info=dist_info,
+        )
+        loaded_rank_local_checkpoint = (
+            not dist_info.is_distributed
+            or loaded_checkpoint_path == _rank_checkpoint_path(
+                requested_checkpoint,
+                int(dist_info.rank),
+            )
+        )
+        loaded_checkpoint = _load_checkpoint_dict(
+            checkpoint_path=loaded_checkpoint_path,
+            env=env,
+        )
         warm_start_config = _load_checkpoint_weights(
-            checkpoint_path=Path(config.checkpoint),
+            checkpoint=loaded_checkpoint,
             policy=policy,
             env=env,
             obs_normalizer=obs_normalizer,
@@ -225,10 +264,29 @@ def train(config: TrainConfig) -> None:
         lr=optimizer_config.lr,
         eps=optimizer_config.eps if optimizer_config.eps is not None else 1e-8,
     )
+    resume_update = 0
+    resume_mode = "fresh"
+    if loaded_checkpoint is not None:
+        resume_mode = "warm_start"
+        if loaded_rank_local_checkpoint and _can_resume_training(loaded_checkpoint):
+            resume_mode = "resume"
+            resume_update = int(loaded_checkpoint["completed_updates"])
+            if resume_update > updates:
+                raise ValueError(
+                    f"Checkpoint completed update {resume_update}, but this "
+                    f"configuration only has {updates} updates."
+                )
+            if "optimizer_state_dict" in loaded_checkpoint:
+                optimizer.load_state_dict(loaded_checkpoint["optimizer_state_dict"])
+                _move_optimizer_state(optimizer, torch.device(env.device))
     train_config = {
         "experiment": config.experiment,
         "output_dir": config.output_dir,
         "checkpoint": config.checkpoint,
+        "loaded_checkpoint": str(loaded_checkpoint_path) if loaded_checkpoint_path else None,
+        "loaded_rank_local_checkpoint": loaded_rank_local_checkpoint,
+        "checkpoint_resume_mode": resume_mode,
+        "resume_completed_updates": resume_update,
         "device": experiment.simulator.device,
         "seed": base_seed,
         "num_envs": global_num_envs,
@@ -277,11 +335,22 @@ def train(config: TrainConfig) -> None:
     )
 
     try:
-        # Reset the simulation
-        tensordict = env.reset()
+        if resume_mode == "resume" and loaded_checkpoint is not None:
+            _restore_training_state(
+                checkpoint=loaded_checkpoint,
+                env=env,
+                device=torch.device(env.device),
+            )
+            tensordict = _root_tensordict_from_checkpoint(
+                loaded_checkpoint,
+                device=torch.device(env.device),
+            )
+        else:
+            # Reset the simulation
+            tensordict = env.reset()
 
         # Run the simulation
-        for update in range(1, updates + 1):
+        for update in range(resume_update + 1, updates + 1):
             # Run a batch of simulation steps and collect the results.
             with torch.no_grad(), set_exploration_type(ExplorationType.RANDOM):
                 rollout = env.rollout(
@@ -414,13 +483,14 @@ def train(config: TrainConfig) -> None:
                 and update % checkpoint_every_updates == 0
             )
             if should_checkpoint:
-                if config.output_dir is not None and dist_info.rank == 0:
+                if config.output_dir is not None:
                     output_dir = Path(config.output_dir)
                     output_dir.mkdir(parents=True, exist_ok=True)
                     path = output_dir / f"torchrl_mlp_update_{update:06d}.pt"
-                    _save_checkpoint(
+                    _save_checkpoint_files(
                         path=path,
                         policy=policy,
+                        optimizer=optimizer,
                         train_config=train_config,
                         env=env,
                         dist_info=dist_info,
@@ -428,16 +498,20 @@ def train(config: TrainConfig) -> None:
                         local_num_envs=local_num_envs,
                         obs_normalizer=obs_normalizer,
                         reward_normalizer=reward_normalizer,
+                        completed_updates=update,
+                        root_tensordict=tensordict,
                     )
-                    tracker.log_artifact(path)
-                    print(f"checkpoint={path}")
+                    if dist_info.rank == 0:
+                        tracker.log_artifact(path)
+                        print(f"checkpoint={path}")
                 barrier()
 
         if config.output_dir is not None and dist_info.rank == 0:
             path = Path(config.output_dir) / "torchrl_mlp.pt"
-            _save_checkpoint(
+            _save_checkpoint_files(
                 path=path,
                 policy=policy,
+                optimizer=optimizer,
                 train_config=train_config,
                 env=env,
                 dist_info=dist_info,
@@ -445,9 +519,26 @@ def train(config: TrainConfig) -> None:
                 local_num_envs=local_num_envs,
                 obs_normalizer=obs_normalizer,
                 reward_normalizer=reward_normalizer,
+                completed_updates=updates,
+                root_tensordict=tensordict,
             )
             tracker.log_artifact(path)
             print(f"saved={path}")
+        elif config.output_dir is not None:
+            _save_checkpoint_files(
+                path=Path(config.output_dir) / "torchrl_mlp.pt",
+                policy=policy,
+                optimizer=optimizer,
+                train_config=train_config,
+                env=env,
+                dist_info=dist_info,
+                global_num_envs=global_num_envs,
+                local_num_envs=local_num_envs,
+                obs_normalizer=obs_normalizer,
+                reward_normalizer=reward_normalizer,
+                completed_updates=updates,
+                root_tensordict=tensordict,
+            )
     finally:
         tracker.end_run()
         env.close()
@@ -510,6 +601,180 @@ def _log_std_stats(actor_network: nn.Module) -> tuple[torch.Tensor, torch.Tensor
     return zero, zero, zero
 
 
+def _checkpoint_path_for_rank(
+    checkpoint_path: Path,
+    *,
+    dist_info: object,
+) -> Path:
+    if not dist_info.is_distributed:
+        return checkpoint_path
+    rank_path = _rank_checkpoint_path(checkpoint_path, int(dist_info.rank))
+    return rank_path if rank_path.exists() else checkpoint_path
+
+
+def _rank_checkpoint_path(path: Path, rank: int) -> Path:
+    suffix = path.suffix or ".pt"
+    stem = path.name[: -len(path.suffix)] if path.suffix else path.name
+    return path.with_name(f"{stem}.rank{rank:04d}{suffix}")
+
+
+def _load_checkpoint_dict(
+    *,
+    checkpoint_path: Path,
+    env: object,
+) -> dict[str, Any]:
+    checkpoint = torch.load(
+        checkpoint_path,
+        map_location=torch.device(env.device),
+        weights_only=False,
+    )
+    if not isinstance(checkpoint, dict):
+        raise TypeError(
+            f"checkpoint must load to a dict, got {type(checkpoint).__name__}."
+        )
+    return checkpoint
+
+
+def _can_resume_training(checkpoint: dict[str, Any]) -> bool:
+    required_keys = (
+        "completed_updates",
+        "optimizer_state_dict",
+        "env_state",
+        "root_tensordict",
+        "rng_state",
+    )
+    return all(key in checkpoint for key in required_keys)
+
+
+def _move_optimizer_state(optimizer: torch.optim.Optimizer, device: torch.device) -> None:
+    for state in optimizer.state.values():
+        for key, value in list(state.items()):
+            if torch.is_tensor(value):
+                state[key] = value.to(device)
+
+
+def _save_checkpoint_files(
+    *,
+    path: Path,
+    policy: TorchMLPPolicy,
+    optimizer: torch.optim.Optimizer,
+    train_config: dict[str, object],
+    env: object,
+    dist_info: object,
+    global_num_envs: int,
+    local_num_envs: int,
+    obs_normalizer: object | None,
+    reward_normalizer: object | None,
+    completed_updates: int,
+    root_tensordict: object,
+) -> None:
+    if dist_info.is_distributed:
+        rank_path = _rank_checkpoint_path(path, int(dist_info.rank))
+        _save_checkpoint(
+            path=rank_path,
+            policy=policy,
+            optimizer=optimizer,
+            train_config=train_config,
+            env=env,
+            dist_info=dist_info,
+            global_num_envs=global_num_envs,
+            local_num_envs=local_num_envs,
+            obs_normalizer=obs_normalizer,
+            reward_normalizer=reward_normalizer,
+            completed_updates=completed_updates,
+            root_tensordict=root_tensordict,
+        )
+    if dist_info.rank == 0:
+        _save_checkpoint(
+            path=path,
+            policy=policy,
+            optimizer=optimizer,
+            train_config=train_config,
+            env=env,
+            dist_info=dist_info,
+            global_num_envs=global_num_envs,
+            local_num_envs=local_num_envs,
+            obs_normalizer=obs_normalizer,
+            reward_normalizer=reward_normalizer,
+            completed_updates=completed_updates,
+            root_tensordict=root_tensordict,
+        )
+
+
+def _restore_training_state(
+    *,
+    checkpoint: dict[str, Any],
+    env: object,
+    device: torch.device,
+) -> None:
+    env.reset()
+    _load_env_state(env, checkpoint["env_state"])
+    _restore_rng_state(checkpoint["rng_state"], device=device)
+
+
+def _env_state_dict(env: object) -> dict[str, Any]:
+    vec_env = env.vec_env
+    sim_state = vec_env.state
+    return {
+        "sim_state": {
+            name: getattr(sim_state, name).detach().cpu().clone()
+            for name in _SIM_STATE_FIELDS
+        },
+        "steps_since_reset": int(vec_env._steps_since_reset),
+        "needs_reset": bool(vec_env._needs_reset),
+        "generator_state": vec_env._generator.get_state().cpu().clone(),
+    }
+
+
+def _load_env_state(env: object, state: dict[str, Any]) -> None:
+    vec_env = env.vec_env
+    sim_state = vec_env.state
+    saved_sim_state = state["sim_state"]
+    for name in _SIM_STATE_FIELDS:
+        getattr(sim_state, name).copy_(saved_sim_state[name].to(vec_env.device))
+    vec_env._steps_since_reset = int(state["steps_since_reset"])
+    vec_env._needs_reset = bool(state["needs_reset"])
+    vec_env._generator.set_state(state["generator_state"].cpu())
+
+
+def _rng_state(device: torch.device) -> dict[str, torch.Tensor]:
+    state = {"torch": torch.random.get_rng_state().cpu().clone()}
+    if device.type == "cuda" and torch.cuda.is_available():
+        state["cuda"] = torch.cuda.get_rng_state(device).cpu().clone()
+    return state
+
+
+def _restore_rng_state(state: dict[str, torch.Tensor], *, device: torch.device) -> None:
+    torch.random.set_rng_state(state["torch"].cpu())
+    cuda_state = state.get("cuda")
+    if cuda_state is not None and device.type == "cuda" and torch.cuda.is_available():
+        torch.cuda.set_rng_state(cuda_state.cpu(), device)
+
+
+def _root_tensordict_state(root_tensordict: object) -> dict[str, Any]:
+    return {
+        "batch_size": list(root_tensordict.batch_size),
+        "data": {
+            key: value.detach().cpu().clone()
+            for key, value in root_tensordict.items()
+            if torch.is_tensor(value)
+        },
+    }
+
+
+def _root_tensordict_from_checkpoint(
+    checkpoint: dict[str, Any],
+    *,
+    device: torch.device,
+) -> TensorDict:
+    root = checkpoint["root_tensordict"]
+    return TensorDict(
+        {key: value.to(device) for key, value in root["data"].items()},
+        batch_size=root["batch_size"],
+        device=device,
+    )
+
+
 class _ObservationNormalizingActor(nn.Module):
     """Normalize observations before delegating to a TorchRL actor."""
 
@@ -530,6 +795,7 @@ def _save_checkpoint(
     *,
     path: Path,
     policy: TorchMLPPolicy,
+    optimizer: torch.optim.Optimizer,
     train_config: dict[str, object],
     env: object,
     dist_info: object,
@@ -537,12 +803,17 @@ def _save_checkpoint(
     local_num_envs: int,
     obs_normalizer: object | None,
     reward_normalizer: object | None,
+    completed_updates: int,
+    root_tensordict: object,
 ) -> None:
     torch.save(
         {
+            "checkpoint_schema_version": CHECKPOINT_SCHEMA_VERSION,
             "actor_state_dict": policy.actor.state_dict(),
             "value_state_dict": policy.value.state_dict(),
+            "optimizer_state_dict": optimizer.state_dict(),
             "train_config": train_config,
+            "completed_updates": completed_updates,
             "graph_name": env.graph.graph_name,
             "num_actions": env.num_actions,
             "observation_dim": env.observation_dim,
@@ -550,7 +821,11 @@ def _save_checkpoint(
                 "world_size": dist_info.world_size,
                 "global_num_envs": global_num_envs,
                 "local_num_envs": local_num_envs,
+                "rank": dist_info.rank,
             },
+            "env_state": _env_state_dict(env),
+            "root_tensordict": _root_tensordict_state(root_tensordict),
+            "rng_state": _rng_state(torch.device(env.device)),
             "obs_normalizer": (
                 {
                     "mean": obs_normalizer.mean.detach().cpu(),
@@ -576,17 +851,12 @@ def _save_checkpoint(
 
 def _load_checkpoint_weights(
     *,
-    checkpoint_path: Path,
+    checkpoint: dict[str, Any],
     policy: TorchMLPPolicy,
     env: object,
     obs_normalizer: object | None,
     reward_normalizer: object | None,
 ) -> dict[str, object]:
-    checkpoint = torch.load(
-        checkpoint_path,
-        map_location=torch.device(env.device),
-        weights_only=False,
-    )
     if int(checkpoint.get("num_actions", env.num_actions)) != env.num_actions:
         raise ValueError(
             "Checkpoint action count does not match this experiment "

@@ -47,6 +47,19 @@ The checkpoint is written to:
 runs/torchrl_mlp_demo/torchrl_mlp.pt
 ```
 
+You can resume training from a checkpoint with:
+
+```bash
+uv run --extra torchrl python examples/mlp/train.py \
+  --experiment configs/experiments/baseline_experiment.yaml \
+  --checkpoint runs/torchrl_mlp_demo/torchrl_mlp_update_000100.pt \
+  --output-dir runs/torchrl_mlp_resume
+```
+
+Checkpoints include policy weights, optimizer state, observation/reward
+normalizers, RNG state, simulator state, and the next rollout root TensorDict.
+Older lightweight checkpoints still load as policy warm-starts.
+
 ## Distributed Train
 
 The training script supports `torchrun` DDP. The simulator config's `num_envs`
@@ -72,8 +85,12 @@ uv run --extra torchrl torchrun --nnodes=2 --node_rank=<0-or-1> --nproc_per_node
   --output-dir /shared/inventory-lab/torchrl_mlp_ddp
 ```
 
-Only rank 0 writes the checkpoint and tracking artifacts. Each rank gets a
-rank-offset seed and a local shard of the vectorized simulator batch.
+Rank 0 writes the evaluator-facing checkpoint and tracking artifacts. For
+training resume, distributed runs also write rank-local sidecars next to each
+checkpoint, named like `torchrl_mlp_update_000100.rank0003.pt`. When resuming
+with `torchrun`, pass the rank-0 checkpoint path; each rank automatically loads
+its matching sidecar when present. Each rank gets a rank-offset seed and a local
+shard of the vectorized simulator batch.
 
 Evaluate that checkpoint with the simulator Monte Carlo path:
 
