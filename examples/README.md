@@ -59,8 +59,6 @@ the plain MLP example.
 uv run --extra torchrl python examples/mlp_visibility/train.py \
   --experiment configs/experiments/baseline_experiment.yaml \
   --visibility local \
-  --num-envs 4 \
-  --updates 2 \
   --output-dir runs/mlp_visibility_demo
 ```
 
@@ -86,8 +84,6 @@ script also supports DDP under `torchrun`.
 ```bash
 uv run --extra torchrl python examples/gnn/train.py \
   --experiment configs/experiments/baseline_experiment.yaml \
-  --num-envs 4 \
-  --updates 2 \
   --output-dir runs/gnn_demo
 ```
 
@@ -113,8 +109,6 @@ uses the same TorchRL PPO and DDP training pieces as the plain MLP example.
 uv run --extra torchrl python examples/aggregated_observation/train.py \
   --experiment configs/experiments/baseline_experiment.yaml \
   --retailer-group-size 5 \
-  --num-envs 4 \
-  --updates 2 \
   --output-dir runs/aggregated_observation_demo
 ```
 
@@ -134,6 +128,11 @@ The custom train/evaluate examples are written to run single-process for local
 checks and under `torchrun` for single-node or multi-node scale-out when their
 training script initializes distributed runtime. Rank 0 owns user-facing
 printing and output artifacts during distributed runs.
+
+Training examples read PPO/runtime settings from the experiment config. Their
+CLI flags are limited to the experiment path, output path, and policy-specific
+customization knobs such as visibility mode, message-passing depth, or retailer
+group size.
 
 Hyperparameter tuning is intentionally left as follow-up for this cleanup pass.
 The next step is to make tuning generic enough to cover multiple example

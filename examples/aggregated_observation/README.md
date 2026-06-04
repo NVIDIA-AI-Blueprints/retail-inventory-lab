@@ -17,10 +17,13 @@ mixed into retailer summaries.
 uv run --extra torchrl python examples/aggregated_observation/train.py \
   --experiment configs/experiments/baseline_experiment.yaml \
   --retailer-group-size 5 \
-  --num-envs 4 \
-  --updates 2 \
   --output-dir runs/aggregated_observation_demo
 ```
+
+The experiment config supplies simulator scale, PPO rollout/update settings,
+optimizer settings, action decoding, seed, tracking, and device. The aggregated
+example keeps only policy-specific knobs such as `--retailer-group-size` and
+`--sku-dim` on the CLI.
 
 The checkpoint is written to:
 
@@ -39,8 +42,8 @@ uv run --extra torchrl python examples/aggregated_observation/evaluate.py \
 
 ## Multi-Node
 
-The train/evaluate scripts are rank-aware under `torchrun`. Treat `--num-envs`
-as the global count; it must divide evenly across ranks.
+The train/evaluate scripts are rank-aware under `torchrun`. The simulator
+config's `num_envs` is the global count and must divide evenly across ranks.
 
 Single node, 8 GPUs:
 
@@ -49,7 +52,6 @@ uv run --extra torchrl torchrun --standalone --nproc_per_node=8 \
   examples/aggregated_observation/train.py \
   --experiment configs/experiments/baseline_experiment.yaml \
   --retailer-group-size 5 \
-  --num-envs 1024 \
   --output-dir runs/aggregated_observation_multigpu
 ```
 
@@ -65,7 +67,6 @@ uv run --extra torchrl torchrun \
   examples/aggregated_observation/train.py \
   --experiment configs/experiments/baseline_experiment.yaml \
   --retailer-group-size 5 \
-  --num-envs 2048 \
   --output-dir runs/aggregated_observation_multinode
 ```
 

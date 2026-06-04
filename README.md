@@ -3,6 +3,9 @@
 `inventory-lab` is a reinforcement-learning simulator environment for
 multi-echelon, multi-SKU inventory control.
 
+For the shortest path from install to first evaluation, see
+[`QUICKSTART.md`](QUICKSTART.md).
+
 The simulator is the source of truth. Code in `src/inventory_lab/sim/` owns
 state, stochastic demand and lead times, transition order, feasibility, costs,
 rewards, and KPIs. The environment adapters in `src/inventory_lab/envs/` are
@@ -77,15 +80,11 @@ uv run --extra torchrl python examples/mlp/evaluate.py \
 
 uv run --extra torchrl python examples/gnn/train.py \
   --experiment configs/experiments/baseline_experiment.yaml \
-  --num-envs 4 \
-  --updates 2 \
   --output-dir runs/gnn_demo
 
 uv run --extra torchrl torchrun --standalone --nproc_per_node=8 \
   examples/gnn/train.py \
   --experiment configs/experiments/ts1_multigpu_fast_experiment.yaml \
-  --num-envs 8192 \
-  --updates 100 \
   --output-dir runs/gnn_ddp
 
 uv run --extra torchrl python examples/gnn/evaluate.py \
@@ -96,8 +95,6 @@ uv run --extra torchrl python examples/gnn/evaluate.py \
 uv run --extra torchrl python examples/mlp_visibility/train.py \
   --experiment configs/experiments/baseline_experiment.yaml \
   --visibility local \
-  --num-envs 4 \
-  --updates 2 \
   --output-dir runs/mlp_visibility_demo
 
 uv run --extra torchrl python examples/mlp_visibility/evaluate.py \

@@ -10,12 +10,14 @@ message passing remains policy-local code.
 ```bash
 uv run --extra torchrl python examples/gnn/train.py \
   --experiment configs/experiments/baseline_experiment.yaml \
-  --num-envs 4 \
-  --updates 2 \
   --output-dir runs/gnn_demo
 ```
 
 The script saves `runs/gnn_demo/gnn_actor_critic.pt`.
+The experiment config supplies simulator scale, PPO rollout/update settings,
+optimizer settings, action decoding, seed, tracking, and device. The GNN
+example keeps only graph-policy knobs such as `--sku-dim` and
+`--message-steps` on the CLI.
 
 ## Evaluate
 
@@ -44,14 +46,12 @@ Rank 0 gathers, prints, and saves the final evaluation results.
 
 ## GPU
 
-Pass a CUDA device when the host has GPU access:
+Set `configs/runtime/compute.yaml` to a CUDA device when the host has GPU
+access, then run the same command shape:
 
 ```bash
 uv run --extra torchrl python examples/gnn/train.py \
   --experiment configs/experiments/baseline_experiment.yaml \
-  --device cuda:0 \
-  --num-envs 1024 \
-  --updates 100 \
   --output-dir runs/gnn_gpu
 ```
 
@@ -60,9 +60,9 @@ the requested device.
 
 ## Distributed Training
 
-The training script supports `torchrun` DDP. `--num-envs` is treated as the
-global environment count and is sharded across ranks, so it must be divisible by
-`WORLD_SIZE`.
+The training script supports `torchrun` DDP. The simulator config's `num_envs`
+is treated as the global environment count and is sharded across ranks, so it
+must be divisible by `WORLD_SIZE`.
 
 Single-node multi-GPU:
 
@@ -70,8 +70,6 @@ Single-node multi-GPU:
 uv run --extra torchrl torchrun --standalone --nproc_per_node=8 \
   examples/gnn/train.py \
   --experiment configs/experiments/ts1_multigpu_fast_experiment.yaml \
-  --num-envs 8192 \
-  --updates 100 \
   --output-dir runs/gnn_ddp
 ```
 
@@ -82,8 +80,6 @@ uv run --extra torchrl torchrun --nnodes=2 --node_rank=<0-or-1> --nproc_per_node
   --rdzv-backend=c10d --rdzv-endpoint=<head_node_ip>:29500 \
   examples/gnn/train.py \
   --experiment configs/experiments/ts1_multigpu_fast_experiment.yaml \
-  --num-envs 16384 \
-  --updates 100 \
   --output-dir /shared/inventory-lab/gnn_ddp
 ```
 

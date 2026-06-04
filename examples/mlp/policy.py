@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -28,7 +29,8 @@ class TorchMLPPolicy:
     value_network: nn.Module | None
     obs_dim: int
     action_dim: int
-    hidden_dim: int
+    hidden_sizes: tuple[int, ...]
+    activation: str
     graph: Any | None = None
     obs_config: ObservationConfig | None = None
     action_method: NonNegativityMethod | None = None
@@ -42,8 +44,10 @@ class TorchMLPPolicy:
         *,
         obs_dim: int,
         action_dim: int,
-        hidden_dim: int,
         device: torch.device,
+        hidden_dim: int | None = None,
+        hidden_sizes: Sequence[int] | None = None,
+        activation: str = "tanh",
         graph: Any | None = None,
         obs_config: ObservationConfig | None = None,
         action_method: NonNegativityMethod | None = None,
@@ -52,15 +56,21 @@ class TorchMLPPolicy:
         stochastic: bool = False,
     ) -> TorchMLPPolicy:
         """Build matching actor and critic networks."""
+        resolved_hidden_sizes = _resolve_hidden_sizes(
+            hidden_dim=hidden_dim,
+            hidden_sizes=hidden_sizes,
+        )
         actor, actor_network = _build_actor(
             obs_dim=obs_dim,
             action_dim=action_dim,
-            hidden_dim=hidden_dim,
+            hidden_sizes=resolved_hidden_sizes,
+            activation=activation,
             device=device,
         )
         value, value_network = _build_value(
             obs_dim=obs_dim,
-            hidden_dim=hidden_dim,
+            hidden_sizes=resolved_hidden_sizes,
+            activation=activation,
             device=device,
         )
         return cls(
@@ -70,7 +80,8 @@ class TorchMLPPolicy:
             value_network=value_network,
             obs_dim=obs_dim,
             action_dim=action_dim,
-            hidden_dim=hidden_dim,
+            hidden_sizes=resolved_hidden_sizes,
+            activation=activation,
             graph=graph,
             obs_config=obs_config,
             action_method=action_method,
@@ -113,11 +124,16 @@ class TorchMLPPolicy:
             )
 
         train_config = checkpoint.get("train_config", {})
+        hidden_sizes = train_config.get("hidden_sizes")
+        if hidden_sizes is None:
+            hidden_dim = int(train_config.get("hidden_dim", 64))
+            hidden_sizes = (hidden_dim, hidden_dim)
         policy = cls.build(
             obs_dim=env.observation_dim,
             action_dim=env.num_actions,
-            hidden_dim=int(train_config.get("hidden_dim", 64)),
             device=torch.device(env.device),
+            hidden_sizes=tuple(int(size) for size in hidden_sizes),
+            activation=str(train_config.get("activation", "tanh")),
             graph=env.graph,
             obs_config=env.obs_config,
             action_method=env.action_method,
@@ -198,18 +214,20 @@ def _build_actor(
     *,
     obs_dim: int,
     action_dim: int,
-    hidden_dim: int,
+    hidden_sizes: tuple[int, ...],
+    activation: str,
     device: torch.device,
 ) -> tuple[ProbabilisticActor, nn.Module]:
     """Build the TorchRL stochastic actor that samples raw shipment actions."""
     # NormalParamExtractor splits the final layer into loc/scale tensors and
     # keeps scale positive for a valid Gaussian policy.
     network = nn.Sequential(
-        nn.Linear(obs_dim, hidden_dim),
-        nn.Tanh(),
-        nn.Linear(hidden_dim, hidden_dim),
-        nn.Tanh(),
-        nn.Linear(hidden_dim, 2 * action_dim),
+        *_mlp_layers(
+            input_dim=obs_dim,
+            hidden_sizes=hidden_sizes,
+            output_dim=2 * action_dim,
+            activation=activation,
+        ),
         NormalParamExtractor(),
     ).to(device)
     module = TensorDictModule(
@@ -230,16 +248,18 @@ def _build_actor(
 def _build_value(
     *,
     obs_dim: int,
-    hidden_dim: int,
+    hidden_sizes: tuple[int, ...],
+    activation: str,
     device: torch.device,
 ) -> tuple[ValueOperator, nn.Module]:
     """Build the TorchRL critic that predicts expected future return."""
     network = nn.Sequential(
-        nn.Linear(obs_dim, hidden_dim),
-        nn.Tanh(),
-        nn.Linear(hidden_dim, hidden_dim),
-        nn.Tanh(),
-        nn.Linear(hidden_dim, 1),
+        *_mlp_layers(
+            input_dim=obs_dim,
+            hidden_sizes=hidden_sizes,
+            output_dim=1,
+            activation=activation,
+        ),
     ).to(device)
     value = ValueOperator(
         module=network,
@@ -247,3 +267,52 @@ def _build_value(
         out_keys=["state_value"],
     ).to(device)
     return value, network
+
+
+def _resolve_hidden_sizes(
+    *,
+    hidden_dim: int | None,
+    hidden_sizes: Sequence[int] | None,
+) -> tuple[int, ...]:
+    """Normalize the hidden-layer config accepted by this example."""
+    if hidden_dim is not None:
+        return (hidden_dim, hidden_dim)
+    if hidden_sizes is None:
+        raise ValueError("Provide hidden_sizes or hidden_dim.")
+    resolved = tuple(int(size) for size in hidden_sizes)
+    if not resolved or any(size <= 0 for size in resolved):
+        raise ValueError(f"hidden_sizes must be positive, got {resolved}.")
+    return resolved
+
+
+def _mlp_layers(
+    *,
+    input_dim: int,
+    hidden_sizes: tuple[int, ...],
+    output_dim: int,
+    activation: str,
+) -> list[nn.Module]:
+    """Build simple feed-forward layers from config architecture values."""
+    layers: list[nn.Module] = []
+    last_dim = input_dim
+    for hidden_size in hidden_sizes:
+        layers.append(nn.Linear(last_dim, hidden_size))
+        layers.append(_activation(activation))
+        last_dim = hidden_size
+    layers.append(nn.Linear(last_dim, output_dim))
+    return layers
+
+
+def _activation(name: str) -> nn.Module:
+    """Return the activation module named by the training config."""
+    match name:
+        case "relu":
+            return nn.ReLU()
+        case "tanh":
+            return nn.Tanh()
+        case "elu":
+            return nn.ELU()
+        case "leaky_relu":
+            return nn.LeakyReLU()
+        case _:
+            raise ValueError(f"Unsupported activation: {name}")

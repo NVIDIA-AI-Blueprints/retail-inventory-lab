@@ -29,16 +29,17 @@ Install the optional extra first:
 uv sync --extra torchrl
 ```
 
-Then run a small PPO training job:
+Then run a config-defined PPO training job:
 
 ```bash
 uv run --extra torchrl python examples/mlp/train.py \
   --experiment configs/experiments/baseline_experiment.yaml \
-  --num-envs 4 \
-  --frames-per-batch 16 \
-  --updates 2 \
   --output-dir runs/torchrl_mlp_demo
 ```
+
+The experiment config supplies simulator scale, rollout length, total steps,
+minibatch size, update epochs, optimizer settings, action decoding, seed,
+device, and MLP architecture.
 
 The checkpoint is written to:
 
@@ -48,9 +49,9 @@ runs/torchrl_mlp_demo/torchrl_mlp.pt
 
 ## Distributed Train
 
-The training script supports `torchrun` DDP. `--num-envs` is treated as the
-global environment count and is sharded across ranks, so it must be divisible by
-`WORLD_SIZE`.
+The training script supports `torchrun` DDP. The simulator config's `num_envs`
+is treated as the global environment count and is sharded across ranks, so it
+must be divisible by `WORLD_SIZE`.
 
 Single-node multi-GPU:
 
@@ -58,8 +59,6 @@ Single-node multi-GPU:
 uv run --extra torchrl torchrun --standalone --nproc_per_node=8 \
   examples/mlp/train.py \
   --experiment configs/experiments/ts1_multigpu_fast_experiment.yaml \
-  --num-envs 8192 \
-  --updates 100 \
   --output-dir runs/torchrl_mlp_ddp
 ```
 
@@ -70,8 +69,6 @@ uv run --extra torchrl torchrun --nnodes=2 --node_rank=<0-or-1> --nproc_per_node
   --rdzv-backend=c10d --rdzv-endpoint=<head_node_ip>:29500 \
   examples/mlp/train.py \
   --experiment configs/experiments/ts1_multigpu_fast_experiment.yaml \
-  --num-envs 16384 \
-  --updates 100 \
   --output-dir /shared/inventory-lab/torchrl_mlp_ddp
 ```
 

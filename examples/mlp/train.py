@@ -3,7 +3,8 @@
 from __future__ import annotations
 
 import argparse
-from dataclasses import asdict, dataclass
+import math
+from dataclasses import dataclass
 from pathlib import Path
 
 import torch
@@ -24,34 +25,30 @@ from inventory_lab.tracking import CompositeTracker, create_tracker
 class TrainConfig:
     experiment: str
     output_dir: str | None
-    device: str | None
-    seed: int | None
-    num_envs: int | None
-    frames_per_batch: int
-    updates: int
-    update_epochs: int
-    minibatch_size: int
-    hidden_dim: int
-    lr: float
-    gamma: float
-    gae_lambda: float
-    clip_epsilon: float
-    entropy_coef: float
-    critic_coef: float
-    max_grad_norm: float
-    action_scale: float
-    round_actions: bool
 
 
 def train(config: TrainConfig) -> None:
     """Train a TorchRL PPO MLP policy against an InventoryLab environment."""
     experiment = load_experiment(config.experiment)
+    training_config = experiment.training
+    training = training_config.training
+    policy_config = training_config.policy
+    optimizer_config = training_config.optimizer
+    action_config = training_config.action
 
-    requested_device = config.device or experiment.simulator.device
-    dist_info = init_distributed(requested_device)
-    device = f"cuda:{dist_info.local_rank}" if dist_info.is_distributed else config.device
+    # init_distributed() is a no-op for normal `python train.py` runs. Under
+    # torchrun, it initializes NCCL and binds each process to LOCAL_RANK.
+    dist_info = init_distributed(experiment.simulator.device)
+    device = (
+        f"cuda:{dist_info.local_rank}"
+        if dist_info.is_distributed
+        else experiment.simulator.device
+    )
 
-    global_num_envs = config.num_envs or experiment.simulator.num_envs
+    # The config stores the global simulator batch. In DDP, each process owns
+    # one shard of that batch, so 16,384 envs across 8 ranks becomes 2,048 envs
+    # per rank while preserving the intended global rollout size.
+    global_num_envs = experiment.simulator.num_envs
     if dist_info.is_distributed and global_num_envs % dist_info.world_size != 0:
         raise ValueError("num_envs must be divisible by WORLD_SIZE for distributed MLP training.")
     local_num_envs = (
@@ -62,22 +59,25 @@ def train(config: TrainConfig) -> None:
             f"local num_envs must be positive after sharding, got {local_num_envs}."
         )
 
-    base_seed = config.seed if config.seed is not None else experiment.metadata.seed
+    base_seed = experiment.metadata.seed
+    # Offset seeds by rank so shards do not replay identical demand streams.
     seed = base_seed + dist_info.rank * SEED_STRIDE
     torch.manual_seed(seed)
 
     if config.output_dir is not None and dist_info.rank == 0:
         Path(config.output_dir).mkdir(parents=True, exist_ok=True)
+    # Make sure all ranks see the output directory before rank 0 starts logging
+    # or checkpointing.
     barrier()
 
     # The environment is the simulated supply chain
     env = make_torchrl_env(
-        experiment=config.experiment,
+        experiment=experiment,
         num_envs=local_num_envs,
         device=device,
         seed=seed,
-        action_scale=config.action_scale,
-        action_round_to_int=config.round_actions,
+        action_scale=action_config.scale,
+        action_round_to_int=action_config.round_to_int,
     )
 
     # The policy owns the actor used for decisions and the value model used by
@@ -85,14 +85,22 @@ def train(config: TrainConfig) -> None:
     policy = TorchMLPPolicy.build(
         obs_dim=env.observation_dim,
         action_dim=env.num_actions,
-        hidden_dim=config.hidden_dim,
         device=torch.device(env.device),
+        hidden_sizes=policy_config.hidden_sizes,
+        activation=policy_config.activation,
     )
     actor = policy.actor
     value = policy.value
     actor_network: nn.Module = policy.actor_network
+    if policy.value_network is None:
+        raise RuntimeError("TorchMLPPolicy.build() must create a value network for training.")
     value_network: nn.Module = policy.value_network
+    if value is None:
+        raise RuntimeError("TorchMLPPolicy.build() must create a value operator for training.")
     if dist_info.is_distributed:
+        # DDP wraps the raw nn.Modules. TorchRL's actor/value operators still
+        # need TensorDict interfaces, so we rebuild those wrappers around the
+        # DDP modules after wrapping.
         actor_network = DDP(
             policy.actor_network,
             device_ids=[dist_info.local_rank],
@@ -109,27 +117,75 @@ def train(config: TrainConfig) -> None:
         )
     trainable_params = list(actor_network.parameters()) + list(value_network.parameters())
 
+    # Extract training hyperparameters from the config.
+    local_minibatch_size = training.minibatch_size
+    if dist_info.is_distributed:
+        # Config minibatch_size is global. Divide it here so every rank trains
+        # on its local slice while DDP synchronizes gradients across ranks.
+        if training.minibatch_size % dist_info.world_size != 0:
+            raise ValueError(
+                "minibatch_size is global and must be divisible by WORLD_SIZE "
+                "for distributed MLP training."
+            )
+        local_minibatch_size = training.minibatch_size // dist_info.world_size
+    if local_minibatch_size <= 0:
+        raise ValueError(f"local minibatch size must be positive, got {local_minibatch_size}.")
+    frames_per_batch = training.rollout_length
+    updates = math.ceil(training.total_steps / (global_num_envs * frames_per_batch))
+    max_grad_norm = training.max_grad_norm if training.max_grad_norm is not None else 1.0
+    normalize_advantages = (
+        training.normalize_advantages
+        if training.normalize_advantages is not None
+        else True
+    )
+
     # TorchRL owns the PPO-specific pieces here: GAE and clipped PPO loss.
     advantage = GAE(
-        gamma=config.gamma,
-        lmbda=config.gae_lambda,
+        gamma=training.gamma,
+        lmbda=training.gae_lambda,
         value_network=value,
         average_gae=True,
     )
     loss_module = ClipPPOLoss(
         actor_network=actor,
         critic_network=value,
-        clip_epsilon=config.clip_epsilon,
-        entropy_bonus=config.entropy_coef > 0.0,
-        entropy_coeff=config.entropy_coef,
-        critic_coeff=config.critic_coef,
+        clip_epsilon=training.clip_ratio,
+        entropy_bonus=training.entropy_coef > 0.0,
+        entropy_coeff=training.entropy_coef,
+        critic_coeff=training.value_loss_coef,
         loss_critic_type="smooth_l1",
-        normalize_advantage=True,
+        normalize_advantage=normalize_advantages,
     )
     optimizer = torch.optim.Adam(
         trainable_params,
-        lr=config.lr,
+        lr=optimizer_config.lr,
+        eps=optimizer_config.eps if optimizer_config.eps is not None else 1e-8,
     )
+    train_config = {
+        "experiment": config.experiment,
+        "output_dir": config.output_dir,
+        "device": experiment.simulator.device,
+        "seed": base_seed,
+        "num_envs": global_num_envs,
+        "frames_per_batch": frames_per_batch,
+        "updates": updates,
+        "update_epochs": training.update_epochs,
+        "minibatch_size": training.minibatch_size,
+        "local_minibatch_size": local_minibatch_size,
+        "hidden_sizes": tuple(policy_config.hidden_sizes),
+        "activation": policy_config.activation,
+        "lr": optimizer_config.lr,
+        "optimizer_eps": optimizer_config.eps,
+        "gamma": training.gamma,
+        "gae_lambda": training.gae_lambda,
+        "clip_epsilon": training.clip_ratio,
+        "entropy_coef": training.entropy_coef,
+        "critic_coef": training.value_loss_coef,
+        "max_grad_norm": max_grad_norm,
+        "normalize_advantages": normalize_advantages,
+        "action_scale": action_config.scale,
+        "round_actions": action_config.round_to_int,
+    }
 
     # Use the same TensorBoard/MLflow tracker config as the built-in trainers.
     tracker = (
@@ -139,7 +195,7 @@ def train(config: TrainConfig) -> None:
     )
     tracker.start_run(
         run_name=f"torchrl_mlp_{env.experiment.metadata.name}",
-        params=asdict(config),
+        params=train_config,
         log_dir=config.output_dir,
     )
 
@@ -148,11 +204,11 @@ def train(config: TrainConfig) -> None:
         tensordict = env.reset()
 
         # Run the simulation
-        for update in range(1, config.updates + 1):
+        for update in range(1, updates + 1):
             # Run a batch of simulation steps and collect the results.
             with torch.no_grad(), set_exploration_type(ExplorationType.RANDOM):
                 rollout = env.rollout(
-                    max_steps=config.frames_per_batch,
+                    max_steps=frames_per_batch,
                     policy=actor,
                     auto_reset=False,
                     tensordict=tensordict,
@@ -163,14 +219,22 @@ def train(config: TrainConfig) -> None:
 
             # run multiple training epochs on batches of collected data
             latest_loss_values = None
-            for _epoch in range(config.update_epochs):
+            for _epoch in range(training.update_epochs):
                 advantage(rollout)
                 train_batch = rollout.reshape(-1)
+                # Shuffle the rollout samples, then walk through them in
+                # minibatches. Each minibatch computes a PPO loss and updates
+                # the actor/value weights once.
                 permutation = torch.randperm(train_batch.numel(), device=env.device)
-                for start in range(0, train_batch.numel(), config.minibatch_size):
-                    indices = permutation[start : start + config.minibatch_size]
+                for start in range(0, train_batch.numel(), local_minibatch_size):
+                    indices = permutation[start : start + local_minibatch_size]
                     minibatch = train_batch[indices]
                     loss_values = loss_module(minibatch)
+                    if "loss_entropy" not in loss_values:
+                        loss_values.set(
+                            "loss_entropy",
+                            loss_values["loss_objective"].new_zeros(()),
+                        )
                     loss = (
                         loss_values["loss_objective"]
                         + loss_values["loss_critic"]
@@ -182,7 +246,7 @@ def train(config: TrainConfig) -> None:
                     loss.backward()
                     torch.nn.utils.clip_grad_norm_(
                         trainable_params,
-                        config.max_grad_norm,
+                        max_grad_norm,
                     )
                     optimizer.step()
                     latest_loss_values = loss_values
@@ -190,6 +254,8 @@ def train(config: TrainConfig) -> None:
             raw_mean_reward = rollout["next", "reward"].mean()
             if latest_loss_values is None:
                 continue
+            # Average logging metrics across ranks so rank 0 prints one global
+            # view of the update instead of its local shard only.
             metric_tensor = torch.stack(
                 [
                     latest_loss_values["loss_objective"].detach(),
@@ -214,9 +280,6 @@ def train(config: TrainConfig) -> None:
 
         if config.output_dir is not None and dist_info.rank == 0:
             path = Path(config.output_dir) / "torchrl_mlp.pt"
-            train_config = asdict(config)
-            train_config["num_envs"] = global_num_envs
-            train_config["seed"] = base_seed
             torch.save(
                 {
                     "actor_state_dict": policy.actor.state_dict(),
@@ -246,23 +309,6 @@ def parse_args() -> TrainConfig:
     parser = argparse.ArgumentParser()
     parser.add_argument("--experiment", required=True)
     parser.add_argument("--output-dir")
-    parser.add_argument("--device")
-    parser.add_argument("--seed", type=int)
-    parser.add_argument("--num-envs", type=int)
-    parser.add_argument("--frames-per-batch", type=int, default=16)
-    parser.add_argument("--updates", type=int, default=5)
-    parser.add_argument("--update-epochs", type=int, default=2)
-    parser.add_argument("--minibatch-size", type=int, default=256)
-    parser.add_argument("--hidden-dim", type=int, default=64)
-    parser.add_argument("--lr", type=float, default=3e-4)
-    parser.add_argument("--gamma", type=float, default=0.99)
-    parser.add_argument("--gae-lambda", type=float, default=0.95)
-    parser.add_argument("--clip-epsilon", type=float, default=0.2)
-    parser.add_argument("--entropy-coef", type=float, default=1e-3)
-    parser.add_argument("--critic-coef", type=float, default=1.0)
-    parser.add_argument("--max-grad-norm", type=float, default=1.0)
-    parser.add_argument("--action-scale", type=float, default=10.0)
-    parser.add_argument("--round-actions", action="store_true")
     args = parser.parse_args()
     return TrainConfig(**vars(args))
 

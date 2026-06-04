@@ -29,6 +29,110 @@
 
     <section id="entries" aria-label="Implementation note entries">
       <article>
+        <h2>2026-06-04 - Config-owned MLP training example</h2>
+        <ul>
+          <li>
+            <strong>Decisions:</strong> Made
+            <code>examples/mlp/train.py</code> use the experiment config as the
+            source of truth for training settings instead of merging many CLI
+            overrides with config values.
+          </li>
+          <li>
+            <strong>Changes:</strong> The MLP example now reads simulator
+            <code>num_envs</code>, PPO rollout/update settings, optimizer
+            settings, action decoding, seed, architecture
+            <code>hidden_sizes</code>, and activation from config. Distributed
+            runs preserve config <code>minibatch_size</code> as a global value
+            and divide it per rank. Added inline comments around the DDP
+            device, env sharding, seed offset, module wrapping, minibatch
+            sharding, and metric averaging paths. Audited the quickstart so
+            each command/snippet identifies which pieces are loaded from the
+            experiment config. Updated the basic MLP quickstart to use the
+            tiny smoke experiment and moved the TS1 reproduction config to an
+            explicit <code>torchrun</code> multi-GPU section to avoid placing
+            the full global simulator batch on one GPU. Later simplified the
+            quickstart to default directly to the full TS1
+            <code>torchrun</code> training command and removed the basic MLP
+            smoke-training section. Updated the default
+            <code>torchrun</code> command to use
+            <code>SLURM_GPUS_ON_NODE</code> for
+            <code>--nproc_per_node</code> with a one-process fallback outside
+            SLURM.
+          </li>
+          <li>
+            <strong>Tradeoffs:</strong> Quick smoke runs now need a smaller
+            experiment config rather than ad hoc training flags, keeping the
+            example command surface narrow.
+          </li>
+          <li>
+            <strong>Validation:</strong> Targeted lint and CPU smoke run for
+            the MLP example.
+          </li>
+          <li><strong>Follow-up:</strong> None.</li>
+        </ul>
+      </article>
+
+      <article>
+        <h2>2026-06-04 - Config-owned custom training examples</h2>
+        <ul>
+          <li>
+            <strong>Decisions:</strong> Brought the GNN, visibility-constrained
+            MLP, and aggregated-observation train scripts in line with the
+            config-owned MLP training example.
+          </li>
+          <li>
+            <strong>Changes:</strong> Removed PPO/runtime CLI flags from the
+            custom training scripts. They now read simulator scale, rollout
+            length, total steps, minibatch size, update epochs, optimizer,
+            action decoding, seed, tracking, and device from the experiment
+            config. Kept only policy-specific CLI knobs such as
+            <code>--visibility</code>, <code>--message-steps</code>,
+            <code>--retailer-group-size</code>, and <code>--sku-dim</code>.
+          </li>
+          <li>
+            <strong>Tradeoffs:</strong> Removed ad hoc reward scaling flags
+            from the custom examples so PPO behavior is driven by config like
+            the MLP example.
+          </li>
+          <li>
+            <strong>Validation:</strong> Ruff passed for the touched examples.
+            Tiny CPU smoke runs passed for GNN, visibility-constrained MLP, and
+            aggregated-observation training by patching the loaded fixture
+            experiment to CPU in-memory.
+          </li>
+          <li><strong>Follow-up:</strong> None.</li>
+        </ul>
+      </article>
+
+      <article>
+        <h2>2026-06-03 - Root quickstart guide</h2>
+        <ul>
+          <li>
+            <strong>Decisions:</strong> Added a short root
+            <code>QUICKSTART.md</code> focused on the current example-script
+            workflows.
+          </li>
+          <li>
+            <strong>Changes:</strong> Documented install commands, simple
+            <code>(s, S)</code> evaluation, basic MLP training/evaluation,
+            direct environment construction, and pointers to the remaining
+            example families and multi-node docs. The commands use
+            <code>configs/experiments/ts1_multigpu_my_run1_repro_experiment.yaml</code>.
+            Added a root README pointer to the quickstart.
+          </li>
+          <li>
+            <strong>Tradeoffs:</strong> Documentation-only change; no simulator,
+            environment, policy, training, or evaluation behavior changed.
+          </li>
+          <li>
+            <strong>Validation:</strong> Reviewed the referenced commands
+            against the current example script paths.
+          </li>
+          <li><strong>Follow-up:</strong> None.</li>
+        </ul>
+      </article>
+
+      <article>
         <h2>2026-06-03 - Pruned project dependency metadata</h2>
         <ul>
           <li>
