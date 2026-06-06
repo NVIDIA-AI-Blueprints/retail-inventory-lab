@@ -11,7 +11,7 @@ import pytest
 import torch
 
 EXAMPLE_MODEL = (
-    Path(__file__).resolve().parents[2] / "examples" / "mlp" / "model.py"
+    Path(__file__).resolve().parents[2] / "examples" / "mlp" / "policy" / "model.py"
 )
 
 

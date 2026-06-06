@@ -5,7 +5,7 @@ from __future__ import annotations
 import argparse
 from typing import Any
 
-from inference import NativeMLPPolicyInference
+from policy import NativeMLPPolicy
 
 from inventory_lab.envs import make_training_observation_config
 from inventory_lab.evaluation import (
@@ -45,7 +45,7 @@ def _load_policy(
 ) -> object:
     if checkpoint is None:
         raise ValueError("checkpoint is required for native TorchRL MLP evaluation.")
-    return NativeMLPPolicyInference.from_checkpoint(
+    return NativeMLPPolicy.from_checkpoint(
         checkpoint,
         device=getattr(env, "device", None),
         stochastic=stochastic,

@@ -1,4 +1,4 @@
-"""Inference wrapper for TorchRL-native MLP policy checkpoints."""
+"""Policy wrapper for TorchRL-native MLP policy bundles."""
 
 from __future__ import annotations
 
@@ -7,7 +7,15 @@ from pathlib import Path
 from typing import Any
 
 import torch
-from bundle import (
+from tensordict import TensorDict
+from torch import nn
+from torchrl.envs.utils import ExplorationType, set_exploration_type
+
+from inventory_lab.envs.actions import NonNegativityMethod, decode_actions
+from inventory_lab.envs.observations import ObservationConfig, build_obs
+from inventory_lab.training.normalization import normalize_and_clip_transform_from_state
+
+from .bundle import (
     POLICY_FAMILY,
     actor_state_from_bundle,
     context_from_bundle,
@@ -17,18 +25,11 @@ from bundle import (
     unwrap_ddp_state_dict,
     validate_policy_bundle,
 )
-from model import make_actor_critic
-from tensordict import TensorDict
-from torch import nn
-from torchrl.envs.utils import ExplorationType, set_exploration_type
-
-from inventory_lab.envs.actions import NonNegativityMethod, decode_actions
-from inventory_lab.envs.observations import ObservationConfig, build_obs
-from inventory_lab.training.normalization import normalize_and_clip_transform_from_state
+from .model import make_actor_critic
 
 
-class NativeMLPPolicyInference:
-    """Production-shaped inference adapter for the native TorchRL MLP policy.
+class NativeMLPPolicy:
+    """Production-shaped adapter for the native TorchRL MLP policy.
 
     The adapter accepts simulator ``SimState`` objects and returns decoded
     simulator actions. It loads self-contained native MLP policy bundles.
@@ -62,8 +63,8 @@ class NativeMLPPolicyInference:
         *,
         device: torch.device | str | None = None,
         stochastic: bool = False,
-    ) -> NativeMLPPolicyInference:
-        """Load inference from a self-contained native MLP policy bundle."""
+    ) -> NativeMLPPolicy:
+        """Load a policy from a self-contained native MLP policy bundle."""
         return cls._from_policy_bundle(
             load_checkpoint(checkpoint),
             device=torch.device("cpu" if device is None else device),
@@ -77,10 +78,10 @@ class NativeMLPPolicyInference:
         *,
         device: torch.device,
         stochastic: bool,
-    ) -> NativeMLPPolicyInference:
+    ) -> NativeMLPPolicy:
         if not is_policy_bundle(bundle):
             raise ValueError(
-                "native MLP inference requires a policy bundle. "
+                "native MLP policy loading requires a policy bundle. "
                 "Export Trainer checkpoints with bundle.save_policy_bundle first."
             )
         validate_policy_bundle(bundle)
@@ -148,5 +149,5 @@ class NativeMLPPolicyInference:
 
 __all__ = [
     "POLICY_FAMILY",
-    "NativeMLPPolicyInference",
+    "NativeMLPPolicy",
 ]

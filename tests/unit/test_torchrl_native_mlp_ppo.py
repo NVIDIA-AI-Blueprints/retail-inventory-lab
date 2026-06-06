@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import importlib
 import importlib.util
 import sys
 from pathlib import Path
@@ -19,16 +20,18 @@ EXAMPLE_EVALUATE = (
     / "mlp"
     / "evaluate.py"
 )
-EXAMPLE_INFERENCE = (
+EXAMPLE_POLICY = (
     Path(__file__).resolve().parents[2]
     / "examples"
     / "mlp"
-    / "inference.py"
+    / "policy"
+    / "policy.py"
 )
 EXAMPLE_BUNDLE = (
     Path(__file__).resolve().parents[2]
     / "examples"
     / "mlp"
+    / "policy"
     / "bundle.py"
 )
 EXPERIMENT_FIXTURE = (
@@ -65,34 +68,16 @@ def _load_evaluate_module() -> object:
     return module
 
 
-def _load_inference_module() -> object:
+def _load_policy_module() -> object:
     pytest.importorskip("torchrl")
-    sys.path.insert(0, str(EXAMPLE_INFERENCE.parent))
-    spec = importlib.util.spec_from_file_location(
-        "torchrl_native_mlp_inference_under_test",
-        EXAMPLE_INFERENCE,
-    )
-    if spec is None or spec.loader is None:
-        raise RuntimeError(f"Could not load {EXAMPLE_INFERENCE}.")
-    module = importlib.util.module_from_spec(spec)
-    sys.modules[str(spec.name)] = module
-    spec.loader.exec_module(module)
-    return module
+    sys.path.insert(0, str(EXAMPLE_POLICY.parents[1]))
+    return importlib.import_module("policy.policy")
 
 
 def _load_bundle_module() -> object:
     pytest.importorskip("torchrl")
-    sys.path.insert(0, str(EXAMPLE_BUNDLE.parent))
-    spec = importlib.util.spec_from_file_location(
-        "torchrl_native_mlp_bundle_under_test",
-        EXAMPLE_BUNDLE,
-    )
-    if spec is None or spec.loader is None:
-        raise RuntimeError(f"Could not load {EXAMPLE_BUNDLE}.")
-    module = importlib.util.module_from_spec(spec)
-    sys.modules[str(spec.name)] = module
-    spec.loader.exec_module(module)
-    return module
+    sys.path.insert(0, str(EXAMPLE_BUNDLE.parents[1]))
+    return importlib.import_module("policy.bundle")
 
 
 def test_trainer_metrics_logs_completed_episode_raw_return() -> None:
@@ -201,7 +186,7 @@ def test_checkpoint_saver_preserves_last_finite_snapshot(tmp_path: Path) -> None
     ]
 
 
-def test_native_inference_replays_checkpointed_observation_clip() -> None:
+def test_native_policy_replays_checkpointed_observation_clip() -> None:
     tensordict = pytest.importorskip("tensordict")
     from inventory_lab.training.normalization import normalize_and_clip_transform_from_state
 
@@ -271,10 +256,10 @@ def test_native_bundle_exports_running_mean_std_observation_stats() -> None:
         env.close()
 
 
-def test_native_inference_bundle_file_and_mapping_match(tmp_path: Path) -> None:
-    inference = _load_inference_module()
+def test_native_policy_bundle_file_and_mapping_match(tmp_path: Path) -> None:
+    policy_module = _load_policy_module()
     bundle_module = _load_bundle_module()
-    from model import make_actor_critic
+    from policy.model import make_actor_critic
 
     from inventory_lab.config.experiment import load_experiment
     from inventory_lab.envs import make_training_observation_config, make_vec_env
@@ -313,7 +298,7 @@ def test_native_inference_bundle_file_and_mapping_match(tmp_path: Path) -> None:
         bundle = torch.load(bundle_path, map_location="cpu", weights_only=False)
         assert "graph_contract" in bundle
         with pytest.raises(ValueError, match="policy bundle"):
-            inference.NativeMLPPolicyInference.from_checkpoint(  # pyright: ignore[reportAttributeAccessIssue]
+            policy_module.NativeMLPPolicy.from_checkpoint(  # pyright: ignore[reportAttributeAccessIssue]
                 full_checkpoint,
                 stochastic=False,
             )
@@ -322,17 +307,17 @@ def test_native_inference_bundle_file_and_mapping_match(tmp_path: Path) -> None:
         partial_bundle.pop("graph_contract")
         torch.save(partial_bundle, partial_bundle_path)
         with pytest.raises(ValueError, match="graph_contract"):
-            inference.NativeMLPPolicyInference.from_checkpoint(  # pyright: ignore[reportAttributeAccessIssue]
+            policy_module.NativeMLPPolicy.from_checkpoint(  # pyright: ignore[reportAttributeAccessIssue]
                 partial_bundle_path,
                 stochastic=False,
             )
         env.reset()
 
-        mapping_policy = inference.NativeMLPPolicyInference.from_checkpoint(  # pyright: ignore[reportAttributeAccessIssue]
+        mapping_policy = policy_module.NativeMLPPolicy.from_checkpoint(  # pyright: ignore[reportAttributeAccessIssue]
             bundle,
             stochastic=False,
         )
-        bundle_policy = inference.NativeMLPPolicyInference.from_checkpoint(  # pyright: ignore[reportAttributeAccessIssue]
+        bundle_policy = policy_module.NativeMLPPolicy.from_checkpoint(  # pyright: ignore[reportAttributeAccessIssue]
             bundle_path,
             stochastic=False,
         )

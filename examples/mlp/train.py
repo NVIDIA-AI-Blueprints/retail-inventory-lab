@@ -9,8 +9,8 @@ from dataclasses import dataclass
 from pathlib import Path
 
 import torch
-from bundle import save_policy_bundle
-from model import make_actor_critic, wrap_ddp
+from policy.bundle import save_policy_bundle
+from policy.model import make_actor_critic, wrap_ddp
 from ppo import (
     PPOReplayBufferSampler,
     PPOTrainerMetrics,
