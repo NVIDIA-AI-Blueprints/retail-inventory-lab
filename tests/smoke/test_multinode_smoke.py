@@ -26,7 +26,7 @@ SMOKE_EXPERIMENT = (
 @pytest.mark.gpu
 @pytest.mark.multi_node
 def test_multinode_ddp_smoke_checkpoint_and_loss_sync() -> None:
-    """Run a tiny GNN DDP smoke under multi-node torchrun."""
+    """Run a tiny MLP DDP smoke under multi-node torchrun."""
     if os.environ.get("INVENTORY_LAB_MULTINODE") != "1":
         pytest.skip("set INVENTORY_LAB_MULTINODE=1 to run the multi-node smoke")
     if not torch.cuda.is_available():
@@ -46,32 +46,22 @@ def test_multinode_ddp_smoke_checkpoint_and_loss_sync() -> None:
 
     from inventory_lab.distributed import all_gather_object, barrier, cleanup, get_dist_info
 
-    examples_gnn_dir = Path(__file__).resolve().parents[2] / "examples" / "gnn"
+    examples_mlp_dir = Path(__file__).resolve().parents[2] / "examples" / "mlp"
     try:
-        with patch.object(sys, "path", [str(examples_gnn_dir), *sys.path]):
-            from examples.gnn.train import parse_args, train
+        with patch.object(sys, "path", [str(examples_mlp_dir), *sys.path]):
+            from examples.mlp.train import parse_args, train
 
         argv = [
-            "examples/gnn/train.py",
+            "examples/mlp/train.py",
             "--experiment",
             str(SMOKE_EXPERIMENT),
             "--output-dir",
             str(output_dir),
-            "--updates",
-            "1",
-            "--steps-per-update",
-            "2",
-            "--hidden-dim",
-            "8",
-            "--sku-dim",
-            "4",
-            "--message-steps",
-            "1",
         ]
         with patch.object(sys, "argv", argv):
             train(parse_args())
         dist_info = get_dist_info()
-        checkpoint = output_dir / "gnn_actor_critic.pt"
+        checkpoint = output_dir / "torchrl_native_mlp_policy_bundle.pt"
         gathered = all_gather_object(
             {
                 "rank": dist_info.rank,

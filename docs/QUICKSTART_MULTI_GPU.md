@@ -63,7 +63,7 @@ settings, MLP architecture, optimizer, action decoding, tracking, seed, and
 device. The checkpoint is written to:
 
 ```text
-runs/my_run_N/torchrl_mlp.pt
+runs/my_run_N/torchrl_native_mlp_policy_bundle.pt
 ```
 
 ## Monitor Training With TensorBoard
@@ -81,7 +81,7 @@ environment.
 ```bash
 uv run --extra torchrl python examples/mlp/evaluate.py \
   --experiment configs/experiments/ts1_multigpu_my_run1_repro_experiment.yaml \
-  --checkpoint runs/my_run_N/torchrl_mlp.pt \
+  --checkpoint runs/my_run_N/torchrl_native_mlp_policy_bundle.pt \
   --output-dir artifacts/mlp_eval \
   --stochastic
 ```
@@ -136,10 +136,6 @@ The `num_envs=4` line is only an interactive batch-size override.
 The examples are ordered as a learning path in `examples/README.md`:
 
 - `examples/ss/`: evaluate a config-defined `(s, S)` policy.
-- `examples/mlp/`: train and evaluate a basic TorchRL MLP policy.
-- `examples/mlp_visibility/`: customize the MLP policy with visibility limits.
-- `examples/gnn/`: customize policy structure with graph message passing.
-- `examples/aggregated_observation/`: aggregate the observation downstream of
-  the simulator.
+- `examples/mlp/`: train and evaluate the TorchRL-native MLP PPO policy.
 
 For single-node or multi-node `torchrun` scale-out, see `docs/multi_node.md`.

@@ -751,6 +751,45 @@ class TestTrainingConfig:
         assert cfg.algorithm == "ppo"
         assert cfg.policy.hidden_sizes == [256, 256]
 
+    def test_observation_clip_positive(self) -> None:
+        data = self._base_data()
+        data["training"]["observation_clip"] = 10.0
+
+        cfg = TrainingConfig(**data)
+
+        assert cfg.training.observation_clip == pytest.approx(10.0)
+
+    def test_observation_clip_nonpositive_rejected(self) -> None:
+        data = self._base_data()
+        data["training"]["observation_clip"] = 0.0
+
+        with pytest.raises(ValidationError, match="observation_clip"):
+            TrainingConfig(**data)
+
+    def test_reward_clip_positive(self) -> None:
+        data = self._base_data()
+        data["training"]["normalize_rewards"] = True
+        data["training"]["reward_clip"] = 10.0
+
+        cfg = TrainingConfig(**data)
+
+        assert cfg.training.reward_clip == pytest.approx(10.0)
+
+    def test_reward_clip_nonpositive_rejected(self) -> None:
+        data = self._base_data()
+        data["training"]["reward_clip"] = 0.0
+
+        with pytest.raises(ValidationError, match="reward_clip"):
+            TrainingConfig(**data)
+
+    def test_reward_clip_requires_normalize_rewards(self) -> None:
+        data = self._base_data()
+        data["training"]["normalize_rewards"] = False
+        data["training"]["reward_clip"] = 10.0
+
+        with pytest.raises(ValidationError, match="normalize_rewards"):
+            TrainingConfig(**data)
+
     def test_negative_lr_rejected(self) -> None:
         data = self._base_data()
         data["optimizer"]["lr"] = -1e-4

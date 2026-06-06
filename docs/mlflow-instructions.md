@@ -64,9 +64,9 @@ uv run --extra torchrl python examples/mlp/train.py \
 ## Model Registry
 
 Example training scripts can log checkpoints and metrics through the shared
-tracker stack. The TorchRL MLP example writes `torchrl_mlp.pt` and logs it as an
-artifact; model-registry promotion can be added by loading that checkpoint into
-the example policy and calling MLflow directly.
+tracker stack. The MLP example writes `torchrl_native_mlp_policy_bundle.pt` and
+logs it as an artifact; model-registry promotion can be added by loading that
+bundle into the example policy and calling MLflow directly.
 
 Registering or promoting a model can be done with MLflow directly:
 
@@ -89,7 +89,7 @@ Evaluate a local checkpoint:
 ```bash
 uv run --extra torchrl python examples/mlp/evaluate.py \
   --experiment configs/experiments/ts1_experiment.yaml \
-  --checkpoint runs/baseline/torchrl_mlp.pt \
+  --checkpoint runs/baseline/torchrl_native_mlp_policy_bundle.pt \
   --output-dir artifacts/eval_runs
 ```
 

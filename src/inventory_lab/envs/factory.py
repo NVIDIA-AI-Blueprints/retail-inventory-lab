@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 import torch
 
@@ -23,6 +23,13 @@ from inventory_lab.sim.demand import DemandSampler
 from inventory_lab.sim.lead_time import LeadTimeModule
 from inventory_lab.sim.state import build_initial_inventory_fn
 
+if TYPE_CHECKING:
+    from torchrl.envs import EnvBase, TransformedEnv
+
+    from inventory_lab.config.training import TrainingParams
+    from inventory_lab.envs.torchrl_env import InventoryTorchRLEnv
+    from inventory_lab.envs.vec_env import InventoryVecEnv
+
 _COMMON_ENV_FACTORY_ARG_NAMES = (
     "experiment",
     "num_envs",
@@ -39,6 +46,7 @@ _TORCHRL_ENV_FACTORY_ARG_NAMES = (
     "include_kpis",
     "run_type_checks",
 )
+OBSERVATION_NORMALIZATION_SCALE = 1_000.0
 
 
 @dataclass(frozen=True)
@@ -113,7 +121,7 @@ def make_vec_env(
     action_method: NonNegativityMethod | str | None = None,
     action_scale: float | None = None,
     action_round_to_int: bool | None = None,
-) -> Any:
+) -> InventoryVecEnv:
     """Create a torch-native batched inventory environment.
 
     This is the base public constructor surface. Adapter factories such as
@@ -161,7 +169,7 @@ def make_torchrl_env(
     action_round_to_int: bool | None = None,
     include_kpis: bool = False,
     run_type_checks: bool = False,
-) -> Any:
+) -> InventoryTorchRLEnv:
     """Create a TorchRL ``EnvBase`` adapter around ``InventoryVecEnv``.
 
     The simulator-construction arguments intentionally match ``make_vec_env``.
@@ -189,6 +197,66 @@ def make_torchrl_env(
     )
 
 
+def transform_torchrl_training_env(
+    env: EnvBase,
+    *,
+    training: TrainingParams,
+) -> EnvBase | TransformedEnv:
+    """Wrap any TorchRL env in transforms implied by a training config."""
+    from torchrl.envs import TransformedEnv
+    from torchrl.envs.transforms import ClipTransform, Compose
+
+    from inventory_lab.training.normalization import RunningMeanStdTransform
+
+    transforms = []
+    if training.normalize_observations:
+        transforms.append(
+            RunningMeanStdTransform(
+                in_keys=["observation"],
+                feature_ndim=1,
+            )
+        )
+    if training.observation_clip is not None:
+        transforms.append(
+            ClipTransform(
+                in_keys=["observation"],
+                low=-float(training.observation_clip),
+                high=float(training.observation_clip),
+            )
+        )
+    if training.normalize_rewards:
+        transforms.append(
+            RunningMeanStdTransform(
+                in_keys=["reward"],
+                feature_ndim=0,
+            )
+        )
+        if training.reward_clip is not None:
+            transforms.append(
+                ClipTransform(
+                    in_keys=["reward"],
+                    low=-float(training.reward_clip),
+                    high=float(training.reward_clip),
+                )
+            )
+    if not transforms:
+        return env
+    return TransformedEnv(env, Compose(*transforms))
+
+
+def make_training_observation_config(experiment: ExperimentConfig) -> ObservationConfig:
+    """Return the observation config implied by the training config."""
+    training = experiment.training.training
+    if training.normalize_observations:
+        return ObservationConfig(
+            inventory_scale=OBSERVATION_NORMALIZATION_SCALE,
+            pipeline_scale=OBSERVATION_NORMALIZATION_SCALE,
+            lost_sales_scale=OBSERVATION_NORMALIZATION_SCALE,
+            episode_length=experiment.simulator.episode_horizon,
+        )
+    return ObservationConfig(episode_length=experiment.simulator.episode_horizon)
+
+
 def _apply_capacity_config(graph: CompiledGraph, experiment: ExperimentConfig) -> None:
     """Apply runtime node-capacity config to the compiled graph."""
     supplier = experiment.simulator.supplier_model
@@ -211,5 +279,7 @@ def _apply_capacity_config(graph: CompiledGraph, experiment: ExperimentConfig) -
 
 __all__ = [
     "make_torchrl_env",
+    "make_training_observation_config",
     "make_vec_env",
+    "transform_torchrl_training_env",
 ]

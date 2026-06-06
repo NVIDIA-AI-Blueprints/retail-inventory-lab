@@ -1,67 +1,40 @@
 # Ryan Changes
 
-Cleaned this up to foreground the simulator contract, vector environment, and
-copyable example workflows. The goal is to make the library easier for a
-coding agent to understand, modify, and extend: stable simulator/config core,
-clear env API, and policy-family example folders.
+Inventory Lab is now a smaller simulation lab:
 
-Soul: Inventory Lab should provide an effective torch-native simulation
-environment plus a small set of copyable reference workflows. Policy models and
-training approaches should be modular and easy to inspect in examples.
+- core library: torch-native simulator, config, Gym/Gymnasium envs, TorchRL env adapter, evaluation, tracking
+- examples: policy design, training loops, inference wrappers, and experiments
+- TorchRL: collectors, PPO pieces, TensorDict APIs, actors, losses, and trainer machinery
 
-## Biggest Changes
+The big change is the clean break. Inventory Lab should not recreate a full RL
+framework. It should expose a fast, correct inventory-control simulator through
+standard APIs, then let TorchRL and copyable examples handle policy/training
+work.
 
-The library owns stable simulator infrastructure and gym environments.
-Policy implementations, policy model architectures, and RL training loops should stay modular and example-owned.
+## Why
 
-- Removed training bits in favor of TorchRL
-- Moved policies out of core lib to allow experimenting
-- Elevated Gymnasium API as entry point for agents
+This makes the project easier for agents to use as a lab:
 
-## File Layout
+- enter through `make_vec_env(...)` or `make_torchrl_env(...)`
+- trust `sim/` as the source of MDP truth
+- copy an example policy instead of learning an in-core policy system
+- use TorchRL instead of custom RL infrastructure
+- keep wrappers thin so they do not redefine simulator semantics
 
-- benchmarking -> lazily updated, likely broken
-- configs -> lazily updated, likely broken
-- docs -> lazily updated, likely broken
-- examples -> new set of experiments for agents
-- scripts -> unchanged
-- src/inventory_lab
-  - config -> unchanged
-  - dashboard -> removed for now
-  - discovery -> removed for now
-  - envs -> retained, added TorchML wrapper
-  - evaluation -> unchanged
-  - graph -> unchanged
-  - policies -> removed, logic moved to examples
-  - researcher_ui -> removed for now
-  - sim -> unchanged
-  - tracking -> unchanged
-  - training -> removed, TorchML favored instead
-  - tuning -> removed for now
-  - distributed.py -> unchanged
-  - cli.py/run.py -> removed, logic moved to examples
-- tests -> lazily updated, likely broken
+## Current Shape
 
-## Changed
-
-- Centered the public API around explicit batched env factories:
-  `make_vec_env(...)` and `make_torchrl_env(...)`.
-- Added a TorchRL adapter path for users who want TensorDict/TorchRL training
-  without changing simulator semantics.
-
-## Added
-
-- Examples for GNN, visibility-constrained MLP, and aggregated observations.
-- MLP, visibility-constrained MLP, aggregated-observation, and GNN training
-  examples that use TorchRL's PPO pieces instead of the built-in InventoryLab
-  trainer.
+- `config/`: validated scenario and run config
+- `graph/`: compiled network structure
+- `sim/`: state, transition, demand, lead times, costs, KPIs
+- `envs/`: Gym/Gymnasium and TorchRL environment boundaries
+- `evaluation/`: Monte Carlo evaluation and reporting
+- `tracking/`: tracking/logging adapters
+- `training/`: small shared helpers, not a trainer framework
+- `examples/`: `(s, S)`, MLP, native TorchRL MLP, visibility MLP, aggregated observation, GNN
 
 ## Follow-Up
 
-After this first cleanup pass, revisit hyperparameter tuning. Right now tuning
-is still mostly PPO/MLP-specific; we should look at making it generic enough to
-support the example families too: `ss`, `mlp`, `mlp_visibility`,
-`aggregated_observation`, and `gnn`.
-
-Bring the dashboard back in a later pass, with the same goal of keeping it easy
-to understand and clearly separated from the Gym/env core.
+- keep trimming config fields that are implementation details
+- build skills for agentic interaction
+- add new policy ideas as examples 
+- bring back dashboard/discovery tools separate from the simulator/env core

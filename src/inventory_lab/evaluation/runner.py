@@ -85,8 +85,7 @@ def run_policy_evaluation(
         else None
     )
 
-    dist_info = init_distributed(config.device or experiment.simulator.device)
-    device = f"cuda:{dist_info.local_rank}" if dist_info.is_distributed else config.device
+    dist_info, device = init_distributed(config.device or experiment.simulator.device)
 
     global_num_envs = config.num_envs or experiment.simulator.num_envs
     if dist_info.is_distributed and global_num_envs % dist_info.world_size != 0:

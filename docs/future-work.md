@@ -4,7 +4,7 @@
 
 - Run the distributed acceptance job on real two-node hardware:
   `uv run --extra torchrl torchrun --nnodes=2 --nproc_per_node=<G> --rdzv-backend=c10d
-  --rdzv-endpoint=<head_node>:<port> examples/gnn/train.py --experiment
+  --rdzv-endpoint=<head_node>:<port> examples/mlp/train.py --experiment
   configs/experiments/ts1_experiment.yaml --output-dir <shared_fs_path>`.
 - Compare the multi-node `manifest.json`, checkpoint layout, MLflow run, and
   TensorBoard event directory against a single-node DDP run. The artifact shape

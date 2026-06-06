@@ -624,6 +624,10 @@ training:
   clip_ratio: 0.2
   value_loss_coef: 0.5
   entropy_coef: 0.0
+  normalize_rewards: true
+  reward_clip: 10.0  # optional post-normalization training-reward clamp
+  normalize_observations: true
+  observation_clip: 10.0  # optional post-normalization policy-input clamp
 ```
 
 ### Validation rules
@@ -631,6 +635,8 @@ training:
 - config must not redefine transition or reward semantics
 - action scale must be positive
 - action method must match supported environment action decoders
+- observation_clip, when set, must be positive
+- reward_clip, when set, must be positive and requires normalize_rewards=true
 
 ---
 

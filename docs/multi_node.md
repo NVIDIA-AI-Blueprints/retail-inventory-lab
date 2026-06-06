@@ -22,9 +22,7 @@ uv run torchrun --nnodes=1 --nproc_per_node=2 \
 
 ## Single-Node Multi-GPU Training
 
-Use the same launch shape for `examples/mlp/train.py`,
-`examples/mlp_visibility/train.py`, `examples/aggregated_observation/train.py`,
-or `examples/gnn/train.py`.
+Use the same launch shape for `examples/mlp/train.py`.
 
 ```bash
 uv run --extra torchrl torchrun --standalone --nproc_per_node=8 \

@@ -29,6 +29,2374 @@
 
     <section id="entries" aria-label="Implementation note entries">
       <article>
+        <h2>2026-06-06 - Examples directory trim</h2>
+        <ul>
+          <li>
+            <strong>Decisions:</strong> Keep only the supported
+            <code>examples/ss</code> and MLP workflows, and make the
+            TorchRL-native MLP implementation the canonical
+            <code>examples/mlp</code> example path.
+          </li>
+          <li>
+            <strong>Changes:</strong> Removed the old
+            <code>aggregated_observation</code>, <code>gnn</code>, previous
+            <code>mlp</code>, and <code>mlp_visibility</code> example
+            directories. Moved <code>examples/torchrl_native_mlp</code> to
+            <code>examples/mlp</code>. Updated active docs and tests to point
+            at the surviving example paths.
+          </li>
+          <li>
+            <strong>Tradeoffs:</strong> The policy-family and checkpoint
+            filenames still use <code>torchrl_native_mlp</code> for
+            compatibility with existing policy bundles and the known-good run
+            selected before this cleanup.
+          </li>
+          <li>
+            <strong>Validation:</strong> Targeted ruff passed. Focused native
+            MLP model/PPO unit tests passed. The multi-node smoke test
+            collected and skipped as expected without the opt-in environment
+            flag. <code>examples/mlp/train.py --help</code> and
+            <code>examples/mlp/evaluate.py --help</code> loaded successfully.
+          </li>
+          <li><strong>Follow-up:</strong> None.</li>
+        </ul>
+      </article>
+
+      <article>
+        <h2>2026-06-06 - Ryan changes trim</h2>
+        <ul>
+          <li>
+            <strong>Decisions:</strong> Keep the Ryan changes summary short
+            while preserving the simulator/env core, TorchRL, examples, and
+            agent-lab framing.
+          </li>
+          <li>
+            <strong>Changes:</strong> Condensed
+            <code>RYAN-CHANGES.md</code>.
+          </li>
+          <li>
+            <strong>Tradeoffs:</strong> Documentation-only change; behavior is
+            unchanged.
+          </li>
+          <li><strong>Validation:</strong> Read the updated markdown file.</li>
+          <li><strong>Follow-up:</strong> None.</li>
+        </ul>
+      </article>
+
+      <article>
+        <h2>2026-06-06 - Ryan changes refresh</h2>
+        <ul>
+          <li>
+            <strong>Decisions:</strong> Refresh the repository change summary
+            so it accurately describes the clean break between simulator/env
+            core responsibilities and TorchRL-owned policy/training workflows.
+          </li>
+          <li>
+            <strong>Changes:</strong> Rewrote
+            <code>RYAN-CHANGES.md</code> to call out the combined
+            simulator/Gym/TorchRL API direction, the move of policy design and
+            training into examples, and the agent-lab ergonomics goal.
+          </li>
+          <li>
+            <strong>Tradeoffs:</strong> Documentation-only change. Simulator,
+            training, inference, evaluation, and config behavior are unchanged.
+          </li>
+          <li>
+            <strong>Validation:</strong> Read the updated markdown file. No
+            code checks were required.
+          </li>
+          <li><strong>Follow-up:</strong> None.</li>
+        </ul>
+      </article>
+
+      <article>
+        <h2>2026-06-06 - Config surface thoughts</h2>
+        <ul>
+          <li>
+            <strong>Decisions:</strong> Capture a non-binding recommendation
+            for which config fields should remain experiment knobs versus move
+            into constants, CLI flags, or native MLP implementation code.
+          </li>
+          <li>
+            <strong>Changes:</strong> Added
+            <code>RYAN-CONFIG-THOUGHTS.md</code> at the repository root.
+          </li>
+          <li>
+            <strong>Tradeoffs:</strong> Documentation-only change. Simulator,
+            training, inference, evaluation, and config validation behavior are
+            unchanged.
+          </li>
+          <li>
+            <strong>Validation:</strong> Read the created markdown file. No
+            code checks were required.
+          </li>
+          <li><strong>Follow-up:</strong> None.</li>
+        </ul>
+      </article>
+
+      <article>
+        <h2>2026-06-06 - Native MLP inference normalization reuse</h2>
+        <ul>
+          <li>
+            <strong>Decisions:</strong> Remove the native MLP inference-only
+            normalization implementation and reuse the shared training
+            normalization transform for policy-bundle observation stats.
+          </li>
+          <li>
+            <strong>Changes:</strong> Replaced
+            <code>NormalizeAndClipTransform</code> in
+            <code>examples/torchrl_native_mlp/inference.py</code> with
+            bundle reconstruction that composes a frozen
+            <code>RunningMeanStdTransform</code> and TorchRL
+            <code>ClipTransform</code>.
+          </li>
+          <li>
+            <strong>Tradeoffs:</strong> Inference still needs a small
+            call site because bundle files store observation transform state,
+            not live transform objects. The parsing and behavior now live in
+            the same reusable normalization module used by training.
+          </li>
+          <li>
+            <strong>Validation:</strong> Targeted ruff passed. Focused native
+            MLP PPO tests passed. A real CPU stochastic evaluation of the
+            update_steps_21 update-3200 bundle remained in the same metric
+            range as before the refactor.
+          </li>
+          <li><strong>Follow-up:</strong> None.</li>
+        </ul>
+      </article>
+
+      <article>
+        <h2>2026-06-06 - Native MLP legacy VecNorm removal</h2>
+        <ul>
+          <li>
+            <strong>Decisions:</strong> Drop legacy native MLP policy-bundle
+            compatibility for TorchRL VecNorm-style observation statistics.
+            Current native bundles are expected to use
+            <code>running_mean_std</code> observation metadata.
+          </li>
+          <li>
+            <strong>Changes:</strong> Removed the native inference replay branch
+            for VecNorm-style stats and removed the native bundle exporter
+            fallback that emitted those stats when cumulative running mean/std
+            metadata was unavailable.
+          </li>
+          <li>
+            <strong>Tradeoffs:</strong> Older native bundles that only contain
+            VecNorm-style observation-transform state will no longer replay
+            their observation normalization through the native inference helper.
+            The separate non-native <code>examples/mlp</code> trainer was left
+            untouched.
+          </li>
+          <li>
+            <strong>Validation:</strong> Focused native MLP unit tests and
+            targeted ruff were run for the touched files.
+          </li>
+          <li><strong>Follow-up:</strong> None.</li>
+        </ul>
+      </article>
+
+      <article>
+        <h2>2026-06-06 - Training helper modules</h2>
+        <ul>
+          <li>
+            <strong>Decisions:</strong> Remove the top-level helper bucket and
+            place training/evaluation support utilities under named training
+            modules.
+          </li>
+          <li>
+            <strong>Changes:</strong> Moved hidden-layer validation into
+            <code>inventory_lab.training.networks</code> and TorchRL
+            simulator-policy adaptation into
+            <code>inventory_lab.training.policy_adapters</code>. Deleted
+            <code>src/inventory_lab/helpers.py</code> and updated MLP example
+            imports and docs.
+          </li>
+          <li>
+            <strong>Tradeoffs:</strong> The moved policy adapter still depends
+            on TorchRL and TensorDict, so callers should import it from its
+            specific module. The <code>inventory_lab.training</code> package
+            initializer remains lightweight and only re-exports the
+            torch-independent network helper.
+          </li>
+          <li>
+            <strong>Validation:</strong> Targeted ruff passed for the moved
+            modules and updated call sites. Focused TorchRL env, native MLP
+            model, and native MLP PPO unit tests passed.
+          </li>
+          <li><strong>Follow-up:</strong> None.</li>
+        </ul>
+      </article>
+
+      <article>
+        <h2>2026-06-06 - Running normalization split</h2>
+        <ul>
+          <li>
+            <strong>Decisions:</strong> Keep the cumulative Welford
+            normalization math, but separate it from the TorchRL adapter and
+            place it under training support so the implementation boundary is
+            easier to inspect.
+          </li>
+          <li>
+            <strong>Changes:</strong> Added a standalone
+            <code>RunningMeanStd</code> stats module for cumulative Welford
+            updates and DDP all-reduced batch statistics. Updated
+            <code>RunningMeanStdTransform</code> to delegate normalization math
+            to that stats object while preserving its public
+            <code>mean</code>, <code>var</code>, <code>count</code>, and
+            checkpoint extra-state fields. Moved normalization from
+            <code>inventory_lab.envs</code> to
+            <code>inventory_lab.training.normalization</code>.
+          </li>
+          <li>
+            <strong>Tradeoffs:</strong> This is a readability refactor, not a
+            training semantics change. The transform still writes
+            <code>running_mean_std</code> bundle metadata, and simulator
+            transition, reward, cost, action, and KPI semantics are unchanged.
+          </li>
+          <li>
+            <strong>Validation:</strong> Added a focused unit test for
+            cumulative two-batch Welford updates. Targeted ruff, TorchRL env
+            tests, and native MLP PPO/bundle tests passed.
+          </li>
+          <li>
+            <strong>Follow-up:</strong> Consider removing legacy
+            <code>VecNorm</code> bundle fallback after old comparison artifacts
+            are no longer needed.
+          </li>
+        </ul>
+      </article>
+
+      <article>
+        <h2>2026-06-06 - Native MLP optimization report</h2>
+        <ul>
+          <li>
+            <strong>Decisions:</strong> Captured the native TorchRL MLP
+            optimization findings in a standalone markdown report for future
+            reruns and comparison work.
+          </li>
+          <li>
+            <strong>Changes:</strong> Added
+            <code>docs/torchrl_native_mlp_optimization_report.md</code> with
+            the final update_steps_20 result, checkpoint paths, evaluation
+            curve, normalization lessons, model/training conclusions, and
+            config changes.
+          </li>
+          <li>
+            <strong>Tradeoffs:</strong> Documentation-only change. Simulator,
+            training, inference, and evaluation behavior are unchanged.
+          </li>
+          <li>
+            <strong>Validation:</strong> Read the generated report and verified
+            the final bundle/evaluation artifact paths exist.
+          </li>
+          <li>
+            <strong>Follow-up:</strong> Use the report as the handoff for
+            future seed robustness runs and best-checkpoint selection work.
+          </li>
+        </ul>
+      </article>
+
+      <article>
+        <h2>2026-06-06 - Native MLP running-mean normalization</h2>
+        <ul>
+          <li>
+            <strong>Decisions:</strong> Replace TorchRL
+            <code>VecNormV2</code> in the native MLP training adapter with a
+            cumulative Welford running mean/std transform that mirrors the
+            known-good custom PPO trainer's observation and reward
+            normalization.
+          </li>
+          <li>
+            <strong>Changes:</strong> Added
+            <code>RunningMeanStdTransform</code> for TorchRL
+            <code>TransformedEnv</code> use, with per-feature observation
+            stats, scalar reward stats, and DDP all-reduced sufficient
+            statistics. Native policy bundles now export
+            <code>running_mean_std</code> observation stats, and inference
+            replays that formula before clipping.
+          </li>
+          <li>
+            <strong>Tradeoffs:</strong> This changes only the training and
+            inference normalization adapters. Simulator state, transition,
+            reward, cost, action decoding, and KPI semantics are unchanged.
+            Existing VecNorm-style bundles remain readable for comparison.
+          </li>
+          <li>
+            <strong>Validation:</strong> Targeted ruff passed for the touched
+            env, bundle, inference, and test files. Focused TorchRL env and
+            native MLP PPO unit tests passed. A tiny TorchRL collector smoke
+            produced finite normalized observations and rewards.
+          </li>
+          <li>
+            <strong>Follow-up:</strong> Launch update_steps_20 and judge by
+            frozen bundle evaluation, not PPO rollout <code>ret=</code>.
+          </li>
+        </ul>
+      </article>
+
+      <article>
+        <h2>2026-06-06 - Native MLP evaluation parity audit</h2>
+        <ul>
+          <li>
+            <strong>Decisions:</strong> Audited whether the poor frozen native
+            MLP evaluation scores could be explained by an evaluator rollout
+            mismatch rather than the trained policy itself.
+          </li>
+          <li>
+            <strong>Changes:</strong> No production code changed. Ran a direct
+            CPU parity check using the update_steps_19 policy bundle, holding
+            experiment, seed, policy, action decoder config, observation
+            normalization, and initial-inventory logic fixed.
+          </li>
+          <li>
+            <strong>Tradeoffs:</strong> The check used deterministic policy
+            actions to isolate environment/evaluator semantics from stochastic
+            action sampling noise. It compares adapter behavior, not training
+            quality.
+          </li>
+          <li>
+            <strong>Validation:</strong> The training-facing
+            <code>InventoryVecEnv</code>, <code>InventoryTorchRLEnv</code>
+            KPI fields, and evaluator <code>run_rollout</code> all matched for
+            <code>total_cost</code>, fill rate, service level, and each cost
+            component with max absolute difference <code>0.0</code>. Raw reward
+            sums also matched terminal KPI total cost exactly. A host-GPU
+            stochastic evaluation of the update_steps_19 final bundle produced
+            mean cost <code>7.516M</code>, matching the CPU stochastic
+            evaluation (<code>7.523M</code>) within Monte Carlo noise.
+          </li>
+          <li>
+            <strong>Follow-up:</strong> Treat native frozen evaluation as more
+            trustworthy than the PPO episode-return log until the collector
+            batch-shape episode accounting is separately validated.
+          </li>
+        </ul>
+      </article>
+
+      <article>
+        <h2>2026-06-06 - Native MLP shared actor-critic topology</h2>
+        <ul>
+          <li>
+            <strong>Decisions:</strong> Treat the remaining native TorchRL MLP
+            gap as a model-topology mismatch rather than another PPO
+            hyperparameter tweak. The recovered known-good checkpoint stores a
+            single shared actor-critic module in the actor state, including
+            <code>backbone</code>, <code>loc_head</code>,
+            <code>value_head</code>, and global <code>log_std</code>.
+          </li>
+          <li>
+            <strong>Changes:</strong> Reworked
+            <code>examples/torchrl_native_mlp/model.py</code> so
+            <code>make_actor_critic</code> builds one
+            <code>SharedActorCriticNetwork</code> and exposes TorchRL actor and
+            value views over that same module. DDP now wraps the shared module
+            once, native training logs <code>policy_layout=shared_actor_critic</code>
+            and <code>actor_std_mode=state_independent</code>, and bundle
+            state-key cleanup handles shared DDP wrapper keys.
+          </li>
+          <li>
+            <strong>Tradeoffs:</strong> This changes only the neural policy
+            module topology and checkpoint/bundle key normalization. Simulator
+            state, transition, cost, reward, action decoding, observation
+            construction, and KPI semantics remain unchanged.
+          </li>
+          <li>
+            <strong>Validation:</strong> Targeted ruff passed for the native
+            MLP model, bundle, train script, and focused tests. Native MLP
+            model tests and full native PPO unit tests passed on CPU; CUDA
+            emitted sandbox availability warnings only. The intended comparison
+            target is update_steps_15_retry versus a fresh shared-topology
+            native run.
+          </li>
+          <li>
+            <strong>Follow-up:</strong> After the CUDA run, inspect whether
+            <code>policy/log_std_min</code> drops below the max clamp on
+            selected action dimensions as it does in the known-good checkpoint.
+          </li>
+        </ul>
+      </article>
+
+      <article>
+        <h2>2026-06-06 - Native MLP cumulative VecNorm</h2>
+        <ul>
+          <li>
+            <strong>Decisions:</strong> Tested whether retuning the native
+            TorchRL training normalizers toward the recovered old PPO trainer
+            behavior would improve frozen bundle evaluation.
+          </li>
+          <li>
+            <strong>Changes:</strong> Added shared constants for the
+            training <code>VecNormV2</code> decay/epsilon and updated native
+            MLP bundle export to record those same constants for inference.
+            Tried <code>decay=1.0</code> with both <code>eps=1e-8</code> and
+            <code>eps=1e-4</code>, then restored the active constants to the
+            stable TorchRL defaults (<code>decay=0.9999</code>,
+            <code>eps=1e-4</code>).
+          </li>
+          <li>
+            <strong>Tradeoffs:</strong> This changes training/evaluation
+            adapter normalization only. Simulator rewards, costs, transitions,
+            state, and KPIs remain unchanged. The resulting run should be
+            compared against update_steps_13 and update_steps_15_retry because
+            those were the strongest stable native baselines.
+          </li>
+          <li>
+            <strong>Validation:</strong> Added a TorchRL env unit test that
+            checks the normalizer constants. Run ruff and
+            <code>tests/unit/test_torchrl_env.py</code>. update_steps_17 was
+            stopped after <code>mean_reward=nan</code>, <code>kl=nan</code>,
+            and <code>nonfinite_stop</code>; update_steps_18 repeated the
+            same immediate non-finite behavior with
+            <code>decay=1.0</code>/<code>eps=1e-4</code>.
+          </li>
+          <li>
+            <strong>Follow-up:</strong> Do not retry raw cumulative
+            <code>VecNormV2</code> for this configuration without a separate
+            small-scale numeric reproduction. Continue tuning from the stable
+            EMA normalizer baseline.
+          </li>
+        </ul>
+      </article>
+
+      <article>
+        <h2>2026-06-06 - Native MLP supplier sentinel experiment</h2>
+        <ul>
+          <li>
+            <strong>Decisions:</strong> Tested whether restoring the old PPO
+            observation behavior for the infinite supplier inventory sentinel
+            would close the native TorchRL MLP evaluation gap.
+          </li>
+          <li>
+            <strong>Changes:</strong> Temporarily updated
+            <code>make_training_observation_config</code> so normalized
+            training observations set
+            <code>mask_infinite_supplier_inventory=False</code>, then
+            reverted that code and its unit test after update_steps_16 failed
+            immediately.
+          </li>
+          <li>
+            <strong>Tradeoffs:</strong> The experiment changed only the
+            actor's observation features and running-normalization statistics;
+            simulator state, transitions, rewards, costs, and KPIs were not
+            changed. Passing the raw <code>1e9</code>-scale sentinel through
+            TorchRL <code>VecNormV2</code> produced non-finite metrics by
+            update 2, so raw-sentinel parity is not viable in this stack.
+          </li>
+          <li>
+            <strong>Validation:</strong> The temporary change passed ruff and
+            <code>tests/unit/test_torchrl_env.py</code>, but
+            update_steps_16 logged <code>mean_reward=nan</code>,
+            <code>kl=nan</code>, and <code>nonfinite_stop</code> from the
+            first logged updates. The job was stopped.
+          </li>
+          <li>
+            <strong>Follow-up:</strong> If supplier identity needs to be
+            restored, use an explicit bounded indicator feature rather than the
+            raw simulator sentinel. Next inspect the old custom PPO
+            observation/reward normalizer math against TorchRL
+            <code>VecNormV2</code>.
+          </li>
+        </ul>
+      </article>
+
+      <article>
+        <h2>2026-06-06 - Native MLP known-good-shape retry</h2>
+        <ul>
+          <li>
+            <strong>Decisions:</strong> Prepared the next TS1 native MLP run
+            to match the recovered known-good training shape more closely by
+            omitting both <code>reward_clip</code> and
+            <code>target_kl</code>.
+          </li>
+          <li>
+            <strong>Changes:</strong> Updated
+            <code>configs/training/ppo_small_ts1_multigpu_my_run1_repro.yaml</code>
+            so update_steps_15 keeps <code>entropy_coef=0.005</code>,
+            <code>observation_clip=10.0</code>, and global bounded
+            <code>log_std</code>, while leaving <code>reward_clip</code> and
+            <code>target_kl</code> unset.
+          </li>
+          <li>
+            <strong>Tradeoffs:</strong> The update_steps_14 run produced an
+            excellent rollout raw return with reward clipping, but frozen
+            bundle evaluation regressed to about <code>7.9M-8.2M</code> total
+            cost. Removing the KL guard may allow larger late PPO movement,
+            so the existing non-finite checkpoint guardrails remain important.
+          </li>
+          <li>
+            <strong>Validation:</strong> Config load should confirm
+            <code>reward_clip=None</code> and <code>target_kl=None</code>
+            before launch.
+          </li>
+          <li>
+            <strong>Follow-up:</strong> Evaluate the final update_steps_15
+            policy bundle and compare against update_steps_13
+            (<code>7.22M</code> deterministic) and the known-good
+            <code>~5.94M</code> target.
+          </li>
+        </ul>
+      </article>
+
+      <article>
+        <h2>2026-06-06 - Native MLP reward clipping restore</h2>
+        <ul>
+          <li>
+            <strong>Decisions:</strong> Restored the old PPO trainer's
+            normalized-reward clamp in the native TorchRL training env as an
+            explicit <code>reward_clip</code> training parameter.
+          </li>
+          <li>
+            <strong>Changes:</strong> Added <code>reward_clip</code> to the
+            training schema, apply it after reward <code>VecNormV2</code> in
+            <code>transform_torchrl_training_env</code>, and set the TS1 repro
+            config to <code>reward_clip=10.0</code>.
+          </li>
+          <li>
+            <strong>Tradeoffs:</strong> This is a training-only transform and
+            does not change simulator reward semantics or inference bundle
+            behavior. The schema requires <code>normalize_rewards=true</code>
+            so the knob keeps the old normalized-reward meaning.
+          </li>
+          <li>
+            <strong>Validation:</strong> Added config and TorchRL transform
+            checkpoint tests; targeted validation should cover these before
+            launching update_steps_14.
+          </li>
+          <li>
+            <strong>Follow-up:</strong> Compare update_steps_14 against
+            update_steps_13 for late-run stability, fill rate, and final bundle
+            evaluation cost.
+          </li>
+        </ul>
+      </article>
+
+      <article>
+        <h2>2026-06-06 - Native MLP update-8 rollback</h2>
+        <ul>
+          <li>
+            <strong>Decisions:</strong> Restored the active TS1 native MLP
+            PPO config to the update_steps_8 settings after the lower-entropy
+            runs and the relaxed-KL run underperformed or began drifting.
+          </li>
+          <li>
+            <strong>Changes:</strong> Set
+            <code>target_kl</code> back to <code>0.08</code> while keeping
+            <code>entropy_coef=0.005</code> and
+            <code>observation_clip=10.0</code>.
+          </li>
+          <li>
+            <strong>Tradeoffs:</strong> This keeps the best native training
+            result observed so far, but still differs from the original
+            known-good trainer because the native path retains an explicit KL
+            guard and uses TorchRL-owned training components.
+          </li>
+          <li>
+            <strong>Validation:</strong> Config load check confirms
+            <code>entropy_coef=0.005</code>,
+            <code>target_kl=0.08</code>, and
+            <code>observation_clip=10.0</code>.
+          </li>
+          <li>
+            <strong>Follow-up:</strong> Investigate remaining training-stack
+            differences from the known-good PPO trainer, especially reward
+            clipping and value/GAE/data plumbing.
+          </li>
+        </ul>
+      </article>
+
+      <article>
+        <h2>2026-06-06 - Native MLP entropy rollback with relaxed KL</h2>
+        <ul>
+          <li>
+            <strong>Decisions:</strong> Restored the TS1 native MLP PPO
+            entropy coefficient to <code>0.005</code> after the
+            <code>0.001</code> and <code>0.0025</code> runs reduced
+            <code>log_std</code> but behaviorally collapsed.
+          </li>
+          <li>
+            <strong>Changes:</strong> Updated
+            <code>configs/training/ppo_small_ts1_multigpu_my_run1_repro.yaml</code>
+            to use <code>entropy_coef=0.005</code> and relaxed
+            <code>target_kl</code> from <code>0.08</code> to
+            <code>0.10</code>, raising the effective KL stop threshold from
+            about <code>0.12</code> to about <code>0.15</code>.
+          </li>
+          <li>
+            <strong>Tradeoffs:</strong> This is not a byte-for-byte
+            known-good rollback because the native path still keeps a KL guard,
+            but it returns to the best native exploration setting while giving
+            PPO slightly more room than update_steps_8.
+          </li>
+          <li>
+            <strong>Validation:</strong> Config load check confirms the
+            experiment now parses <code>entropy_coef=0.005</code> and
+            <code>target_kl=0.10</code>.
+          </li>
+          <li>
+            <strong>Follow-up:</strong> Compare the next run against
+            update_steps_8 for raw return, KL-stop frequency, final bundle
+            eval, and whether the looser guard improves late-run learning
+            without reproducing the update_steps_4/5 NaN behavior.
+          </li>
+        </ul>
+      </article>
+
+      <article>
+        <h2>2026-06-05 - Native MLP mid-entropy trial</h2>
+        <ul>
+          <li>
+            <strong>Decisions:</strong> Set the TS1 native MLP PPO entropy
+            coefficient to <code>0.0025</code> for the next run, splitting the
+            difference between update_steps_8 at <code>0.005</code> and
+            update_steps_9 at <code>0.001</code>.
+          </li>
+          <li>
+            <strong>Changes:</strong> Updated
+            <code>configs/training/ppo_small_ts1_multigpu_my_run1_repro.yaml</code>
+            only. Observation clipping, target KL, global log-std bounds, and
+            policy-bundle export remain unchanged.
+          </li>
+          <li>
+            <strong>Tradeoffs:</strong> The lower-entropy update_steps_9 run
+            fixed the saturated mean <code>log_std</code> issue but
+            behaviorally collapsed by about update 1700, while update_steps_8
+            had better returns but saturated almost all log-std dimensions.
+            The midpoint tests whether enough exploration pressure remains
+            without driving the whole vector back to the upper clamp.
+          </li>
+          <li>
+            <strong>Validation:</strong> Config load check confirms the
+            experiment now parses <code>entropy_coef=0.0025</code>.
+          </li>
+          <li>
+            <strong>Follow-up:</strong> Compare update_steps_10
+            <code>policy/log_std_*</code>, KL/clip fraction, raw return, and
+            stochastic/deterministic bundle eval against update_steps_8 and
+            update_steps_9.
+          </li>
+        </ul>
+      </article>
+
+      <article>
+        <h2>2026-06-05 - Native MLP lower entropy trial</h2>
+        <ul>
+          <li>
+            <strong>Decisions:</strong> Reduced the TS1 native MLP PPO
+            entropy coefficient from <code>0.005</code> to
+            <code>0.001</code> for the next run after update_steps_8 completed
+            cleanly but kept the global <code>log_std</code> vector pinned near
+            its <code>1.5</code> clamp ceiling.
+          </li>
+          <li>
+            <strong>Changes:</strong> Updated
+            <code>configs/training/ppo_small_ts1_multigpu_my_run1_repro.yaml</code>
+            only; the planned run also exercises the rank-0 native MLP policy
+            bundle export and bundle-only evaluator path.
+          </li>
+          <li>
+            <strong>Tradeoffs:</strong> Kept a nonzero entropy bonus so PPO
+            still has explicit exploration pressure, while making the bonus
+            less likely to reward saturated action noise.
+          </li>
+          <li>
+            <strong>Validation:</strong> Config load check confirms the
+            experiment now parses <code>entropy_coef=0.001</code>.
+          </li>
+          <li>
+            <strong>Follow-up:</strong> Compare update_steps_9 training
+            <code>policy/log_std_*</code>, deterministic/stochastic bundle
+            evaluation, and emitted bundle files against update_steps_8.
+          </li>
+        </ul>
+      </article>
+
+      <article>
+        <h2>2026-06-05 - Native MLP bundle-only inference</h2>
+        <ul>
+          <li>
+            <strong>Decisions:</strong> Simplified
+            <code>NativeMLPPolicyInference</code> so it only loads
+            self-contained native MLP policy bundles. Full TorchRL Trainer
+            checkpoints must be converted through <code>bundle.py</code>
+            before inference.
+          </li>
+          <li>
+            <strong>Changes:</strong> Removed the hidden Trainer-checkpoint
+            conversion branch from <code>inference.py</code>, updated native
+            evaluation metadata to expect <code>native_mlp_policy_bundle</code>,
+            kept bundle export/reading responsibility in
+            <code>bundle.py</code>, and kept
+            <code>NativeMLPPolicyInference.from_checkpoint</code> as the only
+            public inference constructor.
+          </li>
+          <li>
+            <strong>Validation:</strong> Updated focused unit coverage so
+            full Trainer checkpoints are rejected by inference while bundle
+            mappings and bundle files still produce matching actions.
+          </li>
+        </ul>
+      </article>
+
+      <article>
+        <h2>2026-06-05 - Native MLP bundle module and checkpoint callback</h2>
+        <ul>
+          <li>
+            <strong>Decisions:</strong> Split native MLP bundle
+            serialization out of <code>inference.py</code> so inference only
+            builds and runs the policy, while <code>bundle.py</code> owns the
+            bundle schema, checkpoint conversion, graph contract, and file I/O.
+          </li>
+          <li>
+            <strong>Changes:</strong> Added
+            <code>examples/torchrl_native_mlp/bundle.py</code>, added an
+            optional <code>on_checkpoint_saved</code> callback to
+            <code>TrainerCheckpointSaver</code>, and wired
+            <code>train.py</code> to export rank-0 latest and update-stamped
+            policy bundles whenever a finite trainer checkpoint is saved.
+          </li>
+          <li>
+            <strong>Tradeoffs:</strong> PPO checkpointing stays generic and
+            does not import native MLP bundle code. Bundle export currently
+            follows the rank-0 checkpoint stream in distributed runs.
+          </li>
+          <li>
+            <strong>Validation:</strong> Added unit coverage for the
+            checkpoint-saved callback, reran focused native MLP tests and
+            ruff, and completed a tiny CPU trainer smoke that wrote both
+            trainer checkpoints and policy bundles, then loaded the bundle
+            standalone.
+          </li>
+        </ul>
+      </article>
+
+      <article>
+        <h2>2026-06-05 - Self-contained native MLP bundles</h2>
+        <ul>
+          <li>
+            <strong>Decisions:</strong> Promoted native MLP policy bundles
+            from context-assisted artifacts to self-contained inference
+            artifacts for the policy interface.
+          </li>
+          <li>
+            <strong>Changes:</strong> Bundles now include a
+            <code>graph_contract</code> snapshot with the graph dimensions,
+            node/edge/SKU mappings, supplier/retailer masks, pipeline
+            destination mapping, and flat action vector mapping. The inference
+            loader reconstructs a minimal graph view from that contract so
+            <code>NativeMLPPolicyInference.from_checkpoint(bundle_path)</code>
+            can run without an env or experiment path.
+          </li>
+          <li>
+            <strong>Tradeoffs:</strong> Full Trainer checkpoints produced
+            before this change still need env or experiment context because
+            TorchRL Trainer state does not contain the graph contract. New
+            stripped bundles carry enough policy tensor-contract metadata for
+            standalone inference, and partial/context-assisted bundles are not
+            supported. Bundles still do not include simulator demand, cost, or
+            lead-time modules for standalone rollout.
+          </li>
+          <li>
+            <strong>Validation:</strong> Updated unit coverage so a bundle
+            saved from a tiny full checkpoint is reloaded without env or
+            experiment context and produces the same deterministic raw and
+            decoded actions as the full checkpoint path.
+          </li>
+        </ul>
+      </article>
+
+      <article>
+        <h2>2026-06-05 - Native MLP inference wrapper</h2>
+        <ul>
+          <li>
+            <strong>Decisions:</strong> Added a model-specific inference
+            wrapper for the native TorchRL MLP policy so evaluation and
+            production-shaped inference use one loading and action-decoding
+            path.
+          </li>
+          <li>
+            <strong>Changes:</strong> Created
+            <code>examples/torchrl_native_mlp/inference.py</code> with
+            <code>NativeMLPPolicyInference</code>. Native evaluation delegates
+            to that wrapper and, after the later bundle-only cleanup, expects a
+            stripped native MLP policy bundle.
+          </li>
+          <li>
+            <strong>Tradeoffs:</strong> The stripped bundle carries actor
+            weights plus observation preprocessing state and policy metadata,
+            but still requires the experiment/env context at load time because
+            graph-aware observation construction and action decoding are part
+            of the simulator contract.
+          </li>
+          <li>
+            <strong>Validation:</strong> Added focused unit coverage that the
+            normalize-and-clip transform replays clipping and that a full
+            checkpoint and stripped bundle produce identical deterministic
+            actions in a tiny CPU environment.
+          </li>
+        </ul>
+      </article>
+
+      <article>
+        <h2>2026-06-05 - Native observation clipping</h2>
+        <ul>
+          <li>
+            <strong>Decisions:</strong> Restored the old PPO path's normalized
+            observation clamp for the TS1 native MLP repro after the
+            <code>_7</code> checkpoint evaluated poorly with frozen
+            normalization but looked much better when <code>VecNormV2</code>
+            kept adapting online.
+          </li>
+          <li>
+            <strong>Changes:</strong> Added
+            <code>training.observation_clip</code> to the training config
+            schema, applied TorchRL <code>ClipTransform</code> after
+            observation <code>VecNormV2</code> in
+            <code>transform_torchrl_training_env</code>, set the TS1 native
+            repro config to <code>observation_clip: 10.0</code>, logged the
+            value in native trainer hparams, and made native evaluation replay
+            clip bounds detected from Trainer checkpoint env state.
+          </li>
+          <li>
+            <strong>Tradeoffs:</strong> This changes only policy-input
+            preprocessing; simulator transitions, rewards, costs, KPIs, and
+            action semantics remain unchanged. Native evaluation detects clip
+            buffers from the checkpoint so older unclipped checkpoints are not
+            silently evaluated with the new clamp.
+          </li>
+          <li>
+            <strong>Validation:</strong> Added focused unit coverage for
+            config validation and checkpointed TorchRL clip bounds. Full TS1
+            CUDA training must be launched outside the Codex sandbox.
+          </li>
+          <li>
+            <strong>Follow-up:</strong> Run the <code>_8</code> native TS1
+            trainer and compare frozen-checkpoint eval against <code>_7</code>
+            and the known-good MLP artifacts.
+          </li>
+        </ul>
+      </article>
+
+      <article>
+        <h2>2026-06-05 - TS1 native target KL</h2>
+        <ul>
+          <li>
+            <strong>Decisions:</strong> Added a PPO KL guard to the TS1
+            native MLP repro training config after the guarded <code>_6</code>
+            run showed policy-step drift around update 1200 despite finite
+            checkpoints and bounded global <code>log_std</code>.
+          </li>
+          <li>
+            <strong>Changes:</strong> Set
+            <code>training.target_kl: 0.08</code> in
+            <code>configs/training/ppo_small_ts1_multigpu_my_run1_repro.yaml</code>.
+            The existing stepper stops the current PPO update when global KL
+            exceeds <code>1.5 * target_kl</code>, so the effective cutoff is
+            about <code>0.12</code>.
+          </li>
+          <li>
+            <strong>Tradeoffs:</strong> This no longer exactly matches the
+            recovered my-run-1 config, but it is a PPO-standard guard and does
+            not change simulator semantics.
+          </li>
+          <li>
+            <strong>Validation:</strong> Loaded the TS1 experiment config and
+            verified the resolved value is <code>0.08</code>; ran the focused
+            training-config unit tests.
+          </li>
+        </ul>
+      </article>
+
+      <article>
+        <h2>2026-06-05 - Native PPO late-NaN guardrails</h2>
+        <ul>
+          <li>
+            <strong>Decisions:</strong> Restored the old PPO trainer's
+            post-optimizer <code>log_std</code> projection behavior in the
+            native TorchRL MLP trainer and stopped relying on TorchRL's single
+            overwritten Trainer checkpoint file for long runs.
+          </li>
+          <li>
+            <strong>Changes:</strong> <code>TargetKLPPOOptimizationStepper</code>
+            now skips optimizer steps when any rank sees non-finite loss values
+            or gradients, clamps global <code>log_std</code> parameters to the
+            configured bounds after each successful optimizer step, tracks
+            <code>ppo/nonfinite_stop</code>, and logs
+            <code>policy/log_std_mean</code>,
+            <code>policy/log_std_min</code>, and
+            <code>policy/log_std_max</code>. Native training now uses
+            <code>TrainerCheckpointSaver</code> to save only finite states to
+            both the rank-local latest checkpoint and update-stamped periodic
+            snapshots.
+          </li>
+          <li>
+            <strong>Tradeoffs:</strong> The finite checks add a little PPO
+            optimizer overhead, but they prevent one bad minibatch from
+            propagating NaNs through actor, critic, optimizer, and normalizer
+            state. Checkpoint storage increases because periodic snapshots are
+            preserved instead of overwritten.
+          </li>
+          <li>
+            <strong>Validation:</strong> Added unit coverage for log-std
+            projection and finite-only checkpoint preservation, reran focused
+            pytest and ruff checks, and completed a tiny CPU native trainer
+            smoke confirming latest plus update-stamped checkpoints are finite.
+          </li>
+          <li>
+            <strong>Follow-up:</strong> Rerun the full TS1 native trainer; if
+            it still approaches instability, the next repro-faithful knobs to
+            restore are observation/reward clipping or a configured
+            <code>target_kl</code>.
+          </li>
+        </ul>
+      </article>
+
+      <article>
+        <h2>2026-06-05 - Native MLP episode return logging</h2>
+        <ul>
+          <li>
+            <strong>Decisions:</strong> Kept PPO's normalized
+            <code>reward</code> key unchanged and added a separate
+            <code>raw_reward</code> key in the TorchRL adapter so training logs
+            can report old-style episode returns without changing optimization
+            semantics.
+          </li>
+          <li>
+            <strong>Changes:</strong> <code>PPOTrainerMetrics</code> now logs
+            <code>reward/raw_mean</code>, <code>reward/raw_total</code>,
+            <code>episode/count</code>, <code>episode/mean_return</code>,
+            <code>episode/mean_raw_return</code>, and
+            <code>episode/mean_length</code>. Console output includes
+            <code>ret=...</code> when completed episodes are available.
+          </li>
+          <li>
+            <strong>Tradeoffs:</strong> Episode metrics are accumulated in the
+            logging hook, not the rollout inner loop. They are generic RL
+            summaries; inventory KPIs remain evaluation/domain metrics.
+          </li>
+          <li>
+            <strong>Validation:</strong> Added unit coverage for
+            <code>raw_reward</code> and completed-episode raw return logging,
+            ran targeted pytest and ruff checks, and completed a tiny CPU
+            native trainer smoke that printed the new <code>ret=...</code>
+            field.
+          </li>
+        </ul>
+      </article>
+
+      <article>
+        <h2>2026-06-05 - Native MLP global log-std</h2>
+        <ul>
+          <li>
+            <strong>Decisions:</strong> Restored the native TorchRL MLP actor
+            to the known-good policy distribution shape: the network predicts
+            action means, while one learned global <code>log_std</code> vector
+            controls exploration scale for all observations.
+          </li>
+          <li>
+            <strong>Changes:</strong> Replaced the state-dependent loc/log-std
+            extractor in <code>examples/torchrl_native_mlp/model.py</code> with
+            a policy head that owns <code>log_std: nn.Parameter(|F|)</code>,
+            clamps it to the configured min/max in forward, expands it to the
+            action-mean batch shape, and logs
+            <code>policy_std_mode=global_bounded_log_std</code> in native
+            trainer hparams.
+          </li>
+          <li>
+            <strong>Tradeoffs:</strong> New native checkpoints intentionally
+            use a different policy-state shape from the state-dependent
+            <code>_2</code> run; this aligns with the old successful trainer
+            but does not make those state-dependent checkpoints loadable under
+            the new model.
+          </li>
+          <li>
+            <strong>Validation:</strong> Added focused unit coverage for the
+            global bounded log-std head, confirmed actor forward output uses
+            identical scale rows across observations, and ran targeted pytest
+            and ruff checks for the native model path.
+          </li>
+          <li>
+            <strong>Follow-up:</strong> Start the next native full run from
+            scratch so it trains the global-std policy rather than resuming a
+            state-dependent checkpoint.
+          </li>
+        </ul>
+      </article>
+
+      <article>
+        <h2>2026-06-05 - Native TorchRL MLP std bounds</h2>
+        <ul>
+          <li>
+            <strong>Decisions:</strong> Treated the failed
+            <code>runs/torchrl_native_mlp_ts1_repro_update_steps</code>
+            artifact as a policy-construction issue after TensorBoard showed
+            late-run PPO KL spikes, saturated clipping, worsening normalized
+            reward, and the checkpoint actor reported Gaussian scales far
+            above the configured <code>log_std_max</code>.
+          </li>
+          <li>
+            <strong>Changes:</strong> Replaced the native MLP actor's
+            unbounded <code>NormalParamExtractor</code> scale mapping with a
+            bounded log-std extractor, threaded <code>log_std_max</code>
+            through native training and evaluation, and logged the policy std
+            mode plus min/max bounds in native Trainer hparams.
+          </li>
+          <li>
+            <strong>Tradeoffs:</strong> This honors existing training config
+            without changing simulator state, action decoding, rewards, costs,
+            KPIs, or TorchRL environment semantics. The old failed checkpoint
+            is not expected to be recoverable because its learned action means
+            had already drifted to extreme magnitudes.
+          </li>
+          <li>
+            <strong>Validation:</strong> Parsed the run's TensorBoard scalars,
+            probed the rank-0 checkpoint on fresh CPU TS1 observations, added a
+            focused unit test for log-std bounds, and ran targeted pytest/ruff
+            checks for the native model path.
+          </li>
+          <li>
+            <strong>Follow-up:</strong> Rerun native TorchRL MLP training from
+            scratch; the first checkpoint to compare should come from the
+            bounded-std model rather than a warm start from the failed run.
+          </li>
+        </ul>
+      </article>
+
+      <article>
+        <h2>2026-06-05 - Native TorchRL MLP evaluation script</h2>
+        <ul>
+          <li>
+            <strong>Decisions:</strong> Added evaluation for the native
+            TorchRL MLP example by loading the policy state from TorchRL
+            Trainer checkpoints instead of reconstructing a training
+            <code>Trainer</code>.
+          </li>
+          <li>
+            <strong>Changes:</strong> Created
+            <code>examples/torchrl_native_mlp/evaluate.py</code> with the
+            shared Monte Carlo evaluation workflow, native actor construction,
+            strict loading from native Trainer
+            <code>collector.policy_state_dict</code>, DDP state-key unwrapping,
+            and frozen TorchRL
+            <code>VecNormV2</code> observation-stat replay when checkpoint
+            stats are present.
+          </li>
+          <li>
+            <strong>Tradeoffs:</strong> The script treats rank 0's saved
+            Trainer checkpoint as the evaluation source because DDP keeps actor
+            weights synchronized. It intentionally does not support older
+            checkpoint styles; reward normalization is ignored for evaluation
+            because actions only depend on observations.
+          </li>
+          <li>
+            <strong>Validation:</strong> Focused validation loaded the current
+            native Trainer checkpoint, restored the actor state, and produced a
+            simulator action batch on CPU. Ruff passed for the new script.
+          </li>
+          <li><strong>Follow-up:</strong> None.</li>
+        </ul>
+      </article>
+
+      <article>
+        <h2>2026-06-05 - Native PPO TensorBoard step units</h2>
+        <ul>
+          <li>
+            <strong>Decisions:</strong> Logged native TorchRL PPO metrics with
+            PPO update count as the external logger step instead of TorchRL
+            Trainer's collected-frame count.
+          </li>
+          <li>
+            <strong>Changes:</strong> Passed the rank-0 TorchRL logger into
+            <code>PPOTrainerMetrics</code>, made that hook call
+            <code>logger.log_metrics(..., step=self.update)</code>, set
+            <code>Trainer(logger=None)</code> to avoid duplicate frame-step
+            metric series, and recorded <code>metric_step_unit=ppo_update</code>
+            in hparams.
+          </li>
+          <li>
+            <strong>Tradeoffs:</strong> Built-in Trainer metrics such as raw
+            <code>optim_steps</code> no longer get emitted by TorchRL's
+            frame-based logger path, but the native example already logs the
+            PPO metrics users inspect with update-based steps.
+          </li>
+          <li>
+            <strong>Validation:</strong> Focused Ruff check passed for
+            <code>examples/torchrl_native_mlp/train.py</code> and
+            <code>examples/torchrl_native_mlp/ppo.py</code>. A direct
+            <code>PPOTrainerMetrics</code> smoke confirmed logger steps use
+            update <code>1</code> and include <code>reward/total</code>.
+          </li>
+          <li><strong>Follow-up:</strong> None.</li>
+        </ul>
+      </article>
+
+      <article>
+        <h2>2026-06-05 - Native PPO total reward metric</h2>
+        <ul>
+          <li>
+            <strong>Decisions:</strong> Added a total rollout reward metric to
+            the native TorchRL PPO logging hook so the run output includes the
+            old-style negative reward total alongside the per-step mean.
+          </li>
+          <li>
+            <strong>Changes:</strong> <code>PPOTrainerMetrics</code> now
+            captures <code>reward.sum()</code>, reduces it across distributed
+            ranks with <code>allreduce_sum</code>, logs
+            <code>reward/total</code>, and prints <code>total_reward=...</code>
+            in the progress line.
+          </li>
+          <li>
+            <strong>Tradeoffs:</strong> The metric uses the same PPO reward
+            stream as <code>reward/mean</code>, so if reward normalization is
+            enabled it reports the normalized rollout total rather than raw
+            simulator cost.
+          </li>
+          <li>
+            <strong>Validation:</strong> Focused Ruff check and tiny native
+            TorchRL MLP training smoke passed for
+            <code>examples/torchrl_native_mlp/ppo.py</code>.
+          </li>
+          <li><strong>Follow-up:</strong> None.</li>
+        </ul>
+      </article>
+
+      <article>
+        <h2>2026-06-05 - TorchRL MLflow hparams dependency</h2>
+        <ul>
+          <li>
+            <strong>Decisions:</strong> Added <code>omegaconf</code> as a
+            runtime dependency because TorchRL's <code>MLFlowLogger</code>
+            imports it when logging hyperparameters, and the default TS1
+            tracking config enables MLflow.
+          </li>
+          <li>
+            <strong>Changes:</strong> Added <code>omegaconf&gt;=2.3</code> to
+            <code>pyproject.toml</code> and refreshed <code>uv.lock</code>.
+          </li>
+          <li>
+            <strong>Tradeoffs:</strong> This keeps the native TorchRL example
+            using TorchRL loggers directly instead of adding a special-case
+            hparam logging workaround around MLflow.
+          </li>
+          <li>
+            <strong>Validation:</strong> Verified under
+            <code>uv run --extra torchrl</code> that <code>omegaconf</code>
+            imports and that TorchRL <code>MLFlowLogger.log_hparams</code>
+            succeeds against a temporary SQLite MLflow store. Initial sandboxed
+            verification could not download the new wheel due DNS/network
+            restrictions; the same check passed after approved network access.
+          </li>
+          <li><strong>Follow-up:</strong> Rerun the TS1 native TorchRL
+          multi-GPU command after syncing the updated lockfile.</li>
+        </ul>
+      </article>
+
+      <article>
+        <h2>2026-06-05 - Native PPO explicit hook registration</h2>
+        <ul>
+          <li>
+            <strong>Decisions:</strong> Kept TorchRL Trainer hook registration
+            explicit in <code>examples/torchrl_native_mlp/train.py</code>
+            because these calls describe the training pipeline lifecycle.
+          </li>
+          <li>
+            <strong>Changes:</strong> Removed the temporary
+            <code>register_hooks</code> helpers from
+            <code>PPOReplayBufferSampler</code> and
+            <code>PPOTrainerMetrics</code>; <code>train.py</code> registers the
+            sampler and metrics hooks directly with <code>trainer.register_op</code>.
+          </li>
+          <li>
+            <strong>Tradeoffs:</strong> The registration block is a little more
+            verbose, but the full Trainer pipeline is visible in one place.
+          </li>
+          <li>
+            <strong>Validation:</strong> Focused Ruff check and tiny native
+            TorchRL MLP training smoke passed for the touched example files.
+          </li>
+          <li><strong>Follow-up:</strong> None.</li>
+        </ul>
+      </article>
+
+      <article>
+        <h2>2026-06-05 - Native PPO optimizer helper placement</h2>
+        <ul>
+          <li>
+            <strong>Decisions:</strong> Kept the private PPO optimizer helper
+            adjacent to <code>make_ppo_training_stack</code> so the stack
+            factory and optimizer construction read together.
+          </li>
+          <li>
+            <strong>Changes:</strong> Moved <code>_make_optimizer</code> above
+            the PPO stepper and metrics hook definitions in
+            <code>examples/torchrl_native_mlp/ppo.py</code>.
+          </li>
+          <li><strong>Tradeoffs:</strong> No behavior change.</li>
+          <li>
+            <strong>Validation:</strong> Focused Ruff check passed for
+            <code>examples/torchrl_native_mlp/ppo.py</code>.
+          </li>
+          <li><strong>Follow-up:</strong> None.</li>
+        </ul>
+      </article>
+
+      <article>
+        <h2>2026-06-05 - Native PPO metrics hook module</h2>
+        <ul>
+          <li>
+            <strong>Decisions:</strong> Moved the native Trainer PPO metrics
+            hook into <code>examples/torchrl_native_mlp/ppo.py</code> because
+            it reports PPO-specific loss, KL, clip-fraction, and optimizer-step
+            metrics.
+          </li>
+          <li>
+            <strong>Changes:</strong> Renamed
+            <code>_PPOTrainerMetrics</code> to
+            <code>PPOTrainerMetrics</code>, exported it from
+            <code>ppo.py</code>, and removed the metrics helper functions plus
+            distributed metric-reduction imports from <code>train.py</code>.
+          </li>
+          <li>
+            <strong>Tradeoffs:</strong> <code>train.py</code> still wires the
+            hook into TorchRL Trainer, but PPO owns the hook implementation and
+            reduced metric payload.
+          </li>
+          <li>
+            <strong>Validation:</strong> Focused Ruff check and tiny native
+            TorchRL MLP training smoke passed for the touched example files.
+          </li>
+          <li><strong>Follow-up:</strong> None.</li>
+        </ul>
+      </article>
+
+      <article>
+        <h2>2026-06-05 - Native metric hook checkpoint trim</h2>
+        <ul>
+          <li>
+            <strong>Decisions:</strong> Let TorchRL Trainer own resume state
+            and stopped checkpointing the native PPO metrics hook's update
+            counter.
+          </li>
+          <li>
+            <strong>Changes:</strong> Removed
+            <code>_PPOTrainerMetrics.state_dict</code>,
+            <code>_PPOTrainerMetrics.load_state_dict</code>, and the manual
+            post-load <code>metrics.update</code> reset from
+            <code>examples/torchrl_native_mlp/train.py</code>.
+          </li>
+          <li>
+            <strong>Tradeoffs:</strong> After resuming, printed/logged update
+            numbering for this metrics hook can restart locally; model,
+            optimizer, collector, and Trainer resume remain TorchRL-owned.
+          </li>
+          <li>
+            <strong>Validation:</strong> Focused Ruff check passed for
+            <code>examples/torchrl_native_mlp/train.py</code>.
+          </li>
+          <li><strong>Follow-up:</strong> None.</li>
+        </ul>
+      </article>
+
+      <article>
+        <h2>2026-06-05 - TorchRL logger helper</h2>
+        <ul>
+          <li>
+            <strong>Decisions:</strong> Moved native TorchRL logger selection
+            into <code>inventory_lab.tracking.torchrl.create_torchrl_logger</code>
+            so examples can use TorchRL loggers without the InventoryLab
+            tracker abstraction while keeping tracking-specific code out of
+            general helpers.
+          </li>
+          <li>
+            <strong>Changes:</strong> Added a helper that reads
+            <code>TrackingConfig</code> and returns either
+            <code>MLFlowLogger</code>, <code>TensorboardLogger</code>, a
+            <code>MultiLogger</code> fan-out wrapper, or <code>None</code>.
+            Updated
+            <code>examples/torchrl_native_mlp/train.py</code> to call the
+            helper from <code>inventory_lab.tracking.torchrl</code> instead
+            of constructing TorchRL loggers inline. Added an optional
+            <code>rank</code> argument so nonzero distributed ranks receive
+            <code>None</code>. Kept the trainer hparams payload inline at the
+            log call site so the logged metadata is visible where it is used.
+          </li>
+          <li>
+            <strong>Tradeoffs:</strong> TorchRL does not ship a composite
+            logger in this environment, so the tracking module owns a small
+            <code>MultiLogger</code> class that broadcasts standard TorchRL
+            logger calls to each enabled backend.
+          </li>
+          <li>
+            <strong>Validation:</strong> Focused Ruff check passed for
+            <code>src/inventory_lab/helpers.py</code>,
+            <code>src/inventory_lab/tracking/torchrl.py</code>,
+            <code>examples/torchrl_native_mlp/train.py</code>, and
+            <code>examples/torchrl_native_mlp/ppo.py</code>. A direct
+            TensorBoard multi-logger smoke logged hparams and metrics, and the tiny
+            native TorchRL MLP training smoke completed successfully.
+          </li>
+          <li><strong>Follow-up:</strong> None.</li>
+        </ul>
+      </article>
+
+      <article>
+        <h2>2026-06-05 - Native TorchRL loggers</h2>
+        <ul>
+          <li>
+            <strong>Decisions:</strong> Stopped using InventoryLab's tracker
+            abstraction in the native TorchRL MLP example and wired the
+            example directly to TorchRL's built-in logger classes.
+          </li>
+          <li>
+            <strong>Changes:</strong> Removed
+            <code>inventory_lab.tracking</code> imports and tracker calls from
+            <code>examples/torchrl_native_mlp/train.py</code>. The example now
+            creates either <code>MLFlowLogger</code> or
+            <code>TensorboardLogger</code> from the experiment tracking config
+            on rank 0 and passes it to <code>Trainer(logger=...)</code>. The
+            PPO metrics hook now returns metrics for TorchRL Trainer logging
+            instead of calling <code>tracker.log_metrics</code>.
+          </li>
+          <li>
+            <strong>Tradeoffs:</strong> TorchRL Trainer accepts one logger, so
+            this example uses MLflow when enabled, otherwise TensorBoard when
+            enabled; it does not fan out to multiple logging backends.
+          </li>
+          <li>
+            <strong>Validation:</strong> Focused Ruff check passed for
+            <code>examples/torchrl_native_mlp/train.py</code> and
+            <code>examples/torchrl_native_mlp/ppo.py</code>. Tiny CPU training
+            passed with tracking disabled and with TensorBoard enabled through
+            a temporary in-repo experiment config.
+          </li>
+          <li><strong>Follow-up:</strong> None.</li>
+        </ul>
+      </article>
+
+      <article>
+        <h2>2026-06-05 - Native Trainer checkpointing</h2>
+        <ul>
+          <li>
+            <strong>Decisions:</strong> Replaced the native TorchRL MLP
+            example's custom checkpoint payload and hook with TorchRL
+            <code>Trainer</code> checkpointing.
+          </li>
+          <li>
+            <strong>Changes:</strong> Removed the custom checkpoint context,
+            periodic artifact hook, warm-start loader, schema version, and
+            model/optimizer/env payload helpers from
+            <code>examples/torchrl_native_mlp/train.py</code>. The trainer now
+            writes <code>torchrl_native_mlp_trainer.pt</code> through
+            <code>save_trainer_file</code>, and <code>--checkpoint</code>
+            resumes with <code>trainer.load_from_file(...)</code>. The PPO
+            optimization stepper now owns the optimizer and includes its state
+            dict so TorchRL checkpoints restore optimizer state with the
+            registered stepper.
+          </li>
+          <li>
+            <strong>Tradeoffs:</strong> Native checkpoints are resume
+            checkpoints, not lightweight warm-start artifacts. A completed
+            checkpoint can be loaded without running another tiny fixture
+            update; interrupted-run resume remains the intended use.
+          </li>
+          <li>
+            <strong>Validation:</strong> Focused Ruff check passed for
+            <code>examples/torchrl_native_mlp/train.py</code> and
+            <code>examples/torchrl_native_mlp/ppo.py</code>. Tiny CPU training
+            wrote a TorchRL Trainer checkpoint containing
+            <code>collector</code>, <code>loss_module</code>,
+            <code>optimization_stepper</code>, <code>state</code>, and
+            <code>update_weights</code>; the stepper state contained
+            <code>optimizer_state_dict</code>. A resume-load smoke from that
+            checkpoint completed successfully.
+          </li>
+          <li><strong>Follow-up:</strong> None.</li>
+        </ul>
+      </article>
+
+      <article>
+        <h2>2026-06-05 - Native run metadata rename</h2>
+        <ul>
+          <li>
+            <strong>Decisions:</strong> Renamed the native TorchRL MLP
+            checkpoint/tracker metadata from <code>train_config</code> to
+            <code>run_metadata</code> because it is provenance, not executable
+            training configuration.
+          </li>
+          <li>
+            <strong>Changes:</strong> Trimmed the metadata payload to the
+            experiment path, warm-start source, resolved device, seed, rank
+            batch sizes, rollout/update counts, and minibatch sizes. Updated
+            checkpoint artifacts to save <code>run_metadata</code> and bumped
+            the native example checkpoint schema to <code>2</code>.
+          </li>
+          <li>
+            <strong>Tradeoffs:</strong> Full training knobs remain in the
+            experiment YAML instead of being duplicated into every checkpoint
+            and tracker run.
+          </li>
+          <li>
+            <strong>Validation:</strong> Focused Ruff check and tiny native
+            Trainer fresh/warm-start smokes passed for the native TorchRL MLP
+            trainer.
+          </li>
+          <li><strong>Follow-up:</strong> None.</li>
+        </ul>
+      </article>
+
+      <article>
+        <h2>2026-06-05 - Native train minibatch size inline</h2>
+        <ul>
+          <li>
+            <strong>Decisions:</strong> Removed the private local-minibatch
+            helper from the native TorchRL MLP trainer.
+          </li>
+          <li>
+            <strong>Changes:</strong> Replaced
+            <code>_local_minibatch_size</code> with inline rank-local
+            minibatch calculation in
+            <code>examples/torchrl_native_mlp/train.py</code>.
+          </li>
+          <li>
+            <strong>Tradeoffs:</strong> The example has one fewer private
+            helper and leaves minibatch sizing as direct local arithmetic.
+          </li>
+          <li>
+            <strong>Validation:</strong> Focused Ruff check passed for
+            <code>examples/torchrl_native_mlp/train.py</code>.
+          </li>
+          <li><strong>Follow-up:</strong> None.</li>
+        </ul>
+      </article>
+
+      <article>
+        <h2>2026-06-05 - Native train update count inline</h2>
+        <ul>
+          <li>
+            <strong>Decisions:</strong> Removed the private update-count helper
+            from the native TorchRL MLP trainer because config validation
+            already covers the basic positive run-shape assumptions.
+          </li>
+          <li>
+            <strong>Changes:</strong> Replaced <code>_num_updates</code> with
+            an inline <code>math.ceil(total_steps / frames_per_update)</code>
+            calculation in <code>examples/torchrl_native_mlp/train.py</code>.
+          </li>
+          <li><strong>Tradeoffs:</strong> Less defensive code in the example.</li>
+          <li>
+            <strong>Validation:</strong> Focused Ruff check passed for
+            <code>examples/torchrl_native_mlp/train.py</code>.
+          </li>
+          <li><strong>Follow-up:</strong> None.</li>
+        </ul>
+      </article>
+
+      <article>
+        <h2>2026-06-05 - Native PPO replay-buffer minibatching</h2>
+        <ul>
+          <li>
+            <strong>Decisions:</strong> Replaced the hand-written native PPO
+            minibatch shuffler with TorchRL replay-buffer primitives and kept
+            the PPO-specific hook in <code>ppo.py</code>.
+          </li>
+          <li>
+            <strong>Changes:</strong> Added
+            <code>PPOReplayBufferSampler</code> using
+            <code>TensorDictReplayBuffer</code>,
+            <code>LazyTensorStorage</code>, and
+            <code>SamplerWithoutReplacement</code>. Updated
+            <code>train.py</code> to import the sampler and removed the local
+            <code>_FlatMinibatchSampler</code> class. Added sampler comments
+            documenting that PPO minibatching refills a temporary buffer from
+            the latest rollout each update epoch.
+          </li>
+          <li>
+            <strong>Tradeoffs:</strong> The trainer still needs a small hook
+            object because TorchRL <code>Trainer</code> asks callers to provide
+            a <code>process_optim_batch</code> function, but the shuffling and
+            without-replacement sampling now come from TorchRL.
+          </li>
+          <li>
+            <strong>Validation:</strong> Focused Ruff check passed for
+            <code>src/inventory_lab/distributed.py</code>,
+            <code>examples/torchrl_native_mlp/train.py</code>,
+            <code>examples/torchrl_native_mlp/ppo.py</code>, and
+            <code>examples/torchrl_native_mlp/model.py</code>. Tiny CPU native
+            Trainer fresh and warm-start smokes completed successfully.
+          </li>
+          <li><strong>Follow-up:</strong> None.</li>
+        </ul>
+      </article>
+
+      <article>
+        <h2>2026-06-05 - Native DDP actor-critic wrapper</h2>
+        <ul>
+          <li>
+            <strong>Decisions:</strong> Made the native TorchRL MLP model own
+            DDP wrapping for its actor-critic modules directly.
+          </li>
+          <li>
+            <strong>Changes:</strong> Replaced
+            <code>wrap_actor_critic_modules</code> with
+            <code>wrap_ddp</code> in
+            <code>examples/torchrl_native_mlp/model.py</code>. Updated
+            <code>train.py</code> to call <code>wrap_ddp</code> directly and
+            removed the exported <code>wrap_module_for_ddp</code> helper plus
+            direct <code>DistributedDataParallel</code> imports from
+            <code>src/inventory_lab/distributed.py</code>.
+          </li>
+          <li>
+            <strong>Tradeoffs:</strong> The shared distributed module still
+            owns rank metadata, process-group setup, and collectives; the
+            model-specific DDP module reconstruction stays in the model file
+            where the TorchRL actor-critic structure is known.
+          </li>
+          <li>
+            <strong>Validation:</strong> Focused Ruff check passed for
+            <code>src/inventory_lab/distributed.py</code>,
+            <code>examples/torchrl_native_mlp/train.py</code>,
+            <code>examples/torchrl_native_mlp/ppo.py</code>, and
+            <code>examples/torchrl_native_mlp/model.py</code>. Tiny CPU native
+            Trainer fresh and warm-start smokes completed successfully. The
+            sandbox emitted CUDA/NVML and TorchRL VecNormV2 warnings; these did
+            not block CPU validation.
+          </li>
+          <li><strong>Follow-up:</strong> None.</li>
+        </ul>
+      </article>
+
+      <article>
+        <h2>2026-06-05 - Native trainer model views</h2>
+        <ul>
+          <li>
+            <strong>Decisions:</strong> Made the native trainer distinguish the
+            clean checkpoint model from the DDP/runtime training model at the
+            call sites.
+          </li>
+          <li>
+            <strong>Changes:</strong> Renamed local variables in
+            <code>examples/torchrl_native_mlp/train.py</code> to
+            <code>checkpoint_actor_critic</code> and
+            <code>training_actor_critic</code>.
+          </li>
+          <li><strong>Tradeoffs:</strong> No behavioral change.</li>
+          <li>
+            <strong>Validation:</strong> Focused Ruff check passed for
+            <code>examples/torchrl_native_mlp/train.py</code>,
+            <code>src/inventory_lab/distributed.py</code>,
+            <code>examples/torchrl_native_mlp/ppo.py</code>, and
+            <code>examples/torchrl_native_mlp/model.py</code>.
+          </li>
+          <li><strong>Follow-up:</strong> None.</li>
+        </ul>
+      </article>
+
+      <article>
+        <h2>2026-06-05 - Distributed runtime model helper</h2>
+        <ul>
+          <li>
+            <strong>Decisions:</strong> Moved generic DDP runtime model
+            wrapping into <code>inventory_lab.distributed</code> so algorithm
+            examples do not own direct <code>DistributedDataParallel</code>
+            construction.
+          </li>
+          <li>
+            <strong>Changes:</strong> Added
+            <code>wrap_module_for_ddp</code>, which returns the original module
+            for single-process runs or applies a DDP wrapper from the module's
+            current distributed state. The native TorchRL MLP trainer now uses
+            this helper with <code>wrap_actor_critic_modules</code>, and
+            <code>ppo.py</code> no longer imports DDP.
+          </li>
+          <li>
+            <strong>Tradeoffs:</strong> The distributed helper stays generic
+            and does not import TorchRL actor-critic details; model-specific
+            reconstruction remains in <code>model.py</code>.
+          </li>
+          <li>
+            <strong>Validation:</strong> Focused Ruff check passed for
+            <code>src/inventory_lab/distributed.py</code>,
+            <code>examples/torchrl_native_mlp/train.py</code>,
+            <code>examples/torchrl_native_mlp/ppo.py</code>, and
+            <code>examples/torchrl_native_mlp/model.py</code>. Tiny CPU native
+            Trainer and warm-start smokes completed successfully. CUDA/NVML
+            warnings appeared in the sandbox and are treated as environment
+            limitations.
+          </li>
+          <li><strong>Follow-up:</strong> None.</li>
+        </ul>
+      </article>
+
+      <article>
+        <h2>2026-06-05 - Native actor-critic wrapper rename</h2>
+        <ul>
+          <li>
+            <strong>Decisions:</strong> Renamed the model helper to describe
+            that it wraps existing actor-critic modules rather than building a
+            fresh model.
+          </li>
+          <li>
+            <strong>Changes:</strong> Replaced
+            <code>make_wrapped_actor_critic</code> with
+            <code>wrap_actor_critic_modules</code> and updated the native PPO
+            runtime call site.
+          </li>
+          <li><strong>Tradeoffs:</strong> No behavioral change.</li>
+          <li>
+            <strong>Validation:</strong> Focused Ruff check passed for
+            <code>examples/torchrl_native_mlp/train.py</code>,
+            <code>examples/torchrl_native_mlp/ppo.py</code>, and
+            <code>examples/torchrl_native_mlp/model.py</code>.
+          </li>
+          <li><strong>Follow-up:</strong> None.</li>
+        </ul>
+      </article>
+
+      <article>
+        <h2>2026-06-05 - Native MLP TorchRL Trainer loop</h2>
+        <ul>
+          <li>
+            <strong>Decisions:</strong> Moved the native TorchRL MLP example
+            from a hand-written collect/update loop to TorchRL's
+            <code>Trainer</code>, while keeping inventory-specific logging,
+            checkpoint artifacts, rank sharding, and target-KL behavior as
+            small local hooks.
+          </li>
+          <li>
+            <strong>Changes:</strong> Added trainer hooks for rollout
+            advantage computation, flattened shuffled PPO minibatches,
+            InventoryLab tracker metrics, and periodic checkpoint artifacts.
+            Moved target-KL-aware optimization into
+            <code>examples/torchrl_native_mlp/ppo.py</code> and DDP runtime
+            wrapping into <code>inventory_lab.distributed</code> so
+            <code>train.py</code> composes runtime pieces instead of owning
+            model-update or direct DDP module construction.
+          </li>
+          <li>
+            <strong>Tradeoffs:</strong> The example now uses TorchRL's trainer
+            lifecycle for collection and optimization, but keeps the existing
+            repo checkpoint payload rather than switching fully to TorchRL
+            trainer checkpoint files so warm-start artifacts retain experiment
+            metadata and rank-0 artifact logging.
+          </li>
+          <li>
+            <strong>Validation:</strong> Focused Ruff check passed for
+            <code>examples/torchrl_native_mlp/train.py</code>,
+            <code>examples/torchrl_native_mlp/ppo.py</code>, and
+            <code>examples/torchrl_native_mlp/model.py</code>. A tiny CPU
+            native Trainer smoke on
+            <code>tests/fixtures/experiment_trainable_tiny.yaml</code>
+            completed one PPO update and wrote periodic/final checkpoints. A
+            second tiny CPU run warm-started from the final checkpoint and
+            completed successfully. CUDA/NVML warnings appeared in the sandbox
+            and are treated as environment limitations.
+          </li>
+          <li><strong>Follow-up:</strong> None.</li>
+        </ul>
+      </article>
+
+      <article>
+        <h2>2026-06-05 - Private native PPO optimizer helper</h2>
+        <ul>
+          <li>
+            <strong>Decisions:</strong> Kept optimizer construction as an
+            implementation detail of the native TorchRL MLP PPO stack.
+          </li>
+          <li>
+            <strong>Changes:</strong> Renamed
+            <code>make_optimizer</code> to <code>_make_optimizer</code>,
+            updated the internal call, and removed it from the module export
+            list.
+          </li>
+          <li>
+            <strong>Tradeoffs:</strong> Callers still configure the optimizer
+            through <code>make_ppo_training_stack</code>; direct optimizer
+            construction is no longer advertised by the example module.
+          </li>
+          <li>
+            <strong>Validation:</strong> Focused Ruff check passed for
+            <code>examples/torchrl_native_mlp/ppo.py</code>.
+          </li>
+          <li><strong>Follow-up:</strong> None.</li>
+        </ul>
+      </article>
+
+      <article>
+        <h2>2026-06-05 - Shared hidden-size validation helper</h2>
+        <ul>
+          <li>
+            <strong>Decisions:</strong> Moved hidden-layer size normalization
+            into <code>inventory_lab.helpers.resolve_hidden_sizes</code> so MLP
+            examples share one validation path.
+          </li>
+          <li>
+            <strong>Changes:</strong> Updated the native TorchRL MLP model and
+            existing MLP policy to call the shared helper, then removed their
+            duplicate private validators.
+          </li>
+          <li>
+            <strong>Tradeoffs:</strong> Kept the training config's Pydantic
+            validator separate so config loading does not depend on the
+            TorchRL-oriented helper module.
+          </li>
+          <li>
+            <strong>Validation:</strong> Focused Ruff check passed for
+            <code>src/inventory_lab/helpers.py</code>,
+            <code>examples/mlp/policy.py</code>,
+            <code>examples/torchrl_native_mlp/model.py</code>, and
+            <code>examples/torchrl_native_mlp/train.py</code>.
+          </li>
+          <li><strong>Follow-up:</strong> None.</li>
+        </ul>
+      </article>
+
+      <article>
+        <h2>2026-06-05 - Native TorchRL MLP trainer</h2>
+        <ul>
+          <li>
+            <strong>Decisions:</strong> Finished the native TorchRL MLP
+            example as composable Python rather than a sealed trainer API.
+            The script owns runtime concerns while <code>model.py</code>
+            defines the actor-critic and <code>ppo.py</code> builds PPO
+            components.
+          </li>
+          <li>
+            <strong>Changes:</strong> Added
+            <code>examples/torchrl_native_mlp/train.py</code> with experiment
+            config loading, rank-local env sharding, rank-offset seeds,
+            TorchRL env transforms, <code>Collector</code>-driven PPO
+            training, TensorBoard/MLflow tracker creation through the repo
+            tracking factory, periodic/final checkpoint saves, and warm-start
+            checkpoint loading. Updated <code>ppo.py</code> so callers can pass
+            optimizer parameters separately from the TorchRL
+            <code>ActorValueOperator</code>, which keeps it tolerant of DDP
+            wrapping. Updated <code>model.py</code> with helpers to rebuild an
+            <code>ActorValueOperator</code> from supplied modules so DDP can
+            wrap the raw common, policy-head, and value-head modules without
+            duplicating the model definition. Added a short
+            <code>examples/README.md</code> snippet for running the native
+            TorchRL MLP trainer.
+          </li>
+          <li>
+            <strong>Tradeoffs:</strong> Multi-node/multi-GPU support is wired
+            through standard PyTorch DDP and the repo distributed helpers, but
+            real CUDA/DDP validation still requires GPU cluster hardware. The
+            checkpoint is a warm-start artifact containing model, optimizer,
+            and TorchRL env transform state; it does not attempt to restore
+            every collector/RNG detail for bit-exact resume.
+          </li>
+          <li>
+            <strong>Validation:</strong> Focused Ruff check passed for
+            <code>examples/torchrl_native_mlp/model.py</code>,
+            <code>examples/torchrl_native_mlp/ppo.py</code>, and
+            <code>examples/torchrl_native_mlp/train.py</code>. A tiny CPU
+            training smoke on
+            <code>tests/fixtures/experiment_trainable_tiny.yaml</code>
+            completed one PPO update and wrote periodic/final checkpoints.
+            A second tiny CPU run warm-started from the final checkpoint and
+            completed successfully. CUDA/NVML warnings appeared in the sandbox
+            and are treated as environment limitations.
+          </li>
+          <li>
+            <strong>Follow-up:</strong> Run the new trainer under real
+            single-node and multi-node CUDA <code>torchrun</code> launches,
+            then decide whether to add an evaluate script for this native
+            example or point evaluation at the existing MLP evaluator once the
+            checkpoint format is aligned.
+          </li>
+        </ul>
+      </article>
+
+      <article>
+        <h2>2026-06-05 - Example training baseline requirements</h2>
+        <ul>
+          <li>
+            <strong>Decisions:</strong> Documented warm restart,
+            TensorBoard tracking, and multi-node multi-GPU execution as
+            baseline requirements for training examples, including the native
+            TorchRL MLP path currently being assembled.
+          </li>
+          <li>
+            <strong>Changes:</strong> Updated <code>examples/README.md</code>
+            with a top-level requirements section that keeps examples
+            copyable/editable while requiring reusable library pieces for
+            checkpoint warm starts, rank-0 tracking, and distributed runtime.
+          </li>
+          <li>
+            <strong>Tradeoffs:</strong> This is a documentation-only update;
+            the new native TorchRL example still needs its runnable
+            <code>train.py</code> composition before these requirements are
+            fully implemented there.
+          </li>
+          <li>
+            <strong>Validation:</strong> Reviewed the README change directly;
+            no code validation was required.
+          </li>
+          <li>
+            <strong>Follow-up:</strong> Compose the native TorchRL MLP
+            training script with warm-start checkpointing, TensorBoard-capable
+            tracking, and distributed launch support.
+          </li>
+        </ul>
+      </article>
+
+      <article>
+        <h2>2026-06-05 - TorchRL native PPO stack factory</h2>
+        <ul>
+          <li>
+            <strong>Decisions:</strong> Kept the native MLP example
+            compositional rather than introducing a single sealed trainer
+            function. The model factory remains separate from reusable PPO
+            stack construction.
+          </li>
+          <li>
+            <strong>Changes:</strong> Added
+            <code>examples/torchrl_native_mlp/ppo.py</code> with
+            <code>make_ppo_training_stack</code>, <code>make_optimizer</code>,
+            and <code>iter_minibatches</code>. Added env-specific helpers in
+            <code>inventory_lab.envs</code>:
+            <code>make_training_observation_config</code> builds the
+            config-derived observation config, and
+            <code>transform_torchrl_training_env</code> wraps an existing
+            TorchRL env with config-driven <code>VecNormV2</code> transforms.
+            The PPO stack builds a TorchRL <code>Collector</code>,
+            <code>GAE</code>, <code>ClipPPOLoss</code>, and the configured
+            optimizer around a supplied <code>ActorValueOperator</code>.
+          </li>
+          <li>
+            <strong>Tradeoffs:</strong> The factory uses
+            <code>Collector(use_buffers=False)</code> because TorchRL's default
+            collector buffer path currently expects an env
+            <code>_has_dynamic_specs</code> attribute that
+            <code>InventoryTorchRLEnv</code> does not expose.
+          </li>
+          <li>
+            <strong>Validation:</strong> Focused Ruff check passed for
+            <code>examples/torchrl_native_mlp/model.py</code>,
+            <code>examples/torchrl_native_mlp/ppo.py</code>,
+            <code>src/inventory_lab/envs/factory.py</code>,
+            <code>src/inventory_lab/envs/__init__.py</code>, and
+            <code>src/inventory_lab/helpers.py</code>. A tiny CPU smoke built
+            the env, transformed it, built the model, collector, advantage
+            module, PPO loss, and optimizer; collected one rollout; computed
+            GAE; and completed one PPO minibatch optimizer step. CUDA/NVML
+            warnings appeared in the sandbox but did not affect the CPU smoke.
+          </li>
+          <li><strong>Follow-up:</strong> Add the small
+          <code>train.py</code> that composes these factories into a runnable
+          example.</li>
+        </ul>
+      </article>
+
+      <article>
+        <h2>2026-06-05 - TorchRL native MLP model example</h2>
+        <ul>
+          <li>
+            <strong>Decisions:</strong> Started a separate
+            <code>examples/torchrl_native_mlp</code> example so the native
+            TorchRL path can evolve without disrupting the existing MLP PPO
+            example.
+          </li>
+          <li>
+            <strong>Changes:</strong> Added
+            <code>examples/torchrl_native_mlp/model.py</code> with a plain
+            <code>make_actor_critic</code> factory that returns a TorchRL
+            <code>ActorValueOperator</code>. The model uses TorchRL
+            <code>MLP</code>, <code>TensorDictModule</code>,
+            <code>ProbabilisticActor</code>, <code>NormalParamExtractor</code>,
+            <code>IndependentNormal</code>, and <code>ValueOperator</code>.
+          </li>
+          <li>
+            <strong>Tradeoffs:</strong> The new model file intentionally does
+            not define checkpoint loading, DDP wrapping, env setup, or training
+            orchestration. Those decisions will be composed in later files.
+          </li>
+          <li>
+            <strong>Validation:</strong> Focused Ruff check passed for
+            <code>examples/torchrl_native_mlp/model.py</code>. A tiny TensorDict
+            forward smoke produced <code>action</code>,
+            <code>action_log_prob</code>, and <code>state_value</code> with the
+            expected shapes. CUDA/NVML warnings appeared in the sandbox but did
+            not affect the CPU smoke.
+          </li>
+          <li><strong>Follow-up:</strong> Add the env/collector/PPO training
+          composition around this model factory.</li>
+        </ul>
+      </article>
+
+      <article>
+        <h2>2026-06-05 - MLP TorchRL normalization transforms</h2>
+        <ul>
+          <li>
+            <strong>Decisions:</strong> Reworked the MLP example toward the
+            idiomatic TorchRL path: InventoryLab supplies the configured
+            TorchRL env adapter, while TorchRL env transforms own observation
+            and reward normalization.
+          </li>
+          <li>
+            <strong>Changes:</strong> Replaced the custom running mean/std
+            normalizers and rollout actor wrapper with
+            <code>VecNormV2</code> transforms on a
+            <code>TransformedEnv</code>. The MLP policy runtime now returns the
+            TorchRL actor directly for rollout. MLP checkpoints now save live
+            TorchRL normalization transform state for warm starts and a frozen
+            <code>ObservationNorm</code> state for Monte Carlo evaluation.
+            Updated the simulator-policy helper and MLP evaluator to apply that
+            frozen observation transform before calling the actor. Broadened
+            <code>InventoryTorchRLEnv.close</code> to accept TorchRL's close
+            keyword arguments.
+          </li>
+          <li>
+            <strong>Tradeoffs:</strong> With
+            <code>normalize_rewards=true</code>, <code>reward/mean</code> now
+            reports the TorchRL PPO reward stream after reward normalization,
+            not raw simulator reward. TorchRL emits an experimental-support
+            warning for <code>VecNormV2</code> on non-empty batch-size
+            containers, but the transform is the current TorchRL normalization
+            API.
+          </li>
+          <li>
+            <strong>Validation:</strong> Focused Ruff check passed for
+            <code>examples/mlp/train.py</code>,
+            <code>examples/mlp/evaluate.py</code>,
+            <code>examples/mlp/policy.py</code>,
+            <code>src/inventory_lab/helpers.py</code>, and
+            <code>src/inventory_lab/envs/torchrl_env.py</code>. Tiny CPU MLP
+            PPO train, deterministic evaluation, and warm-start smokes passed.
+            CUDA/NVML warnings appeared in the sandbox but did not affect the
+            CPU fixture.
+          </li>
+          <li><strong>Follow-up:</strong> None.</li>
+        </ul>
+      </article>
+
+      <article>
+        <h2>2026-06-05 - TorchRL simulator policy helper</h2>
+        <ul>
+          <li>
+            <strong>Decisions:</strong> Moved simulator-call adaptation out of
+            the MLP policy module so <code>examples/mlp/policy.py</code> only
+            owns TorchRL actor/value module construction.
+          </li>
+          <li>
+            <strong>Changes:</strong> Added
+            <code>inventory_lab.helpers.make_torchrl_simulator_policy</code>
+            and <code>TorchRLSimulatorPolicy</code> to adapt TensorDict actors
+            into the simulator <code>policy(sim_state)</code> interface. Updated
+            MLP evaluation to load TorchRL policy modules, then wrap the actor
+            with the helper. Removed graph, observation config, action-decoder,
+            observation-normalizer, exploration, and <code>__call__</code>
+            responsibilities from <code>TorchMLPPolicy</code>. Removed the
+            <code>hidden_dim</code> fallback; MLP policy construction and
+            checkpoints now require <code>hidden_sizes</code>.
+          </li>
+          <li>
+            <strong>Tradeoffs:</strong> The new helper module imports TorchRL
+            dependencies, so it is intentionally used via
+            <code>inventory_lab.helpers</code> instead of being pulled into the
+            top-level package import path.
+          </li>
+          <li>
+            <strong>Validation:</strong> Focused Ruff check passed for
+            <code>src/inventory_lab/helpers.py</code>,
+            <code>examples/mlp/policy.py</code>,
+            <code>examples/mlp/evaluate.py</code>,
+            <code>examples/mlp/train.py</code>,
+            <code>examples/mlp/README.md</code>, and
+            <code>docs/MLP_REPRO_CHECKLIST.md</code>. Tiny CPU MLP PPO train,
+            current-checkpoint warm-start, and deterministic evaluation smokes
+            passed. CUDA/NVML warnings appeared in the sandbox but did not
+            affect the CPU fixture.
+          </li>
+          <li><strong>Follow-up:</strong> None.</li>
+        </ul>
+      </article>
+
+      <article>
+        <h2>2026-06-04 - MLP legacy checkpoint pruning</h2>
+        <ul>
+          <li>
+            <strong>Decisions:</strong> Removed legacy MLP checkpoint loading
+            support from the simplified TorchRL MLP example.
+          </li>
+          <li>
+            <strong>Changes:</strong> Deleted the fallback loaders for old
+            <code>actor_state_dict</code>/<code>value_state_dict</code>
+            checkpoints and prior global-std <code>policy_state_dict</code>
+            shapes. MLP checkpoints must now contain the current
+            <code>policy_state_dict</code> and match the current policy module
+            structure.
+          </li>
+          <li>
+            <strong>Tradeoffs:</strong> Old checkpoints are no longer
+            warm-startable, but <code>examples/mlp/policy.py</code> is smaller
+            and the checkpoint contract is direct.
+          </li>
+          <li>
+            <strong>Validation:</strong> Focused Ruff check passed for
+            <code>examples/mlp/train.py</code>,
+            <code>examples/mlp/policy.py</code>,
+            <code>examples/mlp/README.md</code>, and
+            <code>docs/MLP_REPRO_CHECKLIST.md</code>. Tiny CPU MLP PPO train,
+            current-checkpoint warm-start, and deterministic evaluation smokes
+            passed. CUDA/NVML warnings appeared in the sandbox but did not
+            affect the CPU fixture.
+          </li>
+          <li><strong>Follow-up:</strong> None.</li>
+        </ul>
+      </article>
+
+      <article>
+        <h2>2026-06-04 - MLP state-dependent std</h2>
+        <ul>
+          <li>
+            <strong>Decisions:</strong> Dropped the custom global learned
+            <code>log_std</code> actor head from the MLP example in favor of
+            TorchRL's standard state-dependent Gaussian parameter extraction.
+          </li>
+          <li>
+            <strong>Changes:</strong> Replaced the custom Gaussian policy head
+            with a TorchRL <code>MLP</code> loc/scale head followed by
+            <code>NormalParamExtractor</code>. Removed optimizer-step
+            <code>log_std</code> clamping and <code>policy/log_std_*</code>
+            training metrics. Saved train config now records
+            <code>policy_std_mode=state_dependent_normal_param_extractor</code>
+            and preserves <code>log_std_min</code> as the
+            <code>NormalParamExtractor</code> lower scale bound.
+          </li>
+          <li>
+            <strong>Tradeoffs:</strong> This is less repro-exact relative to
+            the old PPO trainer, but substantially reduces custom policy code.
+            Existing global-std shared checkpoints can still warm-start by
+            loading trunk/value/loc weights while leaving the state-dependent
+            scale head freshly initialized.
+          </li>
+          <li>
+            <strong>Validation:</strong> Focused Ruff check passed for
+            <code>examples/mlp/train.py</code>,
+            <code>examples/mlp/policy.py</code>,
+            <code>examples/mlp/README.md</code>, and
+            <code>docs/MLP_REPRO_CHECKLIST.md</code>. Tiny CPU MLP PPO train,
+            new-format warm-start, previous policy-state warm-start,
+            previous actor/value checkpoint warm-start, and deterministic
+            evaluation smokes all passed. CUDA/NVML warnings appeared in the
+            sandbox but did not affect the CPU fixture.
+          </li>
+          <li>
+            <strong>Follow-up:</strong> Compare the next 500-update run against
+            the user's <code>runs/test_0</code> global-std baseline.
+          </li>
+        </ul>
+      </article>
+
+      <article>
+        <h2>2026-06-04 - MLP TorchRL actor-value operator</h2>
+        <ul>
+          <li>
+            <strong>Decisions:</strong> Replaced the hand-written shared
+            actor-critic network plumbing with TorchRL building blocks where
+            they match the example's intent.
+          </li>
+          <li>
+            <strong>Changes:</strong> <code>examples/mlp/policy.py</code> now
+            builds the shared trunk with TorchRL's <code>MLP</code> and wires
+            the actor/value views with <code>ActorValueOperator</code>. Kept a
+            small custom Gaussian policy head for the global learned
+            <code>log_std</code> behavior. Removed the custom shared-network
+            actor/value view classes and switched MLP checkpoints to a single
+            <code>policy_state_dict</code>, while retaining a translator for
+            the previous shared-wrapper checkpoint shape.
+          </li>
+          <li>
+            <strong>Tradeoffs:</strong> DDP now wraps the trunk, policy head,
+            and value head modules separately before rebuilding the TorchRL
+            actor-value operator for each rank. This keeps the TorchRL operator
+            interface intact while still synchronizing all trainable pieces.
+          </li>
+          <li>
+            <strong>Validation:</strong> Focused Ruff check passed for
+            <code>examples/mlp/train.py</code>,
+            <code>examples/mlp/policy.py</code>,
+            <code>examples/mlp/README.md</code>, and
+            <code>docs/MLP_REPRO_CHECKLIST.md</code>. The tiny CPU MLP PPO
+            fixture trained one update and wrote a checkpoint containing only
+            <code>policy_state_dict</code>. Warm-start checks passed for both
+            the new checkpoint format and the previous shared-wrapper
+            checkpoint shape. CUDA/NVML warnings appeared in the sandbox but
+            did not affect the CPU fixture.
+          </li>
+          <li><strong>Follow-up:</strong> None.</li>
+        </ul>
+      </article>
+
+      <article>
+        <h2>2026-06-04 - MLP shared-only policy</h2>
+        <ul>
+          <li>
+            <strong>Decisions:</strong> Made the TorchRL MLP example
+            opinionated around one policy architecture: a shared actor-critic
+            network with state-independent learned log standard deviation.
+          </li>
+          <li>
+            <strong>Changes:</strong> Removed the <code>policy_layout</code>
+            and <code>actor_std_mode</code> policy switches, deleted the
+            separate actor/value builders and normal-parameter extractor path,
+            tightened the policy/runtime types around a required shared
+            network, and stopped recording layout/mode metadata in MLP train
+            config. Updated the repro checklist to state that older separate
+            actor/value checkpoints are no longer supported by this simplified
+            example.
+          </li>
+          <li>
+            <strong>Tradeoffs:</strong> This drops compatibility with the old
+            separate actor/value MLP checkpoint shape, but removes a large
+            amount of policy construction branching from the example.
+          </li>
+          <li>
+            <strong>Validation:</strong> Focused Ruff check passed for
+            <code>examples/mlp/train.py</code>,
+            <code>examples/mlp/policy.py</code>, and
+            <code>docs/MLP_REPRO_CHECKLIST.md</code>. The tiny CPU MLP PPO
+            fixture trained one update and wrote shared-only checkpoints; a
+            warm-start run loaded the periodic checkpoint and wrote a new
+            checkpoint. CUDA/NVML warnings appeared in the sandbox but did not
+            affect the CPU fixture.
+          </li>
+          <li><strong>Follow-up:</strong> None.</li>
+        </ul>
+      </article>
+
+      <article>
+        <h2>2026-06-04 - MLP warm-start checkpoints</h2>
+        <ul>
+          <li>
+            <strong>Decisions:</strong> Simplified the MLP example checkpoint
+            contract to warm-start/evaluation artifacts instead of exact
+            interrupted-job resume snapshots.
+          </li>
+          <li>
+            <strong>Changes:</strong> Removed optimizer, simulator, RNG, and
+            root TensorDict restore/save logic from <code>examples/mlp/train.py</code>.
+            Checkpoint loading now only restores policy/value weights and
+            observation/reward normalizers, then starts training from a fresh
+            environment reset. Checkpoint schema version is now
+            <code>3</code>, and rank-local resume sidecar writes were removed.
+            Updated the MLP README and repro checklist to describe warm-start
+            behavior.
+          </li>
+          <li>
+            <strong>Tradeoffs:</strong> Interrupted jobs no longer continue
+            from the exact optimizer/env/RNG state, but the example trainer is
+            much easier to inspect and copied checkpoints remain useful for
+            evaluation or new training runs.
+          </li>
+          <li>
+            <strong>Validation:</strong> Focused Ruff check passed for
+            <code>examples/mlp/train.py</code>,
+            <code>examples/mlp/policy.py</code>, <code>examples/mlp/README.md</code>,
+            and <code>docs/MLP_REPRO_CHECKLIST.md</code>. A tiny CPU MLP PPO
+            run wrote checkpoints; a warm-start run from the periodic
+            checkpoint trained update 1 again and wrote new checkpoints. A
+            checkpoint-content smoke confirmed schema <code>3</code> and no
+            optimizer/env/root/RNG keys.
+          </li>
+          <li><strong>Follow-up:</strong> None.</li>
+        </ul>
+      </article>
+
+      <article>
+        <h2>2026-06-04 - MLP policy training runtime</h2>
+        <ul>
+          <li>
+            <strong>Decisions:</strong> Made the MLP policy own the TorchRL/DDP
+            actor-critic adapter layer instead of exposing that plumbing through
+            <code>examples/mlp/train.py</code>.
+          </li>
+          <li>
+            <strong>Changes:</strong> Added
+            <code>TorchMLPPolicy.training_runtime(...)</code> and
+            <code>TorchMLPTrainingRuntime</code> in <code>policy.py</code>. The
+            runtime now owns DDP wrapping, TorchRL actor/value views, rollout
+            observation normalization, trainable parameter selection, and
+            log-std clamp/stat helpers. Removed the duplicated policy runtime
+            dataclass, DDP wrapping helper, log-std helpers, and rollout actor
+            wrapper from <code>train.py</code>.
+          </li>
+          <li>
+            <strong>Tradeoffs:</strong> <code>policy.py</code> now contains
+            more training-specific adapter code, but the trainer reads as PPO
+            orchestration rather than TorchRL wrapper assembly.
+          </li>
+          <li>
+            <strong>Validation:</strong> Focused Ruff check passed for
+            <code>examples/mlp/train.py</code> and
+            <code>examples/mlp/policy.py</code>. The tiny CPU MLP PPO fixture
+            trained one update and wrote checkpoints; a resume smoke loaded
+            the periodic checkpoint and wrote the final checkpoint. CUDA/NVML
+            warnings appeared in the sandbox but did not affect the CPU fixture.
+          </li>
+          <li><strong>Follow-up:</strong> None.</li>
+        </ul>
+      </article>
+
+      <article>
+        <h2>2026-06-04 - Distributed helper global state</h2>
+        <ul>
+          <li>
+            <strong>Decisions:</strong> Made the sharding helpers use the
+            distributed module's current <code>_DIST_INFO</code> instead of
+            requiring each caller to pass <code>dist_info</code> back in.
+          </li>
+          <li>
+            <strong>Changes:</strong> Updated
+            <code>shard_env_batch_size(global_num_envs)</code> and
+            <code>shard_seed(base_seed)</code>, then simplified all example
+            training call sites and the examples README snippet.
+          </li>
+          <li>
+            <strong>Tradeoffs:</strong> The helper calls are cleaner at use
+            sites, while tests now set the module's distributed state directly
+            when exercising non-default ranks.
+          </li>
+          <li>
+            <strong>Validation:</strong> Focused Ruff check passed for
+            <code>distributed.py</code>, the four example training scripts,
+            <code>tests/regression/test_distributed.py</code>, and
+            <code>examples/README.md</code>. Distributed regression tests passed
+            with twelve tests.
+          </li>
+          <li><strong>Follow-up:</strong> None.</li>
+        </ul>
+      </article>
+
+      <article>
+        <h2>2026-06-04 - Distributed seed sharding helper</h2>
+        <ul>
+          <li>
+            <strong>Decisions:</strong> Centralized rank-offset seed derivation
+            in <code>inventory_lab.distributed</code> alongside environment
+            batch sharding.
+          </li>
+          <li>
+            <strong>Changes:</strong> Added
+            <code>shard_seed(base_seed)</code>, exported it, and
+            used it in all DDP-capable example training scripts. Updated the
+            examples guidance to reference the helper instead of open-coded
+            <code>SEED_STRIDE</code> arithmetic.
+          </li>
+          <li>
+            <strong>Tradeoffs:</strong> Kept <code>SEED_STRIDE</code> exported
+            because existing callers and tests may still treat it as useful
+            public provenance for the seed spacing.
+          </li>
+          <li>
+            <strong>Validation:</strong> Focused Ruff check passed for
+            <code>distributed.py</code>, the four updated example training
+            scripts, <code>tests/regression/test_distributed.py</code>, and
+            <code>examples/README.md</code>. Distributed regression tests passed
+            with twelve tests.
+          </li>
+          <li><strong>Follow-up:</strong> None.</li>
+        </ul>
+      </article>
+
+      <article>
+        <h2>2026-06-04 - Distributed env batch sharding helper</h2>
+        <ul>
+          <li>
+            <strong>Decisions:</strong> Added the vector-env batch sharding
+            helper in <code>inventory_lab.distributed</code> so training scripts
+            can share one validation path for DDP local batch sizes.
+          </li>
+          <li>
+            <strong>Changes:</strong> Added
+            <code>shard_env_batch_size(global_num_envs)</code>,
+            exported it, and used it in all DDP-capable example training
+            scripts.
+          </li>
+          <li>
+            <strong>Tradeoffs:</strong> The helper now owns a generic
+            distributed-execution error message instead of each script spelling
+            out its policy family in the divisibility error.
+          </li>
+          <li>
+            <strong>Validation:</strong> Focused Ruff check passed for
+            <code>distributed.py</code>, the four updated example training
+            scripts, and <code>tests/regression/test_distributed.py</code>.
+            Distributed regression tests passed with ten tests.
+          </li>
+          <li><strong>Follow-up:</strong> Consider using the helper in the
+          shared evaluation runner during an evaluation pass.</li>
+        </ul>
+      </article>
+
+      <article>
+        <h2>2026-06-04 - Distributed init device return</h2>
+        <ul>
+          <li>
+            <strong>Decisions:</strong> Centralized the DDP CUDA device-string
+            selection in <code>init_distributed()</code> so training and
+            evaluation scripts no longer reconstruct <code>cuda:LOCAL_RANK</code>
+            locally.
+          </li>
+          <li>
+            <strong>Changes:</strong> Updated <code>init_distributed()</code>
+            to return <code>(dist_info, device)</code>, where <code>device</code>
+            is the requested config device for single-process runs and
+            <code>cuda:&lt;LOCAL_RANK&gt;</code> under torchrun. Updated example
+            train scripts, evaluation runner, distributed tests, and examples
+            guidance to unpack the new return value.
+          </li>
+          <li>
+            <strong>Tradeoffs:</strong> This is an API shape change for the
+            repo-local helper, so all in-repo call sites were updated in the
+            same change.
+          </li>
+          <li>
+            <strong>Validation:</strong> Focused Ruff check passed for the
+            affected distributed, training, evaluation, test, and docs files.
+            <code>tests/regression/test_distributed.py</code> passed. The tiny
+            CPU MLP PPO fixture trained one update and wrote checkpoints.
+            CUDA/NVML warnings appeared in the sandbox but did not affect the
+            CPU fixture.
+          </li>
+          <li><strong>Follow-up:</strong> None.</li>
+        </ul>
+      </article>
+
+      <article>
+        <h2>2026-06-04 - TorchRL MLP train simplification</h2>
+        <ul>
+          <li>
+            <strong>Decisions:</strong> Kept simulator, rollout, PPO loss,
+            checkpoint schema, and resume semantics unchanged; focused the
+            cleanup on reducing inline training-script plumbing.
+          </li>
+          <li>
+            <strong>Changes:</strong> Extracted normalizer construction,
+            checkpoint loading/resume setup, distributed policy-module wrapping,
+            rollout normalization, checkpoint artifact writing, and normalizer
+            serialization into named helpers. Consolidated repeated checkpoint
+            save arguments into a checkpoint context object.
+          </li>
+          <li>
+            <strong>Tradeoffs:</strong> The helper extraction makes
+            <code>train()</code> easier to scan, while the file gains a little
+            helper structure to keep checkpoint behavior explicit.
+          </li>
+          <li>
+            <strong>Validation:</strong> Focused Ruff check passed for
+            <code>examples/mlp/train.py</code>. The tiny CPU PPO fixture trained
+            one update and wrote periodic/final checkpoints; a resume smoke
+            loaded the periodic checkpoint and wrote the final checkpoint.
+            CUDA/NVML warnings appeared in the sandbox but did not affect the
+            CPU fixture.
+          </li>
+          <li><strong>Follow-up:</strong> None.</li>
+        </ul>
+      </article>
+
+      <article>
         <h2>2026-06-04 - TorchRL MLP checkpoint resume state</h2>
         <ul>
           <li>

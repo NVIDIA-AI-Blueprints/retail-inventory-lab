@@ -26,6 +26,7 @@ training:
   normalize_advantages: true
   normalize_rewards: true
   normalize_observations: true
+  observation_clip: 10.0
   log_std_min: -2.0
   log_std_max: 1.5
   # target_kl intentionally omitted to match my-run-1.
@@ -63,6 +64,8 @@ notes:
       - global minibatch_size=196608
       - update_epochs=4
       - lr=2.0e-4 constant
-      - entropy_coef=0.005
+      - entropy_coef=0.005, restored after update_steps_9/10 under-explored and collapsed
+      - observation_clip=10.0 after running mean/std observation normalization
       - log_std_max=1.5
-      - no target_kl
+      - no reward_clip; update_steps_14 improved rollout raw return but worsened frozen eval
+      - no target_kl, matching the recovered known-good TS1 config

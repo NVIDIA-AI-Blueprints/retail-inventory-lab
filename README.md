@@ -71,36 +71,17 @@ uv run python examples/ss/evaluate.py \
 
 uv run --extra torchrl python examples/mlp/train.py \
   --experiment configs/experiments/ts1_experiment.yaml \
-  --output-dir runs/torchrl_mlp_demo
+  --output-dir runs/mlp_demo
 
 uv run --extra torchrl python examples/mlp/evaluate.py \
   --experiment configs/experiments/ts1_experiment.yaml \
   --output-dir artifacts/eval_runs \
-  --checkpoint runs/torchrl_mlp_demo/torchrl_mlp.pt
-
-uv run --extra torchrl python examples/gnn/train.py \
-  --experiment configs/experiments/baseline_experiment.yaml \
-  --output-dir runs/gnn_demo
+  --checkpoint runs/mlp_demo/torchrl_native_mlp_policy_bundle.pt
 
 uv run --extra torchrl torchrun --standalone --nproc_per_node=8 \
-  examples/gnn/train.py \
+  examples/mlp/train.py \
   --experiment configs/experiments/ts1_multigpu_fast_experiment.yaml \
-  --output-dir runs/gnn_ddp
-
-uv run --extra torchrl python examples/gnn/evaluate.py \
-  --experiment configs/experiments/baseline_experiment.yaml \
-  --checkpoint runs/gnn_demo/gnn_actor_critic.pt \
-  --output-dir artifacts/gnn_eval
-
-uv run --extra torchrl python examples/mlp_visibility/train.py \
-  --experiment configs/experiments/baseline_experiment.yaml \
-  --visibility local \
-  --output-dir runs/mlp_visibility_demo
-
-uv run --extra torchrl python examples/mlp_visibility/evaluate.py \
-  --experiment configs/experiments/baseline_experiment.yaml \
-  --checkpoint runs/mlp_visibility_demo/visibility_mlp_local.pt \
-  --output-dir artifacts/mlp_visibility_eval
+  --output-dir runs/mlp_ddp
 ```
 
 The examples are intentionally small. They show policy-family

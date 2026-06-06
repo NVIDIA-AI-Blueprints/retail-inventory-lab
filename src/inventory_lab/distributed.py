@@ -65,7 +65,7 @@ def _env_int(name: str, default: int) -> int:
     return int(raw)
 
 
-def init_distributed(device: str) -> DistInfo:
+def init_distributed(device: str) -> tuple[DistInfo, str]:
     """Initialize torch.distributed when launched under ``torchrun``.
 
     Parameters
@@ -73,6 +73,13 @@ def init_distributed(device: str) -> DistInfo:
     device:
         Requested device string from config.  Multi-process DDP currently
         requires CUDA/NCCL; single-process CPU and CUDA runs are unchanged.
+
+    Returns
+    -------
+    tuple[DistInfo, str]
+        Distributed process metadata and the resolved PyTorch device string.
+        Under DDP, the device is ``cuda:<LOCAL_RANK>``; otherwise it is the
+        requested device.
     """
     global _CLEANUP_REGISTERED, _DIST_INFO
 
@@ -82,7 +89,7 @@ def init_distributed(device: str) -> DistInfo:
 
     if world_size <= 1:
         _DIST_INFO = DistInfo()
-        return _DIST_INFO
+        return _DIST_INFO, device
 
     requested = torch.device(device)
     if requested.type != "cuda":
@@ -98,6 +105,7 @@ def init_distributed(device: str) -> DistInfo:
             "device(s) are visible."
         )
 
+    resolved_device = f"cuda:{local_rank}"
     torch.cuda.set_device(local_rank)
     if not dist.is_initialized():
         # Bind the process group to this rank's CUDA device so NCCL knows
@@ -109,7 +117,7 @@ def init_distributed(device: str) -> DistInfo:
         # the warning calls out if the guess is wrong.
         dist.init_process_group(
             backend="nccl",
-            device_id=torch.device(f"cuda:{local_rank}"),
+            device_id=torch.device(resolved_device),
         )
 
     _DIST_INFO = DistInfo(
@@ -121,7 +129,7 @@ def init_distributed(device: str) -> DistInfo:
     if not _CLEANUP_REGISTERED:
         atexit.register(cleanup)
         _CLEANUP_REGISTERED = True
-    return _DIST_INFO
+    return _DIST_INFO, resolved_device
 
 
 def get_dist_info() -> DistInfo:
@@ -132,6 +140,24 @@ def get_dist_info() -> DistInfo:
 def is_main_process() -> bool:
     """Whether this process owns user-facing IO."""
     return _DIST_INFO.rank == 0
+
+
+def shard_env_batch_size(global_num_envs: int) -> int:
+    """Return this process's vector-env batch size."""
+    if global_num_envs <= 0:
+        raise ValueError(f"global num_envs must be positive, got {global_num_envs}.")
+    if not _DIST_INFO.is_distributed:
+        return global_num_envs
+    if _DIST_INFO.world_size <= 0:
+        raise ValueError(f"WORLD_SIZE must be positive, got {_DIST_INFO.world_size}.")
+    if global_num_envs % _DIST_INFO.world_size != 0:
+        raise ValueError("num_envs must be divisible by WORLD_SIZE for distributed execution.")
+    return global_num_envs // _DIST_INFO.world_size
+
+
+def shard_seed(base_seed: int) -> int:
+    """Return this process's rank-offset RNG seed."""
+    return base_seed + _DIST_INFO.rank * SEED_STRIDE
 
 
 def allreduce_mean(tensor: Tensor) -> Tensor:
@@ -229,4 +255,6 @@ __all__ = [
     "init_distributed",
     "is_main_process",
     "nccl_env_snapshot",
+    "shard_env_batch_size",
+    "shard_seed",
 ]

@@ -50,6 +50,7 @@ class InventoryTorchRLEnv(EnvBase):  # type: ignore[misc]
     - ``"observation"``: flat observation tensor, shape ``(B, obs_dim)``
     - ``"action"``: raw action tensor, shape ``(B, |F|)``
     - ``"reward"``: reward tensor, shape ``(B, 1)``
+    - ``"raw_reward"``: untransformed simulator reward tensor, shape ``(B, 1)``
     - ``"done"``, ``"terminated"``, ``"truncated"``: boolean tensors,
       shape ``(B, 1)``
     - ``"kpi_*"``: terminal-step KPI tensors for Monte Carlo evaluation.
@@ -222,6 +223,7 @@ class InventoryTorchRLEnv(EnvBase):  # type: ignore[misc]
         data: dict[str, Any] = {
             "observation": obs,
             "reward": reward.unsqueeze(-1),
+            "raw_reward": reward.unsqueeze(-1),
             "done": done,
             "terminated": terminated,
             "truncated": truncated,
@@ -290,7 +292,7 @@ class InventoryTorchRLEnv(EnvBase):  # type: ignore[misc]
             self._vec.reset(seed=seed)
         return seed
 
-    def close(self) -> None:
+    def close(self, *args: Any, **kwargs: Any) -> None:
         self._vec.close()
 
 

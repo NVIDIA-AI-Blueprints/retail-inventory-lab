@@ -34,12 +34,13 @@ def test_init_distributed_unset_world_size_is_noop(
 
     monkeypatch.setattr(dist_mod.dist, "init_process_group", fake_init_process_group)
 
-    info = dist_mod.init_distributed("cpu")
+    info, device = dist_mod.init_distributed("cpu")
 
     assert info.rank == 0
     assert info.world_size == 1
     assert info.local_rank == 0
     assert not info.is_distributed
+    assert device == "cpu"
     assert calls == []
 
 
@@ -57,9 +58,10 @@ def test_init_distributed_world_size_one_is_noop(
 
     monkeypatch.setattr(dist_mod.dist, "init_process_group", fake_init_process_group)
 
-    info = dist_mod.init_distributed("cuda:0")
+    info, device = dist_mod.init_distributed("cuda:0")
 
     assert info == dist_mod.DistInfo()
+    assert device == "cuda:0"
     assert calls == []
 
 
@@ -79,6 +81,64 @@ def test_collectives_are_noops_at_world_size_one(
     assert dist_mod.broadcast_object(payload) is payload
     assert dist_mod.all_gather_object(payload) == [payload]
     dist_mod.barrier()
+
+
+def test_shard_env_batch_size_single_process_returns_global() -> None:
+    assert dist_mod.shard_env_batch_size(128) == 128
+
+
+def test_shard_env_batch_size_distributed_returns_local_shard(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(
+        dist_mod,
+        "_DIST_INFO",
+        dist_mod.DistInfo(
+            rank=2,
+            world_size=8,
+            local_rank=2,
+            is_distributed=True,
+        ),
+    )
+
+    assert dist_mod.shard_env_batch_size(16_384) == 2_048
+
+
+def test_shard_env_batch_size_distributed_requires_even_split(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(
+        dist_mod,
+        "_DIST_INFO",
+        dist_mod.DistInfo(world_size=3, is_distributed=True),
+    )
+
+    with pytest.raises(ValueError, match="divisible by WORLD_SIZE"):
+        dist_mod.shard_env_batch_size(128)
+
+
+def test_shard_env_batch_size_rejects_non_positive_batch() -> None:
+    with pytest.raises(ValueError, match="must be positive"):
+        dist_mod.shard_env_batch_size(0)
+
+
+def test_shard_seed_single_process_returns_base_seed() -> None:
+    assert dist_mod.shard_seed(123) == 123
+
+
+def test_shard_seed_offsets_by_rank(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(
+        dist_mod,
+        "_DIST_INFO",
+        dist_mod.DistInfo(
+            rank=3,
+            world_size=8,
+            local_rank=3,
+            is_distributed=True,
+        ),
+    )
+
+    assert dist_mod.shard_seed(123) == 123 + 3 * dist_mod.SEED_STRIDE
 
 
 def test_distributed_cpu_device_rejected(monkeypatch: pytest.MonkeyPatch) -> None:

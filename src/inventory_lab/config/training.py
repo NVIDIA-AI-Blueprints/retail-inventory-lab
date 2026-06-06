@@ -10,7 +10,7 @@ from __future__ import annotations
 
 from typing import Any, Literal
 
-from pydantic import BaseModel, ConfigDict, field_validator
+from pydantic import BaseModel, ConfigDict, field_validator, model_validator
 
 
 class PolicyArchConfig(BaseModel):
@@ -69,9 +69,31 @@ class TrainingParams(BaseModel):
     normalize_advantages: bool | None = None
     normalize_rewards: bool | None = None
     normalize_observations: bool | None = None
+    observation_clip: float | None = None
+    reward_clip: float | None = None
     log_std_min: float | None = None
     log_std_max: float | None = None
     target_kl: float | None = None
+
+    @field_validator("observation_clip")
+    @classmethod
+    def observation_clip_positive(cls, v: float | None) -> float | None:
+        if v is not None and v <= 0:
+            raise ValueError(f"observation_clip must be positive when set, got {v}")
+        return v
+
+    @field_validator("reward_clip")
+    @classmethod
+    def reward_clip_positive(cls, v: float | None) -> float | None:
+        if v is not None and v <= 0:
+            raise ValueError(f"reward_clip must be positive when set, got {v}")
+        return v
+
+    @model_validator(mode="after")
+    def reward_clip_requires_normalization(self) -> TrainingParams:
+        if self.reward_clip is not None and not self.normalize_rewards:
+            raise ValueError("reward_clip requires normalize_rewards=true")
+        return self
 
     @field_validator("target_kl")
     @classmethod

@@ -39,6 +39,8 @@ def test_from_vec_env_wraps_existing_vector_env() -> None:
         step = env.step(tensordict)
         assert step["next", "observation"].shape == (2, vec_env.observation_dim)
         assert step["next", "reward"].shape == (2, 1)
+        assert step["next", "raw_reward"].shape == (2, 1)
+        torch.testing.assert_close(step["next", "raw_reward"], step["next", "reward"])
     finally:
         env.close()
 
@@ -65,3 +67,201 @@ def test_make_torchrl_env_wraps_factory_vector_env() -> None:
         assert step["next", "done"].shape == (2, 1)
     finally:
         env.close()
+
+
+def test_training_env_observation_clip_is_checkpointed() -> None:
+    pytest.importorskip("torchrl")
+
+    from inventory_lab.config.training import TrainingParams
+    from inventory_lab.envs import make_torchrl_env, transform_torchrl_training_env
+
+    base_env = make_torchrl_env(
+        experiment=EXPERIMENT_FIXTURE,
+        num_envs=2,
+        device="cpu",
+        seed=13,
+    )
+    env = transform_torchrl_training_env(
+        base_env,
+        training=TrainingParams(
+            total_steps=4,
+            rollout_length=2,
+            minibatch_size=2,
+            update_epochs=1,
+            gamma=0.99,
+            gae_lambda=0.95,
+            clip_ratio=0.2,
+            value_loss_coef=0.5,
+            entropy_coef=0.0,
+            normalize_observations=True,
+            normalize_rewards=False,
+            observation_clip=0.25,
+        ),
+    )
+
+    try:
+        state = env.state_dict()
+        lows = [value for key, value in state.items() if key.endswith(".low")]
+        highs = [value for key, value in state.items() if key.endswith(".high")]
+
+        assert len(lows) == 1
+        assert len(highs) == 1
+        assert lows[0].item() == pytest.approx(-0.25)
+        assert highs[0].item() == pytest.approx(0.25)
+    finally:
+        env.close()
+
+
+def test_training_env_reward_clip_is_checkpointed() -> None:
+    pytest.importorskip("torchrl")
+
+    from inventory_lab.config.training import TrainingParams
+    from inventory_lab.envs import make_torchrl_env, transform_torchrl_training_env
+
+    base_env = make_torchrl_env(
+        experiment=EXPERIMENT_FIXTURE,
+        num_envs=2,
+        device="cpu",
+        seed=17,
+    )
+    env = transform_torchrl_training_env(
+        base_env,
+        training=TrainingParams(
+            total_steps=4,
+            rollout_length=2,
+            minibatch_size=2,
+            update_epochs=1,
+            gamma=0.99,
+            gae_lambda=0.95,
+            clip_ratio=0.2,
+            value_loss_coef=0.5,
+            entropy_coef=0.0,
+            normalize_observations=False,
+            normalize_rewards=True,
+            reward_clip=0.5,
+        ),
+    )
+
+    try:
+        state = env.state_dict()
+        lows = [value for key, value in state.items() if key.endswith(".low")]
+        highs = [value for key, value in state.items() if key.endswith(".high")]
+
+        assert len(lows) == 1
+        assert len(highs) == 1
+        assert lows[0].item() == pytest.approx(-0.5)
+        assert highs[0].item() == pytest.approx(0.5)
+    finally:
+        env.close()
+
+
+def test_training_normalization_uses_cumulative_welford_stats() -> None:
+    pytest.importorskip("torchrl")
+
+    from inventory_lab.config.training import TrainingParams
+    from inventory_lab.envs import make_torchrl_env, transform_torchrl_training_env
+    from inventory_lab.training.normalization import (
+        RUNNING_MEAN_STD_EPS,
+        RunningMeanStdTransform,
+    )
+
+    base_env = make_torchrl_env(
+        experiment=EXPERIMENT_FIXTURE,
+        num_envs=2,
+        device="cpu",
+        seed=19,
+    )
+    env = transform_torchrl_training_env(
+        base_env,
+        training=TrainingParams(
+            total_steps=4,
+            rollout_length=2,
+            minibatch_size=2,
+            update_epochs=1,
+            gamma=0.99,
+            gae_lambda=0.95,
+            clip_ratio=0.2,
+            value_loss_coef=0.5,
+            entropy_coef=0.0,
+            normalize_observations=True,
+            normalize_rewards=True,
+        ),
+    )
+
+    try:
+        normalizers = [
+            transform
+            for transform in env.transform.transforms
+            if isinstance(transform, RunningMeanStdTransform)
+        ]
+
+        assert len(normalizers) == 2
+        assert normalizers[0].in_keys == ["observation"]
+        assert normalizers[0].feature_ndim == 1
+        assert normalizers[0].eps == pytest.approx(RUNNING_MEAN_STD_EPS)
+        assert normalizers[1].in_keys == ["reward"]
+        assert normalizers[1].feature_ndim == 0
+        assert normalizers[1].eps == pytest.approx(RUNNING_MEAN_STD_EPS)
+    finally:
+        env.close()
+
+
+def test_running_mean_std_matches_cumulative_welford_update() -> None:
+    pytest.importorskip("torchrl")
+
+    from inventory_lab.training.normalization import RunningMeanStd
+
+    stats = RunningMeanStd(feature_ndim=1)
+    first_batch = torch.tensor(
+        [
+            [1.0, 10.0],
+            [3.0, 14.0],
+            [5.0, 18.0],
+        ]
+    )
+    second_batch = torch.tensor(
+        [
+            [7.0, 20.0],
+            [9.0, 22.0],
+        ]
+    )
+
+    stats.update(first_batch)
+    stats.update(second_batch)
+
+    expected = torch.cat([first_batch, second_batch], dim=0)
+    torch.testing.assert_close(stats.mean, expected.mean(dim=0))
+    torch.testing.assert_close(stats.var, expected.var(dim=0, unbiased=False))
+    torch.testing.assert_close(stats.count, torch.tensor(5.0, dtype=torch.float64))
+
+
+def test_running_mean_std_transform_matches_welford_update() -> None:
+    pytest.importorskip("torchrl")
+    tensordict = pytest.importorskip("tensordict")
+
+    from inventory_lab.training.normalization import RunningMeanStdTransform
+
+    transform = RunningMeanStdTransform(in_keys=["observation"], feature_ndim=1)
+    observation = torch.tensor(
+        [
+            [1.0, 10.0],
+            [3.0, 14.0],
+            [5.0, 18.0],
+        ]
+    )
+    batch = tensordict.TensorDict(
+        {"observation": observation.clone()},
+        batch_size=(3,),
+    )
+
+    transformed = transform(batch)
+
+    expected_mean = torch.tensor([3.0, 14.0])
+    expected_var = torch.tensor([8.0 / 3.0, 32.0 / 3.0])
+    torch.testing.assert_close(transform.mean, expected_mean)
+    torch.testing.assert_close(transform.var, expected_var)
+    torch.testing.assert_close(transform.count, torch.tensor(3.0, dtype=torch.float64))
+    torch.testing.assert_close(
+        transformed["observation"],
+        (observation - expected_mean) / (expected_var.sqrt() + transform.eps),
+    )
