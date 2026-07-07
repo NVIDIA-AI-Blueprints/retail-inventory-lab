@@ -1,4 +1,4 @@
-"""Tests for the rollout runner (Phase 2B).
+"""Tests for the rollout runner.
 
 Covers:
 - Smoke: 64-env rollout of 10-step episodes completes without error

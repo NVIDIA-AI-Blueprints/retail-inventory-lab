@@ -1,4 +1,4 @@
-"""Tests for action decoding (Phase 3B).
+"""Tests for action decoding.
 
 Covers:
 - All non-negativity methods produce non-negative outputs

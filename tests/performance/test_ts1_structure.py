@@ -1,4 +1,4 @@
-"""Tests for the test_structure_1 scaled network (Milestone 5).
+"""Tests for the test_structure_1 scaled network.
 
 Covers:
 - Graph compilation and dimension assertions (N, E, K, |F|, N_ret)
@@ -502,7 +502,7 @@ class TestTS1LargeScale:
         # Smaller (B, T) than baseline TestLargeScale — TS1 per-env tensor
         # footprint is ~20-30x baseline, so 1024 x 90 keeps the test within
         # a single H100 budget while still exercising the scaled (N, E, K, |F|)
-        # dimensions documented in PLAN.md.
+        # dimensions.
         result = run_rollout(
             num_envs=1024,
             episode_horizon=90,

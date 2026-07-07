@@ -260,10 +260,10 @@ class TestOrderQuantity:
 class TestPrimaryEdgeRouting:
     """Test that orders route to the correct primary inbound edge."""
 
-    def test_primary_edges_match_data_contract(self, graph, ss_config):
-        """Primary edges match the table in docs/data_contract.md.
+    def test_primary_edges_match_graph_eligibility(self, graph, ss_config):
+        """Primary edges match the compiled graph eligibility.
 
-        The data contract specifies the primary inbound edge per node.
+        The policy uses the primary inbound edge per node.
         For SKUs eligible on both the primary and alternative edges,
         the primary edge wins. For SKUs eligible on only one edge,
         that edge is the only option (regardless of its priority).

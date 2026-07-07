@@ -50,8 +50,7 @@ notes:
     Under DDP, minibatch_size is global and is divided by WORLD_SIZE, so
     the 8-GPU default of 6144 gives a per-rank local minibatch of 768 samples.
 
-    Per-rank memory math on 80 GiB H100 (post get_batches generator fix;
-    see docs/overhead-analysis.md):
+    Per-rank memory math on 80 GiB H100 after the get_batches generator fix:
       - Rollout buffer + state at 1536 envs/rank, T=90, obs_dim=89,601:
         ~57 GiB.
       - Model + Adam optimizer state + DDP buckets + RunningMeanStd:

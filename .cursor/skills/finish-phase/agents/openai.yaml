@@ -1,4 +1,0 @@
-interface:
-  display_name: "Finish Phase"
-  short_description: "Close out the approved PLAN.md phase."
-  default_prompt: "Use $finish-phase to validate and close out the approved PLAN.md phase."

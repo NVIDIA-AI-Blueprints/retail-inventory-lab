@@ -1,4 +1,4 @@
-"""Tests for Phase 1E: Transition Kernel.
+"""Tests for the transition kernel.
 
 Tests cover the 10-step transition contract from docs/math_appendix.md A.5:
   1. Arrivals are scatter-added to inventory via edge_dst.
@@ -12,7 +12,7 @@ Tests cover the 10-step transition contract from docs/math_appendix.md A.5:
   9. Costs and KPI accounting are validated in dedicated test modules.
  10. time_step advances; done set at episode horizon.
 
-Acceptance criteria (from PLAN.md):
+Acceptance criteria:
 - Fixed lead-time bucket shift delivers units after exact number of steps.
 - Proportional rationing never allocates more than available stock.
 - Inventory never goes negative.
@@ -600,7 +600,7 @@ class TestPipelineShift:
 
 class TestCostsStub:
     def test_costs_are_zero(self, graph, lead_time_module, zero_demand_sampler):
-        """Phase 1F stub: costs remain zero."""
+        """Cost stub keeps costs at zero."""
         B = 4
         st = _fresh_state(graph, lead_time_module, B=B, inventory_value=100.0)
         step(
@@ -614,7 +614,7 @@ class TestCostsStub:
         assert st.costs.sum().item() == 0.0
 
     def test_reward_shape_and_zero(self, graph, lead_time_module, zero_demand_sampler):
-        """Reward tensor has shape (B,) and is zero in the Phase 1F stub."""
+        """Reward tensor has shape (B,) and is zero in the cost stub."""
         B = 4
         st = _fresh_state(graph, lead_time_module, B=B)
         reward = step(

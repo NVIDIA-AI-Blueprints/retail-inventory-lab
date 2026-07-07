@@ -1,0 +1,1032 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Graph View</title>
+  <style>
+    :root {
+      --bg: #f7f7f4;
+      --panel: #ffffff;
+      --ink: #1f2933;
+      --muted: #5f6b7a;
+      --line: #d9ded8;
+      --accent: #256f6c;
+      --accent-2: #7a4e18;
+      --code: #eef2ee;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      background: var(--bg);
+      color: var(--ink);
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+      line-height: 1.55;
+    }
+    a { color: var(--accent); text-decoration: none; }
+    a:hover { text-decoration: underline; }
+    .layout { display: grid; grid-template-columns: 290px minmax(0, 1fr); min-height: 100vh; }
+    .sidebar {
+      background: #edf0eb;
+      border-right: 1px solid var(--line);
+      padding: 18px 16px;
+      overflow: auto;
+      max-height: 100vh;
+      position: sticky;
+      top: 0;
+    }
+    .brand { font-weight: 700; margin-bottom: 12px; color: var(--accent-2); }
+    .home { display: inline-block; margin: 0 12px 16px 0; font-weight: 600; }
+    summary { cursor: pointer; font-weight: 650; margin-top: 12px; color: var(--muted); }
+    ul { padding-left: 20px; }
+    .sidebar ul { margin-top: 6px; padding-left: 16px; }
+    .sidebar li { margin: 4px 0; }
+    main { max-width: 980px; width: 100%; padding: 36px 44px 72px; }
+    main.graph-main {
+      max-width: none;
+      height: 100vh;
+      min-width: 0;
+      overflow: hidden;
+      padding: 12px;
+    }
+    article {
+      background: var(--panel);
+      border: 1px solid var(--line);
+      padding: 34px 38px;
+      box-shadow: 0 1px 2px rgba(0,0,0,.04);
+    }
+    h1, h2, h3 { line-height: 1.2; }
+    h1 { margin-top: 0; font-size: 2rem; }
+    h2 { margin-top: 2rem; border-top: 1px solid var(--line); padding-top: 1.25rem; }
+    code { background: var(--code); padding: .1rem .25rem; border-radius: 4px; }
+    pre { background: #172026; color: #f6f8fa; padding: 16px; overflow: auto; }
+    pre code { background: transparent; padding: 0; }
+    .meta { color: var(--muted); font-size: .92rem; margin-bottom: 22px; }
+    .relation-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(230px, 1fr)); gap: 18px; }
+    .relation-box { border: 1px solid var(--line); padding: 14px 16px; background: #fbfbf9; }
+    .relation-box h3 { margin: 0 0 8px; font-size: 1rem; }
+    .pill {
+      display: inline-block;
+      border: 1px solid var(--line);
+      padding: 2px 8px;
+      margin: 2px 4px 2px 0;
+      font-size: .82rem;
+      color: var(--muted);
+      background: #fbfbf9;
+    }
+    .search {
+      width: 100%;
+      border: 1px solid var(--line);
+      padding: 10px 12px;
+      margin: 12px 0 22px;
+      font-size: 1rem;
+    }
+    table { width: 100%; border-collapse: collapse; }
+    th, td { text-align: left; border-bottom: 1px solid var(--line); padding: 8px; vertical-align: top; }
+    th { color: var(--muted); font-size: .9rem; }
+    .graph-stage {
+      border: 1px solid var(--line);
+      background: linear-gradient(180deg, #fbfbf9 0%, #f1f4f0 100%);
+      margin: 18px 0 22px;
+      min-height: 620px;
+      position: relative;
+      overflow: hidden;
+    }
+    .graph-toolbar {
+      display: flex;
+      gap: 10px;
+      flex-wrap: wrap;
+      align-items: center;
+      margin: 10px 0 14px;
+    }
+    .graph-controls {
+      border: 1px solid var(--line);
+      background: #fbfbf9;
+      padding: 14px;
+      margin: 12px 0 16px;
+    }
+    .control-row {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(190px, 1fr));
+      gap: 10px;
+      align-items: end;
+      margin-top: 10px;
+    }
+    .control {
+      display: grid;
+      gap: 5px;
+      color: var(--muted);
+      font-size: .88rem;
+    }
+    .control select,
+    .control input[type="range"] {
+      width: 100%;
+    }
+    .control select {
+      border: 1px solid var(--line);
+      background: var(--panel);
+      color: var(--ink);
+      padding: 8px 9px;
+      min-height: 38px;
+    }
+    .graph-toolbar button {
+      border: 1px solid var(--line);
+      background: var(--panel);
+      color: var(--ink);
+      padding: 8px 11px;
+      cursor: pointer;
+    }
+    .graph-toolbar button:hover { border-color: var(--accent); }
+    .graph-toolbar button:disabled { opacity: .5; cursor: not-allowed; }
+    .knowledge-graph { width: 100%; height: 680px; display: block; }
+    .graph-tooltip {
+      position: absolute;
+      pointer-events: none;
+      background: rgba(31, 41, 51, .94);
+      color: #fff;
+      padding: 8px 10px;
+      max-width: 320px;
+      font-size: .86rem;
+      line-height: 1.35;
+      opacity: 0;
+      transform: translate(10px, 10px);
+      z-index: 2;
+    }
+    .graph-alert {
+      border: 1px solid var(--line);
+      background: #fff8e8;
+      color: #6b4e12;
+      padding: 10px 12px;
+      margin: 10px 0;
+    }
+    .graph-page {
+      display: grid;
+      grid-template-rows: auto minmax(0, 1fr);
+      gap: 10px;
+      height: calc(100vh - 24px);
+      min-width: 0;
+    }
+    .graph-filter {
+      align-items: center;
+      background: var(--panel);
+      border: 1px solid var(--line);
+      display: grid;
+      gap: 8px;
+      grid-template-columns: minmax(190px, 1.2fr) minmax(190px, 1fr) minmax(130px, .55fr) auto auto auto minmax(150px, .8fr);
+      padding: 8px;
+    }
+    .graph-filter .search {
+      font-size: .92rem;
+      margin: 0;
+      padding: 8px 10px;
+    }
+    .graph-filter select {
+      border: 1px solid var(--line);
+      background: var(--panel);
+      color: var(--ink);
+      min-height: 36px;
+      padding: 7px 8px;
+      width: 100%;
+    }
+    .graph-filter button {
+      border: 1px solid var(--line);
+      background: var(--panel);
+      color: var(--ink);
+      min-height: 36px;
+      padding: 7px 10px;
+      white-space: nowrap;
+      cursor: pointer;
+    }
+    .graph-filter button:hover { border-color: var(--accent); }
+    .graph-filter button:disabled { opacity: .5; cursor: not-allowed; }
+    .range-control {
+      align-items: center;
+      color: var(--muted);
+      display: grid;
+      font-size: .84rem;
+      gap: 3px;
+      grid-template-columns: auto minmax(70px, 1fr) auto;
+    }
+    .range-control input { width: 100%; }
+    .graph-status {
+      color: var(--muted);
+      font-size: .84rem;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+    .graph-stage-full {
+      height: 100%;
+      margin: 0;
+      min-height: 0;
+    }
+    .graph-stage-full .knowledge-graph {
+      height: 100%;
+    }
+    @media (max-width: 760px) {
+      .layout { display: block; }
+      .sidebar { position: static; max-height: none; }
+      main { padding: 22px 16px 44px; }
+      main.graph-main { height: auto; overflow: visible; padding: 10px; }
+      .graph-page { height: 76vh; }
+      .graph-filter { grid-template-columns: 1fr; }
+      article { padding: 24px 20px; }
+    }
+  </style>
+</head>
+<body>
+  <div class="layout">
+    <nav class="sidebar"><div class="brand">Sequential Decision Analytics</div><a class="home" href="index.html">Index</a><a class="home" href="graph.html">Graph</a><details open><summary>algorithms</summary><ul><li><a href="algorithms/index.html">Algorithms Index</a></li>
+<li><a href="algorithms/approximate-dynamic-programming.html">Approximate Dynamic Programming</a></li>
+<li><a href="algorithms/backpropagation.html">Backpropagation</a></li>
+<li><a href="algorithms/gradient-descent.html">Gradient Descent</a></li>
+<li><a href="algorithms/q-learning.html">Q-Learning</a></li>
+<li><a href="algorithms/stepsize-policy.html">Stepsize Policy</a></li>
+<li><a href="algorithms/stochastic-gradient-method.html">Stochastic Gradient Method</a></li>
+<li><a href="algorithms/temporal-difference-learning.html">Temporal Difference Learning</a></li></ul></details>
+<details open><summary>applications</summary><ul><li><a href="applications/index.html">Applications Index</a></li>
+<li><a href="applications/energy-storage.html">Energy Storage</a></li>
+<li><a href="applications/fleet-management.html">Fleet Management</a></li>
+<li><a href="applications/inventory-control.html">Inventory Control</a></li>
+<li><a href="applications/medical-decision-making.html">Medical Decision Making</a></li></ul></details>
+<details open><summary>concepts</summary><ul><li><a href="concepts/chain-rule.html">Chain Rule</a></li>
+<li><a href="concepts/index.html">Concepts Index</a></li>
+<li><a href="concepts/knowledge-gradient.html">Knowledge Gradient</a></li>
+<li><a href="concepts/loss-function.html">Loss Function</a></li>
+<li><a href="concepts/monte-carlo-simulation.html">Monte Carlo Simulation</a></li>
+<li><a href="concepts/neural-network.html">Neural Network</a></li>
+<li><a href="concepts/online-learning.html">Online Learning</a></li>
+<li><a href="concepts/sampled-model.html">Sampled Model</a></li>
+<li><a href="concepts/uncertainty-modeling.html">Uncertainty Modeling</a></li></ul></details>
+<details open><summary>frameworks</summary><ul><li><a href="frameworks/index.html">Frameworks Index</a></li>
+<li><a href="frameworks/model-first-then-solve.html">Model First, Then Solve</a></li>
+<li><a href="frameworks/universal-modeling-framework.html">Universal Modeling Framework</a></li></ul></details>
+<details open><summary>index</summary><ul><li><a href="index.html">Sequential Decision Analytics Index</a></li></ul></details>
+<details open><summary>model-elements</summary><ul><li><a href="model-elements/belief-state.html">Belief State</a></li>
+<li><a href="model-elements/decision-variable.html">Decision Variable</a></li>
+<li><a href="model-elements/exogenous-information.html">Exogenous Information</a></li>
+<li><a href="model-elements/index.html">Model Elements Index</a></li>
+<li><a href="model-elements/objective-function.html">Objective Function</a></li>
+<li><a href="model-elements/policy.html">Policy</a></li>
+<li><a href="model-elements/sequential-decision-problem.html">Sequential Decision Problem</a></li>
+<li><a href="model-elements/state-variable.html">State Variable</a></li>
+<li><a href="model-elements/transition-function.html">Transition Function</a></li></ul></details>
+<details open><summary>policy-classes</summary><ul><li><a href="policy-classes/cost-function-approximation.html">Cost Function Approximation</a></li>
+<li><a href="policy-classes/direct-lookahead-policy.html">Direct Lookahead Policy</a></li>
+<li><a href="policy-classes/model-predictive-control.html">Model Predictive Control</a></li>
+<li><a href="policy-classes/index.html">Policy Classes Index</a></li>
+<li><a href="policy-classes/policy-design.html">Policy Design</a></li>
+<li><a href="policy-classes/policy-function-approximation.html">Policy Function Approximation</a></li>
+<li><a href="policy-classes/value-function-approximation.html">Value Function Approximation</a></li></ul></details>
+<details open><summary>problem-classes</summary><ul><li><a href="problem-classes/derivative-based-stochastic-search.html">Derivative-Based Stochastic Search</a></li>
+<li><a href="problem-classes/derivative-free-stochastic-search.html">Derivative-Free Stochastic Search</a></li>
+<li><a href="problem-classes/markov-decision-process.html">Markov Decision Process</a></li>
+<li><a href="problem-classes/multiagent-system.html">Multiagent System</a></li>
+<li><a href="problem-classes/multiarmed-bandit-problem.html">Multiarmed Bandit Problem</a></li>
+<li><a href="problem-classes/index.html">Problem Classes Index</a></li>
+<li><a href="problem-classes/reinforcement-learning.html">Reinforcement Learning</a></li>
+<li><a href="problem-classes/robust-optimization.html">Robust Optimization</a></li>
+<li><a href="problem-classes/stochastic-programming.html">Stochastic Programming</a></li>
+<li><a href="problem-classes/stochastic-search.html">Stochastic Search</a></li></ul></details></nav>
+    <main class="graph-main">
+<section class="graph-page">
+  <div class="graph-filter">
+    <input id="graph-search" class="search" type="search" placeholder="Search title, namespace, path, or summary...">
+    <select id="focus-select" aria-label="Focus topic"><option value="sequential-decision-analytics:algorithms/index">Algorithms Index / algorithms</option><option value="sequential-decision-analytics:applications/index">Applications Index / applications</option><option value="sequential-decision-analytics:algorithms/approximate-dynamic-programming">Approximate Dynamic Programming / algorithms</option><option value="sequential-decision-analytics:wikipedia/wiki_Artificial_neural_network">Artificial neural network / external</option><option value="sequential-decision-analytics:algorithms/backpropagation">Backpropagation / algorithms</option><option value="sequential-decision-analytics:wikipedia/wiki_Backpropagation">Backpropagation / external</option><option value="sequential-decision-analytics:wikipedia/wiki_Bayesian_inference">Bayesian inference / external</option><option value="sequential-decision-analytics:model-elements/belief-state">Belief State / model-elements</option><option value="sequential-decision-analytics:wikipedia/wiki_Bellman_equation">Bellman equation / external</option><option value="sequential-decision-analytics:concepts/chain-rule">Chain Rule / concepts</option><option value="sequential-decision-analytics:wikipedia/wiki_Chain_rule">Chain rule / external</option><option value="sequential-decision-analytics:torchrl/rl_stable_reference_collectors.html">collectors API / external</option><option value="sequential-decision-analytics:torchrl/rl_stable_tutorials_multiagent_competitive_ddpg.html">competitive DDPG tutorial / external</option><option value="sequential-decision-analytics:concepts/index">Concepts Index / concepts</option><option value="sequential-decision-analytics:policy-classes/cost-function-approximation">Cost Function Approximation / policy-classes</option><option value="sequential-decision-analytics:torchrl/rl_stable_reference_data.html">data API / external</option><option value="sequential-decision-analytics:model-elements/decision-variable">Decision Variable / model-elements</option><option value="sequential-decision-analytics:problem-classes/derivative-based-stochastic-search">Derivative-Based Stochastic Search / problem-classes</option><option value="sequential-decision-analytics:wikipedia/wiki_Derivative-free_optimization">Derivative-free optimization / external</option><option value="sequential-decision-analytics:problem-classes/derivative-free-stochastic-search">Derivative-Free Stochastic Search / problem-classes</option><option value="sequential-decision-analytics:policy-classes/direct-lookahead-policy">Direct Lookahead Policy / policy-classes</option><option value="sequential-decision-analytics:torchrl/rl_stable_tutorials_coding_dqn.html">DQN trainer tutorial / external</option><option value="sequential-decision-analytics:wikipedia/wiki_Dynamic_programming">Dynamic programming / external</option><option value="sequential-decision-analytics:applications/energy-storage">Energy Storage / applications</option><option value="sequential-decision-analytics:wikipedia/wiki_Energy_storage">Energy storage / external</option><option value="sequential-decision-analytics:gymnasium/api_env">Env API / external</option><option value="sequential-decision-analytics:torchrl/rl_stable_reference_envs.html">environments API / external</option><option value="sequential-decision-analytics:model-elements/exogenous-information">Exogenous Information / model-elements</option><option value="sequential-decision-analytics:applications/fleet-management">Fleet Management / applications</option><option value="sequential-decision-analytics:wikipedia/wiki_Fleet_management">Fleet management / external</option><option value="sequential-decision-analytics:frameworks/index">Frameworks Index / frameworks</option><option value="sequential-decision-analytics:algorithms/gradient-descent">Gradient Descent / algorithms</option><option value="sequential-decision-analytics:wikipedia/wiki_Gradient_descent">Gradient descent / external</option><option value="sequential-decision-analytics:applications/inventory-control">Inventory Control / applications</option><option value="sequential-decision-analytics:wikipedia/wiki_Inventory_control">Inventory control / external</option><option value="sequential-decision-analytics:concepts/knowledge-gradient">Knowledge Gradient / concepts</option><option value="sequential-decision-analytics:wikipedia/wiki_Learning_rate">Learning rate / external</option><option value="sequential-decision-analytics:concepts/loss-function">Loss Function / concepts</option><option value="sequential-decision-analytics:wikipedia/wiki_Loss_function">Loss function / external</option><option value="sequential-decision-analytics:problem-classes/markov-decision-process">Markov Decision Process / problem-classes</option><option value="sequential-decision-analytics:wikipedia/wiki_Markov_decision_process">Markov decision process / external</option><option value="sequential-decision-analytics:wikipedia/wiki_Mathematical_optimization">Mathematical optimization / external</option><option value="sequential-decision-analytics:applications/medical-decision-making">Medical Decision Making / applications</option><option value="sequential-decision-analytics:wikipedia/wiki_Medical_decision_making">Medical decision making / external</option><option value="sequential-decision-analytics:model-elements/index">Model Elements Index / model-elements</option><option value="sequential-decision-analytics:frameworks/model-first-then-solve">Model First, Then Solve / frameworks</option><option value="sequential-decision-analytics:policy-classes/model-predictive-control">Model Predictive Control / policy-classes</option><option value="sequential-decision-analytics:wikipedia/wiki_Model_predictive_control">Model predictive control / external</option><option value="sequential-decision-analytics:torchrl/rl_stable_reference_modules.html">modules API / external</option><option value="sequential-decision-analytics:wikipedia/wiki_Monte_Carlo_method">Monte Carlo method / external</option><option value="sequential-decision-analytics:concepts/monte-carlo-simulation">Monte Carlo Simulation / concepts</option><option value="sequential-decision-analytics:torchrl/rl_stable_tutorials_multiagent_ppo.html">multi-agent PPO tutorial / external</option><option value="sequential-decision-analytics:wikipedia/wiki_Multi-agent_system">Multi-agent system / external</option><option value="sequential-decision-analytics:wikipedia/wiki_Multi-armed_bandit">Multi-armed bandit / external</option><option value="sequential-decision-analytics:problem-classes/multiagent-system">Multiagent System / problem-classes</option><option value="sequential-decision-analytics:problem-classes/multiarmed-bandit-problem">Multiarmed Bandit Problem / problem-classes</option><option value="sequential-decision-analytics:concepts/neural-network">Neural Network / concepts</option><option value="sequential-decision-analytics:model-elements/objective-function">Objective Function / model-elements</option><option value="sequential-decision-analytics:wikipedia/wiki_Objective_function">Objective function / external</option><option value="sequential-decision-analytics:torchrl/rl_stable_reference_objectives.html">objectives API / external</option><option value="sequential-decision-analytics:concepts/online-learning">Online Learning / concepts</option><option value="sequential-decision-analytics:wikipedia/wiki_Online_machine_learning">Online machine learning / external</option><option value="sequential-decision-analytics:wikipedia/wiki_Partially_observable_Markov_decision_process">Partially observable Markov decision process / external</option><option value="sequential-decision-analytics:model-elements/policy">Policy / model-elements</option><option value="sequential-decision-analytics:policy-classes/index">Policy Classes Index / policy-classes</option><option value="sequential-decision-analytics:policy-classes/policy-design">Policy Design / policy-classes</option><option value="sequential-decision-analytics:policy-classes/policy-function-approximation">Policy Function Approximation / policy-classes</option><option value="sequential-decision-analytics:wikipedia/wiki_Policy_gradient_method">Policy gradient method / external</option><option value="sequential-decision-analytics:torchrl/rl_stable_tutorials_coding_ppo.html">PPO tutorial / external</option><option value="sequential-decision-analytics:problem-classes/index">Problem Classes Index / problem-classes</option><option value="sequential-decision-analytics:algorithms/q-learning">Q-Learning / algorithms</option><option value="sequential-decision-analytics:wikipedia/wiki_Q-learning">Q-learning / external</option><option value="sequential-decision-analytics:torchrl/rl_stable_tutorials_dqn_with_rnn.html">recurrent DQN tutorial / external</option><option value="sequential-decision-analytics:problem-classes/reinforcement-learning">Reinforcement Learning / problem-classes</option><option value="sequential-decision-analytics:wikipedia/wiki_Reinforcement_learning">Reinforcement learning / external</option><option value="sequential-decision-analytics:torchrl/rl_stable_tutorials_rb_tutorial.html">replay buffer tutorial / external</option><option value="sequential-decision-analytics:problem-classes/robust-optimization">Robust Optimization / problem-classes</option><option value="sequential-decision-analytics:wikipedia/wiki_Robust_optimization">Robust optimization / external</option><option value="sequential-decision-analytics:concepts/sampled-model">Sampled Model / concepts</option><option value="sequential-decision-analytics:scipy/doc_scipy_reference_optimize.html">scipy.optimize / external</option><option value="sequential-decision-analytics:index" selected>Sequential Decision Analytics Index / index</option><option value="sequential-decision-analytics:model-elements/sequential-decision-problem">Sequential Decision Problem / model-elements</option><option value="sequential-decision-analytics:model-elements/state-variable">State Variable / model-elements</option><option value="sequential-decision-analytics:wikipedia/wiki_State_variable">State variable / external</option><option value="sequential-decision-analytics:algorithms/stepsize-policy">Stepsize Policy / algorithms</option><option value="sequential-decision-analytics:wikipedia/wiki_Stochastic_gradient_descent">Stochastic gradient descent / external</option><option value="sequential-decision-analytics:algorithms/stochastic-gradient-method">Stochastic Gradient Method / algorithms</option><option value="sequential-decision-analytics:wikipedia/wiki_Stochastic_optimization">Stochastic optimization / external</option><option value="sequential-decision-analytics:problem-classes/stochastic-programming">Stochastic Programming / problem-classes</option><option value="sequential-decision-analytics:wikipedia/wiki_Stochastic_programming">Stochastic programming / external</option><option value="sequential-decision-analytics:problem-classes/stochastic-search">Stochastic Search / problem-classes</option><option value="sequential-decision-analytics:algorithms/temporal-difference-learning">Temporal Difference Learning / algorithms</option><option value="sequential-decision-analytics:wikipedia/wiki_Temporal_difference_learning">Temporal difference learning / external</option><option value="sequential-decision-analytics:pytorch/docs_stable_autograd.html">torch.autograd / external</option><option value="sequential-decision-analytics:pytorch/docs_stable_nn.html">torch.nn / external</option><option value="sequential-decision-analytics:pytorch/docs_stable_optim.html">torch.optim / external</option><option value="sequential-decision-analytics:torchrl/rl_stable_index.html">TorchRL overview / external</option><option value="sequential-decision-analytics:model-elements/transition-function">Transition Function / model-elements</option><option value="sequential-decision-analytics:concepts/uncertainty-modeling">Uncertainty Modeling / concepts</option><option value="sequential-decision-analytics:wikipedia/wiki_Uncertainty_quantification">Uncertainty quantification / external</option><option value="sequential-decision-analytics:frameworks/universal-modeling-framework">Universal Modeling Framework / frameworks</option><option value="sequential-decision-analytics:policy-classes/value-function-approximation">Value Function Approximation / policy-classes</option></select>
+    <label class="range-control" for="focus-radius">
+      Radius
+      <input id="focus-radius" type="range" min="1" max="5" step="1" value="1">
+      <span id="focus-radius-status"></span>
+    </label>
+    <button id="clear-focus" type="button">Index</button>
+    <button id="open-focus" type="button">Open</button>
+    <button id="reset-layout" type="button">Fit</button>
+    <span id="graph-status" class="graph-status">102 nodes · 269 edges</span>
+  </div>
+  <div id="graph-stage" class="graph-stage graph-stage-full">
+    <div id="graph-alert" class="graph-alert" hidden>Cytoscape.js did not load. The generated node and edge tables are still available below.</div>
+    <div id="knowledge-graph" class="knowledge-graph" role="img" aria-label="Node and line graph of sequential decision analytics articles"></div>
+    <div id="graph-tooltip" class="graph-tooltip"></div>
+  </div>
+</section>
+<script src="https://unpkg.com/cytoscape/dist/cytoscape.min.js"></script>
+
+<script>
+  const graphData = {"edges": [{"bidirectional": true, "bodyOnly": false, "externalReference": false, "id": "edge-0", "indexLink": true, "origin": "frontmatter, markdown_body", "relation": "body_link, part_of", "source": "sequential-decision-analytics:algorithms/approximate-dynamic-programming", "target": "sequential-decision-analytics:index"}, {"bidirectional": true, "bodyOnly": false, "externalReference": false, "id": "edge-1", "indexLink": false, "origin": "frontmatter", "relation": "related_to", "source": "sequential-decision-analytics:algorithms/approximate-dynamic-programming", "target": "sequential-decision-analytics:policy-classes/value-function-approximation"}, {"bidirectional": true, "bodyOnly": false, "externalReference": false, "id": "edge-2", "indexLink": false, "origin": "frontmatter", "relation": "part_of, related_to", "source": "sequential-decision-analytics:algorithms/approximate-dynamic-programming", "target": "sequential-decision-analytics:algorithms/temporal-difference-learning"}, {"bidirectional": true, "bodyOnly": false, "externalReference": false, "id": "edge-3", "indexLink": false, "origin": "frontmatter", "relation": "related_to", "source": "sequential-decision-analytics:algorithms/approximate-dynamic-programming", "target": "sequential-decision-analytics:algorithms/q-learning"}, {"bidirectional": false, "bodyOnly": true, "externalReference": true, "id": "edge-4", "indexLink": false, "origin": "markdown_body", "relation": "wikipedia_reference", "source": "sequential-decision-analytics:algorithms/approximate-dynamic-programming", "target": "sequential-decision-analytics:wikipedia/wiki_Dynamic_programming"}, {"bidirectional": false, "bodyOnly": true, "externalReference": true, "id": "edge-5", "indexLink": false, "origin": "markdown_body", "relation": "wikipedia_reference", "source": "sequential-decision-analytics:algorithms/approximate-dynamic-programming", "target": "sequential-decision-analytics:wikipedia/wiki_Bellman_equation"}, {"bidirectional": true, "bodyOnly": false, "externalReference": false, "id": "edge-6", "indexLink": false, "origin": "frontmatter", "relation": "part_of, related_to", "source": "sequential-decision-analytics:algorithms/backpropagation", "target": "sequential-decision-analytics:concepts/neural-network"}, {"bidirectional": true, "bodyOnly": false, "externalReference": false, "id": "edge-7", "indexLink": false, "origin": "frontmatter", "relation": "depends_on, prerequisite_for", "source": "sequential-decision-analytics:algorithms/backpropagation", "target": "sequential-decision-analytics:concepts/chain-rule"}, {"bidirectional": true, "bodyOnly": false, "externalReference": false, "id": "edge-8", "indexLink": false, "origin": "frontmatter", "relation": "related_to", "source": "sequential-decision-analytics:algorithms/backpropagation", "target": "sequential-decision-analytics:algorithms/gradient-descent"}, {"bidirectional": false, "bodyOnly": true, "externalReference": true, "id": "edge-9", "indexLink": false, "origin": "markdown_body", "relation": "wikipedia_reference", "source": "sequential-decision-analytics:algorithms/backpropagation", "target": "sequential-decision-analytics:wikipedia/wiki_Backpropagation"}, {"bidirectional": false, "bodyOnly": true, "externalReference": true, "id": "edge-10", "indexLink": false, "origin": "markdown_body", "relation": "wikipedia_reference", "source": "sequential-decision-analytics:algorithms/backpropagation", "target": "sequential-decision-analytics:wikipedia/wiki_Artificial_neural_network"}, {"bidirectional": false, "bodyOnly": true, "externalReference": true, "id": "edge-11", "indexLink": false, "origin": "markdown_body", "relation": "pytorch_reference", "source": "sequential-decision-analytics:algorithms/backpropagation", "target": "sequential-decision-analytics:pytorch/docs_stable_autograd.html"}, {"bidirectional": true, "bodyOnly": false, "externalReference": false, "id": "edge-12", "indexLink": false, "origin": "frontmatter", "relation": "depends_on, related_to", "source": "sequential-decision-analytics:algorithms/gradient-descent", "target": "sequential-decision-analytics:concepts/loss-function"}, {"bidirectional": true, "bodyOnly": false, "externalReference": false, "id": "edge-13", "indexLink": false, "origin": "frontmatter", "relation": "related_to", "source": "sequential-decision-analytics:algorithms/gradient-descent", "target": "sequential-decision-analytics:algorithms/stochastic-gradient-method"}, {"bidirectional": false, "bodyOnly": true, "externalReference": true, "id": "edge-14", "indexLink": false, "origin": "markdown_body", "relation": "wikipedia_reference", "source": "sequential-decision-analytics:algorithms/gradient-descent", "target": "sequential-decision-analytics:wikipedia/wiki_Gradient_descent"}, {"bidirectional": false, "bodyOnly": true, "externalReference": true, "id": "edge-15", "indexLink": false, "origin": "markdown_body", "relation": "pytorch_reference", "source": "sequential-decision-analytics:algorithms/gradient-descent", "target": "sequential-decision-analytics:pytorch/docs_stable_optim.html"}, {"bidirectional": false, "bodyOnly": true, "externalReference": true, "id": "edge-16", "indexLink": false, "origin": "markdown_body", "relation": "scipy_reference", "source": "sequential-decision-analytics:algorithms/gradient-descent", "target": "sequential-decision-analytics:scipy/doc_scipy_reference_optimize.html"}, {"bidirectional": false, "bodyOnly": false, "externalReference": false, "id": "edge-17", "indexLink": true, "origin": "frontmatter", "relation": "topic_page", "source": "sequential-decision-analytics:algorithms/index", "target": "sequential-decision-analytics:algorithms/approximate-dynamic-programming"}, {"bidirectional": false, "bodyOnly": false, "externalReference": false, "id": "edge-18", "indexLink": true, "origin": "frontmatter", "relation": "topic_page", "source": "sequential-decision-analytics:algorithms/index", "target": "sequential-decision-analytics:algorithms/q-learning"}, {"bidirectional": false, "bodyOnly": false, "externalReference": false, "id": "edge-19", "indexLink": true, "origin": "frontmatter", "relation": "topic_page", "source": "sequential-decision-analytics:algorithms/index", "target": "sequential-decision-analytics:algorithms/temporal-difference-learning"}, {"bidirectional": false, "bodyOnly": false, "externalReference": false, "id": "edge-20", "indexLink": true, "origin": "frontmatter", "relation": "topic_page", "source": "sequential-decision-analytics:algorithms/index", "target": "sequential-decision-analytics:algorithms/stochastic-gradient-method"}, {"bidirectional": false, "bodyOnly": false, "externalReference": false, "id": "edge-21", "indexLink": true, "origin": "frontmatter", "relation": "topic_page", "source": "sequential-decision-analytics:algorithms/index", "target": "sequential-decision-analytics:algorithms/stepsize-policy"}, {"bidirectional": false, "bodyOnly": false, "externalReference": false, "id": "edge-22", "indexLink": true, "origin": "frontmatter", "relation": "topic_page", "source": "sequential-decision-analytics:algorithms/index", "target": "sequential-decision-analytics:algorithms/gradient-descent"}, {"bidirectional": false, "bodyOnly": false, "externalReference": false, "id": "edge-23", "indexLink": true, "origin": "frontmatter", "relation": "topic_page", "source": "sequential-decision-analytics:algorithms/index", "target": "sequential-decision-analytics:algorithms/backpropagation"}, {"bidirectional": true, "bodyOnly": false, "externalReference": false, "id": "edge-24", "indexLink": false, "origin": "frontmatter", "relation": "part_of, related_to", "source": "sequential-decision-analytics:algorithms/q-learning", "target": "sequential-decision-analytics:problem-classes/reinforcement-learning"}, {"bidirectional": true, "bodyOnly": false, "externalReference": false, "id": "edge-25", "indexLink": false, "origin": "frontmatter", "relation": "related_to", "source": "sequential-decision-analytics:algorithms/q-learning", "target": "sequential-decision-analytics:policy-classes/value-function-approximation"}, {"bidirectional": false, "bodyOnly": true, "externalReference": true, "id": "edge-26", "indexLink": false, "origin": "markdown_body", "relation": "wikipedia_reference", "source": "sequential-decision-analytics:algorithms/q-learning", "target": "sequential-decision-analytics:wikipedia/wiki_Q-learning"}, {"bidirectional": false, "bodyOnly": true, "externalReference": true, "id": "edge-27", "indexLink": false, "origin": "markdown_body", "relation": "wikipedia_reference", "source": "sequential-decision-analytics:algorithms/q-learning", "target": "sequential-decision-analytics:wikipedia/wiki_Reinforcement_learning"}, {"bidirectional": false, "bodyOnly": true, "externalReference": true, "id": "edge-28", "indexLink": false, "origin": "markdown_body", "relation": "torchrl_reference", "source": "sequential-decision-analytics:algorithms/q-learning", "target": "sequential-decision-analytics:torchrl/rl_stable_tutorials_coding_dqn.html"}, {"bidirectional": false, "bodyOnly": true, "externalReference": true, "id": "edge-29", "indexLink": false, "origin": "markdown_body", "relation": "torchrl_reference", "source": "sequential-decision-analytics:algorithms/q-learning", "target": "sequential-decision-analytics:torchrl/rl_stable_tutorials_dqn_with_rnn.html"}, {"bidirectional": false, "bodyOnly": true, "externalReference": true, "id": "edge-30", "indexLink": false, "origin": "markdown_body", "relation": "torchrl_reference", "source": "sequential-decision-analytics:algorithms/q-learning", "target": "sequential-decision-analytics:torchrl/rl_stable_tutorials_rb_tutorial.html"}, {"bidirectional": true, "bodyOnly": false, "externalReference": false, "id": "edge-31", "indexLink": false, "origin": "frontmatter", "relation": "depends_on, part_of", "source": "sequential-decision-analytics:algorithms/stepsize-policy", "target": "sequential-decision-analytics:algorithms/stochastic-gradient-method"}, {"bidirectional": true, "bodyOnly": false, "externalReference": false, "id": "edge-32", "indexLink": false, "origin": "frontmatter", "relation": "related_to", "source": "sequential-decision-analytics:algorithms/stepsize-policy", "target": "sequential-decision-analytics:problem-classes/derivative-based-stochastic-search"}, {"bidirectional": true, "bodyOnly": false, "externalReference": false, "id": "edge-33", "indexLink": false, "origin": "frontmatter", "relation": "related_to", "source": "sequential-decision-analytics:algorithms/stepsize-policy", "target": "sequential-decision-analytics:concepts/online-learning"}, {"bidirectional": false, "bodyOnly": true, "externalReference": true, "id": "edge-34", "indexLink": false, "origin": "markdown_body", "relation": "wikipedia_reference", "source": "sequential-decision-analytics:algorithms/stepsize-policy", "target": "sequential-decision-analytics:wikipedia/wiki_Learning_rate"}, {"bidirectional": false, "bodyOnly": true, "externalReference": true, "id": "edge-35", "indexLink": false, "origin": "markdown_body", "relation": "wikipedia_reference", "source": "sequential-decision-analytics:algorithms/stepsize-policy", "target": "sequential-decision-analytics:wikipedia/wiki_Stochastic_gradient_descent"}, {"bidirectional": false, "bodyOnly": true, "externalReference": true, "id": "edge-36", "indexLink": false, "origin": "markdown_body", "relation": "pytorch_reference", "source": "sequential-decision-analytics:algorithms/stepsize-policy", "target": "sequential-decision-analytics:pytorch/docs_stable_optim.html"}, {"bidirectional": true, "bodyOnly": false, "externalReference": false, "id": "edge-37", "indexLink": false, "origin": "frontmatter", "relation": "part_of, related_to", "source": "sequential-decision-analytics:algorithms/stochastic-gradient-method", "target": "sequential-decision-analytics:problem-classes/derivative-based-stochastic-search"}, {"bidirectional": false, "bodyOnly": true, "externalReference": true, "id": "edge-38", "indexLink": false, "origin": "markdown_body", "relation": "wikipedia_reference", "source": "sequential-decision-analytics:algorithms/stochastic-gradient-method", "target": "sequential-decision-analytics:wikipedia/wiki_Stochastic_gradient_descent"}, {"bidirectional": false, "bodyOnly": true, "externalReference": true, "id": "edge-39", "indexLink": false, "origin": "markdown_body", "relation": "pytorch_reference", "source": "sequential-decision-analytics:algorithms/stochastic-gradient-method", "target": "sequential-decision-analytics:pytorch/docs_stable_optim.html"}, {"bidirectional": true, "bodyOnly": false, "externalReference": false, "id": "edge-40", "indexLink": false, "origin": "frontmatter", "relation": "related_to", "source": "sequential-decision-analytics:algorithms/temporal-difference-learning", "target": "sequential-decision-analytics:policy-classes/value-function-approximation"}, {"bidirectional": true, "bodyOnly": false, "externalReference": false, "id": "edge-41", "indexLink": false, "origin": "frontmatter", "relation": "related_to", "source": "sequential-decision-analytics:algorithms/temporal-difference-learning", "target": "sequential-decision-analytics:problem-classes/reinforcement-learning"}, {"bidirectional": false, "bodyOnly": true, "externalReference": true, "id": "edge-42", "indexLink": false, "origin": "markdown_body", "relation": "wikipedia_reference", "source": "sequential-decision-analytics:algorithms/temporal-difference-learning", "target": "sequential-decision-analytics:wikipedia/wiki_Temporal_difference_learning"}, {"bidirectional": false, "bodyOnly": true, "externalReference": true, "id": "edge-43", "indexLink": false, "origin": "markdown_body", "relation": "torchrl_reference", "source": "sequential-decision-analytics:algorithms/temporal-difference-learning", "target": "sequential-decision-analytics:torchrl/rl_stable_tutorials_coding_dqn.html"}, {"bidirectional": false, "bodyOnly": false, "externalReference": false, "id": "edge-44", "indexLink": true, "origin": "frontmatter", "relation": "part_of", "source": "sequential-decision-analytics:applications/energy-storage", "target": "sequential-decision-analytics:index"}, {"bidirectional": false, "bodyOnly": false, "externalReference": false, "id": "edge-45", "indexLink": false, "origin": "frontmatter", "relation": "related_to", "source": "sequential-decision-analytics:applications/energy-storage", "target": "sequential-decision-analytics:policy-classes/policy-function-approximation"}, {"bidirectional": false, "bodyOnly": false, "externalReference": false, "id": "edge-46", "indexLink": false, "origin": "frontmatter", "relation": "related_to", "source": "sequential-decision-analytics:applications/energy-storage", "target": "sequential-decision-analytics:policy-classes/value-function-approximation"}, {"bidirectional": false, "bodyOnly": false, "externalReference": false, "id": "edge-47", "indexLink": false, "origin": "frontmatter", "relation": "related_to", "source": "sequential-decision-analytics:applications/energy-storage", "target": "sequential-decision-analytics:policy-classes/direct-lookahead-policy"}, {"bidirectional": false, "bodyOnly": true, "externalReference": true, "id": "edge-48", "indexLink": false, "origin": "markdown_body", "relation": "wikipedia_reference", "source": "sequential-decision-analytics:applications/energy-storage", "target": "sequential-decision-analytics:wikipedia/wiki_Energy_storage"}, {"bidirectional": false, "bodyOnly": false, "externalReference": false, "id": "edge-49", "indexLink": true, "origin": "frontmatter", "relation": "part_of", "source": "sequential-decision-analytics:applications/fleet-management", "target": "sequential-decision-analytics:index"}, {"bidirectional": false, "bodyOnly": false, "externalReference": false, "id": "edge-50", "indexLink": false, "origin": "frontmatter", "relation": "related_to", "source": "sequential-decision-analytics:applications/fleet-management", "target": "sequential-decision-analytics:policy-classes/cost-function-approximation"}, {"bidirectional": false, "bodyOnly": false, "externalReference": false, "id": "edge-51", "indexLink": false, "origin": "frontmatter", "relation": "related_to", "source": "sequential-decision-analytics:applications/fleet-management", "target": "sequential-decision-analytics:policy-classes/direct-lookahead-policy"}, {"bidirectional": false, "bodyOnly": false, "externalReference": false, "id": "edge-52", "indexLink": false, "origin": "frontmatter", "relation": "related_to", "source": "sequential-decision-analytics:applications/fleet-management", "target": "sequential-decision-analytics:problem-classes/stochastic-search"}, {"bidirectional": false, "bodyOnly": true, "externalReference": true, "id": "edge-53", "indexLink": false, "origin": "markdown_body", "relation": "wikipedia_reference", "source": "sequential-decision-analytics:applications/fleet-management", "target": "sequential-decision-analytics:wikipedia/wiki_Fleet_management"}, {"bidirectional": false, "bodyOnly": false, "externalReference": false, "id": "edge-54", "indexLink": true, "origin": "frontmatter", "relation": "topic_page", "source": "sequential-decision-analytics:applications/index", "target": "sequential-decision-analytics:applications/inventory-control"}, {"bidirectional": false, "bodyOnly": false, "externalReference": false, "id": "edge-55", "indexLink": true, "origin": "frontmatter", "relation": "topic_page", "source": "sequential-decision-analytics:applications/index", "target": "sequential-decision-analytics:applications/energy-storage"}, {"bidirectional": false, "bodyOnly": false, "externalReference": false, "id": "edge-56", "indexLink": true, "origin": "frontmatter", "relation": "topic_page", "source": "sequential-decision-analytics:applications/index", "target": "sequential-decision-analytics:applications/fleet-management"}, {"bidirectional": false, "bodyOnly": false, "externalReference": false, "id": "edge-57", "indexLink": true, "origin": "frontmatter", "relation": "topic_page", "source": "sequential-decision-analytics:applications/index", "target": "sequential-decision-analytics:applications/medical-decision-making"}, {"bidirectional": true, "bodyOnly": false, "externalReference": false, "id": "edge-58", "indexLink": true, "origin": "frontmatter, markdown_body", "relation": "body_link, part_of", "source": "sequential-decision-analytics:applications/inventory-control", "target": "sequential-decision-analytics:index"}, {"bidirectional": false, "bodyOnly": false, "externalReference": false, "id": "edge-59", "indexLink": false, "origin": "frontmatter", "relation": "related_to", "source": "sequential-decision-analytics:applications/inventory-control", "target": "sequential-decision-analytics:model-elements/state-variable"}, {"bidirectional": false, "bodyOnly": false, "externalReference": false, "id": "edge-60", "indexLink": false, "origin": "frontmatter", "relation": "related_to", "source": "sequential-decision-analytics:applications/inventory-control", "target": "sequential-decision-analytics:model-elements/decision-variable"}, {"bidirectional": false, "bodyOnly": false, "externalReference": false, "id": "edge-61", "indexLink": false, "origin": "frontmatter", "relation": "related_to", "source": "sequential-decision-analytics:applications/inventory-control", "target": "sequential-decision-analytics:concepts/uncertainty-modeling"}, {"bidirectional": false, "bodyOnly": true, "externalReference": true, "id": "edge-62", "indexLink": false, "origin": "markdown_body", "relation": "wikipedia_reference", "source": "sequential-decision-analytics:applications/inventory-control", "target": "sequential-decision-analytics:wikipedia/wiki_Inventory_control"}, {"bidirectional": false, "bodyOnly": false, "externalReference": false, "id": "edge-63", "indexLink": true, "origin": "frontmatter", "relation": "part_of", "source": "sequential-decision-analytics:applications/medical-decision-making", "target": "sequential-decision-analytics:index"}, {"bidirectional": false, "bodyOnly": false, "externalReference": false, "id": "edge-64", "indexLink": false, "origin": "frontmatter", "relation": "related_to", "source": "sequential-decision-analytics:applications/medical-decision-making", "target": "sequential-decision-analytics:model-elements/belief-state"}, {"bidirectional": false, "bodyOnly": false, "externalReference": false, "id": "edge-65", "indexLink": false, "origin": "frontmatter", "relation": "related_to", "source": "sequential-decision-analytics:applications/medical-decision-making", "target": "sequential-decision-analytics:problem-classes/multiarmed-bandit-problem"}, {"bidirectional": false, "bodyOnly": false, "externalReference": false, "id": "edge-66", "indexLink": false, "origin": "frontmatter", "relation": "related_to", "source": "sequential-decision-analytics:applications/medical-decision-making", "target": "sequential-decision-analytics:concepts/online-learning"}, {"bidirectional": false, "bodyOnly": true, "externalReference": true, "id": "edge-67", "indexLink": false, "origin": "markdown_body", "relation": "wikipedia_reference", "source": "sequential-decision-analytics:applications/medical-decision-making", "target": "sequential-decision-analytics:wikipedia/wiki_Medical_decision_making"}, {"bidirectional": false, "bodyOnly": false, "externalReference": false, "id": "edge-68", "indexLink": false, "origin": "frontmatter", "relation": "related_to", "source": "sequential-decision-analytics:concepts/chain-rule", "target": "sequential-decision-analytics:algorithms/gradient-descent"}, {"bidirectional": false, "bodyOnly": true, "externalReference": true, "id": "edge-69", "indexLink": false, "origin": "markdown_body", "relation": "wikipedia_reference", "source": "sequential-decision-analytics:concepts/chain-rule", "target": "sequential-decision-analytics:wikipedia/wiki_Chain_rule"}, {"bidirectional": false, "bodyOnly": true, "externalReference": true, "id": "edge-70", "indexLink": false, "origin": "markdown_body", "relation": "wikipedia_reference", "source": "sequential-decision-analytics:concepts/chain-rule", "target": "sequential-decision-analytics:wikipedia/wiki_Backpropagation"}, {"bidirectional": false, "bodyOnly": true, "externalReference": true, "id": "edge-71", "indexLink": false, "origin": "markdown_body", "relation": "pytorch_reference", "source": "sequential-decision-analytics:concepts/chain-rule", "target": "sequential-decision-analytics:pytorch/docs_stable_autograd.html"}, {"bidirectional": false, "bodyOnly": false, "externalReference": false, "id": "edge-72", "indexLink": true, "origin": "frontmatter", "relation": "topic_page", "source": "sequential-decision-analytics:concepts/index", "target": "sequential-decision-analytics:concepts/uncertainty-modeling"}, {"bidirectional": false, "bodyOnly": false, "externalReference": false, "id": "edge-73", "indexLink": true, "origin": "frontmatter", "relation": "topic_page", "source": "sequential-decision-analytics:concepts/index", "target": "sequential-decision-analytics:concepts/monte-carlo-simulation"}, {"bidirectional": false, "bodyOnly": false, "externalReference": false, "id": "edge-74", "indexLink": true, "origin": "frontmatter", "relation": "topic_page", "source": "sequential-decision-analytics:concepts/index", "target": "sequential-decision-analytics:concepts/sampled-model"}, {"bidirectional": false, "bodyOnly": false, "externalReference": false, "id": "edge-75", "indexLink": true, "origin": "frontmatter", "relation": "topic_page", "source": "sequential-decision-analytics:concepts/index", "target": "sequential-decision-analytics:concepts/online-learning"}, {"bidirectional": false, "bodyOnly": false, "externalReference": false, "id": "edge-76", "indexLink": true, "origin": "frontmatter", "relation": "topic_page", "source": "sequential-decision-analytics:concepts/index", "target": "sequential-decision-analytics:concepts/knowledge-gradient"}, {"bidirectional": false, "bodyOnly": false, "externalReference": false, "id": "edge-77", "indexLink": true, "origin": "frontmatter", "relation": "topic_page", "source": "sequential-decision-analytics:concepts/index", "target": "sequential-decision-analytics:concepts/neural-network"}, {"bidirectional": false, "bodyOnly": false, "externalReference": false, "id": "edge-78", "indexLink": true, "origin": "frontmatter", "relation": "topic_page", "source": "sequential-decision-analytics:concepts/index", "target": "sequential-decision-analytics:concepts/loss-function"}, {"bidirectional": false, "bodyOnly": false, "externalReference": false, "id": "edge-79", "indexLink": true, "origin": "frontmatter", "relation": "topic_page", "source": "sequential-decision-analytics:concepts/index", "target": "sequential-decision-analytics:concepts/chain-rule"}, {"bidirectional": true, "bodyOnly": false, "externalReference": false, "id": "edge-80", "indexLink": false, "origin": "frontmatter", "relation": "part_of, related_to", "source": "sequential-decision-analytics:concepts/knowledge-gradient", "target": "sequential-decision-analytics:problem-classes/derivative-free-stochastic-search"}, {"bidirectional": true, "bodyOnly": false, "externalReference": false, "id": "edge-81", "indexLink": false, "origin": "frontmatter", "relation": "related_to", "source": "sequential-decision-analytics:concepts/knowledge-gradient", "target": "sequential-decision-analytics:problem-classes/multiarmed-bandit-problem"}, {"bidirectional": true, "bodyOnly": false, "externalReference": false, "id": "edge-82", "indexLink": false, "origin": "frontmatter", "relation": "related_to", "source": "sequential-decision-analytics:concepts/knowledge-gradient", "target": "sequential-decision-analytics:model-elements/belief-state"}, {"bidirectional": false, "bodyOnly": true, "externalReference": true, "id": "edge-83", "indexLink": false, "origin": "markdown_body", "relation": "wikipedia_reference", "source": "sequential-decision-analytics:concepts/knowledge-gradient", "target": "sequential-decision-analytics:wikipedia/wiki_Multi-armed_bandit"}, {"bidirectional": true, "bodyOnly": false, "externalReference": false, "id": "edge-84", "indexLink": false, "origin": "frontmatter", "relation": "depends_on, part_of", "source": "sequential-decision-analytics:concepts/loss-function", "target": "sequential-decision-analytics:concepts/neural-network"}, {"bidirectional": false, "bodyOnly": true, "externalReference": true, "id": "edge-85", "indexLink": false, "origin": "markdown_body", "relation": "wikipedia_reference", "source": "sequential-decision-analytics:concepts/loss-function", "target": "sequential-decision-analytics:wikipedia/wiki_Loss_function"}, {"bidirectional": false, "bodyOnly": true, "externalReference": true, "id": "edge-86", "indexLink": false, "origin": "markdown_body", "relation": "pytorch_reference", "source": "sequential-decision-analytics:concepts/loss-function", "target": "sequential-decision-analytics:pytorch/docs_stable_nn.html"}, {"bidirectional": false, "bodyOnly": true, "externalReference": true, "id": "edge-87", "indexLink": false, "origin": "markdown_body", "relation": "torchrl_reference", "source": "sequential-decision-analytics:concepts/loss-function", "target": "sequential-decision-analytics:torchrl/rl_stable_reference_objectives.html"}, {"bidirectional": true, "bodyOnly": false, "externalReference": false, "id": "edge-88", "indexLink": false, "origin": "frontmatter", "relation": "part_of, related_to", "source": "sequential-decision-analytics:concepts/monte-carlo-simulation", "target": "sequential-decision-analytics:concepts/uncertainty-modeling"}, {"bidirectional": true, "bodyOnly": false, "externalReference": false, "id": "edge-89", "indexLink": false, "origin": "frontmatter", "relation": "related_to", "source": "sequential-decision-analytics:concepts/monte-carlo-simulation", "target": "sequential-decision-analytics:concepts/sampled-model"}, {"bidirectional": false, "bodyOnly": false, "externalReference": false, "id": "edge-90", "indexLink": false, "origin": "frontmatter", "relation": "related_to", "source": "sequential-decision-analytics:concepts/monte-carlo-simulation", "target": "sequential-decision-analytics:policy-classes/policy-design"}, {"bidirectional": false, "bodyOnly": true, "externalReference": true, "id": "edge-91", "indexLink": false, "origin": "markdown_body", "relation": "wikipedia_reference", "source": "sequential-decision-analytics:concepts/monte-carlo-simulation", "target": "sequential-decision-analytics:wikipedia/wiki_Monte_Carlo_method"}, {"bidirectional": false, "bodyOnly": false, "externalReference": false, "id": "edge-92", "indexLink": false, "origin": "frontmatter", "relation": "related_to", "source": "sequential-decision-analytics:concepts/neural-network", "target": "sequential-decision-analytics:policy-classes/policy-function-approximation"}, {"bidirectional": false, "bodyOnly": true, "externalReference": true, "id": "edge-93", "indexLink": false, "origin": "markdown_body", "relation": "wikipedia_reference", "source": "sequential-decision-analytics:concepts/neural-network", "target": "sequential-decision-analytics:wikipedia/wiki_Artificial_neural_network"}, {"bidirectional": false, "bodyOnly": true, "externalReference": true, "id": "edge-94", "indexLink": false, "origin": "markdown_body", "relation": "pytorch_reference", "source": "sequential-decision-analytics:concepts/neural-network", "target": "sequential-decision-analytics:pytorch/docs_stable_nn.html"}, {"bidirectional": false, "bodyOnly": true, "externalReference": true, "id": "edge-95", "indexLink": false, "origin": "markdown_body", "relation": "torchrl_reference", "source": "sequential-decision-analytics:concepts/neural-network", "target": "sequential-decision-analytics:torchrl/rl_stable_reference_modules.html"}, {"bidirectional": false, "bodyOnly": false, "externalReference": false, "id": "edge-96", "indexLink": true, "origin": "frontmatter", "relation": "part_of", "source": "sequential-decision-analytics:concepts/online-learning", "target": "sequential-decision-analytics:index"}, {"bidirectional": true, "bodyOnly": false, "externalReference": false, "id": "edge-97", "indexLink": false, "origin": "frontmatter", "relation": "related_to", "source": "sequential-decision-analytics:concepts/online-learning", "target": "sequential-decision-analytics:model-elements/belief-state"}, {"bidirectional": true, "bodyOnly": false, "externalReference": false, "id": "edge-98", "indexLink": false, "origin": "frontmatter", "relation": "related_to", "source": "sequential-decision-analytics:concepts/online-learning", "target": "sequential-decision-analytics:problem-classes/derivative-free-stochastic-search"}, {"bidirectional": false, "bodyOnly": true, "externalReference": true, "id": "edge-99", "indexLink": false, "origin": "markdown_body", "relation": "wikipedia_reference", "source": "sequential-decision-analytics:concepts/online-learning", "target": "sequential-decision-analytics:wikipedia/wiki_Online_machine_learning"}, {"bidirectional": false, "bodyOnly": true, "externalReference": true, "id": "edge-100", "indexLink": false, "origin": "markdown_body", "relation": "torchrl_reference", "source": "sequential-decision-analytics:concepts/online-learning", "target": "sequential-decision-analytics:torchrl/rl_stable_reference_collectors.html"}, {"bidirectional": false, "bodyOnly": true, "externalReference": true, "id": "edge-101", "indexLink": false, "origin": "markdown_body", "relation": "torchrl_reference", "source": "sequential-decision-analytics:concepts/online-learning", "target": "sequential-decision-analytics:torchrl/rl_stable_reference_data.html"}, {"bidirectional": false, "bodyOnly": true, "externalReference": true, "id": "edge-102", "indexLink": false, "origin": "markdown_body", "relation": "torchrl_reference", "source": "sequential-decision-analytics:concepts/online-learning", "target": "sequential-decision-analytics:torchrl/rl_stable_tutorials_rb_tutorial.html"}, {"bidirectional": true, "bodyOnly": false, "externalReference": false, "id": "edge-103", "indexLink": false, "origin": "frontmatter", "relation": "related_to", "source": "sequential-decision-analytics:concepts/sampled-model", "target": "sequential-decision-analytics:problem-classes/stochastic-search"}, {"bidirectional": true, "bodyOnly": false, "externalReference": false, "id": "edge-104", "indexLink": false, "origin": "frontmatter", "relation": "related_to", "source": "sequential-decision-analytics:concepts/sampled-model", "target": "sequential-decision-analytics:concepts/uncertainty-modeling"}, {"bidirectional": false, "bodyOnly": true, "externalReference": true, "id": "edge-105", "indexLink": false, "origin": "markdown_body", "relation": "wikipedia_reference", "source": "sequential-decision-analytics:concepts/sampled-model", "target": "sequential-decision-analytics:wikipedia/wiki_Stochastic_programming"}, {"bidirectional": false, "bodyOnly": true, "externalReference": true, "id": "edge-106", "indexLink": false, "origin": "markdown_body", "relation": "wikipedia_reference", "source": "sequential-decision-analytics:concepts/sampled-model", "target": "sequential-decision-analytics:wikipedia/wiki_Monte_Carlo_method"}, {"bidirectional": false, "bodyOnly": false, "externalReference": false, "id": "edge-107", "indexLink": false, "origin": "frontmatter", "relation": "part_of", "source": "sequential-decision-analytics:concepts/uncertainty-modeling", "target": "sequential-decision-analytics:frameworks/universal-modeling-framework"}, {"bidirectional": true, "bodyOnly": false, "externalReference": false, "id": "edge-108", "indexLink": false, "origin": "frontmatter", "relation": "related_to", "source": "sequential-decision-analytics:concepts/uncertainty-modeling", "target": "sequential-decision-analytics:model-elements/exogenous-information"}, {"bidirectional": false, "bodyOnly": true, "externalReference": true, "id": "edge-109", "indexLink": false, "origin": "markdown_body", "relation": "wikipedia_reference", "source": "sequential-decision-analytics:concepts/uncertainty-modeling", "target": "sequential-decision-analytics:wikipedia/wiki_Uncertainty_quantification"}, {"bidirectional": false, "bodyOnly": false, "externalReference": false, "id": "edge-110", "indexLink": true, "origin": "frontmatter", "relation": "topic_page", "source": "sequential-decision-analytics:frameworks/index", "target": "sequential-decision-analytics:frameworks/universal-modeling-framework"}, {"bidirectional": false, "bodyOnly": false, "externalReference": false, "id": "edge-111", "indexLink": true, "origin": "frontmatter", "relation": "topic_page", "source": "sequential-decision-analytics:frameworks/index", "target": "sequential-decision-analytics:frameworks/model-first-then-solve"}, {"bidirectional": true, "bodyOnly": false, "externalReference": false, "id": "edge-112", "indexLink": false, "origin": "frontmatter", "relation": "related_to", "source": "sequential-decision-analytics:frameworks/model-first-then-solve", "target": "sequential-decision-analytics:frameworks/universal-modeling-framework"}, {"bidirectional": true, "bodyOnly": false, "externalReference": false, "id": "edge-113", "indexLink": false, "origin": "frontmatter", "relation": "related_to", "source": "sequential-decision-analytics:frameworks/model-first-then-solve", "target": "sequential-decision-analytics:policy-classes/policy-design"}, {"bidirectional": false, "bodyOnly": false, "externalReference": false, "id": "edge-114", "indexLink": false, "origin": "frontmatter", "relation": "related_to", "source": "sequential-decision-analytics:frameworks/model-first-then-solve", "target": "sequential-decision-analytics:model-elements/policy"}, {"bidirectional": false, "bodyOnly": false, "externalReference": false, "id": "edge-115", "indexLink": true, "origin": "frontmatter", "relation": "part_of", "source": "sequential-decision-analytics:frameworks/universal-modeling-framework", "target": "sequential-decision-analytics:index"}, {"bidirectional": true, "bodyOnly": false, "externalReference": false, "id": "edge-116", "indexLink": false, "origin": "frontmatter", "relation": "depends_on, part_of", "source": "sequential-decision-analytics:frameworks/universal-modeling-framework", "target": "sequential-decision-analytics:model-elements/state-variable"}, {"bidirectional": true, "bodyOnly": false, "externalReference": false, "id": "edge-117", "indexLink": false, "origin": "frontmatter", "relation": "depends_on, part_of", "source": "sequential-decision-analytics:frameworks/universal-modeling-framework", "target": "sequential-decision-analytics:model-elements/decision-variable"}, {"bidirectional": true, "bodyOnly": false, "externalReference": false, "id": "edge-118", "indexLink": false, "origin": "frontmatter", "relation": "depends_on, part_of", "source": "sequential-decision-analytics:frameworks/universal-modeling-framework", "target": "sequential-decision-analytics:model-elements/exogenous-information"}, {"bidirectional": true, "bodyOnly": false, "externalReference": false, "id": "edge-119", "indexLink": false, "origin": "frontmatter", "relation": "depends_on, part_of", "source": "sequential-decision-analytics:frameworks/universal-modeling-framework", "target": "sequential-decision-analytics:model-elements/transition-function"}, {"bidirectional": true, "bodyOnly": false, "externalReference": false, "id": "edge-120", "indexLink": false, "origin": "frontmatter", "relation": "depends_on, part_of", "source": "sequential-decision-analytics:frameworks/universal-modeling-framework", "target": "sequential-decision-analytics:model-elements/objective-function"}, {"bidirectional": false, "bodyOnly": true, "externalReference": false, "id": "edge-121", "indexLink": false, "origin": "markdown_body", "relation": "body_link", "source": "sequential-decision-analytics:frameworks/universal-modeling-framework", "target": "sequential-decision-analytics:model-elements/sequential-decision-problem"}, {"bidirectional": true, "bodyOnly": false, "externalReference": false, "id": "edge-122", "indexLink": false, "origin": "frontmatter, markdown_body", "relation": "body_link, depends_on", "source": "sequential-decision-analytics:frameworks/universal-modeling-framework", "target": "sequential-decision-analytics:policy-classes/policy-design"}, {"bidirectional": false, "bodyOnly": false, "externalReference": false, "id": "edge-123", "indexLink": true, "origin": "frontmatter", "relation": "topic_index", "source": "sequential-decision-analytics:index", "target": "sequential-decision-analytics:frameworks/index"}, {"bidirectional": false, "bodyOnly": false, "externalReference": false, "id": "edge-124", "indexLink": true, "origin": "frontmatter", "relation": "topic_index", "source": "sequential-decision-analytics:index", "target": "sequential-decision-analytics:model-elements/index"}, {"bidirectional": false, "bodyOnly": false, "externalReference": false, "id": "edge-125", "indexLink": true, "origin": "frontmatter", "relation": "topic_index", "source": "sequential-decision-analytics:index", "target": "sequential-decision-analytics:applications/index"}, {"bidirectional": false, "bodyOnly": false, "externalReference": false, "id": "edge-126", "indexLink": true, "origin": "frontmatter", "relation": "topic_index", "source": "sequential-decision-analytics:index", "target": "sequential-decision-analytics:concepts/index"}, {"bidirectional": false, "bodyOnly": false, "externalReference": false, "id": "edge-127", "indexLink": true, "origin": "frontmatter", "relation": "topic_index", "source": "sequential-decision-analytics:index", "target": "sequential-decision-analytics:policy-classes/index"}, {"bidirectional": false, "bodyOnly": false, "externalReference": false, "id": "edge-128", "indexLink": true, "origin": "frontmatter", "relation": "topic_index", "source": "sequential-decision-analytics:index", "target": "sequential-decision-analytics:problem-classes/index"}, {"bidirectional": false, "bodyOnly": false, "externalReference": false, "id": "edge-129", "indexLink": true, "origin": "frontmatter", "relation": "topic_index", "source": "sequential-decision-analytics:index", "target": "sequential-decision-analytics:algorithms/index"}, {"bidirectional": false, "bodyOnly": true, "externalReference": false, "id": "edge-130", "indexLink": true, "origin": "markdown_body", "relation": "body_link", "source": "sequential-decision-analytics:index", "target": "sequential-decision-analytics:frameworks/model-first-then-solve"}, {"bidirectional": true, "bodyOnly": false, "externalReference": false, "id": "edge-131", "indexLink": true, "origin": "frontmatter, markdown_body", "relation": "body_link, part_of", "source": "sequential-decision-analytics:index", "target": "sequential-decision-analytics:model-elements/sequential-decision-problem"}, {"bidirectional": false, "bodyOnly": true, "externalReference": false, "id": "edge-132", "indexLink": true, "origin": "markdown_body", "relation": "body_link", "source": "sequential-decision-analytics:index", "target": "sequential-decision-analytics:model-elements/policy"}, {"bidirectional": false, "bodyOnly": true, "externalReference": false, "id": "edge-133", "indexLink": true, "origin": "markdown_body", "relation": "body_link", "source": "sequential-decision-analytics:index", "target": "sequential-decision-analytics:model-elements/state-variable"}, {"bidirectional": false, "bodyOnly": true, "externalReference": false, "id": "edge-134", "indexLink": true, "origin": "markdown_body", "relation": "body_link", "source": "sequential-decision-analytics:index", "target": "sequential-decision-analytics:model-elements/decision-variable"}, {"bidirectional": false, "bodyOnly": true, "externalReference": false, "id": "edge-135", "indexLink": true, "origin": "markdown_body", "relation": "body_link", "source": "sequential-decision-analytics:index", "target": "sequential-decision-analytics:model-elements/exogenous-information"}, {"bidirectional": false, "bodyOnly": true, "externalReference": false, "id": "edge-136", "indexLink": true, "origin": "markdown_body", "relation": "body_link", "source": "sequential-decision-analytics:index", "target": "sequential-decision-analytics:model-elements/transition-function"}, {"bidirectional": false, "bodyOnly": true, "externalReference": false, "id": "edge-137", "indexLink": true, "origin": "markdown_body", "relation": "body_link", "source": "sequential-decision-analytics:index", "target": "sequential-decision-analytics:model-elements/objective-function"}, {"bidirectional": false, "bodyOnly": true, "externalReference": false, "id": "edge-138", "indexLink": true, "origin": "markdown_body", "relation": "body_link", "source": "sequential-decision-analytics:index", "target": "sequential-decision-analytics:policy-classes/policy-function-approximation"}, {"bidirectional": false, "bodyOnly": true, "externalReference": false, "id": "edge-139", "indexLink": true, "origin": "markdown_body", "relation": "body_link", "source": "sequential-decision-analytics:index", "target": "sequential-decision-analytics:policy-classes/cost-function-approximation"}, {"bidirectional": true, "bodyOnly": false, "externalReference": false, "id": "edge-140", "indexLink": true, "origin": "frontmatter, markdown_body", "relation": "body_link, part_of", "source": "sequential-decision-analytics:index", "target": "sequential-decision-analytics:problem-classes/stochastic-search"}, {"bidirectional": false, "bodyOnly": true, "externalReference": false, "id": "edge-141", "indexLink": true, "origin": "markdown_body", "relation": "body_link", "source": "sequential-decision-analytics:index", "target": "sequential-decision-analytics:policy-classes/value-function-approximation"}, {"bidirectional": false, "bodyOnly": true, "externalReference": false, "id": "edge-142", "indexLink": true, "origin": "markdown_body", "relation": "body_link", "source": "sequential-decision-analytics:index", "target": "sequential-decision-analytics:algorithms/q-learning"}, {"bidirectional": false, "bodyOnly": true, "externalReference": false, "id": "edge-143", "indexLink": true, "origin": "markdown_body", "relation": "body_link", "source": "sequential-decision-analytics:index", "target": "sequential-decision-analytics:algorithms/temporal-difference-learning"}, {"bidirectional": false, "bodyOnly": true, "externalReference": false, "id": "edge-144", "indexLink": true, "origin": "markdown_body", "relation": "body_link", "source": "sequential-decision-analytics:index", "target": "sequential-decision-analytics:policy-classes/direct-lookahead-policy"}, {"bidirectional": false, "bodyOnly": true, "externalReference": false, "id": "edge-145", "indexLink": true, "origin": "markdown_body", "relation": "body_link", "source": "sequential-decision-analytics:index", "target": "sequential-decision-analytics:policy-classes/model-predictive-control"}, {"bidirectional": false, "bodyOnly": true, "externalReference": false, "id": "edge-146", "indexLink": true, "origin": "markdown_body", "relation": "body_link", "source": "sequential-decision-analytics:index", "target": "sequential-decision-analytics:problem-classes/stochastic-programming"}, {"bidirectional": false, "bodyOnly": true, "externalReference": false, "id": "edge-147", "indexLink": true, "origin": "markdown_body", "relation": "body_link", "source": "sequential-decision-analytics:index", "target": "sequential-decision-analytics:concepts/sampled-model"}, {"bidirectional": false, "bodyOnly": true, "externalReference": false, "id": "edge-148", "indexLink": true, "origin": "markdown_body", "relation": "body_link", "source": "sequential-decision-analytics:index", "target": "sequential-decision-analytics:concepts/monte-carlo-simulation"}, {"bidirectional": true, "bodyOnly": false, "externalReference": false, "id": "edge-149", "indexLink": false, "origin": "frontmatter", "relation": "part_of, related_to", "source": "sequential-decision-analytics:model-elements/belief-state", "target": "sequential-decision-analytics:model-elements/state-variable"}, {"bidirectional": false, "bodyOnly": false, "externalReference": false, "id": "edge-150", "indexLink": false, "origin": "frontmatter", "relation": "related_to", "source": "sequential-decision-analytics:model-elements/belief-state", "target": "sequential-decision-analytics:concepts/uncertainty-modeling"}, {"bidirectional": false, "bodyOnly": true, "externalReference": true, "id": "edge-151", "indexLink": false, "origin": "markdown_body", "relation": "wikipedia_reference", "source": "sequential-decision-analytics:model-elements/belief-state", "target": "sequential-decision-analytics:wikipedia/wiki_Partially_observable_Markov_decision_process"}, {"bidirectional": false, "bodyOnly": true, "externalReference": true, "id": "edge-152", "indexLink": false, "origin": "markdown_body", "relation": "wikipedia_reference", "source": "sequential-decision-analytics:model-elements/belief-state", "target": "sequential-decision-analytics:wikipedia/wiki_Bayesian_inference"}, {"bidirectional": true, "bodyOnly": false, "externalReference": false, "id": "edge-153", "indexLink": false, "origin": "frontmatter", "relation": "depends_on, related_to", "source": "sequential-decision-analytics:model-elements/decision-variable", "target": "sequential-decision-analytics:model-elements/policy"}, {"bidirectional": false, "bodyOnly": false, "externalReference": false, "id": "edge-154", "indexLink": false, "origin": "frontmatter", "relation": "related_to", "source": "sequential-decision-analytics:model-elements/decision-variable", "target": "sequential-decision-analytics:policy-classes/cost-function-approximation"}, {"bidirectional": false, "bodyOnly": true, "externalReference": true, "id": "edge-155", "indexLink": false, "origin": "markdown_body", "relation": "wikipedia_reference", "source": "sequential-decision-analytics:model-elements/decision-variable", "target": "sequential-decision-analytics:wikipedia/wiki_Mathematical_optimization"}, {"bidirectional": false, "bodyOnly": true, "externalReference": true, "id": "edge-156", "indexLink": false, "origin": "markdown_body", "relation": "gymnasium_reference", "source": "sequential-decision-analytics:model-elements/decision-variable", "target": "sequential-decision-analytics:gymnasium/api_env"}, {"bidirectional": true, "bodyOnly": false, "externalReference": false, "id": "edge-157", "indexLink": false, "origin": "frontmatter, markdown_body", "relation": "body_link, depends_on", "source": "sequential-decision-analytics:model-elements/decision-variable", "target": "sequential-decision-analytics:model-elements/sequential-decision-problem"}, {"bidirectional": true, "bodyOnly": false, "externalReference": false, "id": "edge-158", "indexLink": false, "origin": "frontmatter", "relation": "depends_on, related_to", "source": "sequential-decision-analytics:model-elements/exogenous-information", "target": "sequential-decision-analytics:model-elements/transition-function"}, {"bidirectional": false, "bodyOnly": true, "externalReference": true, "id": "edge-159", "indexLink": false, "origin": "markdown_body", "relation": "gymnasium_reference", "source": "sequential-decision-analytics:model-elements/exogenous-information", "target": "sequential-decision-analytics:gymnasium/api_env"}, {"bidirectional": true, "bodyOnly": false, "externalReference": false, "id": "edge-160", "indexLink": false, "origin": "frontmatter, markdown_body", "relation": "body_link, depends_on", "source": "sequential-decision-analytics:model-elements/exogenous-information", "target": "sequential-decision-analytics:model-elements/sequential-decision-problem"}, {"bidirectional": false, "bodyOnly": false, "externalReference": false, "id": "edge-161", "indexLink": true, "origin": "frontmatter", "relation": "topic_page", "source": "sequential-decision-analytics:model-elements/index", "target": "sequential-decision-analytics:model-elements/sequential-decision-problem"}, {"bidirectional": false, "bodyOnly": false, "externalReference": false, "id": "edge-162", "indexLink": true, "origin": "frontmatter", "relation": "topic_page", "source": "sequential-decision-analytics:model-elements/index", "target": "sequential-decision-analytics:model-elements/state-variable"}, {"bidirectional": false, "bodyOnly": false, "externalReference": false, "id": "edge-163", "indexLink": true, "origin": "frontmatter", "relation": "topic_page", "source": "sequential-decision-analytics:model-elements/index", "target": "sequential-decision-analytics:model-elements/decision-variable"}, {"bidirectional": false, "bodyOnly": false, "externalReference": false, "id": "edge-164", "indexLink": true, "origin": "frontmatter", "relation": "topic_page", "source": "sequential-decision-analytics:model-elements/index", "target": "sequential-decision-analytics:model-elements/exogenous-information"}, {"bidirectional": false, "bodyOnly": false, "externalReference": false, "id": "edge-165", "indexLink": true, "origin": "frontmatter", "relation": "topic_page", "source": "sequential-decision-analytics:model-elements/index", "target": "sequential-decision-analytics:model-elements/transition-function"}, {"bidirectional": false, "bodyOnly": false, "externalReference": false, "id": "edge-166", "indexLink": true, "origin": "frontmatter", "relation": "topic_page", "source": "sequential-decision-analytics:model-elements/index", "target": "sequential-decision-analytics:model-elements/objective-function"}, {"bidirectional": false, "bodyOnly": false, "externalReference": false, "id": "edge-167", "indexLink": true, "origin": "frontmatter", "relation": "topic_page", "source": "sequential-decision-analytics:model-elements/index", "target": "sequential-decision-analytics:model-elements/policy"}, {"bidirectional": false, "bodyOnly": false, "externalReference": false, "id": "edge-168", "indexLink": true, "origin": "frontmatter", "relation": "topic_page", "source": "sequential-decision-analytics:model-elements/index", "target": "sequential-decision-analytics:model-elements/belief-state"}, {"bidirectional": false, "bodyOnly": false, "externalReference": false, "id": "edge-169", "indexLink": false, "origin": "frontmatter", "relation": "related_to", "source": "sequential-decision-analytics:model-elements/objective-function", "target": "sequential-decision-analytics:model-elements/policy"}, {"bidirectional": false, "bodyOnly": false, "externalReference": false, "id": "edge-170", "indexLink": false, "origin": "frontmatter", "relation": "related_to", "source": "sequential-decision-analytics:model-elements/objective-function", "target": "sequential-decision-analytics:policy-classes/policy-design"}, {"bidirectional": false, "bodyOnly": true, "externalReference": true, "id": "edge-171", "indexLink": false, "origin": "markdown_body", "relation": "wikipedia_reference", "source": "sequential-decision-analytics:model-elements/objective-function", "target": "sequential-decision-analytics:wikipedia/wiki_Objective_function"}, {"bidirectional": true, "bodyOnly": false, "externalReference": false, "id": "edge-172", "indexLink": false, "origin": "frontmatter, markdown_body", "relation": "body_link, depends_on", "source": "sequential-decision-analytics:model-elements/objective-function", "target": "sequential-decision-analytics:model-elements/sequential-decision-problem"}, {"bidirectional": false, "bodyOnly": false, "externalReference": false, "id": "edge-173", "indexLink": false, "origin": "frontmatter", "relation": "part_of", "source": "sequential-decision-analytics:model-elements/policy", "target": "sequential-decision-analytics:frameworks/universal-modeling-framework"}, {"bidirectional": false, "bodyOnly": false, "externalReference": false, "id": "edge-174", "indexLink": false, "origin": "frontmatter", "relation": "depends_on", "source": "sequential-decision-analytics:model-elements/policy", "target": "sequential-decision-analytics:model-elements/state-variable"}, {"bidirectional": true, "bodyOnly": false, "externalReference": false, "id": "edge-175", "indexLink": false, "origin": "frontmatter", "relation": "related_to", "source": "sequential-decision-analytics:model-elements/policy", "target": "sequential-decision-analytics:policy-classes/policy-design"}, {"bidirectional": true, "bodyOnly": false, "externalReference": false, "id": "edge-176", "indexLink": false, "origin": "frontmatter", "relation": "part_of, related_to", "source": "sequential-decision-analytics:model-elements/policy", "target": "sequential-decision-analytics:policy-classes/policy-function-approximation"}, {"bidirectional": true, "bodyOnly": false, "externalReference": false, "id": "edge-177", "indexLink": false, "origin": "frontmatter", "relation": "part_of, related_to", "source": "sequential-decision-analytics:model-elements/policy", "target": "sequential-decision-analytics:policy-classes/cost-function-approximation"}, {"bidirectional": true, "bodyOnly": false, "externalReference": false, "id": "edge-178", "indexLink": false, "origin": "frontmatter", "relation": "part_of, related_to", "source": "sequential-decision-analytics:model-elements/policy", "target": "sequential-decision-analytics:policy-classes/value-function-approximation"}, {"bidirectional": true, "bodyOnly": false, "externalReference": false, "id": "edge-179", "indexLink": false, "origin": "frontmatter", "relation": "part_of, related_to", "source": "sequential-decision-analytics:model-elements/policy", "target": "sequential-decision-analytics:policy-classes/direct-lookahead-policy"}, {"bidirectional": false, "bodyOnly": true, "externalReference": true, "id": "edge-180", "indexLink": false, "origin": "markdown_body", "relation": "wikipedia_reference", "source": "sequential-decision-analytics:model-elements/policy", "target": "sequential-decision-analytics:wikipedia/wiki_Policy_gradient_method"}, {"bidirectional": false, "bodyOnly": true, "externalReference": true, "id": "edge-181", "indexLink": false, "origin": "markdown_body", "relation": "torchrl_reference", "source": "sequential-decision-analytics:model-elements/policy", "target": "sequential-decision-analytics:torchrl/rl_stable_reference_modules.html"}, {"bidirectional": true, "bodyOnly": false, "externalReference": false, "id": "edge-182", "indexLink": false, "origin": "frontmatter, markdown_body", "relation": "body_link, depends_on", "source": "sequential-decision-analytics:model-elements/sequential-decision-problem", "target": "sequential-decision-analytics:model-elements/state-variable"}, {"bidirectional": false, "bodyOnly": false, "externalReference": false, "id": "edge-183", "indexLink": false, "origin": "frontmatter", "relation": "depends_on", "source": "sequential-decision-analytics:model-elements/sequential-decision-problem", "target": "sequential-decision-analytics:model-elements/transition-function"}, {"bidirectional": false, "bodyOnly": false, "externalReference": false, "id": "edge-184", "indexLink": false, "origin": "frontmatter", "relation": "depends_on", "source": "sequential-decision-analytics:model-elements/sequential-decision-problem", "target": "sequential-decision-analytics:model-elements/policy"}, {"bidirectional": false, "bodyOnly": true, "externalReference": true, "id": "edge-185", "indexLink": false, "origin": "markdown_body", "relation": "wikipedia_reference", "source": "sequential-decision-analytics:model-elements/sequential-decision-problem", "target": "sequential-decision-analytics:wikipedia/wiki_Markov_decision_process"}, {"bidirectional": false, "bodyOnly": true, "externalReference": true, "id": "edge-186", "indexLink": false, "origin": "markdown_body", "relation": "wikipedia_reference", "source": "sequential-decision-analytics:model-elements/sequential-decision-problem", "target": "sequential-decision-analytics:wikipedia/wiki_Stochastic_optimization"}, {"bidirectional": false, "bodyOnly": true, "externalReference": true, "id": "edge-187", "indexLink": false, "origin": "markdown_body", "relation": "gymnasium_reference", "source": "sequential-decision-analytics:model-elements/sequential-decision-problem", "target": "sequential-decision-analytics:gymnasium/api_env"}, {"bidirectional": true, "bodyOnly": false, "externalReference": false, "id": "edge-188", "indexLink": false, "origin": "frontmatter", "relation": "depends_on, related_to", "source": "sequential-decision-analytics:model-elements/state-variable", "target": "sequential-decision-analytics:model-elements/transition-function"}, {"bidirectional": false, "bodyOnly": true, "externalReference": true, "id": "edge-189", "indexLink": false, "origin": "markdown_body", "relation": "wikipedia_reference", "source": "sequential-decision-analytics:model-elements/state-variable", "target": "sequential-decision-analytics:wikipedia/wiki_State_variable"}, {"bidirectional": false, "bodyOnly": true, "externalReference": true, "id": "edge-190", "indexLink": false, "origin": "markdown_body", "relation": "gymnasium_reference", "source": "sequential-decision-analytics:model-elements/state-variable", "target": "sequential-decision-analytics:gymnasium/api_env"}, {"bidirectional": false, "bodyOnly": false, "externalReference": false, "id": "edge-191", "indexLink": false, "origin": "frontmatter", "relation": "depends_on", "source": "sequential-decision-analytics:model-elements/transition-function", "target": "sequential-decision-analytics:model-elements/decision-variable"}, {"bidirectional": false, "bodyOnly": true, "externalReference": true, "id": "edge-192", "indexLink": false, "origin": "markdown_body", "relation": "wikipedia_reference", "source": "sequential-decision-analytics:model-elements/transition-function", "target": "sequential-decision-analytics:wikipedia/wiki_Markov_decision_process"}, {"bidirectional": false, "bodyOnly": true, "externalReference": true, "id": "edge-193", "indexLink": false, "origin": "markdown_body", "relation": "gymnasium_reference", "source": "sequential-decision-analytics:model-elements/transition-function", "target": "sequential-decision-analytics:gymnasium/api_env"}, {"bidirectional": false, "bodyOnly": true, "externalReference": true, "id": "edge-194", "indexLink": false, "origin": "markdown_body", "relation": "torchrl_reference", "source": "sequential-decision-analytics:model-elements/transition-function", "target": "sequential-decision-analytics:torchrl/rl_stable_reference_envs.html"}, {"bidirectional": false, "bodyOnly": false, "externalReference": false, "id": "edge-195", "indexLink": false, "origin": "frontmatter", "relation": "related_to", "source": "sequential-decision-analytics:policy-classes/cost-function-approximation", "target": "sequential-decision-analytics:policy-classes/policy-design"}, {"bidirectional": true, "bodyOnly": false, "externalReference": false, "id": "edge-196", "indexLink": false, "origin": "frontmatter", "relation": "related_to", "source": "sequential-decision-analytics:policy-classes/cost-function-approximation", "target": "sequential-decision-analytics:problem-classes/stochastic-programming"}, {"bidirectional": true, "bodyOnly": false, "externalReference": false, "id": "edge-197", "indexLink": false, "origin": "frontmatter", "relation": "related_to", "source": "sequential-decision-analytics:policy-classes/cost-function-approximation", "target": "sequential-decision-analytics:problem-classes/robust-optimization"}, {"bidirectional": false, "bodyOnly": true, "externalReference": true, "id": "edge-198", "indexLink": false, "origin": "markdown_body", "relation": "wikipedia_reference", "source": "sequential-decision-analytics:policy-classes/cost-function-approximation", "target": "sequential-decision-analytics:wikipedia/wiki_Mathematical_optimization"}, {"bidirectional": true, "bodyOnly": false, "externalReference": false, "id": "edge-199", "indexLink": false, "origin": "frontmatter", "relation": "part_of, related_to", "source": "sequential-decision-analytics:policy-classes/direct-lookahead-policy", "target": "sequential-decision-analytics:policy-classes/model-predictive-control"}, {"bidirectional": true, "bodyOnly": false, "externalReference": false, "id": "edge-200", "indexLink": false, "origin": "frontmatter", "relation": "part_of, related_to", "source": "sequential-decision-analytics:policy-classes/direct-lookahead-policy", "target": "sequential-decision-analytics:problem-classes/stochastic-programming"}, {"bidirectional": true, "bodyOnly": false, "externalReference": false, "id": "edge-201", "indexLink": false, "origin": "frontmatter", "relation": "part_of, related_to", "source": "sequential-decision-analytics:policy-classes/direct-lookahead-policy", "target": "sequential-decision-analytics:problem-classes/robust-optimization"}, {"bidirectional": false, "bodyOnly": true, "externalReference": true, "id": "edge-202", "indexLink": false, "origin": "markdown_body", "relation": "wikipedia_reference", "source": "sequential-decision-analytics:policy-classes/direct-lookahead-policy", "target": "sequential-decision-analytics:wikipedia/wiki_Model_predictive_control"}, {"bidirectional": false, "bodyOnly": true, "externalReference": true, "id": "edge-203", "indexLink": false, "origin": "markdown_body", "relation": "wikipedia_reference", "source": "sequential-decision-analytics:policy-classes/direct-lookahead-policy", "target": "sequential-decision-analytics:wikipedia/wiki_Stochastic_programming"}, {"bidirectional": false, "bodyOnly": false, "externalReference": false, "id": "edge-204", "indexLink": true, "origin": "frontmatter", "relation": "topic_page", "source": "sequential-decision-analytics:policy-classes/index", "target": "sequential-decision-analytics:policy-classes/policy-design"}, {"bidirectional": false, "bodyOnly": false, "externalReference": false, "id": "edge-205", "indexLink": true, "origin": "frontmatter", "relation": "topic_page", "source": "sequential-decision-analytics:policy-classes/index", "target": "sequential-decision-analytics:policy-classes/policy-function-approximation"}, {"bidirectional": false, "bodyOnly": false, "externalReference": false, "id": "edge-206", "indexLink": true, "origin": "frontmatter", "relation": "topic_page", "source": "sequential-decision-analytics:policy-classes/index", "target": "sequential-decision-analytics:policy-classes/cost-function-approximation"}, {"bidirectional": false, "bodyOnly": false, "externalReference": false, "id": "edge-207", "indexLink": true, "origin": "frontmatter", "relation": "topic_page", "source": "sequential-decision-analytics:policy-classes/index", "target": "sequential-decision-analytics:policy-classes/value-function-approximation"}, {"bidirectional": false, "bodyOnly": false, "externalReference": false, "id": "edge-208", "indexLink": true, "origin": "frontmatter", "relation": "topic_page", "source": "sequential-decision-analytics:policy-classes/index", "target": "sequential-decision-analytics:policy-classes/direct-lookahead-policy"}, {"bidirectional": false, "bodyOnly": false, "externalReference": false, "id": "edge-209", "indexLink": true, "origin": "frontmatter", "relation": "topic_page", "source": "sequential-decision-analytics:policy-classes/index", "target": "sequential-decision-analytics:policy-classes/model-predictive-control"}, {"bidirectional": false, "bodyOnly": false, "externalReference": false, "id": "edge-210", "indexLink": false, "origin": "frontmatter", "relation": "related_to", "source": "sequential-decision-analytics:policy-classes/model-predictive-control", "target": "sequential-decision-analytics:policy-classes/policy-design"}, {"bidirectional": false, "bodyOnly": false, "externalReference": false, "id": "edge-211", "indexLink": false, "origin": "frontmatter", "relation": "related_to", "source": "sequential-decision-analytics:policy-classes/model-predictive-control", "target": "sequential-decision-analytics:concepts/uncertainty-modeling"}, {"bidirectional": false, "bodyOnly": true, "externalReference": true, "id": "edge-212", "indexLink": false, "origin": "markdown_body", "relation": "wikipedia_reference", "source": "sequential-decision-analytics:policy-classes/model-predictive-control", "target": "sequential-decision-analytics:wikipedia/wiki_Model_predictive_control"}, {"bidirectional": false, "bodyOnly": false, "externalReference": false, "id": "edge-213", "indexLink": false, "origin": "frontmatter", "relation": "related_to", "source": "sequential-decision-analytics:policy-classes/policy-function-approximation", "target": "sequential-decision-analytics:policy-classes/policy-design"}, {"bidirectional": false, "bodyOnly": false, "externalReference": false, "id": "edge-214", "indexLink": false, "origin": "frontmatter", "relation": "related_to", "source": "sequential-decision-analytics:policy-classes/policy-function-approximation", "target": "sequential-decision-analytics:concepts/online-learning"}, {"bidirectional": false, "bodyOnly": true, "externalReference": true, "id": "edge-215", "indexLink": false, "origin": "markdown_body", "relation": "wikipedia_reference", "source": "sequential-decision-analytics:policy-classes/policy-function-approximation", "target": "sequential-decision-analytics:wikipedia/wiki_Policy_gradient_method"}, {"bidirectional": false, "bodyOnly": true, "externalReference": true, "id": "edge-216", "indexLink": false, "origin": "markdown_body", "relation": "pytorch_reference", "source": "sequential-decision-analytics:policy-classes/policy-function-approximation", "target": "sequential-decision-analytics:pytorch/docs_stable_nn.html"}, {"bidirectional": false, "bodyOnly": true, "externalReference": true, "id": "edge-217", "indexLink": false, "origin": "markdown_body", "relation": "pytorch_reference", "source": "sequential-decision-analytics:policy-classes/policy-function-approximation", "target": "sequential-decision-analytics:pytorch/docs_stable_optim.html"}, {"bidirectional": false, "bodyOnly": true, "externalReference": true, "id": "edge-218", "indexLink": false, "origin": "markdown_body", "relation": "torchrl_reference", "source": "sequential-decision-analytics:policy-classes/policy-function-approximation", "target": "sequential-decision-analytics:torchrl/rl_stable_reference_modules.html"}, {"bidirectional": false, "bodyOnly": true, "externalReference": true, "id": "edge-219", "indexLink": false, "origin": "markdown_body", "relation": "torchrl_reference", "source": "sequential-decision-analytics:policy-classes/policy-function-approximation", "target": "sequential-decision-analytics:torchrl/rl_stable_tutorials_coding_ppo.html"}, {"bidirectional": false, "bodyOnly": true, "externalReference": true, "id": "edge-220", "indexLink": false, "origin": "markdown_body", "relation": "wikipedia_reference", "source": "sequential-decision-analytics:policy-classes/value-function-approximation", "target": "sequential-decision-analytics:wikipedia/wiki_Dynamic_programming"}, {"bidirectional": false, "bodyOnly": true, "externalReference": true, "id": "edge-221", "indexLink": false, "origin": "markdown_body", "relation": "wikipedia_reference", "source": "sequential-decision-analytics:policy-classes/value-function-approximation", "target": "sequential-decision-analytics:wikipedia/wiki_Temporal_difference_learning"}, {"bidirectional": false, "bodyOnly": true, "externalReference": true, "id": "edge-222", "indexLink": false, "origin": "markdown_body", "relation": "torchrl_reference", "source": "sequential-decision-analytics:policy-classes/value-function-approximation", "target": "sequential-decision-analytics:torchrl/rl_stable_tutorials_coding_dqn.html"}, {"bidirectional": false, "bodyOnly": true, "externalReference": true, "id": "edge-223", "indexLink": false, "origin": "markdown_body", "relation": "torchrl_reference", "source": "sequential-decision-analytics:policy-classes/value-function-approximation", "target": "sequential-decision-analytics:torchrl/rl_stable_reference_objectives.html"}, {"bidirectional": true, "bodyOnly": false, "externalReference": false, "id": "edge-224", "indexLink": false, "origin": "frontmatter", "relation": "part_of, related_to", "source": "sequential-decision-analytics:problem-classes/derivative-based-stochastic-search", "target": "sequential-decision-analytics:problem-classes/stochastic-search"}, {"bidirectional": false, "bodyOnly": true, "externalReference": true, "id": "edge-225", "indexLink": false, "origin": "markdown_body", "relation": "wikipedia_reference", "source": "sequential-decision-analytics:problem-classes/derivative-based-stochastic-search", "target": "sequential-decision-analytics:wikipedia/wiki_Stochastic_gradient_descent"}, {"bidirectional": false, "bodyOnly": true, "externalReference": true, "id": "edge-226", "indexLink": false, "origin": "markdown_body", "relation": "wikipedia_reference", "source": "sequential-decision-analytics:problem-classes/derivative-based-stochastic-search", "target": "sequential-decision-analytics:wikipedia/wiki_Gradient_descent"}, {"bidirectional": false, "bodyOnly": true, "externalReference": true, "id": "edge-227", "indexLink": false, "origin": "markdown_body", "relation": "scipy_reference", "source": "sequential-decision-analytics:problem-classes/derivative-based-stochastic-search", "target": "sequential-decision-analytics:scipy/doc_scipy_reference_optimize.html"}, {"bidirectional": true, "bodyOnly": false, "externalReference": false, "id": "edge-228", "indexLink": false, "origin": "frontmatter", "relation": "part_of, related_to", "source": "sequential-decision-analytics:problem-classes/derivative-free-stochastic-search", "target": "sequential-decision-analytics:problem-classes/stochastic-search"}, {"bidirectional": true, "bodyOnly": false, "externalReference": false, "id": "edge-229", "indexLink": false, "origin": "frontmatter", "relation": "part_of, related_to", "source": "sequential-decision-analytics:problem-classes/derivative-free-stochastic-search", "target": "sequential-decision-analytics:problem-classes/multiarmed-bandit-problem"}, {"bidirectional": false, "bodyOnly": true, "externalReference": true, "id": "edge-230", "indexLink": false, "origin": "markdown_body", "relation": "wikipedia_reference", "source": "sequential-decision-analytics:problem-classes/derivative-free-stochastic-search", "target": "sequential-decision-analytics:wikipedia/wiki_Derivative-free_optimization"}, {"bidirectional": false, "bodyOnly": true, "externalReference": true, "id": "edge-231", "indexLink": false, "origin": "markdown_body", "relation": "wikipedia_reference", "source": "sequential-decision-analytics:problem-classes/derivative-free-stochastic-search", "target": "sequential-decision-analytics:wikipedia/wiki_Multi-armed_bandit"}, {"bidirectional": false, "bodyOnly": true, "externalReference": true, "id": "edge-232", "indexLink": false, "origin": "markdown_body", "relation": "scipy_reference", "source": "sequential-decision-analytics:problem-classes/derivative-free-stochastic-search", "target": "sequential-decision-analytics:scipy/doc_scipy_reference_optimize.html"}, {"bidirectional": false, "bodyOnly": false, "externalReference": false, "id": "edge-233", "indexLink": true, "origin": "frontmatter", "relation": "topic_page", "source": "sequential-decision-analytics:problem-classes/index", "target": "sequential-decision-analytics:problem-classes/reinforcement-learning"}, {"bidirectional": false, "bodyOnly": false, "externalReference": false, "id": "edge-234", "indexLink": true, "origin": "frontmatter", "relation": "topic_page", "source": "sequential-decision-analytics:problem-classes/index", "target": "sequential-decision-analytics:problem-classes/markov-decision-process"}, {"bidirectional": false, "bodyOnly": false, "externalReference": false, "id": "edge-235", "indexLink": true, "origin": "frontmatter", "relation": "topic_page", "source": "sequential-decision-analytics:problem-classes/index", "target": "sequential-decision-analytics:problem-classes/stochastic-search"}, {"bidirectional": false, "bodyOnly": false, "externalReference": false, "id": "edge-236", "indexLink": true, "origin": "frontmatter", "relation": "topic_page", "source": "sequential-decision-analytics:problem-classes/index", "target": "sequential-decision-analytics:problem-classes/derivative-based-stochastic-search"}, {"bidirectional": false, "bodyOnly": false, "externalReference": false, "id": "edge-237", "indexLink": true, "origin": "frontmatter", "relation": "topic_page", "source": "sequential-decision-analytics:problem-classes/index", "target": "sequential-decision-analytics:problem-classes/derivative-free-stochastic-search"}, {"bidirectional": false, "bodyOnly": false, "externalReference": false, "id": "edge-238", "indexLink": true, "origin": "frontmatter", "relation": "topic_page", "source": "sequential-decision-analytics:problem-classes/index", "target": "sequential-decision-analytics:problem-classes/stochastic-programming"}, {"bidirectional": false, "bodyOnly": false, "externalReference": false, "id": "edge-239", "indexLink": true, "origin": "frontmatter", "relation": "topic_page", "source": "sequential-decision-analytics:problem-classes/index", "target": "sequential-decision-analytics:problem-classes/robust-optimization"}, {"bidirectional": false, "bodyOnly": false, "externalReference": false, "id": "edge-240", "indexLink": true, "origin": "frontmatter", "relation": "topic_page", "source": "sequential-decision-analytics:problem-classes/index", "target": "sequential-decision-analytics:problem-classes/multiarmed-bandit-problem"}, {"bidirectional": false, "bodyOnly": false, "externalReference": false, "id": "edge-241", "indexLink": true, "origin": "frontmatter", "relation": "topic_page", "source": "sequential-decision-analytics:problem-classes/index", "target": "sequential-decision-analytics:problem-classes/multiagent-system"}, {"bidirectional": false, "bodyOnly": false, "externalReference": false, "id": "edge-242", "indexLink": true, "origin": "frontmatter", "relation": "part_of", "source": "sequential-decision-analytics:problem-classes/markov-decision-process", "target": "sequential-decision-analytics:index"}, {"bidirectional": true, "bodyOnly": false, "externalReference": false, "id": "edge-243", "indexLink": false, "origin": "frontmatter", "relation": "related_to", "source": "sequential-decision-analytics:problem-classes/markov-decision-process", "target": "sequential-decision-analytics:problem-classes/reinforcement-learning"}, {"bidirectional": false, "bodyOnly": false, "externalReference": false, "id": "edge-244", "indexLink": false, "origin": "frontmatter", "relation": "related_to", "source": "sequential-decision-analytics:problem-classes/markov-decision-process", "target": "sequential-decision-analytics:algorithms/approximate-dynamic-programming"}, {"bidirectional": false, "bodyOnly": false, "externalReference": false, "id": "edge-245", "indexLink": false, "origin": "frontmatter", "relation": "related_to", "source": "sequential-decision-analytics:problem-classes/markov-decision-process", "target": "sequential-decision-analytics:policy-classes/value-function-approximation"}, {"bidirectional": false, "bodyOnly": true, "externalReference": true, "id": "edge-246", "indexLink": false, "origin": "markdown_body", "relation": "wikipedia_reference", "source": "sequential-decision-analytics:problem-classes/markov-decision-process", "target": "sequential-decision-analytics:wikipedia/wiki_Markov_decision_process"}, {"bidirectional": false, "bodyOnly": true, "externalReference": true, "id": "edge-247", "indexLink": false, "origin": "markdown_body", "relation": "gymnasium_reference", "source": "sequential-decision-analytics:problem-classes/markov-decision-process", "target": "sequential-decision-analytics:gymnasium/api_env"}, {"bidirectional": false, "bodyOnly": true, "externalReference": true, "id": "edge-248", "indexLink": false, "origin": "markdown_body", "relation": "torchrl_reference", "source": "sequential-decision-analytics:problem-classes/markov-decision-process", "target": "sequential-decision-analytics:torchrl/rl_stable_reference_envs.html"}, {"bidirectional": false, "bodyOnly": false, "externalReference": false, "id": "edge-249", "indexLink": true, "origin": "frontmatter", "relation": "part_of", "source": "sequential-decision-analytics:problem-classes/multiagent-system", "target": "sequential-decision-analytics:index"}, {"bidirectional": false, "bodyOnly": false, "externalReference": false, "id": "edge-250", "indexLink": false, "origin": "frontmatter", "relation": "related_to", "source": "sequential-decision-analytics:problem-classes/multiagent-system", "target": "sequential-decision-analytics:model-elements/policy"}, {"bidirectional": false, "bodyOnly": false, "externalReference": false, "id": "edge-251", "indexLink": false, "origin": "frontmatter", "relation": "related_to", "source": "sequential-decision-analytics:problem-classes/multiagent-system", "target": "sequential-decision-analytics:concepts/uncertainty-modeling"}, {"bidirectional": false, "bodyOnly": true, "externalReference": true, "id": "edge-252", "indexLink": false, "origin": "markdown_body", "relation": "wikipedia_reference", "source": "sequential-decision-analytics:problem-classes/multiagent-system", "target": "sequential-decision-analytics:wikipedia/wiki_Multi-agent_system"}, {"bidirectional": false, "bodyOnly": true, "externalReference": true, "id": "edge-253", "indexLink": false, "origin": "markdown_body", "relation": "torchrl_reference", "source": "sequential-decision-analytics:problem-classes/multiagent-system", "target": "sequential-decision-analytics:torchrl/rl_stable_tutorials_multiagent_ppo.html"}, {"bidirectional": false, "bodyOnly": true, "externalReference": true, "id": "edge-254", "indexLink": false, "origin": "markdown_body", "relation": "torchrl_reference", "source": "sequential-decision-analytics:problem-classes/multiagent-system", "target": "sequential-decision-analytics:torchrl/rl_stable_tutorials_multiagent_competitive_ddpg.html"}, {"bidirectional": false, "bodyOnly": false, "externalReference": false, "id": "edge-255", "indexLink": false, "origin": "frontmatter", "relation": "related_to", "source": "sequential-decision-analytics:problem-classes/multiarmed-bandit-problem", "target": "sequential-decision-analytics:concepts/online-learning"}, {"bidirectional": false, "bodyOnly": true, "externalReference": true, "id": "edge-256", "indexLink": false, "origin": "markdown_body", "relation": "wikipedia_reference", "source": "sequential-decision-analytics:problem-classes/multiarmed-bandit-problem", "target": "sequential-decision-analytics:wikipedia/wiki_Multi-armed_bandit"}, {"bidirectional": false, "bodyOnly": false, "externalReference": false, "id": "edge-257", "indexLink": true, "origin": "frontmatter", "relation": "part_of", "source": "sequential-decision-analytics:problem-classes/reinforcement-learning", "target": "sequential-decision-analytics:index"}, {"bidirectional": false, "bodyOnly": true, "externalReference": true, "id": "edge-258", "indexLink": false, "origin": "markdown_body", "relation": "wikipedia_reference", "source": "sequential-decision-analytics:problem-classes/reinforcement-learning", "target": "sequential-decision-analytics:wikipedia/wiki_Reinforcement_learning"}, {"bidirectional": false, "bodyOnly": true, "externalReference": true, "id": "edge-259", "indexLink": false, "origin": "markdown_body", "relation": "gymnasium_reference", "source": "sequential-decision-analytics:problem-classes/reinforcement-learning", "target": "sequential-decision-analytics:gymnasium/api_env"}, {"bidirectional": false, "bodyOnly": true, "externalReference": true, "id": "edge-260", "indexLink": false, "origin": "markdown_body", "relation": "torchrl_reference", "source": "sequential-decision-analytics:problem-classes/reinforcement-learning", "target": "sequential-decision-analytics:torchrl/rl_stable_index.html"}, {"bidirectional": false, "bodyOnly": true, "externalReference": true, "id": "edge-261", "indexLink": false, "origin": "markdown_body", "relation": "torchrl_reference", "source": "sequential-decision-analytics:problem-classes/reinforcement-learning", "target": "sequential-decision-analytics:torchrl/rl_stable_tutorials_coding_ppo.html"}, {"bidirectional": false, "bodyOnly": true, "externalReference": true, "id": "edge-262", "indexLink": false, "origin": "markdown_body", "relation": "torchrl_reference", "source": "sequential-decision-analytics:problem-classes/reinforcement-learning", "target": "sequential-decision-analytics:torchrl/rl_stable_reference_collectors.html"}, {"bidirectional": false, "bodyOnly": false, "externalReference": false, "id": "edge-263", "indexLink": false, "origin": "frontmatter", "relation": "related_to", "source": "sequential-decision-analytics:problem-classes/robust-optimization", "target": "sequential-decision-analytics:concepts/uncertainty-modeling"}, {"bidirectional": false, "bodyOnly": true, "externalReference": true, "id": "edge-264", "indexLink": false, "origin": "markdown_body", "relation": "wikipedia_reference", "source": "sequential-decision-analytics:problem-classes/robust-optimization", "target": "sequential-decision-analytics:wikipedia/wiki_Robust_optimization"}, {"bidirectional": false, "bodyOnly": false, "externalReference": false, "id": "edge-265", "indexLink": false, "origin": "frontmatter", "relation": "related_to", "source": "sequential-decision-analytics:problem-classes/stochastic-programming", "target": "sequential-decision-analytics:concepts/sampled-model"}, {"bidirectional": false, "bodyOnly": true, "externalReference": true, "id": "edge-266", "indexLink": false, "origin": "markdown_body", "relation": "wikipedia_reference", "source": "sequential-decision-analytics:problem-classes/stochastic-programming", "target": "sequential-decision-analytics:wikipedia/wiki_Stochastic_programming"}, {"bidirectional": false, "bodyOnly": true, "externalReference": true, "id": "edge-267", "indexLink": false, "origin": "markdown_body", "relation": "wikipedia_reference", "source": "sequential-decision-analytics:problem-classes/stochastic-search", "target": "sequential-decision-analytics:wikipedia/wiki_Stochastic_optimization"}, {"bidirectional": false, "bodyOnly": true, "externalReference": true, "id": "edge-268", "indexLink": false, "origin": "markdown_body", "relation": "scipy_reference", "source": "sequential-decision-analytics:problem-classes/stochastic-search", "target": "sequential-decision-analytics:scipy/doc_scipy_reference_optimize.html"}], "nodes": [{"color": "#256f6c", "external": false, "externalKind": "", "icon": "", "id": "sequential-decision-analytics:algorithms/index", "namespace": "algorithms", "path": "algorithms/index.md", "summary": "Category index for concrete learning and optimization algorithms used inside sequential decision analytics policies.", "title": "Algorithms Index", "url": "algorithms/index.html"}, {"color": "#7a4e18", "external": false, "externalKind": "", "icon": "", "id": "sequential-decision-analytics:applications/index", "namespace": "applications", "path": "applications/index.md", "summary": "Category index for application domains that ground the abstract sequential decision framework.", "title": "Applications Index", "url": "applications/index.html"}, {"color": "#256f6c", "external": false, "externalKind": "", "icon": "", "id": "sequential-decision-analytics:algorithms/approximate-dynamic-programming", "namespace": "algorithms", "path": "algorithms/approximate-dynamic-programming.md", "summary": "Approximate dynamic programming uses approximations to make dynamic programming ideas practical for larger or more complex sequential decision problems.", "title": "Approximate Dynamic Programming", "url": "algorithms/approximate-dynamic-programming.html"}, {"color": "#8b949e", "external": true, "externalKind": "wikipedia", "icon": "W", "id": "sequential-decision-analytics:wikipedia/wiki_Artificial_neural_network", "namespace": "external", "path": "https://en.wikipedia.org/wiki/Artificial_neural_network", "summary": "External Wikipedia reference.", "title": "Artificial neural network", "url": "https://en.wikipedia.org/wiki/Artificial_neural_network"}, {"color": "#256f6c", "external": false, "externalKind": "", "icon": "", "id": "sequential-decision-analytics:algorithms/backpropagation", "namespace": "algorithms", "path": "algorithms/backpropagation.md", "summary": "Backpropagation is an algorithm for computing how a neural network's loss changes with respect to its parameters.", "title": "Backpropagation", "url": "algorithms/backpropagation.html"}, {"color": "#8b949e", "external": true, "externalKind": "wikipedia", "icon": "W", "id": "sequential-decision-analytics:wikipedia/wiki_Backpropagation", "namespace": "external", "path": "https://en.wikipedia.org/wiki/Backpropagation", "summary": "External Wikipedia reference.", "title": "Backpropagation", "url": "https://en.wikipedia.org/wiki/Backpropagation"}, {"color": "#8b949e", "external": true, "externalKind": "wikipedia", "icon": "W", "id": "sequential-decision-analytics:wikipedia/wiki_Bayesian_inference", "namespace": "external", "path": "https://en.wikipedia.org/wiki/Bayesian_inference", "summary": "External Wikipedia reference.", "title": "Bayesian inference", "url": "https://en.wikipedia.org/wiki/Bayesian_inference"}, {"color": "#b45a37", "external": false, "externalKind": "", "icon": "", "id": "sequential-decision-analytics:model-elements/belief-state", "namespace": "model-elements", "path": "model-elements/belief-state.md", "summary": "A belief state represents information about uncertain quantities, often as a probability distribution or parameters of a distribution.", "title": "Belief State", "url": "model-elements/belief-state.html"}, {"color": "#8b949e", "external": true, "externalKind": "wikipedia", "icon": "W", "id": "sequential-decision-analytics:wikipedia/wiki_Bellman_equation", "namespace": "external", "path": "https://en.wikipedia.org/wiki/Bellman_equation", "summary": "External Wikipedia reference.", "title": "Bellman equation", "url": "https://en.wikipedia.org/wiki/Bellman_equation"}, {"color": "#5167a8", "external": false, "externalKind": "", "icon": "", "id": "sequential-decision-analytics:concepts/chain-rule", "namespace": "concepts", "path": "concepts/chain-rule.md", "summary": "The chain rule describes how to differentiate a composition of functions.", "title": "Chain Rule", "url": "concepts/chain-rule.html"}, {"color": "#8b949e", "external": true, "externalKind": "wikipedia", "icon": "W", "id": "sequential-decision-analytics:wikipedia/wiki_Chain_rule", "namespace": "external", "path": "https://en.wikipedia.org/wiki/Chain_rule", "summary": "External Wikipedia reference.", "title": "Chain rule", "url": "https://en.wikipedia.org/wiki/Chain_rule"}, {"color": "#8b949e", "external": true, "externalKind": "torchrl", "icon": "T", "id": "sequential-decision-analytics:torchrl/rl_stable_reference_collectors.html", "namespace": "external", "path": "https://docs.pytorch.org/rl/stable/reference/collectors.html", "summary": "External TorchRL documentation reference.", "title": "collectors API", "url": "https://docs.pytorch.org/rl/stable/reference/collectors.html"}, {"color": "#8b949e", "external": true, "externalKind": "torchrl", "icon": "T", "id": "sequential-decision-analytics:torchrl/rl_stable_tutorials_multiagent_competitive_ddpg.html", "namespace": "external", "path": "https://docs.pytorch.org/rl/stable/tutorials/multiagent_competitive_ddpg.html", "summary": "External TorchRL documentation reference.", "title": "competitive DDPG tutorial", "url": "https://docs.pytorch.org/rl/stable/tutorials/multiagent_competitive_ddpg.html"}, {"color": "#5167a8", "external": false, "externalKind": "", "icon": "", "id": "sequential-decision-analytics:concepts/index", "namespace": "concepts", "path": "concepts/index.md", "summary": "Category index for supporting concepts that appear across modeling, learning, simulation, and policy evaluation.", "title": "Concepts Index", "url": "concepts/index.html"}, {"color": "#62717f", "external": false, "externalKind": "", "icon": "", "id": "sequential-decision-analytics:policy-classes/cost-function-approximation", "namespace": "policy-classes", "path": "policy-classes/cost-function-approximation.md", "summary": "A cost function approximation is a policy built from an optimization model whose objective or constraints are modified with tunable parameters.", "title": "Cost Function Approximation", "url": "policy-classes/cost-function-approximation.html"}, {"color": "#8b949e", "external": true, "externalKind": "torchrl", "icon": "T", "id": "sequential-decision-analytics:torchrl/rl_stable_reference_data.html", "namespace": "external", "path": "https://docs.pytorch.org/rl/stable/reference/data.html", "summary": "External TorchRL documentation reference.", "title": "data API", "url": "https://docs.pytorch.org/rl/stable/reference/data.html"}, {"color": "#b45a37", "external": false, "externalKind": "", "icon": "", "id": "sequential-decision-analytics:model-elements/decision-variable", "namespace": "model-elements", "path": "model-elements/decision-variable.md", "summary": "A decision variable describes what can be controlled at a decision point.", "title": "Decision Variable", "url": "model-elements/decision-variable.html"}, {"color": "#ad8b2d", "external": false, "externalKind": "", "icon": "", "id": "sequential-decision-analytics:problem-classes/derivative-based-stochastic-search", "namespace": "problem-classes", "path": "problem-classes/derivative-based-stochastic-search.md", "summary": "Derivative-based stochastic search uses noisy gradient information to improve a decision, parameter vector, or policy.", "title": "Derivative-Based Stochastic Search", "url": "problem-classes/derivative-based-stochastic-search.html"}, {"color": "#8b949e", "external": true, "externalKind": "wikipedia", "icon": "W", "id": "sequential-decision-analytics:wikipedia/wiki_Derivative-free_optimization", "namespace": "external", "path": "https://en.wikipedia.org/wiki/Derivative-free_optimization", "summary": "External Wikipedia reference.", "title": "Derivative-free optimization", "url": "https://en.wikipedia.org/wiki/Derivative-free_optimization"}, {"color": "#ad8b2d", "external": false, "externalKind": "", "icon": "", "id": "sequential-decision-analytics:problem-classes/derivative-free-stochastic-search", "namespace": "problem-classes", "path": "problem-classes/derivative-free-stochastic-search.md", "summary": "Derivative-free stochastic search optimizes choices when performance must be learned from noisy observations and gradients are unavailable or unhelpful.", "title": "Derivative-Free Stochastic Search", "url": "problem-classes/derivative-free-stochastic-search.html"}, {"color": "#62717f", "external": false, "externalKind": "", "icon": "", "id": "sequential-decision-analytics:policy-classes/direct-lookahead-policy", "namespace": "policy-classes", "path": "policy-classes/direct-lookahead-policy.md", "summary": "A direct lookahead policy chooses the current decision by solving an approximate future planning problem.", "title": "Direct Lookahead Policy", "url": "policy-classes/direct-lookahead-policy.html"}, {"color": "#8b949e", "external": true, "externalKind": "torchrl", "icon": "T", "id": "sequential-decision-analytics:torchrl/rl_stable_tutorials_coding_dqn.html", "namespace": "external", "path": "https://docs.pytorch.org/rl/stable/tutorials/coding_dqn.html", "summary": "External TorchRL documentation reference.", "title": "DQN trainer tutorial", "url": "https://docs.pytorch.org/rl/stable/tutorials/coding_dqn.html"}, {"color": "#8b949e", "external": true, "externalKind": "wikipedia", "icon": "W", "id": "sequential-decision-analytics:wikipedia/wiki_Dynamic_programming", "namespace": "external", "path": "https://en.wikipedia.org/wiki/Dynamic_programming", "summary": "External Wikipedia reference.", "title": "Dynamic programming", "url": "https://en.wikipedia.org/wiki/Dynamic_programming"}, {"color": "#7a4e18", "external": false, "externalKind": "", "icon": "", "id": "sequential-decision-analytics:applications/energy-storage", "namespace": "applications", "path": "applications/energy-storage.md", "summary": "Energy storage is an application where a controller decides when to charge or discharge a battery under uncertain prices and demand.", "title": "Energy Storage", "url": "applications/energy-storage.html"}, {"color": "#8b949e", "external": true, "externalKind": "wikipedia", "icon": "W", "id": "sequential-decision-analytics:wikipedia/wiki_Energy_storage", "namespace": "external", "path": "https://en.wikipedia.org/wiki/Energy_storage", "summary": "External Wikipedia reference.", "title": "Energy storage", "url": "https://en.wikipedia.org/wiki/Energy_storage"}, {"color": "#8b949e", "external": true, "externalKind": "gymnasium", "icon": "G", "id": "sequential-decision-analytics:gymnasium/api_env", "namespace": "external", "path": "https://gymnasium.farama.org/api/env/", "summary": "External Gymnasium documentation reference.", "title": "Env API", "url": "https://gymnasium.farama.org/api/env/"}, {"color": "#8b949e", "external": true, "externalKind": "torchrl", "icon": "T", "id": "sequential-decision-analytics:torchrl/rl_stable_reference_envs.html", "namespace": "external", "path": "https://docs.pytorch.org/rl/stable/reference/envs.html", "summary": "External TorchRL documentation reference.", "title": "environments API", "url": "https://docs.pytorch.org/rl/stable/reference/envs.html"}, {"color": "#b45a37", "external": false, "externalKind": "", "icon": "", "id": "sequential-decision-analytics:model-elements/exogenous-information", "namespace": "model-elements", "path": "model-elements/exogenous-information.md", "summary": "Exogenous information is information that becomes known after a decision and comes from outside the modeled decision process.", "title": "Exogenous Information", "url": "model-elements/exogenous-information.html"}, {"color": "#7a4e18", "external": false, "externalKind": "", "icon": "", "id": "sequential-decision-analytics:applications/fleet-management", "namespace": "applications", "path": "applications/fleet-management.md", "summary": "Fleet management involves assigning, routing, or repositioning vehicles over time under uncertain demand and travel conditions.", "title": "Fleet Management", "url": "applications/fleet-management.html"}, {"color": "#8b949e", "external": true, "externalKind": "wikipedia", "icon": "W", "id": "sequential-decision-analytics:wikipedia/wiki_Fleet_management", "namespace": "external", "path": "https://en.wikipedia.org/wiki/Fleet_management", "summary": "External Wikipedia reference.", "title": "Fleet management", "url": "https://en.wikipedia.org/wiki/Fleet_management"}, {"color": "#8a4f7d", "external": false, "externalKind": "", "icon": "", "id": "sequential-decision-analytics:frameworks/index", "namespace": "frameworks", "path": "frameworks/index.md", "summary": "Category index for high-level modeling perspectives that organize the knowledgebase.", "title": "Frameworks Index", "url": "frameworks/index.html"}, {"color": "#256f6c", "external": false, "externalKind": "", "icon": "", "id": "sequential-decision-analytics:algorithms/gradient-descent", "namespace": "algorithms", "path": "algorithms/gradient-descent.md", "summary": "Gradient descent is an optimization method that updates parameters in the direction that reduces a loss function.", "title": "Gradient Descent", "url": "algorithms/gradient-descent.html"}, {"color": "#8b949e", "external": true, "externalKind": "wikipedia", "icon": "W", "id": "sequential-decision-analytics:wikipedia/wiki_Gradient_descent", "namespace": "external", "path": "https://en.wikipedia.org/wiki/Gradient_descent", "summary": "External Wikipedia reference.", "title": "Gradient descent", "url": "https://en.wikipedia.org/wiki/Gradient_descent"}, {"color": "#7a4e18", "external": false, "externalKind": "", "icon": "", "id": "sequential-decision-analytics:applications/inventory-control", "namespace": "applications", "path": "applications/inventory-control.md", "summary": "Inventory control is an application where decisions about ordering or allocation are made over time under uncertain demand.", "title": "Inventory Control", "url": "applications/inventory-control.html"}, {"color": "#8b949e", "external": true, "externalKind": "wikipedia", "icon": "W", "id": "sequential-decision-analytics:wikipedia/wiki_Inventory_control", "namespace": "external", "path": "https://en.wikipedia.org/wiki/Inventory_control", "summary": "External Wikipedia reference.", "title": "Inventory control", "url": "https://en.wikipedia.org/wiki/Inventory_control"}, {"color": "#5167a8", "external": false, "externalKind": "", "icon": "", "id": "sequential-decision-analytics:concepts/knowledge-gradient", "namespace": "concepts", "path": "concepts/knowledge-gradient.md", "summary": "The knowledge gradient is a policy idea that values a measurement by the improvement in future decision quality that the measurement is expected to create.", "title": "Knowledge Gradient", "url": "concepts/knowledge-gradient.html"}, {"color": "#8b949e", "external": true, "externalKind": "wikipedia", "icon": "W", "id": "sequential-decision-analytics:wikipedia/wiki_Learning_rate", "namespace": "external", "path": "https://en.wikipedia.org/wiki/Learning_rate", "summary": "External Wikipedia reference.", "title": "Learning rate", "url": "https://en.wikipedia.org/wiki/Learning_rate"}, {"color": "#5167a8", "external": false, "externalKind": "", "icon": "", "id": "sequential-decision-analytics:concepts/loss-function", "namespace": "concepts", "path": "concepts/loss-function.md", "summary": "A loss function measures how far a model's prediction is from the desired output.", "title": "Loss Function", "url": "concepts/loss-function.html"}, {"color": "#8b949e", "external": true, "externalKind": "wikipedia", "icon": "W", "id": "sequential-decision-analytics:wikipedia/wiki_Loss_function", "namespace": "external", "path": "https://en.wikipedia.org/wiki/Loss_function", "summary": "External Wikipedia reference.", "title": "Loss function", "url": "https://en.wikipedia.org/wiki/Loss_function"}, {"color": "#ad8b2d", "external": false, "externalKind": "", "icon": "", "id": "sequential-decision-analytics:problem-classes/markov-decision-process", "namespace": "problem-classes", "path": "problem-classes/markov-decision-process.md", "summary": "A Markov decision process is a sequential decision model where transition behavior depends on the current state and decision.", "title": "Markov Decision Process", "url": "problem-classes/markov-decision-process.html"}, {"color": "#8b949e", "external": true, "externalKind": "wikipedia", "icon": "W", "id": "sequential-decision-analytics:wikipedia/wiki_Markov_decision_process", "namespace": "external", "path": "https://en.wikipedia.org/wiki/Markov_decision_process", "summary": "External Wikipedia reference.", "title": "Markov decision process", "url": "https://en.wikipedia.org/wiki/Markov_decision_process"}, {"color": "#8b949e", "external": true, "externalKind": "wikipedia", "icon": "W", "id": "sequential-decision-analytics:wikipedia/wiki_Mathematical_optimization", "namespace": "external", "path": "https://en.wikipedia.org/wiki/Mathematical_optimization", "summary": "External Wikipedia reference.", "title": "Mathematical optimization", "url": "https://en.wikipedia.org/wiki/Mathematical_optimization"}, {"color": "#7a4e18", "external": false, "externalKind": "", "icon": "", "id": "sequential-decision-analytics:applications/medical-decision-making", "namespace": "applications", "path": "applications/medical-decision-making.md", "summary": "Medical decision making is an application where treatments, tests, or interventions are selected over time while patient response remains uncertain.", "title": "Medical Decision Making", "url": "applications/medical-decision-making.html"}, {"color": "#8b949e", "external": true, "externalKind": "wikipedia", "icon": "W", "id": "sequential-decision-analytics:wikipedia/wiki_Medical_decision_making", "namespace": "external", "path": "https://en.wikipedia.org/wiki/Medical_decision_making", "summary": "External Wikipedia reference.", "title": "Medical decision making", "url": "https://en.wikipedia.org/wiki/Medical_decision_making"}, {"color": "#b45a37", "external": false, "externalKind": "", "icon": "", "id": "sequential-decision-analytics:model-elements/index", "namespace": "model-elements", "path": "model-elements/index.md", "summary": "Category index for the primitive pieces of a sequential decision model.", "title": "Model Elements Index", "url": "model-elements/index.html"}, {"color": "#8a4f7d", "external": false, "externalKind": "", "icon": "", "id": "sequential-decision-analytics:frameworks/model-first-then-solve", "namespace": "frameworks", "path": "frameworks/model-first-then-solve.md", "summary": "Model first, then solve is the discipline of fully specifying the sequential decision problem before selecting a policy class or algorithm.", "title": "Model First, Then Solve", "url": "frameworks/model-first-then-solve.html"}, {"color": "#62717f", "external": false, "externalKind": "", "icon": "", "id": "sequential-decision-analytics:policy-classes/model-predictive-control", "namespace": "policy-classes", "path": "policy-classes/model-predictive-control.md", "summary": "Model predictive control repeatedly solves a finite-horizon lookahead model, implements the current decision, then replans after new information arrives.", "title": "Model Predictive Control", "url": "policy-classes/model-predictive-control.html"}, {"color": "#8b949e", "external": true, "externalKind": "wikipedia", "icon": "W", "id": "sequential-decision-analytics:wikipedia/wiki_Model_predictive_control", "namespace": "external", "path": "https://en.wikipedia.org/wiki/Model_predictive_control", "summary": "External Wikipedia reference.", "title": "Model predictive control", "url": "https://en.wikipedia.org/wiki/Model_predictive_control"}, {"color": "#8b949e", "external": true, "externalKind": "torchrl", "icon": "T", "id": "sequential-decision-analytics:torchrl/rl_stable_reference_modules.html", "namespace": "external", "path": "https://docs.pytorch.org/rl/stable/reference/modules.html", "summary": "External TorchRL documentation reference.", "title": "modules API", "url": "https://docs.pytorch.org/rl/stable/reference/modules.html"}, {"color": "#8b949e", "external": true, "externalKind": "wikipedia", "icon": "W", "id": "sequential-decision-analytics:wikipedia/wiki_Monte_Carlo_method", "namespace": "external", "path": "https://en.wikipedia.org/wiki/Monte_Carlo_method", "summary": "External Wikipedia reference.", "title": "Monte Carlo method", "url": "https://en.wikipedia.org/wiki/Monte_Carlo_method"}, {"color": "#5167a8", "external": false, "externalKind": "", "icon": "", "id": "sequential-decision-analytics:concepts/monte-carlo-simulation", "namespace": "concepts", "path": "concepts/monte-carlo-simulation.md", "summary": "Monte Carlo simulation uses random samples to evaluate uncertainty-dependent models, policies, or objectives.", "title": "Monte Carlo Simulation", "url": "concepts/monte-carlo-simulation.html"}, {"color": "#8b949e", "external": true, "externalKind": "torchrl", "icon": "T", "id": "sequential-decision-analytics:torchrl/rl_stable_tutorials_multiagent_ppo.html", "namespace": "external", "path": "https://docs.pytorch.org/rl/stable/tutorials/multiagent_ppo.html", "summary": "External TorchRL documentation reference.", "title": "multi-agent PPO tutorial", "url": "https://docs.pytorch.org/rl/stable/tutorials/multiagent_ppo.html"}, {"color": "#8b949e", "external": true, "externalKind": "wikipedia", "icon": "W", "id": "sequential-decision-analytics:wikipedia/wiki_Multi-agent_system", "namespace": "external", "path": "https://en.wikipedia.org/wiki/Multi-agent_system", "summary": "External Wikipedia reference.", "title": "Multi-agent system", "url": "https://en.wikipedia.org/wiki/Multi-agent_system"}, {"color": "#8b949e", "external": true, "externalKind": "wikipedia", "icon": "W", "id": "sequential-decision-analytics:wikipedia/wiki_Multi-armed_bandit", "namespace": "external", "path": "https://en.wikipedia.org/wiki/Multi-armed_bandit", "summary": "External Wikipedia reference.", "title": "Multi-armed bandit", "url": "https://en.wikipedia.org/wiki/Multi-armed_bandit"}, {"color": "#ad8b2d", "external": false, "externalKind": "", "icon": "", "id": "sequential-decision-analytics:problem-classes/multiagent-system", "namespace": "problem-classes", "path": "problem-classes/multiagent-system.md", "summary": "A multiagent system models decisions, information, and learning when multiple agents interact or coordinate.", "title": "Multiagent System", "url": "problem-classes/multiagent-system.html"}, {"color": "#ad8b2d", "external": false, "externalKind": "", "icon": "", "id": "sequential-decision-analytics:problem-classes/multiarmed-bandit-problem", "namespace": "problem-classes", "path": "problem-classes/multiarmed-bandit-problem.md", "summary": "The multiarmed bandit problem is a learning problem where a decision maker repeatedly chooses among alternatives with uncertain rewards.", "title": "Multiarmed Bandit Problem", "url": "problem-classes/multiarmed-bandit-problem.html"}, {"color": "#5167a8", "external": false, "externalKind": "", "icon": "", "id": "sequential-decision-analytics:concepts/neural-network", "namespace": "concepts", "path": "concepts/neural-network.md", "summary": "A neural network is a model built from layers of parameterized computations.", "title": "Neural Network", "url": "concepts/neural-network.html"}, {"color": "#b45a37", "external": false, "externalKind": "", "icon": "", "id": "sequential-decision-analytics:model-elements/objective-function", "namespace": "model-elements", "path": "model-elements/objective-function.md", "summary": "The objective function states what the decision process is trying to maximize or minimize.", "title": "Objective Function", "url": "model-elements/objective-function.html"}, {"color": "#8b949e", "external": true, "externalKind": "wikipedia", "icon": "W", "id": "sequential-decision-analytics:wikipedia/wiki_Objective_function", "namespace": "external", "path": "https://en.wikipedia.org/wiki/Objective_function", "summary": "External Wikipedia reference.", "title": "Objective function", "url": "https://en.wikipedia.org/wiki/Objective_function"}, {"color": "#8b949e", "external": true, "externalKind": "torchrl", "icon": "T", "id": "sequential-decision-analytics:torchrl/rl_stable_reference_objectives.html", "namespace": "external", "path": "https://docs.pytorch.org/rl/stable/reference/objectives.html", "summary": "External TorchRL documentation reference.", "title": "objectives API", "url": "https://docs.pytorch.org/rl/stable/reference/objectives.html"}, {"color": "#5167a8", "external": false, "externalKind": "", "icon": "", "id": "sequential-decision-analytics:concepts/online-learning", "namespace": "concepts", "path": "concepts/online-learning.md", "summary": "Online learning updates estimates or beliefs as observations arrive sequentially.", "title": "Online Learning", "url": "concepts/online-learning.html"}, {"color": "#8b949e", "external": true, "externalKind": "wikipedia", "icon": "W", "id": "sequential-decision-analytics:wikipedia/wiki_Online_machine_learning", "namespace": "external", "path": "https://en.wikipedia.org/wiki/Online_machine_learning", "summary": "External Wikipedia reference.", "title": "Online machine learning", "url": "https://en.wikipedia.org/wiki/Online_machine_learning"}, {"color": "#8b949e", "external": true, "externalKind": "wikipedia", "icon": "W", "id": "sequential-decision-analytics:wikipedia/wiki_Partially_observable_Markov_decision_process", "namespace": "external", "path": "https://en.wikipedia.org/wiki/Partially_observable_Markov_decision_process", "summary": "External Wikipedia reference.", "title": "Partially observable Markov decision process", "url": "https://en.wikipedia.org/wiki/Partially_observable_Markov_decision_process"}, {"color": "#b45a37", "external": false, "externalKind": "", "icon": "", "id": "sequential-decision-analytics:model-elements/policy", "namespace": "model-elements", "path": "model-elements/policy.md", "summary": "A policy is a rule or procedure that maps a state to a feasible decision.", "title": "Policy", "url": "model-elements/policy.html"}, {"color": "#62717f", "external": false, "externalKind": "", "icon": "", "id": "sequential-decision-analytics:policy-classes/index", "namespace": "policy-classes", "path": "policy-classes/index.md", "summary": "Category index for Powell's policy-design families and the hybrids that combine them.", "title": "Policy Classes Index", "url": "policy-classes/index.html"}, {"color": "#62717f", "external": false, "externalKind": "", "icon": "", "id": "sequential-decision-analytics:policy-classes/policy-design", "namespace": "policy-classes", "path": "policy-classes/policy-design.md", "summary": "Policy design is the process of choosing and tuning a policy class for a modeled sequential decision problem.", "title": "Policy Design", "url": "policy-classes/policy-design.html"}, {"color": "#62717f", "external": false, "externalKind": "", "icon": "", "id": "sequential-decision-analytics:policy-classes/policy-function-approximation", "namespace": "policy-classes", "path": "policy-classes/policy-function-approximation.md", "summary": "A policy function approximation directly maps a state to a decision using a lookup table, parametric function, or nonparametric function.", "title": "Policy Function Approximation", "url": "policy-classes/policy-function-approximation.html"}, {"color": "#8b949e", "external": true, "externalKind": "wikipedia", "icon": "W", "id": "sequential-decision-analytics:wikipedia/wiki_Policy_gradient_method", "namespace": "external", "path": "https://en.wikipedia.org/wiki/Policy_gradient_method", "summary": "External Wikipedia reference.", "title": "Policy gradient method", "url": "https://en.wikipedia.org/wiki/Policy_gradient_method"}, {"color": "#8b949e", "external": true, "externalKind": "torchrl", "icon": "T", "id": "sequential-decision-analytics:torchrl/rl_stable_tutorials_coding_ppo.html", "namespace": "external", "path": "https://docs.pytorch.org/rl/stable/tutorials/coding_ppo.html", "summary": "External TorchRL documentation reference.", "title": "PPO tutorial", "url": "https://docs.pytorch.org/rl/stable/tutorials/coding_ppo.html"}, {"color": "#ad8b2d", "external": false, "externalKind": "", "icon": "", "id": "sequential-decision-analytics:problem-classes/index", "namespace": "problem-classes", "path": "problem-classes/index.md", "summary": "Category index for research communities and canonical problem classes connected to sequential decision analytics.", "title": "Problem Classes Index", "url": "problem-classes/index.html"}, {"color": "#256f6c", "external": false, "externalKind": "", "icon": "", "id": "sequential-decision-analytics:algorithms/q-learning", "namespace": "algorithms", "path": "algorithms/q-learning.md", "summary": "Q-learning estimates the value of taking an action in a state and then following a future policy implied by those estimates.", "title": "Q-Learning", "url": "algorithms/q-learning.html"}, {"color": "#8b949e", "external": true, "externalKind": "wikipedia", "icon": "W", "id": "sequential-decision-analytics:wikipedia/wiki_Q-learning", "namespace": "external", "path": "https://en.wikipedia.org/wiki/Q-learning", "summary": "External Wikipedia reference.", "title": "Q-learning", "url": "https://en.wikipedia.org/wiki/Q-learning"}, {"color": "#8b949e", "external": true, "externalKind": "torchrl", "icon": "T", "id": "sequential-decision-analytics:torchrl/rl_stable_tutorials_dqn_with_rnn.html", "namespace": "external", "path": "https://docs.pytorch.org/rl/stable/tutorials/dqn_with_rnn.html", "summary": "External TorchRL documentation reference.", "title": "recurrent DQN tutorial", "url": "https://docs.pytorch.org/rl/stable/tutorials/dqn_with_rnn.html"}, {"color": "#ad8b2d", "external": false, "externalKind": "", "icon": "", "id": "sequential-decision-analytics:problem-classes/reinforcement-learning", "namespace": "problem-classes", "path": "problem-classes/reinforcement-learning.md", "summary": "Reinforcement learning is a community of methods for learning policies in sequential decision problems, often through interaction with an environment.", "title": "Reinforcement Learning", "url": "problem-classes/reinforcement-learning.html"}, {"color": "#8b949e", "external": true, "externalKind": "wikipedia", "icon": "W", "id": "sequential-decision-analytics:wikipedia/wiki_Reinforcement_learning", "namespace": "external", "path": "https://en.wikipedia.org/wiki/Reinforcement_learning", "summary": "External Wikipedia reference.", "title": "Reinforcement learning", "url": "https://en.wikipedia.org/wiki/Reinforcement_learning"}, {"color": "#8b949e", "external": true, "externalKind": "torchrl", "icon": "T", "id": "sequential-decision-analytics:torchrl/rl_stable_tutorials_rb_tutorial.html", "namespace": "external", "path": "https://docs.pytorch.org/rl/stable/tutorials/rb_tutorial.html", "summary": "External TorchRL documentation reference.", "title": "replay buffer tutorial", "url": "https://docs.pytorch.org/rl/stable/tutorials/rb_tutorial.html"}, {"color": "#ad8b2d", "external": false, "externalKind": "", "icon": "", "id": "sequential-decision-analytics:problem-classes/robust-optimization", "namespace": "problem-classes", "path": "problem-classes/robust-optimization.md", "summary": "Robust optimization chooses decisions that perform well against adverse outcomes within an uncertainty set.", "title": "Robust Optimization", "url": "problem-classes/robust-optimization.html"}, {"color": "#8b949e", "external": true, "externalKind": "wikipedia", "icon": "W", "id": "sequential-decision-analytics:wikipedia/wiki_Robust_optimization", "namespace": "external", "path": "https://en.wikipedia.org/wiki/Robust_optimization", "summary": "External Wikipedia reference.", "title": "Robust optimization", "url": "https://en.wikipedia.org/wiki/Robust_optimization"}, {"color": "#5167a8", "external": false, "externalKind": "", "icon": "", "id": "sequential-decision-analytics:concepts/sampled-model", "namespace": "concepts", "path": "concepts/sampled-model.md", "summary": "A sampled model replaces an uncertain problem with a deterministic problem built from sampled scenarios or observations.", "title": "Sampled Model", "url": "concepts/sampled-model.html"}, {"color": "#8b949e", "external": true, "externalKind": "scipy", "icon": "S", "id": "sequential-decision-analytics:scipy/doc_scipy_reference_optimize.html", "namespace": "external", "path": "https://docs.scipy.org/doc/scipy/reference/optimize.html", "summary": "External SciPy documentation reference.", "title": "scipy.optimize", "url": "https://docs.scipy.org/doc/scipy/reference/optimize.html"}, {"color": "#4f7b3f", "external": false, "externalKind": "", "icon": "", "id": "sequential-decision-analytics:index", "namespace": "index", "path": "index.md", "summary": "Sequential decision analytics is a framework for designing agents that take actions over time to optimize a long-run objective. This root node routes through the Markdown decision-policy graph; use it as an entry point, not as a complete article.\n\nThe corpus connects [model-first sequential decision formulation](./frameworks/model-first-then-solve.md), [policy classes](./policy-classes/index.md), [method communities](./problem-classes/index.md), and application anchors such as [inventory control](./applications/inventory-control.md) for supply chain replenishment policy research.", "title": "Sequential Decision Analytics Index", "url": "index.html"}, {"color": "#b45a37", "external": false, "externalKind": "", "icon": "", "id": "sequential-decision-analytics:model-elements/sequential-decision-problem", "namespace": "model-elements", "path": "model-elements/sequential-decision-problem.md", "summary": "A sequential decision problem is a problem where decisions are made repeatedly, new information arrives after decisions, and later outcomes depend on earlier choices.", "title": "Sequential Decision Problem", "url": "model-elements/sequential-decision-problem.html"}, {"color": "#b45a37", "external": false, "externalKind": "", "icon": "", "id": "sequential-decision-analytics:model-elements/state-variable", "namespace": "model-elements", "path": "model-elements/state-variable.md", "summary": "A state variable contains the information needed to make a decision and model the future evolution of the system.", "title": "State Variable", "url": "model-elements/state-variable.html"}, {"color": "#8b949e", "external": true, "externalKind": "wikipedia", "icon": "W", "id": "sequential-decision-analytics:wikipedia/wiki_State_variable", "namespace": "external", "path": "https://en.wikipedia.org/wiki/State_variable", "summary": "External Wikipedia reference.", "title": "State variable", "url": "https://en.wikipedia.org/wiki/State_variable"}, {"color": "#256f6c", "external": false, "externalKind": "", "icon": "", "id": "sequential-decision-analytics:algorithms/stepsize-policy", "namespace": "algorithms", "path": "algorithms/stepsize-policy.md", "summary": "A stepsize policy determines how strongly a learning or stochastic approximation update responds to new information.", "title": "Stepsize Policy", "url": "algorithms/stepsize-policy.html"}, {"color": "#8b949e", "external": true, "externalKind": "wikipedia", "icon": "W", "id": "sequential-decision-analytics:wikipedia/wiki_Stochastic_gradient_descent", "namespace": "external", "path": "https://en.wikipedia.org/wiki/Stochastic_gradient_descent", "summary": "External Wikipedia reference.", "title": "Stochastic gradient descent", "url": "https://en.wikipedia.org/wiki/Stochastic_gradient_descent"}, {"color": "#256f6c", "external": false, "externalKind": "", "icon": "", "id": "sequential-decision-analytics:algorithms/stochastic-gradient-method", "namespace": "algorithms", "path": "algorithms/stochastic-gradient-method.md", "summary": "A stochastic gradient method updates parameters using noisy gradient estimates rather than exact gradients.", "title": "Stochastic Gradient Method", "url": "algorithms/stochastic-gradient-method.html"}, {"color": "#8b949e", "external": true, "externalKind": "wikipedia", "icon": "W", "id": "sequential-decision-analytics:wikipedia/wiki_Stochastic_optimization", "namespace": "external", "path": "https://en.wikipedia.org/wiki/Stochastic_optimization", "summary": "External Wikipedia reference.", "title": "Stochastic optimization", "url": "https://en.wikipedia.org/wiki/Stochastic_optimization"}, {"color": "#ad8b2d", "external": false, "externalKind": "", "icon": "", "id": "sequential-decision-analytics:problem-classes/stochastic-programming", "namespace": "problem-classes", "path": "problem-classes/stochastic-programming.md", "summary": "Stochastic programming optimizes decisions using explicit models of uncertain future scenarios.", "title": "Stochastic Programming", "url": "problem-classes/stochastic-programming.html"}, {"color": "#8b949e", "external": true, "externalKind": "wikipedia", "icon": "W", "id": "sequential-decision-analytics:wikipedia/wiki_Stochastic_programming", "namespace": "external", "path": "https://en.wikipedia.org/wiki/Stochastic_programming", "summary": "External Wikipedia reference.", "title": "Stochastic programming", "url": "https://en.wikipedia.org/wiki/Stochastic_programming"}, {"color": "#ad8b2d", "external": false, "externalKind": "", "icon": "", "id": "sequential-decision-analytics:problem-classes/stochastic-search", "namespace": "problem-classes", "path": "problem-classes/stochastic-search.md", "summary": "Stochastic search studies how to optimize when observations, gradients, simulations, or sampled models involve uncertainty.", "title": "Stochastic Search", "url": "problem-classes/stochastic-search.html"}, {"color": "#256f6c", "external": false, "externalKind": "", "icon": "", "id": "sequential-decision-analytics:algorithms/temporal-difference-learning", "namespace": "algorithms", "path": "algorithms/temporal-difference-learning.md", "summary": "Temporal difference learning updates value estimates using sampled transitions and bootstrapped estimates of future value.", "title": "Temporal Difference Learning", "url": "algorithms/temporal-difference-learning.html"}, {"color": "#8b949e", "external": true, "externalKind": "wikipedia", "icon": "W", "id": "sequential-decision-analytics:wikipedia/wiki_Temporal_difference_learning", "namespace": "external", "path": "https://en.wikipedia.org/wiki/Temporal_difference_learning", "summary": "External Wikipedia reference.", "title": "Temporal difference learning", "url": "https://en.wikipedia.org/wiki/Temporal_difference_learning"}, {"color": "#8b949e", "external": true, "externalKind": "pytorch", "icon": "T", "id": "sequential-decision-analytics:pytorch/docs_stable_autograd.html", "namespace": "external", "path": "https://docs.pytorch.org/docs/stable/autograd.html", "summary": "External PyTorch documentation reference.", "title": "torch.autograd", "url": "https://docs.pytorch.org/docs/stable/autograd.html"}, {"color": "#8b949e", "external": true, "externalKind": "pytorch", "icon": "T", "id": "sequential-decision-analytics:pytorch/docs_stable_nn.html", "namespace": "external", "path": "https://docs.pytorch.org/docs/stable/nn.html", "summary": "External PyTorch documentation reference.", "title": "torch.nn", "url": "https://docs.pytorch.org/docs/stable/nn.html"}, {"color": "#8b949e", "external": true, "externalKind": "pytorch", "icon": "T", "id": "sequential-decision-analytics:pytorch/docs_stable_optim.html", "namespace": "external", "path": "https://docs.pytorch.org/docs/stable/optim.html", "summary": "External PyTorch documentation reference.", "title": "torch.optim", "url": "https://docs.pytorch.org/docs/stable/optim.html"}, {"color": "#8b949e", "external": true, "externalKind": "torchrl", "icon": "T", "id": "sequential-decision-analytics:torchrl/rl_stable_index.html", "namespace": "external", "path": "https://docs.pytorch.org/rl/stable/index.html", "summary": "External TorchRL documentation reference.", "title": "TorchRL overview", "url": "https://docs.pytorch.org/rl/stable/index.html"}, {"color": "#b45a37", "external": false, "externalKind": "", "icon": "", "id": "sequential-decision-analytics:model-elements/transition-function", "namespace": "model-elements", "path": "model-elements/transition-function.md", "summary": "The transition function updates the state after a decision is made and new information arrives.", "title": "Transition Function", "url": "model-elements/transition-function.html"}, {"color": "#5167a8", "external": false, "externalKind": "", "icon": "", "id": "sequential-decision-analytics:concepts/uncertainty-modeling", "namespace": "concepts", "path": "concepts/uncertainty-modeling.md", "summary": "Uncertainty modeling describes unknown quantities and information processes that affect a sequential decision problem.", "title": "Uncertainty Modeling", "url": "concepts/uncertainty-modeling.html"}, {"color": "#8b949e", "external": true, "externalKind": "wikipedia", "icon": "W", "id": "sequential-decision-analytics:wikipedia/wiki_Uncertainty_quantification", "namespace": "external", "path": "https://en.wikipedia.org/wiki/Uncertainty_quantification", "summary": "External Wikipedia reference.", "title": "Uncertainty quantification", "url": "https://en.wikipedia.org/wiki/Uncertainty_quantification"}, {"color": "#8a4f7d", "external": false, "externalKind": "", "icon": "", "id": "sequential-decision-analytics:frameworks/universal-modeling-framework", "namespace": "frameworks", "path": "frameworks/universal-modeling-framework.md", "summary": "The universal modeling framework represents sequential decision problems using a small set of reusable elements before choosing a policy or algorithm.", "title": "Universal Modeling Framework", "url": "frameworks/universal-modeling-framework.html"}, {"color": "#62717f", "external": false, "externalKind": "", "icon": "", "id": "sequential-decision-analytics:policy-classes/value-function-approximation", "namespace": "policy-classes", "path": "policy-classes/value-function-approximation.md", "summary": "A value function approximation estimates the downstream value of being in a state, then uses that estimate to guide current decisions.", "title": "Value Function Approximation", "url": "policy-classes/value-function-approximation.html"}]};
+  const container = document.getElementById("knowledge-graph");
+  const stage = document.getElementById("graph-stage");
+  const tooltip = document.getElementById("graph-tooltip");
+  const input = document.getElementById("graph-search");
+  const resetButton = document.getElementById("reset-layout");
+  const focusSelect = document.getElementById("focus-select");
+  const focusRadius = document.getElementById("focus-radius");
+  const focusRadiusStatus = document.getElementById("focus-radius-status");
+  const clearFocusButton = document.getElementById("clear-focus");
+  const openFocusButton = document.getElementById("open-focus");
+  const graphStatus = document.getElementById("graph-status");
+  const alertBox = document.getElementById("graph-alert");
+  const nodes = graphData.nodes.map((node) => ({ ...node }));
+  const topicNodes = nodes.filter((node) => !node.external);
+  const externalNodes = nodes
+    .filter((node) => node.external)
+    .sort((left, right) => left.title.localeCompare(right.title));
+  const namespaceOrder = [
+    "maps",
+    "model-elements",
+    "frameworks",
+    "applications",
+    "concepts",
+    "policy-classes",
+    "problem-classes",
+    "algorithms"
+  ];
+  const namespaceRank = new Map(namespaceOrder.map((namespace, index) => [namespace, index]));
+  const namespaceGroups = Array.from(
+    topicNodes.filter((node) => node.path !== "index.md").reduce((groups, node) => {
+      if (!groups.has(node.namespace)) {
+        groups.set(node.namespace, {
+          id: `group:${node.namespace}`,
+          label: node.namespace,
+          namespace: node.namespace,
+          color: node.color
+        });
+      }
+      return groups;
+    }, new Map()).values()
+  ).sort(
+    (left, right) =>
+      (namespaceRank.get(left.namespace) ?? 999) - (namespaceRank.get(right.namespace) ?? 999) ||
+      left.namespace.localeCompare(right.namespace)
+  );
+  const groupByNamespace = new Map(namespaceGroups.map((group) => [group.namespace, group]));
+  const nodeById = new Map(nodes.map((node) => [node.id, node]));
+  const links = graphData.edges.filter((edge) => nodeById.has(edge.source) && nodeById.has(edge.target));
+  const indexNode = nodes.find((node) => node.path === "index.md") || nodes[0];
+  function isRootIndexNode(node) {
+    return node.path === "index.md";
+  }
+  function isGroupIndexNode(node) {
+    return !node.external && node.path.endsWith("/index.md");
+  }
+  const adjacency = new Map(nodes.map((node) => [node.id, []]));
+  links.forEach((edge) => {
+    adjacency.get(edge.source).push({ id: edge.target, edge });
+    adjacency.get(edge.target).push({ id: edge.source, edge });
+  });
+
+  if (!window.cytoscape) {
+    alertBox.hidden = false;
+    container.innerHTML = "";
+    throw new Error("Cytoscape.js did not load");
+  }
+
+  const indexSearch = bfs(indexNode.id);
+  const allRadiusValue = 5;
+
+  const layoutName = "collision-spaced groups";
+  const groupMembers = new Map(
+    namespaceGroups.map((group) => [
+      group.namespace,
+      topicNodes
+        .filter((node) => node.namespace === group.namespace && !isRootIndexNode(node) && !isGroupIndexNode(node))
+        .sort((left, right) => {
+          const leftDepth = indexSearch.dist.get(left.id) ?? Infinity;
+          const rightDepth = indexSearch.dist.get(right.id) ?? Infinity;
+          if (leftDepth !== rightDepth) return leftDepth - rightDepth;
+          return left.title.localeCompare(right.title);
+        })
+    ])
+  );
+  const memberIndex = new Map();
+  for (const members of groupMembers.values()) {
+    members.forEach((node, index) => memberIndex.set(node.id, index));
+  }
+  const externalIndex = new Map(externalNodes.map((node, index) => [node.id, index]));
+
+  function localRingSlots(count) {
+    return Math.max(6, Math.ceil(Math.sqrt(Math.max(1, count))) * 3);
+  }
+
+  function groupRadius(count) {
+    const rings = Math.max(1, Math.ceil(count / localRingSlots(count)));
+    return 105 + rings * 72;
+  }
+
+  const groupRadii = new Map(
+    namespaceGroups.map((group) => [
+      group.namespace,
+      groupRadius((groupMembers.get(group.namespace) || []).length)
+    ])
+  );
+  const groupPadding = 96;
+  const indexPadding = 210;
+  const maxGroupRadius = Math.max(120, ...Array.from(groupRadii.values()));
+  const packedCircumference = Array.from(groupRadii.values()).reduce(
+    (sum, radius) => sum + radius * 2 + groupPadding,
+    0
+  );
+  const groupCount = Math.max(1, namespaceGroups.length);
+  const baseOrbitRadius = Math.max(
+    maxGroupRadius + indexPadding,
+    packedCircumference / (Math.PI * 2)
+  );
+  const namespaceAngles = new Map(
+    namespaceGroups.map((group, index) => [
+      group.namespace,
+      -Math.PI / 2 + (Math.PI * 2 * index) / Math.max(1, namespaceGroups.length)
+    ])
+  );
+  function initialGroupCenters() {
+    return namespaceGroups.map((group) => {
+      const angle = namespaceAngles.get(group.namespace) || 0;
+      const groupRadiusValue = groupRadii.get(group.namespace) || maxGroupRadius;
+      const orbitRadius = baseOrbitRadius + groupRadiusValue * 0.2;
+      return {
+        namespace: group.namespace,
+        radius: groupRadiusValue,
+        targetX: Math.cos(angle) * orbitRadius,
+        targetY: Math.sin(angle) * orbitRadius,
+        x: Math.cos(angle) * orbitRadius,
+        y: Math.sin(angle) * orbitRadius
+      };
+    });
+  }
+
+  function separateGroupCenters() {
+    const centers = initialGroupCenters();
+    for (let iteration = 0; iteration < 180; iteration += 1) {
+      centers.forEach((center) => {
+        center.x += (center.targetX - center.x) * 0.018;
+        center.y += (center.targetY - center.y) * 0.018;
+      });
+
+      for (let leftIndex = 0; leftIndex < centers.length; leftIndex += 1) {
+        for (let rightIndex = leftIndex + 1; rightIndex < centers.length; rightIndex += 1) {
+          const left = centers[leftIndex];
+          const right = centers[rightIndex];
+          let dx = right.x - left.x;
+          let dy = right.y - left.y;
+          let distance = Math.hypot(dx, dy);
+          if (distance < 0.001) {
+            const angle = namespaceAngles.get(right.namespace) || 0;
+            dx = Math.cos(angle);
+            dy = Math.sin(angle);
+            distance = 1;
+          }
+          const minimumDistance = left.radius + right.radius + groupPadding;
+          if (distance >= minimumDistance) continue;
+          const push = (minimumDistance - distance) / 2;
+          const nx = dx / distance;
+          const ny = dy / distance;
+          left.x -= nx * push;
+          left.y -= ny * push;
+          right.x += nx * push;
+          right.y += ny * push;
+        }
+      }
+
+      centers.forEach((center) => {
+        let distance = Math.hypot(center.x, center.y);
+        if (distance < 0.001) {
+          const angle = namespaceAngles.get(center.namespace) || 0;
+          center.x = Math.cos(angle);
+          center.y = Math.sin(angle);
+          distance = 1;
+        }
+        const minimumDistance = center.radius + indexPadding;
+        if (distance < minimumDistance) {
+          const scale = minimumDistance / distance;
+          center.x *= scale;
+          center.y *= scale;
+        }
+      });
+    }
+
+    return new Map(
+      centers.map((center) => [
+        center.namespace,
+        {
+          x: center.x,
+          y: center.y
+        }
+      ])
+    );
+  }
+
+  const groupCenters = separateGroupCenters();
+  const groupOuterRadius = Math.max(
+    baseOrbitRadius + maxGroupRadius,
+    ...namespaceGroups.map((group) => {
+      const center = groupCenters.get(group.namespace) || { x: 0, y: 0 };
+      return Math.hypot(center.x, center.y) + (groupRadii.get(group.namespace) || maxGroupRadius);
+    })
+  );
+  const externalOrbitRadius = groupOuterRadius + 190;
+
+  function externalLayerPosition(node) {
+    const count = Math.max(1, externalNodes.length);
+    const slots = Math.max(18, Math.ceil(Math.sqrt(count)) * 6);
+    const index = externalIndex.get(node.id) || 0;
+    const ring = Math.floor(index / slots);
+    const angle = -Math.PI / 2 + ((index % slots) / slots) * Math.PI * 2 + ring * 0.17;
+    const radius = externalOrbitRadius + ring * 86;
+    return {
+      x: Math.cos(angle) * radius,
+      y: Math.sin(angle) * radius
+    };
+  }
+
+  function concentricPosition(node) {
+    if (isRootIndexNode(node)) return { x: 0, y: 0 };
+    if (node.external) return externalLayerPosition(node);
+
+    const center = groupCenters.get(node.namespace) || { x: 0, y: 0 };
+    if (isGroupIndexNode(node)) return { x: center.x, y: center.y };
+
+    const members = groupMembers.get(node.namespace) || [node];
+    const index = memberIndex.get(node.id) || 0;
+    const depth = indexSearch.dist.get(node.id);
+    const depthNudge = Number.isFinite(depth) ? Math.min(3, Math.max(1, depth)) * 8 : 0;
+    const slots = localRingSlots(members.length);
+    const localRing = Math.floor(index / slots);
+    const localAngle = ((index % slots) / slots) * Math.PI * 2 + localRing * 0.31;
+    const localRadius = 58 + localRing * 72 + depthNudge;
+
+    return {
+      x: center.x + Math.cos(localAngle) * localRadius,
+      y: center.y + Math.sin(localAngle) * localRadius
+    };
+  }
+
+  function layoutOptions({ fit = true, focused = false, animated = false } = {}) {
+    return {
+      name: "preset",
+      fit,
+      padding: focused ? 42 : 36,
+      animate: animated ? "end" : false,
+      animationDuration: animated ? 260 : 0,
+      positions: (node) => {
+        if (node.hasClass("article-node")) return concentricPosition(node.data());
+        return node.position();
+      }
+    };
+  }
+
+  const cy = cytoscape({
+    container,
+    elements: [
+      ...namespaceGroups.map((group) => ({
+        group: "nodes",
+        data: {
+          id: group.id,
+          label: group.label,
+          namespace: group.namespace,
+          color: group.color
+        },
+        classes: "group-node",
+        grabbable: false,
+        selectable: false
+      })),
+      ...nodes.map((node) => ({
+        group: "nodes",
+        data: {
+          id: node.id,
+          ...(node.external || isRootIndexNode(node) ? {} : { parent: groupByNamespace.get(node.namespace).id }),
+          title: node.title,
+          label: node.external ? node.icon : node.title,
+          path: node.path,
+          namespace: node.namespace,
+          summary: node.summary,
+          url: node.url,
+          color: node.color,
+          external: node.external,
+          externalKind: node.externalKind
+        },
+        position: concentricPosition(node),
+        locked: isRootIndexNode(node) || isGroupIndexNode(node) || node.external,
+        classes: [
+          "article-node",
+          isGroupIndexNode(node) ? "group-index-node" : "",
+          node.external ? "external-node" : "",
+          node.externalKind ? `external-${node.externalKind}` : ""
+        ].filter(Boolean).join(" ")
+      })),
+      ...links.map((edge) => ({
+        group: "edges",
+        data: {
+          id: edge.id,
+          source: edge.source,
+          target: edge.target,
+          relation: edge.relation,
+          origin: edge.origin,
+          label: edge.relation,
+          bidirectional: edge.bidirectional,
+          externalReference: edge.externalReference,
+          indexLink: edge.indexLink
+        },
+        classes: [
+          edge.bidirectional ? "bidirectional" : "",
+          edge.externalReference ? "external-reference" : "",
+          edge.indexLink ? "index-link" : ""
+        ].filter(Boolean).join(" ")
+      }))
+    ],
+    layout: layoutOptions({ fit: true, focused: false, animated: false }),
+    minZoom: 0.15,
+    maxZoom: 3.5,
+    wheelSensitivity: 0.18,
+    style: [
+      {
+        selector: "node.article-node",
+        style: {
+          "background-color": "data(color)",
+          "border-color": "#fff",
+          "border-width": 2,
+          "color": "#202b36",
+          "font-size": 11,
+          "height": 22,
+          "label": "data(label)",
+          "overlay-opacity": 0,
+          "text-background-color": "#ffffff",
+          "text-background-opacity": 0.78,
+          "text-background-padding": 2,
+          "text-halign": "center",
+          "text-margin-y": -9,
+          "text-max-width": 110,
+          "text-valign": "top",
+          "text-wrap": "wrap",
+          "width": 22
+        }
+      },
+      {
+        selector: "node.group-node",
+        style: {
+          "background-color": "data(color)",
+          "background-opacity": 0.07,
+          "border-color": "data(color)",
+          "border-opacity": 0.42,
+          "border-width": 2,
+          "color": "data(color)",
+          "font-size": 12,
+          "font-weight": 700,
+          "label": "data(label)",
+          "overlay-opacity": 0,
+          "padding": 24,
+          "shape": "round-rectangle",
+          "text-background-color": "#ffffff",
+          "text-background-opacity": 0.72,
+          "text-background-padding": 2,
+          "text-halign": "center",
+          "text-margin-y": -8,
+          "text-valign": "top",
+          "z-compound-depth": "bottom",
+          "z-index": 0
+        }
+      },
+      {
+        selector: "node.external-node",
+        style: {
+          "background-color": "#f8fafc",
+          "border-color": "#8b949e",
+          "border-width": 2,
+          "color": "#4b5563",
+          "font-size": 12,
+          "font-weight": 800,
+          "height": 21,
+          "shape": "ellipse",
+          "text-background-opacity": 0,
+          "text-halign": "center",
+          "text-margin-y": 0,
+          "text-max-width": 21,
+          "text-valign": "center",
+          "text-wrap": "none",
+          "width": 21,
+          "z-index": 8
+        }
+      },
+      {
+        selector: "node.external-wikipedia",
+        style: { "border-color": "#6b7280", "color": "#111827" }
+      },
+      {
+        selector: "node.external-torchrl",
+        style: { "border-color": "#b45309", "color": "#7c2d12" }
+      },
+      {
+        selector: "node.external-pytorch",
+        style: { "border-color": "#b45309", "color": "#7c2d12" }
+      },
+      {
+        selector: "node.external-scipy",
+        style: { "border-color": "#2563eb", "color": "#1d4ed8" }
+      },
+      {
+        selector: "node.external-gymnasium",
+        style: { "border-color": "#16a34a", "color": "#166534" }
+      },
+      {
+        selector: 'node.article-node[path = "index.md"]',
+        style: { "height": 34, "width": 34, "border-color": "#111827", "border-width": 3 }
+      },
+      {
+        selector: "node.group-index-node",
+        style: {
+          "height": 30,
+          "width": 30,
+          "border-color": "#111827",
+          "border-width": 3,
+          "font-size": 12,
+          "font-weight": 700,
+          "text-margin-y": -12,
+          "z-index": 12
+        }
+      },
+      {
+        selector: "edge",
+        style: {
+          "curve-style": "bezier",
+          "line-color": "#111827",
+          "line-style": "solid",
+          "source-arrow-color": "#111827",
+          "source-arrow-shape": "none",
+          "target-arrow-color": "#111827",
+          "target-arrow-shape": "triangle",
+          "width": 1.35
+        }
+      },
+      {
+        selector: "edge.index-link",
+        style: {
+          "line-color": "rgba(156, 163, 175, .5)",
+          "line-style": "dotted",
+          "source-arrow-color": "rgba(156, 163, 175, .45)",
+          "target-arrow-color": "rgba(156, 163, 175, .45)",
+          "width": 0.9
+        }
+      },
+      {
+        selector: "edge.external-reference",
+        style: {
+          "line-color": "#2563eb",
+          "line-style": "dashed",
+          "source-arrow-color": "#2563eb",
+          "target-arrow-color": "#2563eb",
+          "width": 1.15
+        }
+      },
+      {
+        selector: "edge.bidirectional",
+        style: { "source-arrow-shape": "triangle" }
+      },
+      {
+        selector: ".hidden",
+        style: { "display": "none" }
+      },
+      {
+        selector: ".path",
+        style: {
+          "border-color": "#111827",
+          "border-width": 4,
+          "line-color": "#111827",
+          "source-arrow-color": "#111827",
+          "target-arrow-color": "#111827",
+          "width": 3.2,
+          "z-index": 20
+        }
+      },
+      {
+        selector: "edge.index-link.path",
+        style: {
+          "line-color": "rgba(156, 163, 175, .72)",
+          "line-style": "dotted",
+          "source-arrow-color": "rgba(156, 163, 175, .68)",
+          "target-arrow-color": "rgba(156, 163, 175, .68)",
+          "width": 1.5
+        }
+      },
+      {
+        selector: "edge.external-reference.path",
+        style: {
+          "line-color": "#2563eb",
+          "line-style": "dashed",
+          "source-arrow-color": "#2563eb",
+          "target-arrow-color": "#2563eb",
+          "width": 2.2
+        }
+      },
+      {
+        selector: ".focus",
+        style: { "border-color": "#7a4e18", "border-width": 4, "height": 36, "width": 36, "z-index": 30 }
+      },
+      {
+        selector: ".neighbor",
+        style: { "border-color": "#256f6c", "border-width": 3, "z-index": 18 }
+      }
+    ]
+  });
+
+  function escapeHtml(value) {
+    return String(value)
+      .replace(/&/g, "&amp;")
+      .replace(/</g, "&lt;")
+      .replace(/>/g, "&gt;")
+      .replace(/"/g, "&quot;")
+      .replace(/'/g, "&#039;");
+  }
+
+  function bfs(startId) {
+    const dist = new Map(nodes.map((node) => [node.id, Infinity]));
+    const parent = new Map();
+    const parentEdge = new Map();
+    const queue = [startId];
+    dist.set(startId, 0);
+    for (let index = 0; index < queue.length; index += 1) {
+      const current = queue[index];
+      for (const next of adjacency.get(current) || []) {
+        if (!Number.isFinite(dist.get(next.id))) {
+          dist.set(next.id, dist.get(current) + 1);
+          parent.set(next.id, current);
+          parentEdge.set(next.id, next.edge.id);
+          queue.push(next.id);
+        }
+      }
+    }
+    return { dist, parent, parentEdge };
+  }
+
+  function shortestPath(startId, targetId) {
+    const search = bfs(startId);
+    if (!Number.isFinite(search.dist.get(targetId))) return { nodes: [], edges: [] };
+    const pathNodes = [];
+    const pathEdges = [];
+    let current = targetId;
+    while (current) {
+      pathNodes.push(current);
+      const edgeId = search.parentEdge.get(current);
+      if (edgeId) pathEdges.push(edgeId);
+      if (current === startId) break;
+      current = search.parent.get(current);
+    }
+    return { nodes: pathNodes.reverse(), edges: pathEdges.reverse() };
+  }
+
+  function matchingIds(query) {
+    if (!query) return null;
+    const matched = new Set();
+    const neighborContext = new Set();
+    nodes.forEach((node) => {
+      const text = `${node.title} ${node.namespace} ${node.path} ${node.summary}`.toLowerCase();
+      if (text.includes(query)) matched.add(node.id);
+    });
+    matched.forEach((id) => {
+      for (const next of adjacency.get(id) || []) neighborContext.add(next.id);
+    });
+    return { matched, neighborContext };
+  }
+
+  function visibleIds(focusPath) {
+    const query = input.value.toLowerCase().trim();
+    const search = matchingIds(query);
+    const focusId = focusSelect.value;
+    const ids = new Set();
+    if (focusId) {
+      const radius = Number(focusRadius.value);
+      if (radius >= allRadiusValue) {
+        nodes.forEach((node) => ids.add(node.id));
+      } else {
+        const focusSearch = bfs(focusId);
+        nodes.forEach((node) => {
+          if (focusSearch.dist.get(node.id) <= radius || focusPath.nodes.includes(node.id)) ids.add(node.id);
+        });
+      }
+    } else {
+      nodes.forEach((node) => ids.add(node.id));
+    }
+    if (!search) return ids;
+    return new Set(
+      Array.from(ids).filter((id) => search.matched.has(id) || search.neighborContext.has(id) || focusPath.nodes.includes(id))
+    );
+  }
+
+  let layoutTimer = null;
+  function queueLayout() {
+    window.clearTimeout(layoutTimer);
+    layoutTimer = window.setTimeout(() => {
+      const visible = cy.elements().not(".hidden");
+      if (!visible.nodes().length) return;
+      visible.layout(layoutOptions({ fit: true, focused: Boolean(focusSelect.value), animated: true })).run();
+    }, 30);
+  }
+
+  function updateStatus(focusPath) {
+    const focusId = focusSelect.value;
+    const visibleCount = cy.nodes(".article-node").not(".hidden").length;
+    const visibleExternalCount = cy.nodes(".external-node").not(".hidden").length;
+    const visibleTopicCount = visibleCount - visibleExternalCount;
+    if (!focusId) {
+      graphStatus.textContent = `${visibleTopicCount} topics + ${visibleExternalCount} external references · index centered · ${layoutName}`;
+      openFocusButton.disabled = false;
+      return;
+    }
+
+    const focusNode = nodeById.get(focusId);
+    const depth = indexSearch.dist.get(focusId);
+    const indexDistance = Number.isFinite(depth) ? `${depth} hops from index` : "unlinked";
+    graphStatus.textContent = `${focusNode.title} · ${focusNode.namespace} · ${visibleTopicCount} topics + ${visibleExternalCount} external references · ${indexDistance} · ${layoutName}`;
+    openFocusButton.disabled = false;
+  }
+
+  function updateGraph(shouldLayout = true) {
+    const focusId = focusSelect.value;
+    const focusPath = focusId ? shortestPath(indexNode.id, focusId) : { nodes: [indexNode.id], edges: [] };
+    const shown = visibleIds(focusPath);
+    const focusNeighborIds = new Set();
+    if (focusId) {
+      for (const next of adjacency.get(focusId) || []) focusNeighborIds.add(next.id);
+    }
+
+    cy.batch(() => {
+      cy.elements().removeClass("hidden path focus neighbor");
+      cy.nodes(".article-node").forEach((node) => {
+        if (!shown.has(node.id())) node.addClass("hidden");
+      });
+      cy.nodes(".group-node").forEach((group) => {
+        const namespace = group.data("namespace");
+        const hasVisibleChild = nodes.some((node) => !node.external && node.namespace === namespace && shown.has(node.id));
+        if (!hasVisibleChild) group.addClass("hidden");
+      });
+      cy.edges().forEach((edge) => {
+        const sourceShown = shown.has(edge.source().id());
+        const targetShown = shown.has(edge.target().id());
+        if (!sourceShown || !targetShown) edge.addClass("hidden");
+      });
+      focusPath.nodes.forEach((id) => cy.getElementById(id).addClass("path"));
+      focusPath.edges.forEach((id) => cy.getElementById(id).addClass("path"));
+      if (focusId) cy.getElementById(focusId).addClass("focus");
+      focusNeighborIds.forEach((id) => cy.getElementById(id).addClass("neighbor"));
+    });
+
+    const radius = Number(focusRadius.value);
+    focusRadiusStatus.textContent = radius >= allRadiusValue ? "ALL" : String(radius);
+    clearFocusButton.disabled = focusId === indexNode.id;
+    updateStatus(focusPath);
+    if (shouldLayout) queueLayout();
+  }
+
+  function selectFocus(nodeId) {
+    focusSelect.value = nodeId;
+    updateGraph(true);
+  }
+
+  cy.on("tap", "node.group-node", (event) => {
+    event.stopPropagation();
+  });
+  cy.on("tap", "node.article-node", (event) => {
+    selectFocus(event.target.id());
+  });
+  cy.on("dbltap", "node.article-node", (event) => {
+    window.location.href = event.target.data("url");
+  });
+  cy.on("mouseover", "node.article-node", (event) => {
+    const node = event.target;
+    const data = node.data();
+    node.addClass("focus");
+    tooltip.innerHTML = `<strong>${escapeHtml(data.title)}</strong><br>${escapeHtml(data.namespace)} / ${escapeHtml(data.path)}<br>${escapeHtml(data.summary)}`;
+    tooltip.style.opacity = "1";
+  });
+  cy.on("mousemove", "node.article-node", (event) => {
+    const rendered = event.renderedPosition;
+    tooltip.style.left = `${rendered.x + 12}px`;
+    tooltip.style.top = `${rendered.y + 12}px`;
+  });
+  cy.on("mouseout", "node.article-node", (event) => {
+    if (event.target.id() !== focusSelect.value) event.target.removeClass("focus");
+    tooltip.style.opacity = "0";
+  });
+
+  input.addEventListener("input", () => updateGraph(false));
+  focusRadius.addEventListener("input", () => updateGraph(true));
+  focusSelect.addEventListener("change", () => updateGraph(true));
+  clearFocusButton.addEventListener("click", () => {
+    focusSelect.value = indexNode.id;
+    updateGraph(true);
+  });
+  openFocusButton.addEventListener("click", () => {
+    const node = nodeById.get(focusSelect.value || indexNode.id);
+    if (node) window.location.href = node.url;
+  });
+  resetButton.addEventListener("click", () => {
+    cy.fit(cy.elements().not(".hidden"), 36);
+  });
+  window.addEventListener("resize", () => {
+    cy.resize();
+    queueLayout();
+  });
+
+  updateGraph(true);
+</script>
+
+</main>
+  </div>
+</body>
+</html>

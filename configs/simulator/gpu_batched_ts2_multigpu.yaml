@@ -11,7 +11,6 @@ num_envs: 12288
 #     RolloutBuffer.get_batches eagerly materialized all minibatches
 #     into a Python list before the PPO update loop, pinning ~42 GiB
 #     of obs/action minibatch copies per rank for the entire update.
-#     See docs/overhead-analysis.md for the full diagnostic record.
 #   - After fixing get_batches to yield minibatches one at a time
 #     (commit on this branch), the per-rank update-phase peak drops by
 #     ~42 GiB and the README's projected num_envs=12288 fits on 8x
@@ -36,8 +35,8 @@ notes:
     80 GiB H100 GPUs at global num_envs=12288, which gives 1536 envs on
     each rank when WORLD_SIZE=8 (matches the README's production projection).
 
-    Per-rank memory budget on 80 GiB H100 (after the get_batches generator
-    fix; see docs/overhead-analysis.md):
+    Per-rank memory budget on 80 GiB H100 after the get_batches generator
+    fix:
       - Rollout buffer + state at 1536 envs/rank, T=90, obs_dim=89,601:
         ~57 GiB (1536 * 36.9 MiB/env per the README footprint table).
       - Model params + Adam optimizer state + DDP gradient buckets +
@@ -50,7 +49,7 @@ notes:
     Pair this with configs/training/ppo_small_ts2_multigpu_fast.yaml or
     configs/training/ppo_small_ts2_multigpu_scaleout.yaml.
 
-    Bug history (see docs/overhead-analysis.md for the full diagnostic):
+    Bug history:
     Earlier drafts at 1536/1280/896 envs/rank all OOM'd at peak ~75 GiB
     regardless of num_envs or minibatch_size, because RolloutBuffer
     materialized all minibatches into a Python list, pinning ~42 GiB of

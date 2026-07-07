@@ -1,2 +1,0 @@
-sku_count,num_episodes,execution_mode,num_actions,cpu_successful_repeats,gpu_successful_repeats,cpu_num_envs,gpu_global_num_envs,gpu_world_size,gpu_per_rank_num_envs,cpu_median_seconds,gpu_median_seconds,gpu_speedup,cpu_median_episodes_per_second,gpu_median_episodes_per_second,gpu_peak_memory_bytes_max,failure_count,status
-500,256,cpu_single_process_vs_gpu_8x_concurrent,4785,3,0,128,,,,2.122037180000916,,,120.6387910695747,,,0,partial

@@ -1,10 +1,9 @@
-"""Tests for the test_structure_2 scaled network (Milestone 6).
+"""Tests for the test_structure_2 scaled network.
 
-Covers the M6 acceptance criteria from PLAN.md:
+Covers the maintained TS2 scale scenario:
 - Graph compilation succeeds with the planned (N, E, K, |F|, N_ret).
-- Plants reuse NODE_TYPE_WAREHOUSE (no NODE_TYPE_PLANT introduced — M6 stays
-  config-only). Plants and DCs are excluded from retailer_mask and
-  supplier_mask.
+- Plants reuse NODE_TYPE_WAREHOUSE. Plants and DCs are excluded from
+  retailer_mask and supplier_mask.
 - Companion ts2 YAMLs (demand, lead-time, costs, (s,S) policy) load against
   the compiled graph.
 - (s,S) baseline batched rollout completes on a single GPU at smoke
@@ -133,10 +132,8 @@ class TestGraphDimensions:
 class TestNodeTypes:
     """Plants reuse NODE_TYPE_WAREHOUSE (no NODE_TYPE_PLANT introduced).
 
-    Per PLAN.md M6: "May need a NODE_TYPE_PLANT = 4 if introducing a tier
-    between supplier and warehouse; otherwise reuse existing types. Treat
-    plants like DCs (no demand, hold inventory)." This test pins the
-    decision: plants reuse WAREHOUSE so M6 stays config-only.
+    This test pins the modeling decision that plants reuse WAREHOUSE rather
+    than introducing a separate NODE_TYPE_PLANT.
     """
 
     def test_supplier_node_type(self, graph):
@@ -266,7 +263,7 @@ class TestConfigLoading:
 
 
 # ---------------------------------------------------------------------------
-# Batched (s,S) baseline rollout — M6 acceptance
+# Batched (s,S) baseline rollout
 # ---------------------------------------------------------------------------
 
 

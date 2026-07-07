@@ -1,2 +1,0 @@
-compiled_graph_id,scenario_id,graph_name,compile_ts,compiler_version,horizon_start_ts,horizon_end_ts,notes
-ts1_sku_sweep_k250,2,test_structure_1_k250,2026-04-08 00:00:00.000000+00:00,0.1.0,2025-01-01,2026-01-01,

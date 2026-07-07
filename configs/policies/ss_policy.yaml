@@ -78,7 +78,7 @@ notes:
     placed on the inbound edge with the lowest priority_rank from compiled_edges.csv.
     Ties are broken by edge_id lexicographic order. For multi-source nodes, only the
     primary edge carries baseline orders; lateral transfers require the NN policy.
-    See docs/data_contract.md for the primary inbound edge table.
+    Primary inbound edges are resolved from the compiled graph eligibility.
   validation_rules:
     - s_must_be_less_than_S
     - node_must_exist_and_be_controllable

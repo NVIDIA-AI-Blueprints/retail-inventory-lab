@@ -124,7 +124,7 @@ class TestLMax:
 class TestLMaxTS1:
     """L_max coverage for the scaled test_structure_1 lead-time YAMLs.
 
-    Pinned per docs/data_contract.md and tests/conftest.py ts1_scenario_dims;
+    Pinned per tests/conftest.py ts1_scenario_dims;
     a future edit to fixed_ts1.yaml or stochastic_ts1.yaml that changes
     pipeline depth must surface here.
     """

@@ -1,6 +1,6 @@
-"""Tests for Phase 1F: KPI Module (src/inventory_lab/sim/kpi.py).
+"""Tests for the KPI module (src/inventory_lab/sim/kpi.py).
 
-Acceptance criteria (from PLAN.md):
+Acceptance criteria:
 - fill_rate, service_level correct on hand-computed scenarios.
 - working_capital_proxy and inventory_turns are zero without cost_module,
   non-zero with it.

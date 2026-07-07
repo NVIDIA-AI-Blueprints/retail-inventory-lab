@@ -1,10 +1,9 @@
-"""Tests for Phase 1B: Graph-to-Tensor Compiler.
+"""Tests for the graph-to-tensor compiler.
 
-Acceptance criteria (from PLAN.md):
+Acceptance criteria:
 - Baseline-structure CSVs compile to N=5, E=7, K=10, |F|=37.
 - Arbitrary node ordering in CSVs produces stable indexed mapping.
 - Invalid edge endpoints raise a compiler error.
-- Unit tests pass.
 """
 
 from __future__ import annotations
@@ -96,7 +95,7 @@ class TestBaselineDimensions:
 
 
 class TestNodeTypes:
-    """Verify node tensor indices match data_contract.md table."""
+    """Verify node tensor indices match the compiled graph fixture."""
 
     def test_node_id_1_is_supplier(self, baseline_graph):
         idx = baseline_graph.node_id_to_idx[1]
@@ -125,7 +124,7 @@ class TestNodeTypes:
         assert baseline_graph.supplier_mask.sum().item() == 1
 
     def test_node_tensor_index_order(self, baseline_graph):
-        """Nodes are indexed 0..N-1 sorted by node_id per data_contract."""
+        """Nodes are indexed 0..N-1 sorted by node_id."""
         # node_id 1 -> idx 0, 2 -> 1, 3 -> 2, 4 -> 3, 5 -> 4
         expected = {1: 0, 2: 1, 3: 2, 4: 3, 5: 4}
         assert baseline_graph.node_id_to_idx == expected
@@ -182,7 +181,7 @@ class TestEdgeTopology:
 
 
 # ---------------------------------------------------------------------------
-# edge_sku_mask correctness (per data_contract.md per-edge eligible SKU counts)
+# edge_sku_mask correctness for per-edge eligible SKU counts
 # ---------------------------------------------------------------------------
 
 
@@ -219,7 +218,7 @@ class TestEdgeSKUMask:
         assert baseline_graph.edge_sku_mask.sum().item() == 37
 
     def test_e1_does_not_carry_sku_1008(self, baseline_graph):
-        """SKU 1008 is NOT eligible on E-1 per data_contract."""
+        """SKU 1008 is NOT eligible on E-1 in the baseline graph."""
         e = baseline_graph.edge_id_to_idx["E-1"]
         k = baseline_graph.sku_id_to_idx[1008]
         assert not baseline_graph.edge_sku_mask[e, k].item()

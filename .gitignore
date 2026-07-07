@@ -24,12 +24,16 @@ env/
 # IDE
 .vscode/
 .idea/
-.cursor/*
-!.cursor/skills/
-!.cursor/skills/**
 *.swp
 *.swo
 *~
+
+# Local agent/tool state
+.claude/
+.claudeignore
+.codex/
+.cursor/
+.githooks/
 
 # Jupyter
 .ipynb_checkpoints/

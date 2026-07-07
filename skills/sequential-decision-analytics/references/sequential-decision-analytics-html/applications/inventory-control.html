@@ -1,0 +1,343 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Inventory Control</title>
+  <style>
+    :root {
+      --bg: #f7f7f4;
+      --panel: #ffffff;
+      --ink: #1f2933;
+      --muted: #5f6b7a;
+      --line: #d9ded8;
+      --accent: #256f6c;
+      --accent-2: #7a4e18;
+      --code: #eef2ee;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      background: var(--bg);
+      color: var(--ink);
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+      line-height: 1.55;
+    }
+    a { color: var(--accent); text-decoration: none; }
+    a:hover { text-decoration: underline; }
+    .layout { display: grid; grid-template-columns: 290px minmax(0, 1fr); min-height: 100vh; }
+    .sidebar {
+      background: #edf0eb;
+      border-right: 1px solid var(--line);
+      padding: 18px 16px;
+      overflow: auto;
+      max-height: 100vh;
+      position: sticky;
+      top: 0;
+    }
+    .brand { font-weight: 700; margin-bottom: 12px; color: var(--accent-2); }
+    .home { display: inline-block; margin: 0 12px 16px 0; font-weight: 600; }
+    summary { cursor: pointer; font-weight: 650; margin-top: 12px; color: var(--muted); }
+    ul { padding-left: 20px; }
+    .sidebar ul { margin-top: 6px; padding-left: 16px; }
+    .sidebar li { margin: 4px 0; }
+    main { max-width: 980px; width: 100%; padding: 36px 44px 72px; }
+    main.graph-main {
+      max-width: none;
+      height: 100vh;
+      min-width: 0;
+      overflow: hidden;
+      padding: 12px;
+    }
+    article {
+      background: var(--panel);
+      border: 1px solid var(--line);
+      padding: 34px 38px;
+      box-shadow: 0 1px 2px rgba(0,0,0,.04);
+    }
+    h1, h2, h3 { line-height: 1.2; }
+    h1 { margin-top: 0; font-size: 2rem; }
+    h2 { margin-top: 2rem; border-top: 1px solid var(--line); padding-top: 1.25rem; }
+    code { background: var(--code); padding: .1rem .25rem; border-radius: 4px; }
+    pre { background: #172026; color: #f6f8fa; padding: 16px; overflow: auto; }
+    pre code { background: transparent; padding: 0; }
+    .meta { color: var(--muted); font-size: .92rem; margin-bottom: 22px; }
+    .relation-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(230px, 1fr)); gap: 18px; }
+    .relation-box { border: 1px solid var(--line); padding: 14px 16px; background: #fbfbf9; }
+    .relation-box h3 { margin: 0 0 8px; font-size: 1rem; }
+    .pill {
+      display: inline-block;
+      border: 1px solid var(--line);
+      padding: 2px 8px;
+      margin: 2px 4px 2px 0;
+      font-size: .82rem;
+      color: var(--muted);
+      background: #fbfbf9;
+    }
+    .search {
+      width: 100%;
+      border: 1px solid var(--line);
+      padding: 10px 12px;
+      margin: 12px 0 22px;
+      font-size: 1rem;
+    }
+    table { width: 100%; border-collapse: collapse; }
+    th, td { text-align: left; border-bottom: 1px solid var(--line); padding: 8px; vertical-align: top; }
+    th { color: var(--muted); font-size: .9rem; }
+    .graph-stage {
+      border: 1px solid var(--line);
+      background: linear-gradient(180deg, #fbfbf9 0%, #f1f4f0 100%);
+      margin: 18px 0 22px;
+      min-height: 620px;
+      position: relative;
+      overflow: hidden;
+    }
+    .graph-toolbar {
+      display: flex;
+      gap: 10px;
+      flex-wrap: wrap;
+      align-items: center;
+      margin: 10px 0 14px;
+    }
+    .graph-controls {
+      border: 1px solid var(--line);
+      background: #fbfbf9;
+      padding: 14px;
+      margin: 12px 0 16px;
+    }
+    .control-row {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(190px, 1fr));
+      gap: 10px;
+      align-items: end;
+      margin-top: 10px;
+    }
+    .control {
+      display: grid;
+      gap: 5px;
+      color: var(--muted);
+      font-size: .88rem;
+    }
+    .control select,
+    .control input[type="range"] {
+      width: 100%;
+    }
+    .control select {
+      border: 1px solid var(--line);
+      background: var(--panel);
+      color: var(--ink);
+      padding: 8px 9px;
+      min-height: 38px;
+    }
+    .graph-toolbar button {
+      border: 1px solid var(--line);
+      background: var(--panel);
+      color: var(--ink);
+      padding: 8px 11px;
+      cursor: pointer;
+    }
+    .graph-toolbar button:hover { border-color: var(--accent); }
+    .graph-toolbar button:disabled { opacity: .5; cursor: not-allowed; }
+    .knowledge-graph { width: 100%; height: 680px; display: block; }
+    .graph-tooltip {
+      position: absolute;
+      pointer-events: none;
+      background: rgba(31, 41, 51, .94);
+      color: #fff;
+      padding: 8px 10px;
+      max-width: 320px;
+      font-size: .86rem;
+      line-height: 1.35;
+      opacity: 0;
+      transform: translate(10px, 10px);
+      z-index: 2;
+    }
+    .graph-alert {
+      border: 1px solid var(--line);
+      background: #fff8e8;
+      color: #6b4e12;
+      padding: 10px 12px;
+      margin: 10px 0;
+    }
+    .graph-page {
+      display: grid;
+      grid-template-rows: auto minmax(0, 1fr);
+      gap: 10px;
+      height: calc(100vh - 24px);
+      min-width: 0;
+    }
+    .graph-filter {
+      align-items: center;
+      background: var(--panel);
+      border: 1px solid var(--line);
+      display: grid;
+      gap: 8px;
+      grid-template-columns: minmax(190px, 1.2fr) minmax(190px, 1fr) minmax(130px, .55fr) auto auto auto minmax(150px, .8fr);
+      padding: 8px;
+    }
+    .graph-filter .search {
+      font-size: .92rem;
+      margin: 0;
+      padding: 8px 10px;
+    }
+    .graph-filter select {
+      border: 1px solid var(--line);
+      background: var(--panel);
+      color: var(--ink);
+      min-height: 36px;
+      padding: 7px 8px;
+      width: 100%;
+    }
+    .graph-filter button {
+      border: 1px solid var(--line);
+      background: var(--panel);
+      color: var(--ink);
+      min-height: 36px;
+      padding: 7px 10px;
+      white-space: nowrap;
+      cursor: pointer;
+    }
+    .graph-filter button:hover { border-color: var(--accent); }
+    .graph-filter button:disabled { opacity: .5; cursor: not-allowed; }
+    .range-control {
+      align-items: center;
+      color: var(--muted);
+      display: grid;
+      font-size: .84rem;
+      gap: 3px;
+      grid-template-columns: auto minmax(70px, 1fr) auto;
+    }
+    .range-control input { width: 100%; }
+    .graph-status {
+      color: var(--muted);
+      font-size: .84rem;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+    .graph-stage-full {
+      height: 100%;
+      margin: 0;
+      min-height: 0;
+    }
+    .graph-stage-full .knowledge-graph {
+      height: 100%;
+    }
+    @media (max-width: 760px) {
+      .layout { display: block; }
+      .sidebar { position: static; max-height: none; }
+      main { padding: 22px 16px 44px; }
+      main.graph-main { height: auto; overflow: visible; padding: 10px; }
+      .graph-page { height: 76vh; }
+      .graph-filter { grid-template-columns: 1fr; }
+      article { padding: 24px 20px; }
+    }
+  </style>
+</head>
+<body>
+  <div class="layout">
+    <nav class="sidebar"><div class="brand">Sequential Decision Analytics</div><a class="home" href="../index.html">Index</a><a class="home" href="../graph.html">Graph</a><details open><summary>algorithms</summary><ul><li><a href="../algorithms/index.html">Algorithms Index</a></li>
+<li><a href="../algorithms/approximate-dynamic-programming.html">Approximate Dynamic Programming</a></li>
+<li><a href="../algorithms/backpropagation.html">Backpropagation</a></li>
+<li><a href="../algorithms/gradient-descent.html">Gradient Descent</a></li>
+<li><a href="../algorithms/q-learning.html">Q-Learning</a></li>
+<li><a href="../algorithms/stepsize-policy.html">Stepsize Policy</a></li>
+<li><a href="../algorithms/stochastic-gradient-method.html">Stochastic Gradient Method</a></li>
+<li><a href="../algorithms/temporal-difference-learning.html">Temporal Difference Learning</a></li></ul></details>
+<details open><summary>applications</summary><ul><li><a href="index.html">Applications Index</a></li>
+<li><a href="energy-storage.html">Energy Storage</a></li>
+<li><a href="fleet-management.html">Fleet Management</a></li>
+<li><a href="inventory-control.html">Inventory Control</a></li>
+<li><a href="medical-decision-making.html">Medical Decision Making</a></li></ul></details>
+<details open><summary>concepts</summary><ul><li><a href="../concepts/chain-rule.html">Chain Rule</a></li>
+<li><a href="../concepts/index.html">Concepts Index</a></li>
+<li><a href="../concepts/knowledge-gradient.html">Knowledge Gradient</a></li>
+<li><a href="../concepts/loss-function.html">Loss Function</a></li>
+<li><a href="../concepts/monte-carlo-simulation.html">Monte Carlo Simulation</a></li>
+<li><a href="../concepts/neural-network.html">Neural Network</a></li>
+<li><a href="../concepts/online-learning.html">Online Learning</a></li>
+<li><a href="../concepts/sampled-model.html">Sampled Model</a></li>
+<li><a href="../concepts/uncertainty-modeling.html">Uncertainty Modeling</a></li></ul></details>
+<details open><summary>frameworks</summary><ul><li><a href="../frameworks/index.html">Frameworks Index</a></li>
+<li><a href="../frameworks/model-first-then-solve.html">Model First, Then Solve</a></li>
+<li><a href="../frameworks/universal-modeling-framework.html">Universal Modeling Framework</a></li></ul></details>
+<details open><summary>index</summary><ul><li><a href="../index.html">Sequential Decision Analytics Index</a></li></ul></details>
+<details open><summary>model-elements</summary><ul><li><a href="../model-elements/belief-state.html">Belief State</a></li>
+<li><a href="../model-elements/decision-variable.html">Decision Variable</a></li>
+<li><a href="../model-elements/exogenous-information.html">Exogenous Information</a></li>
+<li><a href="../model-elements/index.html">Model Elements Index</a></li>
+<li><a href="../model-elements/objective-function.html">Objective Function</a></li>
+<li><a href="../model-elements/policy.html">Policy</a></li>
+<li><a href="../model-elements/sequential-decision-problem.html">Sequential Decision Problem</a></li>
+<li><a href="../model-elements/state-variable.html">State Variable</a></li>
+<li><a href="../model-elements/transition-function.html">Transition Function</a></li></ul></details>
+<details open><summary>policy-classes</summary><ul><li><a href="../policy-classes/cost-function-approximation.html">Cost Function Approximation</a></li>
+<li><a href="../policy-classes/direct-lookahead-policy.html">Direct Lookahead Policy</a></li>
+<li><a href="../policy-classes/model-predictive-control.html">Model Predictive Control</a></li>
+<li><a href="../policy-classes/index.html">Policy Classes Index</a></li>
+<li><a href="../policy-classes/policy-design.html">Policy Design</a></li>
+<li><a href="../policy-classes/policy-function-approximation.html">Policy Function Approximation</a></li>
+<li><a href="../policy-classes/value-function-approximation.html">Value Function Approximation</a></li></ul></details>
+<details open><summary>problem-classes</summary><ul><li><a href="../problem-classes/derivative-based-stochastic-search.html">Derivative-Based Stochastic Search</a></li>
+<li><a href="../problem-classes/derivative-free-stochastic-search.html">Derivative-Free Stochastic Search</a></li>
+<li><a href="../problem-classes/markov-decision-process.html">Markov Decision Process</a></li>
+<li><a href="../problem-classes/multiagent-system.html">Multiagent System</a></li>
+<li><a href="../problem-classes/multiarmed-bandit-problem.html">Multiarmed Bandit Problem</a></li>
+<li><a href="../problem-classes/index.html">Problem Classes Index</a></li>
+<li><a href="../problem-classes/reinforcement-learning.html">Reinforcement Learning</a></li>
+<li><a href="../problem-classes/robust-optimization.html">Robust Optimization</a></li>
+<li><a href="../problem-classes/stochastic-programming.html">Stochastic Programming</a></li>
+<li><a href="../problem-classes/stochastic-search.html">Stochastic Search</a></li></ul></details></nav>
+    <main><article><div class="meta">applications / applications/inventory-control.md</div><h1 id="inventory-control">Inventory Control</h1>
+<h2 id="summary">Summary</h2>
+<p>Inventory control is an application where decisions about ordering or allocation are made over time under uncertain demand.</p>
+<h2 id="key-ideas">Key Ideas</h2>
+<ul>
+<li>Inventory level is a natural state variable.</li>
+<li>Order quantity is a natural decision variable.</li>
+<li>Demand is often exogenous information.</li>
+</ul>
+<h2 id="examples">Examples</h2>
+<p>A simple inventory model updates stock after an order is placed and demand is observed.</p>
+<h2 id="what-it-is">What It Is</h2>
+<p>Inventory control is the supply-chain core case: decide how much to order, allocate, or hold over time while uncertain demand, lead times, costs, and service targets evolve. In Powell&#x27;s framework it is a sequential decision problem with physical inventory state, demand information, transition equations, and a policy that maps state to replenishment decisions.</p>
+<h2 id="how-to-implement">How To Implement</h2>
+<p>Start with inventory position, on-hand stock, pipeline orders, forecasts, backlog, and time as state. Let order quantity, allocation, or transshipment be the decision. Demand, lead-time arrivals, price changes, and forecast updates are exogenous information. The transition updates on-hand stock, outstanding orders, backlog, and cost/reward accounting.</p>
+<h2 id="pros">Pros</h2>
+<ul>
+<li>Directly matches the simulator&#x27;s target domain.</li>
+<li>Supports many policy classes, from simple base-stock rules to learned lookahead hybrids.</li>
+<li>Gives concrete metrics: holding cost, stockout cost, service level, waste, order cost, and fill rate.</li>
+</ul>
+<h2 id="cons">Cons</h2>
+<ul>
+<li>Small textbook versions hide real issues such as lead times, batches, capacity, substitution, and multi-SKU coupling.</li>
+<li>Forecast quality can dominate policy quality.</li>
+<li>Simulator objectives can reward brittle policies if evaluation seeds are too narrow.</li>
+</ul>
+<h2 id="supply-chain-policy-discovery-use">Supply Chain Policy Discovery Use</h2>
+<p>Use this page as the anchor for every candidate policy. Translate new ideas into inventory state features, decision constraints, transition effects, objective terms, and an evaluation plan against simple baselines such as order-up-to and reorder-point policies.</p>
+<h2 id="further-reading">Further Reading</h2>
+<ul>
+<li>Powell 2022: Sections 1.3, 2.3.1, 2.3.2, 8.2, and exercises in Chapter 9 on inventory/newsvendor modeling.</li>
+<li>Wikipedia: <a href="https://en.wikipedia.org/wiki/Inventory_control">Inventory control</a>.</li>
+</ul>
+<h2 id="common-misconceptions">Common Misconceptions</h2>
+<ul>
+<li>Inventory problems are not always simple scalar problems.</li>
+<li>Forecasts, lags, context, and multiple products can make the state much richer.</li>
+</ul>
+<h2 id="related-concepts">Related Concepts</h2>
+<ul>
+<li><a href="../model-elements/state-variable.html">State Variable</a></li>
+<li><a href="../model-elements/decision-variable.html">Decision Variable</a></li>
+<li><a href="../concepts/uncertainty-modeling.html">Uncertainty Modeling</a></li>
+</ul><h2>Graph Links</h2><section class="relation-grid"><div class="relation-box"><h3>Outgoing</h3><ul><li><a href="../index.html">Sequential Decision Analytics Index</a> <span class="pill">part_of</span></li>
+<li><a href="../model-elements/state-variable.html">State Variable</a> <span class="pill">related_to</span></li>
+<li><a href="../model-elements/decision-variable.html">Decision Variable</a> <span class="pill">related_to</span></li>
+<li><a href="../concepts/uncertainty-modeling.html">Uncertainty Modeling</a> <span class="pill">related_to</span></li>
+<li><a href="https://en.wikipedia.org/wiki/Inventory_control">Inventory control</a> <span class="pill">wikipedia_reference</span></li></ul></div><div class="relation-box"><h3>Backlinks</h3><ul><li><a href="inventory-control.html">Inventory Control</a> <span class="pill">topic_page</span></li>
+<li><a href="inventory-control.html">Inventory Control</a> <span class="pill">body_link</span></li></ul></div></section></article></main>
+  </div>
+</body>
+</html>

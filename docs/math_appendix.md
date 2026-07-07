@@ -142,7 +142,7 @@ normal family is replaceable.
 Given the state $S_{t-1}$ at the end of period $t-1$, the action $\mathbf{a}_t$, demand
 realization $\mathbf{D}_t$, and lead-time realizations $\mathbf{L}_t$, the next state $S_t$
 is produced by the following ordered steps. The numbering matches the canonical
-simulator contract in this appendix and `docs/agent_governance.md`.
+simulator contract in this appendix.
 
 ---
 
@@ -173,7 +173,8 @@ supply capacity (see A.7).
 > on-hand inventory because supplier inventory is never decremented in Step 5
 > (`graph.supplier_mask` zeros the deduction). When supplier capacity or finite
 > production is introduced, populate $Y$ via a `supplier_production_y(state, graph, ...)`
-> term and remove the supplier-deduction skip. Tracked in `docs/future-work.md`.
+> term, remove the supplier-deduction skip, and update this appendix plus the
+> simulator tests.
 
 **Step 3. Controller action.** The controller observes the pre-demand state
 $(\tilde{\mathbf{I}}_t,\, \mathbf{P}_{t-1},\, t)$ and chooses $\mathbf{a}_t$

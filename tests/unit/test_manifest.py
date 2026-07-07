@@ -1,4 +1,4 @@
-"""Tests for experiment manifest (Phase 4D).
+"""Tests for experiment manifests.
 
 Covers:
 - ExperimentManifest: creation, finalization, serialization, round-trip

@@ -1,4 +1,0 @@
-interface:
-  display_name: "Run Single Loop"
-  short_description: "Run one discovery workflow with bounded repairs."
-  default_prompt: "Use $run-single-loop to run discover-workflow-once once, repair terminal failures with bounded retries, and write blockers.md if blocked."

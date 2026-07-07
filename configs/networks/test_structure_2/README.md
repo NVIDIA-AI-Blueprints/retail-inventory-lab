@@ -8,7 +8,7 @@ on one GPU at low `num_envs`. Config-only addition; no source code changes.
 
 | Tier | Node type | Count | Notes |
 |------|-----------|-------|-------|
-| 1 | SUPPLIER  | 1  | uncapacitated infinite-stock source (per docs/data_contract.md) |
+| 1 | SUPPLIER  | 1  | uncapacitated infinite-stock source |
 | 2 | WAREHOUSE | 3  | "plants" — upstream warehouses, no demand |
 | 3 | WAREHOUSE | 6  | regional warehouses (2 per region: A, B, C) |
 | 4 | DC        | 12 | distribution centers (4 per region) |

@@ -6,8 +6,8 @@ metadata:
     (per-rank 1536) with a global PPO minibatch_size=6144 (per-rank
     768), targeting ~63-66 GiB peak per GPU. Keeps the existing
     single-GPU TS2 sample budget (4.0B env steps), giving ~3,617 PPO
-    updates. See docs/overhead-analysis.md for the diagnostic record
-    behind the get_batches generator fix that unblocked this scale.
+    updates. Uses the get_batches generator fix that keeps only one PPO
+    minibatch live at a time.
   tags:
     - test_structure_2
     - scaling

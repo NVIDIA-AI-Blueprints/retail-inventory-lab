@@ -5,7 +5,7 @@ invariants hold across a wide range of scenarios. This file focuses on the
 fuzzed checks that add distinct value beyond the manually constructed tests in
 test_invariants.py and test_sim_state.py.
 
-Required invariants (from docs/simulator_tests.md):
+Required invariants (from tests/README.md):
 1. Inventory never negative
 2. Cost components finite when inputs finite
 """

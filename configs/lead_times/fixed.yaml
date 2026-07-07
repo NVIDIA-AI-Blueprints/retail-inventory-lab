@@ -38,6 +38,5 @@ notes:
     This YAML file is the authoritative source for lead-time values at runtime.
     The compiled graph CSVs retain lead_time_days as operational reference
     metadata but the simulator reads lead times from this config.
-    See docs/data_contract.md for the full data source authority table.
     In fixed mode, mean is the deterministic lead time in periods. No std is
     needed. For stochastic lead times, use stochastic.yaml instead.

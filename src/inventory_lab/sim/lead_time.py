@@ -14,7 +14,7 @@ Resolution order for each edge e:
        override; the rest inherit from the group default).
 
 L_max is computed from the lead-time config as the maximum resolved mean
-across all edge-groups and edge-overrides (see docs/data_contract.md).
+across all edge-groups and edge-overrides.
 
 MDP element: exogenous information (W) -- pipeline delay process.
 """
@@ -31,8 +31,8 @@ from inventory_lab.graph.types import LANE_TYPE_MAP, CompiledGraph
 def _compute_lmax(config: LeadTimeConfig) -> int:
     """Compute L_max as the maximum mean lead time across all edge-groups and overrides.
 
-    Per docs/data_contract.md: L_max = max mean across all edge-groups and
-    edge-overrides in lead_times/*.yaml.
+    L_max is the maximum mean across all edge-groups and edge-overrides in
+    lead_times/*.yaml.
 
     The configured ``integer_projection`` is applied to the maximum mean
     so that L_max is consistent with the projected lead-time values.

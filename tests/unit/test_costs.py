@@ -1,9 +1,8 @@
-"""Tests for Phase 1F: Cost Module (src/inventory_lab/sim/costs.py).
+"""Tests for the cost module (src/inventory_lab/sim/costs.py).
 
-Acceptance criteria (from PLAN.md):
+Acceptance criteria:
 - Decomposed costs match hand-computed values on a toy 2-node scenario.
 - Reward = negative total cost.
-- Unit tests pass.
 
 Cost formula (A.6):
   c_hold  = sum_{n,k}  h[n,k]  * I[n,k]

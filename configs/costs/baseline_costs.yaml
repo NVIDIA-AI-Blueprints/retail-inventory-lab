@@ -47,4 +47,4 @@ notes:
     identically to every SKU at that node. Per-SKU cost overrides may be
     added via optional per_sku sections.
     Supplier holding cost is explicitly zero (supplier has infinite stock).
-    See docs/data_contract.md for the full data source authority table.
+    Cost terms resolve by node and edge names from the compiled graph.

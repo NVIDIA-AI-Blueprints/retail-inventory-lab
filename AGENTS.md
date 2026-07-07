@@ -1,21 +1,149 @@
 # AGENTS.md
 
-Codex and agent compatibility entrypoint for this repository.
+Guidance for coding agents working in this repository. Agents may come here to
+modify the library code, or to install the library from GitHub and use it from
+another project.
 
-## Required First Read
+## Project Purpose
 
-Before doing any work, read and follow `docs/agent_governance.md`. That file is
-the canonical source for repo governing principles, current-phase workflow,
-simulator contract rules, validation expectations, surface-specific caveats, and
-shared skill guidance.
+`inventory-lab` is a Python 3.11 package that provides a multi-echelon,
+multi-SKU inventory simulator, a Gymnasium-compatible environment layer, and
+Monte Carlo evaluation utilities. It is meant to be used with training
+frameworks to create and evaluate novel inventory-control policies. TorchRL is
+the favored training-framework integration path in this repo.
 
-## Codex-Specific Notes
+The simulator is the source of truth. Code in `src/inventory_lab/sim/` owns
+state, demand, lead times, transition order, feasibility, costs, rewards, and
+KPIs. Environment adapters, policies, training loops, and examples should call
+into the simulator instead of duplicating simulator behavior.
 
-- Codex GPU sandbox caveats live in `docs/agent_governance.md` under
-  "Codex GPU Access Rules".
-- Repo-local reusable workflows live in `.cursor/skills/`.
-- Claude CLI slash commands in `.claude/commands/` are compatibility wrappers
-  that delegate to matching shared skills.
+## Install From GitHub
 
-Do not add shared governance content here. Update `docs/agent_governance.md`
-instead.
+For package consumers, install directly from GitHub:
+
+```bash
+python -m pip install "inventory-lab @ git+https://github.com/NVIDIA-AI-Blueprints/retail-inventory-lab.git"
+```
+
+Install the TorchRL extra when using TorchRL training or evaluation paths:
+
+```bash
+python -m pip install "inventory-lab[torchrl] @ git+https://github.com/NVIDIA-AI-Blueprints/retail-inventory-lab.git"
+```
+
+## Skills For Library Consumers
+
+Users who install `inventory-lab` from GitHub and want an agent to build
+inventory-policy experiments should also install the portable skills in
+`skills/` into their agent harness's skill directory. Start with
+`skills/inventory-policy-discovery`, which routes to the supporting Slurm,
+debugging, experiment-status, and sequential-decision skills as needed.
+
+Developers working inside this repository do not need to install these skills.
+They are consumer-facing helpers for agentic use of the Python library, not a
+required local-development dependency.
+
+## Local Development Commands
+
+Use `uv` for work inside this repo:
+
+```bash
+uv python install 3.11
+uv sync --extra dev
+uv sync --extra dev --extra torchrl
+uv run python -c "import inventory_lab; print(inventory_lab.__version__)"
+```
+
+Run checks before finishing code changes:
+
+```bash
+uv run python -m ruff check src tests examples
+uv run python -m mypy src/inventory_lab
+uv run python -m pytest
+```
+
+For testing strategy, validation tiers, and simulator acceptance guidance, read
+`tests/README.md`.
+
+Useful focused checks:
+
+```bash
+uv run python -m pytest tests/unit -q
+uv run python -m pytest tests/unit/test_vec_env.py -q
+uv run python -m pytest --collect-only -q
+```
+
+Run examples from the repository root:
+
+```bash
+uv run python examples/ss/evaluate.py \
+  --experiment configs/experiments/baseline_experiment.yaml \
+  --output-dir artifacts/ss_eval
+
+uv run --extra torchrl python examples/mlp/train.py \
+  --experiment configs/experiments/baseline_experiment.yaml \
+  --output-dir runs/mlp_demo
+```
+
+GPU, multi-GPU, multi-node, performance, and live-service tests require the
+matching runtime and may be expensive. Do not run those broad checks unless the
+task calls for them or the environment clearly supports them.
+
+## `src/**` Layout
+
+- `src/inventory_lab/` is the importable package root. Public convenience
+  exports live here, and shared package modules should stay under this tree.
+- `src/inventory_lab/config/` contains validated configuration models for
+  experiments, simulator settings, policies, costs, demand, lead times,
+  training, tracking, and runtime compute.
+- `src/inventory_lab/sim/` contains the simulator core and should remain the
+  source of truth for inventory state, transitions, stochastic processes,
+  feasibility, costs, rewards, and KPIs.
+- `src/inventory_lab/graph/` compiles network structure inputs into the graph
+  representation consumed by the simulator and environments.
+- `src/inventory_lab/envs/` contains Gym/vector and TorchRL environment
+  adapters. These should stay thin and delegate simulator semantics to
+  `sim/`.
+- `src/inventory_lab/evaluation/` owns Monte Carlo evaluation, evaluation
+  runners, manifests, and report/artifact generation.
+- `src/inventory_lab/training/` contains reusable training utilities such as
+  networks, normalization, and policy adapters.
+- `src/inventory_lab/tracking/` provides TensorBoard, MLflow, TorchRL, and
+  composite tracking integrations.
+
+## `examples/**` Layout
+
+- `examples/` contains supported user-facing workflows. Keep these scripts
+  readable and copyable rather than hiding behavior behind a custom CLI.
+- `examples/ss/` is the config-defined heuristic `(s, S)` policy path. Use it
+  for quick Monte Carlo evaluation without neural-network training.
+- `examples/mlp/` is the TorchRL-native PPO training and evaluation path. It
+  keeps the actor, critic, rollout, loss, tracking, checkpoint, and inference
+  flow visible for users and agents to modify.
+- `examples/mlp/policy/` contains the example policy implementation and bundle
+  format for the MLP workflow. Move reusable library behavior into
+  `src/inventory_lab/` when it becomes shared.
+
+## Working Rules
+
+- Keep changes scoped to the task and follow the existing module boundaries.
+- Prefer existing patterns and helper APIs over new abstractions or
+  dependencies.
+- Add or update tests when changing behavior, especially simulator semantics,
+  config validation, environment adapters, evaluation, tracking, or training.
+- Keep simulator semantics in `src/inventory_lab/sim/`; do not reimplement
+  costs, rewards, feasibility, transition order, demand, lead times, or KPI
+  accumulation in examples or adapters.
+- Keep workflows config-backed. Experiment YAML should own simulator scale,
+  devices, seeds, policy settings, PPO/runtime settings, and tracking backend
+  selection.
+- Keep hot-path rollout logic tensorized on the selected device. Avoid `.cpu()`,
+  `.numpy()`, `.tolist()`, and `.item()` inside per-step or per-environment
+  loops.
+- In distributed runs, rank 0 should own user-facing output, filesystem writes,
+  TensorBoard writes, and MLflow writes unless an existing helper says
+  otherwise.
+- Do not edit generated benchmark outputs or large result artifacts unless the
+  task explicitly asks for that.
+- Update documentation when a public command, config shape, example workflow, or
+  library API changes.

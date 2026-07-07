@@ -117,7 +117,7 @@ overridden in `compiled_edge_skus`.
 | `to_node_id` | integer | no | Destination node. Foreign key to `compiled_nodes.node_id`. |
 | `lane_type` | string | no | Category of the lane (e.g., `INBOUND`, `DELIVERY`, `TRANSFER`). |
 | `transport_mode` | string | no | How goods move (e.g., `TRUCK`, `RAIL`, `AIR`, `OCEAN`). |
-| `lead_time_days` | float | no | Default transit time in days. Retained as operational reference metadata; the simulator reads lead times from `lead_times/*.yaml`, not from this column. See `docs/data_contract.md`. |
+| `lead_time_days` | float | no | Default transit time in days. Retained as operational reference metadata; the simulator reads lead times from `lead_times/*.yaml`, not from this column. |
 | `cost_per_unit` | float | no | Default variable cost per unit shipped. |
 | `cost_per_shipment` | float | yes | Fixed cost per shipment (empty if not applicable). |
 | `min_ship_qty` | float | yes | Minimum shipment quantity (empty if unconstrained). |
@@ -148,7 +148,7 @@ may flow on that edge (an impossible-flow condition flagged during compilation).
 | `edge_id` | string | no | Foreign key to `compiled_edges.edge_id`. |
 | `sku_id` | integer | no | The SKU authorized to flow on this edge. |
 | `flow_status` | string | no | Always `ALLOW` in the compiled output (blocked SKUs are excluded). |
-| `lead_time_days` | float | yes | SKU-specific lead time override. Retained as operational reference metadata; the simulator reads lead times from `lead_times/*.yaml`, not from this column. See `docs/data_contract.md`. |
+| `lead_time_days` | float | yes | SKU-specific lead time override. Retained as operational reference metadata; the simulator reads lead times from `lead_times/*.yaml`, not from this column. |
 | `cost_per_unit` | float | yes | SKU-specific cost override. **If empty, use the edge default from `compiled_edges.cost_per_unit`.** |
 | `min_ship_qty` | float | yes | SKU-specific minimum ship quantity override. **If empty, use the edge default from `compiled_edges.min_ship_qty`.** |
 

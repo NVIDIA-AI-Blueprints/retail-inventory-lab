@@ -300,8 +300,8 @@ class SimState:
         graph:
             Compiled graph produced by Phase 1B.  Provides N, E, K, N_ret.
         L_max:
-            Maximum lead time in periods.  Determined by the lead-time config,
-            not by the graph compiler (see docs/data_contract.md).
+            Maximum lead time in periods. Determined by the lead-time config,
+            not by the graph compiler.
         device:
             PyTorch device string or object (e.g. ``"cpu"``, ``"cuda:0"``).
         """

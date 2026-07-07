@@ -191,8 +191,11 @@ if dist_info.is_distributed:
     )
 ```
 
-For single-node launch examples, use `torchrun --standalone`; for real
-multi-node launch details and troubleshooting, see `docs/multi_node.md`.
+For single-node launch examples, use `torchrun --standalone`. For real
+multi-node runs, use the same command shape on every node with matching
+`--nnodes`, `--nproc_per_node`, `--rdzv-backend`, `--rdzv-endpoint`, and a
+node-specific `--node_rank`. Keep the output directory mounted at the same path
+on every node.
 
 ### Device And Data Movement
 

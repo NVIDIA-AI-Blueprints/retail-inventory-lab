@@ -6,8 +6,8 @@ metadata:
     num_envs=12288 (per-rank 1536) with a global PPO minibatch_size=6144
     (per-rank 768), targeting ~63-66 GiB peak per GPU. Expands the total
     sample budget 8x to 32.0B env steps (~28,935 PPO updates) for a long
-    training horizon at full 8-GPU throughput. See
-    docs/overhead-analysis.md for the diagnostic that unblocked this scale.
+    training horizon at full 8-GPU throughput. Uses the get_batches generator
+    fix that keeps only one PPO minibatch live at a time.
   tags:
     - test_structure_2
     - scaling

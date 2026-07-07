@@ -10,7 +10,7 @@ mlflow:
   # Model Registry features that require a non-file store. SQLite needs
   # no extra daemon — MLflow auto-creates ``mlflow.db`` (gitignored) on
   # first use. Operators wanting a remote tracking server still override
-  # via the ``MLFLOW_TRACKING_URI`` env var (see docs/mlflow-instructions.md).
+  # via the ``MLFLOW_TRACKING_URI`` env var.
   tracking_uri: sqlite:///mlflow.db
   experiment_name: inventory-lab
   run_name: null

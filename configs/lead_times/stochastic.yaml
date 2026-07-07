@@ -54,7 +54,6 @@ notes:
     This YAML file is the authoritative source for lead-time values at runtime.
     The compiled graph CSVs retain lead_time_days as operational reference
     metadata but the simulator reads lead times from this config.
-    See docs/data_contract.md for the full data source authority table.
     When std is omitted in an edge override, the edge-group default applies.
     When an edge has no override, both mean and std come from its edge-group.
     clamp_max of null means L_max is derived from the maximum mean + buffer

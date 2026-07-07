@@ -1,11 +1,10 @@
-"""Tests for Phase 1C: Batched Simulator State.
+"""Tests for batched simulator state.
 
-Acceptance criteria (from PLAN.md):
+Acceptance criteria:
 - State initializes on the target device with correct shapes for the
   baseline-structure graph (N=5, E=7, K=10, N_ret=2, L_max=5).
 - Masked reset zeros only flagged environments; unflagged environments
   are left unchanged.
-- Unit tests pass.
 """
 
 from __future__ import annotations

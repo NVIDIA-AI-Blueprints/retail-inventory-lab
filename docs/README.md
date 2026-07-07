@@ -1,23 +1,31 @@
-# Documentation Index
+# Documentation
 
-## Core References
+Inventory Lab is organized around agent-driven policy discovery. Agents bring or
+generate a supply-chain topology, Inventory Lab compiles it into a Network Graph
+and simulator, TorchRL supplies the training framework, and policies are
+evaluated against simulator-owned costs, rewards, and KPIs.
 
-- `agent_governance.md` - canonical agent workflow, simulator boundaries, and
-  validation rules.
-- `math_appendix.md` - formal MDP, simulator state/action semantics, transition
-  order, and cost equations.
-- `config_schema.md` - validated configuration design and schema guidance.
-- `data_contract.md` - node/SKU mappings, supplier model, and broadcasting
-  rules.
-- `simulator_tests.md` - testing layers and simulator acceptance guidance.
-- `training_rules.md` - RL integration, PPO scope, observation/action rules.
+Start with the top-level [`README.md`](../README.md) for installation and the
+shared responsibility model.
 
-## Operations And Analysis
+## Configuration
 
-- `multi_node.md` - multi-node DDP launch, shared filesystem, and NCCL runbook.
-- `future-work.md` - deferred validation, modeling, performance, policy tuning,
-  observation, and regularization follow-ups.
-- `mlflow-instructions.md` - MLflow usage notes.
-- `learning-config.md` - training and learning configuration notes.
-- `overhead-analysis.md` - TS2 memory diagnostic and minibatch-generator fix
-  notes.
+- [`config_schema.md`](config_schema.md) - experiment YAML and sub-config
+  contracts for scenarios, simulator scale, training, evaluation, and tracking.
+
+## Simulator Contract
+
+- [`math_appendix.md`](math_appendix.md) - formal MDP, simulator state/action
+  semantics, transition order, cost equations, rewards, constraints, and tensor
+  shapes.
+
+## Policy Discovery And Training
+
+- [Inventory policy training rules](../skills/inventory-policy-discovery/references/training-rules.md) -
+  agent-facing rules for RL integration, observation/action design, PPO scope,
+  logging, reproducibility, and training.
+
+## Testing
+
+- [`../tests/README.md`](../tests/README.md) - test tiers, acceptance groups,
+  simulator invariants, and closeout guidance for agents changing behavior.

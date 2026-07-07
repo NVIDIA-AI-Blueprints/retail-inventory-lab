@@ -1,4 +1,0 @@
-interface:
-  display_name: "Start Phase"
-  short_description: "Prepare an approved PLAN.md phase."
-  default_prompt: "Use $start-phase to prepare the approved PLAN.md phase and branch."

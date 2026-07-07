@@ -1,4 +1,0 @@
-interface:
-  display_name: "Verify Env"
-  short_description: "Run the inventory-lab environment verification checklist."
-  default_prompt: "Verify the inventory-lab environment."

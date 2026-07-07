@@ -69,7 +69,7 @@ class CompiledGraph:
     sku_id_to_idx : dict[int, int]
         Maps raw CSV sku_id → tensor index 0..K-1 (sorted by sku_id).
     node_idx_to_name : dict[int, str]
-        Maps tensor index → human-readable name from data_contract convention.
+        Maps tensor index → human-readable canonical node name.
 
     node_types : Tensor (N,) int64
         Node role enum: 0=SUPPLIER, 1=WAREHOUSE, 2=RETAILER, 3=DC.

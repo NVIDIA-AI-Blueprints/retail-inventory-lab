@@ -1,4 +1,4 @@
-"""Tests for observation construction (Phase 3B).
+"""Tests for observation construction.
 
 Covers:
 - Observation dimension matches documented feature count
@@ -249,7 +249,7 @@ TS1_CSV_DIR = Path(__file__).resolve().parents[2] / "configs" / "networks" / "te
 
 
 class TestActionMaskTS1:
-    """Invariant 7 (docs/simulator_tests.md): masks preserve invalid-edge exclusion.
+    """Invariant 7 (tests/README.md): masks preserve invalid-edge exclusion.
 
     Baseline coverage in ``test_action_mask_all_ones`` only exercises a graph
     where |F| equals every (e, k) pair, so the all-ones expectation is trivially

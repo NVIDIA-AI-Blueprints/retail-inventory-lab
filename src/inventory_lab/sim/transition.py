@@ -143,7 +143,7 @@ def step(
     # Step 2. Realize available inventory.
     # I_tilde = I_{t-1} + arrivals.
     # (Supplier exogenous production Y = 0 stub; supplier is handled
-    #  by skipping inventory deduction in Step 5 per data_contract.md.)
+    #  by skipping inventory deduction in Step 5.)
     # ------------------------------------------------------------------
     inv_avail = state.inventory + arrivals  # (B, N, K)
     state.inventory_after_arrivals = inv_avail

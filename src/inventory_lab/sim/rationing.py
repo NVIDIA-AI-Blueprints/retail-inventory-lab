@@ -111,7 +111,7 @@ def proportional_rationing(
     total_out.scatter_add_(1, edge_src_exp, a_ek)
 
     # Scale factor: min(1, inventory / total_out) where total_out > 0, else 1.
-    # Supplier nodes get ratio = 1.0 (skip inventory deduction per data_contract.md).
+    # Supplier nodes get ratio = 1.0 because the current supplier model is infinite stock.
     if buffers is not None:
         ratio = buffers.ratio.fill_(1.0)
     else:

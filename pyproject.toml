@@ -61,7 +61,7 @@ where = ["src"]
 [tool.ruff]
 target-version = "py311"
 line-length = 100
-src = ["src", "tests", "benchmarking"]
+src = ["src", "tests"]
 
 [tool.ruff.lint]
 select = [
@@ -76,7 +76,7 @@ select = [
 ]
 
 [tool.ruff.lint.isort]
-known-first-party = ["benchmarking", "inventory_lab"]
+known-first-party = ["inventory_lab"]
 
 [tool.mypy]
 python_version = "3.11"
@@ -111,12 +111,11 @@ module = [
 disallow_untyped_calls = false
 
 [tool.pytest.ini_options]
-testpaths = ["tests", "benchmarking"]
+testpaths = ["tests"]
 addopts = "-v --tb=short"
 markers = [
     "gpu: requires CUDA GPU",
     "multi_gpu: requires at least two CUDA GPUs",
-    "multi_node: requires an externally launched multi-node torchrun job",
     "slow: long-running test",
     "live: requires live external service credentials/runtime",
     "smoke: end-to-end smoke test",

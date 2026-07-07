@@ -1,4 +1,4 @@
-"""Tests for Monte Carlo evaluation and reporting (Phase 2C).
+"""Tests for Monte Carlo evaluation and reporting.
 
 Covers:
 - Unit: aggregation logic, flat record extraction, summary statistics
@@ -25,7 +25,10 @@ from inventory_lab.envs.factory import _load_env_components
 from inventory_lab.evaluation.monte_carlo import (
     MonteCarloResult,
     _aggregate_summary,
+    _build_episode_plan,
     _kpi_dict_to_flat_record,
+    _merge_distributed_record_payloads,
+    _shard_episode_plan,
     run_monte_carlo_evaluation,
 )
 from inventory_lab.evaluation.reporting import print_summary_table, save_results
@@ -163,6 +166,52 @@ class TestAggregation:
         assert "cvar_95" in summary
         assert summary["var_95"]["value"] >= 90  # 95th percentile of 0..99
         assert summary["cvar_95"]["value"] >= summary["var_95"]["value"]
+
+
+class TestDistributedEpisodePlanning:
+    """Test distributed Monte Carlo evaluation helpers."""
+
+    def test_episode_plan_preserves_global_ids_and_master_seed_blocks(self) -> None:
+        plan = _build_episode_plan(seeds=[10, 20], num_episodes=5)
+
+        assert [spec.episode_id for spec in plan] == [0, 1, 2, 3, 4]
+        assert [spec.master_seed for spec in plan] == [10, 10, 10, 20, 20]
+        assert all(spec.rollout_seed >= 0 for spec in plan)
+
+    def test_episode_plan_round_robin_shards_cover_all_episodes_once(self) -> None:
+        plan = _build_episode_plan(seeds=[0], num_episodes=10)
+
+        shards = [_shard_episode_plan(plan, rank=rank, world_size=3) for rank in range(3)]
+        shard_ids = [[spec.episode_id for spec in shard] for shard in shards]
+
+        assert shard_ids == [[0, 3, 6, 9], [1, 4, 7], [2, 5, 8]]
+        merged_ids = sorted(spec.episode_id for shard in shards for spec in shard)
+        assert merged_ids == list(range(10))
+
+    def test_merge_distributed_record_payloads_sorts_and_trims(self) -> None:
+        payloads = [
+            {
+                "rank": 0,
+                "episode_records": [{"episode_id": 2.0}, {"episode_id": 0.0}],
+                "node_sku_records": [{"episode_id": 2}, {"episode_id": 0}],
+                "wall_clock_seconds": 1.0,
+            },
+            {
+                "rank": 1,
+                "episode_records": [{"episode_id": 3.0}, {"episode_id": 1.0}],
+                "node_sku_records": [{"episode_id": 3}, {"episode_id": 1}],
+                "wall_clock_seconds": 2.5,
+            },
+        ]
+
+        episodes, node_sku, wall = _merge_distributed_record_payloads(
+            payloads,
+            num_episodes=3,
+        )
+
+        assert [int(r["episode_id"]) for r in episodes] == [0, 1, 2]
+        assert [int(r["episode_id"]) for r in node_sku] == [0, 1, 2, 3]
+        assert wall == 2.5
 
 
 # ---------------------------------------------------------------------------

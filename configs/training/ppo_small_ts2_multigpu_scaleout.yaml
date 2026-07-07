@@ -70,6 +70,5 @@ notes:
     ppo_small_ts2_multigpu_fast.yaml after the earlier scaleout attempt
     degraded fill rate under sustained high KL/clip pressure.
 
-    See docs/overhead-analysis.md for the diagnostic record on the
-    minibatch-list materialization bug that was fixed before these
-    configs were finalized.
+    These configs assume the minibatch-list materialization bug is fixed, so
+    only one PPO minibatch is live at a time.

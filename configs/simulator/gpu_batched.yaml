@@ -25,4 +25,3 @@ notes:
     Supplier inventory uses the uncapacitated infinite-stock model
     (inventory is never decremented).
     Pipeline inventory is initialized to zero at episode start.
-    See docs/data_contract.md for the supplier model and initial inventory spec.

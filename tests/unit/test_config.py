@@ -1,4 +1,4 @@
-"""Unit tests for Phase 1A: Config Schema (Pydantic Models).
+"""Unit tests for config schema and Pydantic models.
 
 Coverage:
 - All existing YAML files parse and validate successfully.

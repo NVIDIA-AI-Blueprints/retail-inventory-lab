@@ -1,4 +1,0 @@
-interface:
-  display_name: "Code Review"
-  short_description: "Review diffs for root causes and senior-quality fixes."
-  default_prompt: "Use $code-review to review the inventory-lab diff for governance, root causes, simulator/discovery contracts, and senior-quality fixes."

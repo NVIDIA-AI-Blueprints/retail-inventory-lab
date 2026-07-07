@@ -35,4 +35,4 @@ notes:
     Tail-risk metrics are included from the start.
     gamma=1.0 means baseline evaluation uses undiscounted total cost,
     matching standard inventory management practice. The training config
-    uses gamma=0.99 for RL discounting. See docs/data_contract.md.
+    uses gamma=0.99 for RL discounting.

@@ -1,0 +1,4 @@
+interface:
+  display_name: "Inventory Policy Discovery"
+  short_description: "Build upstream-shaped inventory-lab policy examples"
+  default_prompt: "Use $inventory-policy-discovery to add, smoke test, and tune a new inventory-lab policy example."

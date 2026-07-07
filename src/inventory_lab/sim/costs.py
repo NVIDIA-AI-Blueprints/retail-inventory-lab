@@ -11,7 +11,7 @@ where:
   c_var   = sum_{e,k}  c_v[e,k] * a_bar[e,k,t]       (variable ordering, per unit)
   c_ship  = sum_{e,k}  c_s[e,k] * a_bar[e,k,t]       (shipping, per unit)
 
-Cost parameter resolution (from docs/data_contract.md Data Source Authority):
+Cost parameter resolution:
   h[n,k]   -- config.holding_cost[node_name], broadcast across K (sku_broadcast: uniform)
   p[n,k]   -- config.lost_sales_penalty[node_name], broadcast across K, retailer-indexed
   K_e      -- graph.edge_fixed_costs[e] (compiled, physical fixed/setup cost)
