@@ -12,7 +12,7 @@ Monte Carlo evaluation utilities. It is meant to be used with training
 frameworks to create and evaluate novel inventory-control policies. TorchRL is
 the favored training-framework integration path in this repo.
 
-The simulator is the source of truth. Code in `inventory-lab/src/inventory_lab/sim/` owns
+The simulator is the source of truth. Code in `inventory-lab/src/sim/` owns
 state, demand, lead times, transition order, feasibility, costs, rewards, and
 KPIs. Environment adapters, policies, training loops, and examples should call
 into the simulator instead of duplicating simulator behavior.
@@ -58,7 +58,7 @@ Run checks before finishing code changes:
 
 ```bash
 uv run --directory inventory-lab python -m ruff check src tests examples
-uv run --directory inventory-lab python -m mypy src/inventory_lab
+uv run --directory inventory-lab python -m mypy src
 uv run --directory inventory-lab python -m pytest
 ```
 
@@ -91,24 +91,24 @@ task calls for them or the environment clearly supports them.
 
 ## `src/**` Layout
 
-- `inventory-lab/src/inventory_lab/` is the importable package root for the library project. Public convenience
+- `inventory-lab/src/` is the importable package root for the library project. Public convenience
   exports live here, and shared package modules should stay under this tree.
-- `inventory-lab/src/inventory_lab/config/` contains validated configuration models for
+- `inventory-lab/src/config/` contains validated configuration models for
   experiments, simulator settings, policies, costs, demand, lead times,
   training, tracking, and runtime compute.
-- `inventory-lab/src/inventory_lab/sim/` contains the simulator core and should remain the
+- `inventory-lab/src/sim/` contains the simulator core and should remain the
   source of truth for inventory state, transitions, stochastic processes,
   feasibility, costs, rewards, and KPIs.
-- `inventory-lab/src/inventory_lab/graph/` compiles network structure inputs into the graph
+- `inventory-lab/src/graph/` compiles network structure inputs into the graph
   representation consumed by the simulator and environments.
-- `inventory-lab/src/inventory_lab/envs/` contains Gym/vector and TorchRL environment
+- `inventory-lab/src/envs/` contains Gym/vector and TorchRL environment
   adapters. These should stay thin and delegate simulator semantics to
   `sim/`.
-- `inventory-lab/src/inventory_lab/evaluation/` owns Monte Carlo evaluation, evaluation
+- `inventory-lab/src/evaluation/` owns Monte Carlo evaluation, evaluation
   runners, manifests, and report/artifact generation.
-- `inventory-lab/src/inventory_lab/training/` contains reusable training utilities such as
+- `inventory-lab/src/training/` contains reusable training utilities such as
   networks, normalization, and policy adapters.
-- `inventory-lab/src/inventory_lab/tracking/` provides TensorBoard, MLflow, TorchRL, and
+- `inventory-lab/src/tracking/` provides TensorBoard, MLflow, TorchRL, and
   composite tracking integrations.
 
 ## `examples/**` Layout
@@ -122,7 +122,7 @@ task calls for them or the environment clearly supports them.
   flow visible for users and agents to modify.
 - `examples/mlp/policy/` contains the example policy implementation and bundle
   format for the MLP workflow. Move reusable library behavior into
-  `inventory-lab/src/inventory_lab/` when it becomes shared.
+  `inventory-lab/src/` when it becomes shared.
 
 ## Working Rules
 
@@ -131,7 +131,7 @@ task calls for them or the environment clearly supports them.
   dependencies.
 - Add or update tests when changing behavior, especially simulator semantics,
   config validation, environment adapters, evaluation, tracking, or training.
-- Keep simulator semantics in `inventory-lab/src/inventory_lab/sim/`; do not reimplement
+- Keep simulator semantics in `inventory-lab/src/sim/`; do not reimplement
   costs, rewards, feasibility, transition order, demand, lead times, or KPI
   accumulation in examples or adapters.
 - Keep workflows config-backed. Experiment YAML should own simulator scale,

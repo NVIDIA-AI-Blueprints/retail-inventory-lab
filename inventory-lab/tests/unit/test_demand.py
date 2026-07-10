@@ -1,4 +1,4 @@
-"""Tests for DemandSampler (src/inventory_lab/sim/demand.py).
+"""Tests for DemandSampler (src/sim/demand.py).
 
 Covers:
 - mu/sigma tensor shapes

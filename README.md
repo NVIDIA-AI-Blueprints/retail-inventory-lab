@@ -205,7 +205,7 @@ experiment YAML
   -> policy discovery or Monte Carlo evaluation
 ```
 
-The simulator is the source of truth. Code in `inventory-lab/src/inventory_lab/sim/` owns
+The simulator is the source of truth. Code in `inventory-lab/src/sim/` owns
 state, stochastic demand and lead times, transition order, feasibility, costs,
 rewards, and KPIs. Environment adapters are thin: they load an experiment
 config, compile the graph, build observations, decode actions, and call the
@@ -213,15 +213,15 @@ simulator.
 
 #### Software Components
 
-- `inventory-lab/src/inventory_lab/sim/`: tensorized simulator state, transition, demand,
+- `inventory-lab/src/sim/`: tensorized simulator state, transition, demand,
   lead times, costs, rewards, rollout, and KPIs.
-- `inventory-lab/src/inventory_lab/envs/`: Gymnasium-style vector environment and TorchRL
+- `inventory-lab/src/envs/`: Gymnasium-style vector environment and TorchRL
   adapter factories.
-- `inventory-lab/src/inventory_lab/evaluation/`: Monte Carlo evaluation, reporting,
+- `inventory-lab/src/evaluation/`: Monte Carlo evaluation, reporting,
   manifests, and result artifacts.
-- `inventory-lab/src/inventory_lab/config/`: validated configuration models for experiments
+- `inventory-lab/src/config/`: validated configuration models for experiments
   and scenario components.
-- `inventory-lab/src/inventory_lab/graph/`: compiled network CSV loading and graph tensor
+- `inventory-lab/src/graph/`: compiled network CSV loading and graph tensor
   construction.
 - `examples/ss/`: config-defined `(s, S)` heuristic evaluation workflow.
 - `examples/mlp/`: TorchRL-native PPO training and evaluation workflow.
@@ -305,7 +305,7 @@ Common customization paths:
 - Copy `inventory-lab/examples/mlp/` for TorchRL PPO policy discovery with model, rollout,
   loss, checkpoint, tracking, and evaluation code visible.
 
-Keep simulator semantics in `inventory-lab/src/inventory_lab/sim/`. Policy code, training
+Keep simulator semantics in `inventory-lab/src/sim/`. Policy code, training
 loops, wrappers, and diagnostics should consume simulator outputs rather than
 redefining transition order, reward, costs, feasibility, demand, lead times, or
 KPI logic.

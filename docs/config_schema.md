@@ -45,7 +45,7 @@ than a tuning change.
 | `configs/evaluation/*.yaml` | Monte Carlo evaluation settings and output controls. |
 | `configs/tracking/*.yaml` | TensorBoard, MLflow, and tracker configuration. |
 
-The executable schemas live in `inventory-lab/src/inventory_lab/config/`. This document is a
+The executable schemas live in `inventory-lab/src/config/`. This document is a
 human and agent guide to the contract, not a replacement for the code validators.
 
 ## Experiment Config

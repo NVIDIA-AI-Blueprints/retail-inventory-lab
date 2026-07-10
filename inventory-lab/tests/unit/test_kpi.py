@@ -1,4 +1,4 @@
-"""Tests for the KPI module (src/inventory_lab/sim/kpi.py).
+"""Tests for the KPI module (src/sim/kpi.py).
 
 Acceptance criteria:
 - fill_rate, service_level correct on hand-computed scenarios.

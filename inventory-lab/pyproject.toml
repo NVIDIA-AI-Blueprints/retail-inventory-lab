@@ -55,9 +55,27 @@ name = "pytorch-cu124"
 url = "https://download.pytorch.org/whl/cu124"
 explicit = true
 
-[tool.setuptools.packages.find]
-where = ["src"]
-include = ["inventory_lab*"]
+[tool.setuptools]
+packages = [
+    "inventory_lab",
+    "inventory_lab.config",
+    "inventory_lab.envs",
+    "inventory_lab.evaluation",
+    "inventory_lab.graph",
+    "inventory_lab.sim",
+    "inventory_lab.tracking",
+    "inventory_lab.training",
+]
+
+[tool.setuptools.package-dir]
+inventory_lab = "src"
+"inventory_lab.config" = "src/config"
+"inventory_lab.envs" = "src/envs"
+"inventory_lab.evaluation" = "src/evaluation"
+"inventory_lab.graph" = "src/graph"
+"inventory_lab.sim" = "src/sim"
+"inventory_lab.tracking" = "src/tracking"
+"inventory_lab.training" = "src/training"
 
 [tool.mypy]
 python_version = "3.11"
@@ -66,7 +84,7 @@ warn_return_any = true
 warn_unused_configs = true
 disallow_untyped_defs = true
 packages = ["inventory_lab"]
-mypy_path = "src"
+mypy_path = "."
 
 [[tool.mypy.overrides]]
 module = [
