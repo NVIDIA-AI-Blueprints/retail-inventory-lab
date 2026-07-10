@@ -61,9 +61,9 @@ class TestExperimentManifest:
         assert m.wall_clock_seconds == 42.5
 
     def test_finalize_computes_wall_clock(self) -> None:
-        from datetime import UTC, datetime
+        from datetime import datetime, timezone
 
-        now = datetime.now(UTC)
+        now = datetime.now(timezone.utc)
         m = ExperimentManifest(
             experiment_name="test",
             run_type="evaluate",
