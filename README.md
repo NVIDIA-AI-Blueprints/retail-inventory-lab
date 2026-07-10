@@ -112,6 +112,50 @@ policies.
 
 If you are not using an agent harness, use the manual path below.
 
+### Built-In Agent
+
+This repository also includes a minimum viable ACP-backed policy discovery
+agent for local development. Create the agent config first:
+
+```bash
+mkdir -p ~/.inventory-lab-agent
+cat > ~/.inventory-lab-agent/config.yaml <<'YAML'
+model:
+  url: "https://api.openai.com/v1"
+  name: "gpt-5"
+  api_key_var: "OPENAI_API_KEY"
+YAML
+```
+
+Put secrets in `~/.inventory-lab-agent/.env`:
+
+```bash
+OPENAI_API_KEY=...
+```
+
+Run the terminal chat client:
+
+```bash
+uv run inventory-lab-agent
+```
+
+Run the ACP server directly:
+
+```bash
+uv run inventory-lab-agent acp
+```
+
+Manage persisted LangGraph sessions:
+
+```bash
+uv run inventory-lab-agent session ls
+uv run inventory-lab-agent --thread-id THREAD_ID
+uv run inventory-lab-agent session rm THREAD_ID
+```
+
+See [`docs/agent_acpx.md`](docs/agent_acpx.md) for acpx usage and
+[`docs/agent_vscode.md`](docs/agent_vscode.md) for VS Code setup.
+
 ### Manual Quickstart
 
 Install from GitHub:

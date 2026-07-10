@@ -24,6 +24,10 @@ shared responsibility model.
 - [Inventory policy training rules](../skills/inventory-policy-discovery/references/training-rules.md) -
   agent-facing rules for RL integration, observation/action design, PPO scope,
   logging, reproducibility, and training.
+- [`agent_acpx.md`](agent_acpx.md) - running the built-in policy discovery
+  agent through acpx and the Agent Client Protocol.
+- [`agent_vscode.md`](agent_vscode.md) - running and debugging the built-in
+  policy discovery agent from VS Code.
 
 ## Testing
 
