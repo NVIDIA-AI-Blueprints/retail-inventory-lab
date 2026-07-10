@@ -6,7 +6,7 @@ another project.
 
 ## Project Purpose
 
-`inventory-lab` is a Python 3.11 package that provides a multi-echelon,
+`inventory-lab` is a Python 3.10-3.14 package that provides a multi-echelon,
 multi-SKU inventory simulator, a Gymnasium-compatible environment layer, and
 Monte Carlo evaluation utilities. It is meant to be used with training
 frameworks to create and evaluate novel inventory-control policies. TorchRL is
@@ -53,6 +53,10 @@ uv sync --directory inventory-lab --extra dev
 uv sync --directory inventory-lab --extra dev --extra torchrl
 uv run --directory inventory-lab python -c "import inventory_lab; print(inventory_lab.__version__)"
 ```
+
+The library package is tested on Python 3.10 through 3.14. The workspace also
+contains `inventory-lab-agent`, whose DeepAgents dependencies require Python
+3.11 or newer.
 
 Run checks before finishing code changes:
 
