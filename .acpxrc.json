@@ -1,0 +1,9 @@
+{
+  "defaultAgent": "inventory-lab-agent",
+  "agents": {
+    "inventory-lab-agent": {
+      "command": "uv",
+      "args": ["run", "--directory", "agent", "inventory-lab-agent", "acp"]
+    }
+  }
+}

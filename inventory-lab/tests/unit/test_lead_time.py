@@ -1,4 +1,4 @@
-"""Tests for LeadTimeModule (src/inventory_lab/sim/lead_time.py).
+"""Tests for LeadTimeModule (src/sim/lead_time.py).
 
 Covers:
 - L_max computation from config (not compiled graph)

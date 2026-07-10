@@ -16,7 +16,7 @@ try:
 except ImportError as exc:  # pragma: no cover - exercised only without optional extra.
     raise ImportError(
         "TorchRL normalization transforms require the optional dependency extra: "
-        "`uv run --extra torchrl ...` or `pip install inventory-lab[torchrl]`."
+        "`uv run --directory inventory-lab --extra torchrl ...` or `pip install inventory-lab[torchrl]`."
     ) from exc
 
 RUNNING_MEAN_STD_EPS = 1e-8

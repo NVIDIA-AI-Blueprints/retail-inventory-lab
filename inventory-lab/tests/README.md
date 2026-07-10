@@ -40,7 +40,7 @@ marker subset with a later full-suite run unless the subset is being used as a
 fail-fast diagnostic.
 
 1. **Bootstrap / environment:** `uv run python -m pytest --collect-only` and
-   `uv run python -m ruff check src/ tests/` prove tests import and static lint passes.
+   `uv run python -m ruff check src tests` prove tests import and static lint passes.
    Run once per fresh clone or session, then cite the result in paired
    workflows.
 2. **Fast pre-change baseline:** `uv run python -m pytest -m "not gpu and not slow"`
@@ -53,7 +53,7 @@ fail-fast diagnostic.
    if present. A successful full-suite run may be cited as this coverage;
    otherwise run the explicit paths once.
 5. **Universal closeout:** `uv run python -m pytest -v` plus
-   `uv run python -m ruff check src/ tests/` is the merge-oriented bar. It subsumes
+   `uv run python -m ruff check src tests` is the merge-oriented bar. It subsumes
    smoke, GPU-marked, and explicit scaled-network tests when it ran in the same
    environment with the required GPU visibility.
 

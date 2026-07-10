@@ -82,10 +82,7 @@ def proportional_rationing(
     # Expand flat (B, F) actions to dense (B, E, K) space.
     # Non-eligible (e,k) slots remain zero.
     # ------------------------------------------------------------------
-    if buffers is not None:
-        a_ek = buffers.a_ek.zero_()
-    else:
-        a_ek = torch.zeros(B, E, K, dtype=torch.float32, device=dev)
+    a_ek = buffers.a_ek.zero_() if buffers is not None else torch.zeros(B, E, K, dtype=torch.float32, device=dev)
     # action_edge: (F,), action_sku: (F,)
     a_ek[:, graph.action_edge, graph.action_sku] = actions_flat
 
@@ -112,10 +109,7 @@ def proportional_rationing(
 
     # Scale factor: min(1, inventory / total_out) where total_out > 0, else 1.
     # Supplier nodes get ratio = 1.0 because the current supplier model is infinite stock.
-    if buffers is not None:
-        ratio = buffers.ratio.fill_(1.0)
-    else:
-        ratio = torch.ones(B, N, K, dtype=torch.float32, device=dev)
+    ratio = buffers.ratio.fill_(1.0) if buffers is not None else torch.ones(B, N, K, dtype=torch.float32, device=dev)
     needs_scaling = total_out > 0.0
     ratio = torch.where(
         needs_scaling,

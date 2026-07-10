@@ -1,4 +1,4 @@
-"""Tests for the cost module (src/inventory_lab/sim/costs.py).
+"""Tests for the cost module (src/sim/costs.py).
 
 Acceptance criteria:
 - Decomposed costs match hand-computed values on a toy 2-node scenario.

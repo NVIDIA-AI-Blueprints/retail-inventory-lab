@@ -33,7 +33,7 @@ try:
 except ImportError as exc:  # pragma: no cover - exercised only without optional extra.
     raise ImportError(
         "TorchRL support requires the optional dependency extra: "
-        "`uv run --extra torchrl ...` or `pip install inventory-lab[torchrl]`."
+        "`uv run --directory inventory-lab --extra torchrl ...` or `pip install inventory-lab[torchrl]`."
     ) from exc
 
 
