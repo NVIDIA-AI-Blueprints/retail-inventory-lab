@@ -21,7 +21,14 @@ Design rules (from skills/inventory-policy-discovery/references/training-rules.m
 
 from __future__ import annotations
 
-from enum import StrEnum
+from enum import Enum
+
+try:
+    from enum import StrEnum as _StrEnum
+except ImportError:
+
+    class _StrEnum(str, Enum):
+        """Python 3.10 compatibility fallback for enum.StrEnum."""
 
 import torch
 from torch import Tensor
@@ -29,7 +36,7 @@ from torch import Tensor
 from inventory_lab.graph.types import CompiledGraph
 
 
-class NonNegativityMethod(StrEnum):
+class NonNegativityMethod(_StrEnum):
     """Method for enforcing non-negative action values."""
 
     CLAMP = "clamp"

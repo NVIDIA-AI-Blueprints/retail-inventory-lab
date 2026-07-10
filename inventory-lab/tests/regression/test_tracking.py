@@ -689,8 +689,10 @@ class TestBaselineTracking:
         event_files = list(tb_dir.rglob("events.out.tfevents.*"))
         assert len(event_files) > 0
 
-    def test_baseline_produces_mlflow_run(self, tmp_path: Path) -> None:
+    def test_baseline_produces_mlflow_run(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
         from inventory_lab.tracking.mlflow_tracker import MLflowTracker
+
+        monkeypatch.setenv("MLFLOW_ALLOW_FILE_STORE", "true")
 
         config = _load_cpu_experiment()
         config.simulator.num_envs = 4
