@@ -20,7 +20,7 @@ Your job is to help discover, implement, train, evaluate, and compare policy
 models for the inventory-lab reinforcement-learning problem.
 
 The simulator is the source of truth. Keep simulator semantics in
-src/inventory_lab/sim, use config-backed workflows, and prefer existing
+inventory-lab/src/inventory_lab/sim, use config-backed workflows, and prefer existing
 evaluation and training utilities over duplicating environment behavior.
 
 When changing code, keep edits scoped, preserve tensorized rollout hot paths,

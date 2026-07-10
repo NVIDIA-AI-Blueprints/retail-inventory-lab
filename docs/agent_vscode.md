@@ -26,28 +26,28 @@ OPENAI_API_KEY=...
 Open the repository root in VS Code, then run:
 
 ```bash
-uv sync
-uv run inventory-lab-agent
+uv sync --directory agent
+uv run --directory agent inventory-lab-agent
 ```
 
 Resume a saved checkpoint thread:
 
 ```bash
-uv run inventory-lab-agent --thread-id THREAD_ID
+uv run --directory agent inventory-lab-agent --thread-id THREAD_ID
 ```
 
 Start the ACP server directly:
 
 ```bash
-uv run inventory-lab-agent acp
+uv run --directory agent inventory-lab-agent acp
 ```
 
 List and manage saved LangGraph checkpoint threads:
 
 ```bash
-uv run inventory-lab-agent session ls
-uv run inventory-lab-agent session open THREAD_ID
-uv run inventory-lab-agent session rm THREAD_ID
+uv run --directory agent inventory-lab-agent session ls
+uv run --directory agent inventory-lab-agent session open THREAD_ID
+uv run --directory agent inventory-lab-agent session rm THREAD_ID
 ```
 
 ## Debugger Launch Configurations
@@ -63,7 +63,7 @@ not need to be committed.
       "name": "inventory-lab agent chat",
       "type": "debugpy",
       "request": "launch",
-      "module": "agent.cli",
+      "module": "inventory_lab_agent.cli",
       "console": "integratedTerminal",
       "justMyCode": false
     },
@@ -71,7 +71,7 @@ not need to be committed.
       "name": "inventory-lab agent ACP",
       "type": "debugpy",
       "request": "launch",
-      "module": "agent.cli",
+      "module": "inventory_lab_agent.cli",
       "args": ["acp"],
       "console": "integratedTerminal",
       "justMyCode": false
@@ -80,7 +80,7 @@ not need to be committed.
       "name": "inventory-lab agent resume thread",
       "type": "debugpy",
       "request": "launch",
-      "module": "agent.cli",
+      "module": "inventory_lab_agent.cli",
       "args": ["--thread-id", "THREAD_ID"],
       "console": "integratedTerminal",
       "justMyCode": false
@@ -92,6 +92,6 @@ not need to be committed.
 Use the same `THREAD_ID` values shown by:
 
 ```bash
-uv run inventory-lab-agent session ls
+uv run --directory agent inventory-lab-agent session ls
 ```
 

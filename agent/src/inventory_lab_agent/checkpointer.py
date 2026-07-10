@@ -47,9 +47,9 @@ async def checkpoint_sessions() -> list[CheckpointSession]:
     checkpointer = await build_checkpointer()
     try:
         async for checkpoint_tuple in checkpointer.alist(None):
-            configurable = checkpoint_tuple.config["configurable"]
-            thread_id = str(configurable["thread_id"])
-            checkpoint_id = str(configurable["checkpoint_id"])
+            thread_id, checkpoint_id = _checkpoint_ids(checkpoint_tuple.config)
+            if thread_id is None or checkpoint_id is None:
+                continue
             summary = sessions.get(thread_id)
             if summary is None:
                 sessions[thread_id] = _SessionSummary(
@@ -151,6 +151,19 @@ async def _thread_checkpoint_count(checkpointer: AsyncSqliteSaver, thread_id: st
     ) as cursor:
         row = await cursor.fetchone()
     return int(row[0]) if row is not None else 0
+
+
+def _checkpoint_ids(checkpoint_config: Mapping[str, object]) -> tuple[str | None, str | None]:
+    """Return thread and checkpoint IDs from a LangGraph checkpoint config."""
+    configurable = checkpoint_config.get("configurable")
+    if not isinstance(configurable, Mapping):
+        return None, None
+
+    thread_id = configurable.get("thread_id")
+    checkpoint_id = configurable.get("checkpoint_id")
+    if thread_id is None or checkpoint_id is None:
+        return None, None
+    return str(thread_id), str(checkpoint_id)
 
 
 def _updated_summary(summary: _SessionSummary, checkpoint_id: str, checkpoint: object) -> _SessionSummary:

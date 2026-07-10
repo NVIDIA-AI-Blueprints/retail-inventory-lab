@@ -327,7 +327,7 @@ alongside the scalar.
 **Storage capacity (dispatch-time).** Total on-hand plus inbound dispatch (newly realized
 shipments entering the pipeline this period) at any destination node must not exceed node
 storage capacity. The constraint is enforced *proactively* in Step 4 (see
-`src/inventory_lab/sim/rationing.py`, Stage 4) by scaling inbound shipments destined for
+`inventory-lab/src/inventory_lab/sim/rationing.py`, Stage 4) by scaling inbound shipments destined for
 node $n$ down so that:
 
 $$

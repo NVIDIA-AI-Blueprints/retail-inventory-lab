@@ -37,10 +37,10 @@ jobs:
         run: python -m pip install --upgrade pip uv
 
       - name: Install dependencies
-        run: uv sync --extra dev
+        run: uv sync --directory inventory-lab --extra dev
 
       - name: Lint
-        run: uv run python -m ruff check src tests examples
+        run: uv run --directory inventory-lab python -m ruff check src tests examples
 
       - name: Run tests
-        run: uv run python -m pytest -m "not gpu and not slow and not live"
+        run: uv run --directory inventory-lab python -m pytest -m "not gpu and not slow and not live"

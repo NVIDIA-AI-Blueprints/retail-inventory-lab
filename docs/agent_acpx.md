@@ -4,7 +4,7 @@ The repository includes an ACP server entry point for the inventory-lab policy
 discovery agent. The checked-in `.acpxrc.json` points acpx at:
 
 ```bash
-uv run inventory-lab-agent acp
+uv run --directory agent inventory-lab-agent acp
 ```
 
 ## Configure The Agent
@@ -34,11 +34,11 @@ ENV
 From the repository root:
 
 ```bash
-uv sync
-acpx inventory-lab "Reply with exactly: inventory-lab agent ready"
+uv sync --directory agent
+acpx inventory-lab-agent "Reply with exactly: inventory-lab agent ready"
 ```
 
-Because `.acpxrc.json` sets `inventory-lab` as the default agent, these are
+Because `.acpxrc.json` sets `inventory-lab-agent` as the default agent, these are
 also equivalent from this repository:
 
 ```bash
@@ -60,15 +60,15 @@ Use the inventory-lab CLI session commands when you want to manage the
 LangGraph checkpoint threads stored by the agent:
 
 ```bash
-uv run inventory-lab-agent session ls
-uv run inventory-lab-agent session fork SOURCE_THREAD_ID
-uv run inventory-lab-agent session prune --keep 20
-uv run inventory-lab-agent session rm THREAD_ID
+uv run --directory agent inventory-lab-agent session ls
+uv run --directory agent inventory-lab-agent session fork SOURCE_THREAD_ID
+uv run --directory agent inventory-lab-agent session prune --keep 20
+uv run --directory agent inventory-lab-agent session rm THREAD_ID
 ```
 
 To resume one of those LangGraph threads through the local chat client:
 
 ```bash
-uv run inventory-lab-agent --thread-id THREAD_ID
+uv run --directory agent inventory-lab-agent --thread-id THREAD_ID
 ```
 

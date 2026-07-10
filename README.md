@@ -136,21 +136,21 @@ OPENAI_API_KEY=...
 Run the terminal chat client:
 
 ```bash
-uv run inventory-lab-agent
+uv run --directory agent inventory-lab-agent
 ```
 
 Run the ACP server directly:
 
 ```bash
-uv run inventory-lab-agent acp
+uv run --directory agent inventory-lab-agent acp
 ```
 
 Manage persisted LangGraph sessions:
 
 ```bash
-uv run inventory-lab-agent session ls
-uv run inventory-lab-agent --thread-id THREAD_ID
-uv run inventory-lab-agent session rm THREAD_ID
+uv run --directory agent inventory-lab-agent session ls
+uv run --directory agent inventory-lab-agent --thread-id THREAD_ID
+uv run --directory agent inventory-lab-agent session rm THREAD_ID
 ```
 
 See [`docs/agent_acpx.md`](docs/agent_acpx.md) for acpx usage and
@@ -205,7 +205,7 @@ experiment YAML
   -> policy discovery or Monte Carlo evaluation
 ```
 
-The simulator is the source of truth. Code in `src/inventory_lab/sim/` owns
+The simulator is the source of truth. Code in `inventory-lab/src/inventory_lab/sim/` owns
 state, stochastic demand and lead times, transition order, feasibility, costs,
 rewards, and KPIs. Environment adapters are thin: they load an experiment
 config, compile the graph, build observations, decode actions, and call the
@@ -213,15 +213,15 @@ simulator.
 
 #### Software Components
 
-- `src/inventory_lab/sim/`: tensorized simulator state, transition, demand,
+- `inventory-lab/src/inventory_lab/sim/`: tensorized simulator state, transition, demand,
   lead times, costs, rewards, rollout, and KPIs.
-- `src/inventory_lab/envs/`: Gymnasium-style vector environment and TorchRL
+- `inventory-lab/src/inventory_lab/envs/`: Gymnasium-style vector environment and TorchRL
   adapter factories.
-- `src/inventory_lab/evaluation/`: Monte Carlo evaluation, reporting,
+- `inventory-lab/src/inventory_lab/evaluation/`: Monte Carlo evaluation, reporting,
   manifests, and result artifacts.
-- `src/inventory_lab/config/`: validated configuration models for experiments
+- `inventory-lab/src/inventory_lab/config/`: validated configuration models for experiments
   and scenario components.
-- `src/inventory_lab/graph/`: compiled network CSV loading and graph tensor
+- `inventory-lab/src/inventory_lab/graph/`: compiled network CSV loading and graph tensor
   construction.
 - `examples/ss/`: config-defined `(s, S)` heuristic evaluation workflow.
 - `examples/mlp/`: TorchRL-native PPO training and evaluation workflow.
@@ -265,23 +265,23 @@ For local development:
 
 ```bash
 uv python install 3.11
-uv sync --extra dev
-uv sync --extra dev --extra torchrl
-uv run python -c "import inventory_lab; print(inventory_lab.__version__)"
+uv sync --directory inventory-lab --extra dev
+uv sync --directory inventory-lab --extra dev --extra torchrl
+uv run --directory inventory-lab python -c "import inventory_lab; print(inventory_lab.__version__)"
 ```
 
 Run the supported examples from the repository root:
 
 ```bash
-uv run python examples/ss/evaluate.py \
+uv run --directory inventory-lab python examples/ss/evaluate.py \
   --experiment configs/experiments/baseline_experiment.yaml \
   --output-dir artifacts/ss_eval
 
-uv run --extra torchrl python examples/mlp/train.py \
+uv run --directory inventory-lab --extra torchrl python examples/mlp/train.py \
   --experiment configs/experiments/baseline_experiment.yaml \
   --output-dir runs/mlp_demo
 
-uv run --extra torchrl python examples/mlp/evaluate.py \
+uv run --directory inventory-lab --extra torchrl python examples/mlp/evaluate.py \
   --experiment configs/experiments/baseline_experiment.yaml \
   --checkpoint runs/mlp_demo/torchrl_native_mlp_policy_bundle.pt \
   --output-dir artifacts/mlp_eval
@@ -295,17 +295,17 @@ simulator core.
 
 Common customization paths:
 
-- Add or modify experiment YAML under `configs/experiments/`.
-- Add network inputs under `configs/networks/` using the compiled graph CSV
+- Add or modify experiment YAML under `inventory-lab/configs/experiments/`.
+- Add network inputs under `inventory-lab/configs/networks/` using the compiled graph CSV
   contract described in
-  [`configs/networks/COMPILED_GRAPH_SPEC.md`](configs/networks/COMPILED_GRAPH_SPEC.md).
+  [`inventory-lab/configs/networks/COMPILED_GRAPH_SPEC.md`](inventory-lab/configs/networks/COMPILED_GRAPH_SPEC.md).
 - Add demand, lead-time, cost, policy, simulator, training, or tracking YAML
-  under the matching `configs/` subdirectory.
-- Copy `examples/ss/` for heuristic policy evaluation.
-- Copy `examples/mlp/` for TorchRL PPO policy discovery with model, rollout,
+  under the matching `inventory-lab/configs/` subdirectory.
+- Copy `inventory-lab/examples/ss/` for heuristic policy evaluation.
+- Copy `inventory-lab/examples/mlp/` for TorchRL PPO policy discovery with model, rollout,
   loss, checkpoint, tracking, and evaluation code visible.
 
-Keep simulator semantics in `src/inventory_lab/sim/`. Policy code, training
+Keep simulator semantics in `inventory-lab/src/inventory_lab/sim/`. Policy code, training
 loops, wrappers, and diagnostics should consume simulator outputs rather than
 redefining transition order, reward, costs, feasibility, demand, lead times, or
 KPI logic.
@@ -313,20 +313,23 @@ KPI logic.
 ### Project Layout
 
 ```text
-src/inventory_lab/   importable Python package
-configs/             maintained scenario and experiment inputs
-examples/            copyable agent and policy-discovery workflows
-docs/                simulator, config, and training references
-skills/              portable agent skills for library consumers
-tests/               unit, property, regression, and performance checks
+docs/                     shared simulator, config, and agent references
+inventory-lab/            inventory-lab Python package project
+inventory-lab/src/        inventory-lab import package
+inventory-lab/configs/    maintained scenario and experiment inputs
+inventory-lab/examples/   copyable policy-discovery workflows
+inventory-lab/tests/      unit, property, regression, and performance checks
+agent/                    inventory-lab-agent Python package project
+agent/src/                inventory-lab-agent import package
+skills/                   portable agent skills for library consumers
 ```
 
 ### Validation
 
 ```bash
-uv run --extra dev python -m ruff check src tests examples
-uv run --extra dev python -m pytest --collect-only -q
-uv run --extra dev python -m pytest tests/unit -q
+uv run --directory inventory-lab --extra dev python -m ruff check src tests examples
+uv run --directory inventory-lab --extra dev python -m pytest --collect-only -q
+uv run --directory inventory-lab --extra dev python -m pytest tests/unit -q
 ```
 
 GPU and performance-marked tests require matching hardware and may be expensive.

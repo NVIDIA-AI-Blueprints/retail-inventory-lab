@@ -31,7 +31,7 @@ experiment config and built directly inside the example, so there is no training
 script.
 
 ```bash
-uv run python examples/ss/evaluate.py \
+uv run --directory inventory-lab python examples/ss/evaluate.py \
   --experiment configs/experiments/baseline_experiment.yaml \
   --output-dir artifacts/ss_eval
 ```
@@ -49,13 +49,13 @@ stack while InventoryLab owns the simulator and environment construction. Its
 train and evaluate scripts are rank-aware under `torchrun`.
 
 ```bash
-uv run --extra torchrl python examples/mlp/train.py \
+uv run --directory inventory-lab --extra torchrl python examples/mlp/train.py \
   --experiment configs/experiments/baseline_experiment.yaml \
   --output-dir runs/mlp_demo
 ```
 
 ```bash
-uv run --extra torchrl python examples/mlp/evaluate.py \
+uv run --directory inventory-lab --extra torchrl python examples/mlp/evaluate.py \
   --experiment configs/experiments/baseline_experiment.yaml \
   --checkpoint runs/mlp_demo/torchrl_native_mlp_policy_bundle.pt \
   --output-dir artifacts/mlp_eval

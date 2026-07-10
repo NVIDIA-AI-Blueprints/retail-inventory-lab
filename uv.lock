@@ -6,6 +6,12 @@ resolution-markers = [
     "platform_machine != 'x86_64' or sys_platform != 'linux'",
 ]
 
+[manifest]
+members = [
+    "inventory-lab",
+    "inventory-lab-agent",
+]
+
 [[package]]
 name = "absl-py"
 version = "2.4.0"
@@ -920,24 +926,16 @@ wheels = [
 [[package]]
 name = "inventory-lab"
 version = "0.1.0"
-source = { editable = "." }
+source = { editable = "inventory-lab" }
 dependencies = [
-    { name = "aiosqlite" },
-    { name = "click" },
-    { name = "deepagents" },
-    { name = "deepagents-acp" },
     { name = "gymnasium" },
-    { name = "langchain-openai" },
-    { name = "langgraph-checkpoint-sqlite" },
     { name = "mlflow" },
     { name = "numpy" },
     { name = "omegaconf" },
     { name = "pandas" },
-    { name = "prompt-toolkit" },
     { name = "protobuf" },
     { name = "pyarrow" },
     { name = "pydantic" },
-    { name = "python-dotenv" },
     { name = "pyyaml" },
     { name = "rich" },
     { name = "tensorboard" },
@@ -967,29 +965,21 @@ torchrl = [
 
 [package.metadata]
 requires-dist = [
-    { name = "aiosqlite", specifier = "==0.22.0" },
-    { name = "click", specifier = "==8.4.2" },
-    { name = "deepagents", specifier = "==0.6.12" },
-    { name = "deepagents-acp", specifier = "==0.0.8" },
     { name = "gymnasium", specifier = ">=0.29" },
     { name = "hypothesis", marker = "extra == 'dev'", specifier = ">=6" },
     { name = "ipykernel", marker = "extra == 'jupyter'", specifier = ">=6.29" },
-    { name = "langchain-openai", specifier = "==1.3.3" },
-    { name = "langgraph-checkpoint-sqlite", specifier = "==3.1.0" },
     { name = "matplotlib", marker = "extra == 'analysis'", specifier = ">=3.8" },
     { name = "mlflow", specifier = ">=2.21" },
     { name = "mypy", marker = "extra == 'dev'", specifier = ">=1.10" },
     { name = "numpy", specifier = ">=1.26" },
     { name = "omegaconf", specifier = ">=2.3" },
     { name = "pandas", specifier = ">=2" },
-    { name = "prompt-toolkit", specifier = ">=3.0.52" },
     { name = "protobuf", specifier = ">=6.32,<7" },
     { name = "pyarrow", specifier = ">=14" },
     { name = "pydantic", specifier = ">=2" },
     { name = "pytest", marker = "extra == 'dev'", specifier = ">=8" },
     { name = "pytest-cov", marker = "extra == 'dev'", specifier = ">=5" },
     { name = "pytest-xdist", marker = "extra == 'dev'", specifier = ">=3" },
-    { name = "python-dotenv", specifier = "==1.2.2" },
     { name = "pyyaml", specifier = ">=6" },
     { name = "rich", specifier = ">=13" },
     { name = "ruff", marker = "extra == 'dev'", specifier = ">=0.4" },
@@ -1000,6 +990,52 @@ requires-dist = [
     { name = "types-pyyaml", marker = "extra == 'dev'", specifier = ">=6" },
 ]
 provides-extras = ["dev", "analysis", "jupyter", "torchrl"]
+
+[[package]]
+name = "inventory-lab-agent"
+version = "0.1.0"
+source = { editable = "agent" }
+dependencies = [
+    { name = "agent-client-protocol" },
+    { name = "aiosqlite" },
+    { name = "click" },
+    { name = "deepagents" },
+    { name = "deepagents-acp" },
+    { name = "langchain-openai" },
+    { name = "langgraph-checkpoint-sqlite" },
+    { name = "prompt-toolkit" },
+    { name = "pydantic" },
+    { name = "python-dotenv" },
+    { name = "pyyaml" },
+    { name = "rich" },
+]
+
+[package.optional-dependencies]
+dev = [
+    { name = "mypy" },
+    { name = "ruff" },
+    { name = "types-pyyaml" },
+]
+
+[package.metadata]
+requires-dist = [
+    { name = "agent-client-protocol", specifier = "==0.11.0" },
+    { name = "aiosqlite", specifier = "==0.22.0" },
+    { name = "click", specifier = "==8.4.2" },
+    { name = "deepagents", specifier = "==0.6.12" },
+    { name = "deepagents-acp", specifier = "==0.0.8" },
+    { name = "langchain-openai", specifier = "==1.3.3" },
+    { name = "langgraph-checkpoint-sqlite", specifier = "==3.1.0" },
+    { name = "mypy", marker = "extra == 'dev'", specifier = ">=1.10" },
+    { name = "prompt-toolkit", specifier = ">=3.0.52" },
+    { name = "pydantic", specifier = ">=2" },
+    { name = "python-dotenv", specifier = "==1.2.2" },
+    { name = "pyyaml", specifier = ">=6" },
+    { name = "rich", specifier = ">=13" },
+    { name = "ruff", marker = "extra == 'dev'", specifier = ">=0.4" },
+    { name = "types-pyyaml", marker = "extra == 'dev'", specifier = ">=6" },
+]
+provides-extras = ["dev"]
 
 [[package]]
 name = "ipykernel"

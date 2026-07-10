@@ -165,9 +165,9 @@ async def run_chat(thread_id: str | None = None) -> None:
     client = _TuiClient(console, permission_prompt)
     env = dict(os.environ)
     env["AGENT_ROOT"] = str(config.AGENT_ROOT)
-    acp_args = ["-m", "agent.cli", "acp"]
+    acp_args = ["-m", "inventory_lab_agent.cli", "acp"]
     if thread_id is not None:
-        acp_args = ["-m", "agent.cli", "--thread-id", thread_id, "acp"]
+        acp_args = ["-m", "inventory_lab_agent.cli", "--thread-id", thread_id, "acp"]
 
     console.print(Panel("Type /exit or /quit to leave.", title="inventory-lab agent"))
     async with spawn_agent_process(
