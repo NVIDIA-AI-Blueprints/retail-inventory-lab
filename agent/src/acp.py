@@ -4,9 +4,10 @@ from __future__ import annotations
 
 from typing import Any, cast
 
-from acp import run_agent
 from acp.schema import HttpMcpServer, McpServerStdio, NewSessionResponse, SseMcpServer
 from deepagents_acp.server import AgentServerACP  # type: ignore[import-untyped]
+
+from acp import run_agent
 
 from .agent import AgentGraph
 
