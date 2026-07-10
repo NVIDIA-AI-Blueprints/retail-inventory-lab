@@ -51,9 +51,7 @@ def split_frontmatter(text: str) -> tuple[str, str]:
 
 def load_graph() -> tuple[list[dict[str, object]], list[dict[str, object]]]:
     if not GRAPH_JSONL.exists():
-        raise FileNotFoundError(
-            f"{GRAPH_JSONL} does not exist. Run compile_decision_graph.py first."
-        )
+        raise FileNotFoundError(f"{GRAPH_JSONL} does not exist. Run compile_decision_graph.py first.")
 
     nodes: list[dict[str, object]] = []
     edges: list[dict[str, object]] = []
@@ -249,9 +247,7 @@ def render_nav(nodes: list[dict[str, object]], current_page: Path) -> str:
             title = html.escape(str(node.get("title", path)))
             links.append(f'<li><a href="{url}">{title}</a></li>')
         sections.append(
-            f"<details open><summary>{html.escape(namespace)}</summary><ul>"
-            + "\n".join(links)
-            + "</ul></details>"
+            f"<details open><summary>{html.escape(namespace)}</summary><ul>" + "\n".join(links) + "</ul></details>"
         )
     graph_url = relative_url(current_page, OUTPUT_DIR / "graph.html")
     index_url = relative_url(current_page, OUTPUT_DIR / "index.html")
@@ -259,9 +255,7 @@ def render_nav(nodes: list[dict[str, object]], current_page: Path) -> str:
         '<nav class="sidebar">'
         '<div class="brand">Sequential Decision Analytics</div>'
         f'<a class="home" href="{index_url}">Index</a>'
-        f'<a class="home" href="{graph_url}">Graph</a>'
-        + "\n".join(sections)
-        + "</nav>"
+        f'<a class="home" href="{graph_url}">Graph</a>' + "\n".join(sections) + "</nav>"
     )
 
 
@@ -545,12 +539,8 @@ def render_relation_box(
         seen.add(key)
         relation = html.escape(str(edge.get("relation", "related_to")))
         link = edge_target_link(edge, current_page, nodes_by_path)
-        items.append(f"<li>{link} <span class=\"pill\">{relation}</span></li>")
-    return (
-        f'<div class="relation-box"><h3>{html.escape(heading)}</h3><ul>'
-        + "\n".join(items)
-        + "</ul></div>"
-    )
+        items.append(f'<li>{link} <span class="pill">{relation}</span></li>')
+    return f'<div class="relation-box"><h3>{html.escape(heading)}</h3><ul>' + "\n".join(items) + "</ul></div>"
 
 
 def render_markdown_pages(nodes: list[dict[str, object]], edges: list[dict[str, object]]) -> None:
@@ -597,7 +587,7 @@ def render_markdown_pages(nodes: list[dict[str, object]], edges: list[dict[str, 
         body = (
             "<article>"
             f'<div class="meta">{html.escape(str(node.get("namespace", "")))} / '
-            f'{html.escape(str(node.get("path", "")))}</div>'
+            f"{html.escape(str(node.get('path', '')))}</div>"
             + article_html
             + "<h2>Graph Links</h2>"
             + relation_html
@@ -628,9 +618,7 @@ def render_index(nodes: list[dict[str, object]], edges: list[dict[str, object]])
         sections.append(
             f"<h2>{html.escape(namespace)}</h2>"
             "<table><thead><tr><th>Title</th><th>Path</th><th>Summary</th></tr></thead>"
-            "<tbody>"
-            + "\n".join(rows)
-            + "</tbody></table>"
+            "<tbody>" + "\n".join(rows) + "</tbody></table>"
         )
     body = (
         "<article>"
@@ -639,9 +627,7 @@ def render_index(nodes: list[dict[str, object]], edges: list[dict[str, object]])
         f"{external_count} external reference nodes, and {len(edges)} graph edges "
         "from the skill's bundled resources. External references are shown in the graph view "
         "and from the articles that link to them.</p>"
-        '<p><a href="graph.html">Open the graph view</a></p>'
-        + "\n".join(sections)
-        + "</article>"
+        '<p><a href="graph.html">Open the graph view</a></p>' + "\n".join(sections) + "</article>"
     )
     current_page.write_text(
         render_shell("Sequential Decision Analytics", current_page, nodes, body),
@@ -665,12 +651,9 @@ def render_graph(nodes: list[dict[str, object]], edges: list[dict[str, object]])
         "#ad8b2d",
         "#8f3f42",
     ]
-    namespaces = sorted(
-        {str(node.get("namespace", "root")) for node in nodes if not is_external_node(node)}
-    )
+    namespaces = sorted({str(node.get("namespace", "root")) for node in nodes if not is_external_node(node)})
     namespace_colors = {
-        namespace: namespace_palette[index % len(namespace_palette)]
-        for index, namespace in enumerate(namespaces)
+        namespace: namespace_palette[index % len(namespace_palette)] for index, namespace in enumerate(namespaces)
     }
     external_color = "#8b949e"
     graph_nodes = []
@@ -680,13 +663,17 @@ def render_graph(nodes: list[dict[str, object]], edges: list[dict[str, object]])
         url = url_for_node(node, current_page)
         external = is_external_node(node)
         external_kind = str(node.get("external_kind", "")) if external else ""
-        external_icon = {
-            "wikipedia": "W",
-            "torchrl": "T",
-            "pytorch": "T",
-            "scipy": "S",
-            "gymnasium": "G",
-        }.get(external_kind, "") if external else ""
+        external_icon = (
+            {
+                "wikipedia": "W",
+                "torchrl": "T",
+                "pytorch": "T",
+                "scipy": "S",
+                "gymnasium": "G",
+            }.get(external_kind, "")
+            if external
+            else ""
+        )
         namespace = str(node.get("namespace", "root"))
         graph_nodes.append(
             {

@@ -11,7 +11,6 @@ from dotenv import load_dotenv
 
 from . import config
 from .acp import serve_acp
-from .agent import build_agent_async
 from .checkpointer import (
     CheckpointSession,
     checkpoint_sessions,
@@ -19,6 +18,7 @@ from .checkpointer import (
     delete_checkpoint_session,
     prune_checkpoint_sessions,
 )
+from .diagnostic_acp import serve_diagnostic_acp
 from .tui import run_chat
 
 
@@ -62,11 +62,16 @@ def acp_command(ctx: click.Context) -> None:
     _run(_serve(thread_id=cli_context.thread_id))
 
 
+@main.command("diagnostic-acp")
+def diagnostic_acp_command() -> None:
+    """Run a diagnostic ACP echo server."""
+    _run(serve_diagnostic_acp())
+
+
 async def _serve(thread_id: str | None) -> None:
     """Run all agent services."""
-    agent = await build_agent_async()
     await asyncio.gather(
-        serve_acp(agent, thread_id=thread_id),
+        serve_acp(thread_id=thread_id),
     )
 
 

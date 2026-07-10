@@ -9,6 +9,8 @@ build/
 .eggs/
 *.so
 .env
+*.env
+!.env.example
 output_dir/
 
 # Virtual environments

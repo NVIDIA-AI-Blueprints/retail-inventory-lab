@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import os
+from importlib.resources import as_file, files
 from pathlib import Path
 from typing import Any, Literal
 
@@ -19,6 +20,8 @@ CONFIG_FILE_DEFAULT = "config.yaml"
 CONFIG_FILE_ENV_VAR = "AGENT_CONFIG"
 ENV_FILE_DEFAULT = ".env"
 ENV_FILE_ENV_VAR = "AGENT_ENV_FILE"
+SKILLS_DEFAULT = "skills"
+SKILLS_ENV_VAR = "AGENT_SKILLS"
 
 _PathKind = Literal["file", "dir"]
 
@@ -100,10 +103,12 @@ class BuddyConfig(BaseModel):
             )
 
 
+# Determine the proper agent root
 AGENT_ROOT = Path(os.environ.get(AGENT_ROOT_ENV_VAR, AGENT_ROOT_DEFAULT)).expanduser()
 AGENT_ROOT.mkdir(mode=0o700, parents=True, exist_ok=True)
 
 
+# Calculate paths to locations in root
 def _get_path(default_name: str, env_var: str, kind: _PathKind = "file") -> Path:
     """Return a configured path under the agent root."""
     path = Path(os.environ.get(env_var, str(AGENT_ROOT / default_name))).expanduser()
@@ -111,8 +116,24 @@ def _get_path(default_name: str, env_var: str, kind: _PathKind = "file") -> Path
     parent.mkdir(mode=0o700, parents=True, exist_ok=True)
     return path
 
+
 ENV_FILE = _get_path(ENV_FILE_DEFAULT, ENV_FILE_ENV_VAR, kind="file")
 CONFIG_FILE = _get_path(CONFIG_FILE_DEFAULT, CONFIG_FILE_ENV_VAR, kind="file")
-CONFIG = BuddyConfig.from_yaml_file(CONFIG_FILE)
 CHECKPOINTS_DB = _get_path(CHECKPOINTS_DB_DEFAULT, CHECKPOINTS_DB_ENV_VAR, kind="file")
 CHAT_HISTORY = _get_path(CHAT_HISTORY_DEFAULT, CHAT_HISTORY_ENV_VAR, kind="file")
+SKILLS = _get_path(SKILLS_DEFAULT, SKILLS_ENV_VAR, kind="dir")
+
+
+# Load Configuration
+CONFIG = BuddyConfig.from_yaml_file(CONFIG_FILE)
+
+
+# Find Bundled Assets
+def _bundled_skills_dir() -> Path:
+    """Return the filesystem path to bundled agent skills."""
+    skills = files("inventory_lab_agent").joinpath("skills")
+    with as_file(skills) as path:
+        return path
+
+
+BUNDLED_SKILLS = _bundled_skills_dir()

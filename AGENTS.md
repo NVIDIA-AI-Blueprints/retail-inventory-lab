@@ -126,6 +126,23 @@ task calls for them or the environment clearly supports them.
   format for the MLP workflow. Move reusable library behavior into
   `inventory-lab/src/` when it becomes shared.
 
+## Contributing Process
+
+- Make changes on a dedicated branch or fork. Keep each branch scoped to one
+  coherent change so the pull request is easy to review.
+- Add or update tests when changing behavior. At minimum, cover new simulator,
+  config, environment, evaluation, tracking, training, agent, or CLI behavior
+  with focused tests.
+- Run the relevant local checks before opening a pull request. Prefer focused
+  checks while iterating, then run the package-level lint, type-check, and test
+  commands for the code you changed.
+- Ensure all tests pass locally or clearly document any checks that could not be
+  run and why.
+- Open a pull request against `main` with a concise summary of the change, the
+  validation commands that passed, and any remaining risks or follow-up work.
+  The pull request title and description will be used to create the squashed
+  commit message, so write them as durable project history.
+
 ## Working Rules
 
 - Keep changes scoped to the task and follow the existing module boundaries.

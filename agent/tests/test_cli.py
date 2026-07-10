@@ -25,6 +25,7 @@ def test_default_command_starts_chat(monkeypatch) -> None:
 
 def test_session_list_prints_sessions(monkeypatch) -> None:
     """session list prints checkpointed sessions."""
+
     async def fake_checkpoint_sessions() -> list[CheckpointSession]:
         return [
             CheckpointSession(
@@ -63,6 +64,7 @@ def test_session_remove_alias_deletes_session(monkeypatch) -> None:
 
 def test_session_prune_dry_run_does_not_delete(monkeypatch) -> None:
     """session prune shows a dry run unless --yes is provided."""
+
     async def fake_checkpoint_sessions() -> list[CheckpointSession]:
         return [
             CheckpointSession("newer", 1, "2", "newer request"),

@@ -127,11 +127,7 @@ def parse_relationships(frontmatter: str) -> list[dict[str, str]]:
     if current:
         relationships.append(current)
 
-    return [
-        item
-        for item in relationships
-        if item.get("type") and item.get("target")
-    ]
+    return [item for item in relationships if item.get("type") and item.get("target")]
 
 
 def parse_obsidian_relationships(frontmatter: str) -> list[dict[str, str]]:
@@ -524,18 +520,14 @@ def main() -> int:
     parser.add_argument(
         "--root",
         type=Path,
-        default=Path(
-            ".agents/skills/sequential-decision-analytics/references/"
-            "sequential-decision-analytics"
-        ),
+        default=Path(".agents/skills/sequential-decision-analytics/references/sequential-decision-analytics"),
         help="Markdown corpus root.",
     )
     parser.add_argument(
         "--output",
         type=Path,
         default=Path(
-            ".agents/skills/sequential-decision-analytics/references/"
-            "sequential-decision-analytics.graph.jsonl"
+            ".agents/skills/sequential-decision-analytics/references/sequential-decision-analytics.graph.jsonl"
         ),
         help="JSONL graph output path. Use '-' for stdout.",
     )
