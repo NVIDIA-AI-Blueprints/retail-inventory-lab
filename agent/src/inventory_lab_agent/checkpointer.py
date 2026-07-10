@@ -56,7 +56,7 @@ async def checkpoint_sessions() -> list[CheckpointSession]:
                     checkpoint_count=1,
                     first_checkpoint_id=checkpoint_id,
                     latest_checkpoint_id=checkpoint_id,
-                    first_request=_first_request_preview(checkpoint_tuple.checkpoint),
+                    first_request=first_request_preview(checkpoint_tuple.checkpoint),
                 )
                 continue
 
@@ -173,7 +173,7 @@ def _updated_summary(summary: _SessionSummary, checkpoint_id: str, checkpoint: o
     first_request = summary.first_request
     if checkpoint_id < first_checkpoint_id:
         first_checkpoint_id = checkpoint_id
-        first_request = _first_request_preview(checkpoint)
+        first_request = first_request_preview(checkpoint)
     if checkpoint_id > latest_checkpoint_id:
         latest_checkpoint_id = checkpoint_id
 
@@ -185,7 +185,7 @@ def _updated_summary(summary: _SessionSummary, checkpoint_id: str, checkpoint: o
     )
 
 
-def _first_request_preview(checkpoint: object) -> str:
+def first_request_preview(checkpoint: object) -> str:
     """Return the first user request preview from a checkpoint."""
     if not isinstance(checkpoint, Mapping):
         return ""
@@ -203,12 +203,12 @@ def _first_request_preview(checkpoint: object) -> str:
         return ""
 
     for message in messages:
-        if _message_role(message) == "user":
-            return _truncate(_message_text(message), 150)
+        if message_role(message) == "user":
+            return truncate(message_text(message), 150)
     return ""
 
 
-def _message_role(message: object) -> str:
+def message_role(message: object) -> str:
     """Return a normalized message role."""
     if isinstance(message, Mapping):
         role = message.get("role")
@@ -218,7 +218,7 @@ def _message_role(message: object) -> str:
     return "user" if message_type == "human" else ""
 
 
-def _message_text(message: object) -> str:
+def message_text(message: object) -> str:
     """Return text content from a message."""
     content = message.get("content") if isinstance(message, Mapping) else getattr(message, "content", None)
     if isinstance(content, str):
@@ -237,7 +237,7 @@ def _message_text(message: object) -> str:
     return " ".join(text_parts)
 
 
-def _truncate(text: str, max_length: int) -> str:
+def truncate(text: str, max_length: int) -> str:
     """Return text capped to the requested display length."""
     normalized = " ".join(text.split())
     if len(normalized) <= max_length:
