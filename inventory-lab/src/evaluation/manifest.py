@@ -17,7 +17,7 @@ import logging
 import platform
 import subprocess
 from dataclasses import asdict, dataclass, field
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
@@ -93,7 +93,7 @@ class ExperimentManifest:
         If ``wall_clock_seconds`` is not provided, it is computed from
         ``start_time`` and the current UTC time.
         """
-        now = datetime.now(timezone.utc)
+        now = datetime.now(UTC)
         self.end_time = now.isoformat()
         if wall_clock_seconds is not None:
             self.wall_clock_seconds = wall_clock_seconds
@@ -280,7 +280,7 @@ def build_manifest(
         git_dirty=git_dirty,
         seeds=seeds,
         device=device,
-        start_time=datetime.now(timezone.utc).isoformat(),
+        start_time=datetime.now(UTC).isoformat(),
         mlflow_run_id=tracker_meta["mlflow_run_id"],
         mlflow_experiment_name=tracker_meta["mlflow_experiment_name"],
         tensorboard_log_dir=tracker_meta["tensorboard_log_dir"],

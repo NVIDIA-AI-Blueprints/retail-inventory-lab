@@ -23,16 +23,12 @@ jobs:
       fail-fast: false
       matrix:
         python-version:
-          - "3.10"
           - "3.11"
           - "3.12"
           - "3.13"
-          - "3.14"
         package:
           - inventory-lab
-        include:
-          - python-version: "3.11"
-            package: inventory-lab-agent
+          - inventory-lab-agent
 
     env:
       PYTHONUNBUFFERED: "1"
@@ -54,7 +50,6 @@ jobs:
       - name: Install inventory-lab dependencies
         id: install
         if: ${{ matrix.package == 'inventory-lab' }}
-        continue-on-error: ${{ matrix.python-version == '3.14' }}
         run: |
           uv venv --python "${{ matrix.python-version }}"
           uv pip install -e "inventory-lab[dev]"
@@ -63,18 +58,12 @@ jobs:
         if: ${{ matrix.package == 'inventory-lab-agent' }}
         run: uv sync --package inventory-lab-agent --extra dev
 
-      - name: Report skipped experimental job
-        if: ${{ matrix.package == 'inventory-lab' && matrix.python-version == '3.14' && steps.install.outcome != 'success' }}
-        run: |
-          echo "::notice::Skipping Python ${{ matrix.python-version }} lint/tests because dependencies did not resolve."
-          echo "::notice::Torch currently does not publish cp314 wheels in the configured indexes."
-
       - name: Lint inventory-lab
-        if: ${{ matrix.package == 'inventory-lab' && steps.install.outcome == 'success' }}
+        if: ${{ matrix.package == 'inventory-lab' }}
         run: uv run --no-project python -m ruff check inventory-lab/src inventory-lab/tests inventory-lab/examples
 
       - name: Run inventory-lab tests
-        if: ${{ matrix.package == 'inventory-lab' && steps.install.outcome == 'success' }}
+        if: ${{ matrix.package == 'inventory-lab' }}
         working-directory: inventory-lab
         run: uv run --no-project python -m pytest -m "not gpu and not slow and not live"
 

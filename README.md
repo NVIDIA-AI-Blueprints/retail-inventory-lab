@@ -230,7 +230,7 @@ simulator.
 
 #### Hardware Requirements
 
-- Python `>=3.10,<3.15`.
+- Python `>=3.11,<3.14`.
 - CPU is sufficient for small local checks and many unit tests.
 - NVIDIA GPUs are recommended for large batched rollouts and training runs.
 - Multi-GPU and multi-node workflows use `torchrun`; see
@@ -257,8 +257,7 @@ into the Python package.
 
 #### Prerequisites
 
-- Python 3.10 through 3.14 for the library package. The local workspace also contains the agent package,
-  which requires Python 3.11 or newer.
+- Python 3.11 through 3.13.
 - `pip` for package consumers, or `uv` for local development.
 - Optional CUDA-capable NVIDIA GPU for GPU rollout/training paths.
 

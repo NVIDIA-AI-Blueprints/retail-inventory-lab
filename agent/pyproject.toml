@@ -7,7 +7,7 @@ name = "inventory-lab-agent"
 version = "0.1.0"
 description = "ACP-backed policy discovery agent for inventory-lab"
 readme = "README.md"
-requires-python = ">=3.11,<3.15"
+requires-python = ">=3.11,<3.14"
 license = { text = "Proprietary" }
 authors = [{ name = "Jeremy Coupe" }, { name = "Ryan Kraus" }]
 dependencies = [
