@@ -39,9 +39,11 @@ inventory-lab-agent = "inventory_lab_agent.cli:main"
 [tool.uv.sources]
 inventory-lab = { workspace = true }
 
-[tool.setuptools.packages.find]
-where = ["src"]
-include = ["inventory_lab_agent*"]
+[tool.setuptools]
+packages = ["inventory_lab_agent"]
+
+[tool.setuptools.package-dir]
+inventory_lab_agent = "src"
 
 [tool.mypy]
 python_version = "3.11"
@@ -49,5 +51,5 @@ strict = true
 warn_return_any = true
 warn_unused_configs = true
 disallow_untyped_defs = true
-packages = ["inventory_lab_agent"]
-mypy_path = "src"
+files = ["src"]
+mypy_path = "."

@@ -73,7 +73,8 @@ jobs:
 
       - name: Type check inventory-lab-agent
         if: ${{ matrix.package == 'inventory-lab-agent' }}
-        run: uv run --package inventory-lab-agent python -m mypy agent/src/inventory_lab_agent
+        working-directory: agent
+        run: uv run --package inventory-lab-agent python -m mypy
 
       - name: Run inventory-lab-agent tests
         if: ${{ matrix.package == 'inventory-lab-agent' }}
