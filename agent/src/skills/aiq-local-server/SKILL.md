@@ -73,6 +73,12 @@ AIQ_SERVER_URL=http://localhost:8000 python3 /path/to/aiq.py submit "comprehensi
 
 **Save the `job_id`** - you'll need it to check status later.
 
+After submitting, treat the job as asynchronous background work. Do not poll,
+stream, or wait until the job is done unless the user explicitly asks you to
+check progress or wait for completion. Record the `job_id`, continue with other
+useful work, and expect the manager/user to send you a reminder when the AIQ job
+is complete and ready to retrieve.
+
 ## Checking Job Status Later
 
 Check status without blocking:
@@ -107,10 +113,9 @@ python3 /path/to/aiq.py submit "your query" deep_researcher
 
 # 3. Do other work...
 
-# 4. Check status later
-python3 /path/to/aiq.py status abc-123...
+# 4. Wait for the manager/user reminder that the job is complete
 
-# 5. When complete, get report
+# 5. Get report after that reminder
 python3 /path/to/aiq.py report abc-123...
 ```
 
@@ -131,4 +136,7 @@ AIQ_SERVER_URL=http://localhost:8000 python3 /path/to/aiq.py state <job_id>
 
 - Replace `/path/to/aiq.py` with the actual path to the `aiq.py` script in your environment
 - Authentication uses cached Starfleet credentials (NVIDIA SSO). Run `aiq.py check-auth` first to verify.
-- Deep research jobs can take several minutes. The fire-and-forget pattern lets you submit and check back later.
+- Deep research jobs can take several minutes. The default pattern is
+  fire-and-forget: submit once, save the `job_id`, and do not poll until
+  completion unless specifically asked. The manager/user will remind you when
+  the result is ready.

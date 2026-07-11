@@ -17,6 +17,90 @@ state, demand, lead times, transition order, feasibility, costs, rewards, and
 KPIs. Environment adapters, policies, training loops, and examples should call
 into the simulator instead of duplicating simulator behavior.
 
+## Inventory Lab Assistant Architecture
+
+Use **Inventory Lab Assistant** for the overall agent system and user-facing
+product. Use **manager agent** for the central DeepAgents loop that coordinates
+experiment work. Use **developer subagent** or **coding agent developer** for
+external ACP-compatible coding agents.
+
+The Inventory Lab Assistant coordinates experiment planning, research,
+development, evaluation, reporting, and self-improvement. It is organized around
+frontends, a manager agent loop, services, registries, and external subagents:
+
+- Frontends include ACP, TUI, and eventually Web. VS Code and ACPx connect
+  through the ACP frontend.
+- The manager agent loop is implemented with DeepAgents. It interacts with the
+  user, writes and updates experiment plans, coordinates subagents, evaluates
+  evidence, and writes final experiment reports.
+- The sub-agent service manages external workers from spawn to termination. It
+  supports AIQ API researchers and ACP stdio developer agents such as Codex,
+  Claude, dcode, Cursor, OpenCode, or similar tools.
+- The sub-agent registry persists execution-oriented state: job identifiers,
+  status, backend type, launch metadata, task context, process or API handles,
+  and returned results.
+- The experiment service owns active and historical experiment state. It records
+  lifecycle status, parentage, plan paths, research and developer job links,
+  source directories, run directories, and report paths.
+- The experiment registry persists experiment-oriented state. The manager agent
+  should read and write experiment state through the experiment service rather
+  than bypassing that service boundary.
+
+The assistant is designed to be self-evolving. It may capture reusable lessons
+from completed experiments, failures, tool usage, and user feedback as durable
+skills under `agent/src/skills/`. Treat persistent skills as reusable agent
+knowledge that can be created, refined, and reused across future tasks.
+
+For the detailed target architecture, read
+`docs/inventory_lab_assistant_architecture.md`.
+
+## Agent Experiment Process
+
+The Inventory Lab Assistant runs policy discovery experiments as stateful
+records. Each experiment moves through this lifecycle:
+
+```text
+DRAFT -> RESEARCH -> DEVELOP -> EVALUATE -> SUCCESS or FAIL
+```
+
+Evaluation can also send the experiment back to `DEVELOP` with an updated plan,
+or back to `RESEARCH` when more research is needed.
+
+Each experiment record tracks:
+
+- `id`: stable experiment identifier.
+- `name`: human-readable experiment name.
+- `status`: current lifecycle status.
+- `parent_id`: optional parent experiment for forks or follow-up runs.
+- `researcher_jobs`: research tasks that informed the plan.
+- `developer_job`: current or most recent implementation task.
+- `plan_md_path`: Markdown plan for the experiment.
+- `src_dir_path`: source directory containing experiment code.
+- `run_dir_path`: run directory containing generated outputs.
+- `report_md_path`: final lab report markdown path.
+
+Operational rules for assistant-managed experiments:
+
+- `DRAFT` starts with user and manager-agent planning. The draft plan records
+  goal, constraints, approach, evaluation criteria, expected artifacts, and open
+  questions. A draft should not claim implementation or evaluation progress.
+- When the draft is ready, the manager registers the experiment, assigns an
+  identifier and name, records artifact paths, and dispatches researcher
+  subagents.
+- `RESEARCH` gathers information needed to make the plan credible. Save
+  researcher reports to disk and update `plan.md` before moving to development
+  or dispatching more research.
+- `DEVELOP` dispatches the developer subagent. Track the execution thread, last
+  run, job status, and result so the manager can resume or audit the work.
+- `EVALUATE` answers whether the goal is met using simulator behavior,
+  repository workflows, metrics, and artifacts as the source of truth.
+- `SUCCESS` and `FAIL` are both terminal completed states. Both produce a final
+  lab report describing the goal, plan, research context, implementation,
+  evaluation evidence, result, and follow-up work.
+- When the final report is written, remove `plan.md`.
+
+For the detailed process, read `docs/agent_experiment_process.md`.
+
 ## Install From GitHub
 
 For package consumers, install directly from GitHub:

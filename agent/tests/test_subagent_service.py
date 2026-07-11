@@ -1,0 +1,635 @@
+"""Tests for subagent registry and service behavior."""
+
+from __future__ import annotations
+
+import asyncio
+from collections.abc import Callable
+from pathlib import Path
+
+import pytest
+
+from inventory_lab_assistant.config import ACPSubagentConfig, AIQSubagentConfig, SubagentsConfig
+from inventory_lab_assistant.subagents import (
+    SubagentJobStatus,
+    SubagentRegistry,
+    SubagentService,
+    SubagentStatus,
+    SubagentTurnResult,
+)
+from inventory_lab_assistant.utilities import AssistantEvent, EventBus
+
+
+class _FakeBackend:
+    """Minimal backend test double for SubagentService."""
+
+    name = "developer"
+    type = "acp"
+    description = "Developer agent"
+
+    def __init__(self, *, fail: bool = False, on_prompt: Callable[[], None] | None = None) -> None:
+        self.fail = fail
+        self.closed = False
+        self.on_prompt = on_prompt
+        self.prompts: list[tuple[str, str]] = []
+
+    async def new(self) -> str:
+        """Return a stable fake thread id."""
+        return "thread-1"
+
+    async def resume(self, thread_id: str) -> str:
+        """Return the provided thread id."""
+        return thread_id
+
+    async def prompt(self, thread_id: str, message: str) -> SubagentTurnResult:
+        """Return a fake completed turn or raise."""
+        self.prompts.append((thread_id, message))
+        if self.on_prompt is not None:
+            self.on_prompt()
+        if self.fail:
+            raise RuntimeError("developer failed")
+        return SubagentTurnResult(thread_id=thread_id, state="completed", output="done")
+
+    async def job_status(self, thread_id: str) -> SubagentJobStatus:
+        """Return a fake remote job status."""
+        return SubagentJobStatus.PENDING
+
+    def active_remote_job_id(self, thread_id: str) -> str | None:
+        """Return no active remote job by default."""
+        return None
+
+    async def remote_job_status(self, remote_job_id: str) -> SubagentJobStatus:
+        """Return a fake remote job status."""
+        return SubagentJobStatus.PENDING
+
+    async def remote_job_result(self, thread_id: str, remote_job_id: str) -> SubagentTurnResult:
+        """Return a fake remote job result."""
+        return SubagentTurnResult(thread_id=thread_id, state="completed", output="done")
+
+    async def cancel_remote_job(self, remote_job_id: str) -> None:
+        """Accept remote cancellation requests."""
+
+    async def stop(self, thread_id: str) -> None:
+        """Accept stop requests."""
+
+    async def close(self) -> None:
+        """Mark the fake backend closed."""
+        self.closed = True
+
+    def status(self) -> SubagentStatus:
+        """Return fake backend status."""
+        return SubagentStatus(name=self.name, type="acp", state="idle")
+
+    async def steer(self, thread_id: str, message: str) -> None:
+        """Accept steer requests."""
+
+
+class _RunningStatusBackend(_FakeBackend):
+    """Fake backend that blocks prompt while reporting a running remote job."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.prompt_started = asyncio.Event()
+        self.finish_prompt = asyncio.Event()
+        self.status_checked = asyncio.Event()
+
+    async def prompt(self, thread_id: str, message: str) -> SubagentTurnResult:
+        """Block until the test releases the fake prompt."""
+        self.prompts.append((thread_id, message))
+        self.prompt_started.set()
+        await self.finish_prompt.wait()
+        return SubagentTurnResult(thread_id=thread_id, state="completed", output="done")
+
+    async def job_status(self, thread_id: str) -> SubagentJobStatus:
+        """Report that the remote job is running."""
+        self.status_checked.set()
+        return SubagentJobStatus.RUNNING
+
+
+class _StoppableBackend(_RunningStatusBackend):
+    """Fake backend that records stop requests for a running prompt."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.stopped_threads: list[str] = []
+
+    async def stop(self, thread_id: str) -> None:
+        """Record stopped thread ids."""
+        self.stopped_threads.append(thread_id)
+
+
+class _CapacityBackend(_FakeBackend):
+    """Fake backend that records concurrent prompt execution."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.active_prompts = 0
+        self.max_active_prompts = 0
+        self.started_prompts = 0
+        self.first_prompt_started = asyncio.Event()
+        self.release_first_prompt = asyncio.Event()
+
+    async def prompt(self, thread_id: str, message: str) -> SubagentTurnResult:
+        """Block the first prompt long enough to test pool capacity."""
+        self.prompts.append((thread_id, message))
+        self.active_prompts += 1
+        self.max_active_prompts = max(self.max_active_prompts, self.active_prompts)
+        self.started_prompts += 1
+        is_first_prompt = self.started_prompts == 1
+        if is_first_prompt:
+            self.first_prompt_started.set()
+            await self.release_first_prompt.wait()
+        self.active_prompts -= 1
+        return SubagentTurnResult(thread_id=thread_id, state="completed", output="done")
+
+
+class _RecoverableBackend(_FakeBackend):
+    """Fake backend that can reconcile a durable remote job."""
+
+    def __init__(
+        self,
+        *,
+        remote_status: SubagentJobStatus = SubagentJobStatus.DONE,
+        result: SubagentTurnResult | None = None,
+    ) -> None:
+        super().__init__()
+        self.remote_status = remote_status
+        self.result = result or SubagentTurnResult(thread_id="thread-1", state="completed", output="recovered")
+        self.remote_status_requests: list[str] = []
+        self.remote_result_requests: list[tuple[str, str]] = []
+        self.remote_cancel_requests: list[str] = []
+        self.active_remote_job: str | None = None
+
+    def active_remote_job_id(self, thread_id: str) -> str | None:
+        """Return a fake active remote job id."""
+        return self.active_remote_job
+
+    async def remote_job_status(self, remote_job_id: str) -> SubagentJobStatus:
+        """Return fake remote status."""
+        self.remote_status_requests.append(remote_job_id)
+        return self.remote_status
+
+    async def remote_job_result(self, thread_id: str, remote_job_id: str) -> SubagentTurnResult:
+        """Return fake recovered result."""
+        self.remote_result_requests.append((thread_id, remote_job_id))
+        return self.result
+
+    async def cancel_remote_job(self, remote_job_id: str) -> None:
+        """Record fake remote cancellation."""
+        self.remote_cancel_requests.append(remote_job_id)
+
+
+async def _wait_for_job(
+    service: SubagentService,
+    run_id: str,
+    *,
+    terminal_statuses: set[SubagentJobStatus] | None = None,
+) -> None:
+    """Wait until a persisted job reaches a terminal status."""
+    statuses = terminal_statuses or {SubagentJobStatus.DONE, SubagentJobStatus.FAIL}
+    for _ in range(100):
+        if service.get_job(run_id).status in statuses:
+            return
+        await asyncio.sleep(0.01)
+    raise AssertionError(f"job did not reach terminal status: {run_id}")
+
+
+def test_subagent_registry_persists_records(tmp_path: Path) -> None:
+    """SubagentRegistry persists records across instances."""
+    registry = SubagentRegistry(tmp_path / "subagent-jobs.json")
+    job = registry.create(
+        subagent_name="developer",
+        backend_type="acp",
+        task="implement the plan",
+        launch_metadata={"experiment_id": "exp-1"},
+        now=100,
+    )
+
+    assert job.status is SubagentJobStatus.PENDING
+
+    running_job = registry.mark_running(job.run_id, thread_id="thread-1", now=101)
+    assert running_job.status is SubagentJobStatus.RUNNING
+
+    registry.mark_finished(job.run_id, state="completed", result="done", now=102)
+    restored = SubagentRegistry(tmp_path / "subagent-jobs.json").get(job.run_id)
+
+    assert restored is not None
+    assert restored.run_id == job.run_id
+    assert restored.status is SubagentJobStatus.DONE
+    assert restored.thread_id == "thread-1"
+    assert restored.response == "done"
+    assert restored.prompt == "implement the plan"
+    assert restored.subagent == "developer"
+    assert restored.launch_metadata == {"experiment_id": "exp-1"}
+
+    remote_job = registry.set_remote_job_id(job.run_id, "remote-1", now=103)
+    assert remote_job.remote_job_id == "remote-1"
+    assert SubagentRegistry(tmp_path / "subagent-jobs.json")[job.run_id].remote_job_id == "remote-1"
+
+
+def test_subagent_registry_supports_run_id_indexing(tmp_path: Path) -> None:
+    """SubagentRegistry supports dict-style lookup by run id."""
+    registry = SubagentRegistry(tmp_path / "jobs")
+    job = registry.create(subagent_name="developer", backend_type="acp", task="implement the plan")
+
+    assert registry[job.run_id] == job
+    with pytest.raises(KeyError, match="missing-run"):
+        registry["missing-run"]
+
+
+def test_subagent_registry_lists_records_in_stable_order(tmp_path: Path) -> None:
+    """Registry listing is stable by creation time and id."""
+    registry = SubagentRegistry(tmp_path / "jobs")
+    second = registry.create(subagent_name="researcher", backend_type="aiq", task="two", now=2)
+    first = registry.create(subagent_name="developer", backend_type="acp", task="one", now=1)
+
+    assert sorted(record.run_id for record in registry.list_all()) == sorted([first.run_id, second.run_id])
+    assert registry.list_for_subagent("developer") == [first]
+
+
+def test_subagent_service_dispatch_records_success(tmp_path: Path) -> None:
+    """SubagentService persists successful dispatch records."""
+
+    async def run_dispatch() -> None:
+        backend = _FakeBackend()
+        service = SubagentService(
+            backends={"developer": backend},
+            registry=SubagentRegistry(tmp_path / "jobs"),
+        )
+
+        job = await service.dispatch("developer", "implement the plan")
+        assert job.status is SubagentJobStatus.PENDING
+        await _wait_for_job(service, job.run_id)
+        finished_job = service.get_job(job.run_id)
+
+        assert finished_job.status is SubagentJobStatus.DONE
+        assert finished_job.thread_id == "thread-1"
+        assert finished_job.response == "done"
+        assert service.list_jobs() == [finished_job]
+        assert backend.prompts == [("thread-1", "implement the plan")]
+
+    asyncio.run(run_dispatch())
+
+
+def test_subagent_service_publishes_lifecycle_events(tmp_path: Path) -> None:
+    """SubagentService publishes job lifecycle events to the bus."""
+
+    async def run_dispatch() -> None:
+        event_bus = EventBus()
+        events: list[AssistantEvent] = []
+        event_bus.listen("subagents.*", events.append)
+        service = SubagentService(
+            backends={"developer": _FakeBackend()},
+            registry=SubagentRegistry(tmp_path / "jobs"),
+            event_bus=event_bus,
+        )
+
+        launch_metadata = {"assistant_thread_id": "assistant-thread-1"}
+        job = await service.dispatch("developer", "implement the plan", launch_metadata=launch_metadata)
+        await _wait_for_job(service, job.run_id)
+        await event_bus.wait_for_callbacks()
+
+        assert [event.topic for event in events] == ["subagents.job-queue", "subagents.job-end"]
+        assert [event.payload["run_id"] for event in events] == [job.run_id, job.run_id]
+        assert [event.payload["launch_metadata"] for event in events] == [launch_metadata, launch_metadata]
+
+    asyncio.run(run_dispatch())
+
+
+def test_subagent_service_publishes_stop_events(tmp_path: Path) -> None:
+    """SubagentService publishes stop events with routing metadata."""
+
+    async def run_stop() -> None:
+        event_bus = EventBus()
+        events: list[AssistantEvent] = []
+        event_bus.listen("subagents.*", events.append)
+        service = SubagentService(
+            backends={"developer": _FakeBackend()},
+            registry=SubagentRegistry(tmp_path / "jobs"),
+            event_bus=event_bus,
+        )
+
+        launch_metadata = {"assistant_thread_id": "assistant-thread-1"}
+        await service.stop("developer", "thread-1", launch_metadata=launch_metadata)
+        await event_bus.wait_for_callbacks()
+
+        assert len(events) == 1
+        assert events[0].topic == "subagents.job-stop"
+        assert events[0].payload == {
+            "subagent": "developer",
+            "status": "CANCELLED",
+            "thread_id": "thread-1",
+            "launch_metadata": launch_metadata,
+            "run_ids": [],
+            "remote_cancel_errors": [],
+        }
+
+    asyncio.run(run_stop())
+
+
+def test_subagent_service_stop_marks_running_thread_jobs_cancelled(tmp_path: Path) -> None:
+    """SubagentService stop persists cancellation for matching nonterminal jobs."""
+
+    async def run_stop() -> None:
+        event_bus = EventBus()
+        events: list[AssistantEvent] = []
+        event_bus.listen("subagents.*", events.append)
+        registry = SubagentRegistry(tmp_path / "jobs")
+        backend = _StoppableBackend()
+        service = SubagentService(
+            backends={"developer": backend},
+            registry=registry,
+            event_bus=event_bus,
+        )
+
+        job = await service.dispatch("developer", "implement the plan")
+        await backend.prompt_started.wait()
+        await backend.status_checked.wait()
+
+        await service.stop("developer", "thread-1", launch_metadata={"assistant_thread_id": "assistant-thread-1"})
+        cancelled_job = service.get_job(job.run_id)
+
+        assert cancelled_job.status is SubagentJobStatus.CANCELLED
+        assert cancelled_job.response == "cancelled by stop_subagent for thread-1"
+        assert backend.stopped_threads == ["thread-1"]
+
+        backend.finish_prompt.set()
+        await asyncio.sleep(0)
+        await event_bus.wait_for_callbacks()
+
+        assert service.get_job(job.run_id).status is SubagentJobStatus.CANCELLED
+        assert events[-1].topic == "subagents.job-stop"
+        assert events[-1].payload["run_ids"] == [job.run_id]
+        assert events[-1].payload["remote_cancel_errors"] == []
+
+    asyncio.run(run_stop())
+
+
+def test_subagent_service_stop_cancels_persisted_remote_job(tmp_path: Path) -> None:
+    """SubagentService stop cancels durable remote jobs after restart."""
+
+    async def run_stop() -> None:
+        registry = SubagentRegistry(tmp_path / "jobs")
+        job = registry.create(
+            subagent_name="developer",
+            backend_type="acp",
+            task="implement the plan",
+            thread_id="thread-1",
+        )
+        registry.mark_running(job.run_id, thread_id="thread-1")
+        registry.set_remote_job_id(job.run_id, "remote-1")
+        backend = _RecoverableBackend(remote_status=SubagentJobStatus.RUNNING)
+        service = SubagentService(
+            backends={"developer": backend},
+            registry=registry,
+        )
+
+        await service.stop("developer", "thread-1")
+
+        assert backend.remote_cancel_requests == ["remote-1"]
+        assert service.get_job(job.run_id).status is SubagentJobStatus.CANCELLED
+
+    asyncio.run(run_stop())
+
+
+def test_subagent_service_start_reconciles_finished_remote_jobs(tmp_path: Path) -> None:
+    """SubagentService.start reconciles persisted nonterminal remote jobs."""
+
+    async def run_start() -> None:
+        event_bus = EventBus()
+        events: list[AssistantEvent] = []
+        event_bus.listen("subagents.*", events.append)
+        registry = SubagentRegistry(tmp_path / "jobs")
+        job = registry.create(
+            subagent_name="developer",
+            backend_type="acp",
+            task="implement the plan",
+            thread_id="thread-1",
+            launch_metadata={"assistant_thread_id": "assistant-thread-1"},
+        )
+        registry.mark_running(job.run_id, thread_id="thread-1")
+        registry.set_remote_job_id(job.run_id, "remote-1")
+        backend = _RecoverableBackend()
+        service = SubagentService(
+            backends={"developer": backend},
+            registry=registry,
+            event_bus=event_bus,
+        )
+
+        await service.start()
+        await event_bus.wait_for_callbacks()
+
+        finished_job = registry[job.run_id]
+        assert finished_job.status is SubagentJobStatus.DONE
+        assert finished_job.response == "recovered"
+        assert backend.remote_status_requests == ["remote-1"]
+        assert backend.remote_result_requests == [("thread-1", "remote-1")]
+        assert [event.topic for event in events] == ["subagents.job-end"]
+        assert events[0].payload["run_id"] == job.run_id
+        assert events[0].payload["remote_job_id"] == "remote-1"
+
+    asyncio.run(run_start())
+
+
+def test_subagent_service_start_schedules_running_remote_jobs(tmp_path: Path) -> None:
+    """SubagentService.start schedules monitors for persisted running remote jobs."""
+
+    async def run_start() -> None:
+        event_bus = EventBus()
+        events: list[AssistantEvent] = []
+        event_bus.listen("subagents.*", events.append)
+        registry = SubagentRegistry(tmp_path / "jobs")
+        job = registry.create(
+            subagent_name="developer",
+            backend_type="acp",
+            task="implement the plan",
+            thread_id="thread-1",
+        )
+        registry.set_remote_job_id(job.run_id, "remote-1")
+        backend = _RecoverableBackend(remote_status=SubagentJobStatus.RUNNING)
+        service = SubagentService(
+            backends={"developer": backend},
+            registry=registry,
+            event_bus=event_bus,
+        )
+
+        await service.start()
+        await _wait_for_job(service, job.run_id)
+        await event_bus.wait_for_callbacks()
+
+        assert registry[job.run_id].status is SubagentJobStatus.DONE
+        assert [event.topic for event in events] == [
+            "subagents.job-start",
+            "subagents.job-end",
+        ]
+
+    asyncio.run(run_start())
+
+
+def test_subagent_service_dispatch_keeps_job_pending_until_result(tmp_path: Path) -> None:
+    """SubagentService keeps a blocking dispatch job pending while the prompt runs."""
+    observed_statuses: list[SubagentJobStatus] = []
+    registry = SubagentRegistry(tmp_path / "jobs")
+    backend = _FakeBackend(on_prompt=lambda: observed_statuses.append(registry.list_all()[0].status))
+    service = SubagentService(
+        backends={"developer": backend},
+        registry=registry,
+    )
+
+    async def run_dispatch() -> SubagentJobStatus:
+        job = await service.dispatch("developer", "implement the plan")
+        await _wait_for_job(service, job.run_id)
+        return service.get_job(job.run_id).status
+
+    assert asyncio.run(run_dispatch()) is SubagentJobStatus.DONE
+    assert observed_statuses == [SubagentJobStatus.PENDING]
+
+
+def test_subagent_service_dispatch_watches_remote_start(tmp_path: Path) -> None:
+    """SubagentService promotes pending jobs when the backend reports running."""
+
+    async def run_dispatch() -> None:
+        registry = SubagentRegistry(tmp_path / "jobs")
+        backend = _RunningStatusBackend()
+        service = SubagentService(
+            backends={"developer": backend},
+            registry=registry,
+        )
+
+        job = await service.dispatch("developer", "implement the plan")
+        await backend.prompt_started.wait()
+        await backend.status_checked.wait()
+
+        running_job = registry[job.run_id]
+        assert running_job.status is SubagentJobStatus.RUNNING
+        assert running_job.thread_id == "thread-1"
+
+        backend.finish_prompt.set()
+        await _wait_for_job(service, job.run_id)
+        finished_job = registry[job.run_id]
+        assert finished_job.status is SubagentJobStatus.DONE
+
+    asyncio.run(run_dispatch())
+
+
+def test_subagent_service_limits_active_jobs(tmp_path: Path) -> None:
+    """SubagentService keeps jobs pending until pool capacity is available."""
+
+    async def run_dispatch() -> None:
+        registry = SubagentRegistry(tmp_path / "jobs")
+        backend = _CapacityBackend()
+        service = SubagentService(
+            backends={"developer": backend},
+            registry=registry,
+            max_concurrent=1,
+        )
+
+        first_job = await service.dispatch("developer", "first task")
+        await backend.first_prompt_started.wait()
+        second_job = await service.dispatch("developer", "second task")
+        await asyncio.sleep(0)
+
+        assert registry[first_job.run_id].status is SubagentJobStatus.PENDING
+        assert registry[second_job.run_id].status is SubagentJobStatus.PENDING
+        assert len(backend.prompts) == 1
+
+        backend.release_first_prompt.set()
+        await _wait_for_job(service, first_job.run_id)
+        await _wait_for_job(service, second_job.run_id)
+
+        assert registry[first_job.run_id].status is SubagentJobStatus.DONE
+        assert registry[second_job.run_id].status is SubagentJobStatus.DONE
+        assert backend.max_active_prompts == 1
+
+    asyncio.run(run_dispatch())
+
+
+def test_subagent_service_dispatch_records_failure(tmp_path: Path) -> None:
+    """SubagentService persists failed dispatch records before re-raising."""
+    registry = SubagentRegistry(tmp_path / "jobs")
+
+    async def run_dispatch() -> None:
+        service = SubagentService(
+            backends={"developer": _FakeBackend(fail=True)},
+            registry=registry,
+        )
+
+        await service.dispatch("developer", "implement the plan")
+        records = registry.list_all()
+        await _wait_for_job(service, records[0].run_id)
+
+    asyncio.run(run_dispatch())
+
+    records = registry.list_all()
+    assert len(records) == 1
+    assert records[0].status is SubagentJobStatus.FAIL
+    assert records[0].response == "developer failed"
+
+
+def test_subagent_service_lists_status_and_closes(tmp_path: Path) -> None:
+    """SubagentService exposes configured backend specs, status, and close."""
+    backend = _FakeBackend()
+    service = SubagentService(
+        backends={"developer": backend},
+        registry=SubagentRegistry(tmp_path / "jobs"),
+    )
+
+    assert service.list_subagents() == [{"name": "developer", "type": "acp", "description": "Developer agent"}]
+    assert service.status("developer").name == "developer"
+
+    asyncio.run(service.close())
+
+    assert backend.closed
+
+
+def test_subagent_service_from_config_uses_default_store() -> None:
+    """SubagentService.from_config uses the configured default registry store."""
+    service = SubagentService.from_config(
+        SubagentsConfig(
+            developer=ACPSubagentConfig(
+                type="acp",
+                command="npx",
+                args=["@zed-industries/codex-acp"],
+                env=["OPENAI_API_KEY"],
+            ),
+            researcher=AIQSubagentConfig(type="aiq", url="http://localhost:8000"),
+        )
+    )
+
+    assert service.list_subagents() == [
+        {
+            "name": "developer",
+            "type": "acp",
+            "description": "ACP-compatible coding agent for implementation, debugging, tests, and repository changes.",
+        },
+        {
+            "name": "researcher",
+            "type": "aiq",
+            "description": "AIQ-backed research agent for gathering external context and producing research reports.",
+        },
+    ]
+
+
+def test_subagent_service_from_config_uses_configured_descriptions(tmp_path: Path) -> None:
+    """SubagentService.from_config uses descriptions from SubagentsConfig."""
+    service = SubagentService.from_config(
+        SubagentsConfig(
+            developer_description="Custom developer description.",
+            researcher_description="Custom researcher description.",
+            developer=ACPSubagentConfig(type="acp", command="npx"),
+            researcher=AIQSubagentConfig(type="aiq", url="http://localhost:8000"),
+        ),
+        registry_path=tmp_path / "jobs",
+    )
+
+    assert service.list_subagents() == [
+        {
+            "name": "developer",
+            "type": "acp",
+            "description": "Custom developer description.",
+        },
+        {
+            "name": "researcher",
+            "type": "aiq",
+            "description": "Custom researcher description.",
+        },
+    ]

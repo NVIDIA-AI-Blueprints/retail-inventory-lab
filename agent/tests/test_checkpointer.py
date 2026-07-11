@@ -10,7 +10,7 @@ from langchain_core.messages import HumanMessage
 from langgraph.checkpoint.base import empty_checkpoint
 from langgraph.checkpoint.sqlite.aio import AsyncSqliteSaver
 
-from inventory_lab_agent import checkpointer
+from inventory_lab_assistant import checkpointer
 
 
 def test_message_role_supports_mapping_and_human_message() -> None:
@@ -54,7 +54,7 @@ def test_truncate_normalizes_whitespace() -> None:
 
 
 def test_checkpoint_session_lifecycle(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    """Checkpoint sessions can be listed, copied, pruned, and deleted."""
+    """Checkpoint sessions can be listed, pruned, and deleted."""
     monkeypatch.setattr(checkpointer.config, "CHECKPOINTS_DB", tmp_path / "checkpoints.db")
 
     async def scenario() -> None:
@@ -62,25 +62,24 @@ def test_checkpoint_session_lifecycle(tmp_path: Path, monkeypatch: pytest.Monkey
         try:
             await _write_checkpoint(saver, "older", "00000000-0000-4000-8000-000000000001", "older request")
             await _write_checkpoint(saver, "newer", "00000000-0000-4000-8000-000000000002", "newer request")
+
+            sessions = await checkpointer.checkpoint_sessions(saver)
+            assert [session.thread_id for session in sessions] == ["newer", "older"]
+            assert sessions[0].first_request == "newer request"
+
+            dry_run = await checkpointer.prune_checkpoint_sessions(saver, 1)
+            assert [session.thread_id for session in dry_run] == ["older"]
+            assert len(await checkpointer.checkpoint_sessions(saver)) == 2
+
+            deleted = await checkpointer.prune_checkpoint_sessions(saver, 1, delete=True)
+            assert len(deleted) == 1
+            remaining = await checkpointer.checkpoint_sessions(saver)
+            assert len(remaining) == 1
+
+            await checkpointer.delete_checkpoint_session(saver, remaining[0].thread_id)
+            assert await checkpointer.checkpoint_sessions(saver) == []
         finally:
             await saver.conn.close()
-
-        sessions = await checkpointer.checkpoint_sessions()
-        assert [session.thread_id for session in sessions] == ["newer", "older"]
-        assert sessions[0].first_request == "newer request"
-
-        copied_thread_id = await checkpointer.copy_checkpoint_session("older", "copy")
-        assert copied_thread_id == "copy"
-        sessions = await checkpointer.checkpoint_sessions()
-        assert {session.thread_id for session in sessions} == {"older", "newer", "copy"}
-
-        deleted = await checkpointer.prune_checkpoint_sessions(1)
-        assert len(deleted) == 2
-        remaining = await checkpointer.checkpoint_sessions()
-        assert len(remaining) == 1
-
-        await checkpointer.delete_checkpoint_session(remaining[0].thread_id)
-        assert await checkpointer.checkpoint_sessions() == []
 
     asyncio.run(scenario())
 

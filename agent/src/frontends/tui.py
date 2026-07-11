@@ -1,12 +1,18 @@
-"""Interactive terminal chat client for the inventory-lab ACP agent."""
+"""Interactive terminal chat client for Inventory Lab Assistant."""
 
 from __future__ import annotations
 
+import asyncio
+import json
 import os
+import signal
 import sys
+from collections.abc import Callable
+from contextlib import suppress
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
+from acp import PROTOCOL_VERSION, spawn_agent_process, text_block
 from acp.schema import (
     AllowedOutcome,
     ClientCapabilities,
@@ -32,9 +38,7 @@ from prompt_toolkit.key_binding import KeyBindings
 from rich.console import Console
 from rich.panel import Panel
 
-from acp import PROTOCOL_VERSION, spawn_agent_process, text_block
-
-from . import config
+from .. import config
 
 if TYPE_CHECKING:
     from prompt_toolkit.key_binding import KeyPressEvent
@@ -46,6 +50,7 @@ class _TuiClient:
     def __init__(self, console: Console, permission_prompt: PromptSession[str]) -> None:
         self._console = console
         self._permission_prompt = permission_prompt
+        self._tool_labels: dict[str, str] = {}
 
     def on_connect(self, conn: object) -> None:
         """Accept the ACP connection callback."""
@@ -59,7 +64,7 @@ class _TuiClient:
                 self._console.print(text, end="")
             return
         if update_kind in {"tool_call", "tool_call_update"}:
-            title = getattr(update, "title", None) or getattr(update, "tool_call_id", "tool")
+            title = _tool_call_label(update, self._tool_labels)
             status = getattr(update, "status", None)
             label = f"{title} ({status})" if status else str(title)
             self._console.print(f"\n[dim]tool:[/dim] {label}")
@@ -166,11 +171,10 @@ async def run_chat(thread_id: str | None = None) -> None:
     client = _TuiClient(console, permission_prompt)
     env = dict(os.environ)
     env["AGENT_ROOT"] = str(config.AGENT_ROOT)
-    acp_args = ["-m", "inventory_lab_agent.cli", "acp"]
-    if thread_id is not None:
-        acp_args = ["-m", "inventory_lab_agent.cli", "--thread-id", thread_id, "acp"]
+    env[config.IGNORE_SIGINT_ENV_VAR] = "1"
+    acp_args = ["-m", "inventory_lab_assistant.cli", "acp"]
 
-    console.print(Panel("Type /exit or /quit to leave.", title="inventory-lab agent"))
+    console.print(Panel("Type /exit or /quit to leave.", title="Inventory Lab Assistant"))
     async with spawn_agent_process(
         client,
         sys.executable,
@@ -181,9 +185,14 @@ async def run_chat(thread_id: str | None = None) -> None:
         await conn.initialize(
             protocol_version=PROTOCOL_VERSION,
             client_capabilities=ClientCapabilities(),
-            client_info=Implementation(name="inventory-lab-agent-chat", version="0"),
+            client_info=Implementation(name="inventory-lab-assistant-chat", version="0"),
         )
-        session = await conn.new_session(cwd=str(Path.cwd()))
+        cwd = str(Path.cwd())
+        if thread_id is None:
+            session_id = (await conn.new_session(cwd=cwd)).session_id
+        else:
+            await conn.load_session(cwd=cwd, session_id=thread_id)
+            session_id = thread_id
         while True:
             try:
                 user_input = await prompt.prompt_async("\nYou> ")
@@ -194,8 +203,73 @@ async def run_chat(thread_id: str | None = None) -> None:
                 continue
             if message in {"/exit", "/quit"}:
                 break
-            await conn.prompt(session_id=session.session_id, prompt=[text_block(message)])
+            await _prompt_turn(conn, session_id, message, console)
             console.print()
+
+
+async def _prompt_turn(
+    conn: Any,
+    session_id: str,
+    message: str,
+    console: Console,
+    *,
+    install_cancel_handler: Callable[[asyncio.Event], Callable[[], None]] | None = None,
+) -> None:
+    """Run one ACP prompt, allowing Ctrl-C to cancel the active turn."""
+    prompt_task = asyncio.create_task(conn.prompt(session_id=session_id, prompt=[text_block(message)]))
+    cancel_event = asyncio.Event()
+    if install_cancel_handler is None:
+        install_cancel_handler = _install_turn_cancel_handler
+    remove_handler = install_cancel_handler(cancel_event)
+    cancel_task = asyncio.create_task(cancel_event.wait())
+    try:
+        done, _pending = await asyncio.wait(
+            {prompt_task, cancel_task},
+            return_when=asyncio.FIRST_COMPLETED,
+        )
+        if prompt_task in done:
+            await prompt_task
+            return
+
+        console.print("\n[dim]Cancelling turn...[/dim]")
+        await conn.cancel(session_id=session_id)
+        try:
+            await asyncio.wait_for(asyncio.shield(prompt_task), timeout=2.0)
+        except TimeoutError:
+            prompt_task.cancel()
+            with suppress(asyncio.CancelledError):
+                await prompt_task
+    finally:
+        cancel_task.cancel()
+        with suppress(asyncio.CancelledError):
+            await cancel_task
+        remove_handler()
+
+
+def _install_turn_cancel_handler(cancel_event: asyncio.Event) -> Callable[[], None]:
+    """Install a temporary Ctrl-C handler for an active ACP turn."""
+    loop = asyncio.get_running_loop()
+    previous_handler = signal.getsignal(signal.SIGINT)
+
+    def request_cancel() -> None:
+        cancel_event.set()
+
+    try:
+        loop.add_signal_handler(signal.SIGINT, request_cancel)
+    except NotImplementedError:
+        signal.signal(signal.SIGINT, lambda _signum, _frame: request_cancel())
+
+        def remove_signal_handler() -> None:
+            signal.signal(signal.SIGINT, previous_handler)
+
+        return remove_signal_handler
+
+    def remove_loop_handler() -> None:
+        loop.remove_signal_handler(signal.SIGINT)
+        if callable(previous_handler) or previous_handler in {signal.SIG_DFL, signal.SIG_IGN}:
+            signal.signal(signal.SIGINT, previous_handler)
+
+    return remove_loop_handler
 
 
 def _exit_key_bindings() -> KeyBindings:
@@ -221,3 +295,64 @@ def _content_text(content: object) -> str:
     """Return text from an ACP content block."""
     text = getattr(content, "text", None)
     return text if isinstance(text, str) else ""
+
+
+def _tool_call_label(update: object, labels_by_id: dict[str, str]) -> str:
+    """Return a stable descriptive label for a tool call update."""
+    tool_call_id = getattr(update, "tool_call_id", None)
+    raw_input = getattr(update, "raw_input", None)
+    if isinstance(tool_call_id, str) and not raw_input:
+        cached_label = labels_by_id.get(tool_call_id)
+        if cached_label is not None:
+            return cached_label
+
+    title = _tool_call_title(update)
+    args_preview = _tool_args_preview(raw_input)
+    label = f"{title} {args_preview}" if args_preview else title
+
+    if isinstance(tool_call_id, str) and label and label != tool_call_id:
+        labels_by_id[tool_call_id] = label
+        return label
+    if isinstance(tool_call_id, str):
+        return labels_by_id.get(tool_call_id, tool_call_id)
+    return label or "tool"
+
+
+def _tool_call_title(update: object) -> str:
+    """Return the best available tool call title."""
+    title = getattr(update, "title", None)
+    tool_call_id = getattr(update, "tool_call_id", None)
+    if isinstance(title, str) and title and title != tool_call_id:
+        return title
+    raw_input = getattr(update, "raw_input", None)
+    if isinstance(raw_input, dict):
+        tool_name = raw_input.get("name") or raw_input.get("tool") or raw_input.get("tool_name")
+        if isinstance(tool_name, str) and tool_name:
+            return tool_name
+    return "tool"
+
+
+def _tool_args_preview(raw_input: object, *, max_length: int = 120) -> str:
+    """Return a compact one-line preview of tool arguments."""
+    if not isinstance(raw_input, dict) or not raw_input:
+        return ""
+    args = {
+        key: value
+        for key, value in raw_input.items()
+        if key not in {"name", "tool", "tool_name"} and _is_previewable_tool_arg(value)
+    }
+    if not args:
+        return ""
+    text = json.dumps(args, sort_keys=True, ensure_ascii=False)
+    if len(text) <= max_length:
+        return text
+    return f"{text[: max_length - 3]}..."
+
+
+def _is_previewable_tool_arg(value: object) -> bool:
+    """Return whether a tool argument is useful to show inline."""
+    if value is None or isinstance(value, bool | int | float | str):
+        return True
+    if isinstance(value, list):
+        return len(value) <= 3 and all(isinstance(item, bool | int | float | str | None) for item in value)
+    return False

@@ -1,0 +1,174 @@
+"""Tests for subagent agent middleware helpers."""
+
+from __future__ import annotations
+
+import asyncio
+import json
+from pathlib import Path
+from types import SimpleNamespace
+
+from langchain.agents.middleware import ModelRequest, ModelResponse
+from langchain_core.messages import AIMessage, SystemMessage
+
+from inventory_lab_assistant.subagents import SubagentJobStatus, SubagentService, SubagentStatus, SubagentTurnResult
+from inventory_lab_assistant.subagents.middleware import (
+    SubagentMiddleware,
+    build_subagent_system_prompt,
+)
+from inventory_lab_assistant.subagents.registry import SubagentRegistry
+
+
+class _FakeBackend:
+    """Minimal backend for subagent middleware tests."""
+
+    name = "developer"
+    type = "acp"
+    description = "Developer agent"
+
+    async def new(self) -> str:
+        """Return a fake thread id."""
+        return "thread-1"
+
+    async def resume(self, thread_id: str) -> str:
+        """Return a fake resumed thread id."""
+        return thread_id
+
+    async def prompt(self, thread_id: str, message: str) -> SubagentTurnResult:
+        """Return a fake result."""
+        return SubagentTurnResult(thread_id=thread_id, state="completed", output=f"done: {message}")
+
+    async def job_status(self, thread_id: str) -> SubagentJobStatus:
+        """Return a fake remote job status."""
+        return SubagentJobStatus.PENDING
+
+    async def stop(self, thread_id: str) -> None:
+        """Accept stop requests."""
+
+    async def cancel_remote_job(self, remote_job_id: str) -> None:
+        """Accept remote cancellation requests."""
+
+    async def close(self) -> None:
+        """Accept close requests."""
+
+    def status(self) -> SubagentStatus:
+        """Return fake status."""
+        return SubagentStatus(name=self.name, type="acp", state="idle")
+
+    async def steer(self, thread_id: str, message: str) -> None:
+        """Accept steer requests."""
+
+
+def _service(tmp_path: Path) -> SubagentService:
+    """Build a fake subagent service."""
+    return SubagentService(backends={"developer": _FakeBackend()}, registry=SubagentRegistry(tmp_path / "jobs"))
+
+
+async def _wait_for_job(service: SubagentService, run_id: str) -> None:
+    """Wait until a persisted job reaches a terminal status."""
+    for _ in range(100):
+        if service.get_job(run_id).status in {SubagentJobStatus.DONE, SubagentJobStatus.FAIL}:
+            return
+        await asyncio.sleep(0.01)
+    raise AssertionError(f"job did not reach terminal status: {run_id}")
+
+
+def test_build_subagent_system_prompt_lists_configured_subagents(tmp_path: Path) -> None:
+    """Subagent prompt context lists configured subagents and usage guidance."""
+    prompt = build_subagent_system_prompt("Base prompt.", _service(tmp_path))
+
+    assert "Base prompt." in prompt
+    assert "- developer (acp): Developer agent" in prompt
+    assert "Subagent jobs are asynchronous" in prompt
+
+
+def test_subagent_middleware_exposes_tools(tmp_path: Path) -> None:
+    """SubagentMiddleware exposes subagent tools through the middleware API."""
+    middleware = SubagentMiddleware(_service(tmp_path))
+
+    assert [tool.name for tool in middleware.tools] == [
+        "list_subagents",
+        "get_subagent_status",
+        "dispatch_subagent",
+        "get_subagent_job",
+        "list_subagent_jobs",
+        "stop_subagent",
+        "steer_subagent",
+    ]
+
+
+def test_subagent_middleware_appends_system_context(tmp_path: Path) -> None:
+    """SubagentMiddleware appends subagent context to model requests."""
+
+    async def run_middleware() -> None:
+        middleware = SubagentMiddleware(_service(tmp_path))
+        captured: dict[str, SystemMessage] = {}
+        request = ModelRequest(
+            model=object(),
+            messages=[],
+            system_message=SystemMessage(content="Base prompt."),
+            state={},
+            runtime=None,
+        )
+
+        async def handler(model_request: ModelRequest[None]) -> ModelResponse[None]:
+            captured["system_message"] = model_request.system_message
+            return ModelResponse(result=[AIMessage(content="ok")])
+
+        await middleware.awrap_model_call(request, handler)
+
+        text_blocks = [
+            block["text"] for block in captured["system_message"].content_blocks if block.get("type") == "text"
+        ]
+        assert text_blocks[0] == "Base prompt."
+        assert "Subagent service:" in text_blocks[1]
+        assert "- developer (acp): Developer agent" in text_blocks[1]
+
+    asyncio.run(run_middleware())
+
+
+def test_subagent_tools_dispatch_and_read_job(tmp_path: Path) -> None:
+    """Subagent tools dispatch jobs and read persisted results."""
+
+    async def run_tools() -> None:
+        service = _service(tmp_path)
+        tools = {tool.name: tool for tool in SubagentMiddleware(service).tools}
+
+        dispatch_result = await tools["dispatch_subagent"].ainvoke(
+            {"subagent_name": "developer", "prompt": "implement the plan"}
+        )
+        dispatch_payload = json.loads(dispatch_result)
+        await _wait_for_job(service, dispatch_payload["run_id"])
+
+        job_result = tools["get_subagent_job"].invoke({"run_id": dispatch_payload["run_id"]})
+        job_payload = json.loads(job_result)
+        jobs_result = tools["list_subagent_jobs"].invoke({})
+        jobs_payload = json.loads(jobs_result)
+
+        assert dispatch_payload["status"] == "PENDING"
+        assert job_payload["status"] == "DONE"
+        assert job_payload["response"] == "done: implement the plan"
+        assert [job["run_id"] for job in jobs_payload] == [dispatch_payload["run_id"]]
+
+    asyncio.run(run_tools())
+
+
+def test_dispatch_subagent_captures_assistant_thread_metadata(tmp_path: Path) -> None:
+    """dispatch_subagent stores the launching assistant thread ID for event routing."""
+
+    async def run_tool() -> None:
+        service = _service(tmp_path)
+        tool = {tool.name: tool for tool in SubagentMiddleware(service).tools}["dispatch_subagent"]
+        runtime = SimpleNamespace(config={"configurable": {"thread_id": "assistant-thread-1"}})
+
+        dispatch_result = await tool.coroutine(
+            subagent_name="developer",
+            prompt="implement the plan",
+            runtime=runtime,
+        )
+        dispatch_payload = json.loads(dispatch_result)
+        persisted_job = service.get_job(dispatch_payload["run_id"])
+
+        assert dispatch_payload["launch_metadata"] == {"assistant_thread_id": "assistant-thread-1"}
+        assert persisted_job.launch_metadata == {"assistant_thread_id": "assistant-thread-1"}
+
+    asyncio.run(run_tool())

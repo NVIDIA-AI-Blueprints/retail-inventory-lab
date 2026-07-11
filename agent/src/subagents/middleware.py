@@ -1,0 +1,190 @@
+"""Agent prompt and tool wiring for managed subagents."""
+
+from __future__ import annotations
+
+import json
+from collections.abc import Awaitable, Callable
+from typing import Any, TypeAlias, cast
+
+from langchain.agents.middleware import AgentMiddleware, ModelRequest, ModelResponse
+from langchain.tools import ToolRuntime
+from langchain_core.messages import SystemMessage
+from langchain_core.tools import BaseTool, tool
+from pydantic import BaseModel, Field
+
+from .service import SubagentService
+
+MessageContent: TypeAlias = str | dict[Any, Any]
+ASSISTANT_THREAD_ID_METADATA_KEY = "assistant_thread_id"
+_RUNTIME_NOT_PROVIDED = cast(ToolRuntime, None)
+
+
+class DispatchSubagentArgs(BaseModel):
+    """Arguments for dispatching a subagent job."""
+
+    subagent_name: str = Field(description="Configured subagent name.")
+    prompt: str = Field(description="Task prompt to send to the subagent.")
+
+
+class StopSubagentArgs(BaseModel):
+    """Arguments for stopping a subagent thread."""
+
+    subagent_name: str = Field(description="Configured subagent name.")
+    thread_id: str = Field(description="Subagent backend thread ID to stop.")
+
+
+class SubagentMiddleware(AgentMiddleware):
+    """Expose managed subagents to the manager agent."""
+
+    def __init__(self, service: SubagentService) -> None:
+        self._service = service
+        self.tools = _build_subagent_tools(service)
+
+    async def awrap_model_call(
+        self,
+        request: ModelRequest[Any],
+        handler: Callable[[ModelRequest[Any]], Awaitable[ModelResponse[Any]]],
+    ) -> ModelResponse[Any]:
+        """Append subagent context to each model request."""
+        context = _build_subagent_context(self._service)
+        if not context:
+            return await handler(request)
+        system_message = _append_system_text(request.system_message, context)
+        return await handler(request.override(system_message=system_message))
+
+
+def _build_subagent_context(service: SubagentService) -> str:
+    """Build subagent guidance for the agent system prompt."""
+    subagents = service.list_subagents()
+    if not subagents:
+        return ""
+
+    subagent_lines = "\n".join(f"- {item['name']} ({item['type']}): {item['description']}" for item in subagents)
+    return f"""Subagent service:
+Configured subagents:
+{subagent_lines}
+
+Subagent jobs are asynchronous. Use `dispatch_subagent` to start work,
+`list_subagent_jobs` to review all jobs, and `get_subagent_job` to inspect one
+job and read the response. Job status is one of PENDING, RUNNING, CANCELLED,
+DONE, or FAIL."""
+
+
+def _append_system_text(system_message: SystemMessage | None, text: str) -> SystemMessage:
+    """Append text to a model request system message."""
+    if system_message is None:
+        return SystemMessage(content=text)
+    if isinstance(system_message.content, str):
+        base_prompt = system_message.content.rstrip()
+        if not base_prompt:
+            return SystemMessage(content=text)
+        content: list[MessageContent] = [
+            {"type": "text", "text": base_prompt},
+            {"type": "text", "text": text},
+        ]
+        return SystemMessage(content=content)
+    content = [*system_message.content, {"type": "text", "text": text}]
+    return SystemMessage(content=content)
+
+
+def build_subagent_system_prompt(base_prompt: str, service: SubagentService) -> str:
+    """Append subagent service guidance to an agent system prompt."""
+    context = _build_subagent_context(service)
+    if not context:
+        return base_prompt
+    return f"""{base_prompt.rstrip()}
+
+{context}
+"""
+
+
+def _build_subagent_tools(service: SubagentService) -> list[BaseTool]:
+    """Build agent tools backed by the subagent service."""
+
+    @tool("list_subagents")
+    def list_subagents() -> str:
+        """List configured subagents by name and backend type."""
+        return _to_json(service.list_subagents())
+
+    @tool("get_subagent_status")
+    def get_subagent_status(subagent_name: str) -> str:
+        """Return runtime status for a configured subagent."""
+        status = service.status(subagent_name)
+        return _to_json(
+            {
+                "name": status.name,
+                "type": status.type,
+                "state": status.state,
+                "active_turn_reasoning": list(status.active_turn_reasoning),
+                "detail": status.detail,
+            }
+        )
+
+    @tool("dispatch_subagent", args_schema=DispatchSubagentArgs)
+    async def dispatch_subagent(
+        subagent_name: str,
+        prompt: str,
+        runtime: ToolRuntime = _RUNTIME_NOT_PROVIDED,
+    ) -> str:
+        """Dispatch an asynchronous job to a configured subagent."""
+        job = await service.dispatch(
+            subagent_name,
+            prompt,
+            launch_metadata=_assistant_thread_metadata(runtime),
+        )
+        return _to_json(job.model_dump(mode="json"))
+
+    @tool("get_subagent_job")
+    def get_subagent_job(run_id: str) -> str:
+        """Return a persisted subagent job by run ID."""
+        job = service.get_job(run_id)
+        return _to_json(job.model_dump(mode="json"))
+
+    @tool("list_subagent_jobs")
+    def list_subagent_jobs() -> str:
+        """Return all persisted subagent jobs across assistant threads."""
+        return _to_json([job.model_dump(mode="json") for job in service.list_jobs()])
+
+    @tool("stop_subagent", args_schema=StopSubagentArgs)
+    async def stop_subagent(
+        subagent_name: str,
+        thread_id: str,
+        runtime: ToolRuntime = _RUNTIME_NOT_PROVIDED,
+    ) -> str:
+        """Stop a running subagent thread."""
+        await service.stop(subagent_name, thread_id, launch_metadata=_assistant_thread_metadata(runtime))
+        return _to_json({"stopped": True, "subagent": subagent_name, "thread_id": thread_id})
+
+    @tool("steer_subagent")
+    async def steer_subagent(subagent_name: str, thread_id: str, message: str) -> str:
+        """Send steering guidance to a running subagent thread when supported."""
+        await service.steer(subagent_name, thread_id, message)
+        return _to_json({"steered": True, "subagent": subagent_name, "thread_id": thread_id})
+
+    return [
+        list_subagents,
+        get_subagent_status,
+        dispatch_subagent,
+        get_subagent_job,
+        list_subagent_jobs,
+        stop_subagent,
+        steer_subagent,
+    ]
+
+
+def _to_json(value: object) -> str:
+    """Serialize a tool response as stable JSON."""
+    return json.dumps(value, indent=2, sort_keys=True)
+
+
+def _assistant_thread_metadata(runtime: ToolRuntime | None) -> dict[str, object] | None:
+    """Build launch metadata for routing subagent events back to the ACP session."""
+    if runtime is None:
+        return None
+    configurable = runtime.config.get("configurable", {})
+    if not isinstance(configurable, dict):
+        return None
+    assistant_thread_id = configurable.get("thread_id")
+    if not isinstance(assistant_thread_id, str) or not assistant_thread_id:
+        return None
+    return {ASSISTANT_THREAD_ID_METADATA_KEY: assistant_thread_id}

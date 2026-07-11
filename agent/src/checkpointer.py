@@ -4,7 +4,6 @@ from __future__ import annotations
 
 from collections.abc import Mapping
 from dataclasses import dataclass
-from uuid import uuid4
 
 import aiosqlite
 from langgraph.checkpoint.sqlite.aio import AsyncSqliteSaver
@@ -38,31 +37,24 @@ async def build_checkpointer() -> AsyncSqliteSaver:
     return checkpointer
 
 
-async def checkpoint_sessions() -> list[CheckpointSession]:
+async def checkpoint_sessions(checkpointer: AsyncSqliteSaver) -> list[CheckpointSession]:
     """Return checkpointed sessions ordered by most recent checkpoint."""
-    if not config.CHECKPOINTS_DB.exists():
-        return []
-
     sessions: dict[str, _SessionSummary] = {}
-    checkpointer = await build_checkpointer()
-    try:
-        async for checkpoint_tuple in checkpointer.alist(None):
-            thread_id, checkpoint_id = _checkpoint_ids(checkpoint_tuple.config)
-            if thread_id is None or checkpoint_id is None:
-                continue
-            summary = sessions.get(thread_id)
-            if summary is None:
-                sessions[thread_id] = _SessionSummary(
-                    checkpoint_count=1,
-                    first_checkpoint_id=checkpoint_id,
-                    latest_checkpoint_id=checkpoint_id,
-                    first_request=first_request_preview(checkpoint_tuple.checkpoint),
-                )
-                continue
+    async for checkpoint_tuple in checkpointer.alist(None):
+        thread_id, checkpoint_id = _checkpoint_ids(checkpoint_tuple.config)
+        if thread_id is None or checkpoint_id is None:
+            continue
+        summary = sessions.get(thread_id)
+        if summary is None:
+            sessions[thread_id] = _SessionSummary(
+                checkpoint_count=1,
+                first_checkpoint_id=checkpoint_id,
+                latest_checkpoint_id=checkpoint_id,
+                first_request=first_request_preview(checkpoint_tuple.checkpoint),
+            )
+            continue
 
-            sessions[thread_id] = _updated_summary(summary, checkpoint_id, checkpoint_tuple.checkpoint)
-    finally:
-        await checkpointer.conn.close()
+        sessions[thread_id] = _updated_summary(summary, checkpoint_id, checkpoint_tuple.checkpoint)
 
     return [
         CheckpointSession(
@@ -79,78 +71,24 @@ async def checkpoint_sessions() -> list[CheckpointSession]:
     ]
 
 
-async def delete_checkpoint_session(thread_id: str) -> None:
+async def delete_checkpoint_session(checkpointer: AsyncSqliteSaver, thread_id: str) -> None:
     """Delete a checkpointed session by thread ID."""
-    checkpointer = await build_checkpointer()
-    try:
-        await checkpointer.adelete_thread(thread_id)
-    finally:
-        await checkpointer.conn.close()
+    await checkpointer.adelete_thread(thread_id)
 
 
-async def copy_checkpoint_session(source_thread_id: str, target_thread_id: str | None = None) -> str:
-    """Copy a checkpointed session into a new thread ID."""
-    target_thread_id = target_thread_id or uuid4().hex
-    checkpointer = await build_checkpointer()
-    try:
-        source_count = await _thread_checkpoint_count(checkpointer, source_thread_id)
-        if source_count == 0:
-            raise ValueError(f"Source session does not exist: {source_thread_id}")
-        target_count = await _thread_checkpoint_count(checkpointer, target_thread_id)
-        if target_count > 0:
-            raise ValueError(f"Target session already exists: {target_thread_id}")
-
-        await checkpointer.conn.execute(
-            """
-            INSERT INTO checkpoints (
-                thread_id, checkpoint_ns, checkpoint_id, parent_checkpoint_id,
-                type, checkpoint, metadata
-            )
-            SELECT
-                ?, checkpoint_ns, checkpoint_id, parent_checkpoint_id,
-                type, checkpoint, metadata
-            FROM checkpoints
-            WHERE thread_id = ?
-            """,
-            (target_thread_id, source_thread_id),
-        )
-        await checkpointer.conn.execute(
-            """
-            INSERT INTO writes (
-                thread_id, checkpoint_ns, checkpoint_id, task_id,
-                idx, channel, type, value
-            )
-            SELECT
-                ?, checkpoint_ns, checkpoint_id, task_id,
-                idx, channel, type, value
-            FROM writes
-            WHERE thread_id = ?
-            """,
-            (target_thread_id, source_thread_id),
-        )
-        await checkpointer.conn.commit()
-    finally:
-        await checkpointer.conn.close()
-    return target_thread_id
-
-
-async def prune_checkpoint_sessions(keep: int) -> list[CheckpointSession]:
-    """Delete old checkpointed sessions and return the deleted sessions."""
-    sessions = await checkpoint_sessions()
-    deleted_sessions = sessions[keep:]
-    for session in deleted_sessions:
-        await delete_checkpoint_session(session.thread_id)
-    return deleted_sessions
-
-
-async def _thread_checkpoint_count(checkpointer: AsyncSqliteSaver, thread_id: str) -> int:
-    """Return checkpoint count for one thread."""
-    async with checkpointer.conn.execute(
-        "SELECT count(*) FROM checkpoints WHERE thread_id = ?",
-        (thread_id,),
-    ) as cursor:
-        row = await cursor.fetchone()
-    return int(row[0]) if row is not None else 0
+async def prune_checkpoint_sessions(
+    checkpointer: AsyncSqliteSaver,
+    keep: int,
+    *,
+    delete: bool = False,
+) -> list[CheckpointSession]:
+    """Return sessions selected for pruning and optionally delete them."""
+    sessions = await checkpoint_sessions(checkpointer)
+    prune_sessions = sessions[keep:]
+    if delete:
+        for session in prune_sessions:
+            await delete_checkpoint_session(checkpointer, session.thread_id)
+    return prune_sessions
 
 
 def _checkpoint_ids(checkpoint_config: Mapping[str, object]) -> tuple[str | None, str | None]:

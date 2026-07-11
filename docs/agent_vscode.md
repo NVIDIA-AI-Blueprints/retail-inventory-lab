@@ -1,12 +1,12 @@
-# Running The Agent With VS Code
+# Running Inventory Lab Assistant With VS Code
 
-VS Code can run the inventory-lab agent from the integrated terminal or through
-Python debugger launch configurations. Both paths use the same agent config in
-`~/.inventory-lab-agent`.
+VS Code can run Inventory Lab Assistant from the integrated terminal or through
+Python debugger launch configurations. Both paths use the same assistant config
+in `~/.inventory-lab-assistant`.
 
-## Configure The Agent
+## Configure The Assistant
 
-Create `~/.inventory-lab-agent/config.yaml`:
+Create `~/.inventory-lab-assistant/config.yaml`:
 
 ```yaml
 model:
@@ -15,7 +15,7 @@ model:
   api_key_var: "OPENAI_API_KEY"
 ```
 
-Create `~/.inventory-lab-agent/.env`:
+Create `~/.inventory-lab-assistant/.env`:
 
 ```bash
 OPENAI_API_KEY=...
@@ -27,27 +27,27 @@ Open the repository root in VS Code, then run:
 
 ```bash
 uv sync --directory agent
-uv run --directory agent inventory-lab-agent
+uv run --directory agent inventory-lab-assistant
 ```
 
 Resume a saved checkpoint thread:
 
 ```bash
-uv run --directory agent inventory-lab-agent --thread-id THREAD_ID
+uv run --directory agent inventory-lab-assistant --thread-id THREAD_ID
 ```
 
 Start the ACP server directly:
 
 ```bash
-uv run --directory agent inventory-lab-agent acp
+uv run --directory agent inventory-lab-assistant acp
 ```
 
 List and manage saved LangGraph checkpoint threads:
 
 ```bash
-uv run --directory agent inventory-lab-agent session ls
-uv run --directory agent inventory-lab-agent session open THREAD_ID
-uv run --directory agent inventory-lab-agent session rm THREAD_ID
+uv run --directory agent inventory-lab-assistant session ls
+uv run --directory agent inventory-lab-assistant session open THREAD_ID
+uv run --directory agent inventory-lab-assistant session rm THREAD_ID
 ```
 
 ## Debugger Launch Configurations
@@ -60,27 +60,27 @@ not need to be committed.
   "version": "0.2.0",
   "configurations": [
     {
-      "name": "inventory-lab agent chat",
+      "name": "inventory-lab assistant chat",
       "type": "debugpy",
       "request": "launch",
-      "module": "inventory_lab_agent.cli",
+      "module": "inventory_lab_assistant.cli",
       "console": "integratedTerminal",
       "justMyCode": false
     },
     {
-      "name": "inventory-lab agent ACP",
+      "name": "inventory-lab assistant ACP",
       "type": "debugpy",
       "request": "launch",
-      "module": "inventory_lab_agent.cli",
+      "module": "inventory_lab_assistant.cli",
       "args": ["acp"],
       "console": "integratedTerminal",
       "justMyCode": false
     },
     {
-      "name": "inventory-lab agent resume thread",
+      "name": "inventory-lab assistant resume thread",
       "type": "debugpy",
       "request": "launch",
-      "module": "inventory_lab_agent.cli",
+      "module": "inventory_lab_assistant.cli",
       "args": ["--thread-id", "THREAD_ID"],
       "console": "integratedTerminal",
       "justMyCode": false
@@ -92,6 +92,5 @@ not need to be committed.
 Use the same `THREAD_ID` values shown by:
 
 ```bash
-uv run --directory agent inventory-lab-agent session ls
+uv run --directory agent inventory-lab-assistant session ls
 ```
-

@@ -80,7 +80,7 @@ class DiagnosticACPServer:
                 ),
             ),
             agent_info=Implementation(
-                name="inventory-lab-agent-diagnostic",
+                name="inventory-lab-assistant-diagnostic",
                 title="Inventory Lab Diagnostic",
                 version="0.1.0",
             ),
@@ -280,7 +280,7 @@ class DiagnosticACPServer:
 async def serve_diagnostic_acp() -> None:
     """Run the diagnostic ACP server."""
     log_path = Path(os.environ.get(DIAGNOSTIC_LOG_ENV_VAR, str(AGENT_ROOT / DIAGNOSTIC_LOG_DEFAULT))).expanduser()
-    print(f"inventory-lab-agent diagnostic ACP log: {log_path}", file=sys.stderr)
+    print(f"inventory-lab-assistant diagnostic ACP log: {log_path}", file=sys.stderr)
     await run_agent(DiagnosticACPServer(log_path=log_path))  # type: ignore[arg-type]
 
 

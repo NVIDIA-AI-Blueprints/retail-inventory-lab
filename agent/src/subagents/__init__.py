@@ -1,0 +1,35 @@
+"""Subagent backend abstractions for Inventory Lab Assistant."""
+
+from .backends import (
+    ACPSubagentBackend,
+    AIQSubagentBackend,
+    SubagentBackend,
+    SubagentNotConnectedError,
+    SubagentOperationNotSupported,
+    SubagentStatus,
+    SubagentTurnResult,
+    build_subagent_backend,
+    build_subagent_backends,
+)
+from .middleware import SubagentMiddleware, build_subagent_system_prompt
+from .models import SubagentJob, SubagentJobStatus
+from .registry import SubagentRegistry
+from .service import SubagentService
+
+__all__ = [
+    "ACPSubagentBackend",
+    "AIQSubagentBackend",
+    "SubagentBackend",
+    "SubagentJob",
+    "SubagentJobStatus",
+    "SubagentMiddleware",
+    "SubagentNotConnectedError",
+    "SubagentOperationNotSupported",
+    "SubagentRegistry",
+    "SubagentService",
+    "SubagentStatus",
+    "SubagentTurnResult",
+    "build_subagent_backend",
+    "build_subagent_backends",
+    "build_subagent_system_prompt",
+]
