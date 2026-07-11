@@ -9,6 +9,7 @@ import aiosqlite
 from langgraph.checkpoint.sqlite.aio import AsyncSqliteSaver
 
 from . import config
+from .utilities import AssistantEvent, CheckpointerStopped, EventBus, RemoveListener
 
 
 @dataclass(frozen=True)
@@ -29,10 +30,34 @@ class _SessionSummary:
     first_request: str
 
 
-async def build_checkpointer() -> AsyncSqliteSaver:
+class AssistantCheckpointer(AsyncSqliteSaver):
+    """SQLite checkpointer that closes itself on application shutdown."""
+
+    def __init__(self, conn: aiosqlite.Connection, *, event_bus: EventBus) -> None:
+        super().__init__(conn)
+        self._event_bus = event_bus
+        self._remove_shutdown_listener: RemoveListener | None = event_bus.listen(
+            "core.shutdown",
+            self._shutdown_handler,
+        )
+
+    async def close(self) -> None:
+        """Unsubscribe lifecycle listeners and close the SQLite connection."""
+        if self._remove_shutdown_listener is not None:
+            self._remove_shutdown_listener()
+            self._remove_shutdown_listener = None
+        await self.conn.close()
+        CheckpointerStopped().publish(self._event_bus)
+
+    async def _shutdown_handler(self, event: AssistantEvent) -> None:
+        """Handle application shutdown."""
+        await self.close()
+
+
+async def build_checkpointer(event_bus: EventBus) -> AssistantCheckpointer:
     """Create the persistent SQLite LangGraph checkpointer."""
     conn = await aiosqlite.connect(config.CHECKPOINTS_DB)
-    checkpointer = AsyncSqliteSaver(conn)
+    checkpointer = AssistantCheckpointer(conn, event_bus=event_bus)
     await checkpointer.setup()
     return checkpointer
 

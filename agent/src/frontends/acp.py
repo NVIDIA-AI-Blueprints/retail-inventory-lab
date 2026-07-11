@@ -8,6 +8,7 @@ from typing import TYPE_CHECKING, Any, TypeAlias, cast
 from acp import run_agent
 from acp.schema import (
     AcpMcpServer,
+    AgentMessageChunk,
     AgentThoughtChunk,
     ClientCapabilities,
     HttpMcpServer,
@@ -122,13 +123,18 @@ class ThreadAgentServerACP(AgentServerACP):  # type: ignore[misc]
         if text is None:
             return
 
-        await conn.session_update(
-            session_id=assistant_thread_id,
-            update=AgentThoughtChunk(
+        update: AgentMessageChunk | AgentThoughtChunk
+        if event.topic == "subagents.job-end":
+            update = AgentMessageChunk(
+                session_update="agent_message_chunk",
+                content=TextContentBlock(type="text", text=text),
+            )
+        else:
+            update = AgentThoughtChunk(
                 session_update="agent_thought_chunk",
                 content=TextContentBlock(type="text", text=text),
-            ),
-        )
+            )
+        await conn.session_update(session_id=assistant_thread_id, update=update)
 
 
 def _assistant_thread_id(event: AssistantEvent) -> str | None:

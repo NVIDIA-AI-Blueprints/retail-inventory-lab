@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import asyncio
 
-from inventory_lab_assistant.utilities import AssistantEvent, EventBus, EventDomains
+from inventory_lab_assistant.utilities import AssistantEvent, EventBus, EventDomains, ServiceStopped
 
 
 class _ExperimentNew(AssistantEvent):
@@ -118,5 +118,50 @@ def test_event_bus_awaits_async_callbacks() -> None:
         await bus.wait_for_callbacks()
 
         assert received == ["experiments.complete"]
+
+    asyncio.run(run_bus())
+
+
+def test_event_bus_waits_for_matching_event() -> None:
+    """EventBus.wait_for returns the next event matching a topic and filter."""
+
+    async def run_bus() -> None:
+        bus = EventBus()
+        waiter = bus.wait_for("subagents.*", event_filter=lambda event: event.payload.get("run_id") == "run-1")
+
+        bus.publish(_SubagentJobEnd(payload={"run_id": "run-2"}))
+        bus.publish(_SubagentJobEnd(payload={"run_id": "run-1"}))
+
+        assert await waiter == _SubagentJobEnd(payload={"run_id": "run-1"})
+
+    asyncio.run(run_bus())
+
+
+def test_event_bus_waits_for_event_class() -> None:
+    """EventBus.wait_for accepts event classes as selectors."""
+
+    async def run_bus() -> None:
+        bus = EventBus()
+        waiter = bus.wait_for(_SubagentJobEnd)
+
+        event = _SubagentJobEnd(payload={"run_id": "run-1"})
+        event.publish(bus)
+
+        assert await waiter == event
+
+    asyncio.run(run_bus())
+
+
+def test_event_bus_waits_for_service_name() -> None:
+    """EventBus.wait_for can filter service lifecycle events by service name."""
+
+    async def run_bus() -> None:
+        bus = EventBus()
+        waiter = bus.wait_for(ServiceStopped, service_name="subagents")
+
+        ServiceStopped({"service": "experiments"}).publish(bus)
+        ServiceStopped({"service": "subagents"}).publish(bus)
+
+        assert await waiter == ServiceStopped({"service": "subagents"})
 
     asyncio.run(run_bus())

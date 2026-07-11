@@ -12,12 +12,13 @@ from __future__ import annotations
 from abc import ABC, abstractmethod
 from typing import Any, ClassVar, Self
 
-from .eventbus import AssistantEvent, EventBus, RemoveListener
+from .eventbus import AssistantEvent, EventBus, RemoveListener, ServiceStopped
 
 
 class AssistantService(ABC):
     """Base class for assistant services with startup and shutdown hooks."""
 
+    service_name: ClassVar[str | None] = None
     event_sub_topic_glob: ClassVar[str | None] = None
 
     def __init__(self, *, event_bus: EventBus | None = None) -> None:
@@ -62,6 +63,8 @@ class AssistantService(ABC):
             self._remove_shutdown_listener()
             self._remove_shutdown_listener = None
         await self.stop_all()
+        if self._event_bus is not None:
+            ServiceStopped({"service": self._stopped_service_name()}).publish(self._event_bus)
 
     async def stop_all(self) -> None:
         """Stop service-owned work before shutdown."""
@@ -74,3 +77,7 @@ class AssistantService(ABC):
     async def _shutdown_handler(self, event: AssistantEvent) -> None:
         """Handle core shutdown events."""
         await self.close()
+
+    def _stopped_service_name(self) -> str:
+        """Return the stable service name used in lifecycle events."""
+        return self.service_name or type(self).__name__

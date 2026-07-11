@@ -117,7 +117,7 @@ def test_thread_agent_server_routes_subagent_events_to_session() -> None:
         assert len(conn.updates) == 1
         session_id, update = conn.updates[0]
         assert session_id == "assistant-thread-1"
-        assert update.session_update == "agent_thought_chunk"
+        assert update.session_update == "agent_message_chunk"
         assert update.content.text == "developer subagent job finished (run-1) with status DONE."
 
     asyncio.run(run_event())

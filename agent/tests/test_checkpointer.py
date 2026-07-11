@@ -11,6 +11,7 @@ from langgraph.checkpoint.base import empty_checkpoint
 from langgraph.checkpoint.sqlite.aio import AsyncSqliteSaver
 
 from inventory_lab_assistant import checkpointer
+from inventory_lab_assistant.utilities import CheckpointerStopped, EventBus, Shutdown
 
 
 def test_message_role_supports_mapping_and_human_message() -> None:
@@ -58,7 +59,7 @@ def test_checkpoint_session_lifecycle(tmp_path: Path, monkeypatch: pytest.Monkey
     monkeypatch.setattr(checkpointer.config, "CHECKPOINTS_DB", tmp_path / "checkpoints.db")
 
     async def scenario() -> None:
-        saver = await checkpointer.build_checkpointer()
+        saver = await checkpointer.build_checkpointer(EventBus())
         try:
             await _write_checkpoint(saver, "older", "00000000-0000-4000-8000-000000000001", "older request")
             await _write_checkpoint(saver, "newer", "00000000-0000-4000-8000-000000000002", "newer request")
@@ -80,6 +81,24 @@ def test_checkpoint_session_lifecycle(tmp_path: Path, monkeypatch: pytest.Monkey
             assert await checkpointer.checkpoint_sessions(saver) == []
         finally:
             await saver.conn.close()
+
+    asyncio.run(scenario())
+
+
+def test_checkpointer_closes_on_shutdown_event(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """AssistantCheckpointer closes its SQLite connection on core shutdown."""
+    monkeypatch.setattr(checkpointer.config, "CHECKPOINTS_DB", tmp_path / "checkpoints.db")
+
+    async def scenario() -> None:
+        event_bus = EventBus()
+        saver = await checkpointer.build_checkpointer(event_bus)
+        stopped = event_bus.wait_for(CheckpointerStopped)
+
+        Shutdown().publish(event_bus)
+        await stopped
+
+        with pytest.raises(ValueError, match="no active connection"):
+            await saver.conn.execute("select 1")
 
     asyncio.run(scenario())
 

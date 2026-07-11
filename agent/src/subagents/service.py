@@ -27,6 +27,8 @@ _TERMINAL_JOB_STATUSES = {SubagentJobStatus.CANCELLED, SubagentJobStatus.DONE, S
 class SubagentService(AssistantService):
     """Manage configured subagents and their persisted job records."""
 
+    service_name = "subagents"
+
     ## PROTOCOL BOILERPLATE
 
     def __init__(

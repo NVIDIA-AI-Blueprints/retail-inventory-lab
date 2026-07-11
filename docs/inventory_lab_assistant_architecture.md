@@ -11,12 +11,15 @@ config:
   layout: dagre
 ---
 flowchart LR
+ User(["User"])
+ A2A(["A2A Clients"])
  subgraph thirdparty["Third Party Interfaces"]
         VSCode["VSCode"]
         ACPx["ACPx"]
         LangGraphServe["LangGraph<br>Agent Server"]
   end
  subgraph Frontends["Frontends"]
+        Exec
         ACP["ACP"]
         TUI["TUI"]
         Web["Web"]
@@ -42,7 +45,9 @@ flowchart LR
         Researchers["Deep Researchers<br>- AIQ"]
         Developers["Coding Agents<br>- codex<br>- claude<br>- dcode<br>- cursor<br>- opencode<br>- ..."]
   end
-    User(["User"]) --> LangGraphServe & VSCode & ACPx & TUI & Web
+    User --> VSCode & ACPx & TUI & Exec & Web
+    Exec --> Agent
+    A2A --> LangGraphServe
     LangGraphServe --> LangGraph --> Agent
     VSCode --> ACP
     ACPx --> ACP

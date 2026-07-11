@@ -12,6 +12,8 @@ from inspect import isawaitable
 from typing import ClassVar, TypeAlias
 
 EventTopics: TypeAlias = str
+EventType: TypeAlias = type["AssistantEvent"]
+EventSelector: TypeAlias = EventTopics | EventType
 EventCallback: TypeAlias = Callable[["AssistantEvent"], Awaitable[None] | None]
 EventFilter: TypeAlias = Callable[["AssistantEvent"], bool]
 RemoveListener: TypeAlias = Callable[[], None]
@@ -44,7 +46,20 @@ class AssistantEvent:
 
 class Shutdown(AssistantEvent):
     """Signal all parts of the application to shutdown."""
+
     topic = "core.shutdown"
+
+
+class ServiceStopped(AssistantEvent):
+    """Signal that an application service has stopped."""
+
+    topic = "core.service-stopped"
+
+
+class CheckpointerStopped(AssistantEvent):
+    """Signal that the application checkpointer has stopped."""
+
+    topic = "core.checkpointer-stopped"
 
 
 @dataclass(frozen=True, slots=True)
@@ -93,6 +108,33 @@ class EventBus:
                 self._tasks.add(task)
                 task.add_done_callback(self._tasks.discard)
 
+    def wait_for(
+        self,
+        event_selector: EventSelector,
+        *,
+        event_filter: EventFilter | None = None,
+        service_name: str | None = None,
+    ) -> asyncio.Future[AssistantEvent]:
+        """Return a future for the next event matching the topic and optional filter."""
+        loop = asyncio.get_running_loop()
+        future: asyncio.Future[AssistantEvent] = loop.create_future()
+
+        def resolve(event: AssistantEvent) -> None:
+            if not future.done():
+                future.set_result(event)
+
+        remove_listener = self.listen(
+            _event_selector_topic(event_selector),
+            resolve,
+            event_filter=_combined_event_filter(event_filter, service_name),
+        )
+
+        def remove_when_done(_future: asyncio.Future[AssistantEvent]) -> None:
+            remove_listener()
+
+        future.add_done_callback(remove_when_done)
+        return future
+
     async def wait_for_callbacks(self) -> None:
         """Wait for all currently scheduled callbacks to finish."""
         while self._tasks:
@@ -109,3 +151,23 @@ def _remove_listener(listeners: list[_Listener], listener: _Listener) -> None:
     """Remove a listener if it is still registered."""
     with suppress(ValueError):
         listeners.remove(listener)
+
+
+def _event_selector_topic(event_selector: EventSelector) -> EventTopics:
+    """Return the topic string for an event selector."""
+    if isinstance(event_selector, str):
+        return event_selector
+    return event_selector.topic
+
+
+def _combined_event_filter(event_filter: EventFilter | None, service_name: str | None) -> EventFilter | None:
+    """Return an event filter combining a custom filter and service name."""
+    if event_filter is None and service_name is None:
+        return None
+
+    def combined_filter(event: AssistantEvent) -> bool:
+        if service_name is not None and event.payload.get("service") != service_name:
+            return False
+        return event_filter is None or event_filter(event)
+
+    return combined_filter

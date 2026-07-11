@@ -4,12 +4,15 @@ from __future__ import annotations
 
 import json
 from collections.abc import Awaitable, Callable
+from contextvars import ContextVar
 from typing import Any, TypeAlias, cast
 
 from langchain.agents.middleware import AgentMiddleware, ModelRequest, ModelResponse
+from langchain.agents.middleware.types import ToolCallRequest
 from langchain.tools import ToolRuntime
-from langchain_core.messages import SystemMessage
+from langchain_core.messages import SystemMessage, ToolMessage
 from langchain_core.tools import BaseTool, tool
+from langgraph.types import Command
 from pydantic import BaseModel, Field
 
 from .service import SubagentService
@@ -17,6 +20,7 @@ from .service import SubagentService
 MessageContent: TypeAlias = str | dict[Any, Any]
 ASSISTANT_THREAD_ID_METADATA_KEY = "assistant_thread_id"
 _RUNTIME_NOT_PROVIDED = cast(ToolRuntime, None)
+_ACTIVE_ASSISTANT_THREAD_ID: ContextVar[str | None] = ContextVar("active_assistant_thread_id", default=None)
 
 
 class DispatchSubagentArgs(BaseModel):
@@ -46,11 +50,27 @@ class SubagentMiddleware(AgentMiddleware):
         handler: Callable[[ModelRequest[Any]], Awaitable[ModelResponse[Any]]],
     ) -> ModelResponse[Any]:
         """Append subagent context to each model request."""
-        context = _build_subagent_context(self._service)
-        if not context:
+        token = _ACTIVE_ASSISTANT_THREAD_ID.set(_assistant_thread_id_from_request(request))
+        try:
+            context = _build_subagent_context(self._service)
+            if not context:
+                return await handler(request)
+            system_message = _append_system_text(request.system_message, context)
+            return await handler(request.override(system_message=system_message))
+        finally:
+            _ACTIVE_ASSISTANT_THREAD_ID.reset(token)
+
+    async def awrap_tool_call(
+        self,
+        request: ToolCallRequest,
+        handler: Callable[[ToolCallRequest], Awaitable[ToolMessage | Command[Any]]],
+    ) -> ToolMessage | Command[Any]:
+        """Capture manager thread metadata while subagent tools execute."""
+        token = _ACTIVE_ASSISTANT_THREAD_ID.set(_assistant_thread_id_from_runtime(request.runtime))
+        try:
             return await handler(request)
-        system_message = _append_system_text(request.system_message, context)
-        return await handler(request.override(system_message=system_message))
+        finally:
+            _ACTIVE_ASSISTANT_THREAD_ID.reset(token)
 
 
 def _build_subagent_context(service: SubagentService) -> str:
@@ -179,6 +199,14 @@ def _to_json(value: object) -> str:
 
 def _assistant_thread_metadata(runtime: ToolRuntime | None) -> dict[str, object] | None:
     """Build launch metadata for routing subagent events back to the ACP session."""
+    assistant_thread_id = _assistant_thread_id_from_runtime(runtime) or _ACTIVE_ASSISTANT_THREAD_ID.get()
+    if assistant_thread_id is None:
+        return None
+    return {ASSISTANT_THREAD_ID_METADATA_KEY: assistant_thread_id}
+
+
+def _assistant_thread_id_from_runtime(runtime: ToolRuntime | None) -> str | None:
+    """Return the active manager thread id from tool runtime config."""
     if runtime is None:
         return None
     configurable = runtime.config.get("configurable", {})
@@ -187,4 +215,19 @@ def _assistant_thread_metadata(runtime: ToolRuntime | None) -> dict[str, object]
     assistant_thread_id = configurable.get("thread_id")
     if not isinstance(assistant_thread_id, str) or not assistant_thread_id:
         return None
-    return {ASSISTANT_THREAD_ID_METADATA_KEY: assistant_thread_id}
+    return assistant_thread_id
+
+
+def _assistant_thread_id_from_request(request: ModelRequest[Any]) -> str | None:
+    """Return the active manager thread id from model request runtime config."""
+    runtime = getattr(request, "runtime", None)
+    config = getattr(runtime, "config", None)
+    if not isinstance(config, dict):
+        return None
+    configurable = config.get("configurable", {})
+    if not isinstance(configurable, dict):
+        return None
+    assistant_thread_id = configurable.get("thread_id")
+    if not isinstance(assistant_thread_id, str) or not assistant_thread_id:
+        return None
+    return assistant_thread_id

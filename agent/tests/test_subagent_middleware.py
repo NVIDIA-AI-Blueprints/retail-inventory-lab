@@ -172,3 +172,25 @@ def test_dispatch_subagent_captures_assistant_thread_metadata(tmp_path: Path) ->
         assert persisted_job.launch_metadata == {"assistant_thread_id": "assistant-thread-1"}
 
     asyncio.run(run_tool())
+
+
+def test_dispatch_subagent_uses_tool_call_thread_metadata_fallback(tmp_path: Path) -> None:
+    """dispatch_subagent falls back to middleware tool-call runtime metadata."""
+
+    async def run_tool() -> None:
+        service = _service(tmp_path)
+        middleware = SubagentMiddleware(service)
+        tool = {tool.name: tool for tool in middleware.tools}["dispatch_subagent"]
+        request = SimpleNamespace(runtime=SimpleNamespace(config={"configurable": {"thread_id": "assistant-thread-1"}}))
+
+        async def handler(_request: object) -> object:
+            return await tool.coroutine(subagent_name="developer", prompt="implement the plan")
+
+        dispatch_result = await middleware.awrap_tool_call(request, handler)  # type: ignore[arg-type]
+        dispatch_payload = json.loads(dispatch_result)
+        persisted_job = service.get_job(dispatch_payload["run_id"])
+
+        assert dispatch_payload["launch_metadata"] == {"assistant_thread_id": "assistant-thread-1"}
+        assert persisted_job.launch_metadata == {"assistant_thread_id": "assistant-thread-1"}
+
+    asyncio.run(run_tool())
