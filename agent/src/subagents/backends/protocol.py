@@ -60,6 +60,11 @@ class SubagentBackend(Protocol):
         """Return a short description of this subagent's role."""
         ...
 
+    @property
+    def resumable(self) -> bool:
+        """Return whether existing backend threads may be resumed."""
+        ...
+
     async def new(self) -> str:
         """Start a new thread and return its thread ID."""
         ...

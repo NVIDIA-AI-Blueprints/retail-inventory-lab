@@ -14,6 +14,7 @@ from inventory_lab_assistant.subagents import (
     SubagentRegistry,
     SubagentService,
     SubagentStatus,
+    SubagentThreadBusyError,
     SubagentTurnResult,
 )
 from inventory_lab_assistant.subagents.events import JobEnd
@@ -25,6 +26,7 @@ class _FakeBackend:
 
     name = "developer"
     type = "acp"
+    resumable = True
     description = "Developer agent"
 
     def __init__(self, *, fail: bool = False, on_prompt: Callable[[], None] | None = None) -> None:
@@ -96,6 +98,7 @@ class _AIQFakeBackend(_FakeBackend):
 
     name = "researcher"
     type = "aiq"
+    resumable = False
     description = "Researcher agent"
 
 
@@ -199,6 +202,7 @@ class _RecoverableAIQBackend(_RecoverableBackend):
 
     name = "researcher"
     type = "aiq"
+    resumable = False
     description = "Researcher agent"
 
 
@@ -307,6 +311,48 @@ def test_subagent_service_dispatches_follow_up_on_existing_thread(tmp_path: Path
         assert backend.resumed_threads == ["developer-thread-1"]
         assert backend.prompts == [("developer-thread-1", "review and fix the tests")]
         assert service.get_job(job.run_id).thread_id == "developer-thread-1"
+
+    asyncio.run(run_dispatch())
+
+
+def test_subagent_service_rejects_second_turn_on_busy_thread(tmp_path: Path) -> None:
+    """SubagentService rejects a follow-up while the target thread is busy."""
+
+    async def run_dispatch() -> None:
+        backend = _RunningStatusBackend()
+        service = SubagentService(backends={"developer": backend}, registry=SubagentRegistry(tmp_path / "jobs"))
+
+        active_job = await service.dispatch("developer", "first task", thread_id="thread-1")
+        await backend.prompt_started.wait()
+
+        with pytest.raises(SubagentThreadBusyError) as exc_info:
+            await service.dispatch("developer", "second task", thread_id="thread-1")
+
+        assert exc_info.value.active_run_ids == (active_job.run_id,)
+        assert "Cancel the current work with stop_subagent" in str(exc_info.value)
+        assert service.list_jobs() == [service.get_job(active_job.run_id)]
+
+        backend.finish_prompt.set()
+        await _wait_for_job(service, active_job.run_id)
+
+    asyncio.run(run_dispatch())
+
+
+def test_subagent_service_starts_new_session_for_non_resumable_follow_up(tmp_path: Path) -> None:
+    """SubagentService starts a new session when the backend is not resumable."""
+
+    async def run_dispatch() -> None:
+        service = SubagentService(
+            backends={"researcher": _AIQFakeBackend()},
+            registry=SubagentRegistry(tmp_path / "jobs"),
+        )
+
+        job = await service.dispatch("researcher", "follow up", thread_id="researcher-thread-1")
+        await _wait_for_job(service, job.run_id)
+
+        assert job.thread_id == "thread-1"
+        assert job.thread_id != "researcher-thread-1"
+        assert service.get_job(job.run_id).status is SubagentJobStatus.DONE
 
     asyncio.run(run_dispatch())
 
@@ -787,7 +833,9 @@ def test_subagent_service_lists_status_and_closes(tmp_path: Path) -> None:
         registry=SubagentRegistry(tmp_path / "jobs"),
     )
 
-    assert service.list_subagents() == [{"name": "developer", "type": "acp", "description": "Developer agent"}]
+    assert service.list_subagents() == [
+        {"name": "developer", "type": "acp", "resumable": True, "description": "Developer agent"}
+    ]
     assert service.status("developer").name == "developer"
 
     asyncio.run(service.close())
@@ -813,11 +861,13 @@ def test_subagent_service_from_config_uses_default_store() -> None:
         {
             "name": "developer",
             "type": "acp",
+            "resumable": True,
             "description": "ACP-compatible coding agent for implementation, debugging, tests, and repository changes.",
         },
         {
             "name": "researcher",
             "type": "aiq",
+            "resumable": False,
             "description": "AIQ-backed research agent for gathering external context and producing research reports.",
         },
     ]
@@ -839,11 +889,13 @@ def test_subagent_service_from_config_uses_configured_descriptions(tmp_path: Pat
         {
             "name": "developer",
             "type": "acp",
+            "resumable": True,
             "description": "Custom developer description.",
         },
         {
             "name": "researcher",
             "type": "aiq",
+            "resumable": False,
             "description": "Custom researcher description.",
         },
     ]

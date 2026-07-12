@@ -18,7 +18,7 @@ from pydantic import BaseModel, Field
 
 from ..utilities import nested_get
 from .events import ASSISTANT_THREAD_ID_METADATA_KEY, ASSISTANT_WORKSPACE_ROOT_METADATA_KEY
-from .service import SubagentService
+from .service import SubagentService, SubagentThreadBusyError
 
 MessageContent: TypeAlias = str | dict[Any, Any]
 _RUNTIME_NOT_PROVIDED = cast(ToolRuntime, None)
@@ -105,7 +105,10 @@ def _build_subagent_context(service: SubagentService) -> str:
     if not subagents:
         return ""
 
-    subagent_lines = "\n".join(f"- {item['name']} ({item['type']}): {item['description']}" for item in subagents)
+    subagent_lines = "\n".join(
+        f"- {item['name']} ({item['type']}, resumable={str(item['resumable']).lower()}): {item['description']}"
+        for item in subagents
+    )
     return f"""Subagent service:
 Configured subagents:
 {subagent_lines}
@@ -115,7 +118,11 @@ provide its `thread_id` to send a follow-up turn on an existing subagent thread,
 use `continue_subagent_job` to continue an interrupted run,
 `list_subagent_jobs` to review all jobs, and `get_subagent_job` to inspect one
 job and read the response. Job status is one of PENDING, RUNNING, CANCELLED,
-INTERRUPTED, DONE, or FAIL."""
+INTERRUPTED, DONE, or FAIL. Not all jobs are resumable because some backends do
+not support thread resumption. The `list_subagent_jobs` output indicates whether
+each job can be resumed. If a resume is requested for a non-resumable backend,
+a new session is started instead; include any necessary prior context in its
+prompt."""
 
 
 def _append_system_text(system_message: SystemMessage | None, text: str) -> SystemMessage:
@@ -176,12 +183,15 @@ def _build_subagent_tools(service: SubagentService) -> list[BaseTool]:
         runtime: ToolRuntime = _RUNTIME_NOT_PROVIDED,
     ) -> str:
         """Dispatch an asynchronous job to a configured subagent."""
-        job = await service.dispatch(
-            subagent_name,
-            prompt,
-            thread_id=thread_id,
-            launch_metadata=_assistant_thread_metadata(runtime),
-        )
+        try:
+            job = await service.dispatch(
+                subagent_name,
+                prompt,
+                thread_id=thread_id,
+                launch_metadata=_assistant_thread_metadata(runtime),
+            )
+        except SubagentThreadBusyError as exc:
+            return _thread_busy_response(exc)
         payload = job.model_dump(mode="json")
         payload["message"] = (
             "This subagent will run asynchronously and notify you when complete. Do not poll for subagent completion."
@@ -191,7 +201,10 @@ def _build_subagent_tools(service: SubagentService) -> list[BaseTool]:
     @tool("continue_subagent_job", args_schema=ContinueSubagentJobArgs)
     async def continue_subagent_job(run_id: str, prompt: str) -> str:
         """Continue an interrupted job on its existing subagent thread."""
-        job = await service.continue_interrupted_job(run_id, prompt)
+        try:
+            job = await service.continue_interrupted_job(run_id, prompt)
+        except SubagentThreadBusyError as exc:
+            return _thread_busy_response(exc)
         payload = job.model_dump(mode="json")
         payload["message"] = (
             "This follow-up will run asynchronously and notify you when complete. Do not poll for subagent completion."
@@ -207,7 +220,12 @@ def _build_subagent_tools(service: SubagentService) -> list[BaseTool]:
     @tool("list_subagent_jobs")
     def list_subagent_jobs() -> str:
         """Return all persisted subagent jobs across assistant threads."""
-        return _to_json([job.model_dump(mode="json") for job in service.list_jobs()])
+        job_payloads = []
+        for job in service.list_jobs():
+            payload = job.model_dump(mode="json")
+            payload["resumable"] = service.is_resumable(job.subagent)
+            job_payloads.append(payload)
+        return _to_json(job_payloads)
 
     @tool("stop_subagent", args_schema=StopSubagentArgs)
     async def stop_subagent(
@@ -240,6 +258,20 @@ def _build_subagent_tools(service: SubagentService) -> list[BaseTool]:
 def _to_json(value: object) -> str:
     """Serialize a tool response as stable JSON."""
     return json.dumps(value, indent=2, sort_keys=True)
+
+
+def _thread_busy_response(exc: SubagentThreadBusyError) -> str:
+    """Return a manager-facing response for a busy subagent thread."""
+    return _to_json(
+        {
+            "scheduled": False,
+            "error": str(exc),
+            "subagent": exc.subagent_name,
+            "thread_id": exc.thread_id,
+            "active_run_ids": list(exc.active_run_ids),
+            "suggested_action": "Use stop_subagent to cancel the current work, then retry.",
+        }
+    )
 
 
 def _assistant_thread_metadata(runtime: ToolRuntime | None) -> dict[str, object] | None:

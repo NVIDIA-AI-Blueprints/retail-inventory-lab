@@ -61,6 +61,7 @@ def test_build_subagent_backend_creates_aiq_backend() -> None:
     assert backend.name == "researcher"
     assert backend.description == "Research agent"
     assert backend.type == "aiq"
+    assert backend.resumable is False
     assert backend.url == "http://localhost:8000"
 
 
@@ -81,6 +82,7 @@ def test_build_subagent_backend_creates_acp_backend() -> None:
     assert backend.name == "developer"
     assert backend.description == "Developer agent"
     assert backend.type == "acp"
+    assert backend.resumable is True
     assert backend.command == "npx"
     assert backend.args == ("@zed-industries/codex-acp",)
     assert backend.env == ("OPENAI_API_KEY",)
@@ -98,6 +100,7 @@ def test_build_subagent_backend_creates_codex_acp_backend() -> None:
 
     assert isinstance(backend, ACPSubagentBackend)
     assert backend.type == "acp"
+    assert backend.resumable is True
     assert backend.command == "npx"
     assert backend.args == ("@zed-industries/codex-acp@0.16.0",)
     assert backend.model == "gpt-5.4"
@@ -147,14 +150,14 @@ def test_aiq_backend_implements_async_thread_contract() -> None:
     )
 
     thread_id = asyncio.run(backend.new())
-    resumed_thread_id = asyncio.run(backend.resume("previous-thread"))
+    with pytest.raises(SubagentOperationNotSupported, match="resume is not supported"):
+        asyncio.run(backend.resume("previous-thread"))
     result = asyncio.run(backend.prompt(thread_id, "research this"))
     status = backend.status()
     job_status = asyncio.run(backend.job_status(thread_id))
 
     assert thread_id.startswith("researcher-")
-    assert resumed_thread_id.startswith("researcher-")
-    assert resumed_thread_id != "previous-thread"
+    assert backend.resumable is False
     assert result.thread_id == thread_id
     assert result.state == "completed"
     assert result.output == "answer"

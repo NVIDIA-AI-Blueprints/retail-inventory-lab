@@ -21,7 +21,7 @@ from acp.schema import (
 )
 
 from ... import config as assistant_config
-from ...config import ACPBaseSubagentConfig
+from ...config import ACPBackendConfig
 from ..models import SubagentJobStatus
 from .protocol import SubagentStatus, SubagentTurnResult
 
@@ -75,7 +75,7 @@ class ACPSubagentBackend:
     """Backend for a command-launched ACP subagent."""
 
     name: str
-    config: ACPBaseSubagentConfig
+    config: ACPBackendConfig
     description: str
     _client: _ACPBackendClient = field(default_factory=_ACPBackendClient)
     _process_context: AbstractAsyncContextManager[tuple[ClientSideConnection, object]] | None = None
@@ -91,6 +91,11 @@ class ACPSubagentBackend:
     def type(self) -> Literal["acp"]:
         """Return the configured backend type."""
         return "acp"
+
+    @property
+    def resumable(self) -> bool:
+        """Return whether existing ACP threads may be resumed."""
+        return self.config.resumable
 
     @property
     def command(self) -> str:

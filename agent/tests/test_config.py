@@ -120,6 +120,7 @@ def test_subagents_config_defaults_max_concurrent() -> None:
     assert isinstance(config.developer, ACPSubagentConfig)
     assert config.developer.model is None
     assert config.developer.model_config_id == "model"
+    assert config.developer.resumable is True
     assert config.backend_configs() == {
         "developer": config.developer,
         "researcher": config.researcher,
@@ -136,6 +137,7 @@ def test_codex_subagent_config_provides_acp_defaults() -> None:
     assert config.env == ["OPENAI_API_KEY"]
     assert config.model == "gpt-5.4"
     assert config.model_config_id == "model"
+    assert config.resumable is True
 
 
 def test_claude_code_subagent_config_provides_acp_defaults() -> None:
@@ -148,6 +150,25 @@ def test_claude_code_subagent_config_provides_acp_defaults() -> None:
     assert config.env == ["ANTHROPIC_API_KEY"]
     assert config.model == "claude-opus-4-6"
     assert config.model_config_id == "model"
+    assert config.resumable is True
+
+
+def test_acp_subagent_config_can_disable_thread_resume() -> None:
+    """ACP configurations may explicitly disable thread resumption."""
+    config = ACPSubagentConfig(type="acp", command="custom-acp", resumable=False)
+
+    assert config.resumable is False
+
+
+def test_opinionated_subagent_config_has_static_thread_resume() -> None:
+    """Opinionated ACP configurations expose fixed thread-resume support."""
+    config = CodexSubagentConfig()
+
+    assert config.resumable is True
+    assert "resumable" not in CodexSubagentConfig.model_fields
+    assert "resumable" not in config.model_dump()
+    with pytest.raises(ValidationError, match="resumable"):
+        CodexSubagentConfig(resumable=False)
 
 
 @pytest.mark.parametrize(

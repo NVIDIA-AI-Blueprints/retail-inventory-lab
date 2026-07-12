@@ -35,6 +35,20 @@ _REPORT_DIR_NAME = "research"
 _REPORT_SLUG_LENGTH = 64
 
 
+class SubagentThreadBusyError(RuntimeError):
+    """Raised when a new turn targets a subagent thread with active work."""
+
+    def __init__(self, subagent_name: str, thread_id: str, active_run_ids: tuple[str, ...]) -> None:
+        self.subagent_name = subagent_name
+        self.thread_id = thread_id
+        self.active_run_ids = active_run_ids
+        runs = ", ".join(active_run_ids)
+        super().__init__(
+            f"Subagent thread {thread_id} is busy with active run(s): {runs}. "
+            "Cancel the current work with stop_subagent before retrying."
+        )
+
+
 class SubagentService(AssistantService):
     """Manage configured subagents and their persisted job records."""
 
@@ -54,6 +68,7 @@ class SubagentService(AssistantService):
         self._backends = dict(backends)
         self._registry = registry
         self._tasks: set[asyncio.Task[None]] = set()
+        self._thread_dispatch_locks: dict[tuple[str, str], asyncio.Lock] = {}
         self._capacity = asyncio.Semaphore(max_concurrent)
 
     @classmethod
@@ -173,6 +188,7 @@ class SubagentService(AssistantService):
             {
                 "name": name,
                 "type": self._backends[name].type,
+                "resumable": self._backends[name].resumable,
                 "description": self._backends[name].description,
             }
             for name in sorted(self._backends)
@@ -185,6 +201,10 @@ class SubagentService(AssistantService):
     def list_jobs(self) -> list[SubagentJob]:
         """Return all persisted subagent jobs."""
         return self._registry.list_all()
+
+    def is_resumable(self, subagent_name: str) -> bool:
+        """Return whether a configured subagent supports thread resumption."""
+        return self._get_backend(subagent_name).resumable
 
     def status(self, subagent_name: str) -> SubagentStatus:
         """Return current status for a configured subagent."""
@@ -206,15 +226,35 @@ class SubagentService(AssistantService):
         """Dispatch a task to a subagent and return the persisted job handle."""
         backend = self._get_backend(subagent_name)
         self._set_backend_workspace_root(backend, launch_metadata)
-        active_thread_id = await backend.resume(thread_id) if thread_id is not None else await backend.new()
-        job = self._registry.create(
-            subagent_name=subagent_name,
-            backend_type=backend.type,
-            task=task,
-            thread_id=active_thread_id,
-            launch_metadata=launch_metadata,
-            parent_run_id=parent_run_id,
-        )
+        if thread_id is not None and backend.resumable:
+            lock = self._thread_dispatch_locks.setdefault((subagent_name, thread_id), asyncio.Lock())
+            async with lock:
+                active_run_ids = tuple(
+                    job.run_id
+                    for job in self._registry.list_for_subagent(subagent_name)
+                    if job.thread_id == thread_id and job.status in _NONTERMINAL_JOB_STATUSES
+                )
+                if active_run_ids:
+                    raise SubagentThreadBusyError(subagent_name, thread_id, active_run_ids)
+                active_thread_id = await backend.resume(thread_id)
+                job = self._registry.create(
+                    subagent_name=subagent_name,
+                    backend_type=backend.type,
+                    task=task,
+                    thread_id=active_thread_id,
+                    launch_metadata=launch_metadata,
+                    parent_run_id=parent_run_id,
+                )
+        else:
+            active_thread_id = await backend.new()
+            job = self._registry.create(
+                subagent_name=subagent_name,
+                backend_type=backend.type,
+                task=task,
+                thread_id=active_thread_id,
+                launch_metadata=launch_metadata,
+                parent_run_id=parent_run_id,
+            )
         if self._event_bus is not None:
             JobQueue(_job_payload(job)).publish(self._event_bus)
 

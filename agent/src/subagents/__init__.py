@@ -14,7 +14,7 @@ from .backends import (
 from .middleware import SubagentMiddleware, build_subagent_system_prompt
 from .models import SubagentJob, SubagentJobStatus
 from .registry import SubagentRegistry
-from .service import SubagentService
+from .service import SubagentService, SubagentThreadBusyError
 
 __all__ = [
     "ACPSubagentBackend",
@@ -28,6 +28,7 @@ __all__ = [
     "SubagentRegistry",
     "SubagentService",
     "SubagentStatus",
+    "SubagentThreadBusyError",
     "SubagentTurnResult",
     "build_subagent_backend",
     "build_subagent_backends",

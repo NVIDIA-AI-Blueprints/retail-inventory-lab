@@ -32,6 +32,8 @@ JOB_POLL_INTERVAL_SECONDS = 15
 class AIQSubagentBackend:
     """Backend for a remote AIQ subagent."""
 
+    resumable = False
+
     name: str
     config: AIQSubagentConfig
     description: str
@@ -54,8 +56,8 @@ class AIQSubagentBackend:
         return f"{self.name}-{uuid4()}"
 
     async def resume(self, thread_id: str) -> str:
-        """Return a new thread ID because AIQ resume is not supported."""
-        return await self.new()
+        """Raise because AIQ conversational threads cannot be resumed."""
+        raise SubagentOperationNotSupported("resume is not supported by AIQ backends")
 
     async def prompt(self, thread_id: str, message: str) -> SubagentTurnResult:
         """Send an AIQ prompt and return when a response is received."""

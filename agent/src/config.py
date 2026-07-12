@@ -127,8 +127,6 @@ class ACPBaseSubagentConfig(BaseModel):
         min_length=1,
         description="ACP session configuration option ID used to select the model.",
     )
-
-
 class OpinionatedSubagentConfigMixin:
     """Prevent opinionated subagent launch settings from overriding their defaults."""
 
@@ -151,6 +149,10 @@ class OpinionatedSubagentConfigMixin:
 class ACPSubagentConfig(ACPBaseSubagentConfig):
     """Configuration for a custom ACP-backed managed subagent."""
 
+    resumable: bool = Field(
+        default=True,
+        description="Whether existing ACP threads may be resumed for follow-up turns.",
+    )
     type: Literal["acp"] = Field(
         description="Subagent backend type.",
     )
@@ -159,6 +161,7 @@ class ACPSubagentConfig(ACPBaseSubagentConfig):
 class CodexSubagentConfig(OpinionatedSubagentConfigMixin, ACPBaseSubagentConfig):
     """Opinionated ACP configuration for Codex."""
 
+    resumable: ClassVar[bool] = True
     type: Literal["codex"] = Field(
         default="codex",
         description="Built-in Codex subagent type.",
@@ -186,6 +189,7 @@ class CodexSubagentConfig(OpinionatedSubagentConfigMixin, ACPBaseSubagentConfig)
 class ClaudeCodeSubagentConfig(OpinionatedSubagentConfigMixin, ACPBaseSubagentConfig):
     """Opinionated ACP configuration for Claude Code."""
 
+    resumable: ClassVar[bool] = True
     type: Literal["claude-code"] = Field(
         default="claude-code",
         description="Built-in Claude Code subagent type.",
@@ -208,6 +212,9 @@ class ClaudeCodeSubagentConfig(OpinionatedSubagentConfigMixin, ACPBaseSubagentCo
         min_length=1,
         description="ACP session configuration option ID used to select the Claude model.",
     )
+
+
+ACPBackendConfig: TypeAlias = ACPSubagentConfig | CodexSubagentConfig | ClaudeCodeSubagentConfig
 
 
 class ToolCallLimits(BaseModel):

@@ -24,6 +24,7 @@ class _FakeBackend:
 
     name = "developer"
     type = "acp"
+    resumable = True
     description = "Developer agent"
 
     async def new(self) -> str:
@@ -59,6 +60,20 @@ class _FakeBackend:
         """Accept steer requests."""
 
 
+class _BusyBackend(_FakeBackend):
+    """Backend that keeps one prompt active for busy-thread tests."""
+
+    def __init__(self) -> None:
+        self.prompt_started = asyncio.Event()
+        self.finish_prompt = asyncio.Event()
+
+    async def prompt(self, thread_id: str, message: str) -> SubagentTurnResult:
+        """Block until the test releases the active prompt."""
+        self.prompt_started.set()
+        await self.finish_prompt.wait()
+        return SubagentTurnResult(thread_id=thread_id, state="completed", output="done")
+
+
 def _service(tmp_path: Path) -> SubagentService:
     """Build a fake subagent service."""
     return SubagentService(backends={"developer": _FakeBackend()}, registry=SubagentRegistry(tmp_path / "jobs"))
@@ -78,8 +93,10 @@ def test_build_subagent_system_prompt_lists_configured_subagents(tmp_path: Path)
     prompt = build_subagent_system_prompt("Base prompt.", _service(tmp_path))
 
     assert "Base prompt." in prompt
-    assert "- developer (acp): Developer agent" in prompt
+    assert "- developer (acp, resumable=true): Developer agent" in prompt
     assert "Subagent jobs are asynchronous" in prompt
+    assert "Not all jobs are resumable" in prompt
+    assert "a new session is started instead" in prompt
 
 
 def test_subagent_middleware_exposes_tools(tmp_path: Path) -> None:
@@ -123,7 +140,7 @@ def test_subagent_middleware_appends_system_context(tmp_path: Path) -> None:
         ]
         assert text_blocks[0] == "Base prompt."
         assert "Subagent service:" in text_blocks[1]
-        assert "- developer (acp): Developer agent" in text_blocks[1]
+        assert "- developer (acp, resumable=true): Developer agent" in text_blocks[1]
 
     asyncio.run(run_middleware())
 
@@ -153,6 +170,7 @@ def test_subagent_tools_dispatch_and_read_job(tmp_path: Path) -> None:
         assert job_payload["status"] == "DONE"
         assert job_payload["response"] == "done: implement the plan"
         assert [job["run_id"] for job in jobs_payload] == [dispatch_payload["run_id"]]
+        assert jobs_payload[0]["resumable"] is True
 
     asyncio.run(run_tools())
 
@@ -202,6 +220,36 @@ def test_dispatch_subagent_tool_sends_follow_up_to_existing_thread(tmp_path: Pat
         await _wait_for_job(service, payload["run_id"])
 
         assert payload["thread_id"] == "developer-thread-1"
+
+    asyncio.run(run_tool())
+
+
+def test_dispatch_subagent_tool_reports_busy_thread(tmp_path: Path) -> None:
+    """The dispatch tool tells the manager how to resolve a busy thread."""
+
+    async def run_tool() -> None:
+        backend = _BusyBackend()
+        service = SubagentService(backends={"developer": backend}, registry=SubagentRegistry(tmp_path / "jobs"))
+        tool = {tool.name: tool for tool in SubagentMiddleware(service).tools}["dispatch_subagent"]
+
+        first_result = await tool.ainvoke(
+            {"subagent_name": "developer", "prompt": "first task", "thread_id": "thread-1"}
+        )
+        first_payload = json.loads(first_result)
+        await backend.prompt_started.wait()
+
+        second_result = await tool.ainvoke(
+            {"subagent_name": "developer", "prompt": "second task", "thread_id": "thread-1"}
+        )
+        second_payload = json.loads(second_result)
+
+        assert second_payload["scheduled"] is False
+        assert second_payload["thread_id"] == "thread-1"
+        assert second_payload["active_run_ids"] == [first_payload["run_id"]]
+        assert second_payload["suggested_action"] == "Use stop_subagent to cancel the current work, then retry."
+
+        backend.finish_prompt.set()
+        await _wait_for_job(service, first_payload["run_id"])
 
     asyncio.run(run_tool())
 
