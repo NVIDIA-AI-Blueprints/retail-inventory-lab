@@ -84,6 +84,14 @@ class _FakeBackend:
         """Accept steer requests."""
 
 
+class _AIQFakeBackend(_FakeBackend):
+    """Fake AIQ backend for report artifact tests."""
+
+    name = "researcher"
+    type = "aiq"
+    description = "Researcher agent"
+
+
 class _RunningStatusBackend(_FakeBackend):
     """Fake backend that blocks prompt while reporting a running remote job."""
 
@@ -267,6 +275,33 @@ def test_subagent_service_dispatch_records_success(tmp_path: Path) -> None:
         assert finished_job.response == "done"
         assert service.list_jobs() == [finished_job]
         assert backend.prompts == [("thread-1", "implement the plan")]
+
+    asyncio.run(run_dispatch())
+
+
+def test_subagent_service_writes_aiq_report_artifact(tmp_path: Path) -> None:
+    """SubagentService writes completed AIQ results to a research report file."""
+
+    async def run_dispatch() -> None:
+        workspace = tmp_path / "workspace"
+        workspace.mkdir()
+        service = SubagentService(
+            backends={"researcher": _AIQFakeBackend()},
+            registry=SubagentRegistry(tmp_path / "jobs"),
+        )
+
+        job = await service.dispatch(
+            "researcher",
+            "Cool Report: cactus juice research",
+            launch_metadata={"assistant_workspace_root": str(workspace)},
+        )
+        await _wait_for_job(service, job.run_id)
+        finished_job = service.get_job(job.run_id)
+
+        assert finished_job.status is SubagentJobStatus.DONE
+        assert finished_job.report_path is not None
+        assert finished_job.report_path.startswith("research/cool-report-cactus-juice-research")
+        assert (workspace / finished_job.report_path).read_text(encoding="utf-8") == "done"
 
     asyncio.run(run_dispatch())
 

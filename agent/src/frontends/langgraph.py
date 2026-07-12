@@ -6,6 +6,7 @@ from os import PathLike
 from pathlib import Path
 
 from ..assistant import AgentGraph
+from ..assistant.prompts import subagent_finished_prompt
 from ..core import Application
 from ..subagents.events import JobEnd
 from ..utilities.eventbus import AssistantEvent, RemoveListener
@@ -33,7 +34,7 @@ async def build_graph(cwd: str | PathLike[str] | None = None) -> AgentGraph:
     async def handle_event(event: AssistantEvent) -> None:
         await _resume_thread_for_subagent_completion(graph, event)
 
-    _remove_subagent_completion_listener = _application.event_bus.listen("subagents.job-end", handle_event)
+    _remove_subagent_completion_listener = _application.event_bus.listen(JobEnd.topic, handle_event)
 
     return graph
 
@@ -54,28 +55,10 @@ async def _resume_thread_for_subagent_completion(graph: AgentGraph, event: Assis
     if not isinstance(event, JobEnd):
         return
     assistant_thread_id = event.assistant_thread_id
-    run_id = _event_text_value(event, "run_id")
-    if assistant_thread_id is None or run_id is None:
+    if assistant_thread_id is None:
         return
 
     await graph.ainvoke(
-        {"messages": [{"role": "user", "content": _subagent_completion_prompt(event, run_id)}]},
+        {"messages": [{"role": "user", "content": subagent_finished_prompt(event)}]},
         config={"configurable": {"thread_id": assistant_thread_id}},
     )
-
-def _subagent_completion_prompt(event: AssistantEvent, run_id: str) -> str:
-    """Build the prompt used to resume the manager after a subagent completes."""
-    subagent = _event_text_value(event, "subagent") or "subagent"
-    status = _event_text_value(event, "status") or "UNKNOWN"
-    return (
-        f"{subagent} subagent job {run_id} finished with status {status}. "
-        f"Use get_subagent_job with run_id {run_id!r} to inspect the result, then continue the user's task."
-    )
-
-
-def _event_text_value(event: AssistantEvent, key: str) -> str | None:
-    """Return a scalar event payload value as text."""
-    value = event.payload.get(key)
-    if isinstance(value, str) and value:
-        return value
-    return None

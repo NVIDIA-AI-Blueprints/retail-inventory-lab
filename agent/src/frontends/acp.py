@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 from collections.abc import Awaitable, Callable
 from typing import TYPE_CHECKING, Any, TypeAlias, cast
 
@@ -27,6 +28,7 @@ from acp.schema import (
 from deepagents_acp.server import AgentServerACP  # type: ignore[import-untyped]
 
 from ..assistant import AgentGraph
+from ..assistant.prompts import subagent_finished_prompt
 from ..subagents.events import JobEnd
 from ..subagents.middleware import assistant_thread_context
 from ..utilities.eventbus import AssistantEvent, EventBus, RemoveListener
@@ -48,6 +50,9 @@ class ThreadAgentServerACP(AgentServerACP):  # type: ignore[misc]
         self._event_bus = event_bus
         self._conn = cast("Client", None)
         self._pending_subagent_updates: dict[str, list[AgentMessageChunk]] = {}
+        self._pending_subagent_follow_ups: dict[str, list[str]] = {}
+        self._follow_up_locks: dict[str, asyncio.Lock] = {}
+        self._follow_up_tasks: set[asyncio.Task[None]] = set()
         self._remove_subagent_listener: RemoveListener | None = event_bus.listen(
             JobEnd.topic,
             self._handle_subagent_event,
@@ -116,6 +121,7 @@ class ThreadAgentServerACP(AgentServerACP):  # type: ignore[misc]
                 self._session_models[session_id] = self._session_models.pop(generated_session_id)
 
         await self._flush_pending_subagent_updates(session_id)
+        await self._flush_pending_subagent_follow_ups(session_id)
         return LoadSessionResponse(
             modes=new_session.modes,
             config_options=new_session.config_options,
@@ -129,7 +135,7 @@ class ThreadAgentServerACP(AgentServerACP):  # type: ignore[misc]
         **kwargs: Any,
     ) -> PromptResponse:
         """Process an ACP prompt with the session id available to assistant tools."""
-        with assistant_thread_context(session_id):
+        with assistant_thread_context(session_id, workspace_root=self._session_cwds.get(session_id)):
             return cast(
                 PromptResponse,
                 await super().prompt(
@@ -150,16 +156,21 @@ class ThreadAgentServerACP(AgentServerACP):  # type: ignore[misc]
         if not event.description:
             return
 
+        follow_up_prompt = subagent_finished_prompt(event)
         update = AgentMessageChunk(
             session_update="agent_message_chunk",
             content=TextContentBlock(type="text", text=event.description),
         )
 
         if self._conn is None or assistant_thread_id not in self._session_cwds:
+            # cache messages until ACP thread is restarted
             self._pending_subagent_updates.setdefault(assistant_thread_id, []).append(update)
+            self._pending_subagent_follow_ups.setdefault(assistant_thread_id, []).append(follow_up_prompt)
             return
 
+        # send updates to thread client and agent
         await self._conn.session_update(session_id=assistant_thread_id, update=update)
+        self._schedule_subagent_follow_up(assistant_thread_id, follow_up_prompt)
 
     async def _flush_pending_subagent_updates(self, session_id: str) -> None:
         """Send queued subagent updates for a session once the ACP client loads it."""
@@ -168,6 +179,29 @@ class ThreadAgentServerACP(AgentServerACP):  # type: ignore[misc]
         updates = self._pending_subagent_updates.pop(session_id, [])
         for update in updates:
             await self._conn.session_update(session_id=session_id, update=update)
+
+    async def _flush_pending_subagent_follow_ups(self, session_id: str) -> None:
+        """Run queued manager follow-ups for a session once the ACP client loads it."""
+        if self._conn is None:
+            return
+        prompts = self._pending_subagent_follow_ups.pop(session_id, [])
+        for prompt in prompts:
+            self._schedule_subagent_follow_up(session_id, prompt)
+
+    def _schedule_subagent_follow_up(self, session_id: str, prompt: str) -> None:
+        """Schedule an independent manager follow-up after subagent completion."""
+        task = asyncio.create_task(self._run_subagent_follow_up(session_id, prompt))
+        self._follow_up_tasks.add(task)
+        task.add_done_callback(self._follow_up_tasks.discard)
+
+    async def _run_subagent_follow_up(self, session_id: str, prompt: str) -> None:
+        """Resume the manager agent after a subagent finishes."""
+        lock = self._follow_up_locks.setdefault(session_id, asyncio.Lock())
+        async with lock:
+            await self.prompt(
+                prompt=[TextContentBlock(type="text", text=prompt)],
+                session_id=session_id,
+            )
 
 
 async def serve_acp(

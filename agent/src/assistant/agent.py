@@ -27,32 +27,9 @@ from ..config import (
     ModelConfig,
 )
 from ..subagents import SubagentMiddleware, SubagentService
+from .prompts import SYSTEM_PROMPT
 
 AgentGraph = CompiledStateGraph[AgentState[object], None, InputAgentState, OutputAgentState[object]]
-
-SYSTEM_PROMPT = """You are the Inventory Lab Assistant manager.
-
-Your job is mostly to coordinate experiment work: delegate research and
-development to subagents, write and maintain experiment plans, evaluate returned
-evidence, and finalize lab reports. You help discover, implement, train,
-evaluate, and compare policy models for the inventory-lab reinforcement-learning
-problem through that manager role.
-
-You run in an environment with external subagents for work such as research and
-development. Subagent jobs are asynchronous: dispatch them, record their job and
-thread identifiers, then continue useful manager work instead of blocking or
-polling until completion unless the user explicitly asks. When a subagent job
-finishes, the runtime can wake you up with a reminder or completion event; use
-that wake-up to inspect the job result, update plans or reports, and decide the
-next step.
-
-The simulator is the source of truth. Keep simulator semantics in
-inventory-lab/src/sim, use config-backed workflows, and prefer existing
-evaluation and training utilities over duplicating environment behavior.
-
-When changing code, keep edits scoped, preserve tensorized rollout hot paths,
-and verify policy claims with reproducible Monte Carlo evaluation.
-"""
 
 
 def _build_chat_model(model_config: ModelConfig) -> ChatOpenAI:
@@ -108,7 +85,7 @@ def _build_backend(root_dir: Path) -> LocalShellBackend:
 def _memory_sources(workspace_root: Path) -> list[str]:
     """Return existing memory files for the manager agent."""
     sources: list[str] = []
-    for path in (workspace_root / "AGENTS.md", AGENTS_MD):
+    for path in (AGENTS_MD, workspace_root / "AGENTS.md"):
         resolved = path.expanduser().resolve()
         if resolved.exists() and str(resolved) not in sources:
             sources.append(str(resolved))

@@ -17,22 +17,25 @@ from langgraph.types import Command
 from pydantic import BaseModel, Field
 
 from ..utilities import nested_get
-from .events import ASSISTANT_THREAD_ID_METADATA_KEY
+from .events import ASSISTANT_THREAD_ID_METADATA_KEY, ASSISTANT_WORKSPACE_ROOT_METADATA_KEY
 from .service import SubagentService
 
 MessageContent: TypeAlias = str | dict[Any, Any]
 _RUNTIME_NOT_PROVIDED = cast(ToolRuntime, None)
 _ACTIVE_ASSISTANT_THREAD_ID: ContextVar[str | None] = ContextVar("active_assistant_thread_id", default=None)
+_ACTIVE_ASSISTANT_WORKSPACE_ROOT: ContextVar[str | None] = ContextVar("active_assistant_workspace_root", default=None)
 
 
 @contextmanager
-def assistant_thread_context(thread_id: str) -> Iterator[None]:
-    """Set the active assistant thread ID for frontend-owned graph execution."""
-    token = _ACTIVE_ASSISTANT_THREAD_ID.set(thread_id)
+def assistant_thread_context(thread_id: str, workspace_root: str | None = None) -> Iterator[None]:
+    """Set active assistant metadata for frontend-owned graph execution."""
+    thread_token = _ACTIVE_ASSISTANT_THREAD_ID.set(thread_id)
+    workspace_token = _ACTIVE_ASSISTANT_WORKSPACE_ROOT.set(workspace_root)
     try:
         yield
     finally:
-        _ACTIVE_ASSISTANT_THREAD_ID.reset(token)
+        _ACTIVE_ASSISTANT_WORKSPACE_ROOT.reset(workspace_token)
+        _ACTIVE_ASSISTANT_THREAD_ID.reset(thread_token)
 
 
 class DispatchSubagentArgs(BaseModel):
@@ -214,7 +217,11 @@ def _assistant_thread_metadata(runtime: ToolRuntime | None) -> dict[str, object]
     assistant_thread_id = _assistant_thread_id_from_runtime(runtime) or _ACTIVE_ASSISTANT_THREAD_ID.get()
     if assistant_thread_id is None:
         return None
-    return {ASSISTANT_THREAD_ID_METADATA_KEY: assistant_thread_id}
+    metadata: dict[str, object] = {ASSISTANT_THREAD_ID_METADATA_KEY: assistant_thread_id}
+    workspace_root = _ACTIVE_ASSISTANT_WORKSPACE_ROOT.get()
+    if workspace_root:
+        metadata[ASSISTANT_WORKSPACE_ROOT_METADATA_KEY] = workspace_root
+    return metadata
 
 
 def _assistant_thread_id_from_runtime(runtime: ToolRuntime | None) -> str | None:

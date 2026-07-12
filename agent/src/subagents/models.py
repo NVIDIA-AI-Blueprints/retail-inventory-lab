@@ -31,3 +31,4 @@ class SubagentJob(BaseModel):
     response: str | None = None
     launch_metadata: dict[str, object] = Field(default_factory=dict)
     remote_job_id: str | None = Field(default=None, min_length=1)
+    report_path: str | None = Field(default=None, min_length=1)

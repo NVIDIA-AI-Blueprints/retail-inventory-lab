@@ -79,12 +79,14 @@ class SubagentRegistry:
         *,
         state: SubagentTurnState,
         result: str,
+        report_path: str | None = None,
         now: float | None = None,
     ) -> SubagentJob:
         """Mark a job as finished from a backend turn result."""
         job = self[run_id]
         job.status = _job_status_from_turn_state(state)
         job.response = result
+        job.report_path = report_path
         self.save(job)
         return job
 

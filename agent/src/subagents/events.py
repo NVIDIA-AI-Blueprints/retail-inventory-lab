@@ -5,6 +5,7 @@ from ..utilities.eventbus import AssistantEvent
 
 _EVENT_DOMAIN = "subagents"
 ASSISTANT_THREAD_ID_METADATA_KEY = "assistant_thread_id"
+ASSISTANT_WORKSPACE_ROOT_METADATA_KEY = "assistant_workspace_root"
 
 
 class SubagentEvent(AssistantEvent):
@@ -17,6 +18,14 @@ class SubagentEvent(AssistantEvent):
         if not isinstance(assistant_thread_id, str) or not assistant_thread_id:
             return None
         return assistant_thread_id
+
+    @property
+    def report_path(self) -> str | None:
+        """Return the persisted report path when this event has one."""
+        report_path = self.payload.get("report_path")
+        if not isinstance(report_path, str) or not report_path:
+            return None
+        return report_path
 
 
 class JobQueue(SubagentEvent):
@@ -40,9 +49,11 @@ class JobEnd(SubagentEvent):
         """Return a display description for this event."""
         status = _event_text_value(self, "status", None)
         status_fragment = f" with status {status}" if status else ""
+        report_path = self.report_path
+        report_fragment = f" Report: {report_path}." if report_path else ""
         return (
             f"{_event_text_value(self, 'subagent', 'subagent')} subagent job finished"
-            f"{_job_fragment(self)}{status_fragment}."
+            f"{_job_fragment(self)}{status_fragment}.{report_fragment}"
         )
 
 

@@ -26,8 +26,12 @@ flowchart LR
         LangGraph
   end
   subgraph Agent["Agent"]
-        AgentLoop{"AGENT<br>LOOP"}
+        AgentLoop{"DEEP<br>AGENT"}~~~
+        Memory[/Memory/]
+        Skills[/Skills/]
+        
   end
+  
  subgraph Services["Services"]
         SubAgentService["Sub Agent<br>Service"]
         SubAgent[("Sub Agent<br>Registry")]
@@ -54,14 +58,15 @@ flowchart LR
     TUI --> ACP
     ACPx ~~~ TUI 
     ACP --> Agent
-    Agent -- create / delete / query --> SubAgentService
-    Agent -- r/w updates --> ExperimentService
+    Agent -- tool calls --> SubAgentService
+    Agent -- tool calls --> ExperimentService
     SubAgentService --> SubAgent
     SubAgentService -..-> Researchers & Developers
     ExperimentService --> ExperimentRegistry
     Web --> ExperimentService
 
     Bus --> LangGraph
+    Bus --> Agent
     Bus --> ACP
     Bus <--> SubAgentService & ExperimentService
 
@@ -80,10 +85,11 @@ same manager graph to LangGraph Agent Server. The Web frontend provides a simple
 API and a dashboard for experiment state, job status, and reports.
 
 The assistant agent loop is the manager logic of the system. It is implemented
-with DeepAgents and includes the skills and tools needed to orchestrate work and
-manage the experiment workflow. It interacts directly with the user, acts on the
-user's behalf when coordinating subagents, writes experiment plans, and writes
-final experiment reports.
+with DeepAgents and includes the memory, skills, and tools needed to orchestrate
+work and manage the experiment workflow. It interacts directly with the user,
+acts on the user's behalf when coordinating subagents, writes experiment plans,
+and writes final experiment reports. The manager agent receives relevant event
+bus updates so it can resume or react to asynchronous service work.
 
 The assistant is designed to be self-evolving. It can capture reusable lessons
 from completed experiments, failures, tool usage, and user feedback as skills

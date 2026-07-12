@@ -79,6 +79,7 @@ htmlcov/
 
 # Local evaluation / experiment artifacts
 artifacts/
+research/
 
 # Compiled graphs (generated artifacts)
 compiled_graphs/

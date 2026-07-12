@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import re
 from collections.abc import Awaitable
 from contextlib import suppress
 from pathlib import Path
@@ -15,13 +16,15 @@ from .backends import (
     SubagentTurnResult,
     build_subagent_backends,
 )
-from .events import JobEnd, JobQueue, JobStart, JobStop
+from .events import ASSISTANT_WORKSPACE_ROOT_METADATA_KEY, JobEnd, JobQueue, JobStart, JobStop
 from .models import SubagentJob, SubagentJobStatus
 from .registry import SubagentRegistry
 
 _JOB_STATUS_POLL_INTERVAL_SECONDS = 1.0
 _NONTERMINAL_JOB_STATUSES = {SubagentJobStatus.PENDING, SubagentJobStatus.RUNNING}
 _TERMINAL_JOB_STATUSES = {SubagentJobStatus.CANCELLED, SubagentJobStatus.DONE, SubagentJobStatus.FAIL}
+_REPORT_DIR_NAME = "research"
+_REPORT_SLUG_LENGTH = 64
 
 
 class SubagentService(AssistantService):
@@ -88,6 +91,7 @@ class SubagentService(AssistantService):
             if status in {SubagentJobStatus.DONE, SubagentJobStatus.FAIL}:
                 await self._watch_job(
                     job.run_id,
+                    backend,
                     backend.remote_job_result(job.thread_id, job.remote_job_id),
                     acquire_capacity=True,
                 )
@@ -100,6 +104,7 @@ class SubagentService(AssistantService):
             task = asyncio.create_task(
                 self._watch_job(
                     job.run_id,
+                    backend,
                     backend.remote_job_result(job.thread_id, job.remote_job_id),
                     acquire_capacity=True,
                 )
@@ -223,11 +228,12 @@ class SubagentService(AssistantService):
                 if prompt_task.done():
                     break
                 await asyncio.wait({prompt_task}, timeout=_JOB_STATUS_POLL_INTERVAL_SECONDS)
-            await self._watch_job(run_id, prompt_task, acquire_capacity=False)
+            await self._watch_job(run_id, backend, prompt_task, acquire_capacity=False)
 
     async def _watch_job(
         self,
         run_id: str,
+        backend: SubagentBackend,
         result: Awaitable[SubagentTurnResult],
         *,
         acquire_capacity: bool,
@@ -236,7 +242,7 @@ class SubagentService(AssistantService):
         # Acquire capacity reservation if requested
         if acquire_capacity:
             async with self._capacity:
-                await self._watch_job(run_id, result, acquire_capacity=False)
+                await self._watch_job(run_id, backend, result, acquire_capacity=False)
             return
 
         # Watch the job and publish events.
@@ -253,9 +259,34 @@ class SubagentService(AssistantService):
             return
         if self._publish_existing_job_end(run_id):
             return
-        job = self._registry.mark_finished(run_id, state=turn_result.state, result=turn_result.output)
+        report_path = self._write_report_artifact(run_id, backend, turn_result)
+        job = self._registry.mark_finished(
+            run_id,
+            state=turn_result.state,
+            result=turn_result.output,
+            report_path=report_path,
+        )
         if self._event_bus is not None:
             JobEnd(_job_payload(job)).publish(self._event_bus)
+
+    def _write_report_artifact(
+        self,
+        run_id: str,
+        backend: SubagentBackend,
+        turn_result: SubagentTurnResult,
+    ) -> str | None:
+        """Write completed AIQ report output to the workspace research folder."""
+        if backend.type != "aiq" or turn_result.state != "completed" or not turn_result.output.strip():
+            return None
+        job = self._registry[run_id]
+        workspace_root = _workspace_root(job.launch_metadata)
+        report_path = _report_path(workspace_root, job)
+        try:
+            report_path.parent.mkdir(parents=True, exist_ok=True)
+            report_path.write_text(turn_result.output, encoding="utf-8")
+        except OSError:
+            return None
+        return report_path.relative_to(workspace_root).as_posix()
 
     def _publish_existing_job_end(self, run_id: str) -> bool:
         """Publish a terminal job event if another process already persisted the result."""
@@ -341,4 +372,27 @@ def _job_payload(job: SubagentJob) -> dict[str, object]:
         "thread_id": job.thread_id,
         "launch_metadata": job.launch_metadata,
         "remote_job_id": job.remote_job_id,
+        "report_path": job.report_path,
     }
+
+
+def _workspace_root(launch_metadata: dict[str, object]) -> Path:
+    """Return the workspace root for subagent artifacts."""
+    raw_workspace_root = launch_metadata.get(ASSISTANT_WORKSPACE_ROOT_METADATA_KEY)
+    if isinstance(raw_workspace_root, str) and raw_workspace_root:
+        workspace_root = Path(raw_workspace_root).expanduser()
+    else:
+        workspace_root = Path.cwd()
+    return workspace_root.resolve()
+
+
+def _report_path(workspace_root: Path, job: SubagentJob) -> Path:
+    """Return a deterministic report path for a completed subagent job."""
+    return workspace_root / _REPORT_DIR_NAME / f"{_report_slug(job)}-{job.run_id.removeprefix('subagent-run-')[:8]}.md"
+
+
+def _report_slug(job: SubagentJob) -> str:
+    """Return a filesystem-safe slug for a subagent report."""
+    words = re.findall(r"[a-z0-9]+", job.prompt.lower())
+    slug = "-".join(words)[:_REPORT_SLUG_LENGTH].strip("-")
+    return slug or job.subagent
