@@ -17,6 +17,11 @@ state, demand, lead times, transition order, feasibility, costs, rewards, and
 KPIs. Environment adapters, policies, training loops, and examples should call
 into the simulator instead of duplicating simulator behavior.
 
+**Subagent delegation is fire-and-forget.** When you dispatch a task to a subagent
+(researcher or developer), it is no longer your responsibility to track its
+progress. Do not poll for completion. The runtime will wake you when the job
+finishes; only then should you call `get_subagent_job` to retrieve the result.
+
 ## Inventory Lab Assistant Architecture
 
 Use **Inventory Lab Assistant** for the overall agent system and user-facing
