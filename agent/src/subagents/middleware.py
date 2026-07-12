@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import json
-from collections.abc import Awaitable, Callable
+from collections.abc import Awaitable, Callable, Mapping
 from contextvars import ContextVar
 from typing import Any, TypeAlias, cast
 
@@ -15,6 +15,7 @@ from langchain_core.tools import BaseTool, tool
 from langgraph.types import Command
 from pydantic import BaseModel, Field
 
+from ..utilities import nested_get
 from .service import SubagentService
 
 MessageContent: TypeAlias = str | dict[Any, Any]
@@ -209,10 +210,7 @@ def _assistant_thread_id_from_runtime(runtime: ToolRuntime | None) -> str | None
     """Return the active manager thread id from tool runtime config."""
     if runtime is None:
         return None
-    configurable = runtime.config.get("configurable", {})
-    if not isinstance(configurable, dict):
-        return None
-    assistant_thread_id = configurable.get("thread_id")
+    assistant_thread_id = nested_get(cast(Mapping[str, object], runtime.config), ("configurable", "thread_id"))
     if not isinstance(assistant_thread_id, str) or not assistant_thread_id:
         return None
     return assistant_thread_id
@@ -224,10 +222,7 @@ def _assistant_thread_id_from_request(request: ModelRequest[Any]) -> str | None:
     config = getattr(runtime, "config", None)
     if not isinstance(config, dict):
         return None
-    configurable = config.get("configurable", {})
-    if not isinstance(configurable, dict):
-        return None
-    assistant_thread_id = configurable.get("thread_id")
+    assistant_thread_id = nested_get(config, ("configurable", "thread_id"))
     if not isinstance(assistant_thread_id, str) or not assistant_thread_id:
         return None
     return assistant_thread_id

@@ -8,7 +8,7 @@ from pathlib import Path
 from ..agent import AgentGraph
 from ..core import Application
 from ..subagents.middleware import ASSISTANT_THREAD_ID_METADATA_KEY
-from ..utilities import AssistantEvent, RemoveListener
+from ..utilities import AssistantEvent, RemoveListener, nested_get
 
 _application: Application | None = None
 _remove_subagent_completion_listener: RemoveListener | None = None
@@ -64,10 +64,7 @@ async def _resume_thread_for_subagent_completion(graph: AgentGraph, event: Assis
 
 def _assistant_thread_id(event: AssistantEvent) -> str | None:
     """Return the manager LangGraph thread id from a subagent lifecycle event."""
-    launch_metadata = event.payload.get("launch_metadata")
-    if not isinstance(launch_metadata, dict):
-        return None
-    assistant_thread_id = launch_metadata.get(ASSISTANT_THREAD_ID_METADATA_KEY)
+    assistant_thread_id = nested_get(event.payload, ("launch_metadata", ASSISTANT_THREAD_ID_METADATA_KEY))
     if not isinstance(assistant_thread_id, str) or not assistant_thread_id:
         return None
     return assistant_thread_id

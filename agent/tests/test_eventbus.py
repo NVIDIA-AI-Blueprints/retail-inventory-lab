@@ -3,8 +3,11 @@
 from __future__ import annotations
 
 import asyncio
+import re
 
-from inventory_lab_assistant.utilities import AssistantEvent, EventBus, EventDomains, ServiceStopped
+import pytest
+
+from inventory_lab_assistant.utilities import AssistantEvent, EventBus, EventDomains, ServiceStopped, nested_get
 
 
 class _ExperimentNew(AssistantEvent):
@@ -43,6 +46,35 @@ def test_event_bus_fires_topic_listeners() -> None:
         assert event.domain is EventDomains.EXPERIMENTS
 
     asyncio.run(run_bus())
+
+
+def test_nested_get_returns_nested_values() -> None:
+    """nested_get returns a value from a nested dictionary path."""
+    value = nested_get(
+        {"launch_metadata": {"assistant_thread_id": "thread-1"}},
+        ("launch_metadata", "assistant_thread_id"),
+    )
+
+    assert value == "thread-1"
+
+
+def test_nested_get_returns_none_for_missing_or_none_path() -> None:
+    """nested_get returns None when a path is absent."""
+    assert nested_get(None, ("launch_metadata", "assistant_thread_id")) is None
+    assert nested_get({}, ("launch_metadata", "assistant_thread_id")) is None
+    assert nested_get({"launch_metadata": {}}, ("launch_metadata", "assistant_thread_id")) is None
+
+
+def test_nested_get_raises_for_non_dict_intermediate_value() -> None:
+    """nested_get raises a clear error when a nested value is not a dictionary."""
+    with pytest.raises(
+        ValueError,
+        match=re.escape(
+            "nested value at launch_metadata is not a dict as expected while looking for "
+            "launch_metadata.assistant_thread_id"
+        ),
+    ):
+        nested_get({"launch_metadata": "bad"}, ("launch_metadata", "assistant_thread_id"))
 
 
 def test_event_bus_fires_glob_listeners() -> None:

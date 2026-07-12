@@ -24,7 +24,7 @@ from deepagents_acp.server import AgentServerACP  # type: ignore[import-untyped]
 
 from ..agent import AgentGraph
 from ..subagents.middleware import ASSISTANT_THREAD_ID_METADATA_KEY
-from ..utilities import AssistantEvent, EventBus, RemoveListener
+from ..utilities import AssistantEvent, EventBus, RemoveListener, nested_get
 
 if TYPE_CHECKING:
     from deepagents_acp.server import AgentSessionContext
@@ -139,10 +139,7 @@ class ThreadAgentServerACP(AgentServerACP):  # type: ignore[misc]
 
 def _assistant_thread_id(event: AssistantEvent) -> str | None:
     """Return the manager ACP thread id from a subagent lifecycle event."""
-    launch_metadata = event.payload.get("launch_metadata")
-    if not isinstance(launch_metadata, dict):
-        return None
-    assistant_thread_id = launch_metadata.get(ASSISTANT_THREAD_ID_METADATA_KEY)
+    assistant_thread_id = nested_get(event.payload, ("launch_metadata", ASSISTANT_THREAD_ID_METADATA_KEY))
     if not isinstance(assistant_thread_id, str) or not assistant_thread_id:
         return None
     return assistant_thread_id
