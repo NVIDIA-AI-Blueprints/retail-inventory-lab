@@ -46,7 +46,11 @@ def _capture_follow_ups(server: acp.ThreadAgentServerACP) -> list[tuple[str, str
     """Replace manager follow-up execution with a test recorder."""
     follow_ups: list[tuple[str, str]] = []
 
-    async def fake_run_subagent_follow_up(session_id: str, prompt: str) -> None:
+    async def fake_run_subagent_follow_up(
+        session_id: str,
+        prompt: str,
+        workspace_root: str | None = None,
+    ) -> None:
         follow_ups.append((session_id, prompt))
 
     server._run_subagent_follow_up = fake_run_subagent_follow_up  # type: ignore[method-assign]
@@ -436,6 +440,52 @@ def test_thread_agent_server_queues_subagent_events_until_session_loads() -> Non
         assert server._pending_subagent_follow_ups == {}
         assert follow_ups[0][0] == "assistant-thread-1"
         assert "run_id: run-1" in follow_ups[0][1]
+
+    asyncio.run(run_event())
+
+
+def test_thread_agent_server_wakes_inactive_session_and_releases_it() -> None:
+    """A routed job end temporarily wakes an inactive assistant thread."""
+
+    async def run_event() -> None:
+        event_bus = EventBus()
+        server = acp.ThreadAgentServerACP(lambda _: object(), event_bus=event_bus)
+        conn = _FakeConnection()
+        server._conn = conn
+        calls: list[tuple[str, str | None]] = []
+
+        async def fake_prompt(
+            prompt: list[object],
+            session_id: str,
+            **kwargs: object,
+        ) -> object:
+            calls.append((session_id, server._session_cwds.get(session_id)))
+            return object()
+
+        server.prompt = fake_prompt  # type: ignore[method-assign]
+
+        event_bus.publish(
+            JobEnd(
+                {
+                    "run_id": "run-1",
+                    "subagent": "researcher",
+                    "status": "DONE",
+                    "thread_id": "subagent-thread-1",
+                    "launch_metadata": {
+                        "assistant_thread_id": "assistant-thread-1",
+                        "assistant_workspace_root": "/workspace",
+                    },
+                }
+            )
+        )
+        await event_bus.wait_for_callbacks()
+        await _wait_for_follow_up_tasks(server)
+
+        assert calls == [("assistant-thread-1", "/workspace")]
+        assert server._session_cwds == {}
+        assert server._ephemeral_sessions == set()
+        assert "assistant-thread-1" in server._pending_subagent_updates
+        assert server._pending_subagent_follow_ups == {}
 
     asyncio.run(run_event())
 

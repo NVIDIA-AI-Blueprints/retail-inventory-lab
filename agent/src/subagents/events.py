@@ -20,6 +20,17 @@ class SubagentEvent(AssistantEvent):
         return assistant_thread_id
 
     @property
+    def assistant_workspace_root(self) -> str | None:
+        """Return the manager workspace root when this event is routable."""
+        workspace_root = nested_get(
+            self.payload,
+            ("launch_metadata", ASSISTANT_WORKSPACE_ROOT_METADATA_KEY),
+        )
+        if not isinstance(workspace_root, str) or not workspace_root:
+            return None
+        return workspace_root
+
+    @property
     def report_path(self) -> str | None:
         """Return the persisted report path when this event has one."""
         report_path = self.payload.get("report_path")

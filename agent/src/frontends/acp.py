@@ -63,6 +63,7 @@ class ThreadAgentServerACP(AgentServerACP):  # type: ignore[misc]
         self._conn = cast("Client", None)
         self._pending_subagent_updates: dict[str, list[AgentMessageChunk]] = {}
         self._pending_subagent_follow_ups: dict[str, list[str]] = {}
+        self._ephemeral_sessions: set[str] = set()
         self._follow_up_locks: dict[str, asyncio.Lock] = {}
         self._follow_up_tasks: set[asyncio.Task[None]] = set()
         self._remove_subagent_listener: RemoveListener | None = event_bus.listen(
@@ -116,6 +117,7 @@ class ThreadAgentServerACP(AgentServerACP):  # type: ignore[misc]
         **kwargs: Any,
     ) -> LoadSessionResponse | None:
         """Load an existing LangGraph thread as an ACP session."""
+        self._ephemeral_sessions.discard(session_id)
         new_session = await self.new_session(
             cwd=cwd,
             mcp_servers=cast(list[HttpMcpServer | SseMcpServer | McpServerStdio] | None, mcp_servers),
@@ -176,9 +178,17 @@ class ThreadAgentServerACP(AgentServerACP):  # type: ignore[misc]
         )
 
         if self._conn is None or assistant_thread_id not in self._session_cwds:
-            # cache messages until ACP thread is restarted
+            # Cache the display update until the ACP client loads the thread.
             self._pending_subagent_updates.setdefault(assistant_thread_id, []).append(update)
-            self._pending_subagent_follow_ups.setdefault(assistant_thread_id, []).append(follow_up_prompt)
+            workspace_root = event.assistant_workspace_root
+            if self._conn is not None and workspace_root is not None:
+                self._schedule_subagent_follow_up(
+                    assistant_thread_id,
+                    follow_up_prompt,
+                    workspace_root=workspace_root,
+                )
+            else:
+                self._pending_subagent_follow_ups.setdefault(assistant_thread_id, []).append(follow_up_prompt)
             return
 
         # Resume the manager independently of the best-effort ACP notification.
@@ -229,9 +239,19 @@ class ThreadAgentServerACP(AgentServerACP):  # type: ignore[misc]
         )
         await self._conn.session_update(session_id=session_id, update=update)
 
-    def _schedule_subagent_follow_up(self, session_id: str, prompt: str) -> None:
+    def _schedule_subagent_follow_up(
+        self,
+        session_id: str,
+        prompt: str,
+        workspace_root: str | None = None,
+    ) -> None:
         """Schedule an independent manager follow-up after subagent completion."""
-        task = asyncio.create_task(self._run_subagent_follow_up(session_id, prompt))
+        follow_up = (
+            self._run_subagent_follow_up(session_id, prompt)
+            if workspace_root is None
+            else self._run_subagent_follow_up(session_id, prompt, workspace_root=workspace_root)
+        )
+        task = asyncio.create_task(follow_up)
         self._follow_up_tasks.add(task)
         task.add_done_callback(self._handle_follow_up_done)
 
@@ -247,23 +267,41 @@ class ThreadAgentServerACP(AgentServerACP):  # type: ignore[misc]
                 exc_info=(type(error), error, error.__traceback__),
             )
 
-    async def _run_subagent_follow_up(self, session_id: str, prompt: str) -> None:
+    async def _run_subagent_follow_up(
+        self,
+        session_id: str,
+        prompt: str,
+        workspace_root: str | None = None,
+    ) -> None:
         """Resume the manager agent after a subagent finishes."""
         lock = self._follow_up_locks.setdefault(session_id, asyncio.Lock())
         async with lock:
+            ephemeral = workspace_root is not None and session_id not in self._session_cwds
+            if ephemeral:
+                self._session_cwds[session_id] = workspace_root
+                self._ephemeral_sessions.add(session_id)
             # The lifecycle task inherits the dispatch run's context even though
             # that run has already ended. Start a new root so LangSmith records
             # the asynchronous manager wake-up as its own trace.
-            with tracing_context(
-                parent=False,
-                enabled=True,
-                tags=["subagent-completion"],
-                metadata={"assistant_thread_id": session_id},
-            ):
-                await self.prompt(
-                    prompt=[TextContentBlock(type="text", text=prompt)],
-                    session_id=session_id,
-                )
+            try:
+                with tracing_context(
+                    parent=False,
+                    enabled=True,
+                    tags=["subagent-completion"],
+                    metadata={"assistant_thread_id": session_id},
+                ):
+                    await self.prompt(
+                        prompt=[TextContentBlock(type="text", text=prompt)],
+                        session_id=session_id,
+                    )
+            finally:
+                if ephemeral and session_id in self._ephemeral_sessions:
+                    self._ephemeral_sessions.discard(session_id)
+                    self._session_cwds.pop(session_id, None)
+                    self._session_modes.pop(session_id, None)
+                    self._session_mode_states.pop(session_id, None)
+                    self._session_models.pop(session_id, None)
+                    self._follow_up_locks.pop(session_id, None)
 
 
 async def serve_acp(
