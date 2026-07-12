@@ -1,15 +1,19 @@
-"""Diagnostic ACP server for inspecting client launch context."""
+#!/usr/bin/env python
+"""Standalone diagnostic ACP server for inspecting client launch context."""
 
 from __future__ import annotations
 
+import asyncio
 import json
 import os
 import sys
 import uuid
+from collections.abc import Mapping
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import Any
+from typing import Literal, Protocol, runtime_checkable
 
+from acp import Client, run_agent, update_agent_message_text
 from acp.schema import (
     AgentCapabilities,
     CloseSessionResponse,
@@ -31,12 +35,16 @@ from acp.schema import (
     SseMcpServer,
 )
 
-from acp import Client, run_agent, update_agent_message_text
-
-from .config import AGENT_ROOT
-
 DIAGNOSTIC_LOG_ENV_VAR = "AGENT_ACP_DIAGNOSTIC_LOG"
-DIAGNOSTIC_LOG_DEFAULT = "acp_diagnostic.log"
+DIAGNOSTIC_LOG_DEFAULT = Path("/tmp/inventory-lab-assistant-acp-diagnostic.log")
+
+
+@runtime_checkable
+class _ModelDump(Protocol):
+    """Protocol for Pydantic-like models that can serialize themselves."""
+
+    def model_dump(self, *, mode: Literal["json"], by_alias: bool) -> object:
+        """Return a JSON-compatible model representation."""
 
 
 class DiagnosticACPServer:
@@ -56,9 +64,9 @@ class DiagnosticACPServer:
     async def initialize(
         self,
         protocol_version: int,
-        client_capabilities: Any | None = None,
+        client_capabilities: object | None = None,
         client_info: Implementation | None = None,
-        **kwargs: Any,
+        **kwargs: object,
     ) -> InitializeResponse:
         """Initialize the diagnostic ACP session."""
         self._log(
@@ -91,7 +99,7 @@ class DiagnosticACPServer:
         cwd: str,
         additional_directories: list[str] | None = None,
         mcp_servers: list[HttpMcpServer | SseMcpServer | McpServerStdio] | None = None,
-        **kwargs: Any,
+        **kwargs: object,
     ) -> NewSessionResponse:
         """Create a diagnostic session."""
         session_id = f"diagnostic-{uuid.uuid4()}"
@@ -113,7 +121,7 @@ class DiagnosticACPServer:
         session_id: str,
         mcp_servers: list[HttpMcpServer | SseMcpServer | McpServerStdio] | None = None,
         additional_directories: list[str] | None = None,
-        **kwargs: Any,
+        **kwargs: object,
     ) -> LoadSessionResponse:
         """Load a diagnostic session."""
         self._session_cwds[session_id] = cwd
@@ -134,7 +142,7 @@ class DiagnosticACPServer:
         cwd: str,
         additional_directories: list[str] | None = None,
         mcp_servers: list[HttpMcpServer | SseMcpServer | McpServerStdio] | None = None,
-        **kwargs: Any,
+        **kwargs: object,
     ) -> ResumeSessionResponse:
         """Resume a diagnostic session."""
         self._session_cwds[session_id] = cwd
@@ -155,7 +163,7 @@ class DiagnosticACPServer:
         cwd: str,
         additional_directories: list[str] | None = None,
         mcp_servers: list[HttpMcpServer | SseMcpServer | McpServerStdio] | None = None,
-        **kwargs: Any,
+        **kwargs: object,
     ) -> ForkSessionResponse:
         """Fork a diagnostic session."""
         forked_session_id = f"diagnostic-{uuid.uuid4()}"
@@ -176,7 +184,7 @@ class DiagnosticACPServer:
         self,
         cwd: str | None = None,
         cursor: str | None = None,
-        **kwargs: Any,
+        **kwargs: object,
     ) -> ListSessionsResponse:
         """List no diagnostic sessions."""
         self._log("list_sessions", cwd=cwd, cursor=cursor, kwargs=_jsonable(kwargs), process=_process_context())
@@ -191,7 +199,7 @@ class DiagnosticACPServer:
             ]
         )
 
-    async def prompt(self, session_id: str, prompt: list[Any], **kwargs: Any) -> PromptResponse:
+    async def prompt(self, session_id: str, prompt: list[object], **kwargs: object) -> PromptResponse:
         """Echo the prompt text and log diagnostic context."""
         prompt_text = _prompt_text(prompt)
         cwd = self._session_cwds.get(session_id)
@@ -207,12 +215,14 @@ class DiagnosticACPServer:
             process=_process_context(),
         )
         if self._client is not None:
+            terminal_output = terminal_probe.get("output")
+            terminal_pwd = terminal_output.strip() if isinstance(terminal_output, str) else ""
             message = (
                 "Diagnostic ACP echo\n\n"
                 f"session_id: {session_id}\n"
                 f"cwd: {cwd}\n"
                 f"process_cwd: {Path.cwd()}\n\n"
-                f"terminal_pwd: {terminal_probe.get('output', '').strip()}\n"
+                f"terminal_pwd: {terminal_pwd}\n"
                 f"terminal_exit_code: {terminal_probe.get('exit_code')}\n\n"
                 f"{prompt_text}"
             )
@@ -222,26 +232,26 @@ class DiagnosticACPServer:
             )
         return PromptResponse(stop_reason="end_turn")
 
-    async def close_session(self, session_id: str, **kwargs: Any) -> CloseSessionResponse:
+    async def close_session(self, session_id: str, **kwargs: object) -> CloseSessionResponse:
         """Close a diagnostic session."""
         self._session_cwds.pop(session_id, None)
         self._log("close_session", session_id=session_id, kwargs=_jsonable(kwargs), process=_process_context())
         return CloseSessionResponse()
 
-    async def cancel(self, session_id: str, **kwargs: Any) -> None:
+    async def cancel(self, session_id: str, **kwargs: object) -> None:
         """Log cancellation."""
         self._log("cancel", session_id=session_id, kwargs=_jsonable(kwargs), process=_process_context())
 
-    async def ext_method(self, method: str, params: dict[str, Any]) -> dict[str, Any]:
+    async def ext_method(self, method: str, params: dict[str, object]) -> dict[str, object]:
         """Log and acknowledge an extension method."""
         self._log("ext_method", method=method, params=_jsonable(params), process=_process_context())
         return {"ok": True, "method": method}
 
-    async def ext_notification(self, method: str, params: dict[str, Any]) -> None:
+    async def ext_notification(self, method: str, params: dict[str, object]) -> None:
         """Log an extension notification."""
         self._log("ext_notification", method=method, params=_jsonable(params), process=_process_context())
 
-    async def _run_terminal_probe(self, session_id: str, cwd: str | None) -> dict[str, Any]:
+    async def _run_terminal_probe(self, session_id: str, cwd: str | None) -> dict[str, object]:
         """Ask the ACP client to run `pwd` in a terminal."""
         if self._client is None:
             return {"error": "client is not connected"}
@@ -269,7 +279,7 @@ class DiagnosticACPServer:
             "signal": exit_status.signal,
         }
 
-    def _log(self, event: str, **fields: Any) -> None:
+    def _log(self, event: str, **fields: object) -> None:
         """Append one diagnostic JSON event."""
         self._log_path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
         record = {"ts": datetime.now(UTC).isoformat(), "event": event, **fields}
@@ -279,12 +289,20 @@ class DiagnosticACPServer:
 
 async def serve_diagnostic_acp() -> None:
     """Run the diagnostic ACP server."""
-    log_path = Path(os.environ.get(DIAGNOSTIC_LOG_ENV_VAR, str(AGENT_ROOT / DIAGNOSTIC_LOG_DEFAULT))).expanduser()
+    log_path = _diagnostic_log_path()
     print(f"inventory-lab-assistant diagnostic ACP log: {log_path}", file=sys.stderr)
     await run_agent(DiagnosticACPServer(log_path=log_path))  # type: ignore[arg-type]
 
 
-def _prompt_text(prompt: list[Any]) -> str:
+def _diagnostic_log_path() -> Path:
+    """Return the configured diagnostic log path."""
+    configured_path = os.environ.get(DIAGNOSTIC_LOG_ENV_VAR)
+    if configured_path:
+        return Path(configured_path).expanduser()
+    return DIAGNOSTIC_LOG_DEFAULT
+
+
+def _prompt_text(prompt: list[object]) -> str:
     """Extract readable text from ACP content blocks."""
     texts = []
     for block in prompt:
@@ -294,7 +312,7 @@ def _prompt_text(prompt: list[Any]) -> str:
     return "\n".join(texts)
 
 
-def _process_context() -> dict[str, Any]:
+def _process_context() -> dict[str, object]:
     """Return process context useful for ACP launch diagnostics."""
     interesting_env = {
         key: os.environ.get(key)
@@ -317,12 +335,16 @@ def _process_context() -> dict[str, Any]:
     }
 
 
-def _jsonable(value: Any) -> Any:
+def _jsonable(value: object) -> object:
     """Convert pydantic models and containers into JSON-serializable values."""
-    if hasattr(value, "model_dump"):
+    if isinstance(value, _ModelDump):
         return value.model_dump(mode="json", by_alias=True)
     if isinstance(value, list):
         return [_jsonable(item) for item in value]
-    if isinstance(value, dict):
+    if isinstance(value, Mapping):
         return {str(key): _jsonable(item) for key, item in value.items()}
     return value
+
+
+if __name__ == "__main__":
+    asyncio.run(serve_diagnostic_acp())

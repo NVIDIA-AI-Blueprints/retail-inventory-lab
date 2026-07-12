@@ -61,13 +61,28 @@ LangGraph checkpoint threads stored by the assistant:
 
 ```bash
 uv run --directory agent inventory-lab-assistant session ls
-uv run --directory agent inventory-lab-assistant session fork SOURCE_THREAD_ID
+uv run --directory agent inventory-lab-assistant session open THREAD_ID
 uv run --directory agent inventory-lab-assistant session prune --keep 20
 uv run --directory agent inventory-lab-assistant session rm THREAD_ID
 ```
 
-To resume one of those LangGraph threads through the local chat client:
+To run a one-shot prompt against a saved LangGraph thread:
 
 ```bash
-uv run --directory agent inventory-lab-assistant --thread-id THREAD_ID
+uv run --directory agent inventory-lab-assistant exec --thread-id THREAD_ID "Summarize this session."
+```
+
+## Diagnostic ACP Server
+
+The standalone diagnostic ACP server logs client launch context and echo
+responses without bootstrapping the assistant application:
+
+```bash
+uv run --directory agent python scripts/diagnostic_acp.py
+```
+
+By default it writes JSON lines to:
+
+```text
+/tmp/inventory-lab-assistant-acp-diagnostic.log
 ```

@@ -29,7 +29,6 @@ from .assistant.checkpointer import (
     prune_checkpoint_sessions,
 )
 from .core import Application
-from .diagnostic_acp import serve_diagnostic_acp
 from .frontends.tui import run_chat
 
 _T = TypeVar("_T")
@@ -85,12 +84,6 @@ def acp_command(ctx: click.Context) -> None:
     """Run the ACP server."""
     root_ctx = _root_context(ctx)
     _run(root_ctx.application.serve())
-
-
-@main.command("diagnostic-acp")
-def diagnostic_acp_command() -> None:
-    """Run a diagnostic ACP echo server."""
-    _run(serve_diagnostic_acp())
 
 
 @main.command("exec")

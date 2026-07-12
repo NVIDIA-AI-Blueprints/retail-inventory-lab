@@ -33,7 +33,7 @@ uv run --directory agent inventory-lab-assistant
 Resume a saved checkpoint thread:
 
 ```bash
-uv run --directory agent inventory-lab-assistant --thread-id THREAD_ID
+uv run --directory agent inventory-lab-assistant session open THREAD_ID
 ```
 
 Start the ACP server directly:
@@ -94,3 +94,15 @@ Use the same `THREAD_ID` values shown by:
 ```bash
 uv run --directory agent inventory-lab-assistant session ls
 ```
+
+## Diagnostic ACP Server
+
+Run the standalone diagnostic ACP server when you need to inspect how a client
+launches ACP and which working directory/environment it provides:
+
+```bash
+uv run --directory agent python scripts/diagnostic_acp.py
+```
+
+It writes JSON lines to `/tmp/inventory-lab-assistant-acp-diagnostic.log` unless
+`AGENT_ACP_DIAGNOSTIC_LOG` is set.
