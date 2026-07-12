@@ -90,6 +90,7 @@ def test_subagent_middleware_exposes_tools(tmp_path: Path) -> None:
         "list_subagents",
         "get_subagent_status",
         "dispatch_subagent",
+        "continue_subagent_job",
         "get_subagent_job",
         "list_subagent_jobs",
         "stop_subagent",
@@ -147,14 +148,62 @@ def test_subagent_tools_dispatch_and_read_job(tmp_path: Path) -> None:
 
         assert dispatch_payload["status"] == "PENDING"
         assert dispatch_payload["message"] == (
-            "This subagent will run asynchronously and notify you when complete. "
-            "Do not poll for subagent completion."
+            "This subagent will run asynchronously and notify you when complete. Do not poll for subagent completion."
         )
         assert job_payload["status"] == "DONE"
         assert job_payload["response"] == "done: implement the plan"
         assert [job["run_id"] for job in jobs_payload] == [dispatch_payload["run_id"]]
 
     asyncio.run(run_tools())
+
+
+def test_subagent_tools_continue_interrupted_job(tmp_path: Path) -> None:
+    """The continuation tool resumes the saved subagent thread as a linked run."""
+
+    async def run_tool() -> None:
+        registry = SubagentRegistry(tmp_path / "jobs")
+        interrupted = registry.create(
+            subagent_name="developer",
+            backend_type="acp",
+            task="implement the plan",
+            thread_id="developer-thread-1",
+            launch_metadata={"assistant_thread_id": "assistant-thread-1"},
+        )
+        registry.mark_interrupted(interrupted.run_id, reason="server stopped")
+        service = SubagentService(backends={"developer": _FakeBackend()}, registry=registry)
+        tool = {tool.name: tool for tool in SubagentMiddleware(service).tools}["continue_subagent_job"]
+
+        result = await tool.ainvoke({"run_id": interrupted.run_id, "prompt": "inspect the changes and continue"})
+        payload = json.loads(result)
+        await _wait_for_job(service, payload["run_id"])
+
+        assert payload["thread_id"] == "developer-thread-1"
+        assert payload["parent_run_id"] == interrupted.run_id
+        assert service.get_job(interrupted.run_id).resolution_run_id == payload["run_id"]
+
+    asyncio.run(run_tool())
+
+
+def test_dispatch_subagent_tool_sends_follow_up_to_existing_thread(tmp_path: Path) -> None:
+    """The dispatch tool accepts an existing thread ID for a follow-up turn."""
+
+    async def run_tool() -> None:
+        service = _service(tmp_path)
+        tool = {tool.name: tool for tool in SubagentMiddleware(service).tools}["dispatch_subagent"]
+
+        result = await tool.ainvoke(
+            {
+                "subagent_name": "developer",
+                "prompt": "review the implementation",
+                "thread_id": "developer-thread-1",
+            }
+        )
+        payload = json.loads(result)
+        await _wait_for_job(service, payload["run_id"])
+
+        assert payload["thread_id"] == "developer-thread-1"
+
+    asyncio.run(run_tool())
 
 
 def test_dispatch_subagent_captures_assistant_thread_metadata(tmp_path: Path) -> None:

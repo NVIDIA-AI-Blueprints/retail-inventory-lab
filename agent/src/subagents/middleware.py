@@ -43,6 +43,17 @@ class DispatchSubagentArgs(BaseModel):
 
     subagent_name: str = Field(description="Configured subagent name.")
     prompt: str = Field(description="Task prompt to send to the subagent.")
+    thread_id: str | None = Field(
+        default=None,
+        description="Existing subagent thread ID for a follow-up turn. Omit to create a new thread.",
+    )
+
+
+class ContinueSubagentJobArgs(BaseModel):
+    """Arguments for continuing an interrupted subagent job."""
+
+    run_id: str = Field(description="Interrupted subagent run ID to continue.")
+    prompt: str = Field(description="Follow-up instructions for continuing the interrupted work.")
 
 
 class StopSubagentArgs(BaseModel):
@@ -100,9 +111,11 @@ Configured subagents:
 {subagent_lines}
 
 Subagent jobs are asynchronous. Use `dispatch_subagent` to start work,
+provide its `thread_id` to send a follow-up turn on an existing subagent thread,
+use `continue_subagent_job` to continue an interrupted run,
 `list_subagent_jobs` to review all jobs, and `get_subagent_job` to inspect one
 job and read the response. Job status is one of PENDING, RUNNING, CANCELLED,
-DONE, or FAIL."""
+INTERRUPTED, DONE, or FAIL."""
 
 
 def _append_system_text(system_message: SystemMessage | None, text: str) -> SystemMessage:
@@ -159,18 +172,29 @@ def _build_subagent_tools(service: SubagentService) -> list[BaseTool]:
     async def dispatch_subagent(
         subagent_name: str,
         prompt: str,
+        thread_id: str | None = None,
         runtime: ToolRuntime = _RUNTIME_NOT_PROVIDED,
     ) -> str:
         """Dispatch an asynchronous job to a configured subagent."""
         job = await service.dispatch(
             subagent_name,
             prompt,
+            thread_id=thread_id,
             launch_metadata=_assistant_thread_metadata(runtime),
         )
         payload = job.model_dump(mode="json")
         payload["message"] = (
-            "This subagent will run asynchronously and notify you when complete. "
-            "Do not poll for subagent completion."
+            "This subagent will run asynchronously and notify you when complete. Do not poll for subagent completion."
+        )
+        return _to_json(payload)
+
+    @tool("continue_subagent_job", args_schema=ContinueSubagentJobArgs)
+    async def continue_subagent_job(run_id: str, prompt: str) -> str:
+        """Continue an interrupted job on its existing subagent thread."""
+        job = await service.continue_interrupted_job(run_id, prompt)
+        payload = job.model_dump(mode="json")
+        payload["message"] = (
+            "This follow-up will run asynchronously and notify you when complete. Do not poll for subagent completion."
         )
         return _to_json(payload)
 
@@ -205,6 +229,7 @@ def _build_subagent_tools(service: SubagentService) -> list[BaseTool]:
         list_subagents,
         get_subagent_status,
         dispatch_subagent,
+        continue_subagent_job,
         get_subagent_job,
         list_subagent_jobs,
         stop_subagent,

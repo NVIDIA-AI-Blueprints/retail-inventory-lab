@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import json
 import logging
 from collections.abc import Awaitable, Callable
 from typing import TYPE_CHECKING, Any, TypeAlias, cast
@@ -30,7 +31,7 @@ from deepagents_acp.server import AgentServerACP  # type: ignore[import-untyped]
 from langsmith import tracing_context
 
 from ..assistant import AgentGraph
-from ..assistant.prompts import subagent_finished_prompt
+from ..assistant.prompts import INTERRUPTED_JOBS_PROMPT_TEMPLATE, subagent_finished_prompt
 from ..subagents.events import JobEnd
 from ..subagents.middleware import assistant_thread_context
 from ..subagents.models import SubagentJob
@@ -136,7 +137,7 @@ class ThreadAgentServerACP(AgentServerACP):  # type: ignore[misc]
 
         await self._flush_pending_subagent_updates(session_id)
         await self._flush_pending_subagent_follow_ups(session_id)
-        await self._warn_about_interrupted_jobs(session_id)
+        await self._schedule_interrupted_jobs_notice(session_id)
         return LoadSessionResponse(
             modes=new_session.modes,
             config_options=new_session.config_options,
@@ -218,26 +219,26 @@ class ThreadAgentServerACP(AgentServerACP):  # type: ignore[misc]
         for prompt in prompts:
             self._schedule_subagent_follow_up(session_id, prompt)
 
-    async def _warn_about_interrupted_jobs(self, session_id: str) -> None:
-        """Warn when a loaded assistant thread has unresolved interrupted jobs."""
+    async def _schedule_interrupted_jobs_notice(self, session_id: str) -> None:
+        """Ask the manager to notify the user about unresolved interrupted jobs."""
         if self._conn is None or self._interrupted_jobs is None:
             return
         jobs = self._interrupted_jobs(session_id)
         if not jobs:
             return
-        count = len(jobs)
-        job_word = "job" if count == 1 else "jobs"
-        update = AgentMessageChunk(
-            session_update="agent_message_chunk",
-            content=TextContentBlock(
-                type="text",
-                text=(
-                    f"There are {count} previously interrupted developer {job_word}. "
-                    "We should either cancel or continue them."
-                ),
-            ),
+        job_context = [
+            {
+                "run_id": job.run_id,
+                "subagent": job.subagent,
+                "thread_id": job.thread_id,
+                "task": job.prompt,
+            }
+            for job in jobs
+        ]
+        prompt = INTERRUPTED_JOBS_PROMPT_TEMPLATE.format(
+            job_context=json.dumps(job_context, sort_keys=True),
         )
-        await self._conn.session_update(session_id=session_id, update=update)
+        self._schedule_subagent_follow_up(session_id, prompt)
 
     def _schedule_subagent_follow_up(
         self,

@@ -31,6 +31,8 @@ Acceptance criteria:
 
 ## Phase 2: Persistent Threads for Selected Subagents
 
+Status: same-thread follow-up and interrupted-job continuation are implemented. Broader automatic persistence policies remain open.
+
 Add an opt-in configuration field for subagents that should retain one conversation across jobs. Store the selected thread ID independently from individual job records, keyed by subagent identity and workspace scope.
 
 Open decisions:

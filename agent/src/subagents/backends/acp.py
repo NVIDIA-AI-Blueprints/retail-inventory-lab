@@ -127,6 +127,8 @@ class ACPSubagentBackend:
 
     async def resume(self, thread_id: str) -> str:
         """Resume an ACP session and return its thread ID."""
+        if thread_id in self._known_threads:
+            return thread_id
         conn = await self._ensure_connected()
         await conn.load_session(cwd=str(self._workspace_root), session_id=thread_id)
         await self._configure_model(conn, thread_id)
@@ -212,6 +214,7 @@ class ACPSubagentBackend:
         self._process_context = None
         self._conn = None
         self._active_threads.clear()
+        self._known_threads.clear()
 
     def status(self) -> SubagentStatus:
         """Return the current ACP backend status."""

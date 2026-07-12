@@ -24,6 +24,7 @@ class SubagentRegistry:
         task: str,
         thread_id: str | None = None,
         launch_metadata: dict[str, object] | None = None,
+        parent_run_id: str | None = None,
         now: float | None = None,
     ) -> SubagentJob:
         """Create and persist a pending subagent job."""
@@ -32,6 +33,7 @@ class SubagentRegistry:
             thread_id=thread_id,
             prompt=task,
             launch_metadata=launch_metadata or {},
+            parent_run_id=parent_run_id,
         )
         self.save(job)
         return job
@@ -115,6 +117,13 @@ class SubagentRegistry:
         job = self[run_id]
         job.status = SubagentJobStatus.INTERRUPTED
         job.response = reason
+        self.save(job)
+        return job
+
+    def mark_continued(self, run_id: str, *, resolution_run_id: str, now: float | None = None) -> SubagentJob:
+        """Link an interrupted job to the follow-up run that continues it."""
+        job = self[run_id]
+        job.resolution_run_id = resolution_run_id
         self.save(job)
         return job
 

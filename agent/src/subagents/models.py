@@ -31,5 +31,7 @@ class SubagentJob(BaseModel):
     prompt: str = Field(min_length=1)
     response: str | None = None
     launch_metadata: dict[str, object] = Field(default_factory=dict)
+    parent_run_id: str | None = Field(default=None, min_length=1)
+    resolution_run_id: str | None = Field(default=None, min_length=1)
     remote_job_id: str | None = Field(default=None, min_length=1)
     report_path: str | None = Field(default=None, min_length=1)

@@ -32,6 +32,7 @@ class _FakeBackend:
         self.closed = False
         self.on_prompt = on_prompt
         self.prompts: list[tuple[str, str]] = []
+        self.resumed_threads: list[str] = []
         self.workspace_roots: list[Path] = []
 
     async def new(self) -> str:
@@ -40,6 +41,7 @@ class _FakeBackend:
 
     async def resume(self, thread_id: str) -> str:
         """Return the provided thread id."""
+        self.resumed_threads.append(thread_id)
         return thread_id
 
     async def prompt(self, thread_id: str, message: str) -> SubagentTurnResult:
@@ -290,6 +292,54 @@ def test_subagent_service_dispatch_records_success(tmp_path: Path) -> None:
         assert backend.prompts == [("thread-1", "implement the plan")]
 
     asyncio.run(run_dispatch())
+
+
+def test_subagent_service_dispatches_follow_up_on_existing_thread(tmp_path: Path) -> None:
+    """SubagentService resumes an existing thread before dispatching a follow-up turn."""
+
+    async def run_dispatch() -> None:
+        backend = _FakeBackend()
+        service = SubagentService(backends={"developer": backend}, registry=SubagentRegistry(tmp_path / "jobs"))
+
+        job = await service.dispatch("developer", "review and fix the tests", thread_id="developer-thread-1")
+        await _wait_for_job(service, job.run_id)
+
+        assert backend.resumed_threads == ["developer-thread-1"]
+        assert backend.prompts == [("developer-thread-1", "review and fix the tests")]
+        assert service.get_job(job.run_id).thread_id == "developer-thread-1"
+
+    asyncio.run(run_dispatch())
+
+
+def test_subagent_service_continues_interrupted_job_as_linked_run(tmp_path: Path) -> None:
+    """Interrupted jobs continue on their saved thread while retaining history."""
+
+    async def run_continue() -> None:
+        registry = SubagentRegistry(tmp_path / "jobs")
+        interrupted = registry.create(
+            subagent_name="developer",
+            backend_type="acp",
+            task="implement the plan",
+            thread_id="developer-thread-1",
+            launch_metadata={"assistant_thread_id": "assistant-thread-1"},
+        )
+        registry.mark_interrupted(interrupted.run_id, reason="server stopped")
+        backend = _FakeBackend()
+        service = SubagentService(backends={"developer": backend}, registry=registry)
+
+        continued = await service.continue_interrupted_job(interrupted.run_id, "inspect the changes and continue")
+        await _wait_for_job(service, continued.run_id)
+
+        original = service.get_job(interrupted.run_id)
+        assert original.status is SubagentJobStatus.INTERRUPTED
+        assert original.resolution_run_id == continued.run_id
+        assert continued.parent_run_id == interrupted.run_id
+        assert continued.thread_id == "developer-thread-1"
+        assert continued.launch_metadata == {"assistant_thread_id": "assistant-thread-1"}
+        assert backend.resumed_threads == ["developer-thread-1"]
+        assert service.interrupted_jobs("assistant-thread-1") == []
+
+    asyncio.run(run_continue())
 
 
 def test_subagent_service_passes_workspace_root_to_backend(tmp_path: Path) -> None:

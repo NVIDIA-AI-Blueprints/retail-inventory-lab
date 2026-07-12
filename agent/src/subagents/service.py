@@ -145,6 +145,7 @@ class SubagentService(AssistantService):
             job
             for job in self._registry.list_all()
             if job.status is SubagentJobStatus.INTERRUPTED
+            and job.resolution_run_id is None
             and job.launch_metadata.get(ASSISTANT_THREAD_ID_METADATA_KEY) == assistant_thread_id
         ]
 
@@ -200,20 +201,20 @@ class SubagentService(AssistantService):
         *,
         thread_id: str | None = None,
         launch_metadata: dict[str, object] | None = None,
+        parent_run_id: str | None = None,
     ) -> SubagentJob:
         """Dispatch a task to a subagent and return the persisted job handle."""
         backend = self._get_backend(subagent_name)
         self._set_backend_workspace_root(backend, launch_metadata)
+        active_thread_id = await backend.resume(thread_id) if thread_id is not None else await backend.new()
         job = self._registry.create(
             subagent_name=subagent_name,
             backend_type=backend.type,
             task=task,
-            thread_id=thread_id,
+            thread_id=active_thread_id,
             launch_metadata=launch_metadata,
+            parent_run_id=parent_run_id,
         )
-        active_thread_id = thread_id or await self.new_thread(subagent_name)
-        job.thread_id = active_thread_id
-        self._registry.save(job)
         if self._event_bus is not None:
             JobQueue(_job_payload(job)).publish(self._event_bus)
 
@@ -221,6 +222,25 @@ class SubagentService(AssistantService):
         self._tasks.add(lifecycle_task)
         lifecycle_task.add_done_callback(self._tasks.discard)
         return self._registry[job.run_id]
+
+    async def continue_interrupted_job(self, run_id: str, prompt: str) -> SubagentJob:
+        """Continue an interrupted job as a new run on its existing subagent thread."""
+        interrupted_job = self._registry[run_id]
+        if interrupted_job.status is not SubagentJobStatus.INTERRUPTED:
+            raise ValueError(f"Subagent job is not interrupted: {run_id}")
+        if interrupted_job.resolution_run_id is not None:
+            raise ValueError(f"Subagent job was already continued by {interrupted_job.resolution_run_id}")
+        if interrupted_job.thread_id is None:
+            raise ValueError(f"Interrupted subagent job has no thread ID: {run_id}")
+        continued_job = await self.dispatch(
+            interrupted_job.subagent,
+            prompt,
+            thread_id=interrupted_job.thread_id,
+            launch_metadata=interrupted_job.launch_metadata,
+            parent_run_id=interrupted_job.run_id,
+        )
+        self._registry.mark_continued(interrupted_job.run_id, resolution_run_id=continued_job.run_id)
+        return continued_job
 
     async def stop(
         self,
@@ -426,6 +446,8 @@ def _job_payload(job: SubagentJob) -> dict[str, object]:
         "status": job.status.value,
         "thread_id": job.thread_id,
         "launch_metadata": job.launch_metadata,
+        "parent_run_id": job.parent_run_id,
+        "resolution_run_id": job.resolution_run_id,
         "remote_job_id": job.remote_job_id,
         "report_path": job.report_path,
     }

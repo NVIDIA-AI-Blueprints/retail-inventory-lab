@@ -146,8 +146,8 @@ def test_thread_agent_server_loads_existing_session_id() -> None:
     assert server._session_cwds == {"thread-1": "/workspace"}
 
 
-def test_thread_agent_server_warns_when_loaded_session_has_interrupted_jobs() -> None:
-    """Loading a thread displays its unresolved interrupted-job warning."""
+def test_thread_agent_server_asks_manager_to_report_interrupted_jobs() -> None:
+    """Loading a thread asks the manager to notify the user without taking action."""
     job = SubagentJob(
         subagent="developer",
         thread_id="developer-thread-1",
@@ -162,15 +162,23 @@ def test_thread_agent_server_warns_when_loaded_session_has_interrupted_jobs() ->
     )
     conn = _FakeConnection()
     server._conn = conn
+    follow_ups = _capture_follow_ups(server)
 
-    asyncio.run(server.load_session(cwd="/workspace", session_id="thread-1"))
+    async def load_session() -> None:
+        await server.load_session(cwd="/workspace", session_id="thread-1")
+        await _wait_for_follow_up_tasks(server)
 
-    assert len(conn.updates) == 1
-    session_id, update = conn.updates[0]
+    asyncio.run(load_session())
+
+    assert conn.updates == []
+    assert len(follow_ups) == 1
+    session_id, prompt = follow_ups[0]
     assert session_id == "thread-1"
-    assert update.content.text == (
-        "There are 1 previously interrupted developer job. We should either cancel or continue them."
-    )
+    assert "Tell the user about them" in prompt
+    assert "Do not call tools" in prompt
+    assert '"run_id":' in prompt
+    assert '"thread_id": "developer-thread-1"' in prompt
+    assert '"task": "implement the plan"' in prompt
 
 
 def test_thread_agent_server_routes_subagent_job_end_events_to_session() -> None:
