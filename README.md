@@ -103,6 +103,7 @@ skills/
   systematic-debugging/            root-cause-first debugging workflow
   run-slurm-cluster/               Slurm/SSH/rsync execution loop
   experiment-status-logging/       file-backed experiment dashboard updates
+  self-evolving-assistant/         durable assistant workflow improvements
 ```
 
 The skill pack is meant for users who want an agent to create experiments, copy
@@ -112,14 +113,14 @@ policies.
 
 If you are not using an agent harness, use the manual path below.
 
-### Built-In Agent
+### Built-In Assistant
 
-This repository also includes a minimum viable ACP-backed policy discovery
-agent for local development. Create the agent config first:
+This repository also includes Inventory Lab Assistant, an ACP-backed manager for
+local experiment planning and execution. Create the assistant config first:
 
 ```bash
-mkdir -p ~/.inventory-lab-agent
-cat > ~/.inventory-lab-agent/config.yaml <<'YAML'
+mkdir -p ~/.inventory-lab-assistant
+cat > ~/.inventory-lab-assistant/config.yaml <<'YAML'
 model:
   url: "https://api.openai.com/v1"
   name: "gpt-5"
@@ -127,7 +128,7 @@ model:
 YAML
 ```
 
-Put secrets in `~/.inventory-lab-agent/.env`:
+Put secrets in `~/.inventory-lab-assistant/.env`:
 
 ```bash
 OPENAI_API_KEY=...
@@ -136,21 +137,21 @@ OPENAI_API_KEY=...
 Run the terminal chat client:
 
 ```bash
-uv run --directory agent inventory-lab-agent
+uv run --directory agent inventory-lab-assistant
 ```
 
 Run the ACP server directly:
 
 ```bash
-uv run --directory agent inventory-lab-agent acp
+uv run --directory agent inventory-lab-assistant acp
 ```
 
 Manage persisted LangGraph sessions:
 
 ```bash
-uv run --directory agent inventory-lab-agent session ls
-uv run --directory agent inventory-lab-agent --thread-id THREAD_ID
-uv run --directory agent inventory-lab-agent session rm THREAD_ID
+uv run --directory agent inventory-lab-assistant session ls
+uv run --directory agent inventory-lab-assistant --thread-id THREAD_ID
+uv run --directory agent inventory-lab-assistant session rm THREAD_ID
 ```
 
 See [`docs/agent_acpx.md`](docs/agent_acpx.md) for acpx usage and
@@ -319,8 +320,8 @@ inventory-lab/src/        inventory-lab import package
 inventory-lab/configs/    maintained scenario and experiment inputs
 inventory-lab/examples/   copyable policy-discovery workflows
 inventory-lab/tests/      unit, property, regression, and performance checks
-agent/                    inventory-lab-agent Python package project
-agent/src/                inventory-lab-agent import package
+agent/                    Inventory Lab Assistant Python package project
+agent/src/                inventory_lab_assistant import package
 skills/                   portable agent skills for library consumers
 ```
 

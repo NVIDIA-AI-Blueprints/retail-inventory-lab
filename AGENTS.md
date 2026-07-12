@@ -1,151 +1,65 @@
 # AGENTS.md
 
-Guidance for coding agents working in this repository. Agents may come here to
-modify the library code, or to install the library from GitHub and use it from
-another project.
+Guidance for coding agents working at the repository root.
 
-## Project Purpose
+This repository is a `uv` workspace with two primary projects:
 
-`inventory-lab` is a Python 3.11-3.13 package that provides a multi-echelon,
-multi-SKU inventory simulator, a Gymnasium-compatible environment layer, and
-Monte Carlo evaluation utilities. It is meant to be used with training
-frameworks to create and evaluate novel inventory-control policies. TorchRL is
-the favored training-framework integration path in this repo.
+- `agent/`: the Inventory Lab Assistant, including ACP/TUI/LangGraph
+  frontends, the DeepAgents manager loop, services, registries, external
+  subagent orchestration, and reusable assistant skills.
+- `inventory-lab/`: the Python package for the multi-echelon, multi-SKU
+  inventory simulator, Gymnasium/TorchRL environment adapters, training
+  utilities, tracking, examples, and Monte Carlo evaluation.
 
-The simulator is the source of truth. Code in `inventory-lab/src/sim/` owns
-state, demand, lead times, transition order, feasibility, costs, rewards, and
-KPIs. Environment adapters, policies, training loops, and examples should call
-into the simulator instead of duplicating simulator behavior.
+When editing files under `agent/`, read and follow `agent/AGENTS.md`.
+When editing files under `inventory-lab/`, read and follow
+`inventory-lab/AGENTS.md`.
 
-## Install From GitHub
+If a change touches both projects, follow both scoped files and keep the service
+or package boundary explicit. Do not move simulator semantics into the
+assistant, examples, or environment adapters.
 
-For package consumers, install directly from GitHub:
-
-```bash
-python -m pip install "inventory-lab @ git+https://github.com/NVIDIA-AI-Blueprints/retail-inventory-lab.git"
-```
-
-Install the TorchRL extra when using TorchRL training or evaluation paths:
-
-```bash
-python -m pip install "inventory-lab[torchrl] @ git+https://github.com/NVIDIA-AI-Blueprints/retail-inventory-lab.git"
-```
-
-## Skills For Library Consumers
-
-Users who install `inventory-lab` from GitHub and want an agent to build
-inventory-policy experiments should also install the portable skills in
-`skills/` into their agent harness's skill directory. Start with
-`skills/inventory-policy-discovery`, which routes to the supporting Slurm,
-debugging, experiment-status, and sequential-decision skills as needed.
-
-Developers working inside this repository do not need to install these skills.
-They are consumer-facing helpers for agentic use of the Python library, not a
-required local-development dependency.
-
-## Local Development Commands
-
-Use `uv` for work inside this repo:
-
-```bash
-uv python install 3.11
-uv sync --directory inventory-lab --extra dev
-uv sync --directory inventory-lab --extra dev --extra torchrl
-uv run --directory inventory-lab python -c "import inventory_lab; print(inventory_lab.__version__)"
-```
-
-Both workspace packages are tested on Python 3.11 through 3.13.
-
-Run checks before finishing code changes:
-
-```bash
-uv run --directory inventory-lab python -m ruff check src tests examples
-uv run --directory inventory-lab python -m mypy src
-uv run --directory inventory-lab python -m pytest
-```
-
-For testing strategy, validation tiers, and simulator acceptance guidance, read
-`tests/README.md`.
-
-Useful focused checks:
-
-```bash
-uv run --directory inventory-lab python -m pytest tests/unit -q
-uv run --directory inventory-lab python -m pytest tests/unit/test_vec_env.py -q
-uv run --directory inventory-lab python -m pytest --collect-only -q
-```
-
-Run examples from the repository root:
-
-```bash
-uv run --directory inventory-lab python examples/ss/evaluate.py \
-  --experiment configs/experiments/baseline_experiment.yaml \
-  --output-dir artifacts/ss_eval
-
-uv run --directory inventory-lab --extra torchrl python examples/mlp/train.py \
-  --experiment configs/experiments/baseline_experiment.yaml \
-  --output-dir runs/mlp_demo
-```
-
-GPU, multi-GPU, multi-node, performance, and live-service tests require the
-matching runtime and may be expensive. Do not run those broad checks unless the
-task calls for them or the environment clearly supports them.
-
-## `src/**` Layout
-
-- `inventory-lab/src/` is the importable package root for the library project. Public convenience
-  exports live here, and shared package modules should stay under this tree.
-- `inventory-lab/src/config/` contains validated configuration models for
-  experiments, simulator settings, policies, costs, demand, lead times,
-  training, tracking, and runtime compute.
-- `inventory-lab/src/sim/` contains the simulator core and should remain the
-  source of truth for inventory state, transitions, stochastic processes,
-  feasibility, costs, rewards, and KPIs.
-- `inventory-lab/src/graph/` compiles network structure inputs into the graph
-  representation consumed by the simulator and environments.
-- `inventory-lab/src/envs/` contains Gym/vector and TorchRL environment
-  adapters. These should stay thin and delegate simulator semantics to
-  `sim/`.
-- `inventory-lab/src/evaluation/` owns Monte Carlo evaluation, evaluation
-  runners, manifests, and report/artifact generation.
-- `inventory-lab/src/training/` contains reusable training utilities such as
-  networks, normalization, and policy adapters.
-- `inventory-lab/src/tracking/` provides TensorBoard, MLflow, TorchRL, and
-  composite tracking integrations.
-
-## `examples/**` Layout
-
-- `examples/` contains supported user-facing workflows. Keep these scripts
-  readable and copyable rather than hiding behavior behind a custom CLI.
-- `examples/ss/` is the config-defined heuristic `(s, S)` policy path. Use it
-  for quick Monte Carlo evaluation without neural-network training.
-- `examples/mlp/` is the TorchRL-native PPO training and evaluation path. It
-  keeps the actor, critic, rollout, loss, tracking, checkpoint, and inference
-  flow visible for users and agents to modify.
-- `examples/mlp/policy/` contains the example policy implementation and bundle
-  format for the MLP workflow. Move reusable library behavior into
-  `inventory-lab/src/` when it becomes shared.
-
-## Working Rules
+## Cross-Repository Rules
 
 - Keep changes scoped to the task and follow the existing module boundaries.
 - Prefer existing patterns and helper APIs over new abstractions or
   dependencies.
-- Add or update tests when changing behavior, especially simulator semantics,
-  config validation, environment adapters, evaluation, tracking, or training.
-- Keep simulator semantics in `inventory-lab/src/sim/`; do not reimplement
-  costs, rewards, feasibility, transition order, demand, lead times, or KPI
-  accumulation in examples or adapters.
-- Keep workflows config-backed. Experiment YAML should own simulator scale,
-  devices, seeds, policy settings, PPO/runtime settings, and tracking backend
-  selection.
-- Keep hot-path rollout logic tensorized on the selected device. Avoid `.cpu()`,
-  `.numpy()`, `.tolist()`, and `.item()` inside per-step or per-environment
-  loops.
-- In distributed runs, rank 0 should own user-facing output, filesystem writes,
-  TensorBoard writes, and MLflow writes unless an existing helper says
-  otherwise.
-- Do not edit generated benchmark outputs or large result artifacts unless the
-  task explicitly asks for that.
-- Update documentation when a public command, config shape, example workflow, or
-  library API changes.
+- Add or update focused tests when changing behavior.
+- Use `uv` for local development commands.
+- Do not edit generated benchmark outputs, local experiment artifacts, caches,
+  or large result files unless the task explicitly asks for that.
+- Update documentation when a public command, config shape, example workflow,
+  assistant workflow, or library API changes.
+
+## Shared Commands
+
+Install or refresh the workspace from the repository root:
+
+```bash
+uv python install 3.11
+uv sync --all-extras
+```
+
+Run broad formatting and lint checks from the repository root:
+
+```bash
+uv run ruff check inventory-lab/src inventory-lab/tests inventory-lab/examples agent/src agent/tests
+```
+
+Use the package-specific commands in `agent/AGENTS.md` and
+`inventory-lab/AGENTS.md` for type checks, tests, examples, and focused
+validation.
+
+## Contributing Process
+
+- Make changes on a dedicated branch or fork. Keep each branch scoped to one
+  coherent change so the pull request is easy to review.
+- Run the relevant local checks before opening a pull request. Prefer focused
+  checks while iterating, then run package-level lint, type-check, and tests for
+  the code you changed.
+- Ensure all tests pass locally or clearly document any checks that could not be
+  run and why.
+- Open a pull request against `main` with a concise summary of the change, the
+  validation commands that passed, and any remaining risks or follow-up work.
+  The pull request title and description will be used to create the squashed
+  commit message, so write them as durable project history.

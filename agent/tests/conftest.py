@@ -1,4 +1,4 @@
-"""Shared test environment for the inventory-lab agent package."""
+"""Shared test environment for the inventory-lab assistant package."""
 
 from __future__ import annotations
 
@@ -7,13 +7,21 @@ import shutil
 import tempfile
 from pathlib import Path
 
-_AGENT_TEST_ROOT = Path(tempfile.mkdtemp(prefix="inventory-lab-agent-tests-"))
+_AGENT_TEST_ROOT = Path(tempfile.mkdtemp(prefix="inventory-lab-assistant-tests-"))
 _AGENT_CONFIG = _AGENT_TEST_ROOT / "config.yaml"
 _AGENT_CONFIG.write_text(
     """
 model:
   url: http://localhost:11434/v1
   name: test-model
+agent: {}
+subagents:
+  researcher:
+    type: aiq
+    url: http://localhost:8000
+  developer:
+    type: acp
+    command: npx
 """.lstrip(),
     encoding="utf-8",
 )
