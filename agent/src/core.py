@@ -9,12 +9,11 @@ from types import TracebackType
 from typing import TYPE_CHECKING
 
 from . import config
-from .agent import AgentGraph, build_agent_graph
-from .checkpointer import AssistantCheckpointer, build_checkpointer
+from .assistant import AgentGraph, AssistantCheckpointer, build_agent_graph, build_checkpointer
 from .frontends.acp import serve_acp
 from .frontends.oneshot import execute_prompt
 from .subagents import SubagentService
-from .utilities import CheckpointerStopped, EventBus, ServiceStopped, Shutdown
+from .utilities.eventbus import CheckpointerStopped, EventBus, ServiceStopped, Shutdown
 
 if TYPE_CHECKING:
     from deepagents_acp.server import AgentSessionContext  # type: ignore[import-untyped]
@@ -79,11 +78,11 @@ class Application:
 
     async def serve(self) -> None:
         """Run long-lived application frontends and services."""
-        await self.start()
         await asyncio.gather(
             serve_acp(
                 agent=self.agent_factory,
                 event_bus=self.event_bus,
+                startup=self.start,
             ),
         )
 

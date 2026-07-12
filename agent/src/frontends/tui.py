@@ -33,6 +33,7 @@ from acp.schema import (
     WriteTextFileResponse,
 )
 from prompt_toolkit import PromptSession
+from prompt_toolkit.application import get_app_or_none, in_terminal
 from prompt_toolkit.history import FileHistory
 from prompt_toolkit.key_binding import KeyBindings
 from rich.console import Console
@@ -61,13 +62,13 @@ class _TuiClient:
         if update_kind in {"agent_message_chunk", "agent_thought_chunk"}:
             text = _content_text(getattr(update, "content", None))
             if text:
-                self._console.print(text, end="")
+                await _print_session_text(self._console, text)
             return
         if update_kind in {"tool_call", "tool_call_update"}:
             title = _tool_call_label(update, self._tool_labels)
             status = getattr(update, "status", None)
             label = f"{title} ({status})" if status else str(title)
-            self._console.print(f"\n[dim]tool:[/dim] {label}")
+            await _print_session_line(self._console, f"[dim]tool:[/dim] {label}")
 
     async def request_permission(
         self,
@@ -295,6 +296,30 @@ def _content_text(content: object) -> str:
     """Return text from an ACP content block."""
     text = getattr(content, "text", None)
     return text if isinstance(text, str) else ""
+
+
+async def _print_session_text(console: Console, text: str) -> None:
+    """Print streamed session text without corrupting an active prompt."""
+    if _prompt_is_running():
+        async with in_terminal():
+            console.print(text)
+        return
+    console.print(text, end="")
+
+
+async def _print_session_line(console: Console, text: str) -> None:
+    """Print one session update line without corrupting an active prompt."""
+    if _prompt_is_running():
+        async with in_terminal():
+            console.print(text)
+        return
+    console.print(f"\n{text}")
+
+
+def _prompt_is_running() -> bool:
+    """Return whether prompt_toolkit currently owns the terminal prompt."""
+    app = get_app_or_none()
+    return bool(app is not None and app._is_running)
 
 
 def _tool_call_label(update: object, labels_by_id: dict[str, str]) -> str:

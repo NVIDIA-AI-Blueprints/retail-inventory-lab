@@ -22,7 +22,7 @@ import click
 from dotenv import load_dotenv
 
 from . import config
-from .checkpointer import (
+from .assistant.checkpointer import (
     CheckpointSession,
     checkpoint_sessions,
     delete_checkpoint_session,

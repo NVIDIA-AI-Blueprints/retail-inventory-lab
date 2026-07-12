@@ -6,7 +6,7 @@ import asyncio
 from pathlib import Path
 
 from inventory_lab_assistant import core
-from inventory_lab_assistant.utilities import AssistantEvent, CheckpointerStopped, EventBus, ServiceStopped
+from inventory_lab_assistant.utilities.eventbus import AssistantEvent, CheckpointerStopped, EventBus, ServiceStopped
 
 
 class _FakeSubagentService:

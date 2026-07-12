@@ -7,7 +7,8 @@ import re
 
 import pytest
 
-from inventory_lab_assistant.utilities import AssistantEvent, EventBus, EventDomains, ServiceStopped, nested_get
+from inventory_lab_assistant.utilities import nested_get
+from inventory_lab_assistant.utilities.eventbus import AssistantEvent, EventBus, EventDomains, ServiceStopped
 
 
 class _ExperimentNew(AssistantEvent):
@@ -46,6 +47,13 @@ def test_event_bus_fires_topic_listeners() -> None:
         assert event.domain is EventDomains.EXPERIMENTS
 
     asyncio.run(run_bus())
+
+
+def test_assistant_event_has_default_description() -> None:
+    """AssistantEvent provides a generic human-readable description."""
+    event = _ExperimentNew()
+
+    assert event.description == "experiments.new"
 
 
 def test_nested_get_returns_nested_values() -> None:

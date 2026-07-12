@@ -16,7 +16,8 @@ from inventory_lab_assistant.subagents import (
     SubagentStatus,
     SubagentTurnResult,
 )
-from inventory_lab_assistant.utilities import AssistantEvent, EventBus
+from inventory_lab_assistant.subagents.events import JobEnd
+from inventory_lab_assistant.utilities.eventbus import AssistantEvent, EventBus
 
 
 class _FakeBackend:
@@ -461,6 +462,48 @@ def test_subagent_service_start_schedules_running_remote_jobs(tmp_path: Path) ->
             "subagents.job-start",
             "subagents.job-end",
         ]
+
+    asyncio.run(run_start())
+
+
+def test_subagent_service_publishes_when_remote_job_was_finalized_elsewhere(tmp_path: Path) -> None:
+    """SubagentService publishes local events when another process persisted the result first."""
+
+    async def run_start() -> None:
+        event_bus = EventBus()
+        registry = SubagentRegistry(tmp_path / "jobs")
+        job = registry.create(
+            subagent_name="developer",
+            backend_type="acp",
+            task="implement the plan",
+            thread_id="thread-1",
+            launch_metadata={"assistant_thread_id": "assistant-thread-1"},
+        )
+        registry.mark_running(job.run_id, thread_id="thread-1")
+        registry.set_remote_job_id(job.run_id, "remote-1")
+
+        class ExternallyFinalizedBackend(_RecoverableBackend):
+            async def remote_job_result(self, thread_id: str, remote_job_id: str) -> SubagentTurnResult:
+                """Simulate another assistant process winning the registry write race."""
+                registry.mark_finished(job.run_id, state="completed", result="external result")
+                return await super().remote_job_result(thread_id, remote_job_id)
+
+        service = SubagentService(
+            backends={"developer": ExternallyFinalizedBackend(remote_status=SubagentJobStatus.RUNNING)},
+            registry=registry,
+            event_bus=event_bus,
+        )
+
+        job_end = event_bus.wait_for(JobEnd)
+        await service.start()
+        event = await job_end
+
+        finished_job = registry[job.run_id]
+        assert finished_job.status is SubagentJobStatus.DONE
+        assert finished_job.response == "external result"
+        assert event.payload["run_id"] == job.run_id
+        assert event.payload["status"] == "DONE"
+        assert event.payload["launch_metadata"] == {"assistant_thread_id": "assistant-thread-1"}
 
     asyncio.run(run_start())
 

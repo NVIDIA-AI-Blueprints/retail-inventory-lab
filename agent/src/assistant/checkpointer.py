@@ -8,8 +8,8 @@ from dataclasses import dataclass
 import aiosqlite
 from langgraph.checkpoint.sqlite.aio import AsyncSqliteSaver
 
-from . import config
-from .utilities import AssistantEvent, CheckpointerStopped, EventBus, RemoveListener
+from .. import config
+from ..utilities.eventbus import AssistantEvent, CheckpointerStopped, EventBus, RemoveListener
 
 
 @dataclass(frozen=True)

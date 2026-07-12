@@ -2,34 +2,43 @@
 
 from __future__ import annotations
 
-from collections.abc import Callable
+from collections.abc import Awaitable, Callable
 from typing import TYPE_CHECKING, Any, TypeAlias, cast
 
 from acp import run_agent
 from acp.schema import (
     AcpMcpServer,
     AgentMessageChunk,
-    AgentThoughtChunk,
+    AudioContentBlock,
     ClientCapabilities,
+    EmbeddedResourceContentBlock,
     HttpMcpServer,
+    ImageContentBlock,
     Implementation,
     InitializeResponse,
     LoadSessionResponse,
     McpServerStdio,
     NewSessionResponse,
+    PromptResponse,
+    ResourceContentBlock,
     SseMcpServer,
     TextContentBlock,
 )
 from deepagents_acp.server import AgentServerACP  # type: ignore[import-untyped]
 
-from ..agent import AgentGraph
-from ..subagents.middleware import ASSISTANT_THREAD_ID_METADATA_KEY
-from ..utilities import AssistantEvent, EventBus, RemoveListener, nested_get
+from ..assistant import AgentGraph
+from ..subagents.events import JobEnd
+from ..subagents.middleware import assistant_thread_context
+from ..utilities.eventbus import AssistantEvent, EventBus, RemoveListener
 
 if TYPE_CHECKING:
+    from acp import Client
     from deepagents_acp.server import AgentSessionContext
 
 AgentFactory: TypeAlias = Callable[["AgentSessionContext"], AgentGraph]
+PromptContentBlock: TypeAlias = (
+    TextContentBlock | ImageContentBlock | AudioContentBlock | ResourceContentBlock | EmbeddedResourceContentBlock
+)
 
 
 class ThreadAgentServerACP(AgentServerACP):  # type: ignore[misc]
@@ -37,8 +46,10 @@ class ThreadAgentServerACP(AgentServerACP):  # type: ignore[misc]
 
     def __init__(self, agent: AgentGraph | AgentFactory, event_bus: EventBus) -> None:
         self._event_bus = event_bus
+        self._conn = cast("Client", None)
+        self._pending_subagent_updates: dict[str, list[AgentMessageChunk]] = {}
         self._remove_subagent_listener: RemoveListener | None = event_bus.listen(
-            "subagents.*",
+            JobEnd.topic,
             self._handle_subagent_event,
         )
         super().__init__(agent)
@@ -104,83 +115,65 @@ class ThreadAgentServerACP(AgentServerACP):  # type: ignore[misc]
             if generated_session_id in self._session_models:
                 self._session_models[session_id] = self._session_models.pop(generated_session_id)
 
+        await self._flush_pending_subagent_updates(session_id)
         return LoadSessionResponse(
             modes=new_session.modes,
             config_options=new_session.config_options,
         )
 
+    async def prompt(
+        self,
+        prompt: list[PromptContentBlock],
+        session_id: str,
+        message_id: str | None = None,
+        **kwargs: Any,
+    ) -> PromptResponse:
+        """Process an ACP prompt with the session id available to assistant tools."""
+        with assistant_thread_context(session_id):
+            return cast(
+                PromptResponse,
+                await super().prompt(
+                    prompt=prompt,
+                    session_id=session_id,
+                    message_id=message_id,
+                    **kwargs,
+                ),
+            )
+
     async def _handle_subagent_event(self, event: AssistantEvent) -> None:
         """Route subagent lifecycle events to the ACP session that launched them."""
-        assistant_thread_id = _assistant_thread_id(event)
-        if assistant_thread_id is None or assistant_thread_id not in self._session_cwds:
+        if not isinstance(event, JobEnd):
+            return
+        assistant_thread_id = event.assistant_thread_id
+        if assistant_thread_id is None:
+            return
+        if not event.description:
             return
 
-        conn = getattr(self, "_conn", None)
-        if conn is None:
+        update = AgentMessageChunk(
+            session_update="agent_message_chunk",
+            content=TextContentBlock(type="text", text=event.description),
+        )
+
+        if self._conn is None or assistant_thread_id not in self._session_cwds:
+            self._pending_subagent_updates.setdefault(assistant_thread_id, []).append(update)
             return
 
-        text = _subagent_event_text(event)
-        if text is None:
+        await self._conn.session_update(session_id=assistant_thread_id, update=update)
+
+    async def _flush_pending_subagent_updates(self, session_id: str) -> None:
+        """Send queued subagent updates for a session once the ACP client loads it."""
+        if self._conn is None:
             return
-
-        update: AgentMessageChunk | AgentThoughtChunk
-        if event.topic == "subagents.job-end":
-            update = AgentMessageChunk(
-                session_update="agent_message_chunk",
-                content=TextContentBlock(type="text", text=text),
-            )
-        else:
-            update = AgentThoughtChunk(
-                session_update="agent_thought_chunk",
-                content=TextContentBlock(type="text", text=text),
-            )
-        await conn.session_update(session_id=assistant_thread_id, update=update)
-
-
-def _assistant_thread_id(event: AssistantEvent) -> str | None:
-    """Return the manager ACP thread id from a subagent lifecycle event."""
-    assistant_thread_id = nested_get(event.payload, ("launch_metadata", ASSISTANT_THREAD_ID_METADATA_KEY))
-    if not isinstance(assistant_thread_id, str) or not assistant_thread_id:
-        return None
-    return assistant_thread_id
-
-
-def _subagent_event_text(event: AssistantEvent) -> str | None:
-    """Build a short model-thinking status update for a subagent lifecycle event."""
-    subagent = _event_text_value(event, "subagent", "subagent")
-    run_id = _event_text_value(event, "run_id", None)
-    thread_id = _event_text_value(event, "thread_id", None)
-    status = _event_text_value(event, "status", None)
-
-    if event.topic == "subagents.job-queue":
-        return f"{subagent} subagent job queued{_job_fragment(run_id)}."
-    if event.topic == "subagents.job-start":
-        return f"{subagent} subagent job started{_job_fragment(run_id)}."
-    if event.topic == "subagents.job-end":
-        status_fragment = f" with status {status}" if status else ""
-        return f"{subagent} subagent job finished{_job_fragment(run_id)}{status_fragment}."
-    if event.topic == "subagents.job-stop":
-        thread_fragment = f" for thread {thread_id}" if thread_id else ""
-        return f"{subagent} subagent job stopped{thread_fragment}."
-    return None
-
-
-def _event_text_value(event: AssistantEvent, key: str, default: str | None) -> str | None:
-    """Return a scalar event payload value as text."""
-    value = event.payload.get(key)
-    if isinstance(value, str) and value:
-        return value
-    return default
-
-
-def _job_fragment(run_id: str | None) -> str:
-    """Return a parenthetical job id fragment."""
-    return f" ({run_id})" if run_id else ""
+        updates = self._pending_subagent_updates.pop(session_id, [])
+        for update in updates:
+            await self._conn.session_update(session_id=session_id, update=update)
 
 
 async def serve_acp(
     agent: AgentGraph | AgentFactory,
     event_bus: EventBus,
+    startup: Callable[[], Awaitable[None]] | None = None,
 ) -> None:
     """Run the Inventory Lab Assistant as an ACP server."""
     # pyright false positive: AgentServerACP is concrete at runtime.
@@ -188,4 +181,6 @@ async def serve_acp(
         agent,
         event_bus=event_bus,
     )
+    if startup is not None:
+        await startup()
     await run_agent(acp_server)

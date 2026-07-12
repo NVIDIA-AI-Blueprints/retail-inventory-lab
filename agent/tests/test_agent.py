@@ -11,7 +11,7 @@ from langchain.agents.middleware import (
 )
 from langchain_core.language_models.fake_chat_models import FakeChatModel
 
-from inventory_lab_assistant import agent
+from inventory_lab_assistant.assistant import agent
 from inventory_lab_assistant.subagents import SubagentMiddleware
 
 

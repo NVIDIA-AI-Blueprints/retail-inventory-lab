@@ -1,15 +1,16 @@
-"""In-memory event bus utilities."""
+"""In-memory event bus and service lifecycle utilities."""
 
 from __future__ import annotations
 
 import asyncio
+from abc import ABC, abstractmethod
 from collections.abc import Awaitable, Callable
 from contextlib import suppress
 from dataclasses import dataclass, field
 from enum import StrEnum
 from fnmatch import fnmatchcase
 from inspect import isawaitable
-from typing import ClassVar, TypeAlias
+from typing import Any, ClassVar, Self, TypeAlias
 
 EventTopics: TypeAlias = str
 EventType: TypeAlias = type["AssistantEvent"]
@@ -38,6 +39,11 @@ class AssistantEvent:
     def domain(self) -> EventDomains:
         """Return the event domain from its topic."""
         return EventDomains(self.topic.split(".", maxsplit=1)[0])
+
+    @property
+    def description(self) -> str:
+        """Return a human-readable event description."""
+        return self.topic
 
     def publish(self, event_bus: EventBus) -> None:
         """Publish this event to a bus."""
@@ -145,6 +151,74 @@ class EventBus:
         result = listener.callback(event)
         if isawaitable(result):
             await result
+
+
+class AssistantService(ABC):
+    """Base class for assistant services with startup and shutdown hooks."""
+
+    service_name: ClassVar[str | None] = None
+    event_sub_topic_glob: ClassVar[str | None] = None
+
+    def __init__(self, *, event_bus: EventBus | None = None) -> None:
+        self._event_bus = event_bus
+        self._remove_event_listener: RemoveListener | None = None
+        self._remove_shutdown_listener: RemoveListener | None = None
+        self._started = False
+        if self._event_bus is not None and self.event_sub_topic_glob is not None:
+            self._remove_event_listener = self._event_bus.listen(
+                self.event_sub_topic_glob,
+                self.handle_events,
+            )
+        if self._event_bus is not None:
+            self._remove_shutdown_listener = self._event_bus.listen(
+                "core.shutdown",
+                self._shutdown_handler,
+            )
+
+    @classmethod
+    @abstractmethod
+    def from_config(cls, *args: Any, **kwargs: Any) -> Self:
+        """Create the service from configuration values."""
+        raise NotImplementedError
+
+    async def start(self) -> None:
+        """Start the service and reconcile its persisted state once."""
+        if self._started:
+            return
+        self._started = True
+        await self.reconcile()
+
+    @abstractmethod
+    async def reconcile(self) -> object:
+        """Reconcile the service's own persisted state after startup."""
+
+    async def close(self) -> None:
+        """Unsubscribe lifecycle listeners and stop service-owned work."""
+        if self._remove_event_listener is not None:
+            self._remove_event_listener()
+            self._remove_event_listener = None
+        if self._remove_shutdown_listener is not None:
+            self._remove_shutdown_listener()
+            self._remove_shutdown_listener = None
+        await self.stop_all()
+        if self._event_bus is not None:
+            ServiceStopped({"service": self._stopped_service_name()}).publish(self._event_bus)
+
+    async def stop_all(self) -> None:
+        """Stop service-owned work before shutdown."""
+        return None
+
+    async def handle_events(self, event: AssistantEvent) -> None:
+        """Handle subscribed service events."""
+        return None
+
+    async def _shutdown_handler(self, event: AssistantEvent) -> None:
+        """Handle core shutdown events."""
+        await self.close()
+
+    def _stopped_service_name(self) -> str:
+        """Return the stable service name used in lifecycle events."""
+        return self.service_name or type(self).__name__
 
 
 def _remove_listener(listeners: list[_Listener], listener: _Listener) -> None:

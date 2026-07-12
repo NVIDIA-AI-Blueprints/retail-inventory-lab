@@ -6,7 +6,7 @@ import pytest
 from click.testing import CliRunner
 
 from inventory_lab_assistant import cli, config
-from inventory_lab_assistant.checkpointer import CheckpointSession
+from inventory_lab_assistant.assistant.checkpointer import CheckpointSession
 
 
 class _FakeApplication:

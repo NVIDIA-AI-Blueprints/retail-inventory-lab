@@ -10,8 +10,8 @@ from langchain_core.messages import HumanMessage
 from langgraph.checkpoint.base import empty_checkpoint
 from langgraph.checkpoint.sqlite.aio import AsyncSqliteSaver
 
-from inventory_lab_assistant import checkpointer
-from inventory_lab_assistant.utilities import CheckpointerStopped, EventBus, Shutdown
+from inventory_lab_assistant.assistant import checkpointer
+from inventory_lab_assistant.utilities.eventbus import CheckpointerStopped, EventBus, Shutdown
 
 
 def test_message_role_supports_mapping_and_human_message() -> None:

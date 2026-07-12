@@ -17,7 +17,7 @@ from langchain_openai import ChatOpenAI
 from langgraph.checkpoint.sqlite.aio import AsyncSqliteSaver
 from langgraph.graph.state import CompiledStateGraph
 
-from .config import (
+from ..config import (
     AGENT_ROOT,
     AGENT_ROOT_ENV_VAR,
     AGENTS_MD,
@@ -26,7 +26,7 @@ from .config import (
     SKILLS,
     ModelConfig,
 )
-from .subagents import SubagentMiddleware, SubagentService
+from ..subagents import SubagentMiddleware, SubagentService
 
 AgentGraph = CompiledStateGraph[AgentState[object], None, InputAgentState, OutputAgentState[object]]
 

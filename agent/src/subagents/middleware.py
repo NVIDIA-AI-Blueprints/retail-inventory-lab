@@ -3,7 +3,8 @@
 from __future__ import annotations
 
 import json
-from collections.abc import Awaitable, Callable, Mapping
+from collections.abc import Awaitable, Callable, Iterator, Mapping
+from contextlib import contextmanager
 from contextvars import ContextVar
 from typing import Any, TypeAlias, cast
 
@@ -16,12 +17,22 @@ from langgraph.types import Command
 from pydantic import BaseModel, Field
 
 from ..utilities import nested_get
+from .events import ASSISTANT_THREAD_ID_METADATA_KEY
 from .service import SubagentService
 
 MessageContent: TypeAlias = str | dict[Any, Any]
-ASSISTANT_THREAD_ID_METADATA_KEY = "assistant_thread_id"
 _RUNTIME_NOT_PROVIDED = cast(ToolRuntime, None)
 _ACTIVE_ASSISTANT_THREAD_ID: ContextVar[str | None] = ContextVar("active_assistant_thread_id", default=None)
+
+
+@contextmanager
+def assistant_thread_context(thread_id: str) -> Iterator[None]:
+    """Set the active assistant thread ID for frontend-owned graph execution."""
+    token = _ACTIVE_ASSISTANT_THREAD_ID.set(thread_id)
+    try:
+        yield
+    finally:
+        _ACTIVE_ASSISTANT_THREAD_ID.reset(token)
 
 
 class DispatchSubagentArgs(BaseModel):

@@ -5,10 +5,10 @@ from __future__ import annotations
 from os import PathLike
 from pathlib import Path
 
-from ..agent import AgentGraph
+from ..assistant import AgentGraph
 from ..core import Application
-from ..subagents.middleware import ASSISTANT_THREAD_ID_METADATA_KEY
-from ..utilities import AssistantEvent, RemoveListener, nested_get
+from ..subagents.events import JobEnd
+from ..utilities.eventbus import AssistantEvent, RemoveListener
 
 _application: Application | None = None
 _remove_subagent_completion_listener: RemoveListener | None = None
@@ -51,7 +51,9 @@ async def close_application() -> None:
 
 async def _resume_thread_for_subagent_completion(graph: AgentGraph, event: AssistantEvent) -> None:
     """Run the manager graph for the thread that launched a completed subagent job."""
-    assistant_thread_id = _assistant_thread_id(event)
+    if not isinstance(event, JobEnd):
+        return
+    assistant_thread_id = event.assistant_thread_id
     run_id = _event_text_value(event, "run_id")
     if assistant_thread_id is None or run_id is None:
         return
@@ -60,15 +62,6 @@ async def _resume_thread_for_subagent_completion(graph: AgentGraph, event: Assis
         {"messages": [{"role": "user", "content": _subagent_completion_prompt(event, run_id)}]},
         config={"configurable": {"thread_id": assistant_thread_id}},
     )
-
-
-def _assistant_thread_id(event: AssistantEvent) -> str | None:
-    """Return the manager LangGraph thread id from a subagent lifecycle event."""
-    assistant_thread_id = nested_get(event.payload, ("launch_metadata", ASSISTANT_THREAD_ID_METADATA_KEY))
-    if not isinstance(assistant_thread_id, str) or not assistant_thread_id:
-        return None
-    return assistant_thread_id
-
 
 def _subagent_completion_prompt(event: AssistantEvent, run_id: str) -> str:
     """Build the prompt used to resume the manager after a subagent completes."""

@@ -8,7 +8,7 @@ from contextlib import suppress
 from pathlib import Path
 
 from ..config import SUBAGENT_STORE, SubagentsConfig
-from ..utilities import AssistantService, EventBus
+from ..utilities.eventbus import AssistantService, EventBus
 from .backends import (
     SubagentBackend,
     SubagentStatus,
@@ -245,17 +245,26 @@ class SubagentService(AssistantService):
         try:
             turn_result = await result
         except Exception as exc:
-            if self._registry[run_id].status in _TERMINAL_JOB_STATUSES:
+            if self._publish_existing_job_end(run_id):
                 return
             job = self._registry.mark_failed(run_id, error=str(exc))
             if self._event_bus is not None:
                 JobEnd(_job_payload(job)).publish(self._event_bus)
             return
-        if self._registry[run_id].status in _TERMINAL_JOB_STATUSES:
+        if self._publish_existing_job_end(run_id):
             return
         job = self._registry.mark_finished(run_id, state=turn_result.state, result=turn_result.output)
         if self._event_bus is not None:
             JobEnd(_job_payload(job)).publish(self._event_bus)
+
+    def _publish_existing_job_end(self, run_id: str) -> bool:
+        """Publish a terminal job event if another process already persisted the result."""
+        job = self._registry[run_id]
+        if job.status not in {SubagentJobStatus.DONE, SubagentJobStatus.FAIL}:
+            return False
+        if self._event_bus is not None:
+            JobEnd(_job_payload(job)).publish(self._event_bus)
+        return True
 
     async def _refresh_job_status(self, run_id: str, backend: SubagentBackend, thread_id: str) -> None:
         """Refresh one job status from the backend."""

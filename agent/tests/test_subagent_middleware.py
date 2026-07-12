@@ -13,6 +13,7 @@ from langchain_core.messages import AIMessage, SystemMessage
 from inventory_lab_assistant.subagents import SubagentJobStatus, SubagentService, SubagentStatus, SubagentTurnResult
 from inventory_lab_assistant.subagents.middleware import (
     SubagentMiddleware,
+    assistant_thread_context,
     build_subagent_system_prompt,
 )
 from inventory_lab_assistant.subagents.registry import SubagentRegistry
@@ -187,6 +188,25 @@ def test_dispatch_subagent_uses_tool_call_thread_metadata_fallback(tmp_path: Pat
             return await tool.coroutine(subagent_name="developer", prompt="implement the plan")
 
         dispatch_result = await middleware.awrap_tool_call(request, handler)  # type: ignore[arg-type]
+        dispatch_payload = json.loads(dispatch_result)
+        persisted_job = service.get_job(dispatch_payload["run_id"])
+
+        assert dispatch_payload["launch_metadata"] == {"assistant_thread_id": "assistant-thread-1"}
+        assert persisted_job.launch_metadata == {"assistant_thread_id": "assistant-thread-1"}
+
+    asyncio.run(run_tool())
+
+
+def test_dispatch_subagent_uses_frontend_thread_context_fallback(tmp_path: Path) -> None:
+    """dispatch_subagent falls back to the active frontend assistant thread context."""
+
+    async def run_tool() -> None:
+        service = _service(tmp_path)
+        tool = {tool.name: tool for tool in SubagentMiddleware(service).tools}["dispatch_subagent"]
+
+        with assistant_thread_context("assistant-thread-1"):
+            dispatch_result = await tool.ainvoke({"subagent_name": "developer", "prompt": "implement the plan"})
+
         dispatch_payload = json.loads(dispatch_result)
         persisted_job = service.get_job(dispatch_payload["run_id"])
 
