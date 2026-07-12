@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 from dataclasses import dataclass, field
+from pathlib import Path
 from typing import Literal
 from uuid import uuid4
 
@@ -159,9 +160,7 @@ class AIQSubagentBackend:
             state = "idle"
             detail = None
         active_turn_reasoning = tuple(
-            entry
-            for reasoning in self._active_turn_reasoning.values()
-            for entry in reasoning
+            entry for reasoning in self._active_turn_reasoning.values() for entry in reasoning
         )
         return SubagentStatus(
             name=self.name,
@@ -174,6 +173,10 @@ class AIQSubagentBackend:
     async def steer(self, thread_id: str, message: str) -> None:
         """Raise because AIQ does not support steering."""
         raise SubagentOperationNotSupported("steer is not supported by AIQ backends")
+
+    def set_workspace_root(self, workspace_root: Path) -> None:
+        """Accept workspace root updates for backend protocol parity."""
+        _ = workspace_root
 
     async def _poll_job(self, thread_id: str, job_id: str) -> SubagentTurnResult:
         """Poll an async AIQ job until it reaches a terminal state."""

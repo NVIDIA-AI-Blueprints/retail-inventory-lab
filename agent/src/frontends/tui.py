@@ -302,9 +302,15 @@ async def _print_session_text(console: Console, text: str) -> None:
     """Print streamed session text without corrupting an active prompt."""
     if _prompt_is_running():
         async with in_terminal():
-            console.print(text)
+            _write_session_text(console, text)
         return
-    console.print(text, end="")
+    _write_session_text(console, text)
+
+
+def _write_session_text(console: Console, text: str) -> None:
+    """Write one streamed chunk without recalculating layout from column zero."""
+    console.file.write(text)
+    console.file.flush()
 
 
 async def _print_session_line(console: Console, text: str) -> None:

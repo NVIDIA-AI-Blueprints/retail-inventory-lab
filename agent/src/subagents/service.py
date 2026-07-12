@@ -16,7 +16,15 @@ from .backends import (
     SubagentTurnResult,
     build_subagent_backends,
 )
-from .events import ASSISTANT_WORKSPACE_ROOT_METADATA_KEY, JobEnd, JobQueue, JobStart, JobStop
+from .events import (
+    ASSISTANT_THREAD_ID_METADATA_KEY,
+    ASSISTANT_WORKSPACE_ROOT_METADATA_KEY,
+    JobEnd,
+    JobQueue,
+    JobStart,
+    JobStop,
+    Stop,
+)
 from .models import SubagentJob, SubagentJobStatus
 from .registry import SubagentRegistry
 
@@ -72,11 +80,28 @@ class SubagentService(AssistantService):
             "scheduled": 0,
             "unrecoverable": 0,
             "failed": 0,
+            "interrupted": 0,
+            "cancelled": 0,
         }
         for job in self._registry.list_all():
             if job.status not in {SubagentJobStatus.PENDING, SubagentJobStatus.RUNNING}:
                 continue
             backend = self._backends.get(job.subagent)
+            if backend is not None and backend.type == "acp" and job.status is SubagentJobStatus.RUNNING:
+                assistant_thread_id = job.launch_metadata.get(ASSISTANT_THREAD_ID_METADATA_KEY)
+                if isinstance(assistant_thread_id, str) and assistant_thread_id:
+                    self._registry.mark_interrupted(
+                        job.run_id,
+                        reason="ACP developer process stopped before the job completed.",
+                    )
+                    stats["interrupted"] += 1
+                else:
+                    self._registry.mark_cancelled(
+                        job.run_id,
+                        reason="ACP developer process stopped and the job has no originating assistant thread.",
+                    )
+                    stats["cancelled"] += 1
+                continue
             if backend is None or job.thread_id is None or job.remote_job_id is None:
                 stats["unrecoverable"] += 1
                 continue
@@ -114,6 +139,15 @@ class SubagentService(AssistantService):
             stats["scheduled"] += 1
         return stats
 
+    def interrupted_jobs(self, assistant_thread_id: str) -> list[SubagentJob]:
+        """Return interrupted jobs launched by one assistant thread."""
+        return [
+            job
+            for job in self._registry.list_all()
+            if job.status is SubagentJobStatus.INTERRUPTED
+            and job.launch_metadata.get(ASSISTANT_THREAD_ID_METADATA_KEY) == assistant_thread_id
+        ]
+
     async def stop_all(self) -> None:
         """Cancel running job tasks and close all configured subagent backends."""
         for task in list(self._tasks):
@@ -123,6 +157,12 @@ class SubagentService(AssistantService):
                 await task
         for backend in self._backends.values():
             await backend.close()
+
+    async def close(self) -> None:
+        """Close the service and publish a subagents stop event."""
+        await super().close()
+        if self._event_bus is not None:
+            Stop().publish(self._event_bus)
 
     ## SUBAGENT INTERACTIONS
 
@@ -163,6 +203,7 @@ class SubagentService(AssistantService):
     ) -> SubagentJob:
         """Dispatch a task to a subagent and return the persisted job handle."""
         backend = self._get_backend(subagent_name)
+        self._set_backend_workspace_root(backend, launch_metadata)
         job = self._registry.create(
             subagent_name=subagent_name,
             backend_type=backend.type,
@@ -222,6 +263,7 @@ class SubagentService(AssistantService):
     async def _run_job(self, run_id: str, backend: SubagentBackend, thread_id: str, prompt: str) -> None:
         """Run a subagent prompt and keep the persisted job status updated."""
         async with self._capacity:
+            self._set_backend_workspace_root(backend, self._registry[run_id].launch_metadata)
             prompt_task = asyncio.create_task(backend.prompt(thread_id, prompt))
             while not prompt_task.done():
                 await self._refresh_job_status(run_id, backend, thread_id)
@@ -361,6 +403,19 @@ class SubagentService(AssistantService):
             return self._backends[subagent_name]
         except KeyError as exc:
             raise KeyError(f"unknown subagent: {subagent_name}") from exc
+
+    def _set_backend_workspace_root(
+        self,
+        backend: SubagentBackend,
+        launch_metadata: dict[str, object] | None,
+    ) -> None:
+        """Set the backend workspace root from assistant launch metadata."""
+        if launch_metadata is None:
+            return
+        raw_workspace_root = launch_metadata.get(ASSISTANT_WORKSPACE_ROOT_METADATA_KEY)
+        if not isinstance(raw_workspace_root, str) or not raw_workspace_root:
+            return
+        backend.set_workspace_root(Path(raw_workspace_root).expanduser().resolve())
 
 
 def _job_payload(job: SubagentJob) -> dict[str, object]:

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass, field
+from pathlib import Path
 from typing import Literal, Protocol, TypeAlias
 
 from ..models import SubagentJobStatus
@@ -105,4 +106,8 @@ class SubagentBackend(Protocol):
 
     async def steer(self, thread_id: str, message: str) -> None:
         """Interrupt and send steering guidance without waiting for a response."""
+        ...
+
+    def set_workspace_root(self, workspace_root: Path) -> None:
+        """Set the workspace root for backend process/session operations."""
         ...

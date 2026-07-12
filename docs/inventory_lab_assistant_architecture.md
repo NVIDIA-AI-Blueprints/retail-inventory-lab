@@ -13,6 +13,11 @@ config:
 flowchart LR
  User(["User"])
  A2A(["A2A Clients"])
+ subgraph Status["Implementation Status"]
+        Done["Done"]
+        InProgress["In progress"]
+        NotStarted["Not started"]
+  end
  subgraph thirdparty["Third Party Interfaces"]
         VSCode["VSCode"]
         ACPx["ACPx"]
@@ -72,7 +77,19 @@ flowchart LR
 
     Researchers@{ shape: rect}
     Developers@{ shape: rect}
+
+    classDef done fill:#d1fae5,stroke:#047857,color:#064e3b,stroke-width:2px
+    classDef inProgress fill:#fef3c7,stroke:#d97706,color:#78350f,stroke-width:2px
+    classDef notStarted fill:#e5e7eb,stroke:#6b7280,color:#374151,stroke-width:2px
+
+    class Done,User,VSCode,ACPx,LangGraphServe,Exec,ACP,TUI,LangGraph,AgentLoop,Memory,Skills,SubAgentService,SubAgent,Bus,Researchers done
+    class InProgress,ExperimentService,ExperimentRegistry,Developers inProgress
+    class NotStarted,A2A,Web notStarted
 ```
+
+Status reflects repository implementation as of July 12, 2026. The experiment
+service, experiment registry, and coding-agent developer integration are in
+progress. Web and A2A have no implementation in the repository yet.
 
 ## Components
 

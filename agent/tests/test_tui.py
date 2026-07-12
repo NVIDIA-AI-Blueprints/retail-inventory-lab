@@ -9,7 +9,7 @@ from collections.abc import Callable
 from acp.schema import ToolCallProgress, ToolCallStart
 from rich.console import Console
 
-from inventory_lab_assistant.frontends.tui import _prompt_turn, _tool_call_label
+from inventory_lab_assistant.frontends.tui import _print_session_text, _prompt_turn, _tool_call_label
 
 
 class _FakeConnection:
@@ -74,6 +74,17 @@ def test_tool_call_label_omits_large_structured_arguments() -> None:
     )
 
     assert _tool_call_label(update, labels_by_id) == "write_todos"
+
+
+def test_streamed_text_preserves_chunk_boundaries_without_rich_wrapping() -> None:
+    """Streamed chunks use the terminal cursor instead of independent Rich layouts."""
+    output = io.StringIO()
+    console = Console(file=output, width=10)
+
+    asyncio.run(_print_session_text(console, "Done. The developer "))
+    asyncio.run(_print_session_text(console, "subagent created hello_world.py."))
+
+    assert output.getvalue() == "Done. The developer subagent created hello_world.py."
 
 
 def test_prompt_turn_cancels_active_prompt() -> None:

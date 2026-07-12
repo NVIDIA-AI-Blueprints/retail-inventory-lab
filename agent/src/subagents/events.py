@@ -81,6 +81,12 @@ class JobStop(SubagentEvent):
         return f"{_event_text_value(self, 'subagent', 'subagent')} subagent job stopped{thread_fragment}."
 
 
+class Stop(SubagentEvent):
+    """The Subagents Service has stopped."""
+
+    topic = f"{_EVENT_DOMAIN}.stop"
+
+
 def _event_text_value(event: AssistantEvent, key: str, default: str | None) -> str | None:
     """Return a scalar event payload value as text."""
     value = event.payload.get(key)

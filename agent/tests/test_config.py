@@ -12,6 +12,9 @@ from inventory_lab_assistant.config import (
     AgentConfig,
     AIQSubagentConfig,
     AssistantConfig,
+    AssistantConfigError,
+    ClaudeCodeSubagentConfig,
+    CodexSubagentConfig,
     ModelConfig,
     ModelRetryConfig,
     SubagentsConfig,
@@ -65,6 +68,8 @@ def test_assistant_config_round_trips_yaml(tmp_path: Path) -> None:
                 command="npx",
                 args=["@zed-industries/codex-acp"],
                 env=["OPENAI_API_KEY"],
+                model="gpt-5.4",
+                model_config_id="codex_model",
             ),
         ),
     )
@@ -93,6 +98,8 @@ def test_assistant_config_round_trips_yaml(tmp_path: Path) -> None:
     }
     assert isinstance(actual.subagents.researcher, AIQSubagentConfig)
     assert isinstance(actual.subagents.developer, ACPSubagentConfig)
+    assert actual.subagents.developer.model == "gpt-5.4"
+    assert actual.subagents.developer.model_config_id == "codex_model"
     assert "type: aiq" in path.read_text(encoding="utf-8")
 
 
@@ -110,10 +117,107 @@ def test_subagents_config_defaults_max_concurrent() -> None:
     assert config.researcher_description == (
         "AIQ-backed research agent for gathering external context and producing research reports."
     )
+    assert isinstance(config.developer, ACPSubagentConfig)
+    assert config.developer.model is None
+    assert config.developer.model_config_id == "model"
     assert config.backend_configs() == {
         "developer": config.developer,
         "researcher": config.researcher,
     }
+
+
+def test_codex_subagent_config_provides_acp_defaults() -> None:
+    """Codex configuration provides an opinionated ACP adapter preset."""
+    config = CodexSubagentConfig(model="gpt-5.4")
+
+    assert config.type == "codex"
+    assert config.command == "npx"
+    assert config.args == ["@zed-industries/codex-acp@0.16.0"]
+    assert config.env == ["OPENAI_API_KEY"]
+    assert config.model == "gpt-5.4"
+    assert config.model_config_id == "model"
+
+
+def test_claude_code_subagent_config_provides_acp_defaults() -> None:
+    """Claude Code configuration provides an opinionated ACP adapter preset."""
+    config = ClaudeCodeSubagentConfig(model="claude-opus-4-6")
+
+    assert config.type == "claude-code"
+    assert config.command == "npx"
+    assert config.args == ["@agentclientprotocol/claude-agent-acp"]
+    assert config.env == ["ANTHROPIC_API_KEY"]
+    assert config.model == "claude-opus-4-6"
+    assert config.model_config_id == "model"
+
+
+@pytest.mark.parametrize(
+    ("config_type", "override"),
+    [
+        (CodexSubagentConfig, {"command": "codex-acp"}),
+        (CodexSubagentConfig, {"args": ["other-adapter"]}),
+        (ClaudeCodeSubagentConfig, {"env": ["OTHER_API_KEY"]}),
+        (ClaudeCodeSubagentConfig, {"model_config_id": "other-model"}),
+    ],
+)
+def test_opinionated_subagent_config_rejects_default_overrides(
+    config_type: type[CodexSubagentConfig] | type[ClaudeCodeSubagentConfig],
+    override: dict[str, str | list[str]],
+) -> None:
+    """Opinionated ACP presets reject overridden launch settings."""
+    with pytest.raises(ValidationError, match="opinionated subagent settings cannot be overridden"):
+        config_type(**override)
+
+
+def test_assistant_config_parses_codex_subagent_type(tmp_path: Path) -> None:
+    """Assistant configuration recognizes the built-in Codex discriminator."""
+    path = tmp_path / "config.yaml"
+    path.write_text(
+        """
+model:
+  url: http://localhost:11434/v1
+  name: test-model
+agent: {}
+subagents:
+  researcher:
+    type: aiq
+    url: http://localhost:8000
+  developer:
+    type: codex
+    model: gpt-5.4
+""".lstrip(),
+        encoding="utf-8",
+    )
+
+    config = AssistantConfig.from_yaml_file(path)
+
+    assert isinstance(config.subagents.developer, CodexSubagentConfig)
+    assert config.subagents.developer.model == "gpt-5.4"
+
+
+def test_assistant_config_parses_claude_code_subagent_type(tmp_path: Path) -> None:
+    """Assistant configuration recognizes the built-in Claude Code discriminator."""
+    path = tmp_path / "config.yaml"
+    path.write_text(
+        """
+model:
+  url: http://localhost:11434/v1
+  name: test-model
+agent: {}
+subagents:
+  researcher:
+    type: aiq
+    url: http://localhost:8000
+  developer:
+    type: claude-code
+    model: claude-opus-4-6
+""".lstrip(),
+        encoding="utf-8",
+    )
+
+    config = AssistantConfig.from_yaml_file(path)
+
+    assert isinstance(config.subagents.developer, ClaudeCodeSubagentConfig)
+    assert config.subagents.developer.model == "claude-opus-4-6"
 
 
 def test_assistant_config_defaults_tool_call_limit() -> None:
@@ -197,3 +301,30 @@ def test_assistant_config_requires_existing_yaml(tmp_path: Path) -> None:
     """AssistantConfig raises when the YAML file does not exist."""
     with pytest.raises(FileNotFoundError):
         AssistantConfig.from_yaml_file(tmp_path / "missing.yaml")
+
+
+def test_assistant_config_reports_malformed_yaml_with_path(tmp_path: Path) -> None:
+    """AssistantConfig identifies malformed YAML and its source file."""
+    path = tmp_path / "config.yaml"
+    path.write_text("model: [\n", encoding="utf-8")
+
+    with pytest.raises(AssistantConfigError, match=f"Invalid YAML in assistant config file {path}"):
+        AssistantConfig.from_yaml_file(path)
+
+
+def test_assistant_config_reports_schema_errors_with_path(tmp_path: Path) -> None:
+    """AssistantConfig identifies schema failures and their source file."""
+    path = tmp_path / "config.yaml"
+    path.write_text("model: {}\n", encoding="utf-8")
+
+    with pytest.raises(AssistantConfigError, match=f"Invalid assistant config file {path}"):
+        AssistantConfig.from_yaml_file(path)
+
+
+def test_assistant_config_reports_read_errors_with_path(tmp_path: Path) -> None:
+    """AssistantConfig identifies files that cannot be read."""
+    path = tmp_path / "config.yaml"
+    path.mkdir()
+
+    with pytest.raises(AssistantConfigError, match=f"Unable to read assistant config file {path}"):
+        AssistantConfig.from_yaml_file(path)

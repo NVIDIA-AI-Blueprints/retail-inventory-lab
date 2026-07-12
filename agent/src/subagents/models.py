@@ -13,6 +13,7 @@ class SubagentJobStatus(StrEnum):
 
     PENDING = "PENDING"
     RUNNING = "RUNNING"
+    INTERRUPTED = "INTERRUPTED"
     CANCELLED = "CANCELLED"
     DONE = "DONE"
     FAIL = "FAIL"

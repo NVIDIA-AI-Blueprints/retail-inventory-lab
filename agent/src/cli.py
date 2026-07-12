@@ -21,7 +21,12 @@ from typing import TypeVar
 import click
 from dotenv import load_dotenv
 
-from . import config
+try:
+    from . import config
+except (FileNotFoundError, ValueError) as exc:
+    click.echo(f"Error: unable to load assistant configuration: {exc}", err=True)
+    raise SystemExit(1) from None
+
 from .assistant.checkpointer import (
     CheckpointSession,
     checkpoint_sessions,

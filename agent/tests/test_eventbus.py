@@ -8,7 +8,7 @@ import re
 import pytest
 
 from inventory_lab_assistant.utilities import nested_get
-from inventory_lab_assistant.utilities.eventbus import AssistantEvent, EventBus, EventDomains, ServiceStopped
+from inventory_lab_assistant.utilities.eventbus import AssistantEvent, EventBus, EventDomains
 
 
 class _ExperimentNew(AssistantEvent):
@@ -188,20 +188,5 @@ def test_event_bus_waits_for_event_class() -> None:
         event.publish(bus)
 
         assert await waiter == event
-
-    asyncio.run(run_bus())
-
-
-def test_event_bus_waits_for_service_name() -> None:
-    """EventBus.wait_for can filter service lifecycle events by service name."""
-
-    async def run_bus() -> None:
-        bus = EventBus()
-        waiter = bus.wait_for(ServiceStopped, service_name="subagents")
-
-        ServiceStopped({"service": "experiments"}).publish(bus)
-        ServiceStopped({"service": "subagents"}).publish(bus)
-
-        assert await waiter == ServiceStopped({"service": "subagents"})
 
     asyncio.run(run_bus())

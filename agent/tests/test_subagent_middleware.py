@@ -146,6 +146,10 @@ def test_subagent_tools_dispatch_and_read_job(tmp_path: Path) -> None:
         jobs_payload = json.loads(jobs_result)
 
         assert dispatch_payload["status"] == "PENDING"
+        assert dispatch_payload["message"] == (
+            "This subagent will run asynchronously and notify you when complete. "
+            "Do not poll for subagent completion."
+        )
         assert job_payload["status"] == "DONE"
         assert job_payload["response"] == "done: implement the plan"
         assert [job["run_id"] for job in jobs_payload] == [dispatch_payload["run_id"]]

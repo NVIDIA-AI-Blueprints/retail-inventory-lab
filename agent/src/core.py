@@ -10,10 +10,13 @@ from typing import TYPE_CHECKING
 
 from . import config
 from .assistant import AgentGraph, AssistantCheckpointer, build_agent_graph, build_checkpointer
+from .experiments import ExperimentService
+from .experiments.events import Stop as ExperimentsStop
 from .frontends.acp import serve_acp
 from .frontends.oneshot import execute_prompt
 from .subagents import SubagentService
-from .utilities.eventbus import CheckpointerStopped, EventBus, ServiceStopped, Shutdown
+from .subagents.events import Stop as SubagentsStop
+from .utilities.eventbus import CheckpointerStopped, EventBus, Shutdown
 
 if TYPE_CHECKING:
     from deepagents_acp.server import AgentSessionContext  # type: ignore[import-untyped]
@@ -26,6 +29,7 @@ class Application:
     event_bus: EventBus
     checkpointer: AssistantCheckpointer
     subagent_service: SubagentService
+    experiment_service: ExperimentService
     _closed: bool = field(default=False, init=False, repr=False)
 
     @classmethod
@@ -33,16 +37,21 @@ class Application:
         """Create an application runtime from configuration in an async context."""
         event_bus = EventBus()
         subagent_service = SubagentService.from_config(config.CONFIG.subagents, event_bus=event_bus)
+        experiment_service = ExperimentService.from_config(event_bus=event_bus)
         checkpointer = await build_checkpointer(event_bus)
         return cls(
             event_bus=event_bus,
             checkpointer=checkpointer,
             subagent_service=subagent_service,
+            experiment_service=experiment_service,
         )
 
     async def start(self) -> None:
         """Start application services in the current event loop."""
-        await self.subagent_service.start()
+        await asyncio.gather(
+            self.subagent_service.start(),
+            self.experiment_service.start(),
+        )
 
     async def close(self) -> None:
         """Publish application shutdown and wait for subscribers to close."""
@@ -50,13 +59,11 @@ class Application:
             return
         object.__setattr__(self, "_closed", True)
 
-        subagent_stopped = self.event_bus.wait_for(
-            ServiceStopped,
-            service_name="subagents",
-        )
+        subagent_stopped = self.event_bus.wait_for(SubagentsStop)
+        experiment_stopped = self.event_bus.wait_for(ExperimentsStop)
         checkpointer_stopped = self.event_bus.wait_for(CheckpointerStopped)
         Shutdown().publish(self.event_bus)
-        await asyncio.gather(subagent_stopped, checkpointer_stopped)
+        await asyncio.gather(subagent_stopped, experiment_stopped, checkpointer_stopped)
 
     def agent_factory(
         self,
@@ -74,6 +81,7 @@ class Application:
             self.checkpointer,
             cwd=str(workspace_cwd),
             subagent_service=self.subagent_service,
+            experiment_service=self.experiment_service,
         )
 
     async def serve(self) -> None:
@@ -83,6 +91,7 @@ class Application:
                 agent=self.agent_factory,
                 event_bus=self.event_bus,
                 startup=self.start,
+                interrupted_jobs=self.subagent_service.interrupted_jobs,
             ),
         )
 

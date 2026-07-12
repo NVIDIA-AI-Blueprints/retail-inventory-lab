@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import logging
 from collections.abc import Awaitable, Callable
 from typing import TYPE_CHECKING, Any, TypeAlias, cast
 
@@ -26,11 +27,13 @@ from acp.schema import (
     TextContentBlock,
 )
 from deepagents_acp.server import AgentServerACP  # type: ignore[import-untyped]
+from langsmith import tracing_context
 
 from ..assistant import AgentGraph
 from ..assistant.prompts import subagent_finished_prompt
 from ..subagents.events import JobEnd
 from ..subagents.middleware import assistant_thread_context
+from ..subagents.models import SubagentJob
 from ..utilities.eventbus import AssistantEvent, EventBus, RemoveListener
 
 if TYPE_CHECKING:
@@ -38,16 +41,25 @@ if TYPE_CHECKING:
     from deepagents_acp.server import AgentSessionContext
 
 AgentFactory: TypeAlias = Callable[["AgentSessionContext"], AgentGraph]
+InterruptedJobs: TypeAlias = Callable[[str], list[SubagentJob]]
 PromptContentBlock: TypeAlias = (
     TextContentBlock | ImageContentBlock | AudioContentBlock | ResourceContentBlock | EmbeddedResourceContentBlock
 )
+
+logger = logging.getLogger(__name__)
 
 
 class ThreadAgentServerACP(AgentServerACP):  # type: ignore[misc]
     """ACP server that routes subagent lifecycle events to ACP sessions."""
 
-    def __init__(self, agent: AgentGraph | AgentFactory, event_bus: EventBus) -> None:
+    def __init__(
+        self,
+        agent: AgentGraph | AgentFactory,
+        event_bus: EventBus,
+        interrupted_jobs: InterruptedJobs | None = None,
+    ) -> None:
         self._event_bus = event_bus
+        self._interrupted_jobs = interrupted_jobs
         self._conn = cast("Client", None)
         self._pending_subagent_updates: dict[str, list[AgentMessageChunk]] = {}
         self._pending_subagent_follow_ups: dict[str, list[str]] = {}
@@ -122,6 +134,7 @@ class ThreadAgentServerACP(AgentServerACP):  # type: ignore[misc]
 
         await self._flush_pending_subagent_updates(session_id)
         await self._flush_pending_subagent_follow_ups(session_id)
+        await self._warn_about_interrupted_jobs(session_id)
         return LoadSessionResponse(
             modes=new_session.modes,
             config_options=new_session.config_options,
@@ -168,9 +181,16 @@ class ThreadAgentServerACP(AgentServerACP):  # type: ignore[misc]
             self._pending_subagent_follow_ups.setdefault(assistant_thread_id, []).append(follow_up_prompt)
             return
 
-        # send updates to thread client and agent
-        await self._conn.session_update(session_id=assistant_thread_id, update=update)
+        # Resume the manager independently of the best-effort ACP notification.
+        # Some clients reject unsolicited updates after the originating turn.
         self._schedule_subagent_follow_up(assistant_thread_id, follow_up_prompt)
+        try:
+            await self._conn.session_update(session_id=assistant_thread_id, update=update)
+        except Exception:
+            logger.exception(
+                "Failed to send subagent completion update to ACP session %s.",
+                assistant_thread_id,
+            )
 
     async def _flush_pending_subagent_updates(self, session_id: str) -> None:
         """Send queued subagent updates for a session once the ACP client loads it."""
@@ -188,32 +208,77 @@ class ThreadAgentServerACP(AgentServerACP):  # type: ignore[misc]
         for prompt in prompts:
             self._schedule_subagent_follow_up(session_id, prompt)
 
+    async def _warn_about_interrupted_jobs(self, session_id: str) -> None:
+        """Warn when a loaded assistant thread has unresolved interrupted jobs."""
+        if self._conn is None or self._interrupted_jobs is None:
+            return
+        jobs = self._interrupted_jobs(session_id)
+        if not jobs:
+            return
+        count = len(jobs)
+        job_word = "job" if count == 1 else "jobs"
+        update = AgentMessageChunk(
+            session_update="agent_message_chunk",
+            content=TextContentBlock(
+                type="text",
+                text=(
+                    f"There are {count} previously interrupted developer {job_word}. "
+                    "We should either cancel or continue them."
+                ),
+            ),
+        )
+        await self._conn.session_update(session_id=session_id, update=update)
+
     def _schedule_subagent_follow_up(self, session_id: str, prompt: str) -> None:
         """Schedule an independent manager follow-up after subagent completion."""
         task = asyncio.create_task(self._run_subagent_follow_up(session_id, prompt))
         self._follow_up_tasks.add(task)
-        task.add_done_callback(self._follow_up_tasks.discard)
+        task.add_done_callback(self._handle_follow_up_done)
+
+    def _handle_follow_up_done(self, task: asyncio.Task[None]) -> None:
+        """Remove a completed follow-up task and report failures."""
+        self._follow_up_tasks.discard(task)
+        if task.cancelled():
+            return
+        error = task.exception()
+        if error is not None:
+            logger.error(
+                "Subagent completion follow-up failed.",
+                exc_info=(type(error), error, error.__traceback__),
+            )
 
     async def _run_subagent_follow_up(self, session_id: str, prompt: str) -> None:
         """Resume the manager agent after a subagent finishes."""
         lock = self._follow_up_locks.setdefault(session_id, asyncio.Lock())
         async with lock:
-            await self.prompt(
-                prompt=[TextContentBlock(type="text", text=prompt)],
-                session_id=session_id,
-            )
+            # The lifecycle task inherits the dispatch run's context even though
+            # that run has already ended. Start a new root so LangSmith records
+            # the asynchronous manager wake-up as its own trace.
+            with tracing_context(
+                parent=False,
+                enabled=True,
+                tags=["subagent-completion"],
+                metadata={"assistant_thread_id": session_id},
+            ):
+                await self.prompt(
+                    prompt=[TextContentBlock(type="text", text=prompt)],
+                    session_id=session_id,
+                )
 
 
 async def serve_acp(
     agent: AgentGraph | AgentFactory,
     event_bus: EventBus,
     startup: Callable[[], Awaitable[None]] | None = None,
+    interrupted_jobs: InterruptedJobs | None = None,
 ) -> None:
     """Run the Inventory Lab Assistant as an ACP server."""
     # pyright false positive: AgentServerACP is concrete at runtime.
+    server_kwargs = {"interrupted_jobs": interrupted_jobs} if interrupted_jobs is not None else {}
     acp_server = ThreadAgentServerACP(  # pyright: ignore[reportAbstractUsage]
         agent,
         event_bus=event_bus,
+        **server_kwargs,
     )
     if startup is not None:
         await startup()

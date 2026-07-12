@@ -44,6 +44,7 @@ inventory-lab = { workspace = true }
 packages = [
     "inventory_lab_assistant",
     "inventory_lab_assistant.assistant",
+    "inventory_lab_assistant.experiments",
     "inventory_lab_assistant.frontends",
     "inventory_lab_assistant.subagents",
     "inventory_lab_assistant.subagents.backends",
@@ -62,5 +63,5 @@ strict = true
 warn_return_any = true
 warn_unused_configs = true
 disallow_untyped_defs = true
-files = ["src/*.py", "src/assistant/*.py", "src/frontends/*.py", "src/subagents/*.py", "src/subagents/backends/*.py", "src/utilities/*.py"]
+files = ["src/*.py", "src/assistant/*.py", "src/experiments/*.py", "src/frontends/*.py", "src/subagents/*.py", "src/subagents/backends/*.py", "src/utilities/*.py"]
 mypy_path = "."

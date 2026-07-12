@@ -5,6 +5,8 @@ from __future__ import annotations
 from os import PathLike
 from pathlib import Path
 
+from langsmith import tracing_context
+
 from ..assistant import AgentGraph
 from ..assistant.prompts import subagent_finished_prompt
 from ..core import Application
@@ -58,7 +60,16 @@ async def _resume_thread_for_subagent_completion(graph: AgentGraph, event: Assis
     if assistant_thread_id is None:
         return
 
-    await graph.ainvoke(
-        {"messages": [{"role": "user", "content": subagent_finished_prompt(event)}]},
-        config={"configurable": {"thread_id": assistant_thread_id}},
-    )
+    with tracing_context(
+        parent=False,
+        enabled=True,
+        tags=["subagent-completion"],
+        metadata={"assistant_thread_id": assistant_thread_id},
+    ):
+        await graph.ainvoke(
+            {"messages": [{"role": "user", "content": subagent_finished_prompt(event)}]},
+            config={
+                "configurable": {"thread_id": assistant_thread_id},
+                "run_name": "subagent_completion_follow_up",
+            },
+        )

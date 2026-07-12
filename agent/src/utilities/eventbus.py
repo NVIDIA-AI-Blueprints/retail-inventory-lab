@@ -56,12 +56,6 @@ class Shutdown(AssistantEvent):
     topic = "core.shutdown"
 
 
-class ServiceStopped(AssistantEvent):
-    """Signal that an application service has stopped."""
-
-    topic = "core.service-stopped"
-
-
 class CheckpointerStopped(AssistantEvent):
     """Signal that the application checkpointer has stopped."""
 
@@ -201,8 +195,6 @@ class AssistantService(ABC):
             self._remove_shutdown_listener()
             self._remove_shutdown_listener = None
         await self.stop_all()
-        if self._event_bus is not None:
-            ServiceStopped({"service": self._stopped_service_name()}).publish(self._event_bus)
 
     async def stop_all(self) -> None:
         """Stop service-owned work before shutdown."""
@@ -215,10 +207,6 @@ class AssistantService(ABC):
     async def _shutdown_handler(self, event: AssistantEvent) -> None:
         """Handle core shutdown events."""
         await self.close()
-
-    def _stopped_service_name(self) -> str:
-        """Return the stable service name used in lifecycle events."""
-        return self.service_name or type(self).__name__
 
 
 def _remove_listener(listeners: list[_Listener], listener: _Listener) -> None:

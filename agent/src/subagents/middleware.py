@@ -167,7 +167,12 @@ def _build_subagent_tools(service: SubagentService) -> list[BaseTool]:
             prompt,
             launch_metadata=_assistant_thread_metadata(runtime),
         )
-        return _to_json(job.model_dump(mode="json"))
+        payload = job.model_dump(mode="json")
+        payload["message"] = (
+            "This subagent will run asynchronously and notify you when complete. "
+            "Do not poll for subagent completion."
+        )
+        return _to_json(payload)
 
     @tool("get_subagent_job")
     def get_subagent_job(run_id: str) -> str:

@@ -104,6 +104,20 @@ class SubagentRegistry:
         self.save(job)
         return job
 
+    def mark_interrupted(
+        self,
+        run_id: str,
+        *,
+        reason: str,
+        now: float | None = None,
+    ) -> SubagentJob:
+        """Mark a job as interrupted by loss of its local backend process."""
+        job = self[run_id]
+        job.status = SubagentJobStatus.INTERRUPTED
+        job.response = reason
+        self.save(job)
+        return job
+
     def mark_cancelled(
         self,
         run_id: str,

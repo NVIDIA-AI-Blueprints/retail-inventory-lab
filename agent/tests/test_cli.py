@@ -2,11 +2,37 @@
 
 from __future__ import annotations
 
+import os
+import subprocess
+import sys
+
 import pytest
 from click.testing import CliRunner
 
 from inventory_lab_assistant import cli, config
 from inventory_lab_assistant.assistant.checkpointer import CheckpointSession
+
+
+def test_cli_reports_config_import_errors_without_traceback(tmp_path) -> None:
+    """CLI startup reports invalid configuration without an import traceback."""
+    config_path = tmp_path / "config.yaml"
+    config_path.write_text("model: [\n", encoding="utf-8")
+    env = dict(os.environ)
+    env[config.CONFIG_FILE_ENV_VAR] = str(config_path)
+    env[config.AGENT_ROOT_ENV_VAR] = str(tmp_path / "agent-root")
+
+    result = subprocess.run(
+        [sys.executable, "-m", "inventory_lab_assistant.cli", "--help"],
+        capture_output=True,
+        check=False,
+        env=env,
+        text=True,
+    )
+
+    assert result.returncode == 1
+    assert "Error: unable to load assistant configuration:" in result.stderr
+    assert str(config_path) in result.stderr
+    assert "Traceback" not in result.stderr
 
 
 class _FakeApplication:

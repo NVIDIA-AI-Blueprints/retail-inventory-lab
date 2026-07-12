@@ -5,10 +5,10 @@ from __future__ import annotations
 import os
 from importlib.resources import as_file, files
 from pathlib import Path
-from typing import Annotated, Any, Literal, TypeAlias
+from typing import Annotated, Any, ClassVar, Literal, Self, TypeAlias, cast
 
 import yaml
-from pydantic import BaseModel, ConfigDict, Field, SecretStr
+from pydantic import BaseModel, ConfigDict, Field, SecretStr, ValidationError, model_validator
 
 AGENTS_MD_DEFAULT = "AGENTS.md"
 AGENTS_MD_ENV_VAR = "AGENT_AGENTS_MD"
@@ -22,6 +22,8 @@ CONFIG_FILE_DEFAULT = "config.yaml"
 CONFIG_FILE_ENV_VAR = "AGENT_CONFIG"
 ENV_FILE_DEFAULT = ".env"
 ENV_FILE_ENV_VAR = "AGENT_ENV_FILE"
+EXPERIMENT_STORE_DEFAULT = "experiments"
+EXPERIMENT_STORE_ENV_VAR = "AGENT_EXPERIMENT_STORE"
 IGNORE_SIGINT_ENV_VAR = "AGENT_IGNORE_SIGINT"
 SKILLS_DEFAULT = "skills"
 SKILLS_ENV_VAR = "AGENT_SKILLS"
@@ -35,6 +37,10 @@ DEVELOPER_SUBAGENT_DESCRIPTION = (
 RESEARCHER_SUBAGENT_DESCRIPTION = (
     "AIQ-backed research agent for gathering external context and producing research reports."
 )
+
+
+class AssistantConfigError(ValueError):
+    """Raised when an assistant configuration file cannot be loaded or validated."""
 
 
 class ModelConfig(BaseModel):
@@ -94,14 +100,11 @@ class AIQSubagentConfig(BaseModel):
     )
 
 
-class ACPSubagentConfig(BaseModel):
-    """Configuration for an ACP-backed managed subagent."""
+class ACPBaseSubagentConfig(BaseModel):
+    """Shared configuration for ACP-backed managed subagents."""
 
     model_config = ConfigDict(extra="forbid")
 
-    type: Literal["acp"] = Field(
-        description="Subagent backend type.",
-    )
     command: str = Field(
         min_length=1,
         description="Command used to launch the ACP subagent.",
@@ -113,6 +116,97 @@ class ACPSubagentConfig(BaseModel):
     env: list[str] = Field(
         default_factory=list,
         description="Environment variable names to pass through.",
+    )
+    model: str | None = Field(
+        default=None,
+        min_length=1,
+        description="Model value selected for each ACP session when configured.",
+    )
+    model_config_id: str = Field(
+        default="model",
+        min_length=1,
+        description="ACP session configuration option ID used to select the model.",
+    )
+
+
+class OpinionatedSubagentConfigMixin:
+    """Prevent opinionated subagent launch settings from overriding their defaults."""
+
+    _opinionated_fields: ClassVar[tuple[str, ...]] = ("command", "args", "env", "model_config_id")
+
+    @model_validator(mode="after")
+    def _validate_opinionated_defaults(self) -> Self:
+        model_fields = cast(type[BaseModel], type(self)).model_fields
+        overridden = [
+            name
+            for name in self._opinionated_fields
+            if getattr(self, name) != model_fields[name].get_default(call_default_factory=True)
+        ]
+        if overridden:
+            fields = ", ".join(overridden)
+            raise ValueError(f"opinionated subagent settings cannot be overridden: {fields}")
+        return self
+
+
+class ACPSubagentConfig(ACPBaseSubagentConfig):
+    """Configuration for a custom ACP-backed managed subagent."""
+
+    type: Literal["acp"] = Field(
+        description="Subagent backend type.",
+    )
+
+
+class CodexSubagentConfig(OpinionatedSubagentConfigMixin, ACPBaseSubagentConfig):
+    """Opinionated ACP configuration for Codex."""
+
+    type: Literal["codex"] = Field(
+        default="codex",
+        description="Built-in Codex subagent type.",
+    )
+    command: str = Field(
+        default="npx",
+        min_length=1,
+        description="Command used to launch the Codex ACP adapter.",
+    )
+    args: list[str] = Field(
+        default_factory=lambda: ["@zed-industries/codex-acp@0.16.0"],
+        description="Command arguments for the Codex ACP adapter.",
+    )
+    env: list[str] = Field(
+        default_factory=lambda: ["OPENAI_API_KEY"],
+        description="Environment variable names passed to Codex ACP.",
+    )
+    model_config_id: str = Field(
+        default="model",
+        min_length=1,
+        description="ACP session configuration option ID used to select the Codex model.",
+    )
+
+
+class ClaudeCodeSubagentConfig(OpinionatedSubagentConfigMixin, ACPBaseSubagentConfig):
+    """Opinionated ACP configuration for Claude Code."""
+
+    type: Literal["claude-code"] = Field(
+        default="claude-code",
+        description="Built-in Claude Code subagent type.",
+    )
+    command: str = Field(
+        default="npx",
+        min_length=1,
+        description="Command used to launch the Claude Agent ACP adapter.",
+    )
+    args: list[str] = Field(
+        default_factory=lambda: ["@agentclientprotocol/claude-agent-acp"],
+        description="Command arguments for the Claude Agent ACP adapter.",
+    )
+    env: list[str] = Field(
+        default_factory=lambda: ["ANTHROPIC_API_KEY"],
+        description="Environment variable names passed to Claude Agent ACP.",
+    )
+    model_config_id: str = Field(
+        default="model",
+        min_length=1,
+        description="ACP session configuration option ID used to select the Claude model.",
     )
 
 
@@ -133,7 +227,10 @@ class ToolCallLimits(BaseModel):
     )
 
 
-SubagentConfig: TypeAlias = Annotated[AIQSubagentConfig | ACPSubagentConfig, Field(discriminator="type")]
+SubagentConfig: TypeAlias = Annotated[
+    AIQSubagentConfig | ACPSubagentConfig | CodexSubagentConfig | ClaudeCodeSubagentConfig,
+    Field(discriminator="type"),
+]
 
 
 class SubagentsConfig(BaseModel):
@@ -265,13 +362,21 @@ class AssistantConfig(BaseModel):
         if not path.exists():
             raise FileNotFoundError(f"Assistant config file does not exist: {path}")
 
-        with path.open(encoding="utf-8") as file:
-            data: Any = yaml.safe_load(file)
+        try:
+            with path.open(encoding="utf-8") as file:
+                data: Any = yaml.safe_load(file)
+        except OSError as exc:
+            raise AssistantConfigError(f"Unable to read assistant config file {path}: {exc}") from exc
+        except yaml.YAMLError as exc:
+            raise AssistantConfigError(f"Invalid YAML in assistant config file {path}: {exc}") from exc
         if data is None:
             data = {}
         if not isinstance(data, dict):
-            raise ValueError(f"Assistant config must be a YAML mapping: {path}")
-        return cls.model_validate(data)
+            raise AssistantConfigError(f"Assistant config must be a YAML mapping: {path}")
+        try:
+            return cls.model_validate(data)
+        except ValidationError as exc:
+            raise AssistantConfigError(f"Invalid assistant config file {path}:\n{exc}") from exc
 
     def to_yaml_file(self, path: Path) -> None:
         """Save values to a yaml file."""
@@ -306,6 +411,7 @@ CHECKPOINTS_DB = _get_path(CHECKPOINTS_DB_DEFAULT, CHECKPOINTS_DB_ENV_VAR, kind=
 CHAT_HISTORY = _get_path(CHAT_HISTORY_DEFAULT, CHAT_HISTORY_ENV_VAR, kind="file")
 SKILLS = _get_path(SKILLS_DEFAULT, SKILLS_ENV_VAR, kind="dir")
 SUBAGENT_STORE = _get_path(SUBAGENT_STORE_DEFAULT, SUBAGENT_STORE_ENV_VAR, kind="dir")
+EXPERIMENT_STORE = _get_path(EXPERIMENT_STORE_DEFAULT, EXPERIMENT_STORE_ENV_VAR, kind="dir")
 
 # Load Configuration
 CONFIG = AssistantConfig.from_yaml_file(CONFIG_FILE)

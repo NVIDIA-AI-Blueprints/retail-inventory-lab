@@ -1,9 +1,10 @@
-"""Shared data models for Inventory Lab Assistant."""
+"""Pydantic models for assistant-managed experiments."""
 
 from __future__ import annotations
 
 from enum import StrEnum
 from pathlib import Path
+from uuid import uuid4
 
 from pydantic import BaseModel, ConfigDict, Field
 
@@ -22,9 +23,9 @@ class ExperimentStatus(StrEnum):
 class Experiment(BaseModel):
     """Policy discovery experiment record."""
 
-    model_config = ConfigDict(extra="forbid")
+    model_config = ConfigDict(extra="forbid", validate_assignment=True)
 
-    id: str = Field(min_length=1)
+    id: str = Field(default_factory=lambda: f"experiment-{uuid4()}", min_length=1)
     name: str = Field(min_length=1)
     status: ExperimentStatus = ExperimentStatus.DRAFT
     parent_id: str | None = Field(default=None, min_length=1)

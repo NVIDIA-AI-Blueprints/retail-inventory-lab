@@ -26,6 +26,7 @@ from ..config import (
     SKILLS,
     ModelConfig,
 )
+from ..experiments import ExperimentMiddleware, ExperimentService
 from ..subagents import SubagentMiddleware, SubagentService
 from .prompts import SYSTEM_PROMPT
 
@@ -96,6 +97,7 @@ def build_agent_graph(
     checkpointer: AsyncSqliteSaver,
     cwd: str | Path | None = None,
     subagent_service: SubagentService | None = None,
+    experiment_service: ExperimentService | None = None,
 ) -> AgentGraph:
     """Build the manager deep agent graph for a workspace root."""
     workspace_root = _resolve_workspace_root(cwd)
@@ -118,6 +120,8 @@ def build_agent_graph(
             run_limit=CONFIG.agent.tool_call_limit.run,
         ),
     ]
+    if experiment_service is not None:
+        middleware.append(ExperimentMiddleware(experiment_service))
     if subagent_service is not None:
         middleware.append(SubagentMiddleware(subagent_service))
 

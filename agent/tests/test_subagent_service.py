@@ -32,6 +32,7 @@ class _FakeBackend:
         self.closed = False
         self.on_prompt = on_prompt
         self.prompts: list[tuple[str, str]] = []
+        self.workspace_roots: list[Path] = []
 
     async def new(self) -> str:
         """Return a stable fake thread id."""
@@ -82,6 +83,10 @@ class _FakeBackend:
 
     async def steer(self, thread_id: str, message: str) -> None:
         """Accept steer requests."""
+
+    def set_workspace_root(self, workspace_root: Path) -> None:
+        """Record workspace root updates."""
+        self.workspace_roots.append(workspace_root)
 
 
 class _AIQFakeBackend(_FakeBackend):
@@ -187,6 +192,14 @@ class _RecoverableBackend(_FakeBackend):
         self.remote_cancel_requests.append(remote_job_id)
 
 
+class _RecoverableAIQBackend(_RecoverableBackend):
+    """Fake AIQ backend that can reconcile a durable remote job."""
+
+    name = "researcher"
+    type = "aiq"
+    description = "Researcher agent"
+
+
 async def _wait_for_job(
     service: SubagentService,
     run_id: str,
@@ -275,6 +288,30 @@ def test_subagent_service_dispatch_records_success(tmp_path: Path) -> None:
         assert finished_job.response == "done"
         assert service.list_jobs() == [finished_job]
         assert backend.prompts == [("thread-1", "implement the plan")]
+
+    asyncio.run(run_dispatch())
+
+
+def test_subagent_service_passes_workspace_root_to_backend(tmp_path: Path) -> None:
+    """SubagentService gives backends the launching assistant workspace root."""
+
+    async def run_dispatch() -> None:
+        workspace = tmp_path / "workspace"
+        workspace.mkdir()
+        backend = _FakeBackend()
+        service = SubagentService(
+            backends={"developer": backend},
+            registry=SubagentRegistry(tmp_path / "jobs"),
+        )
+
+        job = await service.dispatch(
+            "developer",
+            "implement the plan",
+            launch_metadata={"assistant_workspace_root": str(workspace)},
+        )
+        await _wait_for_job(service, job.run_id)
+
+        assert backend.workspace_roots == [workspace.resolve(), workspace.resolve()]
 
     asyncio.run(run_dispatch())
 
@@ -444,7 +481,7 @@ def test_subagent_service_start_reconciles_finished_remote_jobs(tmp_path: Path) 
         )
         registry.mark_running(job.run_id, thread_id="thread-1")
         registry.set_remote_job_id(job.run_id, "remote-1")
-        backend = _RecoverableBackend()
+        backend = _RecoverableAIQBackend()
         service = SubagentService(
             backends={"developer": backend},
             registry=registry,
@@ -466,6 +503,55 @@ def test_subagent_service_start_reconciles_finished_remote_jobs(tmp_path: Path) 
     asyncio.run(run_start())
 
 
+def test_subagent_service_interrupts_running_acp_jobs_on_restart(tmp_path: Path) -> None:
+    """Reconciliation interrupts local ACP jobs and preserves their assistant-thread routing."""
+
+    async def run_reconcile() -> None:
+        registry = SubagentRegistry(tmp_path / "jobs")
+        job = registry.create(
+            subagent_name="developer",
+            backend_type="acp",
+            task="implement the plan",
+            thread_id="developer-thread-1",
+            launch_metadata={"assistant_thread_id": "assistant-thread-1"},
+        )
+        registry.mark_running(job.run_id, thread_id="developer-thread-1")
+        backend = _RecoverableBackend(remote_status=SubagentJobStatus.RUNNING)
+        service = SubagentService(backends={"developer": backend}, registry=registry)
+
+        stats = await service.reconcile()
+
+        assert registry[job.run_id].status is SubagentJobStatus.INTERRUPTED
+        assert stats["interrupted"] == 1
+        assert backend.remote_status_requests == []
+        assert service.interrupted_jobs("assistant-thread-1") == [registry[job.run_id]]
+        assert service.interrupted_jobs("other-thread") == []
+
+    asyncio.run(run_reconcile())
+
+
+def test_subagent_service_cancels_unroutable_running_acp_jobs_on_restart(tmp_path: Path) -> None:
+    """Reconciliation cancels ACP jobs without an originating assistant thread."""
+
+    async def run_reconcile() -> None:
+        registry = SubagentRegistry(tmp_path / "jobs")
+        job = registry.create(
+            subagent_name="developer",
+            backend_type="acp",
+            task="implement the plan",
+            thread_id="developer-thread-1",
+        )
+        registry.mark_running(job.run_id, thread_id="developer-thread-1")
+        service = SubagentService(backends={"developer": _RecoverableBackend()}, registry=registry)
+
+        stats = await service.reconcile()
+
+        assert registry[job.run_id].status is SubagentJobStatus.CANCELLED
+        assert stats["cancelled"] == 1
+
+    asyncio.run(run_reconcile())
+
+
 def test_subagent_service_start_schedules_running_remote_jobs(tmp_path: Path) -> None:
     """SubagentService.start schedules monitors for persisted running remote jobs."""
 
@@ -481,7 +567,7 @@ def test_subagent_service_start_schedules_running_remote_jobs(tmp_path: Path) ->
             thread_id="thread-1",
         )
         registry.set_remote_job_id(job.run_id, "remote-1")
-        backend = _RecoverableBackend(remote_status=SubagentJobStatus.RUNNING)
+        backend = _RecoverableAIQBackend(remote_status=SubagentJobStatus.RUNNING)
         service = SubagentService(
             backends={"developer": backend},
             registry=registry,
@@ -517,7 +603,7 @@ def test_subagent_service_publishes_when_remote_job_was_finalized_elsewhere(tmp_
         registry.mark_running(job.run_id, thread_id="thread-1")
         registry.set_remote_job_id(job.run_id, "remote-1")
 
-        class ExternallyFinalizedBackend(_RecoverableBackend):
+        class ExternallyFinalizedBackend(_RecoverableAIQBackend):
             async def remote_job_result(self, thread_id: str, remote_job_id: str) -> SubagentTurnResult:
                 """Simulate another assistant process winning the registry write race."""
                 registry.mark_finished(job.run_id, state="completed", result="external result")
