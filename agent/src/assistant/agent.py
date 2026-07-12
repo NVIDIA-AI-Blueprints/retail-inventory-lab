@@ -86,7 +86,7 @@ def _build_backend(root_dir: Path) -> LocalShellBackend:
 def _memory_sources(workspace_root: Path) -> list[str]:
     """Return existing memory files for the manager agent."""
     sources: list[str] = []
-    for path in (workspace_root / "AGENTS.md", AGENTS_MD):
+    for path in (AGENTS_MD, workspace_root / "AGENTS.md"):
         resolved = path.expanduser().resolve()
         if resolved.exists() and str(resolved) not in sources:
             sources.append(str(resolved))

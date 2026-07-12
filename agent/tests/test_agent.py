@@ -83,7 +83,7 @@ def test_build_agent_graph_uses_requested_workspace(monkeypatch: pytest.MonkeyPa
 
 
 def test_build_agent_graph_uses_existing_memory_files(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
-    """build_agent_graph loads workspace and configured assistant memory files when present."""
+    """build_agent_graph loads configured assistant and workspace memory files when present."""
     model = FakeChatModel()
     backend = object()
     checkpointer = object()
@@ -107,7 +107,7 @@ def test_build_agent_graph_uses_existing_memory_files(monkeypatch: pytest.Monkey
     monkeypatch.setattr(agent, "create_deep_agent", fake_create_deep_agent)
 
     assert agent.build_agent_graph(checkpointer, cwd=workspace) is graph
-    assert captured["memory"] == [str(workspace_agents_md.resolve()), str(assistant_agents_md.resolve())]
+    assert captured["memory"] == [str(assistant_agents_md.resolve()), str(workspace_agents_md.resolve())]
 
 
 def test_build_agent_graph_wires_subagent_service(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
