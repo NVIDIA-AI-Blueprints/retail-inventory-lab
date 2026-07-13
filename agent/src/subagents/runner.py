@@ -27,7 +27,7 @@ class SubagentJobRunner:
         max_concurrent: int,
         event_bus: EventBus | None = None,
     ) -> None:
-        self.registry = registry
+        self._registry = registry
         self._capacity = asyncio.Semaphore(max_concurrent)
         self._event_bus = event_bus
 
@@ -35,9 +35,9 @@ class SubagentJobRunner:
         """Run a subagent prompt and keep the persisted job status updated."""
         # Capacity covers the backend submission and the entire active turn.
         async with self._capacity:
-            set_backend_workspace_root(backend, self.registry[run_id].launch_metadata)
+            set_backend_workspace_root(backend, self._registry[run_id].launch_metadata)
             # Persist the unsafe-to-redispatch boundary before calling the backend.
-            self.registry.mark_submission_started(run_id)
+            self._registry.mark_submission_started(run_id)
             prompt_task = asyncio.create_task(backend.prompt(thread_id, prompt))
             # Capture backend status and durable IDs while the prompt is running.
             while not prompt_task.done():
@@ -51,24 +51,24 @@ class SubagentJobRunner:
         """Refresh one job status from the backend."""
         try:
             remote_job_id = backend.active_remote_job_id(thread_id)
-            if remote_job_id is not None and self.registry[run_id].remote_job_id != remote_job_id:
-                self.registry.set_remote_job_id(run_id, remote_job_id)
+            if remote_job_id is not None and self._registry[run_id].remote_job_id != remote_job_id:
+                self._registry.set_remote_job_id(run_id, remote_job_id)
             status = await backend.job_status(thread_id)
         except Exception:
             return
         remote_job_id = backend.active_remote_job_id(thread_id)
-        if remote_job_id is not None and self.registry[run_id].remote_job_id != remote_job_id:
-            self.registry.set_remote_job_id(run_id, remote_job_id)
-        current_status = self.registry[run_id].status
+        if remote_job_id is not None and self._registry[run_id].remote_job_id != remote_job_id:
+            self._registry.set_remote_job_id(run_id, remote_job_id)
+        current_status = self._registry[run_id].status
         if status is SubagentJobStatus.RUNNING and current_status is SubagentJobStatus.PENDING:
-            self.publish_job_start(self.registry.mark_running(run_id, thread_id=thread_id))
+            self.publish_job_start(self._registry.mark_running(run_id, thread_id=thread_id))
         elif status is SubagentJobStatus.FAIL and current_status in {
             SubagentJobStatus.PENDING,
             SubagentJobStatus.RUNNING,
         }:
-            self.registry.mark_failed(run_id, error="remote job failed")
+            self._registry.mark_failed(run_id, error="remote job failed")
         elif status is SubagentJobStatus.DONE and current_status is SubagentJobStatus.PENDING:
-            self.publish_job_start(self.registry.mark_running(run_id, thread_id=thread_id))
+            self.publish_job_start(self._registry.mark_running(run_id, thread_id=thread_id))
 
     async def watch_job(
         self,
@@ -86,7 +86,7 @@ class SubagentJobRunner:
             return
 
         # Cancellation or another reconciler may have already ended this job.
-        if self.registry[run_id].status in TERMINAL_SUBAGENT_JOB_STATUSES:
+        if self._registry[run_id].status in TERMINAL_SUBAGENT_JOB_STATUSES:
             if isinstance(result, Coroutine):
                 result.close()
             return
@@ -96,7 +96,7 @@ class SubagentJobRunner:
         except Exception as exc:
             if self._publish_existing_job_end(run_id):
                 return
-            self.publish_job_end(self.registry.mark_failed(run_id, error=str(exc)))
+            self.publish_job_end(self._registry.mark_failed(run_id, error=str(exc)))
             return
         if self._publish_existing_job_end(run_id):
             return
@@ -104,7 +104,7 @@ class SubagentJobRunner:
 
     def _publish_existing_job_end(self, run_id: str) -> bool:
         """Publish a terminal job event if another process already persisted the result."""
-        job = self.registry[run_id]
+        job = self._registry[run_id]
         if job.status not in {SubagentJobStatus.DONE, SubagentJobStatus.FAIL}:
             return False
         self.publish_job_end(job)
@@ -118,14 +118,14 @@ class SubagentJobRunner:
     ) -> None:
         """Persist and publish one backend result."""
         # Finishing is idempotent because normal execution and recovery can converge here.
-        if self.registry[run_id].status in TERMINAL_SUBAGENT_JOB_STATUSES:
+        if self._registry[run_id].status in TERMINAL_SUBAGENT_JOB_STATUSES:
             return
         result = turn_result.output
         response_path = None
         cache_path = backend.response_cache
         # Cache configured responses, but do not fail a completed job if the write fails.
         if cache_path is not None and turn_result.state == "completed" and turn_result.output.strip():
-            job = self.registry[run_id]
+            job = self._registry[run_id]
             workspace_root = _workspace_root(job.launch_metadata)
             response_file = _response_path(workspace_root, cache_path, job)
             try:
@@ -143,7 +143,7 @@ class SubagentJobRunner:
             except OSError:
                 pass
         # Persist the terminal record before notifying event subscribers.
-        job = self.registry.mark_finished(
+        job = self._registry.mark_finished(
             run_id,
             state=turn_result.state,
             result=result,
