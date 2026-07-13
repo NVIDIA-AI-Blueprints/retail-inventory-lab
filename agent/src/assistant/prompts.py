@@ -51,9 +51,9 @@ INTERRUPTED_JOBS_PROMPT_TEMPLATE = (
 
 def subagent_finished_prompt(event: JobEnd, now: datetime | None = None) -> str:
     """Return the follow-up prompt used when a subagent job finishes."""
-    run_id = _event_text_value(event, "run_id") or "UNKNOWN"
-    subagent = _event_text_value(event, "subagent") or "subagent"
-    status = _event_text_value(event, "status") or "UNKNOWN"
+    run_id = event.text_value("run_id", "UNKNOWN")
+    subagent = event.text_value("subagent", "subagent")
+    status = event.text_value("status", "UNKNOWN")
     finished_at = (now or datetime.now(UTC)).isoformat(timespec="seconds")
     response_path = event.response_path
     response_line = f"response: {response_path}" if response_path else ""
@@ -64,11 +64,3 @@ def subagent_finished_prompt(event: JobEnd, now: datetime | None = None) -> str:
         status=status,
         response_line=response_line,
     )
-
-
-def _event_text_value(event: JobEnd, key: str) -> str | None:
-    """Return a scalar event payload value as text."""
-    value = event.payload.get(key)
-    if isinstance(value, str) and value:
-        return value
-    return None

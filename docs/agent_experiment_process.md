@@ -6,6 +6,9 @@ agent. The manager works with the user during drafting, dispatches researcher
 and developer subagents, reviews their outputs, and decides when to continue,
 redirect, succeed, or fail.
 
+The experiment service enforces these transitions and persists all lifecycle,
+lineage, job-link, and artifact-path updates through its registry boundary.
+
 ```mermaid
 flowchart LR
     DRAFT --> RESEARCH -- update plan --> DEVELOP
@@ -37,15 +40,28 @@ artifact paths:
 - `run_dir_path`: run directory containing generated outputs.
 - `report_md_path`: final lab report markdown path.
 
+Creation accepts a human-readable name, a one-segment slug, an optional
+repository root that defaults to the current directory, and an optional parent
+experiment ID. The service creates and records these fixed paths:
+
+```text
+src_dir_path    = repo_root / "src" / slug
+plan_md_path    = repo_root / "plans" / f"{slug}.md"
+run_dir_path    = repo_root / "runs" / slug
+report_md_path  = src_dir_path / "README.md"
+```
+
+The slug must be unique. Creation fails before writing anything if any of these
+standard paths already exists.
+
 ## Lifecycle
 
-`DRAFT` is the starting point. The user and manager agent work together to
-build the `plan.md` file. The plan records the goal, constraints, proposed
-approach, evaluation criteria, expected artifacts, and any open questions.
-
-When the draft is ready, the manager registers the experiment, assigns an
-identifier and name, records artifact paths, and dispatches researcher subagents.
-A draft should not claim implementation or evaluation progress.
+`DRAFT` is the starting point. The manager registers the experiment so the
+service creates its standard artifacts, then the user and manager agent work
+together to build the plan file. The plan records the goal, constraints,
+proposed approach, evaluation criteria, expected artifacts, and any open
+questions. When the draft is ready, the manager dispatches researcher
+subagents. A draft should not claim implementation or evaluation progress.
 
 `RESEARCH` gathers information needed to make the next plan credible. Research
 jobs are tracked separately so the experiment can preserve topic-level context

@@ -100,11 +100,11 @@ class SubagentService(AssistantService):
             event_bus=event_bus,
         )
 
-    async def reconcile(self) -> dict[str, int]:
+    async def reconcile(self) -> None:
         """Reconcile persisted nonterminal jobs after a service restart."""
         if self._started:
-            return {}
-        return await self._reconciler.reconcile()
+            return
+        await self._reconciler.reconcile()
 
     async def stop_all(self) -> None:
         """Cancel running job tasks and close all configured subagent backends."""
@@ -275,10 +275,7 @@ class SubagentService(AssistantService):
                 job.status in {SubagentJobStatus.DONE, SubagentJobStatus.FAIL}
                 and (
                     isinstance(update, JobFinished)
-                    or (
-                        isinstance(update, BackendObserved)
-                        and update.status is SubagentJobStatus.FAIL
-                    )
+                    or (isinstance(update, BackendObserved) and update.status is SubagentJobStatus.FAIL)
                 )
                 and self._event_bus is not None
             ):

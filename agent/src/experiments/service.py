@@ -10,6 +10,32 @@ from .events import ExperimentCreated, ExperimentStatusChanged, ExperimentUpdate
 from .models import Experiment, ExperimentStatus
 from .registry import ExperimentRegistry
 
+_ALLOWED_TRANSITIONS: dict[ExperimentStatus, frozenset[ExperimentStatus]] = {
+    ExperimentStatus.DRAFT: frozenset({ExperimentStatus.RESEARCH}),
+    ExperimentStatus.RESEARCH: frozenset({ExperimentStatus.DEVELOP}),
+    ExperimentStatus.DEVELOP: frozenset({ExperimentStatus.EVALUATE}),
+    ExperimentStatus.EVALUATE: frozenset(
+        {
+            ExperimentStatus.RESEARCH,
+            ExperimentStatus.DEVELOP,
+            ExperimentStatus.SUCCESS,
+            ExperimentStatus.FAIL,
+        }
+    ),
+    ExperimentStatus.SUCCESS: frozenset(),
+    ExperimentStatus.FAIL: frozenset(),
+}
+
+
+class InvalidExperimentTransitionError(ValueError):
+    """Raised when an experiment lifecycle transition is not allowed."""
+
+    def __init__(self, experiment_id: str, current: ExperimentStatus, requested: ExperimentStatus) -> None:
+        self.experiment_id = experiment_id
+        self.current = current
+        self.requested = requested
+        super().__init__(f"Experiment {experiment_id} cannot transition from {current} to {requested}.")
+
 
 class ExperimentService(AssistantService):
     """Manage experiment records and their persisted state."""
@@ -38,22 +64,40 @@ class ExperimentService(AssistantService):
             event_bus=event_bus,
         )
 
-    async def reconcile(self) -> dict[str, int]:
-        """Reconcile persisted experiments after startup."""
-        return {"experiments": len(self._registry.list_all())}
-
     def create(
         self,
         *,
         name: str,
+        slug: str,
+        repo_root: Path | None = None,
         parent_id: str | None = None,
-        plan_md_path: Path | None = None,
-        src_dir_path: Path | None = None,
-        run_dir_path: Path | None = None,
-        report_md_path: Path | None = None,
     ) -> Experiment:
-        """Create a new draft experiment."""
-        experiment = self._registry.create(
+        """Create a draft experiment and its standard artifact paths."""
+        if parent_id is not None:
+            self.get(parent_id)
+        slug_path = Path(slug)
+        if not slug or slug_path.is_absolute() or len(slug_path.parts) != 1 or slug in {".", ".."}:
+            raise ValueError("Experiment slug must be one non-empty relative path segment.")
+
+        root = (repo_root or Path.cwd()).expanduser().resolve()
+        src_dir_path = root / "src" / slug
+        plan_md_path = root / "plans" / f"{slug}.md"
+        run_dir_path = root / "runs" / slug
+        report_md_path = src_dir_path / "README.md"
+
+        artifact_paths = (src_dir_path, plan_md_path, run_dir_path, report_md_path)
+        existing_paths = [path for path in artifact_paths if path.exists()]
+        if existing_paths:
+            paths = ", ".join(str(path) for path in existing_paths)
+            raise FileExistsError(f"Experiment slug {slug!r} is not unique; artifact paths already exist: {paths}")
+
+        src_dir_path.mkdir(parents=True)
+        run_dir_path.mkdir(parents=True)
+        plan_md_path.parent.mkdir(parents=True, exist_ok=True)
+        plan_md_path.touch()
+        report_md_path.touch()
+
+        experiment = Experiment(
             name=name,
             parent_id=parent_id,
             plan_md_path=plan_md_path,
@@ -61,12 +105,16 @@ class ExperimentService(AssistantService):
             run_dir_path=run_dir_path,
             report_md_path=report_md_path,
         )
+        self._registry.save(experiment)
         self._publish(ExperimentCreated(_experiment_payload(experiment)))
         return experiment
 
     def get(self, experiment_id: str) -> Experiment:
         """Return an experiment by id."""
-        return self._registry[experiment_id]
+        experiment = self._registry.get(experiment_id)
+        if experiment is None:
+            raise KeyError(experiment_id)
+        return experiment
 
     def list_all(self) -> list[Experiment]:
         """Return all experiments."""
@@ -74,19 +122,33 @@ class ExperimentService(AssistantService):
 
     def set_status(self, experiment_id: str, status: ExperimentStatus) -> Experiment:
         """Update an experiment lifecycle status."""
-        experiment = self._registry.set_status(experiment_id, status)
-        self._publish(ExperimentStatusChanged(_experiment_payload(experiment)))
-        return experiment
+        current = self.get(experiment_id)
+        if current.status is status:
+            return current
+        if status not in _ALLOWED_TRANSITIONS[current.status]:
+            raise InvalidExperimentTransitionError(experiment_id, current.status, status)
+        previous_status = current.status
+        current.status = status
+        self._registry.save(current)
+        payload = _experiment_payload(current)
+        payload["previous_status"] = previous_status.value
+        self._publish(ExperimentStatusChanged(payload))
+        return current
 
     def add_researcher_job(self, experiment_id: str, run_id: str) -> Experiment:
         """Attach a researcher subagent job to an experiment."""
-        experiment = self._registry.add_researcher_job(experiment_id, run_id)
+        experiment = self.get(experiment_id)
+        if run_id not in experiment.researcher_jobs:
+            experiment.researcher_jobs.append(run_id)
+        self._registry.save(experiment)
         self._publish(ExperimentUpdated(_experiment_payload(experiment)))
         return experiment
 
     def set_developer_job(self, experiment_id: str, run_id: str | None) -> Experiment:
         """Attach or clear an experiment developer subagent job."""
-        experiment = self._registry.set_developer_job(experiment_id, run_id)
+        experiment = self.get(experiment_id)
+        experiment.developer_job = run_id
+        self._registry.save(experiment)
         self._publish(ExperimentUpdated(_experiment_payload(experiment)))
         return experiment
 

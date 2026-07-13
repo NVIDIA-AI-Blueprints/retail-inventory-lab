@@ -47,7 +47,7 @@ class JobScheduled(SubagentEvent):
     @property
     def description(self) -> str:
         """Return a display description for this event."""
-        return f"{_event_text_value(self, 'subagent', 'subagent')} subagent job scheduled{_job_fragment(self)}."
+        return f"{self.text_value('subagent', 'subagent')} subagent job scheduled{_job_fragment(self)}."
 
 
 class JobEnd(SubagentEvent):
@@ -58,12 +58,12 @@ class JobEnd(SubagentEvent):
     @property
     def description(self) -> str:
         """Return a display description for this event."""
-        status = _event_text_value(self, "status", None)
+        status = self.text_value("status")
         status_fragment = f" with status {status}" if status else ""
         response_path = self.response_path
         response_fragment = f" Response: {response_path}." if response_path else ""
         return (
-            f"{_event_text_value(self, 'subagent', 'subagent')} subagent job finished"
+            f"{self.text_value('subagent', 'subagent')} subagent job finished"
             f"{_job_fragment(self)}{status_fragment}.{response_fragment}"
         )
 
@@ -76,7 +76,7 @@ class JobStart(SubagentEvent):
     @property
     def description(self) -> str:
         """Return a display description for this event."""
-        return f"{_event_text_value(self, 'subagent', 'subagent')} subagent job started{_job_fragment(self)}."
+        return f"{self.text_value('subagent', 'subagent')} subagent job started{_job_fragment(self)}."
 
 
 class JobStop(SubagentEvent):
@@ -87,26 +87,16 @@ class JobStop(SubagentEvent):
     @property
     def description(self) -> str:
         """Return a display description for this event."""
-        thread_id = _event_text_value(self, "thread_id", None)
+        thread_id = self.text_value("thread_id")
         thread_fragment = f" for thread {thread_id}" if thread_id else ""
-        return f"{_event_text_value(self, 'subagent', 'subagent')} subagent job stopped{thread_fragment}."
+        return f"{self.text_value('subagent', 'subagent')} subagent job stopped{thread_fragment}."
 
 
 class Stop(SubagentEvent):
     """The Subagents Service has stopped."""
 
     topic = f"{_EVENT_DOMAIN}.stop"
-
-
-def _event_text_value(event: AssistantEvent, key: str, default: str | None) -> str | None:
-    """Return a scalar event payload value as text."""
-    value = event.payload.get(key)
-    if isinstance(value, str) and value:
-        return value
-    return default
-
-
 def _job_fragment(event: AssistantEvent) -> str:
     """Return a parenthetical job id fragment."""
-    run_id = _event_text_value(event, "run_id", None)
+    run_id = event.text_value("run_id")
     return f" ({run_id})" if run_id else ""

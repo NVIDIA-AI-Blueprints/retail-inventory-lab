@@ -44,6 +44,8 @@ from .. import config
 if TYPE_CHECKING:
     from prompt_toolkit.key_binding import KeyPressEvent
 
+_MAX_STDERR_CHARS = 16_000
+
 
 class _TuiClient:
     """Handle ACP client callbacks for the terminal chat UI."""
@@ -182,30 +184,62 @@ async def run_chat(thread_id: str | None = None) -> None:
         *acp_args,
         cwd=Path.cwd(),
         env=env,
-    ) as (conn, _process):
-        await conn.initialize(
-            protocol_version=PROTOCOL_VERSION,
-            client_capabilities=ClientCapabilities(),
-            client_info=Implementation(name="inventory-lab-assistant-chat", version="0"),
+    ) as (conn, process):
+        stderr_chunks: list[str] = []
+        stderr_task = (
+            asyncio.create_task(_capture_process_stderr(process.stderr, stderr_chunks))
+            if process.stderr is not None
+            else None
         )
-        cwd = str(Path.cwd())
-        if thread_id is None:
-            session_id = (await conn.new_session(cwd=cwd)).session_id
-        else:
-            await conn.load_session(cwd=cwd, session_id=thread_id)
-            session_id = thread_id
-        while True:
-            try:
-                user_input = await prompt.prompt_async("\nYou> ")
-            except (EOFError, KeyboardInterrupt):
-                break
-            message = user_input.strip()
-            if not message:
-                continue
-            if message in {"/exit", "/quit"}:
-                break
-            await _prompt_turn(conn, session_id, message, console)
-            console.print()
+        try:
+            await conn.initialize(
+                protocol_version=PROTOCOL_VERSION,
+                client_capabilities=ClientCapabilities(),
+                client_info=Implementation(name="inventory-lab-assistant-chat", version="0"),
+            )
+            cwd = str(Path.cwd())
+            if thread_id is None:
+                session_id = (await conn.new_session(cwd=cwd)).session_id
+            else:
+                await conn.load_session(cwd=cwd, session_id=thread_id)
+                session_id = thread_id
+            while True:
+                try:
+                    user_input = await prompt.prompt_async("\nYou> ")
+                except (EOFError, KeyboardInterrupt):
+                    break
+                message = user_input.strip()
+                if not message:
+                    continue
+                if message in {"/exit", "/quit"}:
+                    break
+                await _prompt_turn(conn, session_id, message, console)
+                console.print()
+        except Exception as exc:
+            if process.returncode is None:
+                with suppress(TimeoutError):
+                    await asyncio.wait_for(process.wait(), timeout=0.25)
+            if stderr_task is not None and process.returncode is not None:
+                with suppress(TimeoutError):
+                    await asyncio.wait_for(asyncio.shield(stderr_task), timeout=0.25)
+            stderr = "".join(stderr_chunks).strip()
+            if stderr:
+                raise RuntimeError(f"ACP server failed:\n{stderr}") from exc
+            raise
+        finally:
+            if stderr_task is not None:
+                stderr_task.cancel()
+                with suppress(asyncio.CancelledError):
+                    await stderr_task
+
+
+async def _capture_process_stderr(stream: asyncio.StreamReader, chunks: list[str]) -> None:
+    """Capture bounded diagnostics from the ACP server process."""
+    while chunk := await stream.read(4096):
+        chunks.append(chunk.decode(errors="replace"))
+        joined = "".join(chunks)
+        if len(joined) > _MAX_STDERR_CHARS:
+            chunks[:] = [joined[-_MAX_STDERR_CHARS:]]
 
 
 async def _prompt_turn(

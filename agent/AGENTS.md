@@ -84,10 +84,11 @@ Operational rules for assistant-managed experiments:
 
 - `DRAFT` starts with user and manager-agent planning. The draft plan records
   goal, constraints, approach, evaluation criteria, expected artifacts, and open
-  questions. A draft should not claim implementation or evaluation progress.
-- When the draft is ready, the manager registers the experiment, assigns an
-  identifier and name, records artifact paths, and dispatches researcher
-  subagents.
+  questions. Register the draft with a name, slug, repository root, and optional
+  parent. The experiment service creates and records the standard source, plan,
+  run, and report paths. A draft should not claim implementation or evaluation
+  progress.
+- When the draft plan is ready, the manager dispatches researcher subagents.
 - `RESEARCH` gathers information needed to make the plan credible. Save
   researcher reports to disk and update `plan.md` before moving to development
   or dispatching more research.

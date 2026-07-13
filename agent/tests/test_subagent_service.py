@@ -669,7 +669,7 @@ def test_subagent_service_start_reconciles_finished_remote_jobs(tmp_path: Path) 
         assert [event.topic for event in events] == ["subagents.job-end"]
         assert events[0].payload["run_id"] == job.run_id
         assert events[0].payload["remote_job_id"] == "remote-1"
-        assert await service.reconcile() == {}
+        assert await service.reconcile() is None
 
     asyncio.run(run_start())
 
@@ -690,10 +690,9 @@ def test_subagent_service_interrupts_running_acp_jobs_on_restart(tmp_path: Path)
         backend = _RecoverableBackend(remote_status=SubagentJobStatus.RUNNING)
         service = SubagentService(backends={"developer": backend}, registry=registry)
 
-        stats = await service.reconcile()
+        await service.reconcile()
 
         assert registry[job.run_id].status is SubagentJobStatus.INTERRUPTED
-        assert stats["interrupt"] == 1
         assert backend.remote_status_requests == []
         assert service.list_interrupted("assistant-thread-1") == [registry[job.run_id]]
         assert service.list_interrupted("other-thread") == []
@@ -715,10 +714,9 @@ def test_subagent_service_cancels_unroutable_running_acp_jobs_on_restart(tmp_pat
         registry.mark_running(job.run_id, thread_id="developer-thread-1")
         service = SubagentService(backends={"developer": _RecoverableBackend()}, registry=registry)
 
-        stats = await service.reconcile()
+        await service.reconcile()
 
         assert registry[job.run_id].status is SubagentJobStatus.CANCELLED
-        assert stats["cancel"] == 1
 
     asyncio.run(run_reconcile())
 
@@ -801,12 +799,11 @@ def test_subagent_service_fails_job_with_missing_backend(tmp_path: Path) -> None
         )
         service = SubagentService(backends={}, registry=registry)
 
-        stats = await service.reconcile()
+        await service.reconcile()
 
         recovered = registry[job.run_id]
         assert recovered.status is SubagentJobStatus.FAIL
         assert "no longer exists" in (recovered.response or "")
-        assert stats["unrecoverable"] == 1
 
     asyncio.run(run_reconcile())
 

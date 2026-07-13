@@ -57,6 +57,15 @@ def test_assistant_event_has_default_description() -> None:
     assert event.description == "experiments.new"
 
 
+def test_assistant_event_returns_text_payload_values() -> None:
+    """AssistantEvent normalizes optional text payload access."""
+    event = _ExperimentNew({"name": "baseline", "empty": "", "count": 1})
+
+    assert event.text_value("name") == "baseline"
+    assert event.text_value("empty", "fallback") == "fallback"
+    assert event.text_value("count") is None
+
+
 def test_nested_get_returns_nested_values() -> None:
     """nested_get returns a value from a nested dictionary path."""
     value = nested_get(

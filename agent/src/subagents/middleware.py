@@ -2,25 +2,24 @@
 
 from __future__ import annotations
 
-import json
 from collections.abc import Awaitable, Callable, Iterator, Mapping
 from contextlib import contextmanager
 from contextvars import ContextVar
-from typing import Any, TypeAlias, cast
+from typing import Any, cast
 
 from langchain.agents.middleware import AgentMiddleware, ModelRequest, ModelResponse
 from langchain.agents.middleware.types import ToolCallRequest
 from langchain.tools import ToolRuntime
-from langchain_core.messages import SystemMessage, ToolMessage
+from langchain_core.messages import ToolMessage
 from langchain_core.tools import BaseTool, tool
 from langgraph.types import Command
 from pydantic import BaseModel, Field
 
 from ..utilities import nested_get
+from ..utilities.middleware import append_system_text, tool_response_json
 from .events import ASSISTANT_THREAD_ID_METADATA_KEY, ASSISTANT_WORKSPACE_ROOT_METADATA_KEY
 from .service import SubagentService, SubagentThreadBusyError
 
-MessageContent: TypeAlias = str | dict[Any, Any]
 _RUNTIME_NOT_PROVIDED = cast(ToolRuntime, None)
 _ACTIVE_ASSISTANT_THREAD_ID: ContextVar[str | None] = ContextVar("active_assistant_thread_id", default=None)
 _ACTIVE_ASSISTANT_WORKSPACE_ROOT: ContextVar[str | None] = ContextVar("active_assistant_workspace_root", default=None)
@@ -81,7 +80,7 @@ class SubagentMiddleware(AgentMiddleware):
             context = _build_subagent_context(self._service)
             if not context:
                 return await handler(request)
-            system_message = _append_system_text(request.system_message, context)
+            system_message = append_system_text(request.system_message, context)
             return await handler(request.override(system_message=system_message))
         finally:
             _ACTIVE_ASSISTANT_THREAD_ID.reset(token)
@@ -126,23 +125,6 @@ a new session is started instead; include any necessary prior context in its
 prompt. Ordinary follow-ups are rejected while their thread is busy."""
 
 
-def _append_system_text(system_message: SystemMessage | None, text: str) -> SystemMessage:
-    """Append text to a model request system message."""
-    if system_message is None:
-        return SystemMessage(content=text)
-    if isinstance(system_message.content, str):
-        base_prompt = system_message.content.rstrip()
-        if not base_prompt:
-            return SystemMessage(content=text)
-        content: list[MessageContent] = [
-            {"type": "text", "text": base_prompt},
-            {"type": "text", "text": text},
-        ]
-        return SystemMessage(content=content)
-    content = [*system_message.content, {"type": "text", "text": text}]
-    return SystemMessage(content=content)
-
-
 def build_subagent_system_prompt(base_prompt: str, service: SubagentService) -> str:
     """Append subagent service guidance to an agent system prompt."""
     context = _build_subagent_context(service)
@@ -160,13 +142,13 @@ def _build_subagent_tools(service: SubagentService) -> list[BaseTool]:
     @tool("list_subagents")
     def list_subagents() -> str:
         """List configured subagents by name and backend type."""
-        return _to_json(service.list_subagents())
+        return tool_response_json(service.list_subagents())
 
     @tool("get_subagent_status")
     def get_subagent_status(subagent_name: str) -> str:
         """Return runtime status for a configured subagent."""
         status = service.subagent_status(subagent_name)
-        return _to_json(
+        return tool_response_json(
             {
                 "name": status.name,
                 "type": status.type,
@@ -197,7 +179,7 @@ def _build_subagent_tools(service: SubagentService) -> list[BaseTool]:
         payload["message"] = (
             "This subagent will run asynchronously and notify you when complete. Do not poll for subagent completion."
         )
-        return _to_json(payload)
+        return tool_response_json(payload)
 
     @tool("continue_subagent_job", args_schema=ContinueSubagentJobArgs)
     async def continue_subagent_job(run_id: str, prompt: str) -> str:
@@ -210,13 +192,13 @@ def _build_subagent_tools(service: SubagentService) -> list[BaseTool]:
         payload["message"] = (
             "This follow-up will run asynchronously and notify you when complete. Do not poll for subagent completion."
         )
-        return _to_json(payload)
+        return tool_response_json(payload)
 
     @tool("get_subagent_job")
     def get_subagent_job(run_id: str) -> str:
         """Return a persisted subagent job by run ID."""
         job = service.get_job(run_id)
-        return _to_json(job.model_dump(mode="json"))
+        return tool_response_json(job.model_dump(mode="json"))
 
     @tool("list_subagent_jobs")
     def list_subagent_jobs(alive_only: bool = False) -> str:
@@ -224,7 +206,7 @@ def _build_subagent_tools(service: SubagentService) -> list[BaseTool]:
         resumable = {
             str(subagent["name"]): subagent["resumable"] is True for subagent in service.list_subagents()
         }
-        return _to_json(
+        return tool_response_json(
             [
                 job.model_dump(mode="json") | {"resumable": resumable.get(job.subagent, False)}
                 for job in service.list_jobs(alive_only=alive_only)
@@ -239,7 +221,7 @@ def _build_subagent_tools(service: SubagentService) -> list[BaseTool]:
     ) -> str:
         """Stop a running subagent thread."""
         await service.stop_thread(subagent_name, thread_id, launch_metadata=_assistant_thread_metadata(runtime))
-        return _to_json({"stopped": True, "subagent": subagent_name, "thread_id": thread_id})
+        return tool_response_json({"stopped": True, "subagent": subagent_name, "thread_id": thread_id})
 
     return [
         list_subagents,
@@ -252,14 +234,9 @@ def _build_subagent_tools(service: SubagentService) -> list[BaseTool]:
     ]
 
 
-def _to_json(value: object) -> str:
-    """Serialize a tool response as stable JSON."""
-    return json.dumps(value, indent=2, sort_keys=True)
-
-
 def _thread_busy_response(exc: SubagentThreadBusyError) -> str:
     """Return a manager-facing response for a busy subagent thread."""
-    return _to_json(
+    return tool_response_json(
         {
             "scheduled": False,
             "error": str(exc),

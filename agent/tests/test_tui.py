@@ -9,7 +9,12 @@ from collections.abc import Callable
 from acp.schema import ToolCallProgress, ToolCallStart
 from rich.console import Console
 
-from inventory_lab_assistant.frontends.tui import _print_session_text, _prompt_turn, _tool_call_label
+from inventory_lab_assistant.frontends.tui import (
+    _capture_process_stderr,
+    _print_session_text,
+    _prompt_turn,
+    _tool_call_label,
+)
 
 
 class _FakeConnection:
@@ -29,6 +34,24 @@ class _FakeConnection:
         """Record cancellation and release the fake prompt."""
         self.cancelled_sessions.append(session_id)
         self.prompt_released.set()
+
+
+def test_capture_process_stderr_keeps_recent_diagnostics() -> None:
+    """ACP stderr capture remains bounded while preserving the failure tail."""
+
+    async def capture() -> list[str]:
+        reader = asyncio.StreamReader()
+        chunks: list[str] = []
+        reader.feed_data(b"x" * 17_000)
+        reader.feed_data(b"specific failure")
+        reader.feed_eof()
+        await _capture_process_stderr(reader, chunks)
+        return chunks
+
+    stderr = "".join(asyncio.run(capture()))
+
+    assert len(stderr) == 16_000
+    assert stderr.endswith("specific failure")
 
 
 def test_tool_call_label_includes_title_and_arguments() -> None:
