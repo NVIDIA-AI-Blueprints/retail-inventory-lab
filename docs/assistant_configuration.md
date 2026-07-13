@@ -1,0 +1,63 @@
+# Inventory Lab Assistant Configuration
+
+The assistant strictly validates `~/.inventory-lab-assistant/config.yaml`.
+Unknown fields and missing required fields are errors.
+
+```yaml
+model:
+  url: https://api.openai.com/v1
+  name: gpt-5
+  api_key_var: OPENAI_API_KEY
+  max_retries: 3
+  timeout: 120
+agent:
+  tool_call_limit:
+    run: 100
+    thread: 100
+  model_retry:
+    max_retries: 2
+    on_failure: continue
+    backoff_factor: 2.0
+    initial_delay: 1.0
+    max_delay: 60.0
+    jitter: true
+  summarization:
+    model: null
+    trigger_tokens: 750000
+    keep_messages: 15
+subagents:
+  max_concurrent: 4
+  developer_description: ACP-compatible coding agent for implementation, debugging, tests, and repository changes.
+  researcher_description: AIQ-backed research agent for gathering external context and producing research reports.
+  developer:
+    type: codex
+    model: gpt-5.4
+  researcher:
+    type: aiq
+    url: http://localhost:8000
+```
+
+## Field Reference
+
+- `model` (required): `url` and `name` are required. `api_key_var` is optional;
+  `max_retries` defaults to `3`; `timeout` defaults to `120` seconds.
+- `agent` (required): `tool_call_limit.run` and `.thread` default to `100`.
+  `model_retry` uses the defaults shown above and accepts `continue` or `error`.
+  `summarization.model` accepts the same fields as `model`; otherwise the main
+  model is used.
+- `subagents` (required): `developer` and `researcher` are required;
+  `max_concurrent` defaults to `4`; both descriptions are optional.
+- An `aiq` subagent requires `type: aiq` and `url`.
+- A custom ACP subagent requires `type: acp` and `command`. Optional fields are
+  `args: []`, `env: []`, `model: null`, `model_config_id: model`, and
+  `resumable: true`.
+- A `codex` or `claude-code` subagent may set only `type` and optional `model`.
+  Their command, arguments, environment, model option ID, and resumability are
+  fixed by the assistant.
+
+## Paths
+
+`AGENT_ROOT` defaults to `~/.inventory-lab-assistant`. Checkpoints are stored
+at `$AGENT_ROOT/checkpoints.db`, and terminal history at
+`$AGENT_ROOT/chat_history`. `AGENT_CONFIG` may select another configuration
+file, and `AGENT_ENV_FILE` may select another dotenv secrets file.

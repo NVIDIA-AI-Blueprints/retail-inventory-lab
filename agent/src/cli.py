@@ -1,54 +1,84 @@
-"""Command-line entry point for the inventory-lab policy discovery agent."""
+"""Command-line entry point for Inventory Lab Assistant.
+
+Keep this module focused on Click command definitions, argument parsing, terminal
+output formatting, and translating command input into calls on Application or
+service helpers. Runtime lifecycle, agent graph construction, frontend startup,
+and application behavior belong in core.py or the relevant service/frontend
+module.
+"""
 
 from __future__ import annotations
 
 import asyncio
+import os
+import signal
+import sys
 from collections.abc import Coroutine
 from dataclasses import dataclass
+from pathlib import Path
+from typing import TypeVar
 
 import click
 from dotenv import load_dotenv
 
-from . import config
-from .acp import serve_acp
-from .agent import build_agent_async
-from .checkpointer import (
+try:
+    from . import config
+except (FileNotFoundError, ValueError) as exc:
+    click.echo(f"Error: unable to load assistant configuration: {exc}", err=True)
+    raise SystemExit(1) from None
+
+from .assistant.checkpointer import (
     CheckpointSession,
     checkpoint_sessions,
-    copy_checkpoint_session,
     delete_checkpoint_session,
-    prune_checkpoint_sessions,
 )
-from .tui import run_chat
+from .core import Application
+from .frontends.tui import run_chat
+
+_T = TypeVar("_T")
 
 
 @dataclass(frozen=True)
 class _CliContext:
-    thread_id: str | None
+    application: Application
 
 
-def _run(coroutine: Coroutine[object, object, None]) -> None:
+def _run(coroutine: Coroutine[object, object, _T]) -> _T:
     """Run an async command and surface failures as Click exceptions."""
     try:
-        asyncio.run(coroutine)
+        return asyncio.run(coroutine)
     except KeyboardInterrupt as exc:
         raise click.Abort() from exc
     except Exception as exc:
-        raise click.ClickException(f"inventory-lab-agent error: {exc}") from exc
+        raise click.ClickException(f"inventory-lab-assistant error: {exc}") from exc
+
+
+def _root_context(ctx: click.Context) -> _CliContext:
+    """Return the initialized root CLI context."""
+    root_ctx = ctx.find_root().obj
+    if not isinstance(root_ctx, _CliContext):
+        raise click.ClickException("inventory-lab-assistant CLI context was not initialized.")
+    return root_ctx
 
 
 @click.group(
     context_settings={"help_option_names": ["-h", "--help"]},
     invoke_without_command=True,
 )
-@click.option("--thread-id", default=None, help="Resume or serve a specific LangGraph thread ID.")
 @click.pass_context
-def main(ctx: click.Context, thread_id: str | None) -> None:
-    """Bootstrap and run the inventory-lab policy discovery agent."""
+def main(ctx: click.Context) -> None:
+    """Bootstrap and run Inventory Lab Assistant."""
+    # Bootstrap application and register closer
     load_dotenv(config.ENV_FILE)
-    ctx.obj = _CliContext(thread_id=thread_id)
+    if os.environ.get(config.IGNORE_SIGINT_ENV_VAR):
+        signal.signal(signal.SIGINT, signal.SIG_IGN)
+    app = _run(Application.bootstrap())
+    ctx.obj = _CliContext(application=app)
+    ctx.call_on_close(lambda: asyncio.run(app.close()))
+
+    # run chat if there is nothing requested
     if ctx.invoked_subcommand is None:
-        _run(run_chat(thread_id=thread_id))
+        _run(run_chat())
 
 
 ## ACP SERVER BOOTSTRAP
@@ -56,18 +86,38 @@ def main(ctx: click.Context, thread_id: str | None) -> None:
 @click.pass_context
 def acp_command(ctx: click.Context) -> None:
     """Run the ACP server."""
-    cli_context = ctx.find_root().obj
-    if not isinstance(cli_context, _CliContext):
-        raise click.ClickException("inventory-lab-agent CLI context was not initialized.")
-    _run(_serve(thread_id=cli_context.thread_id))
+    root_ctx = _root_context(ctx)
+    _run(root_ctx.application.serve())
 
 
-async def _serve(thread_id: str | None) -> None:
-    """Run all agent services."""
-    agent = await build_agent_async()
-    await asyncio.gather(
-        serve_acp(agent, thread_id=thread_id),
+@main.command("exec")
+@click.argument("prompt_parts", nargs=-1)
+@click.option("--thread-id", "command_thread_id", default=None, help="Resume a specific LangGraph thread ID.")
+@click.pass_context
+def exec_command(ctx: click.Context, prompt_parts: tuple[str, ...], command_thread_id: str | None) -> None:
+    """Run one prompt against the assistant and print the response."""
+    root_ctx = _root_context(ctx)
+    prompt = _exec_prompt(prompt_parts)
+    if not prompt:
+        raise click.UsageError("Provide a prompt argument or pipe prompt text on stdin.")
+    response = _run(
+        root_ctx.application.exec(
+            prompt,
+            thread_id=command_thread_id,
+            cwd=Path.cwd(),
+        )
     )
+    if response:
+        click.echo(response)
+
+
+def _exec_prompt(prompt_parts: tuple[str, ...]) -> str:
+    """Return prompt text from CLI arguments or piped stdin."""
+    if prompt_parts:
+        return " ".join(prompt_parts).strip()
+    if not sys.stdin.isatty():
+        return sys.stdin.read().strip()
+    return ""
 
 
 ## SESSION MANAGEMENT
@@ -77,54 +127,12 @@ def session_group() -> None:
 
 
 @session_group.command("list")
-def session_list_command() -> None:
+@click.pass_context
+def session_list_command(ctx: click.Context) -> None:
     """List checkpointed chat sessions."""
-    _run(_list_sessions())
-
-
-@session_group.command("remove")
-@click.argument("thread_id")
-def session_remove_command(thread_id: str) -> None:
-    """Delete a checkpointed chat session."""
-    _run(_remove_session(thread_id))
-
-
-@session_group.command("fork")
-@click.argument("source_thread_id")
-@click.argument("target_thread_id", required=False)
-def session_fork_command(source_thread_id: str, target_thread_id: str | None) -> None:
-    """Copy a checkpointed chat session into a new thread."""
-    _run(_fork_session(source_thread_id, target_thread_id))
-
-
-@session_group.command("open")
-@click.argument("thread_id")
-def session_open_command(thread_id: str) -> None:
-    """Open an interactive chat for an existing session."""
-    _run(run_chat(thread_id=thread_id))
-
-
-@session_group.command("prune")
-@click.option(
-    "--keep",
-    default=20,
-    show_default=True,
-    type=click.IntRange(min=0),
-    help="Number of newest sessions to keep.",
-)
-@click.option("--yes", is_flag=True, help="Delete sessions instead of showing a dry run.")
-def session_prune_command(keep: int, yes: bool) -> None:
-    """Prune old checkpointed chat sessions."""
-    _run(_prune_sessions(keep=keep, delete=yes))
-
-
-session_group.add_command(session_list_command, "ls")
-session_group.add_command(session_remove_command, "rm")
-
-
-async def _list_sessions() -> None:
-    """Print checkpointed chat sessions."""
-    sessions = await checkpoint_sessions()
+    root_ctx = _root_context(ctx)
+    checkpointer = root_ctx.application.checkpointer
+    sessions = _run(checkpoint_sessions(checkpointer))
     if not sessions:
         click.echo("No sessions found.")
         return
@@ -132,33 +140,27 @@ async def _list_sessions() -> None:
     _print_sessions(sessions)
 
 
-async def _remove_session(thread_id: str) -> None:
+@session_group.command("remove")
+@click.argument("thread_id")
+@click.pass_context
+def session_remove_command(ctx: click.Context, thread_id: str) -> None:
     """Delete a checkpointed chat session."""
-    await delete_checkpoint_session(thread_id)
+    root_ctx = _root_context(ctx)
+    _run(delete_checkpoint_session(root_ctx.application.checkpointer, thread_id))
     click.echo(f"Deleted session {thread_id}.")
 
 
-async def _fork_session(source_thread_id: str, target_thread_id: str | None) -> None:
-    """Copy a checkpointed chat session into a new thread."""
-    copied_thread_id = await copy_checkpoint_session(source_thread_id, target_thread_id)
-    click.echo(f"Forked session {source_thread_id} to {copied_thread_id}.")
+@session_group.command("open")
+@click.argument("thread_id")
+@click.pass_context
+def session_open_command(ctx: click.Context, thread_id: str) -> None:
+    """Open an interactive chat for an existing session."""
+    _ = _root_context(ctx)
+    _run(run_chat(thread_id=thread_id))
 
 
-async def _prune_sessions(*, keep: int, delete: bool) -> None:
-    """Prune old checkpointed chat sessions."""
-    sessions = await checkpoint_sessions()
-    prune_sessions = sessions[keep:]
-    if not prune_sessions:
-        click.echo("No sessions to prune.")
-        return
-
-    if not delete:
-        click.echo(f"Would delete {len(prune_sessions)} session(s). Re-run with --yes to delete:")
-        _print_sessions(prune_sessions)
-        return
-
-    deleted_sessions = await prune_checkpoint_sessions(keep)
-    click.echo(f"Deleted {len(deleted_sessions)} session(s).")
+session_group.add_command(session_list_command, "ls")
+session_group.add_command(session_remove_command, "rm")
 
 
 def _print_sessions(sessions: list[CheckpointSession]) -> None:

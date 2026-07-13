@@ -1,0 +1,140 @@
+# AGENTS.md
+
+Guidance for coding agents working in `inventory-lab/`.
+
+`inventory-lab` is a Python 3.11-3.13 package that provides a multi-echelon,
+multi-SKU inventory simulator, a Gymnasium-compatible environment layer, and
+Monte Carlo evaluation utilities. It is meant to be used with training
+frameworks to create and evaluate novel inventory-control policies. TorchRL is
+the favored training-framework integration path in this repo.
+
+The simulator is the source of truth. Code in `src/sim/` owns state, demand,
+lead times, transition order, feasibility, costs, rewards, and KPIs.
+Environment adapters, policies, training loops, and examples should call into
+the simulator instead of duplicating simulator behavior.
+
+## Install From GitHub
+
+For package consumers, install directly from GitHub:
+
+```bash
+python -m pip install "inventory-lab @ git+https://github.com/NVIDIA-AI-Blueprints/retail-inventory-lab.git"
+```
+
+Install the TorchRL extra when using TorchRL training or evaluation paths:
+
+```bash
+python -m pip install "inventory-lab[torchrl] @ git+https://github.com/NVIDIA-AI-Blueprints/retail-inventory-lab.git"
+```
+
+## Skills For Library Consumers
+
+Users who install `inventory-lab` from GitHub and want an agent to build
+inventory-policy experiments should also install the portable skills in
+`../agent/src/skills/` into their agent harness's skill directory. Start with
+`inventory-policy-discovery`, which routes to the supporting Slurm, debugging,
+experiment-status, and sequential-decision skills as needed.
+
+Developers working inside this repository do not need to install these skills.
+They are consumer-facing helpers for agentic use of the Python library, not a
+required local-development dependency.
+
+## Local Development Commands
+
+Use `uv` from the repository root:
+
+```bash
+uv python install 3.11
+uv sync --directory inventory-lab --extra dev
+uv sync --directory inventory-lab --extra dev --extra torchrl
+uv run --directory inventory-lab python -c "import inventory_lab; print(inventory_lab.__version__)"
+```
+
+Run checks before finishing library code changes:
+
+```bash
+uv run --directory inventory-lab python -m ruff check src tests examples
+uv run --directory inventory-lab python -m mypy src
+uv run --directory inventory-lab python -m pytest
+```
+
+For testing strategy, validation tiers, and simulator acceptance guidance, read
+`tests/README.md`.
+
+Useful focused checks:
+
+```bash
+uv run --directory inventory-lab python -m pytest tests/unit -q
+uv run --directory inventory-lab python -m pytest tests/unit/test_vec_env.py -q
+uv run --directory inventory-lab python -m pytest --collect-only -q
+```
+
+Run examples from the repository root:
+
+```bash
+uv run --directory inventory-lab python examples/ss/evaluate.py \
+  --experiment configs/experiments/baseline_experiment.yaml \
+  --output-dir artifacts/ss_eval
+
+uv run --directory inventory-lab --extra torchrl python examples/mlp/train.py \
+  --experiment configs/experiments/baseline_experiment.yaml \
+  --output-dir runs/mlp_demo
+```
+
+GPU, multi-GPU, multi-node, performance, and live-service tests require the
+matching runtime and may be expensive. Do not run those broad checks unless the
+task calls for them or the environment clearly supports them.
+
+## `src/**` Layout
+
+- `src/` is the importable package root for the library project. Public
+  convenience exports live here, and shared package modules should stay under
+  this tree.
+- `src/config/` contains validated configuration models for experiments,
+  simulator settings, policies, costs, demand, lead times, training, tracking,
+  and runtime compute.
+- `src/sim/` contains the simulator core and should remain the source of truth
+  for inventory state, transitions, stochastic processes, feasibility, costs,
+  rewards, and KPIs.
+- `src/graph/` compiles network structure inputs into the graph representation
+  consumed by the simulator and environments.
+- `src/envs/` contains Gym/vector and TorchRL environment adapters. These
+  should stay thin and delegate simulator semantics to `sim/`.
+- `src/evaluation/` owns Monte Carlo evaluation, evaluation runners, manifests,
+  and report/artifact generation.
+- `src/training/` contains reusable training utilities such as networks,
+  normalization, and policy adapters.
+- `src/tracking/` provides TensorBoard, MLflow, TorchRL, and composite tracking
+  integrations.
+
+## `examples/**` Layout
+
+- `examples/` contains supported user-facing workflows. Keep these scripts
+  readable and copyable rather than hiding behavior behind a custom CLI.
+- `examples/ss/` is the config-defined heuristic `(s, S)` policy path. Use it
+  for quick Monte Carlo evaluation without neural-network training.
+- `examples/mlp/` is the TorchRL-native PPO training and evaluation path. It
+  keeps the actor, critic, rollout, loss, tracking, checkpoint, and inference
+  flow visible for users and agents to modify.
+- `examples/mlp/policy/` contains the example policy implementation and bundle
+  format for the MLP workflow. Move reusable library behavior into `src/` when
+  it becomes shared.
+
+## Working Rules
+
+- Keep simulator semantics in `src/sim/`; do not reimplement costs, rewards,
+  feasibility, transition order, demand, lead times, or KPI accumulation in
+  examples, adapters, or assistant code.
+- Keep workflows config-backed. Experiment YAML should own simulator scale,
+  devices, seeds, policy settings, PPO/runtime settings, and tracking backend
+  selection.
+- Keep hot-path rollout logic tensorized on the selected device. Avoid
+  `.cpu()`, `.numpy()`, `.tolist()`, and `.item()` inside per-step or
+  per-environment loops.
+- In distributed runs, rank 0 should own user-facing output, filesystem writes,
+  TensorBoard writes, and MLflow writes unless an existing helper says
+  otherwise.
+- Add or update tests when changing simulator semantics, config validation,
+  environment adapters, evaluation, tracking, training, or examples.
+- Update documentation when a public command, config shape, example workflow,
+  or library API changes.

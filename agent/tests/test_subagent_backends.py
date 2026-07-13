@@ -1,0 +1,448 @@
+"""Tests for configured subagent backend construction."""
+
+from __future__ import annotations
+
+import asyncio
+from types import SimpleNamespace
+
+import pytest
+from acp.exceptions import RequestError
+
+import inventory_lab_assistant.subagents.backends.acp as acp_backend_module
+from inventory_lab_assistant.config import (
+    ACPSubagentConfig,
+    AIQSubagentConfig,
+    ClaudeCodeSubagentConfig,
+    CodexSubagentConfig,
+)
+from inventory_lab_assistant.subagents import (
+    ACPSubagentBackend,
+    AIQSubagentBackend,
+    SubagentJob,
+    SubagentJobStatus,
+    SubagentOperationNotSupported,
+    SubagentReconciliationAction,
+    build_subagent_backend,
+    build_subagent_backends,
+)
+
+
+class _FakeAIQSubagentBackend(AIQSubagentBackend):
+    """AIQ backend with canned HTTP responses."""
+
+    def __init__(self, responses: list[dict[str, object]]) -> None:
+        super().__init__(
+            name="researcher",
+            config=AIQSubagentConfig(type="aiq", url="http://localhost:8000"),
+            description="Research agent",
+        )
+        self.responses = responses
+        self.requests: list[tuple[str, str]] = []
+
+    async def _request_json(
+        self,
+        method: str,
+        path: str,
+        *,
+        body: dict[str, object] | None = None,
+        headers: dict[str, str] | None = None,
+        timeout: int = 120,
+    ) -> dict[str, object]:
+        """Return the next canned response."""
+        self.requests.append((method, path))
+        return self.responses.pop(0)
+
+
+def test_build_subagent_backend_creates_aiq_backend() -> None:
+    """AIQ configs build AIQ backend objects."""
+    config = AIQSubagentConfig(type="aiq", url="http://localhost:8000")
+
+    backend = build_subagent_backend("researcher", config, "Research agent")
+
+    assert isinstance(backend, AIQSubagentBackend)
+    assert backend.name == "researcher"
+    assert backend.description == "Research agent"
+    assert backend.type == "aiq"
+    assert backend.resumable is False
+    assert backend.url == "http://localhost:8000"
+
+
+def test_build_subagent_backend_creates_acp_backend() -> None:
+    """ACP configs build ACP backend objects."""
+    config = ACPSubagentConfig(
+        type="acp",
+        command="npx",
+        args=["@zed-industries/codex-acp"],
+        env=["OPENAI_API_KEY"],
+        model="gpt-5.4",
+        model_config_id="codex_model",
+    )
+
+    backend = build_subagent_backend("developer", config, "Developer agent")
+
+    assert isinstance(backend, ACPSubagentBackend)
+    assert backend.name == "developer"
+    assert backend.description == "Developer agent"
+    assert backend.type == "acp"
+    assert backend.resumable is True
+    assert backend.command == "npx"
+    assert backend.args == ("@zed-industries/codex-acp",)
+    assert backend.env == ("OPENAI_API_KEY",)
+    assert backend.model == "gpt-5.4"
+    assert backend.model_config_id == "codex_model"
+
+
+def test_acp_backend_reconciliation_interrupts_resumable_running_turn() -> None:
+    """ACP reconciliation exposes continuation only with routing context."""
+    backend = ACPSubagentBackend(
+        name="developer",
+        config=ACPSubagentConfig(type="acp", command="agent", resumable=True),
+        description="Developer agent",
+    )
+    job = SubagentJob(
+        subagent="developer",
+        thread_id="thread-1",
+        status=SubagentJobStatus.RUNNING,
+        prompt="implement this",
+        launch_metadata={"assistant_thread_id": "assistant-1"},
+    )
+
+    outcome = asyncio.run(backend.reconcile(job))
+
+    assert outcome.action is SubagentReconciliationAction.INTERRUPT
+    assert "continued explicitly" in outcome.reason
+
+
+def test_acp_backend_reconciliation_only_redispatches_unsubmitted_prompt() -> None:
+    """ACP reconciliation redispatches only before submission begins."""
+    backend = ACPSubagentBackend(
+        name="developer",
+        config=ACPSubagentConfig(type="acp", command="agent"),
+        description="Developer agent",
+    )
+    job = SubagentJob(
+        subagent="developer",
+        thread_id="thread-1",
+        submission_started=False,
+        prompt="implement this",
+    )
+
+    outcome = asyncio.run(backend.reconcile(job))
+
+    assert outcome.action is SubagentReconciliationAction.REDISPATCH
+
+
+def test_build_subagent_backend_creates_codex_acp_backend() -> None:
+    """Codex presets build the shared ACP backend."""
+    backend = build_subagent_backend(
+        "developer",
+        CodexSubagentConfig(model="gpt-5.4"),
+        "Developer agent",
+    )
+
+    assert isinstance(backend, ACPSubagentBackend)
+    assert backend.type == "acp"
+    assert backend.resumable is True
+    assert backend.command == "npx"
+    assert backend.args == ("@zed-industries/codex-acp@0.16.0",)
+    assert backend.model == "gpt-5.4"
+
+
+def test_build_subagent_backend_creates_claude_code_acp_backend() -> None:
+    """Claude Code presets build the shared ACP backend."""
+    backend = build_subagent_backend(
+        "developer",
+        ClaudeCodeSubagentConfig(model="claude-opus-4-6"),
+        "Developer agent",
+    )
+
+    assert isinstance(backend, ACPSubagentBackend)
+    assert backend.type == "acp"
+    assert backend.command == "npx"
+    assert backend.args == ("@agentclientprotocol/claude-agent-acp",)
+    assert backend.model == "claude-opus-4-6"
+
+
+def test_build_subagent_backends_preserves_names() -> None:
+    """Subagent backend collections are keyed by config name."""
+    backends = build_subagent_backends(
+        {
+            "researcher": AIQSubagentConfig(type="aiq", url="http://localhost:8000"),
+            "developer": ACPSubagentConfig(type="acp", command="npx"),
+        },
+        {
+            "researcher": "Research agent",
+            "developer": "Developer agent",
+        },
+    )
+
+    assert set(backends) == {"developer", "researcher"}
+    assert isinstance(backends["researcher"], AIQSubagentBackend)
+    assert isinstance(backends["developer"], ACPSubagentBackend)
+    assert backends["researcher"].description == "Research agent"
+    assert backends["developer"].description == "Developer agent"
+
+
+def test_aiq_backend_implements_async_thread_contract() -> None:
+    """AIQ backends expose the shared async backend contract."""
+    backend = _FakeAIQSubagentBackend(
+        responses=[
+            {"choices": [{"message": {"content": "answer"}}]},
+        ]
+    )
+
+    thread_id = asyncio.run(backend.new())
+    with pytest.raises(SubagentOperationNotSupported, match="resume is not supported"):
+        asyncio.run(backend.resume("previous-thread"))
+    result = asyncio.run(backend.prompt(thread_id, "research this"))
+    status = backend.status()
+    job_status = asyncio.run(backend.job_status(thread_id))
+
+    assert thread_id.startswith("researcher-")
+    assert backend.resumable is False
+    assert result.thread_id == thread_id
+    assert result.state == "completed"
+    assert result.output == "answer"
+    assert status.name == "researcher"
+    assert status.type == "aiq"
+    assert status.state == "idle"
+    assert status.active_turn_reasoning == ()
+    assert job_status is SubagentJobStatus.DONE
+    asyncio.run(backend.stop(thread_id))
+
+
+def test_aiq_backend_polls_deep_research_job() -> None:
+    """AIQ deep research jobs poll status, state, and final report."""
+    backend = _FakeAIQSubagentBackend(
+        responses=[
+            {"choices": [{"message": {"content": "Job ID: 12345678-1234-1234-1234-123456789abc"}}]},
+            {"status": "completed"},
+            {"events": [{"type": "tool_call", "name": "search", "status": "completed"}]},
+            {"report": "final report"},
+        ]
+    )
+
+    result = asyncio.run(backend.prompt("thread-1", "research this"))
+
+    assert result.state == "completed"
+    assert result.output == "final report"
+    assert backend.requests == [
+        ("POST", "/chat"),
+        ("GET", "/v1/jobs/async/job/12345678-1234-1234-1234-123456789abc"),
+        ("GET", "/v1/jobs/async/job/12345678-1234-1234-1234-123456789abc/state"),
+        ("GET", "/v1/jobs/async/job/12345678-1234-1234-1234-123456789abc/report"),
+    ]
+
+
+def test_aiq_backend_stop_cancels_active_job() -> None:
+    """AIQ stop cancels the active async job for the thread."""
+    backend = _FakeAIQSubagentBackend(responses=[{"status": "cancelled"}])
+    backend._active_jobs["thread-1"] = "12345678-1234-1234-1234-123456789abc"
+
+    asyncio.run(backend.stop("thread-1"))
+
+    assert backend.requests == [
+        ("POST", "/v1/jobs/async/job/12345678-1234-1234-1234-123456789abc/cancel"),
+    ]
+
+
+def test_aiq_backend_maps_remote_job_status() -> None:
+    """AIQ job_status maps remote status strings to subagent job statuses."""
+    backend = _FakeAIQSubagentBackend(responses=[{"status": "running"}])
+    backend._active_jobs["thread-1"] = "12345678-1234-1234-1234-123456789abc"
+
+    status = asyncio.run(backend.job_status("thread-1"))
+
+    assert status is SubagentJobStatus.RUNNING
+    assert backend.requests == [
+        ("GET", "/v1/jobs/async/job/12345678-1234-1234-1234-123456789abc"),
+    ]
+
+
+def test_aiq_backend_recovers_remote_job_result() -> None:
+    """AIQ backends can fetch final output for a durable remote job id."""
+    backend = _FakeAIQSubagentBackend(
+        responses=[
+            {"status": "success"},
+            {"report": "final report"},
+        ]
+    )
+
+    result = asyncio.run(backend.remote_job_result("thread-1", "12345678-1234-1234-1234-123456789abc"))
+
+    assert result.thread_id == "thread-1"
+    assert result.state == "completed"
+    assert result.output == "final report"
+    assert backend.requests == [
+        ("GET", "/v1/jobs/async/job/12345678-1234-1234-1234-123456789abc"),
+        ("GET", "/v1/jobs/async/job/12345678-1234-1234-1234-123456789abc/report"),
+    ]
+
+
+def test_aiq_backend_reconciliation_restores_active_remote_job() -> None:
+    """AIQ reconciliation restores and monitors durable active work."""
+    backend = _FakeAIQSubagentBackend(responses=[{"status": "running"}])
+    job = SubagentJob(
+        subagent="researcher",
+        thread_id="thread-1",
+        remote_job_id="12345678-1234-1234-1234-123456789abc",
+        status=SubagentJobStatus.RUNNING,
+        prompt="research this",
+    )
+
+    outcome = asyncio.run(backend.reconcile(job))
+
+    assert outcome.action is SubagentReconciliationAction.MONITOR
+    assert outcome.backend_status == "RUNNING"
+    assert backend.active_remote_job_id("thread-1") == job.remote_job_id
+
+
+def test_aiq_backend_reconciliation_fails_ambiguous_submission() -> None:
+    """AIQ reconciliation never redispatches work without a remote job id."""
+    backend = _FakeAIQSubagentBackend(responses=[])
+    job = SubagentJob(
+        subagent="researcher",
+        thread_id="thread-1",
+        prompt="research this",
+    )
+
+    outcome = asyncio.run(backend.reconcile(job))
+
+    assert outcome.action is SubagentReconciliationAction.FAIL
+    assert "ambiguous" in outcome.reason
+
+
+def test_acp_backend_launches_through_mocked_process(monkeypatch: pytest.MonkeyPatch) -> None:
+    """ACP backends initialize and close their command-launched process."""
+
+    class FakeConnection:
+        """Minimal initialized ACP connection."""
+
+        initialized = False
+
+        async def initialize(self, **kwargs: object) -> None:
+            """Record ACP initialization."""
+            self.initialized = True
+
+        async def new_session(self, *, cwd: str) -> object:
+            """Return a synthetic ACP session."""
+            return SimpleNamespace(session_id="session-1")
+
+    class FakeProcessContext:
+        """Record process context entry and exit."""
+
+        def __init__(self) -> None:
+            self.connection = FakeConnection()
+            self.exited = False
+
+        async def __aenter__(self) -> tuple[FakeConnection, object]:
+            return self.connection, SimpleNamespace(stderr=None)
+
+        async def __aexit__(self, *args: object) -> None:
+            self.exited = True
+
+    process_context = FakeProcessContext()
+    monkeypatch.setattr(acp_backend_module, "spawn_agent_process", lambda *args, **kwargs: process_context)
+    backend = ACPSubagentBackend(
+        name="developer",
+        config=ACPSubagentConfig(type="acp", command="npx"),
+        description="Developer agent",
+    )
+
+    async def run_backend() -> None:
+        assert await backend.new() == "session-1"
+        assert process_context.connection.initialized
+        await backend.close()
+
+    asyncio.run(run_backend())
+
+    assert process_context.exited
+    assert backend._process_context is None
+    assert backend._conn is None
+
+
+def test_acp_backend_closes_process_when_initialization_fails(monkeypatch: pytest.MonkeyPatch) -> None:
+    """ACP backends clean up subprocesses that fail protocol initialization."""
+
+    class FailingConnection:
+        """ACP connection that fails initialization."""
+
+        async def initialize(self, **kwargs: object) -> None:
+            """Fail ACP initialization."""
+            raise RuntimeError("initialization failed")
+
+    class FakeProcessContext:
+        """Record process cleanup after failed initialization."""
+
+        exited = False
+
+        async def __aenter__(self) -> tuple[FailingConnection, object]:
+            return FailingConnection(), SimpleNamespace(stderr=None)
+
+        async def __aexit__(self, *args: object) -> None:
+            self.exited = True
+
+    process_context = FakeProcessContext()
+    monkeypatch.setattr(acp_backend_module, "spawn_agent_process", lambda *args, **kwargs: process_context)
+    backend = ACPSubagentBackend(
+        name="developer",
+        config=ACPSubagentConfig(type="acp", command="npx"),
+        description="Developer agent",
+    )
+
+    with pytest.raises(RuntimeError, match="initialization failed"):
+        asyncio.run(backend._ensure_connected())
+
+    assert process_context.exited
+    assert backend._process_context is None
+    assert backend._conn is None
+
+
+def test_acp_backend_request_error_includes_protocol_data_and_stderr() -> None:
+    """ACP request failures expose adapter diagnostics to the caller."""
+    backend = ACPSubagentBackend(
+        name="developer",
+        config=ACPSubagentConfig(type="acp", command="codex-acp"),
+        description="Developer agent",
+    )
+    backend._stderr_chunks.append("codex adapter failed to start a turn\n")
+
+    message = backend._request_error_message(
+        "prompt",
+        RequestError.internal_error({"cause": "model unavailable"}),
+    )
+
+    assert "ACP prompt failed: Internal error (code -32603)" in message
+    assert "'cause': 'model unavailable'" in message
+    assert "ACP subprocess stderr:\ncodex adapter failed to start a turn" in message
+
+
+def test_acp_backend_applies_configured_model() -> None:
+    """ACP backends apply the configured model option to a session."""
+
+    class FakeConnection:
+        """Record ACP configuration requests."""
+
+        def __init__(self) -> None:
+            self.requests: list[dict[str, str]] = []
+
+        async def set_config_option(self, **kwargs: str) -> object:
+            """Record one session configuration request."""
+            self.requests.append(kwargs)
+            return object()
+
+    backend = ACPSubagentBackend(
+        name="developer",
+        config=ACPSubagentConfig(
+            type="acp",
+            command="codex-acp",
+            model="gpt-5.4",
+            model_config_id="codex_model",
+        ),
+        description="Developer agent",
+    )
+    connection = FakeConnection()
+
+    asyncio.run(backend._configure_model(connection, "session-1"))  # type: ignore[arg-type]
+
+    assert connection.requests == [{"config_id": "codex_model", "session_id": "session-1", "value": "gpt-5.4"}]

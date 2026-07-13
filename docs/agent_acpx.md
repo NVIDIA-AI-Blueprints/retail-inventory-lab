@@ -1,30 +1,37 @@
-# Running The Agent With acpx
+# Running Inventory Lab Assistant With acpx
 
-The repository includes an ACP server entry point for the inventory-lab policy
-discovery agent. The checked-in `.acpxrc.json` points acpx at:
+The repository includes an ACP server entry point for Inventory Lab Assistant.
+The checked-in `.acpxrc.json` points acpx at:
 
 ```bash
-uv run --directory agent inventory-lab-agent acp
+uv run --directory agent inventory-lab-assistant acp
 ```
 
-## Configure The Agent
+## Configure The Assistant
 
-Create the agent config:
+Create the assistant config:
 
 ```bash
-mkdir -p ~/.inventory-lab-agent
-cat > ~/.inventory-lab-agent/config.yaml <<'YAML'
+mkdir -p ~/.inventory-lab-assistant
+cat > ~/.inventory-lab-assistant/config.yaml <<'YAML'
 model:
   url: "https://api.openai.com/v1"
   name: "gpt-5"
   api_key_var: "OPENAI_API_KEY"
+agent: {}
+subagents:
+  developer:
+    type: codex
+  researcher:
+    type: aiq
+    url: "http://localhost:8000"
 YAML
 ```
 
 Add secrets to the environment file loaded by the CLI:
 
 ```bash
-cat > ~/.inventory-lab-agent/.env <<'ENV'
+cat > ~/.inventory-lab-assistant/.env <<'ENV'
 OPENAI_API_KEY=...
 ENV
 ```
@@ -35,10 +42,10 @@ From the repository root:
 
 ```bash
 uv sync --directory agent
-acpx inventory-lab-agent "Reply with exactly: inventory-lab agent ready"
+acpx inventory-lab-assistant "Reply with exactly: inventory-lab assistant ready"
 ```
 
-Because `.acpxrc.json` sets `inventory-lab-agent` as the default agent, these are
+Because `.acpxrc.json` sets `inventory-lab-assistant` as the default agent, these are
 also equivalent from this repository:
 
 ```bash
@@ -56,19 +63,32 @@ acpx sessions new --name policy-work
 acpx status
 ```
 
-Use the inventory-lab CLI session commands when you want to manage the
-LangGraph checkpoint threads stored by the agent:
+Use the Inventory Lab Assistant CLI session commands when you want to manage the
+LangGraph checkpoint threads stored by the assistant:
 
 ```bash
-uv run --directory agent inventory-lab-agent session ls
-uv run --directory agent inventory-lab-agent session fork SOURCE_THREAD_ID
-uv run --directory agent inventory-lab-agent session prune --keep 20
-uv run --directory agent inventory-lab-agent session rm THREAD_ID
+uv run --directory agent inventory-lab-assistant session ls
+uv run --directory agent inventory-lab-assistant session open THREAD_ID
+uv run --directory agent inventory-lab-assistant session rm THREAD_ID
 ```
 
-To resume one of those LangGraph threads through the local chat client:
+To run a one-shot prompt against a saved LangGraph thread:
 
 ```bash
-uv run --directory agent inventory-lab-agent --thread-id THREAD_ID
+uv run --directory agent inventory-lab-assistant exec --thread-id THREAD_ID "Summarize this session."
 ```
 
+## Diagnostic ACP Server
+
+The standalone diagnostic ACP server logs client launch context and echo
+responses without bootstrapping the assistant application:
+
+```bash
+uv run --directory agent python scripts/diagnostic_acp.py
+```
+
+By default it writes JSON lines to:
+
+```text
+/tmp/inventory-lab-assistant-acp-diagnostic.log
+```

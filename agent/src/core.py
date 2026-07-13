@@ -1,0 +1,121 @@
+"""Core application runtime bootstrap."""
+
+from __future__ import annotations
+
+import asyncio
+from dataclasses import dataclass, field
+from os import PathLike
+from types import TracebackType
+from typing import TYPE_CHECKING
+
+from . import config
+from .assistant import AgentGraph, AssistantCheckpointer, build_agent_graph, build_checkpointer
+from .experiments import ExperimentService
+from .experiments.events import Stop as ExperimentsStop
+from .frontends.acp import serve_acp
+from .frontends.oneshot import execute_prompt
+from .subagents import SubagentService
+from .subagents.events import Stop as SubagentsStop
+from .utilities.eventbus import CheckpointerStopped, EventBus, Shutdown
+
+if TYPE_CHECKING:
+    from deepagents_acp.server import AgentSessionContext  # type: ignore[import-untyped]
+
+
+@dataclass(frozen=True)
+class Application:
+    """Shared assistant runtime services for one assistant process."""
+
+    event_bus: EventBus
+    checkpointer: AssistantCheckpointer
+    subagent_service: SubagentService
+    experiment_service: ExperimentService
+    _closed: bool = field(default=False, init=False, repr=False)
+
+    @classmethod
+    async def bootstrap(cls) -> Application:
+        """Create an application runtime from configuration in an async context."""
+        event_bus = EventBus()
+        subagent_service = SubagentService.from_config(config.CONFIG.subagents, event_bus=event_bus)
+        experiment_service = ExperimentService.from_config(event_bus=event_bus)
+        checkpointer = await build_checkpointer(event_bus)
+        return cls(
+            event_bus=event_bus,
+            checkpointer=checkpointer,
+            subagent_service=subagent_service,
+            experiment_service=experiment_service,
+        )
+
+    async def start(self) -> None:
+        """Start application services in the current event loop."""
+        await asyncio.gather(
+            self.subagent_service.start(),
+            self.experiment_service.start(),
+        )
+
+    async def close(self) -> None:
+        """Publish application shutdown and wait for subscribers to close."""
+        if self._closed:
+            return
+        object.__setattr__(self, "_closed", True)
+
+        subagent_stopped = self.event_bus.wait_for(SubagentsStop)
+        experiment_stopped = self.event_bus.wait_for(ExperimentsStop)
+        checkpointer_stopped = self.event_bus.wait_for(CheckpointerStopped)
+        Shutdown().publish(self.event_bus)
+        await asyncio.gather(subagent_stopped, experiment_stopped, checkpointer_stopped)
+
+    def agent_factory(
+        self,
+        context: AgentSessionContext | None = None,
+        *,
+        cwd: str | PathLike[str] | None = None,
+    ) -> AgentGraph:
+        """Build an agent graph for an ACP session context or explicit cwd."""
+        workspace_cwd = cwd
+        if workspace_cwd is None and context is not None:
+            workspace_cwd = context.cwd
+        if workspace_cwd is None:
+            raise ValueError("agent_factory requires either a context or a cwd.")
+        return build_agent_graph(
+            self.checkpointer,
+            cwd=str(workspace_cwd),
+            subagent_service=self.subagent_service,
+            experiment_service=self.experiment_service,
+        )
+
+    async def serve(self) -> None:
+        """Run long-lived application frontends and services."""
+        await asyncio.gather(
+            serve_acp(
+                agent=self.agent_factory,
+                event_bus=self.event_bus,
+                startup=self.start,
+                interrupted_jobs=self.subagent_service.list_interrupted,
+            ),
+        )
+
+    async def exec(
+        self,
+        prompt: str,
+        thread_id: str | None = None,
+        *,
+        cwd: str | PathLike[str] | None = None,
+    ) -> str:
+        """Run one assistant prompt and return the final assistant message."""
+        await self.start()
+        graph = self.agent_factory(cwd=cwd)
+        return await execute_prompt(graph, prompt, thread_id=thread_id)
+
+    async def __aenter__(self) -> Application:
+        """Enter the application async context."""
+        return self
+
+    async def __aexit__(
+        self,
+        exc_type: type[BaseException] | None,
+        exc: BaseException | None,
+        tb: TracebackType | None,
+    ) -> None:
+        """Close the application when leaving the async context."""
+        await self.close()

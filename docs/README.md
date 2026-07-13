@@ -21,13 +21,22 @@ shared responsibility model.
 
 ## Policy Discovery And Training
 
-- [Inventory policy training rules](../skills/inventory-policy-discovery/references/training-rules.md) -
+- [`inventory_lab_assistant_architecture.md`](inventory_lab_assistant_architecture.md) -
+  system architecture for Inventory Lab Assistant frontends, manager loop,
+  services, registries, and external subagents.
+- [`agent_experiment_process.md`](agent_experiment_process.md) - lifecycle,
+  state transitions, jobs, artifacts, and report expectations for agent-run
+  experiments.
+- [Self-evolving assistant skill](../agent/src/skills/self-evolving-assistant/SKILL.md) -
+  rules for turning durable experiment, workflow, and user-feedback lessons into
+  reusable assistant skills.
+- [Inventory policy training rules](../agent/src/skills/inventory-policy-discovery/references/training-rules.md) -
   agent-facing rules for RL integration, observation/action design, PPO scope,
   logging, reproducibility, and training.
-- [`agent_acpx.md`](agent_acpx.md) - running the built-in policy discovery
-  agent through acpx and the Agent Client Protocol.
+- [`agent_acpx.md`](agent_acpx.md) - running Inventory Lab Assistant through
+  acpx and the Agent Client Protocol.
 - [`agent_vscode.md`](agent_vscode.md) - running and debugging the built-in
-  policy discovery agent from VS Code.
+  Inventory Lab Assistant from VS Code.
 
 ## Testing
 

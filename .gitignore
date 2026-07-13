@@ -9,6 +9,8 @@ build/
 .eggs/
 *.so
 .env
+*.env
+!.env.example
 output_dir/
 
 # Virtual environments
@@ -77,6 +79,7 @@ htmlcov/
 
 # Local evaluation / experiment artifacts
 artifacts/
+research/
 
 # Compiled graphs (generated artifacts)
 compiled_graphs/

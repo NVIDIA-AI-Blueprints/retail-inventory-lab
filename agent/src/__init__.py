@@ -1,1 +1,1 @@
-"""Agent package for inventory-lab policy discovery."""
+"""Agent package for Inventory Lab Assistant."""

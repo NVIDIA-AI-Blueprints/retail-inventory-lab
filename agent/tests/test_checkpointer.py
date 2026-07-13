@@ -10,7 +10,8 @@ from langchain_core.messages import HumanMessage
 from langgraph.checkpoint.base import empty_checkpoint
 from langgraph.checkpoint.sqlite.aio import AsyncSqliteSaver
 
-from inventory_lab_agent import checkpointer
+from inventory_lab_assistant.assistant import checkpointer
+from inventory_lab_assistant.utilities.eventbus import CheckpointerStopped, EventBus, Shutdown
 
 
 def test_message_role_supports_mapping_and_human_message() -> None:
@@ -54,33 +55,44 @@ def test_truncate_normalizes_whitespace() -> None:
 
 
 def test_checkpoint_session_lifecycle(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    """Checkpoint sessions can be listed, copied, pruned, and deleted."""
+    """Checkpoint sessions can be listed and deleted."""
     monkeypatch.setattr(checkpointer.config, "CHECKPOINTS_DB", tmp_path / "checkpoints.db")
 
     async def scenario() -> None:
-        saver = await checkpointer.build_checkpointer()
+        saver = await checkpointer.build_checkpointer(EventBus())
         try:
             await _write_checkpoint(saver, "older", "00000000-0000-4000-8000-000000000001", "older request")
             await _write_checkpoint(saver, "newer", "00000000-0000-4000-8000-000000000002", "newer request")
+
+            sessions = await checkpointer.checkpoint_sessions(saver)
+            assert [session.thread_id for session in sessions] == ["newer", "older"]
+            assert sessions[0].first_request == "newer request"
+
+            await checkpointer.delete_checkpoint_session(saver, "older")
+            remaining = await checkpointer.checkpoint_sessions(saver)
+            assert [session.thread_id for session in remaining] == ["newer"]
+            await checkpointer.delete_checkpoint_session(saver, "newer")
+            assert await checkpointer.checkpoint_sessions(saver) == []
         finally:
             await saver.conn.close()
 
-        sessions = await checkpointer.checkpoint_sessions()
-        assert [session.thread_id for session in sessions] == ["newer", "older"]
-        assert sessions[0].first_request == "newer request"
+    asyncio.run(scenario())
 
-        copied_thread_id = await checkpointer.copy_checkpoint_session("older", "copy")
-        assert copied_thread_id == "copy"
-        sessions = await checkpointer.checkpoint_sessions()
-        assert {session.thread_id for session in sessions} == {"older", "newer", "copy"}
 
-        deleted = await checkpointer.prune_checkpoint_sessions(1)
-        assert len(deleted) == 2
-        remaining = await checkpointer.checkpoint_sessions()
-        assert len(remaining) == 1
+def test_checkpointer_closes_on_shutdown_event(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """AssistantCheckpointer closes its SQLite connection on core shutdown."""
+    monkeypatch.setattr(checkpointer.config, "CHECKPOINTS_DB", tmp_path / "checkpoints.db")
 
-        await checkpointer.delete_checkpoint_session(remaining[0].thread_id)
-        assert await checkpointer.checkpoint_sessions() == []
+    async def scenario() -> None:
+        event_bus = EventBus()
+        saver = await checkpointer.build_checkpointer(event_bus)
+        stopped = event_bus.wait_for(CheckpointerStopped)
+
+        Shutdown().publish(event_bus)
+        await stopped
+
+        with pytest.raises(ValueError, match="no active connection"):
+            await saver.conn.execute("select 1")
 
     asyncio.run(scenario())
 
