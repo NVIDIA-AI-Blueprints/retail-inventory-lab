@@ -11,7 +11,7 @@ from acp.schema import AgentCapabilities, InitializeResponse
 
 from eventbus_test_utils import wait_for_callbacks
 from inventory_lab_assistant.frontends import acp
-from inventory_lab_assistant.subagents.events import JobEnd, JobQueue, JobStart, JobStop
+from inventory_lab_assistant.subagents.events import JobEnd, JobScheduled, JobStart, JobStop
 from inventory_lab_assistant.subagents.models import SubagentJob, SubagentJobStatus
 from inventory_lab_assistant.utilities.eventbus import EventBus
 
@@ -201,7 +201,7 @@ def test_thread_agent_server_routes_subagent_job_end_events_to_session() -> None
                     "status": "DONE",
                     "thread_id": "subagent-thread-1",
                     "launch_metadata": {"assistant_thread_id": "assistant-thread-1"},
-                    "report_path": "research/report.md",
+                    "response_path": "research/report.md",
                 },
             )
         )
@@ -214,7 +214,7 @@ def test_thread_agent_server_routes_subagent_job_end_events_to_session() -> None
         assert update.session_update == "agent_message_chunk"
         assert (
             update.content.text
-            == "developer subagent job finished (run-1) with status DONE. Report: research/report.md."
+            == "developer subagent job finished (run-1) with status DONE. Response: research/report.md."
         )
         follow_up_session_id, follow_up_prompt = follow_ups[0]
         follow_up_lines = follow_up_prompt.splitlines()
@@ -225,7 +225,7 @@ def test_thread_agent_server_routes_subagent_job_end_events_to_session() -> None
         assert "run_id: run-1" in follow_up_lines
         assert "subagent: developer" in follow_up_lines
         assert "status: DONE" in follow_up_lines
-        assert "report: research/report.md" in follow_up_lines
+        assert "response: research/report.md" in follow_up_lines
         assert follow_up_lines[-1] == (
             "Retrieve the job with get_subagent_job, evaluate the result, update the plan or continue the next step."
         )
@@ -388,7 +388,7 @@ def test_subagent_events_describe_lifecycle_updates() -> None:
         "thread_id": "subagent-thread-1",
     }
 
-    assert JobQueue(base_payload).description == "researcher subagent job queued (run-1)."
+    assert JobScheduled(base_payload).description == "researcher subagent job scheduled (run-1)."
     assert JobStart(base_payload).description == "researcher subagent job started (run-1)."
     assert JobEnd(base_payload).description == "researcher subagent job finished (run-1) with status DONE."
     assert JobStop(base_payload).description == "researcher subagent job stopped for thread subagent-thread-1."
@@ -510,7 +510,7 @@ def test_thread_agent_server_ignores_non_terminal_subagent_events() -> None:
         server._session_cwds["assistant-thread-1"] = "/workspace"
 
         event_bus.publish(
-            JobQueue(
+            JobScheduled(
                 {
                     "run_id": "run-1",
                     "subagent": "developer",

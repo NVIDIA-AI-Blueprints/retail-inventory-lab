@@ -36,7 +36,7 @@ finished_at: {finished_at}
 run_id: {run_id}
 subagent: {subagent}
 status: {status}
-{report_line}
+{response_line}
 Retrieve the job with get_subagent_job, evaluate the result, update the plan or continue the next step."""
 
 INTERRUPTED_JOBS_PROMPT_TEMPLATE = (
@@ -55,14 +55,14 @@ def subagent_finished_prompt(event: JobEnd, now: datetime | None = None) -> str:
     subagent = _event_text_value(event, "subagent") or "subagent"
     status = _event_text_value(event, "status") or "UNKNOWN"
     finished_at = (now or datetime.now(UTC)).isoformat(timespec="seconds")
-    report_path = event.report_path
-    report_line = f"report: {report_path}" if report_path else ""
+    response_path = event.response_path
+    response_line = f"response: {response_path}" if response_path else ""
     return SUBAGENT_FINISHED_PROMPT_TEMPLATE.format(
         finished_at=finished_at,
         run_id=run_id,
         subagent=subagent,
         status=status,
-        report_line=report_line,
+        response_line=response_line,
     )
 
 

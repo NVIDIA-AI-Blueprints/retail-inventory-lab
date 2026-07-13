@@ -290,15 +290,14 @@ def test_subagent_registry_persists_records(tmp_path: Path) -> None:
         backend_type="acp",
         task="implement the plan",
         launch_metadata={"experiment_id": "exp-1"},
-        now=100,
     )
 
     assert job.status is SubagentJobStatus.PENDING
 
-    running_job = registry.mark_running(job.run_id, thread_id="thread-1", now=101)
+    running_job = registry.mark_running(job.run_id, thread_id="thread-1")
     assert running_job.status is SubagentJobStatus.RUNNING
 
-    registry.mark_finished(job.run_id, state="completed", result="done", now=102)
+    registry.mark_finished(job.run_id, state="completed", result="done")
     restored = SubagentRegistry(tmp_path / "subagent-jobs.json").get(job.run_id)
 
     assert restored is not None
@@ -310,7 +309,7 @@ def test_subagent_registry_persists_records(tmp_path: Path) -> None:
     assert restored.subagent == "developer"
     assert restored.launch_metadata == {"experiment_id": "exp-1"}
 
-    remote_job = registry.set_remote_job_id(job.run_id, "remote-1", now=103)
+    remote_job = registry.set_remote_job_id(job.run_id, "remote-1")
     assert remote_job.remote_job_id == "remote-1"
     assert SubagentRegistry(tmp_path / "subagent-jobs.json")[job.run_id].remote_job_id == "remote-1"
 
@@ -326,10 +325,10 @@ def test_subagent_registry_supports_run_id_indexing(tmp_path: Path) -> None:
 
 
 def test_subagent_registry_lists_records_in_stable_order(tmp_path: Path) -> None:
-    """Registry listing is stable by creation time and id."""
+    """Registry listing is stable by run ID."""
     registry = SubagentRegistry(tmp_path / "jobs")
-    second = registry.create(subagent_name="researcher", backend_type="aiq", task="two", now=2)
-    first = registry.create(subagent_name="developer", backend_type="acp", task="one", now=1)
+    second = registry.create(subagent_name="researcher", backend_type="aiq", task="two")
+    first = registry.create(subagent_name="developer", backend_type="acp", task="one")
 
     assert sorted(record.run_id for record in registry.list_all()) == sorted([first.run_id, second.run_id])
     assert registry.list_for_subagent("developer") == [first]
@@ -496,9 +495,13 @@ def test_subagent_service_caches_configured_response(tmp_path: Path) -> None:
         finished_job = service.get_job(job.run_id)
 
         assert finished_job.status is SubagentJobStatus.DONE
-        assert finished_job.report_path is not None
-        assert finished_job.report_path.startswith("research/cool-report-cactus-juice-research")
-        assert (workspace / finished_job.report_path).read_text(encoding="utf-8") == "done"
+        assert finished_job.response_path is not None
+        assert finished_job.response_path.startswith("research/cool-report-cactus-juice-research")
+        assert (workspace / finished_job.response_path).read_text(encoding="utf-8") == "done"
+        assert finished_job.response == (
+            "Subagent has finished. You asked: Cool Report: cactus juice research. "
+            f"The results can be found at {finished_job.response_path}."
+        )
 
     asyncio.run(run_dispatch())
 
@@ -521,7 +524,7 @@ def test_subagent_service_publishes_lifecycle_events(tmp_path: Path) -> None:
         await _wait_for_job(service, job.run_id)
         await wait_for_callbacks(event_bus)
 
-        assert [event.topic for event in events] == ["subagents.job-queue", "subagents.job-end"]
+        assert [event.topic for event in events] == ["subagents.job-scheduled", "subagents.job-end"]
         assert [event.payload["run_id"] for event in events] == [job.run_id, job.run_id]
         assert [event.payload["launch_metadata"] for event in events] == [launch_metadata, launch_metadata]
 
@@ -688,7 +691,7 @@ def test_subagent_service_interrupts_running_acp_jobs_on_restart(tmp_path: Path)
         stats = await service.reconcile()
 
         assert registry[job.run_id].status is SubagentJobStatus.INTERRUPTED
-        assert stats["interrupted"] == 1
+        assert stats["interrupt"] == 1
         assert backend.remote_status_requests == []
         assert service.list_interrupted("assistant-thread-1") == [registry[job.run_id]]
         assert service.list_interrupted("other-thread") == []
@@ -713,7 +716,7 @@ def test_subagent_service_cancels_unroutable_running_acp_jobs_on_restart(tmp_pat
         stats = await service.reconcile()
 
         assert registry[job.run_id].status is SubagentJobStatus.CANCELLED
-        assert stats["cancelled"] == 1
+        assert stats["cancel"] == 1
 
     asyncio.run(run_reconcile())
 

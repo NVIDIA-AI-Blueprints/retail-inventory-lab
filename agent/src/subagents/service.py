@@ -15,7 +15,7 @@ from .backends import (
 )
 from .events import (
     ASSISTANT_THREAD_ID_METADATA_KEY,
-    JobQueue,
+    JobScheduled,
     JobStop,
     Stop,
 )
@@ -199,7 +199,7 @@ class SubagentService(AssistantService):
                 parent_run_id=parent_run_id,
             )
         if self._event_bus is not None:
-            JobQueue(job_event_payload(job)).publish(self._event_bus)
+            JobScheduled(job_event_payload(job)).publish(self._event_bus)
 
         self._task_manager.schedule(job.run_id, self._runner.run_job(job.run_id, backend, active_thread_id, task))
         return self._registry[job.run_id]

@@ -14,7 +14,7 @@ from .models import TERMINAL_SUBAGENT_JOB_STATUSES, SubagentJob, SubagentJobStat
 from .registry import SubagentRegistry
 
 _JOB_STATUS_POLL_INTERVAL_SECONDS = 1.0
-_REPORT_SLUG_LENGTH = 64
+_RESPONSE_SLUG_LENGTH = 64
 
 
 class SubagentJobRunner:
@@ -100,7 +100,7 @@ class SubagentJobRunner:
             return
         if self._publish_existing_job_end(run_id):
             return
-        await self.finish_job(run_id, backend, turn_result)
+        self.finish_job(run_id, backend, turn_result)
 
     def _publish_existing_job_end(self, run_id: str) -> bool:
         """Publish a terminal job event if another process already persisted the result."""
@@ -110,7 +110,7 @@ class SubagentJobRunner:
         self.publish_job_end(job)
         return True
 
-    async def finish_job(
+    def finish_job(
         self,
         run_id: str,
         backend: SubagentBackend,
@@ -120,20 +120,25 @@ class SubagentJobRunner:
         # Finishing is idempotent because normal execution and recovery can converge here.
         if self.registry[run_id].status in TERMINAL_SUBAGENT_JOB_STATUSES:
             return
-        report_path = None
+        result = turn_result.output
+        response_path = None
         cache_path = backend.response_cache
         # Cache configured responses, but do not fail a completed job if the write fails.
         if cache_path is not None and turn_result.state == "completed" and turn_result.output.strip():
             job = self.registry[run_id]
             workspace_root = _workspace_root(job.launch_metadata)
-            report_file = _report_path(workspace_root, cache_path, job)
+            response_file = _response_path(workspace_root, cache_path, job)
             try:
-                report_file.parent.mkdir(parents=True, exist_ok=True)
-                report_file.write_text(turn_result.output, encoding="utf-8")
-                report_path = (
-                    report_file.relative_to(workspace_root).as_posix()
-                    if report_file.is_relative_to(workspace_root)
-                    else report_file.as_posix()
+                response_file.parent.mkdir(parents=True, exist_ok=True)
+                response_file.write_text(turn_result.output, encoding="utf-8")
+                response_path = (
+                    response_file.relative_to(workspace_root).as_posix()
+                    if response_file.is_relative_to(workspace_root)
+                    else response_file.as_posix()
+                )
+                result = (
+                    f"Subagent has finished. You asked: {job.prompt[:1000]}. "
+                    f"The results can be found at {response_path}."
                 )
             except OSError:
                 pass
@@ -141,8 +146,8 @@ class SubagentJobRunner:
         job = self.registry.mark_finished(
             run_id,
             state=turn_result.state,
-            result=turn_result.output,
-            report_path=report_path,
+            result=result,
+            response_path=response_path,
         )
         self.publish_job_end(job)
 
@@ -168,7 +173,7 @@ def job_event_payload(job: SubagentJob) -> dict[str, object]:
         "parent_run_id": job.parent_run_id,
         "resolution_run_id": job.resolution_run_id,
         "remote_job_id": job.remote_job_id,
-        "report_path": job.report_path,
+        "response_path": job.response_path,
     }
 
 
@@ -195,14 +200,14 @@ def _workspace_root(launch_metadata: dict[str, object]) -> Path:
     return workspace_root.resolve()
 
 
-def _report_path(workspace_root: Path, cache_path: Path, job: SubagentJob) -> Path:
-    """Return a deterministic report path for a completed subagent job."""
+def _response_path(workspace_root: Path, cache_path: Path, job: SubagentJob) -> Path:
+    """Return a deterministic cache path for a completed subagent response."""
     cache_root = cache_path if cache_path.is_absolute() else workspace_root / cache_path
-    return cache_root / f"{_report_slug(job)}-{job.run_id.removeprefix('subagent-run-')[:8]}.md"
+    return cache_root / f"{_response_slug(job)}-{job.run_id.removeprefix('subagent-run-')[:8]}.md"
 
 
-def _report_slug(job: SubagentJob) -> str:
-    """Return a filesystem-safe slug for a subagent report."""
+def _response_slug(job: SubagentJob) -> str:
+    """Return a filesystem-safe slug for a subagent response."""
     words = re.findall(r"[a-z0-9]+", job.prompt.lower())
-    slug = "-".join(words)[:_REPORT_SLUG_LENGTH].strip("-")
+    slug = "-".join(words)[:_RESPONSE_SLUG_LENGTH].strip("-")
     return slug or job.subagent

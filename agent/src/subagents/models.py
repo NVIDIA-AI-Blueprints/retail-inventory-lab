@@ -43,4 +43,4 @@ class SubagentJob(BaseModel):
     parent_run_id: str | None = Field(default=None, min_length=1)
     resolution_run_id: str | None = Field(default=None, min_length=1)
     remote_job_id: str | None = Field(default=None, min_length=1)
-    report_path: str | None = Field(default=None, min_length=1)
+    response_path: str | None = Field(default=None, min_length=1)

@@ -25,7 +25,6 @@ class SubagentRegistry:
         thread_id: str | None = None,
         launch_metadata: dict[str, object] | None = None,
         parent_run_id: str | None = None,
-        now: float | None = None,
     ) -> SubagentJob:
         """Create and persist a pending subagent job."""
         job = SubagentJob(
@@ -51,7 +50,7 @@ class SubagentRegistry:
             raise KeyError(run_id)
         return job
 
-    def save(self, job: SubagentJob, *, now: float | None = None) -> None:
+    def save(self, job: SubagentJob) -> None:
         """Persist a subagent job."""
         self._records[job.run_id] = job.model_dump(mode="json")
 
@@ -60,7 +59,6 @@ class SubagentRegistry:
         run_id: str,
         *,
         thread_id: str,
-        now: float | None = None,
     ) -> SubagentJob:
         """Mark a job as running."""
         job = self[run_id]
@@ -69,7 +67,7 @@ class SubagentRegistry:
         self.save(job)
         return job
 
-    def set_remote_job_id(self, run_id: str, remote_job_id: str, *, now: float | None = None) -> SubagentJob:
+    def set_remote_job_id(self, run_id: str, remote_job_id: str) -> SubagentJob:
         """Persist the backend-specific remote job id for a subagent job."""
         job = self[run_id]
         job.remote_job_id = remote_job_id
@@ -89,14 +87,13 @@ class SubagentRegistry:
         *,
         state: SubagentTurnState,
         result: str,
-        report_path: str | None = None,
-        now: float | None = None,
+        response_path: str | None = None,
     ) -> SubagentJob:
         """Mark a job as finished from a backend turn result."""
         job = self[run_id]
         job.status = _job_status_from_turn_state(state)
         job.response = result
-        job.report_path = report_path
+        job.response_path = response_path
         self.save(job)
         return job
 
@@ -105,7 +102,6 @@ class SubagentRegistry:
         run_id: str,
         *,
         error: str,
-        now: float | None = None,
     ) -> SubagentJob:
         """Mark a job as failed."""
         job = self[run_id]
@@ -119,7 +115,6 @@ class SubagentRegistry:
         run_id: str,
         *,
         reason: str,
-        now: float | None = None,
     ) -> SubagentJob:
         """Mark a job as interrupted by loss of its local backend process."""
         job = self[run_id]
@@ -128,7 +123,7 @@ class SubagentRegistry:
         self.save(job)
         return job
 
-    def mark_continued(self, run_id: str, *, resolution_run_id: str, now: float | None = None) -> SubagentJob:
+    def mark_continued(self, run_id: str, *, resolution_run_id: str) -> SubagentJob:
         """Link an interrupted job to the follow-up run that continues it."""
         job = self[run_id]
         job.resolution_run_id = resolution_run_id
@@ -140,7 +135,6 @@ class SubagentRegistry:
         run_id: str,
         *,
         reason: str,
-        now: float | None = None,
     ) -> SubagentJob:
         """Mark a job as cancelled."""
         job = self[run_id]

@@ -23,9 +23,7 @@ class SubagentServiceReconciler:
     async def reconcile(self) -> dict[str, int]:
         """Reconcile every persisted job that still needs runtime ownership."""
         stats = {action.value.lower(): 0 for action in SubagentReconciliationAction}
-        stats.update(
-            {"reconciled": 0, "scheduled": 0, "unrecoverable": 0, "failed": 0, "interrupted": 0, "cancelled": 0}
-        )
+        stats.update({"reconciled": 0, "scheduled": 0, "unrecoverable": 0})
 
         # Only jobs without active runtime ownership need recovery.
         for job in self.registry.list_alive():
@@ -46,7 +44,6 @@ class SubagentServiceReconciler:
             except Exception as exc:
                 reason = f"backend reconciliation failed: {exc}"
                 self.runner.publish_job_end(self.registry.mark_failed(job.run_id, error=reason))
-                stats["failed"] += 1
                 stats["fail"] += 1
                 continue
 
@@ -58,12 +55,6 @@ class SubagentServiceReconciler:
             stats["reconciled"] += 1
             if outcome.action in {SubagentReconciliationAction.MONITOR, SubagentReconciliationAction.REDISPATCH}:
                 stats["scheduled"] += 1
-            if outcome.action is SubagentReconciliationAction.INTERRUPT:
-                stats["interrupted"] += 1
-            elif outcome.action is SubagentReconciliationAction.CANCEL:
-                stats["cancelled"] += 1
-            elif outcome.action is SubagentReconciliationAction.FAIL:
-                stats["failed"] += 1
         return stats
 
     async def _apply_outcome(
@@ -81,7 +72,7 @@ class SubagentServiceReconciler:
             case SubagentReconciliationAction.FAIL:
                 self._apply_fail(job, outcome)
             case SubagentReconciliationAction.COMPLETE:
-                await self._apply_complete(job, backend, outcome)
+                self._apply_complete(job, backend, outcome)
             case SubagentReconciliationAction.REDISPATCH:
                 await self._apply_redispatch(job, backend, outcome)
             case SubagentReconciliationAction.MONITOR:
@@ -96,7 +87,7 @@ class SubagentServiceReconciler:
     def _apply_fail(self, job: SubagentJob, outcome: SubagentReconciliation) -> None:
         self.runner.publish_job_end(self.registry.mark_failed(job.run_id, error=outcome.reason))
 
-    async def _apply_complete(
+    def _apply_complete(
         self,
         job: SubagentJob,
         backend: SubagentBackend,
@@ -109,7 +100,7 @@ class SubagentServiceReconciler:
             )
             self.runner.publish_job_end(failed_job)
             return
-        await self.runner.finish_job(job.run_id, backend, outcome.result)
+        self.runner.finish_job(job.run_id, backend, outcome.result)
 
     async def _apply_redispatch(
         self,

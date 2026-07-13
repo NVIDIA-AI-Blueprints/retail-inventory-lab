@@ -40,6 +40,7 @@ flowchart LR
  subgraph Services["Services"]
         SubAgentService["Sub Agent<br>Service"]
         SubAgent[("Sub Agent<br>Registry")]
+        SubAgentRunner["Sub Agent<br>Runner"]
         ExperimentService["Experiment<br>Service"]
         ExperimentRegistry[("Experiment<br>Registry")]
   end
@@ -65,15 +66,16 @@ flowchart LR
     ACP --> Agent
     Agent -- tool calls --> SubAgentService
     Agent -- tool calls --> ExperimentService
-    SubAgentService --> SubAgent
-    SubAgentService -..-> Researchers & Developers
+    SubAgentService --> SubAgentRunner & SubAgent
+    SubAgentRunner --> SubAgent
+    SubAgentRunner -..-> Researchers & Developers
     ExperimentService --> ExperimentRegistry
     Web --> ExperimentService
 
     Bus --> LangGraph
     Bus --> Agent
     Bus --> ACP
-    Bus <--> SubAgentService & ExperimentService
+    Bus <--> SubAgentRunner & SubAgentService & ExperimentService
 
     Researchers@{ shape: rect}
     Developers@{ shape: rect}
@@ -82,14 +84,14 @@ flowchart LR
     classDef inProgress fill:#fef3c7,stroke:#d97706,color:#78350f,stroke-width:2px
     classDef notStarted fill:#e5e7eb,stroke:#6b7280,color:#374151,stroke-width:2px
 
-    class Done,User,VSCode,ACPx,LangGraphServe,Exec,ACP,TUI,LangGraph,AgentLoop,Memory,Skills,SubAgentService,SubAgent,Bus,Researchers done
-    class InProgress,ExperimentService,ExperimentRegistry,Developers inProgress
+    class Done,User,VSCode,ACPx,LangGraphServe,Exec,ACP,TUI,LangGraph,AgentLoop,Memory,Skills,SubAgentService,SubAgent,SubAgentRunner,Bus,Researchers,Developers done
+    class InProgress,ExperimentService,ExperimentRegistry inProgress
     class NotStarted,A2A,Web notStarted
 ```
 
-Status reflects repository implementation as of July 12, 2026. The experiment
-service, experiment registry, and coding-agent developer integration are in
-progress. Web and A2A have no implementation in the repository yet.
+Status reflects repository implementation as of July 13, 2026. The experiment
+service and experiment registry are in progress. Web and A2A have no
+implementation in the repository yet.
 
 ## Components
 
@@ -125,9 +127,14 @@ assistant can use a `researcher`, typically backed by AIQ deep research, and a
 `developer`, typically backed by an ACP-compatible coding agent such as Codex,
 Claude, dcode, Cursor, or OpenCode.
 
-The sub-agent service is backed by the sub-agent registry. The registry persists
-the subagent job database to disk, including job identifiers, status, backend
-type, launch metadata, task context, and returned results.
+The sub-agent runner owns execution after dispatch. It submits prompts, monitors
+backend state, enforces concurrency limits, persists terminal results, caches
+configured responses, and publishes job start and end events.
+
+The sub-agent service and runner use the sub-agent registry. The registry
+persists the subagent job database to disk, including job identifiers, status,
+backend type, launch metadata, task context, and returned results or cached
+response paths.
 
 The experiment service maintains all active and historical experiments. It owns
 experiment status, parentage, plan paths, research and developer job links,
@@ -159,10 +166,11 @@ service/registry architecture. The agent loop decides what should happen. A
 service owns how that operation is performed, persisted, and reported.
 
 Services are backed by registries for persistence. A registry is a service's
-private persistence boundary, currently backed by diskcache. The owning service
-class is the only runtime class that should talk directly to its registry.
-Frontends, middleware, the agent loop, other services, and backends must route
-through the service API rather than reading or writing registry state directly.
+private persistence boundary, currently backed by diskcache. Internal service
+components such as the sub-agent runner and reconciler may use their owning
+registry. Frontends, middleware, the agent loop, other services, and backends
+must route through the service API rather than reading or writing registry
+state directly.
 Do not expose registry objects from services as public properties. If another
 component needs persisted state, add a narrow service method that returns the
 specific model or operation that component needs.
@@ -181,8 +189,8 @@ the service accepts new work. The subagent service passes immutable
 nonterminal-job snapshots to each configured backend when it starts. Backends
 own durability and recovery policy: ACP classifies lost local turns for safe
 redispatch, explicit continuation, or cancellation, while AIQ restores durable
-remote handles and returns monitoring or terminal-result outcomes. The service
-persists the typed outcome, publishes lifecycle events, and schedules work
+remote handles and returns monitoring or terminal-result outcomes. The
+reconciler applies typed outcomes, and the runner monitors or redispatches work
 under its capacity limit. A persisted submission-started flag distinguishes
 provably unsubmitted prompts from ambiguous submission, which is never blindly
 redispatched. Startup
@@ -201,7 +209,9 @@ Service modules commonly use the following internal structure:
 
 - `service`: implementation of the service's application logic.
 - `registry`: the private persistent data store for the service. Only the
-  service implementation imports and calls the registry at runtime.
+  service's internal implementation components call the registry at runtime.
+- `runner`: execution, monitoring, capacity, result persistence, and lifecycle
+  events for subagent jobs.
 - `models`: standard service data structures, backed by Pydantic when
   validation and serialization matter.
 - `middleware`: the adapter that exposes the service to the agent loop as
