@@ -5,8 +5,15 @@ from __future__ import annotations
 import asyncio
 import io
 from collections.abc import Callable
+from contextlib import redirect_stdout
 
 from acp.schema import ToolCallProgress, ToolCallStart
+from prompt_toolkit import PromptSession
+from prompt_toolkit.application import create_app_session
+from prompt_toolkit.data_structures import Size
+from prompt_toolkit.input.defaults import create_pipe_input
+from prompt_toolkit.output.vt100 import Vt100_Output
+from prompt_toolkit.patch_stdout import patch_stdout
 from rich.console import Console
 
 from inventory_lab_assistant.frontends.tui import (
@@ -108,6 +115,39 @@ def test_streamed_text_preserves_chunk_boundaries_without_rich_wrapping() -> Non
     asyncio.run(_print_session_text(console, "subagent created hello_world.py."))
 
     assert output.getvalue() == "Done. The developer subagent created hello_world.py."
+
+
+def test_background_stream_preserves_text_while_prompt_is_active() -> None:
+    """Background chunks render once above an active input prompt."""
+
+    async def render() -> str:
+        output_buffer = io.StringIO()
+        output = Vt100_Output(
+            output_buffer,
+            get_size=lambda: Size(rows=24, columns=80),
+            term="xterm",
+            enable_cpr=False,
+        )
+        with (
+            create_pipe_input() as pipe_input,
+            create_app_session(input=pipe_input, output=output),
+            redirect_stdout(output_buffer),
+            patch_stdout(raw=True),
+        ):
+            console = Console()
+            prompt = PromptSession[str]()
+            prompt_task = asyncio.create_task(prompt.prompt_async("You> "))
+            await asyncio.sleep(0)
+            await _print_session_text(console, "Background response ")
+            await _print_session_text(console, "finished intact.")
+            await _print_session_text(console, "\n")
+            pipe_input.send_text("/quit\n")
+            await prompt_task
+        return output_buffer.getvalue()
+
+    output = asyncio.run(render())
+
+    assert output.count("Background response finished intact.") == 1
 
 
 def test_prompt_turn_cancels_active_prompt() -> None:

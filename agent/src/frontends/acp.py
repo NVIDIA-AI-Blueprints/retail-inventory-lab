@@ -295,6 +295,8 @@ class ThreadAgentServerACP(AgentServerACP):  # type: ignore[misc]
                         prompt=[TextContentBlock(type="text", text=prompt)],
                         session_id=session_id,
                     )
+                    if self._conn is not None:
+                        await self._log_text(session_id=session_id, text="\n")
             finally:
                 if ephemeral and session_id in self._ephemeral_sessions:
                     self._ephemeral_sessions.discard(session_id)

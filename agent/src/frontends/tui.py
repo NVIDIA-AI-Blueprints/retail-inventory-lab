@@ -33,9 +33,9 @@ from acp.schema import (
     WriteTextFileResponse,
 )
 from prompt_toolkit import PromptSession
-from prompt_toolkit.application import get_app_or_none, in_terminal
 from prompt_toolkit.history import FileHistory
 from prompt_toolkit.key_binding import KeyBindings
+from prompt_toolkit.patch_stdout import patch_stdout
 from rich.console import Console
 from rich.panel import Panel
 
@@ -203,18 +203,19 @@ async def run_chat(thread_id: str | None = None) -> None:
             else:
                 await conn.load_session(cwd=cwd, session_id=thread_id)
                 session_id = thread_id
-            while True:
-                try:
-                    user_input = await prompt.prompt_async("\nYou> ")
-                except (EOFError, KeyboardInterrupt):
-                    break
-                message = user_input.strip()
-                if not message:
-                    continue
-                if message in {"/exit", "/quit"}:
-                    break
-                await _prompt_turn(conn, session_id, message, console)
-                console.print()
+            with patch_stdout(raw=True):
+                while True:
+                    try:
+                        user_input = await prompt.prompt_async("\nYou> ")
+                    except (EOFError, KeyboardInterrupt):
+                        break
+                    message = user_input.strip()
+                    if not message:
+                        continue
+                    if message in {"/exit", "/quit"}:
+                        break
+                    await _prompt_turn(conn, session_id, message, console)
+                    console.print()
         except Exception as exc:
             if process.returncode is None:
                 with suppress(TimeoutError):
@@ -333,33 +334,18 @@ def _content_text(content: object) -> str:
 
 
 async def _print_session_text(console: Console, text: str) -> None:
-    """Print streamed session text without corrupting an active prompt."""
-    if _prompt_is_running():
-        async with in_terminal():
-            _write_session_text(console, text)
-        return
+    """Write streamed text through prompt-toolkit's stdout proxy."""
     _write_session_text(console, text)
 
 
 def _write_session_text(console: Console, text: str) -> None:
-    """Write one streamed chunk without recalculating layout from column zero."""
+    """Write one streamed chunk without forcing a partial-line flush."""
     console.file.write(text)
-    console.file.flush()
 
 
 async def _print_session_line(console: Console, text: str) -> None:
-    """Print one session update line without corrupting an active prompt."""
-    if _prompt_is_running():
-        async with in_terminal():
-            console.print(text)
-        return
+    """Print one complete session update through the stdout proxy."""
     console.print(f"\n{text}")
-
-
-def _prompt_is_running() -> bool:
-    """Return whether prompt_toolkit currently owns the terminal prompt."""
-    app = get_app_or_none()
-    return bool(app is not None and app._is_running)
 
 
 def _tool_call_label(update: object, labels_by_id: dict[str, str]) -> str:

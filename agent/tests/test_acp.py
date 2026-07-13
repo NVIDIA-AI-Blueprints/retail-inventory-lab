@@ -379,6 +379,28 @@ def test_thread_agent_server_starts_follow_up_as_root_trace(monkeypatch) -> None
     ]
 
 
+def test_thread_agent_server_terminates_follow_up_output() -> None:
+    """A completed background follow-up flushes the TUI's partial line."""
+
+    async def run_follow_up() -> tuple[str, object]:
+        server = acp.ThreadAgentServerACP(lambda _: object(), event_bus=EventBus())
+        conn = _FakeConnection()
+        server._conn = conn
+
+        async def fake_prompt(**kwargs: object) -> object:
+            return object()
+
+        server.prompt = fake_prompt  # type: ignore[method-assign]
+        await server._run_subagent_follow_up("assistant-thread-1", "finished")
+        return conn.updates[-1]
+
+    session_id, update = asyncio.run(run_follow_up())
+
+    assert session_id == "assistant-thread-1"
+    assert update.session_update == "agent_message_chunk"
+    assert update.content.text == "\n"
+
+
 def test_subagent_events_describe_lifecycle_updates() -> None:
     """Subagent event descriptions provide frontend notification text."""
     base_payload = {
