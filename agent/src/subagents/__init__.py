@@ -6,6 +6,8 @@ from .backends import (
     SubagentBackend,
     SubagentNotConnectedError,
     SubagentOperationNotSupported,
+    SubagentReconciliation,
+    SubagentReconciliationAction,
     SubagentStatus,
     SubagentTurnResult,
     build_subagent_backend,
@@ -13,7 +15,9 @@ from .backends import (
 )
 from .middleware import SubagentMiddleware, build_subagent_system_prompt
 from .models import SubagentJob, SubagentJobStatus
+from .reconciler import SubagentServiceReconciler
 from .registry import SubagentRegistry
+from .runner import SubagentJobRunner
 from .service import SubagentService, SubagentThreadBusyError
 
 __all__ = [
@@ -21,12 +25,16 @@ __all__ = [
     "AIQSubagentBackend",
     "SubagentBackend",
     "SubagentJob",
+    "SubagentJobRunner",
     "SubagentJobStatus",
     "SubagentMiddleware",
     "SubagentNotConnectedError",
     "SubagentOperationNotSupported",
+    "SubagentReconciliation",
+    "SubagentReconciliationAction",
     "SubagentRegistry",
     "SubagentService",
+    "SubagentServiceReconciler",
     "SubagentStatus",
     "SubagentThreadBusyError",
     "SubagentTurnResult",

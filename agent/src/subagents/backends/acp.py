@@ -22,8 +22,13 @@ from acp.schema import (
 
 from ... import config as assistant_config
 from ...config import ACPBackendConfig
-from ..models import SubagentJobStatus
-from .protocol import SubagentStatus, SubagentTurnResult
+from ..models import SubagentJob, SubagentJobStatus
+from .protocol import (
+    SubagentReconciliation,
+    SubagentReconciliationAction,
+    SubagentStatus,
+    SubagentTurnResult,
+)
 
 if TYPE_CHECKING:
     from acp.client import ClientSideConnection
@@ -97,6 +102,11 @@ class ACPSubagentBackend:
         return self.config.resumable
 
     @property
+    def response_cache(self) -> Path | None:
+        """Return the configured response cache directory."""
+        return self.config.response_cache
+
+    @property
     def command(self) -> str:
         """Return the ACP launch command."""
         return self.config.command
@@ -161,6 +171,33 @@ class ACPSubagentBackend:
         result = SubagentTurnResult(thread_id=thread_id, state=state, output=output)
         self._results[thread_id] = result
         return result
+
+    async def reconcile(self, job: SubagentJob) -> SubagentReconciliation:
+        """Reconcile a persisted ACP job without treating local turns as durable."""
+        if job.status is SubagentJobStatus.PENDING and not job.submission_started:
+            return SubagentReconciliation(
+                action=SubagentReconciliationAction.REDISPATCH,
+                reason="ACP prompt submission had not started; the saved prompt can be dispatched safely.",
+                thread_id=job.thread_id,
+            )
+        assistant_thread_id = job.launch_metadata.get("assistant_thread_id")
+        if self.resumable and job.thread_id and isinstance(assistant_thread_id, str) and assistant_thread_id:
+            return SubagentReconciliation(
+                action=SubagentReconciliationAction.INTERRUPT,
+                reason="ACP process stopped during the turn; its saved thread can be continued explicitly.",
+                thread_id=job.thread_id,
+            )
+        if not self.resumable:
+            reason = "ACP process stopped during the turn and this backend does not support loading saved sessions."
+        elif not job.thread_id:
+            reason = "ACP process stopped during the turn and no saved thread is available for continuation."
+        else:
+            reason = "ACP process stopped during the turn and no originating assistant thread can route continuation."
+        return SubagentReconciliation(
+            action=SubagentReconciliationAction.CANCEL,
+            reason=reason,
+            thread_id=job.thread_id,
+        )
 
     async def job_status(self, thread_id: str) -> SubagentJobStatus:
         """Return the current ACP job status for a thread."""

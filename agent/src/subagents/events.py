@@ -31,23 +31,23 @@ class SubagentEvent(AssistantEvent):
         return workspace_root
 
     @property
-    def report_path(self) -> str | None:
-        """Return the persisted report path when this event has one."""
-        report_path = self.payload.get("report_path")
-        if not isinstance(report_path, str) or not report_path:
+    def response_path(self) -> str | None:
+        """Return the persisted response path when this event has one."""
+        response_path = self.payload.get("response_path")
+        if not isinstance(response_path, str) or not response_path:
             return None
-        return report_path
+        return response_path
 
 
-class JobQueue(SubagentEvent):
-    """A subagent job was queued."""
+class JobScheduled(SubagentEvent):
+    """A subagent job was scheduled."""
 
-    topic = f"{_EVENT_DOMAIN}.job-queue"
+    topic = f"{_EVENT_DOMAIN}.job-scheduled"
 
     @property
     def description(self) -> str:
         """Return a display description for this event."""
-        return f"{_event_text_value(self, 'subagent', 'subagent')} subagent job queued{_job_fragment(self)}."
+        return f"{_event_text_value(self, 'subagent', 'subagent')} subagent job scheduled{_job_fragment(self)}."
 
 
 class JobEnd(SubagentEvent):
@@ -60,11 +60,11 @@ class JobEnd(SubagentEvent):
         """Return a display description for this event."""
         status = _event_text_value(self, "status", None)
         status_fragment = f" with status {status}" if status else ""
-        report_path = self.report_path
-        report_fragment = f" Report: {report_path}." if report_path else ""
+        response_path = self.response_path
+        response_fragment = f" Response: {response_path}." if response_path else ""
         return (
             f"{_event_text_value(self, 'subagent', 'subagent')} subagent job finished"
-            f"{_job_fragment(self)}{status_fragment}.{report_fragment}"
+            f"{_job_fragment(self)}{status_fragment}.{response_fragment}"
         )
 
 

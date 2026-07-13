@@ -7,6 +7,7 @@ import re
 
 import pytest
 
+from eventbus_test_utils import wait_for_callbacks
 from inventory_lab_assistant.utilities import nested_get
 from inventory_lab_assistant.utilities.eventbus import AssistantEvent, EventBus, EventDomains
 
@@ -19,8 +20,8 @@ class _ExperimentComplete(AssistantEvent):
     topic = "experiments.complete"
 
 
-class _SubagentJobQueue(AssistantEvent):
-    topic = "subagents.job-queue"
+class _SubagentJobScheduled(AssistantEvent):
+    topic = "subagents.job-scheduled"
 
 
 class _SubagentJobEnd(AssistantEvent):
@@ -41,7 +42,7 @@ def test_event_bus_fires_topic_listeners() -> None:
 
         bus.listen("experiments.new", received.append)
         bus.publish(event)
-        await bus.wait_for_callbacks()
+        await wait_for_callbacks(bus)
 
         assert received == [event]
         assert event.domain is EventDomains.EXPERIMENTS
@@ -95,12 +96,12 @@ def test_event_bus_fires_glob_listeners() -> None:
 
         bus.listen("core.*", core_events.append)
         bus.listen("subagents.*", subagent_events.append)
-        bus.publish(_SubagentJobQueue())
+        bus.publish(_SubagentJobScheduled())
         bus.publish(_CoreShutdown())
-        await bus.wait_for_callbacks()
+        await wait_for_callbacks(bus)
 
         assert core_events == [_CoreShutdown()]
-        assert subagent_events == [_SubagentJobQueue()]
+        assert subagent_events == [_SubagentJobScheduled()]
 
     asyncio.run(run_bus())
 
@@ -119,7 +120,7 @@ def test_event_bus_filters_before_scheduling_callbacks() -> None:
         )
         bus.publish(_SubagentJobEnd(payload={"run_id": "run-2"}))
         bus.publish(_SubagentJobEnd(payload={"run_id": "run-1"}))
-        await bus.wait_for_callbacks()
+        await wait_for_callbacks(bus)
 
         assert received == [_SubagentJobEnd(payload={"run_id": "run-1"})]
 
@@ -136,7 +137,7 @@ def test_event_bus_remove_listener_unsubscribes() -> None:
         remove()
 
         bus.publish(_CoreShutdown())
-        await bus.wait_for_callbacks()
+        await wait_for_callbacks(bus)
 
         assert received == []
 
@@ -155,7 +156,7 @@ def test_event_bus_awaits_async_callbacks() -> None:
 
         bus.listen("experiments.complete", callback)
         bus.publish(_ExperimentComplete())
-        await bus.wait_for_callbacks()
+        await wait_for_callbacks(bus)
 
         assert received == ["experiments.complete"]
 

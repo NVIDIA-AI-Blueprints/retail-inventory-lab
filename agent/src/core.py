@@ -91,7 +91,7 @@ class Application:
                 agent=self.agent_factory,
                 event_bus=self.event_bus,
                 startup=self.start,
-                interrupted_jobs=self.subagent_service.interrupted_jobs,
+                interrupted_jobs=self.subagent_service.list_interrupted,
             ),
         )
 

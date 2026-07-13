@@ -164,7 +164,7 @@ def _build_subagent_tools(service: SubagentService) -> list[BaseTool]:
     @tool("get_subagent_status")
     def get_subagent_status(subagent_name: str) -> str:
         """Return runtime status for a configured subagent."""
-        status = service.status(subagent_name)
+        status = service.subagent_status(subagent_name)
         return _to_json(
             {
                 "name": status.name,
@@ -220,12 +220,7 @@ def _build_subagent_tools(service: SubagentService) -> list[BaseTool]:
     @tool("list_subagent_jobs")
     def list_subagent_jobs() -> str:
         """Return all persisted subagent jobs across assistant threads."""
-        job_payloads = []
-        for job in service.list_jobs():
-            payload = job.model_dump(mode="json")
-            payload["resumable"] = service.is_resumable(job.subagent)
-            job_payloads.append(payload)
-        return _to_json(job_payloads)
+        return _to_json(service.list_jobs())
 
     @tool("stop_subagent", args_schema=StopSubagentArgs)
     async def stop_subagent(
@@ -234,7 +229,7 @@ def _build_subagent_tools(service: SubagentService) -> list[BaseTool]:
         runtime: ToolRuntime = _RUNTIME_NOT_PROVIDED,
     ) -> str:
         """Stop a running subagent thread."""
-        await service.stop(subagent_name, thread_id, launch_metadata=_assistant_thread_metadata(runtime))
+        await service.stop_thread(subagent_name, thread_id, launch_metadata=_assistant_thread_metadata(runtime))
         return _to_json({"stopped": True, "subagent": subagent_name, "thread_id": thread_id})
 
     return [

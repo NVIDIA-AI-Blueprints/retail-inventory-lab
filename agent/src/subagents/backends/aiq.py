@@ -20,8 +20,14 @@ from ...utilities.aiq_client import (
     request_json_sync,
     validate_base_url,
 )
-from ..models import SubagentJobStatus
-from .protocol import SubagentOperationNotSupported, SubagentStatus, SubagentTurnResult
+from ..models import SubagentJob, SubagentJobStatus
+from .protocol import (
+    SubagentOperationNotSupported,
+    SubagentReconciliation,
+    SubagentReconciliationAction,
+    SubagentStatus,
+    SubagentTurnResult,
+)
 
 AIQ_ACCESS_CHANNEL = "skill"
 CHAT_TIMEOUT_SECONDS = 3600
@@ -45,6 +51,11 @@ class AIQSubagentBackend:
     def type(self) -> Literal["aiq"]:
         """Return the configured backend type."""
         return self.config.type
+
+    @property
+    def response_cache(self) -> Path | None:
+        """Return the configured response cache directory."""
+        return self.config.response_cache
 
     @property
     def url(self) -> str:
@@ -81,6 +92,43 @@ class AIQSubagentBackend:
         finally:
             self._active_jobs.pop(thread_id, None)
             self._active_turn_reasoning.pop(thread_id, None)
+
+    async def reconcile(self, job: SubagentJob) -> SubagentReconciliation:
+        """Restore and classify durable AIQ work."""
+        if not job.thread_id or not job.remote_job_id:
+            return SubagentReconciliation(
+                action=SubagentReconciliationAction.FAIL,
+                reason="AIQ submission state is ambiguous because no complete remote job identity was persisted.",
+                thread_id=job.thread_id,
+                remote_job_id=job.remote_job_id,
+            )
+        try:
+            self.restore_active_job(job.thread_id, job.remote_job_id)
+            status = await self.remote_job_status(job.remote_job_id)
+        except Exception as exc:
+            return SubagentReconciliation(
+                action=SubagentReconciliationAction.FAIL,
+                reason=f"AIQ remote job could not be reconciled: {exc}",
+                thread_id=job.thread_id,
+                remote_job_id=job.remote_job_id,
+            )
+        if status in {SubagentJobStatus.PENDING, SubagentJobStatus.RUNNING}:
+            return SubagentReconciliation(
+                action=SubagentReconciliationAction.MONITOR,
+                reason="AIQ remote work is still active and monitoring was restored.",
+                thread_id=job.thread_id,
+                remote_job_id=job.remote_job_id,
+                backend_status=status.value,
+            )
+        result = await self.remote_job_result(job.thread_id, job.remote_job_id)
+        return SubagentReconciliation(
+            action=SubagentReconciliationAction.COMPLETE,
+            reason="AIQ remote work reached a terminal state and its result was recovered.",
+            thread_id=job.thread_id,
+            remote_job_id=job.remote_job_id,
+            backend_status=status.value,
+            result=result,
+        )
 
     async def stop(self, thread_id: str) -> None:
         """Interrupt a running AIQ turn."""

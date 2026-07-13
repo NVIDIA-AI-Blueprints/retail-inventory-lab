@@ -96,7 +96,8 @@ class EventBus:
         self._listeners.append(listener)
 
         def remove_listener() -> None:
-            _remove_listener(self._listeners, listener)
+            with suppress(ValueError):
+                self._listeners.remove(listener)
 
         return remove_listener
 
@@ -123,8 +124,11 @@ class EventBus:
             if not future.done():
                 future.set_result(event)
 
+        if not isinstance(event_selector, str):
+            event_selector = event_selector.topic
+
         remove_listener = self.listen(
-            _event_selector_topic(event_selector),
+            event_selector,
             resolve,
             event_filter=_combined_event_filter(event_filter, service_name),
         )
@@ -134,11 +138,6 @@ class EventBus:
 
         future.add_done_callback(remove_when_done)
         return future
-
-    async def wait_for_callbacks(self) -> None:
-        """Wait for all currently scheduled callbacks to finish."""
-        while self._tasks:
-            await asyncio.gather(*self._tasks)
 
     async def _run_listener(self, listener: _Listener, event: AssistantEvent) -> None:
         """Run a listener callback."""
@@ -179,8 +178,8 @@ class AssistantService(ABC):
         """Start the service and reconcile its persisted state once."""
         if self._started:
             return
-        self._started = True
         await self.reconcile()
+        self._started = True
 
     @abstractmethod
     async def reconcile(self) -> object:
@@ -207,19 +206,6 @@ class AssistantService(ABC):
     async def _shutdown_handler(self, event: AssistantEvent) -> None:
         """Handle core shutdown events."""
         await self.close()
-
-
-def _remove_listener(listeners: list[_Listener], listener: _Listener) -> None:
-    """Remove a listener if it is still registered."""
-    with suppress(ValueError):
-        listeners.remove(listener)
-
-
-def _event_selector_topic(event_selector: EventSelector) -> EventTopics:
-    """Return the topic string for an event selector."""
-    if isinstance(event_selector, str):
-        return event_selector
-    return event_selector.topic
 
 
 def _combined_event_filter(event_filter: EventFilter | None, service_name: str | None) -> EventFilter | None:

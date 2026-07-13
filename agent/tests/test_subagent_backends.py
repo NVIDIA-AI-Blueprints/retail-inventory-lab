@@ -18,8 +18,10 @@ from inventory_lab_assistant.config import (
 from inventory_lab_assistant.subagents import (
     ACPSubagentBackend,
     AIQSubagentBackend,
+    SubagentJob,
     SubagentJobStatus,
     SubagentOperationNotSupported,
+    SubagentReconciliationAction,
     build_subagent_backend,
     build_subagent_backends,
 )
@@ -88,6 +90,46 @@ def test_build_subagent_backend_creates_acp_backend() -> None:
     assert backend.env == ("OPENAI_API_KEY",)
     assert backend.model == "gpt-5.4"
     assert backend.model_config_id == "codex_model"
+
+
+def test_acp_backend_reconciliation_interrupts_resumable_running_turn() -> None:
+    """ACP reconciliation exposes continuation only with routing context."""
+    backend = ACPSubagentBackend(
+        name="developer",
+        config=ACPSubagentConfig(type="acp", command="agent", resumable=True),
+        description="Developer agent",
+    )
+    job = SubagentJob(
+        subagent="developer",
+        thread_id="thread-1",
+        status=SubagentJobStatus.RUNNING,
+        prompt="implement this",
+        launch_metadata={"assistant_thread_id": "assistant-1"},
+    )
+
+    outcome = asyncio.run(backend.reconcile(job))
+
+    assert outcome.action is SubagentReconciliationAction.INTERRUPT
+    assert "continued explicitly" in outcome.reason
+
+
+def test_acp_backend_reconciliation_only_redispatches_unsubmitted_prompt() -> None:
+    """ACP reconciliation redispatches only before submission begins."""
+    backend = ACPSubagentBackend(
+        name="developer",
+        config=ACPSubagentConfig(type="acp", command="agent"),
+        description="Developer agent",
+    )
+    job = SubagentJob(
+        subagent="developer",
+        thread_id="thread-1",
+        submission_started=False,
+        prompt="implement this",
+    )
+
+    outcome = asyncio.run(backend.reconcile(job))
+
+    assert outcome.action is SubagentReconciliationAction.REDISPATCH
 
 
 def test_build_subagent_backend_creates_codex_acp_backend() -> None:
@@ -235,6 +277,39 @@ def test_aiq_backend_recovers_remote_job_result() -> None:
         ("GET", "/v1/jobs/async/job/12345678-1234-1234-1234-123456789abc"),
         ("GET", "/v1/jobs/async/job/12345678-1234-1234-1234-123456789abc/report"),
     ]
+
+
+def test_aiq_backend_reconciliation_restores_active_remote_job() -> None:
+    """AIQ reconciliation restores and monitors durable active work."""
+    backend = _FakeAIQSubagentBackend(responses=[{"status": "running"}])
+    job = SubagentJob(
+        subagent="researcher",
+        thread_id="thread-1",
+        remote_job_id="12345678-1234-1234-1234-123456789abc",
+        status=SubagentJobStatus.RUNNING,
+        prompt="research this",
+    )
+
+    outcome = asyncio.run(backend.reconcile(job))
+
+    assert outcome.action is SubagentReconciliationAction.MONITOR
+    assert outcome.backend_status == "RUNNING"
+    assert backend.active_remote_job_id("thread-1") == job.remote_job_id
+
+
+def test_aiq_backend_reconciliation_fails_ambiguous_submission() -> None:
+    """AIQ reconciliation never redispatches work without a remote job id."""
+    backend = _FakeAIQSubagentBackend(responses=[])
+    job = SubagentJob(
+        subagent="researcher",
+        thread_id="thread-1",
+        prompt="research this",
+    )
+
+    outcome = asyncio.run(backend.reconcile(job))
+
+    assert outcome.action is SubagentReconciliationAction.FAIL
+    assert "ambiguous" in outcome.reason
 
 
 def test_acp_backend_launches_through_mocked_process(monkeypatch: pytest.MonkeyPatch) -> None:

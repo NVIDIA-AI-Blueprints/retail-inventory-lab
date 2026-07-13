@@ -25,6 +25,7 @@ class _FakeBackend:
     name = "developer"
     type = "acp"
     resumable = True
+    response_cache: Path | None = None
     description = "Developer agent"
 
     async def new(self) -> str:
