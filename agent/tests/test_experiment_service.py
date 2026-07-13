@@ -8,6 +8,7 @@ from pathlib import Path
 import pytest
 
 from inventory_lab_assistant.experiments import (
+    ALLOWED_TRANSITIONS,
     Experiment,
     ExperimentService,
     ExperimentStatus,
@@ -122,8 +123,8 @@ def test_service_enforces_experiment_lifecycle(tmp_path: Path) -> None:
     service = _service(tmp_path)
     experiment = service.create(name="Policy search", slug="policy-search", repo_root=tmp_path)
 
-    with pytest.raises(InvalidExperimentTransitionError, match="DRAFT to DEVELOP"):
-        service.set_status(experiment.id, ExperimentStatus.DEVELOP)
+    with pytest.raises(InvalidExperimentTransitionError, match="DRAFT to EVALUATE"):
+        service.set_status(experiment.id, ExperimentStatus.EVALUATE)
 
     expected = [
         ExperimentStatus.RESEARCH,
@@ -139,6 +140,17 @@ def test_service_enforces_experiment_lifecycle(tmp_path: Path) -> None:
 
     with pytest.raises(InvalidExperimentTransitionError, match="SUCCESS to RESEARCH"):
         service.set_status(experiment.id, ExperimentStatus.RESEARCH)
+
+
+def test_service_allows_research_to_be_skipped(tmp_path: Path) -> None:
+    """A complete draft plan may proceed directly to development."""
+    service = _service(tmp_path)
+    experiment = service.create(name="Direct development", slug="direct-development", repo_root=tmp_path)
+
+    updated = service.set_status(experiment.id, ExperimentStatus.DEVELOP)
+
+    assert ExperimentStatus.DEVELOP in ALLOWED_TRANSITIONS[ExperimentStatus.DRAFT]
+    assert updated.status is ExperimentStatus.DEVELOP
 
 
 def test_setting_current_status_is_idempotent(tmp_path: Path) -> None:
@@ -263,6 +275,24 @@ def test_experiment_dispatch_links_jobs_and_resolves_activity(tmp_path: Path) ->
         }
         assert development.launch_metadata[EXPERIMENT_ID_METADATA_KEY] == experiment.id
         assert development.launch_metadata[EXPERIMENT_JOB_ROLE_METADATA_KEY] == "developer"
+
+    asyncio.run(run_test())
+
+
+def test_development_dispatch_can_skip_research(tmp_path: Path) -> None:
+    """Development dispatch accepts a draft with no research jobs."""
+
+    async def run_test() -> None:
+        subagents = _FakeSubagents()
+        service = _service(tmp_path, subagents=subagents)
+        experiment = service.create(name="Direct development", slug="direct-development", repo_root=tmp_path)
+
+        development = await service.dispatch_developer(experiment.id, "Implement the completed plan.")
+        activity = service.get_activity(experiment.id)
+
+        assert activity.experiment.status is ExperimentStatus.DEVELOP
+        assert activity.researcher_jobs == []
+        assert activity.developer_jobs == [development]
 
     asyncio.run(run_test())
 

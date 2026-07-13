@@ -12,6 +12,7 @@ lineage, and artifact paths.
 ```mermaid
 flowchart LR
     DRAFT --> RESEARCH -- update plan --> DEVELOP
+    DRAFT -- research not needed --> DEVELOP
 
     subgraph EVALUATE
         goal_met{is goal met}
@@ -77,8 +78,9 @@ not by itself make the experiment `FAIL`.
 service creates its standard artifacts, then the user and manager agent work
 together to build the plan file. The plan records the goal, constraints,
 proposed approach, evaluation criteria, expected artifacts, and any open
-questions. When the draft is ready, the manager dispatches researcher
-subagents. A draft should not claim implementation or evaluation progress.
+questions. When the draft is ready, the manager either dispatches researcher
+subagents or proceeds directly to development when research is unnecessary. A
+draft should not claim implementation or evaluation progress.
 
 `RESEARCH` gathers information needed to make the next plan credible. The
 manager delegates this stage with `dispatch_experiment_research`.
@@ -88,7 +90,7 @@ those reports to disk, then creates or resumes a manager-agent thread to review
 the research with the current plan. The manager may update `plan.md`, request
 more research, or decide the plan is ready for development.
 
-When the manager is satisfied with the research-backed plan, it delegates the
+When the plan is ready, with or without research, the manager delegates the
 `DEVELOP` stage with `dispatch_experiment_development`.
 
 `DEVELOP` performs the planned implementation work. The developer loops over the

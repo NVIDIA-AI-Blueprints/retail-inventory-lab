@@ -9,7 +9,12 @@ from pathlib import Path
 from langchain.agents.middleware import ModelRequest, ModelResponse
 from langchain_core.messages import AIMessage, SystemMessage
 
-from inventory_lab_assistant.experiments import ExperimentMiddleware, ExperimentService
+from inventory_lab_assistant.experiments import (
+    ALLOWED_TRANSITIONS,
+    ExperimentMiddleware,
+    ExperimentService,
+    ExperimentStatus,
+)
 from inventory_lab_assistant.experiments.registry import ExperimentRegistry
 from inventory_lab_assistant.subagents import SubagentJob
 
@@ -125,13 +130,16 @@ def test_experiment_middleware_appends_lifecycle_context(tmp_path: Path) -> None
         assert text_blocks[0] == "Base prompt."
         context = text_blocks[1]
         assert "Experiment management:" in context
-        assert "DRAFT -> RESEARCH -> DEVELOP -> EVALUATE" in context
-        assert "Delegate RESEARCH to researcher subagents" in context
-        assert "DEVELOP to developer subagents" in context
+        assert "Research is optional" in context
+        for status in ExperimentStatus:
+            assert f"- {status.value}: {status.description}" in context
+        for source, targets in ALLOWED_TRANSITIONS.items():
+            ordered_targets = [status.value for status in ExperimentStatus if status in targets]
+            destination = ", ".join(ordered_targets) if ordered_targets else "terminal"
+            assert f"- {source.value} -> {destination}" in context
         assert "Leave PENDING or RUNNING jobs alone" in context
         assert "Continue only INTERRUPTED jobs" in context
         assert "artifacts to the paths returned by" in context
-        assert "SUCCESS and FAIL are terminal" in context
         for tool_name in (
             "list_experiments",
             "get_experiment",

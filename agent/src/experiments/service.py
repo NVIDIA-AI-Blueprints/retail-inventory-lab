@@ -20,8 +20,8 @@ EXPERIMENT_JOB_ROLE_METADATA_KEY = "experiment_job_role"
 _RESEARCHER_ROLE = "researcher"
 _DEVELOPER_ROLE = "developer"
 
-_ALLOWED_TRANSITIONS: dict[ExperimentStatus, frozenset[ExperimentStatus]] = {
-    ExperimentStatus.DRAFT: frozenset({ExperimentStatus.RESEARCH}),
+ALLOWED_TRANSITIONS: dict[ExperimentStatus, frozenset[ExperimentStatus]] = {
+    ExperimentStatus.DRAFT: frozenset({ExperimentStatus.RESEARCH, ExperimentStatus.DEVELOP}),
     ExperimentStatus.RESEARCH: frozenset({ExperimentStatus.DEVELOP}),
     ExperimentStatus.DEVELOP: frozenset({ExperimentStatus.EVALUATE}),
     ExperimentStatus.EVALUATE: frozenset(
@@ -154,7 +154,7 @@ class ExperimentService(AssistantService):
         current = self.get(experiment_id)
         if current.status is status:
             return current
-        if status not in _ALLOWED_TRANSITIONS[current.status]:
+        if status not in ALLOWED_TRANSITIONS[current.status]:
             raise InvalidExperimentTransitionError(experiment_id, current.status, status)
         previous_status = current.status
         current.status = status
@@ -194,7 +194,12 @@ class ExperimentService(AssistantService):
     ) -> SubagentJob:
         """Dispatch development and link the new job to its experiment."""
         experiment = self.get(experiment_id)
-        if experiment.status not in {ExperimentStatus.RESEARCH, ExperimentStatus.DEVELOP, ExperimentStatus.EVALUATE}:
+        if experiment.status not in {
+            ExperimentStatus.DRAFT,
+            ExperimentStatus.RESEARCH,
+            ExperimentStatus.DEVELOP,
+            ExperimentStatus.EVALUATE,
+        }:
             raise InvalidExperimentTransitionError(experiment_id, experiment.status, ExperimentStatus.DEVELOP)
         job = await self._dispatch(
             _DEVELOPER_ROLE,

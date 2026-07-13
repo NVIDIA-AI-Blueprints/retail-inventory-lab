@@ -14,33 +14,9 @@ from pydantic import BaseModel, Field
 from ..subagents import SubagentJob, SubagentThreadBusyError, assistant_launch_metadata
 from ..utilities.middleware import append_system_text, tool_response_json
 from .models import ExperimentStatus
-from .service import ExperimentService
+from .service import ALLOWED_TRANSITIONS, ExperimentService
 
 _RUNTIME_NOT_PROVIDED = cast(ToolRuntime, None)
-
-_EXPERIMENT_CONTEXT = """Experiment management:
-Use these tools as the only interface for experiment workflow and state:
-- `list_experiments`: list tracked experiments.
-- `get_experiment`: inspect one experiment.
-- `get_experiment_activity`: inspect an experiment and its research and development jobs.
-- `create_experiment`: create a DRAFT and its standard artifact paths.
-- `set_experiment_status`: apply a valid lifecycle transition.
-- `dispatch_experiment_research`: delegate RESEARCH to a researcher subagent.
-- `dispatch_experiment_development`: delegate DEVELOP to a developer subagent.
-- `continue_experiment_job`: continue an INTERRUPTED experiment job only.
-
-Follow DRAFT -> RESEARCH -> DEVELOP -> EVALUATE -> SUCCESS or FAIL. The user and
-manager own DRAFT planning. Delegate RESEARCH to researcher subagents. Delegate
-DEVELOP to developer subagents. The manager owns EVALUATE and final reporting.
-EVALUATE may return to RESEARCH or DEVELOP. SUCCESS and FAIL are terminal.
-
-Leave PENDING or RUNNING jobs alone. Inspect DONE results with
-`get_experiment_activity`. Continue only INTERRUPTED jobs. For FAIL or CANCELLED,
-start a new run with the matching dispatch tool; a failed job does not by itself
-make the experiment FAIL. Write artifacts to the paths returned by
-`create_experiment`. For terminal experiments, write the final report and remove
-plan.md."""
-
 
 class CreateExperimentArgs(BaseModel):
     """Arguments for creating an experiment."""
@@ -99,7 +75,7 @@ class ExperimentMiddleware(AgentMiddleware):
         handler: Callable[[ModelRequest[Any]], Awaitable[ModelResponse[Any]]],
     ) -> ModelResponse[Any]:
         """Append experiment lifecycle guidance to each model request."""
-        system_message = append_system_text(request.system_message, _EXPERIMENT_CONTEXT)
+        system_message = append_system_text(request.system_message, _build_experiment_context())
         return await handler(request.override(system_message=system_message))
 
 
@@ -196,6 +172,48 @@ def _build_experiment_tools(service: ExperimentService) -> list[BaseTool]:
         dispatch_experiment_development,
         continue_experiment_job,
     ]
+
+
+def _build_experiment_context() -> str:
+    """Build manager guidance from the service-owned lifecycle rules."""
+    statuses = "\n".join(f"- {status.value}: {status.description}" for status in ExperimentStatus)
+    transitions = "\n".join(
+        _format_transition(source, targets) for source, targets in ALLOWED_TRANSITIONS.items()
+    )
+    return f"""Experiment management:
+Use these tools as the only interface for experiment workflow and state:
+- `list_experiments`: list tracked experiments.
+- `get_experiment`: inspect one experiment.
+- `get_experiment_activity`: inspect an experiment and its research and development jobs.
+- `create_experiment`: create an initial experiment and its standard artifact paths.
+- `set_experiment_status`: apply an allowed lifecycle transition.
+- `dispatch_experiment_research`: delegate optional research to a researcher subagent.
+- `dispatch_experiment_development`: delegate development to a developer subagent.
+- `continue_experiment_job`: continue an INTERRUPTED experiment job only.
+
+Here are all the experiment statuses and what they mean:
+{statuses}
+
+Allowed experiment lifecycle transitions:
+{transitions}
+
+The user and manager own planning. Research is optional. Researcher subagents
+perform research, developer subagents perform development, and the manager owns
+evaluation and final reporting.
+
+Leave PENDING or RUNNING jobs alone. Inspect DONE results with
+`get_experiment_activity`. Continue only INTERRUPTED jobs. For FAIL or CANCELLED,
+start a new run with the matching dispatch tool; a failed job does not by itself
+make the experiment fail. Write artifacts to the paths returned by
+`create_experiment`. For terminal experiments, write the final report and remove
+plan.md."""
+
+
+def _format_transition(source: ExperimentStatus, targets: frozenset[ExperimentStatus]) -> str:
+    """Format one stable lifecycle transition rule for the manager."""
+    ordered_targets = [status.value for status in ExperimentStatus if status in targets]
+    destination = ", ".join(ordered_targets) if ordered_targets else "terminal"
+    return f"- {source.value} -> {destination}"
 
 
 def _dispatch_response(service: ExperimentService, experiment_id: str, job: SubagentJob, label: str) -> str:

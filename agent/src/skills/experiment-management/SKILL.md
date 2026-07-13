@@ -15,17 +15,17 @@ state.
 2. Use `create_experiment` to create a `DRAFT`, then write the plan at its
    returned path with the goal, constraints, approach, evaluation criteria,
    expected artifacts, and open questions.
-3. Delegate `RESEARCH` with `dispatch_experiment_research`. Save useful results
-   and update the plan before development.
-4. Delegate `DEVELOP` with `dispatch_experiment_development`.
+3. If research is needed, delegate it with `dispatch_experiment_research`. Save
+   useful results and update the plan before development.
+4. Delegate development with `dispatch_experiment_development`. A complete
+   draft may proceed directly to development without research.
 5. Evaluate the evidence and use `set_experiment_status` for the next valid
    transition. Evaluation may return to `RESEARCH` or `DEVELOP`.
 6. For `SUCCESS` or `FAIL`, write the final report and remove `plan.md`.
 
-The lifecycle is `DRAFT -> RESEARCH -> DEVELOP -> EVALUATE -> SUCCESS or FAIL`.
-The user and manager own drafting. Delegate research to researcher subagents and
-development to developer subagents. The manager owns evaluation and final
-reporting.
+Research is optional. The user and manager own drafting, researcher subagents
+perform research when needed, developer subagents perform development, and the
+manager owns evaluation and final reporting.
 
 ## Job Decisions
 
