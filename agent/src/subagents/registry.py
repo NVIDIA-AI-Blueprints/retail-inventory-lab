@@ -7,7 +7,7 @@ from pathlib import Path
 from diskcache import Index  # type: ignore[import-untyped]
 
 from .backends.protocol import SubagentBackendType, SubagentTurnState
-from .models import SubagentJob, SubagentJobStatus
+from .models import TERMINAL_SUBAGENT_JOB_STATUSES, SubagentJob, SubagentJobStatus
 
 
 class SubagentRegistry:
@@ -34,6 +34,7 @@ class SubagentRegistry:
             prompt=task,
             launch_metadata=launch_metadata or {},
             parent_run_id=parent_run_id,
+            submission_started=False,
         )
         self.save(job)
         return job
@@ -72,6 +73,13 @@ class SubagentRegistry:
         """Persist the backend-specific remote job id for a subagent job."""
         job = self[run_id]
         job.remote_job_id = remote_job_id
+        self.save(job)
+        return job
+
+    def mark_submission_started(self, run_id: str) -> SubagentJob:
+        """Persist that backend submission may have produced external work."""
+        job = self[run_id]
+        job.submission_started = True
         self.save(job)
         return job
 
@@ -147,6 +155,10 @@ class SubagentRegistry:
             SubagentJob.model_validate(payload) for payload in self._records.values() if isinstance(payload, dict)
         ]
         return sorted(records, key=lambda record: record.run_id)
+
+    def list_alive(self) -> list[SubagentJob]:
+        """Return persisted jobs that have not reached a terminal status."""
+        return [record for record in self.list_all() if record.status not in TERMINAL_SUBAGENT_JOB_STATUSES]
 
     def list_for_subagent(self, subagent_name: str) -> list[SubagentJob]:
         """Return persisted jobs for one subagent."""

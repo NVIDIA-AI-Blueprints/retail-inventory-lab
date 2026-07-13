@@ -234,7 +234,7 @@ def _build_subagent_tools(service: SubagentService) -> list[BaseTool]:
         runtime: ToolRuntime = _RUNTIME_NOT_PROVIDED,
     ) -> str:
         """Stop a running subagent thread."""
-        await service.stop(subagent_name, thread_id, launch_metadata=_assistant_thread_metadata(runtime))
+        await service.stop_thread(subagent_name, thread_id, launch_metadata=_assistant_thread_metadata(runtime))
         return _to_json({"stopped": True, "subagent": subagent_name, "thread_id": thread_id})
 
     return [

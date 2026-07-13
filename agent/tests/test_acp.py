@@ -9,6 +9,7 @@ from typing import Any
 
 from acp.schema import AgentCapabilities, InitializeResponse
 
+from eventbus_test_utils import wait_for_callbacks
 from inventory_lab_assistant.frontends import acp
 from inventory_lab_assistant.subagents.events import JobEnd, JobQueue, JobStart, JobStop
 from inventory_lab_assistant.subagents.models import SubagentJob, SubagentJobStatus
@@ -204,7 +205,7 @@ def test_thread_agent_server_routes_subagent_job_end_events_to_session() -> None
                 },
             )
         )
-        await event_bus.wait_for_callbacks()
+        await wait_for_callbacks(event_bus)
         await _wait_for_follow_up_tasks(server)
 
         assert len(conn.updates) == 1
@@ -261,7 +262,7 @@ def test_thread_agent_server_schedules_follow_up_outside_event_callback() -> Non
                 },
             )
         )
-        await event_bus.wait_for_callbacks()
+        await wait_for_callbacks(event_bus)
         await follow_up_started.wait()
 
         assert len(conn.updates) == 1
@@ -294,7 +295,7 @@ def test_thread_agent_server_runs_follow_up_when_session_update_fails() -> None:
                 }
             )
         )
-        await event_bus.wait_for_callbacks()
+        await wait_for_callbacks(event_bus)
         await _wait_for_follow_up_tasks(server)
 
         assert len(follow_ups) == 1
@@ -430,7 +431,7 @@ def test_thread_agent_server_queues_subagent_events_until_session_loads() -> Non
                 },
             )
         )
-        await event_bus.wait_for_callbacks()
+        await wait_for_callbacks(event_bus)
 
         assert conn.updates == []
         assert "assistant-thread-1" in server._pending_subagent_updates
@@ -486,7 +487,7 @@ def test_thread_agent_server_wakes_inactive_session_and_releases_it() -> None:
                 }
             )
         )
-        await event_bus.wait_for_callbacks()
+        await wait_for_callbacks(event_bus)
         await _wait_for_follow_up_tasks(server)
 
         assert calls == [("assistant-thread-1", "/workspace")]
@@ -519,7 +520,7 @@ def test_thread_agent_server_ignores_non_terminal_subagent_events() -> None:
                 },
             )
         )
-        await event_bus.wait_for_callbacks()
+        await wait_for_callbacks(event_bus)
 
         assert conn.updates == []
 

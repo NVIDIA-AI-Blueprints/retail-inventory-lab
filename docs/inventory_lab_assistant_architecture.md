@@ -177,8 +177,15 @@ metadata from the subagent job launch.
 
 Services that own durable or external work must provide explicit startup and
 shutdown hooks. Startup must reconcile the service's own persisted state before
-the service accepts new work. For example, the subagent service reconciles
-nonterminal jobs against durable backend job handles when it starts. Startup
+the service accepts new work. The subagent service passes immutable
+nonterminal-job snapshots to each configured backend when it starts. Backends
+own durability and recovery policy: ACP classifies lost local turns for safe
+redispatch, explicit continuation, or cancellation, while AIQ restores durable
+remote handles and returns monitoring or terminal-result outcomes. The service
+persists the typed outcome, publishes lifecycle events, and schedules work
+under its capacity limit. A persisted submission-started flag distinguishes
+provably unsubmitted prompts from ambiguous submission, which is never blindly
+redispatched. Startup
 code cannot assume other services or frontends are already running; any
 cross-service reaction should happen through events emitted later in normal
 operation or through explicit orchestration in `Application`. Shutdown must

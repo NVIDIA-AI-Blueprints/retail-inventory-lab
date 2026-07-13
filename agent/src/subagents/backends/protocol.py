@@ -3,10 +3,11 @@
 from __future__ import annotations
 
 from dataclasses import dataclass, field
+from enum import StrEnum
 from pathlib import Path
 from typing import Literal, Protocol, TypeAlias
 
-from ..models import SubagentJobStatus
+from ..models import SubagentJob, SubagentJobStatus
 
 SubagentBackendType: TypeAlias = Literal["aiq", "acp"]
 SubagentRunState: TypeAlias = Literal["idle", "running", "closed", "unavailable"]
@@ -42,6 +43,29 @@ class SubagentTurnResult:
     output: str
 
 
+class SubagentReconciliationAction(StrEnum):
+    """Service action selected by a backend during restart recovery."""
+
+    MONITOR = "MONITOR"
+    COMPLETE = "COMPLETE"
+    REDISPATCH = "REDISPATCH"
+    INTERRUPT = "INTERRUPT"
+    CANCEL = "CANCEL"
+    FAIL = "FAIL"
+
+
+@dataclass(frozen=True, slots=True)
+class SubagentReconciliation:
+    """Typed backend decision for one persisted nonterminal job."""
+
+    action: SubagentReconciliationAction
+    reason: str
+    thread_id: str | None = None
+    remote_job_id: str | None = None
+    backend_status: str | None = None
+    result: SubagentTurnResult | None = None
+
+
 class SubagentBackend(Protocol):
     """Runtime-facing representation of a configured subagent backend."""
 
@@ -65,6 +89,11 @@ class SubagentBackend(Protocol):
         """Return whether existing backend threads may be resumed."""
         ...
 
+    @property
+    def response_cache(self) -> Path | None:
+        """Return the configured response cache directory."""
+        ...
+
     async def new(self) -> str:
         """Start a new thread and return its thread ID."""
         ...
@@ -75,6 +104,10 @@ class SubagentBackend(Protocol):
 
     async def prompt(self, thread_id: str, message: str) -> SubagentTurnResult:
         """Send a prompt and return when a response is received."""
+        ...
+
+    async def reconcile(self, job: SubagentJob) -> SubagentReconciliation:
+        """Choose a recovery action for an immutable copy of a persisted job."""
         ...
 
     async def job_status(self, thread_id: str) -> SubagentJobStatus:

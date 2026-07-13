@@ -84,7 +84,18 @@ class ModelConfig(BaseModel):
         return self.api_key or SecretStr("not-set")
 
 
-class AIQSubagentConfig(BaseModel):
+class SubagentConfigBase(BaseModel):
+    """Shared configuration options for managed subagents."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    response_cache: Path | None = Field(
+        default=None,
+        description="Directory where completed responses are cached; relative paths use the assistant workspace.",
+    )
+
+
+class AIQSubagentConfig(SubagentConfigBase):
     """Configuration for an AIQ-backed managed subagent."""
 
     model_config = ConfigDict(extra="forbid")
@@ -98,7 +109,7 @@ class AIQSubagentConfig(BaseModel):
     )
 
 
-class ACPBaseSubagentConfig(BaseModel):
+class ACPBaseSubagentConfig(SubagentConfigBase):
     """Shared configuration for ACP-backed managed subagents."""
 
     model_config = ConfigDict(extra="forbid")
@@ -125,6 +136,8 @@ class ACPBaseSubagentConfig(BaseModel):
         min_length=1,
         description="ACP session configuration option ID used to select the model.",
     )
+
+
 class OpinionatedSubagentConfigMixin:
     """Prevent opinionated subagent launch settings from overriding their defaults."""
 

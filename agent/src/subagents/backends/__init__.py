@@ -9,6 +9,8 @@ from .protocol import (
     SubagentBackend,
     SubagentNotConnectedError,
     SubagentOperationNotSupported,
+    SubagentReconciliation,
+    SubagentReconciliationAction,
     SubagentStatus,
     SubagentTurnResult,
 )
@@ -35,6 +37,8 @@ __all__ = [
     "SubagentBackend",
     "SubagentNotConnectedError",
     "SubagentOperationNotSupported",
+    "SubagentReconciliation",
+    "SubagentReconciliationAction",
     "SubagentStatus",
     "SubagentTurnResult",
     "build_subagent_backend",

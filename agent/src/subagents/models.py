@@ -19,6 +19,14 @@ class SubagentJobStatus(StrEnum):
     FAIL = "FAIL"
 
 
+TERMINAL_SUBAGENT_JOB_STATUSES = {
+    SubagentJobStatus.INTERRUPTED,
+    SubagentJobStatus.CANCELLED,
+    SubagentJobStatus.DONE,
+    SubagentJobStatus.FAIL,
+}
+
+
 class SubagentJob(BaseModel):
     """Persisted subagent job state."""
 
@@ -28,6 +36,7 @@ class SubagentJob(BaseModel):
     thread_id: str | None = Field(default=None, min_length=1)
     run_id: str = Field(default_factory=lambda: f"subagent-run-{uuid4()}", min_length=1)
     status: SubagentJobStatus = SubagentJobStatus.PENDING
+    submission_started: bool = True
     prompt: str = Field(min_length=1)
     response: str | None = None
     launch_metadata: dict[str, object] = Field(default_factory=dict)
