@@ -28,7 +28,7 @@ jobs:
           - "3.13"
         package:
           - inventory-lab
-          - inventory-lab-agent
+          - inventory-lab-assistant
 
     env:
       PYTHONUNBUFFERED: "1"
@@ -54,9 +54,9 @@ jobs:
           uv venv --python "${{ matrix.python-version }}"
           uv pip install -e "inventory-lab[dev]"
 
-      - name: Install inventory-lab-agent dependencies
-        if: ${{ matrix.package == 'inventory-lab-agent' }}
-        run: uv sync --package inventory-lab-agent --extra dev
+      - name: Install inventory-lab-assistant dependencies
+        if: ${{ matrix.package == 'inventory-lab-assistant' }}
+        run: uv sync --package inventory-lab-assistant --extra dev
 
       - name: Lint inventory-lab
         if: ${{ matrix.package == 'inventory-lab' }}
@@ -67,15 +67,15 @@ jobs:
         working-directory: inventory-lab
         run: uv run --no-project python -m pytest -m "not gpu and not slow and not live"
 
-      - name: Lint inventory-lab-agent
-        if: ${{ matrix.package == 'inventory-lab-agent' }}
-        run: uv run --package inventory-lab-agent python -m ruff check agent/src agent/tests
+      - name: Lint inventory-lab-assistant
+        if: ${{ matrix.package == 'inventory-lab-assistant' }}
+        run: uv run --package inventory-lab-assistant python -m ruff check agent/src agent/tests
 
-      - name: Type check inventory-lab-agent
-        if: ${{ matrix.package == 'inventory-lab-agent' }}
+      - name: Type check inventory-lab-assistant
+        if: ${{ matrix.package == 'inventory-lab-assistant' }}
         working-directory: agent
-        run: uv run --package inventory-lab-agent python -m mypy
+        run: uv run --package inventory-lab-assistant python -m mypy
 
-      - name: Run inventory-lab-agent tests
-        if: ${{ matrix.package == 'inventory-lab-agent' }}
-        run: uv run --package inventory-lab-agent python -m pytest agent/tests
+      - name: Run inventory-lab-assistant tests
+        if: ${{ matrix.package == 'inventory-lab-assistant' }}
+        run: uv run --package inventory-lab-assistant python -m pytest agent/tests

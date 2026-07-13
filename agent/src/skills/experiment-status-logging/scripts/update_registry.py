@@ -9,17 +9,16 @@ import datetime as dt
 import fcntl
 import json
 import os
-from pathlib import Path
 import sys
 import tempfile
+from pathlib import Path
 from typing import Any
-
 
 VALID_STATUSES = ("queued", "coding", "training", "tuning", "complete", "failed")
 
 
 def utc_now() -> str:
-    return dt.datetime.now(dt.timezone.utc).replace(microsecond=0).isoformat().replace("+00:00", "Z")
+    return dt.datetime.now(dt.UTC).replace(microsecond=0).isoformat().replace("+00:00", "Z")
 
 
 def parse_scalar(value: str) -> Any:
@@ -54,10 +53,7 @@ def parse_key_value(items: list[str] | None) -> dict[str, Any]:
 def load_patch(text: str | None) -> dict[str, Any]:
     if not text:
         return {}
-    if text.startswith("@"):
-        raw = Path(text[1:]).read_text(encoding="utf-8")
-    else:
-        raw = text
+    raw = Path(text[1:]).read_text(encoding="utf-8") if text.startswith("@") else text
     data = json.loads(raw)
     if not isinstance(data, dict):
         raise SystemExit("--experiment-json must decode to a JSON object")

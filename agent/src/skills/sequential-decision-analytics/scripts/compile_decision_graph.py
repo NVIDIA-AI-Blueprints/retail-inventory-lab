@@ -8,10 +8,9 @@ import hashlib
 import json
 import re
 import sys
+from collections.abc import Iterable
 from pathlib import Path
-from typing import Iterable
 from urllib.parse import unquote, urlparse
-
 
 FRONTMATTER_BOUNDARY = "---"
 HEADING_RE = re.compile(r"^(#{1,6})\s+(.+?)\s*$")

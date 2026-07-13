@@ -25,7 +25,6 @@ from collections import defaultdict
 from pathlib import Path
 from urllib.parse import unquote, urlparse
 
-
 SKILL_DIR = Path(__file__).resolve().parents[1]
 CORPUS_ROOT = SKILL_DIR / "references" / "sequential-decision-analytics"
 GRAPH_JSONL = SKILL_DIR / "references" / "sequential-decision-analytics.graph.jsonl"
@@ -441,7 +440,9 @@ def render_shell(
       border: 1px solid var(--line);
       display: grid;
       gap: 8px;
-      grid-template-columns: minmax(190px, 1.2fr) minmax(190px, 1fr) minmax(130px, .55fr) auto auto auto minmax(150px, .8fr);
+      grid-template-columns:
+        minmax(190px, 1.2fr) minmax(190px, 1fr) minmax(130px, .55fr)
+        auto auto auto minmax(150px, .8fr);
       padding: 8px;
     }}
     .graph-filter .search {{
@@ -772,12 +773,6 @@ def render_graph(nodes: list[dict[str, object]], edges: list[dict[str, object]])
             }
         )
 
-    legend = "".join(
-        '<span class="legend-item">'
-        f'<span class="legend-swatch" style="background:{html.escape(color)}"></span>'
-        f"{html.escape(namespace)}</span>"
-        for namespace, color in namespace_colors.items()
-    )
     graph_json = json.dumps(
         {"nodes": graph_nodes, "edges": graph_edges},
         ensure_ascii=True,
@@ -1391,7 +1386,9 @@ def render_graph(nodes: list[dict[str, object]], edges: list[dict[str, object]])
     }
     if (!search) return ids;
     return new Set(
-      Array.from(ids).filter((id) => search.matched.has(id) || search.neighborContext.has(id) || focusPath.nodes.includes(id))
+      Array.from(ids).filter(
+        (id) => search.matched.has(id) || search.neighborContext.has(id) || focusPath.nodes.includes(id)
+      )
     );
   }
 
@@ -1411,7 +1408,9 @@ def render_graph(nodes: list[dict[str, object]], edges: list[dict[str, object]])
     const visibleExternalCount = cy.nodes(".external-node").not(".hidden").length;
     const visibleTopicCount = visibleCount - visibleExternalCount;
     if (!focusId) {
-      graphStatus.textContent = `${visibleTopicCount} topics + ${visibleExternalCount} external references · index centered · ${layoutName}`;
+      graphStatus.textContent =
+        `${visibleTopicCount} topics + ${visibleExternalCount} external references` +
+        ` · index centered · ${layoutName}`;
       openFocusButton.disabled = false;
       return;
     }
@@ -1419,7 +1418,9 @@ def render_graph(nodes: list[dict[str, object]], edges: list[dict[str, object]])
     const focusNode = nodeById.get(focusId);
     const depth = indexSearch.dist.get(focusId);
     const indexDistance = Number.isFinite(depth) ? `${depth} hops from index` : "unlinked";
-    graphStatus.textContent = `${focusNode.title} · ${focusNode.namespace} · ${visibleTopicCount} topics + ${visibleExternalCount} external references · ${indexDistance} · ${layoutName}`;
+    graphStatus.textContent =
+      `${focusNode.title} · ${focusNode.namespace} · ${visibleTopicCount} topics` +
+      ` + ${visibleExternalCount} external references · ${indexDistance} · ${layoutName}`;
     openFocusButton.disabled = false;
   }
 
@@ -1439,7 +1440,9 @@ def render_graph(nodes: list[dict[str, object]], edges: list[dict[str, object]])
       });
       cy.nodes(".group-node").forEach((group) => {
         const namespace = group.data("namespace");
-        const hasVisibleChild = nodes.some((node) => !node.external && node.namespace === namespace && shown.has(node.id));
+        const hasVisibleChild = nodes.some(
+          (node) => !node.external && node.namespace === namespace && shown.has(node.id)
+        );
         if (!hasVisibleChild) group.addClass("hidden");
       });
       cy.edges().forEach((edge) => {
@@ -1478,7 +1481,9 @@ def render_graph(nodes: list[dict[str, object]], edges: list[dict[str, object]])
     const node = event.target;
     const data = node.data();
     node.addClass("focus");
-    tooltip.innerHTML = `<strong>${escapeHtml(data.title)}</strong><br>${escapeHtml(data.namespace)} / ${escapeHtml(data.path)}<br>${escapeHtml(data.summary)}`;
+    tooltip.innerHTML =
+      `<strong>${escapeHtml(data.title)}</strong><br>` +
+      `${escapeHtml(data.namespace)} / ${escapeHtml(data.path)}<br>${escapeHtml(data.summary)}`;
     tooltip.style.opacity = "1";
   });
   cy.on("mousemove", "node.article-node", (event) => {
@@ -1530,8 +1535,11 @@ def render_graph(nodes: list[dict[str, object]], edges: list[dict[str, object]])
     <span id="graph-status" class="graph-status">{len(graph_nodes)} nodes · {len(graph_edges)} edges</span>
   </div>
   <div id="graph-stage" class="graph-stage graph-stage-full">
-    <div id="graph-alert" class="graph-alert" hidden>Cytoscape.js did not load. The generated node and edge tables are still available below.</div>
-    <div id="knowledge-graph" class="knowledge-graph" role="img" aria-label="Node and line graph of sequential decision analytics articles"></div>
+    <div id="graph-alert" class="graph-alert" hidden>
+      Cytoscape.js did not load. The generated node and edge tables are still available below.
+    </div>
+    <div id="knowledge-graph" class="knowledge-graph" role="img"
+         aria-label="Node and line graph of sequential decision analytics articles"></div>
     <div id="graph-tooltip" class="graph-tooltip"></div>
   </div>
 </section>
