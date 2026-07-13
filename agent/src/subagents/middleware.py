@@ -122,7 +122,7 @@ INTERRUPTED, DONE, or FAIL. Not all jobs are resumable because some backends do
 not support thread resumption. The `list_subagent_jobs` output indicates whether
 each job can be resumed. If a resume is requested for a non-resumable backend,
 a new session is started instead; include any necessary prior context in its
-prompt."""
+prompt. Ordinary follow-ups are rejected while their thread is busy."""
 
 
 def _append_system_text(system_message: SystemMessage | None, text: str) -> SystemMessage:
@@ -237,12 +237,6 @@ def _build_subagent_tools(service: SubagentService) -> list[BaseTool]:
         await service.stop(subagent_name, thread_id, launch_metadata=_assistant_thread_metadata(runtime))
         return _to_json({"stopped": True, "subagent": subagent_name, "thread_id": thread_id})
 
-    @tool("steer_subagent")
-    async def steer_subagent(subagent_name: str, thread_id: str, message: str) -> str:
-        """Send steering guidance to a running subagent thread when supported."""
-        await service.steer(subagent_name, thread_id, message)
-        return _to_json({"steered": True, "subagent": subagent_name, "thread_id": thread_id})
-
     return [
         list_subagents,
         get_subagent_status,
@@ -251,7 +245,6 @@ def _build_subagent_tools(service: SubagentService) -> list[BaseTool]:
         get_subagent_job,
         list_subagent_jobs,
         stop_subagent,
-        steer_subagent,
     ]
 
 

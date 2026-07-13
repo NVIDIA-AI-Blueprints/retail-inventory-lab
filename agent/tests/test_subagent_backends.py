@@ -167,8 +167,6 @@ def test_aiq_backend_implements_async_thread_contract() -> None:
     assert status.active_turn_reasoning == ()
     assert job_status is SubagentJobStatus.DONE
     asyncio.run(backend.stop(thread_id))
-    with pytest.raises(SubagentOperationNotSupported, match="steer is not supported"):
-        asyncio.run(backend.steer(thread_id, "change direction"))
 
 
 def test_aiq_backend_polls_deep_research_job() -> None:

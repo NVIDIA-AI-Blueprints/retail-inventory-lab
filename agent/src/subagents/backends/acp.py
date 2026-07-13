@@ -28,7 +28,6 @@ from .protocol import SubagentStatus, SubagentTurnResult
 if TYPE_CHECKING:
     from acp.client import ClientSideConnection
 
-STEER_PROMPT_PREFIX = "Steering instruction:"
 _ESSENTIAL_ENV_VARS = ("PATH", "HOME", "SHELL", "USER", "TMPDIR", assistant_config.AGENT_ROOT_ENV_VAR)
 _MAX_STDERR_CHARS = 16_000
 
@@ -178,6 +177,10 @@ class ACPSubagentBackend:
             return thread_id
         return None
 
+    def restore_active_job(self, thread_id: str, remote_job_id: str) -> None:
+        """Reject restoration because local ACP turns cannot survive restart."""
+        raise RuntimeError(f"ACP job {remote_job_id} for thread {thread_id} cannot be restored")
+
     async def remote_job_status(self, remote_job_id: str) -> SubagentJobStatus:
         """Return the status of a durable ACP job."""
         return await self.job_status(remote_job_id)
@@ -241,14 +244,6 @@ class ACPSubagentBackend:
             ),
             detail=detail,
         )
-
-    async def steer(self, thread_id: str, message: str) -> None:
-        """Interrupt the current turn and send steering guidance without waiting."""
-        await self.stop(thread_id)
-        # Once ACP process handling is wired, this should submit the steering
-        # prompt and replace the watched turn for any pending prompt waiter.
-        _steer_prompt = f"{STEER_PROMPT_PREFIX}\n{message}"
-        await self.prompt(thread_id, _steer_prompt)
 
     def set_workspace_root(self, workspace_root: Path) -> None:
         """Set the root directory used for ACP process and session operations."""

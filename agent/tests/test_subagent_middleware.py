@@ -43,6 +43,9 @@ class _FakeBackend:
         """Return a fake remote job status."""
         return SubagentJobStatus.PENDING
 
+    def restore_active_job(self, thread_id: str, remote_job_id: str) -> None:
+        """Accept restored runtime mappings."""
+
     async def stop(self, thread_id: str) -> None:
         """Accept stop requests."""
 
@@ -55,9 +58,6 @@ class _FakeBackend:
     def status(self) -> SubagentStatus:
         """Return fake status."""
         return SubagentStatus(name=self.name, type="acp", state="idle")
-
-    async def steer(self, thread_id: str, message: str) -> None:
-        """Accept steer requests."""
 
 
 class _BusyBackend(_FakeBackend):
@@ -95,6 +95,7 @@ def test_build_subagent_system_prompt_lists_configured_subagents(tmp_path: Path)
     assert "Base prompt." in prompt
     assert "- developer (acp, resumable=true): Developer agent" in prompt
     assert "Subagent jobs are asynchronous" in prompt
+    assert "Ordinary follow-ups are rejected while their thread is busy" in prompt
     assert "Not all jobs are resumable" in prompt
     assert "a new session is started instead" in prompt
 
@@ -111,7 +112,6 @@ def test_subagent_middleware_exposes_tools(tmp_path: Path) -> None:
         "get_subagent_job",
         "list_subagent_jobs",
         "stop_subagent",
-        "steer_subagent",
     ]
 
 
