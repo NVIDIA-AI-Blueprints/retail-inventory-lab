@@ -163,6 +163,8 @@ def test_subagent_tools_dispatch_and_read_job(tmp_path: Path) -> None:
         job_payload = json.loads(job_result)
         jobs_result = tools["list_subagent_jobs"].invoke({})
         jobs_payload = json.loads(jobs_result)
+        alive_jobs_result = tools["list_subagent_jobs"].invoke({"alive_only": True})
+        alive_jobs_payload = json.loads(alive_jobs_result)
 
         assert dispatch_payload["status"] == "PENDING"
         assert dispatch_payload["message"] == (
@@ -172,6 +174,7 @@ def test_subagent_tools_dispatch_and_read_job(tmp_path: Path) -> None:
         assert job_payload["response"] == "done: implement the plan"
         assert [job["run_id"] for job in jobs_payload] == [dispatch_payload["run_id"]]
         assert jobs_payload[0]["resumable"] is True
+        assert alive_jobs_payload == []
 
     asyncio.run(run_tools())
 

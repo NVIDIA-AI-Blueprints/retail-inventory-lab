@@ -56,12 +56,6 @@ class Shutdown(AssistantEvent):
     topic = "core.shutdown"
 
 
-class CheckpointerStopped(AssistantEvent):
-    """Signal that the application checkpointer has stopped."""
-
-    topic = "core.checkpointer-stopped"
-
-
 @dataclass(frozen=True, slots=True)
 class _Listener:
     """Registered event listener."""

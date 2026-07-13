@@ -116,7 +116,8 @@ Configured subagents:
 Subagent jobs are asynchronous. Use `dispatch_subagent` to start work,
 provide its `thread_id` to send a follow-up turn on an existing subagent thread,
 use `continue_subagent_job` to continue an interrupted run,
-`list_subagent_jobs` to review all jobs, and `get_subagent_job` to inspect one
+`list_subagent_jobs` to review jobs, optionally with `alive_only=true`, and
+`get_subagent_job` to inspect one
 job and read the response. Job status is one of PENDING, RUNNING, CANCELLED,
 INTERRUPTED, DONE, or FAIL. Not all jobs are resumable because some backends do
 not support thread resumption. The `list_subagent_jobs` output indicates whether
@@ -218,9 +219,17 @@ def _build_subagent_tools(service: SubagentService) -> list[BaseTool]:
         return _to_json(job.model_dump(mode="json"))
 
     @tool("list_subagent_jobs")
-    def list_subagent_jobs() -> str:
-        """Return all persisted subagent jobs across assistant threads."""
-        return _to_json(service.list_jobs())
+    def list_subagent_jobs(alive_only: bool = False) -> str:
+        """Return persisted subagent jobs, optionally limited to alive jobs."""
+        resumable = {
+            str(subagent["name"]): subagent["resumable"] is True for subagent in service.list_subagents()
+        }
+        return _to_json(
+            [
+                job.model_dump(mode="json") | {"resumable": resumable.get(job.subagent, False)}
+                for job in service.list_jobs(alive_only=alive_only)
+            ]
+        )
 
     @tool("stop_subagent", args_schema=StopSubagentArgs)
     async def stop_subagent(
