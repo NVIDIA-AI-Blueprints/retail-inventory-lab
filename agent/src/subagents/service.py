@@ -112,6 +112,13 @@ class SubagentService(AssistantService):
 
     ## SUBAGENT/BACKEND INTERACTIONS
 
+    def _get_backend(self, subagent_name: str) -> SubagentBackend:
+        """Return a configured backend or raise a clear error."""
+        try:
+            return self._backends[subagent_name]
+        except KeyError as exc:
+            raise KeyError(f"unknown subagent: {subagent_name}") from exc
+
     def list_subagents(self) -> list[dict[str, object]]:
         """Return configured subagent runtime specs."""
         return [
@@ -163,7 +170,7 @@ class SubagentService(AssistantService):
     ) -> SubagentJob:
         """Dispatch a task to a subagent and return the persisted job handle."""
         backend = self._get_backend(subagent_name)
-        self._set_backend_workspace_root(backend, launch_metadata)
+        _set_backend_workspace_root(backend, launch_metadata)
         if thread_id is not None and backend.resumable:
             lock = self._thread_dispatch_locks.setdefault((subagent_name, thread_id), asyncio.Lock())
             async with lock:
@@ -227,12 +234,22 @@ class SubagentService(AssistantService):
     ) -> None:
         """Interrupt a running subagent thread."""
         backend = self._get_backend(subagent_name)
+        # Serialize stopping with dispatches targeting the same thread.
         lock = self._thread_dispatch_locks.setdefault((subagent_name, thread_id), asyncio.Lock())
         async with lock:
+            # Stop backend work before recording its active jobs as cancelled.
             await backend.stop(thread_id)
-            cancelled_jobs = self._mark_thread_jobs_cancelled(subagent_name, thread_id)
-            for job in cancelled_jobs:
-                self._task_manager.cancel(job.run_id)
+            cancelled_jobs = []
+            for job in self._registry.list_for_subagent(subagent_name):
+                if job.thread_id == thread_id and job.status not in TERMINAL_SUBAGENT_JOB_STATUSES:
+                    cancelled_job = self._registry.mark_cancelled(
+                        job.run_id,
+                        reason=f"cancelled by stop_subagent for {thread_id}",
+                    )
+                    cancelled_jobs.append(cancelled_job)
+                    # The backend has stopped, so its local watcher is no longer needed.
+                    self._task_manager.cancel(job.run_id)
+        # Notify subscribers after every affected registry record is terminal.
         if self._event_bus is not None:
             JobStop(
                 {
@@ -250,7 +267,7 @@ class SubagentService(AssistantService):
         """Run a subagent prompt and keep the persisted job status updated."""
         # Capacity covers the backend submission and the entire active turn.
         async with self._capacity:
-            self._set_backend_workspace_root(backend, self._registry[run_id].launch_metadata)
+            _set_backend_workspace_root(backend, self._registry[run_id].launch_metadata)
             # Persist the unsafe-to-redispatch boundary before calling the backend.
             self._registry.mark_submission_started(run_id)
             prompt_task = asyncio.create_task(backend.prompt(thread_id, prompt))
@@ -261,6 +278,31 @@ class SubagentService(AssistantService):
                     break
                 await asyncio.wait({prompt_task}, timeout=_JOB_STATUS_POLL_INTERVAL_SECONDS)
             await self.watch_job(run_id, backend, prompt_task, acquire_capacity=False)
+
+    async def _refresh_job_status(self, run_id: str, backend: SubagentBackend, thread_id: str) -> None:
+        """Refresh one job status from the backend."""
+        try:
+            remote_job_id = backend.active_remote_job_id(thread_id)
+            if remote_job_id is not None and self._registry[run_id].remote_job_id != remote_job_id:
+                self._registry.set_remote_job_id(run_id, remote_job_id)
+            status = await backend.job_status(thread_id)
+        except Exception:
+            return
+        remote_job_id = backend.active_remote_job_id(thread_id)
+        if remote_job_id is not None and self._registry[run_id].remote_job_id != remote_job_id:
+            self._registry.set_remote_job_id(run_id, remote_job_id)
+        current_status = self._registry[run_id].status
+        if status is SubagentJobStatus.RUNNING and current_status is SubagentJobStatus.PENDING:
+            job = self._registry.mark_running(run_id, thread_id=thread_id)
+            self.publish_job_start(job)
+        elif status is SubagentJobStatus.FAIL and current_status in {
+            SubagentJobStatus.PENDING,
+            SubagentJobStatus.RUNNING,
+        }:
+            self._registry.mark_failed(run_id, error="remote job failed")
+        elif status is SubagentJobStatus.DONE and current_status is SubagentJobStatus.PENDING:
+            job = self._registry.mark_running(run_id, thread_id=thread_id)
+            self.publish_job_start(job)
 
     async def watch_job(
         self,
@@ -295,6 +337,15 @@ class SubagentService(AssistantService):
         if self._publish_existing_job_end(run_id):
             return
         await self.finish_job(run_id, backend, turn_result)
+
+    def _publish_existing_job_end(self, run_id: str) -> bool:
+        """Publish a terminal job event if another process already persisted the result."""
+        job = self._registry[run_id]
+        if job.status not in {SubagentJobStatus.DONE, SubagentJobStatus.FAIL}:
+            return False
+        if self._event_bus is not None:
+            JobEnd(_job_payload(job)).publish(self._event_bus)
+        return True
 
     async def finish_job(
         self,
@@ -344,74 +395,6 @@ class SubagentService(AssistantService):
         if self._event_bus is not None:
             JobEnd(_job_payload(job)).publish(self._event_bus)
 
-    ##########
-
-    ## HELPERS FOR UPDATING THE REGISTRY
-
-    def _publish_existing_job_end(self, run_id: str) -> bool:
-        """Publish a terminal job event if another process already persisted the result."""
-        job = self._registry[run_id]
-        if job.status not in {SubagentJobStatus.DONE, SubagentJobStatus.FAIL}:
-            return False
-        if self._event_bus is not None:
-            JobEnd(_job_payload(job)).publish(self._event_bus)
-        return True
-
-    async def _refresh_job_status(self, run_id: str, backend: SubagentBackend, thread_id: str) -> None:
-        """Refresh one job status from the backend."""
-        try:
-            remote_job_id = backend.active_remote_job_id(thread_id)
-            if remote_job_id is not None and self._registry[run_id].remote_job_id != remote_job_id:
-                self._registry.set_remote_job_id(run_id, remote_job_id)
-            status = await backend.job_status(thread_id)
-        except Exception:
-            return
-        remote_job_id = backend.active_remote_job_id(thread_id)
-        if remote_job_id is not None and self._registry[run_id].remote_job_id != remote_job_id:
-            self._registry.set_remote_job_id(run_id, remote_job_id)
-        current_status = self._registry[run_id].status
-        if status is SubagentJobStatus.RUNNING and current_status is SubagentJobStatus.PENDING:
-            job = self._registry.mark_running(run_id, thread_id=thread_id)
-            self.publish_job_start(job)
-        elif status is SubagentJobStatus.FAIL and current_status in {
-            SubagentJobStatus.PENDING,
-            SubagentJobStatus.RUNNING,
-        }:
-            self._registry.mark_failed(run_id, error="remote job failed")
-        elif status is SubagentJobStatus.DONE and current_status is SubagentJobStatus.PENDING:
-            job = self._registry.mark_running(run_id, thread_id=thread_id)
-            self.publish_job_start(job)
-
-    def _mark_thread_jobs_cancelled(self, subagent_name: str, thread_id: str) -> list[SubagentJob]:
-        """Mark nonterminal jobs for a stopped subagent thread as cancelled."""
-        cancelled_jobs = []
-        for job in self._registry.list_for_subagent(subagent_name):
-            if job.thread_id == thread_id and job.status not in TERMINAL_SUBAGENT_JOB_STATUSES:
-                cancelled_jobs.append(
-                    self._registry.mark_cancelled(job.run_id, reason=f"cancelled by stop_subagent for {thread_id}")
-                )
-        return cancelled_jobs
-
-    def _get_backend(self, subagent_name: str) -> SubagentBackend:
-        """Return a configured backend or raise a clear error."""
-        try:
-            return self._backends[subagent_name]
-        except KeyError as exc:
-            raise KeyError(f"unknown subagent: {subagent_name}") from exc
-
-    def _set_backend_workspace_root(
-        self,
-        backend: SubagentBackend,
-        launch_metadata: dict[str, object] | None,
-    ) -> None:
-        """Set the backend workspace root from assistant launch metadata."""
-        if launch_metadata is None:
-            return
-        raw_workspace_root = launch_metadata.get(ASSISTANT_WORKSPACE_ROOT_METADATA_KEY)
-        if not isinstance(raw_workspace_root, str) or not raw_workspace_root:
-            return
-        backend.set_workspace_root(Path(raw_workspace_root).expanduser().resolve())
-
 
 def _job_payload(job: SubagentJob) -> dict[str, object]:
     """Return the standard payload for persisted subagent job events."""
@@ -426,6 +409,19 @@ def _job_payload(job: SubagentJob) -> dict[str, object]:
         "remote_job_id": job.remote_job_id,
         "report_path": job.report_path,
     }
+
+
+def _set_backend_workspace_root(
+    backend: SubagentBackend,
+    launch_metadata: dict[str, object] | None,
+) -> None:
+    """Set the backend workspace root from assistant launch metadata."""
+    if launch_metadata is None:
+        return
+    raw_workspace_root = launch_metadata.get(ASSISTANT_WORKSPACE_ROOT_METADATA_KEY)
+    if not isinstance(raw_workspace_root, str) or not raw_workspace_root:
+        return
+    backend.set_workspace_root(Path(raw_workspace_root).expanduser().resolve())
 
 
 def _workspace_root(launch_metadata: dict[str, object]) -> Path:
