@@ -3,8 +3,6 @@
 from __future__ import annotations
 
 import asyncio
-import re
-from collections.abc import Awaitable, Coroutine
 from pathlib import Path
 
 from ..config import SUBAGENT_STORE, SubagentsConfig
@@ -13,24 +11,18 @@ from ..utilities.task_manager import RunTaskManager
 from .backends import (
     SubagentBackend,
     SubagentStatus,
-    SubagentTurnResult,
     build_subagent_backends,
 )
 from .events import (
     ASSISTANT_THREAD_ID_METADATA_KEY,
-    ASSISTANT_WORKSPACE_ROOT_METADATA_KEY,
-    JobEnd,
     JobQueue,
-    JobStart,
     JobStop,
     Stop,
 )
 from .models import TERMINAL_SUBAGENT_JOB_STATUSES, SubagentJob, SubagentJobStatus
 from .reconciler import SubagentServiceReconciler
 from .registry import SubagentRegistry
-
-_JOB_STATUS_POLL_INTERVAL_SECONDS = 1.0
-_REPORT_SLUG_LENGTH = 64
+from .runner import SubagentJobRunner, job_event_payload, set_backend_workspace_root
 
 
 class SubagentThreadBusyError(RuntimeError):
@@ -67,12 +59,16 @@ class SubagentService(AssistantService):
         self._registry = registry
         self._task_manager = RunTaskManager()
         self._thread_dispatch_locks: dict[tuple[str, str], asyncio.Lock] = {}
-        self._capacity = asyncio.Semaphore(max_concurrent)
+        self._runner = SubagentJobRunner(
+            registry=self._registry,
+            max_concurrent=max_concurrent,
+            event_bus=event_bus,
+        )
         self._reconciler = SubagentServiceReconciler(
             backends=self._backends,
             registry=self._registry,
             task_manager=self._task_manager,
-            service=self,
+            runner=self._runner,
         )
 
     @classmethod
@@ -131,19 +127,21 @@ class SubagentService(AssistantService):
             for name in sorted(self._backends)
         ]
 
-    def is_resumable(self, subagent_name: str) -> bool:
-        """Return whether a configured subagent supports thread resumption."""
-        return self._get_backend(subagent_name).resumable
-
-    def status(self, subagent_name: str) -> SubagentStatus:
+    def subagent_status(self, subagent_name: str) -> SubagentStatus:
         """Return current status for a configured subagent."""
         return self._get_backend(subagent_name).status()
 
     ## JOB INTERACTIONS
 
-    def list_jobs(self) -> list[SubagentJob]:
-        """Return all persisted subagent jobs."""
-        return self._registry.list_all()
+    def list_jobs(self) -> list[dict[str, object]]:
+        """Return persisted jobs enriched with current backend capabilities."""
+        jobs = []
+        for job in self._registry.list_all():
+            payload = job.model_dump(mode="json")
+            backend = self._backends.get(job.subagent)
+            payload["resumable"] = backend.resumable if backend is not None else False
+            jobs.append(payload)
+        return jobs
 
     def list_interrupted(self, assistant_thread_id: str) -> list[SubagentJob]:
         """Return interrupted jobs launched by one assistant thread."""
@@ -170,7 +168,7 @@ class SubagentService(AssistantService):
     ) -> SubagentJob:
         """Dispatch a task to a subagent and return the persisted job handle."""
         backend = self._get_backend(subagent_name)
-        _set_backend_workspace_root(backend, launch_metadata)
+        set_backend_workspace_root(backend, launch_metadata)
         if thread_id is not None and backend.resumable:
             lock = self._thread_dispatch_locks.setdefault((subagent_name, thread_id), asyncio.Lock())
             async with lock:
@@ -201,9 +199,9 @@ class SubagentService(AssistantService):
                 parent_run_id=parent_run_id,
             )
         if self._event_bus is not None:
-            JobQueue(_job_payload(job)).publish(self._event_bus)
+            JobQueue(job_event_payload(job)).publish(self._event_bus)
 
-        self._task_manager.schedule(job.run_id, self.run_job(job.run_id, backend, active_thread_id, task))
+        self._task_manager.schedule(job.run_id, self._runner.run_job(job.run_id, backend, active_thread_id, task))
         return self._registry[job.run_id]
 
     async def continue_interrupted_job(self, run_id: str, prompt: str) -> SubagentJob:
@@ -260,188 +258,3 @@ class SubagentService(AssistantService):
                     "run_ids": [job.run_id for job in cancelled_jobs],
                 }
             ).publish(self._event_bus)
-
-    ## JOB LIFECYCLE
-
-    async def run_job(self, run_id: str, backend: SubagentBackend, thread_id: str, prompt: str) -> None:
-        """Run a subagent prompt and keep the persisted job status updated."""
-        # Capacity covers the backend submission and the entire active turn.
-        async with self._capacity:
-            _set_backend_workspace_root(backend, self._registry[run_id].launch_metadata)
-            # Persist the unsafe-to-redispatch boundary before calling the backend.
-            self._registry.mark_submission_started(run_id)
-            prompt_task = asyncio.create_task(backend.prompt(thread_id, prompt))
-            # Capture backend status and durable IDs while the prompt is running.
-            while not prompt_task.done():
-                await self._refresh_job_status(run_id, backend, thread_id)
-                if prompt_task.done():
-                    break
-                await asyncio.wait({prompt_task}, timeout=_JOB_STATUS_POLL_INTERVAL_SECONDS)
-            await self.watch_job(run_id, backend, prompt_task, acquire_capacity=False)
-
-    async def _refresh_job_status(self, run_id: str, backend: SubagentBackend, thread_id: str) -> None:
-        """Refresh one job status from the backend."""
-        try:
-            remote_job_id = backend.active_remote_job_id(thread_id)
-            if remote_job_id is not None and self._registry[run_id].remote_job_id != remote_job_id:
-                self._registry.set_remote_job_id(run_id, remote_job_id)
-            status = await backend.job_status(thread_id)
-        except Exception:
-            return
-        remote_job_id = backend.active_remote_job_id(thread_id)
-        if remote_job_id is not None and self._registry[run_id].remote_job_id != remote_job_id:
-            self._registry.set_remote_job_id(run_id, remote_job_id)
-        current_status = self._registry[run_id].status
-        if status is SubagentJobStatus.RUNNING and current_status is SubagentJobStatus.PENDING:
-            job = self._registry.mark_running(run_id, thread_id=thread_id)
-            self.publish_job_start(job)
-        elif status is SubagentJobStatus.FAIL and current_status in {
-            SubagentJobStatus.PENDING,
-            SubagentJobStatus.RUNNING,
-        }:
-            self._registry.mark_failed(run_id, error="remote job failed")
-        elif status is SubagentJobStatus.DONE and current_status is SubagentJobStatus.PENDING:
-            job = self._registry.mark_running(run_id, thread_id=thread_id)
-            self.publish_job_start(job)
-
-    async def watch_job(
-        self,
-        run_id: str,
-        backend: SubagentBackend,
-        result: Awaitable[SubagentTurnResult],
-        *,
-        acquire_capacity: bool,
-    ) -> None:
-        """Persist the final result for a local or recovered subagent job."""
-        # Recovered monitors enter here without an existing capacity reservation.
-        if acquire_capacity:
-            async with self._capacity:
-                await self.watch_job(run_id, backend, result, acquire_capacity=False)
-            return
-
-        # Cancellation or another reconciler may have already ended this job.
-        if self._registry[run_id].status in TERMINAL_SUBAGENT_JOB_STATUSES:
-            if isinstance(result, Coroutine):
-                result.close()
-            return
-        # Convert backend exceptions into the same persisted failure as normal execution.
-        try:
-            turn_result = await result
-        except Exception as exc:
-            if self._publish_existing_job_end(run_id):
-                return
-            job = self._registry.mark_failed(run_id, error=str(exc))
-            if self._event_bus is not None:
-                JobEnd(_job_payload(job)).publish(self._event_bus)
-            return
-        if self._publish_existing_job_end(run_id):
-            return
-        await self.finish_job(run_id, backend, turn_result)
-
-    def _publish_existing_job_end(self, run_id: str) -> bool:
-        """Publish a terminal job event if another process already persisted the result."""
-        job = self._registry[run_id]
-        if job.status not in {SubagentJobStatus.DONE, SubagentJobStatus.FAIL}:
-            return False
-        if self._event_bus is not None:
-            JobEnd(_job_payload(job)).publish(self._event_bus)
-        return True
-
-    async def finish_job(
-        self,
-        run_id: str,
-        backend: SubagentBackend,
-        turn_result: SubagentTurnResult,
-    ) -> None:
-        """Persist and publish one backend result."""
-        # Finishing is idempotent because normal execution and recovery can converge here.
-        if self._registry[run_id].status in TERMINAL_SUBAGENT_JOB_STATUSES:
-            return
-        report_path = None
-        cache_path = backend.response_cache
-        # Cache configured responses, but do not fail a completed job if the write fails.
-        if cache_path is not None and turn_result.state == "completed" and turn_result.output.strip():
-            job = self._registry[run_id]
-            workspace_root = _workspace_root(job.launch_metadata)
-            report_file = _report_path(workspace_root, cache_path, job)
-            try:
-                report_file.parent.mkdir(parents=True, exist_ok=True)
-                report_file.write_text(turn_result.output, encoding="utf-8")
-                report_path = (
-                    report_file.relative_to(workspace_root).as_posix()
-                    if report_file.is_relative_to(workspace_root)
-                    else report_file.as_posix()
-                )
-            except OSError:
-                pass
-        # Persist the terminal record before notifying event subscribers.
-        job = self._registry.mark_finished(
-            run_id,
-            state=turn_result.state,
-            result=turn_result.output,
-            report_path=report_path,
-        )
-        self.publish_job_end(job)
-
-    ## EVENT PUSHERS
-
-    def publish_job_start(self, job: SubagentJob) -> None:
-        """Publish the standard running event for a persisted job."""
-        if self._event_bus is not None:
-            JobStart(_job_payload(job)).publish(self._event_bus)
-
-    def publish_job_end(self, job: SubagentJob) -> None:
-        """Publish the standard terminal event for a persisted job."""
-        if self._event_bus is not None:
-            JobEnd(_job_payload(job)).publish(self._event_bus)
-
-
-def _job_payload(job: SubagentJob) -> dict[str, object]:
-    """Return the standard payload for persisted subagent job events."""
-    return {
-        "run_id": job.run_id,
-        "subagent": job.subagent,
-        "status": job.status.value,
-        "thread_id": job.thread_id,
-        "launch_metadata": job.launch_metadata,
-        "parent_run_id": job.parent_run_id,
-        "resolution_run_id": job.resolution_run_id,
-        "remote_job_id": job.remote_job_id,
-        "report_path": job.report_path,
-    }
-
-
-def _set_backend_workspace_root(
-    backend: SubagentBackend,
-    launch_metadata: dict[str, object] | None,
-) -> None:
-    """Set the backend workspace root from assistant launch metadata."""
-    if launch_metadata is None:
-        return
-    raw_workspace_root = launch_metadata.get(ASSISTANT_WORKSPACE_ROOT_METADATA_KEY)
-    if not isinstance(raw_workspace_root, str) or not raw_workspace_root:
-        return
-    backend.set_workspace_root(Path(raw_workspace_root).expanduser().resolve())
-
-
-def _workspace_root(launch_metadata: dict[str, object]) -> Path:
-    """Return the workspace root for subagent artifacts."""
-    raw_workspace_root = launch_metadata.get(ASSISTANT_WORKSPACE_ROOT_METADATA_KEY)
-    if isinstance(raw_workspace_root, str) and raw_workspace_root:
-        workspace_root = Path(raw_workspace_root).expanduser()
-    else:
-        workspace_root = Path.cwd()
-    return workspace_root.resolve()
-
-
-def _report_path(workspace_root: Path, cache_path: Path, job: SubagentJob) -> Path:
-    """Return a deterministic report path for a completed subagent job."""
-    cache_root = cache_path if cache_path.is_absolute() else workspace_root / cache_path
-    return cache_root / f"{_report_slug(job)}-{job.run_id.removeprefix('subagent-run-')[:8]}.md"
-
-
-def _report_slug(job: SubagentJob) -> str:
-    """Return a filesystem-safe slug for a subagent report."""
-    words = re.findall(r"[a-z0-9]+", job.prompt.lower())
-    slug = "-".join(words)[:_REPORT_SLUG_LENGTH].strip("-")
-    return slug or job.subagent

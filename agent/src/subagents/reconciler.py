@@ -3,15 +3,12 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
-from typing import TYPE_CHECKING
 
 from ..utilities.task_manager import RunTaskManager
 from .backends import SubagentBackend, SubagentReconciliation, SubagentReconciliationAction
 from .models import SubagentJob, SubagentJobStatus
 from .registry import SubagentRegistry
-
-if TYPE_CHECKING:
-    from .service import SubagentService
+from .runner import SubagentJobRunner
 
 
 @dataclass(slots=True)
@@ -21,7 +18,7 @@ class SubagentServiceReconciler:
     backends: dict[str, SubagentBackend]
     registry: SubagentRegistry
     task_manager: RunTaskManager
-    service: SubagentService
+    runner: SubagentJobRunner
 
     async def reconcile(self) -> dict[str, int]:
         """Reconcile every persisted job that still needs runtime ownership."""
@@ -38,7 +35,7 @@ class SubagentServiceReconciler:
             backend = self.backends.get(job.subagent)
             if backend is None:
                 reason = f"Configured backend '{job.subagent}' no longer exists; recovery is impossible."
-                self.service.publish_job_end(self.registry.mark_failed(job.run_id, error=reason))
+                self.runner.publish_job_end(self.registry.mark_failed(job.run_id, error=reason))
                 stats["unrecoverable"] += 1
                 stats["fail"] += 1
                 continue
@@ -48,7 +45,7 @@ class SubagentServiceReconciler:
                 outcome = await backend.reconcile(job.model_copy(deep=True))
             except Exception as exc:
                 reason = f"backend reconciliation failed: {exc}"
-                self.service.publish_job_end(self.registry.mark_failed(job.run_id, error=reason))
+                self.runner.publish_job_end(self.registry.mark_failed(job.run_id, error=reason))
                 stats["failed"] += 1
                 stats["fail"] += 1
                 continue
@@ -97,7 +94,7 @@ class SubagentServiceReconciler:
         self.registry.mark_cancelled(job.run_id, reason=outcome.reason)
 
     def _apply_fail(self, job: SubagentJob, outcome: SubagentReconciliation) -> None:
-        self.service.publish_job_end(self.registry.mark_failed(job.run_id, error=outcome.reason))
+        self.runner.publish_job_end(self.registry.mark_failed(job.run_id, error=outcome.reason))
 
     async def _apply_complete(
         self,
@@ -110,9 +107,9 @@ class SubagentServiceReconciler:
                 job.run_id,
                 error="Backend returned COMPLETE without a result.",
             )
-            self.service.publish_job_end(failed_job)
+            self.runner.publish_job_end(failed_job)
             return
-        await self.service.finish_job(job.run_id, backend, outcome.result)
+        await self.runner.finish_job(job.run_id, backend, outcome.result)
 
     async def _apply_redispatch(
         self,
@@ -125,7 +122,7 @@ class SubagentServiceReconciler:
             thread_id = await backend.new()
             job.thread_id = thread_id
             self.registry.save(job)
-        self.task_manager.schedule(job.run_id, self.service.run_job(job.run_id, backend, thread_id, job.prompt))
+        self.task_manager.schedule(job.run_id, self.runner.run_job(job.run_id, backend, thread_id, job.prompt))
 
     def _apply_monitor(
         self,
@@ -138,14 +135,14 @@ class SubagentServiceReconciler:
                 job.run_id,
                 error="Backend returned MONITOR without durable identifiers.",
             )
-            self.service.publish_job_end(failed_job)
+            self.runner.publish_job_end(failed_job)
             return
         if (
             self.registry[job.run_id].status is SubagentJobStatus.PENDING
             and outcome.backend_status == SubagentJobStatus.RUNNING.value
         ):
             running_job = self.registry.mark_running(job.run_id, thread_id=outcome.thread_id)
-            self.service.publish_job_start(running_job)
+            self.runner.publish_job_start(running_job)
         recovered_job = job.model_copy(
             update={"thread_id": outcome.thread_id, "remote_job_id": outcome.remote_job_id}
         )
@@ -154,7 +151,7 @@ class SubagentServiceReconciler:
     async def _monitor_job(self, job: SubagentJob, backend: SubagentBackend) -> None:
         if job.thread_id is None or job.remote_job_id is None:
             raise ValueError(f"Recovered job lacks durable identifiers: {job.run_id}")
-        await self.service.watch_job(
+        await self.runner.watch_job(
             job.run_id,
             backend,
             backend.remote_job_result(job.thread_id, job.remote_job_id),

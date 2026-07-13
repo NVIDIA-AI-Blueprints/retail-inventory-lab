@@ -357,7 +357,7 @@ def test_subagent_service_dispatch_records_success(tmp_path: Path) -> None:
         assert finished_job.status is SubagentJobStatus.DONE
         assert finished_job.thread_id == "thread-1"
         assert finished_job.response == "done"
-        assert service.list_jobs() == [finished_job]
+        assert service.list_jobs() == [finished_job.model_dump(mode="json") | {"resumable": True}]
         assert backend.prompts == [("thread-1", "implement the plan")]
 
     asyncio.run(run_dispatch())
@@ -395,7 +395,7 @@ def test_subagent_service_rejects_second_turn_on_busy_thread(tmp_path: Path) -> 
 
         assert exc_info.value.active_run_ids == (active_job.run_id,)
         assert "Cancel the current work with stop_subagent" in str(exc_info.value)
-        assert service.list_jobs() == [service.get_job(active_job.run_id)]
+        assert service.list_jobs() == [service.get_job(active_job.run_id).model_dump(mode="json") | {"resumable": True}]
 
         backend.finish_prompt.set()
         await _wait_for_job(service, active_job.run_id)
@@ -959,7 +959,7 @@ def test_subagent_service_lists_status_and_closes(tmp_path: Path) -> None:
     assert service.list_subagents() == [
         {"name": "developer", "type": "acp", "resumable": True, "description": "Developer agent"}
     ]
-    assert service.status("developer").name == "developer"
+    assert service.subagent_status("developer").name == "developer"
 
     asyncio.run(service.close())
 
