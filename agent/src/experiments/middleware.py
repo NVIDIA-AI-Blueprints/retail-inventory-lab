@@ -18,6 +18,7 @@ from .service import ALLOWED_TRANSITIONS, ExperimentService
 
 _RUNTIME_NOT_PROVIDED = cast(ToolRuntime, None)
 
+
 class CreateExperimentArgs(BaseModel):
     """Arguments for creating an experiment."""
 
@@ -197,16 +198,25 @@ Here are all the experiment statuses and what they mean:
 Allowed experiment lifecycle transitions:
 {transitions}
 
-The user and manager own planning. Research is optional. Researcher subagents
-perform research, developer subagents perform development, and the manager owns
-evaluation and final reporting.
+Workflow:
+1. Inspect existing work before creating an experiment.
+2. After creation, write the returned plan path with the goal, constraints,
+   approach, evaluation criteria, expected artifacts, and open questions.
+3. Research is optional. When needed, dispatch research, save useful results,
+   and update the plan before development.
+4. Dispatch development when the plan is ready.
+5. Evaluate the evidence and apply the next allowed lifecycle transition.
+6. For SUCCESS or FAIL, write the final report and remove plan.md.
+
+The user and manager own planning. Researcher subagents perform research,
+developer subagents perform development, and the manager owns evaluation and
+final reporting.
 
 Leave PENDING or RUNNING jobs alone. Inspect DONE results with
 `get_experiment_activity`. Continue only INTERRUPTED jobs. For FAIL or CANCELLED,
 start a new run with the matching dispatch tool; a failed job does not by itself
 make the experiment fail. Write artifacts to the paths returned by
-`create_experiment`. For terminal experiments, write the final report and remove
-plan.md."""
+`create_experiment`."""
 
 
 def _format_transition(source: ExperimentStatus, targets: frozenset[ExperimentStatus]) -> str:

@@ -131,6 +131,10 @@ def test_experiment_middleware_appends_lifecycle_context(tmp_path: Path) -> None
         context = text_blocks[1]
         assert "Experiment management:" in context
         assert "Research is optional" in context
+        assert "goal, constraints" in context
+        assert "save useful results" in context
+        assert "Evaluate the evidence" in context
+        assert "write the final report and remove plan.md" in context
         for status in ExperimentStatus:
             assert f"- {status.value}: {status.description}" in context
         for source, targets in ALLOWED_TRANSITIONS.items():
