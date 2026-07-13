@@ -15,14 +15,24 @@ from .backends import (
 )
 from .events import (
     ASSISTANT_THREAD_ID_METADATA_KEY,
+    JobEnd,
     JobScheduled,
+    JobStart,
     JobStop,
     Stop,
 )
 from .models import TERMINAL_SUBAGENT_JOB_STATUSES, SubagentJob, SubagentJobStatus
 from .reconciler import SubagentServiceReconciler
 from .registry import SubagentRegistry
-from .runner import SubagentJobRunner, job_event_payload, set_backend_workspace_root
+from .runner import (
+    BackendObserved,
+    JobFinished,
+    SubagentJobRunner,
+    SubagentLifecycleUpdate,
+    SubmissionStarted,
+    job_event_payload,
+    set_backend_workspace_root,
+)
 
 
 class SubagentThreadBusyError(RuntimeError):
@@ -60,13 +70,15 @@ class SubagentService(AssistantService):
         self._task_manager = RunTaskManager()
         self._thread_dispatch_locks: dict[tuple[str, str], asyncio.Lock] = {}
         self._runner = SubagentJobRunner(
-            registry=self._registry,
+            get_job=self.get_job,
+            update_lifecycle=self._update_lifecycle,
             max_concurrent=max_concurrent,
-            event_bus=event_bus,
         )
         self._reconciler = SubagentServiceReconciler(
             backends=self._backends,
-            registry=self._registry,
+            list_jobs=self.list_jobs,
+            get_job=self.get_job,
+            update_lifecycle=self._update_lifecycle,
             task_manager=self._task_manager,
             runner=self._runner,
         )
@@ -133,15 +145,9 @@ class SubagentService(AssistantService):
 
     ## JOB INTERACTIONS
 
-    def list_jobs(self) -> list[dict[str, object]]:
-        """Return persisted jobs enriched with current backend capabilities."""
-        jobs = []
-        for job in self._registry.list_all():
-            payload = job.model_dump(mode="json")
-            backend = self._backends.get(job.subagent)
-            payload["resumable"] = backend.resumable if backend is not None else False
-            jobs.append(payload)
-        return jobs
+    def list_jobs(self, alive_only: bool = False) -> list[SubagentJob]:
+        """Return all persisted jobs or only jobs that are still alive."""
+        return self._registry.list_alive() if alive_only else self._registry.list_all()
 
     def list_interrupted(self, assistant_thread_id: str) -> list[SubagentJob]:
         """Return interrupted jobs launched by one assistant thread."""
@@ -258,3 +264,61 @@ class SubagentService(AssistantService):
                     "run_ids": [job.run_id for job in cancelled_jobs],
                 }
             ).publish(self._event_bus)
+
+    ## JOB STATE UPDATE CALLBACK FOR THE JOB RUNNER
+
+    def _update_lifecycle(self, run_id: str, update: SubagentLifecycleUpdate) -> SubagentJob:
+        """Persist one lifecycle update and publish its resulting event."""
+        job = self.get_job(run_id)
+        if job.status in TERMINAL_SUBAGENT_JOB_STATUSES:
+            if (
+                job.status in {SubagentJobStatus.DONE, SubagentJobStatus.FAIL}
+                and (
+                    isinstance(update, JobFinished)
+                    or (
+                        isinstance(update, BackendObserved)
+                        and update.status is SubagentJobStatus.FAIL
+                    )
+                )
+                and self._event_bus is not None
+            ):
+                JobEnd(job_event_payload(job)).publish(self._event_bus)
+            return job
+
+        if isinstance(update, SubmissionStarted):
+            return self._registry.mark_submission_started(run_id)
+
+        if isinstance(update, JobFinished):
+            job = self._registry.mark_finished(
+                run_id,
+                state=update.result.state,
+                result=update.response,
+                response_path=update.response_path,
+            )
+            if self._event_bus is not None:
+                JobEnd(job_event_payload(job)).publish(self._event_bus)
+            return job
+
+        if update.thread_id is not None:
+            job.thread_id = update.thread_id
+        if update.remote_job_id is not None:
+            job.remote_job_id = update.remote_job_id
+
+        publish_start = False
+        publish_end = False
+        if update.status in {SubagentJobStatus.RUNNING, SubagentJobStatus.DONE}:
+            if job.status is SubagentJobStatus.PENDING:
+                job.status = SubagentJobStatus.RUNNING
+                publish_start = True
+        elif update.status is not None:
+            job.status = update.status
+            job.response = update.response
+            publish_end = update.status is SubagentJobStatus.FAIL
+
+        self._registry.save(job)
+        if self._event_bus is not None:
+            if publish_start:
+                JobStart(job_event_payload(job)).publish(self._event_bus)
+            if publish_end:
+                JobEnd(job_event_payload(job)).publish(self._event_bus)
+        return job

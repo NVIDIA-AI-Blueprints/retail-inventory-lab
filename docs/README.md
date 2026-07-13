@@ -37,6 +37,8 @@ shared responsibility model.
   acpx and the Agent Client Protocol.
 - [`agent_vscode.md`](agent_vscode.md) - running and debugging the built-in
   Inventory Lab Assistant from VS Code.
+- [`scheduling_agent_runs.md`](scheduling_agent_runs.md) - scheduling one-shot
+  assistant prompts with cron or systemd timers.
 
 ## Testing
 

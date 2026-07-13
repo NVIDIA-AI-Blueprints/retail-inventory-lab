@@ -9,17 +9,18 @@ from types import TracebackType
 from typing import TYPE_CHECKING
 
 from . import config
-from .assistant import AgentGraph, AssistantCheckpointer, build_agent_graph, build_checkpointer
+from .assistant import AgentGraph, build_agent_graph, build_checkpointer
 from .experiments import ExperimentService
 from .experiments.events import Stop as ExperimentsStop
 from .frontends.acp import serve_acp
 from .frontends.oneshot import execute_prompt
 from .subagents import SubagentService
 from .subagents.events import Stop as SubagentsStop
-from .utilities.eventbus import CheckpointerStopped, EventBus, Shutdown
+from .utilities.eventbus import EventBus, Shutdown
 
 if TYPE_CHECKING:
     from deepagents_acp.server import AgentSessionContext  # type: ignore[import-untyped]
+    from langgraph.checkpoint.sqlite.aio import AsyncSqliteSaver
 
 
 @dataclass(frozen=True)
@@ -27,7 +28,7 @@ class Application:
     """Shared assistant runtime services for one assistant process."""
 
     event_bus: EventBus
-    checkpointer: AssistantCheckpointer
+    checkpointer: AsyncSqliteSaver
     subagent_service: SubagentService
     experiment_service: ExperimentService
     _closed: bool = field(default=False, init=False, repr=False)
@@ -38,7 +39,7 @@ class Application:
         event_bus = EventBus()
         subagent_service = SubagentService.from_config(config.CONFIG.subagents, event_bus=event_bus)
         experiment_service = ExperimentService.from_config(event_bus=event_bus)
-        checkpointer = await build_checkpointer(event_bus)
+        checkpointer = await build_checkpointer()
         return cls(
             event_bus=event_bus,
             checkpointer=checkpointer,
@@ -61,9 +62,9 @@ class Application:
 
         subagent_stopped = self.event_bus.wait_for(SubagentsStop)
         experiment_stopped = self.event_bus.wait_for(ExperimentsStop)
-        checkpointer_stopped = self.event_bus.wait_for(CheckpointerStopped)
         Shutdown().publish(self.event_bus)
-        await asyncio.gather(subagent_stopped, experiment_stopped, checkpointer_stopped)
+        await asyncio.gather(subagent_stopped, experiment_stopped)
+        await self.checkpointer.conn.close()
 
     def agent_factory(
         self,

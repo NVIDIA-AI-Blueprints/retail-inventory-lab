@@ -11,25 +11,24 @@ from langgraph.checkpoint.base import empty_checkpoint
 from langgraph.checkpoint.sqlite.aio import AsyncSqliteSaver
 
 from inventory_lab_assistant.assistant import checkpointer
-from inventory_lab_assistant.utilities.eventbus import CheckpointerStopped, EventBus, Shutdown
 
 
 def test_message_role_supports_mapping_and_human_message() -> None:
-    """message_role normalizes mapping and LangChain human messages."""
-    assert checkpointer.message_role({"role": "user"}) == "user"
-    assert checkpointer.message_role(HumanMessage(content="hello")) == "user"
-    assert checkpointer.message_role({"role": 123}) == ""
+    """The private role helper normalizes mappings and LangChain messages."""
+    assert checkpointer._message_role({"role": "user"}) == "user"
+    assert checkpointer._message_role(HumanMessage(content="hello")) == "user"
+    assert checkpointer._message_role({"role": 123}) == ""
 
 
 def test_message_text_supports_strings_and_content_blocks() -> None:
-    """message_text extracts text from supported message content shapes."""
-    assert checkpointer.message_text({"content": "hello"}) == "hello"
-    assert checkpointer.message_text({"content": [{"text": "hello"}, "world", {"ignored": True}]}) == "hello world"
-    assert checkpointer.message_text({"content": 123}) == ""
+    """The private text helper extracts supported message content shapes."""
+    assert checkpointer._message_text({"content": "hello"}) == "hello"
+    assert checkpointer._message_text({"content": [{"text": "hello"}, "world", {"ignored": True}]}) == "hello world"
+    assert checkpointer._message_text({"content": 123}) == ""
 
 
 def test_first_request_preview_returns_truncated_first_user_message() -> None:
-    """first_request_preview returns a normalized preview from the first user message."""
+    """The private preview helper normalizes the first user message."""
     checkpoint = {
         "channel_values": {
             "__start__": {
@@ -41,7 +40,7 @@ def test_first_request_preview_returns_truncated_first_user_message() -> None:
         },
     }
 
-    preview = checkpointer.first_request_preview(checkpoint)
+    preview = checkpointer._first_request_preview(checkpoint)
 
     assert preview.startswith("hello world")
     assert len(preview) == 150
@@ -49,9 +48,9 @@ def test_first_request_preview_returns_truncated_first_user_message() -> None:
 
 
 def test_truncate_normalizes_whitespace() -> None:
-    """truncate collapses whitespace before applying the length cap."""
-    assert checkpointer.truncate("hello\n\nworld", 20) == "hello world"
-    assert checkpointer.truncate("abcdef", 5) == "ab..."
+    """The private truncation helper normalizes whitespace before applying its cap."""
+    assert checkpointer._truncate("hello\n\nworld", 20) == "hello world"
+    assert checkpointer._truncate("abcdef", 5) == "ab..."
 
 
 def test_checkpoint_session_lifecycle(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -59,7 +58,7 @@ def test_checkpoint_session_lifecycle(tmp_path: Path, monkeypatch: pytest.Monkey
     monkeypatch.setattr(checkpointer.config, "CHECKPOINTS_DB", tmp_path / "checkpoints.db")
 
     async def scenario() -> None:
-        saver = await checkpointer.build_checkpointer(EventBus())
+        saver = await checkpointer.build_checkpointer()
         try:
             await _write_checkpoint(saver, "older", "00000000-0000-4000-8000-000000000001", "older request")
             await _write_checkpoint(saver, "newer", "00000000-0000-4000-8000-000000000002", "newer request")
@@ -79,17 +78,13 @@ def test_checkpoint_session_lifecycle(tmp_path: Path, monkeypatch: pytest.Monkey
     asyncio.run(scenario())
 
 
-def test_checkpointer_closes_on_shutdown_event(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    """AssistantCheckpointer closes its SQLite connection on core shutdown."""
+def test_checkpointer_closes_connection(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """The SQLite saver exposes its connection for explicit closure."""
     monkeypatch.setattr(checkpointer.config, "CHECKPOINTS_DB", tmp_path / "checkpoints.db")
 
     async def scenario() -> None:
-        event_bus = EventBus()
-        saver = await checkpointer.build_checkpointer(event_bus)
-        stopped = event_bus.wait_for(CheckpointerStopped)
-
-        Shutdown().publish(event_bus)
-        await stopped
+        saver = await checkpointer.build_checkpointer()
+        await saver.conn.close()
 
         with pytest.raises(ValueError, match="no active connection"):
             await saver.conn.execute("select 1")

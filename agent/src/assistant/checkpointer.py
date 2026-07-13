@@ -9,7 +9,6 @@ import aiosqlite
 from langgraph.checkpoint.sqlite.aio import AsyncSqliteSaver
 
 from .. import config
-from ..utilities.eventbus import AssistantEvent, CheckpointerStopped, EventBus, RemoveListener
 
 
 @dataclass(frozen=True)
@@ -30,34 +29,10 @@ class _SessionSummary:
     first_request: str
 
 
-class AssistantCheckpointer(AsyncSqliteSaver):
-    """SQLite checkpointer that closes itself on application shutdown."""
-
-    def __init__(self, conn: aiosqlite.Connection, *, event_bus: EventBus) -> None:
-        super().__init__(conn)
-        self._event_bus = event_bus
-        self._remove_shutdown_listener: RemoveListener | None = event_bus.listen(
-            "core.shutdown",
-            self._shutdown_handler,
-        )
-
-    async def close(self) -> None:
-        """Unsubscribe lifecycle listeners and close the SQLite connection."""
-        if self._remove_shutdown_listener is not None:
-            self._remove_shutdown_listener()
-            self._remove_shutdown_listener = None
-        await self.conn.close()
-        CheckpointerStopped().publish(self._event_bus)
-
-    async def _shutdown_handler(self, event: AssistantEvent) -> None:
-        """Handle application shutdown."""
-        await self.close()
-
-
-async def build_checkpointer(event_bus: EventBus) -> AssistantCheckpointer:
+async def build_checkpointer() -> AsyncSqliteSaver:
     """Create the persistent SQLite LangGraph checkpointer."""
     conn = await aiosqlite.connect(config.CHECKPOINTS_DB)
-    checkpointer = AssistantCheckpointer(conn, event_bus=event_bus)
+    checkpointer = AsyncSqliteSaver(conn)
     await checkpointer.setup()
     return checkpointer
 
@@ -75,7 +50,7 @@ async def checkpoint_sessions(checkpointer: AsyncSqliteSaver) -> list[Checkpoint
                 checkpoint_count=1,
                 first_checkpoint_id=checkpoint_id,
                 latest_checkpoint_id=checkpoint_id,
-                first_request=first_request_preview(checkpoint_tuple.checkpoint),
+                first_request=_first_request_preview(checkpoint_tuple.checkpoint),
             )
             continue
 
@@ -121,7 +96,7 @@ def _updated_summary(summary: _SessionSummary, checkpoint_id: str, checkpoint: o
     first_request = summary.first_request
     if checkpoint_id < first_checkpoint_id:
         first_checkpoint_id = checkpoint_id
-        first_request = first_request_preview(checkpoint)
+        first_request = _first_request_preview(checkpoint)
     if checkpoint_id > latest_checkpoint_id:
         latest_checkpoint_id = checkpoint_id
 
@@ -133,7 +108,7 @@ def _updated_summary(summary: _SessionSummary, checkpoint_id: str, checkpoint: o
     )
 
 
-def first_request_preview(checkpoint: object) -> str:
+def _first_request_preview(checkpoint: object) -> str:
     """Return the first user request preview from a checkpoint."""
     if not isinstance(checkpoint, Mapping):
         return ""
@@ -151,12 +126,12 @@ def first_request_preview(checkpoint: object) -> str:
         return ""
 
     for message in messages:
-        if message_role(message) == "user":
-            return truncate(message_text(message), 150)
+        if _message_role(message) == "user":
+            return _truncate(_message_text(message), 150)
     return ""
 
 
-def message_role(message: object) -> str:
+def _message_role(message: object) -> str:
     """Return a normalized message role."""
     if isinstance(message, Mapping):
         role = message.get("role")
@@ -166,7 +141,7 @@ def message_role(message: object) -> str:
     return "user" if message_type == "human" else ""
 
 
-def message_text(message: object) -> str:
+def _message_text(message: object) -> str:
     """Return text content from a message."""
     content = message.get("content") if isinstance(message, Mapping) else getattr(message, "content", None)
     if isinstance(content, str):
@@ -185,7 +160,7 @@ def message_text(message: object) -> str:
     return " ".join(text_parts)
 
 
-def truncate(text: str, max_length: int) -> str:
+def _truncate(text: str, max_length: int) -> str:
     """Return text capped to the requested display length."""
     normalized = " ".join(text.split())
     if len(normalized) <= max_length:

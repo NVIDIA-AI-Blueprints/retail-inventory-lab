@@ -2,13 +2,18 @@
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from dataclasses import dataclass
 
 from ..utilities.task_manager import RunTaskManager
 from .backends import SubagentBackend, SubagentReconciliation, SubagentReconciliationAction
 from .models import SubagentJob, SubagentJobStatus
-from .registry import SubagentRegistry
-from .runner import SubagentJobRunner
+from .runner import (
+    BackendObserved,
+    GetSubagentJob,
+    SubagentJobRunner,
+    UpdateSubagentLifecycle,
+)
 
 
 @dataclass(slots=True)
@@ -16,7 +21,9 @@ class SubagentServiceReconciler:
     """Apply backend-owned recovery decisions through service operations."""
 
     backends: dict[str, SubagentBackend]
-    registry: SubagentRegistry
+    list_jobs: Callable[[bool], list[SubagentJob]]
+    get_job: GetSubagentJob
+    update_lifecycle: UpdateSubagentLifecycle
     task_manager: RunTaskManager
     runner: SubagentJobRunner
 
@@ -26,14 +33,17 @@ class SubagentServiceReconciler:
         stats.update({"reconciled": 0, "scheduled": 0, "unrecoverable": 0})
 
         # Only jobs without active runtime ownership need recovery.
-        for job in self.registry.list_alive():
+        for job in self.list_jobs(True):
             if self.task_manager.owns(job.run_id):
                 continue
 
             backend = self.backends.get(job.subagent)
             if backend is None:
                 reason = f"Configured backend '{job.subagent}' no longer exists; recovery is impossible."
-                self.runner.publish_job_end(self.registry.mark_failed(job.run_id, error=reason))
+                self.update_lifecycle(
+                    job.run_id,
+                    BackendObserved(status=SubagentJobStatus.FAIL, response=reason),
+                )
                 stats["unrecoverable"] += 1
                 stats["fail"] += 1
                 continue
@@ -43,7 +53,10 @@ class SubagentServiceReconciler:
                 outcome = await backend.reconcile(job.model_copy(deep=True))
             except Exception as exc:
                 reason = f"backend reconciliation failed: {exc}"
-                self.runner.publish_job_end(self.registry.mark_failed(job.run_id, error=reason))
+                self.update_lifecycle(
+                    job.run_id,
+                    BackendObserved(status=SubagentJobStatus.FAIL, response=reason),
+                )
                 stats["fail"] += 1
                 continue
 
@@ -79,13 +92,22 @@ class SubagentServiceReconciler:
                 self._apply_monitor(job, backend, outcome)
 
     def _apply_interrupt(self, job: SubagentJob, outcome: SubagentReconciliation) -> None:
-        self.registry.mark_interrupted(job.run_id, reason=outcome.reason)
+        self.update_lifecycle(
+            job.run_id,
+            BackendObserved(status=SubagentJobStatus.INTERRUPTED, response=outcome.reason),
+        )
 
     def _apply_cancel(self, job: SubagentJob, outcome: SubagentReconciliation) -> None:
-        self.registry.mark_cancelled(job.run_id, reason=outcome.reason)
+        self.update_lifecycle(
+            job.run_id,
+            BackendObserved(status=SubagentJobStatus.CANCELLED, response=outcome.reason),
+        )
 
     def _apply_fail(self, job: SubagentJob, outcome: SubagentReconciliation) -> None:
-        self.runner.publish_job_end(self.registry.mark_failed(job.run_id, error=outcome.reason))
+        self.update_lifecycle(
+            job.run_id,
+            BackendObserved(status=SubagentJobStatus.FAIL, response=outcome.reason),
+        )
 
     def _apply_complete(
         self,
@@ -94,11 +116,13 @@ class SubagentServiceReconciler:
         outcome: SubagentReconciliation,
     ) -> None:
         if outcome.result is None:
-            failed_job = self.registry.mark_failed(
+            self.update_lifecycle(
                 job.run_id,
-                error="Backend returned COMPLETE without a result.",
+                BackendObserved(
+                    status=SubagentJobStatus.FAIL,
+                    response="Backend returned COMPLETE without a result.",
+                ),
             )
-            self.runner.publish_job_end(failed_job)
             return
         self.runner.finish_job(job.run_id, backend, outcome.result)
 
@@ -111,8 +135,7 @@ class SubagentServiceReconciler:
         thread_id = outcome.thread_id or job.thread_id
         if thread_id is None:
             thread_id = await backend.new()
-            job.thread_id = thread_id
-            self.registry.save(job)
+            job = self.update_lifecycle(job.run_id, BackendObserved(thread_id=thread_id))
         self.task_manager.schedule(job.run_id, self.runner.run_job(job.run_id, backend, thread_id, job.prompt))
 
     def _apply_monitor(
@@ -122,20 +145,28 @@ class SubagentServiceReconciler:
         outcome: SubagentReconciliation,
     ) -> None:
         if not outcome.thread_id or not outcome.remote_job_id:
-            failed_job = self.registry.mark_failed(
+            self.update_lifecycle(
                 job.run_id,
-                error="Backend returned MONITOR without durable identifiers.",
+                BackendObserved(
+                    status=SubagentJobStatus.FAIL,
+                    response="Backend returned MONITOR without durable identifiers.",
+                ),
             )
-            self.runner.publish_job_end(failed_job)
             return
-        if (
-            self.registry[job.run_id].status is SubagentJobStatus.PENDING
+        current_job = self.get_job(job.run_id)
+        status = (
+            SubagentJobStatus.RUNNING
+            if current_job.status is SubagentJobStatus.PENDING
             and outcome.backend_status == SubagentJobStatus.RUNNING.value
-        ):
-            running_job = self.registry.mark_running(job.run_id, thread_id=outcome.thread_id)
-            self.runner.publish_job_start(running_job)
-        recovered_job = job.model_copy(
-            update={"thread_id": outcome.thread_id, "remote_job_id": outcome.remote_job_id}
+            else None
+        )
+        recovered_job = self.update_lifecycle(
+            job.run_id,
+            BackendObserved(
+                thread_id=outcome.thread_id,
+                remote_job_id=outcome.remote_job_id,
+                status=status,
+            ),
         )
         self.task_manager.schedule(job.run_id, self._monitor_job(recovered_job, backend))
 
