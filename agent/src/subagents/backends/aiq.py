@@ -114,6 +114,15 @@ class AIQSubagentBackend:
         """Return the active AIQ job ID for a thread when known."""
         return self._active_jobs.get(thread_id)
 
+    def restore_active_job(self, thread_id: str, remote_job_id: str) -> None:
+        """Restore a persisted AIQ job into the backend's runtime state."""
+        self._raise_if_closed()
+        existing_job_id = self._active_jobs.get(thread_id)
+        if existing_job_id is not None and existing_job_id != remote_job_id:
+            raise RuntimeError(f"AIQ thread {thread_id} is already attached to job {existing_job_id}")
+        self._active_jobs[thread_id] = remote_job_id
+        self._active_turn_reasoning[thread_id] = ()
+
     async def remote_job_status(self, remote_job_id: str) -> SubagentJobStatus:
         """Return the current AIQ status for a durable remote job."""
         status = await self._request_json(
@@ -125,17 +134,26 @@ class AIQSubagentBackend:
 
     async def remote_job_result(self, thread_id: str, remote_job_id: str) -> SubagentTurnResult:
         """Return the final result for a durable AIQ job."""
-        status = await self.remote_job_status(remote_job_id)
-        if status is SubagentJobStatus.DONE:
-            report = await self._request_json(
-                "GET",
-                f"/v1/jobs/async/job/{remote_job_id}/report",
-                headers={"X-AIQ-Access-Channel": AIQ_ACCESS_CHANNEL},
-            )
-            return SubagentTurnResult(thread_id=thread_id, state="completed", output=extract_output(report))
-        if status is SubagentJobStatus.FAIL:
-            return SubagentTurnResult(thread_id=thread_id, state="failed", output=f"AIQ job failed: {remote_job_id}")
-        return await self._poll_job(thread_id, remote_job_id)
+        try:
+            status = await self.remote_job_status(remote_job_id)
+            if status is SubagentJobStatus.DONE:
+                report = await self._request_json(
+                    "GET",
+                    f"/v1/jobs/async/job/{remote_job_id}/report",
+                    headers={"X-AIQ-Access-Channel": AIQ_ACCESS_CHANNEL},
+                )
+                return SubagentTurnResult(thread_id=thread_id, state="completed", output=extract_output(report))
+            if status is SubagentJobStatus.FAIL:
+                return SubagentTurnResult(
+                    thread_id=thread_id,
+                    state="failed",
+                    output=f"AIQ job failed: {remote_job_id}",
+                )
+            return await self._poll_job(thread_id, remote_job_id)
+        finally:
+            if self._active_jobs.get(thread_id) == remote_job_id:
+                self._active_jobs.pop(thread_id, None)
+                self._active_turn_reasoning.pop(thread_id, None)
 
     async def close(self) -> None:
         """Close AIQ backend resources."""
@@ -171,10 +189,6 @@ class AIQSubagentBackend:
             active_turn_reasoning=active_turn_reasoning,
             detail=detail,
         )
-
-    async def steer(self, thread_id: str, message: str) -> None:
-        """Raise because AIQ does not support steering."""
-        raise SubagentOperationNotSupported("steer is not supported by AIQ backends")
 
     def set_workspace_root(self, workspace_root: Path) -> None:
         """Accept workspace root updates for backend protocol parity."""

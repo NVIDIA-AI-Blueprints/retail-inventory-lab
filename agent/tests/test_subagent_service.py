@@ -63,6 +63,9 @@ class _FakeBackend:
         """Return no active remote job by default."""
         return None
 
+    def restore_active_job(self, thread_id: str, remote_job_id: str) -> None:
+        """Accept restored runtime mappings."""
+
     async def remote_job_status(self, remote_job_id: str) -> SubagentJobStatus:
         """Return a fake remote job status."""
         return SubagentJobStatus.PENDING
@@ -84,9 +87,6 @@ class _FakeBackend:
     def status(self) -> SubagentStatus:
         """Return fake backend status."""
         return SubagentStatus(name=self.name, type="acp", state="idle")
-
-    async def steer(self, thread_id: str, message: str) -> None:
-        """Accept steer requests."""
 
     def set_workspace_root(self, workspace_root: Path) -> None:
         """Record workspace root updates."""
@@ -177,10 +177,21 @@ class _RecoverableBackend(_FakeBackend):
         self.remote_result_requests: list[tuple[str, str]] = []
         self.remote_cancel_requests: list[str] = []
         self.active_remote_job: str | None = None
+        self.restored_jobs: list[tuple[str, str]] = []
 
     def active_remote_job_id(self, thread_id: str) -> str | None:
         """Return a fake active remote job id."""
         return self.active_remote_job
+
+    def restore_active_job(self, thread_id: str, remote_job_id: str) -> None:
+        """Restore a fake runtime mapping."""
+        self.restored_jobs.append((thread_id, remote_job_id))
+        self.active_remote_job = remote_job_id
+
+    async def stop(self, thread_id: str) -> None:
+        """Cancel the restored remote job for this thread."""
+        if self.active_remote_job is not None:
+            await self.cancel_remote_job(self.active_remote_job)
 
     async def remote_job_status(self, remote_job_id: str) -> SubagentJobStatus:
         """Return fake remote status."""
@@ -489,7 +500,6 @@ def test_subagent_service_publishes_stop_events(tmp_path: Path) -> None:
             "thread_id": "thread-1",
             "launch_metadata": launch_metadata,
             "run_ids": [],
-            "remote_cancel_errors": [],
         }
 
     asyncio.run(run_stop())
@@ -528,13 +538,12 @@ def test_subagent_service_stop_marks_running_thread_jobs_cancelled(tmp_path: Pat
         assert service.get_job(job.run_id).status is SubagentJobStatus.CANCELLED
         assert events[-1].topic == "subagents.job-stop"
         assert events[-1].payload["run_ids"] == [job.run_id]
-        assert events[-1].payload["remote_cancel_errors"] == []
 
     asyncio.run(run_stop())
 
 
-def test_subagent_service_stop_cancels_persisted_remote_job(tmp_path: Path) -> None:
-    """SubagentService stop cancels durable remote jobs after restart."""
+def test_subagent_service_stop_cancels_reconciled_remote_job(tmp_path: Path) -> None:
+    """SubagentService stop uses the runtime mapping restored during reconciliation."""
 
     async def run_stop() -> None:
         registry = SubagentRegistry(tmp_path / "jobs")
@@ -546,14 +555,16 @@ def test_subagent_service_stop_cancels_persisted_remote_job(tmp_path: Path) -> N
         )
         registry.mark_running(job.run_id, thread_id="thread-1")
         registry.set_remote_job_id(job.run_id, "remote-1")
-        backend = _RecoverableBackend(remote_status=SubagentJobStatus.RUNNING)
+        backend = _RecoverableAIQBackend(remote_status=SubagentJobStatus.RUNNING)
         service = SubagentService(
             backends={"developer": backend},
             registry=registry,
         )
 
+        await service.reconcile()
         await service.stop("developer", "thread-1")
 
+        assert backend.restored_jobs == [("thread-1", "remote-1")]
         assert backend.remote_cancel_requests == ["remote-1"]
         assert service.get_job(job.run_id).status is SubagentJobStatus.CANCELLED
 
@@ -591,6 +602,7 @@ def test_subagent_service_start_reconciles_finished_remote_jobs(tmp_path: Path) 
         assert finished_job.status is SubagentJobStatus.DONE
         assert finished_job.response == "recovered"
         assert backend.remote_status_requests == ["remote-1"]
+        assert backend.restored_jobs == [("thread-1", "remote-1")]
         assert backend.remote_result_requests == [("thread-1", "remote-1")]
         assert [event.topic for event in events] == ["subagents.job-end"]
         assert events[0].payload["run_id"] == job.run_id

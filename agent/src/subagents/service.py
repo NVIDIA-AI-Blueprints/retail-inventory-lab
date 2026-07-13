@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import re
-from collections.abc import Awaitable
+from collections.abc import Awaitable, Coroutine
 from contextlib import suppress
 from pathlib import Path
 
@@ -121,6 +121,7 @@ class SubagentService(AssistantService):
                 stats["unrecoverable"] += 1
                 continue
             try:
+                backend.restore_active_job(job.thread_id, job.remote_job_id)
                 status = await backend.remote_job_status(job.remote_job_id)
             except Exception as exc:
                 failed_job = self._registry.mark_failed(job.run_id, error=f"remote job reconciliation failed: {exc}")
@@ -291,17 +292,10 @@ class SubagentService(AssistantService):
     ) -> None:
         """Interrupt a running subagent thread."""
         backend = self._get_backend(subagent_name)
-        active_remote_job_id = None
-        with suppress(Exception):
-            active_remote_job_id = backend.active_remote_job_id(thread_id)
-        await backend.stop(thread_id)
-        remote_cancel_errors = await self._cancel_persisted_remote_jobs(
-            backend,
-            subagent_name,
-            thread_id,
-            skip_remote_job_id=active_remote_job_id,
-        )
-        cancelled_jobs = self._mark_thread_jobs_cancelled(subagent_name, thread_id)
+        lock = self._thread_dispatch_locks.setdefault((subagent_name, thread_id), asyncio.Lock())
+        async with lock:
+            await backend.stop(thread_id)
+            cancelled_jobs = self._mark_thread_jobs_cancelled(subagent_name, thread_id)
         if self._event_bus is not None:
             JobStop(
                 {
@@ -310,13 +304,8 @@ class SubagentService(AssistantService):
                     "thread_id": thread_id,
                     "launch_metadata": launch_metadata or {},
                     "run_ids": [job.run_id for job in cancelled_jobs],
-                    "remote_cancel_errors": remote_cancel_errors,
                 }
             ).publish(self._event_bus)
-
-    async def steer(self, subagent_name: str, thread_id: str, message: str) -> None:
-        """Steer a running subagent thread when supported."""
-        await self._get_backend(subagent_name).steer(thread_id, message)
 
     ## HELPERS FOR MANAGING SUBAGENT JOBS AND BACKENDS
 
@@ -349,6 +338,8 @@ class SubagentService(AssistantService):
 
         # Watch the job and publish events.
         if self._registry[run_id].status in _TERMINAL_JOB_STATUSES:
+            if isinstance(result, Coroutine):
+                result.close()
             return
         try:
             turn_result = await result
@@ -435,27 +426,6 @@ class SubagentService(AssistantService):
                     self._registry.mark_cancelled(job.run_id, reason=f"cancelled by stop_subagent for {thread_id}")
                 )
         return cancelled_jobs
-
-    async def _cancel_persisted_remote_jobs(
-        self,
-        backend: SubagentBackend,
-        subagent_name: str,
-        thread_id: str,
-        *,
-        skip_remote_job_id: str | None,
-    ) -> list[str]:
-        """Cancel durable remote jobs for a stopped thread."""
-        errors = []
-        for job in self._registry.list_for_subagent(subagent_name):
-            if job.thread_id != thread_id or job.status not in _NONTERMINAL_JOB_STATUSES or job.remote_job_id is None:
-                continue
-            if job.remote_job_id == skip_remote_job_id:
-                continue
-            try:
-                await backend.cancel_remote_job(job.remote_job_id)
-            except Exception as exc:
-                errors.append(f"{job.run_id}: {exc}")
-        return errors
 
     def _get_backend(self, subagent_name: str) -> SubagentBackend:
         """Return a configured backend or raise a clear error."""

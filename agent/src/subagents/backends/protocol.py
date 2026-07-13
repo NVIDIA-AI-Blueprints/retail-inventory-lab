@@ -85,6 +85,10 @@ class SubagentBackend(Protocol):
         """Return the active remote job ID for a backend thread when known."""
         ...
 
+    def restore_active_job(self, thread_id: str, remote_job_id: str) -> None:
+        """Restore runtime ownership of a persisted remote job."""
+        ...
+
     async def remote_job_status(self, remote_job_id: str) -> SubagentJobStatus:
         """Return the status of a durable remote job."""
         ...
@@ -107,10 +111,6 @@ class SubagentBackend(Protocol):
 
     def status(self) -> SubagentStatus:
         """Return the current backend status."""
-        ...
-
-    async def steer(self, thread_id: str, message: str) -> None:
-        """Interrupt and send steering guidance without waiting for a response."""
         ...
 
     def set_workspace_root(self, workspace_root: Path) -> None:
