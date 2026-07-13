@@ -1,0 +1,4 @@
+interface:
+  display_name: "Experiment Management"
+  short_description: "Manage tracked experiment workflows safely"
+  default_prompt: "Use $experiment-management to inspect an experiment and choose its next valid workflow action."

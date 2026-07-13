@@ -151,9 +151,12 @@ results or cached response paths.
 The experiment service provides the persistent database of experiment work and
 codifies the basic experiment workflow rules. It maintains all active and
 historical experiments and owns their lifecycle transitions, status, parentage,
-plan paths, research and developer job links, source directories, run
-directories, and final report paths. It is backed by the experiment registry
-and exposes experiment state through its service API.
+plan paths, source directories, run directories, and final report paths. It is
+backed by the experiment registry and exposes experiment state through its
+service API. Experiment-owned dispatch delegates execution to the sub-agent
+service and records experiment and role metadata on the authoritative job
+record. The joined activity query derives experiment job history from those
+sub-agent records.
 
 ## Agent Code Architecture
 

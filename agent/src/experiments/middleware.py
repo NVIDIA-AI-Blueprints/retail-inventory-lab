@@ -4,27 +4,42 @@ from __future__ import annotations
 
 from collections.abc import Awaitable, Callable
 from pathlib import Path
-from typing import Any
+from typing import Any, cast
 
 from langchain.agents.middleware import AgentMiddleware, ModelRequest, ModelResponse
+from langchain.tools import ToolRuntime
 from langchain_core.tools import BaseTool, tool
 from pydantic import BaseModel, Field
 
+from ..subagents import SubagentJob, SubagentThreadBusyError, assistant_launch_metadata
 from ..utilities.middleware import append_system_text, tool_response_json
 from .models import ExperimentStatus
 from .service import ExperimentService
 
-_EXPERIMENT_CONTEXT = """Experiment service:
-Use the experiment service tools as the only interface for experiment state.
-Follow the explicit lifecycle DRAFT -> RESEARCH -> DEVELOP -> EVALUATE.
-EVALUATE may transition to SUCCESS or FAIL, return to DEVELOP with an updated
-plan, or return to RESEARCH for more research. SUCCESS and FAIL are terminal.
+_RUNTIME_NOT_PROVIDED = cast(ToolRuntime, None)
 
-Use `create_experiment` to register a draft, record dispatched research and
-developer jobs with the corresponding job-link tools, and write experiment
-artifacts to the paths returned by `create_experiment`. For either terminal
-result, write the final report and remove plan.md. Use `list_experiments` or
-`get_experiment` when current state is needed."""
+_EXPERIMENT_CONTEXT = """Experiment management:
+Use these tools as the only interface for experiment workflow and state:
+- `list_experiments`: list tracked experiments.
+- `get_experiment`: inspect one experiment.
+- `get_experiment_activity`: inspect an experiment and its research and development jobs.
+- `create_experiment`: create a DRAFT and its standard artifact paths.
+- `set_experiment_status`: apply a valid lifecycle transition.
+- `dispatch_experiment_research`: delegate RESEARCH to a researcher subagent.
+- `dispatch_experiment_development`: delegate DEVELOP to a developer subagent.
+- `continue_experiment_job`: continue an INTERRUPTED experiment job only.
+
+Follow DRAFT -> RESEARCH -> DEVELOP -> EVALUATE -> SUCCESS or FAIL. The user and
+manager own DRAFT planning. Delegate RESEARCH to researcher subagents. Delegate
+DEVELOP to developer subagents. The manager owns EVALUATE and final reporting.
+EVALUATE may return to RESEARCH or DEVELOP. SUCCESS and FAIL are terminal.
+
+Leave PENDING or RUNNING jobs alone. Inspect DONE results with
+`get_experiment_activity`. Continue only INTERRUPTED jobs. For FAIL or CANCELLED,
+start a new run with the matching dispatch tool; a failed job does not by itself
+make the experiment FAIL. Write artifacts to the paths returned by
+`create_experiment`. For terminal experiments, write the final report and remove
+plan.md."""
 
 
 class CreateExperimentArgs(BaseModel):
@@ -43,18 +58,32 @@ class SetExperimentStatusArgs(BaseModel):
     status: ExperimentStatus = Field(description="New experiment lifecycle status.")
 
 
-class ExperimentJobArgs(BaseModel):
-    """Arguments for linking a subagent job to an experiment."""
+class ExperimentIdArgs(BaseModel):
+    """Arguments identifying an experiment."""
 
     experiment_id: str = Field(description="Experiment id.")
-    run_id: str = Field(description="Subagent job run id.")
 
 
-class SetDeveloperJobArgs(BaseModel):
-    """Arguments for setting an experiment developer job."""
+class DispatchExperimentResearchArgs(ExperimentIdArgs):
+    """Arguments for dispatching experiment research."""
 
-    experiment_id: str = Field(description="Experiment id.")
-    run_id: str | None = Field(default=None, description="Developer subagent job run id, or null to clear.")
+    prompt: str = Field(description="Research task prompt.")
+
+
+class DispatchExperimentDevelopmentArgs(DispatchExperimentResearchArgs):
+    """Arguments for dispatching experiment development."""
+
+    thread_id: str | None = Field(
+        default=None,
+        description="Existing developer thread ID for a follow-up turn. Omit to create a new thread.",
+    )
+
+
+class ContinueExperimentJobArgs(ExperimentIdArgs):
+    """Arguments for continuing an interrupted experiment job."""
+
+    run_id: str = Field(description="Interrupted linked subagent run ID.")
+    prompt: str = Field(description="Follow-up instructions for continuing the work.")
 
 
 class ExperimentMiddleware(AgentMiddleware):
@@ -87,6 +116,11 @@ def _build_experiment_tools(service: ExperimentService) -> list[BaseTool]:
         """Return one tracked experiment by id."""
         return tool_response_json(service.get(experiment_id).model_dump(mode="json"))
 
+    @tool("get_experiment_activity", args_schema=ExperimentIdArgs)
+    def get_experiment_activity(experiment_id: str) -> str:
+        """Return an experiment with all linked researcher and developer jobs."""
+        return tool_response_json(service.get_activity(experiment_id).model_dump(mode="json"))
+
     @tool("create_experiment", args_schema=CreateExperimentArgs)
     def create_experiment(
         name: str,
@@ -108,21 +142,94 @@ def _build_experiment_tools(service: ExperimentService) -> list[BaseTool]:
         """Set an experiment lifecycle status."""
         return tool_response_json(service.set_status(experiment_id, status).model_dump(mode="json"))
 
-    @tool("add_experiment_researcher_job", args_schema=ExperimentJobArgs)
-    def add_experiment_researcher_job(experiment_id: str, run_id: str) -> str:
-        """Attach a researcher job to an experiment."""
-        return tool_response_json(service.add_researcher_job(experiment_id, run_id).model_dump(mode="json"))
+    @tool("dispatch_experiment_research", args_schema=DispatchExperimentResearchArgs)
+    async def dispatch_experiment_research(
+        experiment_id: str,
+        prompt: str,
+        runtime: ToolRuntime = _RUNTIME_NOT_PROVIDED,
+    ) -> str:
+        """Dispatch a researcher job and link it to an experiment."""
+        job = await service.dispatch_researcher(
+            experiment_id,
+            prompt,
+            launch_metadata=assistant_launch_metadata(runtime),
+        )
+        return _dispatch_response(service, experiment_id, job, "Research")
 
-    @tool("set_experiment_developer_job", args_schema=SetDeveloperJobArgs)
-    def set_experiment_developer_job(experiment_id: str, run_id: str | None = None) -> str:
-        """Attach or clear the active developer job for an experiment."""
-        return tool_response_json(service.set_developer_job(experiment_id, run_id).model_dump(mode="json"))
+    @tool("dispatch_experiment_development", args_schema=DispatchExperimentDevelopmentArgs)
+    async def dispatch_experiment_development(
+        experiment_id: str,
+        prompt: str,
+        thread_id: str | None = None,
+        runtime: ToolRuntime = _RUNTIME_NOT_PROVIDED,
+    ) -> str:
+        """Dispatch a developer job and link it to an experiment."""
+        try:
+            job = await service.dispatch_developer(
+                experiment_id,
+                prompt,
+                thread_id=thread_id,
+                launch_metadata=assistant_launch_metadata(runtime),
+            )
+        except SubagentThreadBusyError as exc:
+            return _thread_busy_response(exc)
+        return _dispatch_response(service, experiment_id, job, "Development")
+
+    @tool("continue_experiment_job", args_schema=ContinueExperimentJobArgs)
+    async def continue_experiment_job(experiment_id: str, run_id: str, prompt: str) -> str:
+        """Continue an interrupted linked job and append the new run to experiment history."""
+        try:
+            job = await service.continue_job(experiment_id, run_id, prompt)
+        except SubagentThreadBusyError as exc:
+            return _thread_busy_response(exc)
+        except ValueError as exc:
+            return _continuation_error_response(exc, experiment_id=experiment_id, run_id=run_id)
+        return _dispatch_response(service, experiment_id, job, "Continuation")
 
     return [
         list_experiments,
         get_experiment,
+        get_experiment_activity,
         create_experiment,
         set_experiment_status,
-        add_experiment_researcher_job,
-        set_experiment_developer_job,
+        dispatch_experiment_research,
+        dispatch_experiment_development,
+        continue_experiment_job,
     ]
+
+
+def _dispatch_response(service: ExperimentService, experiment_id: str, job: SubagentJob, label: str) -> str:
+    """Return a manager-facing asynchronous experiment dispatch receipt."""
+    return tool_response_json(
+        {
+            "experiment": service.get(experiment_id).model_dump(mode="json"),
+            "job": job.model_dump(mode="json"),
+            "message": f"{label} is running asynchronously and is linked to the experiment. Do not poll.",
+        }
+    )
+
+
+def _thread_busy_response(exc: SubagentThreadBusyError) -> str:
+    """Return an experiment-manager response for a busy developer thread."""
+    return tool_response_json(
+        {
+            "scheduled": False,
+            "error": str(exc),
+            "subagent": exc.subagent_name,
+            "thread_id": exc.thread_id,
+            "active_run_ids": list(exc.active_run_ids),
+            "suggested_action": "Use stop_subagent to cancel the current work, then retry.",
+        }
+    )
+
+
+def _continuation_error_response(exc: ValueError, *, experiment_id: str, run_id: str) -> str:
+    """Return an expected continuation validation error to the manager."""
+    return tool_response_json(
+        {
+            "scheduled": False,
+            "error": str(exc),
+            "experiment_id": experiment_id,
+            "run_id": run_id,
+        }
+    )

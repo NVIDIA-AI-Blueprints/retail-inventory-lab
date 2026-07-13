@@ -8,6 +8,8 @@ from uuid import uuid4
 
 from pydantic import BaseModel, ConfigDict, Field
 
+from ..subagents.models import SubagentJob
+
 
 class ExperimentStatus(StrEnum):
     """Lifecycle status for a policy discovery experiment."""
@@ -29,9 +31,15 @@ class Experiment(BaseModel):
     name: str = Field(min_length=1)
     status: ExperimentStatus = ExperimentStatus.DRAFT
     parent_id: str | None = Field(default=None, min_length=1)
-    researcher_jobs: list[str] = Field(default_factory=list)
-    developer_job: str | None = Field(default=None, min_length=1)
     plan_md_path: Path | None = None
     src_dir_path: Path | None = None
     run_dir_path: Path | None = None
     report_md_path: Path | None = None
+
+
+class ExperimentActivity(BaseModel):
+    """Experiment state with its resolved researcher and developer jobs."""
+
+    experiment: Experiment
+    researcher_jobs: list[SubagentJob]
+    developer_jobs: list[SubagentJob]

@@ -28,6 +28,7 @@ from ..config import (
 )
 from ..experiments import ExperimentMiddleware, ExperimentService
 from ..subagents import SubagentMiddleware, SubagentService
+from .middleware import EmptyModelResponseRetryMiddleware
 from .prompts import SYSTEM_PROMPT
 
 AgentGraph = CompiledStateGraph[AgentState[object], None, InputAgentState, OutputAgentState[object]]
@@ -107,6 +108,7 @@ def build_agent_graph(
     backend = _build_backend(workspace_root)
 
     middleware: list[AgentMiddleware[Any, Any, Any]] = [
+        EmptyModelResponseRetryMiddleware(max_retries=CONFIG.model.empty_response_retries),
         ModelRetryMiddleware(
             max_retries=CONFIG.agent.model_retry.max_retries,
             on_failure=CONFIG.agent.model_retry.on_failure,

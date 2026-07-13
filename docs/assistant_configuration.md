@@ -9,6 +9,7 @@ model:
   name: gpt-5
   api_key_var: OPENAI_API_KEY
   max_retries: 3
+  empty_response_retries: 5
   timeout: 120
 agent:
   tool_call_limit:
@@ -40,7 +41,9 @@ subagents:
 ## Field Reference
 
 - `model` (required): `url` and `name` are required. `api_key_var` is optional;
-  `max_retries` defaults to `3`; `timeout` defaults to `120` seconds.
+  `max_retries` defaults to `3`; `empty_response_retries` defaults to `5`;
+  `timeout` defaults to `120` seconds. Empty retries end with the visible
+  response `[model returned empty result]`.
 - `agent` (required): `tool_call_limit.run` and `.thread` default to `100`.
   `model_retry` uses the defaults shown above and accepts `continue` or `error`.
   `summarization.model` accepts the same fields as `model`; otherwise the main
