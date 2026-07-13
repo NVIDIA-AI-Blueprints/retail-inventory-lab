@@ -8,7 +8,6 @@ from pathlib import Path
 import pytest
 
 from inventory_lab_assistant.experiments import (
-    ALLOWED_TRANSITIONS,
     Experiment,
     ExperimentService,
     ExperimentStatus,
@@ -17,6 +16,7 @@ from inventory_lab_assistant.experiments import (
 from inventory_lab_assistant.experiments.events import ExperimentStatusChanged, Stop
 from inventory_lab_assistant.experiments.registry import ExperimentRegistry
 from inventory_lab_assistant.experiments.service import (
+    ALLOWED_TRANSITIONS,
     EXPERIMENT_ID_METADATA_KEY,
     EXPERIMENT_JOB_ROLE_METADATA_KEY,
 )

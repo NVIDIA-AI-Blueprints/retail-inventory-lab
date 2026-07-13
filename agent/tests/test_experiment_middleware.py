@@ -10,12 +10,12 @@ from langchain.agents.middleware import ModelRequest, ModelResponse
 from langchain_core.messages import AIMessage, SystemMessage
 
 from inventory_lab_assistant.experiments import (
-    ALLOWED_TRANSITIONS,
     ExperimentMiddleware,
     ExperimentService,
     ExperimentStatus,
 )
 from inventory_lab_assistant.experiments.registry import ExperimentRegistry
+from inventory_lab_assistant.experiments.service import ALLOWED_TRANSITIONS
 from inventory_lab_assistant.subagents import SubagentJob
 
 
