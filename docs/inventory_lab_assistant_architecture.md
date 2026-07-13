@@ -94,13 +94,12 @@ flowchart LR
     class VSCode,LangGraphServe,Exec,ACP,TUI,LangGraph,User done
     class Memory,Skills,Checkpointer,Tools,Nemotron done
     class SubAgentService,SubAgent,SubAgentRunner,Bus,Researchers,Developers done
-    class ExperimentService,ExperimentRegistry inProgress
-    class Web,Dashboard notStarted
+    class ExperimentService,ExperimentRegistry done
+    class Web,Dashboard inProgress
 ```
 
 Status reflects repository implementation as of July 13, 2026. The experiment
-service and registry remain in progress. Web and Dashboard have no
-implementation in the repository yet.
+service and registry are complete. Web and Dashboard are in progress.
 
 ## Components
 
@@ -108,7 +107,7 @@ The user interacts with Inventory Lab Assistant through the TUI, one-shot
 prompts, Dashboard, or third-party interfaces. ACP clients such as VS Code and
 Zed connect through the ACP frontend. The TUI frontend is a shell chat
 interface that also talks to the assistant through ACP. The LangGraph frontend
-exposes the same manager graph to LangGraph Agent Server. The planned Web
+exposes the same manager graph to LangGraph Agent Server. The in-progress Web
 frontend provides an API for the Dashboard to access experiment state, job
 status, and reports.
 
