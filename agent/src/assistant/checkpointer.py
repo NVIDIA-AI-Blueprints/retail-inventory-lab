@@ -101,21 +101,6 @@ async def delete_checkpoint_session(checkpointer: AsyncSqliteSaver, thread_id: s
     await checkpointer.adelete_thread(thread_id)
 
 
-async def prune_checkpoint_sessions(
-    checkpointer: AsyncSqliteSaver,
-    keep: int,
-    *,
-    delete: bool = False,
-) -> list[CheckpointSession]:
-    """Return sessions selected for pruning and optionally delete them."""
-    sessions = await checkpoint_sessions(checkpointer)
-    prune_sessions = sessions[keep:]
-    if delete:
-        for session in prune_sessions:
-            await delete_checkpoint_session(checkpointer, session.thread_id)
-    return prune_sessions
-
-
 def _checkpoint_ids(checkpoint_config: Mapping[str, object]) -> tuple[str | None, str | None]:
     """Return thread and checkpoint IDs from a LangGraph checkpoint config."""
     configurable = checkpoint_config.get("configurable")

@@ -15,9 +15,7 @@ AGENTS_MD_ENV_VAR = "AGENT_AGENTS_MD"
 AGENT_ROOT_DEFAULT = "~/.inventory-lab-assistant"
 AGENT_ROOT_ENV_VAR = "AGENT_ROOT"
 CHECKPOINTS_DB_DEFAULT = "checkpoints.db"
-CHECKPOINTS_DB_ENV_VAR = "AGENT_CHECKPOINTS_DB"
 CHAT_HISTORY_DEFAULT = "chat_history"
-CHAT_HISTORY_ENV_VAR = "AGENT_CHAT_HISTORY"
 CONFIG_FILE_DEFAULT = "config.yaml"
 CONFIG_FILE_ENV_VAR = "AGENT_CONFIG"
 ENV_FILE_DEFAULT = ".env"
@@ -385,18 +383,6 @@ class AssistantConfig(BaseModel):
         except ValidationError as exc:
             raise AssistantConfigError(f"Invalid assistant config file {path}:\n{exc}") from exc
 
-    def to_yaml_file(self, path: Path) -> None:
-        """Save values to a yaml file."""
-        path = path.expanduser()
-        path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
-        with path.open("w", encoding="utf-8") as file:
-            yaml.safe_dump(
-                self.model_dump(mode="json"),
-                file,
-                sort_keys=False,
-            )
-
-
 # Determine the proper assistant root
 AGENT_ROOT = Path(os.environ.get(AGENT_ROOT_ENV_VAR, AGENT_ROOT_DEFAULT)).expanduser()
 AGENT_ROOT.mkdir(mode=0o700, parents=True, exist_ok=True)
@@ -414,8 +400,8 @@ def _get_path(default_name: str, env_var: str, kind: _PathKind = "file") -> Path
 AGENTS_MD = _get_path(AGENTS_MD_DEFAULT, AGENTS_MD_ENV_VAR, kind="file")
 ENV_FILE = _get_path(ENV_FILE_DEFAULT, ENV_FILE_ENV_VAR, kind="file")
 CONFIG_FILE = _get_path(CONFIG_FILE_DEFAULT, CONFIG_FILE_ENV_VAR, kind="file")
-CHECKPOINTS_DB = _get_path(CHECKPOINTS_DB_DEFAULT, CHECKPOINTS_DB_ENV_VAR, kind="file")
-CHAT_HISTORY = _get_path(CHAT_HISTORY_DEFAULT, CHAT_HISTORY_ENV_VAR, kind="file")
+CHECKPOINTS_DB = AGENT_ROOT / CHECKPOINTS_DB_DEFAULT
+CHAT_HISTORY = AGENT_ROOT / CHAT_HISTORY_DEFAULT
 SKILLS = _get_path(SKILLS_DEFAULT, SKILLS_ENV_VAR, kind="dir")
 SUBAGENT_STORE = _get_path(SUBAGENT_STORE_DEFAULT, SUBAGENT_STORE_ENV_VAR, kind="dir")
 EXPERIMENT_STORE = _get_path(EXPERIMENT_STORE_DEFAULT, EXPERIMENT_STORE_ENV_VAR, kind="dir")

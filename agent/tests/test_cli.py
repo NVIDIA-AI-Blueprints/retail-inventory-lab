@@ -225,33 +225,3 @@ def test_session_remove_alias_deletes_session(monkeypatch, fake_application: _Fa
     assert result.exit_code == 0
     assert deleted == ["thread-1"]
     assert "Deleted session thread-1." in result.output
-
-
-def test_session_prune_dry_run_does_not_delete(monkeypatch, fake_application: _FakeApplication) -> None:
-    """session prune shows a dry run unless --yes is provided."""
-
-    async def fake_checkpoint_sessions(checkpointer: object) -> list[CheckpointSession]:
-        assert checkpointer is fake_application.checkpointer
-        return [
-            CheckpointSession("newer", 1, "2", "newer request"),
-            CheckpointSession("older", 1, "1", "older request"),
-        ]
-
-    async def fake_prune_checkpoint_sessions(
-        checkpointer: object,
-        keep: int,
-        *,
-        delete: bool = False,
-    ) -> list[CheckpointSession]:
-        assert checkpointer is fake_application.checkpointer
-        assert keep == 1
-        assert delete is False
-        return [CheckpointSession("older", 1, "1", "older request")]
-
-    monkeypatch.setattr(cli, "prune_checkpoint_sessions", fake_prune_checkpoint_sessions)
-
-    result = CliRunner().invoke(cli.main, ["session", "prune", "--keep", "1"])
-
-    assert result.exit_code == 0
-    assert "Would delete 1 session(s)" in result.output
-    assert "older request" in result.output

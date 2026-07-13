@@ -31,7 +31,6 @@ from .assistant.checkpointer import (
     CheckpointSession,
     checkpoint_sessions,
     delete_checkpoint_session,
-    prune_checkpoint_sessions,
 )
 from .core import Application
 from .frontends.tui import run_chat
@@ -158,32 +157,6 @@ def session_open_command(ctx: click.Context, thread_id: str) -> None:
     """Open an interactive chat for an existing session."""
     _ = _root_context(ctx)
     _run(run_chat(thread_id=thread_id))
-
-
-@session_group.command("prune")
-@click.option(
-    "--keep",
-    default=20,
-    show_default=True,
-    type=click.IntRange(min=0),
-    help="Number of newest sessions to keep.",
-)
-@click.option("--yes", is_flag=True, help="Delete sessions instead of showing a dry run.")
-@click.pass_context
-def session_prune_command(ctx: click.Context, keep: int, yes: bool) -> None:
-    """Prune old checkpointed chat sessions."""
-    root_ctx = _root_context(ctx)
-    prune_sessions = _run(prune_checkpoint_sessions(root_ctx.application.checkpointer, keep=keep, delete=yes))
-    if not prune_sessions:
-        click.echo("No sessions to prune.")
-        return
-
-    if not yes:
-        click.echo(f"Would delete {len(prune_sessions)} session(s). Re-run with --yes to delete:")
-        _print_sessions(prune_sessions)
-        return
-
-    click.echo(f"Deleted {len(prune_sessions)} session(s).")
 
 
 session_group.add_command(session_list_command, "ls")

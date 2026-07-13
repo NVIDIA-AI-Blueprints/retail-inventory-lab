@@ -29,8 +29,6 @@ subagents:
 os.environ["AGENT_ROOT"] = str(_AGENT_TEST_ROOT)
 os.environ["AGENT_CONFIG"] = str(_AGENT_CONFIG)
 os.environ["AGENT_ENV_FILE"] = str(_AGENT_TEST_ROOT / ".env")
-os.environ["AGENT_CHECKPOINTS_DB"] = str(_AGENT_TEST_ROOT / "checkpoints.db")
-os.environ["AGENT_CHAT_HISTORY"] = str(_AGENT_TEST_ROOT / "chat_history")
 
 
 def pytest_sessionfinish() -> None:

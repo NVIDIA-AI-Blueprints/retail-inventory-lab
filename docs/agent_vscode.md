@@ -13,6 +13,13 @@ model:
   url: "https://api.openai.com/v1"
   name: "gpt-5"
   api_key_var: "OPENAI_API_KEY"
+agent: {}
+subagents:
+  developer:
+    type: codex
+  researcher:
+    type: aiq
+    url: "http://localhost:8000"
 ```
 
 Create `~/.inventory-lab-assistant/.env`:
@@ -81,7 +88,7 @@ not need to be committed.
       "type": "debugpy",
       "request": "launch",
       "module": "inventory_lab_assistant.cli",
-      "args": ["--thread-id", "THREAD_ID"],
+      "args": ["session", "open", "THREAD_ID"],
       "console": "integratedTerminal",
       "justMyCode": false
     }

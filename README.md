@@ -125,6 +125,13 @@ model:
   url: "https://api.openai.com/v1"
   name: "gpt-5"
   api_key_var: "OPENAI_API_KEY"
+agent: {}
+subagents:
+  developer:
+    type: codex
+  researcher:
+    type: aiq
+    url: "http://localhost:8000"
 YAML
 ```
 
@@ -150,11 +157,12 @@ Manage persisted LangGraph sessions:
 
 ```bash
 uv run --directory agent inventory-lab-assistant session ls
-uv run --directory agent inventory-lab-assistant --thread-id THREAD_ID
+uv run --directory agent inventory-lab-assistant session open THREAD_ID
 uv run --directory agent inventory-lab-assistant session rm THREAD_ID
 ```
 
-See [`docs/agent_acpx.md`](docs/agent_acpx.md) for acpx usage and
+See [`docs/assistant_configuration.md`](docs/assistant_configuration.md) for the
+complete configuration reference, [`docs/agent_acpx.md`](docs/agent_acpx.md) for acpx usage, and
 [`docs/agent_vscode.md`](docs/agent_vscode.md) for VS Code setup.
 
 ### Manual Quickstart

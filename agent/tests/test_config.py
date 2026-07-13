@@ -16,10 +16,8 @@ from inventory_lab_assistant.config import (
     ClaudeCodeSubagentConfig,
     CodexSubagentConfig,
     ModelConfig,
-    ModelRetryConfig,
     SubagentsConfig,
     SummarizationConfig,
-    ToolCallLimits,
 )
 
 
@@ -39,68 +37,6 @@ def test_model_config_uses_request_defaults() -> None:
     assert config.max_retries == 3
     assert config.timeout == 120
     assert config.api_key_never_null.get_secret_value() == "not-set"
-
-
-def test_assistant_config_round_trips_yaml(tmp_path: Path) -> None:
-    """AssistantConfig saves and loads YAML configuration."""
-    path = tmp_path / "nested" / "config.yaml"
-    expected = AssistantConfig(
-        model=ModelConfig(url="http://localhost:11434/v1", name="test-model"),
-        agent=AgentConfig(
-            tool_call_limit=ToolCallLimits(run=50, thread=75),
-            model_retry=ModelRetryConfig(
-                max_retries=4,
-                on_failure="error",
-                backoff_factor=1.5,
-                initial_delay=0.25,
-                max_delay=5.0,
-                jitter=False,
-            ),
-            summarization=SummarizationConfig(trigger_tokens=123_000, keep_messages=12),
-        ),
-        subagents=SubagentsConfig(
-            max_concurrent=2,
-            developer_description="Custom developer description.",
-            researcher_description="Custom researcher description.",
-            researcher=AIQSubagentConfig(type="aiq", url="localhost:8000"),
-            developer=ACPSubagentConfig(
-                type="acp",
-                command="npx",
-                args=["@zed-industries/codex-acp"],
-                env=["OPENAI_API_KEY"],
-                model="gpt-5.4",
-                model_config_id="codex_model",
-            ),
-        ),
-    )
-
-    expected.to_yaml_file(path)
-    actual = AssistantConfig.from_yaml_file(path)
-
-    assert actual == expected
-    assert actual.agent.tool_call_limit.run == 50
-    assert actual.agent.tool_call_limit.thread == 75
-    assert actual.agent.model_retry.max_retries == 4
-    assert actual.agent.model_retry.on_failure == "error"
-    assert actual.agent.model_retry.backoff_factor == 1.5
-    assert actual.agent.model_retry.initial_delay == 0.25
-    assert actual.agent.model_retry.max_delay == 5.0
-    assert actual.agent.model_retry.jitter is False
-    assert actual.agent.summarization.trigger_tokens == 123_000
-    assert actual.agent.summarization.keep_messages == 12
-    assert actual.agent.summarization.model is None
-    assert actual.subagents.max_concurrent == 2
-    assert actual.subagents.developer_description == "Custom developer description."
-    assert actual.subagents.researcher_description == "Custom researcher description."
-    assert actual.subagents.backend_descriptions() == {
-        "developer": "Custom developer description.",
-        "researcher": "Custom researcher description.",
-    }
-    assert isinstance(actual.subagents.researcher, AIQSubagentConfig)
-    assert isinstance(actual.subagents.developer, ACPSubagentConfig)
-    assert actual.subagents.developer.model == "gpt-5.4"
-    assert actual.subagents.developer.model_config_id == "codex_model"
-    assert "type: aiq" in path.read_text(encoding="utf-8")
 
 
 def test_subagents_config_defaults_max_concurrent() -> None:

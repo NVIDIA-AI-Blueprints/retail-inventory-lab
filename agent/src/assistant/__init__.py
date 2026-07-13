@@ -7,7 +7,6 @@ from .checkpointer import (
     build_checkpointer,
     checkpoint_sessions,
     delete_checkpoint_session,
-    prune_checkpoint_sessions,
 )
 from .prompts import SYSTEM_PROMPT, subagent_finished_prompt
 
@@ -20,6 +19,5 @@ __all__ = [
     "build_checkpointer",
     "checkpoint_sessions",
     "delete_checkpoint_session",
-    "prune_checkpoint_sessions",
     "subagent_finished_prompt",
 ]

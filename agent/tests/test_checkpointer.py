@@ -55,7 +55,7 @@ def test_truncate_normalizes_whitespace() -> None:
 
 
 def test_checkpoint_session_lifecycle(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    """Checkpoint sessions can be listed, pruned, and deleted."""
+    """Checkpoint sessions can be listed and deleted."""
     monkeypatch.setattr(checkpointer.config, "CHECKPOINTS_DB", tmp_path / "checkpoints.db")
 
     async def scenario() -> None:
@@ -68,16 +68,10 @@ def test_checkpoint_session_lifecycle(tmp_path: Path, monkeypatch: pytest.Monkey
             assert [session.thread_id for session in sessions] == ["newer", "older"]
             assert sessions[0].first_request == "newer request"
 
-            dry_run = await checkpointer.prune_checkpoint_sessions(saver, 1)
-            assert [session.thread_id for session in dry_run] == ["older"]
-            assert len(await checkpointer.checkpoint_sessions(saver)) == 2
-
-            deleted = await checkpointer.prune_checkpoint_sessions(saver, 1, delete=True)
-            assert len(deleted) == 1
+            await checkpointer.delete_checkpoint_session(saver, "older")
             remaining = await checkpointer.checkpoint_sessions(saver)
-            assert len(remaining) == 1
-
-            await checkpointer.delete_checkpoint_session(saver, remaining[0].thread_id)
+            assert [session.thread_id for session in remaining] == ["newer"]
+            await checkpointer.delete_checkpoint_session(saver, "newer")
             assert await checkpointer.checkpoint_sessions(saver) == []
         finally:
             await saver.conn.close()

@@ -18,6 +18,13 @@ model:
   url: "https://api.openai.com/v1"
   name: "gpt-5"
   api_key_var: "OPENAI_API_KEY"
+agent: {}
+subagents:
+  developer:
+    type: codex
+  researcher:
+    type: aiq
+    url: "http://localhost:8000"
 YAML
 ```
 
@@ -62,7 +69,6 @@ LangGraph checkpoint threads stored by the assistant:
 ```bash
 uv run --directory agent inventory-lab-assistant session ls
 uv run --directory agent inventory-lab-assistant session open THREAD_ID
-uv run --directory agent inventory-lab-assistant session prune --keep 20
 uv run --directory agent inventory-lab-assistant session rm THREAD_ID
 ```
 
