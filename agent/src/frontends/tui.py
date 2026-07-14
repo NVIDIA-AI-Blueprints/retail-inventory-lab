@@ -37,6 +37,8 @@ from prompt_toolkit.history import FileHistory
 from prompt_toolkit.key_binding import KeyBindings
 from prompt_toolkit.patch_stdout import patch_stdout
 from rich.console import Console
+from rich.live import Live
+from rich.markdown import Markdown
 from rich.panel import Panel
 
 from .. import config
@@ -54,6 +56,19 @@ class _TuiClient:
         self._console = console
         self._permission_prompt = permission_prompt
         self._tool_labels: dict[str, str] = {}
+        self._message_text = ""
+        self._message_live: Live | None = None
+
+    def start_turn(self) -> None:
+        """Prepare a live Markdown region for the next assistant response."""
+        self.finish_turn()
+        self._message_text = ""
+
+    def finish_turn(self) -> None:
+        """Finish the current live Markdown response."""
+        if self._message_live is not None:
+            self._message_live.stop()
+            self._message_live = None
 
     def on_connect(self, conn: object) -> None:
         """Accept the ACP connection callback."""
@@ -61,7 +76,18 @@ class _TuiClient:
     async def session_update(self, session_id: str, update: object, **kwargs: Any) -> None:
         """Render streamed ACP session updates."""
         update_kind = getattr(update, "session_update", None)
-        if update_kind in {"agent_message_chunk", "agent_thought_chunk"}:
+        if update_kind == "agent_message_chunk":
+            text = _content_text(getattr(update, "content", None))
+            if text:
+                self._message_text += text
+                markdown = Markdown(self._message_text)
+                if self._message_live is None:
+                    self._message_live = Live(markdown, console=self._console, auto_refresh=False)
+                    self._message_live.start(refresh=True)
+                else:
+                    self._message_live.update(markdown, refresh=True)
+            return
+        if update_kind == "agent_thought_chunk":
             text = _content_text(getattr(update, "content", None))
             if text:
                 await _print_session_text(self._console, text)
@@ -214,7 +240,11 @@ async def run_chat(thread_id: str | None = None) -> None:
                         continue
                     if message in {"/exit", "/quit"}:
                         break
-                    await _prompt_turn(conn, session_id, message, console)
+                    client.start_turn()
+                    try:
+                        await _prompt_turn(conn, session_id, message, console)
+                    finally:
+                        client.finish_turn()
                     console.print()
         except Exception as exc:
             if process.returncode is None:
@@ -228,6 +258,7 @@ async def run_chat(thread_id: str | None = None) -> None:
                 raise RuntimeError(f"ACP server failed:\n{stderr}") from exc
             raise
         finally:
+            client.finish_turn()
             if stderr_task is not None:
                 stderr_task.cancel()
                 with suppress(asyncio.CancelledError):

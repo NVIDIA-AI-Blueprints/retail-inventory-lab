@@ -6,6 +6,7 @@ import asyncio
 import io
 from collections.abc import Callable
 from contextlib import redirect_stdout
+from types import SimpleNamespace
 
 from acp.schema import ToolCallProgress, ToolCallStart
 from prompt_toolkit import PromptSession
@@ -21,6 +22,7 @@ from inventory_lab_assistant.frontends.tui import (
     _print_session_text,
     _prompt_turn,
     _tool_call_label,
+    _TuiClient,
 )
 
 
@@ -115,6 +117,35 @@ def test_streamed_text_preserves_chunk_boundaries_without_rich_wrapping() -> Non
     asyncio.run(_print_session_text(console, "subagent created hello_world.py."))
 
     assert output.getvalue() == "Done. The developer subagent created hello_world.py."
+
+
+def test_streamed_agent_message_rerenders_markdown() -> None:
+    """Agent message chunks update one live Markdown response."""
+    output = io.StringIO()
+    client = _TuiClient(Console(file=output, width=80), object())  # type: ignore[arg-type]
+    client.start_turn()
+
+    asyncio.run(
+        client.session_update(
+            "session-1",
+            SimpleNamespace(
+                session_update="agent_message_chunk",
+                content=SimpleNamespace(text="Dashboard: **http"),
+            ),
+        )
+    )
+    asyncio.run(
+        client.session_update(
+            "session-1",
+            SimpleNamespace(
+                session_update="agent_message_chunk",
+                content=SimpleNamespace(text="://127.0.0.1:8080/**"),
+            ),
+        )
+    )
+    client.finish_turn()
+
+    assert output.getvalue().strip() == "Dashboard: http://127.0.0.1:8080/"
 
 
 def test_background_stream_preserves_text_while_prompt_is_active() -> None:
