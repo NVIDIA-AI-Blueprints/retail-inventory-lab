@@ -77,6 +77,7 @@ def test_api_serves_dashboard_experiment_queries_and_checks(tmp_path: Path, monk
         assert dashboard.status_code == 200
         assert "Inventory Lab Experiments" in dashboard.text
         assert "kanban-board" in dashboard.text
+        assert 'data-lineage-mode="cost"' in dashboard.text
         assert "@tailwindcss/browser@4" in dashboard.text
         assert "@awesome.me/webawesome@3.2.1" in dashboard.text
         dashboard_script = client.get("/dashboard.js")
@@ -85,6 +86,7 @@ def test_api_serves_dashboard_experiment_queries_and_checks(tmp_path: Path, monk
         assert 'new EventSource("/events")' in dashboard_script.text
         assert "renderLeaderboard" in dashboard_script.text
         assert "renderLineage" in dashboard_script.text
+        assert "renderCostEvolution" in dashboard_script.text
         assert experiments.status_code == 200
         assert experiments.json()[0]["name"] == "Baseline"
         assert experiments.json()[0]["is_running"] is False

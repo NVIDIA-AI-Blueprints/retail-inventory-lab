@@ -171,6 +171,74 @@
       #leaderboard-view > div:first-child .metric strong {
         display: block;
       }
+      .lineage-toolbar {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 1rem;
+        margin-bottom: 1rem;
+      }
+      .lineage-switch {
+        display: inline-flex;
+        padding: 0.25rem;
+        border: 1px solid #cbd5e1;
+        border-radius: 0.5rem;
+        background: rgb(255 255 255 / 0.7);
+      }
+      .dark .lineage-switch { border-color: rgb(255 255 255 / 0.1); background: rgb(255 255 255 / 0.04); }
+      .lineage-mode {
+        height: auto !important;
+        padding: 0.45rem 0.8rem;
+        border-radius: 0.35rem;
+        color: #64748b;
+        font-size: 0.75rem;
+        font-weight: 600;
+        transition: background 150ms, color 150ms, box-shadow 150ms;
+      }
+      .lineage-mode[aria-pressed="true"] {
+        background: white;
+        color: #1e1e1e;
+        box-shadow: 0 1px 3px rgb(15 23 42 / 0.14);
+      }
+      .dark .lineage-mode[aria-pressed="true"] { background: #2a2a2a; color: white; }
+      .cost-chart-shell {
+        overflow-x: auto;
+        border: 1px solid #cbd5e1;
+        border-radius: 0.75rem;
+        background-color: rgb(255 255 255 / 0.72);
+        background-image: radial-gradient(circle at center, rgb(148 163 184 / 0.18) 1px, transparent 1px);
+        background-size: 20px 20px;
+      }
+      .dark .cost-chart-shell {
+        border-color: rgb(255 255 255 / 0.1);
+        background-color: rgb(255 255 255 / 0.025);
+        background-image: radial-gradient(circle at center, rgb(255 255 255 / 0.07) 1px, transparent 1px);
+      }
+      .cost-chart { display: block; min-width: 60rem; }
+      .cost-chart .axis { color: #64748b; font-size: 0.6875rem; }
+      .dark .cost-chart .axis { color: #94a3b8; }
+      .cost-chart .axis path,
+      .cost-chart .axis line { stroke: #cbd5e1; }
+      .dark .cost-chart .axis path,
+      .dark .cost-chart .axis line { stroke: #475569; }
+      .cost-chart .grid line { stroke: #cbd5e1; stroke-opacity: 0.38; }
+      .dark .cost-chart .grid line { stroke: #475569; stroke-opacity: 0.45; }
+      .cost-chart .grid path { display: none; }
+      .cost-chart .ancestry-link { fill: none; stroke: #94a3b8; stroke-width: 1.5; stroke-opacity: 0.58; }
+      .dark .cost-chart .ancestry-link { stroke: #64748b; }
+      .cost-chart .experiment-point { cursor: pointer; outline: none; }
+      .cost-chart .point-core { stroke: white; stroke-width: 2; }
+      .dark .cost-chart .point-core { stroke: #111111; }
+      .cost-chart .experiment-point:focus circle:last-of-type { stroke: #76b900; stroke-width: 4; }
+      .cost-chart .point-label { fill: #334155; font-size: 0.6875rem; font-weight: 600; pointer-events: none; }
+      .dark .cost-chart .point-label { fill: #cbd5e1; }
+      .cost-chart .running-halo { fill: none; stroke: #76b900; stroke-width: 2; transform-box: fill-box; transform-origin: center; animation: cost-pulse 1.8s ease-out infinite; }
+      .cost-chart .axis-label { fill: #64748b; font-size: 0.75rem; font-weight: 600; }
+      .dark .cost-chart .axis-label { fill: #94a3b8; }
+      @keyframes cost-pulse {
+        0% { opacity: 0.9; transform: scale(0.72); }
+        80%, 100% { opacity: 0; transform: scale(1.25); }
+      }
       #lineage-view button[data-experiment-id] {
         position: absolute;
         display: block;
@@ -214,6 +282,7 @@
       }
       @media (max-width: 767px) {
         #leaderboard-view > div:first-child { grid-template-columns: 1fr; }
+        .lineage-toolbar { align-items: flex-start; flex-direction: column; }
         body > header > div { gap: 1rem; overflow: hidden; }
         body > header > div > a > span:last-child,
         body > header > div > div:last-child { display: none; }
@@ -280,7 +349,16 @@
 
       <section id="leaderboard-view" data-dashboard-view="leaderboard" class="hidden"></section>
 
-      <section id="lineage-view" data-dashboard-view="lineage" class="hidden"></section>
+      <section id="lineage-view" data-dashboard-view="lineage" class="hidden">
+        <div class="lineage-toolbar">
+          <div class="lineage-switch" role="group" aria-label="Lineage visualization">
+            <button class="lineage-mode" type="button" data-lineage-mode="tree" aria-pressed="true">Family tree</button>
+            <button class="lineage-mode" type="button" data-lineage-mode="cost" aria-pressed="false">Cost evolution</button>
+          </div>
+          <p id="lineage-summary" class="text-xs text-slate-500 dark:text-slate-400"></p>
+        </div>
+        <div id="lineage-content"></div>
+      </section>
     </main>
 
     <wa-drawer id="experiment-detail" placement="end" style="--size: min(48rem, 100vw)">

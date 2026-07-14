@@ -6,6 +6,14 @@ const TONE_CLASSES = {
   danger: "bg-red-50 text-red-700 dark:bg-red-500/15 dark:text-red-300",
 };
 
+const TONE_COLORS = {
+  neutral: "#64748b",
+  info: "#2563eb",
+  warning: "#d97706",
+  success: "#059669",
+  danger: "#dc2626",
+};
+
 const VIEW_COPY = {
   kanban: ["Experiment board", "Current work across the experiment lifecycle."],
   leaderboard: ["Leaderboard", "Compare experiments with recorded evaluation results."],
@@ -24,6 +32,7 @@ const REFRESH_EVENTS = [
 
 const state = {
   view: "kanban",
+  lineageMode: "tree",
   statuses: [],
   experiments: [],
   selectedExperimentId: null,
@@ -37,6 +46,8 @@ const detailContent = document.querySelector("#detail-content");
 const detailDrawer = document.querySelector("#experiment-detail");
 const error = document.querySelector("#error");
 const leaderboardView = document.querySelector("#leaderboard-view");
+const lineageContent = document.querySelector("#lineage-content");
+const lineageSummary = document.querySelector("#lineage-summary");
 const lineageView = document.querySelector("#lineage-view");
 const refreshButton = document.querySelector("#refresh");
 const refreshStatus = document.querySelector("#refresh-status");
@@ -211,16 +222,7 @@ function renderLeaderboard() {
     </div>`;
 }
 
-function renderLineage() {
-  if (!state.experiments.length) {
-    lineageView.innerHTML = emptyState("No experiment lineage yet", "Create an experiment to begin the family tree.");
-    return;
-  }
-  if (!window.d3) {
-    lineageView.innerHTML = emptyState("Lineage library unavailable", "Check the network connection and refresh the page.");
-    return;
-  }
-
+function buildLineageHierarchy() {
   const records = new Map(state.experiments.map((experiment) => [experiment.id, { ...experiment, children: [] }]));
   const roots = [];
   for (const experiment of records.values()) {
@@ -228,10 +230,33 @@ function renderLineage() {
     if (parent) parent.children.push(experiment);
     else roots.push(experiment);
   }
-  const hierarchy = window.d3.hierarchy({ id: "lineage-root", children: roots });
+  return window.d3.hierarchy({ id: "lineage-root", children: roots });
+}
+
+function renderLineage() {
+  for (const button of document.querySelectorAll("[data-lineage-mode]")) {
+    button.setAttribute("aria-pressed", String(button.dataset.lineageMode === state.lineageMode));
+  }
+  if (!state.experiments.length) {
+    lineageSummary.textContent = "";
+    lineageContent.innerHTML = emptyState("No experiment lineage yet", "Create an experiment to begin the family tree.");
+    return;
+  }
+  if (!window.d3) {
+    lineageSummary.textContent = "";
+    lineageContent.innerHTML = emptyState("Lineage library unavailable", "Check the network connection and refresh the page.");
+    return;
+  }
+  const hierarchy = buildLineageHierarchy();
+  if (state.lineageMode === "cost") renderCostEvolution(hierarchy);
+  else renderFamilyTree(hierarchy);
+}
+
+function renderFamilyTree(hierarchy) {
   window.d3.tree().nodeSize([240, 154])(hierarchy);
   const nodes = hierarchy.descendants().slice(1);
   const links = hierarchy.links().filter((link) => link.source.depth > 0);
+  lineageSummary.textContent = `${nodes.length} experiment${nodes.length === 1 ? "" : "s"} · ${hierarchy.children?.length ?? 0} root${hierarchy.children?.length === 1 ? "" : "s"}`;
   const minimumX = Math.min(...nodes.map((node) => node.x));
   const maximumX = Math.max(...nodes.map((node) => node.x));
   const maximumDepth = Math.max(...nodes.map((node) => node.depth));
@@ -263,13 +288,144 @@ function renderLineage() {
       </button>`;
   }).join("");
 
-  lineageView.innerHTML = `
+  lineageContent.innerHTML = `
     <div class="overflow-auto rounded-xl border border-slate-200 bg-[radial-gradient(circle_at_center,_rgba(148,163,184,0.16)_1px,_transparent_1px)] bg-[length:20px_20px] dark:border-white/10 dark:bg-[radial-gradient(circle_at_center,_rgba(255,255,255,0.07)_1px,_transparent_1px)]">
       <div class="relative" style="width:${canvasWidth}px;height:${canvasHeight}px">
         <svg class="absolute inset-0 text-slate-300 dark:text-slate-700" width="${canvasWidth}" height="${canvasHeight}" aria-hidden="true">${paths}</svg>
         ${cards}
       </div>
     </div>`;
+}
+
+function renderCostEvolution(hierarchy) {
+  const nodes = hierarchy.descendants().slice(1);
+  const costNodes = nodes.filter((node) => node.data.total_cost !== null);
+  const omitted = nodes.length - costNodes.length;
+  lineageSummary.textContent = `${costNodes.length} plotted${omitted ? ` · ${omitted} without cost` : ""} · Lower is better`;
+  if (!costNodes.length) {
+    lineageContent.innerHTML = emptyState(
+      "No cost results yet",
+      "Record total cost on an experiment to place it on the evolution plot.",
+    );
+    return;
+  }
+
+  const width = Math.max(960, lineageContent.clientWidth || 1200);
+  const height = 560;
+  const margin = { top: 62, right: 72, bottom: 72, left: 104 };
+  const innerWidth = width - margin.left - margin.right;
+  const innerHeight = height - margin.top - margin.bottom;
+  const maximumGeneration = Math.max(...nodes.map((node) => node.depth - 1));
+  const [minimumCost, maximumCost] = window.d3.extent(costNodes, (node) => node.data.total_cost);
+  const costRange = maximumCost - minimumCost;
+  const costPadding = costRange ? costRange * 0.12 : Math.max(maximumCost * 0.05, 1);
+  const xScale = window.d3.scaleLinear()
+    .domain(maximumGeneration ? [0, maximumGeneration] : [-0.5, 0.5])
+    .range([margin.left, margin.left + innerWidth]);
+  const yScale = window.d3.scaleLinear()
+    .domain([minimumCost - costPadding, maximumCost + costPadding])
+    .nice()
+    .range([margin.top + innerHeight, margin.top]);
+
+  lineageContent.innerHTML = `
+    <div class="cost-chart-shell">
+      <svg id="cost-evolution-chart" class="cost-chart" width="${width}" height="${height}" viewBox="0 0 ${width} ${height}" role="img" aria-label="Experiment total cost by generation"></svg>
+    </div>`;
+  const svg = window.d3.select("#cost-evolution-chart");
+  const generationTicks = window.d3.range(maximumGeneration + 1);
+
+  svg.append("g")
+    .attr("class", "grid")
+    .attr("transform", `translate(${margin.left},0)`)
+    .call(window.d3.axisLeft(yScale).ticks(7).tickSize(-innerWidth).tickFormat(""));
+  svg.append("g")
+    .attr("class", "axis")
+    .attr("transform", `translate(0,${margin.top + innerHeight})`)
+    .call(window.d3.axisBottom(xScale).tickValues(generationTicks).tickFormat(window.d3.format("d")));
+  svg.append("g")
+    .attr("class", "axis")
+    .attr("transform", `translate(${margin.left},0)`)
+    .call(window.d3.axisLeft(yScale).ticks(7).tickFormat(window.d3.format(",.0f")));
+
+  svg.append("text")
+    .attr("class", "axis-label")
+    .attr("x", margin.left + innerWidth / 2)
+    .attr("y", height - 22)
+    .attr("text-anchor", "middle")
+    .text("Generation");
+  svg.append("text")
+    .attr("class", "axis-label")
+    .attr("transform", "rotate(-90)")
+    .attr("x", -(margin.top + innerHeight / 2))
+    .attr("y", 28)
+    .attr("text-anchor", "middle")
+    .text("Total cost");
+
+  const costNodeIds = new Set(costNodes.map((node) => node.data.id));
+  const links = hierarchy.links().filter(
+    (link) => link.source.depth > 0 && costNodeIds.has(link.source.data.id) && costNodeIds.has(link.target.data.id),
+  );
+  svg.append("g")
+    .selectAll("path")
+    .data(links)
+    .join("path")
+    .attr("class", "ancestry-link")
+    .attr("d", (link) => {
+      const sourceX = xScale(link.source.depth - 1);
+      const sourceY = yScale(link.source.data.total_cost);
+      const targetX = xScale(link.target.depth - 1);
+      const targetY = yScale(link.target.data.total_cost);
+      const middleX = (sourceX + targetX) / 2;
+      return `M ${sourceX} ${sourceY} C ${middleX} ${sourceY}, ${middleX} ${targetY}, ${targetX} ${targetY}`;
+    });
+
+  const points = svg.append("g")
+    .selectAll("g")
+    .data(costNodes)
+    .join("g")
+    .attr("class", "experiment-point")
+    .attr("data-experiment-id", (node) => node.data.id)
+    .attr("role", "button")
+    .attr("tabindex", 0)
+    .attr("aria-label", (node) => `${node.data.name}, generation ${node.depth - 1}, total cost ${formatNumber(node.data.total_cost)}`)
+    .attr("transform", (node) => `translate(${xScale(node.depth - 1)},${yScale(node.data.total_cost)})`);
+
+  points.filter((node) => node.data.is_running)
+    .append("circle")
+    .attr("class", "running-halo")
+    .attr("r", 15);
+  points.append("circle")
+    .attr("class", "point-core")
+    .attr("r", 8)
+    .attr("fill", (node) => {
+      const status = state.statuses.find((item) => item.status === node.data.status);
+      return TONE_COLORS[status?.tone] ?? TONE_COLORS.neutral;
+    });
+  points.append("text")
+    .attr("class", "point-label")
+    .attr("x", (node) => node.depth - 1 === maximumGeneration ? -13 : 13)
+    .attr("y", -12)
+    .attr("text-anchor", (node) => node.depth - 1 === maximumGeneration ? "end" : "start")
+    .text((node) => node.data.name.length > 28 ? `${node.data.name.slice(0, 27)}…` : node.data.name);
+  points.append("title").text((node) => {
+    const fillRate = node.data.fill_rate_percentage === null ? "Not recorded" : `${formatNumber(node.data.fill_rate_percentage)}%`;
+    return `${node.data.name}\nGeneration ${node.depth - 1}\nTotal cost: ${formatNumber(node.data.total_cost)}\nFill rate: ${fillRate}`;
+  });
+
+  const presentStatuses = state.statuses.filter((status) => costNodes.some((node) => node.data.status === status.status));
+  const legend = svg.append("g").attr("transform", `translate(${margin.left},24)`);
+  const legendItems = legend.selectAll("g")
+    .data(presentStatuses)
+    .join("g")
+    .attr("transform", (_, index) => `translate(${index * 104},0)`);
+  legendItems.append("circle")
+    .attr("r", 4)
+    .attr("fill", (status) => TONE_COLORS[status.tone] ?? TONE_COLORS.neutral);
+  legendItems.append("text")
+    .attr("class", "axis-label")
+    .attr("x", 9)
+    .attr("y", 4)
+    .text((status) => status.label);
 }
 
 function emptyState(title, description) {
@@ -417,6 +573,13 @@ for (const tab of document.querySelectorAll("[data-view]")) {
   tab.addEventListener("click", () => selectView(tab.dataset.view));
 }
 
+for (const button of document.querySelectorAll("[data-lineage-mode]")) {
+  button.addEventListener("click", () => {
+    state.lineageMode = button.dataset.lineageMode;
+    renderLineage();
+  });
+}
+
 for (const container of [board, leaderboardView, lineageView]) {
   container.addEventListener("click", (event) => {
     const target = event.target.closest("[data-experiment-id]");
@@ -432,7 +595,10 @@ for (const container of [board, leaderboardView, lineageView]) {
 refreshButton.addEventListener("click", refresh);
 themeToggle.addEventListener("click", () => applyTheme(!document.documentElement.classList.contains("dark")));
 
-const requestedView = new URLSearchParams(window.location.search).get("view");
+const searchParameters = new URLSearchParams(window.location.search);
+const requestedView = searchParameters.get("view");
+const requestedLineageMode = searchParameters.get("lineage");
+if (["tree", "cost"].includes(requestedLineageMode)) state.lineageMode = requestedLineageMode;
 if (requestedView && Object.hasOwn(VIEW_COPY, requestedView)) selectView(requestedView);
 applyTheme(document.documentElement.classList.contains("dark"));
 refresh();
