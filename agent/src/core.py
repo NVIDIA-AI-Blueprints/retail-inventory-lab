@@ -38,7 +38,7 @@ class Application:
         """Create an application runtime from configuration in an async context."""
         event_bus = EventBus()
         subagent_service = SubagentService.from_config(config.CONFIG.subagents, event_bus=event_bus)
-        experiment_service = ExperimentService.from_config(event_bus=event_bus)
+        experiment_service = ExperimentService.from_config(subagents=subagent_service, event_bus=event_bus)
         checkpointer = await build_checkpointer()
         return cls(
             event_bus=event_bus,

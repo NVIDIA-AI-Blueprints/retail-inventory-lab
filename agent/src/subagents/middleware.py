@@ -2,25 +2,24 @@
 
 from __future__ import annotations
 
-import json
 from collections.abc import Awaitable, Callable, Iterator, Mapping
 from contextlib import contextmanager
 from contextvars import ContextVar
-from typing import Any, TypeAlias, cast
+from typing import Any, cast
 
 from langchain.agents.middleware import AgentMiddleware, ModelRequest, ModelResponse
 from langchain.agents.middleware.types import ToolCallRequest
 from langchain.tools import ToolRuntime
-from langchain_core.messages import SystemMessage, ToolMessage
+from langchain_core.messages import ToolMessage
 from langchain_core.tools import BaseTool, tool
 from langgraph.types import Command
 from pydantic import BaseModel, Field
 
 from ..utilities import nested_get
+from ..utilities.middleware import append_system_text, tool_response_json
 from .events import ASSISTANT_THREAD_ID_METADATA_KEY, ASSISTANT_WORKSPACE_ROOT_METADATA_KEY
-from .service import SubagentService, SubagentThreadBusyError
+from .service import SubagentService
 
-MessageContent: TypeAlias = str | dict[Any, Any]
 _RUNTIME_NOT_PROVIDED = cast(ToolRuntime, None)
 _ACTIVE_ASSISTANT_THREAD_ID: ContextVar[str | None] = ContextVar("active_assistant_thread_id", default=None)
 _ACTIVE_ASSISTANT_WORKSPACE_ROOT: ContextVar[str | None] = ContextVar("active_assistant_workspace_root", default=None)
@@ -36,24 +35,6 @@ def assistant_thread_context(thread_id: str, workspace_root: str | None = None) 
     finally:
         _ACTIVE_ASSISTANT_WORKSPACE_ROOT.reset(workspace_token)
         _ACTIVE_ASSISTANT_THREAD_ID.reset(thread_token)
-
-
-class DispatchSubagentArgs(BaseModel):
-    """Arguments for dispatching a subagent job."""
-
-    subagent_name: str = Field(description="Configured subagent name.")
-    prompt: str = Field(description="Task prompt to send to the subagent.")
-    thread_id: str | None = Field(
-        default=None,
-        description="Existing subagent thread ID for a follow-up turn. Omit to create a new thread.",
-    )
-
-
-class ContinueSubagentJobArgs(BaseModel):
-    """Arguments for continuing an interrupted subagent job."""
-
-    run_id: str = Field(description="Interrupted subagent run ID to continue.")
-    prompt: str = Field(description="Follow-up instructions for continuing the interrupted work.")
 
 
 class StopSubagentArgs(BaseModel):
@@ -81,7 +62,7 @@ class SubagentMiddleware(AgentMiddleware):
             context = _build_subagent_context(self._service)
             if not context:
                 return await handler(request)
-            system_message = _append_system_text(request.system_message, context)
+            system_message = append_system_text(request.system_message, context)
             return await handler(request.override(system_message=system_message))
         finally:
             _ACTIVE_ASSISTANT_THREAD_ID.reset(token)
@@ -113,34 +94,13 @@ def _build_subagent_context(service: SubagentService) -> str:
 Configured subagents:
 {subagent_lines}
 
-Subagent jobs are asynchronous. Use `dispatch_subagent` to start work,
-provide its `thread_id` to send a follow-up turn on an existing subagent thread,
-use `continue_subagent_job` to continue an interrupted run,
-`list_subagent_jobs` to review jobs, optionally with `alive_only=true`, and
-`get_subagent_job` to inspect one
-job and read the response. Job status is one of PENDING, RUNNING, CANCELLED,
-INTERRUPTED, DONE, or FAIL. Not all jobs are resumable because some backends do
-not support thread resumption. The `list_subagent_jobs` output indicates whether
-each job can be resumed. If a resume is requested for a non-resumable backend,
-a new session is started instead; include any necessary prior context in its
-prompt. Ordinary follow-ups are rejected while their thread is busy."""
-
-
-def _append_system_text(system_message: SystemMessage | None, text: str) -> SystemMessage:
-    """Append text to a model request system message."""
-    if system_message is None:
-        return SystemMessage(content=text)
-    if isinstance(system_message.content, str):
-        base_prompt = system_message.content.rstrip()
-        if not base_prompt:
-            return SystemMessage(content=text)
-        content: list[MessageContent] = [
-            {"type": "text", "text": base_prompt},
-            {"type": "text", "text": text},
-        ]
-        return SystemMessage(content=content)
-    content = [*system_message.content, {"type": "text", "text": text}]
-    return SystemMessage(content=content)
+Subagent jobs are asynchronous. Dispatch and continue experiment work through
+the experiment tools so every run remains linked to its experiment. Use
+`list_subagent_jobs` to review jobs, optionally with `alive_only=true`,
+`get_subagent_job` to inspect one job and read its response, and `stop_subagent`
+to cancel active work. Job status is one of PENDING, RUNNING, CANCELLED,
+INTERRUPTED, DONE, or FAIL. The `list_subagent_jobs` output indicates whether
+each job's backend supports resumption."""
 
 
 def build_subagent_system_prompt(base_prompt: str, service: SubagentService) -> str:
@@ -160,13 +120,13 @@ def _build_subagent_tools(service: SubagentService) -> list[BaseTool]:
     @tool("list_subagents")
     def list_subagents() -> str:
         """List configured subagents by name and backend type."""
-        return _to_json(service.list_subagents())
+        return tool_response_json(service.list_subagents())
 
     @tool("get_subagent_status")
     def get_subagent_status(subagent_name: str) -> str:
         """Return runtime status for a configured subagent."""
         status = service.subagent_status(subagent_name)
-        return _to_json(
+        return tool_response_json(
             {
                 "name": status.name,
                 "type": status.type,
@@ -176,47 +136,11 @@ def _build_subagent_tools(service: SubagentService) -> list[BaseTool]:
             }
         )
 
-    @tool("dispatch_subagent", args_schema=DispatchSubagentArgs)
-    async def dispatch_subagent(
-        subagent_name: str,
-        prompt: str,
-        thread_id: str | None = None,
-        runtime: ToolRuntime = _RUNTIME_NOT_PROVIDED,
-    ) -> str:
-        """Dispatch an asynchronous job to a configured subagent."""
-        try:
-            job = await service.dispatch(
-                subagent_name,
-                prompt,
-                thread_id=thread_id,
-                launch_metadata=_assistant_thread_metadata(runtime),
-            )
-        except SubagentThreadBusyError as exc:
-            return _thread_busy_response(exc)
-        payload = job.model_dump(mode="json")
-        payload["message"] = (
-            "This subagent will run asynchronously and notify you when complete. Do not poll for subagent completion."
-        )
-        return _to_json(payload)
-
-    @tool("continue_subagent_job", args_schema=ContinueSubagentJobArgs)
-    async def continue_subagent_job(run_id: str, prompt: str) -> str:
-        """Continue an interrupted job on its existing subagent thread."""
-        try:
-            job = await service.continue_interrupted_job(run_id, prompt)
-        except SubagentThreadBusyError as exc:
-            return _thread_busy_response(exc)
-        payload = job.model_dump(mode="json")
-        payload["message"] = (
-            "This follow-up will run asynchronously and notify you when complete. Do not poll for subagent completion."
-        )
-        return _to_json(payload)
-
     @tool("get_subagent_job")
     def get_subagent_job(run_id: str) -> str:
         """Return a persisted subagent job by run ID."""
         job = service.get_job(run_id)
-        return _to_json(job.model_dump(mode="json"))
+        return tool_response_json(job.model_dump(mode="json"))
 
     @tool("list_subagent_jobs")
     def list_subagent_jobs(alive_only: bool = False) -> str:
@@ -224,7 +148,7 @@ def _build_subagent_tools(service: SubagentService) -> list[BaseTool]:
         resumable = {
             str(subagent["name"]): subagent["resumable"] is True for subagent in service.list_subagents()
         }
-        return _to_json(
+        return tool_response_json(
             [
                 job.model_dump(mode="json") | {"resumable": resumable.get(job.subagent, False)}
                 for job in service.list_jobs(alive_only=alive_only)
@@ -238,40 +162,19 @@ def _build_subagent_tools(service: SubagentService) -> list[BaseTool]:
         runtime: ToolRuntime = _RUNTIME_NOT_PROVIDED,
     ) -> str:
         """Stop a running subagent thread."""
-        await service.stop_thread(subagent_name, thread_id, launch_metadata=_assistant_thread_metadata(runtime))
-        return _to_json({"stopped": True, "subagent": subagent_name, "thread_id": thread_id})
+        await service.stop_thread(subagent_name, thread_id, launch_metadata=assistant_launch_metadata(runtime))
+        return tool_response_json({"stopped": True, "subagent": subagent_name, "thread_id": thread_id})
 
     return [
         list_subagents,
         get_subagent_status,
-        dispatch_subagent,
-        continue_subagent_job,
         get_subagent_job,
         list_subagent_jobs,
         stop_subagent,
     ]
 
 
-def _to_json(value: object) -> str:
-    """Serialize a tool response as stable JSON."""
-    return json.dumps(value, indent=2, sort_keys=True)
-
-
-def _thread_busy_response(exc: SubagentThreadBusyError) -> str:
-    """Return a manager-facing response for a busy subagent thread."""
-    return _to_json(
-        {
-            "scheduled": False,
-            "error": str(exc),
-            "subagent": exc.subagent_name,
-            "thread_id": exc.thread_id,
-            "active_run_ids": list(exc.active_run_ids),
-            "suggested_action": "Use stop_subagent to cancel the current work, then retry.",
-        }
-    )
-
-
-def _assistant_thread_metadata(runtime: ToolRuntime | None) -> dict[str, object] | None:
+def assistant_launch_metadata(runtime: ToolRuntime | None) -> dict[str, object] | None:
     """Build launch metadata for routing subagent events back to the ACP session."""
     assistant_thread_id = _assistant_thread_id_from_runtime(runtime) or _ACTIVE_ASSISTANT_THREAD_ID.get()
     if assistant_thread_id is None:

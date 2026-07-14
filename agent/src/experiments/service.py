@@ -3,12 +3,48 @@
 from __future__ import annotations
 
 from pathlib import Path
+from typing import TYPE_CHECKING, cast
 
 from ..config import EXPERIMENT_STORE
+from ..subagents.models import SubagentJob
 from ..utilities.eventbus import AssistantService, EventBus
-from .events import ExperimentCreated, ExperimentStatusChanged, ExperimentUpdated, Stop
-from .models import Experiment, ExperimentStatus
+from .events import ExperimentCreated, ExperimentStatusChanged, Stop
+from .models import Experiment, ExperimentActivity, ExperimentStatus
 from .registry import ExperimentRegistry
+
+if TYPE_CHECKING:
+    from ..subagents.service import SubagentService
+
+EXPERIMENT_ID_METADATA_KEY = "experiment_id"
+EXPERIMENT_JOB_ROLE_METADATA_KEY = "experiment_job_role"
+_RESEARCHER_ROLE = "researcher"
+_DEVELOPER_ROLE = "developer"
+
+ALLOWED_TRANSITIONS: dict[ExperimentStatus, frozenset[ExperimentStatus]] = {
+    ExperimentStatus.DRAFT: frozenset({ExperimentStatus.RESEARCH, ExperimentStatus.DEVELOP}),
+    ExperimentStatus.RESEARCH: frozenset({ExperimentStatus.DEVELOP}),
+    ExperimentStatus.DEVELOP: frozenset({ExperimentStatus.EVALUATE}),
+    ExperimentStatus.EVALUATE: frozenset(
+        {
+            ExperimentStatus.RESEARCH,
+            ExperimentStatus.DEVELOP,
+            ExperimentStatus.SUCCESS,
+            ExperimentStatus.FAIL,
+        }
+    ),
+    ExperimentStatus.SUCCESS: frozenset(),
+    ExperimentStatus.FAIL: frozenset(),
+}
+
+
+class InvalidExperimentTransitionError(ValueError):
+    """Raised when an experiment lifecycle transition is not allowed."""
+
+    def __init__(self, experiment_id: str, current: ExperimentStatus, requested: ExperimentStatus) -> None:
+        self.experiment_id = experiment_id
+        self.current = current
+        self.requested = requested
+        super().__init__(f"Experiment {experiment_id} cannot transition from {current} to {requested}.")
 
 
 class ExperimentService(AssistantService):
@@ -20,40 +56,62 @@ class ExperimentService(AssistantService):
         self,
         *,
         registry: ExperimentRegistry,
+        subagents: SubagentService | None = None,
         event_bus: EventBus | None = None,
     ) -> None:
         super().__init__(event_bus=event_bus)
         self._registry = registry
+        self._subagents = subagents
 
     @classmethod
     def from_config(
         cls,
         *,
         registry_path: Path | str | None = None,
+        subagents: SubagentService | None = None,
         event_bus: EventBus | None = None,
     ) -> ExperimentService:
         """Build a service from default experiment configuration."""
         return cls(
             registry=ExperimentRegistry(EXPERIMENT_STORE if registry_path is None else registry_path),
+            subagents=subagents,
             event_bus=event_bus,
         )
-
-    async def reconcile(self) -> dict[str, int]:
-        """Reconcile persisted experiments after startup."""
-        return {"experiments": len(self._registry.list_all())}
 
     def create(
         self,
         *,
         name: str,
+        slug: str,
+        repo_root: Path | None = None,
         parent_id: str | None = None,
-        plan_md_path: Path | None = None,
-        src_dir_path: Path | None = None,
-        run_dir_path: Path | None = None,
-        report_md_path: Path | None = None,
     ) -> Experiment:
-        """Create a new draft experiment."""
-        experiment = self._registry.create(
+        """Create a draft experiment and its standard artifact paths."""
+        if parent_id is not None:
+            self.get(parent_id)
+        slug_path = Path(slug)
+        if not slug or slug_path.is_absolute() or len(slug_path.parts) != 1 or slug in {".", ".."}:
+            raise ValueError("Experiment slug must be one non-empty relative path segment.")
+
+        root = (repo_root or Path.cwd()).expanduser().resolve()
+        src_dir_path = root / "src" / slug
+        plan_md_path = root / "plans" / f"{slug}.md"
+        run_dir_path = root / "runs" / slug
+        report_md_path = src_dir_path / "README.md"
+
+        artifact_paths = (src_dir_path, plan_md_path, run_dir_path, report_md_path)
+        existing_paths = [path for path in artifact_paths if path.exists()]
+        if existing_paths:
+            paths = ", ".join(str(path) for path in existing_paths)
+            raise FileExistsError(f"Experiment slug {slug!r} is not unique; artifact paths already exist: {paths}")
+
+        src_dir_path.mkdir(parents=True)
+        run_dir_path.mkdir(parents=True)
+        plan_md_path.parent.mkdir(parents=True, exist_ok=True)
+        plan_md_path.touch()
+        report_md_path.touch()
+
+        experiment = Experiment(
             name=name,
             parent_id=parent_id,
             plan_md_path=plan_md_path,
@@ -61,34 +119,110 @@ class ExperimentService(AssistantService):
             run_dir_path=run_dir_path,
             report_md_path=report_md_path,
         )
+        self._registry.save(experiment)
         self._publish(ExperimentCreated(_experiment_payload(experiment)))
         return experiment
 
     def get(self, experiment_id: str) -> Experiment:
         """Return an experiment by id."""
-        return self._registry[experiment_id]
+        experiment = self._registry.get(experiment_id)
+        if experiment is None:
+            raise KeyError(experiment_id)
+        return experiment
 
     def list_all(self) -> list[Experiment]:
         """Return all experiments."""
         return self._registry.list_all()
 
+    def get_activity(self, experiment_id: str) -> ExperimentActivity:
+        """Return an experiment with jobs derived from authoritative subagent records."""
+        experiment = self.get(experiment_id)
+        jobs = self._require_subagents().list_jobs(launch_metadata={EXPERIMENT_ID_METADATA_KEY: experiment_id})
+        researcher_jobs: list[SubagentJob] = []
+        developer_jobs: list[SubagentJob] = []
+        jobs_by_role = {_RESEARCHER_ROLE: researcher_jobs, _DEVELOPER_ROLE: developer_jobs}
+        for job in jobs:
+            jobs_by_role[_experiment_job_role(job)].append(job)
+        return ExperimentActivity(
+            experiment=experiment,
+            researcher_jobs=researcher_jobs,
+            developer_jobs=developer_jobs,
+        )
+
     def set_status(self, experiment_id: str, status: ExperimentStatus) -> Experiment:
         """Update an experiment lifecycle status."""
-        experiment = self._registry.set_status(experiment_id, status)
-        self._publish(ExperimentStatusChanged(_experiment_payload(experiment)))
-        return experiment
+        current = self.get(experiment_id)
+        if current.status is status:
+            return current
+        if status not in ALLOWED_TRANSITIONS[current.status]:
+            raise InvalidExperimentTransitionError(experiment_id, current.status, status)
+        previous_status = current.status
+        current.status = status
+        self._registry.save(current)
+        payload = _experiment_payload(current)
+        payload["previous_status"] = previous_status.value
+        self._publish(ExperimentStatusChanged(payload))
+        return current
 
-    def add_researcher_job(self, experiment_id: str, run_id: str) -> Experiment:
-        """Attach a researcher subagent job to an experiment."""
-        experiment = self._registry.add_researcher_job(experiment_id, run_id)
-        self._publish(ExperimentUpdated(_experiment_payload(experiment)))
-        return experiment
+    async def dispatch_researcher(
+        self,
+        experiment_id: str,
+        prompt: str,
+        *,
+        launch_metadata: dict[str, object] | None = None,
+    ) -> SubagentJob:
+        """Dispatch research and link the new job to its experiment."""
+        experiment = self.get(experiment_id)
+        if experiment.status not in {ExperimentStatus.DRAFT, ExperimentStatus.RESEARCH, ExperimentStatus.EVALUATE}:
+            raise InvalidExperimentTransitionError(experiment_id, experiment.status, ExperimentStatus.RESEARCH)
+        job = await self._dispatch(
+            _RESEARCHER_ROLE,
+            experiment_id,
+            prompt,
+            launch_metadata=launch_metadata,
+        )
+        self.set_status(experiment_id, ExperimentStatus.RESEARCH)
+        return job
 
-    def set_developer_job(self, experiment_id: str, run_id: str | None) -> Experiment:
-        """Attach or clear an experiment developer subagent job."""
-        experiment = self._registry.set_developer_job(experiment_id, run_id)
-        self._publish(ExperimentUpdated(_experiment_payload(experiment)))
-        return experiment
+    async def dispatch_developer(
+        self,
+        experiment_id: str,
+        prompt: str,
+        *,
+        thread_id: str | None = None,
+        launch_metadata: dict[str, object] | None = None,
+    ) -> SubagentJob:
+        """Dispatch development and link the new job to its experiment."""
+        experiment = self.get(experiment_id)
+        if experiment.status not in {
+            ExperimentStatus.DRAFT,
+            ExperimentStatus.RESEARCH,
+            ExperimentStatus.DEVELOP,
+            ExperimentStatus.EVALUATE,
+        }:
+            raise InvalidExperimentTransitionError(experiment_id, experiment.status, ExperimentStatus.DEVELOP)
+        job = await self._dispatch(
+            _DEVELOPER_ROLE,
+            experiment_id,
+            prompt,
+            thread_id=thread_id,
+            launch_metadata=launch_metadata,
+        )
+        self.set_status(experiment_id, ExperimentStatus.DEVELOP)
+        return job
+
+    async def continue_job(self, experiment_id: str, run_id: str, prompt: str) -> SubagentJob:
+        """Continue an interrupted experiment job and retain its role in job history."""
+        self.get(experiment_id)
+        subagents = self._require_subagents()
+        try:
+            original = subagents.get_job(run_id)
+        except KeyError as exc:
+            raise ValueError(f"Subagent job {run_id} is not linked to experiment {experiment_id}.") from exc
+        if original.launch_metadata.get(EXPERIMENT_ID_METADATA_KEY) != experiment_id:
+            raise ValueError(f"Subagent job {run_id} is not linked to experiment {experiment_id}.")
+        _experiment_job_role(original)
+        return await subagents.continue_interrupted_job(run_id, prompt)
 
     async def close(self) -> None:
         """Close the service and publish an experiments stop event."""
@@ -96,12 +230,47 @@ class ExperimentService(AssistantService):
         if self._event_bus is not None:
             Stop().publish(self._event_bus)
 
-    def _publish(self, event: ExperimentCreated | ExperimentUpdated | ExperimentStatusChanged) -> None:
+    def _publish(self, event: ExperimentCreated | ExperimentStatusChanged) -> None:
         """Publish an experiment event when the service has an event bus."""
         if self._event_bus is not None:
             event.publish(self._event_bus)
+
+    def _require_subagents(self) -> SubagentService:
+        """Return the configured subagent service or raise a clear error."""
+        if self._subagents is None:
+            raise RuntimeError("Experiment subagent integration is not configured.")
+        return self._subagents
+
+    async def _dispatch(
+        self,
+        role: str,
+        experiment_id: str,
+        prompt: str,
+        *,
+        thread_id: str | None = None,
+        launch_metadata: dict[str, object] | None = None,
+    ) -> SubagentJob:
+        """Dispatch experiment work with durable routing metadata."""
+        metadata = dict(launch_metadata or {})
+        metadata[EXPERIMENT_ID_METADATA_KEY] = experiment_id
+        metadata[EXPERIMENT_JOB_ROLE_METADATA_KEY] = role
+        return await self._require_subagents().dispatch(
+            role,
+            prompt,
+            thread_id=thread_id,
+            launch_metadata=metadata,
+        )
 
 
 def _experiment_payload(experiment: Experiment) -> dict[str, object]:
     """Return the standard event payload for an experiment record."""
     return experiment.model_dump(mode="json")
+
+
+def _experiment_job_role(job: SubagentJob) -> str:
+    """Return and validate an experiment job's persisted role metadata."""
+    role = job.launch_metadata.get(EXPERIMENT_JOB_ROLE_METADATA_KEY)
+    role = cast(str | None, role)
+    if role not in {_RESEARCHER_ROLE, _DEVELOPER_ROLE}:
+        raise ValueError(f"Subagent job {job.run_id} has invalid experiment role metadata: {role!r}.")
+    return role

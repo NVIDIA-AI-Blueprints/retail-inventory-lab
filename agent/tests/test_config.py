@@ -35,6 +35,7 @@ def test_model_config_uses_request_defaults() -> None:
     config = ModelConfig(url="http://localhost:11434/v1", name="test-model")
 
     assert config.max_retries == 3
+    assert config.empty_response_retries == 5
     assert config.timeout == 120
     assert config.api_key_never_null.get_secret_value() == "not-set"
 

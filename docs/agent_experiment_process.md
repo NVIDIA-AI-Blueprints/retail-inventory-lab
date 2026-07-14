@@ -6,9 +6,13 @@ agent. The manager works with the user during drafting, dispatches researcher
 and developer subagents, reviews their outputs, and decides when to continue,
 redirect, succeed, or fail.
 
+The experiment service enforces these transitions and persists lifecycle,
+lineage, and artifact paths.
+
 ```mermaid
 flowchart LR
     DRAFT --> RESEARCH -- update plan --> DEVELOP
+    DRAFT -- research not needed --> DEVELOP
 
     subgraph EVALUATE
         goal_met{is goal met}
@@ -23,48 +27,80 @@ flowchart LR
 
 ## Experiment Record
 
-An experiment tracks identity, lifecycle state, lineage, job history, and local
-artifact paths:
+An experiment tracks identity, lifecycle state, lineage, and local artifact
+paths. Job history remains authoritative in the subagent registry:
 
 - `id`: stable experiment identifier.
 - `name`: human-readable experiment name.
 - `status`: current lifecycle status.
 - `parent_id`: optional parent experiment for forks or follow-up runs.
-- `researcher_jobs`: research tasks that informed the plan.
-- `developer_job`: current or most recent implementation task.
 - `plan_md_path`: Markdown plan for the experiment.
 - `src_dir_path`: source directory containing experiment code.
 - `run_dir_path`: run directory containing generated outputs.
 - `report_md_path`: final lab report markdown path.
 
+Creation accepts a human-readable name, a one-segment slug, an optional
+repository root that defaults to the current directory, and an optional parent
+experiment ID. The service creates and records these fixed paths:
+
+```text
+src_dir_path    = repo_root / "src" / slug
+plan_md_path    = repo_root / "plans" / f"{slug}.md"
+run_dir_path    = repo_root / "runs" / slug
+report_md_path  = src_dir_path / "README.md"
+```
+
+The slug must be unique. Creation fails before writing anything if any of these
+standard paths already exists.
+
+## Manager Tool Contract
+
+The manager uses only the experiment tools for experiment workflow and state:
+
+- `list_experiments`: list tracked experiments.
+- `get_experiment`: inspect one experiment record.
+- `get_experiment_activity`: inspect an experiment and its research and
+  development jobs.
+- `create_experiment`: create a `DRAFT` and its standard artifact paths.
+- `set_experiment_status`: apply a valid lifecycle transition.
+- `dispatch_experiment_research`: delegate `RESEARCH` to a researcher subagent.
+- `dispatch_experiment_development`: delegate `DEVELOP` to a developer subagent.
+- `continue_experiment_job`: continue an `INTERRUPTED` experiment job only.
+
+Leave `PENDING` or `RUNNING` jobs alone. Inspect `DONE` results with
+`get_experiment_activity`. Continue only `INTERRUPTED` jobs. For `FAIL` or
+`CANCELLED`, start a new run with the matching dispatch tool. A failed job does
+not by itself make the experiment `FAIL`.
+
 ## Lifecycle
 
-`DRAFT` is the starting point. The user and manager agent work together to
-build the `plan.md` file. The plan records the goal, constraints, proposed
-approach, evaluation criteria, expected artifacts, and any open questions.
+`DRAFT` is the starting point. The manager registers the experiment so the
+service creates its standard artifacts, then the user and manager agent work
+together to build the plan file. The plan records the goal, constraints,
+proposed approach, evaluation criteria, expected artifacts, and any open
+questions. When the draft is ready, the manager either dispatches researcher
+subagents or proceeds directly to development when research is unnecessary. A
+draft should not claim implementation or evaluation progress.
 
-When the draft is ready, the manager registers the experiment, assigns an
-identifier and name, records artifact paths, and dispatches researcher subagents.
-A draft should not claim implementation or evaluation progress.
-
-`RESEARCH` gathers information needed to make the next plan credible. Research
-jobs are tracked separately so the experiment can preserve topic-level context
-and job status.
+`RESEARCH` gathers information needed to make the next plan credible. The
+manager delegates this stage with `dispatch_experiment_research`.
 
 Researchers complete their assigned topics and return reports. The manager saves
 those reports to disk, then creates or resumes a manager-agent thread to review
 the research with the current plan. The manager may update `plan.md`, request
 more research, or decide the plan is ready for development.
 
-When the manager is satisfied with the research-backed plan, the experiment
-moves to `DEVELOP` and the manager dispatches the developer subagent.
+When the plan is ready, with or without research, the manager delegates the
+`DEVELOP` stage with `dispatch_experiment_development`.
 
 `DEVELOP` performs the planned implementation work. The developer loops over the
 plan until it concludes that the implementation has reached a useful stopping
 point, either because the planned work is complete, the approach appears blocked,
-or the available evidence supports evaluation. The developer job tracks the
-execution thread, last run, job status, and result so the manager can resume or
-audit what happened.
+or the available evidence supports evaluation.
+
+`get_experiment_activity` joins the experiment record with every linked
+researcher and developer job, including status, thread, response, and response
+path. `continue_experiment_job` continues interrupted experiment work.
 
 `EVALUATE` answers one question: is the goal met? The manager reviews the plan,
 research reports, implementation results, and evaluation evidence with fresh
@@ -93,6 +129,9 @@ example workflows rather than duplicating simulator semantics.
 Plan updates should be durable. When research or evaluation changes the
 approach, the manager updates `plan.md` before launching more research or the
 next development job.
+
+Experiment work must use the experiment tools so workflow rules and history
+remain consistent.
 
 Reports are written for both success and failure, and the plan file is removed
 after the final report is written. A failed experiment is still a completed

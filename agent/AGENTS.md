@@ -55,53 +55,6 @@ configured subagents. Other code routes subagent work through the subagent
 service. Keep coding delegation to ACP-compatible agents and research
 delegation to AIQ servers behind that durable service boundary.
 
-## Experiment Process
-
-Inventory Lab Assistant runs policy discovery experiments as stateful records.
-Each experiment moves through this lifecycle:
-
-```text
-DRAFT -> RESEARCH -> DEVELOP -> EVALUATE -> SUCCESS or FAIL
-```
-
-Evaluation can also send the experiment back to `DEVELOP` with an updated plan,
-or back to `RESEARCH` when more research is needed.
-
-Each experiment record tracks:
-
-- `id`: stable experiment identifier.
-- `name`: human-readable experiment name.
-- `status`: current lifecycle status.
-- `parent_id`: optional parent experiment for forks or follow-up runs.
-- `researcher_jobs`: research tasks that informed the plan.
-- `developer_job`: current or most recent implementation task.
-- `plan_md_path`: Markdown plan for the experiment.
-- `src_dir_path`: source directory containing experiment code.
-- `run_dir_path`: run directory containing generated outputs.
-- `report_md_path`: final lab report markdown path.
-
-Operational rules for assistant-managed experiments:
-
-- `DRAFT` starts with user and manager-agent planning. The draft plan records
-  goal, constraints, approach, evaluation criteria, expected artifacts, and open
-  questions. A draft should not claim implementation or evaluation progress.
-- When the draft is ready, the manager registers the experiment, assigns an
-  identifier and name, records artifact paths, and dispatches researcher
-  subagents.
-- `RESEARCH` gathers information needed to make the plan credible. Save
-  researcher reports to disk and update `plan.md` before moving to development
-  or dispatching more research.
-- `DEVELOP` dispatches the developer subagent. Track the execution thread, last
-  run, job status, and result so the manager can resume or audit the work.
-- `EVALUATE` answers whether the goal is met using simulator behavior,
-  repository workflows, metrics, and artifacts as the source of truth.
-- `SUCCESS` and `FAIL` are both terminal completed states. Both produce a final
-  lab report describing the goal, plan, research context, implementation,
-  evaluation evidence, result, and follow-up work.
-- When the final report is written, remove `plan.md`.
-
-For the detailed process, read `../docs/agent_experiment_process.md`.
-
 ## Code Layout
 
 - `src/assistant/`: manager agent construction, prompts, memory, and graph

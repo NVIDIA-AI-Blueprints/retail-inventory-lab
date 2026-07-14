@@ -80,6 +80,7 @@ htmlcov/
 # Local evaluation / experiment artifacts
 artifacts/
 research/
+workspace/
 
 # Compiled graphs (generated artifacts)
 compiled_graphs/

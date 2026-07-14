@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+from collections.abc import Mapping
 from pathlib import Path
 
 from ..config import SUBAGENT_STORE, SubagentsConfig
@@ -100,11 +101,11 @@ class SubagentService(AssistantService):
             event_bus=event_bus,
         )
 
-    async def reconcile(self) -> dict[str, int]:
+    async def reconcile(self) -> None:
         """Reconcile persisted nonterminal jobs after a service restart."""
         if self._started:
-            return {}
-        return await self._reconciler.reconcile()
+            return
+        await self._reconciler.reconcile()
 
     async def stop_all(self) -> None:
         """Cancel running job tasks and close all configured subagent backends."""
@@ -145,9 +146,19 @@ class SubagentService(AssistantService):
 
     ## JOB INTERACTIONS
 
-    def list_jobs(self, alive_only: bool = False) -> list[SubagentJob]:
-        """Return all persisted jobs or only jobs that are still alive."""
-        return self._registry.list_alive() if alive_only else self._registry.list_all()
+    def list_jobs(
+        self,
+        alive_only: bool = False,
+        *,
+        launch_metadata: Mapping[str, object] | None = None,
+    ) -> list[SubagentJob]:
+        """Return persisted jobs, optionally filtered by state and launch metadata."""
+        jobs = self._registry.list_alive() if alive_only else self._registry.list_all()
+        if launch_metadata is None:
+            return jobs
+        return [
+            job for job in jobs if all(job.launch_metadata.get(key) == value for key, value in launch_metadata.items())
+        ]
 
     def list_interrupted(self, assistant_thread_id: str) -> list[SubagentJob]:
         """Return interrupted jobs launched by one assistant thread."""
@@ -214,7 +225,9 @@ class SubagentService(AssistantService):
         """Continue an interrupted job as a new run on its existing subagent thread."""
         interrupted_job = self._registry[run_id]
         if interrupted_job.status is not SubagentJobStatus.INTERRUPTED:
-            raise ValueError(f"Subagent job is not interrupted: {run_id}")
+            raise ValueError(
+                f"Only interrupted jobs can be continued. Job {run_id} has status {interrupted_job.status.value}."
+            )
         if interrupted_job.resolution_run_id is not None:
             raise ValueError(f"Subagent job was already continued by {interrupted_job.resolution_run_id}")
         if interrupted_job.thread_id is None:
@@ -275,10 +288,7 @@ class SubagentService(AssistantService):
                 job.status in {SubagentJobStatus.DONE, SubagentJobStatus.FAIL}
                 and (
                     isinstance(update, JobFinished)
-                    or (
-                        isinstance(update, BackendObserved)
-                        and update.status is SubagentJobStatus.FAIL
-                    )
+                    or (isinstance(update, BackendObserved) and update.status is SubagentJobStatus.FAIL)
                 )
                 and self._event_bus is not None
             ):

@@ -1,0 +1,359 @@
+"""Tests for experiment registry and service behavior."""
+
+from __future__ import annotations
+
+import asyncio
+from pathlib import Path
+
+import pytest
+
+from inventory_lab_assistant.experiments import (
+    Experiment,
+    ExperimentService,
+    ExperimentStatus,
+    InvalidExperimentTransitionError,
+)
+from inventory_lab_assistant.experiments.events import ExperimentStatusChanged, Stop
+from inventory_lab_assistant.experiments.registry import ExperimentRegistry
+from inventory_lab_assistant.experiments.service import (
+    ALLOWED_TRANSITIONS,
+    EXPERIMENT_ID_METADATA_KEY,
+    EXPERIMENT_JOB_ROLE_METADATA_KEY,
+)
+from inventory_lab_assistant.subagents import SubagentJob
+from inventory_lab_assistant.utilities.eventbus import EventBus
+
+
+class _FakeSubagents:
+    """Persist fake subagent jobs for experiment integration tests."""
+
+    def __init__(self) -> None:
+        self.jobs: dict[str, SubagentJob] = {}
+        self.dispatches: list[dict[str, object]] = []
+
+    async def dispatch(
+        self,
+        subagent_name: str,
+        task: str,
+        *,
+        thread_id: str | None = None,
+        launch_metadata: dict[str, object] | None = None,
+        parent_run_id: str | None = None,
+    ) -> SubagentJob:
+        """Create a fake persisted subagent job."""
+        job = SubagentJob(
+            subagent=subagent_name,
+            thread_id=thread_id or f"{subagent_name}-thread",
+            prompt=task,
+            launch_metadata=launch_metadata or {},
+            parent_run_id=parent_run_id,
+        )
+        self.jobs[job.run_id] = job
+        self.dispatches.append(
+            {
+                "subagent_name": subagent_name,
+                "task": task,
+                "thread_id": thread_id,
+                "launch_metadata": launch_metadata,
+            }
+        )
+        return job
+
+    def get_job(self, run_id: str) -> SubagentJob:
+        """Return a fake job by run ID."""
+        return self.jobs[run_id]
+
+    def list_jobs(
+        self,
+        alive_only: bool = False,
+        *,
+        launch_metadata: dict[str, object] | None = None,
+    ) -> list[SubagentJob]:
+        """Return fake jobs matching launch metadata."""
+        jobs = list(self.jobs.values())
+        if launch_metadata is None:
+            return jobs
+        return [
+            job for job in jobs if all(job.launch_metadata.get(key) == value for key, value in launch_metadata.items())
+        ]
+
+    async def continue_interrupted_job(self, run_id: str, prompt: str) -> SubagentJob:
+        """Create a continuation run for a fake job."""
+        original = self.jobs[run_id]
+        return await self.dispatch(
+            original.subagent,
+            prompt,
+            thread_id=original.thread_id,
+            launch_metadata=original.launch_metadata,
+            parent_run_id=run_id,
+        )
+
+
+def _service(
+    tmp_path: Path,
+    event_bus: EventBus | None = None,
+    subagents: _FakeSubagents | None = None,
+) -> ExperimentService:
+    """Build an isolated experiment service."""
+    return ExperimentService(
+        registry=ExperimentRegistry(tmp_path / "experiments"),
+        subagents=subagents,  # type: ignore[arg-type]
+        event_bus=event_bus,
+    )
+
+
+def test_registry_persists_experiment_state(tmp_path: Path) -> None:
+    """Experiment state survives reconstruction of the registry."""
+    registry = ExperimentRegistry(tmp_path / "experiments")
+    experiment = Experiment(
+        name="Baseline",
+        plan_md_path=Path("plan.md"),
+    )
+    registry.save(experiment)
+
+    restored = ExperimentRegistry(tmp_path / "experiments").get(experiment.id)
+
+    assert restored is not None
+    assert restored.name == "Baseline"
+    assert restored.plan_md_path == Path("plan.md")
+
+
+def test_service_enforces_experiment_lifecycle(tmp_path: Path) -> None:
+    """Only documented lifecycle transitions are accepted."""
+    service = _service(tmp_path)
+    experiment = service.create(name="Policy search", slug="policy-search", repo_root=tmp_path)
+
+    with pytest.raises(InvalidExperimentTransitionError, match="DRAFT to EVALUATE"):
+        service.set_status(experiment.id, ExperimentStatus.EVALUATE)
+
+    expected = [
+        ExperimentStatus.RESEARCH,
+        ExperimentStatus.DEVELOP,
+        ExperimentStatus.EVALUATE,
+        ExperimentStatus.RESEARCH,
+        ExperimentStatus.DEVELOP,
+        ExperimentStatus.EVALUATE,
+        ExperimentStatus.SUCCESS,
+    ]
+    for status in expected:
+        assert service.set_status(experiment.id, status).status is status
+
+    with pytest.raises(InvalidExperimentTransitionError, match="SUCCESS to RESEARCH"):
+        service.set_status(experiment.id, ExperimentStatus.RESEARCH)
+
+
+def test_service_allows_research_to_be_skipped(tmp_path: Path) -> None:
+    """A complete draft plan may proceed directly to development."""
+    service = _service(tmp_path)
+    experiment = service.create(name="Direct development", slug="direct-development", repo_root=tmp_path)
+
+    updated = service.set_status(experiment.id, ExperimentStatus.DEVELOP)
+
+    assert ExperimentStatus.DEVELOP in ALLOWED_TRANSITIONS[ExperimentStatus.DRAFT]
+    assert updated.status is ExperimentStatus.DEVELOP
+
+
+def test_setting_current_status_is_idempotent(tmp_path: Path) -> None:
+    """Reapplying the current status returns the existing record."""
+    service = _service(tmp_path)
+    experiment = service.create(name="Baseline", slug="baseline", repo_root=tmp_path)
+
+    unchanged = service.set_status(experiment.id, ExperimentStatus.DRAFT)
+
+    assert unchanged == experiment
+
+
+def test_child_experiment_requires_existing_parent(tmp_path: Path) -> None:
+    """Experiment lineage cannot reference a missing parent."""
+    service = _service(tmp_path)
+
+    with pytest.raises(KeyError, match="missing-parent"):
+        service.create(name="Child", slug="child", repo_root=tmp_path, parent_id="missing-parent")
+
+    parent = service.create(name="Parent", slug="parent", repo_root=tmp_path)
+    child = service.create(name="Child", slug="child", repo_root=tmp_path, parent_id=parent.id)
+    assert child.parent_id == parent.id
+
+
+def test_service_creates_standard_artifacts(tmp_path: Path) -> None:
+    """Creation materializes and persists the standard experiment artifacts."""
+    service = _service(tmp_path)
+    created = service.create(name="Policy search", slug="policy-search", repo_root=tmp_path)
+
+    assert created.src_dir_path == tmp_path / "src" / "policy-search"
+    assert created.plan_md_path == tmp_path / "plans" / "policy-search.md"
+    assert created.run_dir_path == tmp_path / "runs" / "policy-search"
+    assert created.report_md_path == tmp_path / "src" / "policy-search" / "README.md"
+    assert created.src_dir_path.is_dir()
+    assert created.plan_md_path.is_file()
+    assert created.run_dir_path.is_dir()
+    assert created.report_md_path.is_file()
+
+    restored = service.get(created.id)
+    assert restored == created
+
+
+@pytest.mark.parametrize("slug", ["", ".", "..", "nested/experiment"])
+def test_service_rejects_invalid_slugs(tmp_path: Path, slug: str) -> None:
+    """Experiment slugs must stay within the standard artifact directories."""
+    service = _service(tmp_path)
+
+    with pytest.raises(ValueError, match="one non-empty relative path segment"):
+        service.create(name="Invalid", slug=slug, repo_root=tmp_path)
+
+
+@pytest.mark.parametrize(
+    "existing_path",
+    [Path("src/baseline"), Path("plans/baseline.md"), Path("runs/baseline")],
+)
+def test_service_rejects_slug_with_existing_artifact_path(tmp_path: Path, existing_path: Path) -> None:
+    """An existing standard artifact path means the slug is already in use."""
+    path = tmp_path / existing_path
+    if path.suffix:
+        path.parent.mkdir(parents=True)
+        path.touch()
+    else:
+        path.mkdir(parents=True)
+    service = _service(tmp_path)
+
+    with pytest.raises(FileExistsError, match="slug 'baseline' is not unique"):
+        service.create(name="Baseline", slug="baseline", repo_root=tmp_path)
+
+    assert service.list_all() == []
+    assert not (tmp_path / "src" / "baseline").exists() or existing_path == Path("src/baseline")
+    assert not (tmp_path / "plans" / "baseline.md").exists() or existing_path == Path("plans/baseline.md")
+    assert not (tmp_path / "runs" / "baseline").exists() or existing_path == Path("runs/baseline")
+
+
+def test_service_defaults_repo_root_to_current_directory(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Omitting repo_root creates artifacts under the current directory."""
+    monkeypatch.chdir(tmp_path)
+    service = _service(tmp_path)
+
+    experiment = service.create(name="Baseline", slug="baseline")
+
+    assert experiment.src_dir_path == tmp_path / "src" / "baseline"
+    assert experiment.plan_md_path == tmp_path / "plans" / "baseline.md"
+    assert experiment.run_dir_path == tmp_path / "runs" / "baseline"
+    assert experiment.report_md_path == tmp_path / "src" / "baseline" / "README.md"
+
+
+def test_experiment_dispatch_links_jobs_and_resolves_activity(tmp_path: Path) -> None:
+    """Experiment dispatch records routing metadata, role history, and resolved job state."""
+
+    async def run_test() -> None:
+        subagents = _FakeSubagents()
+        service = _service(tmp_path, subagents=subagents)
+        experiment = service.create(name="Policy search", slug="policy-search", repo_root=tmp_path)
+
+        research = await service.dispatch_researcher(
+            experiment.id,
+            "Research inventory policies.",
+            launch_metadata={"assistant_thread_id": "manager-thread"},
+        )
+        development = await service.dispatch_developer(
+            experiment.id,
+            "Implement the selected policy.",
+            thread_id="developer-thread",
+            launch_metadata={"assistant_thread_id": "manager-thread"},
+        )
+        second_development = await service.dispatch_developer(
+            experiment.id,
+            "Run the evaluation fixes.",
+            thread_id="developer-thread",
+        )
+
+        activity = service.get_activity(experiment.id)
+
+        assert activity.experiment.status is ExperimentStatus.DEVELOP
+        assert activity.researcher_jobs == [research]
+        assert activity.developer_jobs == [development, second_development]
+        assert research.launch_metadata == {
+            "assistant_thread_id": "manager-thread",
+            EXPERIMENT_ID_METADATA_KEY: experiment.id,
+            EXPERIMENT_JOB_ROLE_METADATA_KEY: "researcher",
+        }
+        assert development.launch_metadata[EXPERIMENT_ID_METADATA_KEY] == experiment.id
+        assert development.launch_metadata[EXPERIMENT_JOB_ROLE_METADATA_KEY] == "developer"
+
+    asyncio.run(run_test())
+
+
+def test_development_dispatch_can_skip_research(tmp_path: Path) -> None:
+    """Development dispatch accepts a draft with no research jobs."""
+
+    async def run_test() -> None:
+        subagents = _FakeSubagents()
+        service = _service(tmp_path, subagents=subagents)
+        experiment = service.create(name="Direct development", slug="direct-development", repo_root=tmp_path)
+
+        development = await service.dispatch_developer(experiment.id, "Implement the completed plan.")
+        activity = service.get_activity(experiment.id)
+
+        assert activity.experiment.status is ExperimentStatus.DEVELOP
+        assert activity.researcher_jobs == []
+        assert activity.developer_jobs == [development]
+
+    asyncio.run(run_test())
+
+
+def test_continuing_experiment_job_appends_role_history(tmp_path: Path) -> None:
+    """An interrupted job continuation remains linked under the original experiment role."""
+
+    async def run_test() -> None:
+        subagents = _FakeSubagents()
+        service = _service(tmp_path, subagents=subagents)
+        experiment = service.create(name="Policy search", slug="policy-search", repo_root=tmp_path)
+        original = await service.dispatch_researcher(experiment.id, "Research policies.")
+
+        continued = await service.continue_job(experiment.id, original.run_id, "Finish the report.")
+
+        activity = service.get_activity(experiment.id)
+        assert activity.researcher_jobs == [original, continued]
+        assert continued.parent_run_id == original.run_id
+        assert continued.launch_metadata[EXPERIMENT_ID_METADATA_KEY] == experiment.id
+
+    asyncio.run(run_test())
+
+
+def test_experiment_rejects_unlinked_job_continuation(tmp_path: Path) -> None:
+    """Experiment continuation cannot attach a run owned by another workflow."""
+    service = _service(tmp_path, subagents=_FakeSubagents())
+    experiment = service.create(name="Policy search", slug="policy-search", repo_root=tmp_path)
+
+    with pytest.raises(ValueError, match="not linked"):
+        asyncio.run(service.continue_job(experiment.id, "missing-run", "continue"))
+
+
+def test_status_event_includes_previous_status(tmp_path: Path) -> None:
+    """Lifecycle events identify both sides of a transition."""
+
+    async def run_test() -> None:
+        event_bus = EventBus()
+        service = _service(tmp_path, event_bus)
+        experiment = service.create(name="Policy search", slug="policy-search", repo_root=tmp_path)
+        event_future = event_bus.wait_for(ExperimentStatusChanged)
+
+        service.set_status(experiment.id, ExperimentStatus.RESEARCH)
+        event = await event_future
+
+        assert event.payload["id"] == experiment.id
+        assert event.payload["previous_status"] == "DRAFT"
+        assert event.payload["status"] == "RESEARCH"
+
+    asyncio.run(run_test())
+
+
+def test_service_uses_default_reconcile_and_closes(tmp_path: Path) -> None:
+    """Experiment startup needs no reconciliation and shutdown publishes its stop event."""
+
+    async def run_test() -> None:
+        event_bus = EventBus()
+        service = _service(tmp_path, event_bus)
+
+        assert await service.reconcile() is None
+        stop_future = event_bus.wait_for(Stop)
+        await service.close()
+        assert isinstance(await stop_future, Stop)
+
+    asyncio.run(run_test())

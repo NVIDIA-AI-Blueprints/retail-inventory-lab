@@ -5,11 +5,23 @@ from __future__ import annotations
 import asyncio
 import io
 from collections.abc import Callable
+from contextlib import redirect_stdout
 
 from acp.schema import ToolCallProgress, ToolCallStart
+from prompt_toolkit import PromptSession
+from prompt_toolkit.application import create_app_session
+from prompt_toolkit.data_structures import Size
+from prompt_toolkit.input.defaults import create_pipe_input
+from prompt_toolkit.output.vt100 import Vt100_Output
+from prompt_toolkit.patch_stdout import patch_stdout
 from rich.console import Console
 
-from inventory_lab_assistant.frontends.tui import _print_session_text, _prompt_turn, _tool_call_label
+from inventory_lab_assistant.frontends.tui import (
+    _capture_process_stderr,
+    _print_session_text,
+    _prompt_turn,
+    _tool_call_label,
+)
 
 
 class _FakeConnection:
@@ -29,6 +41,24 @@ class _FakeConnection:
         """Record cancellation and release the fake prompt."""
         self.cancelled_sessions.append(session_id)
         self.prompt_released.set()
+
+
+def test_capture_process_stderr_keeps_recent_diagnostics() -> None:
+    """ACP stderr capture remains bounded while preserving the failure tail."""
+
+    async def capture() -> list[str]:
+        reader = asyncio.StreamReader()
+        chunks: list[str] = []
+        reader.feed_data(b"x" * 17_000)
+        reader.feed_data(b"specific failure")
+        reader.feed_eof()
+        await _capture_process_stderr(reader, chunks)
+        return chunks
+
+    stderr = "".join(asyncio.run(capture()))
+
+    assert len(stderr) == 16_000
+    assert stderr.endswith("specific failure")
 
 
 def test_tool_call_label_includes_title_and_arguments() -> None:
@@ -85,6 +115,39 @@ def test_streamed_text_preserves_chunk_boundaries_without_rich_wrapping() -> Non
     asyncio.run(_print_session_text(console, "subagent created hello_world.py."))
 
     assert output.getvalue() == "Done. The developer subagent created hello_world.py."
+
+
+def test_background_stream_preserves_text_while_prompt_is_active() -> None:
+    """Background chunks render once above an active input prompt."""
+
+    async def render() -> str:
+        output_buffer = io.StringIO()
+        output = Vt100_Output(
+            output_buffer,
+            get_size=lambda: Size(rows=24, columns=80),
+            term="xterm",
+            enable_cpr=False,
+        )
+        with (
+            create_pipe_input() as pipe_input,
+            create_app_session(input=pipe_input, output=output),
+            redirect_stdout(output_buffer),
+            patch_stdout(raw=True),
+        ):
+            console = Console()
+            prompt = PromptSession[str]()
+            prompt_task = asyncio.create_task(prompt.prompt_async("You> "))
+            await asyncio.sleep(0)
+            await _print_session_text(console, "Background response ")
+            await _print_session_text(console, "finished intact.")
+            await _print_session_text(console, "\n")
+            pipe_input.send_text("/quit\n")
+            await prompt_task
+        return output_buffer.getvalue()
+
+    output = asyncio.run(render())
+
+    assert output.count("Background response finished intact.") == 1
 
 
 def test_prompt_turn_cancels_active_prompt() -> None:

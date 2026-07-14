@@ -64,6 +64,11 @@ class ModelConfig(BaseModel):
         ge=0,
         description="Maximum number of model request retries.",
     )
+    empty_response_retries: int = Field(
+        default=5,
+        ge=0,
+        description="Maximum retries after the model returns no assistant text or tool calls.",
+    )
     timeout: float = Field(
         default=120,
         gt=0,
@@ -395,6 +400,7 @@ class AssistantConfig(BaseModel):
             return cls.model_validate(data)
         except ValidationError as exc:
             raise AssistantConfigError(f"Invalid assistant config file {path}:\n{exc}") from exc
+
 
 # Determine the proper assistant root
 AGENT_ROOT = Path(os.environ.get(AGENT_ROOT_ENV_VAR, AGENT_ROOT_DEFAULT)).expanduser()

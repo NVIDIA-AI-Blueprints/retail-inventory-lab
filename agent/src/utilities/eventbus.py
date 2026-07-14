@@ -45,6 +45,11 @@ class AssistantEvent:
         """Return a human-readable event description."""
         return self.topic
 
+    def text_value(self, key: str, default: str | None = None) -> str | None:
+        """Return a non-empty string payload value or the supplied default."""
+        value = self.payload.get(key)
+        return value if isinstance(value, str) and value else default
+
     def publish(self, event_bus: EventBus) -> None:
         """Publish this event to a bus."""
         event_bus.publish(self)
@@ -175,9 +180,9 @@ class AssistantService(ABC):
         await self.reconcile()
         self._started = True
 
-    @abstractmethod
-    async def reconcile(self) -> object:
-        """Reconcile the service's own persisted state after startup."""
+    async def reconcile(self) -> None:
+        """Reconcile the service's persisted state, or do nothing by default."""
+        return None
 
     async def close(self) -> None:
         """Unsubscribe lifecycle listeners and stop service-owned work."""

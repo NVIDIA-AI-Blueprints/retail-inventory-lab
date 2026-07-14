@@ -8,36 +8,35 @@ through a DeepAgents-based assistant loop backed by services and registries.
 ```mermaid
 ---
 config:
-  layout: dagre
+  theme: neo
+  look: neo
+  layout: elk
 ---
 flowchart LR
+    User
     subgraph thirdparty["Third Party Interfaces"]
+        VSCode@{ shape: manual-input, label: "ACP Clients<i><br>VS Code<br>Zed<br>etc...</i>" }
         LangGraphServe@{ shape: manual-input, label: "LangGraph<br>Agent Server" }
-        ACPx@{ shape: manual-input, label: "ACPx" }
-        Terminal@{ shape: manual-input, label: "Terminal" }
-        Cron@{ shape: manual-input, label: "cron" }
-        VSCode@{ shape: manual-input, label: "VSCode" }
     end
 
     subgraph Frontends["Frontends"]
-        Exec
-        TUI["TUI"]
+        Exec["One Shot<br>Prompts"]
+        TUI["TUI<br>Chat"]
         ACP["ACP"]
-        LangGraph
+        LangGraph["LangGraph<br>Agent Graph"]
         Dashboard@{ shape: manual-input, label: "Dashboard" }
         Web["Web"]
     end
 
-    AgentJunction@{ shape: f-circ }
     Bus@{ shape: das, label: "Event Bus" }
 
-    subgraph Agent["Assistant"]
+    subgraph Agent["Deep Agent Assistant"]
         direction LR
         Skills([Skills]) ~~~ Memory([Memory])
+        Nemotron((Nemotron))
         Checkpointer([Checkpointer]) ~~~ Tools([Tools])
+        Skills & Checkpointer ~~~ Nemotron ~~~ Memory & Tools
     end
-
-    ToolJunction@{ shape: f-circ }
 
     subgraph saService["Sub Agent Service"]
         SubAgentService["Sub Agent<br>Service"]
@@ -51,9 +50,7 @@ flowchart LR
     end
 
     subgraph core["Core Application"]
-        AgentJunction
         Agent
-        ToolJunction
         saService
         expService
         Bus
@@ -71,54 +68,48 @@ flowchart LR
         Developers@{ shape: procs, label: "Coding Agents<br>- codex<br>- claude<br>- dcode<br>- cursor<br>- opencode<br>- ..." }
     end
 
-    AgentJunction --> Agent
+    %% user interfaces to agent
+    User --> Dashboard & Exec & TUI
     Dashboard --> Web --> ExperimentService
-    Exec --- AgentJunction
-    Terminal --> TUI --> ACP
-    Cron --> Exec
-    VSCode --> ACP
-    ACPx --> ACP
-    ACP --- AgentJunction
-    LangGraphServe --> LangGraph
-    Agent -- Tool Calls --- ToolJunction --> SubAgentService & ExperimentService
+    Exec --> Agent
+    VSCode & TUI --> ACP --> Agent
+    LangGraphServe --> LangGraph --> Agent
+
+    Tools --> ExperimentService & SubAgentService
     SubAgentService --> SubAgentRunner
     SubAgentService --> SubAgent
     SubAgentRunner -.-> Researchers & Developers
     ExperimentService --> ExperimentRegistry
 
-    FEJunction -.-> ACP & LangGraph
-    FEJunction -. Subscribers .- Bus
-    Bus <-.-> saService & expService
-
-    LangGraph --- AgentJunction
+    FEJunction -.-> Frontends
+    FEJunction -.Subscribers.- Bus
+    Bus <-.Pub/Sub.-> saService & expService
 
     classDef junction fill:#000
     classDef done fill:#d1fae5,stroke:#047857,color:#064e3b,stroke-width:2px
     classDef inProgress fill:#fef3c7,stroke:#d97706,color:#78350f,stroke-width:2px
     classDef notStarted fill:#e5e7eb,stroke:#6b7280,color:#374151,stroke-width:2px
 
-    class Terminal,VSCode,ACPx,LangGraphServe,Exec,ACP,TUI,LangGraph done
-    class ToolJunction,AgentJunction,FEJunction junction
-    class Memory,Skills,Checkpointer,Tools done
-    class SubAgentService,SubAgent,SubAgentRunner,Bus,Researchers,Developers,Cron done
-    class ExperimentService,ExperimentRegistry inProgress
-    class Web notStarted
+    class FEJunction junction
+    class VSCode,LangGraphServe,Exec,ACP,TUI,LangGraph,User done
+    class Memory,Skills,Checkpointer,Tools,Nemotron done
+    class SubAgentService,SubAgent,SubAgentRunner,Bus,Researchers,Developers done
+    class ExperimentService,ExperimentRegistry done
+    class Web,Dashboard inProgress
 ```
 
 Status reflects repository implementation as of July 13, 2026. The experiment
-service and experiment registry are in progress. Web has no implementation in
-the repository yet.
+service and registry are complete. Web and Dashboard are in progress.
 
 ## Components
 
-The user interacts with Inventory Lab Assistant through first-party frontends or
-third-party interfaces. VS Code and ACPx connect through the ACP frontend. The
-ACP frontend is responsible for connecting the LangGraph assistant agent to ACP
-clients. The TUI frontend is a shell chat interface for direct terminal use and
-currently talks to the assistant through ACP. External schedulers such as cron
-invoke the one-shot Exec frontend. The LangGraph frontend exposes the same
-manager graph to LangGraph Agent Server. The Web frontend provides a simple API
-and a dashboard for experiment state, job status, and reports.
+The user interacts with Inventory Lab Assistant through the TUI, one-shot
+prompts, Dashboard, or third-party interfaces. ACP clients such as VS Code and
+Zed connect through the ACP frontend. The TUI frontend is a shell chat
+interface that also talks to the assistant through ACP. The LangGraph frontend
+exposes the same manager graph to LangGraph Agent Server. The in-progress Web
+frontend provides an API for the Dashboard to access experiment state, job
+status, and reports.
 
 The assistant agent loop is the manager logic of the system. It is implemented
 with DeepAgents and includes the memory, skills, and tools needed to orchestrate
@@ -137,12 +128,14 @@ project and the
 [Hermes skills documentation](https://hermes-agent.nousresearch.com/docs/user-guide/features/skills)
 for the reference pattern.
 
-The sub-agent service manages external workers through their full lifecycle,
-from spawn to termination. It dispatches work to other agents and supports two
-subagent APIs: the AIQ API and ACP stdio. In the default configuration, the
-assistant can use a `researcher`, typically backed by AIQ deep research, and a
-`developer`, typically backed by an ACP-compatible coding agent such as Codex,
-Claude, dcode, Cursor, or OpenCode.
+The sub-agent service provides the persistent database and process-management
+boundary for subagent jobs. It tracks subagents and their jobs durably through
+their full lifecycle, from spawn to termination, and manages the processes or
+remote jobs that perform the work. It supports two subagent APIs: the AIQ API
+and ACP stdio. In the default configuration, the assistant can use a
+`researcher`, typically backed by AIQ deep research, and a `developer`,
+typically backed by an ACP-compatible coding agent such as Codex, Claude,
+dcode, Cursor, or OpenCode.
 
 The sub-agent runner owns execution after dispatch. It submits prompts, monitors
 backend state, enforces concurrency limits, caches configured responses, and
@@ -154,12 +147,15 @@ events, and exposes job state through its service API. The registry stores job
 identifiers, status, backend type, launch metadata, task context, and returned
 results or cached response paths.
 
-The experiment service maintains all active and historical experiments. It owns
-experiment status, parentage, plan paths, research and developer job links,
-source directories, run directories, and final report paths. The experiment
-service is backed by the experiment registry, coordinates with the sub-agent
-service when work needs to be dispatched, and exposes experiment state to the
-Web frontend.
+The experiment service provides the persistent database of experiment work and
+codifies the basic experiment workflow rules. It maintains all active and
+historical experiments and owns their lifecycle transitions, status, parentage,
+plan paths, source directories, run directories, and final report paths. It is
+backed by the experiment registry and exposes experiment state through its
+service API. Experiment-owned dispatch delegates execution to the sub-agent
+service and records experiment and role metadata on the authoritative job
+record. The joined activity query derives experiment job history from those
+sub-agent records.
 
 ## Agent Code Architecture
 
@@ -171,7 +167,7 @@ The agent application code is organized around four high-level layers:
 - **Frontends**: app-provided interfaces that bridge users or clients to the
   agent loop. Current frontends include ACP, TUI, one-shot execution, and
   LangGraph Agent Server support. ACP is the protocol bridge used by VS Code,
-  ACPx, and the TUI process. LangGraph exposes the manager graph through
+  Zed, other ACP clients, and the TUI process. LangGraph exposes the manager graph through
   `langgraph.json`.
 - **Services**: application logic available to the agent for managing durable
   workflows such as subagent jobs and experiments.

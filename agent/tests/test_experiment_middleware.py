@@ -1,0 +1,229 @@
+"""Tests for experiment agent middleware tools."""
+
+from __future__ import annotations
+
+import asyncio
+import json
+from pathlib import Path
+
+from langchain.agents.middleware import ModelRequest, ModelResponse
+from langchain_core.messages import AIMessage, SystemMessage
+
+from inventory_lab_assistant.experiments import (
+    ExperimentMiddleware,
+    ExperimentService,
+    ExperimentStatus,
+)
+from inventory_lab_assistant.experiments.registry import ExperimentRegistry
+from inventory_lab_assistant.experiments.service import ALLOWED_TRANSITIONS
+from inventory_lab_assistant.subagents import SubagentJob
+
+
+class _FakeSubagents:
+    """Minimal subagent service for experiment tool tests."""
+
+    def __init__(self) -> None:
+        self.jobs: dict[str, SubagentJob] = {}
+
+    async def dispatch(
+        self,
+        subagent_name: str,
+        task: str,
+        *,
+        thread_id: str | None = None,
+        launch_metadata: dict[str, object] | None = None,
+        parent_run_id: str | None = None,
+    ) -> SubagentJob:
+        """Create a fake subagent job."""
+        job = SubagentJob(
+            subagent=subagent_name,
+            thread_id=thread_id or f"{subagent_name}-thread",
+            prompt=task,
+            launch_metadata=launch_metadata or {},
+            parent_run_id=parent_run_id,
+        )
+        self.jobs[job.run_id] = job
+        return job
+
+    def get_job(self, run_id: str) -> SubagentJob:
+        """Return a fake job by run ID."""
+        return self.jobs[run_id]
+
+    def list_jobs(
+        self,
+        alive_only: bool = False,
+        *,
+        launch_metadata: dict[str, object] | None = None,
+    ) -> list[SubagentJob]:
+        """Return fake jobs matching launch metadata."""
+        jobs = list(self.jobs.values())
+        if launch_metadata is None:
+            return jobs
+        return [
+            job for job in jobs if all(job.launch_metadata.get(key) == value for key, value in launch_metadata.items())
+        ]
+
+    async def continue_interrupted_job(self, run_id: str, prompt: str) -> SubagentJob:
+        """Create a fake continuation job."""
+        original = self.jobs[run_id]
+        if original.status.value != "INTERRUPTED":
+            raise ValueError(
+                f"Only interrupted jobs can be continued. Job {run_id} has status {original.status.value}."
+            )
+        return await self.dispatch(
+            original.subagent,
+            prompt,
+            thread_id=original.thread_id,
+            launch_metadata=original.launch_metadata,
+            parent_run_id=run_id,
+        )
+
+
+def _tools(tmp_path: Path):
+    """Build isolated experiment tools keyed by name."""
+    service = ExperimentService(
+        registry=ExperimentRegistry(tmp_path / "experiments"),
+        subagents=_FakeSubagents(),  # type: ignore[arg-type]
+    )
+    return {tool.name: tool for tool in ExperimentMiddleware(service).tools}
+
+
+def test_experiment_middleware_exposes_service_tools(tmp_path: Path) -> None:
+    """ExperimentMiddleware exposes the complete experiment service surface."""
+    tools = _tools(tmp_path)
+
+    assert list(tools) == [
+        "list_experiments",
+        "get_experiment",
+        "get_experiment_activity",
+        "create_experiment",
+        "set_experiment_status",
+        "dispatch_experiment_research",
+        "dispatch_experiment_development",
+        "continue_experiment_job",
+    ]
+
+
+def test_experiment_middleware_appends_lifecycle_context(tmp_path: Path) -> None:
+    """ExperimentMiddleware owns experiment flow guidance."""
+
+    async def run_test() -> None:
+        middleware = ExperimentMiddleware(ExperimentService(registry=ExperimentRegistry(tmp_path / "experiments")))
+        captured: dict[str, SystemMessage] = {}
+        request = ModelRequest(
+            model=object(),
+            messages=[],
+            system_message=SystemMessage(content="Base prompt."),
+            state={},
+            runtime=None,
+        )
+
+        async def handler(model_request: ModelRequest[None]) -> ModelResponse[None]:
+            captured["system_message"] = model_request.system_message
+            return ModelResponse(result=[AIMessage(content="ok")])
+
+        await middleware.awrap_model_call(request, handler)
+
+        text_blocks = [
+            block["text"] for block in captured["system_message"].content_blocks if block.get("type") == "text"
+        ]
+        assert text_blocks[0] == "Base prompt."
+        context = text_blocks[1]
+        assert "Experiment management:" in context
+        assert "Research is optional" in context
+        assert "goal, constraints" in context
+        assert "save useful results" in context
+        assert "Evaluate the evidence" in context
+        assert "write the final report and remove plan.md" in context
+        for status in ExperimentStatus:
+            assert f"- {status.value}: {status.description}" in context
+        for source, targets in ALLOWED_TRANSITIONS.items():
+            ordered_targets = [status.value for status in ExperimentStatus if status in targets]
+            destination = ", ".join(ordered_targets) if ordered_targets else "terminal"
+            assert f"- {source.value} -> {destination}" in context
+        assert "Leave PENDING or RUNNING jobs alone" in context
+        assert "Continue only INTERRUPTED jobs" in context
+        assert "artifacts to the paths returned by" in context
+        for tool_name in (
+            "list_experiments",
+            "get_experiment",
+            "get_experiment_activity",
+            "create_experiment",
+            "set_experiment_status",
+            "dispatch_experiment_research",
+            "dispatch_experiment_development",
+            "continue_experiment_job",
+        ):
+            assert f"`{tool_name}`" in context
+        assert "subagent service" not in context
+        assert "subagent registry" not in context
+
+    asyncio.run(run_test())
+
+
+def test_experiment_tools_dispatch_and_resolve_job_activity(tmp_path: Path) -> None:
+    """Agent tools dispatch linked work and return joined experiment activity."""
+
+    async def run_test() -> None:
+        tools = _tools(tmp_path)
+        created = json.loads(
+            tools["create_experiment"].invoke(
+                {"name": "Policy search", "slug": "policy-search", "repo_root": str(tmp_path)}
+            )
+        )
+        experiment_id = created["id"]
+
+        research = json.loads(
+            await tools["dispatch_experiment_research"].ainvoke(
+                {"experiment_id": experiment_id, "prompt": "Research inventory policies."}
+            )
+        )
+        development = json.loads(
+            await tools["dispatch_experiment_development"].ainvoke(
+                {"experiment_id": experiment_id, "prompt": "Implement the selected policy."}
+            )
+        )
+        activity = json.loads(tools["get_experiment_activity"].invoke({"experiment_id": experiment_id}))
+
+        assert research["experiment"]["status"] == "RESEARCH"
+        assert development["experiment"]["status"] == "DEVELOP"
+        assert activity["researcher_jobs"] == [research["job"]]
+        assert activity["developer_jobs"] == [development["job"]]
+
+    asyncio.run(run_test())
+
+
+def test_continue_experiment_job_returns_validation_error(tmp_path: Path) -> None:
+    """Invalid continuation is returned as a tool result instead of escaping."""
+
+    async def run_test() -> None:
+        tools = _tools(tmp_path)
+        created = json.loads(
+            tools["create_experiment"].invoke(
+                {"name": "Policy search", "slug": "policy-search", "repo_root": str(tmp_path)}
+            )
+        )
+        research = json.loads(
+            await tools["dispatch_experiment_research"].ainvoke(
+                {"experiment_id": created["id"], "prompt": "Research inventory policies."}
+            )
+        )
+
+        result = json.loads(
+            await tools["continue_experiment_job"].ainvoke(
+                {
+                    "experiment_id": created["id"],
+                    "run_id": research["job"]["run_id"],
+                    "prompt": "Retry the research.",
+                }
+            )
+        )
+
+        assert result == {
+            "scheduled": False,
+            "error": (f"Only interrupted jobs can be continued. Job {research['job']['run_id']} has status PENDING."),
+            "experiment_id": created["id"],
+            "run_id": research["job"]["run_id"],
+        }
+
+    asyncio.run(run_test())

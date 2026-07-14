@@ -61,7 +61,12 @@ def test_application_bootstrap_constructs_runtime_without_starting_services(monk
         captured["event_bus"] = event_bus
         return subagent_service
 
-    def fake_experiments_from_config(*, event_bus: EventBus) -> _FakeExperimentService:
+    def fake_experiments_from_config(
+        *,
+        subagents: _FakeSubagentService,
+        event_bus: EventBus,
+    ) -> _FakeExperimentService:
+        captured["experiments_subagents"] = subagents
         captured["experiments_event_bus"] = event_bus
         return experiment_service
 
@@ -79,6 +84,7 @@ def test_application_bootstrap_constructs_runtime_without_starting_services(monk
     assert application.checkpointer is checkpointer
     assert captured["config"] is core.config.CONFIG.subagents
     assert captured["event_bus"] is application.event_bus
+    assert captured["experiments_subagents"] is subagent_service
     assert captured["experiments_event_bus"] is application.event_bus
     assert subagent_service.started is False
     assert experiment_service.started is False

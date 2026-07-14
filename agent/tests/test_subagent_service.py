@@ -363,6 +363,32 @@ def test_subagent_service_dispatch_records_success(tmp_path: Path) -> None:
     asyncio.run(run_dispatch())
 
 
+def test_subagent_service_filters_jobs_by_launch_metadata(tmp_path: Path) -> None:
+    """SubagentService is the authority for experiment job relationships."""
+
+    async def run_dispatch() -> None:
+        service = SubagentService(
+            backends={"developer": _FakeBackend()},
+            registry=SubagentRegistry(tmp_path / "jobs"),
+        )
+        matching = await service.dispatch(
+            "developer",
+            "implement experiment one",
+            launch_metadata={"experiment_id": "experiment-1", "experiment_job_role": "developer"},
+        )
+        await service.dispatch(
+            "developer",
+            "implement experiment two",
+            launch_metadata={"experiment_id": "experiment-2", "experiment_job_role": "developer"},
+        )
+
+        assert service.list_jobs(launch_metadata={"experiment_id": "experiment-1"}) == [
+            service.get_job(matching.run_id)
+        ]
+
+    asyncio.run(run_dispatch())
+
+
 def test_subagent_service_dispatches_follow_up_on_existing_thread(tmp_path: Path) -> None:
     """SubagentService resumes an existing thread before dispatching a follow-up turn."""
 
@@ -452,6 +478,25 @@ def test_subagent_service_continues_interrupted_job_as_linked_run(tmp_path: Path
         assert service.list_interrupted("assistant-thread-1") == []
 
     asyncio.run(run_continue())
+
+
+def test_subagent_service_rejects_continuing_failed_job(tmp_path: Path) -> None:
+    """Only interrupted jobs can be continued."""
+    registry = SubagentRegistry(tmp_path / "jobs")
+    failed = registry.create(
+        subagent_name="developer",
+        backend_type="acp",
+        task="implement the plan",
+        thread_id="developer-thread-1",
+    )
+    registry.mark_failed(failed.run_id, error="permission denied")
+    service = SubagentService(backends={"developer": _FakeBackend()}, registry=registry)
+
+    with pytest.raises(
+        ValueError,
+        match=rf"Only interrupted jobs can be continued\. Job {failed.run_id} has status FAIL\.",
+    ):
+        asyncio.run(service.continue_interrupted_job(failed.run_id, "retry"))
 
 
 def test_subagent_service_passes_workspace_root_to_backend(tmp_path: Path) -> None:
@@ -669,7 +714,7 @@ def test_subagent_service_start_reconciles_finished_remote_jobs(tmp_path: Path) 
         assert [event.topic for event in events] == ["subagents.job-end"]
         assert events[0].payload["run_id"] == job.run_id
         assert events[0].payload["remote_job_id"] == "remote-1"
-        assert await service.reconcile() == {}
+        assert await service.reconcile() is None
 
     asyncio.run(run_start())
 
@@ -690,10 +735,9 @@ def test_subagent_service_interrupts_running_acp_jobs_on_restart(tmp_path: Path)
         backend = _RecoverableBackend(remote_status=SubagentJobStatus.RUNNING)
         service = SubagentService(backends={"developer": backend}, registry=registry)
 
-        stats = await service.reconcile()
+        await service.reconcile()
 
         assert registry[job.run_id].status is SubagentJobStatus.INTERRUPTED
-        assert stats["interrupt"] == 1
         assert backend.remote_status_requests == []
         assert service.list_interrupted("assistant-thread-1") == [registry[job.run_id]]
         assert service.list_interrupted("other-thread") == []
@@ -715,10 +759,9 @@ def test_subagent_service_cancels_unroutable_running_acp_jobs_on_restart(tmp_pat
         registry.mark_running(job.run_id, thread_id="developer-thread-1")
         service = SubagentService(backends={"developer": _RecoverableBackend()}, registry=registry)
 
-        stats = await service.reconcile()
+        await service.reconcile()
 
         assert registry[job.run_id].status is SubagentJobStatus.CANCELLED
-        assert stats["cancel"] == 1
 
     asyncio.run(run_reconcile())
 
@@ -801,12 +844,11 @@ def test_subagent_service_fails_job_with_missing_backend(tmp_path: Path) -> None
         )
         service = SubagentService(backends={}, registry=registry)
 
-        stats = await service.reconcile()
+        await service.reconcile()
 
         recovered = registry[job.run_id]
         assert recovered.status is SubagentJobStatus.FAIL
         assert "no longer exists" in (recovered.response or "")
-        assert stats["unrecoverable"] == 1
 
     asyncio.run(run_reconcile())
 

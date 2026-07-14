@@ -1,19 +1,18 @@
 """Experiment service package for Inventory Lab Assistant."""
 
-from .events import ExperimentCreated, ExperimentStatusChanged, ExperimentUpdated, Stop
+from .events import ExperimentCreated, ExperimentStatusChanged, Stop
 from .middleware import ExperimentMiddleware
-from .models import Experiment, ExperimentStatus
-from .registry import ExperimentRegistry
-from .service import ExperimentService
+from .models import Experiment, ExperimentActivity, ExperimentStatus
+from .service import ExperimentService, InvalidExperimentTransitionError
 
 __all__ = [
     "Experiment",
+    "ExperimentActivity",
     "ExperimentCreated",
     "ExperimentMiddleware",
-    "ExperimentRegistry",
     "ExperimentService",
     "ExperimentStatus",
     "ExperimentStatusChanged",
-    "ExperimentUpdated",
+    "InvalidExperimentTransitionError",
     "Stop",
 ]
