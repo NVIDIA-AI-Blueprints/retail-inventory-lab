@@ -24,6 +24,12 @@ from inventory_lab_assistant.utilities.eventbus import EventBus
 from inventory_lab_assistant.utilities.registry import Registry
 
 
+@pytest.fixture(autouse=True)
+def _use_temporary_workspace(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Run experiment artifact tests inside their isolated workspace."""
+    monkeypatch.chdir(tmp_path)
+
+
 class _FakeSubagents:
     """Persist fake subagent jobs for experiment integration tests."""
 
@@ -180,6 +186,25 @@ def test_service_creates_standard_artifacts(tmp_path: Path) -> None:
 
     restored = service.get(created.id)
     assert restored == created
+    assert created.created_at == created.updated_at
+    assert created.created_at.utcoffset() is not None
+
+
+def test_service_accepts_relative_repository_root(tmp_path: Path) -> None:
+    """Relative experiment roots resolve beneath the current workspace."""
+    service = _service(tmp_path)
+
+    created = service.create(name="Nested", slug="nested", repo_root=Path("workspace"))
+
+    assert created.src_dir_path == tmp_path / "workspace" / "src" / "nested"
+
+
+def test_service_rejects_repository_root_outside_cwd(tmp_path: Path) -> None:
+    """Experiment artifacts cannot escape the current workspace."""
+    service = _service(tmp_path)
+
+    with pytest.raises(ValueError, match="must be within the current working directory"):
+        service.create(name="Outside", slug="outside", repo_root=tmp_path.parent)
 
 
 @pytest.mark.parametrize("slug", ["", ".", "..", "nested/experiment"])
@@ -329,6 +354,7 @@ def test_status_event_includes_previous_status(tmp_path: Path) -> None:
         assert event.payload["id"] == experiment.id
         assert event.payload["previous_status"] == "DRAFT"
         assert event.payload["status"] == "RESEARCH"
+        assert service.get(experiment.id).updated_at >= experiment.created_at
 
     asyncio.run(run_test())
 

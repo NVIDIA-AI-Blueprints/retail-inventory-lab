@@ -326,6 +326,10 @@ def test_subagent_service_dispatch_records_success(tmp_path: Path) -> None:
         finished_job = service.get_job(job.run_id)
 
         assert finished_job.status is SubagentJobStatus.DONE
+        assert finished_job.started_at is not None
+        assert finished_job.finished_at is not None
+        assert finished_job.created_at <= finished_job.started_at <= finished_job.finished_at
+        assert finished_job.finished_at <= finished_job.updated_at
         assert finished_job.thread_id == "thread-1"
         assert finished_job.response == "done"
         assert service.list_jobs() == [finished_job]

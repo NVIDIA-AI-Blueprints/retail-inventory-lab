@@ -9,6 +9,7 @@ from ..config import EXPERIMENT_STORE
 from ..subagents.models import SubagentJob
 from ..utilities.eventbus import AssistantService, EventBus
 from ..utilities.registry import Registry
+from ..utilities.time import utc_now
 from .events import ExperimentCreated, ExperimentStatusChanged, Stop
 from .models import Experiment, ExperimentActivity, ExperimentStatus
 
@@ -97,7 +98,12 @@ class ExperimentService(AssistantService):
         if not slug or slug_path.is_absolute() or len(slug_path.parts) != 1 or slug in {".", ".."}:
             raise ValueError("Experiment slug must be one non-empty relative path segment.")
 
-        root = (repo_root or Path.cwd()).expanduser().resolve()
+        workspace_root = Path.cwd().resolve()
+        root = (repo_root or workspace_root).expanduser().resolve()
+        if not root.is_relative_to(workspace_root):
+            raise ValueError(
+                f"Experiment repository root must be within the current working directory: {workspace_root}"
+            )
         src_dir_path = root / "src" / slug
         plan_md_path = root / "plans" / f"{slug}.md"
         run_dir_path = root / "runs" / slug
@@ -115,8 +121,11 @@ class ExperimentService(AssistantService):
         plan_md_path.touch()
         report_md_path.touch()
 
+        now = utc_now()
         experiment = Experiment(
             name=name,
+            created_at=now,
+            updated_at=now,
             parent_id=parent_id,
             plan_md_path=plan_md_path,
             src_dir_path=src_dir_path,
@@ -162,6 +171,7 @@ class ExperimentService(AssistantService):
             raise InvalidExperimentTransitionError(experiment_id, current.status, status)
         previous_status = current.status
         current.status = status
+        current.updated_at = utc_now()
         self._registry.save(current)
         payload = _experiment_payload(current)
         payload["previous_status"] = previous_status.value

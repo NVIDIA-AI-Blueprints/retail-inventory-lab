@@ -5,6 +5,8 @@ from __future__ import annotations
 import asyncio
 from pathlib import Path
 
+import pytest
+
 from inventory_lab_assistant import core
 from inventory_lab_assistant.experiments.events import Stop as ExperimentsStop
 from inventory_lab_assistant.subagents.events import Stop as SubagentsStop
@@ -134,6 +136,23 @@ def test_application_close_publishes_shutdown_event() -> None:
 
     assert subagent_service.closed is True
     assert experiment_service.closed is True
+    assert checkpointer.conn.closed is True
+
+
+def test_application_close_times_out_and_closes_checkpointer(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Application shutdown cannot wait forever for missing stop events."""
+    checkpointer = _FakeCheckpointer()
+    application = core.Application(
+        event_bus=EventBus(),
+        checkpointer=checkpointer,  # type: ignore[arg-type]
+        subagent_service=_FakeSubagentService(),  # type: ignore[arg-type]
+        experiment_service=_FakeExperimentService(),  # type: ignore[arg-type]
+    )
+    monkeypatch.setattr(core, "_SHUTDOWN_TIMEOUT_SECONDS", 0.01)
+
+    with pytest.raises(TimeoutError, match="Application shutdown exceeded"):
+        asyncio.run(application.close())
+
     assert checkpointer.conn.closed is True
 
 

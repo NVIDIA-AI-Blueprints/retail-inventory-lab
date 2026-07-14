@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from datetime import datetime
 from enum import StrEnum
 from pathlib import Path
 from typing import Self
@@ -10,6 +11,7 @@ from uuid import uuid4
 from pydantic import BaseModel, ConfigDict, Field
 
 from ..subagents.models import SubagentJob
+from ..utilities.time import utc_now
 
 
 class ExperimentStatus(StrEnum):
@@ -40,6 +42,8 @@ class Experiment(BaseModel):
     id: str = Field(default_factory=lambda: f"experiment-{uuid4()}", min_length=1)
     name: str = Field(min_length=1)
     status: ExperimentStatus = ExperimentStatus.DRAFT
+    created_at: datetime = Field(default_factory=utc_now)
+    updated_at: datetime = Field(default_factory=utc_now)
     parent_id: str | None = Field(default=None, min_length=1)
     plan_md_path: Path | None = None
     src_dir_path: Path | None = None

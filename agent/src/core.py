@@ -22,6 +22,8 @@ if TYPE_CHECKING:
     from deepagents_acp.server import AgentSessionContext  # type: ignore[import-untyped]
     from langgraph.checkpoint.sqlite.aio import AsyncSqliteSaver
 
+_SHUTDOWN_TIMEOUT_SECONDS = 30.0
+
 
 @dataclass(frozen=True)
 class Application:
@@ -63,8 +65,13 @@ class Application:
         subagent_stopped = self.event_bus.wait_for(SubagentsStop)
         experiment_stopped = self.event_bus.wait_for(ExperimentsStop)
         Shutdown().publish(self.event_bus)
-        await asyncio.gather(subagent_stopped, experiment_stopped)
-        await self.checkpointer.conn.close()
+        try:
+            async with asyncio.timeout(_SHUTDOWN_TIMEOUT_SECONDS):
+                await asyncio.gather(subagent_stopped, experiment_stopped)
+        except TimeoutError as exc:
+            raise TimeoutError(f"Application shutdown exceeded {_SHUTDOWN_TIMEOUT_SECONDS:g} seconds.") from exc
+        finally:
+            await self.checkpointer.conn.close()
 
     def agent_factory(
         self,

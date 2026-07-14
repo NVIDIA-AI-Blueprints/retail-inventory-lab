@@ -28,11 +28,13 @@ flowchart LR
 ## Experiment Record
 
 An experiment tracks identity, lifecycle state, lineage, and local artifact
-paths. Job history remains authoritative in the subagent registry:
+paths. Job history remains authoritative in the subagent service:
 
 - `id`: stable experiment identifier.
 - `name`: human-readable experiment name.
 - `status`: current lifecycle status.
+- `created_at`: UTC record creation time.
+- `updated_at`: UTC time of the latest lifecycle update.
 - `parent_id`: optional parent experiment for forks or follow-up runs.
 - `plan_md_path`: Markdown plan for the experiment.
 - `src_dir_path`: source directory containing experiment code.
@@ -41,7 +43,9 @@ paths. Job history remains authoritative in the subagent registry:
 
 Creation accepts a human-readable name, a one-segment slug, an optional
 repository root that defaults to the current directory, and an optional parent
-experiment ID. The service creates and records these fixed paths:
+experiment ID. The repository root may be relative or absolute, but its resolved
+path must remain inside the process working directory. The service creates and
+records these fixed paths:
 
 ```text
 src_dir_path    = repo_root / "src" / slug
@@ -100,7 +104,8 @@ or the available evidence supports evaluation.
 
 `get_experiment_activity` joins the experiment record with every linked
 researcher and developer job, including status, thread, response, and response
-path. `continue_experiment_job` continues interrupted experiment work.
+path. Jobs record UTC creation, update, execution-start, and completion times.
+`continue_experiment_job` continues interrupted experiment work.
 
 `EVALUATE` answers one question: is the goal met? The manager reviews the plan,
 research reports, implementation results, and evaluation evidence with fresh
