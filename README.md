@@ -102,7 +102,6 @@ skills/
   sequential-decision-analytics/   bundled research graph for policy ideas
   systematic-debugging/            root-cause-first debugging workflow
   run-slurm-cluster/               Slurm/SSH/rsync execution loop
-  experiment-status-logging/       file-backed experiment dashboard updates
   self-evolving-assistant/         durable assistant workflow improvements
 ```
 
@@ -126,6 +125,9 @@ model:
   name: "gpt-5"
   api_key_var: "OPENAI_API_KEY"
 agent: {}
+api:
+  host: "127.0.0.1"
+  port: 8080
 subagents:
   developer:
     type: codex

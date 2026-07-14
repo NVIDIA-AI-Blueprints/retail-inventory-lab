@@ -1,4 +1,0 @@
-interface:
-  display_name: "Experiment Status Logging"
-  short_description: "Maintain experiment registry dashboards safely"
-  default_prompt: "Use $experiment-status-logging to keep the experiment registry and dashboard current while runs progress."

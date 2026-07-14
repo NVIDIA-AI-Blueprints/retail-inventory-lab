@@ -26,6 +26,9 @@ agent:
     model: null
     trigger_tokens: 750000
     keep_messages: 15
+api:
+  host: 127.0.0.1
+  port: 8080
 subagents:
   max_concurrent: 4
   developer_description: ACP-compatible coding agent for implementation, debugging, tests, and repository changes.
@@ -48,6 +51,9 @@ subagents:
   `model_retry` uses the defaults shown above and accepts `continue` or `error`.
   `summarization.model` accepts the same fields as `model`; otherwise the main
   model is used.
+- `api` (optional): `host` defaults to `127.0.0.1` and `port` defaults to
+  `8080`. The service hosts the Dashboard, experiment API, health and readiness
+  checks, and SSE event stream.
 - `subagents` (required): `developer` and `researcher` are required;
   `max_concurrent` defaults to `4`; both descriptions are optional.
 - An `aiq` subagent requires `type: aiq` and `url`.
@@ -63,4 +69,7 @@ subagents:
 `AGENT_ROOT` defaults to `~/.inventory-lab-assistant`. Checkpoints are stored
 at `$AGENT_ROOT/checkpoints.db`, and terminal history at
 `$AGENT_ROOT/chat_history`. `AGENT_CONFIG` may select another configuration
-file, and `AGENT_ENV_FILE` may select another dotenv secrets file.
+file, and `AGENT_ENV_FILE` may select another dotenv secrets file. Application
+logs are written to `$AGENT_ROOT/logs/assistant.log`; Uvicorn server, error, and
+access logs use `api.log`, `api.error.log`, and `api.access.log` in the same
+directory. `AGENT_LOGS` may select a different shared log directory.

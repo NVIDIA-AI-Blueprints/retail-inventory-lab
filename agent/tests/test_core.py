@@ -8,13 +8,13 @@ from pathlib import Path
 import pytest
 
 from inventory_lab_assistant import core
-from inventory_lab_assistant.experiments.events import Stop as ExperimentsStop
-from inventory_lab_assistant.subagents.events import Stop as SubagentsStop
 from inventory_lab_assistant.utilities.eventbus import AssistantEvent, EventBus
 
 
 class _FakeSubagentService:
     """Fake subagent service with startup tracking."""
+
+    service_name = "subagents"
 
     def __init__(self) -> None:
         self.started = False
@@ -31,6 +31,32 @@ class _FakeSubagentService:
 
 class _FakeExperimentService(_FakeSubagentService):
     """Fake experiment service with startup tracking."""
+
+    service_name = "experiments"
+
+
+class _FakeAPIService(_FakeSubagentService):
+    """Fake API service with startup tracking."""
+
+    service_name = "api"
+
+
+class _SubagentsStop(AssistantEvent):
+    """Fake subagent service stop event."""
+
+    topic = "subagents.stop"
+
+
+class _ExperimentsStop(AssistantEvent):
+    """Fake experiment service stop event."""
+
+    topic = "experiments.stop"
+
+
+class _APIStop(AssistantEvent):
+    """Fake API service stop event."""
+
+    topic = "api.stop"
 
 
 class _FakeCheckpointer:
@@ -56,6 +82,7 @@ def test_application_bootstrap_constructs_runtime_without_starting_services(monk
     checkpointer = object()
     subagent_service = _FakeSubagentService()
     experiment_service = _FakeExperimentService()
+    api_service = _FakeAPIService()
     captured: dict[str, object] = {}
 
     def fake_subagents_from_config(config: object, *, event_bus: EventBus) -> _FakeSubagentService:
@@ -75,67 +102,95 @@ def test_application_bootstrap_constructs_runtime_without_starting_services(monk
     async def fake_build_checkpointer() -> object:
         return checkpointer
 
+    def fake_api_from_config(
+        config: object,
+        *,
+        experiments: _FakeExperimentService,
+        event_bus: EventBus,
+    ) -> _FakeAPIService:
+        captured["api_config"] = config
+        captured["api_experiments"] = experiments
+        captured["api_event_bus"] = event_bus
+        return api_service
+
     monkeypatch.setattr(core.SubagentService, "from_config", staticmethod(fake_subagents_from_config))
     monkeypatch.setattr(core.ExperimentService, "from_config", staticmethod(fake_experiments_from_config))
+    monkeypatch.setattr(core.APIService, "from_config", staticmethod(fake_api_from_config))
     monkeypatch.setattr(core, "build_checkpointer", fake_build_checkpointer)
 
     application = asyncio.run(core.Application.bootstrap())
 
     assert application.subagent_service is subagent_service
     assert application.experiment_service is experiment_service
+    assert application.api_service is api_service
     assert application.checkpointer is checkpointer
     assert captured["config"] is core.config.CONFIG.subagents
     assert captured["event_bus"] is application.event_bus
     assert captured["experiments_subagents"] is subagent_service
     assert captured["experiments_event_bus"] is application.event_bus
+    assert captured["api_config"] is core.config.CONFIG.api
+    assert captured["api_experiments"] is experiment_service
+    assert captured["api_event_bus"] is application.event_bus
     assert subagent_service.started is False
     assert experiment_service.started is False
+    assert api_service.started is False
 
 
 def test_application_start_starts_subagent_service() -> None:
     """Application.start starts services in the current event loop."""
     subagent_service = _FakeSubagentService()
     experiment_service = _FakeExperimentService()
+    api_service = _FakeAPIService()
     application = core.Application(
         event_bus=EventBus(),
         checkpointer=object(),  # type: ignore[arg-type]
         subagent_service=subagent_service,  # type: ignore[arg-type]
         experiment_service=experiment_service,  # type: ignore[arg-type]
+        api_service=api_service,  # type: ignore[arg-type]
     )
 
     asyncio.run(application.start())
 
     assert subagent_service.started is True
     assert experiment_service.started is True
+    assert api_service.started is True
 
 
 def test_application_close_publishes_shutdown_event() -> None:
     """Application.close shuts down event subscribers through core.shutdown."""
     subagent_service = _FakeSubagentService()
     experiment_service = _FakeExperimentService()
+    api_service = _FakeAPIService()
     checkpointer = _FakeCheckpointer()
     application = core.Application(
         event_bus=EventBus(),
         checkpointer=checkpointer,  # type: ignore[arg-type]
         subagent_service=subagent_service,  # type: ignore[arg-type]
         experiment_service=experiment_service,  # type: ignore[arg-type]
+        api_service=api_service,  # type: ignore[arg-type]
     )
 
     async def close_subagents(event: AssistantEvent) -> None:
         await subagent_service.close()
-        SubagentsStop().publish(application.event_bus)
+        _SubagentsStop().publish(application.event_bus)
 
     async def close_experiments(event: AssistantEvent) -> None:
         await experiment_service.close()
-        ExperimentsStop().publish(application.event_bus)
+        _ExperimentsStop().publish(application.event_bus)
+
+    async def close_api(event: AssistantEvent) -> None:
+        await api_service.close()
+        _APIStop().publish(application.event_bus)
 
     application.event_bus.listen("core.shutdown", close_subagents)
     application.event_bus.listen("core.shutdown", close_experiments)
+    application.event_bus.listen("core.shutdown", close_api)
 
     asyncio.run(application.close())
 
     assert subagent_service.closed is True
     assert experiment_service.closed is True
+    assert api_service.closed is True
     assert checkpointer.conn.closed is True
 
 
@@ -147,6 +202,7 @@ def test_application_close_times_out_and_closes_checkpointer(monkeypatch: pytest
         checkpointer=checkpointer,  # type: ignore[arg-type]
         subagent_service=_FakeSubagentService(),  # type: ignore[arg-type]
         experiment_service=_FakeExperimentService(),  # type: ignore[arg-type]
+        api_service=_FakeAPIService(),  # type: ignore[arg-type]
     )
     monkeypatch.setattr(core, "_SHUTDOWN_TIMEOUT_SECONDS", 0.01)
 
@@ -162,6 +218,7 @@ def test_application_exec_starts_services_builds_graph_and_runs_prompt(monkeypat
     graph = object()
     subagent_service = _FakeSubagentService()
     experiment_service = _FakeExperimentService()
+    api_service = _FakeAPIService()
     captured: dict[str, object] = {}
 
     def fake_build_agent_graph(
@@ -191,6 +248,7 @@ def test_application_exec_starts_services_builds_graph_and_runs_prompt(monkeypat
         checkpointer=checkpointer,  # type: ignore[arg-type]
         subagent_service=subagent_service,  # type: ignore[arg-type]
         experiment_service=experiment_service,  # type: ignore[arg-type]
+        api_service=api_service,  # type: ignore[arg-type]
     )
 
     response = asyncio.run(application.exec("hello", thread_id="thread-1", cwd=tmp_path))

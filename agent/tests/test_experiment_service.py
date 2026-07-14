@@ -12,8 +12,9 @@ from inventory_lab_assistant.experiments import (
     ExperimentService,
     ExperimentStatus,
     InvalidExperimentTransitionError,
+    Stop,
 )
-from inventory_lab_assistant.experiments.events import ExperimentStatusChanged, Stop
+from inventory_lab_assistant.experiments.events import ExperimentStatusChanged
 from inventory_lab_assistant.experiments.service import (
     ALLOWED_TRANSITIONS,
     EXPERIMENT_ID_METADATA_KEY,
@@ -22,6 +23,11 @@ from inventory_lab_assistant.experiments.service import (
 from inventory_lab_assistant.subagents import SubagentJob
 from inventory_lab_assistant.utilities.eventbus import EventBus
 from inventory_lab_assistant.utilities.registry import Registry
+
+
+def test_experiment_stop_event_topic() -> None:
+    """The typed experiment stop event exposes the service stop topic."""
+    assert Stop.topic == "experiments.stop"
 
 
 @pytest.fixture(autouse=True)
@@ -367,8 +373,8 @@ def test_service_uses_default_reconcile_and_closes(tmp_path: Path) -> None:
         service = _service(tmp_path, event_bus)
 
         assert await service.reconcile() is None
-        stop_future = event_bus.wait_for(Stop)
+        stop_future = event_bus.wait_for("experiments.stop")
         await service.close()
-        assert isinstance(await stop_future, Stop)
+        assert (await stop_future).topic == "experiments.stop"
 
     asyncio.run(run_test())

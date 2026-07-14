@@ -19,9 +19,14 @@ from inventory_lab_assistant.subagents import (
     SubagentTurnResult,
 )
 from inventory_lab_assistant.subagents.backends import SubagentReconciliation, SubagentReconciliationAction
-from inventory_lab_assistant.subagents.events import JobEnd
+from inventory_lab_assistant.subagents.events import JobEnd, Stop
 from inventory_lab_assistant.utilities.eventbus import AssistantEvent, EventBus
 from inventory_lab_assistant.utilities.registry import Registry
+
+
+def test_subagent_stop_event_topic() -> None:
+    """The typed subagent stop event exposes the service stop topic."""
+    assert Stop.topic == "subagents.stop"
 
 
 class _FakeBackend:

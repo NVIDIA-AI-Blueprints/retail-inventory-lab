@@ -23,7 +23,6 @@ from .events import (
     JobScheduled,
     JobStart,
     JobStop,
-    Stop,
 )
 from .models import TERMINAL_SUBAGENT_JOB_STATUSES, SubagentJob, SubagentJobStatus
 from .reconciler import SubagentServiceReconciler
@@ -118,12 +117,6 @@ class SubagentService(AssistantService):
         await self._task_manager.cancel_all()
         for backend in self._backends.values():
             await backend.close()
-
-    async def close(self) -> None:
-        """Close the service and publish a subagents stop event."""
-        await super().close()
-        if self._event_bus is not None:
-            Stop().publish(self._event_bus)
 
     ## SUBAGENT/BACKEND INTERACTIONS
 

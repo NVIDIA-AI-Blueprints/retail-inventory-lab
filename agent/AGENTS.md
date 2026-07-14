@@ -16,8 +16,10 @@ external ACP-compatible coding agents.
 Inventory Lab Assistant is organized around frontends, a manager agent loop,
 services, registries, and external subagents:
 
-- Frontends include ACP, TUI, one-shot execution, LangGraph Agent Server, and
-  eventually Web. VS Code and ACPx connect through the ACP frontend.
+- Frontends include ACP, TUI, one-shot execution, and LangGraph Agent Server.
+  VS Code and ACPx connect through the ACP frontend.
+- The API service owns the FastAPI/Uvicorn server, read-only Dashboard,
+  experiment query endpoints, health checks, and application event stream.
 - The manager agent loop is implemented with DeepAgents. It interacts with the
   user, writes and updates experiment plans, coordinates subagents, evaluates
   evidence, and writes final experiment reports.
@@ -59,6 +61,7 @@ delegation to AIQ servers behind that durable service boundary.
 
 - `src/assistant/`: manager agent construction, prompts, memory, and graph
   wiring.
+- `src/api/`: API service, HTTP endpoints, event stream, and static Dashboard.
 - `src/frontends/`: ACP, TUI, one-shot, and LangGraph entry points.
 - `src/subagents/`: subagent service, registry, middleware, events, models, and
   backend integrations.

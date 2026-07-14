@@ -23,6 +23,8 @@ ENV_FILE_ENV_VAR = "AGENT_ENV_FILE"
 EXPERIMENT_STORE_DEFAULT = "experiments"
 EXPERIMENT_STORE_ENV_VAR = "AGENT_EXPERIMENT_STORE"
 IGNORE_SIGINT_ENV_VAR = "AGENT_IGNORE_SIGINT"
+LOG_DIR_DEFAULT = "logs"
+LOG_DIR_ENV_VAR = "AGENT_LOGS"
 SKILLS_DEFAULT = "skills"
 SKILLS_ENV_VAR = "AGENT_SKILLS"
 SUBAGENT_STORE_DEFAULT = "subagents"
@@ -369,6 +371,24 @@ class AgentConfig(BaseModel):
     summarization: SummarizationConfig = Field(default_factory=SummarizationConfig)
 
 
+class APIConfig(BaseModel):
+    """HTTP API service configuration."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    host: str = Field(
+        default="127.0.0.1",
+        min_length=1,
+        description="Host interface used by the Inventory Lab Assistant API server.",
+    )
+    port: int = Field(
+        default=8080,
+        ge=1,
+        le=65535,
+        description="TCP port used by the Inventory Lab Assistant API server.",
+    )
+
+
 class AssistantConfig(BaseModel):
     """Top-level assistant configuration."""
 
@@ -376,6 +396,7 @@ class AssistantConfig(BaseModel):
 
     model: ModelConfig
     agent: AgentConfig
+    api: APIConfig = Field(default_factory=APIConfig)
     subagents: SubagentsConfig
 
     @classmethod
@@ -424,6 +445,7 @@ CHAT_HISTORY = AGENT_ROOT / CHAT_HISTORY_DEFAULT
 SKILLS = _get_path(SKILLS_DEFAULT, SKILLS_ENV_VAR, kind="dir")
 SUBAGENT_STORE = _get_path(SUBAGENT_STORE_DEFAULT, SUBAGENT_STORE_ENV_VAR, kind="dir")
 EXPERIMENT_STORE = _get_path(EXPERIMENT_STORE_DEFAULT, EXPERIMENT_STORE_ENV_VAR, kind="dir")
+LOG_DIR = _get_path(LOG_DIR_DEFAULT, LOG_DIR_ENV_VAR, kind="dir")
 
 # Load Configuration
 CONFIG = AssistantConfig.from_yaml_file(CONFIG_FILE)

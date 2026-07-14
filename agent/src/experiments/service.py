@@ -10,7 +10,7 @@ from ..subagents.models import SubagentJob
 from ..utilities.eventbus import AssistantService, EventBus
 from ..utilities.registry import Registry
 from ..utilities.time import utc_now
-from .events import ExperimentCreated, ExperimentStatusChanged, Stop
+from .events import ExperimentCreated, ExperimentStatusChanged
 from .models import Experiment, ExperimentActivity, ExperimentStatus
 
 if TYPE_CHECKING:
@@ -237,12 +237,6 @@ class ExperimentService(AssistantService):
             raise ValueError(f"Subagent job {run_id} is not linked to experiment {experiment_id}.")
         _experiment_job_role(original)
         return await subagents.continue_interrupted_job(run_id, prompt)
-
-    async def close(self) -> None:
-        """Close the service and publish an experiments stop event."""
-        await super().close()
-        if self._event_bus is not None:
-            Stop().publish(self._event_bus)
 
     def _publish(self, event: ExperimentCreated | ExperimentStatusChanged) -> None:
         """Publish an experiment event when the service has an event bus."""

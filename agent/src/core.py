@@ -9,13 +9,12 @@ from types import TracebackType
 from typing import TYPE_CHECKING
 
 from . import config
+from .api import APIService
 from .assistant import AgentGraph, build_agent_graph, build_checkpointer
 from .experiments import ExperimentService
-from .experiments.events import Stop as ExperimentsStop
 from .frontends.acp import serve_acp
 from .frontends.oneshot import execute_prompt
 from .subagents import SubagentService
-from .subagents.events import Stop as SubagentsStop
 from .utilities.eventbus import EventBus, Shutdown
 
 if TYPE_CHECKING:
@@ -33,6 +32,7 @@ class Application:
     checkpointer: AsyncSqliteSaver
     subagent_service: SubagentService
     experiment_service: ExperimentService
+    api_service: APIService
     _closed: bool = field(default=False, init=False, repr=False)
 
     @classmethod
@@ -41,12 +41,14 @@ class Application:
         event_bus = EventBus()
         subagent_service = SubagentService.from_config(config.CONFIG.subagents, event_bus=event_bus)
         experiment_service = ExperimentService.from_config(subagents=subagent_service, event_bus=event_bus)
+        api_service = APIService.from_config(config.CONFIG.api, experiments=experiment_service, event_bus=event_bus)
         checkpointer = await build_checkpointer()
         return cls(
             event_bus=event_bus,
             checkpointer=checkpointer,
             subagent_service=subagent_service,
             experiment_service=experiment_service,
+            api_service=api_service,
         )
 
     async def start(self) -> None:
@@ -55,6 +57,7 @@ class Application:
             self.subagent_service.start(),
             self.experiment_service.start(),
         )
+        await self.api_service.start()
 
     async def close(self) -> None:
         """Publish application shutdown and wait for subscribers to close."""
@@ -62,12 +65,13 @@ class Application:
             return
         object.__setattr__(self, "_closed", True)
 
-        subagent_stopped = self.event_bus.wait_for(SubagentsStop)
-        experiment_stopped = self.event_bus.wait_for(ExperimentsStop)
+        subagent_stopped = self.event_bus.wait_for(f"{self.subagent_service.service_name}.stop")
+        experiment_stopped = self.event_bus.wait_for(f"{self.experiment_service.service_name}.stop")
+        api_stopped = self.event_bus.wait_for(f"{self.api_service.service_name}.stop")
         Shutdown().publish(self.event_bus)
         try:
             async with asyncio.timeout(_SHUTDOWN_TIMEOUT_SECONDS):
-                await asyncio.gather(subagent_stopped, experiment_stopped)
+                await asyncio.gather(subagent_stopped, experiment_stopped, api_stopped)
         except TimeoutError as exc:
             raise TimeoutError(f"Application shutdown exceeded {_SHUTDOWN_TIMEOUT_SECONDS:g} seconds.") from exc
         finally:

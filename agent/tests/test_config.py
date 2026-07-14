@@ -11,6 +11,7 @@ from inventory_lab_assistant.config import (
     ACPSubagentConfig,
     AgentConfig,
     AIQSubagentConfig,
+    APIConfig,
     AssistantConfig,
     AssistantConfigError,
     ClaudeCodeSubagentConfig,
@@ -19,6 +20,14 @@ from inventory_lab_assistant.config import (
     SubagentsConfig,
     SummarizationConfig,
 )
+
+
+def test_api_config_uses_local_defaults() -> None:
+    """APIConfig defaults to a local development server."""
+    config = APIConfig()
+
+    assert config.host == "127.0.0.1"
+    assert config.port == 8080
 
 
 def test_model_config_reads_api_key_from_environment(monkeypatch: pytest.MonkeyPatch) -> None:

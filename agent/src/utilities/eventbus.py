@@ -10,7 +10,7 @@ from dataclasses import dataclass, field
 from enum import StrEnum
 from fnmatch import fnmatchcase
 from inspect import isawaitable
-from typing import Any, ClassVar, Self, TypeAlias
+from typing import Any, ClassVar, Self, TypeAlias, final
 
 EventTopics: TypeAlias = str
 EventType: TypeAlias = type["AssistantEvent"]
@@ -25,6 +25,7 @@ class EventDomains(StrEnum):
 
     SUBAGENTS = "subagents"
     EXPERIMENTS = "experiments"
+    API = "api"
     CORE = "core"
 
 
@@ -32,7 +33,7 @@ class EventDomains(StrEnum):
 class AssistantEvent:
     """Event published by Inventory Lab Assistant services."""
 
-    topic: ClassVar[EventTopics]
+    topic = ""
     payload: dict[str, object] = field(default_factory=dict)
 
     @property
@@ -59,6 +60,13 @@ class Shutdown(AssistantEvent):
     """Signal all parts of the application to shutdown."""
 
     topic = "core.shutdown"
+
+
+@dataclass(frozen=True, slots=True)
+class _TopicEvent(AssistantEvent):
+    """Generic event created from a published topic string."""
+
+    topic: str = ""
 
 
 @dataclass(frozen=True, slots=True)
@@ -100,8 +108,10 @@ class EventBus:
 
         return remove_listener
 
-    def publish(self, event: AssistantEvent) -> None:
+    def publish(self, event: AssistantEvent | EventTopics) -> None:
         """Publish an event to matching listeners without awaiting callbacks."""
+        if isinstance(event, str):
+            event = _TopicEvent(topic=event)
         for listener in tuple(self._listeners):
             if listener.accepts(event):
                 task = asyncio.create_task(self._run_listener(listener, event))
@@ -148,7 +158,7 @@ class EventBus:
 class AssistantService(ABC):
     """Base class for assistant services with startup and shutdown hooks."""
 
-    service_name: ClassVar[str | None] = None
+    service_name: ClassVar[str]
     event_sub_topic_glob: ClassVar[str | None] = None
 
     def __init__(self, *, event_bus: EventBus | None = None) -> None:
@@ -184,8 +194,9 @@ class AssistantService(ABC):
         """Reconcile the service's persisted state, or do nothing by default."""
         return None
 
+    @final
     async def close(self) -> None:
-        """Unsubscribe lifecycle listeners and stop service-owned work."""
+        """Unsubscribe listeners, stop service-owned work, and publish completion."""
         if self._remove_event_listener is not None:
             self._remove_event_listener()
             self._remove_event_listener = None
@@ -193,6 +204,8 @@ class AssistantService(ABC):
             self._remove_shutdown_listener()
             self._remove_shutdown_listener = None
         await self.stop_all()
+        if self._event_bus is not None:
+            self._event_bus.publish(f"{self.service_name}.stop")
 
     async def stop_all(self) -> None:
         """Stop service-owned work before shutdown."""
@@ -205,7 +218,6 @@ class AssistantService(ABC):
     async def _shutdown_handler(self, event: AssistantEvent) -> None:
         """Handle core shutdown events."""
         await self.close()
-
 
 def _combined_event_filter(event_filter: EventFilter | None, service_name: str | None) -> EventFilter | None:
     """Return an event filter combining a custom filter and service name."""

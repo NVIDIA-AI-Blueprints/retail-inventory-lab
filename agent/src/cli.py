@@ -34,6 +34,7 @@ from .assistant.checkpointer import (
 )
 from .core import Application
 from .frontends.tui import run_chat
+from .logging import configure_logging
 
 _T = TypeVar("_T")
 
@@ -70,6 +71,7 @@ def main(ctx: click.Context) -> None:
     """Bootstrap and run Inventory Lab Assistant."""
     # Bootstrap application and register closer
     load_dotenv(config.ENV_FILE)
+    configure_logging()
     if os.environ.get(config.IGNORE_SIGINT_ENV_VAR):
         signal.signal(signal.SIGINT, signal.SIG_IGN)
     app = _run(Application.bootstrap())

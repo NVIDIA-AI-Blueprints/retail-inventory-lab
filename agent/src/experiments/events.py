@@ -37,6 +37,8 @@ class Stop(AssistantEvent):
     """The experiment service has stopped."""
 
     topic = f"{_EVENT_DOMAIN}.stop"
+
+
 def _id_fragment(experiment_id: str | None) -> str:
     """Return a parenthetical experiment id fragment."""
     return f" ({experiment_id})" if experiment_id else ""

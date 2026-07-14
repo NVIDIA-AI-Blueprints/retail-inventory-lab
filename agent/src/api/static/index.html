@@ -1,0 +1,72 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>Inventory Lab Experiments</title>
+    <style>
+      :root { color-scheme: light dark; font-family: system-ui, sans-serif; }
+      body { max-width: 72rem; margin: 3rem auto; padding: 0 1rem; }
+      header { display: flex; align-items: baseline; justify-content: space-between; gap: 1rem; }
+      table { width: 100%; border-collapse: collapse; }
+      th, td { padding: .75rem; border-bottom: 1px solid #8886; text-align: left; }
+      th { font-size: .85rem; text-transform: uppercase; }
+      .empty, .error { padding: 2rem 0; color: #777; }
+      .error { color: #c33; }
+      code { font-size: .85rem; }
+    </style>
+  </head>
+  <body>
+    <header>
+      <div>
+        <h1>Experiments</h1>
+        <p>Current Inventory Lab Assistant experiment state.</p>
+      </div>
+      <button id="refresh" type="button">Refresh</button>
+    </header>
+    <main id="content" aria-live="polite"><p class="empty">Loading experiments…</p></main>
+    <script>
+      const content = document.querySelector("#content");
+
+      function escapeHtml(value) {
+        const element = document.createElement("span");
+        element.textContent = String(value);
+        return element.innerHTML;
+      }
+
+      function render(experiments) {
+        if (!experiments.length) {
+          content.innerHTML = '<p class="empty">No experiments found.</p>';
+          return;
+        }
+        const rows = experiments.map((experiment) => `
+          <tr>
+            <td>${escapeHtml(experiment.name)}</td>
+            <td><code>${escapeHtml(experiment.id)}</code></td>
+            <td>${escapeHtml(experiment.status)}</td>
+            <td>${escapeHtml(experiment.parent_id ?? "—")}</td>
+            <td>${new Date(experiment.updated_at).toLocaleString()}</td>
+          </tr>`).join("");
+        content.innerHTML = `
+          <table>
+            <thead><tr><th>Name</th><th>ID</th><th>Status</th><th>Parent</th><th>Updated</th></tr></thead>
+            <tbody>${rows}</tbody>
+          </table>`;
+      }
+
+      async function refresh() {
+        try {
+          const response = await fetch("/api/experiments");
+          if (!response.ok) throw new Error(`Request failed: ${response.status}`);
+          render(await response.json());
+        } catch (error) {
+          content.innerHTML = `<p class="error">${escapeHtml(error.message)}</p>`;
+        }
+      }
+
+      document.querySelector("#refresh").addEventListener("click", refresh);
+      refresh();
+      window.setInterval(refresh, 5000);
+    </script>
+  </body>
+</html>
