@@ -14,7 +14,6 @@ from inventory_lab_assistant.experiments import (
     InvalidExperimentTransitionError,
 )
 from inventory_lab_assistant.experiments.events import ExperimentStatusChanged, Stop
-from inventory_lab_assistant.experiments.registry import ExperimentRegistry
 from inventory_lab_assistant.experiments.service import (
     ALLOWED_TRANSITIONS,
     EXPERIMENT_ID_METADATA_KEY,
@@ -22,6 +21,7 @@ from inventory_lab_assistant.experiments.service import (
 )
 from inventory_lab_assistant.subagents import SubagentJob
 from inventory_lab_assistant.utilities.eventbus import EventBus
+from inventory_lab_assistant.utilities.registry import Registry
 
 
 class _FakeSubagents:
@@ -96,26 +96,15 @@ def _service(
 ) -> ExperimentService:
     """Build an isolated experiment service."""
     return ExperimentService(
-        registry=ExperimentRegistry(tmp_path / "experiments"),
+        registry=_experiment_registry(tmp_path / "experiments"),
         subagents=subagents,  # type: ignore[arg-type]
         event_bus=event_bus,
     )
 
 
-def test_registry_persists_experiment_state(tmp_path: Path) -> None:
-    """Experiment state survives reconstruction of the registry."""
-    registry = ExperimentRegistry(tmp_path / "experiments")
-    experiment = Experiment(
-        name="Baseline",
-        plan_md_path=Path("plan.md"),
-    )
-    registry.save(experiment)
-
-    restored = ExperimentRegistry(tmp_path / "experiments").get(experiment.id)
-
-    assert restored is not None
-    assert restored.name == "Baseline"
-    assert restored.plan_md_path == Path("plan.md")
+def _experiment_registry(path: Path) -> Registry[Experiment]:
+    """Build an isolated experiment registry."""
+    return Registry(path, record_type=Experiment, key=lambda experiment: experiment.id)
 
 
 def test_service_enforces_experiment_lifecycle(tmp_path: Path) -> None:

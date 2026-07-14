@@ -9,12 +9,18 @@ from pathlib import Path
 from langchain.agents.middleware import ModelRequest, ModelResponse
 from langchain_core.messages import AIMessage, SystemMessage
 
-from inventory_lab_assistant.subagents import SubagentJobStatus, SubagentService, SubagentStatus, SubagentTurnResult
+from inventory_lab_assistant.subagents import (
+    SubagentJob,
+    SubagentJobStatus,
+    SubagentService,
+    SubagentStatus,
+    SubagentTurnResult,
+)
 from inventory_lab_assistant.subagents.middleware import (
     SubagentMiddleware,
     build_subagent_system_prompt,
 )
-from inventory_lab_assistant.subagents.registry import SubagentRegistry
+from inventory_lab_assistant.utilities.registry import Registry
 
 
 class _FakeBackend:
@@ -61,7 +67,12 @@ class _FakeBackend:
 
 def _service(tmp_path: Path) -> SubagentService:
     """Build a fake subagent service."""
-    return SubagentService(backends={"developer": _FakeBackend()}, registry=SubagentRegistry(tmp_path / "jobs"))
+    return SubagentService(backends={"developer": _FakeBackend()}, registry=_registry(tmp_path / "jobs"))
+
+
+def _registry(path: Path) -> Registry[SubagentJob]:
+    """Build an isolated subagent registry."""
+    return Registry(path, record_type=SubagentJob, key=lambda job: job.run_id)
 
 
 def test_build_subagent_system_prompt_lists_configured_subagents(tmp_path: Path) -> None:
@@ -120,13 +131,13 @@ def test_subagent_middleware_appends_system_context(tmp_path: Path) -> None:
 
 def test_subagent_tools_read_jobs(tmp_path: Path) -> None:
     """Subagent tools expose persisted jobs without creating new work."""
-    registry = SubagentRegistry(tmp_path / "jobs")
-    job = registry.create(
-        subagent_name="developer",
-        backend_type="acp",
-        task="implement the plan",
+    registry = _registry(tmp_path / "jobs")
+    job = SubagentJob(
+        subagent="developer",
+        prompt="implement the plan",
         thread_id="developer-thread-1",
     )
+    registry.save(job)
     service = SubagentService(backends={"developer": _FakeBackend()}, registry=registry)
     tools = {tool.name: tool for tool in SubagentMiddleware(service).tools}
 

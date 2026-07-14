@@ -8,9 +8,9 @@ from typing import TYPE_CHECKING, cast
 from ..config import EXPERIMENT_STORE
 from ..subagents.models import SubagentJob
 from ..utilities.eventbus import AssistantService, EventBus
+from ..utilities.registry import Registry
 from .events import ExperimentCreated, ExperimentStatusChanged, Stop
 from .models import Experiment, ExperimentActivity, ExperimentStatus
-from .registry import ExperimentRegistry
 
 if TYPE_CHECKING:
     from ..subagents.service import SubagentService
@@ -55,7 +55,7 @@ class ExperimentService(AssistantService):
     def __init__(
         self,
         *,
-        registry: ExperimentRegistry,
+        registry: Registry[Experiment],
         subagents: SubagentService | None = None,
         event_bus: EventBus | None = None,
     ) -> None:
@@ -73,7 +73,11 @@ class ExperimentService(AssistantService):
     ) -> ExperimentService:
         """Build a service from default experiment configuration."""
         return cls(
-            registry=ExperimentRegistry(EXPERIMENT_STORE if registry_path is None else registry_path),
+            registry=Registry(
+                EXPERIMENT_STORE if registry_path is None else registry_path,
+                record_type=Experiment,
+                key=lambda experiment: experiment.id,
+            ),
             subagents=subagents,
             event_bus=event_bus,
         )

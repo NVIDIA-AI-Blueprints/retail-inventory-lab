@@ -16,7 +16,6 @@ from .backends import (
 from .middleware import SubagentMiddleware, assistant_launch_metadata, build_subagent_system_prompt
 from .models import SubagentJob, SubagentJobStatus
 from .reconciler import SubagentServiceReconciler
-from .registry import SubagentRegistry
 from .runner import SubagentJobRunner
 from .service import SubagentService, SubagentThreadBusyError
 
@@ -32,7 +31,6 @@ __all__ = [
     "SubagentOperationNotSupported",
     "SubagentReconciliation",
     "SubagentReconciliationAction",
-    "SubagentRegistry",
     "SubagentService",
     "SubagentServiceReconciler",
     "SubagentStatus",
