@@ -16,7 +16,8 @@ class APIMiddleware(AgentMiddleware):
 
     def __init__(self, config: APIConfig) -> None:
         base_url = f"http://{config.host}:{config.port}"
-        self._context = f"""Inventory Lab Assistant REST API and dashboard:
+        self._context = f"""There is a web server running to allow the user
+to easily monitor experiment status. REST API and dashboard:
 - Dashboard: {base_url}/
 - Interactive API docs: {base_url}/docs
 - OpenAPI specification: {base_url}/openapi.json"""

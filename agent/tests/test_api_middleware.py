@@ -36,7 +36,8 @@ def test_api_middleware_appends_configured_endpoints() -> None:
         ]
         assert text_blocks == [
             "Base prompt.",
-            """Inventory Lab Assistant REST API and dashboard:
+            """There is a web server running to allow the user
+to easily monitor experiment status. REST API and dashboard:
 - Dashboard: http://192.0.2.10:9123/
 - Interactive API docs: http://192.0.2.10:9123/docs
 - OpenAPI specification: http://192.0.2.10:9123/openapi.json""",
