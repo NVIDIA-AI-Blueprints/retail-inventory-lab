@@ -18,6 +18,14 @@ const VIEW_COPY = {
   kanban: ["Experiment board", "Current work across the experiment lifecycle."],
   leaderboard: ["Leaderboard", "Compare experiments with recorded evaluation results."],
   lineage: ["Experiment lineage", "Trace the decisions and descendants behind every experiment."],
+  cost: ["Cost evolution", "Compare total cost across experiment generations and branches."],
+};
+
+const ROUTE_VIEWS = {
+  "/": "kanban",
+  "/leaderboard": "leaderboard",
+  "/lineage": "lineage",
+  "/cost-evolution": "cost",
 };
 
 const REFRESH_EVENTS = [
@@ -32,7 +40,6 @@ const REFRESH_EVENTS = [
 
 const state = {
   view: "kanban",
-  lineageMode: "tree",
   statuses: [],
   experiments: [],
   selectedExperimentId: null,
@@ -234,9 +241,6 @@ function buildLineageHierarchy() {
 }
 
 function renderLineage() {
-  for (const button of document.querySelectorAll("[data-lineage-mode]")) {
-    button.setAttribute("aria-pressed", String(button.dataset.lineageMode === state.lineageMode));
-  }
   if (!state.experiments.length) {
     lineageSummary.textContent = "";
     lineageContent.innerHTML = emptyState("No experiment lineage yet", "Create an experiment to begin the family tree.");
@@ -248,7 +252,7 @@ function renderLineage() {
     return;
   }
   const hierarchy = buildLineageHierarchy();
-  if (state.lineageMode === "cost") renderCostEvolution(hierarchy);
+  if (state.view === "cost") renderCostEvolution(hierarchy);
   else renderFamilyTree(hierarchy);
 }
 
@@ -547,13 +551,15 @@ function connectEventStream() {
 function selectView(view) {
   state.view = view;
   for (const tab of document.querySelectorAll("[data-view]")) {
-    tab.setAttribute("aria-selected", String(tab.dataset.view === view));
+    if (tab.dataset.view === view) tab.setAttribute("aria-current", "page");
+    else tab.removeAttribute("aria-current");
   }
+  const sectionView = view === "cost" ? "lineage" : view;
   for (const section of document.querySelectorAll("[data-dashboard-view]")) {
-    section.classList.toggle("hidden", section.dataset.dashboardView !== view);
+    section.classList.toggle("hidden", section.dataset.dashboardView !== sectionView);
   }
   [viewTitle.textContent, viewDescription.textContent] = VIEW_COPY[view];
-  if (view === "lineage") renderLineage();
+  if (["lineage", "cost"].includes(view)) renderLineage();
 }
 
 function applyTheme(dark) {
@@ -566,18 +572,7 @@ function applyTheme(dark) {
     ? '<svg viewBox="0 0 24 24" class="h-4 w-4" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><circle cx="12" cy="12" r="4"></circle><path d="M12 2v2M12 20v2M4.93 4.93l1.42 1.42M17.66 17.66l1.41 1.41M2 12h2M20 12h2M4.93 19.07l1.42-1.42M17.66 6.34l1.41-1.41"></path></svg>'
     : '<svg viewBox="0 0 24 24" class="h-4 w-4" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M20.5 14.4A8 8 0 0 1 9.6 3.5a8.5 8.5 0 1 0 10.9 10.9Z"></path></svg>';
   themeToggle.setAttribute("aria-label", dark ? "Switch to light theme" : "Switch to dark theme");
-  if (state.view === "lineage") renderLineage();
-}
-
-for (const tab of document.querySelectorAll("[data-view]")) {
-  tab.addEventListener("click", () => selectView(tab.dataset.view));
-}
-
-for (const button of document.querySelectorAll("[data-lineage-mode]")) {
-  button.addEventListener("click", () => {
-    state.lineageMode = button.dataset.lineageMode;
-    renderLineage();
-  });
+  if (["lineage", "cost"].includes(state.view)) renderLineage();
 }
 
 for (const container of [board, leaderboardView, lineageView]) {
@@ -595,11 +590,8 @@ for (const container of [board, leaderboardView, lineageView]) {
 refreshButton.addEventListener("click", refresh);
 themeToggle.addEventListener("click", () => applyTheme(!document.documentElement.classList.contains("dark")));
 
-const searchParameters = new URLSearchParams(window.location.search);
-const requestedView = searchParameters.get("view");
-const requestedLineageMode = searchParameters.get("lineage");
-if (["tree", "cost"].includes(requestedLineageMode)) state.lineageMode = requestedLineageMode;
-if (requestedView && Object.hasOwn(VIEW_COPY, requestedView)) selectView(requestedView);
+const routePath = window.location.pathname.replace(/\/$/, "") || "/";
+selectView(ROUTE_VIEWS[routePath] ?? "kanban");
 applyTheme(document.documentElement.classList.contains("dark"));
 refresh();
 connectEventStream();

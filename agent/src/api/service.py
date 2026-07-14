@@ -9,7 +9,7 @@ from pathlib import Path
 
 import uvicorn
 from fastapi import FastAPI, HTTPException, Request, Response, status
-from fastapi.responses import StreamingResponse
+from fastapi.responses import FileResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
@@ -142,6 +142,12 @@ class APIService(AssistantService):
                     "X-Accel-Buffering": "no",
                 },
             )
+
+        @app.get("/leaderboard", include_in_schema=False)
+        @app.get("/lineage", include_in_schema=False)
+        @app.get("/cost-evolution", include_in_schema=False)
+        async def dashboard_page() -> FileResponse:
+            return FileResponse(_STATIC_DIR / "index.html")
 
         app.mount("/", StaticFiles(directory=_STATIC_DIR, html=True), name="dashboard")
         return app

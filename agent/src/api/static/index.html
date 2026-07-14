@@ -26,8 +26,8 @@
         button { @apply focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-nvidia; }
       }
       @layer components {
-        .nav-tab { @apply relative h-14 px-1 text-sm font-medium text-slate-500 transition hover:text-[#1e1e1e] dark:text-slate-400 dark:hover:text-white; }
-        .nav-tab[aria-selected="true"] { @apply text-[#1e1e1e] after:absolute after:inset-x-0 after:bottom-0 after:h-0.5 after:bg-nvidia dark:text-white; }
+        .nav-tab { @apply relative inline-flex h-14 items-center px-1 text-sm font-medium text-slate-500 transition hover:text-[#1e1e1e] dark:text-slate-400 dark:hover:text-white; }
+        .nav-tab[aria-current="page"] { @apply text-[#1e1e1e] after:absolute after:inset-x-0 after:bottom-0 after:h-0.5 after:bg-nvidia dark:text-white; }
         .status-pill { @apply inline-flex items-center rounded-full px-2 py-0.5 text-[11px] font-semibold tracking-wide; }
         .metric { @apply rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 dark:border-white/10 dark:bg-white/5; }
         .markdown { @apply text-sm leading-7 text-slate-700 dark:text-slate-300; }
@@ -171,36 +171,6 @@
       #leaderboard-view > div:first-child .metric strong {
         display: block;
       }
-      .lineage-toolbar {
-        display: flex;
-        align-items: center;
-        justify-content: space-between;
-        gap: 1rem;
-        margin-bottom: 1rem;
-      }
-      .lineage-switch {
-        display: inline-flex;
-        padding: 0.25rem;
-        border: 1px solid #cbd5e1;
-        border-radius: 0.5rem;
-        background: rgb(255 255 255 / 0.7);
-      }
-      .dark .lineage-switch { border-color: rgb(255 255 255 / 0.1); background: rgb(255 255 255 / 0.04); }
-      .lineage-mode {
-        height: auto !important;
-        padding: 0.45rem 0.8rem;
-        border-radius: 0.35rem;
-        color: #64748b;
-        font-size: 0.75rem;
-        font-weight: 600;
-        transition: background 150ms, color 150ms, box-shadow 150ms;
-      }
-      .lineage-mode[aria-pressed="true"] {
-        background: white;
-        color: #1e1e1e;
-        box-shadow: 0 1px 3px rgb(15 23 42 / 0.14);
-      }
-      .dark .lineage-mode[aria-pressed="true"] { background: #2a2a2a; color: white; }
       .cost-chart-shell {
         overflow-x: auto;
         border: 1px solid #cbd5e1;
@@ -282,7 +252,6 @@
       }
       @media (max-width: 767px) {
         #leaderboard-view > div:first-child { grid-template-columns: 1fr; }
-        .lineage-toolbar { align-items: flex-start; flex-direction: column; }
         body > header > div { gap: 1rem; overflow: hidden; }
         body > header > div > a > span:last-child,
         body > header > div > div:last-child { display: none; }
@@ -306,9 +275,10 @@
           <span>Inventory Lab</span>
         </a>
         <nav class="flex h-full items-center gap-6" aria-label="Dashboard views">
-          <button class="nav-tab" type="button" data-view="kanban" aria-selected="true">Board</button>
-          <button class="nav-tab" type="button" data-view="leaderboard" aria-selected="false">Leaderboard</button>
-          <button class="nav-tab" type="button" data-view="lineage" aria-selected="false">Lineage</button>
+          <a class="nav-tab" href="/" data-view="kanban">Board</a>
+          <a class="nav-tab" href="/leaderboard" data-view="leaderboard">Leaderboard</a>
+          <a class="nav-tab" href="/lineage" data-view="lineage">Lineage</a>
+          <a class="nav-tab" href="/cost-evolution" data-view="cost">Cost</a>
         </nav>
         <div class="ml-auto flex items-center gap-3">
           <span class="hidden items-center gap-2 text-xs text-slate-500 sm:flex dark:text-slate-400">
@@ -350,13 +320,7 @@
       <section id="leaderboard-view" data-dashboard-view="leaderboard" class="hidden"></section>
 
       <section id="lineage-view" data-dashboard-view="lineage" class="hidden">
-        <div class="lineage-toolbar">
-          <div class="lineage-switch" role="group" aria-label="Lineage visualization">
-            <button class="lineage-mode" type="button" data-lineage-mode="tree" aria-pressed="true">Family tree</button>
-            <button class="lineage-mode" type="button" data-lineage-mode="cost" aria-pressed="false">Cost evolution</button>
-          </div>
-          <p id="lineage-summary" class="text-xs text-slate-500 dark:text-slate-400"></p>
-        </div>
+        <p id="lineage-summary" class="mb-4 text-right text-xs text-slate-500 dark:text-slate-400"></p>
         <div id="lineage-content"></div>
       </section>
     </main>

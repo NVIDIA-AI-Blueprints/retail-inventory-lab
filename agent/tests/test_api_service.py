@@ -70,6 +70,7 @@ def test_api_serves_dashboard_experiment_queries_and_checks(tmp_path: Path, monk
 
     with TestClient(service.app) as client:
         dashboard = client.get("/")
+        dashboard_pages = [client.get(path) for path in ("/leaderboard", "/lineage", "/cost-evolution")]
         experiment_statuses = client.get("/api/experiment-statuses")
         experiments = client.get("/api/experiments")
         experiment_id = experiments.json()[0]["id"]
@@ -77,9 +78,11 @@ def test_api_serves_dashboard_experiment_queries_and_checks(tmp_path: Path, monk
         assert dashboard.status_code == 200
         assert "Inventory Lab Experiments" in dashboard.text
         assert "kanban-board" in dashboard.text
-        assert 'data-lineage-mode="cost"' in dashboard.text
+        assert 'href="/cost-evolution"' in dashboard.text
         assert "@tailwindcss/browser@4" in dashboard.text
         assert "@awesome.me/webawesome@3.2.1" in dashboard.text
+        assert all(page.status_code == 200 for page in dashboard_pages)
+        assert all("Inventory Lab Experiments" in page.text for page in dashboard_pages)
         dashboard_script = client.get("/dashboard.js")
         assert dashboard_script.status_code == 200
         assert "/api/experiment-statuses" in dashboard_script.text
