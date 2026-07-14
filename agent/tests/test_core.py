@@ -227,11 +227,13 @@ def test_application_exec_starts_services_builds_graph_and_runs_prompt(monkeypat
         cwd: str,
         subagent_service: object,
         experiment_service: object,
+        api_config: object,
     ) -> object:
         captured["checkpointer"] = checkpointer_arg
         captured["cwd"] = cwd
         captured["subagent_service"] = subagent_service
         captured["experiment_service"] = experiment_service
+        captured["api_config"] = api_config
         return graph
 
     async def fake_execute_prompt(graph_arg: object, prompt: str, thread_id: str | None = None) -> str:
@@ -261,6 +263,7 @@ def test_application_exec_starts_services_builds_graph_and_runs_prompt(monkeypat
         "cwd": str(tmp_path),
         "subagent_service": subagent_service,
         "experiment_service": experiment_service,
+        "api_config": core.config.CONFIG.api,
         "graph": graph,
         "prompt": "hello",
         "thread_id": "thread-1",

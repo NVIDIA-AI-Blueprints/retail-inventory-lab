@@ -94,6 +94,7 @@ class Application:
             cwd=str(workspace_cwd),
             subagent_service=self.subagent_service,
             experiment_service=self.experiment_service,
+            api_config=config.CONFIG.api,
         )
 
     async def serve(self) -> None:

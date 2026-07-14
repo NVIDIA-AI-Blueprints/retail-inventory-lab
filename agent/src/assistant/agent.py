@@ -17,6 +17,7 @@ from langchain_openai import ChatOpenAI
 from langgraph.checkpoint.sqlite.aio import AsyncSqliteSaver
 from langgraph.graph.state import CompiledStateGraph
 
+from ..api import APIMiddleware
 from ..config import (
     AGENT_ROOT,
     AGENT_ROOT_ENV_VAR,
@@ -24,6 +25,7 @@ from ..config import (
     BUNDLED_SKILLS,
     CONFIG,
     SKILLS,
+    APIConfig,
     ModelConfig,
 )
 from ..experiments import ExperimentMiddleware, ExperimentService
@@ -99,6 +101,7 @@ def build_agent_graph(
     cwd: str | Path | None = None,
     subagent_service: SubagentService | None = None,
     experiment_service: ExperimentService | None = None,
+    api_config: APIConfig | None = None,
 ) -> AgentGraph:
     """Build the manager deep agent graph for a workspace root."""
     workspace_root = _resolve_workspace_root(cwd)
@@ -126,6 +129,8 @@ def build_agent_graph(
         middleware.append(ExperimentMiddleware(experiment_service))
     if subagent_service is not None:
         middleware.append(SubagentMiddleware(subagent_service))
+    if api_config is not None:
+        middleware.append(APIMiddleware(api_config))
 
     return create_deep_agent(
         model=model,

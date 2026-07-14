@@ -11,8 +11,10 @@ from langchain.agents.middleware import (
 )
 from langchain_core.language_models.fake_chat_models import FakeChatModel
 
+from inventory_lab_assistant.api import APIMiddleware
 from inventory_lab_assistant.assistant import agent
 from inventory_lab_assistant.assistant.middleware import EmptyModelResponseRetryMiddleware
+from inventory_lab_assistant.config import APIConfig
 from inventory_lab_assistant.subagents import SubagentMiddleware
 
 
@@ -139,6 +141,19 @@ def test_build_agent_graph_wires_subagent_service(monkeypatch: pytest.MonkeyPatc
     assert isinstance(captured["middleware"][2], ToolCallLimitMiddleware)
     assert isinstance(captured["middleware"][3], SubagentMiddleware)
     assert captured["system_prompt"] == agent.SYSTEM_PROMPT
+
+
+def test_build_agent_graph_wires_api_middleware(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    """build_agent_graph adds API middleware when configuration is provided."""
+    captured: dict[str, object] = {}
+
+    monkeypatch.setattr(agent, "_build_model", FakeChatModel)
+    monkeypatch.setattr(agent, "_build_backend", lambda _: object())
+    monkeypatch.setattr(agent, "create_deep_agent", lambda **kwargs: captured.update(kwargs) or object())
+
+    agent.build_agent_graph(object(), cwd=tmp_path, api_config=APIConfig())  # type: ignore[arg-type]
+
+    assert isinstance(captured["middleware"][-1], APIMiddleware)
 
 
 def test_build_backend_passes_agent_root(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:

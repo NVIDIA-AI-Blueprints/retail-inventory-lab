@@ -1,0 +1,31 @@
+"""Manager-agent middleware for API service discovery."""
+
+from __future__ import annotations
+
+from collections.abc import Awaitable, Callable
+from typing import Any
+
+from langchain.agents.middleware import AgentMiddleware, ModelRequest, ModelResponse
+
+from ..config import APIConfig
+from ..utilities.middleware import append_system_text
+
+
+class APIMiddleware(AgentMiddleware):
+    """Tell the manager agent where the API service is available."""
+
+    def __init__(self, config: APIConfig) -> None:
+        base_url = f"http://{config.host}:{config.port}"
+        self._context = f"""Inventory Lab Assistant REST API and dashboard:
+- Dashboard: {base_url}/
+- Interactive API docs: {base_url}/docs
+- OpenAPI specification: {base_url}/openapi.json"""
+
+    async def awrap_model_call(
+        self,
+        request: ModelRequest[Any],
+        handler: Callable[[ModelRequest[Any]], Awaitable[ModelResponse[Any]]],
+    ) -> ModelResponse[Any]:
+        """Append API endpoint information to each model request."""
+        system_message = append_system_text(request.system_message, self._context)
+        return await handler(request.override(system_message=system_message))
