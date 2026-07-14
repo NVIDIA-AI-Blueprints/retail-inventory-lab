@@ -141,6 +141,9 @@ def test_background_stream_preserves_text_while_prompt_is_active() -> None:
             await _print_session_text(console, "Background response ")
             await _print_session_text(console, "finished intact.")
             await _print_session_text(console, "\n")
+            async with asyncio.timeout(1):
+                while "Background response finished intact." not in output_buffer.getvalue():
+                    await asyncio.sleep(0.01)
             pipe_input.send_text("/quit\n")
             await prompt_task
         return output_buffer.getvalue()

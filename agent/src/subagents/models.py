@@ -2,10 +2,13 @@
 
 from __future__ import annotations
 
+from datetime import datetime
 from enum import StrEnum
 from uuid import uuid4
 
 from pydantic import BaseModel, ConfigDict, Field
+
+from ..utilities.time import utc_now
 
 
 class SubagentJobStatus(StrEnum):
@@ -36,6 +39,10 @@ class SubagentJob(BaseModel):
     thread_id: str | None = Field(default=None, min_length=1)
     run_id: str = Field(default_factory=lambda: f"subagent-run-{uuid4()}", min_length=1)
     status: SubagentJobStatus = SubagentJobStatus.PENDING
+    created_at: datetime = Field(default_factory=utc_now)
+    updated_at: datetime = Field(default_factory=utc_now)
+    started_at: datetime | None = None
+    finished_at: datetime | None = None
     submission_started: bool = True
     prompt: str = Field(min_length=1)
     response: str | None = None

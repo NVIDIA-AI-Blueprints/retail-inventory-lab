@@ -144,8 +144,8 @@ reports typed lifecycle updates to the sub-agent service.
 The sub-agent service alone uses the sub-agent registry. It applies lifecycle
 updates from the runner and reconciler, persists them before publishing job
 events, and exposes job state through its service API. The registry stores job
-identifiers, status, backend type, launch metadata, task context, and returned
-results or cached response paths.
+identifiers, status, launch metadata, task context, returned results or cached
+response paths, and lifecycle timestamps.
 
 The experiment service provides the persistent database of experiment work and
 codifies the basic experiment workflow rules. It maintains all active and

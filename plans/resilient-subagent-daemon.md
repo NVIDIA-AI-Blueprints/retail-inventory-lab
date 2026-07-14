@@ -92,6 +92,11 @@ a manager follow-up.
 - Define protocols for experiment commands, subagent commands, and event
   subscription.
 - Keep local in-process adapters so behavior remains unchanged during migration.
+- Harden the event model before adding a network bridge: add stable event IDs,
+  UTC occurrence timestamps, schema versions, deterministic per-consumer
+  ordering, bounded listener queues, and explicit listener-error handling.
+- Keep the current lightweight in-process `EventBus` unchanged until this phase;
+  event hardening is daemon work, not a dashboard prerequisite.
 - Define versioned Pydantic request, response, and event-envelope models.
 - Keep experiment workflow rules in `ExperimentService` and job/process rules in
   `SubagentService`.

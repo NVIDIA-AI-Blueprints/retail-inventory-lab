@@ -6,6 +6,7 @@ import asyncio
 import json
 from pathlib import Path
 
+import pytest
 from langchain.agents.middleware import ModelRequest, ModelResponse
 from langchain_core.messages import AIMessage, SystemMessage
 
@@ -18,6 +19,12 @@ from inventory_lab_assistant.experiments import (
 from inventory_lab_assistant.experiments.service import ALLOWED_TRANSITIONS
 from inventory_lab_assistant.subagents import SubagentJob
 from inventory_lab_assistant.utilities.registry import Registry
+
+
+@pytest.fixture(autouse=True)
+def _use_temporary_workspace(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Run experiment tool tests inside their isolated workspace."""
+    monkeypatch.chdir(tmp_path)
 
 
 class _FakeSubagents:

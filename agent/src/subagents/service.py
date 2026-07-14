@@ -10,6 +10,7 @@ from ..config import SUBAGENT_STORE, SubagentsConfig
 from ..utilities.eventbus import AssistantService, EventBus
 from ..utilities.registry import Registry
 from ..utilities.task_manager import RunTaskManager
+from ..utilities.time import utc_now
 from .backends import (
     SubagentBackend,
     SubagentStatus,
@@ -249,6 +250,7 @@ class SubagentService(AssistantService):
             parent_run_id=interrupted_job.run_id,
         )
         interrupted_job.resolution_run_id = continued_job.run_id
+        interrupted_job.updated_at = utc_now()
         self._registry.save(interrupted_job)
         return continued_job
 
@@ -271,8 +273,11 @@ class SubagentService(AssistantService):
                 if job.subagent != subagent_name:
                     continue
                 if job.thread_id == thread_id and job.status not in TERMINAL_SUBAGENT_JOB_STATUSES:
+                    now = utc_now()
                     job.status = SubagentJobStatus.CANCELLED
                     job.response = f"cancelled by stop_subagent for {thread_id}"
+                    job.updated_at = now
+                    job.finished_at = now
                     self._registry.save(job)
                     cancelled_jobs.append(job)
                     # The backend has stopped, so its local watcher is no longer needed.
@@ -307,14 +312,20 @@ class SubagentService(AssistantService):
             return job
 
         if isinstance(update, SubmissionStarted):
+            now = utc_now()
             job.submission_started = True
+            job.started_at = job.started_at or now
+            job.updated_at = now
             self._registry.save(job)
             return job
 
         if isinstance(update, JobFinished):
+            now = utc_now()
             job.status = _job_status_from_turn_state(update.result.state)
             job.response = update.response
             job.response_path = update.response_path
+            job.updated_at = now
+            job.finished_at = now
             self._registry.save(job)
             if self._event_bus is not None:
                 JobEnd(job_event_payload(job)).publish(self._event_bus)
@@ -327,15 +338,20 @@ class SubagentService(AssistantService):
 
         publish_start = False
         publish_end = False
+        now = utc_now()
         if update.status in {SubagentJobStatus.RUNNING, SubagentJobStatus.DONE}:
             if job.status is SubagentJobStatus.PENDING:
                 job.status = SubagentJobStatus.RUNNING
+                job.started_at = now
                 publish_start = True
         elif update.status is not None:
             job.status = update.status
             job.response = update.response
+            if update.status in TERMINAL_SUBAGENT_JOB_STATUSES:
+                job.finished_at = now
             publish_end = update.status is SubagentJobStatus.FAIL
 
+        job.updated_at = now
         self._registry.save(job)
         if self._event_bus is not None:
             if publish_start:
@@ -354,6 +370,7 @@ class SubagentService(AssistantService):
         parent_run_id: str | None = None,
     ) -> SubagentJob:
         """Create and persist a pending subagent job."""
+        now = utc_now()
         job = SubagentJob(
             subagent=subagent_name,
             thread_id=thread_id,
@@ -361,6 +378,8 @@ class SubagentService(AssistantService):
             launch_metadata=launch_metadata or {},
             parent_run_id=parent_run_id,
             submission_started=False,
+            created_at=now,
+            updated_at=now,
         )
         self._registry.save(job)
         return job
