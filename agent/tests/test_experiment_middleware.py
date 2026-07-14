@@ -10,13 +10,14 @@ from langchain.agents.middleware import ModelRequest, ModelResponse
 from langchain_core.messages import AIMessage, SystemMessage
 
 from inventory_lab_assistant.experiments import (
+    Experiment,
     ExperimentMiddleware,
     ExperimentService,
     ExperimentStatus,
 )
-from inventory_lab_assistant.experiments.registry import ExperimentRegistry
 from inventory_lab_assistant.experiments.service import ALLOWED_TRANSITIONS
 from inventory_lab_assistant.subagents import SubagentJob
+from inventory_lab_assistant.utilities.registry import Registry
 
 
 class _FakeSubagents:
@@ -82,7 +83,7 @@ class _FakeSubagents:
 def _tools(tmp_path: Path):
     """Build isolated experiment tools keyed by name."""
     service = ExperimentService(
-        registry=ExperimentRegistry(tmp_path / "experiments"),
+        registry=_experiment_registry(tmp_path / "experiments"),
         subagents=_FakeSubagents(),  # type: ignore[arg-type]
     )
     return {tool.name: tool for tool in ExperimentMiddleware(service).tools}
@@ -108,7 +109,7 @@ def test_experiment_middleware_appends_lifecycle_context(tmp_path: Path) -> None
     """ExperimentMiddleware owns experiment flow guidance."""
 
     async def run_test() -> None:
-        middleware = ExperimentMiddleware(ExperimentService(registry=ExperimentRegistry(tmp_path / "experiments")))
+        middleware = ExperimentMiddleware(ExperimentService(registry=_experiment_registry(tmp_path / "experiments")))
         captured: dict[str, SystemMessage] = {}
         request = ModelRequest(
             model=object(),
@@ -159,6 +160,11 @@ def test_experiment_middleware_appends_lifecycle_context(tmp_path: Path) -> None
         assert "subagent registry" not in context
 
     asyncio.run(run_test())
+
+
+def _experiment_registry(path: Path) -> Registry[Experiment]:
+    """Build an isolated experiment registry."""
+    return Registry(path, record_type=Experiment, key=lambda experiment: experiment.id)
 
 
 def test_experiment_tools_dispatch_and_resolve_job_activity(tmp_path: Path) -> None:

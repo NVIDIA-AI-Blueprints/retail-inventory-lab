@@ -8,12 +8,14 @@ from pathlib import Path
 
 from ..config import SUBAGENT_STORE, SubagentsConfig
 from ..utilities.eventbus import AssistantService, EventBus
+from ..utilities.registry import Registry
 from ..utilities.task_manager import RunTaskManager
 from .backends import (
     SubagentBackend,
     SubagentStatus,
     build_subagent_backends,
 )
+from .backends.protocol import SubagentTurnState
 from .events import (
     ASSISTANT_THREAD_ID_METADATA_KEY,
     JobEnd,
@@ -24,7 +26,6 @@ from .events import (
 )
 from .models import TERMINAL_SUBAGENT_JOB_STATUSES, SubagentJob, SubagentJobStatus
 from .reconciler import SubagentServiceReconciler
-from .registry import SubagentRegistry
 from .runner import (
     BackendObserved,
     JobFinished,
@@ -61,7 +62,7 @@ class SubagentService(AssistantService):
         self,
         *,
         backends: dict[str, SubagentBackend],
-        registry: SubagentRegistry,
+        registry: Registry[SubagentJob],
         max_concurrent: int = 4,
         event_bus: EventBus | None = None,
     ) -> None:
@@ -96,7 +97,11 @@ class SubagentService(AssistantService):
         """Build a service from subagent config and a registry path."""
         return cls(
             backends=build_subagent_backends(config.backend_configs(), config.backend_descriptions()),
-            registry=SubagentRegistry(SUBAGENT_STORE if registry_path is None else registry_path),
+            registry=Registry(
+                SUBAGENT_STORE if registry_path is None else registry_path,
+                record_type=SubagentJob,
+                key=lambda job: job.run_id,
+            ),
             max_concurrent=config.max_concurrent if max_concurrent is None else max_concurrent,
             event_bus=event_bus,
         )
@@ -153,7 +158,9 @@ class SubagentService(AssistantService):
         launch_metadata: Mapping[str, object] | None = None,
     ) -> list[SubagentJob]:
         """Return persisted jobs, optionally filtered by state and launch metadata."""
-        jobs = self._registry.list_alive() if alive_only else self._registry.list_all()
+        jobs = self._registry.list_all()
+        if alive_only:
+            jobs = [job for job in jobs if job.status not in TERMINAL_SUBAGENT_JOB_STATUSES]
         if launch_metadata is None:
             return jobs
         return [
@@ -172,7 +179,10 @@ class SubagentService(AssistantService):
 
     def get_job(self, run_id: str) -> SubagentJob:
         """Return a persisted subagent job by run ID."""
-        return self._registry[run_id]
+        job = self._registry.get(run_id)
+        if job is None:
+            raise KeyError(run_id)
+        return job
 
     async def dispatch(
         self,
@@ -191,26 +201,25 @@ class SubagentService(AssistantService):
             async with lock:
                 active_run_ids = tuple(
                     job.run_id
-                    for job in self._registry.list_for_subagent(subagent_name)
+                    for job in self._registry.list_all()
+                    if job.subagent == subagent_name
                     if job.thread_id == thread_id and job.status not in TERMINAL_SUBAGENT_JOB_STATUSES
                 )
                 if active_run_ids:
                     raise SubagentThreadBusyError(subagent_name, thread_id, active_run_ids)
                 active_thread_id = await backend.resume(thread_id)
-                job = self._registry.create(
-                    subagent_name=subagent_name,
-                    backend_type=backend.type,
-                    task=task,
+                job = self._create_job(
+                    subagent_name,
+                    task,
                     thread_id=active_thread_id,
                     launch_metadata=launch_metadata,
                     parent_run_id=parent_run_id,
                 )
         else:
             active_thread_id = await backend.new()
-            job = self._registry.create(
-                subagent_name=subagent_name,
-                backend_type=backend.type,
-                task=task,
+            job = self._create_job(
+                subagent_name,
+                task,
                 thread_id=active_thread_id,
                 launch_metadata=launch_metadata,
                 parent_run_id=parent_run_id,
@@ -219,11 +228,11 @@ class SubagentService(AssistantService):
             JobScheduled(job_event_payload(job)).publish(self._event_bus)
 
         self._task_manager.schedule(job.run_id, self._runner.run_job(job.run_id, backend, active_thread_id, task))
-        return self._registry[job.run_id]
+        return self.get_job(job.run_id)
 
     async def continue_interrupted_job(self, run_id: str, prompt: str) -> SubagentJob:
         """Continue an interrupted job as a new run on its existing subagent thread."""
-        interrupted_job = self._registry[run_id]
+        interrupted_job = self.get_job(run_id)
         if interrupted_job.status is not SubagentJobStatus.INTERRUPTED:
             raise ValueError(
                 f"Only interrupted jobs can be continued. Job {run_id} has status {interrupted_job.status.value}."
@@ -239,7 +248,8 @@ class SubagentService(AssistantService):
             launch_metadata=interrupted_job.launch_metadata,
             parent_run_id=interrupted_job.run_id,
         )
-        self._registry.mark_continued(interrupted_job.run_id, resolution_run_id=continued_job.run_id)
+        interrupted_job.resolution_run_id = continued_job.run_id
+        self._registry.save(interrupted_job)
         return continued_job
 
     async def stop_thread(
@@ -257,13 +267,14 @@ class SubagentService(AssistantService):
             # Stop backend work before recording its active jobs as cancelled.
             await backend.stop(thread_id)
             cancelled_jobs = []
-            for job in self._registry.list_for_subagent(subagent_name):
+            for job in self._registry.list_all():
+                if job.subagent != subagent_name:
+                    continue
                 if job.thread_id == thread_id and job.status not in TERMINAL_SUBAGENT_JOB_STATUSES:
-                    cancelled_job = self._registry.mark_cancelled(
-                        job.run_id,
-                        reason=f"cancelled by stop_subagent for {thread_id}",
-                    )
-                    cancelled_jobs.append(cancelled_job)
+                    job.status = SubagentJobStatus.CANCELLED
+                    job.response = f"cancelled by stop_subagent for {thread_id}"
+                    self._registry.save(job)
+                    cancelled_jobs.append(job)
                     # The backend has stopped, so its local watcher is no longer needed.
                     self._task_manager.cancel(job.run_id)
         # Notify subscribers after every affected registry record is terminal.
@@ -296,15 +307,15 @@ class SubagentService(AssistantService):
             return job
 
         if isinstance(update, SubmissionStarted):
-            return self._registry.mark_submission_started(run_id)
+            job.submission_started = True
+            self._registry.save(job)
+            return job
 
         if isinstance(update, JobFinished):
-            job = self._registry.mark_finished(
-                run_id,
-                state=update.result.state,
-                result=update.response,
-                response_path=update.response_path,
-            )
+            job.status = _job_status_from_turn_state(update.result.state)
+            job.response = update.response
+            job.response_path = update.response_path
+            self._registry.save(job)
             if self._event_bus is not None:
                 JobEnd(job_event_payload(job)).publish(self._event_bus)
             return job
@@ -332,3 +343,33 @@ class SubagentService(AssistantService):
             if publish_end:
                 JobEnd(job_event_payload(job)).publish(self._event_bus)
         return job
+
+    def _create_job(
+        self,
+        subagent_name: str,
+        task: str,
+        *,
+        thread_id: str | None = None,
+        launch_metadata: dict[str, object] | None = None,
+        parent_run_id: str | None = None,
+    ) -> SubagentJob:
+        """Create and persist a pending subagent job."""
+        job = SubagentJob(
+            subagent=subagent_name,
+            thread_id=thread_id,
+            prompt=task,
+            launch_metadata=launch_metadata or {},
+            parent_run_id=parent_run_id,
+            submission_started=False,
+        )
+        self._registry.save(job)
+        return job
+
+
+def _job_status_from_turn_state(state: SubagentTurnState) -> SubagentJobStatus:
+    """Map a backend turn state to a persisted job status."""
+    if state == "completed":
+        return SubagentJobStatus.DONE
+    if state == "cancelled":
+        return SubagentJobStatus.CANCELLED
+    return SubagentJobStatus.FAIL
