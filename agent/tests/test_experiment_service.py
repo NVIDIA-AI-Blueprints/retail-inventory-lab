@@ -6,6 +6,7 @@ import asyncio
 from pathlib import Path
 
 import pytest
+from pydantic import ValidationError
 
 from inventory_lab_assistant.experiments import (
     Experiment,
@@ -14,7 +15,7 @@ from inventory_lab_assistant.experiments import (
     InvalidExperimentTransitionError,
     Stop,
 )
-from inventory_lab_assistant.experiments.events import ExperimentStatusChanged
+from inventory_lab_assistant.experiments.events import ExperimentResultsChanged, ExperimentStatusChanged
 from inventory_lab_assistant.experiments.service import (
     ALLOWED_TRANSITIONS,
     EXPERIMENT_ID_METADATA_KEY,
@@ -295,6 +296,53 @@ def test_experiment_dispatch_links_jobs_and_resolves_activity(tmp_path: Path) ->
         }
         assert development.launch_metadata[EXPERIMENT_ID_METADATA_KEY] == experiment.id
         assert development.launch_metadata[EXPERIMENT_JOB_ROLE_METADATA_KEY] == "developer"
+
+    asyncio.run(run_test())
+
+
+def test_dashboard_summaries_and_activity_include_live_state_and_documents(tmp_path: Path) -> None:
+    """Dashboard queries expose active work and rendered experiment documents."""
+
+    async def run_test() -> None:
+        subagents = _FakeSubagents()
+        service = _service(tmp_path, subagents=subagents)
+        experiment = service.create(name="Policy search", slug="policy-search", repo_root=tmp_path)
+        experiment.plan_md_path.write_text("# Plan\n\nTry policy A.", encoding="utf-8")
+        experiment.report_md_path.write_text("# Report\n\nPromising results.", encoding="utf-8")
+
+        summary_before = service.list_summaries()[0]
+        await service.dispatch_developer(experiment.id, "Implement policy A.")
+        summary_after = service.list_summaries()[0]
+        activity = service.get_activity(experiment.id)
+
+        assert summary_before.is_running is False
+        assert summary_after.is_running is True
+        assert activity.plan_markdown == "# Plan\n\nTry policy A."
+        assert activity.report_markdown == "# Report\n\nPromising results."
+
+    asyncio.run(run_test())
+
+
+def test_service_records_validated_experiment_results(tmp_path: Path) -> None:
+    """Experiment results persist and publish a dashboard refresh event."""
+
+    async def run_test() -> None:
+        event_bus = EventBus()
+        service = _service(tmp_path, event_bus)
+        experiment = service.create(name="Policy search", slug="policy-search", repo_root=tmp_path)
+        result_event = event_bus.wait_for(ExperimentResultsChanged)
+
+        updated = service.set_results(experiment.id, total_cost=1234.5, fill_rate_percentage=98.7)
+
+        assert updated.total_cost == 1234.5
+        assert updated.fill_rate_percentage == 98.7
+        assert (await result_event).payload["id"] == experiment.id
+        assert service.get(experiment.id) == updated
+
+        with pytest.raises(ValidationError):
+            service.set_results(experiment.id, fill_rate_percentage=101)
+        with pytest.raises(ValueError, match="At least one"):
+            service.set_results(experiment.id)
 
     asyncio.run(run_test())
 

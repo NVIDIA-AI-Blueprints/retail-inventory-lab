@@ -10,8 +10,8 @@ from ..subagents.models import SubagentJob
 from ..utilities.eventbus import AssistantService, EventBus
 from ..utilities.registry import Registry
 from ..utilities.time import utc_now
-from .events import ExperimentCreated, ExperimentStatusChanged
-from .models import Experiment, ExperimentActivity, ExperimentStatus
+from .events import ExperimentCreated, ExperimentResultsChanged, ExperimentStatusChanged
+from .models import Experiment, ExperimentActivity, ExperimentStatus, ExperimentStatusDetail, ExperimentSummary
 
 if TYPE_CHECKING:
     from ..subagents.service import SubagentService
@@ -147,6 +147,35 @@ class ExperimentService(AssistantService):
         """Return all experiments."""
         return self._registry.list_all()
 
+    def list_statuses(self) -> list[ExperimentStatusDetail]:
+        """Return ordered lifecycle status metadata."""
+        return [
+            ExperimentStatusDetail(
+                status=status,
+                label=status.value.title(),
+                description=status.description,
+                terminal=not ALLOWED_TRANSITIONS[status],
+                tone=status.tone,
+            )
+            for status in ExperimentStatus
+        ]
+
+    def list_summaries(self) -> list[ExperimentSummary]:
+        """Return experiments with current linked-job activity."""
+        active_experiment_ids: set[str] = set()
+        if self._subagents is not None:
+            for job in self._subagents.list_jobs(alive_only=True):
+                experiment_id = job.launch_metadata.get(EXPERIMENT_ID_METADATA_KEY)
+                if isinstance(experiment_id, str):
+                    active_experiment_ids.add(experiment_id)
+        return [
+            ExperimentSummary(
+                **experiment.model_dump(),
+                is_running=experiment.id in active_experiment_ids,
+            )
+            for experiment in self.list_all()
+        ]
+
     def get_activity(self, experiment_id: str) -> ExperimentActivity:
         """Return an experiment with jobs derived from authoritative subagent records."""
         experiment = self.get(experiment_id)
@@ -160,6 +189,8 @@ class ExperimentService(AssistantService):
             experiment=experiment,
             researcher_jobs=researcher_jobs,
             developer_jobs=developer_jobs,
+            plan_markdown=_read_markdown(experiment.plan_md_path),
+            report_markdown=_read_markdown(experiment.report_md_path),
         )
 
     def set_status(self, experiment_id: str, status: ExperimentStatus) -> Experiment:
@@ -177,6 +208,33 @@ class ExperimentService(AssistantService):
         payload["previous_status"] = previous_status.value
         self._publish(ExperimentStatusChanged(payload))
         return current
+
+    def set_results(
+        self,
+        experiment_id: str,
+        *,
+        total_cost: float | None = None,
+        fill_rate_percentage: float | None = None,
+    ) -> Experiment:
+        """Persist key evaluation results for an experiment."""
+        if total_cost is None and fill_rate_percentage is None:
+            raise ValueError("At least one experiment result must be provided.")
+        current = self.get(experiment_id)
+        updates: dict[str, float] = {}
+        if total_cost is not None:
+            updates["total_cost"] = total_cost
+        if fill_rate_percentage is not None:
+            updates["fill_rate_percentage"] = fill_rate_percentage
+        validated = Experiment.model_validate(
+            {
+                **current.model_dump(),
+                **updates,
+                "updated_at": utc_now(),
+            }
+        )
+        self._registry.save(validated)
+        self._publish(ExperimentResultsChanged(_experiment_payload(validated)))
+        return validated
 
     async def dispatch_researcher(
         self,
@@ -238,7 +296,7 @@ class ExperimentService(AssistantService):
         _experiment_job_role(original)
         return await subagents.continue_interrupted_job(run_id, prompt)
 
-    def _publish(self, event: ExperimentCreated | ExperimentStatusChanged) -> None:
+    def _publish(self, event: ExperimentCreated | ExperimentStatusChanged | ExperimentResultsChanged) -> None:
         """Publish an experiment event when the service has an event bus."""
         if self._event_bus is not None:
             event.publish(self._event_bus)
@@ -282,3 +340,11 @@ def _experiment_job_role(job: SubagentJob) -> str:
     if role not in {_RESEARCHER_ROLE, _DEVELOPER_ROLE}:
         raise ValueError(f"Subagent job {job.run_id} has invalid experiment role metadata: {role!r}.")
     return role
+
+
+def _read_markdown(path: Path | None) -> str | None:
+    """Return markdown artifact content when the path exists."""
+    if path is None or not path.is_file():
+        return None
+    content = path.read_text(encoding="utf-8").strip()
+    return content or None

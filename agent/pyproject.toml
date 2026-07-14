@@ -59,7 +59,7 @@ packages = [
 inventory_lab_assistant = "src"
 
 [tool.setuptools.package-data]
-inventory_lab_assistant = ["api/static/*.html", "skills/**/*"]
+inventory_lab_assistant = ["api/static/*", "skills/**/*"]
 
 [tool.mypy]
 python_version = "3.11"

@@ -59,7 +59,8 @@ def _api_service(tmp_path: Path, monkeypatch) -> tuple[APIService, EventBus]:
         subagents=_FakeSubagentService(),  # type: ignore[arg-type]
         event_bus=event_bus,
     )
-    experiments.create(name="Baseline", slug="baseline")
+    experiment = experiments.create(name="Baseline", slug="baseline")
+    experiments.set_results(experiment.id, total_cost=123.45, fill_rate_percentage=98.2)
     return APIService.from_config(APIConfig(), experiments=experiments, event_bus=event_bus), event_bus
 
 
@@ -69,13 +70,36 @@ def test_api_serves_dashboard_experiment_queries_and_checks(tmp_path: Path, monk
 
     with TestClient(service.app) as client:
         dashboard = client.get("/")
+        experiment_statuses = client.get("/api/experiment-statuses")
         experiments = client.get("/api/experiments")
         experiment_id = experiments.json()[0]["id"]
 
         assert dashboard.status_code == 200
         assert "Inventory Lab Experiments" in dashboard.text
+        assert "kanban-board" in dashboard.text
+        assert "@tailwindcss/browser@4" in dashboard.text
+        assert "@awesome.me/webawesome@3.2.1" in dashboard.text
+        dashboard_script = client.get("/dashboard.js")
+        assert dashboard_script.status_code == 200
+        assert "/api/experiment-statuses" in dashboard_script.text
+        assert 'new EventSource("/events")' in dashboard_script.text
+        assert "renderLeaderboard" in dashboard_script.text
+        assert "renderLineage" in dashboard_script.text
         assert experiments.status_code == 200
         assert experiments.json()[0]["name"] == "Baseline"
+        assert experiments.json()[0]["is_running"] is False
+        assert experiments.json()[0]["total_cost"] == 123.45
+        assert experiments.json()[0]["fill_rate_percentage"] == 98.2
+        assert [item["status"] for item in experiment_statuses.json()] == [
+            "DRAFT",
+            "RESEARCH",
+            "DEVELOP",
+            "EVALUATE",
+            "SUCCESS",
+            "FAIL",
+        ]
+        assert experiment_statuses.json()[-1]["terminal"] is True
+        assert experiment_statuses.json()[-1]["tone"] == "danger"
         assert client.get(f"/api/experiments/{experiment_id}").json()["experiment"]["id"] == experiment_id
         assert client.get("/api/experiments/missing").status_code == 404
         assert client.get("/health").json() == {"status": "healthy"}

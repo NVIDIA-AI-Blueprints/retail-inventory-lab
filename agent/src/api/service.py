@@ -14,7 +14,7 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
 from ..config import APIConfig
-from ..experiments.models import Experiment, ExperimentActivity
+from ..experiments.models import ExperimentActivity, ExperimentStatusDetail, ExperimentSummary
 from ..experiments.service import ExperimentService
 from ..utilities.eventbus import AssistantEvent, AssistantService, EventBus
 
@@ -106,9 +106,13 @@ class APIService(AssistantService):
     def _build_app(self) -> FastAPI:
         app = FastAPI(title="Inventory Lab Assistant API")
 
-        @app.get("/api/experiments", response_model=list[Experiment])
-        async def list_experiments() -> list[Experiment]:
-            return self._experiments.list_all()
+        @app.get("/api/experiment-statuses", response_model=list[ExperimentStatusDetail])
+        async def list_experiment_statuses() -> list[ExperimentStatusDetail]:
+            return self._experiments.list_statuses()
+
+        @app.get("/api/experiments", response_model=list[ExperimentSummary])
+        async def list_experiments() -> list[ExperimentSummary]:
+            return self._experiments.list_summaries()
 
         @app.get("/api/experiments/{experiment_id}", response_model=ExperimentActivity)
         async def get_experiment(experiment_id: str) -> ExperimentActivity:

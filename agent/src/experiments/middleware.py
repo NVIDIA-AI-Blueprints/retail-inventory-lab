@@ -35,6 +35,19 @@ class SetExperimentStatusArgs(BaseModel):
     status: ExperimentStatus = Field(description="New experiment lifecycle status.")
 
 
+class SetExperimentResultsArgs(BaseModel):
+    """Key evaluation results for an experiment."""
+
+    experiment_id: str = Field(description="Experiment id.")
+    total_cost: float | None = Field(default=None, ge=0, description="Evaluated total inventory cost.")
+    fill_rate_percentage: float | None = Field(
+        default=None,
+        ge=0,
+        le=100,
+        description="Evaluated demand fill rate as a percentage.",
+    )
+
+
 class ExperimentIdArgs(BaseModel):
     """Arguments identifying an experiment."""
 
@@ -119,6 +132,20 @@ def _build_experiment_tools(service: ExperimentService) -> list[BaseTool]:
         """Set an experiment lifecycle status."""
         return tool_response_json(service.set_status(experiment_id, status).model_dump(mode="json"))
 
+    @tool("set_experiment_results", args_schema=SetExperimentResultsArgs)
+    def set_experiment_results(
+        experiment_id: str,
+        total_cost: float | None = None,
+        fill_rate_percentage: float | None = None,
+    ) -> str:
+        """Record total cost or fill-rate evaluation results for an experiment."""
+        experiment = service.set_results(
+            experiment_id,
+            total_cost=total_cost,
+            fill_rate_percentage=fill_rate_percentage,
+        )
+        return tool_response_json(experiment.model_dump(mode="json"))
+
     @tool("dispatch_experiment_research", args_schema=DispatchExperimentResearchArgs)
     async def dispatch_experiment_research(
         experiment_id: str,
@@ -169,6 +196,7 @@ def _build_experiment_tools(service: ExperimentService) -> list[BaseTool]:
         get_experiment_activity,
         create_experiment,
         set_experiment_status,
+        set_experiment_results,
         dispatch_experiment_research,
         dispatch_experiment_development,
         continue_experiment_job,
@@ -188,6 +216,7 @@ Use these tools as the only interface for experiment workflow and state:
 - `get_experiment_activity`: inspect an experiment and its research and development jobs.
 - `create_experiment`: create an initial experiment and its standard artifact paths.
 - `set_experiment_status`: apply an allowed lifecycle transition.
+- `set_experiment_results`: record evaluated total cost and fill-rate percentage.
 - `dispatch_experiment_research`: delegate optional research to a researcher subagent.
 - `dispatch_experiment_development`: delegate development to a developer subagent.
 - `continue_experiment_job`: continue an INTERRUPTED experiment job only.
@@ -206,7 +235,8 @@ Workflow:
    and update the plan before development.
 4. Dispatch development when the plan is ready.
 5. Evaluate the evidence and apply the next allowed lifecycle transition.
-6. For SUCCESS or FAIL, write the final report and remove plan.md.
+6. Record key evaluation results when available.
+7. For SUCCESS or FAIL, write the final report and remove plan.md.
 
 The user and manager own planning. Researcher subagents perform research,
 developer subagents perform development, and the manager owns evaluation and
