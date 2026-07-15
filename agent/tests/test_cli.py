@@ -12,9 +12,12 @@ from pathlib import Path
 import pytest
 from click.testing import CliRunner
 
-from inventory_lab_assistant import cli, config
+from inventory_lab_assistant import config
 from inventory_lab_assistant.assistant.checkpointer import CheckpointSession
-from inventory_lab_assistant.operations import DoctorReport, EndpointStatus, OperatorCheck, StatusReport
+from inventory_lab_assistant.cli import doctor, status
+from inventory_lab_assistant.cli import runtime as cli
+from inventory_lab_assistant.cli.doctor import DoctorReport, OperatorCheck
+from inventory_lab_assistant.cli.status import EndpointStatus, StatusReport
 
 
 class _FakeApplication:
@@ -172,7 +175,7 @@ def test_doctor_json_does_not_bootstrap_application(monkeypatch: pytest.MonkeyPa
         backends={},
         checks=[OperatorCheck("configuration.valid", "ok", "valid")],
     )
-    monkeypatch.setattr(cli, "build_doctor_report", lambda: report)
+    monkeypatch.setattr(doctor, "_build_doctor_report", lambda: report)
     monkeypatch.setattr(cli, "_application", lambda _ctx: pytest.fail("application bootstrapped"))
 
     result = CliRunner().invoke(cli.main, ["doctor", "--json"])
@@ -195,7 +198,7 @@ def test_doctor_exits_nonzero_for_errors(monkeypatch: pytest.MonkeyPatch) -> Non
         backends={},
         checks=[OperatorCheck("secret.OPENAI_API_KEY", "error", "missing")],
     )
-    monkeypatch.setattr(cli, "build_doctor_report", lambda: report)
+    monkeypatch.setattr(doctor, "_build_doctor_report", lambda: report)
 
     result = CliRunner().invoke(cli.main, ["doctor"])
 
@@ -208,7 +211,7 @@ def test_status_does_not_bootstrap_application(monkeypatch: pytest.MonkeyPatch) 
     health = EndpointStatus("http://localhost:8080/health", True, 200, "healthy", None)
     readiness = EndpointStatus("http://localhost:8080/ready", True, 200, "ready", None)
     report = StatusReport("http://localhost:8080/", health, readiness, "/logs")
-    monkeypatch.setattr(cli, "build_status_report", lambda: report)
+    monkeypatch.setattr(status, "_build_status_report", lambda: report)
     monkeypatch.setattr(cli, "_application", lambda _ctx: pytest.fail("application bootstrapped"))
 
     result = CliRunner().invoke(cli.main, ["status", "--json"])

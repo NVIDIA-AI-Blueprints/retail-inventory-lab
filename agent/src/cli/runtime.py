@@ -1,9 +1,8 @@
-"""Command-line entry point for Inventory Lab Assistant."""
+"""Runtime command routing for Inventory Lab Assistant."""
 
 from __future__ import annotations
 
 import asyncio
-import json
 import logging
 import os
 import signal
@@ -16,15 +15,16 @@ from typing import TYPE_CHECKING, TypeVar
 import click
 from dotenv import load_dotenv
 
-from . import config
-from .assistant.checkpointer import CheckpointSession, checkpoint_sessions, delete_checkpoint_session
-from .frontends.tui import run_chat
-from .logging import configure_logging, shutdown_logging
-from .operations import DoctorReport, StatusReport, build_doctor_report, build_status_report, initialize_assistant
-from .version import package_version
+from .. import config, package_version
+from ..assistant.checkpointer import CheckpointSession, checkpoint_sessions, delete_checkpoint_session
+from ..frontends.tui import run_chat
+from ..logging import configure_logging, shutdown_logging
+from .doctor import doctor_command
+from .initialize import init_command
+from .status import status_command
 
 if TYPE_CHECKING:
-    from .core import Application
+    from ..core import Application
 
 _T = TypeVar("_T")
 _LOGGER = logging.getLogger(__name__)
@@ -58,7 +58,7 @@ def _cli_context(ctx: click.Context) -> _CliContext:
 
 
 def _prepare_runtime(ctx: click.Context) -> config.AssistantConfig:
-    """Load runtime configuration and logging only for commands that need them."""
+    """Load runtime configuration and logging for runtime commands."""
     cli_context = _cli_context(ctx)
     load_dotenv(config.ENV_FILE)
     try:
@@ -75,12 +75,12 @@ def _prepare_runtime(ctx: click.Context) -> config.AssistantConfig:
 
 
 def _application(ctx: click.Context) -> Application:
-    """Bootstrap the shared application only when a runtime command needs it."""
+    """Bootstrap the shared application only when required."""
     cli_context = _cli_context(ctx)
     if cli_context.application is not None:
         return cli_context.application
     _prepare_runtime(ctx)
-    from .core import Application
+    from ..core import Application
 
     application = _run(Application.bootstrap())
     cli_context.application = application
@@ -97,42 +97,6 @@ def main(ctx: click.Context) -> None:
     if ctx.invoked_subcommand is None:
         _prepare_runtime(ctx)
         _run(run_chat())
-
-
-@main.command("init")
-def init_command() -> None:
-    """Create missing configuration and secret placeholders."""
-    for message in initialize_assistant():
-        click.echo(message)
-
-
-@main.command("doctor")
-@click.option("--json", "json_output", is_flag=True, help="Emit machine-readable JSON.")
-def doctor_command(json_output: bool) -> None:
-    """Check configuration and prerequisites without starting services."""
-    report = build_doctor_report()
-    if json_output:
-        click.echo(json.dumps(report.to_dict(), sort_keys=True))
-    else:
-        _print_doctor(report)
-    if report.has_errors:
-        raise click.exceptions.Exit(1)
-
-
-@main.command("status")
-@click.option("--json", "json_output", is_flag=True, help="Emit machine-readable JSON.")
-def status_command(json_output: bool) -> None:
-    """Inspect an existing assistant API without starting services."""
-    try:
-        report = build_status_report()
-    except (FileNotFoundError, ValueError) as exc:
-        raise click.ClickException(f"unable to load assistant configuration: {exc}") from exc
-    if json_output:
-        click.echo(json.dumps(report.to_dict(), sort_keys=True))
-    else:
-        _print_status(report)
-    if not report.healthy or not report.ready:
-        raise click.exceptions.Exit(1)
 
 
 @main.command("acp")
@@ -157,7 +121,7 @@ def exec_command(ctx: click.Context, prompt_parts: tuple[str, ...], command_thre
 
 
 def _exec_prompt(prompt_parts: tuple[str, ...]) -> str:
-    """Return prompt text from CLI arguments or piped stdin."""
+    """Return prompt text from arguments or piped standard input."""
     if prompt_parts:
         return " ".join(prompt_parts).strip()
     return sys.stdin.read().strip() if not sys.stdin.isatty() else ""
@@ -197,10 +161,6 @@ def session_open_command(ctx: click.Context, thread_id: str) -> None:
     _run(run_chat(thread_id=thread_id))
 
 
-session_group.add_command(session_list_command, "ls")
-session_group.add_command(session_remove_command, "rm")
-
-
 def _print_sessions(sessions: list[CheckpointSession]) -> None:
     """Print checkpointed chat sessions."""
     click.echo("thread_id                         checkpoints  first_request")
@@ -208,23 +168,8 @@ def _print_sessions(sessions: list[CheckpointSession]) -> None:
         click.echo(f"{session.thread_id:<32}  {session.checkpoint_count:>11}  {session.first_request}")
 
 
-def _print_doctor(report: DoctorReport) -> None:
-    """Print a concise human-readable doctor report."""
-    click.echo(f"Inventory Lab Assistant {report.version}")
-    click.echo(f"repository: {report.repository_root}")
-    for name, path in report.paths.items():
-        click.echo(f"{name}: {path}")
-    for check in report.checks:
-        click.echo(f"[{check.severity.upper()}] {check.name}: {check.message}")
-
-
-def _print_status(report: StatusReport) -> None:
-    """Print a concise human-readable API status."""
-    click.echo(f"dashboard: {report.dashboard_url}")
-    click.echo(f"health: {'healthy' if report.healthy else 'unhealthy'}")
-    click.echo(f"ready: {'yes' if report.ready else 'no'}")
-    click.echo(f"logs: {report.log_directory}")
-
-
-if __name__ == "__main__":
-    main()
+session_group.add_command(session_list_command, "ls")
+session_group.add_command(session_remove_command, "rm")
+main.add_command(init_command)
+main.add_command(doctor_command)
+main.add_command(status_command)

@@ -30,13 +30,13 @@ from acp.schema import (
 from deepagents_acp.server import AgentServerACP  # type: ignore[import-untyped]
 from langsmith import tracing_context
 
+from .. import package_version
 from ..assistant import AgentGraph
 from ..assistant.prompts import INTERRUPTED_JOBS_PROMPT_TEMPLATE, subagent_finished_prompt
 from ..subagents.events import JobEnd
 from ..subagents.middleware import assistant_thread_context
 from ..subagents.models import SubagentJob
 from ..utilities.eventbus import AssistantEvent, EventBus, RemoveListener
-from ..version import package_version
 
 if TYPE_CHECKING:
     from acp import Client

@@ -1,4 +1,4 @@
-"""Configuration initialization and read-only operator diagnostics."""
+"""Configuration and environment diagnostics for the assistant CLI."""
 
 from __future__ import annotations
 
@@ -10,36 +10,12 @@ import sys
 from dataclasses import asdict, dataclass
 from pathlib import Path
 from typing import Literal
-from urllib.error import HTTPError, URLError
 from urllib.parse import urlsplit, urlunsplit
-from urllib.request import urlopen
 
+import click
 from dotenv import load_dotenv
 
-from . import config
-from .version import package_version
-
-_HTTP_TIMEOUT_SECONDS = 2.0
-_INITIAL_CONFIG = """\
-model:
-  url: https://api.openai.com/v1
-  name: gpt-5
-  api_key_var: OPENAI_API_KEY
-agent: {}
-api:
-  host: 127.0.0.1
-  port: 8080
-subagents:
-  developer:
-    type: codex
-  researcher:
-    type: aiq
-    url: http://localhost:8000
-"""
-_INITIAL_ENV = """\
-# Add secret values yourself. Inventory Lab Assistant never writes or displays them.
-OPENAI_API_KEY=
-"""
+from .. import config, package_version
 
 Severity = Literal["ok", "warning", "error"]
 
@@ -75,72 +51,29 @@ class DoctorReport:
 
     def to_dict(self) -> dict[str, object]:
         """Return a stable JSON-safe representation."""
-        return {
-            **asdict(self),
-            "has_errors": self.has_errors,
-        }
+        return {**asdict(self), "has_errors": self.has_errors}
 
 
-@dataclass(frozen=True)
-class EndpointStatus:
-    """One assistant API endpoint result."""
-
-    url: str
-    reachable: bool
-    status_code: int | None
-    service_status: str | None
-    error: str | None
-
-
-@dataclass(frozen=True)
-class StatusReport:
-    """Read-only status for an existing assistant API process."""
-
-    dashboard_url: str
-    health: EndpointStatus
-    readiness: EndpointStatus
-    log_directory: str
-
-    @property
-    def healthy(self) -> bool:
-        """Return whether the health endpoint reports healthy."""
-        return self.health.status_code == 200 and self.health.service_status == "healthy"
-
-    @property
-    def ready(self) -> bool:
-        """Return whether the readiness endpoint reports ready."""
-        return self.readiness.status_code == 200 and self.readiness.service_status == "ready"
-
-    def to_dict(self) -> dict[str, object]:
-        """Return a stable JSON-safe representation."""
-        return {
-            **asdict(self),
-            "healthy": self.healthy,
-            "ready": self.ready,
-        }
-
-
-def initialize_assistant() -> list[str]:
-    """Create missing first-run configuration files without overwriting user data."""
-    messages: list[str] = []
-    config.AGENT_ROOT.mkdir(mode=0o700, parents=True, exist_ok=True)
-    if config.CONFIG_FILE.exists():
-        messages.append(f"Preserved existing configuration: {config.CONFIG_FILE}")
+@click.command("doctor")
+@click.option("--json", "json_output", is_flag=True, help="Emit machine-readable JSON.")
+def doctor_command(json_output: bool) -> None:
+    """Check configuration and prerequisites without starting services."""
+    report = _build_doctor_report()
+    if json_output:
+        click.echo(json.dumps(report.to_dict(), sort_keys=True))
     else:
-        _write_private_file(config.CONFIG_FILE, _INITIAL_CONFIG)
-        messages.append(f"Created configuration: {config.CONFIG_FILE}")
-    if config.ENV_FILE.exists():
-        messages.append(f"Preserved existing environment file: {config.ENV_FILE}")
-    else:
-        _write_private_file(config.ENV_FILE, _INITIAL_ENV)
-        messages.append(f"Created secret placeholders: {config.ENV_FILE}")
-    config.SKILLS.mkdir(mode=0o700, parents=True, exist_ok=True)
-    messages.append(f"Add secret values yourself in: {config.ENV_FILE}")
-    return messages
+        click.echo(f"Inventory Lab Assistant {report.version}")
+        click.echo(f"repository: {report.repository_root}")
+        for name, path in report.paths.items():
+            click.echo(f"{name}: {path}")
+        for check in report.checks:
+            click.echo(f"[{check.severity.upper()}] {check.name}: {check.message}")
+    if report.has_errors:
+        raise click.exceptions.Exit(1)
 
 
-def build_doctor_report() -> DoctorReport:
-    """Inspect configuration and runtime prerequisites without starting services."""
+def _build_doctor_report() -> DoctorReport:
+    """Inspect configuration and prerequisites without starting services."""
     checks: list[OperatorCheck] = []
     runtime_config: config.AssistantConfig | None = None
     if not config.CONFIG_FILE.exists():
@@ -162,15 +95,13 @@ def build_doctor_report() -> DoctorReport:
     if runtime_config is not None:
         for variable in _secret_variables(runtime_config):
             state: Severity = "ok" if os.environ.get(variable) else "error"
-            message = "set" if state == "ok" else "missing"
-            checks.append(OperatorCheck(f"secret.{variable}", state, message))
+            checks.append(OperatorCheck(f"secret.{variable}", state, "set" if state == "ok" else "missing"))
         for command in _backend_commands(runtime_config):
             executable = shutil.which(command)
             state = "ok" if executable else "error"
             checks.append(OperatorCheck(f"executable.{command}", state, executable or "not found on PATH"))
 
     checks.extend(_path_override_checks())
-
     for label, path in _writable_directories().items():
         checks.append(_writable_check(label, path))
     for label, path in {
@@ -210,30 +141,6 @@ def build_doctor_report() -> DoctorReport:
     )
 
 
-def build_status_report() -> StatusReport:
-    """Query health and readiness without starting assistant services."""
-    runtime_config = config.AssistantConfig.from_yaml_file(config.CONFIG_FILE)
-    host = runtime_config.api.host
-    browser_host = "127.0.0.1" if host in {"0.0.0.0", "::", "[::]"} else host
-    if ":" in browser_host and not browser_host.startswith("["):
-        browser_host = f"[{browser_host}]"
-    base_url = f"http://{browser_host}:{runtime_config.api.port}"
-    return StatusReport(
-        dashboard_url=f"{base_url}/",
-        health=_read_endpoint(f"{base_url}/health"),
-        readiness=_read_endpoint(f"{base_url}/ready"),
-        log_directory=str(config.LOG_DIR),
-    )
-
-
-def _write_private_file(path: Path, content: str) -> None:
-    """Create one user-only file without replacing an existing path."""
-    path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
-    with path.open("x", encoding="utf-8") as file:
-        file.write(content)
-    path.chmod(0o600)
-
-
 def _secret_variables(runtime_config: config.AssistantConfig) -> list[str]:
     """Return required secret variable names without reading their values."""
     variables: set[str] = set()
@@ -260,7 +167,7 @@ def _backend_commands(runtime_config: config.AssistantConfig) -> list[str]:
 
 
 def _backend_summaries(runtime_config: config.AssistantConfig | None) -> dict[str, str]:
-    """Return configured backend locations without credentials or secret values."""
+    """Return configured backend locations without credentials."""
     if runtime_config is None:
         return {}
     summaries: dict[str, str] = {}
@@ -289,7 +196,7 @@ def _safe_url(url: str) -> str:
 
 
 def _path_override_checks() -> list[OperatorCheck]:
-    """Warn when file or directory paths differ from their scoped defaults."""
+    """Warn when paths differ from their scoped defaults."""
     defaults = {
         config.CONFIG_FILE_ENV_VAR: (config.CONFIG_FILE, config.AGENT_ROOT / config.CONFIG_FILE_DEFAULT),
         config.ENV_FILE_ENV_VAR: (config.ENV_FILE, config.AGENT_ROOT / config.ENV_FILE_DEFAULT),
@@ -312,7 +219,7 @@ def _path_override_checks() -> list[OperatorCheck]:
 
 
 def _writable_directories() -> dict[str, Path]:
-    """Return directories that must be writable for normal operation."""
+    """Return directories required for normal operation."""
     return {
         "agent_root": config.AGENT_ROOT,
         "configuration_parent": config.CONFIG_FILE.parent,
@@ -333,39 +240,12 @@ def _writable_check(label: str, path: Path) -> OperatorCheck:
 
 
 def _permission_check(label: str, path: Path) -> OperatorCheck | None:
-    """Warn when a sensitive path is accessible by group or other users."""
+    """Warn when a sensitive path is accessible by other users."""
     if not path.exists():
         return None
-    unsafe_bits = stat.S_IRWXG | stat.S_IRWXO
-    safe = path.stat().st_mode & unsafe_bits == 0
+    safe = path.stat().st_mode & (stat.S_IRWXG | stat.S_IRWXO) == 0
     return OperatorCheck(
         f"permissions.{label}",
         "ok" if safe else "warning",
         f"{path} is private" if safe else f"{path} is accessible by group or other users",
-    )
-
-
-def _read_endpoint(url: str) -> EndpointStatus:
-    """Read one JSON status endpoint with a bounded timeout."""
-    try:
-        with urlopen(url, timeout=_HTTP_TIMEOUT_SECONDS) as response:
-            status_code = response.status
-            payload = response.read().decode("utf-8")
-    except HTTPError as exc:
-        status_code = exc.code
-        payload = exc.read().decode("utf-8", errors="replace")
-    except (TimeoutError, URLError, OSError) as exc:
-        return EndpointStatus(url, False, None, None, str(exc))
-
-    try:
-        decoded = json.loads(payload)
-    except json.JSONDecodeError:
-        return EndpointStatus(url, True, status_code, None, "Response was not valid JSON.")
-    service_status = decoded.get("status") if isinstance(decoded, dict) else None
-    return EndpointStatus(
-        url,
-        True,
-        status_code,
-        service_status if isinstance(service_status, str) else None,
-        None,
     )

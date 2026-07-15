@@ -41,8 +41,7 @@ from rich.live import Live
 from rich.markdown import Markdown
 from rich.panel import Panel
 
-from .. import config
-from ..version import package_version
+from .. import config, package_version
 
 if TYPE_CHECKING:
     from prompt_toolkit.key_binding import KeyPressEvent

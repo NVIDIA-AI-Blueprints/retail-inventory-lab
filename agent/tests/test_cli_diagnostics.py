@@ -1,4 +1,4 @@
-"""Tests for first-run and read-only operator diagnostics."""
+"""Verify CLI doctor and status diagnostics."""
 
 from __future__ import annotations
 
@@ -8,7 +8,8 @@ from urllib.error import URLError
 
 import pytest
 
-from inventory_lab_assistant import config, operations
+from inventory_lab_assistant import config
+from inventory_lab_assistant.cli import doctor, status
 
 
 class _FakeResponse:
@@ -81,9 +82,9 @@ subagents:
     config.ENV_FILE.write_text("TEST_OPERATOR_SECRET=very-secret-value\n", encoding="utf-8")
     config.ENV_FILE.chmod(0o600)
     monkeypatch.delenv("TEST_OPERATOR_SECRET", raising=False)
-    monkeypatch.setattr(operations.shutil, "which", lambda command: f"/bin/{command}")
+    monkeypatch.setattr(doctor.shutil, "which", lambda command: f"/bin/{command}")
 
-    report = operations.build_doctor_report()
+    report = doctor._build_doctor_report()
     serialized = json.dumps(report.to_dict())
 
     assert not report.has_errors
@@ -117,7 +118,7 @@ subagents:
         encoding="utf-8",
     )
 
-    report = operations.build_doctor_report()
+    report = doctor._build_doctor_report()
 
     assert report.backends["researcher"] == "aiq: https://example.test:8443/aiq"
 
@@ -127,7 +128,7 @@ def test_doctor_reports_invalid_configuration(monkeypatch: pytest.MonkeyPatch, t
     _configure_paths(monkeypatch, tmp_path)
     config.CONFIG_FILE.write_text("model: [\n", encoding="utf-8")
 
-    report = operations.build_doctor_report()
+    report = doctor._build_doctor_report()
 
     assert report.has_errors
     assert any(check.name == "configuration.valid" for check in report.checks)
@@ -156,11 +157,11 @@ subagents:
     )
 
     def fake_urlopen(url: str, timeout: float) -> _FakeResponse:
-        assert timeout == operations._HTTP_TIMEOUT_SECONDS
+        assert timeout == status._HTTP_TIMEOUT_SECONDS
         return _FakeResponse("ready" if url.endswith("/ready") else "healthy")
 
-    monkeypatch.setattr(operations, "urlopen", fake_urlopen)
-    report = operations.build_status_report()
+    monkeypatch.setattr(status, "urlopen", fake_urlopen)
+    report = status._build_status_report()
 
     assert report.dashboard_url == "http://127.0.0.1:9123/"
     assert report.healthy is True
@@ -196,8 +197,8 @@ subagents:
             return _FakeResponse("healthy")
         raise URLError("offline")
 
-    monkeypatch.setattr(operations, "urlopen", fake_urlopen)
-    report = operations.build_status_report()
+    monkeypatch.setattr(status, "urlopen", fake_urlopen)
+    report = status._build_status_report()
 
     assert report.healthy is True
     assert report.ready is False
@@ -206,9 +207,9 @@ subagents:
 
 def test_status_rejects_malformed_http_response(monkeypatch: pytest.MonkeyPatch) -> None:
     """Malformed endpoint bodies are reported without raising."""
-    monkeypatch.setattr(operations, "urlopen", lambda *_args, **_kwargs: _MalformedResponse("ignored"))
+    monkeypatch.setattr(status, "urlopen", lambda *_args, **_kwargs: _MalformedResponse("ignored"))
 
-    result = operations._read_endpoint("http://localhost/health")
+    result = status._read_endpoint("http://localhost/health")
 
     assert result.reachable is True
     assert result.service_status is None
