@@ -142,8 +142,8 @@ node/SKU breakdowns in detailed evaluation artifacts.
 Identify these now, but do not abstract them as part of the KPI change:
 
 1. **Bundled skills**
-   - `inventory-policy-discovery` is explicitly tied to Inventory Lab, TS1,
-     `(s, S)`, MLP + PPO, inventory KPIs, and repository layout.
+   - `inventory-policy-development` is explicitly tied to Inventory Lab policy
+     contracts, baseline comparison, inventory KPIs, and portable bundles.
    - `sequential-decision-analytics` is a reusable research capability but its
      default routing is inventory-policy oriented.
    - Bundled skills are always loaded from the package. A general assistant
