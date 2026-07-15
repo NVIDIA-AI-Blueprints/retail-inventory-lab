@@ -151,8 +151,9 @@ rotation for the shared user-level log files on macOS and Linux.
   settings.
 - Update `docs/scheduling_agent_runs.md` only where command behavior changes;
   do not add an internal scheduler.
-- Update `operate-inventory-lab-assistant` in both physical skill locations with
-  the new commands and log behavior.
+- Update the packaged `operate-inventory-lab-assistant` source, exposed at the
+  repository root through the `skills` symlink, with the new commands and log
+  behavior.
 - Keep source-checkout examples on `uv run --project ...` so the repository cwd
   continues to define project scope.
 
