@@ -14,7 +14,7 @@ from click.testing import CliRunner
 
 from inventory_lab_assistant import config
 from inventory_lab_assistant.assistant.checkpointer import CheckpointSession
-from inventory_lab_assistant.cli import doctor, status
+from inventory_lab_assistant.cli import context, doctor, session, status
 from inventory_lab_assistant.cli import runtime as cli
 from inventory_lab_assistant.cli.doctor import DoctorReport, OperatorCheck
 from inventory_lab_assistant.cli.status import EndpointStatus, StatusReport
@@ -42,9 +42,9 @@ class _FakeApplication:
 def fake_application(monkeypatch: pytest.MonkeyPatch) -> _FakeApplication:
     """Route runtime commands to a fake application."""
     application = _FakeApplication()
-    monkeypatch.setattr(cli, "_application", lambda _ctx: application)
-    monkeypatch.setattr(cli, "configure_logging", lambda _config: None)
-    monkeypatch.setattr(cli, "shutdown_logging", lambda: None)
+    monkeypatch.setattr(context.CliContext, "application", lambda _self, _ctx: application)
+    monkeypatch.setattr(context, "configure_logging", lambda _config: None)
+    monkeypatch.setattr(context, "shutdown_logging", lambda: None)
     return application
 
 
@@ -137,7 +137,7 @@ def test_main_configures_logging(monkeypatch: pytest.MonkeyPatch) -> None:
     async def fake_run_chat(thread_id: str | None = None) -> None:
         return None
 
-    monkeypatch.setattr(cli, "configure_logging", calls.append)
+    monkeypatch.setattr(context, "configure_logging", calls.append)
     monkeypatch.setattr(cli, "run_chat", fake_run_chat)
     result = CliRunner().invoke(cli.main, [])
 
@@ -154,11 +154,11 @@ def test_main_can_ignore_sigint_for_tui_child(monkeypatch: pytest.MonkeyPatch) -
 
     monkeypatch.setenv(config.IGNORE_SIGINT_ENV_VAR, "1")
     monkeypatch.setattr(cli, "run_chat", fake_run_chat)
-    monkeypatch.setattr(cli.signal, "signal", lambda number, handler: ignored_signals.append((number, handler)))
+    monkeypatch.setattr(context.signal, "signal", lambda number, handler: ignored_signals.append((number, handler)))
     result = CliRunner().invoke(cli.main, [])
 
     assert result.exit_code == 0, result.output
-    assert (cli.signal.SIGINT, cli.signal.SIG_IGN) in ignored_signals
+    assert (context.signal.SIGINT, context.signal.SIG_IGN) in ignored_signals
 
 
 def test_doctor_json_does_not_bootstrap_application(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -176,7 +176,7 @@ def test_doctor_json_does_not_bootstrap_application(monkeypatch: pytest.MonkeyPa
         checks=[OperatorCheck("configuration.valid", "ok", "valid")],
     )
     monkeypatch.setattr(doctor, "_build_doctor_report", lambda: report)
-    monkeypatch.setattr(cli, "_application", lambda _ctx: pytest.fail("application bootstrapped"))
+    monkeypatch.setattr(context.CliContext, "application", lambda _self, _ctx: pytest.fail("application bootstrapped"))
 
     result = CliRunner().invoke(cli.main, ["doctor", "--json"])
 
@@ -212,7 +212,7 @@ def test_status_does_not_bootstrap_application(monkeypatch: pytest.MonkeyPatch) 
     readiness = EndpointStatus("http://localhost:8080/ready", True, 200, "ready", None)
     report = StatusReport("http://localhost:8080/", health, readiness, "/logs")
     monkeypatch.setattr(status, "_build_status_report", lambda: report)
-    monkeypatch.setattr(cli, "_application", lambda _ctx: pytest.fail("application bootstrapped"))
+    monkeypatch.setattr(context.CliContext, "application", lambda _self, _ctx: pytest.fail("application bootstrapped"))
 
     result = CliRunner().invoke(cli.main, ["status", "--json"])
 
@@ -255,7 +255,7 @@ def test_session_open_accepts_positional_thread_id(monkeypatch: pytest.MonkeyPat
     async def fake_run_chat(thread_id: str | None = None) -> None:
         calls.append(thread_id)
 
-    monkeypatch.setattr(cli, "run_chat", fake_run_chat)
+    monkeypatch.setattr(session, "run_chat", fake_run_chat)
     result = CliRunner().invoke(cli.main, ["session", "open", "thread-1"])
 
     assert result.exit_code == 0, result.output
@@ -269,7 +269,7 @@ def test_session_list_prints_sessions(monkeypatch: pytest.MonkeyPatch, fake_appl
         assert checkpointer is fake_application.checkpointer
         return [CheckpointSession("thread-1", 2, "checkpoint-2", "hello")]
 
-    monkeypatch.setattr(cli, "checkpoint_sessions", fake_checkpoint_sessions)
+    monkeypatch.setattr(session, "checkpoint_sessions", fake_checkpoint_sessions)
     result = CliRunner().invoke(cli.main, ["session", "list"])
 
     assert result.exit_code == 0, result.output
@@ -287,7 +287,7 @@ def test_session_remove_alias_deletes_session(
         assert checkpointer is fake_application.checkpointer
         deleted.append(thread_id)
 
-    monkeypatch.setattr(cli, "delete_checkpoint_session", fake_delete)
+    monkeypatch.setattr(session, "delete_checkpoint_session", fake_delete)
     result = CliRunner().invoke(cli.main, ["session", "rm", "thread-1"])
 
     assert result.exit_code == 0, result.output
