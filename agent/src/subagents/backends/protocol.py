@@ -9,7 +9,7 @@ from typing import Literal, Protocol, TypeAlias
 
 from ..models import SubagentJob, SubagentJobStatus
 
-SubagentBackendType: TypeAlias = Literal["aiq", "acp"]
+SubagentBackendType: TypeAlias = Literal["aiq", "acp", "disabled"]
 SubagentRunState: TypeAlias = Literal["idle", "running", "closed", "unavailable"]
 SubagentTurnState: TypeAlias = Literal["completed", "cancelled", "failed"]
 

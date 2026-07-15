@@ -10,7 +10,7 @@ from langchain.tools import ToolRuntime
 from langchain_core.tools import BaseTool, tool
 from pydantic import BaseModel, Field
 
-from ..subagents import SubagentJob, SubagentThreadBusyError, assistant_launch_metadata
+from ..subagents import SubagentDisabledError, SubagentJob, SubagentThreadBusyError, assistant_launch_metadata
 from ..utilities.middleware import append_system_text, tool_response_json
 from .models import ExperimentKPIs, ExperimentStatus
 from .service import ALLOWED_TRANSITIONS, ExperimentService
@@ -86,7 +86,7 @@ class ExperimentMiddleware(AgentMiddleware):
         handler: Callable[[ModelRequest[Any]], Awaitable[ModelResponse[Any]]],
     ) -> ModelResponse[Any]:
         """Append experiment lifecycle guidance to each model request."""
-        system_message = append_system_text(request.system_message, _build_experiment_context())
+        system_message = append_system_text(request.system_message, _build_experiment_context(self._service))
         return await handler(request.override(system_message=system_message))
 
 
@@ -149,7 +149,10 @@ def _build_experiment_tools(service: ExperimentService) -> list[BaseTool]:
         prompt: str,
         runtime: ToolRuntime = _RUNTIME_NOT_PROVIDED,
     ) -> str:
-        """Dispatch a researcher job and link it to an experiment."""
+        """Request research or return configured disabled-stage guidance."""
+        disabled_message = service.disabled_subagent_message("researcher")
+        if disabled_message is not None:
+            return _disabled_stage_response("research", disabled_message)
         job = await service.dispatch_researcher(
             experiment_id,
             prompt,
@@ -183,6 +186,8 @@ def _build_experiment_tools(service: ExperimentService) -> list[BaseTool]:
             job = await service.continue_job(experiment_id, run_id, prompt)
         except SubagentThreadBusyError as exc:
             return _thread_busy_response(exc)
+        except SubagentDisabledError as exc:
+            return _disabled_stage_response("research", exc.message)
         except ValueError as exc:
             return _continuation_error_response(exc, experiment_id=experiment_id, run_id=run_id)
         return _dispatch_response(service, experiment_id, job, "Continuation")
@@ -200,11 +205,25 @@ def _build_experiment_tools(service: ExperimentService) -> list[BaseTool]:
     ]
 
 
-def _build_experiment_context() -> str:
+def _build_experiment_context(service: ExperimentService) -> str:
     """Build manager guidance from the service-owned lifecycle rules."""
     statuses = "\n".join(f"- {status.value}: {status.description}" for status in ExperimentStatus)
     transitions = "\n".join(
         _format_transition(source, targets) for source, targets in ALLOWED_TRANSITIONS.items()
+    )
+    disabled_research = service.disabled_subagent_message("researcher")
+    research_guidance = (
+        f"Research is disabled: {disabled_research}"
+        if disabled_research is not None
+        else (
+            "Research is optional. When needed, dispatch research, save useful results, "
+            "and update the plan before development."
+        )
+    )
+    research_ownership = (
+        "The manager continues without a researcher when research is disabled."
+        if disabled_research is not None
+        else "Researcher subagents perform research."
     )
     return f"""Experiment management:
 Use these tools as the only interface for experiment workflow and state:
@@ -215,7 +234,7 @@ Use these tools as the only interface for experiment workflow and state:
 - `set_experiment_status`: apply an allowed lifecycle transition.
 - `finalize_experiment`: atomically write the final report, promote evaluation KPIs,
   remove the plan, and apply SUCCESS or FAIL.
-- `dispatch_experiment_research`: delegate optional research to a researcher subagent.
+- `dispatch_experiment_research`: delegate optional research, or return guidance when research is disabled.
 - `dispatch_experiment_development`: delegate development to a developer subagent.
 - `continue_experiment_job`: continue an INTERRUPTED experiment job only.
 
@@ -229,8 +248,7 @@ Workflow:
 1. Inspect existing work before creating an experiment.
 2. After creation, write the returned plan path with the goal, constraints,
    approach, evaluation criteria, expected artifacts, and open questions.
-3. Research is optional. When needed, dispatch research, save useful results,
-   and update the plan before development.
+3. {research_guidance}
 4. Dispatch development when the plan is ready.
 5. Evaluate the evidence and apply the next allowed lifecycle transition.
 6. During evaluation, select the authoritative job results and verify they use
@@ -239,9 +257,8 @@ Workflow:
    available KPIs. SUCCESS requires all five KPIs; FAIL may preserve partial or
    missing evaluation results.
 
-The user and manager own planning. Researcher subagents perform research,
-developer subagents perform development, and the manager owns evaluation and
-final reporting.
+The user and manager own planning. {research_ownership} Developer subagents
+perform development, and the manager owns evaluation and final reporting.
 
 Leave PENDING or RUNNING jobs alone. Inspect DONE results with
 `get_experiment_activity`. Continue only INTERRUPTED jobs. For FAIL or CANCELLED,
@@ -278,6 +295,18 @@ def _thread_busy_response(exc: SubagentThreadBusyError) -> str:
             "thread_id": exc.thread_id,
             "active_run_ids": list(exc.active_run_ids),
             "suggested_action": "Use stop_subagent to cancel the current work, then retry.",
+        }
+    )
+
+
+def _disabled_stage_response(stage: str, message: str) -> str:
+    """Return a manager-facing result for an intentionally disabled stage."""
+    return tool_response_json(
+        {
+            "scheduled": False,
+            "disabled": True,
+            "stage": stage,
+            "message": message,
         }
     )
 

@@ -85,6 +85,10 @@ def _build_doctor_report() -> DoctorReport:
             checks.append(OperatorCheck("configuration.valid", "error", str(exc)))
         else:
             checks.append(OperatorCheck("configuration.valid", "ok", "Configuration is valid."))
+            checks.extend(
+                OperatorCheck(f"subagent.{name}", "ok", f"Intentionally disabled: {message}")
+                for name, message in runtime_config.subagents.disabled_subagents().items()
+            )
 
     if config.ENV_FILE.exists():
         checks.append(OperatorCheck("environment.file", "ok", f"Using {config.ENV_FILE}"))
@@ -176,6 +180,9 @@ def _backend_summaries(runtime_config: config.AssistantConfig | None) -> dict[st
             summaries[name] = f"{backend.type}: {_safe_url(backend.url)}"
         elif isinstance(backend, config.ACPBaseSubagentConfig):
             summaries[name] = f"{backend.type}: {backend.command}"
+    summaries.update(
+        {name: f"disabled: {message}" for name, message in runtime_config.subagents.disabled_subagents().items()}
+    )
     return summaries
 
 

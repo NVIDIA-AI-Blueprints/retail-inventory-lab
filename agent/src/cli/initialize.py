@@ -21,8 +21,7 @@ subagents:
   developer:
     type: codex
   researcher:
-    type: aiq
-    url: http://localhost:8000
+    type: disabled
 """
 _INITIAL_ENV = """\
 # Add secret values yourself. Inventory Lab Assistant never writes or displays them.

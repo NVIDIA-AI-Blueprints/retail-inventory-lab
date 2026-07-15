@@ -107,7 +107,10 @@ def test_init_creates_private_files_and_preserves_them(tmp_path: Path) -> None:
     assert env_path.is_file()
     assert stat.S_IMODE(config_path.stat().st_mode) == 0o600
     assert stat.S_IMODE(env_path.stat().st_mode) == 0o600
-    assert config.AssistantConfig.from_yaml_file(config_path)
+    assistant_config = config.AssistantConfig.from_yaml_file(config_path)
+    assert assistant_config.subagents.disabled_subagents() == {
+        "researcher": "Research is disabled; continue without this step."
+    }
     env_path.write_text("OPENAI_API_KEY=user-value\n", encoding="utf-8")
 
     second = subprocess.run(command, capture_output=True, check=False, env=env, text=True)

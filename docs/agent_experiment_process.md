@@ -2,9 +2,9 @@
 
 The inventory-lab assistant runs policy discovery experiments as stateful records.
 Each experiment moves through a small lifecycle coordinated by the manager
-agent. The manager works with the user during drafting, dispatches researcher
-and developer subagents, reviews their outputs, and decides when to continue,
-redirect, succeed, or fail.
+agent. The manager works with the user during drafting, optionally dispatches a
+researcher, dispatches developer subagents, reviews their outputs, and decides
+when to continue, redirect, succeed, or fail.
 
 The experiment service enforces these transitions and persists lifecycle,
 lineage, and artifact paths.
@@ -72,7 +72,8 @@ The manager uses only the experiment tools for experiment workflow and state:
 - `set_experiment_status`: apply a valid lifecycle transition.
 - `finalize_experiment`: write the report, promote evaluation KPIs, remove the
   plan, and apply `SUCCESS` or `FAIL` in one service operation.
-- `dispatch_experiment_research`: delegate `RESEARCH` to a researcher subagent.
+- `dispatch_experiment_research`: delegate `RESEARCH` to a researcher subagent,
+  or return continuation guidance when research is disabled.
 - `dispatch_experiment_development`: delegate `DEVELOP` to a developer subagent.
 - `continue_experiment_job`: continue an `INTERRUPTED` experiment job only.
 
@@ -90,6 +91,12 @@ proposed approach, evaluation criteria, expected artifacts, and any open
 questions. When the draft is ready, the manager either dispatches researcher
 subagents or proceeds directly to development when research is unnecessary. A
 draft should not claim implementation or evaluation progress.
+
+The researcher defaults to `type: disabled`. In that mode, research dispatch
+returns a structured disabled result, creates no job, and leaves the experiment
+in its current lifecycle state. The manager follows the returned guidance and
+continues without research. Configure an active researcher backend to enable
+the `RESEARCH` stage.
 
 `RESEARCH` gathers information needed to make the next plan credible. The
 manager delegates this stage with `dispatch_experiment_research`.

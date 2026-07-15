@@ -18,6 +18,7 @@ from inventory_lab_assistant.config import (
     AssistantConfigError,
     ClaudeCodeSubagentConfig,
     CodexSubagentConfig,
+    DisabledSubagentConfig,
     LoggingConfig,
     ModelConfig,
     SubagentsConfig,
@@ -134,6 +135,36 @@ def test_subagents_config_defaults_max_concurrent() -> None:
         "developer": config.developer,
         "researcher": config.researcher,
     }
+
+
+def test_subagents_config_defaults_researcher_to_disabled() -> None:
+    """Research is opt-in while the developer backend remains required."""
+    config = SubagentsConfig(developer=ACPSubagentConfig(type="acp", command="npx"))
+
+    assert isinstance(config.researcher, DisabledSubagentConfig)
+    assert config.backend_configs() == {"developer": config.developer}
+    assert config.backend_descriptions() == {"developer": config.developer_description}
+    assert config.disabled_subagents() == {
+        "researcher": "Research is disabled; continue without this step."
+    }
+
+
+def test_subagents_config_accepts_custom_disabled_research_guidance() -> None:
+    """A disabled researcher can provide manager-facing continuation guidance."""
+    config = SubagentsConfig.model_validate(
+        {
+            "developer": {"type": "codex"},
+            "researcher": {"type": "disabled", "message": "Skip external research."},
+        }
+    )
+
+    assert config.disabled_subagents() == {"researcher": "Skip external research."}
+
+
+def test_subagents_config_rejects_disabled_developer() -> None:
+    """The developer role cannot use the disabled backend marker."""
+    with pytest.raises(ValidationError, match="developer"):
+        SubagentsConfig.model_validate({"developer": {"type": "disabled"}})
 
 
 def test_codex_subagent_config_provides_acp_defaults() -> None:
@@ -282,7 +313,7 @@ def test_summarization_config_accepts_model_override() -> None:
 
 
 def test_assistant_config_requires_subagents() -> None:
-    """AssistantConfig requires both configured assistant subagents."""
+    """AssistantConfig requires the subagent section and developer backend."""
     with pytest.raises(ValidationError, match="subagents"):
         AssistantConfig(model=ModelConfig(url="http://localhost:11434/v1", name="test-model"))
 

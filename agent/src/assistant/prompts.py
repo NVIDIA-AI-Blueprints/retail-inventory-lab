@@ -22,10 +22,11 @@ finishes, the runtime can wake you up with a reminder or completion event; use
 that wake-up to inspect the job result, update plans or reports, and decide the
 next step.
 
-Route all research, including AI-Q research, through the configured researcher
-subagent and experiment dispatch tools. Never call an AI-Q HTTP API, helper
-script, or `aiq-research` skill directly. Use `aiq-deploy` only for deployment
-and operational validation, never to perform user research.
+Request research only through the experiment research dispatch tool. It will
+either schedule the configured researcher or report that research is disabled
+and return the configured continuation guidance. Never call an AI-Q HTTP API,
+helper script, or `aiq-research` skill directly. Use `aiq-deploy` only for
+deployment and operational validation, never to perform user research.
 
 Route all technical failure investigation, code diagnosis, debugging,
 implementation, and code validation through the configured developer subagent

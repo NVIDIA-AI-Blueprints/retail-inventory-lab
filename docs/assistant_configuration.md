@@ -41,8 +41,7 @@ subagents:
     type: codex
     model: gpt-5.4
   researcher:
-    type: aiq
-    url: http://localhost:8000
+    type: disabled
 ```
 
 ## Field Reference
@@ -60,8 +59,11 @@ subagents:
   checks, and SSE event stream.
 - `logging` (optional): `max_bytes` defaults to 10 MiB per active file and
   `backup_count` defaults to `5`. Rotation uses a process-safe file lock.
-- `subagents` (required): `developer` and `researcher` are required;
-  `max_concurrent` defaults to `4`; both descriptions are optional.
+- `subagents` (required): `developer` is required; `researcher` defaults to
+  `type: disabled`; `max_concurrent` defaults to `4`; both descriptions are
+  optional.
+- A disabled researcher accepts an optional `message`. Research dispatch then
+  returns that guidance without creating a job or changing experiment status.
 - An `aiq` subagent requires `type: aiq` and `url`.
 - A custom ACP subagent requires `type: acp` and `command`. Optional fields are
   `args: []`, `env: []`, `model: null`, `model_config_id: model`, and
@@ -69,6 +71,14 @@ subagents:
 - A `codex` or `claude-code` subagent may set only `type` and optional `model`.
   Their command, arguments, environment, model option ID, and resumability are
   fixed by the assistant.
+
+To enable AIQ research, replace the disabled researcher with:
+
+```yaml
+researcher:
+  type: aiq
+  url: http://localhost:8000
+```
 
 ## Paths
 

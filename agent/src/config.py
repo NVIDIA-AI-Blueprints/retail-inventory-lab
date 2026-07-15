@@ -118,6 +118,22 @@ class AIQSubagentConfig(SubagentConfigBase):
     )
 
 
+class DisabledSubagentConfig(BaseModel):
+    """Configuration for an intentionally disabled subagent role."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    type: Literal["disabled"] = Field(
+        default="disabled",
+        description="Mark the researcher role as intentionally disabled.",
+    )
+    message: str = Field(
+        default="Research is disabled; continue without this step.",
+        min_length=1,
+        description="Manager-facing guidance returned when research is requested.",
+    )
+
+
 class ACPBaseSubagentConfig(SubagentConfigBase):
     """Shared configuration for ACP-backed managed subagents."""
 
@@ -258,6 +274,14 @@ SubagentConfig: TypeAlias = Annotated[
     AIQSubagentConfig | ACPSubagentConfig | CodexSubagentConfig | ClaudeCodeSubagentConfig,
     Field(discriminator="type"),
 ]
+ResearcherSubagentConfig: TypeAlias = Annotated[
+    AIQSubagentConfig
+    | ACPSubagentConfig
+    | CodexSubagentConfig
+    | ClaudeCodeSubagentConfig
+    | DisabledSubagentConfig,
+    Field(discriminator="type"),
+]
 
 
 class SubagentsConfig(BaseModel):
@@ -284,23 +308,30 @@ class SubagentsConfig(BaseModel):
     developer: SubagentConfig = Field(
         description="Backend configuration for the developer subagent.",
     )
-    researcher: SubagentConfig = Field(
-        description="Backend configuration for the researcher subagent.",
+    researcher: ResearcherSubagentConfig = Field(
+        default_factory=DisabledSubagentConfig,
+        description="Backend configuration for the researcher subagent, or an explicit disabled marker.",
     )
 
     def backend_configs(self) -> dict[str, SubagentConfig]:
         """Return backend configs keyed by stable subagent name."""
-        return {
-            "developer": self.developer,
-            "researcher": self.researcher,
-        }
+        configs: dict[str, SubagentConfig] = {"developer": self.developer}
+        if not isinstance(self.researcher, DisabledSubagentConfig):
+            configs["researcher"] = self.researcher
+        return configs
 
     def backend_descriptions(self) -> dict[str, str]:
         """Return backend descriptions keyed by stable subagent name."""
-        return {
-            "developer": self.developer_description,
-            "researcher": self.researcher_description,
-        }
+        descriptions = {"developer": self.developer_description}
+        if not isinstance(self.researcher, DisabledSubagentConfig):
+            descriptions["researcher"] = self.researcher_description
+        return descriptions
+
+    def disabled_subagents(self) -> dict[str, str]:
+        """Return intentionally disabled role names and manager guidance."""
+        if isinstance(self.researcher, DisabledSubagentConfig):
+            return {"researcher": self.researcher.message}
+        return {}
 
 
 class SummarizationConfig(BaseModel):

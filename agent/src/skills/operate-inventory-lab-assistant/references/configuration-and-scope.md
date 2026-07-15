@@ -45,6 +45,11 @@ normal products of process-safe rotation.
 
 Use user scope only when the behavior should follow the user across projects.
 
+The developer subagent is required. The researcher defaults to
+`type: disabled`; its optional `message` tells the manager how to continue when
+research is requested. Enabling research requires configuring an active
+backend, such as AIQ, in the active `AGENT_CONFIG` file.
+
 ## Project-Scoped Files
 
 The nearest Git root containing the process working directory determines the

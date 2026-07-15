@@ -134,6 +134,40 @@ def test_doctor_reports_invalid_configuration(monkeypatch: pytest.MonkeyPatch, t
     assert any(check.name == "configuration.valid" for check in report.checks)
 
 
+def test_doctor_reports_disabled_researcher_as_intentional(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> None:
+    """Doctor distinguishes an optional disabled researcher from a failure."""
+    _configure_paths(monkeypatch, tmp_path)
+    config.CONFIG_FILE.write_text(
+        """
+model:
+  url: https://example.test/v1
+  name: model
+agent: {}
+subagents:
+  developer:
+    type: codex
+  researcher:
+    type: disabled
+    message: Skip external research.
+""".lstrip(),
+        encoding="utf-8",
+    )
+    monkeypatch.setattr(doctor.shutil, "which", lambda command: f"/bin/{command}")
+
+    report = doctor._build_doctor_report()
+
+    assert report.backends["researcher"] == "disabled: Skip external research."
+    assert any(
+        check.name == "subagent.researcher"
+        and check.severity == "ok"
+        and check.message == "Intentionally disabled: Skip external research."
+        for check in report.checks
+    )
+
+
 def test_status_uses_localhost_for_wildcard_bind(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
     """Browser and status URLs never use a wildcard bind address."""
     _configure_paths(monkeypatch, tmp_path)

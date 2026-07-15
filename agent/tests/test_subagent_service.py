@@ -12,6 +12,7 @@ import pytest
 from eventbus_test_utils import wait_for_callbacks
 from inventory_lab_assistant.config import ACPSubagentConfig, AIQSubagentConfig, SubagentsConfig
 from inventory_lab_assistant.subagents import (
+    SubagentDisabledError,
     SubagentJob,
     SubagentJobStatus,
     SubagentService,
@@ -1021,6 +1022,35 @@ def test_subagent_service_from_config_uses_default_store() -> None:
             "description": "AIQ-backed research agent for gathering external context and producing research reports.",
         },
     ]
+
+
+def test_subagent_service_exposes_disabled_researcher_without_dispatching(tmp_path: Path) -> None:
+    """A disabled researcher is visible but cannot create a job."""
+
+    async def run_test() -> None:
+        service = SubagentService.from_config(
+            SubagentsConfig(developer=ACPSubagentConfig(type="acp", command="npx")),
+            registry_path=tmp_path / "jobs",
+        )
+
+        assert service.list_subagents()[1] == {
+            "name": "researcher",
+            "type": "disabled",
+            "resumable": False,
+            "description": "Research is disabled; continue without this step.",
+        }
+        assert service.subagent_status("researcher") == SubagentStatus(
+            name="researcher",
+            type="disabled",
+            state="unavailable",
+            detail="Research is disabled; continue without this step.",
+        )
+        with pytest.raises(SubagentDisabledError, match="continue without this step"):
+            await service.dispatch("researcher", "Research inventory policies.")
+        assert service.list_jobs() == []
+        await service.close()
+
+    asyncio.run(run_test())
 
 
 def test_subagent_service_from_config_uses_configured_descriptions(tmp_path: Path) -> None:
