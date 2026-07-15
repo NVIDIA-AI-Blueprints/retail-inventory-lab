@@ -127,16 +127,16 @@ The installer installs `uv` when needed, runs `uv tool install` against the
 Compose is unavailable. Docker Compose is optional for the assistant itself but
 required to enable AI-Q.
 
-Create the initial configuration and secret placeholders:
+Create or edit the default configuration with validation:
 
 ```bash
-inventory-lab-assistant init
+inventory-lab-assistant edit config
 ```
 
-Enter the required secret values yourself, then verify readiness:
+Create or edit the secret placeholders, then verify readiness:
 
 ```bash
-inventory-lab-assistant edit-secrets
+inventory-lab-assistant edit secrets
 inventory-lab-assistant doctor
 ```
 

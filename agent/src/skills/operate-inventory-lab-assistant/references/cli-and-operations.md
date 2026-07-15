@@ -25,8 +25,8 @@ Only runtime and session commands require valid configuration.
 | Command | Behavior |
 | --- | --- |
 | `inventory-lab-assistant` | Open the interactive terminal chat. Use `/exit` or `/quit` to leave. |
-| `inventory-lab-assistant init` | Create missing configuration and empty secret placeholders without overwriting files. |
-| `inventory-lab-assistant edit-secrets` | Open the active `.env` in `$EDITOR`, defaulting to `vim`. |
+| `inventory-lab-assistant edit config` | Create the default configuration when missing, then edit and validate a private draft. |
+| `inventory-lab-assistant edit secrets` | Create default secret placeholders when missing, then edit and validate a private dotenv draft. |
 | `inventory-lab-assistant doctor [--json]` | Check paths, configuration, secret presence, permissions, backends, and executables without starting services. |
 | `inventory-lab-assistant status [--json]` | Query an already-running API and report health, readiness, Dashboard URL, and logs. |
 | `inventory-lab-assistant --version` | Print the installed package version. |
@@ -45,16 +45,27 @@ printf '%s\n' 'Summarize experiments needing attention.' | \
   inventory-lab-assistant exec
 ```
 
-`edit-secrets` opens the path selected by `AGENT_ENV_FILE`, or the default
-`~/.inventory-lab-assistant/.env`. Run `init` first. The command honors editor
-arguments such as `EDITOR="code --wait"` and never reads or prints secret
-values.
+`edit secrets` creates the default path selected by `AGENT_ENV_FILE`, or
+`~/.inventory-lab-assistant/.env`, when missing, then copies it into a private
+`/tmp` draft. It checks dotenv syntax, `KEY=VALUE` assignments, and duplicate
+keys. Failures are inserted as comment headers before the editor reopens;
+messages include key names and line numbers but never values. Empty values and
+unknown keys remain valid. The active file is atomically replaced only after
+validation. The command honors editor arguments such as
+`EDITOR="code --wait"`.
+
+`edit config` creates the default file when the path selected by `AGENT_CONFIG`
+is missing, copies it into a private draft under `/tmp`, opens it with
+`$EDITOR`, and validates both YAML syntax and the complete assistant schema.
+Validation failures are inserted as comment headers before the editor reopens.
+The active configuration is unchanged until a valid draft is atomically saved.
+Exit the editor with a non-zero status to cancel.
 
 Use `acp` through an ACP client; it speaks a protocol over stdin/stdout and is
 not an interactive shell command. A running interactive, ACP, or `exec` process
 starts the assistant services, including the configured HTTP API. The API exists
-only for that process's lifetime. `init`, `edit-secrets`, `doctor`, `status`,
-`--help`, and `--version` do not start application services.
+only for that process's lifetime. `edit`, `doctor`, `status`, `--help`, and
+`--version` do not start application services.
 
 ## Dashboard and Health
 

@@ -62,14 +62,66 @@ def doctor_command(json_output: bool) -> None:
     if json_output:
         click.echo(json.dumps(report.to_dict(), sort_keys=True))
     else:
-        click.echo(f"Inventory Lab Assistant {report.version}")
-        click.echo(f"repository: {report.repository_root}")
-        for name, path in report.paths.items():
-            click.echo(f"{name}: {path}")
-        for check in report.checks:
-            click.echo(f"[{check.severity.upper()}] {check.name}: {check.message}")
+        _render_doctor_report(report)
     if report.has_errors:
         raise click.exceptions.Exit(1)
+
+
+def _render_doctor_report(report: DoctorReport) -> None:
+    """Render a concise diagnostic report for a person."""
+    errors = [check for check in report.checks if check.severity == "error"]
+    warnings = [check for check in report.checks if check.severity == "warning"]
+    passed = sum(check.severity == "ok" for check in report.checks)
+
+    click.secho(f"Inventory Lab Assistant {report.version}", bold=True)
+    if errors:
+        click.secho(f"✗ Not ready — {_count(len(errors), 'error')}", fg="red", bold=True)
+    elif warnings:
+        click.secho(f"▲ Ready with {_count(len(warnings), 'warning')}", fg="yellow", bold=True)
+    else:
+        click.secho("✓ Ready", fg="green", bold=True)
+
+    click.echo()
+    click.secho("Installation", bold=True)
+    _echo_field("Repository", report.repository_root)
+    _echo_field("Config", report.paths.get("configuration", "Not configured"))
+    _echo_field("Secrets", report.paths.get("environment", "Not configured"))
+    _echo_field("Logs", report.paths.get("logs", "Not configured"))
+
+    if report.backends:
+        click.echo()
+        click.secho("Subagents", bold=True)
+        width = max(len(name) for name in report.backends)
+        for name, backend in report.backends.items():
+            click.echo(f"  {name:<{width}}  {backend}")
+
+    if errors:
+        _echo_issues("Errors", errors, "red")
+    if warnings:
+        _echo_issues("Warnings", warnings, "yellow")
+
+    click.echo()
+    click.echo(f"{_count(passed, 'check')} passed")
+
+
+def _echo_field(label: str, value: str) -> None:
+    """Render one aligned human-readable field."""
+    click.echo(f"  {label:<10} {value}")
+
+
+def _echo_issues(heading: str, checks: list[OperatorCheck], color: Literal["red", "yellow"]) -> None:
+    """Render actionable diagnostic checks."""
+    click.echo()
+    click.secho(heading, fg=color, bold=True)
+    for check in checks:
+        click.secho(f"  {check.name}", fg=color)
+        click.echo(f"    {check.message}")
+
+
+def _count(count: int, singular: str) -> str:
+    """Return a count with a correctly pluralized label."""
+    suffix = "" if count == 1 else "s"
+    return f"{count} {singular}{suffix}"
 
 
 def _build_doctor_report() -> DoctorReport:
@@ -146,16 +198,13 @@ def _build_doctor_report() -> DoctorReport:
 
 
 def _secret_variables(runtime_config: config.AssistantConfig) -> list[str]:
-    """Return required secret variable names without reading their values."""
+    """Return required model secret variable names without reading their values."""
     variables: set[str] = set()
     if runtime_config.model.api_key_var:
         variables.add(runtime_config.model.api_key_var)
     summarization_model = runtime_config.agent.summarization.model
     if summarization_model is not None and summarization_model.api_key_var:
         variables.add(summarization_model.api_key_var)
-    for backend in runtime_config.subagents.backend_configs().values():
-        if isinstance(backend, config.ACPBaseSubagentConfig):
-            variables.update(backend.env)
     return sorted(variables)
 
 

@@ -106,17 +106,24 @@ do not also rotate these files with `logrotate`.
 
 ## First Run and Diagnostics
 
-`inventory-lab-assistant init` creates a minimal valid `config.yaml` and a
-private `.env` containing comments and empty secret placeholders. It never
-overwrites existing files or writes secret values. Run
-`inventory-lab-assistant edit-secrets` to open the active `.env` with `$EDITOR`,
-defaulting to `vim`. After entering secrets yourself, run
+`inventory-lab-assistant edit config` creates the default private `config.yaml`
+when missing, then edits it safely. It opens a private `/tmp` draft with
+`$EDITOR`, inserts schema or YAML failures as comment headers and reopens the
+editor, then atomically replaces the active file only after validation
+succeeds.
+
+`inventory-lab-assistant edit secrets` similarly creates a private `.env` with
+empty secret placeholders when missing, then edits a private `/tmp` draft with
+`$EDITOR`, defaulting to `vim`. It reopens malformed dotenv files with safe
+comment errors and atomically saves only valid syntax. Empty values and unknown
+keys are allowed. Neither command overwrites an existing file with defaults or
+writes secret values. After entering secrets yourself, run
 `inventory-lab-assistant doctor`; use `--json` for automation.
 
 `inventory-lab-assistant status` reads the configured API address and queries
 an already-running `/health` and `/ready` endpoint without starting services.
 It prints the Dashboard and log locations; `--json` emits structured output.
-`--help`, `--version`, `init`, `doctor`, and `status` never bootstrap the
+`--help`, `--version`, `edit`, `doctor`, and `status` never bootstrap the
 manager, API, experiment service, or subagent service.
 
 One assistant process owns one repository. The repository root is the nearest

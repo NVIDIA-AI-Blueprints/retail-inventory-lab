@@ -47,21 +47,30 @@ Use `REQUIRE_AUTH=false` only for a local, single-user service bound to loopback
 
 Start from the workflow config shipped by the pinned AI-Q release. Preserve its current schema, data-source registry, tools, and database behavior.
 
-The Inventory Lab profile may parameterize these model roles independently:
+Prefer OpenRouter at `https://openrouter.ai/api/v1`. Use these defaults while
+allowing each role to be overridden independently:
 
-| Role | Model | Base URL | API key |
-| --- | --- | --- | --- |
-| Intent | `AIQ_INTENT_LLM_MODEL` | `AIQ_INTENT_LLM_BASE_URL` | `AIQ_INTENT_LLM_API_KEY` |
-| Research | `AIQ_RESEARCH_LLM_MODEL` | `AIQ_RESEARCH_LLM_BASE_URL` | `AIQ_RESEARCH_LLM_API_KEY` |
-| Deep research | `AIQ_DEEP_LLM_MODEL` | `AIQ_DEEP_LLM_BASE_URL` | `AIQ_DEEP_LLM_API_KEY` |
-| Summary | `AIQ_SUMMARY_LLM_MODEL` | `AIQ_SUMMARY_LLM_BASE_URL` | `AIQ_SUMMARY_LLM_API_KEY` |
+| Role | Default model | Override |
+| --- | --- | --- |
+| Intent | `nvidia/nemotron-3-nano-30b-a3b:free` | `AIQ_INTENT_LLM_MODEL` |
+| Research | `nvidia/nemotron-3-nano-30b-a3b:free` | `AIQ_RESEARCH_LLM_MODEL` |
+| Deep research | `nvidia/nemotron-3-super-120b-a12b:free` | `AIQ_DEEP_LLM_MODEL` |
+| Summary | `nvidia/nemotron-3-nano-30b-a3b:free` | `AIQ_SUMMARY_LLM_MODEL` |
 
-Allow a common model base URL and key as fallbacks, but prefer upstream-standard environment names when they are sufficient. Pass search-provider variables only when the selected workflow uses them.
+Use `AIQ_LLM_BASE_URL` and `AIQ_LLM_API_KEY` for common overrides. Preserve the
+role-specific base URL and API-key overrides already exposed by the profile.
+Pass search-provider variables only when the selected workflow uses them.
 
 Keep custom configuration as a small, reviewable delta from the pinned upstream file. When upstream supports a required option directly, delete the local customization.
 
 ## Handle secrets safely
 
+- Reuse `OPENROUTER_API_KEY` inherited from Inventory Lab Assistant as the
+  default AI-Q model credential. Never print, copy, or rewrite its value.
+- If `OPENROUTER_API_KEY` is missing or empty, stop before deployment and tell
+  the user to run `inventory-lab-assistant edit secrets` in a terminal. Tell
+  them to restart the assistant afterward so the running process inherits the
+  new value, then resume deployment.
 - Create an ignored `.env` from upstream's example without overwriting an existing file.
 - Check only whether secrets are present; never print their values.
 - Ask the user to edit the secret file outside chat when credentials are missing.

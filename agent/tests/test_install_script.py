@@ -69,7 +69,7 @@ def test_installs_tool_and_warns_when_compose_is_unavailable(tmp_path: Path) -> 
     assert result.returncode == 0, result.stderr
     assert "tool install --force inventory-lab-assistant==1.2.3" in uv_calls.read_text(encoding="utf-8")
     assert "WARNING: Docker Compose was not detected; it is required to enable AI-Q" in result.stderr
-    assert "next: inventory-lab-assistant init" in result.stdout
+    assert "next: inventory-lab-assistant edit config" in result.stdout
 
 
 def test_defaults_to_the_github_agent_package(tmp_path: Path) -> None:

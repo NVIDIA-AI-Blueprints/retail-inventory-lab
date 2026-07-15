@@ -8,8 +8,8 @@ The application also serves its experiment Dashboard and API at
 Initialize and inspect an installed assistant with:
 
 ```bash
-inventory-lab-assistant init
-inventory-lab-assistant edit-secrets
+inventory-lab-assistant edit config
+inventory-lab-assistant edit secrets
 inventory-lab-assistant doctor
 inventory-lab-assistant status
 ```

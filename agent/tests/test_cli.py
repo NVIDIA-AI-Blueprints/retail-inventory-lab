@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import json
 import os
-import stat
 import subprocess
 import sys
 from pathlib import Path
@@ -14,7 +13,7 @@ from click.testing import CliRunner
 
 from inventory_lab_assistant import config
 from inventory_lab_assistant.assistant.checkpointer import CheckpointSession
-from inventory_lab_assistant.cli import context, doctor, secret_editor, session, status
+from inventory_lab_assistant.cli import context, doctor, editors, session, status
 from inventory_lab_assistant.cli import runtime as cli
 from inventory_lab_assistant.cli.doctor import DoctorReport, OperatorCheck
 from inventory_lab_assistant.cli.status import EndpointStatus, StatusReport
@@ -90,40 +89,6 @@ def test_runtime_command_reports_config_error_without_traceback(tmp_path: Path) 
     assert "Traceback" not in result.stderr
 
 
-def test_init_creates_private_files_and_preserves_them(tmp_path: Path) -> None:
-    """First-run setup is safe and idempotent."""
-    agent_root = tmp_path / "assistant"
-    env = dict(os.environ)
-    env[config.AGENT_ROOT_ENV_VAR] = str(agent_root)
-    env.pop(config.CONFIG_FILE_ENV_VAR, None)
-    env.pop(config.ENV_FILE_ENV_VAR, None)
-    command = [sys.executable, "-m", "inventory_lab_assistant.cli", "init"]
-
-    first = subprocess.run(command, capture_output=True, check=False, env=env, text=True)
-    config_path = agent_root / "config.yaml"
-    env_path = agent_root / ".env"
-    assert first.returncode == 0, first.stderr
-    assert config_path.is_file()
-    assert env_path.is_file()
-    assert stat.S_IMODE(config_path.stat().st_mode) == 0o600
-    assert stat.S_IMODE(env_path.stat().st_mode) == 0o600
-    assistant_config = config.AssistantConfig.from_yaml_file(config_path)
-    assert assistant_config.model.url == "https://openrouter.ai/api/v1"
-    assert assistant_config.subagents.disabled_subagents() == {
-        "researcher": "Research is disabled; continue without this step."
-    }
-    assert env_path.read_text(encoding="utf-8").endswith("OPENROUTER_API_KEY=\nOPENAI_API_KEY=\n")
-    env_path.write_text("OPENAI_API_KEY=user-value\n", encoding="utf-8")
-
-    second = subprocess.run(command, capture_output=True, check=False, env=env, text=True)
-    assert second.returncode == 0, second.stderr
-    assert env_path.read_text(encoding="utf-8") == "OPENAI_API_KEY=user-value\n"
-    assert "Preserved existing" in second.stdout
-    assert "inventory-lab-assistant edit-secrets" in second.stdout
-    assert "inventory-lab-assistant doctor" in second.stdout
-    assert "Start the assistant with: inventory-lab-assistant" in second.stdout
-
-
 @pytest.mark.parametrize(
     ("editor", "expected"),
     [
@@ -140,7 +105,6 @@ def test_edit_secrets_uses_editor_or_vim(
     """Secret editing honors EDITOR and otherwise defaults to vim."""
     env_path = tmp_path / ".env"
     env_path.touch()
-    monkeypatch.setattr(config, "ENV_FILE", env_path)
     if editor is None:
         monkeypatch.delenv("EDITOR", raising=False)
     else:
@@ -152,25 +116,11 @@ def test_edit_secrets_uses_editor_or_vim(
         commands.append(command)
         return subprocess.CompletedProcess(command, 0)
 
-    monkeypatch.setattr(secret_editor.subprocess, "run", fake_run)
+    monkeypatch.setattr(editors.subprocess, "run", fake_run)
 
-    result = CliRunner().invoke(cli.main, ["edit-secrets"])
+    editors._run_editor(env_path)
 
-    assert result.exit_code == 0, result.output
     assert commands == [[*expected, str(env_path)]]
-
-
-def test_edit_secrets_requires_initialized_environment_file(
-    monkeypatch: pytest.MonkeyPatch,
-    tmp_path: Path,
-) -> None:
-    """Secret editing directs uninitialized users through init."""
-    monkeypatch.setattr(config, "ENV_FILE", tmp_path / "missing.env")
-
-    result = CliRunner().invoke(cli.main, ["edit-secrets"])
-
-    assert result.exit_code == 1
-    assert "run inventory-lab-assistant init first" in result.output
 
 
 def test_default_command_starts_chat_without_application(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -239,6 +189,44 @@ def test_doctor_json_does_not_bootstrap_application(monkeypatch: pytest.MonkeyPa
 
     assert result.exit_code == 0, result.output
     assert json.loads(result.output)["version"] == "1.2.3"
+
+
+def test_doctor_default_output_is_concise_and_human_readable(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Doctor summarizes healthy checks while retaining actionable warnings."""
+    report = DoctorReport(
+        version="1.2.3",
+        executable="/bin/inventory-lab-assistant",
+        cwd="/repo",
+        repository_root="/repo",
+        repository_key="repo-key",
+        project_state_root="/state",
+        paths={
+            "configuration": "/config.yaml",
+            "environment": "/assistant/.env",
+            "logs": "/assistant/logs",
+        },
+        skill_sources=[],
+        backends={
+            "developer": "codex: codex",
+            "researcher": "disabled: Skip external research.",
+        },
+        checks=[
+            OperatorCheck("configuration.valid", "ok", "Configuration is valid."),
+            OperatorCheck("environment.file", "warning", "Missing /assistant/.env"),
+        ],
+    )
+    monkeypatch.setattr(doctor, "_build_doctor_report", lambda: report)
+
+    result = CliRunner().invoke(cli.main, ["doctor"])
+
+    assert result.exit_code == 0, result.output
+    assert "Ready with 1 warning" in result.output
+    assert "Installation" in result.output
+    assert "Subagents" in result.output
+    assert "Warnings" in result.output
+    assert "environment.file" in result.output
+    assert "1 check passed" in result.output
+    assert "configuration.valid" not in result.output
 
 
 def test_doctor_exits_nonzero_for_errors(monkeypatch: pytest.MonkeyPatch) -> None:

@@ -159,6 +159,8 @@ subagents:
 
     report = doctor._build_doctor_report()
 
+    assert not report.has_errors
+    assert not any(check.name == "secret.OPENAI_API_KEY" for check in report.checks)
     assert report.backends["researcher"] == "disabled: Skip external research."
     assert any(
         check.name == "subagent.researcher"
