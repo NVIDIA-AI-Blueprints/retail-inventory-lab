@@ -115,7 +115,19 @@ If you are not using an agent harness, use the manual path below.
 ### Built-In Assistant
 
 This repository also includes Inventory Lab Assistant, an ACP-backed manager for
-local experiment planning and execution. Create the assistant config first:
+local experiment planning and execution. Install its package from this GitHub
+repository with:
+
+```bash
+curl -LsSf https://raw.githubusercontent.com/NVIDIA-AI-Blueprints/retail-inventory-lab/main/install.sh | bash
+```
+
+The installer installs `uv` when needed, runs `uv tool install` against the
+`agent/` package on the repository's `main` branch, and warns when Docker
+Compose is unavailable. Docker Compose is optional for the assistant itself but
+required to enable AI-Q.
+
+Create the assistant config first:
 
 ```bash
 mkdir -p ~/.inventory-lab-assistant

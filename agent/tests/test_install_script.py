@@ -1,0 +1,142 @@
+"""Tests for the curl-safe assistant installer."""
+
+from __future__ import annotations
+
+import os
+import subprocess
+from pathlib import Path
+
+_INSTALL_SCRIPT = Path(__file__).parents[2] / "install.sh"
+
+
+def _write_executable(path: Path, content: str) -> None:
+    path.write_text(content, encoding="utf-8")
+    path.chmod(0o755)
+
+
+def _base_env(tmp_path: Path) -> tuple[Path, dict[str, str], Path]:
+    bin_dir = tmp_path / "bin"
+    bin_dir.mkdir()
+    home_dir = tmp_path / "home"
+    home_dir.mkdir()
+    uv_calls = tmp_path / "uv-calls"
+    env = dict(os.environ)
+    env.update(
+        {
+            "HOME": str(home_dir),
+            "INVENTORY_LAB_ASSISTANT_PACKAGE": "inventory-lab-assistant==1.2.3",
+            "PATH": f"{bin_dir}:/usr/bin:/bin",
+            "TOOL_BIN": str(bin_dir),
+            "UV_CALLS": str(uv_calls),
+        }
+    )
+    return bin_dir, env, uv_calls
+
+
+def _fake_uv(path: Path) -> None:
+    _write_executable(
+        path,
+        """#!/usr/bin/env bash
+printf '%s\n' "$*" >> "$UV_CALLS"
+if [[ "$*" == "tool dir --bin" ]]; then
+    printf '%s\n' "$TOOL_BIN"
+fi
+""",
+    )
+
+
+def test_installer_has_valid_bash_syntax() -> None:
+    """The public installer remains valid Bash."""
+    result = subprocess.run(["bash", "-n", str(_INSTALL_SCRIPT)], capture_output=True, check=False, text=True)
+
+    assert result.returncode == 0, result.stderr
+
+
+def test_installs_tool_and_warns_when_compose_is_missing(tmp_path: Path) -> None:
+    """Docker Compose is optional at install time but its AI-Q requirement is visible."""
+    bin_dir, env, uv_calls = _base_env(tmp_path)
+    _fake_uv(bin_dir / "uv")
+
+    result = subprocess.run(
+        ["bash", str(_INSTALL_SCRIPT)],
+        capture_output=True,
+        check=False,
+        env=env,
+        text=True,
+    )
+
+    assert result.returncode == 0, result.stderr
+    assert "tool install --force inventory-lab-assistant==1.2.3" in uv_calls.read_text(encoding="utf-8")
+    assert "WARNING: Docker Compose was not detected; it is required to enable AI-Q" in result.stderr
+
+
+def test_defaults_to_the_github_agent_package(tmp_path: Path) -> None:
+    """Until publication, installation targets the agent package on GitHub main."""
+    bin_dir, env, uv_calls = _base_env(tmp_path)
+    env.pop("INVENTORY_LAB_ASSISTANT_PACKAGE")
+    _fake_uv(bin_dir / "uv")
+
+    result = subprocess.run(
+        ["bash", str(_INSTALL_SCRIPT)],
+        capture_output=True,
+        check=False,
+        env=env,
+        text=True,
+    )
+
+    assert result.returncode == 0, result.stderr
+    expected_source = (
+        "git+https://github.com/NVIDIA-AI-Blueprints/retail-inventory-lab.git@main#subdirectory=agent"
+    )
+    assert f"tool install --force {expected_source}" in uv_calls.read_text(encoding="utf-8")
+
+
+def test_detects_docker_compose(tmp_path: Path) -> None:
+    """A working Docker Compose plugin suppresses the optional-dependency warning."""
+    bin_dir, env, _uv_calls = _base_env(tmp_path)
+    _fake_uv(bin_dir / "uv")
+    _write_executable(
+        bin_dir / "docker",
+        """#!/usr/bin/env bash
+[[ "$*" == "compose version" ]]
+""",
+    )
+
+    result = subprocess.run(
+        ["bash", str(_INSTALL_SCRIPT)],
+        capture_output=True,
+        check=False,
+        env=env,
+        text=True,
+    )
+
+    assert result.returncode == 0, result.stderr
+    assert "Docker Compose detected" in result.stdout
+    assert "WARNING" not in result.stderr
+
+
+def test_installs_uv_when_it_is_missing(tmp_path: Path) -> None:
+    """The installer can bootstrap uv and use it without restarting the shell."""
+    bin_dir, env, uv_calls = _base_env(tmp_path)
+    fake_uv_source = tmp_path / "fake-uv"
+    _fake_uv(fake_uv_source)
+    fake_installer = tmp_path / "uv-installer.sh"
+    fake_installer.write_text(
+        'mkdir -p "$UV_INSTALL_DIR"\ncp "$FAKE_UV_SOURCE" "$UV_INSTALL_DIR/uv"\nchmod +x "$UV_INSTALL_DIR/uv"\n',
+        encoding="utf-8",
+    )
+    env["FAKE_INSTALLER"] = str(fake_installer)
+    env["FAKE_UV_SOURCE"] = str(fake_uv_source)
+    _write_executable(bin_dir / "curl", "#!/usr/bin/env bash\ncat \"$FAKE_INSTALLER\"\n")
+
+    result = subprocess.run(
+        ["bash", str(_INSTALL_SCRIPT)],
+        capture_output=True,
+        check=False,
+        env=env,
+        text=True,
+    )
+
+    assert result.returncode == 0, result.stderr
+    assert "uv was not found; installing it" in result.stderr
+    assert "tool install --force inventory-lab-assistant==1.2.3" in uv_calls.read_text(encoding="utf-8")
