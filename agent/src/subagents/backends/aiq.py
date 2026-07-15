@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import logging
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Literal
@@ -32,6 +33,7 @@ from .protocol import (
 AIQ_ACCESS_CHANNEL = "skill"
 CHAT_TIMEOUT_SECONDS = 3600
 JOB_POLL_INTERVAL_SECONDS = 15
+_LOGGER = logging.getLogger(__name__)
 
 
 @dataclass(slots=True)
@@ -106,6 +108,12 @@ class AIQSubagentBackend:
             self.restore_active_job(job.thread_id, job.remote_job_id)
             status = await self.remote_job_status(job.remote_job_id)
         except Exception as exc:
+            _LOGGER.warning(
+                "Unable to reconcile AIQ job %s for backend %s.",
+                job.remote_job_id,
+                self.name,
+                exc_info=True,
+            )
             return SubagentReconciliation(
                 action=SubagentReconciliationAction.FAIL,
                 reason=f"AIQ remote job could not be reconciled: {exc}",
@@ -146,6 +154,7 @@ class AIQSubagentBackend:
             f"/v1/jobs/async/job/{remote_job_id}/cancel",
             headers={"X-AIQ-Access-Channel": AIQ_ACCESS_CHANNEL},
         )
+        _LOGGER.info("Cancelled AIQ job %s for backend %s.", remote_job_id, self.name)
 
     async def job_status(self, thread_id: str) -> SubagentJobStatus:
         """Return the current AIQ job status for a thread."""
@@ -208,6 +217,7 @@ class AIQSubagentBackend:
         self._closed = True
         self._active_jobs.clear()
         self._active_turn_reasoning.clear()
+        _LOGGER.info("Closed AIQ backend %s.", self.name)
 
     def status(self) -> SubagentStatus:
         """Return the current AIQ backend status."""

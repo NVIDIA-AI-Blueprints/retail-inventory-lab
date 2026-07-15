@@ -11,6 +11,13 @@ _ASSISTANT_LOG = LOG_DIR / "assistant.log"
 _UVICORN_LOG = LOG_DIR / "api.log"
 _UVICORN_ERROR_LOG = LOG_DIR / "api.error.log"
 _UVICORN_ACCESS_LOG = LOG_DIR / "api.access.log"
+_CONFIGURED_LOGGERS = (
+    "inventory_lab_assistant",
+    "py.warnings",
+    "uvicorn",
+    "uvicorn.error",
+    "uvicorn.access",
+)
 
 
 def configure_logging() -> None:
@@ -55,11 +62,13 @@ def configure_logging() -> None:
                     "encoding": "utf-8",
                 },
             },
-            "root": {
-                "handlers": ["assistant"],
-                "level": "INFO",
-            },
             "loggers": {
+                "inventory_lab_assistant": {
+                    "handlers": ["assistant"],
+                    "level": "INFO",
+                    "propagate": False,
+                },
+                "py.warnings": {"handlers": ["assistant"], "level": "WARNING", "propagate": False},
                 "uvicorn": {"handlers": ["uvicorn"], "level": "INFO", "propagate": False},
                 "uvicorn.error": {"handlers": ["uvicorn_error"], "level": "INFO", "propagate": False},
                 "uvicorn.access": {"handlers": ["uvicorn_access"], "level": "INFO", "propagate": False},
@@ -67,3 +76,18 @@ def configure_logging() -> None:
         }
     )
     logging.captureWarnings(True)
+
+
+def shutdown_logging() -> None:
+    """Flush, detach, and close application-owned logging handlers."""
+    logging.captureWarnings(False)
+    handlers: set[logging.Handler] = set()
+    for logger_name in _CONFIGURED_LOGGERS:
+        logger = logging.getLogger(logger_name)
+        handlers.update(logger.handlers)
+        logger.handlers.clear()
+        logger.setLevel(logging.NOTSET)
+        logger.propagate = True
+    for handler in handlers:
+        handler.flush()
+        handler.close()

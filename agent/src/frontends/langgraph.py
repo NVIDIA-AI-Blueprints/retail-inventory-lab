@@ -10,6 +10,7 @@ from langsmith import tracing_context
 from ..assistant import AgentGraph
 from ..assistant.prompts import subagent_finished_prompt
 from ..core import Application
+from ..logging import configure_logging
 from ..subagents.events import JobEnd
 from ..utilities.eventbus import AssistantEvent, RemoveListener
 
@@ -24,6 +25,7 @@ async def build_graph(cwd: str | PathLike[str] | None = None) -> AgentGraph:
 
     # create the application and agent graph
     if _application is None:
+        configure_logging()
         _application = await Application.bootstrap()
     await _application.start()
     graph = _application.agent_factory(cwd=Path.cwd() if cwd is None else cwd)

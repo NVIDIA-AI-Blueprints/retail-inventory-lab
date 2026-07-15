@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import logging
 import re
 
 import pytest
@@ -88,6 +89,17 @@ def test_event_bus_publishes_topic_strings() -> None:
         assert (await event_future).topic == "test.stop"
 
     asyncio.run(run_bus())
+
+
+def test_event_bus_logs_every_published_topic(caplog: pytest.LogCaptureFixture) -> None:
+    """EventBus logs event topics without serializing their payloads."""
+    event = _ExperimentNew(payload={"prompt": "do not log this"})
+
+    with caplog.at_level(logging.INFO, logger="inventory_lab_assistant.utilities.eventbus"):
+        EventBus().publish(event)
+
+    assert "Published event experiments.new" in caplog.text
+    assert "do not log this" not in caplog.text
 
 
 def test_assistant_event_has_default_description() -> None:
@@ -210,6 +222,25 @@ def test_event_bus_awaits_async_callbacks() -> None:
         assert received == ["experiments.complete"]
 
     asyncio.run(run_bus())
+
+
+def test_event_bus_logs_listener_failures(caplog: pytest.LogCaptureFixture) -> None:
+    """EventBus reports failures from fire-and-forget listener tasks."""
+
+    async def run_bus() -> None:
+        bus = EventBus()
+
+        async def fail_callback(event: AssistantEvent) -> None:
+            raise RuntimeError("listener failed")
+
+        bus.listen("experiments.complete", fail_callback)
+        bus.publish(_ExperimentComplete())
+        await asyncio.gather(*tuple(bus._tasks), return_exceptions=True)
+
+    with caplog.at_level(logging.ERROR, logger="inventory_lab_assistant.utilities.eventbus"):
+        asyncio.run(run_bus())
+
+    assert "Event listener failed for topic experiments.complete" in caplog.text
 
 
 def test_event_bus_waits_for_matching_event() -> None:

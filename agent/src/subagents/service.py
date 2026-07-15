@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import logging
 from collections.abc import Mapping
 from pathlib import Path
 
@@ -35,6 +36,8 @@ from .runner import (
     job_event_payload,
     set_backend_workspace_root,
 )
+
+_LOGGER = logging.getLogger(__name__)
 
 
 class SubagentThreadBusyError(RuntimeError):
@@ -110,10 +113,12 @@ class SubagentService(AssistantService):
         """Reconcile persisted nonterminal jobs after a service restart."""
         if self._started:
             return
-        await self._reconciler.reconcile()
+        stats = await self._reconciler.reconcile()
+        _LOGGER.info("Reconciled subagent jobs: %s.", stats)
 
     async def stop_all(self) -> None:
         """Cancel running job tasks and close all configured subagent backends."""
+        _LOGGER.info("Stopping subagent tasks and %d backends.", len(self._backends))
         await self._task_manager.cancel_all()
         for backend in self._backends.values():
             await backend.close()
@@ -222,6 +227,12 @@ class SubagentService(AssistantService):
             JobScheduled(job_event_payload(job)).publish(self._event_bus)
 
         self._task_manager.schedule(job.run_id, self._runner.run_job(job.run_id, backend, active_thread_id, task))
+        _LOGGER.info(
+            "Scheduled subagent job %s for %s on thread %s.",
+            job.run_id,
+            subagent_name,
+            active_thread_id,
+        )
         return self.get_job(job.run_id)
 
     async def continue_interrupted_job(self, run_id: str, prompt: str) -> SubagentJob:
@@ -286,6 +297,12 @@ class SubagentService(AssistantService):
                     "run_ids": [job.run_id for job in cancelled_jobs],
                 }
             ).publish(self._event_bus)
+        _LOGGER.info(
+            "Stopped subagent thread %s for %s; cancelled %d jobs.",
+            thread_id,
+            subagent_name,
+            len(cancelled_jobs),
+        )
 
     ## JOB STATE UPDATE CALLBACK FOR THE JOB RUNNER
 
@@ -310,6 +327,7 @@ class SubagentService(AssistantService):
             job.started_at = job.started_at or now
             job.updated_at = now
             self._registry.save(job)
+            _LOGGER.info("Started backend submission for subagent job %s.", run_id)
             return job
 
         if isinstance(update, JobFinished):
@@ -322,6 +340,7 @@ class SubagentService(AssistantService):
             self._registry.save(job)
             if self._event_bus is not None:
                 JobEnd(job_event_payload(job)).publish(self._event_bus)
+            _LOGGER.info("Subagent job %s finished with status %s.", run_id, job.status.value)
             return job
 
         if update.thread_id is not None:
@@ -329,6 +348,7 @@ class SubagentService(AssistantService):
         if update.remote_job_id is not None:
             job.remote_job_id = update.remote_job_id
 
+        previous_status = job.status
         publish_start = False
         publish_end = False
         now = utc_now()
@@ -346,6 +366,13 @@ class SubagentService(AssistantService):
 
         job.updated_at = now
         self._registry.save(job)
+        if job.status is not previous_status:
+            _LOGGER.info(
+                "Subagent job %s transitioned from %s to %s.",
+                run_id,
+                previous_status.value,
+                job.status.value,
+            )
         if self._event_bus is not None:
             if publish_start:
                 JobStart(job_event_payload(job)).publish(self._event_bus)

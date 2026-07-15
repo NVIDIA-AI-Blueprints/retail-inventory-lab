@@ -3,12 +3,14 @@
 from __future__ import annotations
 
 import asyncio
+import logging
 from abc import ABC, abstractmethod
 from collections.abc import Awaitable, Callable
 from contextlib import suppress
 from dataclasses import dataclass, field
 from enum import StrEnum
 from fnmatch import fnmatchcase
+from functools import partial
 from inspect import isawaitable
 from typing import Any, ClassVar, Self, TypeAlias, final
 
@@ -18,6 +20,8 @@ EventSelector: TypeAlias = EventTopics | EventType
 EventCallback: TypeAlias = Callable[["AssistantEvent"], Awaitable[None] | None]
 EventFilter: TypeAlias = Callable[["AssistantEvent"], bool]
 RemoveListener: TypeAlias = Callable[[], None]
+
+_LOGGER = logging.getLogger(__name__)
 
 
 class EventDomains(StrEnum):
@@ -112,11 +116,13 @@ class EventBus:
         """Publish an event to matching listeners without awaiting callbacks."""
         if isinstance(event, str):
             event = _TopicEvent(topic=event)
+        _LOGGER.info("Published event %s.", event.topic)
         for listener in tuple(self._listeners):
             if listener.accepts(event):
                 task = asyncio.create_task(self._run_listener(listener, event))
                 self._tasks.add(task)
                 task.add_done_callback(self._tasks.discard)
+                task.add_done_callback(partial(self._log_listener_failure, topic=event.topic))
 
     def wait_for(
         self,
@@ -154,6 +160,18 @@ class EventBus:
         if isawaitable(result):
             await result
 
+    def _log_listener_failure(self, task: asyncio.Task[None], topic: str) -> None:
+        """Log an event-listener failure after its task completes."""
+        if task.cancelled():
+            return
+        error = task.exception()
+        if error is not None:
+            _LOGGER.error(
+                "Event listener failed for topic %s.",
+                topic,
+                exc_info=(type(error), error, error.__traceback__),
+            )
+
 
 class AssistantService(ABC):
     """Base class for assistant services with startup and shutdown hooks."""
@@ -187,8 +205,10 @@ class AssistantService(ABC):
         """Start the service and reconcile its persisted state once."""
         if self._started:
             return
+        _LOGGER.info("Starting service %s.", self.service_name)
         await self.reconcile()
         self._started = True
+        _LOGGER.info("Service %s started.", self.service_name)
 
     async def reconcile(self) -> None:
         """Reconcile the service's persisted state, or do nothing by default."""
@@ -197,6 +217,7 @@ class AssistantService(ABC):
     @final
     async def close(self) -> None:
         """Unsubscribe listeners, stop service-owned work, and publish completion."""
+        _LOGGER.info("Stopping service %s.", self.service_name)
         if self._remove_event_listener is not None:
             self._remove_event_listener()
             self._remove_event_listener = None
@@ -206,6 +227,7 @@ class AssistantService(ABC):
         await self.stop_all()
         if self._event_bus is not None:
             self._event_bus.publish(f"{self.service_name}.stop")
+        _LOGGER.info("Service %s stopped.", self.service_name)
 
     async def stop_all(self) -> None:
         """Stop service-owned work before shutdown."""

@@ -10,6 +10,7 @@ module.
 from __future__ import annotations
 
 import asyncio
+import logging
 import os
 import signal
 import sys
@@ -37,6 +38,7 @@ from .frontends.tui import run_chat
 from .logging import configure_logging
 
 _T = TypeVar("_T")
+_LOGGER = logging.getLogger(__name__)
 
 
 @dataclass(frozen=True)
@@ -51,6 +53,7 @@ def _run(coroutine: Coroutine[object, object, _T]) -> _T:
     except KeyboardInterrupt as exc:
         raise click.Abort() from exc
     except Exception as exc:
+        _LOGGER.exception("CLI command failed.")
         raise click.ClickException(f"inventory-lab-assistant error: {exc}") from exc
 
 

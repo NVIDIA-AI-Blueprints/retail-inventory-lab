@@ -47,7 +47,7 @@ PromptContentBlock: TypeAlias = (
     TextContentBlock | ImageContentBlock | AudioContentBlock | ResourceContentBlock | EmbeddedResourceContentBlock
 )
 
-logger = logging.getLogger(__name__)
+_LOGGER = logging.getLogger(__name__)
 
 
 class ThreadAgentServerACP(AgentServerACP):  # type: ignore[misc]
@@ -198,7 +198,7 @@ class ThreadAgentServerACP(AgentServerACP):  # type: ignore[misc]
         try:
             await self._conn.session_update(session_id=assistant_thread_id, update=update)
         except Exception:
-            logger.exception(
+            _LOGGER.exception(
                 "Failed to send subagent completion update to ACP session %s.",
                 assistant_thread_id,
             )
@@ -263,7 +263,7 @@ class ThreadAgentServerACP(AgentServerACP):  # type: ignore[misc]
             return
         error = task.exception()
         if error is not None:
-            logger.error(
+            _LOGGER.error(
                 "Subagent completion follow-up failed.",
                 exc_info=(type(error), error, error.__traceback__),
             )
@@ -323,4 +323,5 @@ async def serve_acp(
     )
     if startup is not None:
         await startup()
+    _LOGGER.info("Starting ACP server.")
     await run_agent(acp_server)

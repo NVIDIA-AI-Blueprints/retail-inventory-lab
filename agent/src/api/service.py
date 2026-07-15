@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import logging
 from collections.abc import AsyncIterator
 from pathlib import Path
 
@@ -20,6 +21,7 @@ from ..utilities.eventbus import AssistantEvent, AssistantService, EventBus
 
 _SSE_HEARTBEAT_SECONDS = 15.0
 _STATIC_DIR = Path(__file__).with_name("static")
+_LOGGER = logging.getLogger(__name__)
 
 
 class ServiceStatus(BaseModel):
@@ -81,10 +83,12 @@ class APIService(AssistantService):
                     await self._server_task
                 await asyncio.sleep(0.01)
         except BaseException:
+            _LOGGER.exception("API service failed to start on %s:%s.", self._config.host, self._config.port)
             self._started = False
             self._server = None
             self._server_task = None
             raise
+        _LOGGER.info("API service listening on %s:%s.", self._config.host, self._config.port)
 
     async def stop_all(self) -> None:
         """Stop the HTTP server and close active event streams."""

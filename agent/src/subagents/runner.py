@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import logging
 import re
 from collections.abc import Awaitable, Callable, Coroutine
 from dataclasses import dataclass
@@ -15,6 +16,7 @@ from .models import TERMINAL_SUBAGENT_JOB_STATUSES, SubagentJob, SubagentJobStat
 
 _JOB_STATUS_POLL_INTERVAL_SECONDS = 1.0
 _RESPONSE_SLUG_LENGTH = 64
+_LOGGER = logging.getLogger(__name__)
 
 
 @dataclass(frozen=True, slots=True)
@@ -82,6 +84,7 @@ class SubagentJobRunner:
             status = await backend.job_status(thread_id)
             remote_job_id = backend.active_remote_job_id(thread_id)
         except Exception:
+            _LOGGER.debug("Unable to refresh status for subagent job %s.", run_id, exc_info=True)
             return
         self._update_lifecycle(
             run_id,
@@ -117,6 +120,7 @@ class SubagentJobRunner:
         try:
             turn_result = await result
         except Exception as exc:
+            _LOGGER.exception("Backend execution failed for subagent job %s.", run_id)
             self._update_lifecycle(
                 run_id,
                 BackendObserved(status=SubagentJobStatus.FAIL, response=str(exc)),
@@ -152,7 +156,7 @@ class SubagentJobRunner:
                     f"The results can be found at {response_path}."
                 )
             except OSError:
-                pass
+                _LOGGER.warning("Unable to cache response for subagent job %s.", run_id, exc_info=True)
         self._update_lifecycle(
             run_id,
             JobFinished(result=turn_result, response=result, response_path=response_path),
