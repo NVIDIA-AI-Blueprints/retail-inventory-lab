@@ -52,10 +52,11 @@ def test_installer_has_valid_bash_syntax() -> None:
     assert result.returncode == 0, result.stderr
 
 
-def test_installs_tool_and_warns_when_compose_is_missing(tmp_path: Path) -> None:
+def test_installs_tool_and_warns_when_compose_is_unavailable(tmp_path: Path) -> None:
     """Docker Compose is optional at install time but its AI-Q requirement is visible."""
     bin_dir, env, uv_calls = _base_env(tmp_path)
     _fake_uv(bin_dir / "uv")
+    _write_executable(bin_dir / "docker", "#!/usr/bin/env bash\nexit 1\n")
 
     result = subprocess.run(
         ["bash", str(_INSTALL_SCRIPT)],
