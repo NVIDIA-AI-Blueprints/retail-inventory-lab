@@ -13,7 +13,7 @@ from langchain_core.language_models.fake_chat_models import FakeChatModel
 
 from inventory_lab_assistant.api import APIMiddleware
 from inventory_lab_assistant.assistant import agent
-from inventory_lab_assistant.assistant.middleware import EmptyModelResponseRetryMiddleware
+from inventory_lab_assistant.assistant.middleware import DateTimeMiddleware, EmptyModelResponseRetryMiddleware
 from inventory_lab_assistant.config import APIConfig
 from inventory_lab_assistant.subagents import SubagentMiddleware
 
@@ -46,11 +46,12 @@ def test_build_agent_graph_wires_deep_agent(monkeypatch: pytest.MonkeyPatch) -> 
     assert captured["backend"] is backend
     assert captured["checkpointer"] is checkpointer
     assert captured["tools"] == []
-    assert len(captured["middleware"]) == 3
-    empty_response_middleware = captured["middleware"][0]
+    assert len(captured["middleware"]) == 4
+    assert isinstance(captured["middleware"][0], DateTimeMiddleware)
+    empty_response_middleware = captured["middleware"][1]
     assert isinstance(empty_response_middleware, EmptyModelResponseRetryMiddleware)
     assert empty_response_middleware.max_retries == agent.CONFIG.model.empty_response_retries
-    model_retry_middleware = captured["middleware"][1]
+    model_retry_middleware = captured["middleware"][2]
     assert isinstance(model_retry_middleware, ModelRetryMiddleware)
     assert model_retry_middleware.max_retries == agent.CONFIG.agent.model_retry.max_retries
     assert model_retry_middleware.on_failure == agent.CONFIG.agent.model_retry.on_failure
@@ -58,7 +59,7 @@ def test_build_agent_graph_wires_deep_agent(monkeypatch: pytest.MonkeyPatch) -> 
     assert model_retry_middleware.initial_delay == agent.CONFIG.agent.model_retry.initial_delay
     assert model_retry_middleware.max_delay == agent.CONFIG.agent.model_retry.max_delay
     assert model_retry_middleware.jitter == agent.CONFIG.agent.model_retry.jitter
-    tool_limit_middleware = captured["middleware"][2]
+    tool_limit_middleware = captured["middleware"][3]
     assert isinstance(tool_limit_middleware, ToolCallLimitMiddleware)
     assert tool_limit_middleware.thread_limit == agent.CONFIG.agent.tool_call_limit.thread
     assert tool_limit_middleware.run_limit == agent.CONFIG.agent.tool_call_limit.run
@@ -147,11 +148,12 @@ def test_build_agent_graph_wires_subagent_service(monkeypatch: pytest.MonkeyPatc
 
     assert agent.build_agent_graph(checkpointer, cwd=tmp_path, subagent_service=subagent_service) is graph
     assert captured["tools"] == []
-    assert len(captured["middleware"]) == 4
-    assert isinstance(captured["middleware"][0], EmptyModelResponseRetryMiddleware)
-    assert isinstance(captured["middleware"][1], ModelRetryMiddleware)
-    assert isinstance(captured["middleware"][2], ToolCallLimitMiddleware)
-    assert isinstance(captured["middleware"][3], SubagentMiddleware)
+    assert len(captured["middleware"]) == 5
+    assert isinstance(captured["middleware"][0], DateTimeMiddleware)
+    assert isinstance(captured["middleware"][1], EmptyModelResponseRetryMiddleware)
+    assert isinstance(captured["middleware"][2], ModelRetryMiddleware)
+    assert isinstance(captured["middleware"][3], ToolCallLimitMiddleware)
+    assert isinstance(captured["middleware"][4], SubagentMiddleware)
     assert captured["system_prompt"] == agent.SYSTEM_PROMPT
 
 
