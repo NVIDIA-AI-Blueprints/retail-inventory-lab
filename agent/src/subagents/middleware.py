@@ -95,7 +95,9 @@ Configured subagents:
 {subagent_lines}
 
 Subagent jobs are asynchronous. Dispatch and continue experiment work through
-the experiment tools so every run remains linked to its experiment. Use
+the experiment tools so every run remains linked to its experiment. Never call
+a configured subagent backend directly or bypass this service with a backend
+client or skill. Use
 `list_subagent_jobs` to review jobs, optionally with `alive_only=true`,
 `get_subagent_job` to inspect one job and read its response, and `stop_subagent`
 to cancel active work. Job status is one of PENDING, RUNNING, CANCELLED,

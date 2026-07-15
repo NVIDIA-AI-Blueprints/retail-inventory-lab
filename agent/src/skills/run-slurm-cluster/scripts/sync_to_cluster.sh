@@ -5,10 +5,10 @@ usage() {
   cat <<'EOF'
 Usage: sync_to_cluster.sh --host HOST --remote-path PATH [options]
 
-Push a local working tree to an HPC login/data-mover/VSCode node with rsync.
+Push a local working tree to an HPC transfer or submit host with rsync.
 
 Required:
-  --host HOST             SSH host for the cluster transfer node.
+  --host HOST             SSH host for the cluster.
   --remote-path PATH      Remote directory to synchronize into.
 
 Options:
@@ -16,7 +16,8 @@ Options:
   --ssh-option OPTION     Extra ssh option. May be repeated.
   --exclude PATTERN       Extra rsync exclude pattern. May be repeated.
   --delete                Delete remote files absent locally.
-  --dry-run               Show what would transfer without changing remote files.
+  --confirm-delete        Confirm the destructive effect of --delete.
+  --dry-run               Show itemized changes without transferring files.
   --help                  Show this help.
 EOF
 }
@@ -24,7 +25,8 @@ EOF
 host=""
 remote_path=""
 source_path="."
-delete_flag=()
+delete_requested=0
+delete_confirmed=0
 dry_run_flag=()
 ssh_options=()
 extra_excludes=()
@@ -52,7 +54,11 @@ while [[ $# -gt 0 ]]; do
       shift 2
       ;;
     --delete)
-      delete_flag=("--delete")
+      delete_requested=1
+      shift
+      ;;
+    --confirm-delete)
+      delete_confirmed=1
       shift
       ;;
     --dry-run)
@@ -76,9 +82,24 @@ if [[ -z "$host" || -z "$remote_path" ]]; then
   exit 2
 fi
 
+if [[ "$host" == -* || "$host" =~ [[:space:][:cntrl:]] ]]; then
+  echo "--host must be an SSH hostname or alias without whitespace or a leading hyphen." >&2
+  exit 2
+fi
+
 if [[ ! -d "$source_path" ]]; then
   echo "Source path is not a directory: $source_path" >&2
   exit 1
+fi
+
+if [[ "$delete_requested" -eq 1 && "$delete_confirmed" -ne 1 ]]; then
+  echo "--delete is destructive and requires --confirm-delete." >&2
+  exit 2
+fi
+
+if [[ "$delete_confirmed" -eq 1 && "$delete_requested" -ne 1 ]]; then
+  echo "--confirm-delete may only be used with --delete." >&2
+  exit 2
 fi
 
 require_command() {
@@ -91,25 +112,54 @@ require_command() {
 require_command rsync
 require_command ssh
 
-ssh "${ssh_options[@]}" "$host" "mkdir -p $(printf '%q' "$remote_path")"
+printf -v quoted_remote_path '%q' "$remote_path"
+ssh_args=(ssh)
+if [[ "${#ssh_options[@]}" -gt 0 ]]; then
+  ssh_args+=("${ssh_options[@]}")
+fi
+"${ssh_args[@]}" "$host" "mkdir -p $quoted_remote_path"
 
-rsync -az \
-  "${dry_run_flag[@]}" \
-  "${delete_flag[@]}" \
-  --exclude ".git" \
-  --exclude ".venv" \
-  --exclude "venv" \
-  --exclude "__pycache__" \
-  --exclude ".pytest_cache" \
-  --exclude ".mypy_cache" \
-  --exclude ".ruff_cache" \
-  --exclude ".ipynb_checkpoints" \
-  --exclude "node_modules" \
-  --exclude "dist" \
-  --exclude "build" \
-  --exclude "runs" \
-  --exclude "outputs" \
-  "${extra_excludes[@]}" \
-  -e "ssh ${ssh_options[*]}" \
-  "$source_path"/ \
-  "$host:$remote_path"/
+ssh_command="ssh"
+if [[ "${#ssh_options[@]}" -gt 0 ]]; then
+  for option in "${ssh_options[@]}"; do
+    printf -v quoted_option '%q' "$option"
+    ssh_command+=" $quoted_option"
+  done
+fi
+
+rsync_args=(-az)
+if [[ "${#dry_run_flag[@]}" -gt 0 ]]; then
+  rsync_args+=("${dry_run_flag[@]}")
+fi
+if [[ "$delete_requested" -eq 1 ]]; then
+  rsync_args+=("--delete")
+fi
+rsync_args+=(
+  --exclude ".git"
+  --exclude ".venv"
+  --exclude "venv"
+  --exclude "__pycache__"
+  --exclude ".pytest_cache"
+  --exclude ".mypy_cache"
+  --exclude ".ruff_cache"
+  --exclude ".ipynb_checkpoints"
+  --exclude "node_modules"
+  --exclude "dist"
+  --exclude "build"
+  --exclude "runs"
+  --exclude "outputs"
+  --exclude ".agent-slurm"
+  --include ".env.example"
+  --exclude ".env"
+  --exclude ".env.*"
+  --exclude ".envrc"
+)
+if [[ "${#extra_excludes[@]}" -gt 0 ]]; then
+  rsync_args+=("${extra_excludes[@]}")
+fi
+rsync_args+=(
+  -e "$ssh_command"
+  "$source_path"/
+  "$host:$quoted_remote_path"/
+)
+rsync "${rsync_args[@]}"

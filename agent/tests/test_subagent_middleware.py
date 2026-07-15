@@ -84,6 +84,8 @@ def test_build_subagent_system_prompt_lists_configured_subagents(tmp_path: Path)
     assert "Subagent jobs are asynchronous" in prompt
     assert "Dispatch and continue experiment work through" in prompt
     assert "the experiment tools" in prompt
+    assert "Never call" in prompt
+    assert "backend directly" in prompt
 
 
 def test_subagent_middleware_exposes_tools(tmp_path: Path) -> None:

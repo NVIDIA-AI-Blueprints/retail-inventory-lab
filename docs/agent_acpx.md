@@ -23,8 +23,7 @@ subagents:
   developer:
     type: codex
   researcher:
-    type: aiq
-    url: "http://localhost:8000"
+    type: disabled
 YAML
 ```
 

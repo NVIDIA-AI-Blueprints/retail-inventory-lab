@@ -30,8 +30,15 @@ def _use_temporary_workspace(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) ->
 class _FakeSubagents:
     """Minimal subagent service for experiment tool tests."""
 
-    def __init__(self) -> None:
+    def __init__(self, *, disabled_research: str | None = None) -> None:
         self.jobs: dict[str, SubagentJob] = {}
+        self.disabled_research = disabled_research
+
+    def disabled_message(self, subagent_name: str) -> str | None:
+        """Return configured disabled-role guidance."""
+        if subagent_name == "researcher":
+            return self.disabled_research
+        return None
 
     async def dispatch(
         self,
@@ -87,12 +94,12 @@ class _FakeSubagents:
         )
 
 
-def _tools(tmp_path: Path):
+def _tools(tmp_path: Path, *, disabled_research: str | None = None):
     """Build isolated experiment tools keyed by name."""
     service = ExperimentService(
         registry=_experiment_registry(tmp_path / "experiments"),
         repo_root=tmp_path,
-        subagents=_FakeSubagents(),  # type: ignore[arg-type]
+        subagents=_FakeSubagents(disabled_research=disabled_research),  # type: ignore[arg-type]
     )
     return {tool.name: tool for tool in ExperimentMiddleware(service).tools}
 
@@ -238,6 +245,35 @@ def test_experiment_tools_dispatch_and_resolve_job_activity(tmp_path: Path) -> N
         assert development["experiment"]["status"] == "DEVELOP"
         assert activity["researcher_jobs"] == [research["job"]]
         assert activity["developer_jobs"] == [development["job"]]
+
+    asyncio.run(run_test())
+
+
+def test_disabled_research_returns_guidance_without_changing_experiment(tmp_path: Path) -> None:
+    """Disabled research creates no job and applies no lifecycle transition."""
+
+    async def run_test() -> None:
+        message = "Research is disabled; continue without this step."
+        tools = _tools(tmp_path, disabled_research=message)
+        created = json.loads(
+            tools["create_experiment"].invoke({"name": "Policy search", "slug": "policy-search"})
+        )
+
+        response = json.loads(
+            await tools["dispatch_experiment_research"].ainvoke(
+                {"experiment_id": created["id"], "prompt": "Research inventory policies."}
+            )
+        )
+        activity = json.loads(tools["get_experiment_activity"].invoke({"experiment_id": created["id"]}))
+
+        assert response == {
+            "scheduled": False,
+            "disabled": True,
+            "stage": "research",
+            "message": message,
+        }
+        assert activity["experiment"]["status"] == "DRAFT"
+        assert activity["researcher_jobs"] == []
 
     asyncio.run(run_test())
 

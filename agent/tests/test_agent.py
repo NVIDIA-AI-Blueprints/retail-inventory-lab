@@ -14,7 +14,7 @@ from langchain_core.language_models.fake_chat_models import FakeChatModel
 from inventory_lab_assistant.api import APIMiddleware
 from inventory_lab_assistant.assistant import agent
 from inventory_lab_assistant.assistant.middleware import DateTimeMiddleware, EmptyModelResponseRetryMiddleware
-from inventory_lab_assistant.config import APIConfig
+from inventory_lab_assistant.config import CONFIG_FILE, APIConfig
 from inventory_lab_assistant.subagents import SubagentMiddleware
 
 
@@ -50,23 +50,37 @@ def test_build_agent_graph_wires_deep_agent(monkeypatch: pytest.MonkeyPatch) -> 
     assert isinstance(captured["middleware"][0], DateTimeMiddleware)
     empty_response_middleware = captured["middleware"][1]
     assert isinstance(empty_response_middleware, EmptyModelResponseRetryMiddleware)
-    assert empty_response_middleware.max_retries == agent.CONFIG.model.empty_response_retries
+    runtime_config = agent.config.get_config()
+    assert empty_response_middleware.max_retries == runtime_config.model.empty_response_retries
     model_retry_middleware = captured["middleware"][2]
     assert isinstance(model_retry_middleware, ModelRetryMiddleware)
-    assert model_retry_middleware.max_retries == agent.CONFIG.agent.model_retry.max_retries
-    assert model_retry_middleware.on_failure == agent.CONFIG.agent.model_retry.on_failure
-    assert model_retry_middleware.backoff_factor == agent.CONFIG.agent.model_retry.backoff_factor
-    assert model_retry_middleware.initial_delay == agent.CONFIG.agent.model_retry.initial_delay
-    assert model_retry_middleware.max_delay == agent.CONFIG.agent.model_retry.max_delay
-    assert model_retry_middleware.jitter == agent.CONFIG.agent.model_retry.jitter
+    assert model_retry_middleware.max_retries == runtime_config.agent.model_retry.max_retries
+    assert model_retry_middleware.on_failure == runtime_config.agent.model_retry.on_failure
+    assert model_retry_middleware.backoff_factor == runtime_config.agent.model_retry.backoff_factor
+    assert model_retry_middleware.initial_delay == runtime_config.agent.model_retry.initial_delay
+    assert model_retry_middleware.max_delay == runtime_config.agent.model_retry.max_delay
+    assert model_retry_middleware.jitter == runtime_config.agent.model_retry.jitter
     tool_limit_middleware = captured["middleware"][3]
     assert isinstance(tool_limit_middleware, ToolCallLimitMiddleware)
-    assert tool_limit_middleware.thread_limit == agent.CONFIG.agent.tool_call_limit.thread
-    assert tool_limit_middleware.run_limit == agent.CONFIG.agent.tool_call_limit.run
+    assert tool_limit_middleware.thread_limit == runtime_config.agent.tool_call_limit.thread
+    assert tool_limit_middleware.run_limit == runtime_config.agent.tool_call_limit.run
     assert captured["subagents"] == []
     assert captured["name"] == "inventory_lab_assistant"
     assert "Inventory Lab Assistant manager" in captured["system_prompt"]
+    assert "Never call an AI-Q HTTP API" in captured["system_prompt"]
+    assert "Route all technical failure investigation" in captured["system_prompt"]
+    assert "run diagnostics to determine root cause" in captured["system_prompt"]
+    assert "Route all remote-cluster and Slurm execution" in captured["system_prompt"]
+    assert "must not run SSH, rsync" in captured["system_prompt"]
+    assert ".agents/skills/<skill-name>/" in captured["system_prompt"]
+    assert "Never edit skills bundled" in captured["system_prompt"]
+    assert "Never edit experiment or subagent SQLite state directly" in captured["system_prompt"]
     assert captured_backend["root_dir"] == agent.REPO_ROOT
+    assert captured["skills"] == [
+        str(agent.BUNDLED_SKILLS),
+        str(agent.SKILLS),
+        str(agent.REPO_ROOT / ".agents" / "skills"),
+    ]
     assert "The client requested working directory '/'" in captured["system_prompt"]
 
 
@@ -186,3 +200,13 @@ def test_build_backend_passes_agent_root(monkeypatch: pytest.MonkeyPatch, tmp_pa
     assert captured["virtual_mode"] is False
     assert captured["inherit_env"] is True
     assert captured["env"] == {agent.AGENT_ROOT_ENV_VAR: str(agent.AGENT_ROOT)}
+
+
+def test_build_backend_inherits_resolved_config_path(tmp_path: Path) -> None:
+    """Agent shell commands can discover the selected assistant configuration."""
+    backend = agent._build_backend(tmp_path)
+
+    response = backend.execute("printf '%s' \"$AGENT_CONFIG\"")
+
+    assert response.exit_code == 0
+    assert response.output == str(CONFIG_FILE)

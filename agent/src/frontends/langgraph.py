@@ -5,8 +5,10 @@ from __future__ import annotations
 from os import PathLike
 from pathlib import Path
 
+from dotenv import load_dotenv
 from langsmith import tracing_context
 
+from .. import config
 from ..assistant import AgentGraph
 from ..assistant.prompts import subagent_finished_prompt
 from ..core import Application
@@ -25,7 +27,9 @@ async def build_graph(cwd: str | PathLike[str] | None = None) -> AgentGraph:
 
     # create the application and agent graph
     if _application is None:
-        configure_logging()
+        load_dotenv(config.ENV_FILE)
+        runtime_config = config.load_config()
+        configure_logging(runtime_config.logging)
         _application = await Application.bootstrap()
     await _application.start()
     graph = _application.agent_factory(cwd=Path.cwd() if cwd is None else cwd)

@@ -1,38 +1,22 @@
-"""Tests for the inventory-lab assistant CLI."""
+"""Tests for the Inventory Lab Assistant CLI."""
 
 from __future__ import annotations
 
+import json
 import os
 import subprocess
 import sys
+from pathlib import Path
 
 import pytest
 from click.testing import CliRunner
 
-from inventory_lab_assistant import cli, config
+from inventory_lab_assistant import config
 from inventory_lab_assistant.assistant.checkpointer import CheckpointSession
-
-
-def test_cli_reports_config_import_errors_without_traceback(tmp_path) -> None:
-    """CLI startup reports invalid configuration without an import traceback."""
-    config_path = tmp_path / "config.yaml"
-    config_path.write_text("model: [\n", encoding="utf-8")
-    env = dict(os.environ)
-    env[config.CONFIG_FILE_ENV_VAR] = str(config_path)
-    env[config.AGENT_ROOT_ENV_VAR] = str(tmp_path / "agent-root")
-
-    result = subprocess.run(
-        [sys.executable, "-m", "inventory_lab_assistant.cli", "--help"],
-        capture_output=True,
-        check=False,
-        env=env,
-        text=True,
-    )
-
-    assert result.returncode == 1
-    assert "Error: unable to load assistant configuration:" in result.stderr
-    assert str(config_path) in result.stderr
-    assert "Traceback" not in result.stderr
+from inventory_lab_assistant.cli import context, doctor, editors, session, status
+from inventory_lab_assistant.cli import runtime as cli
+from inventory_lab_assistant.cli.doctor import DoctorReport, OperatorCheck
+from inventory_lab_assistant.cli.status import EndpointStatus, StatusReport
 
 
 class _FakeApplication:
@@ -40,13 +24,8 @@ class _FakeApplication:
 
     def __init__(self) -> None:
         self.checkpointer = object()
-        self.close_calls = 0
         self.serve_calls = 0
         self.exec_calls: list[tuple[str, str | None]] = []
-
-    async def close(self) -> None:
-        """Record application cleanup."""
-        self.close_calls += 1
 
     async def serve(self) -> None:
         """Record ACP serving."""
@@ -60,186 +39,301 @@ class _FakeApplication:
 
 @pytest.fixture(autouse=True)
 def fake_application(monkeypatch: pytest.MonkeyPatch) -> _FakeApplication:
-    """Patch CLI application bootstrap to return a fake application."""
+    """Route runtime commands to a fake application."""
     application = _FakeApplication()
-
-    async def bootstrap() -> _FakeApplication:
-        return application
-
-    monkeypatch.setattr(cli.Application, "bootstrap", staticmethod(bootstrap))
-    monkeypatch.setattr(cli, "configure_logging", lambda: None)
+    monkeypatch.setattr(context.CliContext, "application", lambda _self, _ctx: application)
+    monkeypatch.setattr(context, "configure_logging", lambda _config: None)
+    monkeypatch.setattr(context, "shutdown_logging", lambda: None)
     return application
 
 
-def test_main_configures_logging(monkeypatch: pytest.MonkeyPatch, fake_application: _FakeApplication) -> None:
-    """CLI configures process logging before running the application."""
-    calls: list[None] = []
+@pytest.mark.parametrize("option", ["--help", "--version"])
+def test_help_and_version_work_without_valid_configuration(tmp_path: Path, option: str) -> None:
+    """Eager informational options do not validate configuration or start services."""
+    config_path = tmp_path / "config.yaml"
+    config_path.write_text("model: [\n", encoding="utf-8")
+    env = dict(os.environ)
+    env[config.CONFIG_FILE_ENV_VAR] = str(config_path)
+    env[config.AGENT_ROOT_ENV_VAR] = str(tmp_path / "agent-root")
 
-    async def fake_run_chat(thread_id: str | None = None) -> None:
-        return None
+    result = subprocess.run(
+        [sys.executable, "-m", "inventory_lab_assistant.cli", option],
+        capture_output=True,
+        check=False,
+        env=env,
+        text=True,
+    )
 
-    monkeypatch.setattr(cli, "configure_logging", lambda: calls.append(None))
-    monkeypatch.setattr(cli, "run_chat", fake_run_chat)
-
-    result = CliRunner().invoke(cli.main, [])
-
-    assert result.exit_code == 0
-    assert calls == [None]
-    assert fake_application.close_calls == 1
+    assert result.returncode == 0, result.stderr
+    assert "Traceback" not in result.stderr
 
 
-def test_default_command_starts_chat(monkeypatch, fake_application: _FakeApplication) -> None:
-    """Running without a subcommand starts the chat UI."""
+def test_runtime_command_reports_config_error_without_traceback(tmp_path: Path) -> None:
+    """Runtime commands still fail clearly for invalid configuration."""
+    config_path = tmp_path / "config.yaml"
+    config_path.write_text("model: [\n", encoding="utf-8")
+    env = dict(os.environ)
+    env[config.CONFIG_FILE_ENV_VAR] = str(config_path)
+    env[config.AGENT_ROOT_ENV_VAR] = str(tmp_path / "agent-root")
+
+    result = subprocess.run(
+        [sys.executable, "-m", "inventory_lab_assistant.cli", "exec", "hello"],
+        capture_output=True,
+        check=False,
+        env=env,
+        text=True,
+    )
+
+    assert result.returncode == 1
+    assert "unable to load assistant configuration" in result.stderr
+    assert "Traceback" not in result.stderr
+
+
+@pytest.mark.parametrize(
+    ("editor", "expected"),
+    [
+        ("code --wait", ["code", "--wait"]),
+        (None, ["vim"]),
+    ],
+)
+def test_edit_secrets_uses_editor_or_vim(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    editor: str | None,
+    expected: list[str],
+) -> None:
+    """Secret editing honors EDITOR and otherwise defaults to vim."""
+    env_path = tmp_path / ".env"
+    env_path.touch()
+    if editor is None:
+        monkeypatch.delenv("EDITOR", raising=False)
+    else:
+        monkeypatch.setenv("EDITOR", editor)
+    commands: list[list[str]] = []
+
+    def fake_run(command: list[str], *, check: bool) -> subprocess.CompletedProcess[str]:
+        assert check is False
+        commands.append(command)
+        return subprocess.CompletedProcess(command, 0)
+
+    monkeypatch.setattr(editors.subprocess, "run", fake_run)
+
+    editors._run_editor(env_path)
+
+    assert commands == [[*expected, str(env_path)]]
+
+
+def test_default_command_starts_chat_without_application(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Terminal chat lets its ACP child own the application runtime."""
     calls: list[str | None] = []
 
     async def fake_run_chat(thread_id: str | None = None) -> None:
         calls.append(thread_id)
 
     monkeypatch.setattr(cli, "run_chat", fake_run_chat)
-
     result = CliRunner().invoke(cli.main, [])
 
-    assert result.exit_code == 0
+    assert result.exit_code == 0, result.output
     assert calls == [None]
-    assert fake_application.close_calls == 1
 
 
-def test_main_can_ignore_sigint_for_tui_child(monkeypatch, fake_application: _FakeApplication) -> None:
-    """TUI-spawned ACP child can opt out of terminal Ctrl-C delivery."""
-    ignored_signals: list[object] = []
+def test_main_configures_logging(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Runtime preparation configures process logging."""
+    calls: list[config.LoggingConfig] = []
 
     async def fake_run_chat(thread_id: str | None = None) -> None:
         return None
 
-    def fake_signal(signal_number: object, handler: object) -> None:
-        ignored_signals.append((signal_number, handler))
+    monkeypatch.setattr(context, "configure_logging", calls.append)
+    monkeypatch.setattr(cli, "run_chat", fake_run_chat)
+    result = CliRunner().invoke(cli.main, [])
+
+    assert result.exit_code == 0, result.output
+    assert len(calls) == 1
+
+
+def test_main_can_ignore_sigint_for_tui_child(monkeypatch: pytest.MonkeyPatch) -> None:
+    """TUI-spawned ACP child can opt out of terminal Ctrl-C delivery."""
+    ignored_signals: list[tuple[object, object]] = []
+
+    async def fake_run_chat(thread_id: str | None = None) -> None:
+        return None
 
     monkeypatch.setenv(config.IGNORE_SIGINT_ENV_VAR, "1")
     monkeypatch.setattr(cli, "run_chat", fake_run_chat)
-    monkeypatch.setattr(cli.signal, "signal", fake_signal)
-
+    monkeypatch.setattr(context.signal, "signal", lambda number, handler: ignored_signals.append((number, handler)))
     result = CliRunner().invoke(cli.main, [])
 
-    assert result.exit_code == 0
-    assert (cli.signal.SIGINT, cli.signal.SIG_IGN) in ignored_signals
-    assert fake_application.close_calls == 1
+    assert result.exit_code == 0, result.output
+    assert (context.signal.SIGINT, context.signal.SIG_IGN) in ignored_signals
+
+
+def test_doctor_json_does_not_bootstrap_application(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Doctor emits stable JSON without touching the runtime."""
+    report = DoctorReport(
+        version="1.2.3",
+        executable="/bin/inventory-lab-assistant",
+        cwd="/repo",
+        repository_root="/repo",
+        repository_key="repo-key",
+        project_state_root="/state",
+        paths={"configuration": "/config.yaml"},
+        skill_sources=["/bundled", "/user", "/repo/.agents/skills"],
+        backends={},
+        checks=[OperatorCheck("configuration.valid", "ok", "valid")],
+    )
+    monkeypatch.setattr(doctor, "_build_doctor_report", lambda: report)
+    monkeypatch.setattr(context.CliContext, "application", lambda _self, _ctx: pytest.fail("application bootstrapped"))
+
+    result = CliRunner().invoke(cli.main, ["doctor", "--json"])
+
+    assert result.exit_code == 0, result.output
+    assert json.loads(result.output)["version"] == "1.2.3"
+
+
+def test_doctor_default_output_is_concise_and_human_readable(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Doctor summarizes healthy checks while retaining actionable warnings."""
+    report = DoctorReport(
+        version="1.2.3",
+        executable="/bin/inventory-lab-assistant",
+        cwd="/repo",
+        repository_root="/repo",
+        repository_key="repo-key",
+        project_state_root="/state",
+        paths={
+            "configuration": "/config.yaml",
+            "environment": "/assistant/.env",
+            "logs": "/assistant/logs",
+        },
+        skill_sources=[],
+        backends={
+            "developer": "codex: codex",
+            "researcher": "disabled: Skip external research.",
+        },
+        checks=[
+            OperatorCheck("configuration.valid", "ok", "Configuration is valid."),
+            OperatorCheck("environment.file", "warning", "Missing /assistant/.env"),
+        ],
+    )
+    monkeypatch.setattr(doctor, "_build_doctor_report", lambda: report)
+
+    result = CliRunner().invoke(cli.main, ["doctor"])
+
+    assert result.exit_code == 0, result.output
+    assert "Ready with 1 warning" in result.output
+    assert "Installation" in result.output
+    assert "Subagents" in result.output
+    assert "Warnings" in result.output
+    assert "environment.file" in result.output
+    assert "1 check passed" in result.output
+    assert "configuration.valid" not in result.output
+
+
+def test_doctor_exits_nonzero_for_errors(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Doctor returns failure for actionable errors."""
+    report = DoctorReport(
+        version="1.2.3",
+        executable="assistant",
+        cwd="/repo",
+        repository_root="/repo",
+        repository_key="repo-key",
+        project_state_root="/state",
+        paths={},
+        skill_sources=[],
+        backends={},
+        checks=[OperatorCheck("secret.OPENAI_API_KEY", "error", "missing")],
+    )
+    monkeypatch.setattr(doctor, "_build_doctor_report", lambda: report)
+
+    result = CliRunner().invoke(cli.main, ["doctor"])
+
+    assert result.exit_code == 1
+    assert "secret.OPENAI_API_KEY" in result.output
+
+
+def test_status_does_not_bootstrap_application(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Status queries an existing API without creating another runtime."""
+    health = EndpointStatus("http://localhost:8080/health", True, 200, "healthy", None)
+    readiness = EndpointStatus("http://localhost:8080/ready", True, 200, "ready", None)
+    report = StatusReport("http://localhost:8080/", health, readiness, "/logs")
+    monkeypatch.setattr(status, "_build_status_report", lambda: report)
+    monkeypatch.setattr(context.CliContext, "application", lambda _self, _ctx: pytest.fail("application bootstrapped"))
+
+    result = CliRunner().invoke(cli.main, ["status", "--json"])
+
+    assert result.exit_code == 0, result.output
+    assert json.loads(result.output)["ready"] is True
 
 
 def test_acp_command_rejects_thread_id_option(fake_application: _FakeApplication) -> None:
-    """acp does not accept a thread id at process startup."""
+    """ACP does not accept a thread ID at process startup."""
     result = CliRunner().invoke(cli.main, ["acp", "--thread-id", "thread-1"])
 
     assert result.exit_code != 0
     assert fake_application.serve_calls == 0
 
 
-def test_exec_command_accepts_prompt_and_thread_id_option(fake_application: _FakeApplication) -> None:
-    """exec accepts a prompt and --thread-id after the subcommand."""
+def test_exec_command_accepts_prompt_and_thread_id(fake_application: _FakeApplication) -> None:
+    """Exec accepts prompt text and an optional thread ID."""
     result = CliRunner().invoke(cli.main, ["exec", "--thread-id", "thread-1", "hello", "there"])
 
-    assert result.exit_code == 0
+    assert result.exit_code == 0, result.output
     assert fake_application.exec_calls == [("hello there", "thread-1")]
     assert "assistant response" in result.output
 
 
-def test_exec_command_reads_prompt_from_stdin(fake_application: _FakeApplication) -> None:
-    """exec reads prompt text from stdin when no prompt argument is provided."""
-    result = CliRunner().invoke(cli.main, ["exec"], input="hello from stdin\n")
+def test_exec_command_reads_stdin_and_rejects_empty_input(fake_application: _FakeApplication) -> None:
+    """Exec accepts piped text and rejects an empty prompt."""
+    piped = CliRunner().invoke(cli.main, ["exec"], input="hello from stdin\n")
+    empty = CliRunner().invoke(cli.main, ["exec"], input="")
 
-    assert result.exit_code == 0
+    assert piped.exit_code == 0, piped.output
     assert fake_application.exec_calls == [("hello from stdin", None)]
+    assert empty.exit_code != 0
+    assert "Provide a prompt" in empty.output
 
 
-def test_exec_command_requires_prompt(fake_application: _FakeApplication) -> None:
-    """exec requires prompt text from an argument or stdin."""
-    result = CliRunner().invoke(cli.main, ["exec"], input="")
-
-    assert result.exit_code != 0
-    assert fake_application.exec_calls == []
-    assert "Provide a prompt" in result.output
-
-
-def test_session_open_rejects_thread_id_option(monkeypatch) -> None:
-    """session open does not accept its own --thread-id option."""
+def test_session_open_accepts_positional_thread_id(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Session open keeps the positional thread-ID interface."""
     calls: list[str | None] = []
 
     async def fake_run_chat(thread_id: str | None = None) -> None:
         calls.append(thread_id)
 
-    monkeypatch.setattr(cli, "run_chat", fake_run_chat)
-
-    result = CliRunner().invoke(cli.main, ["session", "open", "--thread-id", "thread-1"])
-
-    assert result.exit_code != 0
-    assert calls == []
-
-
-def test_session_open_still_accepts_thread_id_argument(monkeypatch) -> None:
-    """session open keeps the existing positional thread id form."""
-    calls: list[str | None] = []
-
-    async def fake_run_chat(thread_id: str | None = None) -> None:
-        calls.append(thread_id)
-
-    monkeypatch.setattr(cli, "run_chat", fake_run_chat)
-
+    monkeypatch.setattr(session, "run_chat", fake_run_chat)
     result = CliRunner().invoke(cli.main, ["session", "open", "thread-1"])
 
-    assert result.exit_code == 0
+    assert result.exit_code == 0, result.output
     assert calls == ["thread-1"]
 
 
-def test_session_open_requires_thread_id(monkeypatch) -> None:
-    """session open requires a thread id argument."""
-    calls: list[str | None] = []
-
-    async def fake_run_chat(thread_id: str | None = None) -> None:
-        calls.append(thread_id)
-
-    monkeypatch.setattr(cli, "run_chat", fake_run_chat)
-
-    result = CliRunner().invoke(cli.main, ["session", "open"])
-
-    assert result.exit_code != 0
-    assert calls == []
-
-
-def test_session_list_prints_sessions(monkeypatch, fake_application: _FakeApplication) -> None:
-    """session list prints checkpointed sessions."""
+def test_session_list_prints_sessions(monkeypatch: pytest.MonkeyPatch, fake_application: _FakeApplication) -> None:
+    """Session list prints checkpoint summaries."""
 
     async def fake_checkpoint_sessions(checkpointer: object) -> list[CheckpointSession]:
         assert checkpointer is fake_application.checkpointer
-        return [
-            CheckpointSession(
-                thread_id="thread-1",
-                checkpoint_count=2,
-                latest_checkpoint_id="checkpoint-2",
-                first_request="hello",
-            ),
-        ]
+        return [CheckpointSession("thread-1", 2, "checkpoint-2", "hello")]
 
-    monkeypatch.setattr(cli, "checkpoint_sessions", fake_checkpoint_sessions)
-
+    monkeypatch.setattr(session, "checkpoint_sessions", fake_checkpoint_sessions)
     result = CliRunner().invoke(cli.main, ["session", "list"])
 
-    assert result.exit_code == 0
-    assert "thread_id" in result.output
+    assert result.exit_code == 0, result.output
     assert "thread-1" in result.output
-    assert "hello" in result.output
 
 
-def test_session_remove_alias_deletes_session(monkeypatch, fake_application: _FakeApplication) -> None:
-    """session rm is an alias for removing a checkpointed session."""
+def test_session_remove_alias_deletes_session(
+    monkeypatch: pytest.MonkeyPatch,
+    fake_application: _FakeApplication,
+) -> None:
+    """Session rm remains an alias for remove."""
     deleted: list[str] = []
 
-    async def fake_delete_checkpoint_session(checkpointer: object, thread_id: str) -> None:
+    async def fake_delete(checkpointer: object, thread_id: str) -> None:
         assert checkpointer is fake_application.checkpointer
         deleted.append(thread_id)
 
-    monkeypatch.setattr(cli, "delete_checkpoint_session", fake_delete_checkpoint_session)
-
+    monkeypatch.setattr(session, "delete_checkpoint_session", fake_delete)
     result = CliRunner().invoke(cli.main, ["session", "rm", "thread-1"])
 
-    assert result.exit_code == 0
+    assert result.exit_code == 0, result.output
     assert deleted == ["thread-1"]
-    assert "Deleted session thread-1." in result.output

@@ -118,6 +118,22 @@ class AIQSubagentConfig(SubagentConfigBase):
     )
 
 
+class DisabledSubagentConfig(BaseModel):
+    """Configuration for an intentionally disabled subagent role."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    type: Literal["disabled"] = Field(
+        default="disabled",
+        description="Mark the researcher role as intentionally disabled.",
+    )
+    message: str = Field(
+        default="Research is disabled; continue without this step.",
+        min_length=1,
+        description="Manager-facing guidance returned when research is requested.",
+    )
+
+
 class ACPBaseSubagentConfig(SubagentConfigBase):
     """Shared configuration for ACP-backed managed subagents."""
 
@@ -258,6 +274,14 @@ SubagentConfig: TypeAlias = Annotated[
     AIQSubagentConfig | ACPSubagentConfig | CodexSubagentConfig | ClaudeCodeSubagentConfig,
     Field(discriminator="type"),
 ]
+ResearcherSubagentConfig: TypeAlias = Annotated[
+    AIQSubagentConfig
+    | ACPSubagentConfig
+    | CodexSubagentConfig
+    | ClaudeCodeSubagentConfig
+    | DisabledSubagentConfig,
+    Field(discriminator="type"),
+]
 
 
 class SubagentsConfig(BaseModel):
@@ -284,23 +308,30 @@ class SubagentsConfig(BaseModel):
     developer: SubagentConfig = Field(
         description="Backend configuration for the developer subagent.",
     )
-    researcher: SubagentConfig = Field(
-        description="Backend configuration for the researcher subagent.",
+    researcher: ResearcherSubagentConfig = Field(
+        default_factory=DisabledSubagentConfig,
+        description="Backend configuration for the researcher subagent, or an explicit disabled marker.",
     )
 
     def backend_configs(self) -> dict[str, SubagentConfig]:
         """Return backend configs keyed by stable subagent name."""
-        return {
-            "developer": self.developer,
-            "researcher": self.researcher,
-        }
+        configs: dict[str, SubagentConfig] = {"developer": self.developer}
+        if not isinstance(self.researcher, DisabledSubagentConfig):
+            configs["researcher"] = self.researcher
+        return configs
 
     def backend_descriptions(self) -> dict[str, str]:
         """Return backend descriptions keyed by stable subagent name."""
-        return {
-            "developer": self.developer_description,
-            "researcher": self.researcher_description,
-        }
+        descriptions = {"developer": self.developer_description}
+        if not isinstance(self.researcher, DisabledSubagentConfig):
+            descriptions["researcher"] = self.researcher_description
+        return descriptions
+
+    def disabled_subagents(self) -> dict[str, str]:
+        """Return intentionally disabled role names and manager guidance."""
+        if isinstance(self.researcher, DisabledSubagentConfig):
+            return {"researcher": self.researcher.message}
+        return {}
 
 
 class SummarizationConfig(BaseModel):
@@ -391,6 +422,23 @@ class APIConfig(BaseModel):
     )
 
 
+class LoggingConfig(BaseModel):
+    """Bounded file logging settings."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    max_bytes: int = Field(
+        default=10 * 1024 * 1024,
+        ge=1024,
+        description="Maximum size of each active log file before rotation.",
+    )
+    backup_count: int = Field(
+        default=5,
+        ge=1,
+        description="Number of rotated files retained for each log.",
+    )
+
+
 class AssistantConfig(BaseModel):
     """Top-level assistant configuration."""
 
@@ -399,6 +447,7 @@ class AssistantConfig(BaseModel):
     model: ModelConfig
     agent: AgentConfig
     api: APIConfig = Field(default_factory=APIConfig)
+    logging: LoggingConfig = Field(default_factory=LoggingConfig)
     subagents: SubagentsConfig
 
     @classmethod
@@ -464,9 +513,15 @@ def _get_path(
     root: Path = AGENT_ROOT,
 ) -> Path:
     """Return a configured path under its default root."""
+    # recall path from either default or env var override
     path = Path(os.environ.get(env_var, str(root / default_name))).expanduser()
+
+    # ensure parent directories exist
     parent = path if kind == "dir" else path.parent
     parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+
+    # update the env var for consistency and return
+    os.environ[env_var] = str(path)
     return path
 
 
@@ -480,8 +535,19 @@ SUBAGENT_STORE = _get_path(SUBAGENT_STORE_DEFAULT, SUBAGENT_STORE_ENV_VAR, kind=
 EXPERIMENT_STORE = _get_path(EXPERIMENT_STORE_DEFAULT, EXPERIMENT_STORE_ENV_VAR, kind="dir", root=PROJECT_STATE_ROOT)
 LOG_DIR = _get_path(LOG_DIR_DEFAULT, LOG_DIR_ENV_VAR, kind="dir")
 
-# Load Configuration
-CONFIG = AssistantConfig.from_yaml_file(CONFIG_FILE)
+_CONFIG: AssistantConfig | None = None
+
+
+def load_config(path: Path | None = None) -> AssistantConfig:
+    """Load and cache the runtime configuration on demand."""
+    global _CONFIG
+    _CONFIG = AssistantConfig.from_yaml_file(CONFIG_FILE if path is None else path)
+    return _CONFIG
+
+
+def get_config() -> AssistantConfig:
+    """Return the cached runtime configuration, loading it when necessary."""
+    return _CONFIG if _CONFIG is not None else load_config()
 
 
 # Find Bundled Assets

@@ -17,12 +17,13 @@ from .middleware import SubagentMiddleware, assistant_launch_metadata, build_sub
 from .models import SubagentJob, SubagentJobStatus
 from .reconciler import SubagentServiceReconciler
 from .runner import SubagentJobRunner
-from .service import SubagentService, SubagentThreadBusyError
+from .service import SubagentDisabledError, SubagentService, SubagentThreadBusyError
 
 __all__ = [
     "ACPSubagentBackend",
     "AIQSubagentBackend",
     "SubagentBackend",
+    "SubagentDisabledError",
     "SubagentJob",
     "SubagentJobRunner",
     "SubagentJobStatus",

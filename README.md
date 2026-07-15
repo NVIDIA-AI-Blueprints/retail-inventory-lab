@@ -92,75 +92,84 @@ block-beta
 ### Agentic Quickstart
 
 If you want an agent to use Inventory Lab rather than drive the Python API by
-hand, start with the skill pack in [`skills/`](skills/). Copy or symlink the
-skill folders into your agent harness's skill directory, then ask the agent to
-use `inventory-policy-discovery`.
+hand, start with the skill pack in [`skills/`](skills/). Copy the skill folders
+into your agent harness's skill directory, then ask the agent to
+use `inventory-policy-development`.
 
 ```text
 skills/
-  inventory-policy-discovery/      policy discovery workflow for this library
+  aiq-deploy/                       upstream AI-Q deployment workflow
+  aiq-deploy-opinions/              Inventory Lab AI-Q deployment profile
+  inventory-policy-development/    policy development standards for this library
+  operate-inventory-lab-assistant/  assistant configuration and operations
   sequential-decision-analytics/   bundled research graph for policy ideas
-  systematic-debugging/            root-cause-first debugging workflow
   run-slurm-cluster/               Slurm/SSH/rsync execution loop
-  self-evolving-assistant/         durable assistant workflow improvements
 ```
 
-The skill pack is meant for users who want an agent to create experiments, copy
-example workflows, run local smoke checks, move serious runs to Slurm when
-needed, track results, and preserve simulator semantics while discovering new
-policies.
+The skill pack is meant for users who want an agent to develop experiments, run
+progressive validation, move serious runs to Slurm when needed, and preserve
+simulator semantics while evaluating new policies.
 
 If you are not using an agent harness, use the manual path below.
 
 ### Built-In Assistant
 
 This repository also includes Inventory Lab Assistant, an ACP-backed manager for
-local experiment planning and execution. Create the assistant config first:
+local experiment planning and execution. Install its package from this GitHub
+repository with:
 
 ```bash
-mkdir -p ~/.inventory-lab-assistant
-cat > ~/.inventory-lab-assistant/config.yaml <<'YAML'
-model:
-  url: "https://api.openai.com/v1"
-  name: "gpt-5"
-  api_key_var: "OPENAI_API_KEY"
-agent: {}
-api:
-  host: "127.0.0.1"
-  port: 8080
-subagents:
-  developer:
-    type: codex
-  researcher:
-    type: aiq
-    url: "http://localhost:8000"
-YAML
+curl -LsSf https://raw.githubusercontent.com/NVIDIA-AI-Blueprints/retail-inventory-lab/main/install.sh | bash
 ```
 
-Put secrets in `~/.inventory-lab-assistant/.env`:
+The installer installs `uv` when needed, runs `uv tool install` against the
+`agent/` package on the repository's `main` branch, and warns when Docker
+Compose is unavailable. Docker Compose is optional for the assistant itself but
+required to enable AI-Q.
+
+Create or edit the default configuration with validation:
 
 ```bash
-OPENAI_API_KEY=...
+inventory-lab-assistant edit config
+```
+
+Create or edit the secret placeholders, then verify readiness:
+
+```bash
+inventory-lab-assistant edit secrets
+inventory-lab-assistant doctor
 ```
 
 Run the terminal chat client:
 
 ```bash
-uv run --directory agent inventory-lab-assistant
+inventory-lab-assistant
 ```
+
+AI-Q research is optional and disabled initially. To enable it, ask the running
+assistant:
+
+```text
+Install AIQ and enable research.
+```
+
+The assistant deploys and validates AI-Q, asks you to enter any missing AI-Q
+secrets directly in its ignored environment file, updates the active assistant
+configuration, and tells you when to restart.
 
 Run the ACP server directly:
 
 ```bash
-uv run --directory agent inventory-lab-assistant acp
+inventory-lab-assistant acp
 ```
 
 Manage persisted LangGraph sessions:
 
 ```bash
-uv run --directory agent inventory-lab-assistant session ls
-uv run --directory agent inventory-lab-assistant session open THREAD_ID
-uv run --directory agent inventory-lab-assistant session rm THREAD_ID
+inventory-lab-assistant status
+inventory-lab-assistant session ls
+inventory-lab-assistant session open THREAD_ID
+inventory-lab-assistant session rm THREAD_ID
 ```
 
 See [`docs/assistant_configuration.md`](docs/assistant_configuration.md) for the

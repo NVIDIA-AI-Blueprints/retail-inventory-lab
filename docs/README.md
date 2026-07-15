@@ -27,12 +27,12 @@ shared responsibility model.
 - [`agent_experiment_process.md`](agent_experiment_process.md) - lifecycle,
   state transitions, jobs, artifacts, and report expectations for agent-run
   experiments.
-- [Self-evolving assistant skill](../agent/src/skills/self-evolving-assistant/SKILL.md) -
-  rules for turning durable experiment, workflow, and user-feedback lessons into
-  reusable assistant skills.
-- [Inventory policy training rules](../agent/src/skills/inventory-policy-discovery/references/training-rules.md) -
-  agent-facing rules for RL integration, observation/action design, PPO scope,
-  logging, reproducibility, and training.
+- [`inventory_lab_assistant_architecture.md`](inventory_lab_assistant_architecture.md) -
+  system architecture, including durable project and user-level assistant
+  guidance.
+- [Inventory policy development skill](../agent/src/skills/inventory-policy-development/SKILL.md) -
+  agent-facing policy design, training, portability, validation, and comparison
+  standards.
 - [`agent_acpx.md`](agent_acpx.md) - running Inventory Lab Assistant through
   acpx and the Agent Client Protocol.
 - [`agent_vscode.md`](agent_vscode.md) - running and debugging the built-in

@@ -5,7 +5,7 @@ from __future__ import annotations
 import logging
 import logging.config
 
-from .config import LOG_DIR
+from .config import LOG_DIR, LoggingConfig
 
 _ASSISTANT_LOG = LOG_DIR / "assistant.log"
 _UVICORN_LOG = LOG_DIR / "api.log"
@@ -20,8 +20,15 @@ _CONFIGURED_LOGGERS = (
 )
 
 
-def configure_logging() -> None:
+def configure_logging(config: LoggingConfig | None = None) -> None:
     """Route application and Uvicorn logs to their configured files."""
+    config = config or LoggingConfig()
+    handler_defaults = {
+        "class": "concurrent_log_handler.ConcurrentRotatingFileHandler",
+        "maxBytes": config.max_bytes,
+        "backupCount": config.backup_count,
+        "encoding": "utf-8",
+    }
     logging.config.dictConfig(
         {
             "version": 1,
@@ -38,28 +45,24 @@ def configure_logging() -> None:
             },
             "handlers": {
                 "assistant": {
-                    "class": "logging.FileHandler",
+                    **handler_defaults,
                     "formatter": "default",
                     "filename": str(_ASSISTANT_LOG),
-                    "encoding": "utf-8",
                 },
                 "uvicorn": {
-                    "class": "logging.FileHandler",
+                    **handler_defaults,
                     "formatter": "default",
                     "filename": str(_UVICORN_LOG),
-                    "encoding": "utf-8",
                 },
                 "uvicorn_error": {
-                    "class": "logging.FileHandler",
+                    **handler_defaults,
                     "formatter": "default",
                     "filename": str(_UVICORN_ERROR_LOG),
-                    "encoding": "utf-8",
                 },
                 "uvicorn_access": {
-                    "class": "logging.FileHandler",
+                    **handler_defaults,
                     "formatter": "access",
                     "filename": str(_UVICORN_ACCESS_LOG),
-                    "encoding": "utf-8",
                 },
             },
             "loggers": {

@@ -62,6 +62,8 @@ delegation to AIQ servers behind that durable service boundary.
 - `src/assistant/`: manager agent construction, prompts, memory, and graph
   wiring.
 - `src/api/`: API service, HTTP endpoints, event stream, and static Dashboard.
+- `src/cli/`: Click command routing, initialization, diagnostics, and live
+  status.
 - `src/frontends/`: ACP, TUI, one-shot, and LangGraph entry points.
 - `src/subagents/`: subagent service, registry, middleware, events, models, and
   backend integrations.

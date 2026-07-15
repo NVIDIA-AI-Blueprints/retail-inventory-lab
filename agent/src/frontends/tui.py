@@ -41,7 +41,7 @@ from rich.live import Live
 from rich.markdown import Markdown
 from rich.panel import Panel
 
-from .. import config
+from .. import config, package_version
 
 if TYPE_CHECKING:
     from prompt_toolkit.key_binding import KeyPressEvent
@@ -221,7 +221,7 @@ async def run_chat(thread_id: str | None = None) -> None:
             await conn.initialize(
                 protocol_version=PROTOCOL_VERSION,
                 client_capabilities=ClientCapabilities(),
-                client_info=Implementation(name="inventory-lab-assistant-chat", version="0"),
+                client_info=Implementation(name="inventory-lab-assistant-chat", version=package_version()),
             )
             cwd = str(Path.cwd())
             if thread_id is None:

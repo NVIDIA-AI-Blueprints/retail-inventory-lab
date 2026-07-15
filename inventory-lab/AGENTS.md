@@ -32,8 +32,10 @@ python -m pip install "inventory-lab[torchrl] @ git+https://github.com/NVIDIA-AI
 Users who install `inventory-lab` from GitHub and want an agent to build
 inventory-policy experiments should also install the portable skills in
 `../agent/src/skills/` into their agent harness's skill directory. Start with
-`inventory-policy-discovery`, which routes to the supporting Slurm, debugging,
-experiment-status, and sequential-decision skills as needed.
+`inventory-policy-development`; use the supporting Slurm and
+sequential-decision analytics skills when relevant. Experiment lifecycle and
+research delegation belong to the assistant's experiment service and subagent
+manager.
 
 Developers working inside this repository do not need to install these skills.
 They are consumer-facing helpers for agentic use of the Python library, not a

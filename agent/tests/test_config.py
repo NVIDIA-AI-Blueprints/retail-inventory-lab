@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import os
 from pathlib import Path
 
 import pytest
@@ -17,6 +18,8 @@ from inventory_lab_assistant.config import (
     AssistantConfigError,
     ClaudeCodeSubagentConfig,
     CodexSubagentConfig,
+    DisabledSubagentConfig,
+    LoggingConfig,
     ModelConfig,
     SubagentsConfig,
     SummarizationConfig,
@@ -33,6 +36,26 @@ def test_repository_state_defaults_to_user_project_root() -> None:
     assert expected_root / "experiments" == assistant_config.EXPERIMENT_STORE
     assert expected_root / "subagents" == assistant_config.SUBAGENT_STORE
     assert assistant_config.LOG_DIR == assistant_config.AGENT_ROOT / "logs"
+
+
+def test_get_path_exports_selected_path(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    """Path selection writes the usable value back to the process environment."""
+    env_var = "TEST_AGENT_CONFIG_PATH"
+    monkeypatch.delenv(env_var, raising=False)
+
+    default_path = assistant_config._get_path("config.yaml", env_var, root=tmp_path / "default")
+
+    assert default_path == tmp_path / "default" / "config.yaml"
+    assert os.environ[env_var] == str(default_path)
+
+    override_path = tmp_path / "override" / "assistant.yaml"
+    monkeypatch.setenv(env_var, str(override_path))
+
+    selected_path = assistant_config._get_path("ignored.yaml", env_var, root=tmp_path / "ignored")
+
+    assert selected_path == override_path
+    assert os.environ[env_var] == str(override_path)
+    assert override_path.parent.is_dir()
 
 
 def test_find_repo_root_uses_nearest_git_directory(tmp_path: Path) -> None:
@@ -61,6 +84,14 @@ def test_api_config_uses_local_defaults() -> None:
 
     assert config.host == "127.0.0.1"
     assert config.port == 8080
+
+
+def test_logging_config_has_bounded_defaults() -> None:
+    """File logging is bounded without requiring explicit configuration."""
+    config = LoggingConfig()
+
+    assert config.max_bytes == 10 * 1024 * 1024
+    assert config.backup_count == 5
 
 
 def test_model_config_reads_api_key_from_environment(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -104,6 +135,36 @@ def test_subagents_config_defaults_max_concurrent() -> None:
         "developer": config.developer,
         "researcher": config.researcher,
     }
+
+
+def test_subagents_config_defaults_researcher_to_disabled() -> None:
+    """Research is opt-in while the developer backend remains required."""
+    config = SubagentsConfig(developer=ACPSubagentConfig(type="acp", command="npx"))
+
+    assert isinstance(config.researcher, DisabledSubagentConfig)
+    assert config.backend_configs() == {"developer": config.developer}
+    assert config.backend_descriptions() == {"developer": config.developer_description}
+    assert config.disabled_subagents() == {
+        "researcher": "Research is disabled; continue without this step."
+    }
+
+
+def test_subagents_config_accepts_custom_disabled_research_guidance() -> None:
+    """A disabled researcher can provide manager-facing continuation guidance."""
+    config = SubagentsConfig.model_validate(
+        {
+            "developer": {"type": "codex"},
+            "researcher": {"type": "disabled", "message": "Skip external research."},
+        }
+    )
+
+    assert config.disabled_subagents() == {"researcher": "Skip external research."}
+
+
+def test_subagents_config_rejects_disabled_developer() -> None:
+    """The developer role cannot use the disabled backend marker."""
+    with pytest.raises(ValidationError, match="developer"):
+        SubagentsConfig.model_validate({"developer": {"type": "disabled"}})
 
 
 def test_codex_subagent_config_provides_acp_defaults() -> None:
@@ -252,7 +313,7 @@ def test_summarization_config_accepts_model_override() -> None:
 
 
 def test_assistant_config_requires_subagents() -> None:
-    """AssistantConfig requires both configured assistant subagents."""
+    """AssistantConfig requires the subagent section and developer backend."""
     with pytest.raises(ValidationError, match="subagents"):
         AssistantConfig(model=ModelConfig(url="http://localhost:11434/v1", name="test-model"))
 

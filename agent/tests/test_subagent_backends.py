@@ -92,6 +92,17 @@ def test_build_subagent_backend_creates_acp_backend() -> None:
     assert backend.model_config_id == "codex_model"
 
 
+def test_acp_environment_names_are_optional_pass_throughs(monkeypatch: pytest.MonkeyPatch) -> None:
+    """ACP environment configuration forwards a value only when it exists."""
+    monkeypatch.delenv("OPENAI_API_KEY", raising=False)
+
+    assert "OPENAI_API_KEY" not in acp_backend_module._subprocess_env(("OPENAI_API_KEY",))
+
+    monkeypatch.setenv("OPENAI_API_KEY", "secret")
+
+    assert acp_backend_module._subprocess_env(("OPENAI_API_KEY",))["OPENAI_API_KEY"] == "secret"
+
+
 def test_acp_backend_reconciliation_interrupts_resumable_running_turn() -> None:
     """ACP reconciliation exposes continuation only with routing context."""
     backend = ACPSubagentBackend(

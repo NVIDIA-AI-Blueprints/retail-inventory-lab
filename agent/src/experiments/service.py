@@ -144,6 +144,12 @@ class ExperimentService(AssistantService):
         _LOGGER.info("Created experiment %s with status %s.", experiment.id, experiment.status.value)
         return experiment
 
+    def disabled_subagent_message(self, subagent_name: str) -> str | None:
+        """Return guidance when an experiment subagent role is disabled."""
+        if self._subagents is None:
+            return None
+        return self._subagents.disabled_message(subagent_name)
+
     def get(self, experiment_id: str) -> Experiment:
         """Return an experiment by id."""
         experiment = self._registry.get(experiment_id)

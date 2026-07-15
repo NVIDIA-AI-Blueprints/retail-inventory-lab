@@ -128,6 +128,7 @@ def test_thread_agent_server_initializes_with_agent_info(monkeypatch) -> None:
         return InitializeResponse(protocol_version=protocol_version, agent_capabilities=AgentCapabilities())
 
     monkeypatch.setattr(acp.AgentServerACP, "initialize", fake_initialize)
+    monkeypatch.setattr(acp, "package_version", lambda: "1.2.3")
 
     server = acp.ThreadAgentServerACP(lambda _: object(), event_bus=EventBus())
     response = asyncio.run(server.initialize(protocol_version=1))
@@ -135,6 +136,7 @@ def test_thread_agent_server_initializes_with_agent_info(monkeypatch) -> None:
     assert response.agent_info is not None
     assert response.agent_info.name == "inventory-lab-assistant"
     assert response.agent_info.title == "Inventory Lab Assistant"
+    assert response.agent_info.version == "1.2.3"
 
 
 def test_thread_agent_server_loads_existing_session_id() -> None:

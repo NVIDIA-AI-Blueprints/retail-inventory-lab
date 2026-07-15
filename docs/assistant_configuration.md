@@ -1,7 +1,8 @@
 # Inventory Lab Assistant Configuration
 
-The assistant strictly validates `~/.inventory-lab-assistant/config.yaml`.
-Unknown fields and missing required fields are errors.
+The assistant strictly validates the configuration selected by `AGENT_CONFIG`,
+which defaults to `~/.inventory-lab-assistant/config.yaml`. Unknown fields and
+missing required fields are errors.
 
 ```yaml
 model:
@@ -29,6 +30,9 @@ agent:
 api:
   host: 127.0.0.1
   port: 8080
+logging:
+  max_bytes: 10485760
+  backup_count: 5
 subagents:
   max_concurrent: 4
   developer_description: ACP-compatible coding agent for implementation, debugging, tests, and repository changes.
@@ -37,8 +41,7 @@ subagents:
     type: codex
     model: gpt-5.4
   researcher:
-    type: aiq
-    url: http://localhost:8000
+    type: disabled
 ```
 
 ## Field Reference
@@ -54,8 +57,13 @@ subagents:
 - `api` (optional): `host` defaults to `127.0.0.1` and `port` defaults to
   `8080`. The service hosts the Dashboard, experiment API, health and readiness
   checks, and SSE event stream.
-- `subagents` (required): `developer` and `researcher` are required;
-  `max_concurrent` defaults to `4`; both descriptions are optional.
+- `logging` (optional): `max_bytes` defaults to 10 MiB per active file and
+  `backup_count` defaults to `5`. Rotation uses a process-safe file lock.
+- `subagents` (required): `developer` is required; `researcher` defaults to
+  `type: disabled`; `max_concurrent` defaults to `4`; both descriptions are
+  optional.
+- A disabled researcher accepts an optional `message`. Research dispatch then
+  returns that guidance without creating a job or changing experiment status.
 - An `aiq` subagent requires `type: aiq` and `url`.
 - A custom ACP subagent requires `type: acp` and `command`. Optional fields are
   `args: []`, `env: []`, `model: null`, `model_config_id: model`, and
@@ -63,6 +71,14 @@ subagents:
 - A `codex` or `claude-code` subagent may set only `type` and optional `model`.
   Their command, arguments, environment, model option ID, and resumability are
   fixed by the assistant.
+
+To enable AIQ research, replace the disabled researcher with:
+
+```yaml
+researcher:
+  type: aiq
+  url: http://localhost:8000
+```
 
 ## Paths
 
@@ -81,6 +97,34 @@ dotenv secrets file. Application logs are written to
 cover lifecycle transitions, stable job and experiment identifiers, recovery
 decisions, and failures. Prompts, model responses, secrets, and complete
 configuration payloads are not intentionally logged.
+
+Each base log rotates to numbered backups such as `assistant.log.1` after
+`logging.max_bytes`. At most `logging.backup_count` backups are retained per
+base file. Small hidden lock files coordinate TUI, scheduled-run, and
+multi-repository writers. Keep using `tail -F` on the stable base filename and
+do not also rotate these files with `logrotate`.
+
+## First Run and Diagnostics
+
+`inventory-lab-assistant edit config` creates the default private `config.yaml`
+when missing, then edits it safely. It opens a private `/tmp` draft with
+`$EDITOR`, inserts schema or YAML failures as comment headers and reopens the
+editor, then atomically replaces the active file only after validation
+succeeds.
+
+`inventory-lab-assistant edit secrets` similarly creates a private `.env` with
+empty secret placeholders when missing, then edits a private `/tmp` draft with
+`$EDITOR`, defaulting to `vim`. It reopens malformed dotenv files with safe
+comment errors and atomically saves only valid syntax. Empty values and unknown
+keys are allowed. Neither command overwrites an existing file with defaults or
+writes secret values. After entering secrets yourself, run
+`inventory-lab-assistant doctor`; use `--json` for automation.
+
+`inventory-lab-assistant status` reads the configured API address and queries
+an already-running `/health` and `/ready` endpoint without starting services.
+It prints the Dashboard and log locations; `--json` emits structured output.
+`--help`, `--version`, `edit`, `doctor`, and `status` never bootstrap the
+manager, API, experiment service, or subagent service.
 
 One assistant process owns one repository. The repository root is the nearest
 Git root containing the process working directory when configuration loads.

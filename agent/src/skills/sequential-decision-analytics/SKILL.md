@@ -1,6 +1,6 @@
 ---
 name: sequential-decision-analytics
-description: Use when researching academic concepts for inventory-specialist, especially sequential decision analytics, supply chain replenishment, inventory control, uncertainty, policy classes, reinforcement learning, approximate dynamic programming, stochastic search, and related modeling frameworks in the bundled markdown decision-policy graph.
+description: Use when researching academic concepts for Inventory Lab, especially sequential decision analytics, supply chain replenishment, inventory control, uncertainty, policy classes, reinforcement learning, approximate dynamic programming, stochastic search, and related modeling frameworks in the bundled Markdown decision-policy graph.
 ---
 
 # Sequential Decision Analytics
@@ -11,9 +11,9 @@ Use this skill to navigate the repo-local Markdown graph for sequential
 decisions under uncertainty, with an application focus on supply-chain
 replenishment policy engines.
 
-Skill-relative corpus path: `references/sequential-decision-analytics/`
-Repo-root corpus path:
-`.agents/skills/sequential-decision-analytics/references/sequential-decision-analytics/`
+Skill-relative corpus path: `references/sequential-decision-analytics/`. Resolve
+this skill's installed directory rather than assuming a repository-relative
+location.
 
 The corpus is a graph, not a linear textbook. Its root `index.md` is the
 required routing page for orienting any traversal; topic pages are compact
@@ -81,7 +81,8 @@ Task-specific routes:
 Use `rg` before opening many files:
 
 ```bash
-KB=.agents/skills/sequential-decision-analytics/references/sequential-decision-analytics
+SKILL_DIR=/resolved/path/to/sequential-decision-analytics
+KB="$SKILL_DIR/references/sequential-decision-analytics"
 rg -n "^# |^## Summary|^## Related Concepts" "$KB"
 rg -n "inventory-control|Inventory Control|inventory|replenishment|policy|uncertainty|lead time" "$KB"
 rg -n "^(part_of|depends_on|prerequisite_for|related_to|topic_index|topic_page):|\\[\\[" "$KB"
@@ -117,20 +118,20 @@ weaker `body_link` graph edges.
 After Markdown relationship or body-link changes, refresh the graph:
 
 ```bash
-python3 .agents/skills/sequential-decision-analytics/scripts/compile_decision_graph.py
+python3 /resolved/path/to/sequential-decision-analytics/scripts/compile_decision_graph.py
 ```
 
 When asked to maintain, regenerate, publish, or debug generated HTML, read
 `references/html-and-graph.md`; then render HTML after compiling:
 
 ```bash
-python3 .agents/skills/sequential-decision-analytics/scripts/render_decision_graph_html.py
+python3 /resolved/path/to/sequential-decision-analytics/scripts/render_decision_graph_html.py
 ```
 
 ## User Browsing
 
 When a user asks what data is inside this skill, wants to browse the
-knowledgebase, or asks for a visual view, offer the generated HTML pages:
+knowledgebase, or asks for a visual view, generate the HTML first, then offer:
 
 - `references/sequential-decision-analytics-html/index.html` for article
   browsing.
@@ -139,7 +140,8 @@ knowledgebase, or asks for a visual view, offer the generated HTML pages:
 
 When a user asks to use Obsidian, do not create a root `.obsidian` folder to
 redirect the vault. Obsidian does not support remapping a vault root that way.
-Make or reuse the repo-root symlink instead:
+Make or reuse a repo-root `knowledgebase` symlink to this skill's resolved
+corpus directory instead. For the normal project skill import, use:
 
 ```bash
 ln -s .agents/skills/sequential-decision-analytics/references/sequential-decision-analytics knowledgebase

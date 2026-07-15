@@ -17,13 +17,13 @@ from langchain_openai import ChatOpenAI
 from langgraph.checkpoint.sqlite.aio import AsyncSqliteSaver
 from langgraph.graph.state import CompiledStateGraph
 
+from .. import config
 from ..api import APIMiddleware
 from ..config import (
     AGENT_ROOT,
     AGENT_ROOT_ENV_VAR,
     AGENTS_MD,
     BUNDLED_SKILLS,
-    CONFIG,
     REPO_ROOT,
     SKILLS,
     APIConfig,
@@ -51,12 +51,12 @@ def _build_chat_model(model_config: ModelConfig) -> ChatOpenAI:
 
 def _build_model() -> ChatOpenAI:
     """Create the OpenAI-compatible chat model from agent config."""
-    return _build_chat_model(CONFIG.model)
+    return _build_chat_model(config.get_config().model)
 
 
 def _build_summarization_model(default_model: ChatOpenAI) -> ChatOpenAI:
     """Create the summarization model, reusing the main model by default."""
-    summarization_model_config = CONFIG.agent.summarization.model
+    summarization_model_config = config.get_config().agent.summarization.model
     if summarization_model_config is None:
         return default_model
     return _build_chat_model(summarization_model_config)
@@ -104,24 +104,25 @@ def build_agent_graph(
 ) -> AgentGraph:
     """Build the manager graph for the configured repository root."""
     workspace_skills = REPO_ROOT / ".agents" / "skills"
+    runtime_config = config.get_config()
 
     model = _build_model()
     backend = _build_backend(REPO_ROOT)
 
     middleware: list[AgentMiddleware[Any, Any, Any]] = [
         DateTimeMiddleware(),
-        EmptyModelResponseRetryMiddleware(max_retries=CONFIG.model.empty_response_retries),
+        EmptyModelResponseRetryMiddleware(max_retries=runtime_config.model.empty_response_retries),
         ModelRetryMiddleware(
-            max_retries=CONFIG.agent.model_retry.max_retries,
-            on_failure=CONFIG.agent.model_retry.on_failure,
-            backoff_factor=CONFIG.agent.model_retry.backoff_factor,
-            initial_delay=CONFIG.agent.model_retry.initial_delay,
-            max_delay=CONFIG.agent.model_retry.max_delay,
-            jitter=CONFIG.agent.model_retry.jitter,
+            max_retries=runtime_config.agent.model_retry.max_retries,
+            on_failure=runtime_config.agent.model_retry.on_failure,
+            backoff_factor=runtime_config.agent.model_retry.backoff_factor,
+            initial_delay=runtime_config.agent.model_retry.initial_delay,
+            max_delay=runtime_config.agent.model_retry.max_delay,
+            jitter=runtime_config.agent.model_retry.jitter,
         ),
         ToolCallLimitMiddleware(
-            thread_limit=CONFIG.agent.tool_call_limit.thread,
-            run_limit=CONFIG.agent.tool_call_limit.run,
+            thread_limit=runtime_config.agent.tool_call_limit.thread,
+            run_limit=runtime_config.agent.tool_call_limit.run,
         ),
     ]
     if experiment_service is not None:

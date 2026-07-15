@@ -1,0 +1,172 @@
+# CLI and Operations
+
+## Invocation
+
+Use the installed executable:
+
+```bash
+inventory-lab-assistant [COMMAND]
+```
+
+In a source checkout, preserve the repository as the working directory while
+selecting the agent project:
+
+```bash
+uv run --project /absolute/path/to/retail-inventory-lab/agent \
+  inventory-lab-assistant [COMMAND]
+```
+
+Avoid `uv run --directory agent` when repository scoping matters because it
+changes the working directory and can select a different project state root.
+Only runtime and session commands require valid configuration.
+
+## Commands
+
+| Command | Behavior |
+| --- | --- |
+| `inventory-lab-assistant` | Open the interactive terminal chat. Use `/exit` or `/quit` to leave. |
+| `inventory-lab-assistant edit config` | Create the default configuration when missing, then edit and validate a private draft. |
+| `inventory-lab-assistant edit secrets` | Create default secret placeholders when missing, then edit and validate a private dotenv draft. |
+| `inventory-lab-assistant doctor [--json]` | Check paths, configuration, secret presence, permissions, backends, and executables without starting services. |
+| `inventory-lab-assistant status [--json]` | Query an already-running API and report health, readiness, Dashboard URL, and logs. |
+| `inventory-lab-assistant --version` | Print the installed package version. |
+| `inventory-lab-assistant acp` | Run the stdio ACP server for an ACP client such as acpx or an editor. |
+| `inventory-lab-assistant exec PROMPT...` | Run one prompt, print the final response, and exit. |
+| `inventory-lab-assistant exec --thread-id ID PROMPT...` | Continue a named checkpoint thread. |
+| `inventory-lab-assistant session list` | List checkpoint threads; `session ls` is an alias. |
+| `inventory-lab-assistant session open ID` | Open interactive chat on an existing thread. |
+| `inventory-lab-assistant session remove ID` | Delete a thread; `session rm` is an alias. |
+
+`exec` also accepts prompt text on standard input when no prompt arguments are
+provided:
+
+```bash
+printf '%s\n' 'Summarize experiments needing attention.' | \
+  inventory-lab-assistant exec
+```
+
+`edit secrets` creates the default path selected by `AGENT_ENV_FILE`, or
+`~/.inventory-lab-assistant/.env`, when missing, then copies it into a private
+`/tmp` draft. It checks dotenv syntax, `KEY=VALUE` assignments, and duplicate
+keys. Failures are inserted as comment headers before the editor reopens;
+messages include key names and line numbers but never values. Empty values and
+unknown keys remain valid. The active file is atomically replaced only after
+validation. The command honors editor arguments such as
+`EDITOR="code --wait"`.
+
+`edit config` creates the default file when the path selected by `AGENT_CONFIG`
+is missing, copies it into a private draft under `/tmp`, opens it with
+`$EDITOR`, and validates both YAML syntax and the complete assistant schema.
+Validation failures are inserted as comment headers before the editor reopens.
+The active configuration is unchanged until a valid draft is atomically saved.
+Exit the editor with a non-zero status to cancel.
+
+Use `acp` through an ACP client; it speaks a protocol over stdin/stdout and is
+not an interactive shell command. A running interactive, ACP, or `exec` process
+starts the assistant services, including the configured HTTP API. The API exists
+only for that process's lifetime. `edit`, `doctor`, `status`, `--help`, and
+`--version` do not start application services.
+
+## Dashboard and Health
+
+Find the active YAML through `AGENT_CONFIG` and read its `api.host` and
+`api.port`; do not print the complete configuration. The defaults are
+`127.0.0.1` and `8080`. Check readiness before offering the Dashboard:
+
+```bash
+curl --fail http://127.0.0.1:8080/health
+curl --fail http://127.0.0.1:8080/ready
+```
+
+Use the configured `api.host` and `api.port` when they differ. `/health` reports
+process availability; `/ready` confirms the service has started accepting
+connections. For wildcard bind hosts such as `0.0.0.0` or `::`, use
+`localhost` in the browser URL.
+
+Give the user a clickable Markdown link:
+
+```markdown
+[Open the Inventory Lab Dashboard](http://localhost:8080/)
+```
+
+Substitute the configured port. This link works directly for a local process
+and is the best first attempt in a VS Code remote workspace, where automatic
+port forwarding or the integrated browser's remote proxy may route it. The
+assistant process must remain alive; the API ends when the interactive, ACP,
+or one-shot process exits.
+
+If a remote VS Code session does not resolve the link:
+
+1. Tell the user to open the **Ports** view, choose **Forward a Port**, and
+   enter the configured remote port.
+2. Tell them to use **Open in Browser** or **Open in Preview** on that port.
+3. Use the **Forwarded Address** that VS Code reports if providing another
+   link. The local port can differ from the remote port, so never invent it.
+
+In browser-based Codespaces, use the address generated by the Ports view rather
+than a hand-written localhost URL. Keep Dashboard forwarding private. The API
+does not provide an Internet-facing authentication boundary, so do not make the
+port public or recommend binding it to an exposed interface.
+
+A text-only agent cannot guarantee that a link opens inside VS Code or force a
+port tunnel with a generic `vscode://` link. Guaranteed one-click routing needs
+the VS Code or ACP client to call the extension API's `env.asExternalUri` or
+`env.openExternal` for the remote HTTP URI and render the resolved link.
+
+## Logs
+
+The default log directory is `~/.inventory-lab-assistant/logs`:
+
+```bash
+tail -F ~/.inventory-lab-assistant/logs/assistant.log
+tail -F ~/.inventory-lab-assistant/logs/api.error.log
+tail -F ~/.inventory-lab-assistant/logs/api.access.log
+```
+
+- `assistant.log`: manager, experiment, subagent, lifecycle, and application
+  records.
+- `api.log`: general Uvicorn server records.
+- `api.error.log`: Uvicorn errors and server lifecycle.
+- `api.access.log`: HTTP requests and response status codes.
+
+Honor `AGENT_LOGS` if set. Logs intentionally record stable identifiers,
+statuses, failures, and event topics rather than prompts, responses, secrets,
+payload bodies, or full configuration. Do not assume that removes all privacy
+risk. Each base log rotates at configured `logging.max_bytes` and retains
+`logging.backup_count` numbered backups. Rotation uses process-safe lock files;
+do not also rotate these files with `logrotate`.
+
+## External Scheduling
+
+There is no assistant scheduling command or embedded cron service. Test the
+exact one-shot command manually, then schedule it externally with an absolute
+working directory and executable path.
+
+Example crontab entry:
+
+```cron
+0 6 * * * cd /absolute/path/to/repository && /absolute/path/to/inventory-lab-assistant exec "Review inventory experiments and report anything requiring attention." >> /absolute/path/to/.inventory-lab-assistant/scheduled-runs.log 2>&1
+```
+
+Use `flock` or an equivalent lock when overlapping runs are unsafe. Cron uses a
+minimal environment, so set `HOME`, `PATH`, `AGENT_ROOT`, or other required
+variables explicitly.
+
+For systemd, create a user `Type=oneshot` service with:
+
+```ini
+[Service]
+Type=oneshot
+WorkingDirectory=/absolute/path/to/repository
+Environment=AGENT_ROOT=/home/user/.inventory-lab-assistant
+ExecStart=/absolute/path/to/inventory-lab-assistant exec Review inventory experiments and report anything requiring attention.
+```
+
+Trigger it with a `.timer` unit. `Persistent=true` enables a catch-up activation
+after a missed calendar run. Inspect executions with `systemctl --user status`
+and `journalctl --user -u <service>`.
+
+Scheduling a stable `--thread-id` intentionally accumulates conversation
+context. Omit it when each scheduled run should be independent. Scheduler
+success means the process exited; it does not prove the requested work achieved
+its goal.
