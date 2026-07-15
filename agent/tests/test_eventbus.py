@@ -9,7 +9,7 @@ import pytest
 
 from eventbus_test_utils import wait_for_callbacks
 from inventory_lab_assistant.utilities import nested_get
-from inventory_lab_assistant.utilities.eventbus import AssistantEvent, EventBus, EventDomains
+from inventory_lab_assistant.utilities.eventbus import AssistantEvent, AssistantService, EventBus, EventDomains
 
 
 class _ExperimentNew(AssistantEvent):
@@ -32,6 +32,32 @@ class _CoreShutdown(AssistantEvent):
     topic = "core.shutdown"
 
 
+class _TestService(AssistantService):
+    """Minimal service used to validate shared lifecycle behavior."""
+
+    service_name = "test"
+
+    @classmethod
+    def from_config(cls) -> _TestService:
+        """Build a test service without configuration."""
+        return cls()
+
+
+def test_service_close_publishes_standard_stop_event() -> None:
+    """AssistantService publishes its standard stop event after closing."""
+
+    async def run() -> None:
+        event_bus = EventBus()
+        service = _TestService(event_bus=event_bus)
+        stopped = event_bus.wait_for("test.stop")
+
+        await service.close()
+
+        assert (await stopped).topic == "test.stop"
+
+    asyncio.run(run())
+
+
 def test_event_bus_fires_topic_listeners() -> None:
     """EventBus delivers events to listeners for an exact topic."""
 
@@ -46,6 +72,20 @@ def test_event_bus_fires_topic_listeners() -> None:
 
         assert received == [event]
         assert event.domain is EventDomains.EXPERIMENTS
+
+    asyncio.run(run_bus())
+
+
+def test_event_bus_publishes_topic_strings() -> None:
+    """EventBus converts a topic string into a generic event."""
+
+    async def run_bus() -> None:
+        bus = EventBus()
+        event_future = bus.wait_for("test.stop")
+
+        bus.publish("test.stop")
+
+        assert (await event_future).topic == "test.stop"
 
     asyncio.run(run_bus())
 

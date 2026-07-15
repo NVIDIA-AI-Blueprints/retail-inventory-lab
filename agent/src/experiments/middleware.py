@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 from collections.abc import Awaitable, Callable
-from pathlib import Path
 from typing import Any, cast
 
 from langchain.agents.middleware import AgentMiddleware, ModelRequest, ModelResponse
@@ -13,7 +12,7 @@ from pydantic import BaseModel, Field
 
 from ..subagents import SubagentJob, SubagentThreadBusyError, assistant_launch_metadata
 from ..utilities.middleware import append_system_text, tool_response_json
-from .models import ExperimentStatus
+from .models import ExperimentKPIs, ExperimentStatus
 from .service import ALLOWED_TRANSITIONS, ExperimentService
 
 _RUNTIME_NOT_PROVIDED = cast(ToolRuntime, None)
@@ -24,7 +23,6 @@ class CreateExperimentArgs(BaseModel):
 
     name: str = Field(description="Human-readable experiment name.")
     slug: str = Field(description="Single path segment used for experiment artifact names.")
-    repo_root: str | None = Field(default=None, description="Repository root. Defaults to the current directory.")
     parent_id: str | None = Field(default=None, description="Optional parent experiment id.")
 
 
@@ -33,6 +31,18 @@ class SetExperimentStatusArgs(BaseModel):
 
     experiment_id: str = Field(description="Experiment id.")
     status: ExperimentStatus = Field(description="New experiment lifecycle status.")
+
+
+class FinalizeExperimentArgs(BaseModel):
+    """Final report and evaluation results for an experiment."""
+
+    experiment_id: str = Field(description="Experiment id.")
+    status: ExperimentStatus = Field(description="Terminal status: SUCCESS or FAIL.")
+    report_markdown: str = Field(min_length=1, description="Complete final experiment report in Markdown.")
+    kpis: ExperimentKPIs = Field(
+        default_factory=ExperimentKPIs,
+        description="Authoritative evaluation KPIs to promote to the experiment.",
+    )
 
 
 class ExperimentIdArgs(BaseModel):
@@ -102,14 +112,12 @@ def _build_experiment_tools(service: ExperimentService) -> list[BaseTool]:
     def create_experiment(
         name: str,
         slug: str,
-        repo_root: str | None = None,
         parent_id: str | None = None,
     ) -> str:
         """Create a draft experiment record and its standard artifacts."""
         experiment = service.create(
             name=name,
             slug=slug,
-            repo_root=Path(repo_root) if repo_root else None,
             parent_id=parent_id,
         )
         return tool_response_json(experiment.model_dump(mode="json"))
@@ -118,6 +126,22 @@ def _build_experiment_tools(service: ExperimentService) -> list[BaseTool]:
     def set_experiment_status(experiment_id: str, status: ExperimentStatus) -> str:
         """Set an experiment lifecycle status."""
         return tool_response_json(service.set_status(experiment_id, status).model_dump(mode="json"))
+
+    @tool("finalize_experiment", args_schema=FinalizeExperimentArgs)
+    def finalize_experiment(
+        experiment_id: str,
+        status: ExperimentStatus,
+        report_markdown: str,
+        kpis: ExperimentKPIs,
+    ) -> str:
+        """Write the final report, promote evaluation KPIs, and finish an experiment."""
+        experiment = service.finalize(
+            experiment_id,
+            status=status,
+            report_markdown=report_markdown,
+            kpis=kpis,
+        )
+        return tool_response_json(experiment.model_dump(mode="json"))
 
     @tool("dispatch_experiment_research", args_schema=DispatchExperimentResearchArgs)
     async def dispatch_experiment_research(
@@ -169,6 +193,7 @@ def _build_experiment_tools(service: ExperimentService) -> list[BaseTool]:
         get_experiment_activity,
         create_experiment,
         set_experiment_status,
+        finalize_experiment,
         dispatch_experiment_research,
         dispatch_experiment_development,
         continue_experiment_job,
@@ -188,6 +213,8 @@ Use these tools as the only interface for experiment workflow and state:
 - `get_experiment_activity`: inspect an experiment and its research and development jobs.
 - `create_experiment`: create an initial experiment and its standard artifact paths.
 - `set_experiment_status`: apply an allowed lifecycle transition.
+- `finalize_experiment`: atomically write the final report, promote evaluation KPIs,
+  remove the plan, and apply SUCCESS or FAIL.
 - `dispatch_experiment_research`: delegate optional research to a researcher subagent.
 - `dispatch_experiment_development`: delegate development to a developer subagent.
 - `continue_experiment_job`: continue an INTERRUPTED experiment job only.
@@ -206,7 +233,11 @@ Workflow:
    and update the plan before development.
 4. Dispatch development when the plan is ready.
 5. Evaluate the evidence and apply the next allowed lifecycle transition.
-6. For SUCCESS or FAIL, write the final report and remove plan.md.
+6. During evaluation, select the authoritative job results and verify they use
+   the policy lineage's evaluation context.
+7. Call `finalize_experiment` once with the report, terminal status, and all
+   available KPIs. SUCCESS requires all five KPIs; FAIL may preserve partial or
+   missing evaluation results.
 
 The user and manager own planning. Researcher subagents perform research,
 developer subagents perform development, and the manager owns evaluation and

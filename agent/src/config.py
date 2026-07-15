@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import os
+import re
+from hashlib import sha256
 from importlib.resources import as_file, files
 from pathlib import Path
 from typing import Annotated, Any, ClassVar, Literal, Self, TypeAlias, cast
@@ -23,6 +25,8 @@ ENV_FILE_ENV_VAR = "AGENT_ENV_FILE"
 EXPERIMENT_STORE_DEFAULT = "experiments"
 EXPERIMENT_STORE_ENV_VAR = "AGENT_EXPERIMENT_STORE"
 IGNORE_SIGINT_ENV_VAR = "AGENT_IGNORE_SIGINT"
+LOG_DIR_DEFAULT = "logs"
+LOG_DIR_ENV_VAR = "AGENT_LOGS"
 SKILLS_DEFAULT = "skills"
 SKILLS_ENV_VAR = "AGENT_SKILLS"
 SUBAGENT_STORE_DEFAULT = "subagents"
@@ -369,6 +373,24 @@ class AgentConfig(BaseModel):
     summarization: SummarizationConfig = Field(default_factory=SummarizationConfig)
 
 
+class APIConfig(BaseModel):
+    """HTTP API service configuration."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    host: str = Field(
+        default="127.0.0.1",
+        min_length=1,
+        description="Host interface used by the Inventory Lab Assistant API server.",
+    )
+    port: int = Field(
+        default=8080,
+        ge=1,
+        le=65535,
+        description="TCP port used by the Inventory Lab Assistant API server.",
+    )
+
+
 class AssistantConfig(BaseModel):
     """Top-level assistant configuration."""
 
@@ -376,6 +398,7 @@ class AssistantConfig(BaseModel):
 
     model: ModelConfig
     agent: AgentConfig
+    api: APIConfig = Field(default_factory=APIConfig)
     subagents: SubagentsConfig
 
     @classmethod
@@ -402,15 +425,46 @@ class AssistantConfig(BaseModel):
             raise AssistantConfigError(f"Invalid assistant config file {path}:\n{exc}") from exc
 
 
-# Determine the proper assistant root
+# Determine the global assistant root and repository-specific state root
 AGENT_ROOT = Path(os.environ.get(AGENT_ROOT_ENV_VAR, AGENT_ROOT_DEFAULT)).expanduser()
 AGENT_ROOT.mkdir(mode=0o700, parents=True, exist_ok=True)
 
 
-# Calculate paths to locations in root
-def _get_path(default_name: str, env_var: str, kind: _PathKind = "file") -> Path:
-    """Return a configured path under the assistant root."""
-    path = Path(os.environ.get(env_var, str(AGENT_ROOT / default_name))).expanduser()
+def _find_repo_root(start: Path) -> Path:
+    """Return the nearest Git repository root, or the starting directory."""
+    resolved = start.expanduser().resolve()
+    for candidate in (resolved, *resolved.parents):
+        if (candidate / ".git").exists():
+            return candidate
+    return resolved
+
+
+REPO_ROOT = _find_repo_root(Path.cwd())
+
+
+def _repo_key(repo_root: Path) -> str:
+    """Return a readable, deterministic key for a repository path."""
+    resolved = repo_root.expanduser().resolve()
+    name = re.sub(r"[^A-Za-z0-9._-]+", "-", resolved.name).strip("-") or "repository"
+    digest = sha256(os.fsencode(resolved)).hexdigest()[:16]
+    return f"{name}-{digest}"
+
+
+REPO_KEY = _repo_key(REPO_ROOT)
+PROJECT_STATE_ROOT = AGENT_ROOT / "projects" / REPO_KEY
+PROJECT_STATE_ROOT.mkdir(mode=0o700, parents=True, exist_ok=True)
+
+
+# Calculate paths to locations in their owning roots
+def _get_path(
+    default_name: str,
+    env_var: str,
+    kind: _PathKind = "file",
+    *,
+    root: Path = AGENT_ROOT,
+) -> Path:
+    """Return a configured path under its default root."""
+    path = Path(os.environ.get(env_var, str(root / default_name))).expanduser()
     parent = path if kind == "dir" else path.parent
     parent.mkdir(mode=0o700, parents=True, exist_ok=True)
     return path
@@ -419,11 +473,12 @@ def _get_path(default_name: str, env_var: str, kind: _PathKind = "file") -> Path
 AGENTS_MD = _get_path(AGENTS_MD_DEFAULT, AGENTS_MD_ENV_VAR, kind="file")
 ENV_FILE = _get_path(ENV_FILE_DEFAULT, ENV_FILE_ENV_VAR, kind="file")
 CONFIG_FILE = _get_path(CONFIG_FILE_DEFAULT, CONFIG_FILE_ENV_VAR, kind="file")
-CHECKPOINTS_DB = AGENT_ROOT / CHECKPOINTS_DB_DEFAULT
-CHAT_HISTORY = AGENT_ROOT / CHAT_HISTORY_DEFAULT
+CHECKPOINTS_DB = PROJECT_STATE_ROOT / CHECKPOINTS_DB_DEFAULT
+CHAT_HISTORY = PROJECT_STATE_ROOT / CHAT_HISTORY_DEFAULT
 SKILLS = _get_path(SKILLS_DEFAULT, SKILLS_ENV_VAR, kind="dir")
-SUBAGENT_STORE = _get_path(SUBAGENT_STORE_DEFAULT, SUBAGENT_STORE_ENV_VAR, kind="dir")
-EXPERIMENT_STORE = _get_path(EXPERIMENT_STORE_DEFAULT, EXPERIMENT_STORE_ENV_VAR, kind="dir")
+SUBAGENT_STORE = _get_path(SUBAGENT_STORE_DEFAULT, SUBAGENT_STORE_ENV_VAR, kind="dir", root=PROJECT_STATE_ROOT)
+EXPERIMENT_STORE = _get_path(EXPERIMENT_STORE_DEFAULT, EXPERIMENT_STORE_ENV_VAR, kind="dir", root=PROJECT_STATE_ROOT)
+LOG_DIR = _get_path(LOG_DIR_DEFAULT, LOG_DIR_ENV_VAR, kind="dir")
 
 # Load Configuration
 CONFIG = AssistantConfig.from_yaml_file(CONFIG_FILE)

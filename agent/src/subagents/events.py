@@ -93,9 +93,11 @@ class JobStop(SubagentEvent):
 
 
 class Stop(SubagentEvent):
-    """The Subagents Service has stopped."""
+    """The subagent service has stopped."""
 
     topic = f"{_EVENT_DOMAIN}.stop"
+
+
 def _job_fragment(event: AssistantEvent) -> str:
     """Return a parenthetical job id fragment."""
     run_id = event.text_value("run_id")

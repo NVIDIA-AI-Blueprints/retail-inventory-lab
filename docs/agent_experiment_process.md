@@ -18,11 +18,10 @@ flowchart LR
         goal_met{is goal met}
     end
 
-    DEVELOP --> goal_met -- yes --> SUCCESS
-    goal_met -- not likely --> FAIL
+    DEVELOP --> goal_met -- yes --> finalize_success([finalize report<br />and KPIs]) --> SUCCESS
+    goal_met -- not likely --> finalize_fail([finalize report<br />and available KPIs]) --> FAIL
     goal_met -- no, update plan --> DEVELOP
     goal_met -- no, more research needed --> RESEARCH
-    FAIL & SUCCESS --> write_report([write lab<br />report])
 ```
 
 ## Experiment Record
@@ -40,12 +39,16 @@ paths. Job history remains authoritative in the subagent service:
 - `src_dir_path`: source directory containing experiment code.
 - `run_dir_path`: run directory containing generated outputs.
 - `report_md_path`: final lab report markdown path.
+- `kpis`: promoted results from the authoritative evaluation:
+  - `mean_total_cost`
+  - `mean_fill_rate_percentage`
+  - `mean_service_level_percentage`
+  - `total_cost_std`
+  - `cvar_95_total_cost`
 
-Creation accepts a human-readable name, a one-segment slug, an optional
-repository root that defaults to the current directory, and an optional parent
-experiment ID. The repository root may be relative or absolute, but its resolved
-path must remain inside the process working directory. The service creates and
-records these fixed paths:
+Creation accepts a human-readable name, a one-segment slug, and an optional
+parent experiment ID. The service always creates artifacts under the repository
+root selected when the assistant process starts:
 
 ```text
 src_dir_path    = repo_root / "src" / slug
@@ -67,6 +70,8 @@ The manager uses only the experiment tools for experiment workflow and state:
   development jobs.
 - `create_experiment`: create a `DRAFT` and its standard artifact paths.
 - `set_experiment_status`: apply a valid lifecycle transition.
+- `finalize_experiment`: write the report, promote evaluation KPIs, remove the
+  plan, and apply `SUCCESS` or `FAIL` in one service operation.
 - `dispatch_experiment_research`: delegate `RESEARCH` to a researcher subagent.
 - `dispatch_experiment_development`: delegate `DEVELOP` to a developer subagent.
 - `continue_experiment_job`: continue an `INTERRUPTED` experiment job only.
@@ -114,16 +119,19 @@ of truth for behavior, metrics, and artifacts.
 
 Evaluation has four outcomes:
 
-- `yes`: mark the experiment `SUCCESS`.
-- `not likely`: mark the experiment `FAIL`.
+- `yes`: finalize the experiment as `SUCCESS` with all five KPIs.
+- `not likely`: finalize the experiment as `FAIL`, preserving any available
+  KPIs.
 - `no, update plan`: revise `plan.md` and return to `DEVELOP`.
 - `no, more research needed`: dispatch more researcher subagents and return to
   `RESEARCH`.
 
 Both terminal states, `SUCCESS` and `FAIL`, produce a final research report.
-When the manager decides the experiment is done, it writes the report file and
-removes `plan.md`. The report should describe the goal, plan, research context,
-implementation, evaluation evidence, result, and any follow-up work.
+When the manager decides the experiment is done, it calls
+`finalize_experiment` with the report, terminal status, and authoritative
+evaluation KPIs. The service writes the report and removes `plan.md`. The
+report should describe the goal, plan, research context, implementation,
+evaluation evidence, result, and any follow-up work.
 
 ## Operational Rules
 
@@ -139,6 +147,6 @@ Experiment work must use the experiment tools so workflow rules and history
 remain consistent.
 
 Reports are written for both success and failure, and the plan file is removed
-after the final report is written. A failed experiment is still a completed
-experiment when it records what was tried, why the goal is unlikely, and what
-evidence supports that conclusion.
+by `finalize_experiment`. A failed experiment is still complete when it records
+what was tried, why the goal is unlikely, and what evidence supports that
+conclusion.

@@ -13,19 +13,17 @@ config:
   layout: elk
 ---
 flowchart LR
-    User
+    User@{ shape: manual-input, label: "CLI" }
     subgraph thirdparty["Third Party Interfaces"]
-        VSCode@{ shape: manual-input, label: "ACP Clients<i><br>VS Code<br>Zed<br>etc...</i>" }
+        VSCode@{ shape: manual-input, label: "ACP Cients<i><br>VScode<br>Zed<br>etc...</i>" }
         LangGraphServe@{ shape: manual-input, label: "LangGraph<br>Agent Server" }
     end
 
     subgraph Frontends["Frontends"]
         Exec["One Shot<br>Prompts"]
-        TUI["TUI<br>Chat"]
-        ACP["ACP"]
+        TUI["TUI"]
+        ACP["ACP<br>Server"]
         LangGraph["LangGraph<br>Agent Graph"]
-        Dashboard@{ shape: manual-input, label: "Dashboard" }
-        Web["Web"]
     end
 
     Bus@{ shape: das, label: "Event Bus" }
@@ -49,14 +47,21 @@ flowchart LR
         ExperimentRegistry[("Experiment<br>Registry")]
     end
 
+    subgraph apiService["API Service"]
+        Dashboard@{ shape: manual-input, label: "Dashboard" }
+        Web["APIService"]
+    end
+
     subgraph core["Core Application"]
         Agent
+        apiService
         saService
         expService
         Bus
     end
 
     subgraph s1["Inventory Lab Assistant"]
+        User
         FEJunction@{ shape: junction }
         Dashboard
         Frontends
@@ -69,47 +74,44 @@ flowchart LR
     end
 
     %% user interfaces to agent
-    User --> Dashboard & Exec & TUI
+    User --> Exec
+    User --> TUI
+    VSCode --> User --> ACP
     Dashboard --> Web --> ExperimentService
     Exec --> Agent
-    VSCode & TUI --> ACP --> Agent
+    TUI --> ACP --> Agent
     LangGraphServe --> LangGraph --> Agent
 
     Tools --> ExperimentService & SubAgentService
     SubAgentService --> SubAgentRunner
     SubAgentService --> SubAgent
     SubAgentRunner -.-> Researchers & Developers
-    ExperimentService --> ExperimentRegistry
+    ExperimentService --> ExperimentRegistry & SubAgentService
 
     FEJunction -.-> Frontends
     FEJunction -.Subscribers.- Bus
-    Bus <-.Pub/Sub.-> saService & expService
+    Bus <-.Pub/Sub.-> saService & apiService & expService
 
     classDef junction fill:#000
-    classDef done fill:#d1fae5,stroke:#047857,color:#064e3b,stroke-width:2px
-    classDef inProgress fill:#fef3c7,stroke:#d97706,color:#78350f,stroke-width:2px
-    classDef notStarted fill:#e5e7eb,stroke:#6b7280,color:#374151,stroke-width:2px
-
     class FEJunction junction
-    class VSCode,LangGraphServe,Exec,ACP,TUI,LangGraph,User done
-    class Memory,Skills,Checkpointer,Tools,Nemotron done
-    class SubAgentService,SubAgent,SubAgentRunner,Bus,Researchers,Developers done
-    class ExperimentService,ExperimentRegistry done
-    class Web,Dashboard inProgress
 ```
 
-Status reflects repository implementation as of July 13, 2026. The experiment
-service and registry are complete. Web and Dashboard are in progress.
+Status reflects repository implementation as of July 13, 2026.
 
 ## Components
 
-The user interacts with Inventory Lab Assistant through the TUI, one-shot
-prompts, Dashboard, or third-party interfaces. ACP clients such as VS Code and
-Zed connect through the ACP frontend. The TUI frontend is a shell chat
-interface that also talks to the assistant through ACP. The LangGraph frontend
-exposes the same manager graph to LangGraph Agent Server. The in-progress Web
-frontend provides an API for the Dashboard to access experiment state, job
-status, and reports.
+The user interacts with Inventory Lab Assistant through the CLI, Dashboard, or
+third-party interfaces. ACP clients such as VS Code and Zed connect through the
+ACP frontend. The TUI frontend is a shell chat interface that also talks to the
+assistant through ACP. The LangGraph frontend exposes the same manager graph to
+LangGraph Agent Server.
+
+The API service is a core `AssistantService`, not a frontend. It owns the
+FastAPI application and Uvicorn lifecycle. It serves the static Dashboard at
+the server root, queries experiment state through the experiment service, and
+streams application events from the event bus over SSE. Its health endpoint
+reports process availability; readiness becomes successful after its dependent
+services start and Uvicorn accepts requests.
 
 The assistant agent loop is the manager logic of the system. It is implemented
 with DeepAgents and includes the memory, skills, and tools needed to orchestrate
@@ -169,8 +171,8 @@ The agent application code is organized around four high-level layers:
   LangGraph Agent Server support. ACP is the protocol bridge used by VS Code,
   Zed, other ACP clients, and the TUI process. LangGraph exposes the manager graph through
   `langgraph.json`.
-- **Services**: application logic available to the agent for managing durable
-  workflows such as subagent jobs and experiments.
+- **Services**: application logic for durable workflows and long-lived runtime
+  capabilities. These include subagent jobs, experiments, and the API server.
 - **Event bus**: an application-level event stream used for lifecycle and
   status events such as startup, shutdown, async job status, and subagent job
   completion.
@@ -195,7 +197,17 @@ or other services can listen for those events and decide how to react. The ACP
 frontend listens for subagent job events and sends model-thinking session
 updates to the user. The LangGraph frontend listens for completed subagent jobs
 and resumes the manager graph thread that launched the job, using event routing
-metadata from the subagent job launch.
+metadata from the subagent job launch. The API service forwards all event topics
+to connected SSE clients without treating events as persisted state.
+
+The API service exposes:
+
+- `/`: static experiment Dashboard.
+- `/api/experiments`: current experiment records from `ExperimentService`.
+- `/api/experiments/{experiment_id}`: one experiment with resolved subagent job activity.
+- `/health`: API process health.
+- `/ready`: dependency and HTTP-server readiness.
+- `/events`: server-sent stream of all application bus events.
 
 Services that own durable or external work must provide explicit startup and
 shutdown hooks. Startup must reconcile the service's own persisted state before

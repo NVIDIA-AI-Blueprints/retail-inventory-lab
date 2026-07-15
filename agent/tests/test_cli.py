@@ -67,7 +67,25 @@ def fake_application(monkeypatch: pytest.MonkeyPatch) -> _FakeApplication:
         return application
 
     monkeypatch.setattr(cli.Application, "bootstrap", staticmethod(bootstrap))
+    monkeypatch.setattr(cli, "configure_logging", lambda: None)
     return application
+
+
+def test_main_configures_logging(monkeypatch: pytest.MonkeyPatch, fake_application: _FakeApplication) -> None:
+    """CLI configures process logging before running the application."""
+    calls: list[None] = []
+
+    async def fake_run_chat(thread_id: str | None = None) -> None:
+        return None
+
+    monkeypatch.setattr(cli, "configure_logging", lambda: calls.append(None))
+    monkeypatch.setattr(cli, "run_chat", fake_run_chat)
+
+    result = CliRunner().invoke(cli.main, [])
+
+    assert result.exit_code == 0
+    assert calls == [None]
+    assert fake_application.close_calls == 1
 
 
 def test_default_command_starts_chat(monkeypatch, fake_application: _FakeApplication) -> None:

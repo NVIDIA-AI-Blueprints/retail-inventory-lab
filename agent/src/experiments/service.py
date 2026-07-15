@@ -5,13 +5,20 @@ from __future__ import annotations
 from pathlib import Path
 from typing import TYPE_CHECKING, cast
 
-from ..config import EXPERIMENT_STORE
+from ..config import EXPERIMENT_STORE, REPO_ROOT
 from ..subagents.models import SubagentJob
 from ..utilities.eventbus import AssistantService, EventBus
 from ..utilities.registry import Registry
 from ..utilities.time import utc_now
-from .events import ExperimentCreated, ExperimentStatusChanged, Stop
-from .models import Experiment, ExperimentActivity, ExperimentStatus
+from .events import ExperimentCreated, ExperimentResultsChanged, ExperimentStatusChanged
+from .models import (
+    Experiment,
+    ExperimentActivity,
+    ExperimentKPIs,
+    ExperimentStatus,
+    ExperimentStatusDetail,
+    ExperimentSummary,
+)
 
 if TYPE_CHECKING:
     from ..subagents.service import SubagentService
@@ -57,11 +64,13 @@ class ExperimentService(AssistantService):
         self,
         *,
         registry: Registry[Experiment],
+        repo_root: Path = REPO_ROOT,
         subagents: SubagentService | None = None,
         event_bus: EventBus | None = None,
     ) -> None:
         super().__init__(event_bus=event_bus)
         self._registry = registry
+        self._repo_root = repo_root.expanduser().resolve()
         self._subagents = subagents
 
     @classmethod
@@ -69,6 +78,7 @@ class ExperimentService(AssistantService):
         cls,
         *,
         registry_path: Path | str | None = None,
+        repo_root: Path = REPO_ROOT,
         subagents: SubagentService | None = None,
         event_bus: EventBus | None = None,
     ) -> ExperimentService:
@@ -79,6 +89,7 @@ class ExperimentService(AssistantService):
                 record_type=Experiment,
                 key=lambda experiment: experiment.id,
             ),
+            repo_root=repo_root,
             subagents=subagents,
             event_bus=event_bus,
         )
@@ -88,7 +99,6 @@ class ExperimentService(AssistantService):
         *,
         name: str,
         slug: str,
-        repo_root: Path | None = None,
         parent_id: str | None = None,
     ) -> Experiment:
         """Create a draft experiment and its standard artifact paths."""
@@ -98,12 +108,7 @@ class ExperimentService(AssistantService):
         if not slug or slug_path.is_absolute() or len(slug_path.parts) != 1 or slug in {".", ".."}:
             raise ValueError("Experiment slug must be one non-empty relative path segment.")
 
-        workspace_root = Path.cwd().resolve()
-        root = (repo_root or workspace_root).expanduser().resolve()
-        if not root.is_relative_to(workspace_root):
-            raise ValueError(
-                f"Experiment repository root must be within the current working directory: {workspace_root}"
-            )
+        root = self._repo_root
         src_dir_path = root / "src" / slug
         plan_md_path = root / "plans" / f"{slug}.md"
         run_dir_path = root / "runs" / slug
@@ -147,6 +152,35 @@ class ExperimentService(AssistantService):
         """Return all experiments."""
         return self._registry.list_all()
 
+    def list_statuses(self) -> list[ExperimentStatusDetail]:
+        """Return ordered lifecycle status metadata."""
+        return [
+            ExperimentStatusDetail(
+                status=status,
+                label=status.value.title(),
+                description=status.description,
+                terminal=not ALLOWED_TRANSITIONS[status],
+                tone=status.tone,
+            )
+            for status in ExperimentStatus
+        ]
+
+    def list_summaries(self) -> list[ExperimentSummary]:
+        """Return experiments with current linked-job activity."""
+        active_experiment_ids: set[str] = set()
+        if self._subagents is not None:
+            for job in self._subagents.list_jobs(alive_only=True):
+                experiment_id = job.launch_metadata.get(EXPERIMENT_ID_METADATA_KEY)
+                if isinstance(experiment_id, str):
+                    active_experiment_ids.add(experiment_id)
+        return [
+            ExperimentSummary(
+                **experiment.model_dump(),
+                is_running=experiment.id in active_experiment_ids,
+            )
+            for experiment in self.list_all()
+        ]
+
     def get_activity(self, experiment_id: str) -> ExperimentActivity:
         """Return an experiment with jobs derived from authoritative subagent records."""
         experiment = self.get(experiment_id)
@@ -160,6 +194,8 @@ class ExperimentService(AssistantService):
             experiment=experiment,
             researcher_jobs=researcher_jobs,
             developer_jobs=developer_jobs,
+            plan_markdown=_read_markdown(experiment.plan_md_path),
+            report_markdown=_read_markdown(experiment.report_md_path),
         )
 
     def set_status(self, experiment_id: str, status: ExperimentStatus) -> Experiment:
@@ -167,6 +203,8 @@ class ExperimentService(AssistantService):
         current = self.get(experiment_id)
         if current.status is status:
             return current
+        if status in {ExperimentStatus.SUCCESS, ExperimentStatus.FAIL}:
+            raise ValueError("Use finalize_experiment to apply a terminal experiment status.")
         if status not in ALLOWED_TRANSITIONS[current.status]:
             raise InvalidExperimentTransitionError(experiment_id, current.status, status)
         previous_status = current.status
@@ -177,6 +215,51 @@ class ExperimentService(AssistantService):
         payload["previous_status"] = previous_status.value
         self._publish(ExperimentStatusChanged(payload))
         return current
+
+    def finalize(
+        self,
+        experiment_id: str,
+        *,
+        status: ExperimentStatus,
+        report_markdown: str,
+        kpis: ExperimentKPIs | None = None,
+    ) -> Experiment:
+        """Write the report, promote evaluation KPIs, and finish an experiment."""
+        if status not in {ExperimentStatus.SUCCESS, ExperimentStatus.FAIL}:
+            raise ValueError("Final experiment status must be SUCCESS or FAIL.")
+        current = self.get(experiment_id)
+        if status not in ALLOWED_TRANSITIONS[current.status]:
+            raise InvalidExperimentTransitionError(experiment_id, current.status, status)
+        report = report_markdown.strip()
+        if not report:
+            raise ValueError("Final experiment report must not be empty.")
+
+        kpis = kpis or ExperimentKPIs()
+        if status is ExperimentStatus.SUCCESS:
+            missing_kpis = [name for name, value in kpis.model_dump().items() if value is None]
+            if missing_kpis:
+                raise ValueError(f"Successful experiments require all evaluation KPIs: {', '.join(missing_kpis)}")
+        if current.report_md_path is None:
+            raise ValueError("Experiment has no report path.")
+
+        validated = Experiment.model_validate(
+            {
+                **current.model_dump(),
+                "kpis": kpis,
+                "status": status,
+                "plan_md_path": None,
+                "updated_at": utc_now(),
+            }
+        )
+        current.report_md_path.write_text(f"{report}\n", encoding="utf-8")
+        if current.plan_md_path is not None:
+            current.plan_md_path.unlink(missing_ok=True)
+        self._registry.save(validated)
+        self._publish(ExperimentResultsChanged(_experiment_payload(validated)))
+        payload = _experiment_payload(validated)
+        payload["previous_status"] = current.status.value
+        self._publish(ExperimentStatusChanged(payload))
+        return validated
 
     async def dispatch_researcher(
         self,
@@ -238,13 +321,7 @@ class ExperimentService(AssistantService):
         _experiment_job_role(original)
         return await subagents.continue_interrupted_job(run_id, prompt)
 
-    async def close(self) -> None:
-        """Close the service and publish an experiments stop event."""
-        await super().close()
-        if self._event_bus is not None:
-            Stop().publish(self._event_bus)
-
-    def _publish(self, event: ExperimentCreated | ExperimentStatusChanged) -> None:
+    def _publish(self, event: ExperimentCreated | ExperimentStatusChanged | ExperimentResultsChanged) -> None:
         """Publish an experiment event when the service has an event bus."""
         if self._event_bus is not None:
             event.publish(self._event_bus)
@@ -288,3 +365,11 @@ def _experiment_job_role(job: SubagentJob) -> str:
     if role not in {_RESEARCHER_ROLE, _DEVELOPER_ROLE}:
         raise ValueError(f"Subagent job {job.run_id} has invalid experiment role metadata: {role!r}.")
     return role
+
+
+def _read_markdown(path: Path | None) -> str | None:
+    """Return markdown artifact content when the path exists."""
+    if path is None or not path.is_file():
+        return None
+    content = path.read_text(encoding="utf-8").strip()
+    return content or None
