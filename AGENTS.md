@@ -15,6 +15,12 @@ When editing files under `agent/`, read and follow `agent/AGENTS.md`.
 When editing files under `inventory-lab/`, read and follow
 `inventory-lab/AGENTS.md`.
 
+`workspace/` is a local reference `AGENT_ROOT` used to launch the assistant
+with synthetic experiment and subagent data for development and Dashboard
+testing. Treat it as a development harness rather than product source.
+Committing changes under `workspace/` is discouraged unless the task explicitly
+targets that reference workspace.
+
 If a change touches both projects, follow both scoped files and keep the service
 or package boundary explicit. Do not move simulator semantics into the
 assistant, examples, or environment adapters.

@@ -24,6 +24,7 @@ from ..config import (
     AGENTS_MD,
     BUNDLED_SKILLS,
     CONFIG,
+    REPO_ROOT,
     SKILLS,
     APIConfig,
     ModelConfig,
@@ -61,21 +62,6 @@ def _build_summarization_model(default_model: ChatOpenAI) -> ChatOpenAI:
     return _build_chat_model(summarization_model_config)
 
 
-def _resolve_workspace_root(cwd: str | Path | None) -> Path:
-    """Return a usable workspace root for terminal-backed tools."""
-    candidates: list[Path] = []
-    if cwd is not None:
-        candidates.append(Path(cwd))
-    candidates.append(Path.cwd())
-
-    for candidate in candidates:
-        workspace_root = candidate.expanduser().resolve()
-        if workspace_root.exists() and workspace_root.is_dir() and workspace_root != Path(workspace_root.anchor):
-            return workspace_root
-
-    return Path.home()
-
-
 def _build_backend(root_dir: Path) -> LocalShellBackend:
     """Create the DeepAgents backend for local skills and shell tools."""
     return LocalShellBackend(
@@ -86,14 +72,27 @@ def _build_backend(root_dir: Path) -> LocalShellBackend:
     )
 
 
-def _memory_sources(workspace_root: Path) -> list[str]:
+def _memory_sources() -> list[str]:
     """Return existing memory files for the manager agent."""
     sources: list[str] = []
-    for path in (AGENTS_MD, workspace_root / "AGENTS.md"):
+    for path in (AGENTS_MD, REPO_ROOT / "AGENTS.md"):
         resolved = path.expanduser().resolve()
         if resolved.exists() and str(resolved) not in sources:
             sources.append(str(resolved))
     return sources
+
+
+def _system_prompt(requested_cwd: str | Path | None) -> str:
+    """Add differing client working-directory context to the system prompt."""
+    if requested_cwd is None:
+        return SYSTEM_PROMPT
+    requested = Path(requested_cwd).expanduser().resolve()
+    if requested == REPO_ROOT:
+        return SYSTEM_PROMPT
+    return f"""{SYSTEM_PROMPT.rstrip()}
+
+The client requested working directory {str(requested)!r}. This assistant
+process remains rooted at {str(REPO_ROOT)!r}."""
 
 
 def build_agent_graph(
@@ -103,12 +102,11 @@ def build_agent_graph(
     experiment_service: ExperimentService | None = None,
     api_config: APIConfig | None = None,
 ) -> AgentGraph:
-    """Build the manager deep agent graph for a workspace root."""
-    workspace_root = _resolve_workspace_root(cwd)
-    workspace_skills = workspace_root / ".agents" / "skills"
+    """Build the manager graph for the configured repository root."""
+    workspace_skills = REPO_ROOT / ".agents" / "skills"
 
     model = _build_model()
-    backend = _build_backend(workspace_root)
+    backend = _build_backend(REPO_ROOT)
 
     middleware: list[AgentMiddleware[Any, Any, Any]] = [
         EmptyModelResponseRetryMiddleware(max_retries=CONFIG.model.empty_response_retries),
@@ -137,9 +135,9 @@ def build_agent_graph(
         tools=[],
         middleware=middleware,
         skills=[str(BUNDLED_SKILLS), str(SKILLS), str(workspace_skills)],
-        memory=_memory_sources(workspace_root),
+        memory=_memory_sources(),
         backend=backend,
-        system_prompt=SYSTEM_PROMPT,
+        system_prompt=_system_prompt(cwd),
         subagents=[],
         checkpointer=checkpointer,
         name="inventory_lab_assistant",

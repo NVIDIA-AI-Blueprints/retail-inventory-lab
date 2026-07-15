@@ -46,6 +46,18 @@ class ExperimentStatus(StrEnum):
     FAIL = ("FAIL", "Terminal state: the experiment goal was not met and the final report is written.", "danger")
 
 
+class ExperimentKPIs(BaseModel):
+    """Promoted evaluation KPIs for an experiment."""
+
+    model_config = ConfigDict(extra="forbid", validate_assignment=True)
+
+    mean_total_cost: float | None = Field(default=None, ge=0)
+    mean_fill_rate_percentage: float | None = Field(default=None, ge=0, le=100)
+    mean_service_level_percentage: float | None = Field(default=None, ge=0, le=100)
+    total_cost_std: float | None = Field(default=None, ge=0)
+    cvar_95_total_cost: float | None = Field(default=None, ge=0)
+
+
 class Experiment(BaseModel):
     """Policy discovery experiment record."""
 
@@ -61,8 +73,7 @@ class Experiment(BaseModel):
     src_dir_path: Path | None = None
     run_dir_path: Path | None = None
     report_md_path: Path | None = None
-    total_cost: float | None = Field(default=None, ge=0)
-    fill_rate_percentage: float | None = Field(default=None, ge=0, le=100)
+    kpis: ExperimentKPIs = Field(default_factory=ExperimentKPIs)
 
 
 class ExperimentStatusDetail(BaseModel):

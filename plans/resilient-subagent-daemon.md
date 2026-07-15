@@ -10,20 +10,113 @@ This is a future architecture option, not part of the current implementation.
 
 ## Target Architecture
 
-```text
-DeepAgents / ACP process ── MCP commands and queries ──> Service daemon
-                                                       ├─ Experiment service
-                                                       ├─ Subagent service
-                                                       ├─ Runners
-                                                       ├─ Registries
-                                                       └─ Event bus → event outbox
+### Inventory Assistant Process
 
-DeepAgents / ACP process <────── SSE event stream ───── Event outbox
+```mermaid
+---
+config:
+  theme: neo
+  look: neo
+  layout: elk
+---
+flowchart LR
+    subgraph thirdparty["Third Party Interfaces"]
+        VSCode@{ shape: manual-input, label: "ACP Cients<i><br>VScode<br>Zed<br>etc...</i>" }
+        LangGraphServe@{ shape: manual-input, label: "LangGraph<br>Agent Server" }
+    end
+
+    subgraph assistant["Inventory Assistant"]
+        CLI@{ shape: manual-input, label: "CLI" }
+        BusMirror@{ shape: das, label: "Event Bus Mirror" }
+
+        subgraph Frontends["Frontends"]
+            Exec["One Shot<br>Prompts"]
+            TUI["TUI"]
+            ACP["ACP<br>Server"]
+            LangGraph["LangGraph<br>Agent Graph"]
+        end
+
+        subgraph Agent["Deep Agent Assistant"]
+            direction LR
+            Skills([Skills]) ~~~ Memory([Memory])
+            Nemotron((Nemotron))
+            Checkpointer([Checkpointer]) ~~~ Tools([Tools])
+            Skills & Checkpointer ~~~ Nemotron ~~~ Memory & Tools
+        end
+    end
+
+    CoreEvents(["Events<br>from Core Application"])
+    CoreMCP(["MCP<br>to Core Application"])
+
+    CLI --> Exec
+    CLI --> TUI
+    VSCode --> CLI --> ACP
+    Exec --> Agent
+    TUI --> ACP --> Agent
+    LangGraphServe --> LangGraph --> Agent
+    CoreEvents -.Sub.-> BusMirror -.Sub.-> Frontends
+    Tools --> CoreMCP
 ```
 
-The agent process owns the model, DeepAgents graph, checkpointing, prompts,
-skills, ACP sessions, and user interaction. The daemon owns durable workflow
-state and external subagent execution.
+### Core Application Process
+
+```mermaid
+---
+config:
+  theme: neo
+  look: neo
+  layout: elk
+---
+flowchart LR
+    AssistantMCP(["MCP<br>from Inventory Assistant"])
+    AssistantEvents(["Events<br>to Inventory Assistant"])
+
+    subgraph core["Core Application"]
+        Bus@{ shape: das, label: "Event Bus" }
+
+        subgraph apiService["API Service"]
+            Dashboard@{ shape: manual-input, label: "Dashboard" }
+            EventBridge([Events])
+            MCPBridge([MCP])
+            Web["APIService"]
+        end
+
+        subgraph saService["Sub Agent Service"]
+            SubAgentService["Sub Agent<br>Service"]
+            SubAgentRunner["Sub Agent<br>Runner"]
+            SubAgent[("Sub Agent<br>Registry")]
+        end
+
+        subgraph expService["Experiment Service"]
+            ExperimentService["Experiment<br>Service"]
+            ExperimentRegistry[("Experiment<br>Registry")]
+        end
+    end
+
+    subgraph subagents["External Sub-Agents"]
+        Researchers@{ shape: procs, label: "Deep Researchers<br>- AIQ" }
+        Developers@{ shape: procs, label: "Coding Agents<br>- codex<br>- claude<br>- dcode<br>- cursor<br>- opencode<br>- ..." }
+    end
+
+    Web --> ExperimentService
+    EventBridge --> Web
+    AssistantMCP --> MCPBridge
+    MCPBridge --> Web & ExperimentService & SubAgentService
+    EventBridge -.Events.-> AssistantEvents
+    SubAgentService --> SubAgentRunner
+    SubAgentService --> SubAgent
+    SubAgentRunner -.-> Developers & Researchers
+    ExperimentService --> ExperimentRegistry & SubAgentService
+    apiService <-.Pub/Sub.-> Bus
+    Bus <-.Pub/Sub.-> saService & expService
+```
+
+The Inventory Assistant process owns the model, DeepAgents graph, checkpointing,
+prompts, skills, ACP sessions, and user interaction. The daemon owns durable workflow
+state and external subagent execution. `MCPBridge` carries remote commands and
+queries into the core services. `EventBridge` exposes daemon events, while the
+Inventory Assistant `BusMirror` reconnects, replays, and distributes them to
+the assistant and its frontends.
 
 ## Transport Decisions
 

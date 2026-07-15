@@ -18,7 +18,7 @@ const VIEW_COPY = {
   kanban: ["Experiment board", "Current work across the experiment lifecycle."],
   leaderboard: ["Leaderboard", "Compare experiments with recorded evaluation results."],
   lineage: ["Experiment lineage", "Trace the decisions and descendants behind every experiment."],
-  cost: ["Cost evolution", "Compare total cost across experiment generations and branches."],
+  cost: ["Cost evolution", "Compare mean total cost across experiment generations and branches."],
 };
 
 const ROUTE_VIEWS = {
@@ -43,9 +43,17 @@ const state = {
   statuses: [],
   experiments: [],
   selectedExperimentId: null,
+  selectedActivity: null,
+  collapsedStatuses: new Set(),
+  leaderboardSortKey: "rank",
+  leaderboardSortDirection: "asc",
+  lineageGraph: null,
+  lineageResizeTimer: null,
   refreshTimer: null,
 };
 
+const artifactContent = document.querySelector("#artifact-content");
+const artifactDialog = document.querySelector("#artifact-detail");
 const board = document.querySelector("#kanban-board");
 const connectionDot = document.querySelector("#connection-dot");
 const connectionLabel = document.querySelector("#connection-label");
@@ -56,6 +64,8 @@ const leaderboardView = document.querySelector("#leaderboard-view");
 const lineageContent = document.querySelector("#lineage-content");
 const lineageSummary = document.querySelector("#lineage-summary");
 const lineageView = document.querySelector("#lineage-view");
+const systemTheme = window.matchMedia("(prefers-color-scheme: dark)");
+let themeOverride = null;
 const refreshButton = document.querySelector("#refresh");
 const refreshStatus = document.querySelector("#refresh-status");
 const themeToggle = document.querySelector("#theme-toggle");
@@ -107,20 +117,19 @@ function statusPill(status) {
 
 function metricMarkup(experiment) {
   const metrics = [];
-  if (experiment.total_cost !== null) {
-    metrics.push(`<span><strong class="font-semibold text-slate-700 dark:text-slate-200">${formatNumber(experiment.total_cost, { maximumFractionDigits: 2 })}</strong> cost</span>`);
+  if (experiment.kpis.mean_total_cost !== null) {
+    metrics.push(`<span><strong class="font-semibold text-slate-700 dark:text-slate-200">${formatNumber(experiment.kpis.mean_total_cost, { maximumFractionDigits: 2 })}</strong> mean total cost</span>`);
   }
-  if (experiment.fill_rate_percentage !== null) {
-    metrics.push(`<span><strong class="font-semibold text-slate-700 dark:text-slate-200">${formatNumber(experiment.fill_rate_percentage, { maximumFractionDigits: 2 })}%</strong> fill</span>`);
+  if (experiment.kpis.mean_fill_rate_percentage !== null) {
+    metrics.push(`<span><strong class="font-semibold text-slate-700 dark:text-slate-200">${formatNumber(experiment.kpis.mean_fill_rate_percentage, { maximumFractionDigits: 2 })}%</strong> fill</span>`);
   }
   if (!metrics.length) return "";
   return `<div class="mt-3 flex flex-wrap gap-x-3 gap-y-1 border-t border-slate-100 pt-3 text-xs text-slate-500 dark:border-white/10 dark:text-slate-400">${metrics.join("")}</div>`;
 }
 
 function renderExperimentCard(experiment, status) {
-  const running = experiment.is_running
-    ? '<span class="inline-flex items-center gap-1.5 text-[11px] font-medium text-nvidia-dark dark:text-nvidia"><span class="h-1.5 w-1.5 animate-pulse rounded-full bg-nvidia"></span>Running</span>'
-    : "";
+  const activityLabel = experiment.is_running ? "Active subagent" : "No active subagents";
+  const activityLed = `<span class="activity-led ${experiment.is_running ? "activity-led--active" : ""}" role="img" aria-label="${activityLabel}" title="${activityLabel}"></span>`;
   return `
     <button
       type="button"
@@ -129,7 +138,7 @@ function renderExperimentCard(experiment, status) {
     >
       <span class="mb-3 flex items-center justify-between gap-3">
         ${statusPill(status)}
-        ${running}
+        ${activityLed}
       </span>
       <span class="block text-sm font-semibold leading-5 text-[#1e1e1e] group-hover:text-nvidia-dark dark:text-white dark:group-hover:text-nvidia">
         ${escapeHtml(experiment.name)}
@@ -154,16 +163,18 @@ function renderKanban() {
 
   board.innerHTML = state.statuses.map((status) => {
     const experiments = experimentsByStatus.get(status.status) ?? [];
+    const collapsed = state.collapsedStatuses.has(status.status);
     experiments.sort((left, right) => new Date(right.updated_at) - new Date(left.updated_at));
     const cards = experiments.length
       ? experiments.map((experiment) => renderExperimentCard(experiment, status)).join("")
       : '<p class="rounded-lg border border-dashed border-slate-300 px-4 py-8 text-center text-xs text-slate-400 dark:border-white/10 dark:text-slate-500">No experiments</p>';
     return `
-      <section class="min-h-[24rem] rounded-xl bg-slate-100/80 p-3 dark:bg-white/[0.035]" aria-labelledby="${escapeHtml(status.status)}-heading">
+      <section class="kanban-column ${collapsed ? "kanban-column--collapsed" : ""} min-h-[24rem] rounded-xl bg-slate-100/80 p-3 dark:bg-white/[0.035]" aria-labelledby="${escapeHtml(status.status)}-heading">
         <header class="mb-3 px-1 pb-1">
           <div class="flex items-center justify-between gap-2">
             <h2 id="${escapeHtml(status.status)}-heading" class="text-sm font-semibold">${escapeHtml(status.label)}</h2>
             <span class="grid min-w-6 place-items-center rounded-full bg-white px-1.5 py-0.5 text-[11px] font-semibold text-slate-500 shadow-sm dark:bg-white/10 dark:text-slate-300">${experiments.length}</span>
+            <button type="button" class="kanban-toggle" data-kanban-toggle="${escapeHtml(status.status)}" aria-expanded="${!collapsed}" aria-label="${collapsed ? "Expand" : "Collapse"} ${escapeHtml(status.label)} column" title="${collapsed ? "Expand" : "Collapse"} column">${collapsed ? "›" : "‹"}</button>
           </div>
           <p class="mt-1 line-clamp-2 min-h-8 text-xs leading-4 text-slate-500 dark:text-slate-500">${escapeHtml(status.description)}</p>
         </header>
@@ -172,34 +183,91 @@ function renderKanban() {
   }).join("");
 }
 
-function leaderboardSort(left, right) {
+function toggleKanbanColumn(status) {
+  if (state.collapsedStatuses.has(status)) state.collapsedStatuses.delete(status);
+  else state.collapsedStatuses.add(status);
+  renderKanban();
+}
+
+function overallLeaderboardSort(left, right) {
   const leftTerminal = left.status === "SUCCESS" ? 1 : 0;
   const rightTerminal = right.status === "SUCCESS" ? 1 : 0;
   if (leftTerminal !== rightTerminal) return rightTerminal - leftTerminal;
-  const fillDifference = (right.fill_rate_percentage ?? -1) - (left.fill_rate_percentage ?? -1);
+  const costDifference = (left.kpis.mean_total_cost ?? Number.POSITIVE_INFINITY) - (right.kpis.mean_total_cost ?? Number.POSITIVE_INFINITY);
+  if (costDifference) return costDifference;
+  const fillDifference = (right.kpis.mean_fill_rate_percentage ?? -1) - (left.kpis.mean_fill_rate_percentage ?? -1);
   if (fillDifference) return fillDifference;
-  return (left.total_cost ?? Number.POSITIVE_INFINITY) - (right.total_cost ?? Number.POSITIVE_INFINITY);
+  return (right.kpis.mean_service_level_percentage ?? -1) - (left.kpis.mean_service_level_percentage ?? -1);
+}
+
+function leaderboardSort(left, right) {
+  const { leaderboardSortKey: key, leaderboardSortDirection: direction } = state;
+  if (key === "rank") {
+    const result = overallLeaderboardSort(left, right);
+    return direction === "asc" ? result : -result;
+  }
+
+  let result;
+  if (key === "name") {
+    result = left.name.localeCompare(right.name);
+  } else if (key === "status") {
+    result = state.statuses.findIndex((item) => item.status === left.status)
+      - state.statuses.findIndex((item) => item.status === right.status);
+  } else {
+    const leftValue = left.kpis[key];
+    const rightValue = right.kpis[key];
+    if (leftValue === null && rightValue !== null) return 1;
+    if (leftValue !== null && rightValue === null) return -1;
+    result = leftValue === null ? 0 : leftValue - rightValue;
+  }
+  const directedResult = direction === "asc" ? result : -result;
+  return directedResult || left.name.localeCompare(right.name);
+}
+
+function leaderboardSortHeader(label, key, alignment = "left") {
+  const active = state.leaderboardSortKey === key;
+  const direction = state.leaderboardSortDirection;
+  const ariaSort = active ? `${direction}ending` : "none";
+  const indicator = active ? (direction === "asc" ? "↑" : "↓") : "↕";
+  return `
+    <th class="px-5 py-3 ${alignment === "right" ? "text-right" : "text-left"}" aria-sort="${ariaSort}">
+      <button type="button" data-leaderboard-sort="${key}" class="inline-flex w-full items-center gap-1.5 hover:text-slate-700 dark:hover:text-slate-200 ${alignment === "right" ? "justify-end" : "justify-start"}">
+        ${escapeHtml(label)} <span aria-hidden="true">${indicator}</span>
+      </button>
+    </th>`;
+}
+
+function setLeaderboardSort(key) {
+  if (state.leaderboardSortKey === key) {
+    state.leaderboardSortDirection = state.leaderboardSortDirection === "asc" ? "desc" : "asc";
+  } else {
+    state.leaderboardSortKey = key;
+    state.leaderboardSortDirection = ["mean_fill_rate_percentage", "mean_service_level_percentage"].includes(key)
+      ? "desc"
+      : "asc";
+  }
+  renderLeaderboard();
 }
 
 function renderLeaderboard() {
   const ranked = state.experiments
-    .filter((experiment) => experiment.total_cost !== null || experiment.fill_rate_percentage !== null)
+    .filter((experiment) => experiment.kpis.mean_total_cost !== null || experiment.kpis.mean_fill_rate_percentage !== null)
     .sort(leaderboardSort);
   if (!ranked.length) {
     leaderboardView.innerHTML = emptyState(
       "No evaluation results yet",
-      "Record total cost or fill-rate percentage on an experiment to add it to the leaderboard.",
+      "Finalize an evaluated experiment to add it to the leaderboard.",
     );
     return;
   }
 
   const topCards = ranked.slice(0, 3).map((experiment, index) => `
     <button type="button" data-experiment-id="${escapeHtml(experiment.id)}" class="rounded-xl border ${index === 0 ? "border-nvidia bg-nvidia/5" : "border-slate-200 bg-white dark:border-white/10 dark:bg-[#1e1e1e]"} p-5 text-left transition hover:-translate-y-0.5 hover:shadow-md">
-      <span class="text-xs font-semibold uppercase tracking-wider text-slate-400">Rank ${index + 1}</span>
+      <span class="text-xs font-semibold uppercase tracking-wider text-slate-400">${index === 0 ? "🏆 " : ""}Rank ${index + 1}</span>
       <span class="mt-2 block text-base font-semibold">${escapeHtml(experiment.name)}</span>
       <span class="mt-4 grid grid-cols-2 gap-3">
-        <span class="metric"><span class="block text-xs text-slate-400">Total cost</span><strong class="mt-1 block text-lg">${experiment.total_cost === null ? "—" : formatNumber(experiment.total_cost, { maximumFractionDigits: 2 })}</strong></span>
-        <span class="metric"><span class="block text-xs text-slate-400">Fill rate</span><strong class="mt-1 block text-lg">${experiment.fill_rate_percentage === null ? "—" : `${formatNumber(experiment.fill_rate_percentage, { maximumFractionDigits: 2 })}%`}</strong></span>
+        <span class="metric"><span class="block text-xs text-slate-400">Mean total cost</span><strong class="mt-1 block text-lg">${experiment.kpis.mean_total_cost === null ? "—" : formatNumber(experiment.kpis.mean_total_cost, { maximumFractionDigits: 2 })}</strong></span>
+        <span class="metric"><span class="block text-xs text-slate-400">Mean fill rate</span><strong class="mt-1 block text-lg">${experiment.kpis.mean_fill_rate_percentage === null ? "—" : `${formatNumber(experiment.kpis.mean_fill_rate_percentage, { maximumFractionDigits: 2 })}%`}</strong></span>
       </span>
     </button>`).join("");
 
@@ -207,11 +275,14 @@ function renderLeaderboard() {
     const status = state.statuses.find((item) => item.status === experiment.status);
     return `
       <tr data-experiment-id="${escapeHtml(experiment.id)}" tabindex="0" class="cursor-pointer border-t border-slate-100 transition hover:bg-slate-50 dark:border-white/10 dark:hover:bg-white/5">
-        <td class="px-5 py-4 text-sm font-semibold text-slate-400">${index + 1}</td>
+        <td class="px-5 py-4 text-sm font-semibold text-slate-400">${index === 0 ? '<span aria-label="Winner">🏆</span> ' : ""}${index + 1}</td>
         <td class="px-5 py-4"><span class="block text-sm font-medium">${escapeHtml(experiment.name)}</span><span class="mt-1 block font-mono text-[11px] text-slate-400">${escapeHtml(experiment.id)}</span></td>
         <td class="px-5 py-4">${status ? statusPill(status) : escapeHtml(experiment.status)}</td>
-        <td class="px-5 py-4 text-right text-sm font-medium">${experiment.total_cost === null ? "—" : formatNumber(experiment.total_cost, { maximumFractionDigits: 2 })}</td>
-        <td class="px-5 py-4 text-right text-sm font-medium">${experiment.fill_rate_percentage === null ? "—" : `${formatNumber(experiment.fill_rate_percentage, { maximumFractionDigits: 2 })}%`}</td>
+        <td class="px-5 py-4 text-right text-sm font-medium">${experiment.kpis.mean_total_cost === null ? "—" : formatNumber(experiment.kpis.mean_total_cost, { maximumFractionDigits: 2 })}</td>
+        <td class="px-5 py-4 text-right text-sm font-medium">${experiment.kpis.mean_fill_rate_percentage === null ? "—" : `${formatNumber(experiment.kpis.mean_fill_rate_percentage, { maximumFractionDigits: 2 })}%`}</td>
+        <td class="px-5 py-4 text-right text-sm font-medium">${experiment.kpis.mean_service_level_percentage === null ? "—" : `${formatNumber(experiment.kpis.mean_service_level_percentage, { maximumFractionDigits: 2 })}%`}</td>
+        <td class="px-5 py-4 text-right text-sm font-medium">${experiment.kpis.total_cost_std === null ? "—" : formatNumber(experiment.kpis.total_cost_std, { maximumFractionDigits: 2 })}</td>
+        <td class="px-5 py-4 text-right text-sm font-medium">${experiment.kpis.cvar_95_total_cost === null ? "—" : formatNumber(experiment.kpis.cvar_95_total_cost, { maximumFractionDigits: 2 })}</td>
       </tr>`;
   }).join("");
 
@@ -221,7 +292,16 @@ function renderLeaderboard() {
       <div class="overflow-x-auto">
         <table class="w-full border-collapse">
           <thead class="bg-slate-50 text-left text-xs font-semibold uppercase tracking-wider text-slate-400 dark:bg-white/5">
-            <tr><th class="px-5 py-3">Rank</th><th class="px-5 py-3">Experiment</th><th class="px-5 py-3">Status</th><th class="px-5 py-3 text-right">Total cost</th><th class="px-5 py-3 text-right">Fill rate</th></tr>
+            <tr>
+              ${leaderboardSortHeader("Rank", "rank")}
+              ${leaderboardSortHeader("Experiment", "name")}
+              ${leaderboardSortHeader("Status", "status")}
+              ${leaderboardSortHeader("Mean total cost", "mean_total_cost", "right")}
+              ${leaderboardSortHeader("Mean fill", "mean_fill_rate_percentage", "right")}
+              ${leaderboardSortHeader("Service", "mean_service_level_percentage", "right")}
+              ${leaderboardSortHeader("Cost std", "total_cost_std", "right")}
+              ${leaderboardSortHeader("CVaR 95", "cvar_95_total_cost", "right")}
+            </tr>
           </thead>
           <tbody>${rows}</tbody>
         </table>
@@ -241,86 +321,189 @@ function buildLineageHierarchy() {
 }
 
 function renderLineage() {
+  if (state.lineageGraph) {
+    state.lineageGraph.destroy();
+    state.lineageGraph = null;
+  }
   if (!state.experiments.length) {
     lineageSummary.textContent = "";
     lineageContent.innerHTML = emptyState("No experiment lineage yet", "Create an experiment to begin the family tree.");
     return;
   }
-  if (!window.d3) {
+  if (state.view === "lineage" && !window.cytoscape) {
     lineageSummary.textContent = "";
     lineageContent.innerHTML = emptyState("Lineage library unavailable", "Check the network connection and refresh the page.");
     return;
   }
-  const hierarchy = buildLineageHierarchy();
-  if (state.view === "cost") renderCostEvolution(hierarchy);
-  else renderFamilyTree(hierarchy);
+  if (state.view === "cost" && !window.d3) {
+    lineageSummary.textContent = "";
+    lineageContent.innerHTML = emptyState("Chart library unavailable", "Check the network connection and refresh the page.");
+    return;
+  }
+  if (state.view === "cost") renderCostEvolution(buildLineageHierarchy());
+  else renderFamilyTree();
 }
 
-function renderFamilyTree(hierarchy) {
-  window.d3.tree().nodeSize([240, 154])(hierarchy);
-  const nodes = hierarchy.descendants().slice(1);
-  const links = hierarchy.links().filter((link) => link.source.depth > 0);
-  lineageSummary.textContent = `${nodes.length} experiment${nodes.length === 1 ? "" : "s"} · ${hierarchy.children?.length ?? 0} root${hierarchy.children?.length === 1 ? "" : "s"}`;
-  const minimumX = Math.min(...nodes.map((node) => node.x));
-  const maximumX = Math.max(...nodes.map((node) => node.x));
-  const maximumDepth = Math.max(...nodes.map((node) => node.depth));
-  const canvasWidth = Math.max(900, maximumX - minimumX + 300);
-  const canvasHeight = Math.max(420, maximumDepth * 154 + 60);
-  const position = (node) => ({ x: node.x - minimumX + 40, y: (node.depth - 1) * 154 + 30 });
-
-  const paths = links.map((link) => {
-    const source = position(link.source);
-    const target = position(link.target);
-    const middleY = (source.y + 106 + target.y) / 2;
-    return `<path d="M ${source.x + 105} ${source.y + 106} C ${source.x + 105} ${middleY}, ${target.x + 105} ${middleY}, ${target.x + 105} ${target.y}" fill="none" stroke="currentColor" stroke-width="1.5" />`;
-  }).join("");
-
-  const cards = nodes.map((node) => {
-    const experiment = node.data;
+function renderFamilyTree() {
+  const experimentIds = new Set(state.experiments.map((experiment) => experiment.id));
+  const rootCount = state.experiments.filter((experiment) => !experiment.parent_id || !experimentIds.has(experiment.parent_id)).length;
+  lineageSummary.textContent = `${state.experiments.length} experiment${state.experiments.length === 1 ? "" : "s"} · ${rootCount} root${rootCount === 1 ? "" : "s"} · Drag to pan · Scroll to zoom`;
+  const cards = state.experiments.map((experiment) => {
     const status = state.statuses.find((item) => item.status === experiment.status);
-    const point = position(node);
+    const activityLabel = experiment.is_running ? "Active subagent" : "No active subagents";
+    const activityLed = `<span class="activity-led ${experiment.is_running ? "activity-led--active" : ""}" role="img" aria-label="${activityLabel}" title="${activityLabel}"></span>`;
     return `
-      <button
-        type="button"
-        data-experiment-id="${escapeHtml(experiment.id)}"
-        class="absolute w-[210px] rounded-lg border border-slate-200 bg-white p-3 text-left shadow-sm transition hover:-translate-y-0.5 hover:border-nvidia hover:shadow-md dark:border-white/10 dark:bg-[#1e1e1e]"
-        style="left:${point.x}px;top:${point.y}px"
+      <article
+        class="lineage-card"
+        data-lineage-card="${escapeHtml(experiment.id)}"
+        style="--lineage-status-color:${TONE_COLORS[status?.tone] ?? TONE_COLORS.neutral}"
       >
-        <span class="flex items-center justify-between gap-2">${status ? statusPill(status) : ""}${experiment.is_running ? '<span class="h-2 w-2 animate-pulse rounded-full bg-nvidia" title="Running"></span>' : ""}</span>
-        <span class="mt-2 line-clamp-2 block text-sm font-semibold leading-5">${escapeHtml(experiment.name)}</span>
-        <span class="mt-2 block truncate font-mono text-[10px] text-slate-400">${escapeHtml(experiment.id)}</span>
-      </button>`;
+        <div class="lineage-card__header">${status ? statusPill(status) : escapeHtml(experiment.status)}${activityLed}</div>
+        <div class="lineage-card__name">${escapeHtml(experiment.name)}</div>
+        <div class="lineage-card__id">${escapeHtml(experiment.id)}</div>
+      </article>`;
   }).join("");
-
   lineageContent.innerHTML = `
-    <div class="overflow-auto rounded-xl border border-slate-200 bg-[radial-gradient(circle_at_center,_rgba(148,163,184,0.16)_1px,_transparent_1px)] bg-[length:20px_20px] dark:border-white/10 dark:bg-[radial-gradient(circle_at_center,_rgba(255,255,255,0.07)_1px,_transparent_1px)]">
-      <div class="relative" style="width:${canvasWidth}px;height:${canvasHeight}px">
-        <svg class="absolute inset-0 text-slate-300 dark:text-slate-700" width="${canvasWidth}" height="${canvasHeight}" aria-hidden="true">${paths}</svg>
-        ${cards}
+    <div class="lineage-graph-shell">
+      <div id="lineage-graph" role="img" aria-label="Interactive experiment lineage graph"></div>
+      <div class="lineage-card-layer" aria-hidden="true">${cards}</div>
+      <div class="lineage-controls" aria-label="Lineage viewport controls">
+        <button type="button" data-lineage-control="zoom-out" aria-label="Zoom out" title="Zoom out">−</button>
+        <button type="button" data-lineage-control="fit" aria-label="Fit graph" title="Fit graph">⌂</button>
+        <button type="button" data-lineage-control="zoom-in" aria-label="Zoom in" title="Zoom in">+</button>
       </div>
     </div>`;
+
+  const dark = document.documentElement.classList.contains("dark");
+  const nodes = state.experiments.map((experiment) => ({ data: { id: experiment.id } }));
+  const edges = state.experiments
+    .filter((experiment) => experiment.parent_id && experimentIds.has(experiment.parent_id))
+    .map((experiment) => ({
+      data: {
+        id: `lineage-${experiment.parent_id}-${experiment.id}`,
+        source: experiment.parent_id,
+        target: experiment.id,
+      },
+    }));
+
+  const graph = window.cytoscape({
+    container: document.querySelector("#lineage-graph"),
+    elements: [...nodes, ...edges],
+    autoungrabify: true,
+    boxSelectionEnabled: false,
+    minZoom: 0.25,
+    maxZoom: 2.5,
+    style: [
+      {
+        selector: "node",
+        style: {
+          width: 228,
+          height: 120,
+          shape: "round-rectangle",
+          "background-opacity": 0.001,
+          "border-width": 0,
+          "overlay-opacity": 0,
+        },
+      },
+      {
+        selector: "edge",
+        style: {
+          width: 1.5,
+          "line-color": dark ? "#475569" : "#cbd5e1",
+          "target-arrow-color": dark ? "#64748b" : "#94a3b8",
+          "target-arrow-shape": "triangle",
+          "curve-style": "bezier",
+          "arrow-scale": 0.8,
+        },
+      },
+    ],
+    layout: {
+      name: "dagre",
+      rankDir: "TB",
+      nodeSep: 48,
+      rankSep: 84,
+      padding: 48,
+      fit: true,
+      animate: false,
+    },
+  });
+  state.lineageGraph = graph;
+  graph.on("tap", "node", (event) => showExperimentDetail(event.target.id()));
+
+  const graphElement = document.querySelector("#lineage-graph");
+  const cardsById = new Map(
+    [...lineageContent.querySelectorAll("[data-lineage-card]")].map((card) => [card.dataset.lineageCard, card]),
+  );
+  const syncCards = () => {
+    const zoom = graph.zoom();
+    for (const node of graph.nodes()) {
+      const card = cardsById.get(node.id());
+      const position = node.renderedPosition();
+      card.style.left = `${position.x}px`;
+      card.style.top = `${position.y}px`;
+      card.style.transform = `translate(-50%, -50%) scale(${zoom})`;
+      card.classList.toggle("lineage-card--selected", node.selected());
+    }
+  };
+  graph.on("render select unselect", syncCards);
+  syncCards();
+  graph.on("mouseover", "node", () => { graphElement.style.cursor = "pointer"; });
+  graph.on("mouseout", "node", () => { graphElement.style.cursor = "grab"; });
+  const zoomAtCenter = (factor) => graph.zoom({
+    level: Math.max(graph.minZoom(), Math.min(graph.maxZoom(), graph.zoom() * factor)),
+    renderedPosition: { x: graph.width() / 2, y: graph.height() / 2 },
+  });
+  lineageContent.querySelector("[data-lineage-control='zoom-out']").addEventListener("click", () => zoomAtCenter(0.8));
+  lineageContent.querySelector("[data-lineage-control='zoom-in']").addEventListener("click", () => zoomAtCenter(1.25));
+  lineageContent.querySelector("[data-lineage-control='fit']").addEventListener("click", () => graph.fit(undefined, 48));
 }
 
 function renderCostEvolution(hierarchy) {
   const nodes = hierarchy.descendants().slice(1);
-  const costNodes = nodes.filter((node) => node.data.total_cost !== null);
+  const costNodes = nodes.filter((node) => node.data.kpis.mean_total_cost !== null);
   const omitted = nodes.length - costNodes.length;
   lineageSummary.textContent = `${costNodes.length} plotted${omitted ? ` · ${omitted} without cost` : ""} · Lower is better`;
   if (!costNodes.length) {
     lineageContent.innerHTML = emptyState(
       "No cost results yet",
-      "Record total cost on an experiment to place it on the evolution plot.",
+      "Record mean total cost on an experiment to place it on the evolution plot.",
     );
     return;
   }
 
-  const width = Math.max(960, lineageContent.clientWidth || 1200);
-  const height = 560;
+  const rankedCostNodes = [...costNodes].sort(
+    (left, right) => left.data.kpis.mean_total_cost - right.data.kpis.mean_total_cost,
+  );
+  const rankingRows = rankedCostNodes.map((node, index) => `
+    <tr tabindex="0" data-experiment-id="${escapeHtml(node.data.id)}" data-cost-experiment-id="${escapeHtml(node.data.id)}">
+      <td class="w-10 text-sm font-semibold text-slate-400">${index === 0 ? "🏆 " : ""}${index + 1}</td>
+      <td><span class="block text-xs font-medium text-slate-700 dark:text-slate-200">${escapeHtml(node.data.name)}</span><span class="mt-1 block truncate font-mono text-[9px] text-slate-400">${escapeHtml(node.data.id)}</span></td>
+      <td class="text-right text-xs font-semibold text-slate-600 dark:text-slate-300">${formatNumber(node.data.kpis.mean_total_cost, { maximumFractionDigits: 0 })}</td>
+    </tr>`).join("");
+  lineageContent.innerHTML = `
+    <div class="cost-view-layout">
+      <div class="cost-chart-shell">
+        <svg id="cost-evolution-chart" class="cost-chart" role="img" aria-label="Experiment mean total cost by generation"></svg>
+      </div>
+      <aside class="cost-ranking" aria-label="Cost leaderboard">
+        <div class="cost-ranking__header"><h2 class="text-sm font-semibold">Cost ranking</h2><p class="mt-1 text-xs text-slate-400">Lower mean total cost ranks higher.</p></div>
+        <div class="cost-ranking__scroll">
+          <table>
+            <thead><tr><th>Rank</th><th>Experiment</th><th class="text-right">Mean total cost</th></tr></thead>
+            <tbody>${rankingRows}</tbody>
+          </table>
+        </div>
+      </aside>
+    </div>`;
+
+  const chartShell = lineageContent.querySelector(".cost-chart-shell");
+  const width = Math.max(320, chartShell.clientWidth || 1200);
+  const height = Math.max(320, chartShell.clientHeight || 560);
   const margin = { top: 62, right: 72, bottom: 72, left: 104 };
   const innerWidth = width - margin.left - margin.right;
   const innerHeight = height - margin.top - margin.bottom;
   const maximumGeneration = Math.max(...nodes.map((node) => node.depth - 1));
-  const [minimumCost, maximumCost] = window.d3.extent(costNodes, (node) => node.data.total_cost);
+  const [minimumCost, maximumCost] = window.d3.extent(costNodes, (node) => node.data.kpis.mean_total_cost);
   const costRange = maximumCost - minimumCost;
   const costPadding = costRange ? costRange * 0.12 : Math.max(maximumCost * 0.05, 1);
   const xScale = window.d3.scaleLinear()
@@ -331,11 +514,10 @@ function renderCostEvolution(hierarchy) {
     .nice()
     .range([margin.top + innerHeight, margin.top]);
 
-  lineageContent.innerHTML = `
-    <div class="cost-chart-shell">
-      <svg id="cost-evolution-chart" class="cost-chart" width="${width}" height="${height}" viewBox="0 0 ${width} ${height}" role="img" aria-label="Experiment total cost by generation"></svg>
-    </div>`;
-  const svg = window.d3.select("#cost-evolution-chart");
+  const svg = window.d3.select("#cost-evolution-chart")
+    .attr("width", width)
+    .attr("height", height)
+    .attr("viewBox", `0 0 ${width} ${height}`);
   const generationTicks = window.d3.range(maximumGeneration + 1);
 
   svg.append("g")
@@ -363,7 +545,7 @@ function renderCostEvolution(hierarchy) {
     .attr("x", -(margin.top + innerHeight / 2))
     .attr("y", 28)
     .attr("text-anchor", "middle")
-    .text("Total cost");
+    .text("Mean total cost");
 
   const costNodeIds = new Set(costNodes.map((node) => node.data.id));
   const links = hierarchy.links().filter(
@@ -376,9 +558,9 @@ function renderCostEvolution(hierarchy) {
     .attr("class", "ancestry-link")
     .attr("d", (link) => {
       const sourceX = xScale(link.source.depth - 1);
-      const sourceY = yScale(link.source.data.total_cost);
+      const sourceY = yScale(link.source.data.kpis.mean_total_cost);
       const targetX = xScale(link.target.depth - 1);
-      const targetY = yScale(link.target.data.total_cost);
+      const targetY = yScale(link.target.data.kpis.mean_total_cost);
       const middleX = (sourceX + targetX) / 2;
       return `M ${sourceX} ${sourceY} C ${middleX} ${sourceY}, ${middleX} ${targetY}, ${targetX} ${targetY}`;
     });
@@ -391,8 +573,8 @@ function renderCostEvolution(hierarchy) {
     .attr("data-experiment-id", (node) => node.data.id)
     .attr("role", "button")
     .attr("tabindex", 0)
-    .attr("aria-label", (node) => `${node.data.name}, generation ${node.depth - 1}, total cost ${formatNumber(node.data.total_cost)}`)
-    .attr("transform", (node) => `translate(${xScale(node.depth - 1)},${yScale(node.data.total_cost)})`);
+    .attr("aria-label", (node) => `${node.data.name}, generation ${node.depth - 1}, mean total cost ${formatNumber(node.data.kpis.mean_total_cost)}`)
+    .attr("transform", (node) => `translate(${xScale(node.depth - 1)},${yScale(node.data.kpis.mean_total_cost)})`);
 
   points.filter((node) => node.data.is_running)
     .append("circle")
@@ -412,9 +594,28 @@ function renderCostEvolution(hierarchy) {
     .attr("text-anchor", (node) => node.depth - 1 === maximumGeneration ? "end" : "start")
     .text((node) => node.data.name.length > 28 ? `${node.data.name.slice(0, 27)}…` : node.data.name);
   points.append("title").text((node) => {
-    const fillRate = node.data.fill_rate_percentage === null ? "Not recorded" : `${formatNumber(node.data.fill_rate_percentage)}%`;
-    return `${node.data.name}\nGeneration ${node.depth - 1}\nTotal cost: ${formatNumber(node.data.total_cost)}\nFill rate: ${fillRate}`;
+    const fillRate = node.data.kpis.mean_fill_rate_percentage === null ? "Not recorded" : `${formatNumber(node.data.kpis.mean_fill_rate_percentage)}%`;
+    return `${node.data.name}\nGeneration ${node.depth - 1}\nMean total cost: ${formatNumber(node.data.kpis.mean_total_cost)}\nMean fill rate: ${fillRate}`;
   });
+
+  const rankingElements = [...lineageContent.querySelectorAll("[data-cost-experiment-id]")];
+  const highlightExperiment = (experimentId) => {
+    points
+      .classed("is-highlighted", (node) => node.data.id === experimentId)
+      .classed("is-dimmed", (node) => experimentId !== null && node.data.id !== experimentId);
+    for (const row of rankingElements) {
+      row.classList.toggle("is-highlighted", row.dataset.costExperimentId === experimentId);
+    }
+  };
+  points
+    .on("mouseenter.linked-highlight focus.linked-highlight", (_, node) => highlightExperiment(node.data.id))
+    .on("mouseleave.linked-highlight blur.linked-highlight", () => highlightExperiment(null));
+  for (const row of rankingElements) {
+    row.addEventListener("mouseenter", () => highlightExperiment(row.dataset.costExperimentId));
+    row.addEventListener("mouseleave", () => highlightExperiment(null));
+    row.addEventListener("focus", () => highlightExperiment(row.dataset.costExperimentId));
+    row.addEventListener("blur", () => highlightExperiment(null));
+  }
 
   const presentStatuses = state.statuses.filter((status) => costNodes.some((node) => node.data.status === status.status));
   const legend = svg.append("g").attr("transform", `translate(${margin.left},24)`);
@@ -439,13 +640,40 @@ function emptyState(title, description) {
 function renderCurrentView() {
   renderKanban();
   renderLeaderboard();
-  renderLineage();
+  if (["lineage", "cost"].includes(state.view)) renderLineage();
 }
 
 function renderMarkdown(markdown) {
   if (!markdown) return '<p class="text-sm text-slate-400">Not available.</p>';
   if (!window.marked || !window.DOMPurify) return `<pre class="whitespace-pre-wrap text-sm">${escapeHtml(markdown)}</pre>`;
   return `<div class="markdown">${window.DOMPurify.sanitize(window.marked.parse(markdown))}</div>`;
+}
+
+function renderArtifactActions(activity) {
+  const actions = [
+    ["plan", "Plan", activity.plan_markdown],
+    ["report", "Report", activity.report_markdown],
+  ].filter(([, , markdown]) => markdown);
+  if (!actions.length) return "";
+  return `
+    <section class="mt-8">
+      <h2 class="mb-3 border-b border-slate-200 pb-2 text-sm font-semibold dark:border-white/10">Documents</h2>
+      <div class="flex flex-wrap gap-2">${actions.map(([kind, label]) => `
+        <wa-button type="button" variant="neutral" size="small" data-artifact-kind="${kind}">
+          View ${label.toLowerCase()}
+        </wa-button>`).join("")}</div>
+    </section>`;
+}
+
+async function showArtifact(kind) {
+  const activity = state.selectedActivity;
+  const markdown = activity?.[`${kind}_markdown`];
+  if (!markdown) return;
+  await customElements.whenDefined("wa-dialog");
+  const label = kind === "plan" ? "Plan" : "Report";
+  artifactDialog.label = `${activity.experiment.name} - ${label}`;
+  artifactContent.innerHTML = renderMarkdown(markdown);
+  artifactDialog.open = true;
 }
 
 function renderJobs(title, jobs) {
@@ -466,12 +694,14 @@ function renderJobs(title, jobs) {
 
 async function showExperimentDetail(experimentId) {
   state.selectedExperimentId = experimentId;
+  state.selectedActivity = null;
   await customElements.whenDefined("wa-drawer");
   detailContent.innerHTML = '<div class="grid min-h-72 place-items-center text-sm text-slate-400">Loading experiment…</div>';
   detailDrawer.label = "Experiment details";
   detailDrawer.open = true;
   try {
     const activity = await fetchJson(`/api/experiments/${encodeURIComponent(experimentId)}`);
+    state.selectedActivity = activity;
     const experiment = activity.experiment;
     const status = state.statuses.find((item) => item.status === experiment.status);
     detailDrawer.label = experiment.name;
@@ -480,16 +710,18 @@ async function showExperimentDetail(experimentId) {
         <div class="flex flex-wrap items-center gap-2">${status ? statusPill(status) : ""}${[...activity.researcher_jobs, ...activity.developer_jobs].some((job) => ["PENDING", "RUNNING"].includes(job.status)) ? '<span class="inline-flex items-center gap-1.5 text-xs font-medium text-nvidia-dark dark:text-nvidia"><span class="h-2 w-2 animate-pulse rounded-full bg-nvidia"></span>Running</span>' : ""}</div>
         <p class="mt-3 font-mono text-xs text-slate-400">${escapeHtml(experiment.id)}</p>
         <div class="mt-5 grid grid-cols-2 gap-3">
-          <div class="metric"><span class="block text-xs text-slate-400">Total cost</span><strong class="mt-1 block text-xl">${experiment.total_cost === null ? "—" : formatNumber(experiment.total_cost, { maximumFractionDigits: 2 })}</strong></div>
-          <div class="metric"><span class="block text-xs text-slate-400">Fill rate</span><strong class="mt-1 block text-xl">${experiment.fill_rate_percentage === null ? "—" : `${formatNumber(experiment.fill_rate_percentage, { maximumFractionDigits: 2 })}%`}</strong></div>
+          <div class="metric"><span class="block text-xs text-slate-400">Mean total cost</span><strong class="mt-1 block text-xl">${experiment.kpis.mean_total_cost === null ? "—" : formatNumber(experiment.kpis.mean_total_cost, { maximumFractionDigits: 2 })}</strong></div>
+          <div class="metric"><span class="block text-xs text-slate-400">Mean fill rate</span><strong class="mt-1 block text-xl">${experiment.kpis.mean_fill_rate_percentage === null ? "—" : `${formatNumber(experiment.kpis.mean_fill_rate_percentage, { maximumFractionDigits: 2 })}%`}</strong></div>
+          <div class="metric"><span class="block text-xs text-slate-400">Mean service level</span><strong class="mt-1 block text-xl">${experiment.kpis.mean_service_level_percentage === null ? "—" : `${formatNumber(experiment.kpis.mean_service_level_percentage, { maximumFractionDigits: 2 })}%`}</strong></div>
+          <div class="metric"><span class="block text-xs text-slate-400">Total cost std</span><strong class="mt-1 block text-xl">${experiment.kpis.total_cost_std === null ? "—" : formatNumber(experiment.kpis.total_cost_std, { maximumFractionDigits: 2 })}</strong></div>
+          <div class="metric"><span class="block text-xs text-slate-400">CVaR 95 total cost</span><strong class="mt-1 block text-xl">${experiment.kpis.cvar_95_total_cost === null ? "—" : formatNumber(experiment.kpis.cvar_95_total_cost, { maximumFractionDigits: 2 })}</strong></div>
         </div>
         <dl class="mt-5 grid gap-3 text-sm sm:grid-cols-2">
           <div><dt class="text-xs text-slate-400">Created</dt><dd class="mt-1">${escapeHtml(formatDate(experiment.created_at))}</dd></div>
           <div><dt class="text-xs text-slate-400">Updated</dt><dd class="mt-1">${escapeHtml(formatDate(experiment.updated_at))}</dd></div>
           <div class="sm:col-span-2"><dt class="text-xs text-slate-400">Parent experiment</dt><dd class="mt-1 font-mono text-xs">${escapeHtml(experiment.parent_id ?? "None")}</dd></div>
         </dl>
-        <section class="mt-8"><h2 class="mb-3 border-b border-slate-200 pb-2 text-sm font-semibold dark:border-white/10">Plan</h2>${renderMarkdown(activity.plan_markdown)}</section>
-        <section class="mt-8"><h2 class="mb-3 border-b border-slate-200 pb-2 text-sm font-semibold dark:border-white/10">Report</h2>${renderMarkdown(activity.report_markdown)}</section>
+        ${renderArtifactActions(activity)}
         ${renderJobs("Research jobs", activity.researcher_jobs)}
         ${renderJobs("Development jobs", activity.developer_jobs)}
       </article>`;
@@ -497,6 +729,11 @@ async function showExperimentDetail(experimentId) {
     detailContent.innerHTML = `<p class="rounded-lg bg-red-50 p-4 text-sm text-red-700 dark:bg-red-500/10 dark:text-red-300">${escapeHtml(requestError.message)}</p>`;
   }
 }
+
+detailContent.addEventListener("click", (event) => {
+  const target = event.target.closest("[data-artifact-kind]");
+  if (target) showArtifact(target.dataset.artifactKind);
+});
 
 async function fetchJson(url) {
   const response = await fetch(url);
@@ -550,6 +787,8 @@ function connectEventStream() {
 
 function selectView(view) {
   state.view = view;
+  document.body.classList.toggle("kanban-active", view === "kanban");
+  document.body.classList.toggle("lineage-active", ["lineage", "cost"].includes(view));
   for (const tab of document.querySelectorAll("[data-view]")) {
     if (tab.dataset.view === view) tab.setAttribute("aria-current", "page");
     else tab.removeAttribute("aria-current");
@@ -567,7 +806,6 @@ function applyTheme(dark) {
   document.documentElement.classList.toggle("light", !dark);
   document.documentElement.classList.toggle("wa-dark", dark);
   document.documentElement.classList.toggle("wa-light", !dark);
-  localStorage.setItem("inventory-lab-theme", dark ? "dark" : "light");
   themeToggle.innerHTML = dark
     ? '<svg viewBox="0 0 24 24" class="h-4 w-4" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><circle cx="12" cy="12" r="4"></circle><path d="M12 2v2M12 20v2M4.93 4.93l1.42 1.42M17.66 17.66l1.41 1.41M2 12h2M20 12h2M4.93 19.07l1.42-1.42M17.66 6.34l1.41-1.41"></path></svg>'
     : '<svg viewBox="0 0 24 24" class="h-4 w-4" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M20.5 14.4A8 8 0 0 1 9.6 3.5a8.5 8.5 0 1 0 10.9 10.9Z"></path></svg>';
@@ -587,12 +825,39 @@ for (const container of [board, leaderboardView, lineageView]) {
   });
 }
 
+leaderboardView.addEventListener("click", (event) => {
+  const target = event.target.closest("[data-leaderboard-sort]");
+  if (target) setLeaderboardSort(target.dataset.leaderboardSort);
+});
+
+board.addEventListener("click", (event) => {
+  const target = event.target.closest("[data-kanban-toggle]");
+  if (target) toggleKanbanColumn(target.dataset.kanbanToggle);
+});
+
 refreshButton.addEventListener("click", refresh);
-themeToggle.addEventListener("click", () => applyTheme(!document.documentElement.classList.contains("dark")));
+themeToggle.addEventListener("click", () => {
+  themeOverride = !document.documentElement.classList.contains("dark");
+  applyTheme(themeOverride);
+});
+systemTheme.addEventListener("change", (event) => {
+  if (themeOverride === null) applyTheme(event.matches);
+});
+window.addEventListener("resize", () => {
+  window.clearTimeout(state.lineageResizeTimer);
+  state.lineageResizeTimer = window.setTimeout(() => {
+    if (state.view === "lineage" && state.lineageGraph) {
+      state.lineageGraph.resize();
+      state.lineageGraph.fit(undefined, 48);
+    } else if (state.view === "cost") {
+      renderLineage();
+    }
+  }, 120);
+});
 
 const routePath = window.location.pathname.replace(/\/$/, "") || "/";
 selectView(ROUTE_VIEWS[routePath] ?? "kanban");
-applyTheme(document.documentElement.classList.contains("dark"));
+applyTheme(systemTheme.matches);
 refresh();
 connectEventStream();
 window.setInterval(refresh, 60000);

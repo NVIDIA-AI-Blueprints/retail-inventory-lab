@@ -7,6 +7,7 @@ from pathlib import Path
 import pytest
 from pydantic import ValidationError
 
+from inventory_lab_assistant import config as assistant_config
 from inventory_lab_assistant.config import (
     ACPSubagentConfig,
     AgentConfig,
@@ -20,6 +21,38 @@ from inventory_lab_assistant.config import (
     SubagentsConfig,
     SummarizationConfig,
 )
+
+
+def test_repository_state_defaults_to_user_project_root() -> None:
+    """Repository-specific state stays in the user's keyed project directory."""
+    expected_root = assistant_config.AGENT_ROOT / "projects" / assistant_config.REPO_KEY
+
+    assert expected_root == assistant_config.PROJECT_STATE_ROOT
+    assert expected_root / "checkpoints.db" == assistant_config.CHECKPOINTS_DB
+    assert expected_root / "chat_history" == assistant_config.CHAT_HISTORY
+    assert expected_root / "experiments" == assistant_config.EXPERIMENT_STORE
+    assert expected_root / "subagents" == assistant_config.SUBAGENT_STORE
+    assert assistant_config.LOG_DIR == assistant_config.AGENT_ROOT / "logs"
+
+
+def test_find_repo_root_uses_nearest_git_directory(tmp_path: Path) -> None:
+    """Repository discovery works from a nested project directory."""
+    repo_root = tmp_path / "repo"
+    nested = repo_root / "agent" / "src"
+    nested.mkdir(parents=True)
+    (repo_root / ".git").touch()
+
+    assert assistant_config._find_repo_root(nested) == repo_root
+
+
+def test_repo_key_is_readable_and_path_specific(tmp_path: Path) -> None:
+    """Repository keys combine a readable name with a stable path digest."""
+    first = tmp_path / "Inventory Lab"
+    second = tmp_path / "other" / "Inventory Lab"
+
+    assert assistant_config._repo_key(first).startswith("Inventory-Lab-")
+    assert assistant_config._repo_key(first) == assistant_config._repo_key(first)
+    assert assistant_config._repo_key(first) != assistant_config._repo_key(second)
 
 
 def test_api_config_uses_local_defaults() -> None:

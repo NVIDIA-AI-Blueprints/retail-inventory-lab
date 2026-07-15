@@ -156,8 +156,8 @@ with system-level `systemctl` commands instead of `systemctl --user`.
 - Use a narrowly scoped prompt with explicit expected outputs and boundaries.
 - Monitor exit status and logs; scheduler success only means the command exited
   successfully, not that every requested task achieved its goal.
-- Use separate `AGENT_ROOT` values when schedules need isolated checkpoints,
-  subagent records, or credentials.
+- Run schedules from the intended repository when they need isolated checkpoints
+  or registry records. Use separate `AGENT_ROOT` values for isolated credentials.
 - Test the exact scheduled command manually from its configured working
   directory before enabling automation.
 

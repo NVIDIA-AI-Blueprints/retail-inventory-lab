@@ -91,6 +91,7 @@ def _tools(tmp_path: Path):
     """Build isolated experiment tools keyed by name."""
     service = ExperimentService(
         registry=_experiment_registry(tmp_path / "experiments"),
+        repo_root=tmp_path,
         subagents=_FakeSubagents(),  # type: ignore[arg-type]
     )
     return {tool.name: tool for tool in ExperimentMiddleware(service).tools}
@@ -106,7 +107,7 @@ def test_experiment_middleware_exposes_service_tools(tmp_path: Path) -> None:
         "get_experiment_activity",
         "create_experiment",
         "set_experiment_status",
-        "set_experiment_results",
+        "finalize_experiment",
         "dispatch_experiment_research",
         "dispatch_experiment_development",
         "continue_experiment_job",
@@ -117,7 +118,9 @@ def test_experiment_middleware_appends_lifecycle_context(tmp_path: Path) -> None
     """ExperimentMiddleware owns experiment flow guidance."""
 
     async def run_test() -> None:
-        middleware = ExperimentMiddleware(ExperimentService(registry=_experiment_registry(tmp_path / "experiments")))
+        middleware = ExperimentMiddleware(
+            ExperimentService(registry=_experiment_registry(tmp_path / "experiments"), repo_root=tmp_path)
+        )
         captured: dict[str, SystemMessage] = {}
         request = ModelRequest(
             model=object(),
@@ -143,7 +146,7 @@ def test_experiment_middleware_appends_lifecycle_context(tmp_path: Path) -> None
         assert "goal, constraints" in context
         assert "save useful results" in context
         assert "Evaluate the evidence" in context
-        assert "write the final report and remove plan.md" in context
+        assert "SUCCESS requires all five KPIs" in context
         for status in ExperimentStatus:
             assert f"- {status.value}: {status.description}" in context
         for source, targets in ALLOWED_TRANSITIONS.items():
@@ -159,7 +162,7 @@ def test_experiment_middleware_appends_lifecycle_context(tmp_path: Path) -> None
             "get_experiment_activity",
             "create_experiment",
             "set_experiment_status",
-            "set_experiment_results",
+            "finalize_experiment",
             "dispatch_experiment_research",
             "dispatch_experiment_development",
             "continue_experiment_job",
@@ -169,6 +172,39 @@ def test_experiment_middleware_appends_lifecycle_context(tmp_path: Path) -> None
         assert "subagent registry" not in context
 
     asyncio.run(run_test())
+
+
+def test_finalize_experiment_tool_writes_report_and_kpis(tmp_path: Path) -> None:
+    """The manager finalizes an evaluated experiment through one tool call."""
+    tools = _tools(tmp_path)
+    created = json.loads(
+        tools["create_experiment"].invoke({"name": "Policy search", "slug": "policy-search"})
+    )
+    experiment_id = created["id"]
+    tools["set_experiment_status"].invoke({"experiment_id": experiment_id, "status": "DEVELOP"})
+    tools["set_experiment_status"].invoke({"experiment_id": experiment_id, "status": "EVALUATE"})
+
+    finalized = json.loads(
+        tools["finalize_experiment"].invoke(
+            {
+                "experiment_id": experiment_id,
+                "status": "SUCCESS",
+                "report_markdown": "# Final report\n\nThe policy passed evaluation.",
+                "kpis": {
+                    "mean_total_cost": 1234.5,
+                    "mean_fill_rate_percentage": 98.7,
+                    "mean_service_level_percentage": 97.2,
+                    "total_cost_std": 45.6,
+                    "cvar_95_total_cost": 1400.0,
+                },
+            }
+        )
+    )
+
+    assert finalized["status"] == "SUCCESS"
+    assert finalized["kpis"]["mean_total_cost"] == 1234.5
+    assert finalized["plan_md_path"] is None
+    assert Path(finalized["report_md_path"]).read_text(encoding="utf-8").startswith("# Final report")
 
 
 def _experiment_registry(path: Path) -> Registry[Experiment]:
@@ -182,9 +218,7 @@ def test_experiment_tools_dispatch_and_resolve_job_activity(tmp_path: Path) -> N
     async def run_test() -> None:
         tools = _tools(tmp_path)
         created = json.loads(
-            tools["create_experiment"].invoke(
-                {"name": "Policy search", "slug": "policy-search", "repo_root": str(tmp_path)}
-            )
+            tools["create_experiment"].invoke({"name": "Policy search", "slug": "policy-search"})
         )
         experiment_id = created["id"]
 
@@ -214,9 +248,7 @@ def test_continue_experiment_job_returns_validation_error(tmp_path: Path) -> Non
     async def run_test() -> None:
         tools = _tools(tmp_path)
         created = json.loads(
-            tools["create_experiment"].invoke(
-                {"name": "Policy search", "slug": "policy-search", "repo_root": str(tmp_path)}
-            )
+            tools["create_experiment"].invoke({"name": "Policy search", "slug": "policy-search"})
         )
         research = json.loads(
             await tools["dispatch_experiment_research"].ainvoke(

@@ -2,13 +2,21 @@
 
 from .events import ExperimentCreated, ExperimentResultsChanged, ExperimentStatusChanged, Stop
 from .middleware import ExperimentMiddleware
-from .models import Experiment, ExperimentActivity, ExperimentStatus, ExperimentStatusDetail, ExperimentSummary
+from .models import (
+    Experiment,
+    ExperimentActivity,
+    ExperimentKPIs,
+    ExperimentStatus,
+    ExperimentStatusDetail,
+    ExperimentSummary,
+)
 from .service import ExperimentService, InvalidExperimentTransitionError
 
 __all__ = [
     "Experiment",
     "ExperimentActivity",
     "ExperimentCreated",
+    "ExperimentKPIs",
     "ExperimentMiddleware",
     "ExperimentResultsChanged",
     "ExperimentService",

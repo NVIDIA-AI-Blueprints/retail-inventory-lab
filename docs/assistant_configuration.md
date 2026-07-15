@@ -66,10 +66,21 @@ subagents:
 
 ## Paths
 
-`AGENT_ROOT` defaults to `~/.inventory-lab-assistant`. Checkpoints are stored
-at `$AGENT_ROOT/checkpoints.db`, and terminal history at
-`$AGENT_ROOT/chat_history`. `AGENT_CONFIG` may select another configuration
-file, and `AGENT_ENV_FILE` may select another dotenv secrets file. Application
-logs are written to `$AGENT_ROOT/logs/assistant.log`; Uvicorn server, error, and
-access logs use `api.log`, `api.error.log`, and `api.access.log` in the same
-directory. `AGENT_LOGS` may select a different shared log directory.
+`AGENT_ROOT` defaults to `~/.inventory-lab-assistant`. Global configuration,
+secrets, skills, and logs live there. Repository-specific state lives under
+`$AGENT_ROOT/projects/<repo-key>/`, where `<repo-key>` combines the repository
+directory name with the first 16 hexadecimal characters of the SHA-256 digest
+of its resolved path. That directory contains `checkpoints.db`, `chat_history`,
+`experiments/`, and `subagents/`. `AGENT_EXPERIMENT_STORE` and
+`AGENT_SUBAGENT_STORE` may override the registry locations. `AGENT_CONFIG` may
+select another configuration file, and `AGENT_ENV_FILE` may select another
+dotenv secrets file. Application logs are written to
+`$AGENT_ROOT/logs/assistant.log`; Uvicorn server, error, and access logs use
+`api.log`, `api.error.log`, and `api.access.log` in the same directory.
+`AGENT_LOGS` may select a different shared log directory.
+
+One assistant process owns one repository. The repository root is the nearest
+Git root containing the process working directory when configuration loads.
+ACP sessions use that root for repository tools and state. If a client requests
+a different working directory, the requested path is added to the manager
+system prompt as context without changing the process repository root.

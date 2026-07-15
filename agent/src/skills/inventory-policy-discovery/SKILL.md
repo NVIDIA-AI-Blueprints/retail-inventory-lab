@@ -77,7 +77,14 @@ efficiency.
 
 ## Expected Workflow
 
-Use a proof-of-life loop before tuning:
+Seed policy discovery with two reference experiments under the same evaluation
+context:
+
+1. Evaluate the config-defined `(s, S)` policy from `inventory-lab/examples/ss`.
+2. Copy and run the simple MLP + PPO policy from `inventory-lab/examples/mlp`,
+   recording the `(s, S)` experiment as its parent.
+
+Then use a proof-of-life loop before tuning:
 
 1. Research a candidate policy approach.
 2. Implement it in `src/<experiment_name>/` using the closest upstream example
@@ -87,10 +94,16 @@ Use a proof-of-life loop before tuning:
 4. If the smoke test is bad, go back to implementation. Do not proceed to
    full-size runs.
 5. Run a full-size experiment on suitable compute.
-6. Compare against the `(s, S)` baseline.
+6. Compare against both its parent policy and the `(s, S)` baseline.
 7. If the policy is worse than the `(s, S)` baseline, go back to implementation
    or research. Do not spend time hyperparameter tuning a policy that has not
    shown proof of life.
+
+After seeding, discover new policy strategies as descendants of existing
+experiments. Branch from the best or most informative evaluated parent, make a
+specific policy mutation, preserve `parent_id`, and evaluate under the parent's
+evaluation context. Keep parallel descendants when they test distinct
+hypotheses; do not overwrite their parent.
 
 Do not call proof of life complete after only local CPU smoke, one-GPU smoke,
 or a short full-shape launch check. Those prove wiring and launch readiness.

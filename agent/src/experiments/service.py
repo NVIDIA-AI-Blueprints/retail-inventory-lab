@@ -5,13 +5,20 @@ from __future__ import annotations
 from pathlib import Path
 from typing import TYPE_CHECKING, cast
 
-from ..config import EXPERIMENT_STORE
+from ..config import EXPERIMENT_STORE, REPO_ROOT
 from ..subagents.models import SubagentJob
 from ..utilities.eventbus import AssistantService, EventBus
 from ..utilities.registry import Registry
 from ..utilities.time import utc_now
 from .events import ExperimentCreated, ExperimentResultsChanged, ExperimentStatusChanged
-from .models import Experiment, ExperimentActivity, ExperimentStatus, ExperimentStatusDetail, ExperimentSummary
+from .models import (
+    Experiment,
+    ExperimentActivity,
+    ExperimentKPIs,
+    ExperimentStatus,
+    ExperimentStatusDetail,
+    ExperimentSummary,
+)
 
 if TYPE_CHECKING:
     from ..subagents.service import SubagentService
@@ -57,11 +64,13 @@ class ExperimentService(AssistantService):
         self,
         *,
         registry: Registry[Experiment],
+        repo_root: Path = REPO_ROOT,
         subagents: SubagentService | None = None,
         event_bus: EventBus | None = None,
     ) -> None:
         super().__init__(event_bus=event_bus)
         self._registry = registry
+        self._repo_root = repo_root.expanduser().resolve()
         self._subagents = subagents
 
     @classmethod
@@ -69,6 +78,7 @@ class ExperimentService(AssistantService):
         cls,
         *,
         registry_path: Path | str | None = None,
+        repo_root: Path = REPO_ROOT,
         subagents: SubagentService | None = None,
         event_bus: EventBus | None = None,
     ) -> ExperimentService:
@@ -79,6 +89,7 @@ class ExperimentService(AssistantService):
                 record_type=Experiment,
                 key=lambda experiment: experiment.id,
             ),
+            repo_root=repo_root,
             subagents=subagents,
             event_bus=event_bus,
         )
@@ -88,7 +99,6 @@ class ExperimentService(AssistantService):
         *,
         name: str,
         slug: str,
-        repo_root: Path | None = None,
         parent_id: str | None = None,
     ) -> Experiment:
         """Create a draft experiment and its standard artifact paths."""
@@ -98,12 +108,7 @@ class ExperimentService(AssistantService):
         if not slug or slug_path.is_absolute() or len(slug_path.parts) != 1 or slug in {".", ".."}:
             raise ValueError("Experiment slug must be one non-empty relative path segment.")
 
-        workspace_root = Path.cwd().resolve()
-        root = (repo_root or workspace_root).expanduser().resolve()
-        if not root.is_relative_to(workspace_root):
-            raise ValueError(
-                f"Experiment repository root must be within the current working directory: {workspace_root}"
-            )
+        root = self._repo_root
         src_dir_path = root / "src" / slug
         plan_md_path = root / "plans" / f"{slug}.md"
         run_dir_path = root / "runs" / slug
@@ -198,6 +203,8 @@ class ExperimentService(AssistantService):
         current = self.get(experiment_id)
         if current.status is status:
             return current
+        if status in {ExperimentStatus.SUCCESS, ExperimentStatus.FAIL}:
+            raise ValueError("Use finalize_experiment to apply a terminal experiment status.")
         if status not in ALLOWED_TRANSITIONS[current.status]:
             raise InvalidExperimentTransitionError(experiment_id, current.status, status)
         previous_status = current.status
@@ -209,31 +216,49 @@ class ExperimentService(AssistantService):
         self._publish(ExperimentStatusChanged(payload))
         return current
 
-    def set_results(
+    def finalize(
         self,
         experiment_id: str,
         *,
-        total_cost: float | None = None,
-        fill_rate_percentage: float | None = None,
+        status: ExperimentStatus,
+        report_markdown: str,
+        kpis: ExperimentKPIs | None = None,
     ) -> Experiment:
-        """Persist key evaluation results for an experiment."""
-        if total_cost is None and fill_rate_percentage is None:
-            raise ValueError("At least one experiment result must be provided.")
+        """Write the report, promote evaluation KPIs, and finish an experiment."""
+        if status not in {ExperimentStatus.SUCCESS, ExperimentStatus.FAIL}:
+            raise ValueError("Final experiment status must be SUCCESS or FAIL.")
         current = self.get(experiment_id)
-        updates: dict[str, float] = {}
-        if total_cost is not None:
-            updates["total_cost"] = total_cost
-        if fill_rate_percentage is not None:
-            updates["fill_rate_percentage"] = fill_rate_percentage
+        if status not in ALLOWED_TRANSITIONS[current.status]:
+            raise InvalidExperimentTransitionError(experiment_id, current.status, status)
+        report = report_markdown.strip()
+        if not report:
+            raise ValueError("Final experiment report must not be empty.")
+
+        kpis = kpis or ExperimentKPIs()
+        if status is ExperimentStatus.SUCCESS:
+            missing_kpis = [name for name, value in kpis.model_dump().items() if value is None]
+            if missing_kpis:
+                raise ValueError(f"Successful experiments require all evaluation KPIs: {', '.join(missing_kpis)}")
+        if current.report_md_path is None:
+            raise ValueError("Experiment has no report path.")
+
         validated = Experiment.model_validate(
             {
                 **current.model_dump(),
-                **updates,
+                "kpis": kpis,
+                "status": status,
+                "plan_md_path": None,
                 "updated_at": utc_now(),
             }
         )
+        current.report_md_path.write_text(f"{report}\n", encoding="utf-8")
+        if current.plan_md_path is not None:
+            current.plan_md_path.unlink(missing_ok=True)
         self._registry.save(validated)
         self._publish(ExperimentResultsChanged(_experiment_payload(validated)))
+        payload = _experiment_payload(validated)
+        payload["previous_status"] = current.status.value
+        self._publish(ExperimentStatusChanged(payload))
         return validated
 
     async def dispatch_researcher(

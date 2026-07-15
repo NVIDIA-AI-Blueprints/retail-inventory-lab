@@ -10,6 +10,7 @@ from pydantic import ValidationError
 
 from inventory_lab_assistant.experiments import (
     Experiment,
+    ExperimentKPIs,
     ExperimentService,
     ExperimentStatus,
     InvalidExperimentTransitionError,
@@ -110,6 +111,7 @@ def _service(
     """Build an isolated experiment service."""
     return ExperimentService(
         registry=_experiment_registry(tmp_path / "experiments"),
+        repo_root=tmp_path,
         subagents=subagents,  # type: ignore[arg-type]
         event_bus=event_bus,
     )
@@ -123,7 +125,7 @@ def _experiment_registry(path: Path) -> Registry[Experiment]:
 def test_service_enforces_experiment_lifecycle(tmp_path: Path) -> None:
     """Only documented lifecycle transitions are accepted."""
     service = _service(tmp_path)
-    experiment = service.create(name="Policy search", slug="policy-search", repo_root=tmp_path)
+    experiment = service.create(name="Policy search", slug="policy-search")
 
     with pytest.raises(InvalidExperimentTransitionError, match="DRAFT to EVALUATE"):
         service.set_status(experiment.id, ExperimentStatus.EVALUATE)
@@ -135,19 +137,18 @@ def test_service_enforces_experiment_lifecycle(tmp_path: Path) -> None:
         ExperimentStatus.RESEARCH,
         ExperimentStatus.DEVELOP,
         ExperimentStatus.EVALUATE,
-        ExperimentStatus.SUCCESS,
     ]
     for status in expected:
         assert service.set_status(experiment.id, status).status is status
 
-    with pytest.raises(InvalidExperimentTransitionError, match="SUCCESS to RESEARCH"):
-        service.set_status(experiment.id, ExperimentStatus.RESEARCH)
+    with pytest.raises(ValueError, match="finalize_experiment"):
+        service.set_status(experiment.id, ExperimentStatus.SUCCESS)
 
 
 def test_service_allows_research_to_be_skipped(tmp_path: Path) -> None:
     """A complete draft plan may proceed directly to development."""
     service = _service(tmp_path)
-    experiment = service.create(name="Direct development", slug="direct-development", repo_root=tmp_path)
+    experiment = service.create(name="Direct development", slug="direct-development")
 
     updated = service.set_status(experiment.id, ExperimentStatus.DEVELOP)
 
@@ -158,7 +159,7 @@ def test_service_allows_research_to_be_skipped(tmp_path: Path) -> None:
 def test_setting_current_status_is_idempotent(tmp_path: Path) -> None:
     """Reapplying the current status returns the existing record."""
     service = _service(tmp_path)
-    experiment = service.create(name="Baseline", slug="baseline", repo_root=tmp_path)
+    experiment = service.create(name="Baseline", slug="baseline")
 
     unchanged = service.set_status(experiment.id, ExperimentStatus.DRAFT)
 
@@ -170,17 +171,17 @@ def test_child_experiment_requires_existing_parent(tmp_path: Path) -> None:
     service = _service(tmp_path)
 
     with pytest.raises(KeyError, match="missing-parent"):
-        service.create(name="Child", slug="child", repo_root=tmp_path, parent_id="missing-parent")
+        service.create(name="Child", slug="child", parent_id="missing-parent")
 
-    parent = service.create(name="Parent", slug="parent", repo_root=tmp_path)
-    child = service.create(name="Child", slug="child", repo_root=tmp_path, parent_id=parent.id)
+    parent = service.create(name="Parent", slug="parent")
+    child = service.create(name="Child", slug="child", parent_id=parent.id)
     assert child.parent_id == parent.id
 
 
 def test_service_creates_standard_artifacts(tmp_path: Path) -> None:
     """Creation materializes and persists the standard experiment artifacts."""
     service = _service(tmp_path)
-    created = service.create(name="Policy search", slug="policy-search", repo_root=tmp_path)
+    created = service.create(name="Policy search", slug="policy-search")
 
     assert created.src_dir_path == tmp_path / "src" / "policy-search"
     assert created.plan_md_path == tmp_path / "plans" / "policy-search.md"
@@ -197,21 +198,16 @@ def test_service_creates_standard_artifacts(tmp_path: Path) -> None:
     assert created.created_at.utcoffset() is not None
 
 
-def test_service_accepts_relative_repository_root(tmp_path: Path) -> None:
-    """Relative experiment roots resolve beneath the current workspace."""
+def test_service_uses_configured_repository_root(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Experiment artifacts use the service repository regardless of process cwd."""
     service = _service(tmp_path)
+    other_cwd = tmp_path / "other"
+    other_cwd.mkdir()
+    monkeypatch.chdir(other_cwd)
 
-    created = service.create(name="Nested", slug="nested", repo_root=Path("workspace"))
+    created = service.create(name="Nested", slug="nested")
 
-    assert created.src_dir_path == tmp_path / "workspace" / "src" / "nested"
-
-
-def test_service_rejects_repository_root_outside_cwd(tmp_path: Path) -> None:
-    """Experiment artifacts cannot escape the current workspace."""
-    service = _service(tmp_path)
-
-    with pytest.raises(ValueError, match="must be within the current working directory"):
-        service.create(name="Outside", slug="outside", repo_root=tmp_path.parent)
+    assert created.src_dir_path == tmp_path / "src" / "nested"
 
 
 @pytest.mark.parametrize("slug", ["", ".", "..", "nested/experiment"])
@@ -220,7 +216,7 @@ def test_service_rejects_invalid_slugs(tmp_path: Path, slug: str) -> None:
     service = _service(tmp_path)
 
     with pytest.raises(ValueError, match="one non-empty relative path segment"):
-        service.create(name="Invalid", slug=slug, repo_root=tmp_path)
+        service.create(name="Invalid", slug=slug)
 
 
 @pytest.mark.parametrize(
@@ -238,25 +234,12 @@ def test_service_rejects_slug_with_existing_artifact_path(tmp_path: Path, existi
     service = _service(tmp_path)
 
     with pytest.raises(FileExistsError, match="slug 'baseline' is not unique"):
-        service.create(name="Baseline", slug="baseline", repo_root=tmp_path)
+        service.create(name="Baseline", slug="baseline")
 
     assert service.list_all() == []
     assert not (tmp_path / "src" / "baseline").exists() or existing_path == Path("src/baseline")
     assert not (tmp_path / "plans" / "baseline.md").exists() or existing_path == Path("plans/baseline.md")
     assert not (tmp_path / "runs" / "baseline").exists() or existing_path == Path("runs/baseline")
-
-
-def test_service_defaults_repo_root_to_current_directory(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    """Omitting repo_root creates artifacts under the current directory."""
-    monkeypatch.chdir(tmp_path)
-    service = _service(tmp_path)
-
-    experiment = service.create(name="Baseline", slug="baseline")
-
-    assert experiment.src_dir_path == tmp_path / "src" / "baseline"
-    assert experiment.plan_md_path == tmp_path / "plans" / "baseline.md"
-    assert experiment.run_dir_path == tmp_path / "runs" / "baseline"
-    assert experiment.report_md_path == tmp_path / "src" / "baseline" / "README.md"
 
 
 def test_experiment_dispatch_links_jobs_and_resolves_activity(tmp_path: Path) -> None:
@@ -265,7 +248,7 @@ def test_experiment_dispatch_links_jobs_and_resolves_activity(tmp_path: Path) ->
     async def run_test() -> None:
         subagents = _FakeSubagents()
         service = _service(tmp_path, subagents=subagents)
-        experiment = service.create(name="Policy search", slug="policy-search", repo_root=tmp_path)
+        experiment = service.create(name="Policy search", slug="policy-search")
 
         research = await service.dispatch_researcher(
             experiment.id,
@@ -306,7 +289,7 @@ def test_dashboard_summaries_and_activity_include_live_state_and_documents(tmp_p
     async def run_test() -> None:
         subagents = _FakeSubagents()
         service = _service(tmp_path, subagents=subagents)
-        experiment = service.create(name="Policy search", slug="policy-search", repo_root=tmp_path)
+        experiment = service.create(name="Policy search", slug="policy-search")
         experiment.plan_md_path.write_text("# Plan\n\nTry policy A.", encoding="utf-8")
         experiment.report_md_path.write_text("# Report\n\nPromising results.", encoding="utf-8")
 
@@ -323,28 +306,108 @@ def test_dashboard_summaries_and_activity_include_live_state_and_documents(tmp_p
     asyncio.run(run_test())
 
 
-def test_service_records_validated_experiment_results(tmp_path: Path) -> None:
-    """Experiment results persist and publish a dashboard refresh event."""
+def test_service_finalizes_report_and_evaluation_results(tmp_path: Path) -> None:
+    """Finalization promotes KPIs, writes the report, removes the plan, and publishes events."""
 
     async def run_test() -> None:
         event_bus = EventBus()
         service = _service(tmp_path, event_bus)
-        experiment = service.create(name="Policy search", slug="policy-search", repo_root=tmp_path)
+        experiment = service.create(name="Policy search", slug="policy-search")
+        service.set_status(experiment.id, ExperimentStatus.DEVELOP)
+        service.set_status(experiment.id, ExperimentStatus.EVALUATE)
         result_event = event_bus.wait_for(ExperimentResultsChanged)
+        status_event = event_bus.wait_for(ExperimentStatusChanged)
 
-        updated = service.set_results(experiment.id, total_cost=1234.5, fill_rate_percentage=98.7)
+        updated = service.finalize(
+            experiment.id,
+            status=ExperimentStatus.SUCCESS,
+            report_markdown="# Final report\n\nThe policy improved cost.",
+            kpis=ExperimentKPIs(
+                mean_total_cost=1234.5,
+                mean_fill_rate_percentage=98.7,
+                mean_service_level_percentage=97.2,
+                total_cost_std=45.6,
+                cvar_95_total_cost=1400.0,
+            ),
+        )
 
-        assert updated.total_cost == 1234.5
-        assert updated.fill_rate_percentage == 98.7
+        assert updated.status is ExperimentStatus.SUCCESS
+        assert updated.kpis.mean_total_cost == 1234.5
+        assert updated.kpis.mean_fill_rate_percentage == 98.7
+        assert updated.kpis.mean_service_level_percentage == 97.2
+        assert updated.kpis.total_cost_std == 45.6
+        assert updated.kpis.cvar_95_total_cost == 1400.0
+        assert updated.plan_md_path is None
+        assert experiment.plan_md_path is not None
+        assert not experiment.plan_md_path.exists()
+        assert experiment.report_md_path is not None
+        assert experiment.report_md_path.read_text(encoding="utf-8") == "# Final report\n\nThe policy improved cost.\n"
         assert (await result_event).payload["id"] == experiment.id
+        terminal_event = await status_event
+        assert terminal_event.payload["status"] == "SUCCESS"
+        assert terminal_event.payload["previous_status"] == "EVALUATE"
         assert service.get(experiment.id) == updated
 
-        with pytest.raises(ValidationError):
-            service.set_results(experiment.id, fill_rate_percentage=101)
-        with pytest.raises(ValueError, match="At least one"):
-            service.set_results(experiment.id)
-
     asyncio.run(run_test())
+
+
+def test_successful_finalization_requires_all_kpis(tmp_path: Path) -> None:
+    """A successful report cannot be persisted without the complete KPI summary."""
+    service = _service(tmp_path)
+    experiment = service.create(name="Policy search", slug="policy-search")
+    service.set_status(experiment.id, ExperimentStatus.DEVELOP)
+    service.set_status(experiment.id, ExperimentStatus.EVALUATE)
+
+    with pytest.raises(ValueError, match="mean_service_level_percentage"):
+        service.finalize(
+            experiment.id,
+            status=ExperimentStatus.SUCCESS,
+            report_markdown="# Final report",
+            kpis=ExperimentKPIs(
+                mean_total_cost=1234.5,
+                mean_fill_rate_percentage=98.7,
+                total_cost_std=45.6,
+                cvar_95_total_cost=1400.0,
+            ),
+        )
+
+    assert service.get(experiment.id).status is ExperimentStatus.EVALUATE
+    assert experiment.plan_md_path is not None and experiment.plan_md_path.exists()
+    assert experiment.report_md_path is not None and experiment.report_md_path.read_text(encoding="utf-8") == ""
+
+
+def test_failed_finalization_accepts_partial_kpis(tmp_path: Path) -> None:
+    """A failed experiment preserves available evaluation evidence without inventing KPIs."""
+    service = _service(tmp_path)
+    experiment = service.create(name="Failed policy", slug="failed-policy")
+    service.set_status(experiment.id, ExperimentStatus.DEVELOP)
+    service.set_status(experiment.id, ExperimentStatus.EVALUATE)
+
+    updated = service.finalize(
+        experiment.id,
+        status=ExperimentStatus.FAIL,
+        report_markdown="# Failure report\n\nEvaluation stopped early.",
+        kpis=ExperimentKPIs(mean_total_cost=1234.5),
+    )
+
+    assert updated.status is ExperimentStatus.FAIL
+    assert updated.kpis.mean_total_cost == 1234.5
+    assert updated.kpis.mean_fill_rate_percentage is None
+
+
+def test_finalization_validates_kpi_ranges_before_writing_artifacts(tmp_path: Path) -> None:
+    """Invalid evaluation values leave the experiment and report artifacts unchanged."""
+    service = _service(tmp_path)
+    experiment = service.create(name="Policy search", slug="policy-search")
+    service.set_status(experiment.id, ExperimentStatus.DEVELOP)
+    service.set_status(experiment.id, ExperimentStatus.EVALUATE)
+
+    with pytest.raises(ValidationError):
+        ExperimentKPIs(mean_fill_rate_percentage=101)
+
+    assert service.get(experiment.id).status is ExperimentStatus.EVALUATE
+    assert experiment.plan_md_path is not None and experiment.plan_md_path.exists()
+    assert experiment.report_md_path is not None and experiment.report_md_path.read_text(encoding="utf-8") == ""
 
 
 def test_development_dispatch_can_skip_research(tmp_path: Path) -> None:
@@ -353,7 +416,7 @@ def test_development_dispatch_can_skip_research(tmp_path: Path) -> None:
     async def run_test() -> None:
         subagents = _FakeSubagents()
         service = _service(tmp_path, subagents=subagents)
-        experiment = service.create(name="Direct development", slug="direct-development", repo_root=tmp_path)
+        experiment = service.create(name="Direct development", slug="direct-development")
 
         development = await service.dispatch_developer(experiment.id, "Implement the completed plan.")
         activity = service.get_activity(experiment.id)
@@ -371,7 +434,7 @@ def test_continuing_experiment_job_appends_role_history(tmp_path: Path) -> None:
     async def run_test() -> None:
         subagents = _FakeSubagents()
         service = _service(tmp_path, subagents=subagents)
-        experiment = service.create(name="Policy search", slug="policy-search", repo_root=tmp_path)
+        experiment = service.create(name="Policy search", slug="policy-search")
         original = await service.dispatch_researcher(experiment.id, "Research policies.")
 
         continued = await service.continue_job(experiment.id, original.run_id, "Finish the report.")
@@ -387,7 +450,7 @@ def test_continuing_experiment_job_appends_role_history(tmp_path: Path) -> None:
 def test_experiment_rejects_unlinked_job_continuation(tmp_path: Path) -> None:
     """Experiment continuation cannot attach a run owned by another workflow."""
     service = _service(tmp_path, subagents=_FakeSubagents())
-    experiment = service.create(name="Policy search", slug="policy-search", repo_root=tmp_path)
+    experiment = service.create(name="Policy search", slug="policy-search")
 
     with pytest.raises(ValueError, match="not linked"):
         asyncio.run(service.continue_job(experiment.id, "missing-run", "continue"))
@@ -399,7 +462,7 @@ def test_status_event_includes_previous_status(tmp_path: Path) -> None:
     async def run_test() -> None:
         event_bus = EventBus()
         service = _service(tmp_path, event_bus)
-        experiment = service.create(name="Policy search", slug="policy-search", repo_root=tmp_path)
+        experiment = service.create(name="Policy search", slug="policy-search")
         event_future = event_bus.wait_for(ExperimentStatusChanged)
 
         service.set_status(experiment.id, ExperimentStatus.RESEARCH)

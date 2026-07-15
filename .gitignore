@@ -81,6 +81,8 @@ htmlcov/
 
 # Local evaluation / experiment artifacts
 artifacts/
+!/workspace/fixtures/artifacts/
+!/workspace/fixtures/artifacts/**
 research/
 /workspace/logs/
 /workspace/projects/

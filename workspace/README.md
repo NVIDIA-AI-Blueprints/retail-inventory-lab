@@ -3,6 +3,14 @@
 This directory is a self-contained `AGENT_ROOT` for local development and
 Dashboard testing. Its experiment and subagent records are synthetic.
 
+## Test Data Only
+
+Everything in this directory is sample data and configuration for testing the
+assistant and Dashboard. It is not the output of real experiments and is not
+useful for policy research. Agents performing policy discovery or analysis
+must ignore this directory and must not use its code, records, metrics, or
+artifacts as research evidence.
+
 Run the assistant from the repository root:
 
 ```bash

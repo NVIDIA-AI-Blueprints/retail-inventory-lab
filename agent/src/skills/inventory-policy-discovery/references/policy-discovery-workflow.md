@@ -1,5 +1,53 @@
 # Policy Discovery Workflow
 
+## Seed Experiments And Lineage
+
+Begin every new policy lineage with two reproducible reference experiments
+evaluated under the same scenario, seeds, episode count, and evaluator config:
+
+1. Evaluate the config-defined `(s, S)` policy using
+   `inventory-lab/examples/ss`. This is the root experiment and economic
+   baseline.
+2. Copy the simple MLP + PPO policy from `inventory-lab/examples/mlp`, train and
+   evaluate it, and record the `(s, S)` experiment as its parent.
+
+After those seeds, discover policy strategies as an evolutionary tree:
+
+1. Select the best or most informative evaluated experiment as the parent.
+2. Diagnose a measured failure mode or form a specific policy hypothesis.
+3. Create a child experiment with `parent_id` pointing to that policy's
+   experiment.
+4. Change one coherent strategy, architecture, observation, objective, or
+   training idea so the result is attributable.
+5. Evaluate the child under the parent's evaluation context.
+6. Keep useful branches and select new parents from evidence. Never overwrite
+   a parent experiment.
+
+Treat "genetic" as lineage-guided mutation and selection unless an experiment
+explicitly studies crossover or a genetic algorithm. The lineage records which
+policy produced each descendant; the policy parent provides the shared
+evaluation context.
+
+## Evaluation Contract
+
+Track these experiment-level metrics as first-class results:
+
+- `mean_total_cost`: primary objective
+- `mean_fill_rate_percentage`: fraction of demand fulfilled
+- `mean_service_level_percentage`: fraction of demand-periods without stockout
+- `total_cost_std`: consistency across evaluation episodes
+- `cvar_95_total_cost`: expensive tail-risk performance
+
+Obtain evaluation context through the parent policy lineage. At minimum it must
+identify the scenario/config, evaluation seeds, episode count, and `(s, S)`
+baseline result. Compare policies only when that context matches. Compute
+percentage cost improvement from the baseline in the API instead of storing it
+as an independent experiment metric.
+
+Keep cost decomposition, lost sales, inventory turns, working-capital proxy,
+and node/SKU breakdowns in detailed evaluation artifacts rather than promoting
+them to first-class experiment fields.
+
 ## Development Cycle
 
 The main development cycle is proof of life, then tuning:
@@ -15,7 +63,7 @@ workflow proof_of_life {
     goto implement()
   git_commit()
   full_size_run()
-  if worse_than_baseline_sS:
+  if worse_than_parent_and_baseline_sS:
     goto implement()
   git_commit()
 }
@@ -123,7 +171,8 @@ to record the working state.
 ## Full-Size Proof Of Life
 
 After smoke passes, run a serious TS1-scale experiment on appropriate compute.
-Use the existing `(s, S)` policy as the first quality gate.
+Use the existing `(s, S)` policy as the first quality gate and the direct parent
+as the evolutionary comparison.
 
 Do not downgrade this step to a tiny run, one-update launch check, or short
 debug job when deciding whether the policy has proof of life. Those jobs are
@@ -135,11 +184,14 @@ Record at least:
 - experiment config and git diff or commit
 - compute target and launch command
 - checkpoint or bundle path
-- total cost
-- fill rate
-- service level or stockout metrics when available
+- mean total cost
+- mean fill-rate percentage
+- mean service-level percentage
+- total-cost standard deviation
+- CVaR 95 total cost
 - wall time and GPU memory/utilization notes when available
-- comparison to the `(s, S)` baseline under the same scenario/evaluation setup
+- comparison to the parent and `(s, S)` baseline under the same
+  scenario/evaluation setup
 
 If the full-size policy is worse than `(s, S)`, go back to implementation or
 research. Do not spend a broad tuning budget trying to rescue a policy that has

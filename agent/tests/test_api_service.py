@@ -13,6 +13,7 @@ from eventbus_test_utils import wait_for_callbacks
 from inventory_lab_assistant.api.events import Stop
 from inventory_lab_assistant.api.service import APIService
 from inventory_lab_assistant.config import APIConfig
+from inventory_lab_assistant.experiments import ExperimentKPIs, ExperimentStatus
 from inventory_lab_assistant.experiments.service import ExperimentService
 from inventory_lab_assistant.utilities.eventbus import AssistantEvent, EventBus
 
@@ -56,11 +57,25 @@ def _api_service(tmp_path: Path, monkeypatch) -> tuple[APIService, EventBus]:
     event_bus = EventBus()
     experiments = ExperimentService.from_config(
         registry_path=tmp_path / "experiment-store",
+        repo_root=tmp_path,
         subagents=_FakeSubagentService(),  # type: ignore[arg-type]
         event_bus=event_bus,
     )
     experiment = experiments.create(name="Baseline", slug="baseline")
-    experiments.set_results(experiment.id, total_cost=123.45, fill_rate_percentage=98.2)
+    experiments.set_status(experiment.id, ExperimentStatus.DEVELOP)
+    experiments.set_status(experiment.id, ExperimentStatus.EVALUATE)
+    experiments.finalize(
+        experiment.id,
+        status=ExperimentStatus.SUCCESS,
+        report_markdown="# Baseline report",
+        kpis=ExperimentKPIs(
+            mean_total_cost=123.45,
+            mean_fill_rate_percentage=98.2,
+            mean_service_level_percentage=97.1,
+            total_cost_std=4.5,
+            cvar_95_total_cost=132.0,
+        ),
+    )
     return APIService.from_config(APIConfig(), experiments=experiments, event_bus=event_bus), event_bus
 
 
@@ -81,6 +96,8 @@ def test_api_serves_dashboard_experiment_queries_and_checks(tmp_path: Path, monk
         assert 'href="/cost-evolution"' in dashboard.text
         assert "@tailwindcss/browser@4" in dashboard.text
         assert "@awesome.me/webawesome@3.2.1" in dashboard.text
+        assert "cytoscape@3.34.0" in dashboard.text
+        assert "cytoscape-dagre@4.0.0" in dashboard.text
         assert all(page.status_code == 200 for page in dashboard_pages)
         assert all("Inventory Lab Experiments" in page.text for page in dashboard_pages)
         dashboard_script = client.get("/dashboard.js")
@@ -88,13 +105,37 @@ def test_api_serves_dashboard_experiment_queries_and_checks(tmp_path: Path, monk
         assert "/api/experiment-statuses" in dashboard_script.text
         assert 'new EventSource("/events")' in dashboard_script.text
         assert "renderLeaderboard" in dashboard_script.text
+        assert "activity-led--active" in dashboard_script.text
+        assert "No active subagents" in dashboard_script.text
+        assert "data-kanban-toggle" in dashboard_script.text
+        assert "collapsedStatuses" in dashboard_script.text
+        assert 'classList.toggle("kanban-active"' in dashboard_script.text
+        assert "data-leaderboard-sort" in dashboard_script.text
+        assert 'aria-label="Winner">🏆' in dashboard_script.text
         assert "renderLineage" in dashboard_script.text
+        assert "window.cytoscape" in dashboard_script.text
+        assert 'name: "dagre"' in dashboard_script.text
+        assert 'classList.toggle("lineage-active"' in dashboard_script.text
         assert "renderCostEvolution" in dashboard_script.text
+        assert "data-cost-experiment-id" in dashboard_script.text
+        assert "highlightExperiment" in dashboard_script.text
+        assert "renderArtifactActions" in dashboard_script.text
+        assert 'document.querySelector("#artifact-detail")' in dashboard_script.text
+        assert '<wa-dialog id="artifact-detail"' in dashboard.text
+        assert 'matchMedia("(prefers-color-scheme: dark)")' in dashboard.text
+        assert "systemTheme.addEventListener" in dashboard_script.text
+        assert "localStorage" not in dashboard.text
+        assert "localStorage" not in dashboard_script.text
         assert experiments.status_code == 200
         assert experiments.json()[0]["name"] == "Baseline"
         assert experiments.json()[0]["is_running"] is False
-        assert experiments.json()[0]["total_cost"] == 123.45
-        assert experiments.json()[0]["fill_rate_percentage"] == 98.2
+        assert experiments.json()[0]["kpis"] == {
+            "mean_total_cost": 123.45,
+            "mean_fill_rate_percentage": 98.2,
+            "mean_service_level_percentage": 97.1,
+            "total_cost_std": 4.5,
+            "cvar_95_total_cost": 132.0,
+        }
         assert [item["status"] for item in experiment_statuses.json()] == [
             "DRAFT",
             "RESEARCH",

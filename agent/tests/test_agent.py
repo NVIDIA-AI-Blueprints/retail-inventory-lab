@@ -65,16 +65,23 @@ def test_build_agent_graph_wires_deep_agent(monkeypatch: pytest.MonkeyPatch) -> 
     assert captured["subagents"] == []
     assert captured["name"] == "inventory_lab_assistant"
     assert "Inventory Lab Assistant manager" in captured["system_prompt"]
-    assert captured_backend["root_dir"] != Path("/")
+    assert captured_backend["root_dir"] == agent.REPO_ROOT
+    assert "The client requested working directory '/'" in captured["system_prompt"]
 
 
-def test_build_agent_graph_uses_requested_workspace(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
-    """build_agent_graph roots the backend in the requested workspace."""
+def test_build_agent_graph_uses_configured_repo_and_describes_requested_cwd(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> None:
+    """The backend stays repo-rooted while a differing client cwd reaches the prompt."""
     model = FakeChatModel()
     backend = object()
     checkpointer = object()
     graph = object()
+    repo_root = tmp_path / "repo"
+    requested_cwd = tmp_path / "requested"
     captured_backend: dict[str, object] = {}
+    captured: dict[str, object] = {}
 
     def fake_build_backend(root_dir: object) -> object:
         captured_backend["root_dir"] = root_dir
@@ -82,10 +89,13 @@ def test_build_agent_graph_uses_requested_workspace(monkeypatch: pytest.MonkeyPa
 
     monkeypatch.setattr(agent, "_build_model", lambda: model)
     monkeypatch.setattr(agent, "_build_backend", fake_build_backend)
-    monkeypatch.setattr(agent, "create_deep_agent", lambda **_: graph)
+    monkeypatch.setattr(agent, "REPO_ROOT", repo_root)
+    monkeypatch.setattr(agent, "create_deep_agent", lambda **kwargs: captured.update(kwargs) or graph)
 
-    assert agent.build_agent_graph(checkpointer, cwd=tmp_path) is graph
-    assert captured_backend["root_dir"] == tmp_path.resolve()
+    assert agent.build_agent_graph(checkpointer, cwd=requested_cwd) is graph
+    assert captured_backend["root_dir"] == repo_root
+    assert str(requested_cwd) in str(captured["system_prompt"])
+    assert str(repo_root) in str(captured["system_prompt"])
 
 
 def test_build_agent_graph_uses_existing_memory_files(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
@@ -108,6 +118,7 @@ def test_build_agent_graph_uses_existing_memory_files(monkeypatch: pytest.Monkey
         return graph
 
     monkeypatch.setattr(agent, "AGENTS_MD", assistant_agents_md)
+    monkeypatch.setattr(agent, "REPO_ROOT", workspace)
     monkeypatch.setattr(agent, "_build_model", lambda: model)
     monkeypatch.setattr(agent, "_build_backend", lambda _: backend)
     monkeypatch.setattr(agent, "create_deep_agent", fake_create_deep_agent)
@@ -131,6 +142,7 @@ def test_build_agent_graph_wires_subagent_service(monkeypatch: pytest.MonkeyPatc
 
     monkeypatch.setattr(agent, "_build_model", lambda: model)
     monkeypatch.setattr(agent, "_build_backend", lambda _: backend)
+    monkeypatch.setattr(agent, "REPO_ROOT", tmp_path)
     monkeypatch.setattr(agent, "create_deep_agent", fake_create_deep_agent)
 
     assert agent.build_agent_graph(checkpointer, cwd=tmp_path, subagent_service=subagent_service) is graph

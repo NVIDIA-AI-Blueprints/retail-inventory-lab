@@ -5,8 +5,7 @@
     <meta name="viewport" content="width=device-width, initial-scale=1">
     <title>Inventory Lab Experiments</title>
     <script>
-      const savedTheme = localStorage.getItem("inventory-lab-theme");
-      const darkTheme = savedTheme === "dark" || (!savedTheme && matchMedia("(prefers-color-scheme: dark)").matches);
+      const darkTheme = matchMedia("(prefers-color-scheme: dark)").matches;
       document.documentElement.classList.add(darkTheme ? "dark" : "light", darkTheme ? "wa-dark" : "wa-light");
     </script>
     <link
@@ -45,25 +44,58 @@
       }
     </style>
     <style>
+      body.kanban-active,
+      body.lineage-active {
+        display: flex;
+        height: 100dvh;
+        flex-direction: column;
+        overflow: hidden;
+      }
+      body.kanban-active > header,
+      body.lineage-active > header { flex: 0 0 auto; }
+      body.kanban-active > main,
+      body.lineage-active > main {
+        display: flex;
+        width: 100%;
+        min-height: 0;
+        flex: 1 1 auto;
+        flex-direction: column;
+      }
+      body.kanban-active #kanban-view { min-height: 0; flex: 1 1 auto; }
+      body.lineage-active #lineage-view {
+        display: flex;
+        min-height: 0;
+        flex: 1 1 auto;
+        flex-direction: column;
+      }
+      body.lineage-active #lineage-content { min-height: 0; flex: 1 1 auto; }
       #kanban-board {
-        display: grid;
-        grid-auto-columns: minmax(15rem, 1fr);
-        grid-auto-flow: column;
+        display: flex;
+        height: 100%;
+        align-items: stretch;
         gap: 1rem;
         overflow-x: auto;
+        overflow-y: hidden;
+        overscroll-behavior: contain;
         padding-bottom: 1.25rem;
         scroll-snap-type: x proximity;
       }
       #kanban-board > section {
-        min-height: 24rem;
+        display: flex;
+        flex: 1 0 15rem;
+        min-height: 0;
+        flex-direction: column;
+        overflow: hidden;
         padding: 0.75rem;
         border-radius: 0.75rem;
         background: rgb(226 232 240 / 0.48);
         scroll-snap-align: start;
+        transition: flex-basis 180ms ease;
       }
+      #kanban-board > section.kanban-column--collapsed { flex: 0 0 3.5rem; }
       .dark #kanban-board > section { background: rgb(255 255 255 / 0.035); }
-      #kanban-board > section > header { margin-bottom: 0.75rem; padding: 0 0.25rem 0.25rem; }
-      #kanban-board > section > header h2 { font-size: 0.875rem; font-weight: 600; }
+      #kanban-board > section > header { flex: 0 0 auto; margin-bottom: 0.75rem; padding: 0 0.25rem 0.25rem; }
+      #kanban-board > section > header h2 { flex: 1; font-size: 0.875rem; font-weight: 600; }
       #kanban-board > section > header > p {
         min-height: 2rem;
         margin-top: 0.25rem;
@@ -93,10 +125,49 @@
         justify-content: space-between;
         gap: 0.5rem;
       }
+      .kanban-toggle {
+        display: grid;
+        width: 1.75rem;
+        height: 1.75rem;
+        flex: 0 0 auto;
+        place-items: center;
+        border-radius: 0.375rem;
+        color: #64748b;
+        font-size: 1rem;
+        line-height: 1;
+      }
+      .kanban-toggle:hover { background: rgb(148 163 184 / 0.16); color: #334155; }
+      .dark .kanban-toggle:hover { background: rgb(255 255 255 / 0.08); color: #e2e8f0; }
+      #kanban-board > section.kanban-column--collapsed > header {
+        display: flex;
+        align-items: center;
+        margin: 0;
+        padding: 0;
+      }
+      #kanban-board > section.kanban-column--collapsed > header > div {
+        flex-direction: column;
+        justify-content: flex-start;
+      }
+      #kanban-board > section.kanban-column--collapsed > header h2 {
+        order: 3;
+        flex: 0 0 auto;
+        writing-mode: vertical-rl;
+        transform: none;
+      }
+      #kanban-board > section.kanban-column--collapsed > header > div > span { order: 2; }
+      #kanban-board > section.kanban-column--collapsed .kanban-toggle { order: 1; }
+      #kanban-board > section.kanban-column--collapsed > header > p,
+      #kanban-board > section.kanban-column--collapsed > div { display: none; }
       #kanban-board > section > div {
         display: flex;
+        min-height: 0;
+        flex: 1 1 auto;
         flex-direction: column;
         gap: 0.75rem;
+        overflow-y: auto;
+        overscroll-behavior-y: contain;
+        padding-right: 0.25rem;
+        scrollbar-gutter: stable;
       }
       #kanban-board button[data-experiment-id] {
         display: block;
@@ -136,6 +207,33 @@
         font-size: 0.75rem;
       }
       .dark #kanban-board button[data-experiment-id] > div { border-color: rgb(255 255 255 / 0.1); }
+      .activity-led {
+        width: 0.625rem;
+        height: 0.625rem;
+        flex: 0 0 auto;
+        border: 1px solid rgb(148 163 184 / 0.55);
+        border-radius: 999px;
+        background: #cbd5e1;
+        box-shadow: inset 0 1px 1px rgb(255 255 255 / 0.7);
+      }
+      .dark .activity-led {
+        border-color: rgb(100 116 139 / 0.8);
+        background: #475569;
+        box-shadow: inset 0 1px 1px rgb(255 255 255 / 0.12);
+      }
+      .activity-led--active {
+        border-color: #76b900;
+        background: #76b900;
+        animation: activity-led-pulse 2s ease-in-out infinite;
+      }
+      @keyframes activity-led-pulse {
+        0%, 100% { box-shadow: 0 0 0 0 rgb(118 185 0 / 0.08), 0 0 4px rgb(118 185 0 / 0.3); }
+        50% { box-shadow: 0 0 0 4px rgb(118 185 0 / 0.12), 0 0 7px rgb(118 185 0 / 0.48); }
+      }
+      @media (prefers-reduced-motion: reduce) {
+        .activity-led--active { animation: none; box-shadow: 0 0 5px rgb(118 185 0 / 0.4); }
+        #kanban-board > section { transition: none; }
+      }
       #kanban-board button[data-experiment-id] > span:last-child {
         margin-top: 0.75rem;
         color: #94a3b8;
@@ -171,8 +269,11 @@
       #leaderboard-view > div:first-child .metric strong {
         display: block;
       }
+      .cost-view-layout { display: grid; height: 100%; min-height: 0; grid-template-columns: minmax(0, 1fr) minmax(18rem, 22rem); gap: 1rem; }
       .cost-chart-shell {
-        overflow-x: auto;
+        width: 100%;
+        height: 100%;
+        overflow: hidden;
         border: 1px solid #cbd5e1;
         border-radius: 0.75rem;
         background-color: rgb(255 255 255 / 0.72);
@@ -184,7 +285,7 @@
         background-color: rgb(255 255 255 / 0.025);
         background-image: radial-gradient(circle at center, rgb(255 255 255 / 0.07) 1px, transparent 1px);
       }
-      .cost-chart { display: block; min-width: 60rem; }
+      .cost-chart { display: block; width: 100%; height: 100%; }
       .cost-chart .axis { color: #64748b; font-size: 0.6875rem; }
       .dark .cost-chart .axis { color: #94a3b8; }
       .cost-chart .axis path,
@@ -196,7 +297,11 @@
       .cost-chart .grid path { display: none; }
       .cost-chart .ancestry-link { fill: none; stroke: #94a3b8; stroke-width: 1.5; stroke-opacity: 0.58; }
       .dark .cost-chart .ancestry-link { stroke: #64748b; }
-      .cost-chart .experiment-point { cursor: pointer; outline: none; }
+      .cost-chart .experiment-point { cursor: pointer; outline: none; transition: opacity 120ms ease; }
+      .cost-chart .experiment-point.is-dimmed { opacity: 0.2; }
+      .cost-chart .experiment-point.is-highlighted .point-core { stroke: #76b900; stroke-width: 4; filter: drop-shadow(0 0 5px rgb(118 185 0 / 0.65)); }
+      .cost-chart .experiment-point.is-highlighted .point-label { fill: #568800; font-size: 0.75rem; }
+      .dark .cost-chart .experiment-point.is-highlighted .point-label { fill: #9bd43f; }
       .cost-chart .point-core { stroke: white; stroke-width: 2; }
       .dark .cost-chart .point-core { stroke: #111111; }
       .cost-chart .experiment-point:focus circle:last-of-type { stroke: #76b900; stroke-width: 4; }
@@ -209,26 +314,67 @@
         0% { opacity: 0.9; transform: scale(0.72); }
         80%, 100% { opacity: 0; transform: scale(1.25); }
       }
-      #lineage-view button[data-experiment-id] {
-        position: absolute;
-        display: block;
-        width: 210px;
-        height: auto !important;
-        padding: 0.75rem;
-        white-space: normal;
-      }
-      #lineage-view button[data-experiment-id] > span {
-        display: block;
-      }
-      #lineage-view button[data-experiment-id] > span:first-child {
-        display: flex;
-        align-items: center;
-        justify-content: space-between;
-        gap: 0.5rem;
-      }
-      #lineage-view button[data-experiment-id] > span:nth-child(2) {
-        margin-top: 0.5rem;
+      .cost-ranking { display: flex; min-height: 0; flex-direction: column; overflow: hidden; border: 1px solid #cbd5e1; border-radius: 0.75rem; background: rgb(255 255 255 / 0.92); }
+      .dark .cost-ranking { border-color: rgb(255 255 255 / 0.1); background: rgb(30 30 30 / 0.92); }
+      .cost-ranking__header { flex: 0 0 auto; padding: 1rem; border-bottom: 1px solid #e2e8f0; }
+      .dark .cost-ranking__header { border-color: rgb(255 255 255 / 0.1); }
+      .cost-ranking__scroll { min-height: 0; flex: 1 1 auto; overflow-y: auto; overscroll-behavior: contain; }
+      .cost-ranking table { width: 100%; border-collapse: collapse; }
+      .cost-ranking th { position: sticky; z-index: 1; top: 0; padding: 0.625rem 0.75rem; background: #f8fafc; color: #94a3b8; font-size: 0.625rem; font-weight: 600; letter-spacing: 0.05em; text-align: left; text-transform: uppercase; }
+      .cost-ranking th:last-child { text-align: right; }
+      .dark .cost-ranking th { background: #242424; }
+      .cost-ranking td { padding: 0.75rem; border-top: 1px solid #f1f5f9; vertical-align: middle; }
+      .dark .cost-ranking td { border-color: rgb(255 255 255 / 0.08); }
+      .cost-ranking tr[data-cost-experiment-id] { cursor: pointer; transition: background 120ms ease; }
+      .cost-ranking tr[data-cost-experiment-id]:hover,
+      .cost-ranking tr[data-cost-experiment-id]:focus,
+      .cost-ranking tr[data-cost-experiment-id].is-highlighted { outline: none; background: rgb(118 185 0 / 0.1); }
+      .lineage-graph-shell {
+        position: relative;
+        width: 100%;
+        height: 100%;
+        min-height: 20rem;
         overflow: hidden;
+        border: 1px solid #cbd5e1;
+        border-radius: 0.75rem;
+        background-color: rgb(255 255 255 / 0.72);
+        background-image: radial-gradient(circle at center, rgb(148 163 184 / 0.2) 1px, transparent 1px);
+        background-size: 20px 20px;
+      }
+      .dark .lineage-graph-shell {
+        border-color: rgb(255 255 255 / 0.1);
+        background-color: rgb(255 255 255 / 0.025);
+        background-image: radial-gradient(circle at center, rgb(255 255 255 / 0.07) 1px, transparent 1px);
+      }
+      #lineage-graph { width: 100%; height: 100%; cursor: grab; touch-action: none; }
+      #lineage-graph:active { cursor: grabbing; }
+      .lineage-card-layer {
+        position: absolute;
+        z-index: 1;
+        inset: 0;
+        overflow: hidden;
+        pointer-events: none;
+      }
+      .lineage-card {
+        position: absolute;
+        width: 228px;
+        min-height: 120px;
+        padding: 0.75rem;
+        border: 1px solid #e2e8f0;
+        border-top: 3px solid var(--lineage-status-color, #64748b);
+        border-radius: 0.625rem;
+        background: rgb(255 255 255 / 0.98);
+        box-shadow: 0 3px 10px rgb(15 23 42 / 0.12);
+        transform-origin: center;
+      }
+      .dark .lineage-card { border-color: rgb(255 255 255 / 0.12); border-top-color: var(--lineage-status-color, #64748b); background: rgb(30 30 30 / 0.98); box-shadow: 0 3px 12px rgb(0 0 0 / 0.3); }
+      .lineage-card--selected { box-shadow: 0 0 0 3px rgb(118 185 0 / 0.22), 0 5px 16px rgb(15 23 42 / 0.18); }
+      .lineage-card__header { display: flex; align-items: center; justify-content: space-between; gap: 0.5rem; }
+      .lineage-card__name {
+        min-height: 2.5rem;
+        margin-top: 0.625rem;
+        overflow: hidden;
+        color: #1e293b;
         font-size: 0.875rem;
         font-weight: 600;
         line-height: 1.25rem;
@@ -236,21 +382,34 @@
         -webkit-box-orient: vertical;
         -webkit-line-clamp: 2;
       }
-      #lineage-view button[data-experiment-id] > span:nth-child(3) {
-        margin-top: 0.5rem;
+      .dark .lineage-card__name { color: #f8fafc; }
+      .lineage-card__id { margin-top: 0.5rem; overflow: hidden; color: #94a3b8; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 0.625rem; text-overflow: ellipsis; white-space: nowrap; }
+      .lineage-controls {
+        position: absolute;
+        z-index: 2;
+        right: 0.75rem;
+        bottom: 0.75rem;
+        display: flex;
         overflow: hidden;
-        color: #94a3b8;
-        font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
-        font-size: 0.625rem;
-        text-overflow: ellipsis;
-        white-space: nowrap;
+        border: 1px solid #cbd5e1;
+        border-radius: 0.5rem;
+        background: rgb(255 255 255 / 0.94);
+        box-shadow: 0 2px 8px rgb(15 23 42 / 0.12);
       }
+      .dark .lineage-controls { border-color: rgb(255 255 255 / 0.12); background: rgb(30 30 30 / 0.94); }
+      .lineage-controls button { width: 2.25rem; height: 2.25rem; color: #475569; font-weight: 600; }
+      .lineage-controls button + button { border-left: 1px solid #e2e8f0; }
+      .lineage-controls button:hover { background: #f1f5f9; color: #1e293b; }
+      .dark .lineage-controls button { color: #cbd5e1; }
+      .dark .lineage-controls button + button { border-color: rgb(255 255 255 / 0.1); }
+      .dark .lineage-controls button:hover { background: rgb(255 255 255 / 0.08); color: white; }
       #detail-content { --spacing: 0.25rem; }
       #detail-content .metric span,
       #detail-content .metric strong {
         display: block;
       }
       @media (max-width: 767px) {
+        .cost-view-layout { grid-template-columns: 1fr; grid-template-rows: minmax(0, 1fr) minmax(10rem, 35%); }
         #leaderboard-view > div:first-child { grid-template-columns: 1fr; }
         body > header > div { gap: 1rem; overflow: hidden; }
         body > header > div > a > span:last-child,
@@ -264,6 +423,8 @@
     ></script>
     <script defer src="https://cdn.jsdelivr.net/npm/marked@18.0.6/lib/marked.umd.js"></script>
     <script defer src="https://cdn.jsdelivr.net/npm/dompurify@3.4.12/dist/purify.min.js"></script>
+    <script defer src="https://cdn.jsdelivr.net/npm/cytoscape@3.34.0/dist/cytoscape.min.js"></script>
+    <script defer src="https://cdn.jsdelivr.net/npm/cytoscape-dagre@4.0.0/dist/cytoscape-dagre.js"></script>
     <script defer src="https://cdn.jsdelivr.net/npm/d3@7.9.0/dist/d3.min.js"></script>
     <script type="module" src="/dashboard.js"></script>
   </head>
@@ -328,5 +489,9 @@
     <wa-drawer id="experiment-detail" placement="end" style="--size: min(48rem, 100vw)">
       <div id="detail-content" class="min-h-full"></div>
     </wa-drawer>
+
+    <wa-dialog id="artifact-detail" style="--width: min(72rem, calc(100vw - 2rem))">
+      <div id="artifact-content" class="max-h-[75vh] overflow-y-auto pr-2"></div>
+    </wa-dialog>
   </body>
 </html>
