@@ -116,6 +116,7 @@ class EventBus:
         """Publish an event to matching listeners without awaiting callbacks."""
         if isinstance(event, str):
             event = _TopicEvent(topic=event)
+        _LOGGER.info("Published event %s.", event.topic)
         for listener in tuple(self._listeners):
             if listener.accepts(event):
                 task = asyncio.create_task(self._run_listener(listener, event))

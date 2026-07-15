@@ -91,6 +91,17 @@ def test_event_bus_publishes_topic_strings() -> None:
     asyncio.run(run_bus())
 
 
+def test_event_bus_logs_every_published_topic(caplog: pytest.LogCaptureFixture) -> None:
+    """EventBus logs event topics without serializing their payloads."""
+    event = _ExperimentNew(payload={"prompt": "do not log this"})
+
+    with caplog.at_level(logging.INFO, logger="inventory_lab_assistant.utilities.eventbus"):
+        EventBus().publish(event)
+
+    assert "Published event experiments.new" in caplog.text
+    assert "do not log this" not in caplog.text
+
+
 def test_assistant_event_has_default_description() -> None:
     """AssistantEvent provides a generic human-readable description."""
     event = _ExperimentNew()
