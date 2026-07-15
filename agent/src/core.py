@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import logging
 from dataclasses import dataclass, field
 from os import PathLike
 from types import TracebackType
@@ -14,6 +15,7 @@ from .assistant import AgentGraph, build_agent_graph, build_checkpointer
 from .experiments import ExperimentService
 from .frontends.acp import serve_acp
 from .frontends.oneshot import execute_prompt
+from .logging import shutdown_logging
 from .subagents import SubagentService
 from .utilities.eventbus import EventBus, Shutdown
 
@@ -22,6 +24,7 @@ if TYPE_CHECKING:
     from langgraph.checkpoint.sqlite.aio import AsyncSqliteSaver
 
 _SHUTDOWN_TIMEOUT_SECONDS = 30.0
+_LOGGER = logging.getLogger(__name__)
 
 
 @dataclass(frozen=True)
@@ -38,32 +41,38 @@ class Application:
     @classmethod
     async def bootstrap(cls) -> Application:
         """Create an application runtime from configuration in an async context."""
+        _LOGGER.info("Bootstrapping application services.")
         event_bus = EventBus()
         subagent_service = SubagentService.from_config(config.CONFIG.subagents, event_bus=event_bus)
         experiment_service = ExperimentService.from_config(subagents=subagent_service, event_bus=event_bus)
         api_service = APIService.from_config(config.CONFIG.api, experiments=experiment_service, event_bus=event_bus)
         checkpointer = await build_checkpointer()
-        return cls(
+        application = cls(
             event_bus=event_bus,
             checkpointer=checkpointer,
             subagent_service=subagent_service,
             experiment_service=experiment_service,
             api_service=api_service,
         )
+        _LOGGER.info("Application services bootstrapped.")
+        return application
 
     async def start(self) -> None:
         """Start application services in the current event loop."""
+        _LOGGER.info("Starting application services.")
         await asyncio.gather(
             self.subagent_service.start(),
             self.experiment_service.start(),
         )
         await self.api_service.start()
+        _LOGGER.info("Application services started.")
 
     async def close(self) -> None:
         """Publish application shutdown and wait for subscribers to close."""
         if self._closed:
             return
         object.__setattr__(self, "_closed", True)
+        _LOGGER.info("Stopping application services.")
 
         subagent_stopped = self.event_bus.wait_for(f"{self.subagent_service.service_name}.stop")
         experiment_stopped = self.event_bus.wait_for(f"{self.experiment_service.service_name}.stop")
@@ -73,9 +82,14 @@ class Application:
             async with asyncio.timeout(_SHUTDOWN_TIMEOUT_SECONDS):
                 await asyncio.gather(subagent_stopped, experiment_stopped, api_stopped)
         except TimeoutError as exc:
+            _LOGGER.exception("Application shutdown timed out.")
             raise TimeoutError(f"Application shutdown exceeded {_SHUTDOWN_TIMEOUT_SECONDS:g} seconds.") from exc
         finally:
-            await self.checkpointer.conn.close()
+            try:
+                await self.checkpointer.conn.close()
+                _LOGGER.info("Application services stopped.")
+            finally:
+                shutdown_logging()
 
     def agent_factory(
         self,

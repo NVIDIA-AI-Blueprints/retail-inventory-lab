@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import logging
 import os
 from contextlib import AbstractAsyncContextManager
 from dataclasses import dataclass, field
@@ -35,6 +36,7 @@ if TYPE_CHECKING:
 
 _ESSENTIAL_ENV_VARS = ("PATH", "HOME", "SHELL", "USER", "TMPDIR", assistant_config.AGENT_ROOT_ENV_VAR)
 _MAX_STDERR_CHARS = 16_000
+_LOGGER = logging.getLogger(__name__)
 
 
 class _ACPBackendClient:
@@ -260,6 +262,7 @@ class ACPSubagentBackend:
         self._conn = None
         self._active_threads.clear()
         self._known_threads.clear()
+        _LOGGER.info("Closed ACP backend %s.", self.name)
 
     def status(self) -> SubagentStatus:
         """Return the current ACP backend status."""
@@ -308,12 +311,15 @@ class ACPSubagentBackend:
                 client_info=Implementation(name=f"inventory-lab-{self.name}-subagent", version="0.1.0"),
             )
         except BaseException as exc:
+            _LOGGER.exception("Failed to initialize ACP backend %s.", self.name)
             try:
                 await self.close()
             except Exception as cleanup_exc:
+                _LOGGER.exception("Failed to clean up ACP backend %s after initialization failure.", self.name)
                 exc.add_note(f"ACP subprocess cleanup also failed: {cleanup_exc}")
             raise
         self._conn = conn
+        _LOGGER.info("Connected ACP backend %s.", self.name)
         return conn
 
     async def _capture_stderr(self, stream: asyncio.StreamReader) -> None:

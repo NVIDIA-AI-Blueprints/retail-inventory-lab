@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import logging
+
 from inventory_lab_assistant import logging as assistant_logging
 
 
@@ -24,5 +26,25 @@ def test_logging_routes_root_and_uvicorn_loggers_to_files(monkeypatch) -> None:
     assert str(handlers["uvicorn"]["filename"]).endswith("logs/api.log")
     assert str(handlers["uvicorn_error"]["filename"]).endswith("logs/api.error.log")
     assert str(handlers["uvicorn_access"]["filename"]).endswith("logs/api.access.log")
-    assert config["root"] == {"handlers": ["assistant"], "level": "INFO"}
+    assert "root" not in config
+    assert loggers["inventory_lab_assistant"]["handlers"] == ["assistant"]
     assert all(logger["propagate"] is False for logger in loggers.values())
+
+
+def test_logging_writes_once_when_configured_repeatedly(tmp_path, monkeypatch) -> None:
+    """Repeated configuration replaces handlers instead of duplicating records."""
+    assistant_log = tmp_path / "assistant.log"
+    monkeypatch.setattr(assistant_logging, "_ASSISTANT_LOG", assistant_log)
+    monkeypatch.setattr(assistant_logging, "_UVICORN_LOG", tmp_path / "api.log")
+    monkeypatch.setattr(assistant_logging, "_UVICORN_ERROR_LOG", tmp_path / "api.error.log")
+    monkeypatch.setattr(assistant_logging, "_UVICORN_ACCESS_LOG", tmp_path / "api.access.log")
+
+    assistant_logging.configure_logging()
+    assistant_logging.configure_logging()
+    logger = logging.getLogger("inventory_lab_assistant.test")
+    logger.info("lifecycle event")
+    assistant_logging.shutdown_logging()
+
+    contents = assistant_log.read_text(encoding="utf-8")
+    assert contents.count("INFO inventory_lab_assistant.test: lifecycle event") == 1
+    assert logging.getLogger("inventory_lab_assistant").handlers == []

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import logging
 from collections.abc import Callable
 from dataclasses import dataclass
 
@@ -14,6 +15,8 @@ from .runner import (
     SubagentJobRunner,
     UpdateSubagentLifecycle,
 )
+
+_LOGGER = logging.getLogger(__name__)
 
 
 @dataclass(slots=True)
@@ -46,12 +49,18 @@ class SubagentServiceReconciler:
                 )
                 stats["unrecoverable"] += 1
                 stats["fail"] += 1
+                _LOGGER.error(
+                    "Unable to reconcile subagent job %s: backend %s is unavailable.",
+                    job.run_id,
+                    job.subagent,
+                )
                 continue
 
             # The backend decides what its persisted identifiers and remote state mean.
             try:
                 outcome = await backend.reconcile(job.model_copy(deep=True))
             except Exception as exc:
+                _LOGGER.exception("Backend reconciliation failed for subagent job %s.", job.run_id)
                 reason = f"backend reconciliation failed: {exc}"
                 self.update_lifecycle(
                     job.run_id,
@@ -62,6 +71,11 @@ class SubagentServiceReconciler:
 
             # Perform the outcome requested by the backend
             await self._apply_outcome(job, backend, outcome)
+            _LOGGER.info(
+                "Reconciled subagent job %s with action %s.",
+                job.run_id,
+                outcome.action.value,
+            )
 
             # Keep aggregate startup diagnostics separate from each job's durable result.
             stats[outcome.action.value.lower()] += 1

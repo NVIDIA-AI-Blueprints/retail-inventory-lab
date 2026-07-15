@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import logging
 from pathlib import Path
 from typing import TYPE_CHECKING, cast
 
@@ -27,6 +28,7 @@ EXPERIMENT_ID_METADATA_KEY = "experiment_id"
 EXPERIMENT_JOB_ROLE_METADATA_KEY = "experiment_job_role"
 _RESEARCHER_ROLE = "researcher"
 _DEVELOPER_ROLE = "developer"
+_LOGGER = logging.getLogger(__name__)
 
 ALLOWED_TRANSITIONS: dict[ExperimentStatus, frozenset[ExperimentStatus]] = {
     ExperimentStatus.DRAFT: frozenset({ExperimentStatus.RESEARCH, ExperimentStatus.DEVELOP}),
@@ -139,6 +141,7 @@ class ExperimentService(AssistantService):
         )
         self._registry.save(experiment)
         self._publish(ExperimentCreated(_experiment_payload(experiment)))
+        _LOGGER.info("Created experiment %s with status %s.", experiment.id, experiment.status.value)
         return experiment
 
     def get(self, experiment_id: str) -> Experiment:
@@ -214,6 +217,12 @@ class ExperimentService(AssistantService):
         payload = _experiment_payload(current)
         payload["previous_status"] = previous_status.value
         self._publish(ExperimentStatusChanged(payload))
+        _LOGGER.info(
+            "Experiment %s transitioned from %s to %s.",
+            current.id,
+            previous_status.value,
+            current.status.value,
+        )
         return current
 
     def finalize(
@@ -259,6 +268,12 @@ class ExperimentService(AssistantService):
         payload = _experiment_payload(validated)
         payload["previous_status"] = current.status.value
         self._publish(ExperimentStatusChanged(payload))
+        _LOGGER.info(
+            "Finalized experiment %s from %s with status %s.",
+            validated.id,
+            current.status.value,
+            validated.status.value,
+        )
         return validated
 
     async def dispatch_researcher(
@@ -345,12 +360,14 @@ class ExperimentService(AssistantService):
         metadata = dict(launch_metadata or {})
         metadata[EXPERIMENT_ID_METADATA_KEY] = experiment_id
         metadata[EXPERIMENT_JOB_ROLE_METADATA_KEY] = role
-        return await self._require_subagents().dispatch(
+        job = await self._require_subagents().dispatch(
             role,
             prompt,
             thread_id=thread_id,
             launch_metadata=metadata,
         )
+        _LOGGER.info("Dispatched %s job %s for experiment %s.", role, job.run_id, experiment_id)
+        return job
 
 
 def _experiment_payload(experiment: Experiment) -> dict[str, object]:

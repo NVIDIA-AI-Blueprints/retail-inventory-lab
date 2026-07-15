@@ -77,7 +77,10 @@ select another configuration file, and `AGENT_ENV_FILE` may select another
 dotenv secrets file. Application logs are written to
 `$AGENT_ROOT/logs/assistant.log`; Uvicorn server, error, and access logs use
 `api.log`, `api.error.log`, and `api.access.log` in the same directory.
-`AGENT_LOGS` may select a different shared log directory.
+`AGENT_LOGS` may select a different shared log directory. Assistant records
+cover lifecycle transitions, stable job and experiment identifiers, recovery
+decisions, and failures. Prompts, model responses, secrets, and complete
+configuration payloads are not intentionally logged.
 
 One assistant process owns one repository. The repository root is the nearest
 Git root containing the process working directory when configuration loads.

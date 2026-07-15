@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import logging
 from collections.abc import Callable
 from pathlib import Path
 
@@ -315,7 +316,7 @@ def _save_job(
     return job
 
 
-def test_subagent_service_dispatch_records_success(tmp_path: Path) -> None:
+def test_subagent_service_dispatch_records_success(tmp_path: Path, caplog: pytest.LogCaptureFixture) -> None:
     """SubagentService persists successful dispatch records."""
 
     async def run_dispatch() -> None:
@@ -341,7 +342,12 @@ def test_subagent_service_dispatch_records_success(tmp_path: Path) -> None:
         assert service.list_jobs(alive_only=True) == []
         assert backend.prompts == [("thread-1", "implement the plan")]
 
-    asyncio.run(run_dispatch())
+    with caplog.at_level(logging.INFO, logger="inventory_lab_assistant.subagents"):
+        asyncio.run(run_dispatch())
+
+    assert "Scheduled subagent job" in caplog.text
+    assert "finished with status DONE" in caplog.text
+    assert "implement the plan" not in caplog.text
 
 
 def test_subagent_service_get_job_raises_for_missing_run(tmp_path: Path) -> None:
