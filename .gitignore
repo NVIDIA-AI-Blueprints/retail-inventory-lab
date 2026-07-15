@@ -8,6 +8,8 @@ dist/
 build/
 .eggs/
 *.so
+*.db-shm
+*.db-wal
 .env
 *.env
 !.env.example
@@ -80,7 +82,9 @@ htmlcov/
 # Local evaluation / experiment artifacts
 artifacts/
 research/
-workspace/
+/workspace/logs/
+/workspace/projects/
+/workspace/work/
 
 # Compiled graphs (generated artifacts)
 compiled_graphs/
