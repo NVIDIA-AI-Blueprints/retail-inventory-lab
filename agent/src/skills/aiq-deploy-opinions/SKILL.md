@@ -69,7 +69,8 @@ Keep custom configuration as a small, reviewable delta from the pinned upstream 
 
 ## Validate before reporting success
 
-Run the upstream deployment validation, then confirm the Inventory Lab contract:
+Run the upstream deployment validation, then confirm the infrastructure portion
+of the Inventory Lab contract:
 
 1. Compose configuration renders successfully.
 2. Only the backend and PostgreSQL services are required.
@@ -77,9 +78,38 @@ Run the upstream deployment validation, then confirm the Inventory Lab contract:
 4. `GET /health` succeeds at the configured loopback URL.
 5. AI-Q exposes the async job API required by Inventory Lab Assistant.
 6. A shallow smoke request succeeds when credentials are configured.
-7. Inventory Lab Assistant's researcher URL matches the verified server URL.
 
-Report the pinned AI-Q version, server URL, services started, validation performed, and any skipped credential-dependent check. Never report readiness from container state alone.
+## Enable the assistant researcher
+
+After AI-Q validation succeeds, update Inventory Lab Assistant without asking
+the user to edit YAML:
+
+1. Read the active assistant configuration path from `AGENT_CONFIG`. Do not
+   assume the default path.
+2. Preserve the complete file except for `subagents.researcher`.
+3. Set the researcher to the verified AI-Q URL:
+
+   ```yaml
+   researcher:
+     type: aiq
+     url: http://localhost:8000
+   ```
+
+   Substitute the actual verified URL when the port or host differs.
+4. Do not write credentials into assistant configuration. AI-Q secrets remain
+   in its ignored `deploy/.env`.
+5. Run `inventory-lab-assistant doctor` and confirm its backend summary shows
+   the verified AI-Q URL.
+6. Tell the user to restart Inventory Lab Assistant because it loads subagent
+   configuration at startup.
+
+Do not enable the researcher before AI-Q passes its contract checks. If the
+configuration update fails, leave the verified service running, report its URL,
+and state clearly that research remains disabled.
+
+Report the pinned AI-Q version, server URL, services started, validation
+performed, assistant configuration updated, restart required, and any skipped
+credential-dependent check. Never report readiness from container state alone.
 
 ## Keep upgrades narrow
 

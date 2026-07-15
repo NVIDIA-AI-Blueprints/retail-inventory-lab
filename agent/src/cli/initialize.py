@@ -10,9 +10,9 @@ from .. import config
 
 _INITIAL_CONFIG = """\
 model:
-  url: https://api.openai.com/v1
-  name: gpt-5
-  api_key_var: OPENAI_API_KEY
+  url: https://openrouter.ai/api/v1
+  name: nvidia/nemotron-3-ultra-550b-a55b:free
+  api_key_var: OPENROUTER_API_KEY
 agent: {}
 api:
   host: 127.0.0.1
@@ -23,8 +23,10 @@ subagents:
   researcher:
     type: disabled
 """
+
 _INITIAL_ENV = """\
 # Add secret values yourself. Inventory Lab Assistant never writes or displays them.
+OPENROUTER_API_KEY=
 OPENAI_API_KEY=
 """
 
@@ -51,7 +53,9 @@ def _initialize_assistant() -> list[str]:
         _write_private_file(config.ENV_FILE, _INITIAL_ENV)
         messages.append(f"Created secret placeholders: {config.ENV_FILE}")
     config.SKILLS.mkdir(mode=0o700, parents=True, exist_ok=True)
-    messages.append(f"Add secret values yourself in: {config.ENV_FILE}")
+    messages.append(f"Edit secret values with: inventory-lab-assistant edit-secrets  # {config.ENV_FILE}")
+    messages.append("Verify configuration with: inventory-lab-assistant doctor")
+    messages.append("Start the assistant with: inventory-lab-assistant")
     return messages
 
 

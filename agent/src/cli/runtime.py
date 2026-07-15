@@ -12,6 +12,7 @@ from ..frontends.tui import run_chat
 from .context import CliContext, runtime_context
 from .doctor import doctor_command
 from .initialize import init_command
+from .secret_editor import edit_secrets_command
 from .session import session_group
 from .status import status_command
 
@@ -58,6 +59,7 @@ def _exec_prompt(prompt_parts: tuple[str, ...]) -> str:
 
 
 main.add_command(init_command)
+main.add_command(edit_secrets_command)
 main.add_command(doctor_command)
 main.add_command(status_command)
 main.add_command(session_group)

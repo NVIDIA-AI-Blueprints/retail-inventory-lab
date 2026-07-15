@@ -133,10 +133,10 @@ Create the initial configuration and secret placeholders:
 inventory-lab-assistant init
 ```
 
-Enter the required secret values yourself in
-`~/.inventory-lab-assistant/.env`, then verify readiness:
+Enter the required secret values yourself, then verify readiness:
 
 ```bash
+inventory-lab-assistant edit-secrets
 inventory-lab-assistant doctor
 ```
 
@@ -145,6 +145,17 @@ Run the terminal chat client:
 ```bash
 inventory-lab-assistant
 ```
+
+AI-Q research is optional and disabled initially. To enable it, ask the running
+assistant:
+
+```text
+Install AIQ and enable research.
+```
+
+The assistant deploys and validates AI-Q, asks you to enter any missing AI-Q
+secrets directly in its ignored environment file, updates the active assistant
+configuration, and tells you when to restart.
 
 Run the ACP server directly:
 

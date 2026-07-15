@@ -55,6 +55,7 @@ main() {
     fi
 
     info "installation complete"
+    info "next: inventory-lab-assistant init"
 }
 
 main "$@"

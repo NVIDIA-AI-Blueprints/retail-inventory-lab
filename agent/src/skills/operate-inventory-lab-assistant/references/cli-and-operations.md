@@ -26,6 +26,7 @@ Only runtime and session commands require valid configuration.
 | --- | --- |
 | `inventory-lab-assistant` | Open the interactive terminal chat. Use `/exit` or `/quit` to leave. |
 | `inventory-lab-assistant init` | Create missing configuration and empty secret placeholders without overwriting files. |
+| `inventory-lab-assistant edit-secrets` | Open the active `.env` in `$EDITOR`, defaulting to `vim`. |
 | `inventory-lab-assistant doctor [--json]` | Check paths, configuration, secret presence, permissions, backends, and executables without starting services. |
 | `inventory-lab-assistant status [--json]` | Query an already-running API and report health, readiness, Dashboard URL, and logs. |
 | `inventory-lab-assistant --version` | Print the installed package version. |
@@ -44,11 +45,16 @@ printf '%s\n' 'Summarize experiments needing attention.' | \
   inventory-lab-assistant exec
 ```
 
+`edit-secrets` opens the path selected by `AGENT_ENV_FILE`, or the default
+`~/.inventory-lab-assistant/.env`. Run `init` first. The command honors editor
+arguments such as `EDITOR="code --wait"` and never reads or prints secret
+values.
+
 Use `acp` through an ACP client; it speaks a protocol over stdin/stdout and is
 not an interactive shell command. A running interactive, ACP, or `exec` process
 starts the assistant services, including the configured HTTP API. The API exists
-only for that process's lifetime. `init`, `doctor`, `status`, `--help`, and
-`--version` do not start application services.
+only for that process's lifetime. `init`, `edit-secrets`, `doctor`, `status`,
+`--help`, and `--version` do not start application services.
 
 ## Dashboard and Health
 

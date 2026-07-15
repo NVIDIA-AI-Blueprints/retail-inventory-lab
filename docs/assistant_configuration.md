@@ -108,8 +108,10 @@ do not also rotate these files with `logrotate`.
 
 `inventory-lab-assistant init` creates a minimal valid `config.yaml` and a
 private `.env` containing comments and empty secret placeholders. It never
-overwrites existing files or writes secret values. After entering secrets
-yourself, run `inventory-lab-assistant doctor`; use `--json` for automation.
+overwrites existing files or writes secret values. Run
+`inventory-lab-assistant edit-secrets` to open the active `.env` with `$EDITOR`,
+defaulting to `vim`. After entering secrets yourself, run
+`inventory-lab-assistant doctor`; use `--json` for automation.
 
 `inventory-lab-assistant status` reads the configured API address and queries
 an already-running `/health` and `/ready` endpoint without starting services.

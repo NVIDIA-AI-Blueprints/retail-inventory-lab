@@ -9,6 +9,7 @@ Initialize and inspect an installed assistant with:
 
 ```bash
 inventory-lab-assistant init
+inventory-lab-assistant edit-secrets
 inventory-lab-assistant doctor
 inventory-lab-assistant status
 ```
