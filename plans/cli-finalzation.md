@@ -141,6 +141,9 @@ Before implementation, choose and document one cross-process-safe strategy:
 
 Prefer the least complex option that works on supported macOS and Linux hosts.
 
+Implemented strategy: `concurrent-log-handler` provides locked, size-based
+rotation for the shared user-level log files on macOS and Linux.
+
 ## 7. Documentation and Skill Updates
 
 - Update the README first-run and CLI sections.
@@ -186,10 +189,10 @@ git diff --check
 
 ## Completion Checklist
 
-- [ ] A new user can run `init` before configuration exists.
-- [ ] `doctor` explains resolved scope and actionable setup problems safely.
-- [ ] `status` inspects only an existing API process.
-- [ ] `--version` matches installed and ACP package metadata.
-- [ ] Logs have tested, cross-process-safe bounds and retention.
-- [ ] Existing chat, ACP, exec, and session behavior remains compatible.
-- [ ] Documentation and the operations skill match the shipped CLI.
+- [x] A new user can run `init` before configuration exists.
+- [x] `doctor` explains resolved scope and actionable setup problems safely.
+- [x] `status` inspects only an existing API process.
+- [x] `--version` matches installed and ACP package metadata.
+- [x] Logs have tested, cross-process-safe bounds and retention.
+- [x] Existing chat, ACP, exec, and session behavior remains compatible.
+- [x] Documentation and the operations skill match the shipped CLI.

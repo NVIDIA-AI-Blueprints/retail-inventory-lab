@@ -37,7 +37,7 @@ def test_build_graph_configures_file_logging(monkeypatch) -> None:
 
     monkeypatch.setattr(langgraph, "_application", None)
     monkeypatch.setattr(langgraph, "_remove_subagent_completion_listener", None)
-    monkeypatch.setattr(langgraph, "configure_logging", lambda: calls.append("logging"))
+    monkeypatch.setattr(langgraph, "configure_logging", lambda _config: calls.append("logging"))
     monkeypatch.setattr(langgraph.Application, "bootstrap", staticmethod(bootstrap))
 
     result = asyncio.run(langgraph.build_graph("/repo"))

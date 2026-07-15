@@ -36,6 +36,7 @@ from ..subagents.events import JobEnd
 from ..subagents.middleware import assistant_thread_context
 from ..subagents.models import SubagentJob
 from ..utilities.eventbus import AssistantEvent, EventBus, RemoveListener
+from ..version import package_version
 
 if TYPE_CHECKING:
     from acp import Client
@@ -95,7 +96,7 @@ class ThreadAgentServerACP(AgentServerACP):  # type: ignore[misc]
                 "agent_info": Implementation(
                     name="inventory-lab-assistant",
                     title="Inventory Lab Assistant",
-                    version="0.1.0",
+                    version=package_version(),
                 )
             }
         )

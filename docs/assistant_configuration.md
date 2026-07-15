@@ -1,7 +1,8 @@
 # Inventory Lab Assistant Configuration
 
-The assistant strictly validates `~/.inventory-lab-assistant/config.yaml`.
-Unknown fields and missing required fields are errors.
+The assistant strictly validates the configuration selected by `AGENT_CONFIG`,
+which defaults to `~/.inventory-lab-assistant/config.yaml`. Unknown fields and
+missing required fields are errors.
 
 ```yaml
 model:
@@ -29,6 +30,9 @@ agent:
 api:
   host: 127.0.0.1
   port: 8080
+logging:
+  max_bytes: 10485760
+  backup_count: 5
 subagents:
   max_concurrent: 4
   developer_description: ACP-compatible coding agent for implementation, debugging, tests, and repository changes.
@@ -54,6 +58,8 @@ subagents:
 - `api` (optional): `host` defaults to `127.0.0.1` and `port` defaults to
   `8080`. The service hosts the Dashboard, experiment API, health and readiness
   checks, and SSE event stream.
+- `logging` (optional): `max_bytes` defaults to 10 MiB per active file and
+  `backup_count` defaults to `5`. Rotation uses a process-safe file lock.
 - `subagents` (required): `developer` and `researcher` are required;
   `max_concurrent` defaults to `4`; both descriptions are optional.
 - An `aiq` subagent requires `type: aiq` and `url`.
@@ -81,6 +87,25 @@ dotenv secrets file. Application logs are written to
 cover lifecycle transitions, stable job and experiment identifiers, recovery
 decisions, and failures. Prompts, model responses, secrets, and complete
 configuration payloads are not intentionally logged.
+
+Each base log rotates to numbered backups such as `assistant.log.1` after
+`logging.max_bytes`. At most `logging.backup_count` backups are retained per
+base file. Small hidden lock files coordinate TUI, scheduled-run, and
+multi-repository writers. Keep using `tail -F` on the stable base filename and
+do not also rotate these files with `logrotate`.
+
+## First Run and Diagnostics
+
+`inventory-lab-assistant init` creates a minimal valid `config.yaml` and a
+private `.env` containing comments and empty secret placeholders. It never
+overwrites existing files or writes secret values. After entering secrets
+yourself, run `inventory-lab-assistant doctor`; use `--json` for automation.
+
+`inventory-lab-assistant status` reads the configured API address and queries
+an already-running `/health` and `/ready` endpoint without starting services.
+It prints the Dashboard and log locations; `--json` emits structured output.
+`--help`, `--version`, `init`, `doctor`, and `status` never bootstrap the
+manager, API, experiment service, or subagent service.
 
 One assistant process owns one repository. The repository root is the nearest
 Git root containing the process working directory when configuration loads.

@@ -391,6 +391,23 @@ class APIConfig(BaseModel):
     )
 
 
+class LoggingConfig(BaseModel):
+    """Bounded file logging settings."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    max_bytes: int = Field(
+        default=10 * 1024 * 1024,
+        ge=1024,
+        description="Maximum size of each active log file before rotation.",
+    )
+    backup_count: int = Field(
+        default=5,
+        ge=1,
+        description="Number of rotated files retained for each log.",
+    )
+
+
 class AssistantConfig(BaseModel):
     """Top-level assistant configuration."""
 
@@ -399,6 +416,7 @@ class AssistantConfig(BaseModel):
     model: ModelConfig
     agent: AgentConfig
     api: APIConfig = Field(default_factory=APIConfig)
+    logging: LoggingConfig = Field(default_factory=LoggingConfig)
     subagents: SubagentsConfig
 
     @classmethod
@@ -486,8 +504,19 @@ SUBAGENT_STORE = _get_path(SUBAGENT_STORE_DEFAULT, SUBAGENT_STORE_ENV_VAR, kind=
 EXPERIMENT_STORE = _get_path(EXPERIMENT_STORE_DEFAULT, EXPERIMENT_STORE_ENV_VAR, kind="dir", root=PROJECT_STATE_ROOT)
 LOG_DIR = _get_path(LOG_DIR_DEFAULT, LOG_DIR_ENV_VAR, kind="dir")
 
-# Load Configuration
-CONFIG = AssistantConfig.from_yaml_file(CONFIG_FILE)
+_CONFIG: AssistantConfig | None = None
+
+
+def load_config(path: Path | None = None) -> AssistantConfig:
+    """Load and cache the runtime configuration on demand."""
+    global _CONFIG
+    _CONFIG = AssistantConfig.from_yaml_file(CONFIG_FILE if path is None else path)
+    return _CONFIG
+
+
+def get_config() -> AssistantConfig:
+    """Return the cached runtime configuration, loading it when necessary."""
+    return _CONFIG if _CONFIG is not None else load_config()
 
 
 # Find Bundled Assets

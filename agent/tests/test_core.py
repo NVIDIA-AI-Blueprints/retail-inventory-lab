@@ -124,11 +124,11 @@ def test_application_bootstrap_constructs_runtime_without_starting_services(monk
     assert application.experiment_service is experiment_service
     assert application.api_service is api_service
     assert application.checkpointer is checkpointer
-    assert captured["config"] is core.config.CONFIG.subagents
+    assert captured["config"] is core.config.get_config().subagents
     assert captured["event_bus"] is application.event_bus
     assert captured["experiments_subagents"] is subagent_service
     assert captured["experiments_event_bus"] is application.event_bus
-    assert captured["api_config"] is core.config.CONFIG.api
+    assert captured["api_config"] is core.config.get_config().api
     assert captured["api_experiments"] is experiment_service
     assert captured["api_event_bus"] is application.event_bus
     assert subagent_service.started is False
@@ -263,7 +263,7 @@ def test_application_exec_starts_services_builds_graph_and_runs_prompt(monkeypat
         "cwd": str(tmp_path),
         "subagent_service": subagent_service,
         "experiment_service": experiment_service,
-        "api_config": core.config.CONFIG.api,
+        "api_config": core.config.get_config().api,
         "graph": graph,
         "prompt": "hello",
         "thread_id": "thread-1",

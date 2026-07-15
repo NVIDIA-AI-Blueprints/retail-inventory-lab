@@ -14,7 +14,8 @@
 │   ├── assistant.log
 │   ├── api.log
 │   ├── api.error.log
-│   └── api.access.log
+│   ├── api.access.log
+│   └── <base-log>.1 ... <base-log>.N
 └── projects/
     └── <repo-name>-<path-hash>/
         ├── checkpoints.db
@@ -26,8 +27,8 @@
 ```
 
 Only `config.yaml` is required before startup. Other paths are created or used
-as their features need them. Additional backup or diagnostic files are not part
-of the standard layout unless another tool created them.
+as their features need them. Hidden log lock files and numbered backups are
+normal products of process-safe rotation.
 
 ## User-Scoped Files
 

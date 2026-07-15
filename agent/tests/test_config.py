@@ -18,6 +18,7 @@ from inventory_lab_assistant.config import (
     AssistantConfigError,
     ClaudeCodeSubagentConfig,
     CodexSubagentConfig,
+    LoggingConfig,
     ModelConfig,
     SubagentsConfig,
     SummarizationConfig,
@@ -82,6 +83,14 @@ def test_api_config_uses_local_defaults() -> None:
 
     assert config.host == "127.0.0.1"
     assert config.port == 8080
+
+
+def test_logging_config_has_bounded_defaults() -> None:
+    """File logging is bounded without requiring explicit configuration."""
+    config = LoggingConfig()
+
+    assert config.max_bytes == 10 * 1024 * 1024
+    assert config.backup_count == 5
 
 
 def test_model_config_reads_api_key_from_environment(monkeypatch: pytest.MonkeyPatch) -> None:

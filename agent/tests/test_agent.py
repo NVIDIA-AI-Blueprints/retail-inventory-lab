@@ -50,19 +50,20 @@ def test_build_agent_graph_wires_deep_agent(monkeypatch: pytest.MonkeyPatch) -> 
     assert isinstance(captured["middleware"][0], DateTimeMiddleware)
     empty_response_middleware = captured["middleware"][1]
     assert isinstance(empty_response_middleware, EmptyModelResponseRetryMiddleware)
-    assert empty_response_middleware.max_retries == agent.CONFIG.model.empty_response_retries
+    runtime_config = agent.config.get_config()
+    assert empty_response_middleware.max_retries == runtime_config.model.empty_response_retries
     model_retry_middleware = captured["middleware"][2]
     assert isinstance(model_retry_middleware, ModelRetryMiddleware)
-    assert model_retry_middleware.max_retries == agent.CONFIG.agent.model_retry.max_retries
-    assert model_retry_middleware.on_failure == agent.CONFIG.agent.model_retry.on_failure
-    assert model_retry_middleware.backoff_factor == agent.CONFIG.agent.model_retry.backoff_factor
-    assert model_retry_middleware.initial_delay == agent.CONFIG.agent.model_retry.initial_delay
-    assert model_retry_middleware.max_delay == agent.CONFIG.agent.model_retry.max_delay
-    assert model_retry_middleware.jitter == agent.CONFIG.agent.model_retry.jitter
+    assert model_retry_middleware.max_retries == runtime_config.agent.model_retry.max_retries
+    assert model_retry_middleware.on_failure == runtime_config.agent.model_retry.on_failure
+    assert model_retry_middleware.backoff_factor == runtime_config.agent.model_retry.backoff_factor
+    assert model_retry_middleware.initial_delay == runtime_config.agent.model_retry.initial_delay
+    assert model_retry_middleware.max_delay == runtime_config.agent.model_retry.max_delay
+    assert model_retry_middleware.jitter == runtime_config.agent.model_retry.jitter
     tool_limit_middleware = captured["middleware"][3]
     assert isinstance(tool_limit_middleware, ToolCallLimitMiddleware)
-    assert tool_limit_middleware.thread_limit == agent.CONFIG.agent.tool_call_limit.thread
-    assert tool_limit_middleware.run_limit == agent.CONFIG.agent.tool_call_limit.run
+    assert tool_limit_middleware.thread_limit == runtime_config.agent.tool_call_limit.thread
+    assert tool_limit_middleware.run_limit == runtime_config.agent.tool_call_limit.run
     assert captured["subagents"] == []
     assert captured["name"] == "inventory_lab_assistant"
     assert "Inventory Lab Assistant manager" in captured["system_prompt"]

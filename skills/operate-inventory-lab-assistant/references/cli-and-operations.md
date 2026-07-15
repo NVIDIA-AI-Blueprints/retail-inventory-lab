@@ -18,13 +18,17 @@ uv run --project /absolute/path/to/retail-inventory-lab/agent \
 
 Avoid `uv run --directory agent` when repository scoping matters because it
 changes the working directory and can select a different project state root.
-All commands require a valid assistant configuration.
+Only runtime and session commands require valid configuration.
 
 ## Commands
 
 | Command | Behavior |
 | --- | --- |
 | `inventory-lab-assistant` | Open the interactive terminal chat. Use `/exit` or `/quit` to leave. |
+| `inventory-lab-assistant init` | Create missing configuration and empty secret placeholders without overwriting files. |
+| `inventory-lab-assistant doctor [--json]` | Check paths, configuration, secret presence, permissions, backends, and executables without starting services. |
+| `inventory-lab-assistant status [--json]` | Query an already-running API and report health, readiness, Dashboard URL, and logs. |
+| `inventory-lab-assistant --version` | Print the installed package version. |
 | `inventory-lab-assistant acp` | Run the stdio ACP server for an ACP client such as acpx or an editor. |
 | `inventory-lab-assistant exec PROMPT...` | Run one prompt, print the final response, and exit. |
 | `inventory-lab-assistant exec --thread-id ID PROMPT...` | Continue a named checkpoint thread. |
@@ -43,7 +47,8 @@ printf '%s\n' 'Summarize experiments needing attention.' | \
 Use `acp` through an ACP client; it speaks a protocol over stdin/stdout and is
 not an interactive shell command. A running interactive, ACP, or `exec` process
 starts the assistant services, including the configured HTTP API. The API exists
-only for that process's lifetime.
+only for that process's lifetime. `init`, `doctor`, `status`, `--help`, and
+`--version` do not start application services.
 
 ## Dashboard and Health
 
@@ -110,8 +115,9 @@ tail -F ~/.inventory-lab-assistant/logs/api.access.log
 Honor `AGENT_LOGS` if set. Logs intentionally record stable identifiers,
 statuses, failures, and event topics rather than prompts, responses, secrets,
 payload bodies, or full configuration. Do not assume that removes all privacy
-risk. The current runtime uses ordinary append-only file handlers and does not
-provide built-in log rotation.
+risk. Each base log rotates at configured `logging.max_bytes` and retains
+`logging.backup_count` numbered backups. Rotation uses process-safe lock files;
+do not also rotate these files with `logrotate`.
 
 ## External Scheduling
 

@@ -42,10 +42,11 @@ class Application:
     async def bootstrap(cls) -> Application:
         """Create an application runtime from configuration in an async context."""
         _LOGGER.info("Bootstrapping application services.")
+        runtime_config = config.get_config()
         event_bus = EventBus()
-        subagent_service = SubagentService.from_config(config.CONFIG.subagents, event_bus=event_bus)
+        subagent_service = SubagentService.from_config(runtime_config.subagents, event_bus=event_bus)
         experiment_service = ExperimentService.from_config(subagents=subagent_service, event_bus=event_bus)
-        api_service = APIService.from_config(config.CONFIG.api, experiments=experiment_service, event_bus=event_bus)
+        api_service = APIService.from_config(runtime_config.api, experiments=experiment_service, event_bus=event_bus)
         checkpointer = await build_checkpointer()
         application = cls(
             event_bus=event_bus,
@@ -108,7 +109,7 @@ class Application:
             cwd=str(workspace_cwd),
             subagent_service=self.subagent_service,
             experiment_service=self.experiment_service,
-            api_config=config.CONFIG.api,
+            api_config=config.get_config().api,
         )
 
     async def serve(self) -> None:

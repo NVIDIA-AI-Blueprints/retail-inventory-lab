@@ -127,52 +127,38 @@ The installer installs `uv` when needed, runs `uv tool install` against the
 Compose is unavailable. Docker Compose is optional for the assistant itself but
 required to enable AI-Q.
 
-Create the assistant config first:
+Create the initial configuration and secret placeholders:
 
 ```bash
-mkdir -p ~/.inventory-lab-assistant
-cat > ~/.inventory-lab-assistant/config.yaml <<'YAML'
-model:
-  url: "https://api.openai.com/v1"
-  name: "gpt-5"
-  api_key_var: "OPENAI_API_KEY"
-agent: {}
-api:
-  host: "127.0.0.1"
-  port: 8080
-subagents:
-  developer:
-    type: codex
-  researcher:
-    type: aiq
-    url: "http://localhost:8000"
-YAML
+inventory-lab-assistant init
 ```
 
-Put secrets in `~/.inventory-lab-assistant/.env`:
+Enter the required secret values yourself in
+`~/.inventory-lab-assistant/.env`, then verify readiness:
 
 ```bash
-OPENAI_API_KEY=...
+inventory-lab-assistant doctor
 ```
 
 Run the terminal chat client:
 
 ```bash
-uv run --directory agent inventory-lab-assistant
+inventory-lab-assistant
 ```
 
 Run the ACP server directly:
 
 ```bash
-uv run --directory agent inventory-lab-assistant acp
+inventory-lab-assistant acp
 ```
 
 Manage persisted LangGraph sessions:
 
 ```bash
-uv run --directory agent inventory-lab-assistant session ls
-uv run --directory agent inventory-lab-assistant session open THREAD_ID
-uv run --directory agent inventory-lab-assistant session rm THREAD_ID
+inventory-lab-assistant status
+inventory-lab-assistant session ls
+inventory-lab-assistant session open THREAD_ID
+inventory-lab-assistant session rm THREAD_ID
 ```
 
 See [`docs/assistant_configuration.md`](docs/assistant_configuration.md) for the
