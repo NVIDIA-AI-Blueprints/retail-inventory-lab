@@ -181,6 +181,10 @@ Most application logic should live either in the agent loop itself or in the
 service/registry architecture. The agent loop decides what should happen. A
 service owns how that operation is performed, persisted, and reported.
 
+Manager middleware appends a fresh local, timezone-aware date and time before
+each model invocation. The timestamp is runtime context only and is not stored
+in configuration, agent state, or checkpoints.
+
 Services are backed by registries for persistence. A registry is a service's
 private persistence boundary, currently backed by diskcache. Only the owning
 service class talks directly to its registry. Internal runners and reconcilers,
