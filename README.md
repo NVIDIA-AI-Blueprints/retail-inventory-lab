@@ -92,23 +92,23 @@ block-beta
 ### Agentic Quickstart
 
 If you want an agent to use Inventory Lab rather than drive the Python API by
-hand, start with the skill pack in [`skills/`](skills/). Copy or symlink the
-skill folders into your agent harness's skill directory, then ask the agent to
-use `inventory-policy-discovery`.
+hand, start with the skill pack in [`skills/`](skills/). Copy the skill folders
+into your agent harness's skill directory, then ask the agent to
+use `inventory-policy-development`.
 
 ```text
 skills/
-  inventory-policy-discovery/      policy discovery workflow for this library
+  aiq-deploy/                       upstream AI-Q deployment workflow
+  aiq-deploy-opinions/              Inventory Lab AI-Q deployment profile
+  inventory-policy-development/    policy development standards for this library
+  operate-inventory-lab-assistant/  assistant configuration and operations
   sequential-decision-analytics/   bundled research graph for policy ideas
-  systematic-debugging/            root-cause-first debugging workflow
   run-slurm-cluster/               Slurm/SSH/rsync execution loop
-  self-evolving-assistant/         durable assistant workflow improvements
 ```
 
-The skill pack is meant for users who want an agent to create experiments, copy
-example workflows, run local smoke checks, move serious runs to Slurm when
-needed, track results, and preserve simulator semantics while discovering new
-policies.
+The skill pack is meant for users who want an agent to develop experiments, run
+progressive validation, move serious runs to Slurm when needed, and preserve
+simulator semantics while evaluating new policies.
 
 If you are not using an agent harness, use the manual path below.
 

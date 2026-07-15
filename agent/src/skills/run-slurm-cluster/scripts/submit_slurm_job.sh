@@ -5,20 +5,20 @@ usage() {
   cat <<'EOF'
 Usage: submit_slurm_job.sh --host HOST --remote-path PATH --command COMMAND [options]
 
-Create a temporary Slurm script on a remote cluster host and submit it with sbatch.
+Create a unique Slurm script beneath REMOTE_PATH/.agent-slurm and optionally submit it.
 
 Required:
-  --host HOST             SSH host for the cluster submit/login node.
+  --host HOST             SSH host for the cluster submit node.
   --remote-path PATH      Remote project directory to submit from.
   --command COMMAND       Shell command to run inside the Slurm job.
 
 Options:
-  --job-name NAME         Slurm job name. Default: agent-job.
-  --slurm-flag FLAG       Raw #SBATCH flag, such as "--time=00:10:00". Repeatable.
+  --job-name NAME         Safe Slurm job name. Default: agent-job.
+  --slurm-flag FLAG       Raw single-line #SBATCH flag. Repeatable.
   --prelude COMMAND       Shell command inserted before --command. Repeatable.
-  --ssh-option OPTION     Extra ssh option. May be repeated.
-  --script-name NAME      Remote script filename. Default: .agent-slurm-job.sh.
-  --max-queued-jobs N     Refuse submit when squeue --me has N or more jobs. Default: 4. Use 0 to disable.
+  --ssh-option OPTION     Extra ssh option. Repeatable.
+  --script-name NAME      Safe remote script basename. Default: unique generated name.
+  --max-queued-jobs N     Refuse when squeue --me has N or more jobs. Default: 4; 0 disables.
   --no-submit             Write the remote script but do not run sbatch.
   --help                  Show this help.
 EOF
@@ -28,7 +28,7 @@ host=""
 remote_path=""
 job_command=""
 job_name="agent-job"
-script_name=".agent-slurm-job.sh"
+script_name=""
 submit=1
 max_queued_jobs=4
 slurm_flags=()
@@ -98,6 +98,32 @@ if [[ -z "$host" || -z "$remote_path" || -z "$job_command" ]]; then
   exit 2
 fi
 
+if [[ "$host" == -* || "$host" =~ [[:space:][:cntrl:]] ]]; then
+  echo "--host must be an SSH hostname or alias without whitespace or a leading hyphen." >&2
+  exit 2
+fi
+
+if ! [[ "$job_name" =~ ^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$ ]]; then
+  echo "--job-name must use 1-128 letters, digits, dots, underscores, or hyphens and start alphanumeric." >&2
+  exit 2
+fi
+
+if [[ "${#slurm_flags[@]}" -gt 0 ]]; then
+  for flag in "${slurm_flags[@]}"; do
+    if [[ "$flag" == *$'\n'* || "$flag" == *$'\r'* ]]; then
+      echo "--slurm-flag values must be single-line." >&2
+      exit 2
+    fi
+  done
+fi
+
+if [[ -z "$script_name" ]]; then
+  script_name="${job_name}-$(date -u +%Y%m%dT%H%M%SZ)-$$.sbatch"
+elif ! [[ "$script_name" =~ ^[A-Za-z0-9_.-]{1,255}$ ]] || [[ "$script_name" == "." || "$script_name" == ".." ]]; then
+  echo "--script-name must be a safe basename using letters, digits, dots, underscores, or hyphens." >&2
+  exit 2
+fi
+
 require_command() {
   if ! command -v "$1" >/dev/null 2>&1; then
     echo "$1 is required." >&2
@@ -116,24 +142,39 @@ trap cleanup EXIT
 {
   printf '#!/usr/bin/env bash\n'
   printf '#SBATCH --job-name=%s\n' "$job_name"
-  for flag in "${slurm_flags[@]}"; do
-    printf '#SBATCH %s\n' "$flag"
-  done
+  if [[ "${#slurm_flags[@]}" -gt 0 ]]; then
+    for flag in "${slurm_flags[@]}"; do
+      printf '#SBATCH %s\n' "$flag"
+    done
+  fi
   printf '\nset -euo pipefail\n'
   printf 'cd %q\n' "$remote_path"
-  for prelude in "${preludes[@]}"; do
-    printf '%s\n' "$prelude"
-  done
+  if [[ "${#preludes[@]}" -gt 0 ]]; then
+    for prelude in "${preludes[@]}"; do
+      printf '%s\n' "$prelude"
+    done
+  fi
   printf '%s\n' "$job_command"
 } >"$tmp_script"
 
-remote_script="$remote_path/$script_name"
-ssh "${ssh_options[@]}" "$host" "mkdir -p $(printf '%q' "$remote_path") && cat > $(printf '%q' "$remote_script")" <"$tmp_script"
+remote_script_dir="$remote_path/.agent-slurm"
+remote_script="$remote_script_dir/$script_name"
+printf -v quoted_remote_path '%q' "$remote_path"
+printf -v quoted_script_dir '%q' "$remote_script_dir"
+printf -v quoted_remote_script '%q' "$remote_script"
+
+ssh_args=(ssh)
+if [[ "${#ssh_options[@]}" -gt 0 ]]; then
+  ssh_args+=("${ssh_options[@]}")
+fi
+
+"${ssh_args[@]}" "$host" \
+  "mkdir -p $quoted_remote_path $quoted_script_dir && cat > $quoted_remote_script" <"$tmp_script"
 
 if [[ "$submit" -eq 1 ]]; then
   if [[ "$max_queued_jobs" -gt 0 ]]; then
     queued_jobs="$(
-      ssh "${ssh_options[@]}" "$host" \
+      "${ssh_args[@]}" "$host" \
         "squeue --me --noheader 2>/dev/null | wc -l | tr -d '[:space:]'"
     )"
     if [[ -z "$queued_jobs" || ! "$queued_jobs" =~ ^[0-9]+$ ]]; then
@@ -141,11 +182,11 @@ if [[ "$submit" -eq 1 ]]; then
       exit 1
     fi
     if [[ "$queued_jobs" -ge "$max_queued_jobs" ]]; then
-      echo "Refusing to submit: squeue --me reports $queued_jobs active jobs, limit is $max_queued_jobs." >&2
+      echo "Refusing to submit: squeue --me reports $queued_jobs jobs, limit is $max_queued_jobs." >&2
       exit 1
     fi
   fi
-  ssh "${ssh_options[@]}" "$host" "cd $(printf '%q' "$remote_path") && sbatch $(printf '%q' "$remote_script")"
+  "${ssh_args[@]}" "$host" "cd $quoted_remote_path && sbatch $quoted_remote_script"
 else
   printf 'Wrote remote Slurm script: %s:%s\n' "$host" "$remote_script"
 fi

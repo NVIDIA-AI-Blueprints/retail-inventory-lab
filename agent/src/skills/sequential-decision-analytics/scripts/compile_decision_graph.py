@@ -64,6 +64,10 @@ EXTERNAL_DOC_SOURCES = (
     },
 )
 
+SKILL_DIR = Path(__file__).resolve().parents[1]
+CORPUS_ROOT = SKILL_DIR / "references" / "sequential-decision-analytics"
+GRAPH_JSONL = SKILL_DIR / "references" / "sequential-decision-analytics.graph.jsonl"
+
 
 def node_id(relative_path: Path) -> str:
     without_suffix = relative_path.with_suffix("").as_posix()
@@ -519,15 +523,13 @@ def main() -> int:
     parser.add_argument(
         "--root",
         type=Path,
-        default=Path(".agents/skills/sequential-decision-analytics/references/sequential-decision-analytics"),
+        default=CORPUS_ROOT,
         help="Markdown corpus root.",
     )
     parser.add_argument(
         "--output",
         type=Path,
-        default=Path(
-            ".agents/skills/sequential-decision-analytics/references/sequential-decision-analytics.graph.jsonl"
-        ),
+        default=GRAPH_JSONL,
         help="JSONL graph output path. Use '-' for stdout.",
     )
     args = parser.parse_args()

@@ -1,4 +1,4 @@
 interface:
   display_name: "Run Slurm Cluster"
-  short_description: "Sync code and submit Slurm or container jobs"
-  default_prompt: "Use $run-slurm-cluster to sync this repo to an HPC cluster and submit a small Slurm or Enroot/Pyxis container job."
+  short_description: "Safely delegate and run Slurm cluster jobs"
+  default_prompt: "Use $run-slurm-cluster to prepare a developer-owned, minimally scoped Slurm cluster run."

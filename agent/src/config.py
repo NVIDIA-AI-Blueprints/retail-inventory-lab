@@ -464,9 +464,15 @@ def _get_path(
     root: Path = AGENT_ROOT,
 ) -> Path:
     """Return a configured path under its default root."""
+    # recall path from either default or env var override
     path = Path(os.environ.get(env_var, str(root / default_name))).expanduser()
+
+    # ensure parent directories exist
     parent = path if kind == "dir" else path.parent
     parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+
+    # update the env var for consistency and return
+    os.environ[env_var] = str(path)
     return path
 
 

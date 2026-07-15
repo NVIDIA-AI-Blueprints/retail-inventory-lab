@@ -120,11 +120,16 @@ acts on the user's behalf when coordinating subagents, writes experiment plans,
 and writes final experiment reports. The manager agent receives relevant event
 bus updates so it can resume or react to asynchronous service work.
 
-The assistant is designed to be self-evolving. It can capture reusable lessons
-from completed experiments, failures, tool usage, and user feedback as skills
-under `agent/src/skills/`. This follows the same broad pattern used by Hermes
-Agent: persistent skills are treated as durable agent knowledge that can be
-created, refined, and reused across future tasks. See the
+The assistant is designed to be self-evolving. It can capture validated lessons
+from completed experiments, failures, tool usage, and user feedback. It writes
+project-scoped workflows under `.agents/skills/` and concise project rules to
+the repository-root `AGENTS.md`. Lessons that apply outside the project go under
+`~/.inventory-lab-assistant/skills/` or
+`~/.inventory-lab-assistant/AGENTS.md`. These writable locations are loaded by
+the harness; bundled skills under `agent/src/skills/` are application source and
+must not be modified at runtime. This follows the same broad pattern used by
+Hermes Agent: persistent skills are treated as durable agent knowledge that can
+be created, refined, and reused across future tasks. See the
 [Hermes Agent Self-Evolution](https://github.com/NousResearch/hermes-agent-self-evolution)
 project and the
 [Hermes skills documentation](https://hermes-agent.nousresearch.com/docs/user-guide/features/skills)

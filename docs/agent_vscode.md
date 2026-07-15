@@ -1,8 +1,27 @@
 # Running Inventory Lab Assistant With VS Code
 
 VS Code can run Inventory Lab Assistant from the integrated terminal or through
-Python debugger launch configurations. Both paths use the same assistant config
-in `~/.inventory-lab-assistant`.
+Python debugger launch configurations. Both paths use the active assistant
+config selected by `AGENT_CONFIG`, which defaults to
+`~/.inventory-lab-assistant/config.yaml`.
+
+## Open The Dashboard
+
+The agent finds the active configuration through `AGENT_CONFIG` and can use its
+`api.port` to provide a link such as:
+
+[Open the Inventory Lab Dashboard](http://localhost:8080/)
+
+The assistant must still be running. In a remote workspace, VS Code may route
+the localhost link automatically. If it does not, open the **Ports** view,
+choose **Forward a Port**, enter the configured remote port, then choose **Open
+in Browser** or **Open in Preview**. Use the Forwarded Address shown by VS Code;
+its local port may differ.
+
+Keep the forwarded port private. A text-only ACP agent cannot force VS Code to
+create a tunnel or open an editor tab. Guaranteed one-click behavior requires
+the VS Code/ACP client to resolve the remote URI with `vscode.env.asExternalUri`
+or `vscode.env.openExternal`.
 
 ## Configure The Assistant
 

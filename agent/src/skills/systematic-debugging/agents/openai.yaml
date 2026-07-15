@@ -1,4 +1,0 @@
-interface:
-  display_name: "Systematic Debugging"
-  short_description: "Debug bugs by proving root cause first"
-  default_prompt: "Use $systematic-debugging to investigate a failing test before proposing a fix."

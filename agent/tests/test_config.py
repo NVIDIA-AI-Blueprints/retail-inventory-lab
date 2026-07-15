@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import os
 from pathlib import Path
 
 import pytest
@@ -33,6 +34,26 @@ def test_repository_state_defaults_to_user_project_root() -> None:
     assert expected_root / "experiments" == assistant_config.EXPERIMENT_STORE
     assert expected_root / "subagents" == assistant_config.SUBAGENT_STORE
     assert assistant_config.LOG_DIR == assistant_config.AGENT_ROOT / "logs"
+
+
+def test_get_path_exports_selected_path(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    """Path selection writes the usable value back to the process environment."""
+    env_var = "TEST_AGENT_CONFIG_PATH"
+    monkeypatch.delenv(env_var, raising=False)
+
+    default_path = assistant_config._get_path("config.yaml", env_var, root=tmp_path / "default")
+
+    assert default_path == tmp_path / "default" / "config.yaml"
+    assert os.environ[env_var] == str(default_path)
+
+    override_path = tmp_path / "override" / "assistant.yaml"
+    monkeypatch.setenv(env_var, str(override_path))
+
+    selected_path = assistant_config._get_path("ignored.yaml", env_var, root=tmp_path / "ignored")
+
+    assert selected_path == override_path
+    assert os.environ[env_var] == str(override_path)
+    assert override_path.parent.is_dir()
 
 
 def test_find_repo_root_uses_nearest_git_directory(tmp_path: Path) -> None:

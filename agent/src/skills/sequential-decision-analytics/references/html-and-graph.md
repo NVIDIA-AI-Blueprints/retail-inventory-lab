@@ -5,7 +5,7 @@ HTML browser for the sequential decision analytics corpus.
 
 ## Source And Output Paths
 
-The compiler and renderer are intentionally hardcoded to this skill's resources:
+The compiler and renderer resolve these resources relative to their own files:
 
 - source corpus: `references/sequential-decision-analytics/`
 - compiled graph: `references/sequential-decision-analytics.graph.jsonl`
@@ -17,16 +17,17 @@ Refresh the compiled graph first when Markdown frontmatter relationships or body
 links changed:
 
 ```bash
-python3 .agents/skills/sequential-decision-analytics/scripts/compile_decision_graph.py
+python3 /resolved/path/to/sequential-decision-analytics/scripts/compile_decision_graph.py
 ```
 
 Then regenerate the static HTML representation:
 
 ```bash
-python3 .agents/skills/sequential-decision-analytics/scripts/render_decision_graph_html.py
+python3 /resolved/path/to/sequential-decision-analytics/scripts/render_decision_graph_html.py
 ```
 
-Open `references/sequential-decision-analytics-html/graph.html` for the
+Generated HTML is intentionally not stored with the skill. Open
+`references/sequential-decision-analytics-html/graph.html` for the
 interactive article graph and
 `references/sequential-decision-analytics-html/index.html` for article browsing.
 

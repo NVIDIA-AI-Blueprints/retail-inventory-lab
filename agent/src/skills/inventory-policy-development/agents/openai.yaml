@@ -1,0 +1,4 @@
+interface:
+  display_name: "Inventory Policy Development"
+  short_description: "Develop and validate Inventory Lab policy candidates"
+  default_prompt: "Use $inventory-policy-development to implement and fairly evaluate an Inventory Lab policy candidate."
