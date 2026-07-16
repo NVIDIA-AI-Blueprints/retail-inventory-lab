@@ -1,6 +1,6 @@
 # ![NVIDIA logo](docs/assets/nvidia-logo.png) NVIDIA AI Blueprint: Retail Inventory Lab
 
-<img src="docs/assets/readme-hero-origami-atomic.png" alt="A coordinated team of AI agents optimizing a supply chain through a digital twin" width="100%">
+<img src="docs/assets/readme-hero-origami-atomic.gif" alt="A coordinated team of AI agents optimizing a supply chain through a digital twin" width="100%">
 
 <p align="center"><strong>Teams of specialist AI agents discovering better models for smarter inventory decisions.</strong></p>
 
