@@ -2,11 +2,7 @@
 
 <img src="docs/assets/readme-hero-origami-atomic.png" alt="A coordinated team of AI agents optimizing a supply chain through a digital twin" width="100%">
 
-<p align="center">
-
-  **Teams of specialist AI agents discovering better models for smarter inventory decisions.**
-
-</p>
+<p align="center"><strong>Teams of specialist AI agents discovering better models for smarter inventory decisions.</strong></p>
 
 `inventory-lab` is a Python package that gives AI agents a sandbox for
 discovering inventory-control algorithms. Agents bring or generate a
@@ -15,13 +11,6 @@ TorchRL, and compare the policies they discover before anyone tries them in the
 real world. Inventory Lab provides the GPU-native simulator for multi-echelon,
 multi-SKU inventory control, plus the network-graph modeling and Monte Carlo
 evaluation utilities around it.
-
-TorchRL is the preferred training integration path in this repository. Other
-RL frameworks, such as Stable Baselines, may also work through the Gymnasium
-environment boundary, though the maintained training examples use TorchRL. The
-package is not intended to be a full reinforcement-learning framework; it is an
-agent-friendly entry point into the simulator, environment boundary, and
-evaluator, while examples show copyable policy-discovery workflows.
 
 ## Get Started
 
