@@ -1,4 +1,0 @@
-interface:
-  display_name: "Operate Inventory Lab Assistant"
-  short_description: "Configure, inspect, and run the assistant"
-  default_prompt: "Use $operate-inventory-lab-assistant to inspect or operate my Inventory Lab Assistant installation."

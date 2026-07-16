@@ -10,15 +10,15 @@ import pytest
 from langchain.agents.middleware import ModelRequest, ModelResponse
 from langchain_core.messages import AIMessage, SystemMessage
 
-from inventory_lab_assistant.experiments import (
+from inventory_agent.experiments import (
     Experiment,
     ExperimentMiddleware,
     ExperimentService,
     ExperimentStatus,
 )
-from inventory_lab_assistant.experiments.service import ALLOWED_TRANSITIONS
-from inventory_lab_assistant.subagents import SubagentJob
-from inventory_lab_assistant.utilities.registry import Registry
+from inventory_agent.experiments.service import ALLOWED_TRANSITIONS
+from inventory_agent.subagents import SubagentJob
+from inventory_agent.utilities.registry import Registry
 
 
 @pytest.fixture(autouse=True)

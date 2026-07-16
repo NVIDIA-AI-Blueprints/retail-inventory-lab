@@ -1,4 +1,4 @@
-"""Configure file logging for Inventory Lab Assistant processes."""
+"""Configure file logging for Inventory Agent processes."""
 
 from __future__ import annotations
 
@@ -12,7 +12,7 @@ _UVICORN_LOG = LOG_DIR / "api.log"
 _UVICORN_ERROR_LOG = LOG_DIR / "api.error.log"
 _UVICORN_ACCESS_LOG = LOG_DIR / "api.access.log"
 _CONFIGURED_LOGGERS = (
-    "inventory_lab_assistant",
+    "inventory_agent",
     "py.warnings",
     "uvicorn",
     "uvicorn.error",
@@ -66,7 +66,7 @@ def configure_logging(config: LoggingConfig | None = None) -> None:
                 },
             },
             "loggers": {
-                "inventory_lab_assistant": {
+                "inventory_agent": {
                     "handlers": ["assistant"],
                     "level": "INFO",
                     "propagate": False,

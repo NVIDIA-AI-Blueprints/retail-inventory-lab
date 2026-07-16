@@ -1,6 +1,6 @@
 ---
 name: run-slurm-cluster
-description: Run development, validation, training, or evaluation work on an SSH-accessible Slurm cluster. Use for local-to-cluster rsync, scheduler resource probes, small-to-large job progression, GPU allocations, Enroot/Pyxis containers, job submission, and bounded monitoring. When used by Inventory Lab Assistant, cluster execution belongs to the developer subagent rather than the manager.
+description: Run development, validation, training, or evaluation work on an SSH-accessible Slurm cluster. Use for local-to-cluster rsync, scheduler resource probes, small-to-large job progression, GPU allocations, Enroot/Pyxis containers, job submission, and bounded monitoring. When used by Inventory Agent, cluster execution belongs to the developer subagent rather than the manager.
 ---
 
 # Run Slurm Cluster
@@ -8,9 +8,9 @@ description: Run development, validation, training, or evaluation work on an SSH
 Use a local edit → safe sync → allocation probe → minimal smoke → deliberate
 scale-up loop. Treat every cluster as site-specific.
 
-## Inventory Lab Assistant Boundary
+## Inventory Agent Boundary
 
-When the Inventory Lab Assistant manager triggers this skill, dispatch the work
+When the Inventory Agent manager triggers this skill, dispatch the work
 through the configured developer subagent and experiment tools. Put the cluster
 requirements, approved resource scope, validation ladder, and expected evidence
 in the developer task. The manager must not SSH, submit jobs, or poll Slurm

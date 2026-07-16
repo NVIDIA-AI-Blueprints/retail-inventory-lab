@@ -30,5 +30,5 @@ def test_aiq_opinions_route_missing_openrouter_key_through_secret_editor() -> No
     """The deployment skill keeps missing-key remediation in the safe CLI path."""
     opinions = _OPINIONS_PATH.read_text(encoding="utf-8")
 
-    assert "inventory-lab-assistant edit secrets" in opinions
+    assert "inventory-agent edit secrets" in opinions
     assert "restart the assistant" in opinions

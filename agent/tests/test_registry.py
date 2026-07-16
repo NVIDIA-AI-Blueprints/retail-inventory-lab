@@ -4,9 +4,9 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from inventory_lab_assistant.experiments import Experiment
-from inventory_lab_assistant.subagents import SubagentJob
-from inventory_lab_assistant.utilities.registry import Registry
+from inventory_agent.experiments import Experiment
+from inventory_agent.subagents import SubagentJob
+from inventory_agent.utilities.registry import Registry
 
 
 def test_registry_round_trips_experiments_and_reopens_store(tmp_path: Path) -> None:

@@ -24,4 +24,4 @@ select = [
 ]
 
 [tool.ruff.lint.isort]
-known-first-party = ["inventory_lab", "inventory_lab_assistant"]
+known-first-party = ["inventory_lab", "inventory_agent"]

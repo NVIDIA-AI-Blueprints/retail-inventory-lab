@@ -1,6 +1,6 @@
 # Agent Experiment Process
 
-The inventory-lab assistant runs policy discovery experiments as stateful records.
+Inventory Agent runs policy discovery experiments as stateful records.
 Each experiment moves through a small lifecycle coordinated by the manager
 agent. The manager works with the user during drafting, optionally dispatches a
 researcher, dispatches developer subagents, reviews their outputs, and decides

@@ -1,13 +1,13 @@
 ---
 name: aiq-deploy-opinions
-description: Apply Inventory Lab's opinions when installing, configuring, upgrading, validating, or troubleshooting NVIDIA AI-Q as the research backend for Inventory Lab Assistant. Use with the upstream aiq-deploy skill for backend-only deployment, AIQ Docker Compose decisions, model-role configuration, or deciding which Inventory Lab deployment opinions belong upstream.
+description: Apply Inventory Lab's opinions when installing, configuring, upgrading, validating, or troubleshooting NVIDIA AI-Q as the research backend for Inventory Agent. Use with the upstream aiq-deploy skill for backend-only deployment, AIQ Docker Compose decisions, model-role configuration, or deciding which Inventory Lab deployment opinions belong upstream.
 ---
 
 # AIQ Deploy Opinions
 
-Deploy AI-Q as an external research service. Keep Inventory Lab Assistant coupled only to its HTTP API.
+Deploy AI-Q as an external research service. Keep Inventory Agent coupled only to its HTTP API.
 
-Within Inventory Lab Assistant, route every research request through
+Within Inventory Agent, route every research request through
 `dispatch_experiment_research` and the subagent service. Never install or invoke
 `aiq-research`, run its helper directly, or call AI-Q endpoints from the manager.
 Use `aiq-deploy` only for infrastructure lifecycle and deployment validation.
@@ -19,7 +19,7 @@ Use `aiq-deploy` only for infrastructure lifecycle and deployment validation.
 - Do not copy or fork upstream Compose services, PostgreSQL initialization, or full workflow configuration.
 - Use an Inventory Lab override only for behavior upstream cannot express.
 
-If the upstream `aiq-deploy` skill is installed, follow it for operational steps while applying this profile. Its references to handing work to `aiq-research` do not apply inside Inventory Lab Assistant; hand the verified URL to the configured AI-Q subagent backend instead. If `aiq-deploy` is missing, ask before installing the verified NVIDIA skill:
+If the upstream `aiq-deploy` skill is installed, follow it for operational steps while applying this profile. Its references to handing work to `aiq-research` do not apply inside Inventory Agent; hand the verified URL to the configured AI-Q subagent backend instead. If `aiq-deploy` is missing, ask before installing the verified NVIDIA skill:
 
 ```bash
 npx skills add nvidia/skills --skill aiq-deploy --yes
@@ -65,10 +65,10 @@ Keep custom configuration as a small, reviewable delta from the pinned upstream 
 
 ## Handle secrets safely
 
-- Reuse `OPENROUTER_API_KEY` inherited from Inventory Lab Assistant as the
+- Reuse `OPENROUTER_API_KEY` inherited from Inventory Agent as the
   default AI-Q model credential. Never print, copy, or rewrite its value.
 - If `OPENROUTER_API_KEY` is missing or empty, stop before deployment and tell
-  the user to run `inventory-lab-assistant edit secrets` in a terminal. Tell
+  the user to run `inventory-agent edit secrets` in a terminal. Tell
   them to restart the assistant afterward so the running process inherits the
   new value, then resume deployment.
 - Create an ignored `.env` from upstream's example without overwriting an existing file.
@@ -85,12 +85,12 @@ of the Inventory Lab contract:
 2. Only the backend and PostgreSQL services are required.
 3. PostgreSQL reports healthy without a host port.
 4. `GET /health` succeeds at the configured loopback URL.
-5. AI-Q exposes the async job API required by Inventory Lab Assistant.
+5. AI-Q exposes the async job API required by Inventory Agent.
 6. A shallow smoke request succeeds when credentials are configured.
 
 ## Enable the assistant researcher
 
-After AI-Q validation succeeds, update Inventory Lab Assistant without asking
+After AI-Q validation succeeds, update Inventory Agent without asking
 the user to edit YAML:
 
 1. Read the active assistant configuration path from `AGENT_CONFIG`. Do not
@@ -107,9 +107,9 @@ the user to edit YAML:
    Substitute the actual verified URL when the port or host differs.
 4. Do not write credentials into assistant configuration. AI-Q secrets remain
    in its ignored `deploy/.env`.
-5. Run `inventory-lab-assistant doctor` and confirm its backend summary shows
+5. Run `inventory-agent doctor` and confirm its backend summary shows
    the verified AI-Q URL.
-6. Tell the user to restart Inventory Lab Assistant because it loads subagent
+6. Tell the user to restart Inventory Agent because it loads subagent
    configuration at startup.
 
 Do not enable the researcher before AI-Q passes its contract checks. If the

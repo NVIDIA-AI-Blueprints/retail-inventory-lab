@@ -35,7 +35,7 @@ class EventDomains(StrEnum):
 
 @dataclass(frozen=True, slots=True)
 class AssistantEvent:
-    """Event published by Inventory Lab Assistant services."""
+    """Event published by Inventory Agent services."""
 
     topic = ""
     payload: dict[str, object] = field(default_factory=dict)

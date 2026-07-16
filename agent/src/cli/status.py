@@ -1,4 +1,4 @@
-"""Read-only live-status command for Inventory Lab Assistant."""
+"""Read-only live-status command for Inventory Agent."""
 
 from __future__ import annotations
 

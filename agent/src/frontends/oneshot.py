@@ -6,7 +6,7 @@ from uuid import uuid4
 
 from langchain_core.messages import BaseMessage
 
-from ..assistant import AgentGraph
+from ..agent import AgentGraph
 
 
 async def execute_prompt(graph: AgentGraph, prompt: str, thread_id: str | None = None) -> str:

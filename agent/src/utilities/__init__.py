@@ -1,4 +1,4 @@
-"""General utility helpers for Inventory Lab Assistant."""
+"""General utility helpers for Inventory Agent."""
 
 from collections.abc import Mapping
 from typing import TypeVar, cast

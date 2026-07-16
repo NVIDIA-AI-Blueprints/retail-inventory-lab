@@ -1,10 +1,10 @@
-"""Persisted-session commands for Inventory Lab Assistant."""
+"""Persisted-session commands for Inventory Agent."""
 
 from __future__ import annotations
 
 import click
 
-from ..assistant.checkpointer import CheckpointSession, checkpoint_sessions, delete_checkpoint_session
+from ..agent.checkpointer import CheckpointSession, checkpoint_sessions, delete_checkpoint_session
 from ..frontends.tui import run_chat
 from .context import runtime_context
 

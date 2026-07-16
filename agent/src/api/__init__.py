@@ -1,4 +1,4 @@
-"""HTTP API service for Inventory Lab Assistant."""
+"""HTTP API service for Inventory Agent."""
 
 from .events import Stop
 from .middleware import APIMiddleware

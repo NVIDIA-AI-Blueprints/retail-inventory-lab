@@ -1,4 +1,4 @@
-"""Tests for the Inventory Lab Assistant CLI."""
+"""Tests for the Inventory Agent CLI."""
 
 from __future__ import annotations
 
@@ -11,12 +11,12 @@ from pathlib import Path
 import pytest
 from click.testing import CliRunner
 
-from inventory_lab_assistant import config
-from inventory_lab_assistant.assistant.checkpointer import CheckpointSession
-from inventory_lab_assistant.cli import context, doctor, editors, session, status
-from inventory_lab_assistant.cli import runtime as cli
-from inventory_lab_assistant.cli.doctor import DoctorReport, OperatorCheck
-from inventory_lab_assistant.cli.status import EndpointStatus, StatusReport
+from inventory_agent import config
+from inventory_agent.agent.checkpointer import CheckpointSession
+from inventory_agent.cli import context, doctor, editors, session, status
+from inventory_agent.cli import runtime as cli
+from inventory_agent.cli.doctor import DoctorReport, OperatorCheck
+from inventory_agent.cli.status import EndpointStatus, StatusReport
 
 
 class _FakeApplication:
@@ -57,7 +57,7 @@ def test_help_and_version_work_without_valid_configuration(tmp_path: Path, optio
     env[config.AGENT_ROOT_ENV_VAR] = str(tmp_path / "agent-root")
 
     result = subprocess.run(
-        [sys.executable, "-m", "inventory_lab_assistant.cli", option],
+        [sys.executable, "-m", "inventory_agent.cli", option],
         capture_output=True,
         check=False,
         env=env,
@@ -77,7 +77,7 @@ def test_runtime_command_reports_config_error_without_traceback(tmp_path: Path) 
     env[config.AGENT_ROOT_ENV_VAR] = str(tmp_path / "agent-root")
 
     result = subprocess.run(
-        [sys.executable, "-m", "inventory_lab_assistant.cli", "exec", "hello"],
+        [sys.executable, "-m", "inventory_agent.cli", "exec", "hello"],
         capture_output=True,
         check=False,
         env=env,
@@ -172,7 +172,7 @@ def test_doctor_json_does_not_bootstrap_application(monkeypatch: pytest.MonkeyPa
     """Doctor emits stable JSON without touching the runtime."""
     report = DoctorReport(
         version="1.2.3",
-        executable="/bin/inventory-lab-assistant",
+        executable="/bin/inventory-agent",
         cwd="/repo",
         repository_root="/repo",
         repository_key="repo-key",
@@ -195,7 +195,7 @@ def test_doctor_default_output_is_concise_and_human_readable(monkeypatch: pytest
     """Doctor summarizes healthy checks while retaining actionable warnings."""
     report = DoctorReport(
         version="1.2.3",
-        executable="/bin/inventory-lab-assistant",
+        executable="/bin/inventory-agent",
         cwd="/repo",
         repository_root="/repo",
         repository_key="repo-key",

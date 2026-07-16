@@ -1,4 +1,4 @@
-"""Tests for the Inventory Lab Assistant API service."""
+"""Tests for the Inventory Agent API service."""
 
 from __future__ import annotations
 
@@ -10,12 +10,12 @@ from fastapi.testclient import TestClient
 from starlette.requests import Request
 
 from eventbus_test_utils import wait_for_callbacks
-from inventory_lab_assistant.api.events import Stop
-from inventory_lab_assistant.api.service import APIService
-from inventory_lab_assistant.config import APIConfig
-from inventory_lab_assistant.experiments import ExperimentKPIs, ExperimentStatus
-from inventory_lab_assistant.experiments.service import ExperimentService
-from inventory_lab_assistant.utilities.eventbus import AssistantEvent, EventBus
+from inventory_agent.api.events import Stop
+from inventory_agent.api.service import APIService
+from inventory_agent.config import APIConfig
+from inventory_agent.experiments import ExperimentKPIs, ExperimentStatus
+from inventory_agent.experiments.service import ExperimentService
+from inventory_agent.utilities.eventbus import AssistantEvent, EventBus
 
 
 class _FakeSubagentService:
@@ -155,7 +155,7 @@ def test_api_serves_dashboard_experiment_queries_and_checks(tmp_path: Path, monk
 def test_api_lifecycle_controls_readiness_and_server(tmp_path: Path, monkeypatch) -> None:
     """Starting and closing the service controls Uvicorn and readiness."""
     service, event_bus = _api_service(tmp_path, monkeypatch)
-    monkeypatch.setattr("inventory_lab_assistant.api.service.uvicorn.Server", _FakeServer)
+    monkeypatch.setattr("inventory_agent.api.service.uvicorn.Server", _FakeServer)
 
     async def run() -> None:
         await service.start()

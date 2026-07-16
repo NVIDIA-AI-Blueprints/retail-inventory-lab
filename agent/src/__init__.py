@@ -1,14 +1,14 @@
-"""Agent package for Inventory Lab Assistant."""
+"""Agent package for Inventory Agent."""
 
 from __future__ import annotations
 
 from importlib.metadata import PackageNotFoundError, version
 
-_DISTRIBUTION_NAME = "inventory-lab-assistant"
+_DISTRIBUTION_NAME = "inventory-agent"
 
 
 def package_version() -> str:
-    """Return the installed Inventory Lab Assistant package version."""
+    """Return the installed Inventory Agent package version."""
     try:
         return version(_DISTRIBUTION_NAME)
     except PackageNotFoundError:

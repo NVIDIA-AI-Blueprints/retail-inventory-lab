@@ -2,7 +2,7 @@
 
 ## Goal
 
-Require explicit, per-command user approval before Inventory Lab Assistant runs
+Require explicit, per-command user approval before Inventory Agent runs
 shell commands that invoke remote access, remote transfer, cluster allocation,
 or scheduler execution tools. Commands that do not match the protected policy
 should continue without an approval prompt.
@@ -46,7 +46,7 @@ cluster execution mechanisms are supported.
 
 ### 1. Add a focused shell-approval policy module
 
-Create a narrowly owned module under `agent/src/assistant/` for the protected
+Create a narrowly owned module under `agent/src/agent/` for the protected
 command names and predicate used by HITL middleware.
 
 - Inspect the `execute` tool call's `command` argument without executing or
@@ -101,7 +101,7 @@ repository.
 
 ### 4. Define non-interactive behavior
 
-`inventory-lab-assistant exec` and automated LangGraph invocations have no
+`inventory-agent exec` and automated LangGraph invocations have no
 interactive ACP client to answer a permission request.
 
 - Detect a pending protected-command interrupt and exit cleanly without
@@ -153,7 +153,7 @@ Add focused tests for:
   reject choices;
 - separate protected calls in one session each requesting approval;
 - ordinary commands remaining uninterrupted;
-- `inventory-lab-assistant exec` returning a clear nonzero blocked result
+- `inventory-agent exec` returning a clear nonzero blocked result
   instead of hanging;
 - persisted interrupts surviving thread reload and resuming only after an
   explicit decision.

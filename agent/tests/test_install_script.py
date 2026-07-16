@@ -24,7 +24,7 @@ def _base_env(tmp_path: Path) -> tuple[Path, dict[str, str], Path]:
     env.update(
         {
             "HOME": str(home_dir),
-            "INVENTORY_LAB_ASSISTANT_PACKAGE": "inventory-lab-assistant==1.2.3",
+            "INVENTORY_AGENT_PACKAGE": "inventory-agent==1.2.3",
             "PATH": f"{bin_dir}:/usr/bin:/bin",
             "TOOL_BIN": str(bin_dir),
             "UV_CALLS": str(uv_calls),
@@ -67,15 +67,15 @@ def test_installs_tool_and_warns_when_compose_is_unavailable(tmp_path: Path) -> 
     )
 
     assert result.returncode == 0, result.stderr
-    assert "tool install --force inventory-lab-assistant==1.2.3" in uv_calls.read_text(encoding="utf-8")
+    assert "tool install --force inventory-agent==1.2.3" in uv_calls.read_text(encoding="utf-8")
     assert "WARNING: Docker Compose was not detected; it is required to enable AI-Q" in result.stderr
-    assert "next: inventory-lab-assistant edit config" in result.stdout
+    assert "next: inventory-agent edit config" in result.stdout
 
 
 def test_defaults_to_the_github_agent_package(tmp_path: Path) -> None:
     """Until publication, installation targets the agent package on GitHub main."""
     bin_dir, env, uv_calls = _base_env(tmp_path)
-    env.pop("INVENTORY_LAB_ASSISTANT_PACKAGE")
+    env.pop("INVENTORY_AGENT_PACKAGE")
     _fake_uv(bin_dir / "uv")
 
     result = subprocess.run(
@@ -141,4 +141,4 @@ def test_installs_uv_when_it_is_missing(tmp_path: Path) -> None:
 
     assert result.returncode == 0, result.stderr
     assert "uv was not found; installing it" in result.stderr
-    assert "tool install --force inventory-lab-assistant==1.2.3" in uv_calls.read_text(encoding="utf-8")
+    assert "tool install --force inventory-agent==1.2.3" in uv_calls.read_text(encoding="utf-8")

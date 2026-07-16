@@ -1,11 +1,11 @@
 ---
-name: operate-inventory-lab-assistant
-description: Configure, inspect, troubleshoot, and operate the Inventory Lab Assistant harness. Use for questions about ~/.inventory-lab-assistant, config.yaml, .env, logs, user-versus-project state, AGENTS.md and skill precedence, the inventory-lab-assistant CLI, sessions, ACP Pro installation or configuration, VS Code setup or port forwarding, dashboard access or health, or scheduling one-shot runs with external cron or systemd utilities.
+name: operate-inventory-agent
+description: Configure, inspect, troubleshoot, and operate the Inventory Agent harness. Use for questions about ~/.inventory-agent, config.yaml, .env, logs, user-versus-project state, AGENTS.md and skill precedence, the inventory-agent CLI, sessions, ACP Pro installation or configuration, VS Code setup or port forwarding, dashboard access or health, or scheduling one-shot runs with external cron or systemd utilities.
 ---
 
-# Operate Inventory Lab Assistant
+# Operate Inventory Agent
 
-Operate an installed Inventory Lab Assistant without bypassing its ownership
+Operate an installed Inventory Agent without bypassing its ownership
 boundaries.
 
 ## Procedure
@@ -15,19 +15,19 @@ boundaries.
    repository tools.
 2. Find the active configuration through `AGENT_CONFIG`. The harness exports
    the selected path even when it came from the default. Do not guess that the
-   active file is `~/.inventory-lab-assistant/config.yaml`.
+   active file is `~/.inventory-agent/config.yaml`.
 3. Establish `AGENT_ROOT` and the other exported `AGENT_*` paths from the
-   process environment. The default root is `~/.inventory-lab-assistant`.
+   process environment. The default root is `~/.inventory-agent`.
 4. Read `references/configuration-and-scope.md` before changing configuration,
    persistent guidance, skills, secrets, or state paths.
 5. Read `references/cli-and-operations.md` before running the CLI, inspecting
    logs or health, managing sessions, or creating an external schedule.
-6. Use `inventory-lab-assistant --help` and subcommand help as the live source
+6. Use `inventory-agent --help` and subcommand help as the live source
    of truth when installed behavior differs from this skill.
 
 ## Safety and Ownership
 
-- Never read, write, replace, print, or request secret values. The assistant may
+- Never read, write, replace, print, or request secret values. Inventory Agent may
   add empty placeholders and comments to its configured `.env`, then give the
   user a clickable link and name the variables they must populate.
 - Never edit `checkpoints.db`, `experiments/cache.db`, or
@@ -45,7 +45,7 @@ boundaries.
 
 ## Scheduling Boundary
 
-Inventory Lab Assistant has no built-in cron or scheduler. For unattended work,
+Inventory Agent has no built-in cron or scheduler. For unattended work,
 configure an external scheduler such as `crontab`, a systemd timer, Kubernetes
 CronJob, or an equivalent platform service to run
-`inventory-lab-assistant exec`. Do not invent an internal scheduling command.
+`inventory-agent exec`. Do not invent an internal scheduling command.

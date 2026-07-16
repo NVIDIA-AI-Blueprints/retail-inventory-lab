@@ -1,4 +1,4 @@
-"""Build the Inventory Lab Assistant DeepAgents manager."""
+"""Build the Inventory Agent DeepAgents manager."""
 
 from __future__ import annotations
 
@@ -142,5 +142,5 @@ def build_agent_graph(
         system_prompt=_system_prompt(cwd),
         subagents=[],
         checkpointer=checkpointer,
-        name="inventory_lab_assistant",
+        name="inventory_agent",
     )

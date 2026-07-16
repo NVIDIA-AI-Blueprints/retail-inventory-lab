@@ -9,8 +9,8 @@ import re
 import pytest
 
 from eventbus_test_utils import wait_for_callbacks
-from inventory_lab_assistant.utilities import nested_get
-from inventory_lab_assistant.utilities.eventbus import AssistantEvent, AssistantService, EventBus, EventDomains
+from inventory_agent.utilities import nested_get
+from inventory_agent.utilities.eventbus import AssistantEvent, AssistantService, EventBus, EventDomains
 
 
 class _ExperimentNew(AssistantEvent):
@@ -95,7 +95,7 @@ def test_event_bus_logs_every_published_topic(caplog: pytest.LogCaptureFixture) 
     """EventBus logs event topics without serializing their payloads."""
     event = _ExperimentNew(payload={"prompt": "do not log this"})
 
-    with caplog.at_level(logging.INFO, logger="inventory_lab_assistant.utilities.eventbus"):
+    with caplog.at_level(logging.INFO, logger="inventory_agent.utilities.eventbus"):
         EventBus().publish(event)
 
     assert "Published event experiments.new" in caplog.text
@@ -237,7 +237,7 @@ def test_event_bus_logs_listener_failures(caplog: pytest.LogCaptureFixture) -> N
         bus.publish(_ExperimentComplete())
         await asyncio.gather(*tuple(bus._tasks), return_exceptions=True)
 
-    with caplog.at_level(logging.ERROR, logger="inventory_lab_assistant.utilities.eventbus"):
+    with caplog.at_level(logging.ERROR, logger="inventory_agent.utilities.eventbus"):
         asyncio.run(run_bus())
 
     assert "Event listener failed for topic experiments.complete" in caplog.text

@@ -1,4 +1,4 @@
-"""Subagent backend abstractions for Inventory Lab Assistant."""
+"""Subagent backend abstractions for Inventory Agent."""
 
 from .backends import (
     ACPSubagentBackend,

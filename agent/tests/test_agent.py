@@ -11,11 +11,11 @@ from langchain.agents.middleware import (
 )
 from langchain_core.language_models.fake_chat_models import FakeChatModel
 
-from inventory_lab_assistant.api import APIMiddleware
-from inventory_lab_assistant.assistant import agent
-from inventory_lab_assistant.assistant.middleware import DateTimeMiddleware, EmptyModelResponseRetryMiddleware
-from inventory_lab_assistant.config import CONFIG_FILE, APIConfig
-from inventory_lab_assistant.subagents import SubagentMiddleware
+from inventory_agent.agent import agent
+from inventory_agent.agent.middleware import DateTimeMiddleware, EmptyModelResponseRetryMiddleware
+from inventory_agent.api import APIMiddleware
+from inventory_agent.config import CONFIG_FILE, APIConfig
+from inventory_agent.subagents import SubagentMiddleware
 
 
 def test_build_agent_graph_wires_deep_agent(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -65,8 +65,8 @@ def test_build_agent_graph_wires_deep_agent(monkeypatch: pytest.MonkeyPatch) -> 
     assert tool_limit_middleware.thread_limit == runtime_config.agent.tool_call_limit.thread
     assert tool_limit_middleware.run_limit == runtime_config.agent.tool_call_limit.run
     assert captured["subagents"] == []
-    assert captured["name"] == "inventory_lab_assistant"
-    assert "Inventory Lab Assistant manager" in captured["system_prompt"]
+    assert captured["name"] == "inventory_agent"
+    assert "Inventory Agent manager" in captured["system_prompt"]
     assert "Never call an AI-Q HTTP API" in captured["system_prompt"]
     assert "Route all technical failure investigation" in captured["system_prompt"]
     assert "run diagnostics to determine root cause" in captured["system_prompt"]

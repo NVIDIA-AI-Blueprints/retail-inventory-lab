@@ -1,4 +1,4 @@
-# Scheduling Inventory Lab Assistant Runs
+# Scheduling Inventory Agent Runs
 
 Use the one-shot `exec` frontend for unattended agent runs. The command starts
 the application, runs one prompt, prints the final response, and closes its
@@ -10,7 +10,7 @@ Run the command manually before scheduling it:
 cd /srv/retail-inventory-lab
 /home/alice/.local/bin/uv run \
   --project /srv/retail-inventory-lab/agent \
-  inventory-lab-assistant exec \
+  inventory-agent exec \
   "Review inventory experiments and report anything requiring attention."
 ```
 
@@ -26,8 +26,8 @@ repository or worktree the agent should inspect and modify. Prefer
 `--project` selects the Python project without changing the working directory.
 
 The CLI loads assistant configuration from
-`~/.inventory-lab-assistant/config.yaml` and secrets from
-`~/.inventory-lab-assistant/.env` by default. Set `AGENT_ROOT`, `AGENT_CONFIG`,
+`~/.inventory-agent/config.yaml` and secrets from
+`~/.inventory-agent/.env` by default. Set `AGENT_ROOT`, `AGENT_CONFIG`,
 or `AGENT_ENV_FILE` explicitly when the scheduler runs under a different user
 or should use isolated state.
 
@@ -35,7 +35,7 @@ Omitting `--thread-id` creates a new conversation. To continue one scheduled
 conversation across runs, supply a stable identifier:
 
 ```bash
-inventory-lab-assistant exec \
+inventory-agent exec \
   --thread-id daily-inventory-review \
   "Continue the daily inventory review."
 ```
@@ -57,21 +57,21 @@ SHELL=/bin/sh
 HOME=/home/alice
 PATH=/home/alice/.local/bin:/usr/local/bin:/usr/bin:/bin
 
-0 6 * * * cd /srv/retail-inventory-lab && /home/alice/.local/bin/uv run --project /srv/retail-inventory-lab/agent inventory-lab-assistant exec "Review inventory experiments and report anything requiring attention." >> /home/alice/.inventory-lab-assistant/scheduled-runs.log 2>&1
+0 6 * * * cd /srv/retail-inventory-lab && /home/alice/.local/bin/uv run --project /srv/retail-inventory-lab/agent inventory-agent exec "Review inventory experiments and report anything requiring attention." >> /home/alice/.inventory-agent/scheduled-runs.log 2>&1
 ```
 
 Cron can start a second run while the first is still active. On Linux, use
 `flock` when overlapping runs are undesirable:
 
 ```cron
-0 6 * * * /usr/bin/flock -n /home/alice/.inventory-lab-assistant/daily-review.lock /bin/sh -c 'cd /srv/retail-inventory-lab && exec /home/alice/.local/bin/uv run --project /srv/retail-inventory-lab/agent inventory-lab-assistant exec "Review inventory experiments and report anything requiring attention."' >> /home/alice/.inventory-lab-assistant/scheduled-runs.log 2>&1
+0 6 * * * /usr/bin/flock -n /home/alice/.inventory-agent/daily-review.lock /bin/sh -c 'cd /srv/retail-inventory-lab && exec /home/alice/.local/bin/uv run --project /srv/retail-inventory-lab/agent inventory-agent exec "Review inventory experiments and report anything requiring attention."' >> /home/alice/.inventory-agent/scheduled-runs.log 2>&1
 ```
 
 Verify the installed entry and inspect its output:
 
 ```bash
 crontab -l
-tail -f ~/.inventory-lab-assistant/scheduled-runs.log
+tail -f ~/.inventory-agent/scheduled-runs.log
 ```
 
 ## systemd Timers
@@ -84,7 +84,7 @@ Create `~/.config/systemd/user/inventory-lab-daily.service`:
 
 ```ini
 [Unit]
-Description=Run the daily Inventory Lab Assistant review
+Description=Run the daily Inventory Agent review
 Wants=network-online.target
 After=network-online.target
 
@@ -92,8 +92,8 @@ After=network-online.target
 Type=oneshot
 WorkingDirectory=/srv/retail-inventory-lab
 Environment=HOME=/home/alice
-Environment=AGENT_ROOT=/home/alice/.inventory-lab-assistant
-ExecStart=/home/alice/.local/bin/uv run --project /srv/retail-inventory-lab/agent inventory-lab-assistant exec Review inventory experiments and report anything requiring attention.
+Environment=AGENT_ROOT=/home/alice/.inventory-agent
+ExecStart=/home/alice/.local/bin/uv run --project /srv/retail-inventory-lab/agent inventory-agent exec Review inventory experiments and report anything requiring attention.
 TimeoutStartSec=infinity
 ```
 
@@ -101,7 +101,7 @@ Create `~/.config/systemd/user/inventory-lab-daily.timer`:
 
 ```ini
 [Unit]
-Description=Schedule the daily Inventory Lab Assistant review
+Description=Schedule the daily Inventory Agent review
 
 [Timer]
 OnCalendar=*-*-* 06:00:00

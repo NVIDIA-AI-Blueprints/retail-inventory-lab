@@ -8,8 +8,8 @@ from urllib.error import URLError
 
 import pytest
 
-from inventory_lab_assistant import config
-from inventory_lab_assistant.cli import doctor, status
+from inventory_agent import config
+from inventory_agent.cli import doctor, status
 
 
 class _FakeResponse:

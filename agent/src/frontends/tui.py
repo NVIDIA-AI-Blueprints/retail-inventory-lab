@@ -1,4 +1,4 @@
-"""Interactive terminal chat client for Inventory Lab Assistant."""
+"""Interactive terminal chat client for Inventory Agent."""
 
 from __future__ import annotations
 
@@ -201,9 +201,9 @@ async def run_chat(thread_id: str | None = None) -> None:
     env = dict(os.environ)
     env["AGENT_ROOT"] = str(config.AGENT_ROOT)
     env[config.IGNORE_SIGINT_ENV_VAR] = "1"
-    acp_args = ["-m", "inventory_lab_assistant.cli", "acp"]
+    acp_args = ["-m", "inventory_agent.cli", "acp"]
 
-    console.print(Panel("Type /exit or /quit to leave.", title="Inventory Lab Assistant"))
+    console.print(Panel("Type /exit or /quit to leave.", title="Inventory Agent"))
     async with spawn_agent_process(
         client,
         sys.executable,
@@ -221,7 +221,7 @@ async def run_chat(thread_id: str | None = None) -> None:
             await conn.initialize(
                 protocol_version=PROTOCOL_VERSION,
                 client_capabilities=ClientCapabilities(),
-                client_info=Implementation(name="inventory-lab-assistant-chat", version=package_version()),
+                client_info=Implementation(name="inventory-agent-chat", version=package_version()),
             )
             cwd = str(Path.cwd())
             if thread_id is None:

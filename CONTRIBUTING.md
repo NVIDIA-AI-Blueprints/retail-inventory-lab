@@ -2,7 +2,7 @@
 
 Inventory Lab is a `uv` workspace with two primary projects:
 
-- `agent/` contains Inventory Lab Assistant and its frontends, services,
+- `agent/` contains Inventory Agent and its frontends, services,
   subagent orchestration, and bundled skills.
 - `inventory-lab/` contains the simulator, Gymnasium and TorchRL adapters,
   evaluation utilities, training support, examples, and configuration.
@@ -40,7 +40,7 @@ Use focused tests while iterating, then run the package-level checks relevant to
 the final change. GPU, multi-GPU, performance, and live-service tests require
 matching hardware or services and may be expensive.
 
-## Validate Inventory Lab Assistant
+## Validate Inventory Agent
 
 Run:
 

@@ -1,4 +1,4 @@
-"""LangGraph Agent Server frontend for Inventory Lab Assistant."""
+"""LangGraph Agent Server frontend for Inventory Agent."""
 
 from __future__ import annotations
 
@@ -9,8 +9,8 @@ from dotenv import load_dotenv
 from langsmith import tracing_context
 
 from .. import config
-from ..assistant import AgentGraph
-from ..assistant.prompts import subagent_finished_prompt
+from ..agent import AgentGraph
+from ..agent.prompts import subagent_finished_prompt
 from ..core import Application
 from ..logging import configure_logging
 from ..subagents.events import JobEnd

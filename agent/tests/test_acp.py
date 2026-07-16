@@ -10,10 +10,10 @@ from typing import Any
 from acp.schema import AgentCapabilities, InitializeResponse
 
 from eventbus_test_utils import wait_for_callbacks
-from inventory_lab_assistant.frontends import acp
-from inventory_lab_assistant.subagents.events import JobEnd, JobScheduled, JobStart, JobStop
-from inventory_lab_assistant.subagents.models import SubagentJob, SubagentJobStatus
-from inventory_lab_assistant.utilities.eventbus import EventBus
+from inventory_agent.frontends import acp
+from inventory_agent.subagents.events import JobEnd, JobScheduled, JobStart, JobStop
+from inventory_agent.subagents.models import SubagentJob, SubagentJobStatus
+from inventory_agent.utilities.eventbus import EventBus
 
 
 @dataclass(frozen=True)
@@ -134,8 +134,8 @@ def test_thread_agent_server_initializes_with_agent_info(monkeypatch) -> None:
     response = asyncio.run(server.initialize(protocol_version=1))
 
     assert response.agent_info is not None
-    assert response.agent_info.name == "inventory-lab-assistant"
-    assert response.agent_info.title == "Inventory Lab Assistant"
+    assert response.agent_info.name == "inventory-agent"
+    assert response.agent_info.title == "Inventory Agent"
     assert response.agent_info.version == "1.2.3"
 
 

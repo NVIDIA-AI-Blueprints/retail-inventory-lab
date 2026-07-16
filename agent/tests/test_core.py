@@ -7,8 +7,8 @@ from pathlib import Path
 
 import pytest
 
-from inventory_lab_assistant import core
-from inventory_lab_assistant.utilities.eventbus import AssistantEvent, EventBus
+from inventory_agent import core
+from inventory_agent.utilities.eventbus import AssistantEvent, EventBus
 
 
 class _FakeSubagentService:

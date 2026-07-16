@@ -1,4 +1,4 @@
-"""Inventory Lab Assistant graph and persistence internals."""
+"""Inventory Agent graph and persistence internals."""
 
 from .agent import AgentGraph, build_agent_graph
 from .checkpointer import (

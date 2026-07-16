@@ -1,4 +1,4 @@
-"""Top-level runtime command routing for Inventory Lab Assistant."""
+"""Top-level runtime command routing for Inventory Agent."""
 
 from __future__ import annotations
 
@@ -17,10 +17,10 @@ from .status import status_command
 
 
 @click.group(context_settings={"help_option_names": ["-h", "--help"]}, invoke_without_command=True)
-@click.version_option(package_version(), prog_name="inventory-lab-assistant")
+@click.version_option(package_version(), prog_name="inventory-agent")
 @click.pass_context
 def main(ctx: click.Context) -> None:
-    """Run and operate Inventory Lab Assistant."""
+    """Run and operate Inventory Agent."""
     state = ctx.ensure_object(CliContext)
     if ctx.invoked_subcommand is None:
         state.prepare_runtime(ctx)

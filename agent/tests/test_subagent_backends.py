@@ -8,14 +8,14 @@ from types import SimpleNamespace
 import pytest
 from acp.exceptions import RequestError
 
-import inventory_lab_assistant.subagents.backends.acp as acp_backend_module
-from inventory_lab_assistant.config import (
+import inventory_agent.subagents.backends.acp as acp_backend_module
+from inventory_agent.config import (
     ACPSubagentConfig,
     AIQSubagentConfig,
     ClaudeCodeSubagentConfig,
     CodexSubagentConfig,
 )
-from inventory_lab_assistant.subagents import (
+from inventory_agent.subagents import (
     ACPSubagentBackend,
     AIQSubagentBackend,
     SubagentJob,

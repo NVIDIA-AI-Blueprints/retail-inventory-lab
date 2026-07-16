@@ -73,7 +73,7 @@ def _render_doctor_report(report: DoctorReport) -> None:
     warnings = [check for check in report.checks if check.severity == "warning"]
     passed = sum(check.severity == "ok" for check in report.checks)
 
-    click.secho(f"Inventory Lab Assistant {report.version}", bold=True)
+    click.secho(f"Inventory Agent {report.version}", bold=True)
     if errors:
         click.secho(f"✗ Not ready — {_count(len(errors), 'error')}", fg="red", bold=True)
     elif warnings:
@@ -171,7 +171,7 @@ def _build_doctor_report() -> DoctorReport:
 
     return DoctorReport(
         version=package_version(),
-        executable=shutil.which("inventory-lab-assistant") or str(Path(sys.argv[0]).resolve()),
+        executable=shutil.which("inventory-agent") or str(Path(sys.argv[0]).resolve()),
         cwd=str(Path.cwd().resolve()),
         repository_root=str(config.REPO_ROOT),
         repository_key=config.REPO_KEY,

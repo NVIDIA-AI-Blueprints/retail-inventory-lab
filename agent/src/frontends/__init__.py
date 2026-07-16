@@ -1,1 +1,1 @@
-"""Frontend entry points for Inventory Lab Assistant."""
+"""Frontend entry points for Inventory Agent."""

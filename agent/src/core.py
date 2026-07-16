@@ -10,8 +10,8 @@ from types import TracebackType
 from typing import TYPE_CHECKING
 
 from . import config
+from .agent import AgentGraph, build_agent_graph, build_checkpointer
 from .api import APIService
-from .assistant import AgentGraph, build_agent_graph, build_checkpointer
 from .experiments import ExperimentService
 from .frontends.acp import serve_acp
 from .frontends.oneshot import execute_prompt

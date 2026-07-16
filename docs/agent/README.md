@@ -1,7 +1,8 @@
-# Inventory Lab Assistant Documentation
+# Inventory Agent Documentation
 
-- [Install and use Inventory Lab Assistant](getting-started.md) - installation,
-  first-run configuration, CLI commands, VS Code, the Dashboard, and AI-Q.
+- [Install and use Inventory Agent](getting-started.md) - installation,
+  first-run configuration, CLI commands, VS Code, the Dashboard, and
+  [AIQ](https://build.nvidia.com/nvidia/aiq).
 - [Configuration](configuration.md) - schema, paths, environment variables,
   logging, and repository scope.
 - [Architecture](architecture.md) - frontends, manager loop, services,

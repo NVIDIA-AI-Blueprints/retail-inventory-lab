@@ -2,18 +2,18 @@
 
 Guidance for coding agents working in `agent/`.
 
-The `agent` package implements Inventory Lab Assistant, the agent system that
+The `agent` package implements Inventory Agent, the agent system that
 coordinates experiment planning, research, development, evaluation, reporting,
 and self-improvement for `inventory-lab`.
 
 ## Architecture
 
-Use **Inventory Lab Assistant** for the overall agent system and user-facing
+Use **Inventory Agent** for the overall agent system and user-facing
 product. Use **manager agent** for the central DeepAgents loop that coordinates
 experiment work. Use **developer subagent** or **coding agent developer** for
 external ACP-compatible coding agents.
 
-Inventory Lab Assistant is organized around frontends, a manager agent loop,
+Inventory Agent is organized around frontends, a manager agent loop,
 services, registries, and external subagents:
 
 - Frontends include ACP, TUI, one-shot execution, and LangGraph Agent Server.
@@ -59,7 +59,7 @@ delegation to AIQ servers behind that durable service boundary.
 
 ## Code Layout
 
-- `src/assistant/`: manager agent construction, prompts, memory, and graph
+- `src/agent/`: manager agent construction, prompts, memory, and graph
   wiring.
 - `src/api/`: API service, HTTP endpoints, event stream, and static Dashboard.
 - `src/cli/`: Click command routing, initialization, diagnostics, and live
@@ -96,7 +96,7 @@ Use `uv` from the repository root:
 
 ```bash
 uv sync --directory agent --extra dev
-uv run --directory agent python -c "import inventory_lab_assistant"
+uv run --directory agent python -c "import inventory_agent"
 ```
 
 Run checks before finishing assistant code changes:

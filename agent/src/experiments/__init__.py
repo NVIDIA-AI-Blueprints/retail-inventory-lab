@@ -1,4 +1,4 @@
-"""Experiment service package for Inventory Lab Assistant."""
+"""Experiment service package for Inventory Agent."""
 
 from .events import ExperimentCreated, ExperimentResultsChanged, ExperimentStatusChanged, Stop
 from .middleware import ExperimentMiddleware

@@ -7,7 +7,7 @@ import asyncio
 from langchain.agents.middleware import ModelRequest, ModelResponse
 from langchain_core.messages import AIMessage
 
-from inventory_lab_assistant.assistant.middleware import (
+from inventory_agent.agent.middleware import (
     EMPTY_MODEL_RESULT,
     EmptyModelResponseRetryMiddleware,
 )

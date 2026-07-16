@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import asyncio
 
-from inventory_lab_assistant.frontends import langgraph
+from inventory_agent.frontends import langgraph
 
 
 def test_build_graph_configures_file_logging(monkeypatch) -> None:
