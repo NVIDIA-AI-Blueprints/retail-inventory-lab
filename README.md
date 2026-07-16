@@ -1,27 +1,11 @@
-# NVIDIA AI Blueprint: Retail Inventory Lab
+# ![NVIDIA logo](docs/assets/nvidia-logo.png) NVIDIA AI Blueprint: Retail Inventory Lab
+
+<img src="docs/assets/readme-hero-origami-atomic.png" alt="A coordinated team of AI agents optimizing a supply chain through a digital twin" width="100%">
 
 <p align="center">
-  <img src="docs/assets/readme-hero-origami-atomic.png" alt="A coordinated team of AI agents optimizing a supply chain through a digital twin" width="100%">
 
-  Teams of specialist AI agents discovering better models for smarter inventory decisions.
+  **Teams of specialist AI agents discovering better models for smarter inventory decisions.**
 
-  **Get Started**
-
-   ```bash
-   # Install
-   curl -LsSf https://raw.githubusercontent.com/NVIDIA-AI-Blueprints/retail-inventory-lab/main/install.sh | bash
-   ```
-
-   ```bash
-   # Configure
-   inventory-lab-assistant edit config
-   inventory-lab-asssitant edit secrets
-   ```
-
-   ```bash
-   # Launch
-   inventory-lab-assistant
-   ```
 </p>
 
 `inventory-lab` is a Python package that gives AI agents a sandbox for
@@ -38,6 +22,24 @@ environment boundary, though the maintained training examples use TorchRL. The
 package is not intended to be a full reinforcement-learning framework; it is an
 agent-friendly entry point into the simulator, environment boundary, and
 evaluator, while examples show copyable policy-discovery workflows.
+
+## Get Started
+
+```bash
+# Install
+curl -LsSf https://raw.githubusercontent.com/NVIDIA-AI-Blueprints/retail-inventory-lab/main/install.sh | bash
+```
+
+```bash
+# Configure
+inventory-lab-assistant edit config
+inventory-lab-assistant edit secrets
+```
+
+```bash
+# Launch
+inventory-lab-assistant
+```
 
 ### Shared Responsibility Model
 
