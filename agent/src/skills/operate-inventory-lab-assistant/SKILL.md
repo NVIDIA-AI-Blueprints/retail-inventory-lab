@@ -1,6 +1,6 @@
 ---
 name: operate-inventory-lab-assistant
-description: Configure, inspect, troubleshoot, and operate the Inventory Lab Assistant harness. Use for questions about ~/.inventory-lab-assistant, config.yaml, .env, logs, user-versus-project state, AGENTS.md and skill precedence, the inventory-lab-assistant CLI, sessions, dashboard access or health, VS Code port forwarding, or scheduling one-shot runs with external cron or systemd utilities.
+description: Configure, inspect, troubleshoot, and operate the Inventory Lab Assistant harness. Use for questions about ~/.inventory-lab-assistant, config.yaml, .env, logs, user-versus-project state, AGENTS.md and skill precedence, the inventory-lab-assistant CLI, sessions, ACP Pro installation or configuration, VS Code setup or port forwarding, dashboard access or health, or scheduling one-shot runs with external cron or systemd utilities.
 ---
 
 # Operate Inventory Lab Assistant

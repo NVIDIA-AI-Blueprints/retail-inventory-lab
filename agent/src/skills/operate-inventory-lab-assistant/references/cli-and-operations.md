@@ -67,6 +67,70 @@ starts the assistant services, including the configured HTTP API. The API exists
 only for that process's lifetime. `edit`, `doctor`, `status`, `--help`, and
 `--version` do not start application services.
 
+## VS Code and ACP Pro
+
+Use ACP Pro's extension identifier `duclvz.acp-pro`. Check whether it is
+installed before changing anything:
+
+```bash
+code --list-extensions | rg -i '^duclvz\.acp-pro$'
+```
+
+When the user asks to install it and `code` targets the intended VS Code
+environment, run:
+
+```bash
+code --install-extension duclvz.acp-pro
+```
+
+Otherwise, give the user the
+[ACP Pro Marketplace page](https://marketplace.visualstudio.com/items?itemName=duclvz.acp-pro)
+and tell them to install it from the Extensions view. In SSH, Dev Container, or
+Codespaces windows, ensure ACP Pro and `inventory-lab-assistant` operate in the
+same remote environment.
+
+Have the user configure and verify the assistant in a VS Code integrated
+terminal before opening an ACP session:
+
+```bash
+inventory-lab-assistant edit config
+inventory-lab-assistant edit secrets
+inventory-lab-assistant doctor
+```
+
+The editor commands are interactive. Never ask the user to provide secret
+values in chat and never put model credentials in VS Code settings.
+
+Tell the user to merge this entry into **Preferences: Open User Settings
+(JSON)** without replacing unrelated settings:
+
+```json
+{
+  "acpPro.agents": {
+    "Inventory Lab Assistant": {
+      "command": "inventory-lab-assistant",
+      "args": ["acp"]
+    }
+  },
+  "acpPro.defaultAgent": "Inventory Lab Assistant"
+}
+```
+
+If ACP Pro cannot resolve the executable, obtain its absolute path with
+`command -v inventory-lab-assistant` in the environment where the extension
+host runs and use that path as `command`. Do not assume an integrated shell and
+the extension host have identical `PATH` values.
+
+The assistant uses its default configuration and secret paths without an
+`env` block. For an explicitly selected nondefault installation, add only
+absolute, nonsecret path variables such as `AGENT_CONFIG`, `AGENT_ENV_FILE`, or
+`AGENT_ROOT` under the ACP Pro agent's `env`. Never copy secret values there.
+
+After saving settings, tell the user to run **ACP Pro: New Tab**, select
+**Inventory Lab Assistant**, and choose the intended repository root as the
+tab's working directory. ACP Pro launches `inventory-lab-assistant acp`; do not
+tell the user to start a separate interactive assistant process first.
+
 ## Dashboard and Health
 
 Find the active YAML through `AGENT_CONFIG` and read its `api.host` and

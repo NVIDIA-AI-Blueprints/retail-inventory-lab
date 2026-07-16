@@ -7,32 +7,15 @@ The checked-in `.acpxrc.json` points acpx at:
 uv run --directory agent inventory-lab-assistant acp
 ```
 
-## Configure The Assistant
+## Prepare The Assistant
 
-Create the assistant config:
-
-```bash
-mkdir -p ~/.inventory-lab-assistant
-cat > ~/.inventory-lab-assistant/config.yaml <<'YAML'
-model:
-  url: "https://api.openai.com/v1"
-  name: "gpt-5"
-  api_key_var: "OPENAI_API_KEY"
-agent: {}
-subagents:
-  developer:
-    type: codex
-  researcher:
-    type: disabled
-YAML
-```
-
-Add secrets to the environment file loaded by the CLI:
+Complete the [installation and first-run setup](getting-started.md), then verify
+the assistant before connecting an ACP client:
 
 ```bash
-cat > ~/.inventory-lab-assistant/.env <<'ENV'
-OPENAI_API_KEY=...
-ENV
+inventory-lab-assistant edit config
+inventory-lab-assistant edit secrets
+inventory-lab-assistant doctor
 ```
 
 ## Run Through acpx
@@ -44,8 +27,8 @@ uv sync --directory agent
 acpx inventory-lab-assistant "Reply with exactly: inventory-lab assistant ready"
 ```
 
-Because `.acpxrc.json` sets `inventory-lab-assistant` as the default agent, these are
-also equivalent from this repository:
+Because `.acpxrc.json` sets `inventory-lab-assistant` as the default agent,
+these are also equivalent from this repository:
 
 ```bash
 acpx "Summarize the simulator boundaries in this repository."

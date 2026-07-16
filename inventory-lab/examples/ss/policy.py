@@ -163,7 +163,7 @@ def _compute_inventory_position(
 
     IP[b, n, k] = I[b, n, k] + sum_{e in E_in(n)} sum_{tau} P[b, e, k, tau]
 
-    Equation (IP) from docs/math_appendix.md A.2.
+    Equation (IP) from docs/lab/math_appendix.md A.2.
     """
     B, N, K = state.inventory.shape
 
