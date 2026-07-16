@@ -1,4 +1,28 @@
-<h2><img align="center" src="https://github.com/user-attachments/assets/cbe0d62f-c856-4e0b-b3ee-6184b7c4d96f">NVIDIA AI Blueprint: Retail Inventory Lab</h2>
+# NVIDIA AI Blueprint: Retail Inventory Lab
+
+<p align="center">
+  <img src="docs/assets/readme-hero-origami-atomic.png" alt="A coordinated team of AI agents optimizing a supply chain through a digital twin" width="100%">
+
+  Teams of specialist AI agents discovering better models for smarter inventory decisions.
+
+  **Get Started**
+
+   ```bash
+   # Install
+   curl -LsSf https://raw.githubusercontent.com/NVIDIA-AI-Blueprints/retail-inventory-lab/main/install.sh | bash
+   ```
+
+   ```bash
+   # Configure
+   inventory-lab-assistant edit config
+   inventory-lab-asssitant edit secrets
+   ```
+
+   ```bash
+   # Launch
+   inventory-lab-assistant
+   ```
+</p>
 
 `inventory-lab` is a Python package that gives AI agents a sandbox for
 discovering inventory-control algorithms. Agents bring or generate a
