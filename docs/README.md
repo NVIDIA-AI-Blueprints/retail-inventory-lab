@@ -5,42 +5,26 @@ generate a supply-chain topology, Inventory Lab compiles it into a Network Graph
 and simulator, TorchRL supplies the training framework, and policies are
 evaluated against simulator-owned costs, rewards, and KPIs.
 
-Start with the top-level [`README.md`](../README.md) for installation and the
-shared responsibility model.
+Start with the top-level [`README.md`](../README.md) for the project overview
+and shared responsibility model.
 
-## Configuration
+## Inventory Lab
 
-- [`config_schema.md`](config_schema.md) - experiment YAML and sub-config
-  contracts for scenarios, simulator scale, training, evaluation, and tracking.
+- [Lab documentation](lab/README.md) - installation, direct environment use,
+  networks, scenarios, configuration, and simulator semantics.
 
-## Simulator Contract
+## Inventory Lab Assistant
 
-- [`math_appendix.md`](math_appendix.md) - formal MDP, simulator state/action
-  semantics, transition order, cost equations, rewards, constraints, and tensor
-  shapes.
+- [Assistant documentation](agent/README.md) - installation, CLI usage, VS Code,
+  configuration, architecture, experiment lifecycle, ACPx, and scheduling.
 
-## Policy Discovery And Training
+## Policy Discovery
 
-- [`inventory_lab_assistant_architecture.md`](inventory_lab_assistant_architecture.md) -
-  system architecture for Inventory Lab Assistant frontends, manager loop,
-  services, registries, and external subagents.
-- [`agent_experiment_process.md`](agent_experiment_process.md) - lifecycle,
-  state transitions, jobs, artifacts, and report expectations for agent-run
-  experiments.
-- [`inventory_lab_assistant_architecture.md`](inventory_lab_assistant_architecture.md) -
-  system architecture, including durable project and user-level assistant
-  guidance.
 - [Inventory policy development skill](../agent/src/skills/inventory-policy-development/SKILL.md) -
   agent-facing policy design, training, portability, validation, and comparison
   standards.
-- [`agent_acpx.md`](agent_acpx.md) - running Inventory Lab Assistant through
-  acpx and the Agent Client Protocol.
-- [`agent_vscode.md`](agent_vscode.md) - running and debugging the built-in
-  Inventory Lab Assistant from VS Code.
-- [`scheduling_agent_runs.md`](scheduling_agent_runs.md) - scheduling one-shot
-  assistant prompts with cron or systemd timers.
 
 ## Testing
 
-- [`../tests/README.md`](../tests/README.md) - test tiers, acceptance groups,
+- [`../inventory-lab/tests/README.md`](../inventory-lab/tests/README.md) - test tiers, acceptance groups,
   simulator invariants, and closeout guidance for agents changing behavior.

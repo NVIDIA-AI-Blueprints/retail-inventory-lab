@@ -42,7 +42,7 @@ skills under `src/skills/`. Treat persistent skills as reusable agent knowledge
 that can be created, refined, and reused across future tasks.
 
 For the detailed target architecture, read
-`../docs/inventory_lab_assistant_architecture.md`.
+`../docs/agent/architecture.md`.
 
 ## Subagent Delegation
 

@@ -1,6 +1,6 @@
 """Tests for the transition kernel.
 
-Tests cover the 10-step transition contract from docs/math_appendix.md A.5:
+Tests cover the 10-step transition contract from docs/lab/math_appendix.md A.5:
   1. Arrivals are scatter-added to inventory via edge_dst.
   2. Available inventory = on-hand + arrivals.
   3. Actions are provided externally.

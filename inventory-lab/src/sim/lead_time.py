@@ -3,7 +3,7 @@
 GPU-side module that constructs (E, K) lead-time tensors from lead_times/*.yaml
 config and optionally samples stochastic lead times per period.
 
-Implements equation (L) from docs/math_appendix.md A.4:
+Implements equation (L) from docs/lab/math_appendix.md A.4:
 
     L_{e,k,t} = clamp(round(Normal(mu, sigma)), 1, L_max)   [stochastic]
     L_{e,k,t} = floor(mu)                                    [fixed]

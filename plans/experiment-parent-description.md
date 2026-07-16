@@ -124,7 +124,7 @@ the authoritative inspection surface.
 ### 4. Update documentation and fixtures
 
 - Document the field and manager workflow in
-  `docs/agent_experiment_process.md`.
+  `docs/agent/experiment-process.md`.
 - Update lineage examples to show concrete hypothesis-driven descriptions.
 - Add descriptions to representative Dashboard fixture branches, including a
   small model change, an architecture change, a training change, and a strong

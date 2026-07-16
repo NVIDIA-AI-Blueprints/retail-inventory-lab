@@ -2,7 +2,7 @@
 
 GPU-side stochastic sampler for exogenous retail demand.
 
-Implements equation (D) from docs/math_appendix.md A.4:
+Implements equation (D) from docs/lab/math_appendix.md A.4:
 
     D_{n,k,t} = max(0, round(Normal(mu, sigma)))
 

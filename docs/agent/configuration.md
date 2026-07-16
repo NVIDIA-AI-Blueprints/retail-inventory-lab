@@ -6,9 +6,9 @@ missing required fields are errors.
 
 ```yaml
 model:
-  url: https://api.openai.com/v1
-  name: gpt-5
-  api_key_var: OPENAI_API_KEY
+  url: https://openrouter.ai/api/v1
+  name: nvidia/nemotron-3-ultra-550b-a55b:free
+  api_key_var: OPENROUTER_API_KEY
   max_retries: 3
   empty_response_retries: 5
   timeout: 120
@@ -39,7 +39,6 @@ subagents:
   researcher_description: AIQ-backed research agent for gathering external context and producing research reports.
   developer:
     type: codex
-    model: gpt-5.4
   researcher:
     type: disabled
 ```

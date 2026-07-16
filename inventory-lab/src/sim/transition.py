@@ -1,6 +1,6 @@
 """Transition kernel for the multi-echelon inventory MDP.
 
-Implements the 10-step transition function from docs/math_appendix.md A.5 as a
+Implements the 10-step transition function from docs/lab/math_appendix.md A.5 as a
 single batched GPU function operating on (B, ...) tensors.
 
 The ten steps in order:
@@ -61,7 +61,7 @@ def step(
 ) -> Tensor | tuple[Tensor, Tensor]:
     """Execute one period of the inventory MDP transition in-place on *state*.
 
-    Implements the 10-step contract from docs/math_appendix.md A.5.
+    Implements the 10-step contract from docs/lab/math_appendix.md A.5.
     State tensors are updated in-place; the function also returns the scalar
     reward ``r_t = -total_cost_t``.
 
@@ -267,7 +267,7 @@ def step(
         # Loud, one-time-per-process warning so RL / training paths that
         # accidentally drop the CostModule do not silently optimize r=0.
         # Tests and other zero-cost callers should pass allow_zero_reward=True
-        # to opt in explicitly. See docs/math_appendix.md A.6 for the
+        # to opt in explicitly. See docs/lab/math_appendix.md A.6 for the
         # objective contract (r = -c).
         global _ZERO_REWARD_WARNED
         if not _ZERO_REWARD_WARNED:
@@ -277,7 +277,7 @@ def step(
                 "transition.step() called without a CostModule. The reward "
                 "will be zero, which is almost never what RL / training code "
                 "wants. Pass cost_module=... or allow_zero_reward=True "
-                "(see docs/math_appendix.md A.6).",
+                "(see docs/lab/math_appendix.md A.6).",
                 RuntimeWarning,
                 stacklevel=2,
             )

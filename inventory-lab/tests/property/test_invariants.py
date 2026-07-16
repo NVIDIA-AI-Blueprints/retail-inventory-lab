@@ -385,7 +385,7 @@ def fresh_graph(request):
 
 @pytest.mark.property
 class TestStorageCapRationing:
-    """X1 (docs/math_appendix.md A.7): destination storage cap is enforced.
+    """X1 (docs/lab/math_appendix.md A.7): destination storage cap is enforced.
 
     Storage caps default to ``inf`` in the compiler. These tests patch
     ``node_storage_cap`` and ``has_finite_storage_cap`` on a function-scoped
