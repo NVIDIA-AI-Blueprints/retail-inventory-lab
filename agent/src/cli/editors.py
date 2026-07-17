@@ -16,7 +16,7 @@ from dotenv.parser import parse_stream
 
 from .. import config
 
-_ERROR_HEADER_START = "# --- inventory-lab-assistant validation errors ---"
+_ERROR_HEADER_START = "# --- inventory-agent validation errors ---"
 _ERROR_HEADER_END = "# --- end validation errors ---"
 _DEFAULT_CONFIG = """\
 model:
@@ -34,7 +34,7 @@ subagents:
     type: disabled
 """
 _DEFAULT_ENV = """\
-# Add secret values yourself. Inventory Lab Assistant never writes or displays them.
+# Add secret values yourself. Inventory Agent never writes or displays them.
 OPENROUTER_API_KEY=
 """
 
@@ -77,7 +77,7 @@ def _edit_validated_file(
     success_message: str,
 ) -> None:
     """Edit a private draft until valid, then atomically replace its source."""
-    with tempfile.TemporaryDirectory(prefix="inventory-lab-assistant-editor-", dir="/tmp") as directory:
+    with tempfile.TemporaryDirectory(prefix="inventory-agent-editor-", dir="/tmp") as directory:
         draft_path = Path(directory) / draft_name
         shutil.copyfile(source_path, draft_path)
         draft_path.chmod(0o600)

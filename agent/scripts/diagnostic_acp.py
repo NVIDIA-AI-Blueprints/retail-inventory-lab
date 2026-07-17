@@ -36,7 +36,7 @@ from acp.schema import (
 )
 
 DIAGNOSTIC_LOG_ENV_VAR = "AGENT_ACP_DIAGNOSTIC_LOG"
-DIAGNOSTIC_LOG_DEFAULT = Path("/tmp/inventory-lab-assistant-acp-diagnostic.log")
+DIAGNOSTIC_LOG_DEFAULT = Path("/tmp/inventory-agent-acp-diagnostic.log")
 
 
 @runtime_checkable
@@ -88,7 +88,7 @@ class DiagnosticACPServer:
                 ),
             ),
             agent_info=Implementation(
-                name="inventory-lab-assistant-diagnostic",
+                name="inventory-agent-diagnostic",
                 title="Inventory Lab Diagnostic",
                 version="0.1.0",
             ),
@@ -290,7 +290,7 @@ class DiagnosticACPServer:
 async def serve_diagnostic_acp() -> None:
     """Run the diagnostic ACP server."""
     log_path = _diagnostic_log_path()
-    print(f"inventory-lab-assistant diagnostic ACP log: {log_path}", file=sys.stderr)
+    print(f"inventory-agent diagnostic ACP log: {log_path}", file=sys.stderr)
     await run_agent(DiagnosticACPServer(log_path=log_path))  # type: ignore[arg-type]
 
 

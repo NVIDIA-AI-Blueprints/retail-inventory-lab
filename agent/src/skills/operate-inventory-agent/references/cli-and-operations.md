@@ -5,7 +5,7 @@
 Use the installed executable:
 
 ```bash
-inventory-lab-assistant [COMMAND]
+inventory-agent [COMMAND]
 ```
 
 In a source checkout, preserve the repository as the working directory while
@@ -13,7 +13,7 @@ selecting the agent project:
 
 ```bash
 uv run --project /absolute/path/to/retail-inventory-lab/agent \
-  inventory-lab-assistant [COMMAND]
+  inventory-agent [COMMAND]
 ```
 
 Avoid `uv run --directory agent` when repository scoping matters because it
@@ -24,29 +24,29 @@ Only runtime and session commands require valid configuration.
 
 | Command | Behavior |
 | --- | --- |
-| `inventory-lab-assistant` | Open the interactive terminal chat. Use `/exit` or `/quit` to leave. |
-| `inventory-lab-assistant edit config` | Create the default configuration when missing, then edit and validate a private draft. |
-| `inventory-lab-assistant edit secrets` | Create default secret placeholders when missing, then edit and validate a private dotenv draft. |
-| `inventory-lab-assistant doctor [--json]` | Check paths, configuration, secret presence, permissions, backends, and executables without starting services. |
-| `inventory-lab-assistant status [--json]` | Query an already-running API and report health, readiness, Dashboard URL, and logs. |
-| `inventory-lab-assistant --version` | Print the installed package version. |
-| `inventory-lab-assistant acp` | Run the stdio ACP server for an ACP client such as acpx or an editor. |
-| `inventory-lab-assistant exec PROMPT...` | Run one prompt, print the final response, and exit. |
-| `inventory-lab-assistant exec --thread-id ID PROMPT...` | Continue a named checkpoint thread. |
-| `inventory-lab-assistant session list` | List checkpoint threads; `session ls` is an alias. |
-| `inventory-lab-assistant session open ID` | Open interactive chat on an existing thread. |
-| `inventory-lab-assistant session remove ID` | Delete a thread; `session rm` is an alias. |
+| `inventory-agent` | Open the interactive terminal chat. Use `/exit` or `/quit` to leave. |
+| `inventory-agent edit config` | Create the default configuration when missing, then edit and validate a private draft. |
+| `inventory-agent edit secrets` | Create default secret placeholders when missing, then edit and validate a private dotenv draft. |
+| `inventory-agent doctor [--json]` | Check paths, configuration, secret presence, permissions, backends, and executables without starting services. |
+| `inventory-agent status [--json]` | Query an already-running API and report health, readiness, Dashboard URL, and logs. |
+| `inventory-agent --version` | Print the installed package version. |
+| `inventory-agent acp` | Run the stdio ACP server for an ACP client such as acpx or an editor. |
+| `inventory-agent exec PROMPT...` | Run one prompt, print the final response, and exit. |
+| `inventory-agent exec --thread-id ID PROMPT...` | Continue a named checkpoint thread. |
+| `inventory-agent session list` | List checkpoint threads; `session ls` is an alias. |
+| `inventory-agent session open ID` | Open interactive chat on an existing thread. |
+| `inventory-agent session remove ID` | Delete a thread; `session rm` is an alias. |
 
 `exec` also accepts prompt text on standard input when no prompt arguments are
 provided:
 
 ```bash
 printf '%s\n' 'Summarize experiments needing attention.' | \
-  inventory-lab-assistant exec
+  inventory-agent exec
 ```
 
 `edit secrets` creates the default path selected by `AGENT_ENV_FILE`, or
-`~/.inventory-lab-assistant/.env`, when missing, then copies it into a private
+`~/.inventory-agent/.env`, when missing, then copies it into a private
 `/tmp` draft. It checks dotenv syntax, `KEY=VALUE` assignments, and duplicate
 keys. Failures are inserted as comment headers before the editor reopens;
 messages include key names and line numbers but never values. Empty values and
@@ -86,16 +86,16 @@ code --install-extension duclvz.acp-pro
 Otherwise, give the user the
 [ACP Pro Marketplace page](https://marketplace.visualstudio.com/items?itemName=duclvz.acp-pro)
 and tell them to install it from the Extensions view. In SSH, Dev Container, or
-Codespaces windows, ensure ACP Pro and `inventory-lab-assistant` operate in the
+Codespaces windows, ensure ACP Pro and `inventory-agent` operate in the
 same remote environment.
 
 Have the user configure and verify the assistant in a VS Code integrated
 terminal before opening an ACP session:
 
 ```bash
-inventory-lab-assistant edit config
-inventory-lab-assistant edit secrets
-inventory-lab-assistant doctor
+inventory-agent edit config
+inventory-agent edit secrets
+inventory-agent doctor
 ```
 
 The editor commands are interactive. Never ask the user to provide secret
@@ -107,17 +107,17 @@ Tell the user to merge this entry into **Preferences: Open User Settings
 ```json
 {
   "acpPro.agents": {
-    "Inventory Lab Assistant": {
-      "command": "inventory-lab-assistant",
+    "Inventory Agent": {
+      "command": "inventory-agent",
       "args": ["acp"]
     }
   },
-  "acpPro.defaultAgent": "Inventory Lab Assistant"
+  "acpPro.defaultAgent": "Inventory Agent"
 }
 ```
 
 If ACP Pro cannot resolve the executable, obtain its absolute path with
-`command -v inventory-lab-assistant` in the environment where the extension
+`command -v inventory-agent` in the environment where the extension
 host runs and use that path as `command`. Do not assume an integrated shell and
 the extension host have identical `PATH` values.
 
@@ -127,8 +127,8 @@ absolute, nonsecret path variables such as `AGENT_CONFIG`, `AGENT_ENV_FILE`, or
 `AGENT_ROOT` under the ACP Pro agent's `env`. Never copy secret values there.
 
 After saving settings, tell the user to run **ACP Pro: New Tab**, select
-**Inventory Lab Assistant**, and choose the intended repository root as the
-tab's working directory. ACP Pro launches `inventory-lab-assistant acp`; do not
+**Inventory Agent**, and choose the intended repository root as the
+tab's working directory. ACP Pro launches `inventory-agent acp`; do not
 tell the user to start a separate interactive assistant process first.
 
 ## Dashboard and Health
@@ -179,12 +179,12 @@ the VS Code or ACP client to call the extension API's `env.asExternalUri` or
 
 ## Logs
 
-The default log directory is `~/.inventory-lab-assistant/logs`:
+The default log directory is `~/.inventory-agent/logs`:
 
 ```bash
-tail -F ~/.inventory-lab-assistant/logs/assistant.log
-tail -F ~/.inventory-lab-assistant/logs/api.error.log
-tail -F ~/.inventory-lab-assistant/logs/api.access.log
+tail -F ~/.inventory-agent/logs/assistant.log
+tail -F ~/.inventory-agent/logs/api.error.log
+tail -F ~/.inventory-agent/logs/api.access.log
 ```
 
 - `assistant.log`: manager, experiment, subagent, lifecycle, and application
@@ -209,7 +209,7 @@ working directory and executable path.
 Example crontab entry:
 
 ```cron
-0 6 * * * cd /absolute/path/to/repository && /absolute/path/to/inventory-lab-assistant exec "Review inventory experiments and report anything requiring attention." >> /absolute/path/to/.inventory-lab-assistant/scheduled-runs.log 2>&1
+0 6 * * * cd /absolute/path/to/repository && /absolute/path/to/inventory-agent exec "Review inventory experiments and report anything requiring attention." >> /absolute/path/to/.inventory-agent/scheduled-runs.log 2>&1
 ```
 
 Use `flock` or an equivalent lock when overlapping runs are unsafe. Cron uses a
@@ -222,8 +222,8 @@ For systemd, create a user `Type=oneshot` service with:
 [Service]
 Type=oneshot
 WorkingDirectory=/absolute/path/to/repository
-Environment=AGENT_ROOT=/home/user/.inventory-lab-assistant
-ExecStart=/absolute/path/to/inventory-lab-assistant exec Review inventory experiments and report anything requiring attention.
+Environment=AGENT_ROOT=/home/user/.inventory-agent
+ExecStart=/absolute/path/to/inventory-agent exec Review inventory experiments and report anything requiring attention.
 ```
 
 Trigger it with a `.timer` unit. `Persistent=true` enables a catch-up activation

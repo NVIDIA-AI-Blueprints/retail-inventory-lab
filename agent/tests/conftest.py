@@ -1,4 +1,4 @@
-"""Shared test environment for the inventory-lab assistant package."""
+"""Shared test environment for the Inventory Agent package."""
 
 from __future__ import annotations
 
@@ -7,7 +7,7 @@ import shutil
 import tempfile
 from pathlib import Path
 
-_AGENT_TEST_ROOT = Path(tempfile.mkdtemp(prefix="inventory-lab-assistant-tests-"))
+_AGENT_TEST_ROOT = Path(tempfile.mkdtemp(prefix="inventory-agent-tests-"))
 _AGENT_CONFIG = _AGENT_TEST_ROOT / "config.yaml"
 _AGENT_CONFIG.write_text(
     """

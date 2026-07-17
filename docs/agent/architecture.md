@@ -1,9 +1,8 @@
-# Inventory Lab Assistant Architecture
+# Inventory Agent Architecture
 
-Inventory Lab Assistant is the agent system formerly referred to as
-`inventory-lab-agent` or the inventory-lab manager. It coordinates experiment
-planning, research, development, evaluation, reporting, and self-improvement
-through a DeepAgents-based assistant loop backed by services and registries.
+Inventory Agent coordinates experiment planning, research, development,
+evaluation, reporting, and self-improvement through a DeepAgents-based manager
+loop backed by services and registries.
 
 ```mermaid
 ---
@@ -60,7 +59,7 @@ flowchart LR
         Bus
     end
 
-    subgraph s1["Inventory Lab Assistant"]
+    subgraph s1["Inventory Agent"]
         User
         FEJunction@{ shape: junction }
         Dashboard
@@ -69,7 +68,7 @@ flowchart LR
     end
 
     subgraph subagents["External Sub-Agents"]
-        Researchers@{ shape: procs, label: "Deep Researchers<br>- AIQ" }
+        Researchers@{ shape: procs, label: "Deep Researchers" }
         Developers@{ shape: procs, label: "Coding Agents<br>- codex<br>- claude<br>- dcode<br>- cursor<br>- opencode<br>- ..." }
     end
 
@@ -87,6 +86,7 @@ flowchart LR
     SubAgentService --> SubAgent
     SubAgentRunner -.-> Researchers & Developers
     ExperimentService --> ExperimentRegistry & SubAgentService
+    click Researchers href "https://build.nvidia.com/nvidia/aiq" "NVIDIA research backend"
 
     FEJunction -.-> Frontends
     FEJunction -.Subscribers.- Bus
@@ -100,7 +100,7 @@ Status reflects repository implementation as of July 13, 2026.
 
 ## Components
 
-The user interacts with Inventory Lab Assistant through the CLI, Dashboard, or
+The user interacts with Inventory Agent through the CLI, Dashboard, or
 third-party interfaces. ACP clients such as VS Code and Zed connect through the
 ACP frontend. The TUI frontend is a shell chat interface that also talks to the
 assistant through ACP. The LangGraph frontend exposes the same manager graph to
@@ -124,8 +124,8 @@ The assistant is designed to be self-evolving. It can capture validated lessons
 from completed experiments, failures, tool usage, and user feedback. It writes
 project-scoped workflows under `.agents/skills/` and concise project rules to
 the repository-root `AGENTS.md`. Lessons that apply outside the project go under
-`~/.inventory-lab-assistant/skills/` or
-`~/.inventory-lab-assistant/AGENTS.md`. These writable locations are loaded by
+`~/.inventory-agent/skills/` or
+`~/.inventory-agent/AGENTS.md`. These writable locations are loaded by
 the harness; bundled skills under `agent/src/skills/` are application source and
 must not be modified at runtime. This follows the same broad pattern used by
 Hermes Agent: persistent skills are treated as durable agent knowledge that can
@@ -138,9 +138,11 @@ for the reference pattern.
 The sub-agent service provides the persistent database and process-management
 boundary for subagent jobs. It tracks subagents and their jobs durably through
 their full lifecycle, from spawn to termination, and manages the processes or
-remote jobs that perform the work. It supports two subagent APIs: the AIQ API
+remote jobs that perform the work. It supports two subagent APIs: the
+[AIQ](https://build.nvidia.com/nvidia/aiq) API
 and ACP stdio. In the default configuration, the assistant can use a
-`researcher`, typically backed by AIQ deep research, and a `developer`,
+`researcher`, typically backed by [AIQ](https://build.nvidia.com/nvidia/aiq)
+deep research, and a `developer`,
 typically backed by an ACP-compatible coding agent such as Codex, Claude,
 dcode, Cursor, or OpenCode.
 
@@ -223,7 +225,8 @@ shutdown hooks. Startup must reconcile the service's own persisted state before
 the service accepts new work. The subagent service passes immutable
 nonterminal-job snapshots to each configured backend when it starts. Backends
 own durability and recovery policy: ACP classifies lost local turns for safe
-redispatch, explicit continuation, or cancellation, while AIQ restores durable
+redispatch, explicit continuation, or cancellation, while
+[AIQ](https://build.nvidia.com/nvidia/aiq) restores durable
 remote handles and returns monitoring or terminal-result outcomes. The
 reconciler routes typed outcomes through service-owned lifecycle callbacks, and
 the runner monitors or redispatches work under its capacity limit. A persisted
@@ -253,7 +256,8 @@ Service modules commonly use the following internal structure:
 - `middleware`: the adapter that exposes the service to the agent loop as
   tools, context, or prompt additions.
 - `backends`: integrations used by the service to perform work. Not every
-  service needs backends, but the subagent service uses them to talk to AIQ and
+  service needs backends, but the subagent service uses them to talk to
+  [AIQ](https://build.nvidia.com/nvidia/aiq) and
   ACP-compatible agents.
 
 The subagent service is responsible for delegating work and managing subagent
@@ -261,7 +265,8 @@ job status. It is the only component that should talk directly to configured
 subagents. Other code routes subagent work through the subagent service. This
 keeps coding delegation to ACP-compatible agents such as Codex, Claude Code,
 dcode, Cursor, or OpenCode behind one durable service boundary, and keeps
-research delegation to AIQ servers behind the same service API.
+research delegation to [AIQ](https://build.nvidia.com/nvidia/aiq) servers behind
+the same service API.
 
 ## Data Boundaries
 
@@ -279,7 +284,7 @@ experiments, changing lifecycle status, or recording job outputs.
 
 ## Naming
 
-Use **Inventory Lab Assistant** for the overall system and user-facing product.
+Use **Inventory Agent** for the overall system and user-facing product.
 Use **manager agent** for the central agent loop that coordinates experiment
 work. Use **developer subagent** or **coding agent developer** for external
 ACP-compatible coding agents.

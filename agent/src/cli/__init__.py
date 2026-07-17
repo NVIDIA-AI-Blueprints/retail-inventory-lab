@@ -1,4 +1,4 @@
-"""Command-line interface for Inventory Lab Assistant."""
+"""Command-line interface for Inventory Agent."""
 
 from .runtime import main
 

@@ -8,7 +8,7 @@ from datetime import UTC, datetime, timedelta, timezone
 from langchain.agents.middleware import ModelRequest, ModelResponse
 from langchain_core.messages import AIMessage, SystemMessage
 
-from inventory_lab_assistant.assistant.middleware import DateTimeMiddleware
+from inventory_agent.agent.middleware import DateTimeMiddleware
 
 
 def _request(system_message: SystemMessage | None = None) -> ModelRequest[None]:

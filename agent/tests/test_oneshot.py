@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from inventory_lab_assistant.frontends import oneshot
+from inventory_agent.frontends import oneshot
 
 
 def test_final_message_text_extracts_last_assistant_message() -> None:

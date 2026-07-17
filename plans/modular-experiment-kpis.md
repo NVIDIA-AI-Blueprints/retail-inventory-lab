@@ -7,7 +7,7 @@ metric system. The experiment service, manager tools, REST API, and Dashboard
 should understand metric definitions and values without knowing what total cost,
 fill rate, or any other domain KPI means.
 
-This is a prerequisite for evolving Inventory Lab Assistant into a general
+This is a prerequisite for evolving Inventory Agent into a general
 purpose reinforcement-learning assistant. Keep the current Inventory Lab
 metrics as the initial configured profile.
 
@@ -151,7 +151,7 @@ Identify these now, but do not abstract them as part of the KPI change:
      skills or weakening their useful domain instructions.
 
 2. **Manager prompt**
-   - `agent/src/assistant/prompts.py` names Inventory Lab, its simulator path,
+   - `agent/src/agent/prompts.py` names Inventory Lab, its simulator path,
      supply-chain policies, Monte Carlo evaluation, and tensorized rollout
      expectations.
    - Split general experiment-management instructions from a domain/runtime
@@ -171,7 +171,7 @@ Identify these now, but do not abstract them as part of the KPI change:
 
 5. **Runtime identity and defaults**
    - Package/import names, CLI command and banner, ACP implementation identity,
-     LangGraph graph name, `~/.inventory-lab-assistant`, and log/config defaults
+     LangGraph graph name, `~/.inventory-agent`, and log/config defaults
      identify the current product.
    - Treat a future rename or multi-profile runtime as its own migration.
 
@@ -187,7 +187,7 @@ those boundaries generic.
 
 ## Non-Goals
 
-- Do not rename Inventory Lab Assistant or its Python package.
+- Do not rename Inventory Agent again or generalize its Python package.
 - Do not generalize or replace the bundled skills yet.
 - Do not add a plugin framework or a generic evaluator integration.
 - Do not move evaluation context onto experiments when the policy parent owns

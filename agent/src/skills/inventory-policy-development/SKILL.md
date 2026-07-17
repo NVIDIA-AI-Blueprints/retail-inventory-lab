@@ -18,7 +18,7 @@ orchestration.
   parentage, status transitions, delegation, reports, and artifact registration.
 - Use the available experiment tools for lifecycle work. Do not recreate that
   workflow in policy code, documentation, or ad hoc status files.
-- When Inventory Lab Assistant loads this skill, the manager delegates policy
+- When Inventory Agent loads this skill, the manager delegates policy
   development and all technical investigation to the developer subagent. The
   manager frames the task and evaluates returned evidence; it does not inspect,
   diagnose, modify, or test code itself.

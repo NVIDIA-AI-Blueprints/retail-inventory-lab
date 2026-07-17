@@ -3,9 +3,9 @@ requires = ["setuptools>=68,<70"]
 build-backend = "setuptools.build_meta"
 
 [project]
-name = "inventory-lab-assistant"
+name = "inventory-agent"
 version = "0.1.0"
-description = "ACP-backed Inventory Lab Assistant for inventory-lab"
+description = "ACP-backed Inventory Agent for inventory-lab"
 readme = "README.md"
 requires-python = ">=3.11,<3.14"
 license = { text = "Proprietary" }
@@ -39,29 +39,29 @@ dev = [
 ]
 
 [project.scripts]
-inventory-lab-assistant = "inventory_lab_assistant.cli:main"
+inventory-agent = "inventory_agent.cli:main"
 
 [tool.uv.sources]
 inventory-lab = { workspace = true }
 
 [tool.setuptools]
 packages = [
-    "inventory_lab_assistant",
-    "inventory_lab_assistant.api",
-    "inventory_lab_assistant.assistant",
-    "inventory_lab_assistant.cli",
-    "inventory_lab_assistant.experiments",
-    "inventory_lab_assistant.frontends",
-    "inventory_lab_assistant.subagents",
-    "inventory_lab_assistant.subagents.backends",
-    "inventory_lab_assistant.utilities",
+    "inventory_agent",
+    "inventory_agent.api",
+    "inventory_agent.agent",
+    "inventory_agent.cli",
+    "inventory_agent.experiments",
+    "inventory_agent.frontends",
+    "inventory_agent.subagents",
+    "inventory_agent.subagents.backends",
+    "inventory_agent.utilities",
 ]
 
 [tool.setuptools.package-dir]
-inventory_lab_assistant = "src"
+inventory_agent = "src"
 
 [tool.setuptools.package-data]
-inventory_lab_assistant = ["api/static/*", "skills/**/*"]
+inventory_agent = ["api/static/*", "skills/**/*"]
 
 [tool.mypy]
 python_version = "3.11"
@@ -69,5 +69,5 @@ strict = true
 warn_return_any = true
 warn_unused_configs = true
 disallow_untyped_defs = true
-files = ["src/*.py", "src/api/*.py", "src/assistant/*.py", "src/cli/*.py", "src/experiments/*.py", "src/frontends/*.py", "src/subagents/*.py", "src/subagents/backends/*.py", "src/utilities/*.py"]
+files = ["src/*.py", "src/api/*.py", "src/agent/*.py", "src/cli/*.py", "src/experiments/*.py", "src/frontends/*.py", "src/subagents/*.py", "src/subagents/backends/*.py", "src/utilities/*.py"]
 mypy_path = "."

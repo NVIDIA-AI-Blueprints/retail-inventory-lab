@@ -8,9 +8,9 @@ from pathlib import Path
 import pytest
 from click.testing import CliRunner
 
-from inventory_lab_assistant import config
-from inventory_lab_assistant.cli import editors
-from inventory_lab_assistant.cli import runtime as cli
+from inventory_agent import config
+from inventory_agent.cli import editors
+from inventory_agent.cli import runtime as cli
 
 _VALID_CONFIG = """\
 model:
@@ -42,7 +42,7 @@ def test_config_command_reopens_invalid_draft_and_atomically_saves(
 
     def fake_editor(draft_path: Path) -> None:
         drafts.append(draft_path)
-        assert str(draft_path).startswith("/tmp/inventory-lab-assistant-editor-")
+        assert str(draft_path).startswith("/tmp/inventory-agent-editor-")
         assert config_path.read_text(encoding="utf-8") == original
         if len(drafts) == 1:
             draft_path.write_text("model: [\n", encoding="utf-8")
@@ -117,7 +117,7 @@ def test_edit_secrets_reopens_invalid_draft_without_exposing_values(
 
     def fake_editor(draft_path: Path) -> None:
         drafts.append(draft_path)
-        assert str(draft_path).startswith("/tmp/inventory-lab-assistant-editor-")
+        assert str(draft_path).startswith("/tmp/inventory-agent-editor-")
         assert env_path.read_text(encoding="utf-8") == original
         if len(drafts) == 1:
             draft_path.write_text(

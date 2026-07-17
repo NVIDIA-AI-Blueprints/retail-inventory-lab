@@ -108,7 +108,7 @@ class APIService(AssistantService):
             queue.put_nowait(event)
 
     def _build_app(self) -> FastAPI:
-        app = FastAPI(title="Inventory Lab Assistant API")
+        app = FastAPI(title="Inventory Agent API")
 
         @app.get("/api/experiment-statuses", response_model=list[ExperimentStatusDetail])
         async def list_experiment_statuses() -> list[ExperimentStatusDetail]:

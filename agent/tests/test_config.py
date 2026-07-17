@@ -8,8 +8,8 @@ from pathlib import Path
 import pytest
 from pydantic import ValidationError
 
-from inventory_lab_assistant import config as assistant_config
-from inventory_lab_assistant.config import (
+from inventory_agent import config as assistant_config
+from inventory_agent.config import (
     ACPSubagentConfig,
     AgentConfig,
     AIQSubagentConfig,

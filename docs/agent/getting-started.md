@@ -1,14 +1,16 @@
-# Install and Use Inventory Lab Assistant
+# Install and Use Inventory Agent
 
-Inventory Lab Assistant coordinates research and development agents through
+Inventory Agent coordinates research and development agents through
 inventory-model discovery. This guide covers installation, first-run setup, the
-CLI, VS Code, the Dashboard, and optional AI-Q research.
+CLI, VS Code, the Dashboard, and optional
+[AIQ](https://build.nvidia.com/nvidia/aiq) research.
 
 ## Requirements
 
 - macOS, Linux, or a Linux environment such as WSL.
 - `curl` and access to GitHub.
-- Docker Compose only if you want to enable AI-Q research.
+- Docker Compose only if you want to enable
+  [AIQ](https://build.nvidia.com/nvidia/aiq) research.
 
 The installer provides `uv` when it is not already available. You do not need
 to clone this repository or create a Python environment before installing.
@@ -33,7 +35,7 @@ If the installer updates your `PATH`, restart the terminal before continuing.
 Verify the command is available:
 
 ```bash
-inventory-lab-assistant --version
+inventory-agent --version
 ```
 
 ## Use With VS Code and ACP Pro
@@ -56,34 +58,34 @@ curl -LsSf https://raw.githubusercontent.com/NVIDIA-AI-Blueprints/retail-invento
 Configure and verify the assistant from the integrated terminal:
 
 ```bash
-inventory-lab-assistant edit config
-inventory-lab-assistant edit secrets
-inventory-lab-assistant doctor
+inventory-agent edit config
+inventory-agent edit secrets
+inventory-agent doctor
 ```
 
-Open **Preferences: Open User Settings (JSON)** and add Inventory Lab Assistant
+Open **Preferences: Open User Settings (JSON)** and add Inventory Agent
 to ACP Pro:
 
 ```json
 {
   "acpPro.agents": {
-    "Inventory Lab Assistant": {
-      "command": "inventory-lab-assistant",
+    "Inventory Agent": {
+      "command": "inventory-agent",
       "args": ["acp"]
     }
   },
-  "acpPro.defaultAgent": "Inventory Lab Assistant"
+  "acpPro.defaultAgent": "Inventory Agent"
 }
 ```
 
 Do not place model credentials in `acpPro.agents.env`; the assistant loads its
 own private secret file. If ACP Pro cannot find the command, run `command -v
-inventory-lab-assistant` in the integrated terminal and use that absolute path
+inventory-agent` in the integrated terminal and use that absolute path
 as `command`.
 
-Run **ACP Pro: New Tab**, select **Inventory Lab Assistant**, and choose the
+Run **ACP Pro: New Tab**, select **Inventory Agent**, and choose the
 repository root as the tab's working directory. ACP Pro launches
-`inventory-lab-assistant acp`; do not start a separate assistant process first.
+`inventory-agent acp`; do not start a separate assistant process first.
 
 In a remote SSH, Dev Container, or Codespaces window, install and configure the
 assistant in the same remote environment where ACP Pro launches commands.
@@ -93,13 +95,13 @@ assistant in the same remote environment where ACP Pro launches commands.
 Create or edit the active configuration:
 
 ```bash
-inventory-lab-assistant edit config
+inventory-agent edit config
 ```
 
 Create or edit its secret file:
 
 ```bash
-inventory-lab-assistant edit secrets
+inventory-agent edit secrets
 ```
 
 Both commands create their default file when it does not exist. They use
@@ -110,8 +112,8 @@ never in chat.
 The default files are:
 
 ```text
-~/.inventory-lab-assistant/config.yaml
-~/.inventory-lab-assistant/.env
+~/.inventory-agent/config.yaml
+~/.inventory-agent/.env
 ```
 
 `AGENT_CONFIG` and `AGENT_ENV_FILE` can select different files. See the
@@ -121,13 +123,13 @@ rules, and environment variables.
 Check the installation without starting the assistant:
 
 ```bash
-inventory-lab-assistant doctor
+inventory-agent doctor
 ```
 
 The default output is designed for people. Automation should use:
 
 ```bash
-inventory-lab-assistant doctor --json
+inventory-agent doctor --json
 ```
 
 ## Start the Assistant
@@ -135,7 +137,7 @@ inventory-lab-assistant doctor --json
 From the repository the assistant should operate on, run:
 
 ```bash
-inventory-lab-assistant
+inventory-agent
 ```
 
 The terminal chat client starts the assistant, its local API, and the
@@ -144,38 +146,39 @@ Dashboard. Stop it with `Ctrl-C`.
 Run one prompt without opening interactive chat:
 
 ```bash
-inventory-lab-assistant exec "Review the current inventory experiments."
+inventory-agent exec "Review the current inventory experiments."
 ```
 
 Continue a specific saved conversation:
 
 ```bash
-inventory-lab-assistant exec \
+inventory-agent exec \
   --thread-id THREAD_ID \
   "Continue the inventory review."
 ```
 
-## Enable AI-Q Research
+## Enable [AIQ](https://build.nvidia.com/nvidia/aiq) Research
 
-AI-Q is optional and the researcher is disabled in the default configuration.
+[AIQ](https://build.nvidia.com/nvidia/aiq) is optional and the researcher is
+disabled in the default configuration.
 Docker Compose must be installed before enabling it.
 
 Start the assistant and ask:
 
 ```text
-Install AIQ and enable research.
+Install the NVIDIA research backend and enable research.
 ```
 
 The assistant applies Inventory Lab's deployment profile, starts and validates
-the AI-Q backend and PostgreSQL, and updates the active `AGENT_CONFIG` after the
-service passes its checks. Research requests continue to flow through the
-assistant's subagent manager.
+the [AIQ](https://build.nvidia.com/nvidia/aiq) backend and PostgreSQL, and
+updates the active `AGENT_CONFIG` after the service passes its checks. Research
+requests continue to flow through the assistant's subagent manager.
 
 If the assistant reports that `OPENROUTER_API_KEY` is missing, stop it and run:
 
 ```bash
-inventory-lab-assistant edit secrets
-inventory-lab-assistant
+inventory-agent edit secrets
+inventory-agent
 ```
 
 Ask it to resume the installation. Restart the assistant again when it reports
@@ -196,33 +199,33 @@ forwarded address. Keep the forwarded port private.
 Inspect a running service without starting another one:
 
 ```bash
-inventory-lab-assistant status
-inventory-lab-assistant status --json
+inventory-agent status
+inventory-agent status --json
 ```
 
 ## CLI Reference
 
 | Command | Purpose |
 | --- | --- |
-| `inventory-lab-assistant` | Start interactive terminal chat. |
-| `inventory-lab-assistant acp` | Start the ACP server for VS Code, acpx, or another ACP client. |
-| `inventory-lab-assistant exec PROMPT` | Run one prompt and exit. |
-| `inventory-lab-assistant edit config` | Create, edit, and validate the active YAML configuration. |
-| `inventory-lab-assistant edit secrets` | Create, edit, and validate the active dotenv file. |
-| `inventory-lab-assistant doctor [--json]` | Check configuration, paths, secrets, permissions, and subagents. |
-| `inventory-lab-assistant status [--json]` | Inspect the running API and show Dashboard and log locations. |
-| `inventory-lab-assistant session ls` | List saved conversations. |
-| `inventory-lab-assistant session open THREAD_ID` | Resume interactive chat for a saved conversation. |
-| `inventory-lab-assistant session rm THREAD_ID` | Delete a saved conversation. |
+| `inventory-agent` | Start interactive terminal chat. |
+| `inventory-agent acp` | Start the ACP server for VS Code, acpx, or another ACP client. |
+| `inventory-agent exec PROMPT` | Run one prompt and exit. |
+| `inventory-agent edit config` | Create, edit, and validate the active YAML configuration. |
+| `inventory-agent edit secrets` | Create, edit, and validate the active dotenv file. |
+| `inventory-agent doctor [--json]` | Check configuration, paths, secrets, permissions, and subagents. |
+| `inventory-agent status [--json]` | Inspect the running API and show Dashboard and log locations. |
+| `inventory-agent session ls` | List saved conversations. |
+| `inventory-agent session open THREAD_ID` | Resume interactive chat for a saved conversation. |
+| `inventory-agent session rm THREAD_ID` | Delete a saved conversation. |
 
-Use `inventory-lab-assistant COMMAND --help` for command-specific options.
+Use `inventory-agent COMMAND --help` for command-specific options.
 
 ## ACP Clients and VS Code Debugging
 
 Start the ACP server directly with:
 
 ```bash
-inventory-lab-assistant acp
+inventory-agent acp
 ```
 
 An ACP-compatible editor or client should launch that command from the target
@@ -234,7 +237,7 @@ from the integrated terminal:
 
 ```bash
 uv sync --directory agent --extra dev
-uv run --directory agent python -m inventory_lab_assistant.cli
+uv run --directory agent python -m inventory_agent.cli
 ```
 
 Add `"args": ["acp"]` to a `debugpy` module launch configuration when debugging
@@ -252,17 +255,17 @@ curl -LsSf https://raw.githubusercontent.com/NVIDIA-AI-Blueprints/retail-invento
 Remove the executable with:
 
 ```bash
-uv tool uninstall inventory-lab-assistant
+uv tool uninstall inventory-agent
 ```
 
 Uninstalling the tool does not delete configuration, secrets, logs, or project
-state under `~/.inventory-lab-assistant`.
+state under `~/.inventory-agent`.
 
 ## Troubleshooting
 
-- Run `inventory-lab-assistant doctor` first.
-- Run `inventory-lab-assistant status` when the Dashboard is unavailable.
-- Read `~/.inventory-lab-assistant/logs/assistant.log` for assistant lifecycle
+- Run `inventory-agent doctor` first.
+- Run `inventory-agent status` when the Dashboard is unavailable.
+- Read `~/.inventory-agent/logs/assistant.log` for assistant lifecycle
   failures and the API log files in the same directory for server failures.
 - Restart the assistant after changing secrets or subagent configuration.
 - If the executable is missing, restart the shell and inspect `uv tool dir

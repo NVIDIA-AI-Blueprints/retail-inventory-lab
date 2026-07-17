@@ -1,4 +1,4 @@
-"""Load and persist configuration for Inventory Lab Assistant."""
+"""Load and persist configuration for Inventory Agent."""
 
 from __future__ import annotations
 
@@ -14,7 +14,7 @@ from pydantic import BaseModel, ConfigDict, Field, SecretStr, ValidationError, m
 
 AGENTS_MD_DEFAULT = "AGENTS.md"
 AGENTS_MD_ENV_VAR = "AGENT_AGENTS_MD"
-AGENT_ROOT_DEFAULT = "~/.inventory-lab-assistant"
+AGENT_ROOT_DEFAULT = "~/.inventory-agent"
 AGENT_ROOT_ENV_VAR = "AGENT_ROOT"
 CHECKPOINTS_DB_DEFAULT = "checkpoints.db"
 CHAT_HISTORY_DEFAULT = "chat_history"
@@ -46,7 +46,7 @@ class AssistantConfigError(ValueError):
 
 
 class ModelConfig(BaseModel):
-    """OpenAI-compatible model settings for Inventory Lab Assistant."""
+    """OpenAI-compatible model settings for Inventory Agent."""
 
     model_config = ConfigDict(extra="forbid")
 
@@ -412,13 +412,13 @@ class APIConfig(BaseModel):
     host: str = Field(
         default="127.0.0.1",
         min_length=1,
-        description="Host interface used by the Inventory Lab Assistant API server.",
+        description="Host interface used by the Inventory Agent API server.",
     )
     port: int = Field(
         default=8080,
         ge=1,
         le=65535,
-        description="TCP port used by the Inventory Lab Assistant API server.",
+        description="TCP port used by the Inventory Agent API server.",
     )
 
 
@@ -553,7 +553,7 @@ def get_config() -> AssistantConfig:
 # Find Bundled Assets
 def _bundled_skills_dir() -> Path:
     """Return the filesystem path to bundled agent skills."""
-    skills = files("inventory_lab_assistant").joinpath("skills")
+    skills = files("inventory_agent").joinpath("skills")
     with as_file(skills) as path:
         return path
 

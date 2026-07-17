@@ -10,7 +10,7 @@ This is a future architecture option, not part of the current implementation.
 
 ## Target Architecture
 
-### Inventory Assistant Process
+### Inventory Agent Process
 
 ```mermaid
 ---
@@ -25,7 +25,7 @@ flowchart LR
         LangGraphServe@{ shape: manual-input, label: "LangGraph<br>Agent Server" }
     end
 
-    subgraph assistant["Inventory Assistant"]
+    subgraph assistant["Inventory Agent"]
         CLI@{ shape: manual-input, label: "CLI" }
         BusMirror@{ shape: das, label: "Event Bus Mirror" }
 
@@ -68,8 +68,8 @@ config:
   layout: elk
 ---
 flowchart LR
-    AssistantMCP(["MCP<br>from Inventory Assistant"])
-    AssistantEvents(["Events<br>to Inventory Assistant"])
+    AssistantMCP(["MCP<br>from Inventory Agent"])
+    AssistantEvents(["Events<br>to Inventory Agent"])
 
     subgraph core["Core Application"]
         Bus@{ shape: das, label: "Event Bus" }
@@ -111,11 +111,11 @@ flowchart LR
     Bus <-.Pub/Sub.-> saService & expService
 ```
 
-The Inventory Assistant process owns the model, DeepAgents graph, checkpointing,
+The Inventory Agent process owns the model, DeepAgents graph, checkpointing,
 prompts, skills, ACP sessions, and user interaction. The daemon owns durable workflow
 state and external subagent execution. `MCPBridge` carries remote commands and
 queries into the core services. `EventBridge` exposes daemon events, while the
-Inventory Assistant `BusMirror` reconnects, replays, and distributes them to
+Inventory Agent `BusMirror` reconnects, replays, and distributes them to
 the assistant and its frontends.
 
 ## Transport Decisions

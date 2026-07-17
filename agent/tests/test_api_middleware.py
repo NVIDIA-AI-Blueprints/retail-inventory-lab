@@ -7,8 +7,8 @@ import asyncio
 from langchain.agents.middleware import ModelRequest, ModelResponse
 from langchain_core.messages import AIMessage, SystemMessage
 
-from inventory_lab_assistant.api import APIMiddleware
-from inventory_lab_assistant.config import APIConfig
+from inventory_agent.api import APIMiddleware
+from inventory_agent.config import APIConfig
 
 
 def test_api_middleware_appends_configured_endpoints() -> None:

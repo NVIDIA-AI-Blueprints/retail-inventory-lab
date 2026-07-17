@@ -1,4 +1,4 @@
-"""ACP server integration for Inventory Lab Assistant."""
+"""ACP server integration for Inventory Agent."""
 
 from __future__ import annotations
 
@@ -31,8 +31,8 @@ from deepagents_acp.server import AgentServerACP  # type: ignore[import-untyped]
 from langsmith import tracing_context
 
 from .. import package_version
-from ..assistant import AgentGraph
-from ..assistant.prompts import INTERRUPTED_JOBS_PROMPT_TEMPLATE, subagent_finished_prompt
+from ..agent import AgentGraph
+from ..agent.prompts import INTERRUPTED_JOBS_PROMPT_TEMPLATE, subagent_finished_prompt
 from ..subagents.events import JobEnd
 from ..subagents.middleware import assistant_thread_context
 from ..subagents.models import SubagentJob
@@ -94,8 +94,8 @@ class ThreadAgentServerACP(AgentServerACP):  # type: ignore[misc]
         return response.model_copy(
             update={
                 "agent_info": Implementation(
-                    name="inventory-lab-assistant",
-                    title="Inventory Lab Assistant",
+                    name="inventory-agent",
+                    title="Inventory Agent",
                     version=package_version(),
                 )
             }
@@ -314,7 +314,7 @@ async def serve_acp(
     startup: Callable[[], Awaitable[None]] | None = None,
     interrupted_jobs: InterruptedJobs | None = None,
 ) -> None:
-    """Run the Inventory Lab Assistant as an ACP server."""
+    """Run the Inventory Agent as an ACP server."""
     # pyright false positive: AgentServerACP is concrete at runtime.
     server_kwargs = {"interrupted_jobs": interrupted_jobs} if interrupted_jobs is not None else {}
     acp_server = ThreadAgentServerACP(  # pyright: ignore[reportAbstractUsage]

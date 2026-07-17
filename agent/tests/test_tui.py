@@ -17,7 +17,7 @@ from prompt_toolkit.output.vt100 import Vt100_Output
 from prompt_toolkit.patch_stdout import patch_stdout
 from rich.console import Console
 
-from inventory_lab_assistant.frontends.tui import (
+from inventory_agent.frontends.tui import (
     _capture_process_stderr,
     _print_session_text,
     _prompt_turn,

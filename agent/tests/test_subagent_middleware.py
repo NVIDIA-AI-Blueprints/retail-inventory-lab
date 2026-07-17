@@ -9,18 +9,18 @@ from pathlib import Path
 from langchain.agents.middleware import ModelRequest, ModelResponse
 from langchain_core.messages import AIMessage, SystemMessage
 
-from inventory_lab_assistant.subagents import (
+from inventory_agent.subagents import (
     SubagentJob,
     SubagentJobStatus,
     SubagentService,
     SubagentStatus,
     SubagentTurnResult,
 )
-from inventory_lab_assistant.subagents.middleware import (
+from inventory_agent.subagents.middleware import (
     SubagentMiddleware,
     build_subagent_system_prompt,
 )
-from inventory_lab_assistant.utilities.registry import Registry
+from inventory_agent.utilities.registry import Registry
 
 
 class _FakeBackend:

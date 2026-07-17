@@ -4,14 +4,14 @@ set -euo pipefail
 
 readonly UV_INSTALLER_URL="https://astral.sh/uv/install.sh"
 readonly DEFAULT_PACKAGE_SPEC="git+https://github.com/NVIDIA-AI-Blueprints/retail-inventory-lab.git@main#subdirectory=agent"
-readonly PACKAGE_SPEC="${INVENTORY_LAB_ASSISTANT_PACKAGE:-$DEFAULT_PACKAGE_SPEC}"
+readonly PACKAGE_SPEC="${INVENTORY_AGENT_PACKAGE:-$DEFAULT_PACKAGE_SPEC}"
 
 info() {
-    printf 'inventory-lab-assistant: %s\n' "$*"
+    printf 'inventory-agent: %s\n' "$*"
 }
 
 warn() {
-    printf 'inventory-lab-assistant: WARNING: %s\n' "$*" >&2
+    printf 'inventory-agent: WARNING: %s\n' "$*" >&2
 }
 
 find_uv() {
@@ -44,7 +44,7 @@ main() {
         *":$tool_bin_dir:"*) ;;
         *)
             "$uv_bin" tool update-shell >/dev/null
-            info "updated the shell PATH; restart the shell before running inventory-lab-assistant"
+            info "updated the shell PATH; restart the shell before running inventory-agent"
             ;;
     esac
 
@@ -55,7 +55,7 @@ main() {
     fi
 
     info "installation complete"
-    info "next: inventory-lab-assistant edit config"
+    info "next: inventory-agent edit config"
 }
 
 main "$@"

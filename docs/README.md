@@ -13,9 +13,9 @@ and shared responsibility model.
 - [Lab documentation](lab/README.md) - installation, direct environment use,
   networks, scenarios, configuration, and simulator semantics.
 
-## Inventory Lab Assistant
+## Inventory Agent
 
-- [Assistant documentation](agent/README.md) - installation, CLI usage, VS Code,
+- [Inventory Agent documentation](agent/README.md) - installation, CLI usage, VS Code,
   configuration, architecture, experiment lifecycle, ACPx, and scheduling.
 
 ## Policy Discovery

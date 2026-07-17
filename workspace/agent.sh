@@ -12,7 +12,7 @@ cd "$work_dir"
 
 project_state_root="$(
     uv run --project "$repo_root/agent" python -c \
-        'from inventory_lab_assistant.config import PROJECT_STATE_ROOT; print(PROJECT_STATE_ROOT)'
+        'from inventory_agent.config import PROJECT_STATE_ROOT; print(PROJECT_STATE_ROOT)'
 )"
 
 for registry in experiments subagents; do
@@ -23,4 +23,4 @@ for registry in experiments subagents; do
     fi
 done
 
-exec uv run --project "$repo_root/agent" inventory-lab-assistant "$@"
+exec uv run --project "$repo_root/agent" inventory-agent "$@"

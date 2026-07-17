@@ -2,10 +2,10 @@
 
 ## Default Layout
 
-`AGENT_ROOT` defaults to `~/.inventory-lab-assistant`:
+`AGENT_ROOT` defaults to `~/.inventory-agent`:
 
 ```text
-~/.inventory-lab-assistant/
+~/.inventory-agent/
 ├── config.yaml
 ├── .env
 ├── AGENTS.md

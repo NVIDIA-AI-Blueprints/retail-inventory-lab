@@ -1,4 +1,4 @@
 interface:
   display_name: "AIQ Deploy Opinions"
   short_description: "Apply Inventory Lab's AIQ deployment profile"
-  default_prompt: "Use $aiq-deploy-opinions with $aiq-deploy to install and validate AIQ for Inventory Lab Assistant."
+  default_prompt: "Use $aiq-deploy-opinions with $aiq-deploy to install and validate AIQ for Inventory Agent."
