@@ -292,7 +292,6 @@ class ThreadAgentServerACP(AgentServerACP):  # type: ignore[misc]
             try:
                 with tracing_context(
                     parent=False,
-                    enabled=True,
                     tags=["subagent-completion"],
                     metadata={"assistant_thread_id": session_id},
                 ):

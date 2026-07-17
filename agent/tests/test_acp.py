@@ -399,7 +399,6 @@ def test_thread_agent_server_starts_follow_up_as_root_trace(monkeypatch) -> None
     assert tracing_calls == [
         {
             "parent": False,
-            "enabled": True,
             "tags": ["subagent-completion"],
             "metadata": {"assistant_thread_id": "assistant-thread-1"},
         }
