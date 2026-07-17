@@ -3,10 +3,12 @@
 from __future__ import annotations
 
 import asyncio
+import logging
 from contextlib import contextmanager
 from dataclasses import dataclass
 from typing import Any
 
+import pytest
 from acp.schema import AgentCapabilities, InitializeResponse
 
 from eventbus_test_utils import wait_for_callbacks
@@ -137,6 +139,29 @@ def test_thread_agent_server_initializes_with_agent_info(monkeypatch) -> None:
     assert response.agent_info.name == "inventory-agent"
     assert response.agent_info.title == "Inventory Agent"
     assert response.agent_info.version == "1.2.3"
+
+
+def test_thread_agent_server_logs_prompt_exception(
+    monkeypatch,
+    caplog,
+) -> None:
+    """ACP prompt failures retain their originating server traceback in logs."""
+
+    async def fake_prompt(*args: object, **kwargs: object) -> object:
+        raise ValueError("original prompt failure")
+
+    monkeypatch.setattr(acp.AgentServerACP, "prompt", fake_prompt)
+    server = acp.ThreadAgentServerACP(lambda _: object(), event_bus=EventBus())
+    server._session_cwds["thread-1"] = "/workspace"
+
+    with (
+        caplog.at_level(logging.ERROR, logger=acp.__name__),
+        pytest.raises(ValueError, match="original prompt failure"),
+    ):
+        asyncio.run(server.prompt(prompt=[], session_id="thread-1"))
+
+    assert "ACP prompt failed for session thread-1" in caplog.text
+    assert "original prompt failure" in caplog.text
 
 
 def test_thread_agent_server_loads_existing_session_id() -> None:

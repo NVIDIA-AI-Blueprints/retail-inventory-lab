@@ -153,15 +153,19 @@ class ThreadAgentServerACP(AgentServerACP):  # type: ignore[misc]
     ) -> PromptResponse:
         """Process an ACP prompt with the session id available to assistant tools."""
         with assistant_thread_context(session_id, workspace_root=self._session_cwds.get(session_id)):
-            return cast(
-                PromptResponse,
-                await super().prompt(
-                    prompt=prompt,
-                    session_id=session_id,
-                    message_id=message_id,
-                    **kwargs,
-                ),
-            )
+            try:
+                return cast(
+                    PromptResponse,
+                    await super().prompt(
+                        prompt=prompt,
+                        session_id=session_id,
+                        message_id=message_id,
+                        **kwargs,
+                    ),
+                )
+            except Exception:
+                _LOGGER.exception("ACP prompt failed for session %s.", session_id)
+                raise
 
     async def _handle_subagent_event(self, event: AssistantEvent) -> None:
         """Route subagent lifecycle events to the ACP session that launched them."""
