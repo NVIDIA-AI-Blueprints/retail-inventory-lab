@@ -10,14 +10,17 @@ import pytest
 from langchain.agents.middleware import ModelRequest, ModelResponse
 from langchain_core.messages import AIMessage, SystemMessage
 
+from eventbus_test_utils import wait_for_callbacks
 from inventory_agent.experiments import (
     Experiment,
     ExperimentMiddleware,
     ExperimentService,
     ExperimentStatus,
 )
+from inventory_agent.experiments.events import ExperimentCreated
 from inventory_agent.experiments.service import ALLOWED_TRANSITIONS
 from inventory_agent.subagents import SubagentJob
+from inventory_agent.utilities.eventbus import EventBus
 from inventory_agent.utilities.registry import Registry
 
 
@@ -94,12 +97,18 @@ class _FakeSubagents:
         )
 
 
-def _tools(tmp_path: Path, *, disabled_research: str | None = None):
+def _tools(
+    tmp_path: Path,
+    *,
+    disabled_research: str | None = None,
+    event_bus: EventBus | None = None,
+):
     """Build isolated experiment tools keyed by name."""
     service = ExperimentService(
         registry=_experiment_registry(tmp_path / "experiments"),
         repo_root=tmp_path,
         subagents=_FakeSubagents(disabled_research=disabled_research),  # type: ignore[arg-type]
+        event_bus=event_bus,
     )
     return {tool.name: tool for tool in ExperimentMiddleware(service).tools}
 
@@ -119,6 +128,23 @@ def test_experiment_middleware_exposes_service_tools(tmp_path: Path) -> None:
         "dispatch_experiment_development",
         "continue_experiment_job",
     ]
+
+
+def test_create_experiment_publishes_from_agent_event_loop(tmp_path: Path) -> None:
+    """Async experiment tools can schedule event listeners on the active loop."""
+
+    async def run_test() -> None:
+        event_bus = EventBus()
+        received: list[str] = []
+        event_bus.listen(ExperimentCreated.topic, lambda event: received.append(event.topic))
+        tools = _tools(tmp_path, event_bus=event_bus)
+
+        await tools["create_experiment"].ainvoke({"name": "Policy search", "slug": "policy-search"})
+        await wait_for_callbacks(event_bus)
+
+        assert received == [ExperimentCreated.topic]
+
+    asyncio.run(run_test())
 
 
 def test_experiment_middleware_appends_lifecycle_context(tmp_path: Path) -> None:
@@ -183,35 +209,38 @@ def test_experiment_middleware_appends_lifecycle_context(tmp_path: Path) -> None
 
 def test_finalize_experiment_tool_writes_report_and_kpis(tmp_path: Path) -> None:
     """The manager finalizes an evaluated experiment through one tool call."""
-    tools = _tools(tmp_path)
-    created = json.loads(
-        tools["create_experiment"].invoke({"name": "Policy search", "slug": "policy-search"})
-    )
-    experiment_id = created["id"]
-    tools["set_experiment_status"].invoke({"experiment_id": experiment_id, "status": "DEVELOP"})
-    tools["set_experiment_status"].invoke({"experiment_id": experiment_id, "status": "EVALUATE"})
-
-    finalized = json.loads(
-        tools["finalize_experiment"].invoke(
-            {
-                "experiment_id": experiment_id,
-                "status": "SUCCESS",
-                "report_markdown": "# Final report\n\nThe policy passed evaluation.",
-                "kpis": {
-                    "mean_total_cost": 1234.5,
-                    "mean_fill_rate_percentage": 98.7,
-                    "mean_service_level_percentage": 97.2,
-                    "total_cost_std": 45.6,
-                    "cvar_95_total_cost": 1400.0,
-                },
-            }
+    async def run_test() -> None:
+        tools = _tools(tmp_path)
+        created = json.loads(
+            await tools["create_experiment"].ainvoke({"name": "Policy search", "slug": "policy-search"})
         )
-    )
+        experiment_id = created["id"]
+        await tools["set_experiment_status"].ainvoke({"experiment_id": experiment_id, "status": "DEVELOP"})
+        await tools["set_experiment_status"].ainvoke({"experiment_id": experiment_id, "status": "EVALUATE"})
 
-    assert finalized["status"] == "SUCCESS"
-    assert finalized["kpis"]["mean_total_cost"] == 1234.5
-    assert finalized["plan_md_path"] is None
-    assert Path(finalized["report_md_path"]).read_text(encoding="utf-8").startswith("# Final report")
+        finalized = json.loads(
+            await tools["finalize_experiment"].ainvoke(
+                {
+                    "experiment_id": experiment_id,
+                    "status": "SUCCESS",
+                    "report_markdown": "# Final report\n\nThe policy passed evaluation.",
+                    "kpis": {
+                        "mean_total_cost": 1234.5,
+                        "mean_fill_rate_percentage": 98.7,
+                        "mean_service_level_percentage": 97.2,
+                        "total_cost_std": 45.6,
+                        "cvar_95_total_cost": 1400.0,
+                    },
+                }
+            )
+        )
+
+        assert finalized["status"] == "SUCCESS"
+        assert finalized["kpis"]["mean_total_cost"] == 1234.5
+        assert finalized["plan_md_path"] is None
+        assert Path(finalized["report_md_path"]).read_text(encoding="utf-8").startswith("# Final report")
+
+    asyncio.run(run_test())
 
 
 def _experiment_registry(path: Path) -> Registry[Experiment]:
@@ -225,7 +254,7 @@ def test_experiment_tools_dispatch_and_resolve_job_activity(tmp_path: Path) -> N
     async def run_test() -> None:
         tools = _tools(tmp_path)
         created = json.loads(
-            tools["create_experiment"].invoke({"name": "Policy search", "slug": "policy-search"})
+            await tools["create_experiment"].ainvoke({"name": "Policy search", "slug": "policy-search"})
         )
         experiment_id = created["id"]
 
@@ -239,7 +268,7 @@ def test_experiment_tools_dispatch_and_resolve_job_activity(tmp_path: Path) -> N
                 {"experiment_id": experiment_id, "prompt": "Implement the selected policy."}
             )
         )
-        activity = json.loads(tools["get_experiment_activity"].invoke({"experiment_id": experiment_id}))
+        activity = json.loads(await tools["get_experiment_activity"].ainvoke({"experiment_id": experiment_id}))
 
         assert research["experiment"]["status"] == "RESEARCH"
         assert development["experiment"]["status"] == "DEVELOP"
@@ -256,7 +285,7 @@ def test_disabled_research_returns_guidance_without_changing_experiment(tmp_path
         message = "Research is disabled; continue without this step."
         tools = _tools(tmp_path, disabled_research=message)
         created = json.loads(
-            tools["create_experiment"].invoke({"name": "Policy search", "slug": "policy-search"})
+            await tools["create_experiment"].ainvoke({"name": "Policy search", "slug": "policy-search"})
         )
 
         response = json.loads(
@@ -264,7 +293,9 @@ def test_disabled_research_returns_guidance_without_changing_experiment(tmp_path
                 {"experiment_id": created["id"], "prompt": "Research inventory policies."}
             )
         )
-        activity = json.loads(tools["get_experiment_activity"].invoke({"experiment_id": created["id"]}))
+        activity = json.loads(
+            await tools["get_experiment_activity"].ainvoke({"experiment_id": created["id"]})
+        )
 
         assert response == {
             "scheduled": False,
@@ -284,7 +315,7 @@ def test_continue_experiment_job_returns_validation_error(tmp_path: Path) -> Non
     async def run_test() -> None:
         tools = _tools(tmp_path)
         created = json.loads(
-            tools["create_experiment"].invoke({"name": "Policy search", "slug": "policy-search"})
+            await tools["create_experiment"].ainvoke({"name": "Policy search", "slug": "policy-search"})
         )
         research = json.loads(
             await tools["dispatch_experiment_research"].ainvoke(
