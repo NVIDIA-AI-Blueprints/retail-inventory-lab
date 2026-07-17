@@ -6,12 +6,13 @@ import asyncio
 from pathlib import Path
 
 import httpx
+import uvicorn
 from fastapi.testclient import TestClient
 from starlette.requests import Request
 
 from eventbus_test_utils import wait_for_callbacks
 from inventory_agent.api.events import Stop
-from inventory_agent.api.service import APIService
+from inventory_agent.api.service import APIService, _EmbeddedUvicornServer
 from inventory_agent.config import APIConfig
 from inventory_agent.experiments import ExperimentKPIs, ExperimentStatus
 from inventory_agent.experiments.service import ExperimentService
@@ -155,7 +156,7 @@ def test_api_serves_dashboard_experiment_queries_and_checks(tmp_path: Path, monk
 def test_api_lifecycle_controls_readiness_and_server(tmp_path: Path, monkeypatch) -> None:
     """Starting and closing the service controls Uvicorn and readiness."""
     service, event_bus = _api_service(tmp_path, monkeypatch)
-    monkeypatch.setattr("inventory_agent.api.service.uvicorn.Server", _FakeServer)
+    monkeypatch.setattr("inventory_agent.api.service._EmbeddedUvicornServer", _FakeServer)
 
     async def run() -> None:
         await service.start()
@@ -173,6 +174,19 @@ def test_api_lifecycle_controls_readiness_and_server(tmp_path: Path, monkeypatch
         assert (await stopped).topic == "api.stop"
 
     asyncio.run(run())
+
+
+def test_embedded_uvicorn_does_not_capture_process_signals(monkeypatch) -> None:
+    """The embedded server leaves Ctrl-C ownership with Inventory Agent."""
+
+    def fail_capture_signals(self: object) -> None:
+        raise AssertionError("Uvicorn signal capture must remain disabled")
+
+    monkeypatch.setattr("uvicorn.Server.capture_signals", fail_capture_signals)
+    server = _EmbeddedUvicornServer(uvicorn.Config("inventory_agent.api.service:APIService"))
+
+    with server.capture_signals():
+        pass
 
 
 def test_api_streams_all_event_bus_events(tmp_path: Path, monkeypatch) -> None:

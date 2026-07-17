@@ -5,7 +5,8 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Iterator
+from contextlib import contextmanager
 from pathlib import Path
 
 import uvicorn
@@ -22,6 +23,15 @@ from ..utilities.eventbus import AssistantEvent, AssistantService, EventBus
 _SSE_HEARTBEAT_SECONDS = 15.0
 _STATIC_DIR = Path(__file__).with_name("static")
 _LOGGER = logging.getLogger(__name__)
+
+
+class _EmbeddedUvicornServer(uvicorn.Server):
+    """Run Uvicorn without taking ownership of application process signals."""
+
+    @contextmanager
+    def capture_signals(self) -> Iterator[None]:
+        """Leave SIGINT handling to the Inventory Agent process."""
+        yield
 
 
 class ServiceStatus(BaseModel):
@@ -75,7 +85,7 @@ class APIService(AssistantService):
             lifespan="off",
             log_config=None,
         )
-        self._server = uvicorn.Server(server_config)
+        self._server = _EmbeddedUvicornServer(server_config)
         self._server_task = asyncio.create_task(self._server.serve())
         try:
             while not self._server.started:
