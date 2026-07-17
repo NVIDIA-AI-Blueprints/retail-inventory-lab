@@ -13,8 +13,14 @@
 
 ```bash
 # Install
-curl -LsSf https://raw.githubusercontent.com/NVIDIA-AI-Blueprints/retail-inventory-lab/main/install.sh | bash
+curl -LsSf https://raw.githubusercontent.com/NVIDIA-AI-Blueprints/retail-inventory-lab/refs/heads/main/install.sh | bash
 ```
+
+> [!WARNING]
+> Until the repo is made public, you will have to manually download [install.sh](https://github.com/NVIDIA-AI-Blueprints/retail-inventory-lab/blob/main/install.sh) and run it.
+
+> [!WARNING]
+> Until the repo is made public, you will have to manually authenticate your machine with GitHub for HTTP authentication. This is easily done with the GitHub `gh` cli.
 
 Double check your model settings.  Free Nemotron models on [OpenRouter](https://openrouter.ai/) are a great way to get started. The paid models provide faster, production-grade endpoints.
 
@@ -23,6 +29,12 @@ Double check your model settings.  Free Nemotron models on [OpenRouter](https://
 inventory-agent edit config
 inventory-agent edit secrets
 inventory-agent doctor
+```
+
+Go to your workspace.
+
+```bash
+cd /my/working/directory
 ```
 
 Launch your agent.

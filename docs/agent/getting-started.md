@@ -20,7 +20,7 @@ to clone this repository or create a Python environment before installing.
 Run:
 
 ```bash
-curl -LsSf https://raw.githubusercontent.com/NVIDIA-AI-Blueprints/retail-inventory-lab/main/install.sh | bash
+curl -LsSf https://raw.githubusercontent.com/NVIDIA-AI-Blueprints/retail-inventory-lab/refs/heads/main/install.sh | bash
 ```
 
 The installer:
@@ -52,7 +52,7 @@ Open the repository or worktree that the assistant should operate in, then open
 not installed in that environment, run:
 
 ```bash
-curl -LsSf https://raw.githubusercontent.com/NVIDIA-AI-Blueprints/retail-inventory-lab/main/install.sh | bash
+curl -LsSf https://raw.githubusercontent.com/NVIDIA-AI-Blueprints/retail-inventory-lab/refs/heads/main/install.sh | bash
 ```
 
 Configure and verify the assistant from the integrated terminal:
@@ -249,7 +249,7 @@ Rerun the installer to replace the installed tool with the current version from
 `main`:
 
 ```bash
-curl -LsSf https://raw.githubusercontent.com/NVIDIA-AI-Blueprints/retail-inventory-lab/main/install.sh | bash
+curl -LsSf https://raw.githubusercontent.com/NVIDIA-AI-Blueprints/retail-inventory-lab/refs/heads/main/install.sh | bash
 ```
 
 Remove the executable with:
