@@ -165,7 +165,7 @@ backend and PostgreSQL, then updates the active `AGENT_CONFIG`. Restart
 Inventory Agent afterward so research requests flow through the configured
 subagent manager.
 
-Use `inventory-agent aiq status`, `start`, `stop`, `uninstall`, and `logs` for routine
+Use `inventory-agent aiq status`, `start`, `restart`, `stop`, `uninstall`, and `logs` for routine
 operations. Advanced endpoint and role-specific key overrides are documented as
 comments in `~/.inventory-agent/.env`.
 

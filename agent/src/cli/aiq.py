@@ -71,6 +71,23 @@ def start_command() -> None:
     click.echo("AIQ started.")
 
 
+@aiq_group.command("restart")
+def restart_command() -> None:
+    """Recreate the installed AIQ backend and wait for healthy services."""
+    # Recreate containers so changes in the shared environment file take effect.
+    _require_docker_compose()
+    _require_installed_assets()
+    _run_compose(
+        "up",
+        "-d",
+        "--force-recreate",
+        "--wait",
+        "--wait-timeout",
+        str(_AIQ_WAIT_TIMEOUT_SECONDS),
+    )
+    click.echo("AIQ restarted.")
+
+
 @aiq_group.command("stop")
 def stop_command() -> None:
     """Stop AIQ while preserving its data volumes."""

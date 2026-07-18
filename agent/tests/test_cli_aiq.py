@@ -128,6 +128,35 @@ def test_aiq_install_accepts_registered_amd64_emulation_on_linux_arm(
     assert result.exit_code == 0, result.output
 
 
+def test_aiq_restart_recreates_services_and_waits(
+    aiq_paths: tuple[Path, Path],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Restart recreates containers so updated environment values are loaded."""
+    _env_path, _config_path = aiq_paths
+    aiq._AIQ_ROOT.mkdir(parents=True)
+    for name in aiq._AIQ_ASSET_NAMES:
+        (aiq._AIQ_ROOT / name).touch()
+    compose_calls: list[tuple[str, ...]] = []
+    monkeypatch.setattr(aiq, "_require_docker_compose", lambda: None)
+    monkeypatch.setattr(aiq, "_run_compose", lambda *args: compose_calls.append(args))
+
+    result = CliRunner().invoke(main, ["aiq", "restart"])
+
+    assert result.exit_code == 0, result.output
+    assert compose_calls == [
+        (
+            "up",
+            "-d",
+            "--force-recreate",
+            "--wait",
+            "--wait-timeout",
+            str(aiq._AIQ_WAIT_TIMEOUT_SECONDS),
+        )
+    ]
+    assert "AIQ restarted" in result.output
+
+
 def test_aiq_uninstall_removes_runtime_data_and_disables_researcher(
     aiq_paths: tuple[Path, Path],
     monkeypatch: pytest.MonkeyPatch,
