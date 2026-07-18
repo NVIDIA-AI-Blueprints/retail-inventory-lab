@@ -41,6 +41,8 @@ def test_aiq_compose_uses_safe_runtime_identity_and_networking() -> None:
 
     assert services["aiq-agent"]["platform"] == "linux/amd64"
     assert services["aiq-agent"]["ports"] == ["127.0.0.1:${AIQ_PORT:-8000}:8000"]
+    assert services["aiq-agent"]["healthcheck"]["start_period"] == "180s"
+    assert services["aiq-agent"]["healthcheck"]["retries"] == 12
     assert all("container_name" not in service for service in services.values())
 
 
