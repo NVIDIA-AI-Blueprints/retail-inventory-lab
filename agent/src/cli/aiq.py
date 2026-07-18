@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import os
+import platform
 import shutil
 import stat
 import subprocess
@@ -25,6 +26,8 @@ _AIQ_ROLE_KEY_NAMES = (
     "AIQ_SUMMARY_LLM_API_KEY",
 )
 _AIQ_WAIT_TIMEOUT_SECONDS = 300
+_AMD64_BINFMT_PATH = Path("/proc/sys/fs/binfmt_misc/qemu-x86_64")
+_AMD64_BINFMT_INSTALL_COMMAND = "docker run --privileged --rm tonistiigi/binfmt --install amd64"
 _AIQ_ROOT = config.AGENT_ROOT / "aiq"
 _COMPOSE_FILE = _AIQ_ROOT / "compose.aiq.yaml"
 
@@ -39,6 +42,7 @@ def install_command() -> None:
     """Install, start, validate, and configure the AIQ backend."""
     # Fail before Docker changes when required user configuration is missing.
     _require_docker_compose()
+    _require_amd64_emulation()
     env = _load_aiq_environment()
     missing = _missing_secret_groups(env)
     if missing:
@@ -53,7 +57,7 @@ def install_command() -> None:
 
     # Enable research only after the deployed backend reports healthy.
     port = _aiq_port(env)
-    _enable_researcher(f"http://127.0.0.1:{port}", assistant_data)
+    _configure_researcher({"type": "aiq", "url": f"http://127.0.0.1:{port}"}, assistant_data)
     click.echo(f"AIQ is ready at http://127.0.0.1:{port}")
     click.echo("Restart Inventory Agent to enable research.")
 
@@ -74,6 +78,29 @@ def stop_command() -> None:
     _require_installed_assets()
     _run_compose("down")
     click.echo("AIQ stopped.")
+
+
+@aiq_group.command("uninstall")
+def uninstall_command() -> None:
+    """Remove the managed AIQ deployment and all persisted runtime data."""
+    _require_docker_compose()
+    assistant_data = _load_assistant_data()
+    click.confirm(
+        "Delete the local AIQ deployment and all AIQ job and checkpoint data?",
+        abort=True,
+    )
+
+    # Materialize the profile so cleanup still works after managed files were deleted.
+    _materialize_assets()
+    _run_compose("down", "--volumes", "--remove-orphans")
+    _configure_researcher({"type": "disabled"}, assistant_data)
+    try:
+        shutil.rmtree(_AIQ_ROOT)
+    except OSError as exc:
+        raise click.ClickException(f"unable to remove managed AIQ files: {exc}") from exc
+
+    click.echo("AIQ uninstalled. Secrets and shared Docker images were preserved.")
+    click.echo("Restart Inventory Agent to disable research.")
 
 
 @aiq_group.command("status")
@@ -107,6 +134,31 @@ def _require_docker_compose() -> None:
     result = subprocess.run([docker, "compose", "version"], capture_output=True, check=False, text=True)
     if result.returncode:
         raise click.ClickException("Docker Compose v2 is required to install AIQ")
+
+
+def _require_amd64_emulation() -> None:
+    """Require registered AMD64 emulation when installing on Linux ARM."""
+    machine = platform.machine().lower()
+    if platform.system() != "Linux" or not (machine == "aarch64" or machine.startswith("arm")):
+        return
+
+    # Docker requires the fix-binary flag for transparent container emulation.
+    try:
+        registration = _AMD64_BINFMT_PATH.read_text(encoding="utf-8")
+    except OSError:
+        registration = ""
+    flags = next(
+        (line.partition(":")[2].strip() for line in registration.splitlines() if line.startswith("flags:")),
+        "",
+    )
+    if registration.startswith("enabled") and "F" in flags:
+        return
+
+    raise click.ClickException(
+        "AIQ requires AMD64 emulation on Linux ARM. Run:\n\n"
+        f"  {_AMD64_BINFMT_INSTALL_COMMAND}\n\n"
+        "Then rerun inventory-agent aiq install."
+    )
 
 
 def _load_aiq_environment() -> dict[str, str | None]:
@@ -190,13 +242,13 @@ def _load_assistant_data() -> dict[str, object]:
     return cast(dict[str, object], raw)
 
 
-def _enable_researcher(url: str, data: dict[str, object]) -> None:
-    """Set the configured researcher to the validated AIQ backend URL."""
+def _configure_researcher(researcher: dict[str, str], data: dict[str, object]) -> None:
+    """Replace the researcher with one validated backend configuration."""
     # Preserve user-selected fields while replacing only the researcher backend.
     subagents = data.get("subagents")
     if not isinstance(subagents, dict):
         raise click.ClickException("Assistant configuration must define subagents")
-    subagents["researcher"] = {"type": "aiq", "url": url}
+    subagents["researcher"] = researcher
     config.AssistantConfig.model_validate(data)
 
     # Validate first, then atomically replace the active configuration.

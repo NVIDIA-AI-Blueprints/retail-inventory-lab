@@ -83,6 +83,96 @@ def test_aiq_install_reports_missing_secrets_without_starting(
     assert compose_calls == []
 
 
+def test_aiq_install_explains_missing_amd64_emulation_on_linux_arm(
+    aiq_paths: tuple[Path, Path],
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> None:
+    """Linux ARM installation stops with the exact binfmt setup command."""
+    env_path, _config_path = aiq_paths
+    env_path.write_text("OPENROUTER_API_KEY=secret\nTAVILY_API_KEY=search-secret\n", encoding="utf-8")
+    compose_calls: list[tuple[str, ...]] = []
+    monkeypatch.setattr(aiq, "_require_docker_compose", lambda: None)
+    monkeypatch.setattr(aiq, "_AMD64_BINFMT_PATH", tmp_path / "missing-qemu-x86_64")
+    monkeypatch.setattr(aiq.platform, "system", lambda: "Linux")
+    monkeypatch.setattr(aiq.platform, "machine", lambda: "aarch64")
+    monkeypatch.setattr(aiq, "_run_compose", lambda *args: compose_calls.append(args))
+
+    result = CliRunner().invoke(main, ["aiq", "install"])
+
+    assert result.exit_code == 1
+    assert aiq._AMD64_BINFMT_INSTALL_COMMAND in result.output
+    assert "Then rerun inventory-agent aiq install" in result.output
+    assert compose_calls == []
+
+
+def test_aiq_install_accepts_registered_amd64_emulation_on_linux_arm(
+    aiq_paths: tuple[Path, Path],
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> None:
+    """Linux ARM installation accepts an enabled fix-binary registration."""
+    env_path, _config_path = aiq_paths
+    env_path.write_text("OPENROUTER_API_KEY=secret\nTAVILY_API_KEY=search-secret\n", encoding="utf-8")
+    registration = tmp_path / "qemu-x86_64"
+    registration.write_text("enabled\ninterpreter /usr/libexec/qemu-x86_64\nflags: POCF\n", encoding="utf-8")
+    monkeypatch.setattr(aiq, "_require_docker_compose", lambda: None)
+    monkeypatch.setattr(aiq, "_AMD64_BINFMT_PATH", registration)
+    monkeypatch.setattr(aiq.platform, "system", lambda: "Linux")
+    monkeypatch.setattr(aiq.platform, "machine", lambda: "arm64")
+    monkeypatch.setattr(aiq, "_materialize_assets", lambda: None)
+    monkeypatch.setattr(aiq, "_run_compose", lambda *_args: None)
+
+    result = CliRunner().invoke(main, ["aiq", "install"])
+
+    assert result.exit_code == 0, result.output
+
+
+def test_aiq_uninstall_removes_runtime_data_and_disables_researcher(
+    aiq_paths: tuple[Path, Path],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Confirmed uninstall removes managed state without deleting secrets."""
+    env_path, config_path = aiq_paths
+    secret_content = "OPENROUTER_API_KEY=secret\nTAVILY_API_KEY=search-secret\n"
+    env_path.write_text(secret_content, encoding="utf-8")
+    config_data = yaml.safe_load(config_path.read_text(encoding="utf-8"))
+    config_data["subagents"]["researcher"] = {"type": "aiq", "url": "http://127.0.0.1:8000"}
+    config_path.write_text(yaml.safe_dump(config_data, sort_keys=False), encoding="utf-8")
+    compose_calls: list[tuple[str, ...]] = []
+    monkeypatch.setattr(aiq, "_require_docker_compose", lambda: None)
+    monkeypatch.setattr(aiq, "_run_compose", lambda *args: compose_calls.append(args))
+
+    result = CliRunner().invoke(main, ["aiq", "uninstall"], input="y\n")
+
+    assert result.exit_code == 0, result.output
+    assert compose_calls == [("down", "--volumes", "--remove-orphans")]
+    assert not aiq._AIQ_ROOT.exists()
+    assert env_path.read_text(encoding="utf-8") == secret_content
+    researcher = yaml.safe_load(config_path.read_text(encoding="utf-8"))["subagents"]["researcher"]
+    assert researcher == {"type": "disabled"}
+    assert "Secrets and shared Docker images were preserved" in result.output
+
+
+def test_aiq_uninstall_rejection_preserves_deployment(
+    aiq_paths: tuple[Path, Path],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Rejected uninstall does not modify Docker, files, or configuration."""
+    env_path, config_path = aiq_paths
+    env_path.write_text("OPENROUTER_API_KEY=secret\nTAVILY_API_KEY=search-secret\n", encoding="utf-8")
+    original_config = config_path.read_text(encoding="utf-8")
+    compose_calls: list[tuple[str, ...]] = []
+    monkeypatch.setattr(aiq, "_require_docker_compose", lambda: None)
+    monkeypatch.setattr(aiq, "_run_compose", lambda *args: compose_calls.append(args))
+
+    result = CliRunner().invoke(main, ["aiq", "uninstall"], input="n\n")
+
+    assert result.exit_code == 1
+    assert compose_calls == []
+    assert config_path.read_text(encoding="utf-8") == original_config
+
+
 def test_aiq_assets_are_packaged_with_the_agent() -> None:
     """All files required by the managed Compose deployment ship in-package."""
     resource_root = aiq.files("inventory_agent").joinpath("aiq")
