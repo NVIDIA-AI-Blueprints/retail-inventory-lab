@@ -31,6 +31,7 @@ Only runtime and session commands require valid configuration.
 | `inventory-agent project status [--json]` | Print a static ASCII experiment kanban board or its JSON representation. |
 | `inventory-agent aiq install` | Install, start, validate, and enable the packaged local AIQ research backend. |
 | `inventory-agent aiq start` | Start the installed AIQ backend and wait for healthy services. |
+| `inventory-agent aiq restart` | Recreate AIQ containers, apply environment changes, and wait for healthy services. |
 | `inventory-agent aiq stop` | Stop AIQ while preserving named data volumes. |
 | `inventory-agent aiq uninstall` | Confirm, then remove the local deployment and all AIQ runtime data. |
 | `inventory-agent aiq status` | Print Docker Compose status for the installed AIQ services. |
