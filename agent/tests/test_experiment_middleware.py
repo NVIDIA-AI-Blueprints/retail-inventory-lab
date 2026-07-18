@@ -243,6 +243,39 @@ def test_finalize_experiment_tool_writes_report_and_kpis(tmp_path: Path) -> None
     asyncio.run(run_test())
 
 
+def test_finalize_experiment_tool_returns_validation_error(tmp_path: Path) -> None:
+    """Expected finalization errors return to the manager without ending its turn."""
+
+    async def run_test() -> None:
+        tools = _tools(tmp_path)
+        created = json.loads(
+            await tools["create_experiment"].ainvoke({"name": "Policy search", "slug": "policy-search"})
+        )
+        experiment_id = created["id"]
+        await tools["set_experiment_status"].ainvoke({"experiment_id": experiment_id, "status": "DEVELOP"})
+        await tools["set_experiment_status"].ainvoke({"experiment_id": experiment_id, "status": "EVALUATE"})
+
+        # Omitted success KPIs must become a recoverable tool result.
+        result = json.loads(
+            await tools["finalize_experiment"].ainvoke(
+                {
+                    "experiment_id": experiment_id,
+                    "status": "SUCCESS",
+                    "report_markdown": "# Incomplete report",
+                    "kpis": {},
+                }
+            )
+        )
+
+        assert result["finalized"] is False
+        assert "require all evaluation KPIs" in result["error"]
+        experiment = json.loads(await tools["get_experiment"].ainvoke({"experiment_id": experiment_id}))
+        assert experiment["status"] == "EVALUATE"
+        assert experiment["plan_md_path"] is not None
+
+    asyncio.run(run_test())
+
+
 def _experiment_registry(path: Path) -> Registry[Experiment]:
     """Build an isolated experiment registry."""
     return Registry(path, record_type=Experiment, key=lambda experiment: experiment.id)
