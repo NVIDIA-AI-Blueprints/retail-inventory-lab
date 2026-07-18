@@ -68,6 +68,23 @@ Validation failures are inserted as comment headers before the editor reopens.
 The active configuration is unchanged until a valid draft is atomically saved.
 Exit the editor with a non-zero status to cancel.
 
+## AIQ Research Backend
+
+Use the CLI for the supported local AIQ deployment. Instruct the user to run
+`inventory-agent edit secrets`, set `OPENROUTER_API_KEY` and `TAVILY_API_KEY`,
+then run:
+
+```bash
+inventory-agent aiq install
+```
+
+Never request, inspect, print, or write the secret values. The install command
+checks prerequisites, installs the packaged deployment, starts and validates
+the services, and updates the researcher configuration. Tell the user to
+restart Inventory Agent when installation finishes. Use the `aiq` lifecycle
+commands from the command table for subsequent operations; do not run Docker
+Compose directly or edit the application-owned deployment files.
+
 Use `acp` through an ACP client; it speaks a protocol over stdin/stdout and is
 not an interactive shell command. A running interactive, ACP, or `exec` process
 starts the assistant services, including the configured HTTP API. The API exists

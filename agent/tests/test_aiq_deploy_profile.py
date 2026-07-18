@@ -8,7 +8,15 @@ import yaml
 
 _REPOSITORY_ROOT = Path(__file__).parents[2]
 _COMPOSE_PATH = _REPOSITORY_ROOT / "agent" / "src" / "aiq" / "compose.aiq.yaml"
-_SKILL_PATH = _REPOSITORY_ROOT / "agent" / "src" / "skills" / "operate-aiq" / "SKILL.md"
+_CLI_REFERENCE_PATH = (
+    _REPOSITORY_ROOT
+    / "agent"
+    / "src"
+    / "skills"
+    / "operate-inventory-agent"
+    / "references"
+    / "cli-and-operations.md"
+)
 
 
 def test_aiq_compose_defaults_to_openrouter_models_and_inherited_key() -> None:
@@ -36,11 +44,10 @@ def test_aiq_compose_uses_safe_runtime_identity_and_networking() -> None:
     assert all("container_name" not in service for service in services.values())
 
 
-def test_operate_aiq_skill_uses_config_and_safe_cli_paths() -> None:
-    """The AIQ skill discovers configuration and routes changes through the CLI."""
-    skill = _SKILL_PATH.read_text(encoding="utf-8")
+def test_inventory_agent_skill_routes_aiq_install_through_safe_cli_paths() -> None:
+    """The CLI skill routes AIQ setup and secrets through supported commands."""
+    cli_reference = _CLI_REFERENCE_PATH.read_text(encoding="utf-8")
 
-    assert "$AGENT_CONFIG" in skill
-    assert "inventory-agent aiq install" in skill
-    assert "inventory-agent edit secrets" in skill
-    assert "restart Inventory Agent" in skill
+    assert "inventory-agent aiq install" in cli_reference
+    assert "inventory-agent edit secrets" in cli_reference
+    assert "restart Inventory Agent" in cli_reference
