@@ -47,6 +47,8 @@ services:
     depends_on:
       aiq-postgres:
         condition: service_healthy
+      aiq-postgres-init:
+        condition: service_completed_successfully
     healthcheck:
       test:
         [
@@ -61,6 +63,26 @@ services:
       start_period: 180s
     restart: unless-stopped
 
+  aiq-postgres-init:
+    image: postgres:16-alpine
+    environment:
+      PGPASSWORD: aiq_dev
+    command:
+      - psql
+      - --host=aiq-postgres
+      - --username=aiq
+      - --dbname=aiq_jobs
+      - --set=ON_ERROR_STOP=1
+      - --file=/init/aiq-init-db.sql
+    volumes:
+      - ./aiq-init-db.sql:/init/aiq-init-db.sql:ro
+    networks:
+      - aiq
+    depends_on:
+      aiq-postgres:
+        condition: service_healthy
+    restart: "no"
+
   aiq-postgres:
     image: postgres:16-alpine
     environment:
@@ -73,7 +95,7 @@ services:
     networks:
       - aiq
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U aiq -d aiq_jobs && pg_isready -U aiq -d aiq_checkpoints"]
+      test: ["CMD-SHELL", "pg_isready -U aiq -d aiq_jobs"]
       interval: 5s
       timeout: 5s
       retries: 5

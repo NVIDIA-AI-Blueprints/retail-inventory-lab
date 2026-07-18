@@ -8,6 +8,7 @@ import yaml
 
 _REPOSITORY_ROOT = Path(__file__).parents[2]
 _COMPOSE_PATH = _REPOSITORY_ROOT / "agent" / "src" / "aiq" / "compose.aiq.yaml"
+_INIT_SQL_PATH = _REPOSITORY_ROOT / "agent" / "src" / "aiq" / "aiq-init-db.sql"
 _CLI_REFERENCE_PATH = (
     _REPOSITORY_ROOT
     / "agent"
@@ -44,6 +45,20 @@ def test_aiq_compose_uses_safe_runtime_identity_and_networking() -> None:
     assert services["aiq-agent"]["healthcheck"]["start_period"] == "180s"
     assert services["aiq-agent"]["healthcheck"]["retries"] == 12
     assert all("container_name" not in service for service in services.values())
+
+
+def test_aiq_compose_reconciles_postgres_before_starting_agent() -> None:
+    """Every startup idempotently ensures the required AIQ databases exist."""
+    compose = yaml.safe_load(_COMPOSE_PATH.read_text(encoding="utf-8"))
+    services = compose["services"]
+    init_service = services["aiq-postgres-init"]
+    init_sql = _INIT_SQL_PATH.read_text(encoding="utf-8")
+
+    assert init_service["depends_on"]["aiq-postgres"]["condition"] == "service_healthy"
+    assert "--file=/init/aiq-init-db.sql" in init_service["command"]
+    assert services["aiq-agent"]["depends_on"]["aiq-postgres-init"]["condition"] == "service_completed_successfully"
+    assert "WHERE NOT EXISTS" in init_sql
+    assert "\\gexec" in init_sql
 
 
 def test_inventory_agent_skill_routes_aiq_install_through_safe_cli_paths() -> None:

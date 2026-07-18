@@ -1,6 +1,9 @@
 -- Initialize the AIQ PostgreSQL databases used by the backend service.
 
-CREATE DATABASE aiq_checkpoints;
+SELECT 'CREATE DATABASE aiq_checkpoints'
+WHERE NOT EXISTS (
+    SELECT FROM pg_database WHERE datname = 'aiq_checkpoints'
+) \gexec
 
 GRANT ALL PRIVILEGES ON DATABASE aiq_jobs TO aiq;
 GRANT ALL PRIVILEGES ON DATABASE aiq_checkpoints TO aiq;
