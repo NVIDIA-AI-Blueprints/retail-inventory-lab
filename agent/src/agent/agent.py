@@ -108,6 +108,9 @@ def build_agent_graph(
 
     model = _build_model()
     backend = _build_backend(REPO_ROOT)
+    skill_sources = [str(BUNDLED_SKILLS), str(SKILLS)]
+    if workspace_skills.is_dir():
+        skill_sources.append(str(workspace_skills))
 
     middleware: list[AgentMiddleware[Any, Any, Any]] = [
         DateTimeMiddleware(),
@@ -136,7 +139,7 @@ def build_agent_graph(
         model=model,
         tools=[],
         middleware=middleware,
-        skills=[str(BUNDLED_SKILLS), str(SKILLS), str(workspace_skills)],
+        skills=skill_sources,
         memory=_memory_sources(),
         backend=backend,
         system_prompt=_system_prompt(cwd),

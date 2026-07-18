@@ -79,7 +79,6 @@ def test_build_agent_graph_wires_deep_agent(monkeypatch: pytest.MonkeyPatch) -> 
     assert captured["skills"] == [
         str(agent.BUNDLED_SKILLS),
         str(agent.SKILLS),
-        str(agent.REPO_ROOT / ".agents" / "skills"),
     ]
     assert "The client requested working directory '/'" in captured["system_prompt"]
 
@@ -111,6 +110,26 @@ def test_build_agent_graph_uses_configured_repo_and_describes_requested_cwd(
     assert captured_backend["root_dir"] == repo_root
     assert str(requested_cwd) in str(captured["system_prompt"])
     assert str(repo_root) in str(captured["system_prompt"])
+    assert captured["skills"] == [str(agent.BUNDLED_SKILLS), str(agent.SKILLS)]
+
+
+def test_build_agent_graph_includes_existing_workspace_skills(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> None:
+    """Existing project skills are included in the manager's skill sources."""
+    workspace_skills = tmp_path / ".agents" / "skills"
+    workspace_skills.mkdir(parents=True)
+    captured: dict[str, object] = {}
+
+    monkeypatch.setattr(agent, "REPO_ROOT", tmp_path)
+    monkeypatch.setattr(agent, "_build_model", FakeChatModel)
+    monkeypatch.setattr(agent, "_build_backend", lambda _: object())
+    monkeypatch.setattr(agent, "create_deep_agent", lambda **kwargs: captured.update(kwargs) or object())
+
+    agent.build_agent_graph(object(), cwd=tmp_path)
+
+    assert captured["skills"] == [str(agent.BUNDLED_SKILLS), str(agent.SKILLS), str(workspace_skills)]
 
 
 def test_build_agent_graph_uses_existing_memory_files(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:

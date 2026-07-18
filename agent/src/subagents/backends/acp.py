@@ -10,7 +10,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import TYPE_CHECKING, Literal, cast
 
-from acp import PROTOCOL_VERSION, Client, spawn_agent_process, text_block
+from acp import PROTOCOL_VERSION, Client, text_block
 from acp.exceptions import RequestError
 from acp.schema import (
     AgentMessageChunk,
@@ -24,6 +24,7 @@ from acp.schema import (
 from ... import config as assistant_config
 from ...config import ACPBackendConfig
 from ..models import SubagentJob, SubagentJobStatus
+from .acp_process import spawn_isolated_agent_process
 from .protocol import (
     SubagentReconciliation,
     SubagentReconciliationAction,
@@ -293,7 +294,7 @@ class ACPSubagentBackend:
         """Start the ACP subprocess and initialize its connection when needed."""
         if self._conn is not None:
             return self._conn
-        process_context = spawn_agent_process(
+        process_context = spawn_isolated_agent_process(
             cast(Client, self._client),
             self.command,
             *self.args,

@@ -94,22 +94,22 @@ def _build_experiment_tools(service: ExperimentService) -> list[BaseTool]:
     """Build agent tools backed by the experiment service."""
 
     @tool("list_experiments")
-    def list_experiments() -> str:
+    async def list_experiments() -> str:
         """List all tracked experiments."""
         return tool_response_json([experiment.model_dump(mode="json") for experiment in service.list_all()])
 
     @tool("get_experiment")
-    def get_experiment(experiment_id: str) -> str:
+    async def get_experiment(experiment_id: str) -> str:
         """Return one tracked experiment by id."""
         return tool_response_json(service.get(experiment_id).model_dump(mode="json"))
 
     @tool("get_experiment_activity", args_schema=ExperimentIdArgs)
-    def get_experiment_activity(experiment_id: str) -> str:
+    async def get_experiment_activity(experiment_id: str) -> str:
         """Return an experiment with all linked researcher and developer jobs."""
         return tool_response_json(service.get_activity(experiment_id).model_dump(mode="json"))
 
     @tool("create_experiment", args_schema=CreateExperimentArgs)
-    def create_experiment(
+    async def create_experiment(
         name: str,
         slug: str,
         parent_id: str | None = None,
@@ -123,12 +123,12 @@ def _build_experiment_tools(service: ExperimentService) -> list[BaseTool]:
         return tool_response_json(experiment.model_dump(mode="json"))
 
     @tool("set_experiment_status", args_schema=SetExperimentStatusArgs)
-    def set_experiment_status(experiment_id: str, status: ExperimentStatus) -> str:
+    async def set_experiment_status(experiment_id: str, status: ExperimentStatus) -> str:
         """Set an experiment lifecycle status."""
         return tool_response_json(service.set_status(experiment_id, status).model_dump(mode="json"))
 
     @tool("finalize_experiment", args_schema=FinalizeExperimentArgs)
-    def finalize_experiment(
+    async def finalize_experiment(
         experiment_id: str,
         status: ExperimentStatus,
         report_markdown: str,

@@ -3,8 +3,11 @@
 from __future__ import annotations
 
 import asyncio
+from contextlib import contextmanager
+from typing import Any
 
 from inventory_agent.frontends import langgraph
+from inventory_agent.subagents.events import JobEnd
 
 
 def test_build_graph_configures_file_logging(monkeypatch) -> None:
@@ -44,3 +47,38 @@ def test_build_graph_configures_file_logging(monkeypatch) -> None:
 
     assert result is graph
     assert calls[:3] == ["logging", "bootstrap", "start"]
+
+
+def test_subagent_follow_up_inherits_optional_tracing_configuration(monkeypatch) -> None:
+    """Background follow-ups create a root trace without forcing tracing on."""
+    tracing_calls: list[dict[str, Any]] = []
+
+    @contextmanager
+    def fake_tracing_context(**kwargs: Any):
+        tracing_calls.append(kwargs)
+        yield
+
+    class FakeGraph:
+        async def ainvoke(self, input: object, config: object) -> object:
+            return object()
+
+    event = JobEnd(
+        {
+            "run_id": "run-1",
+            "subagent": "developer",
+            "status": "DONE",
+            "thread_id": "developer-thread-1",
+            "launch_metadata": {"assistant_thread_id": "assistant-thread-1"},
+        }
+    )
+    monkeypatch.setattr(langgraph, "tracing_context", fake_tracing_context)
+
+    asyncio.run(langgraph._resume_thread_for_subagent_completion(FakeGraph(), event))  # type: ignore[arg-type]
+
+    assert tracing_calls == [
+        {
+            "parent": False,
+            "tags": ["subagent-completion"],
+            "metadata": {"assistant_thread_id": "assistant-thread-1"},
+        }
+    ]

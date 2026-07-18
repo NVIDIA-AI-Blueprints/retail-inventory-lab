@@ -27,6 +27,8 @@ Only runtime and session commands require valid configuration.
 | `inventory-agent` | Open the interactive terminal chat. Use `/exit` or `/quit` to leave. |
 | `inventory-agent edit config` | Create the default configuration when missing, then edit and validate a private draft. |
 | `inventory-agent edit secrets` | Create default secret placeholders when missing, then edit and validate a private dotenv draft. |
+| `inventory-agent project init [PATH]` | Create a project skeleton; initialize Git when needed and commit when identity is configured. |
+| `inventory-agent project status [--json]` | Print a static ASCII experiment kanban board or its JSON representation. |
 | `inventory-agent doctor [--json]` | Check paths, configuration, secret presence, permissions, backends, and executables without starting services. |
 | `inventory-agent status [--json]` | Query an already-running API and report health, readiness, Dashboard URL, and logs. |
 | `inventory-agent --version` | Print the installed package version. |
@@ -69,57 +71,56 @@ only for that process's lifetime. `edit`, `doctor`, `status`, `--help`, and
 
 ## VS Code and ACP Pro
 
-Use ACP Pro's extension identifier `duclvz.acp-pro`. Check whether it is
-installed before changing anything:
+Use project initialization as the canonical repository and VS Code setup path:
 
 ```bash
-code --list-extensions | rg -i '^duclvz\.acp-pro$'
+inventory-agent project init /path/to/project
 ```
 
-When the user asks to install it and `code` targets the intended VS Code
-environment, run:
+The path defaults to `.`, so an empty working directory can use:
 
 ```bash
-code --install-extension duclvz.acp-pro
+inventory-agent project init
 ```
 
-Otherwise, give the user the
+The target may be nonexistent, empty, or contain only `.git`. Reject a target
+with any other existing content rather than overwriting it. Initialization
+creates this project structure:
+
+```text
+.agents/skills/.gitkeep
+.vscode/extensions.json
+.vscode/settings.json
+plans/.gitkeep
+runs/.gitkeep
+src/.gitkeep
+```
+
+When `.git` is absent, the command requires Git, initializes a `main` branch,
+and stages the generated files. It creates the initial commit only when both
+the effective Git user name and email are configured. When either value is
+missing, it prints a warning and leaves the files staged without changing Git
+configuration. When `.git` already exists, it only creates the project files:
+it runs no Git commands and leaves the files untracked for the user to review.
+Do not follow initialization with an automatic commit unless the user asks for
+one.
+
+There is no separate VS Code installation command. Project initialization adds
+the ACP Pro extension recommendation and configures **Inventory Agent** as the
+default ACP Pro agent using `inventory-agent acp`. Do not recreate or merge the
+workspace JSON manually when `project init` is applicable.
+
+VS Code will recommend ACP Pro when the repository opens. If the recommendation
+is not shown, give the user the
 [ACP Pro Marketplace page](https://marketplace.visualstudio.com/items?itemName=duclvz.acp-pro)
 and tell them to install it from the Extensions view. In SSH, Dev Container, or
 Codespaces windows, ensure ACP Pro and `inventory-agent` operate in the
 same remote environment.
 
-Have the user configure and verify the assistant in a VS Code integrated
-terminal before opening an ACP session:
-
-```bash
-inventory-agent edit config
-inventory-agent edit secrets
-inventory-agent doctor
-```
-
-The editor commands are interactive. Never ask the user to provide secret
-values in chat and never put model credentials in VS Code settings.
-
-Tell the user to merge this entry into **Preferences: Open User Settings
-(JSON)** without replacing unrelated settings:
-
-```json
-{
-  "acpPro.agents": {
-    "Inventory Agent": {
-      "command": "inventory-agent",
-      "args": ["acp"]
-    }
-  },
-  "acpPro.defaultAgent": "Inventory Agent"
-}
-```
-
 If ACP Pro cannot resolve the executable, obtain its absolute path with
-`command -v inventory-agent` in the environment where the extension
-host runs and use that path as `command`. Do not assume an integrated shell and
-the extension host have identical `PATH` values.
+`command -v inventory-agent` in the environment where the extension host runs
+and use that path as `command` in `.vscode/settings.json`. Do not assume an
+integrated shell and the extension host have identical `PATH` values.
 
 The assistant uses its default configuration and secret paths without an
 `env` block. For an explicitly selected nondefault installation, add only

@@ -9,6 +9,7 @@ import pytest
 from acp.exceptions import RequestError
 
 import inventory_agent.subagents.backends.acp as acp_backend_module
+import inventory_agent.subagents.backends.acp_process as acp_process_module
 from inventory_agent.config import (
     ACPSubagentConfig,
     AIQSubagentConfig,
@@ -101,6 +102,77 @@ def test_acp_environment_names_are_optional_pass_throughs(monkeypatch: pytest.Mo
     monkeypatch.setenv("OPENAI_API_KEY", "secret")
 
     assert acp_backend_module._subprocess_env(("OPENAI_API_KEY",))["OPENAI_API_KEY"] == "secret"
+
+
+def test_acp_process_starts_in_isolated_session(monkeypatch: pytest.MonkeyPatch) -> None:
+    """ACP subprocesses do not share the TUI's terminal process group."""
+    subprocess_calls: list[tuple[tuple[object, ...], dict[str, object]]] = []
+
+    class FakeProcess:
+        """Minimal subprocess with immediately completed shutdown."""
+
+        stdin = object()
+        stdout = object()
+        stderr = None
+
+        async def wait(self) -> int:
+            """Return a successful process exit."""
+            return 0
+
+        def terminate(self) -> None:
+            """Reject unexpected termination escalation."""
+            raise AssertionError("completed process should not be terminated")
+
+        def kill(self) -> None:
+            """Reject unexpected kill escalation."""
+            raise AssertionError("completed process should not be killed")
+
+    class FakeConnection:
+        """Record ACP connection cleanup."""
+
+        closed = False
+
+        async def close(self) -> None:
+            """Record connection closure."""
+            self.closed = True
+
+    process = FakeProcess()
+    connection = FakeConnection()
+
+    async def fake_create_subprocess_exec(*args: object, **kwargs: object) -> FakeProcess:
+        subprocess_calls.append((args, kwargs))
+        return process
+
+    monkeypatch.setattr(acp_process_module.asyncio, "create_subprocess_exec", fake_create_subprocess_exec)
+    monkeypatch.setattr(acp_process_module, "connect_to_agent", lambda *_args: connection)
+
+    async def run_process() -> None:
+        async with acp_process_module.spawn_isolated_agent_process(
+            object(),  # type: ignore[arg-type]
+            "npx",
+            "codex-acp",
+            env={"OPENAI_API_KEY": "secret"},
+            cwd="/workspace",
+        ) as (actual_connection, actual_process):
+            assert actual_connection is connection
+            assert actual_process is process
+
+    asyncio.run(run_process())
+
+    assert connection.closed
+    assert subprocess_calls == [
+        (
+            ("npx", "codex-acp"),
+            {
+                "stdin": acp_process_module.aio_subprocess.PIPE,
+                "stdout": acp_process_module.aio_subprocess.PIPE,
+                "stderr": acp_process_module.aio_subprocess.PIPE,
+                "env": acp_process_module.default_environment() | {"OPENAI_API_KEY": "secret"},
+                "cwd": "/workspace",
+                "start_new_session": True,
+            },
+        )
+    ]
 
 
 def test_acp_backend_reconciliation_interrupts_resumable_running_turn() -> None:
@@ -353,7 +425,7 @@ def test_acp_backend_launches_through_mocked_process(monkeypatch: pytest.MonkeyP
             self.exited = True
 
     process_context = FakeProcessContext()
-    monkeypatch.setattr(acp_backend_module, "spawn_agent_process", lambda *args, **kwargs: process_context)
+    monkeypatch.setattr(acp_backend_module, "spawn_isolated_agent_process", lambda *args, **kwargs: process_context)
     backend = ACPSubagentBackend(
         name="developer",
         config=ACPSubagentConfig(type="acp", command="npx"),
@@ -394,7 +466,7 @@ def test_acp_backend_closes_process_when_initialization_fails(monkeypatch: pytes
             self.exited = True
 
     process_context = FakeProcessContext()
-    monkeypatch.setattr(acp_backend_module, "spawn_agent_process", lambda *args, **kwargs: process_context)
+    monkeypatch.setattr(acp_backend_module, "spawn_isolated_agent_process", lambda *args, **kwargs: process_context)
     backend = ACPSubagentBackend(
         name="developer",
         config=ACPSubagentConfig(type="acp", command="npx"),

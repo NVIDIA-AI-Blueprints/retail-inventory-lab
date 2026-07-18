@@ -14,6 +14,20 @@ warn() {
     printf 'inventory-agent: WARNING: %s\n' "$*" >&2
 }
 
+require_git() {
+    if ! command -v git >/dev/null 2>&1; then
+        printf 'inventory-agent: ERROR: git is required to install Inventory Agent\n' >&2
+        return 1
+    fi
+}
+
+require_npx() {
+    if ! command -v npx >/dev/null 2>&1; then
+        printf 'inventory-agent: ERROR: npx is required to run the default Codex developer subagent; install Node.js and npm first\n' >&2
+        return 1
+    fi
+}
+
 find_uv() {
     if command -v uv >/dev/null 2>&1; then
         command -v uv
@@ -23,7 +37,7 @@ find_uv() {
     local install_dir
     install_dir="${UV_INSTALL_DIR:-${XDG_BIN_HOME:-$HOME/.local/bin}}"
     info "uv was not found; installing it from ${UV_INSTALLER_URL}" >&2
-    curl -LsSf "$UV_INSTALLER_URL" | env UV_INSTALL_DIR="$install_dir" sh
+    curl -LsSf "$UV_INSTALLER_URL" | env UV_INSTALL_DIR="$install_dir" sh >&2
 
     if [[ ! -x "$install_dir/uv" ]]; then
         warn "uv installation completed, but $install_dir/uv was not found"
@@ -34,10 +48,14 @@ find_uv() {
 
 main() {
     local uv_bin tool_bin_dir
+    require_git
+    require_npx
     uv_bin="$(find_uv)"
 
     info "installing ${PACKAGE_SPEC} with uv"
     "$uv_bin" tool install --force "$PACKAGE_SPEC"
+
+    echo -en '\n\n\n\n\n---RESULTS'; printf '%.0s-' {1..70}; echo ""
 
     tool_bin_dir="$("$uv_bin" tool dir --bin)"
     case ":$PATH:" in

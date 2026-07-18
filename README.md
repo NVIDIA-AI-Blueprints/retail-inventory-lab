@@ -13,8 +13,14 @@
 
 ```bash
 # Install
-curl -LsSf https://raw.githubusercontent.com/NVIDIA-AI-Blueprints/retail-inventory-lab/main/install.sh | bash
+curl -LsSf https://raw.githubusercontent.com/NVIDIA-AI-Blueprints/retail-inventory-lab/refs/heads/main/install.sh | bash
 ```
+
+> [!WARNING]
+> Until the repo is made public, you will have to manually download [install.sh](https://github.com/NVIDIA-AI-Blueprints/retail-inventory-lab/blob/main/install.sh) and run it.
+
+> [!WARNING]
+> Until the repo is made public, you will have to manually authenticate your machine with GitHub for HTTP authentication. This is easily done with the GitHub `gh` cli.
 
 Double check your model settings.  Free Nemotron models on [OpenRouter](https://openrouter.ai/) are a great way to get started. The paid models provide faster, production-grade endpoints.
 
@@ -25,15 +31,26 @@ inventory-agent edit secrets
 inventory-agent doctor
 ```
 
+Create your workspace.
+
+```bash
+cd ~/Documents # or wherever you like to work
+inventory-agent project init MY-NEW-PROJECT
+cd MY-NEW-PROJECT
+```
+
 Launch your agent.
 
 ```bash
-# Launch
+# Use the CLI chat
 inventory-agent
+
+# Or open the project in VS Code and install the recommended extension
+code .
 ```
 
 Continue setting up your laboratory by asking your new agent for help configuring
-[AIQ](https://build.nvidia.com/nvidia/aiq) or connecting the agent to VS Code.
+[AIQ](https://build.nvidia.com/nvidia/aiq).
 Check out [Getting Started](./docs/agent/getting-started.md) for more information.
 
 ## Agent-Driven Policy Discovery

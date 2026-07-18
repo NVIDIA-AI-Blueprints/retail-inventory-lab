@@ -30,7 +30,48 @@ def _base_env(tmp_path: Path) -> tuple[Path, dict[str, str], Path]:
             "UV_CALLS": str(uv_calls),
         }
     )
+    _write_executable(bin_dir / "git", "#!/usr/bin/env bash\nexit 0\n")
+    _write_executable(bin_dir / "npx", "#!/usr/bin/env bash\nexit 0\n")
     return bin_dir, env, uv_calls
+
+
+def test_fails_before_installation_when_git_is_missing(tmp_path: Path) -> None:
+    """The GitHub package source requires Git before uv bootstrap begins."""
+    bin_dir, env, uv_calls = _base_env(tmp_path)
+    (bin_dir / "git").unlink()
+    env["PATH"] = str(bin_dir)
+
+    result = subprocess.run(
+        ["/bin/bash", str(_INSTALL_SCRIPT)],
+        capture_output=True,
+        check=False,
+        env=env,
+        text=True,
+    )
+
+    assert result.returncode != 0
+    assert "ERROR: git is required" in result.stderr
+    assert not uv_calls.exists()
+
+
+def test_fails_before_installation_when_npx_is_missing(tmp_path: Path) -> None:
+    """The default Codex developer backend requires npx."""
+    bin_dir, env, uv_calls = _base_env(tmp_path)
+    (bin_dir / "npx").unlink()
+    env["PATH"] = str(bin_dir)
+
+    result = subprocess.run(
+        ["/bin/bash", str(_INSTALL_SCRIPT)],
+        capture_output=True,
+        check=False,
+        env=env,
+        text=True,
+    )
+
+    assert result.returncode != 0
+    assert "ERROR: npx is required" in result.stderr
+    assert "install Node.js and npm" in result.stderr
+    assert not uv_calls.exists()
 
 
 def _fake_uv(path: Path) -> None:
@@ -124,7 +165,10 @@ def test_installs_uv_when_it_is_missing(tmp_path: Path) -> None:
     _fake_uv(fake_uv_source)
     fake_installer = tmp_path / "uv-installer.sh"
     fake_installer.write_text(
-        'mkdir -p "$UV_INSTALL_DIR"\ncp "$FAKE_UV_SOURCE" "$UV_INSTALL_DIR/uv"\nchmod +x "$UV_INSTALL_DIR/uv"\n',
+        'printf "installing to %s\\n" "$UV_INSTALL_DIR"\n'
+        'mkdir -p "$UV_INSTALL_DIR"\n'
+        'cp "$FAKE_UV_SOURCE" "$UV_INSTALL_DIR/uv"\n'
+        'chmod +x "$UV_INSTALL_DIR/uv"\n',
         encoding="utf-8",
     )
     env["FAKE_INSTALLER"] = str(fake_installer)
@@ -140,5 +184,6 @@ def test_installs_uv_when_it_is_missing(tmp_path: Path) -> None:
     )
 
     assert result.returncode == 0, result.stderr
+    assert f"installing to {env['HOME']}/.local/bin" in result.stderr
     assert "uv was not found; installing it" in result.stderr
     assert "tool install --force inventory-agent==1.2.3" in uv_calls.read_text(encoding="utf-8")

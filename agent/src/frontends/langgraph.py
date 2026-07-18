@@ -68,7 +68,6 @@ async def _resume_thread_for_subagent_completion(graph: AgentGraph, event: Assis
 
     with tracing_context(
         parent=False,
-        enabled=True,
         tags=["subagent-completion"],
         metadata={"assistant_thread_id": assistant_thread_id},
     ):
