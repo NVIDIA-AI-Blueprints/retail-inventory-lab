@@ -1,0 +1,4 @@
+interface:
+  display_name: "Operate AIQ"
+  short_description: "Install and inspect the local AIQ backend"
+  default_prompt: "Use $operate-aiq to install or inspect Inventory Agent's local AIQ backend."

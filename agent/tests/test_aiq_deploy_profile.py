@@ -8,7 +8,7 @@ import yaml
 
 _REPOSITORY_ROOT = Path(__file__).parents[2]
 _COMPOSE_PATH = _REPOSITORY_ROOT / "agent" / "src" / "aiq" / "compose.aiq.yaml"
-_OPINIONS_PATH = _REPOSITORY_ROOT / "agent" / "src" / "skills" / "aiq-deploy-opinions" / "SKILL.md"
+_SKILL_PATH = _REPOSITORY_ROOT / "agent" / "src" / "skills" / "operate-aiq" / "SKILL.md"
 
 
 def test_aiq_compose_defaults_to_openrouter_models_and_inherited_key() -> None:
@@ -36,9 +36,11 @@ def test_aiq_compose_uses_safe_runtime_identity_and_networking() -> None:
     assert all("container_name" not in service for service in services.values())
 
 
-def test_aiq_opinions_route_missing_openrouter_key_through_secret_editor() -> None:
-    """The deployment skill keeps missing-key remediation in the safe CLI path."""
-    opinions = _OPINIONS_PATH.read_text(encoding="utf-8")
+def test_operate_aiq_skill_uses_config_and_safe_cli_paths() -> None:
+    """The AIQ skill discovers configuration and routes changes through the CLI."""
+    skill = _SKILL_PATH.read_text(encoding="utf-8")
 
-    assert "inventory-agent edit secrets" in opinions
-    assert "restart Inventory Agent" in opinions
+    assert "$AGENT_CONFIG" in skill
+    assert "inventory-agent aiq install" in skill
+    assert "inventory-agent edit secrets" in skill
+    assert "restart Inventory Agent" in skill

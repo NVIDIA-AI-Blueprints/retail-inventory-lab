@@ -1,4 +1,0 @@
-interface:
-  display_name: "Operate AIQ Backend"
-  short_description: "Install and operate Inventory Agent's packaged AIQ backend"
-  default_prompt: "Use $aiq-deploy-opinions to install and validate the packaged AIQ backend for Inventory Agent."
