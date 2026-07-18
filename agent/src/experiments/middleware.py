@@ -135,12 +135,15 @@ def _build_experiment_tools(service: ExperimentService) -> list[BaseTool]:
         kpis: ExperimentKPIs,
     ) -> str:
         """Write the final report, promote evaluation KPIs, and finish an experiment."""
-        experiment = service.finalize(
-            experiment_id,
-            status=status,
-            report_markdown=report_markdown,
-            kpis=kpis,
-        )
+        try:
+            experiment = service.finalize(
+                experiment_id,
+                status=status,
+                report_markdown=report_markdown,
+                kpis=kpis,
+            )
+        except ValueError as exc:
+            return _finalization_error_response(exc, experiment_id=experiment_id)
         return tool_response_json(experiment.model_dump(mode="json"))
 
     @tool("dispatch_experiment_research", args_schema=DispatchExperimentResearchArgs)
@@ -319,5 +322,17 @@ def _continuation_error_response(exc: ValueError, *, experiment_id: str, run_id:
             "error": str(exc),
             "experiment_id": experiment_id,
             "run_id": run_id,
+        }
+    )
+
+
+def _finalization_error_response(exc: ValueError, *, experiment_id: str) -> str:
+    """Return an expected finalization validation error to the manager."""
+    return tool_response_json(
+        {
+            "finalized": False,
+            "error": str(exc),
+            "experiment_id": experiment_id,
+            "suggested_action": "Correct the final report, status, or evaluation KPIs and retry finalization.",
         }
     )
