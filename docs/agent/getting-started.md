@@ -40,48 +40,33 @@ inventory-agent --version
 
 ## Use With VS Code and ACP Pro
 
-Install [ACP Pro](https://marketplace.visualstudio.com/items?itemName=duclvz.acp-pro)
-from the Extensions view, or run:
-
-```bash
-code --install-extension duclvz.acp-pro
-```
-
-Open the repository or worktree that the assistant should operate in, then open
-**Terminal: Create New Terminal** from the command palette. If the assistant is
-not installed in that environment, run:
+If the assistant is not installed, run:
 
 ```bash
 curl -LsSf https://raw.githubusercontent.com/NVIDIA-AI-Blueprints/retail-inventory-lab/refs/heads/main/install.sh | bash
 ```
 
-Configure and verify the assistant from the integrated terminal:
+Create a new project in an empty directory or a directory containing only
+`.git`:
 
 ```bash
-inventory-agent edit config
-inventory-agent edit secrets
-inventory-agent doctor
+inventory-agent project init /path/to/project
 ```
 
-Open **Preferences: Open User Settings (JSON)** and add Inventory Agent
-to ACP Pro:
-
-```json
-{
-  "acpPro.agents": {
-    "Inventory Agent": {
-      "command": "inventory-agent",
-      "args": ["acp"]
-    }
-  },
-  "acpPro.defaultAgent": "Inventory Agent"
-}
-```
+The path defaults to `.`. Without an existing `.git`, the command creates the
+project folders and VS Code configuration, initializes a `main` branch, and
+stages the generated files. It creates the first commit when Git user name and
+email are configured; otherwise, it warns and leaves the files staged without
+changing Git configuration. With an existing `.git`, it creates only the
+project files and runs no Git commands. Open the new project in VS Code and
+install the recommended
+[ACP Pro](https://marketplace.visualstudio.com/items?itemName=duclvz.acp-pro)
+extension when VS Code prompts.
 
 Do not place model credentials in `acpPro.agents.env`; the assistant loads its
 own private secret file. If ACP Pro cannot find the command, run `command -v
-inventory-agent` in the integrated terminal and use that absolute path
-as `command`.
+inventory-agent` in the integrated terminal and use that absolute path as
+`command` in `.vscode/settings.json`.
 
 Run **ACP Pro: New Tab**, select **Inventory Agent**, and choose the
 repository root as the tab's working directory. ACP Pro launches
@@ -212,6 +197,8 @@ inventory-agent status --json
 | `inventory-agent exec PROMPT` | Run one prompt and exit. |
 | `inventory-agent edit config` | Create, edit, and validate the active YAML configuration. |
 | `inventory-agent edit secrets` | Create, edit, and validate the active dotenv file. |
+| `inventory-agent project init [PATH]` | Create a project skeleton; initialize Git when needed and commit when identity is configured. |
+| `inventory-agent project status [--json]` | Print a static experiment kanban snapshot. |
 | `inventory-agent doctor [--json]` | Check configuration, paths, secrets, permissions, and subagents. |
 | `inventory-agent status [--json]` | Inspect the running API and show Dashboard and log locations. |
 | `inventory-agent session ls` | List saved conversations. |

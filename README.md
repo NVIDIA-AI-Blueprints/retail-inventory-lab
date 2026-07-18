@@ -31,21 +31,26 @@ inventory-agent edit secrets
 inventory-agent doctor
 ```
 
-Go to your workspace.
+Create your workspace.
 
 ```bash
-cd /my/working/directory
+cd ~/Documents # or wherever you like to work
+inventory-agent project init MY-NEW-PROJECT
+cd MY-NEW-PROJECT
 ```
 
 Launch your agent.
 
 ```bash
-# Launch
+# Use the CLI chat
 inventory-agent
+
+# Or open the project in VS Code and install the recommended extension
+code .
 ```
 
 Continue setting up your laboratory by asking your new agent for help configuring
-[AIQ](https://build.nvidia.com/nvidia/aiq) or connecting the agent to VS Code.
+[AIQ](https://build.nvidia.com/nvidia/aiq).
 Check out [Getting Started](./docs/agent/getting-started.md) for more information.
 
 ## Agent-Driven Policy Discovery

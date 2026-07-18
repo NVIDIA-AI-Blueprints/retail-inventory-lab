@@ -1,6 +1,6 @@
 ---
 name: operate-inventory-agent
-description: Configure, inspect, troubleshoot, and operate the Inventory Agent harness. Use for questions about ~/.inventory-agent, config.yaml, .env, logs, user-versus-project state, AGENTS.md and skill precedence, the inventory-agent CLI, sessions, ACP Pro installation or configuration, VS Code setup or port forwarding, dashboard access or health, or scheduling one-shot runs with external cron or systemd utilities.
+description: Configure, inspect, troubleshoot, and operate the Inventory Agent harness. Use for questions about ~/.inventory-agent, config.yaml, .env, logs, user-versus-project state, project initialization, AGENTS.md and skill precedence, the inventory-agent CLI, sessions, ACP Pro installation or configuration, VS Code setup or port forwarding, dashboard access or health, or scheduling one-shot runs with external cron or systemd utilities.
 ---
 
 # Operate Inventory Agent
@@ -20,8 +20,9 @@ boundaries.
    process environment. The default root is `~/.inventory-agent`.
 4. Read `references/configuration-and-scope.md` before changing configuration,
    persistent guidance, skills, secrets, or state paths.
-5. Read `references/cli-and-operations.md` before running the CLI, inspecting
-   logs or health, managing sessions, or creating an external schedule.
+5. Read `references/cli-and-operations.md` before initializing a project,
+   configuring VS Code, running the CLI, inspecting logs or health, managing
+   sessions, or creating an external schedule.
 6. Use `inventory-agent --help` and subcommand help as the live source
    of truth when installed behavior differs from this skill.
 
