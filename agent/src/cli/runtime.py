@@ -9,6 +9,7 @@ import click
 
 from .. import package_version
 from ..frontends.tui import run_chat
+from .aiq import aiq_group
 from .context import CliContext, runtime_context
 from .doctor import doctor_command
 from .editors import edit_group
@@ -59,6 +60,7 @@ def _exec_prompt(prompt_parts: tuple[str, ...]) -> str:
 
 
 main.add_command(edit_group)
+main.add_command(aiq_group)
 main.add_command(project_group)
 main.add_command(doctor_command)
 main.add_command(status_command)

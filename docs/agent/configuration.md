@@ -4,6 +4,9 @@ The assistant strictly validates the configuration selected by `AGENT_CONFIG`,
 which defaults to `~/.inventory-agent/config.yaml`. Unknown fields and
 missing required fields are errors.
 
+See [Custom model endpoints](custom-model-endpoints.md) for endpoint
+requirements, authentication, examples, and end-to-end validation.
+
 ```yaml
 model:
   url: https://openrouter.ai/api/v1

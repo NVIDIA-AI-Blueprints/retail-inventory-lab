@@ -84,6 +84,9 @@ Create or edit the active configuration:
 inventory-agent edit config
 ```
 
+See [Custom model endpoints](custom-model-endpoints.md) when using a provider,
+model server, or base URL other than the default.
+
 Create or edit its secret file:
 
 ```bash
@@ -149,23 +152,22 @@ inventory-agent exec \
 disabled in the default configuration.
 Docker Compose must be installed before enabling it.
 
-Start the assistant and ask:
-
-```text
-Install the NVIDIA research backend and enable research.
-```
-
-The assistant applies Inventory Lab's deployment profile, starts and validates
-the [AIQ](https://build.nvidia.com/nvidia/aiq) backend and PostgreSQL, and
-updates the active `AGENT_CONFIG` after the service passes its checks. Research
-requests continue to flow through the assistant's subagent manager.
-
-If the assistant reports that `OPENROUTER_API_KEY` is missing, stop it and run:
+Configure `OPENROUTER_API_KEY` and `TAVILY_API_KEY`, then install the packaged
+deployment:
 
 ```bash
 inventory-agent edit secrets
-inventory-agent
+inventory-agent aiq install
 ```
+
+The command starts and validates the [AIQ](https://build.nvidia.com/nvidia/aiq)
+backend and PostgreSQL, then updates the active `AGENT_CONFIG`. Restart
+Inventory Agent afterward so research requests flow through the configured
+subagent manager.
+
+Use `inventory-agent aiq status`, `start`, `stop`, and `logs` for routine
+operations. Advanced endpoint and role-specific key overrides are documented as
+comments in `~/.inventory-agent/.env`.
 
 Ask it to resume the installation. Restart the assistant again when it reports
 that the researcher configuration has been enabled.

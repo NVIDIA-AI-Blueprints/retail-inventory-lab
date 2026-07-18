@@ -7,8 +7,16 @@ from pathlib import Path
 import yaml
 
 _REPOSITORY_ROOT = Path(__file__).parents[2]
-_COMPOSE_PATH = _REPOSITORY_ROOT / "deploy" / "docker" / "compose.aiq.yaml"
-_OPINIONS_PATH = _REPOSITORY_ROOT / "agent" / "src" / "skills" / "aiq-deploy-opinions" / "SKILL.md"
+_COMPOSE_PATH = _REPOSITORY_ROOT / "agent" / "src" / "aiq" / "compose.aiq.yaml"
+_CLI_REFERENCE_PATH = (
+    _REPOSITORY_ROOT
+    / "agent"
+    / "src"
+    / "skills"
+    / "operate-inventory-agent"
+    / "references"
+    / "cli-and-operations.md"
+)
 
 
 def test_aiq_compose_defaults_to_openrouter_models_and_inherited_key() -> None:
@@ -26,9 +34,20 @@ def test_aiq_compose_defaults_to_openrouter_models_and_inherited_key() -> None:
         assert environment[f"AIQ_{role}_LLM_API_KEY"].endswith("${OPENROUTER_API_KEY:-}}}")
 
 
-def test_aiq_opinions_route_missing_openrouter_key_through_secret_editor() -> None:
-    """The deployment skill keeps missing-key remediation in the safe CLI path."""
-    opinions = _OPINIONS_PATH.read_text(encoding="utf-8")
+def test_aiq_compose_uses_safe_runtime_identity_and_networking() -> None:
+    """The AIQ profile uses Compose names and exposes its API only on loopback."""
+    compose = yaml.safe_load(_COMPOSE_PATH.read_text(encoding="utf-8"))
+    services = compose["services"]
 
-    assert "inventory-agent edit secrets" in opinions
-    assert "restart the assistant" in opinions
+    assert services["aiq-agent"]["platform"] == "linux/amd64"
+    assert services["aiq-agent"]["ports"] == ["127.0.0.1:${AIQ_PORT:-8000}:8000"]
+    assert all("container_name" not in service for service in services.values())
+
+
+def test_inventory_agent_skill_routes_aiq_install_through_safe_cli_paths() -> None:
+    """The CLI skill routes AIQ setup and secrets through supported commands."""
+    cli_reference = _CLI_REFERENCE_PATH.read_text(encoding="utf-8")
+
+    assert "inventory-agent aiq install" in cli_reference
+    assert "inventory-agent edit secrets" in cli_reference
+    assert "restart Inventory Agent" in cli_reference

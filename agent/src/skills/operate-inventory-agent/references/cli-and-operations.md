@@ -29,6 +29,11 @@ Only runtime and session commands require valid configuration.
 | `inventory-agent edit secrets` | Create default secret placeholders when missing, then edit and validate a private dotenv draft. |
 | `inventory-agent project init [PATH]` | Create a project skeleton; initialize Git when needed and commit when identity is configured. |
 | `inventory-agent project status [--json]` | Print a static ASCII experiment kanban board or its JSON representation. |
+| `inventory-agent aiq install` | Install, start, validate, and enable the packaged local AIQ research backend. |
+| `inventory-agent aiq start` | Start the installed AIQ backend and wait for healthy services. |
+| `inventory-agent aiq stop` | Stop AIQ while preserving named data volumes. |
+| `inventory-agent aiq status` | Print Docker Compose status for the installed AIQ services. |
+| `inventory-agent aiq logs [--follow] [--tail N]` | Print or follow AIQ service logs. |
 | `inventory-agent doctor [--json]` | Check paths, configuration, secret presence, permissions, backends, and executables without starting services. |
 | `inventory-agent status [--json]` | Query an already-running API and report health, readiness, Dashboard URL, and logs. |
 | `inventory-agent --version` | Print the installed package version. |
@@ -62,6 +67,23 @@ is missing, copies it into a private draft under `/tmp`, opens it with
 Validation failures are inserted as comment headers before the editor reopens.
 The active configuration is unchanged until a valid draft is atomically saved.
 Exit the editor with a non-zero status to cancel.
+
+## AIQ Research Backend
+
+Use the CLI for the supported local AIQ deployment. Instruct the user to run
+`inventory-agent edit secrets`, set `OPENROUTER_API_KEY` and `TAVILY_API_KEY`,
+then run:
+
+```bash
+inventory-agent aiq install
+```
+
+Never request, inspect, print, or write the secret values. The install command
+checks prerequisites, installs the packaged deployment, starts and validates
+the services, and updates the researcher configuration. Tell the user to
+restart Inventory Agent when installation finishes. Use the `aiq` lifecycle
+commands from the command table for subsequent operations; do not run Docker
+Compose directly or edit the application-owned deployment files.
 
 Use `acp` through an ACP client; it speaks a protocol over stdin/stdout and is
 not an interactive shell command. A running interactive, ACP, or `exec` process

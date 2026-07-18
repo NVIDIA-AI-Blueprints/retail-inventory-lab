@@ -5,6 +5,8 @@
   [AIQ](https://build.nvidia.com/nvidia/aiq).
 - [Configuration](configuration.md) - schema, paths, environment variables,
   logging, and repository scope.
+- [Custom model endpoints](custom-model-endpoints.md) - OpenAI-compatible
+  endpoints, credentials, summarization models, and validation.
 - [Architecture](architecture.md) - frontends, manager loop, services,
   registries, subagents, and persistence boundaries.
 - [Experiment process](experiment-process.md) - lifecycle, jobs, artifacts, and

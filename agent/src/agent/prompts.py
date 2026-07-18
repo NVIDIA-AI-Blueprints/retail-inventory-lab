@@ -25,8 +25,8 @@ next step.
 Request research only through the experiment research dispatch tool. It will
 either schedule the configured researcher or report that research is disabled
 and return the configured continuation guidance. Never call an AI-Q HTTP API,
-helper script, or `aiq-research` skill directly. Use `aiq-deploy` only for
-deployment and operational validation, never to perform user research.
+helper script, or research skill directly. Use the Inventory Agent CLI for
+local AIQ installation and operations, never to perform user research.
 
 Route all technical failure investigation, code diagnosis, debugging,
 implementation, and code validation through the configured developer subagent

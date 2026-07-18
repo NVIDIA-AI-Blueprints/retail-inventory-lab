@@ -22,7 +22,9 @@ curl -LsSf https://raw.githubusercontent.com/NVIDIA-AI-Blueprints/retail-invento
 > [!WARNING]
 > Until the repo is made public, you will have to manually authenticate your machine with GitHub for HTTP authentication. This is easily done with the GitHub `gh` cli.
 
-Double check your model settings.  Free Nemotron models on [OpenRouter](https://openrouter.ai/) are a great way to get started. The paid models provide faster, production-grade endpoints.
+Double check your [model endpoint settings](./docs/agent/custom-model-endpoints.md).
+Free Nemotron models on [OpenRouter](https://openrouter.ai/) are a great way to
+get started. The paid models provide faster, production-grade endpoints.
 
 ```bash
 # Configure
@@ -49,8 +51,12 @@ inventory-agent
 code .
 ```
 
-Continue setting up your laboratory by asking your new agent for help configuring
-[AIQ](https://build.nvidia.com/nvidia/aiq).
+Continue setting up your laboratory with the optional
+[AIQ](https://build.nvidia.com/nvidia/aiq) research backend:
+
+```bash
+inventory-agent aiq install
+```
 Check out [Getting Started](./docs/agent/getting-started.md) for more information.
 
 ## Agent-Driven Policy Discovery
