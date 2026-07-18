@@ -9,6 +9,7 @@ import stat
 import subprocess
 import tempfile
 from collections.abc import Callable
+from io import StringIO
 from pathlib import Path
 
 import click
@@ -33,9 +34,25 @@ subagents:
   researcher:
     type: disabled
 """
-_DEFAULT_ENV = """\
+_AIQ_ENV_BLOCK = """\
+# AIQ Config
+# AIQ_PORT=8000
+# AIQ_LLM_BASE_URL=https://openrouter.ai/api/v1
+# AIQ_LLM_API_KEY=
+# AIQ_INTENT_LLM_BASE_URL=https://openrouter.ai/api/v1
+# AIQ_INTENT_LLM_API_KEY=
+# AIQ_RESEARCH_LLM_BASE_URL=https://openrouter.ai/api/v1
+# AIQ_RESEARCH_LLM_API_KEY=
+# AIQ_DEEP_LLM_BASE_URL=https://openrouter.ai/api/v1
+# AIQ_DEEP_LLM_API_KEY=
+# AIQ_SUMMARY_LLM_BASE_URL=https://openrouter.ai/api/v1
+# AIQ_SUMMARY_LLM_API_KEY=
+"""
+_DEFAULT_ENV = f"""\
 # Add secret values yourself. Inventory Agent never writes or displays them.
 OPENROUTER_API_KEY=
+
+{_AIQ_ENV_BLOCK}TAVILY_API_KEY=
 """
 
 
@@ -66,6 +83,7 @@ def edit_secrets_command() -> None:
         draft_name=".env",
         validate=_dotenv_errors,
         success_message=f"Updated secrets: {config.ENV_FILE}",
+        prepare=_with_aiq_env_block,
     )
 
 
@@ -75,12 +93,15 @@ def _edit_validated_file(
     draft_name: str,
     validate: Callable[[Path], list[str]],
     success_message: str,
+    prepare: Callable[[str], str] | None = None,
 ) -> None:
     """Edit a private draft until valid, then atomically replace its source."""
     with tempfile.TemporaryDirectory(prefix="inventory-agent-editor-", dir="/tmp") as directory:
         draft_path = Path(directory) / draft_name
         shutil.copyfile(source_path, draft_path)
         draft_path.chmod(0o600)
+        if prepare is not None:
+            draft_path.write_text(prepare(draft_path.read_text(encoding="utf-8")), encoding="utf-8")
 
         while True:
             _run_editor(draft_path)
@@ -93,6 +114,21 @@ def _edit_validated_file(
             _replace_file(source_path, content)
             click.echo(success_message)
             return
+
+
+def _with_aiq_env_block(content: str) -> str:
+    """Add the AIQ configuration block to an existing secret-file draft."""
+    if "# AIQ Config" in content:
+        return content
+
+    # Preserve an existing Tavily assignment instead of creating a duplicate.
+    has_tavily_key = any(
+        binding.key == "TAVILY_API_KEY"
+        for binding in parse_stream(StringIO(content))
+        if not binding.error
+    )
+    tavily_line = "" if has_tavily_key else "TAVILY_API_KEY=\n"
+    return f"{content.rstrip()}\n\n{_AIQ_ENV_BLOCK}{tavily_line}"
 
 
 def _create_default(path: Path, content: str) -> None:

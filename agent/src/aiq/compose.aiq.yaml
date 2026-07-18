@@ -4,7 +4,6 @@ services:
   aiq-agent:
     image: ${AIQ_BACKEND_IMAGE:-nvcr.io/nvidia/blueprint/aiq-agent:2.1.0}
     platform: linux/amd64
-    container_name: inventory-lab-aiq-agent
     environment:
       APP_ENV: production
       AIQ_DEV_ENV: skill
@@ -37,7 +36,7 @@ services:
       DASK_NWORKERS: ${AIQ_DASK_NWORKERS:-1}
       DASK_NTHREADS: ${AIQ_DASK_NTHREADS:-4}
     ports:
-      - "${AIQ_PORT:-8000}:8000"
+      - "127.0.0.1:${AIQ_PORT:-8000}:8000"
     volumes:
       - aiq-data:/app/data
     configs:
@@ -64,7 +63,6 @@ services:
 
   aiq-postgres:
     image: postgres:16-alpine
-    container_name: inventory-lab-aiq-postgres
     environment:
       POSTGRES_USER: aiq
       POSTGRES_PASSWORD: aiq_dev

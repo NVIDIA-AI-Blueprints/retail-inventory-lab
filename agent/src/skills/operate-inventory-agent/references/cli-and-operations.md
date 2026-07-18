@@ -29,6 +29,11 @@ Only runtime and session commands require valid configuration.
 | `inventory-agent edit secrets` | Create default secret placeholders when missing, then edit and validate a private dotenv draft. |
 | `inventory-agent project init [PATH]` | Create a project skeleton; initialize Git when needed and commit when identity is configured. |
 | `inventory-agent project status [--json]` | Print a static ASCII experiment kanban board or its JSON representation. |
+| `inventory-agent aiq install` | Install, start, validate, and enable the packaged local AIQ research backend. |
+| `inventory-agent aiq start` | Start the installed AIQ backend and wait for healthy services. |
+| `inventory-agent aiq stop` | Stop AIQ while preserving named data volumes. |
+| `inventory-agent aiq status` | Print Docker Compose status for the installed AIQ services. |
+| `inventory-agent aiq logs [--follow] [--tail N]` | Print or follow AIQ service logs. |
 | `inventory-agent doctor [--json]` | Check paths, configuration, secret presence, permissions, backends, and executables without starting services. |
 | `inventory-agent status [--json]` | Query an already-running API and report health, readiness, Dashboard URL, and logs. |
 | `inventory-agent --version` | Print the installed package version. |

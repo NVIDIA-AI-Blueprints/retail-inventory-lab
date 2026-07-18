@@ -61,7 +61,7 @@ packages = [
 inventory_agent = "src"
 
 [tool.setuptools.package-data]
-inventory_agent = ["api/static/*", "skills/**/*"]
+inventory_agent = ["aiq/*", "api/static/*", "skills/**/*"]
 
 [tool.mypy]
 python_version = "3.11"
