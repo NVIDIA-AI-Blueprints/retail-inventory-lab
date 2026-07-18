@@ -24,6 +24,7 @@ _AIQ_ROLE_KEY_NAMES = (
     "AIQ_DEEP_LLM_API_KEY",
     "AIQ_SUMMARY_LLM_API_KEY",
 )
+_AIQ_WAIT_TIMEOUT_SECONDS = 300
 _AIQ_ROOT = config.AGENT_ROOT / "aiq"
 _COMPOSE_FILE = _AIQ_ROOT / "compose.aiq.yaml"
 
@@ -48,7 +49,7 @@ def install_command() -> None:
     # Install the application-owned profile and wait for both services.
     _materialize_assets()
     _run_compose("pull")
-    _run_compose("up", "-d", "--wait", "--wait-timeout", "120")
+    _run_compose("up", "-d", "--wait", "--wait-timeout", str(_AIQ_WAIT_TIMEOUT_SECONDS))
 
     # Enable research only after the deployed backend reports healthy.
     port = _aiq_port(env)
@@ -62,7 +63,7 @@ def start_command() -> None:
     """Start an installed AIQ backend."""
     _require_docker_compose()
     _require_installed_assets()
-    _run_compose("up", "-d", "--wait", "--wait-timeout", "120")
+    _run_compose("up", "-d", "--wait", "--wait-timeout", str(_AIQ_WAIT_TIMEOUT_SECONDS))
     click.echo("AIQ started.")
 
 

@@ -56,7 +56,10 @@ def test_aiq_install_starts_profile_and_enables_researcher(
     result = CliRunner().invoke(main, ["aiq", "install"])
 
     assert result.exit_code == 0, result.output
-    assert compose_calls == [("pull",), ("up", "-d", "--wait", "--wait-timeout", "120")]
+    assert compose_calls == [
+        ("pull",),
+        ("up", "-d", "--wait", "--wait-timeout", str(aiq._AIQ_WAIT_TIMEOUT_SECONDS)),
+    ]
     researcher = yaml.safe_load(config_path.read_text(encoding="utf-8"))["subagents"]["researcher"]
     assert researcher == {"type": "aiq", "url": "http://127.0.0.1:8000"}
     assert "Restart Inventory Agent" in result.output

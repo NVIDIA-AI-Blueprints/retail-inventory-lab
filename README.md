@@ -55,6 +55,7 @@ Continue setting up your laboratory with the optional
 [AIQ](https://build.nvidia.com/nvidia/aiq) research backend:
 
 ```bash
+docker login nvcr.io
 inventory-agent aiq install
 ```
 Check out [Getting Started](./docs/agent/getting-started.md) for more information.
