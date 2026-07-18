@@ -100,10 +100,11 @@ When `.git` is absent, the command requires Git, initializes a `main` branch,
 and stages the generated files. It creates the initial commit only when both
 the effective Git user name and email are configured. When either value is
 missing, it prints a warning and leaves the files staged without changing Git
-configuration. When `.git` already exists, it only creates the project files:
-it runs no Git commands and leaves the files untracked for the user to review.
-Do not follow initialization with an automatic commit unless the user asks for
-one.
+configuration. The warning prints project-scoped commands for configuring only
+the missing values and creating the initial commit. When `.git` already exists,
+it only creates the project files: it runs no Git commands and leaves the files
+untracked for the user to review. Do not run the suggested commands for the
+user; Git identity is their choice.
 
 There is no separate VS Code installation command. Project initialization adds
 the ACP Pro extension recommendation and configures **Inventory Agent** as the

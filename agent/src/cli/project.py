@@ -67,10 +67,15 @@ def project_init(path: Path) -> None:
             raise click.ClickException(f"unable to create project directory {project_root}: {exc}") from exc
 
     # Initialize new repositories consistently and inspect their effective identity.
-    missing_git_identity: list[str] = []
+    git_identity_commands: list[str] = []
     if not existing_git_repository:
         assert git is not None
-        missing_git_identity = _missing_git_identity(git, project_root)
+        for command in (
+            _git_name_command(git, project_root),
+            _git_email_command(git, project_root),
+        ):
+            if command is not None:
+                git_identity_commands.append(command)
         _run_git(git, project_root, "init", "--quiet", "--initial-branch=main")
 
     # Materialize the project skeleton after repository setup succeeds.
@@ -83,9 +88,14 @@ def project_init(path: Path) -> None:
     if not existing_git_repository:
         assert git is not None
         _run_git(git, project_root, "add", "--all")
-        if missing_git_identity:
-            missing = ", ".join(missing_git_identity)
-            click.echo(f"Warning: initial commit skipped because Git {missing} is not configured.", err=True)
+        if git_identity_commands:
+            commands = "\n".join(f"  {command}" for command in git_identity_commands)
+            click.echo(
+                f"Warning: initial commit skipped because Git identity is not configured.\n\n"
+                f"Run:\n\n{commands}\n"
+                f"  git -C {shlex.quote(str(project_root))} commit -m {shlex.quote(_INITIAL_COMMIT_MESSAGE)}",
+                err=True,
+            )
         else:
             _run_git(
                 git, project_root, "-c", "commit.gpgsign=false", "commit", "--quiet", "-m", _INITIAL_COMMIT_MESSAGE
@@ -211,24 +221,31 @@ def _write_json(path: Path, value: object) -> None:
     path.write_text(f"{json.dumps(value, indent=2)}\n", encoding="utf-8")
 
 
-def _missing_git_identity(git: str, project_root: Path) -> list[str]:
-    """Return effective Git identity settings that are not configured."""
+def _git_name_command(git: str, project_root: Path) -> str | None:
+    """Return the project-local Git name command when it is needed."""
+    if _git_config_exists(git, project_root, "user.name"):
+        return None
+    return f"git -C {shlex.quote(str(project_root))} config --local user.name {shlex.quote('Your Name')}"
+
+
+def _git_email_command(git: str, project_root: Path) -> str | None:
+    """Return the project-local Git email command when it is needed."""
+    if _git_config_exists(git, project_root, "user.email"):
+        return None
+    return f"git -C {shlex.quote(str(project_root))} config --local user.email you@example.com"
+
+
+def _git_config_exists(git: str, project_root: Path, key: str) -> bool:
+    """Return whether an effective Git configuration value exists."""
     # Run outside a repository so only system and user configuration apply.
     result = subprocess.run(
-        [git, "config", "--get-regexp", r"^user\.(name|email)$"],
+        [git, "config", "--get", key],
         cwd=project_root,
         capture_output=True,
         check=False,
         text=True,
     )
-
-    # Count only nonempty configured values as a usable identity.
-    configured: set[str] = set()
-    for line in result.stdout.splitlines():
-        key, _, value = line.partition(" ")
-        if value.strip():
-            configured.add(key)
-    return [key for key in ("user.name", "user.email") if key not in configured]
+    return result.returncode == 0 and bool(result.stdout.strip())
 
 
 def _run_git(git: str, project_root: Path, *args: str) -> None:
