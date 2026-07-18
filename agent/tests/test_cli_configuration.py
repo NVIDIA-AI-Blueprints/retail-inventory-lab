@@ -103,6 +103,8 @@ def test_edit_secrets_creates_private_default(
     assert "TAVILY_API_KEY=\n" in env_path.read_text(encoding="utf-8")
     assert "# AIQ_DEEP_LLM_BASE_URL=https://openrouter.ai/api/v1" in drafts[0]
     assert "# AIQ_DEEP_LLM_API_KEY=" in drafts[0]
+    assert "# AIQ_DEEP_LLM_MODEL=nvidia/nemotron-3-super-120b-a12b:free" in drafts[0]
+    assert "# AIQ_INTENT_LLM_MODEL=nvidia/nemotron-3-nano-30b-a3b:free" in drafts[0]
     assert stat.S_IMODE(env_path.stat().st_mode) == 0o600
 
 
@@ -163,6 +165,7 @@ def test_edit_secrets_adds_aiq_block_without_duplicate_tavily_key(
         content = draft_path.read_text(encoding="utf-8")
         assert "# AIQ Config" in content
         assert "# AIQ_INTENT_LLM_BASE_URL=" in content
+        assert "# AIQ_INTENT_LLM_MODEL=" in content
         assert content.count("TAVILY_API_KEY=") == 1
 
     monkeypatch.setattr(editors, "_run_editor", inspect_draft)

@@ -41,12 +41,16 @@ _AIQ_ENV_BLOCK = """\
 # AIQ_LLM_API_KEY=
 # AIQ_INTENT_LLM_BASE_URL=https://openrouter.ai/api/v1
 # AIQ_INTENT_LLM_API_KEY=
+# AIQ_INTENT_LLM_MODEL=nvidia/nemotron-3-nano-30b-a3b:free
 # AIQ_RESEARCH_LLM_BASE_URL=https://openrouter.ai/api/v1
 # AIQ_RESEARCH_LLM_API_KEY=
+# AIQ_RESEARCH_LLM_MODEL=nvidia/nemotron-3-nano-30b-a3b:free
 # AIQ_DEEP_LLM_BASE_URL=https://openrouter.ai/api/v1
 # AIQ_DEEP_LLM_API_KEY=
+# AIQ_DEEP_LLM_MODEL=nvidia/nemotron-3-super-120b-a12b:free
 # AIQ_SUMMARY_LLM_BASE_URL=https://openrouter.ai/api/v1
 # AIQ_SUMMARY_LLM_API_KEY=
+# AIQ_SUMMARY_LLM_MODEL=nvidia/nemotron-3-nano-30b-a3b:free
 """
 _DEFAULT_ENV = f"""\
 # Add secret values yourself. Inventory Agent never writes or displays them.
