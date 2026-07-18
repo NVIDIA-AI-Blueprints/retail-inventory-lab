@@ -116,8 +116,22 @@ def test_project_init_skips_commit_when_git_identity_is_missing(tmp_path: Path) 
 
     assert result.exit_code == 0, result.output
     assert "initial commit skipped" in result.output
-    assert "user.name, user.email" in result.output
+    assert f"git -C {project} config --local user.name 'Your Name'" in result.output
+    assert f"git -C {project} config --local user.email you@example.com" in result.output
+    assert f"git -C {project} commit -m 'Initialize Inventory Agent project'" in result.output
     assert all(line.startswith("A ") for line in _git(project, "status", "--porcelain").splitlines())
+
+
+def test_project_init_returns_only_the_missing_identity_command(tmp_path: Path) -> None:
+    """The warning omits setup commands for configured identity values."""
+    subprocess.run(["git", "config", "--global", "user.name", "Configured User"], check=True)
+    project = tmp_path / "missing-email-project"
+
+    result = CliRunner().invoke(main, ["project", "init", str(project)])
+
+    assert result.exit_code == 0, result.output
+    assert "config --local user.name" not in result.output
+    assert f"git -C {project} config --local user.email you@example.com" in result.output
 
 
 def test_project_status_prints_static_ascii_kanban(

@@ -57,9 +57,10 @@ The path defaults to `.`. Without an existing `.git`, the command creates the
 project folders and VS Code configuration, initializes a `main` branch, and
 stages the generated files. It creates the first commit when Git user name and
 email are configured; otherwise, it warns and leaves the files staged without
-changing Git configuration. With an existing `.git`, it creates only the
-project files and runs no Git commands. Open the new project in VS Code and
-install the recommended
+changing Git configuration. The warning includes project-scoped commands for
+setting the missing values and creating the commit. With an existing `.git`,
+it creates only the project files and runs no Git commands. Open the new project
+in VS Code and install the recommended
 [ACP Pro](https://marketplace.visualstudio.com/items?itemName=duclvz.acp-pro)
 extension when VS Code prompts.
 
