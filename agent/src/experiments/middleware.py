@@ -13,7 +13,7 @@ from pydantic import BaseModel, Field
 from ..subagents import SubagentDisabledError, SubagentJob, SubagentThreadBusyError, assistant_launch_metadata
 from ..utilities.middleware import append_system_text, tool_response_json
 from .models import ExperimentKPIs, ExperimentStatus
-from .service import ALLOWED_TRANSITIONS, ExperimentService
+from .service import ALLOWED_TRANSITIONS, ExperimentService, InvalidExperimentTransitionError
 
 _RUNTIME_NOT_PROVIDED = cast(ToolRuntime, None)
 
@@ -125,7 +125,11 @@ def _build_experiment_tools(service: ExperimentService) -> list[BaseTool]:
     @tool("set_experiment_status", args_schema=SetExperimentStatusArgs)
     async def set_experiment_status(experiment_id: str, status: ExperimentStatus) -> str:
         """Set an experiment lifecycle status."""
-        return tool_response_json(service.set_status(experiment_id, status).model_dump(mode="json"))
+        try:
+            experiment = service.set_status(experiment_id, status)
+        except InvalidExperimentTransitionError as exc:
+            return _transition_error_response(exc)
+        return tool_response_json(experiment.model_dump(mode="json"))
 
     @tool("finalize_experiment", args_schema=FinalizeExperimentArgs)
     async def finalize_experiment(
@@ -322,6 +326,23 @@ def _continuation_error_response(exc: ValueError, *, experiment_id: str, run_id:
             "error": str(exc),
             "experiment_id": experiment_id,
             "run_id": run_id,
+        }
+    )
+
+
+def _transition_error_response(exc: InvalidExperimentTransitionError) -> str:
+    """Return an expected lifecycle validation error to the manager."""
+    return tool_response_json(
+        {
+            "updated": False,
+            "error": str(exc),
+            "experiment_id": exc.experiment_id,
+            "current_status": exc.current,
+            "requested_status": exc.requested,
+            "allowed_statuses": [
+                status for status in ExperimentStatus if status in ALLOWED_TRANSITIONS[exc.current]
+            ],
+            "suggested_action": "Choose an allowed next status or complete the required lifecycle stage first.",
         }
     )
 

@@ -243,6 +243,37 @@ def test_finalize_experiment_tool_writes_report_and_kpis(tmp_path: Path) -> None
     asyncio.run(run_test())
 
 
+def test_set_experiment_status_tool_returns_transition_error(tmp_path: Path) -> None:
+    """Invalid transitions return guidance without ending the manager turn."""
+
+    async def run_test() -> None:
+        tools = _tools(tmp_path)
+        created = json.loads(
+            await tools["create_experiment"].ainvoke({"name": "Policy search", "slug": "policy-search"})
+        )
+
+        # Skipping development must leave the draft unchanged and guide the manager.
+        result = json.loads(
+            await tools["set_experiment_status"].ainvoke(
+                {"experiment_id": created["id"], "status": "EVALUATE"}
+            )
+        )
+
+        assert result == {
+            "updated": False,
+            "error": f"Experiment {created['id']} cannot transition from DRAFT to EVALUATE.",
+            "experiment_id": created["id"],
+            "current_status": "DRAFT",
+            "requested_status": "EVALUATE",
+            "allowed_statuses": ["RESEARCH", "DEVELOP"],
+            "suggested_action": "Choose an allowed next status or complete the required lifecycle stage first.",
+        }
+        experiment = json.loads(await tools["get_experiment"].ainvoke({"experiment_id": created["id"]}))
+        assert experiment["status"] == "DRAFT"
+
+    asyncio.run(run_test())
+
+
 def test_finalize_experiment_tool_returns_validation_error(tmp_path: Path) -> None:
     """Expected finalization errors return to the manager without ending its turn."""
 
