@@ -167,8 +167,13 @@ Run from the repository root at the recorded pre-phase commit:
 PYTHONDONTWRITEBYTECODE=1 uv run --directory inventory-lab python -m pytest --collect-only -q -p no:cacheprovider
 PYTHONDONTWRITEBYTECODE=1 uv run --directory inventory-lab python -m pytest -m "not gpu and not slow" -q -p no:cacheprovider
 PYTHONDONTWRITEBYTECODE=1 uv run --directory inventory-lab python -m ruff check src tests examples
-PYTHONDONTWRITEBYTECODE=1 uv run --directory inventory-lab python -m mypy src
 ```
+
+The legacy direct `python -m mypy src` command is intentionally excluded from
+the pre-phase baseline because the repository's nonstandard package mapping
+makes it fail before the Phase 0 harness exists. Phase 0 introduces and
+validates the logical-package mypy runner, and Final Validation Commands require
+that runner after all implementation phases.
 
 ## Phase 0 - Port the logical-package mypy harness
 
