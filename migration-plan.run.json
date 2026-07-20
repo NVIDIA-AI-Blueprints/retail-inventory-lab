@@ -42,7 +42,7 @@
   },
   "phases": [
     {
-      "checkpoint_commit": null,
+      "checkpoint_commit": "8aa00208d1c19ebdac60a260af1b8db9e1a503fa",
       "heading": "Phase 0 - Port the logical-package mypy harness",
       "implementation": {
         "authorized_write_surfaces": [
