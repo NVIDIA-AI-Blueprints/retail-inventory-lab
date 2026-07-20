@@ -55,8 +55,8 @@ uv run --directory inventory-lab python -c "import inventory_lab; print(inventor
 Run checks before finishing library code changes:
 
 ```bash
-uv run --directory inventory-lab python -m ruff check src tests examples
-uv run --directory inventory-lab python -m mypy src
+uv run --directory inventory-lab python -m ruff check src tests examples scripts
+uv run --directory inventory-lab python scripts/run_mypy.py
 uv run --directory inventory-lab python -m pytest
 ```
 

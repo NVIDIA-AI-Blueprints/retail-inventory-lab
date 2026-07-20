@@ -160,21 +160,24 @@ def run_monte_carlo_evaluation(
             "disable trajectory storage or run single-process evaluation."
         )
 
+    resolved_device = device
     if graph is not None:
         # Use the pre-compiled graph (capacity constraints already applied).
-        if device is None:
-            device = str(graph.device)
+        if resolved_device is None:
+            resolved_device = str(graph.device)
     else:
         # Resolve device — raise if CUDA requested but unavailable
-        device = sim_cfg.device
-        if device.startswith("cuda"):
+        resolved_device = sim_cfg.device
+        if resolved_device is None:
+            raise ValueError("The experiment did not resolve a simulator device.")
+        if resolved_device.startswith("cuda"):
             from inventory_lab.config.simulator import resolve_device
 
-            device = resolve_device(device)
+            resolved_device = resolve_device(resolved_device)
 
         # Compile graph and apply capacity constraints (X1/X2) so direct API
         # callers get the same semantics as the example evaluation scripts.
-        graph = compile_graph(experiment_config.network, device=device)
+        graph = compile_graph(experiment_config.network, device=resolved_device)
 
         sup = experiment_config.simulator.supplier_model
         if sup is not None and sup.mode == "capacitated" and sup.capacity_per_period is not None:
@@ -189,15 +192,17 @@ def run_monte_carlo_evaluation(
         if consistency_errors:
             details = "\n".join(f"- {msg}" for msg in consistency_errors)
             raise ValueError(f"Experiment config is inconsistent with compiled graph:\n{details}")
-    cost_module = CostModule(experiment_config.cost, graph, device=device)
-    demand_sampler = DemandSampler(experiment_config.demand, graph, device=device)
-    lead_time_module = LeadTimeModule(experiment_config.lead_time, graph, device=device)
+    assert graph is not None
+    assert resolved_device is not None
+    cost_module = CostModule(experiment_config.cost, graph, device=resolved_device)
+    demand_sampler = DemandSampler(experiment_config.demand, graph, device=resolved_device)
+    lead_time_module = LeadTimeModule(experiment_config.lead_time, graph, device=resolved_device)
 
     # Initial inventory function
     initial_inv_fn = build_initial_inventory_fn(
         sim_cfg,
         graph,
-        device,
+        resolved_device,
         policy_config=experiment_config.policy,
     )
 
@@ -245,7 +250,7 @@ def run_monte_carlo_evaluation(
         result = run_rollout(
             num_envs=num_envs,
             episode_horizon=sim_cfg.episode_horizon,
-            device=device,
+            device=resolved_device,
             graph=graph,
             policy=policy,
             cost_module=cost_module,
@@ -317,7 +322,7 @@ def run_monte_carlo_evaluation(
         wall_clock_seconds=local_wall_clock,
         config=experiment_config,
         metadata={
-            "device": device,
+            "device": resolved_device,
             "num_seeds": len(seeds),
             "num_episodes": len(all_episode_records),
             "num_envs_per_rollout": local_num_envs,

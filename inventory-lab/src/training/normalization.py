@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Mapping
-from typing import Any
+from typing import Any, cast
 
 import torch
 from tensordict import TensorDictBase
@@ -41,6 +41,10 @@ class RunningMeanStd(nn.Module):
             raise ValueError(f"feature_ndim must be non-negative, got {feature_ndim}.")
         self.feature_ndim = int(feature_ndim)
         self.eps = float(eps)
+        self.mean: Tensor
+        self.var: Tensor
+        self.count: Tensor
+        self.initialized: Tensor
         self.register_buffer("mean", torch.empty(0, dtype=torch.float32))
         self.register_buffer("var", torch.empty(0, dtype=torch.float32))
         self.register_buffer("count", torch.zeros((), dtype=torch.float64))
@@ -127,7 +131,7 @@ class RunningMeanStd(nn.Module):
         return mean.to(dtype=self.mean.dtype), var.to(dtype=self.var.dtype), global_count
 
 
-class RunningMeanStdTransform(Transform):
+class RunningMeanStdTransform(Transform):  # type: ignore[misc]
     """Normalize TensorDict entries with cumulative Welford statistics."""
 
     def __init__(
@@ -288,7 +292,7 @@ def normalize_and_clip_transform_from_state(
         return None
     if len(transforms) == 1:
         return transforms[0]
-    return Compose(*transforms)
+    return cast(nn.Module, Compose(*transforms))
 
 
 def _running_mean_std_transform_from_state(

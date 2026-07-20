@@ -89,9 +89,10 @@ mypy_path = "."
 [[tool.mypy.overrides]]
 module = [
     "torch.*",
+    "torchrl.*",
+    "tensordict",
     "gymnasium.*",
     "tensorboard.*",
-    "hypothesis.*",
     "pandas.*",
     "pyarrow.*",
     "mlflow",

@@ -302,6 +302,29 @@ class TestMonteCarloIntegration:
         assert result.node_sku_records == []
         assert result.rollout_results == []
 
+    def test_metadata_uses_precompiled_graph_device_when_device_omitted(self):
+        """Evaluation metadata records the device actually used for execution."""
+        from examples.ss.policy import SSPolicy
+
+        from inventory_lab.graph.compiler import compile_graph
+
+        config = _small_experiment_config("cpu")
+        eval_dict = config.evaluation.model_dump()
+        eval_dict["num_episodes"] = 1
+        eval_dict["seeds"] = [0]
+        config = config.model_copy(update={"evaluation": EvaluationConfig(**eval_dict)})
+        graph = compile_graph(config.network, device="cpu")
+
+        result = run_monte_carlo_evaluation(
+            config,
+            policy=SSPolicy(config.policy, graph),
+            graph=graph,
+            retain_rollout_results=False,
+            include_node_sku_records=False,
+        )
+
+        assert result.metadata["device"] == "cpu"
+
     def test_policy_evaluation_runner_builds_env_and_policy(self):
         """The shared script runner evaluates a policy factory against a vec env."""
         from examples.ss.policy import SSPolicy

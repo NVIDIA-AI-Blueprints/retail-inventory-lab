@@ -17,7 +17,7 @@ GPU -> policy -> GPU sim step without per-step CPU/GPU copies.
 from __future__ import annotations
 
 from pathlib import Path
-from typing import Any, ClassVar
+from typing import TYPE_CHECKING, Any, ClassVar
 
 import gymnasium as gym
 import numpy as np
@@ -34,6 +34,9 @@ from inventory_lab.sim.kpi import compute_episode_kpis
 from inventory_lab.sim.lead_time import LeadTimeModule
 from inventory_lab.sim.state import SimState
 from inventory_lab.sim.transition import step as sim_step
+
+if TYPE_CHECKING:
+    from inventory_lab.config.experiment import ExperimentConfig
 
 
 def obs_dim(graph: CompiledGraph, obs_config: ObservationConfig | None = None) -> int:
@@ -52,7 +55,7 @@ def obs_dim(graph: CompiledGraph, obs_config: ObservationConfig | None = None) -
 # ---------------------------------------------------------------------------
 
 
-class InventoryVecEnv(gym.Env):  # type: ignore[type-arg]
+class InventoryVecEnv(gym.vector.VectorEnv[Tensor, Tensor | np.ndarray, Tensor]):
     """Batched Gymnasium environment wrapping the inventory simulator.
 
     Parameters
@@ -75,7 +78,10 @@ class InventoryVecEnv(gym.Env):  # type: ignore[type-arg]
         Optional seed for the shared RNG generator.
     """
 
-    metadata: ClassVar[dict[str, Any]] = {"render_modes": []}  # type: ignore[misc]
+    metadata: ClassVar[dict[str, Any]] = {  # type: ignore[misc]
+        "render_modes": [],
+        "autoreset_mode": gym.vector.AutoresetMode.SAME_STEP,
+    }
 
     def __init__(
         self,
@@ -93,7 +99,7 @@ class InventoryVecEnv(gym.Env):  # type: ignore[type-arg]
         action_scale: float = 30.0,
         action_round_to_int: bool = True,
         initial_inventory_fn: Any | None = None,
-        experiment: Any | None = None,
+        experiment: ExperimentConfig | None = None,
         experiment_path: Path | None = None,
     ) -> None:
         super().__init__()
@@ -168,6 +174,10 @@ class InventoryVecEnv(gym.Env):  # type: ignore[type-arg]
     def num_envs(self) -> int:
         return self._num_envs
 
+    @num_envs.setter
+    def num_envs(self, value: int) -> None:
+        self._num_envs = value
+
     @property
     def episode_length(self) -> int:
         return self._episode_length
@@ -177,7 +187,7 @@ class InventoryVecEnv(gym.Env):  # type: ignore[type-arg]
         return self._graph
 
     @property
-    def experiment(self) -> Any | None:
+    def experiment(self) -> ExperimentConfig | None:
         return self._experiment
 
     @property
@@ -366,6 +376,7 @@ class InventoryVecEnv(gym.Env):  # type: ignore[type-arg]
             mask_buffer=self._mask_buffer,
         )
         info["final_obs"] = obs.clone()
+        info["_final_obs"] = terminated.clone()
         self._state.reset(terminated)
         reset_obs = build_obs(
             self._state,
@@ -379,7 +390,7 @@ class InventoryVecEnv(gym.Env):  # type: ignore[type-arg]
             self._steps_since_reset = 0
         return obs, reward, terminated, truncated, info
 
-    def close(self) -> None:
+    def close_extras(self, **kwargs: Any) -> None:
         """Release references to simulator tensors."""
         self._state = None
         self._buffers = None

@@ -15,7 +15,9 @@ Covers:
 from __future__ import annotations
 
 from pathlib import Path
+from typing import Any
 
+import gymnasium as gym
 import pytest
 import torch
 import yaml
@@ -106,6 +108,20 @@ def env(graph, cost_module, demand_sampler, lead_time_module):
     )
 
 
+@pytest.fixture
+def one_step_env(graph, cost_module, demand_sampler, lead_time_module):
+    return InventoryVecEnv(
+        num_envs=B,
+        episode_length=1,
+        graph=graph,
+        cost_module=cost_module,
+        demand_sampler=demand_sampler,
+        lead_time_module=lead_time_module,
+        device=str(_dev(graph)),
+        seed=42,
+    )
+
+
 # ---------------------------------------------------------------------------
 # Tests: spaces
 # ---------------------------------------------------------------------------
@@ -134,6 +150,9 @@ class TestSpaces:
 
     def test_action_space_lower_bound(self, env):
         assert env.action_space.low.min() == 0.0
+
+    def test_declares_same_step_autoreset_mode(self, env):
+        assert env.metadata["autoreset_mode"] == gym.vector.AutoresetMode.SAME_STEP
 
 
 # ---------------------------------------------------------------------------
@@ -297,6 +316,49 @@ class TestEpisodeLifecycle:
         assert info["final_obs"].device == dev
         assert torch.equal(info["done_mask"], _terminated)
 
+    def test_final_obs_has_standard_presence_mask(self, one_step_env, graph):
+        one_step_env.reset(seed=42)
+        action = torch.zeros(B, graph.num_actions, device=_dev(graph))
+
+        _obs, _, terminated, _, info = one_step_env.step(action)
+
+        assert terminated.all()
+        assert torch.equal(info["_final_obs"], terminated)
+
+    def test_gym_vector_wrapper_can_transform_same_step_final_obs(
+        self, one_step_env, graph
+    ):
+        class AddOneObservation(gym.vector.VectorWrapper):
+            def reset(
+                self,
+                *,
+                seed: int | list[int] | None = None,
+                options: dict[str, Any] | None = None,
+            ):
+                obs, info = self.env.reset(seed=seed, options=options)
+                return obs + 1.0, info
+
+            def step(self, actions):
+                obs, reward, terminated, truncated, info = self.env.step(actions)
+                obs = obs + 1.0
+                final_obs = info["final_obs"]
+                final_mask = info["_final_obs"]
+                info["final_obs"] = torch.where(
+                    final_mask.unsqueeze(1), final_obs + 1.0, final_obs
+                )
+                return obs, reward, terminated, truncated, info
+
+        wrapped = AddOneObservation(one_step_env)
+        wrapped.reset(seed=42)
+        action = torch.zeros(B, graph.num_actions, device=_dev(graph))
+
+        obs, _, terminated, _, info = wrapped.step(action)
+
+        assert terminated.all()
+        assert (obs == 1.0).all()
+        assert torch.equal(info["_final_obs"], terminated)
+        assert (info["final_obs"] >= 1.0).all()
+
     def test_kpis_use_fixed_shape_done_mask(self, env, graph):
         """Terminal-step info contains full-batch KPI tensors and a done mask."""
         env.reset(seed=42)
@@ -403,6 +465,31 @@ class TestWrapperThinness:
 
     def test_num_envs_property(self, env):
         assert env.num_envs == B
+
+    def test_close_uses_vector_env_lifecycle_and_is_idempotent(
+        self, env, monkeypatch
+    ):
+        env.reset(seed=42)
+        cleanup_calls = 0
+        original_close_extras = env.close_extras
+
+        def counted_close_extras(**kwargs):
+            nonlocal cleanup_calls
+            cleanup_calls += 1
+            original_close_extras(**kwargs)
+
+        monkeypatch.setattr(env, "close_extras", counted_close_extras)
+
+        env.close()
+        env.close()
+
+        assert env.closed is True
+        assert cleanup_calls == 1
+        assert env._state is None
+        assert env._buffers is None
+        assert env._pipe_buffer is None
+        assert env._mask_buffer is None
+        assert env._truncated is None
 
 
 # ---------------------------------------------------------------------------

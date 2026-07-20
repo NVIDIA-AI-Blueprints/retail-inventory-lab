@@ -85,7 +85,10 @@ def run_policy_evaluation(
         else None
     )
 
-    dist_info, device = init_distributed(config.device or experiment.simulator.device)
+    requested_device = config.device or experiment.simulator.device
+    if requested_device is None:
+        raise ValueError("The experiment did not resolve a simulator device.")
+    dist_info, device = init_distributed(requested_device)
 
     global_num_envs = config.num_envs or experiment.simulator.num_envs
     if dist_info.is_distributed and global_num_envs % dist_info.world_size != 0:
@@ -107,13 +110,16 @@ def run_policy_evaluation(
     )
     try:
         policy = policy_factory(env, checkpoint)
+        env_experiment = env.experiment
+        if env_experiment is None:
+            raise RuntimeError("The evaluation environment has no experiment config.")
         keep_rollouts = (
             config.store_trajectories
             if retain_rollout_results is None
             else retain_rollout_results
         )
         result = run_monte_carlo_evaluation(
-            experiment_config=env.experiment,
+            experiment_config=env_experiment,
             policy=policy,
             store_trajectories=config.store_trajectories,
             graph=env.graph,

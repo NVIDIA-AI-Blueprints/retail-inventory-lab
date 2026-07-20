@@ -2,9 +2,9 @@
 
 ## Execution State
 
-**Current Phase:** Phase 0 - Port the logical-package mypy harness
+**Current Phase:** Phase 1 - Port edge-day actual lead-time sampling
 **Status:** pending
-**Next Phase:** Phase 1 - Port edge-day actual lead-time sampling
+**Next Phase:** Phase 2 - Add measured evaluation windows
 **Final Review:** pending
 **Approval Gate:** Explicit invocation of $implement-plan with this plan path
 
@@ -181,7 +181,7 @@ that runner after all implementation phases.
 logical `inventory_lab` package and focused modules through one portable,
 documented command despite the repository's nonstandard `src` package mapping.
 
-**Status:** pending
+**Status:** complete
 
 **Depends on:** none
 
@@ -198,23 +198,37 @@ documented command despite the repository's nonstandard `src` package mapping.
   obsolete `hypothesis.*` override. Do not port unrelated dependency changes.
 - Update `inventory-lab/AGENTS.md` so later agents lint `scripts`, invoke
   `scripts/run_mypy.py`, and use that runner for focused mypy checks.
+- Port only the four strict-mypy repair hunks from source commit
+  `00c45c4ef7cb9a30c4cfbb72a24927949406941b` in training normalization, the
+  vector environment, Monte Carlo evaluation, and the evaluation runner. These
+  narrow repairs are authorized because the logical-package harness exposes 15
+  pre-existing errors that otherwise prevent the required full-package check.
 
 **Out of scope:**
 
-- Product code, simulator behavior, dependencies, the `analysis` extra,
-  `reportlab`, formatter changes, and broad developer-tooling refactors.
+- Product-code changes beyond the four exact `00c45c4` mypy repair hunks,
+  simulator semantics, dependencies, the `analysis` extra, `reportlab`,
+  formatter changes, and broad developer-tooling refactors.
 
 **Required reads:**
 
 - `inventory-lab/AGENTS.md`
 - `inventory-lab/pyproject.toml`
 - `inventory-lab/src/__init__.py`
+- `inventory-lab/src/training/normalization.py`
+- `inventory-lab/src/envs/vec_env.py`
+- `inventory-lab/src/evaluation/monte_carlo.py`
+- `inventory-lab/src/evaluation/runner.py`
 
 **Expected write surfaces:**
 
 - `inventory-lab/AGENTS.md`
 - `inventory-lab/pyproject.toml`
 - `inventory-lab/scripts/run_mypy.py`
+- `inventory-lab/src/training/normalization.py`
+- `inventory-lab/src/envs/vec_env.py`
+- `inventory-lab/src/evaluation/monte_carlo.py`
+- `inventory-lab/src/evaluation/runner.py`
 - `migration-plan.md` phase bookkeeping
 
 **Implementation order:**
@@ -225,7 +239,9 @@ documented command despite the repository's nonstandard `src` package mapping.
    package-view semantics.
 3. Apply only the mypy override changes to `pyproject.toml`.
 4. Update the scoped agent commands so all later phases discover the runner.
-5. Run the complete logical-package check and a focused forwarded-argument
+5. Port only the four `00c45c4` strict-mypy repair hunks and preserve normal
+   runtime behavior; do not take later or neighboring source changes.
+6. Run the complete logical-package check and a focused forwarded-argument
    smoke check.
 
 **Validation commands:**
@@ -233,7 +249,8 @@ documented command despite the repository's nonstandard `src` package mapping.
 ```bash
 PYTHONDONTWRITEBYTECODE=1 uv run --directory inventory-lab python scripts/run_mypy.py
 PYTHONDONTWRITEBYTECODE=1 uv run --directory inventory-lab python scripts/run_mypy.py --version
-PYTHONDONTWRITEBYTECODE=1 uv run --directory inventory-lab python -m ruff check scripts/run_mypy.py
+PYTHONDONTWRITEBYTECODE=1 uv run --directory inventory-lab python -m pytest tests/unit/test_vec_env.py tests/regression/test_evaluation.py tests/unit/test_torchrl_env.py tests/unit/test_torchrl_native_mlp_ppo.py -q -p no:cacheprovider
+PYTHONDONTWRITEBYTECODE=1 uv run --directory inventory-lab python -m ruff check scripts/run_mypy.py src/training/normalization.py src/envs/vec_env.py src/evaluation/monte_carlo.py src/evaluation/runner.py
 ```
 
 **Acceptance checks:**
@@ -250,12 +267,16 @@ PYTHONDONTWRITEBYTECODE=1 uv run --directory inventory-lab python -m ruff check 
   command and includes `scripts` in its ruff command.
 - [ ] `pyproject.toml` contains only the scoped mypy override changes from this
   phase and no unrelated source-branch dependency changes.
+- [ ] The four authorized product files contain only the corresponding
+  `00c45c4` repair hunks, the focused regression suite passes, and the complete
+  logical-package mypy check reports no errors.
 
 **Review focus:**
 
 - Check logical module identity, argument forwarding, environment preservation,
-  portable fallback behavior, subprocess exit propagation, and strict exclusion
-  of unrelated `pyproject.toml` changes.
+  portable fallback behavior, subprocess exit propagation, strict exclusion of
+  unrelated `pyproject.toml` changes, and runtime compatibility of the four
+  narrowly authorized upstream repair hunks.
 
 ## Phase 1 - Port edge-day actual lead-time sampling
 
