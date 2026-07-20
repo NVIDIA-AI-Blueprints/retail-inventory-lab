@@ -132,11 +132,59 @@
     {
       "checkpoint_commit": null,
       "heading": "Phase 1 - Port edge-day actual lead-time sampling",
-      "implementation": null,
-      "phase_base": null,
-      "review_cycles": [],
-      "status": "pending",
-      "validation": [],
+      "implementation": {
+        "completion": "COMPLETE",
+        "files_changed": [
+          "inventory-lab/src/config/lead_time.py",
+          "inventory-lab/src/sim/lead_time.py",
+          "inventory-lab/tests/unit/test_lead_time.py",
+          "inventory-lab/tests/unit/test_config.py"
+        ],
+        "result": "Added validated edge-day sampling, explicit support, public edge moments/echelons, legacy RNG parity, and finite binary32 moment validation."
+      },
+      "phase_base": "76c80d93e29299ee34d1ed03362273564e433003",
+      "review_cycles": [
+        {
+          "cycle": 1,
+          "findings": [
+            "R001: nonfinite or overflowing moments could yield out-of-support samples"
+          ],
+          "repair_verdict": "REPAIRED",
+          "review_verdict": "FINDINGS"
+        },
+        {
+          "cycle": 2,
+          "findings": [
+            "R001: nonzero moments could underflow to zero during binary32 narrowing"
+          ],
+          "repair_verdict": "REPAIRED",
+          "review_verdict": "FINDINGS"
+        },
+        {
+          "cycle": 3,
+          "findings": [],
+          "repair_verdict": null,
+          "review_verdict": "CLEAR"
+        }
+      ],
+      "status": "complete",
+      "validation": [
+        {
+          "command": "PYTHONDONTWRITEBYTECODE=1 uv run --directory inventory-lab python -m pytest tests/unit/test_lead_time.py tests/unit/test_config.py -q -p no:cacheprovider",
+          "exit_code": 0,
+          "result": "179 passed, 2 skipped in 1.69s"
+        },
+        {
+          "command": "PYTHONDONTWRITEBYTECODE=1 uv run --directory inventory-lab python -m ruff check src/config/lead_time.py src/sim/lead_time.py tests/unit/test_lead_time.py tests/unit/test_config.py",
+          "exit_code": 0,
+          "result": "All checks passed"
+        },
+        {
+          "command": "PYTHONDONTWRITEBYTECODE=1 uv run --directory inventory-lab python scripts/run_mypy.py --package inventory_lab.config.lead_time --package inventory_lab.sim.lead_time",
+          "exit_code": 0,
+          "result": "Supplemental focused mypy passed for 2 source files"
+        }
+      ],
       "write_surface_exceptions": []
     },
     {

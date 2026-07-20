@@ -2,9 +2,9 @@
 
 ## Execution State
 
-**Current Phase:** Phase 1 - Port edge-day actual lead-time sampling
+**Current Phase:** Phase 2 - Add measured evaluation windows
 **Status:** pending
-**Next Phase:** Phase 2 - Add measured evaluation windows
+**Next Phase:** Phase 3 - Add the modular forecast state and provider
 **Final Review:** pending
 **Approval Gate:** Explicit invocation of $implement-plan with this plan path
 
@@ -284,7 +284,7 @@ PYTHONDONTWRITEBYTECODE=1 uv run --directory inventory-lab python -m ruff check 
 environment, edge, and day while preserving the main-branch edge/SKU/day
 default and exposing configured edge moments needed by forecast providers.
 
-**Status:** pending
+**Status:** complete
 
 **Depends on:** Phase 0 - Port the logical-package mypy harness
 

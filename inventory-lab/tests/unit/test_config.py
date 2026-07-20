@@ -568,6 +568,22 @@ class TestLeadTimeConfig:
         assert cfg.mode == "stochastic"
         assert cfg.edge_groups["INBOUND"].std == 1.0
 
+    def test_sampling_scope_defaults_to_edge_sku_day(self) -> None:
+        cfg = LeadTimeConfig(**self._stochastic_data())
+        assert cfg.sampling_scope == "edge_sku_day"
+
+    def test_edge_day_sampling_scope_is_accepted(self) -> None:
+        data = self._stochastic_data()
+        data["sampling_scope"] = "edge_day"
+        cfg = LeadTimeConfig(**data)
+        assert cfg.sampling_scope == "edge_day"
+
+    def test_unknown_sampling_scope_is_rejected(self) -> None:
+        data = self._stochastic_data()
+        data["sampling_scope"] = "edge_week"
+        with pytest.raises(ValidationError, match="sampling_scope"):
+            LeadTimeConfig(**data)
+
     def test_stochastic_missing_std_in_group(self) -> None:
         data = self._stochastic_data()
         data["edge_groups"]["INBOUND"].pop("std")
@@ -592,6 +608,20 @@ class TestLeadTimeConfig:
         with pytest.raises(ValidationError, match="clamp_min"):
             LeadTimeConfig(**data)
 
+    def test_clamp_max_below_clamp_min_rejected(self) -> None:
+        data = self._stochastic_data()
+        data["clamp_min"] = 5
+        data["clamp_max"] = 4
+        with pytest.raises(ValidationError, match="clamp_max"):
+            LeadTimeConfig(**data)
+
+    def test_clamp_max_below_implicit_minimum_rejected(self) -> None:
+        data = self._stochastic_data()
+        data.pop("clamp_min")
+        data["clamp_max"] = 0
+        with pytest.raises(ValidationError, match="clamp_max"):
+            LeadTimeConfig(**data)
+
     def test_edge_group_mean_zero_rejected(self) -> None:
         data = self._fixed_data()
         data["edge_groups"]["INBOUND"]["mean"] = 0
@@ -602,6 +632,40 @@ class TestLeadTimeConfig:
         data = self._fixed_data()
         data["edge_groups"]["INBOUND"]["mean"] = -1
         with pytest.raises(ValidationError, match="mean"):
+            LeadTimeConfig(**data)
+
+    @pytest.mark.parametrize(
+        ("location", "field_name"),
+        [
+            pytest.param("group", "mean", id="group-mean"),
+            pytest.param("group", "std", id="group-std"),
+            pytest.param("override", "mean", id="override-mean"),
+            pytest.param("override", "std", id="override-std"),
+        ],
+    )
+    @pytest.mark.parametrize(
+        "value",
+        [
+            pytest.param(float("nan"), id="nan"),
+            pytest.param(float("inf"), id="positive-infinity"),
+            pytest.param(float("-inf"), id="negative-infinity"),
+            pytest.param(float.fromhex("0x1p128"), id="float32-overflow"),
+            pytest.param(1e-50, id="float32-underflow"),
+        ],
+    )
+    def test_edge_moments_must_be_finite_and_fit_float32(
+        self,
+        location: str,
+        field_name: str,
+        value: float,
+    ) -> None:
+        data = self._stochastic_data()
+        if location == "group":
+            data["edge_groups"]["INBOUND"][field_name] = value
+        else:
+            data["edge_overrides"] = {"E-1": {field_name: value}}
+
+        with pytest.raises(ValidationError, match="finite float32"):
             LeadTimeConfig(**data)
 
 

@@ -19,7 +19,13 @@ import torch
 
 from inventory_lab.config.lead_time import LeadTimeConfig
 from inventory_lab.graph.compiler import compile_graph
-from inventory_lab.sim.lead_time import LeadTimeModule, _compute_lmax
+from inventory_lab.sim.lead_time import (
+    ECHELON_DC_RETAILER,
+    ECHELON_SUPPLIER_WAREHOUSE,
+    ECHELON_WAREHOUSE_DC,
+    LeadTimeModule,
+    _compute_lmax,
+)
 
 # ---------------------------------------------------------------------------
 # Fixtures
@@ -87,6 +93,14 @@ def ts1_stochastic_config(configs_dir):
 
 
 @pytest.fixture
+def ts1_edge_day_config(ts1_stochastic_config):
+    raw = ts1_stochastic_config.model_dump()
+    raw["sampling_scope"] = "edge_day"
+    raw["clamp_max"] = 8
+    return LeadTimeConfig.model_validate(raw)
+
+
+@pytest.fixture
 def ts1_fixed_module(ts1_fixed_config, ts1_graph, device):
     return LeadTimeModule(ts1_fixed_config, ts1_graph, device=device)
 
@@ -94,6 +108,11 @@ def ts1_fixed_module(ts1_fixed_config, ts1_graph, device):
 @pytest.fixture
 def ts1_stochastic_module(ts1_stochastic_config, ts1_graph, device):
     return LeadTimeModule(ts1_stochastic_config, ts1_graph, device=device)
+
+
+@pytest.fixture
+def ts1_edge_day_module(ts1_edge_day_config, ts1_graph, device):
+    return LeadTimeModule(ts1_edge_day_config, ts1_graph, device=device)
 
 
 # ---------------------------------------------------------------------------
@@ -119,6 +138,31 @@ class TestLMax:
         module = LeadTimeModule(fixed_config, baseline_graph, device=device)
         # The compiled graph spec also says L_max=5, but the source is the config.
         assert module.L_max == 5
+
+    def test_explicit_support_sets_pipeline_depth(self, ts1_edge_day_module):
+        assert ts1_edge_day_module.clamp_min == 1
+        assert ts1_edge_day_module.clamp_max == 8
+        assert ts1_edge_day_module.L_max == 8
+
+    def test_minimum_only_support_expands_pipeline_depth(self, baseline_graph, device):
+        config = LeadTimeConfig(
+            name="minimum_only_fixed",
+            mode="fixed",
+            family="deterministic",
+            bucket_semantics="discrete_arrival_buckets",
+            integer_projection="round",
+            clamp_min=6,
+            edge_groups={
+                "INBOUND": {"mean": 3.0},
+                "DELIVERY": {"mean": 2.0},
+                "TRANSFER": {"mean": 2.0},
+            },
+        )
+        module = LeadTimeModule(config, baseline_graph, device=device)
+
+        assert module.L_max == 6
+        assert module.clamp_max == 6
+        assert (module.lead_times_ek == 6).all()
 
 
 class TestLMaxTS1:
@@ -179,6 +223,12 @@ class TestShapes:
         K = baseline_scenario_dims["K"]
         out = stochastic_module.sample(B)
         assert out.shape == (B, E, K)
+
+    def test_edge_level_metadata_shapes(self, ts1_edge_day_module, ts1_scenario_dims):
+        E = ts1_scenario_dims["E"]
+        assert ts1_edge_day_module.mu_e.shape == (E,)
+        assert ts1_edge_day_module.sigma_e.shape == (E,)
+        assert ts1_edge_day_module.echelon_indices_e.shape == (E,)
 
 
 # ---------------------------------------------------------------------------
@@ -329,6 +379,204 @@ class TestStochasticValues:
             assert sigma[e].unique().numel() == 1, f"Edge {e} sigma not uniform"
 
 
+class TestEdgeDaySampling:
+    def test_resolved_edge_moments_echelons_and_support(
+        self,
+        ts1_edge_day_module,
+        ts1_graph,
+    ):
+        expected = {
+            "E-1": (3.0, 1.0, ECHELON_SUPPLIER_WAREHOUSE),
+            "E-2": (5.0, 1.5, ECHELON_SUPPLIER_WAREHOUSE),
+            "E-3": (2.0, 0.5, ECHELON_WAREHOUSE_DC),
+            "E-7": (4.0, 1.0, ECHELON_WAREHOUSE_DC),
+            "E-8": (1.0, 0.25, ECHELON_DC_RETAILER),
+        }
+        for edge_id, (mean, std, echelon) in expected.items():
+            edge_idx = ts1_graph.edge_id_to_idx[edge_id]
+            assert ts1_edge_day_module.mu_e[edge_idx].item() == pytest.approx(mean)
+            assert ts1_edge_day_module.sigma_e[edge_idx].item() == pytest.approx(std)
+            assert ts1_edge_day_module.echelon_indices_e[edge_idx].item() == echelon
+
+        counts = torch.bincount(ts1_edge_day_module.echelon_indices_e, minlength=3)
+        assert counts.tolist() == [2, 5, 18]
+        assert (ts1_edge_day_module.clamp_min, ts1_edge_day_module.clamp_max) == (1, 8)
+
+    def test_one_edge_day_draw_is_shared_across_skus_but_not_edges_or_environments(
+        self,
+        ts1_edge_day_module,
+        ts1_graph,
+        device,
+    ):
+        generator = torch.Generator(device=device)
+        generator.manual_seed(13)
+        actual = ts1_edge_day_module.sample(256, generator=generator)
+
+        assert actual.shape == (256, ts1_graph.num_edges, ts1_graph.num_skus)
+        assert actual.dtype == torch.int64
+        assert actual.device == torch.device(device)
+        assert torch.equal(actual, actual[:, :, :1].expand_as(actual))
+        assert actual[:, :, 0].unique(dim=0).shape[0] > 1
+        assert actual[:, :, 0].unique(dim=1).shape[1] > 1
+
+    def test_round_then_clip_and_clip_mask(self, ts1_graph, device):
+        config = LeadTimeConfig(
+            name="edge_day_projection",
+            mode="stochastic",
+            family="normal",
+            bucket_semantics="discrete_arrival_buckets",
+            integer_projection="round",
+            clamp_min=2,
+            clamp_max=4,
+            sampling_scope="edge_day",
+            on_device_sampling=True,
+            seed_strategy="global",
+            edge_groups={
+                "INBOUND": {"mean": 1.49, "std": 0.0},
+                "DELIVERY": {"mean": 4.51, "std": 0.0},
+            },
+        )
+        module = LeadTimeModule(config, ts1_graph, device=device)
+        actual, clipped = module.sample_edge_day(3)
+
+        inbound = ts1_graph.edge_id_to_idx["E-1"]
+        delivery = ts1_graph.edge_id_to_idx["E-3"]
+        assert (actual[:, inbound] == 2).all()
+        assert (actual[:, delivery] == 4).all()
+        assert clipped[:, inbound].all()
+        assert clipped[:, delivery].all()
+        assert actual.min() >= module.clamp_min
+        assert actual.max() <= module.clamp_max == module.L_max
+
+    def test_legacy_scratch_shape_reuses_only_edge_draw_count(
+        self,
+        ts1_edge_day_module,
+        ts1_graph,
+        device,
+    ):
+        batch_size = 4
+        edge_out = torch.empty(
+            batch_size,
+            ts1_graph.num_edges,
+            dtype=torch.float32,
+            device=device,
+        )
+        legacy_out = torch.empty(
+            batch_size,
+            ts1_graph.num_edges,
+            ts1_graph.num_skus,
+            dtype=torch.float32,
+            device=device,
+        )
+        edge_generator = torch.Generator(device=device).manual_seed(901)
+        legacy_generator = torch.Generator(device=device).manual_seed(901)
+
+        edge_actual = ts1_edge_day_module.sample(
+            batch_size,
+            generator=edge_generator,
+            out=edge_out,
+        )
+        legacy_actual = ts1_edge_day_module.sample(
+            batch_size,
+            generator=legacy_generator,
+            out=legacy_out,
+        )
+
+        assert torch.equal(edge_actual, legacy_actual)
+        assert torch.equal(edge_generator.get_state(), legacy_generator.get_state())
+
+    def test_edge_day_rejects_nonsemantic_graph_path(
+        self,
+        stochastic_config,
+        baseline_graph,
+        device,
+    ):
+        raw = stochastic_config.model_dump()
+        raw["sampling_scope"] = "edge_day"
+        raw["clamp_max"] = 8
+        config = LeadTimeConfig.model_validate(raw)
+
+        with pytest.raises(ValueError, match="exactly one semantic echelon"):
+            LeadTimeModule(config, baseline_graph, device=device)
+
+    @pytest.mark.parametrize("sampling_scope", ["edge_sku_day", "edge_day"])
+    def test_finite_float32_extremes_remain_within_explicit_support(
+        self,
+        sampling_scope,
+        ts1_graph,
+        device,
+    ):
+        float32_max = float.fromhex("0x1.fffffep127")
+        config = LeadTimeConfig(
+            name="extreme_finite_moments",
+            mode="stochastic",
+            family="normal",
+            bucket_semantics="discrete_arrival_buckets",
+            integer_projection="round",
+            clamp_min=2,
+            clamp_max=4,
+            sampling_scope=sampling_scope,
+            on_device_sampling=True,
+            seed_strategy="global",
+            edge_groups={
+                "INBOUND": {"mean": float32_max, "std": float32_max},
+                "DELIVERY": {"mean": float32_max, "std": float32_max},
+            },
+        )
+        generator = torch.Generator(device=device).manual_seed(77)
+
+        actual = LeadTimeModule(config, ts1_graph, device=device).sample(
+            64,
+            generator=generator,
+        )
+
+        assert actual.dtype == torch.int64
+        assert actual.min() >= 2
+        assert actual.max() <= 4
+
+    def test_smallest_positive_float32_moments_survive_module_construction(
+        self,
+        ts1_graph,
+        device,
+    ):
+        smallest_positive_float32 = float.fromhex("0x1p-149")
+        config = LeadTimeConfig(
+            name="minimum_float32_moments",
+            mode="stochastic",
+            family="normal",
+            bucket_semantics="discrete_arrival_buckets",
+            integer_projection="round",
+            clamp_min=1,
+            clamp_max=4,
+            sampling_scope="edge_day",
+            on_device_sampling=True,
+            seed_strategy="global",
+            edge_groups={
+                "INBOUND": {"mean": 3.0, "std": 1.0},
+                "TRANSFER": {"mean": 2.0, "std": 0.0},
+                "DELIVERY": {
+                    "mean": smallest_positive_float32,
+                    "std": smallest_positive_float32,
+                },
+            },
+            edge_overrides={
+                "E-1": {
+                    "mean": smallest_positive_float32,
+                    "std": smallest_positive_float32,
+                }
+            },
+        )
+
+        module = LeadTimeModule(config, ts1_graph, device=device)
+        group_edge = ts1_graph.edge_id_to_idx["E-8"]
+        override_edge = ts1_graph.edge_id_to_idx["E-1"]
+        for edge_idx in (group_edge, override_edge):
+            assert module.mu_e[edge_idx] > 0
+            assert module.sigma_e[edge_idx] > 0
+            assert module.mu_e[edge_idx].item() == smallest_positive_float32
+            assert module.sigma_e[edge_idx].item() == smallest_positive_float32
+
+
 # ---------------------------------------------------------------------------
 # Invariant tests
 # ---------------------------------------------------------------------------
@@ -379,6 +627,31 @@ class TestReproducibility:
         out2 = stochastic_module.sample(small_batch_size, generator=gen2)
 
         assert torch.allclose(out1.float(), out2.float())
+
+    def test_default_scope_preserves_exact_legacy_seeded_output(
+        self,
+        stochastic_config,
+        baseline_graph,
+    ):
+        assert stochastic_config.sampling_scope == "edge_sku_day"
+        module = LeadTimeModule(stochastic_config, baseline_graph, device="cpu")
+        generator = torch.Generator(device="cpu").manual_seed(7)
+
+        actual = module.sample(1, generator=generator)
+        expected = torch.tensor(
+            [
+                [2, 3, 4, 2, 3, 3, 2, 2, 4, 2],
+                [3, 4, 5, 5, 5, 5, 3, 5, 5, 5],
+                [2, 2, 3, 2, 2, 2, 1, 2, 1, 2],
+                [3, 3, 4, 4, 4, 5, 4, 4, 4, 4],
+                [1, 1, 1, 1, 1, 1, 1, 1, 1, 1],
+                [2, 2, 1, 1, 2, 2, 3, 2, 2, 1],
+                [3, 3, 2, 3, 3, 3, 3, 4, 4, 3],
+            ],
+            dtype=torch.int64,
+        )
+
+        assert torch.equal(actual, expected.unsqueeze(0))
 
     def test_stochastic_different_seeds_differ(self, stochastic_module, device, small_batch_size):
         gen1 = torch.Generator(device=device)

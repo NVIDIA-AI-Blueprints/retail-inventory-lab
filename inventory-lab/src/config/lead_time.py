@@ -11,9 +11,26 @@ metadata only.
 
 from __future__ import annotations
 
+import math
+import struct
 from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict, field_validator, model_validator
+
+
+def _validate_finite_float32(value: float, field_name: str) -> float:
+    """Narrow a moment to finite, non-underflowing simulator precision."""
+    if not math.isfinite(value):
+        raise ValueError(f"{field_name} must be a finite float32 value, got {value}")
+    try:
+        narrowed = float(struct.unpack("f", struct.pack("f", value))[0])
+    except OverflowError as exc:
+        raise ValueError(
+            f"{field_name} must be a finite float32 value, got {value}"
+        ) from exc
+    if not math.isfinite(narrowed) or (value != 0.0 and narrowed == 0.0):
+        raise ValueError(f"{field_name} must be a finite float32 value, got {value}")
+    return narrowed
 
 
 class EdgeGroupParams(BaseModel):
@@ -30,6 +47,7 @@ class EdgeGroupParams(BaseModel):
     @field_validator("mean")
     @classmethod
     def mean_must_be_positive(cls, v: float) -> float:
+        v = _validate_finite_float32(v, "mean")
         if v <= 0:
             raise ValueError(f"mean must be positive, got {v}")
         return v
@@ -37,8 +55,10 @@ class EdgeGroupParams(BaseModel):
     @field_validator("std")
     @classmethod
     def std_must_be_nonnegative(cls, v: float | None) -> float | None:
-        if v is not None and v < 0:
-            raise ValueError(f"std must be non-negative, got {v}")
+        if v is not None:
+            v = _validate_finite_float32(v, "std")
+            if v < 0:
+                raise ValueError(f"std must be non-negative, got {v}")
         return v
 
 
@@ -57,15 +77,19 @@ class EdgeOverrideParams(BaseModel):
     @field_validator("mean")
     @classmethod
     def mean_positive_if_set(cls, v: float | None) -> float | None:
-        if v is not None and v <= 0:
-            raise ValueError(f"mean must be positive, got {v}")
+        if v is not None:
+            v = _validate_finite_float32(v, "mean")
+            if v <= 0:
+                raise ValueError(f"mean must be positive, got {v}")
         return v
 
     @field_validator("std")
     @classmethod
     def std_nonneg_if_set(cls, v: float | None) -> float | None:
-        if v is not None and v < 0:
-            raise ValueError(f"std must be non-negative, got {v}")
+        if v is not None:
+            v = _validate_finite_float32(v, "std")
+            if v < 0:
+                raise ValueError(f"std must be non-negative, got {v}")
         return v
 
 
@@ -94,8 +118,9 @@ class LeadTimeConfig(BaseModel):
     family: Literal["deterministic", "normal"]
     bucket_semantics: Literal["discrete_arrival_buckets"]
     integer_projection: Literal["floor", "round", "ceil"]
-    clamp_min: int | None = None  # FUTURE: validated but not yet consumed by LeadTimeModule
-    clamp_max: int | None = None  # FUTURE: not yet consumed by LeadTimeModule
+    clamp_min: int | None = None
+    clamp_max: int | None = None
+    sampling_scope: Literal["edge_sku_day", "edge_day"] = "edge_sku_day"
     on_device_sampling: bool | None = None
     # Note: per_env_stream accepted but not yet implemented; treated as global.
     seed_strategy: Literal["per_env_stream", "global"] | None = None
@@ -112,6 +137,13 @@ class LeadTimeConfig(BaseModel):
             raise ValueError(
                 f"clamp_min must be >= 1 (pipeline bucket semantics require at least "
                 f"1 period lead time), got {self.clamp_min}"
+            )
+
+        effective_clamp_min = self.clamp_min if self.clamp_min is not None else 1
+        if self.clamp_max is not None and self.clamp_max < effective_clamp_min:
+            raise ValueError(
+                "clamp_max must be greater than or equal to clamp_min "
+                f"({effective_clamp_min}), got {self.clamp_max}"
             )
 
         if self.mode == "stochastic":
