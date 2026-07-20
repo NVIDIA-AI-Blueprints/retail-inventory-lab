@@ -58,6 +58,7 @@ def step(
     compute_detailed_costs: bool = False,
     buffers: StepBuffers | None = None,
     allow_zero_reward: bool = False,
+    action_metric_mask: Tensor | None = None,
 ) -> Tensor | tuple[Tensor, Tensor]:
     """Execute one period of the inventory MDP transition in-place on *state*.
 
@@ -107,6 +108,10 @@ def step(
         ``torch.zeros`` calls are replaced by in-place ``.zero_()`` on
         these buffers, reducing GPU allocator pressure.  When ``None``,
         fresh tensors are allocated each step (backwards compatible).
+    action_metric_mask:
+        Optional Boolean tensor of shape ``(|F|,)`` selecting the flat action
+        lines included in request, acceptance, and binding metrics. ``None``
+        includes every eligible action line.
 
     Returns
     -------
@@ -124,6 +129,21 @@ def step(
     E = graph.num_edges
     K = graph.num_skus
     L_max = state.pipeline.shape[3]
+
+    if action_metric_mask is not None:
+        if action_metric_mask.dtype != torch.bool or action_metric_mask.shape != (
+            graph.num_actions,
+        ):
+            raise ValueError(
+                "action_metric_mask must be Boolean with shape "
+                f"({graph.num_actions},), got dtype={action_metric_mask.dtype}, "
+                f"shape={tuple(action_metric_mask.shape)}"
+            )
+        if action_metric_mask.device != dev:
+            raise ValueError(
+                "action_metric_mask must be on the simulator device "
+                f"{dev}, got {action_metric_mask.device}"
+            )
 
     retailer_idxs = graph.retailer_indices  # (N_ret,) — pre-computed at compile time
 
@@ -165,6 +185,25 @@ def step(
     )  # (B, E, K)
 
     state.realized_shipments = a_bar
+
+    # Retain flat action identity for request/acceptance metrics. Requests are
+    # observed before feasibility; accepted values are gathered from the same
+    # eligible edge/SKU slots after rationing.
+    requested_actions = actions.clamp_min(0.0)
+    accepted_actions = a_bar[:, graph.action_edge, graph.action_sku]
+    if action_metric_mask is not None:
+        metric_mask = action_metric_mask.unsqueeze(0)
+        requested_actions = torch.where(metric_mask, requested_actions, 0.0)
+        accepted_actions = torch.where(metric_mask, accepted_actions, 0.0)
+    positive_requested = requested_actions > 0.0
+    positive_accepted = accepted_actions > 0.0
+    state.cumulative_requested_quantity += requested_actions.sum(dim=1)
+    state.cumulative_accepted_quantity += accepted_actions.sum(dim=1)
+    state.positive_requested_action_lines += positive_requested.sum(dim=1)
+    state.positive_accepted_action_lines += positive_accepted.sum(dim=1)
+    state.constraint_binding_action_lines += (
+        positive_requested & ((requested_actions - accepted_actions) > 1e-6)
+    ).sum(dim=1)
 
     # ------------------------------------------------------------------
     # Step 5. Deduct shipments from source inventory.
@@ -303,6 +342,11 @@ def step(
     # Update stockout and cumulative-inventory accumulators.
     state.stockout_steps += (state.lost_sales > 0).long()
     state.cumulative_inventory += state.inventory
+    state.measured_step_count += 1
+    state.cumulative_on_hand_units += state.inventory[:, ~graph.supplier_mask, :].sum(
+        dim=(1, 2)
+    )
+    state.cumulative_pipeline_units += state.pipeline.sum(dim=(1, 2, 3))
 
     # ------------------------------------------------------------------
     # Step 10. Advance time, set done flags.

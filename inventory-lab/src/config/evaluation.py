@@ -68,6 +68,8 @@ class EvaluationConfig(BaseModel):
     num_episodes: int
     seed_mode: Literal["explicit_list"]
     seeds: list[int]
+    warmup_steps: int | None = None
+    measurement_steps: int | None = None
     gamma: float | None = None  # FUTURE: not yet consumed by evaluation code
     compare_against: list[str] = []  # FUTURE: not yet consumed
     metrics: list[str]
@@ -99,6 +101,20 @@ class EvaluationConfig(BaseModel):
     def seeds_not_empty(cls, v: list[int]) -> list[int]:
         if not v:
             raise ValueError("seeds list must not be empty")
+        return v
+
+    @field_validator("warmup_steps")
+    @classmethod
+    def warmup_steps_nonnegative(cls, v: int | None) -> int | None:
+        if v is not None and v < 0:
+            raise ValueError(f"warmup_steps must be non-negative, got {v}")
+        return v
+
+    @field_validator("measurement_steps")
+    @classmethod
+    def measurement_steps_positive(cls, v: int | None) -> int | None:
+        if v is not None and v <= 0:
+            raise ValueError(f"measurement_steps must be positive, got {v}")
         return v
 
 

@@ -789,6 +789,57 @@ class TestRealizedShipments:
         assert (st.realized_shipments >= -1e-6).all()
 
 
+class TestActionMetrics:
+    def test_masked_metrics_gather_partially_rationed_flat_action(
+        self, graph, lead_time_module, zero_demand_sampler
+    ):
+        st = _fresh_state(graph, lead_time_module, B=1, inventory_value=0.0)
+        selected = _find_action_idx(graph, "E-3", sku_idx=0)
+        excluded = _find_action_idx(graph, "E-1", sku_idx=0)
+        source = int(graph.edge_src[graph.edge_id_to_idx["E-3"]].item())
+        st.inventory[:, source, 0] = 100.0
+
+        actions = _zero_actions(1, graph)
+        actions[:, selected] = 150.0
+        actions[:, excluded] = 50.0
+        mask = torch.zeros(graph.num_actions, dtype=torch.bool, device=_dev(graph))
+        mask[selected] = True
+
+        step(
+            st,
+            actions,
+            graph,
+            zero_demand_sampler,
+            lead_time_module,
+            episode_length=1,
+            action_metric_mask=mask,
+        )
+
+        accepted_flat = st.realized_shipments[:, graph.action_edge, graph.action_sku]
+        assert accepted_flat[0, selected].item() == pytest.approx(100.0)
+        assert st.cumulative_requested_quantity.item() == pytest.approx(150.0)
+        assert st.cumulative_accepted_quantity.item() == pytest.approx(100.0)
+        assert st.positive_requested_action_lines.item() == 1
+        assert st.positive_accepted_action_lines.item() == 1
+        assert st.constraint_binding_action_lines.item() == 1
+
+    def test_action_metric_mask_validation(
+        self, graph, lead_time_module, zero_demand_sampler
+    ):
+        st = _fresh_state(graph, lead_time_module, B=1)
+        actions = _zero_actions(1, graph)
+        with pytest.raises(ValueError, match="Boolean with shape"):
+            step(
+                st,
+                actions,
+                graph,
+                zero_demand_sampler,
+                lead_time_module,
+                episode_length=1,
+                action_metric_mask=torch.ones(graph.num_actions, device=_dev(graph)),
+            )
+
+
 # ---------------------------------------------------------------------------
 # Deterministic replay
 # ---------------------------------------------------------------------------

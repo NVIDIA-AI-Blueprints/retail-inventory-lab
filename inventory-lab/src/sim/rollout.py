@@ -111,6 +111,9 @@ def run_rollout(
     seeds: list[int] | None = None,
     store_trajectories: bool = False,
     initial_inventory_fn: Any | None = None,
+    warmup_steps: int = 0,
+    measurement_steps: int | None = None,
+    action_metric_mask: Tensor | None = None,
 ) -> RolloutResult:
     """Run a batched rollout collecting *num_episodes* complete episodes.
 
@@ -151,6 +154,19 @@ def run_rollout(
         is a boolean mask of shape ``(B,)`` indicating which envs were
         reset (``None`` on the initial call, meaning all envs).
         If ``None``, inventory starts at zero.
+    warmup_steps:
+        Number of initial transitions excluded from all episode metrics.
+        Physical inventory, pipeline, time, done flags, and per-step values
+        are retained.
+    measurement_steps:
+        Number of transitions included in episode metrics. With zero warm-up,
+        the episode horizon is always used for legacy compatibility. With
+        nonzero warm-up, ``None`` resolves to the remaining horizon and an
+        explicit value must fill the horizon exactly.
+    action_metric_mask:
+        Optional Boolean tensor of shape ``(|F|,)`` on the simulator device.
+        It selects flat action identities used by request/acceptance metrics;
+        ``None`` includes every eligible action.
     Returns
     -------
     RolloutResult
@@ -164,6 +180,40 @@ def run_rollout(
     K = graph.num_skus
     N_ret = int(graph.retailer_mask.sum().item())
     F = graph.num_actions
+
+    if warmup_steps < 0:
+        raise ValueError(f"warmup_steps must be non-negative, got {warmup_steps}")
+    measured_horizon = (
+        T
+        if warmup_steps == 0
+        else T - warmup_steps
+        if measurement_steps is None
+        else measurement_steps
+    )
+    if measured_horizon <= 0:
+        raise ValueError(f"measurement_steps must be positive, got {measured_horizon}")
+    if warmup_steps + measured_horizon != T:
+        raise ValueError(
+            "warmup_steps + measurement_steps must equal episode_horizon: "
+            f"{warmup_steps} + {measured_horizon} != {T}"
+        )
+
+    if action_metric_mask is None:
+        resolved_action_metric_mask = torch.ones(F, dtype=torch.bool, device=dev)
+    else:
+        if action_metric_mask.dtype != torch.bool or action_metric_mask.shape != (F,):
+            raise ValueError(
+                "action_metric_mask must be Boolean with shape "
+                f"({F},), got dtype={action_metric_mask.dtype}, "
+                f"shape={tuple(action_metric_mask.shape)}"
+            )
+        if action_metric_mask.device != dev:
+            raise ValueError(
+                "action_metric_mask must be on the simulator device "
+                f"{dev}, got {action_metric_mask.device}"
+            )
+        resolved_action_metric_mask = action_metric_mask
+    action_metric_count = resolved_action_metric_mask.sum()
 
     # ---------------------------------------------------------------
     # Seed management
@@ -298,6 +348,7 @@ def run_rollout(
             lead_time_override=lt_batch,
             compute_detailed_costs=store_trajectories,
             buffers=step_buffers,
+            action_metric_mask=resolved_action_metric_mask,
         )
 
         # Unpack: when detailed costs are requested, step returns a tuple.
@@ -345,10 +396,19 @@ def run_rollout(
 
         env_step += 1
 
+        # The transition that reaches ``warmup_steps`` evolves physical state
+        # normally, then its metrics are discarded exactly once. Measurement
+        # begins with the following transition.
+        if warmup_steps > 0:
+            state.reset_metrics(env_step == warmup_steps)
+
         # --- Check for done environments and collect KPIs ---
         # Single torch.where replaces .any() + torch.where() to cut one
         # host-device sync per step.  .numel() reads cached shape (no sync).
-        done_mask = state.done  # (B,) bool
+        # Snapshot terminal rows before reset mutates ``state.done`` in place.
+        # The independent mask owns the entire reset lifecycle below: physical
+        # state, initial inventory, step counters, and trajectory buffers.
+        done_mask = state.done.clone()  # (B,) bool
         done_indices_all = torch.where(done_mask)[0]
         n_done_all = done_indices_all.numel()
 
@@ -361,7 +421,13 @@ def run_rollout(
             # Compute KPIs for done envs we still need (on-device).
             # Clone values so that state.reset() doesn't zero them.
             if n_done > 0:
-                batch_kpis = _compute_batch_env_kpis(state, done_indices, graph, cost_module)
+                batch_kpis = _compute_batch_env_kpis(
+                    state,
+                    done_indices,
+                    graph,
+                    cost_module,
+                    action_metric_count,
+                )
                 # Accumulate batch KPIs and seeds on-device.
                 # Per-episode splitting is deferred to after the loop.
                 collected_batch_kpis.append(batch_kpis)
@@ -474,6 +540,18 @@ def run_rollout(
             "lead_times": torch.cat(collected_traj_lead_times, dim=0)[:num_episodes].cpu(),
         }
 
+    metadata: dict[str, Any] = {
+        "num_envs": B,
+        "device": str(dev),
+    }
+    if warmup_steps > 0:
+        metadata.update(
+            {
+                "warmup_steps": warmup_steps,
+                "measurement_steps": measured_horizon,
+            }
+        )
+
     return RolloutResult(
         episode_kpis=collected_kpis,
         episode_seeds=collected_seeds,
@@ -481,10 +559,7 @@ def run_rollout(
         horizon=T,
         wall_clock_seconds=wall_end - wall_start,
         trajectories=trajectories,
-        metadata={
-            "num_envs": B,
-            "device": str(dev),
-        },
+        metadata=metadata,
     )
 
 
@@ -493,6 +568,7 @@ def _compute_batch_env_kpis(
     indices: Tensor,
     graph: CompiledGraph,
     cost_module: CostModule | None,
+    action_metric_count: Tensor,
 ) -> dict[str, Tensor]:
     """Extract KPIs for a subset of environments from the batched state.
 
@@ -505,7 +581,12 @@ def _compute_batch_env_kpis(
         1-D int64 tensor of environment indices to extract.
     """
     sub = state.subset(indices)
-    return compute_episode_kpis(sub, graph, cost_module)
+    return compute_episode_kpis(
+        sub,
+        graph,
+        cost_module,
+        action_metric_count=action_metric_count,
+    )
 
 
 __all__ = ["Policy", "RolloutResult", "run_rollout"]

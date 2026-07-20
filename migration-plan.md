@@ -2,9 +2,9 @@
 
 ## Execution State
 
-**Current Phase:** Phase 2 - Add measured evaluation windows
+**Current Phase:** Phase 3 - Add the modular forecast state and provider
 **Status:** pending
-**Next Phase:** Phase 3 - Add the modular forecast state and provider
+**Next Phase:** Phase 4 - Package the forecast-aware sS policy
 **Final Review:** pending
 **Approval Gate:** Explicit invocation of $implement-plan with this plan path
 
@@ -366,7 +366,7 @@ PYTHONDONTWRITEBYTECODE=1 uv run --directory inventory-lab python -m ruff check 
 measure an exact subsequent window without resetting inventory, pipeline, or
 time.
 
-**Status:** pending
+**Status:** complete
 
 **Depends on:** Phase 1 - Port edge-day actual lead-time sampling
 

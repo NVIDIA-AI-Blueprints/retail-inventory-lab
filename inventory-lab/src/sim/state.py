@@ -26,6 +26,14 @@ Tensor shapes:
     cumulative_demand (B, N_ret, K)      float32  episode-level cumulative demand
     stockout_steps    (B, N_ret, K)      int64    count of steps with lost_sales > 0
     cumulative_inventory (B, N, K)       float32  sum of end-of-period on-hand (for turns)
+    measured_step_count (B,)             int64    transitions in the measurement window
+    cumulative_on_hand_units (B,)        float32  measured non-supplier on-hand sum
+    cumulative_pipeline_units (B,)       float32  measured pipeline-inventory sum
+    cumulative_requested_quantity (B,)   float32  masked requested shipment sum
+    cumulative_accepted_quantity (B,)    float32  masked accepted shipment sum
+    positive_requested_action_lines (B,) int64    masked positive request count
+    positive_accepted_action_lines (B,)  int64    masked positive acceptance count
+    constraint_binding_action_lines (B,) int64    masked request/acceptance gaps
     inventory_after_arrivals (B, N, K)   float32  step-2 on-hand (I_{t-1} + arrivals)
 """
 
@@ -215,8 +223,12 @@ class SimState:
         Used for service-level computation.
     cumulative_inventory : Tensor, shape (B, N, K), float32
         Sum of end-of-period on-hand inventory across all steps.
-        Dividing by ``time_step`` gives the time-average inventory,
+        Dividing by ``measured_step_count`` gives the time-average inventory,
         used for inventory-turns and working-capital KPIs.
+    measured_step_count : Tensor, shape (B,), int64
+        Number of transitions represented by the metric accumulators. This is
+        independent of physical ``time_step`` so a warm-up reset can preserve
+        the evolved simulator state.
     inventory_after_arrivals : Tensor, shape (B, N, K), float32
         Start-of-period on-hand inventory after arrivals (step 2 value).
         Equal to I_{t-1} + R_t before shipment deductions and demand.
@@ -242,6 +254,14 @@ class SimState:
     cumulative_demand: Tensor  # (B, N_ret, K)     float32
     stockout_steps: Tensor  # (B, N_ret, K)     int64
     cumulative_inventory: Tensor  # (B, N, K)         float32
+    measured_step_count: Tensor  # (B,)               int64
+    cumulative_on_hand_units: Tensor  # (B,)          float32
+    cumulative_pipeline_units: Tensor  # (B,)         float32
+    cumulative_requested_quantity: Tensor  # (B,)     float32
+    cumulative_accepted_quantity: Tensor  # (B,)      float32
+    positive_requested_action_lines: Tensor  # (B,)   int64
+    positive_accepted_action_lines: Tensor  # (B,)    int64
+    constraint_binding_action_lines: Tensor  # (B,)   int64
 
     # Step-2 intermediate (set each step by transition.step)
     inventory_after_arrivals: Tensor  # (B, N, K)         float32
@@ -276,6 +296,14 @@ class SimState:
             cumulative_demand=self.cumulative_demand[indices],
             stockout_steps=self.stockout_steps[indices],
             cumulative_inventory=self.cumulative_inventory[indices],
+            measured_step_count=self.measured_step_count[indices],
+            cumulative_on_hand_units=self.cumulative_on_hand_units[indices],
+            cumulative_pipeline_units=self.cumulative_pipeline_units[indices],
+            cumulative_requested_quantity=self.cumulative_requested_quantity[indices],
+            cumulative_accepted_quantity=self.cumulative_accepted_quantity[indices],
+            positive_requested_action_lines=self.positive_requested_action_lines[indices],
+            positive_accepted_action_lines=self.positive_accepted_action_lines[indices],
+            constraint_binding_action_lines=self.constraint_binding_action_lines[indices],
             inventory_after_arrivals=self.inventory_after_arrivals[indices],
         )
 
@@ -341,6 +369,14 @@ class SimState:
             cumulative_demand=_f(B, N_ret, K),
             stockout_steps=_i(B, N_ret, K),
             cumulative_inventory=_f(B, N, K),
+            measured_step_count=_i(B),
+            cumulative_on_hand_units=_f(B),
+            cumulative_pipeline_units=_f(B),
+            cumulative_requested_quantity=_f(B),
+            cumulative_accepted_quantity=_f(B),
+            positive_requested_action_lines=_i(B),
+            positive_accepted_action_lines=_i(B),
+            constraint_binding_action_lines=_i(B),
             inventory_after_arrivals=_f(B, N, K),
         )
 
@@ -386,6 +422,49 @@ class SimState:
     # Reset
     # -----------------------------------------------------------------------
 
+    def reset_metrics(self, mask: Tensor | None = None) -> None:
+        """Zero metric accumulators while preserving physical state and time.
+
+        ``inventory``, ``pipeline``, ``time_step``, ``done``, and per-step
+        values are deliberately untouched. With ``mask=None`` all batch rows
+        are reset; otherwise only selected rows are changed.
+        """
+        batch_size = self.inventory.shape[0]
+        if mask is None:
+            mask = torch.ones(batch_size, dtype=torch.bool, device=self.inventory.device)
+        if mask.dtype != torch.bool or mask.shape != (batch_size,):
+            raise ValueError(
+                "metric-reset mask must be Boolean with shape "
+                f"({batch_size},), got dtype={mask.dtype}, shape={tuple(mask.shape)}"
+            )
+        if mask.device != self.inventory.device:
+            raise ValueError(
+                "metric-reset mask must be on the simulator device "
+                f"{self.inventory.device}, got {mask.device}"
+            )
+
+        def _zero(tensor: Tensor) -> None:
+            expanded_mask = mask.reshape((batch_size,) + (1,) * (tensor.ndim - 1))
+            tensor.copy_(torch.where(expanded_mask, 0, tensor))
+
+        for tensor in (
+            self.cumulative_cost,
+            self.cumulative_costs_by_component,
+            self.cumulative_lost_sales,
+            self.cumulative_demand,
+            self.stockout_steps,
+            self.cumulative_inventory,
+            self.measured_step_count,
+            self.cumulative_on_hand_units,
+            self.cumulative_pipeline_units,
+            self.cumulative_requested_quantity,
+            self.cumulative_accepted_quantity,
+            self.positive_requested_action_lines,
+            self.positive_accepted_action_lines,
+            self.constraint_binding_action_lines,
+        ):
+            _zero(tensor)
+
     def reset(self, mask: Tensor) -> None:
         """Zero all state tensors for environments flagged by *mask*.
 
@@ -420,10 +499,5 @@ class SimState:
         _reset_with_mask(self.demand, 0.0)
         _reset_with_mask(self.costs, 0.0)
         _reset_with_mask(self.realized_shipments, 0.0)
-        _reset_with_mask(self.cumulative_cost, 0.0)
-        _reset_with_mask(self.cumulative_costs_by_component, 0.0)
-        _reset_with_mask(self.cumulative_lost_sales, 0.0)
-        _reset_with_mask(self.cumulative_demand, 0.0)
-        _reset_with_mask(self.stockout_steps, 0)
-        _reset_with_mask(self.cumulative_inventory, 0.0)
+        self.reset_metrics(mask)
         _reset_with_mask(self.inventory_after_arrivals, 0.0)

@@ -46,6 +46,8 @@ def compute_episode_kpis(
     state: SimState,
     graph: CompiledGraph,
     cost_module: CostModule | None = None,
+    *,
+    action_metric_count: Tensor | None = None,
 ) -> dict[str, Tensor]:
     """Compute end-of-episode KPIs from *state* accumulators.
 
@@ -64,6 +66,9 @@ def compute_episode_kpis(
         When provided, its ``holding_costs`` tensor is used for the
         working-capital proxy and inventory-turns calculation.  When
         ``None``, those two metrics are returned as zeros.
+    action_metric_count:
+        Scalar count of flat action slots selected by the rollout-owned
+        action-metric mask. ``None`` uses all compiled action slots.
 
     Returns
     -------
@@ -98,8 +103,10 @@ def compute_episode_kpis(
     # Fraction of step-retailer-SKU demand events that were fully served.
     # A "stockout event" is any period where lost_sales > 0.
     # state.stockout_steps: (B, N_ret, K) int64 accumulated in transition.
-    # state.time_step: (B,) current period (= number of steps taken).
-    T = state.time_step.float().unsqueeze(1).unsqueeze(2).clamp(min=1.0)  # (B, 1, 1)
+    # Physical time may include warm-up; only the measured-step counter is a
+    # valid metric denominator.
+    measured_steps = state.measured_step_count.float()
+    T = measured_steps.unsqueeze(1).unsqueeze(2).clamp(min=1.0)  # (B, 1, 1)
     stockout_rate = (state.stockout_steps.float() / T).clamp(max=1.0)  # (B, N_ret, K)
     # Scalar service level per env: mean across all retailer-SKU combos.
     service_level = 1.0 - stockout_rate.mean(dim=(1, 2))  # (B,)
@@ -117,7 +124,7 @@ def compute_episode_kpis(
     # Working capital proxy and inventory turns
     # ------------------------------------------------------------------
     # Require cumulative_inventory (B, N, K) tracked in transition.
-    T_scalar = state.time_step.float().unsqueeze(1).unsqueeze(2).clamp(min=1.0)
+    T_scalar = measured_steps.unsqueeze(1).unsqueeze(2).clamp(min=1.0)
     avg_inventory = state.cumulative_inventory / T_scalar  # (B, N, K)
 
     if cost_module is not None:
@@ -141,6 +148,47 @@ def compute_episode_kpis(
     # total episode costs represented by the B parallel environments.
     var_95, cvar_95 = _var_cvar(total_cost, quantile=0.95)
 
+    # ------------------------------------------------------------------
+    # Stable measured-window scalar metrics
+    # ------------------------------------------------------------------
+    measured_denom = measured_steps.clamp(min=1.0)
+    daily_costs = cost_by_component / measured_denom.unsqueeze(1)
+    average_daily_total_cost = total_cost / measured_denom
+    total_lost_units = state.cumulative_lost_sales.sum(dim=(1, 2))
+    stockout_node_sku_days = state.stockout_steps.sum(dim=(1, 2)).to(dtype=torch.float32)
+    average_on_hand_units = state.cumulative_on_hand_units / measured_denom
+    average_pipeline_units = state.cumulative_pipeline_units / measured_denom
+
+    if action_metric_count is None:
+        action_count = torch.tensor(float(graph.num_actions), dtype=torch.float32, device=dev)
+    else:
+        if action_metric_count.numel() != 1 or action_metric_count.device != dev:
+            raise ValueError(
+                "action_metric_count must be a scalar on the simulator device "
+                f"{dev}, got shape={tuple(action_metric_count.shape)}, "
+                f"device={action_metric_count.device}"
+            )
+        action_count = action_metric_count.to(dtype=torch.float32).reshape(())
+    request_frequency_denom = action_count * measured_steps
+    requested_order_frequency = torch.where(
+        request_frequency_denom > 0,
+        state.positive_requested_action_lines.float()
+        / request_frequency_denom.clamp(min=1.0),
+        torch.zeros_like(measured_steps),
+    )
+    positive_accepted = state.positive_accepted_action_lines.float()
+    average_accepted_order_size = torch.where(
+        positive_accepted > 0,
+        state.cumulative_accepted_quantity / positive_accepted.clamp(min=1.0),
+        torch.zeros_like(positive_accepted),
+    )
+    positive_requested = state.positive_requested_action_lines.float()
+    constraint_binding_frequency = torch.where(
+        positive_requested > 0,
+        state.constraint_binding_action_lines.float() / positive_requested.clamp(min=1.0),
+        torch.zeros_like(positive_requested),
+    )
+
     return {
         "fill_rate": fill_rate,  # (B,)
         "fill_rate_by_node_sku": fill_rate_by_node_sku,  # (B, N_ret, K)
@@ -155,6 +203,25 @@ def compute_episode_kpis(
         "fixed_cost": cost_by_component[:, COL_FIXED],
         "variable_cost": cost_by_component[:, COL_VAR],
         "shipping_cost": cost_by_component[:, COL_SHIP],
+        "average_daily_total_cost": average_daily_total_cost,
+        "average_daily_holding_cost": daily_costs[:, COL_HOLDING],
+        "average_daily_lost_sales_cost": daily_costs[:, COL_LOST],
+        "average_daily_fixed_order_cost": daily_costs[:, COL_FIXED],
+        "average_daily_variable_order_cost": daily_costs[:, COL_VAR],
+        "average_daily_shipping_cost": daily_costs[:, COL_SHIP],
+        "total_lost_units": total_lost_units,
+        "stockout_node_sku_days": stockout_node_sku_days,
+        "average_on_hand_units": average_on_hand_units,
+        "average_pipeline_units": average_pipeline_units,
+        "requested_order_frequency": requested_order_frequency,
+        "average_accepted_order_size": average_accepted_order_size,
+        "total_requested_quantity": state.cumulative_requested_quantity.clone(),
+        "total_accepted_quantity": state.cumulative_accepted_quantity.clone(),
+        "constraint_binding_frequency": constraint_binding_frequency,
+        "measured_step_count": state.measured_step_count.clone(),
+        "positive_requested_action_lines": state.positive_requested_action_lines.clone(),
+        "positive_accepted_action_lines": state.positive_accepted_action_lines.clone(),
+        "constraint_binding_action_lines": state.constraint_binding_action_lines.clone(),
         "working_capital_proxy": working_capital_proxy,  # (B,)
         "inventory_turns": inventory_turns,  # (B,)
         "var_95": var_95,  # scalar

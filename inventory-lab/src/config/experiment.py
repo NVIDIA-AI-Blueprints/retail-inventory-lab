@@ -101,6 +101,32 @@ class ExperimentConfig(BaseModel):
             raise ValueError(f"Network path does not exist: {v}")
         return v
 
+    @model_validator(mode="after")
+    def resolve_and_validate_evaluation_window(self) -> ExperimentConfig:
+        """Resolve legacy defaults and require the window to fill the horizon."""
+        warmup_steps = self.evaluation.warmup_steps
+        if warmup_steps is None:
+            warmup_steps = 0
+
+        measurement_steps = self.evaluation.measurement_steps
+        if measurement_steps is None:
+            measurement_steps = self.simulator.episode_horizon
+
+        if warmup_steps + measurement_steps != self.simulator.episode_horizon:
+            raise ValueError(
+                "evaluation warmup_steps + measurement_steps must equal simulator "
+                f"episode_horizon: {warmup_steps} + {measurement_steps} != "
+                f"{self.simulator.episode_horizon}"
+            )
+
+        self.evaluation = self.evaluation.model_copy(
+            update={
+                "warmup_steps": warmup_steps,
+                "measurement_steps": measurement_steps,
+            }
+        )
+        return self
+
 
 def _load_yaml(path: Path) -> dict[str, Any]:
     with path.open() as f:

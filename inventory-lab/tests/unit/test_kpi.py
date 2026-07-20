@@ -42,6 +42,22 @@ EXPECTED_KEYS = {
     "fixed_cost",
     "variable_cost",
     "shipping_cost",
+    "average_daily_total_cost",
+    "average_daily_holding_cost",
+    "average_daily_lost_sales_cost",
+    "average_daily_fixed_order_cost",
+    "average_daily_variable_order_cost",
+    "average_daily_shipping_cost",
+    "total_lost_units",
+    "stockout_node_sku_days",
+    "average_on_hand_units",
+    "average_pipeline_units",
+    "requested_order_frequency",
+    "average_accepted_order_size",
+    "total_requested_quantity",
+    "total_accepted_quantity",
+    "constraint_binding_frequency",
+    "measured_step_count",
     "working_capital_proxy",
     "inventory_turns",
     "var_95",
@@ -255,6 +271,7 @@ class TestServiceLevel:
         device = _dev(graph)
         state = _make_state(B, graph)
         state.time_step[:] = T
+        state.measured_step_count[:] = T
         state.stockout_steps[:] = T
 
         kpis = compute_episode_kpis(state, graph)
@@ -268,6 +285,7 @@ class TestServiceLevel:
         T = 20
         state = _make_state(B, graph)
         state.time_step[:] = T
+        state.measured_step_count[:] = T
         state.stockout_steps[:] = T // 2  # half the periods
 
         kpis = compute_episode_kpis(state, graph)
@@ -279,6 +297,7 @@ class TestServiceLevel:
         T = 15
         state = _make_state(B, graph)
         state.time_step[:] = T
+        state.measured_step_count[:] = T
         state.stockout_steps[:] = torch.randint(
             0, T + 1, state.stockout_steps.shape, device=_dev(graph)
         )

@@ -57,7 +57,8 @@ class MonteCarloResult:
         Each dict has keys: ``episode_id``, ``seed`` (master seed, kept for
         backwards compatibility), ``master_seed``, ``total_cost``,
         per-component costs, ``fill_rate``, ``service_level``,
-        ``inventory_turns``, ``working_capital_proxy``.
+        ``inventory_turns``, ``working_capital_proxy``, and measured-window
+        daily, inventory, pipeline, and ordering comparison metrics.
     node_sku_records : list[dict[str, Any]]
         Per-episode, per-node, per-SKU breakdowns: ``fill_rate``,
         ``stockout_rate``, ``cumulative_lost_sales``, ``cumulative_demand``.
@@ -150,6 +151,13 @@ def run_monte_carlo_evaluation(
 
     eval_cfg = experiment_config.evaluation
     sim_cfg = experiment_config.simulator
+    resolved_warmup_steps = eval_cfg.warmup_steps or 0
+    if resolved_warmup_steps == 0:
+        resolved_measurement_steps = sim_cfg.episode_horizon
+    elif eval_cfg.measurement_steps is None:
+        resolved_measurement_steps = sim_cfg.episode_horizon - resolved_warmup_steps
+    else:
+        resolved_measurement_steps = eval_cfg.measurement_steps
     dist = dist_info if dist_info is not None else DistInfo()
     local_num_envs = num_envs_override if num_envs_override is not None else sim_cfg.num_envs
     if local_num_envs <= 0:
@@ -260,6 +268,8 @@ def run_monte_carlo_evaluation(
             seeds=ep_seeds,
             store_trajectories=store_trajectories,
             initial_inventory_fn=initial_inv_fn,
+            warmup_steps=resolved_warmup_steps,
+            measurement_steps=resolved_measurement_steps,
         )
         if retain_rollout_results:
             all_rollout_results.append(result)
@@ -568,6 +578,21 @@ _FLAT_RECORD_KPI_KEYS: tuple[str, ...] = (
     "service_level",
     "inventory_turns",
     "working_capital_proxy",
+    "average_daily_total_cost",
+    "average_daily_holding_cost",
+    "average_daily_lost_sales_cost",
+    "average_daily_fixed_order_cost",
+    "average_daily_variable_order_cost",
+    "average_daily_shipping_cost",
+    "total_lost_units",
+    "stockout_node_sku_days",
+    "average_on_hand_units",
+    "average_pipeline_units",
+    "requested_order_frequency",
+    "average_accepted_order_size",
+    "total_requested_quantity",
+    "total_accepted_quantity",
+    "constraint_binding_frequency",
 )
 
 

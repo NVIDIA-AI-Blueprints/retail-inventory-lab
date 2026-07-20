@@ -99,6 +99,16 @@ class TestShapes:
         N, K = baseline_scenario_dims["N"], baseline_scenario_dims["K"]
         assert state.inventory_after_arrivals.shape == (batch_size, N, K)
 
+    def test_measured_metric_shapes(self, state, batch_size):
+        assert state.measured_step_count.shape == (batch_size,)
+        assert state.cumulative_on_hand_units.shape == (batch_size,)
+        assert state.cumulative_pipeline_units.shape == (batch_size,)
+        assert state.cumulative_requested_quantity.shape == (batch_size,)
+        assert state.cumulative_accepted_quantity.shape == (batch_size,)
+        assert state.positive_requested_action_lines.shape == (batch_size,)
+        assert state.positive_accepted_action_lines.shape == (batch_size,)
+        assert state.constraint_binding_action_lines.shape == (batch_size,)
+
 
 # ---------------------------------------------------------------------------
 # Dtype checks
@@ -251,6 +261,68 @@ class TestMaskedReset:
         bad_mask = torch.zeros(3, dtype=torch.bool, device=device)
         with pytest.raises(ValueError, match="mask shape"):
             st.reset(bad_mask)
+
+
+class TestMetricReset:
+    def test_partial_reset_preserves_physical_and_per_step_state(
+        self, baseline_graph, device
+    ):
+        st = SimState.zeros(3, baseline_graph, BASELINE_L_MAX, device)
+        st.inventory.fill_(1.0)
+        st.pipeline.fill_(2.0)
+        st.time_step[:] = torch.tensor([4, 5, 6], device=device)
+        st.done[:] = torch.tensor([False, True, False], device=device)
+        st.lost_sales.fill_(3.0)
+        st.demand.fill_(4.0)
+        st.costs.fill_(5.0)
+        st.realized_shipments.fill_(6.0)
+        st.inventory_after_arrivals.fill_(7.0)
+
+        metric_tensors = (
+            st.cumulative_cost,
+            st.cumulative_costs_by_component,
+            st.cumulative_lost_sales,
+            st.cumulative_demand,
+            st.stockout_steps,
+            st.cumulative_inventory,
+            st.measured_step_count,
+            st.cumulative_on_hand_units,
+            st.cumulative_pipeline_units,
+            st.cumulative_requested_quantity,
+            st.cumulative_accepted_quantity,
+            st.positive_requested_action_lines,
+            st.positive_accepted_action_lines,
+            st.constraint_binding_action_lines,
+        )
+        for tensor in metric_tensors:
+            tensor.fill_(9)
+
+        physical = {
+            "inventory": st.inventory.clone(),
+            "pipeline": st.pipeline.clone(),
+            "time_step": st.time_step.clone(),
+            "done": st.done.clone(),
+            "lost_sales": st.lost_sales.clone(),
+            "demand": st.demand.clone(),
+            "costs": st.costs.clone(),
+            "realized_shipments": st.realized_shipments.clone(),
+            "inventory_after_arrivals": st.inventory_after_arrivals.clone(),
+        }
+        mask = torch.tensor([True, False, True], dtype=torch.bool, device=device)
+        st.reset_metrics(mask)
+
+        for name, expected in physical.items():
+            torch.testing.assert_close(getattr(st, name), expected)
+        for tensor in metric_tensors:
+            assert (tensor[mask] == 0).all()
+            assert (tensor[~mask] == 9).all()
+
+    def test_mask_validation(self, baseline_graph_cpu):
+        st = SimState.zeros(2, baseline_graph_cpu, BASELINE_L_MAX, "cpu")
+        with pytest.raises(ValueError, match="Boolean with shape"):
+            st.reset_metrics(torch.ones(2))
+        with pytest.raises(ValueError, match="Boolean with shape"):
+            st.reset_metrics(torch.ones(3, dtype=torch.bool))
 
 
 # ---------------------------------------------------------------------------

@@ -173,6 +173,59 @@ class TestExistingYAMLs:
         assert exp.network.exists()
         assert exp.execution is not None
 
+
+class TestEvaluationWindowConfig:
+    def _evaluation_data(self) -> dict:
+        return {
+            "name": "window_test",
+            "num_episodes": 2,
+            "seed_mode": "explicit_list",
+            "seeds": [0],
+            "metrics": ["total_cost"],
+        }
+
+    def test_local_window_validation(self) -> None:
+        data = self._evaluation_data()
+        data.update({"warmup_steps": 2, "measurement_steps": 3})
+        cfg = EvaluationConfig(**data)
+        assert cfg.warmup_steps == 2
+        assert cfg.measurement_steps == 3
+
+    def test_negative_warmup_is_rejected(self) -> None:
+        data = self._evaluation_data()
+        data["warmup_steps"] = -1
+        with pytest.raises(ValidationError, match="warmup_steps"):
+            EvaluationConfig(**data)
+
+    def test_nonpositive_measurement_is_rejected(self) -> None:
+        data = self._evaluation_data()
+        data["measurement_steps"] = 0
+        with pytest.raises(ValidationError, match="measurement_steps"):
+            EvaluationConfig(**data)
+
+    def test_legacy_experiment_resolves_full_horizon_measurement(self) -> None:
+        exp = load_experiment(
+            CONFIGS_DIR / "experiments" / "baseline_experiment.yaml",
+            base_dir=REPO_ROOT,
+        )
+        assert exp.evaluation.warmup_steps == 0
+        assert exp.evaluation.measurement_steps == exp.simulator.episode_horizon == 90
+
+    def test_window_sum_must_equal_simulator_horizon(self, tmp_path: Path) -> None:
+        evaluation = _load_yaml(CONFIGS_DIR / "evaluation" / "monte_carlo.yaml")
+        evaluation["warmup_steps"] = 1
+        evaluation["measurement_steps"] = 2
+        evaluation_path = tmp_path / "invalid_window.yaml"
+        evaluation_path.write_text(yaml.safe_dump(evaluation), encoding="utf-8")
+
+        experiment = _load_yaml(CONFIGS_DIR / "experiments" / "baseline_experiment.yaml")
+        experiment["evaluation"] = str(evaluation_path)
+        experiment_path = tmp_path / "invalid_window_experiment.yaml"
+        experiment_path.write_text(yaml.safe_dump(experiment), encoding="utf-8")
+
+        with pytest.raises(ValidationError, match="must equal simulator episode_horizon"):
+            load_experiment(experiment_path, base_dir=REPO_ROOT)
+
 # ---------------------------------------------------------------------------
 # NetworkConfig validators
 # ---------------------------------------------------------------------------

@@ -190,12 +190,71 @@
     {
       "checkpoint_commit": null,
       "heading": "Phase 2 - Add measured evaluation windows",
-      "implementation": null,
-      "phase_base": null,
-      "review_cycles": [],
-      "status": "pending",
-      "validation": [],
-      "write_surface_exceptions": []
+      "implementation": {
+        "completion": "COMPLETE",
+        "files_changed": [
+          "inventory-lab/src/config/evaluation.py",
+          "inventory-lab/src/config/experiment.py",
+          "inventory-lab/src/evaluation/monte_carlo.py",
+          "inventory-lab/src/sim/state.py",
+          "inventory-lab/src/sim/transition.py",
+          "inventory-lab/src/sim/rollout.py",
+          "inventory-lab/src/sim/kpi.py",
+          "inventory-lab/tests/unit/test_config.py",
+          "inventory-lab/tests/unit/test_sim_state.py",
+          "inventory-lab/tests/unit/test_transition.py",
+          "inventory-lab/tests/unit/test_kpi.py",
+          "inventory-lab/tests/unit/test_warmup_metrics.py"
+        ],
+        "result": "Added validated evaluation windows, metric-only resets, measured denominators and ordering metrics, exact warmup lifecycle, multi-episode reset safety, and public Monte Carlo record persistence."
+      },
+      "phase_base": "31d28dbc9d405164d363620db1bbd77bd7791384",
+      "review_cycles": [
+        {
+          "cycle": 1,
+          "findings": [
+            "R001: terminal-mask aliasing corrupted later episode warmup resets",
+            "R002: measured comparison metrics were omitted from Monte Carlo episode records"
+          ],
+          "repair_verdict": "REPAIRED",
+          "review_verdict": "FINDINGS"
+        },
+        {
+          "cycle": 2,
+          "findings": [],
+          "repair_verdict": null,
+          "review_verdict": "CLEAR"
+        }
+      ],
+      "status": "complete",
+      "validation": [
+        {
+          "command": "PYTHONDONTWRITEBYTECODE=1 uv run --directory inventory-lab python -m pytest tests/unit/test_config.py tests/unit/test_sim_state.py tests/unit/test_transition.py tests/unit/test_kpi.py tests/unit/test_warmup_metrics.py -q -p no:cacheprovider",
+          "exit_code": 0,
+          "result": "247 passed, 5 skipped in 2.95s"
+        },
+        {
+          "command": "PYTHONDONTWRITEBYTECODE=1 uv run --directory inventory-lab python -m ruff check src/config/evaluation.py src/config/experiment.py src/sim/state.py src/sim/transition.py src/sim/rollout.py src/sim/kpi.py tests/unit/test_config.py tests/unit/test_sim_state.py tests/unit/test_transition.py tests/unit/test_kpi.py tests/unit/test_warmup_metrics.py",
+          "exit_code": 0,
+          "result": "All checks passed"
+        },
+        {
+          "command": "PYTHONDONTWRITEBYTECODE=1 uv run --directory inventory-lab python -m ruff check src/evaluation/monte_carlo.py",
+          "exit_code": 0,
+          "result": "Supplemental exception lint passed"
+        },
+        {
+          "command": "PYTHONDONTWRITEBYTECODE=1 uv run --directory inventory-lab python scripts/run_mypy.py",
+          "exit_code": 0,
+          "result": "Supplemental logical-package mypy passed for 47 source files"
+        }
+      ],
+      "write_surface_exceptions": [
+        {
+          "justification": "Owning Monte Carlo call site and episode-record serializer for measured-window configuration and metrics",
+          "path": "inventory-lab/src/evaluation/monte_carlo.py"
+        }
+      ]
     },
     {
       "checkpoint_commit": null,
