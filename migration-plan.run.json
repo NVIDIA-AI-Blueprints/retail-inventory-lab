@@ -130,7 +130,7 @@
       ]
     },
     {
-      "checkpoint_commit": null,
+      "checkpoint_commit": "d07ebc80fcf53861c7d738fbcfad5ebe8e3a0f96",
       "heading": "Phase 1 - Port edge-day actual lead-time sampling",
       "implementation": {
         "completion": "COMPLETE",
