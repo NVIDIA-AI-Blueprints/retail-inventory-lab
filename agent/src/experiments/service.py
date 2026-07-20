@@ -57,6 +57,14 @@ class InvalidExperimentTransitionError(ValueError):
         super().__init__(f"Experiment {experiment_id} cannot transition from {current} to {requested}.")
 
 
+class ExperimentNotFoundError(KeyError):
+    """Raised when an experiment ID is not present in the registry."""
+
+    def __init__(self, experiment_id: str) -> None:
+        self.experiment_id = experiment_id
+        super().__init__(experiment_id)
+
+
 class ExperimentService(AssistantService):
     """Manage experiment records and their persisted state."""
 
@@ -154,7 +162,7 @@ class ExperimentService(AssistantService):
         """Return an experiment by id."""
         experiment = self._registry.get(experiment_id)
         if experiment is None:
-            raise KeyError(experiment_id)
+            raise ExperimentNotFoundError(experiment_id)
         return experiment
 
     def list_all(self) -> list[Experiment]:

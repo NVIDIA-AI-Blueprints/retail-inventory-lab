@@ -19,7 +19,7 @@ from inventory_agent.experiments import (
 )
 from inventory_agent.experiments.events import ExperimentCreated
 from inventory_agent.experiments.service import ALLOWED_TRANSITIONS
-from inventory_agent.subagents import SubagentJob
+from inventory_agent.subagents import SubagentDisabledError, SubagentJob
 from inventory_agent.utilities.eventbus import EventBus
 from inventory_agent.utilities.registry import Registry
 
@@ -33,14 +33,22 @@ def _use_temporary_workspace(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) ->
 class _FakeSubagents:
     """Minimal subagent service for experiment tool tests."""
 
-    def __init__(self, *, disabled_research: str | None = None) -> None:
+    def __init__(
+        self,
+        *,
+        disabled_research: str | None = None,
+        disabled_development: str | None = None,
+    ) -> None:
         self.jobs: dict[str, SubagentJob] = {}
         self.disabled_research = disabled_research
+        self.disabled_development = disabled_development
 
     def disabled_message(self, subagent_name: str) -> str | None:
         """Return configured disabled-role guidance."""
         if subagent_name == "researcher":
             return self.disabled_research
+        if subagent_name == "developer":
+            return self.disabled_development
         return None
 
     async def dispatch(
@@ -53,6 +61,9 @@ class _FakeSubagents:
         parent_run_id: str | None = None,
     ) -> SubagentJob:
         """Create a fake subagent job."""
+        disabled_message = self.disabled_message(subagent_name)
+        if disabled_message is not None:
+            raise SubagentDisabledError(subagent_name, disabled_message)
         job = SubagentJob(
             subagent=subagent_name,
             thread_id=thread_id or f"{subagent_name}-thread",
@@ -101,13 +112,17 @@ def _tools(
     tmp_path: Path,
     *,
     disabled_research: str | None = None,
+    disabled_development: str | None = None,
     event_bus: EventBus | None = None,
 ):
     """Build isolated experiment tools keyed by name."""
     service = ExperimentService(
         registry=_experiment_registry(tmp_path / "experiments"),
         repo_root=tmp_path,
-        subagents=_FakeSubagents(disabled_research=disabled_research),  # type: ignore[arg-type]
+        subagents=_FakeSubagents(
+            disabled_research=disabled_research,
+            disabled_development=disabled_development,
+        ),  # type: ignore[arg-type]
         event_bus=event_bus,
     )
     return {tool.name: tool for tool in ExperimentMiddleware(service).tools}
@@ -274,6 +289,106 @@ def test_set_experiment_status_tool_returns_transition_error(tmp_path: Path) -> 
     asyncio.run(run_test())
 
 
+def test_set_experiment_status_tool_returns_terminal_status_error(tmp_path: Path) -> None:
+    """Terminal statuses direct the manager to the atomic finalization tool."""
+
+    async def run_test() -> None:
+        tools = _tools(tmp_path)
+        created = json.loads(
+            await tools["create_experiment"].ainvoke({"name": "Policy search", "slug": "policy-search"})
+        )
+
+        result = json.loads(
+            await tools["set_experiment_status"].ainvoke(
+                {"experiment_id": created["id"], "status": "FAIL"}
+            )
+        )
+
+        assert result == {
+            "updated": False,
+            "error": "Use finalize_experiment to apply a terminal experiment status.",
+            "experiment_id": created["id"],
+            "requested_status": "FAIL",
+            "suggested_action": "Use finalize_experiment for SUCCESS or FAIL.",
+        }
+
+    asyncio.run(run_test())
+
+
+def test_experiment_tools_return_unknown_experiment_errors(tmp_path: Path) -> None:
+    """Unknown experiment IDs return recoverable results from every experiment tool."""
+
+    async def run_test() -> None:
+        tools = _tools(tmp_path)
+        experiment_id = "experiment-missing"
+        calls = {
+            "get_experiment": {"experiment_id": experiment_id},
+            "get_experiment_activity": {"experiment_id": experiment_id},
+            "set_experiment_status": {"experiment_id": experiment_id, "status": "DEVELOP"},
+            "finalize_experiment": {
+                "experiment_id": experiment_id,
+                "status": "FAIL",
+                "report_markdown": "# Failed experiment",
+                "kpis": {},
+            },
+            "dispatch_experiment_research": {
+                "experiment_id": experiment_id,
+                "prompt": "Research the policy.",
+            },
+            "dispatch_experiment_development": {
+                "experiment_id": experiment_id,
+                "prompt": "Develop the policy.",
+            },
+            "continue_experiment_job": {
+                "experiment_id": experiment_id,
+                "run_id": "subagent-run-missing",
+                "prompt": "Continue the policy work.",
+            },
+        }
+        expected = {
+            "found": False,
+            "error": f"Experiment {experiment_id} was not found.",
+            "experiment_id": experiment_id,
+            "suggested_action": "List experiments and retry with a current experiment ID.",
+        }
+
+        for tool_name, arguments in calls.items():
+            result = json.loads(await tools[tool_name].ainvoke(arguments))
+            assert result == expected
+
+        missing_parent = json.loads(
+            await tools["create_experiment"].ainvoke(
+                {"name": "Child policy", "slug": "child-policy", "parent_id": experiment_id}
+            )
+        )
+        assert missing_parent == expected
+
+    asyncio.run(run_test())
+
+
+def test_create_experiment_tool_returns_validation_errors(tmp_path: Path) -> None:
+    """Invalid and duplicate slugs return corrective creation guidance."""
+
+    async def run_test() -> None:
+        tools = _tools(tmp_path)
+
+        invalid = json.loads(
+            await tools["create_experiment"].ainvoke({"name": "Invalid policy", "slug": "nested/policy"})
+        )
+        await tools["create_experiment"].ainvoke({"name": "Policy search", "slug": "policy-search"})
+        duplicate = json.loads(
+            await tools["create_experiment"].ainvoke({"name": "Duplicate policy", "slug": "policy-search"})
+        )
+
+        assert invalid["created"] is False
+        assert invalid["error"] == "Experiment slug must be one non-empty relative path segment."
+        assert duplicate["created"] is False
+        assert "artifact paths already exist" in duplicate["error"]
+        assert invalid["suggested_action"] == duplicate["suggested_action"]
+
+    asyncio.run(run_test())
+
+
 def test_finalize_experiment_tool_returns_validation_error(tmp_path: Path) -> None:
     """Expected finalization errors return to the manager without ending its turn."""
 
@@ -369,6 +484,72 @@ def test_disabled_research_returns_guidance_without_changing_experiment(tmp_path
         }
         assert activity["experiment"]["status"] == "DRAFT"
         assert activity["researcher_jobs"] == []
+
+    asyncio.run(run_test())
+
+
+def test_disabled_development_returns_guidance_without_changing_experiment(tmp_path: Path) -> None:
+    """Disabled development creates no job and applies no lifecycle transition."""
+
+    async def run_test() -> None:
+        message = "Development is disabled; configure a developer before continuing."
+        tools = _tools(tmp_path, disabled_development=message)
+        created = json.loads(
+            await tools["create_experiment"].ainvoke({"name": "Policy search", "slug": "policy-search"})
+        )
+
+        response = json.loads(
+            await tools["dispatch_experiment_development"].ainvoke(
+                {"experiment_id": created["id"], "prompt": "Implement the policy."}
+            )
+        )
+
+        assert response == {
+            "scheduled": False,
+            "disabled": True,
+            "stage": "development",
+            "message": message,
+        }
+        experiment = json.loads(await tools["get_experiment"].ainvoke({"experiment_id": created["id"]}))
+        assert experiment["status"] == "DRAFT"
+
+    asyncio.run(run_test())
+
+
+def test_dispatch_experiment_tools_return_terminal_transition_errors(tmp_path: Path) -> None:
+    """Terminal experiments reject new stage dispatches without ending the manager turn."""
+
+    async def run_test() -> None:
+        tools = _tools(tmp_path)
+        created = json.loads(
+            await tools["create_experiment"].ainvoke({"name": "Policy search", "slug": "policy-search"})
+        )
+        experiment_id = created["id"]
+        await tools["set_experiment_status"].ainvoke({"experiment_id": experiment_id, "status": "DEVELOP"})
+        await tools["set_experiment_status"].ainvoke({"experiment_id": experiment_id, "status": "EVALUATE"})
+        await tools["finalize_experiment"].ainvoke(
+            {
+                "experiment_id": experiment_id,
+                "status": "FAIL",
+                "report_markdown": "# Failed experiment",
+                "kpis": {},
+            }
+        )
+
+        calls = {
+            "dispatch_experiment_research": ("research", "RESEARCH"),
+            "dispatch_experiment_development": ("development", "DEVELOP"),
+        }
+        for tool_name, (stage, requested_status) in calls.items():
+            result = json.loads(
+                await tools[tool_name].ainvoke(
+                    {"experiment_id": experiment_id, "prompt": f"Start {stage}."}
+                )
+            )
+            assert result["scheduled"] is False
+            assert result["stage"] == stage
+            assert result["current_status"] == "FAIL"
+            assert result["requested_status"] == requested_status
 
     asyncio.run(run_test())
 
