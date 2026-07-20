@@ -1,0 +1,110 @@
+{
+  "baseline": {
+    "commands": [
+      {
+        "command": "PYTHONDONTWRITEBYTECODE=1 uv run --directory inventory-lab python -m pytest --collect-only -q -p no:cacheprovider",
+        "exit_code": 0,
+        "result": "760 tests collected in 2.70s"
+      },
+      {
+        "command": "PYTHONDONTWRITEBYTECODE=1 uv run --directory inventory-lab python -m pytest -m \"not gpu and not slow\" -q -p no:cacheprovider",
+        "exit_code": 0,
+        "result": "705 passed, 41 skipped, 14 deselected in 15.14s"
+      },
+      {
+        "command": "PYTHONDONTWRITEBYTECODE=1 uv run --directory inventory-lab python -m ruff check src tests examples",
+        "exit_code": 0,
+        "result": "All checks passed"
+      }
+    ],
+    "status": "passed",
+    "validated_commit": "c50c507ccf79522ce7211416a91139f19b742f93"
+  },
+  "branch": "min-sim-changes",
+  "deferred_gpu": {
+    "commands": [],
+    "eligible_source_commit": null,
+    "hardware": null,
+    "result_commit": null,
+    "runtime": null,
+    "section_present": false,
+    "status": "not_applicable",
+    "validated_at_utc": null,
+    "validation_base": null
+  },
+  "final_review": {
+    "repair_commits": [],
+    "review_cycles": [],
+    "status": "pending",
+    "validated_commit": null,
+    "validation": [],
+    "verdict": null
+  },
+  "phases": [
+    {
+      "checkpoint_commit": null,
+      "heading": "Phase 0 - Port the logical-package mypy harness",
+      "implementation": null,
+      "phase_base": null,
+      "review_cycles": [],
+      "status": "pending",
+      "validation": [],
+      "write_surface_exceptions": []
+    },
+    {
+      "checkpoint_commit": null,
+      "heading": "Phase 1 - Port edge-day actual lead-time sampling",
+      "implementation": null,
+      "phase_base": null,
+      "review_cycles": [],
+      "status": "pending",
+      "validation": [],
+      "write_surface_exceptions": []
+    },
+    {
+      "checkpoint_commit": null,
+      "heading": "Phase 2 - Add measured evaluation windows",
+      "implementation": null,
+      "phase_base": null,
+      "review_cycles": [],
+      "status": "pending",
+      "validation": [],
+      "write_surface_exceptions": []
+    },
+    {
+      "checkpoint_commit": null,
+      "heading": "Phase 3 - Add the modular forecast state and provider",
+      "implementation": null,
+      "phase_base": null,
+      "review_cycles": [],
+      "status": "pending",
+      "validation": [],
+      "write_surface_exceptions": []
+    },
+    {
+      "checkpoint_commit": null,
+      "heading": "Phase 4 - Package the forecast-aware sS policy",
+      "implementation": null,
+      "phase_base": null,
+      "review_cycles": [],
+      "status": "pending",
+      "validation": [],
+      "write_surface_exceptions": []
+    },
+    {
+      "checkpoint_commit": null,
+      "heading": "Phase 5 - Expose paired forecast evaluation as a public API",
+      "implementation": null,
+      "phase_base": null,
+      "review_cycles": [],
+      "status": "pending",
+      "validation": [],
+      "write_surface_exceptions": []
+    }
+  ],
+  "plan": "migration-plan.md",
+  "repository_root": "/Users/jcoupe/Documents/git/retail-inventory-lab-min-sim",
+  "run_base": "c50c507ccf79522ce7211416a91139f19b742f93",
+  "schema_version": 2,
+  "worktree": "/Users/jcoupe/Documents/git/retail-inventory-lab-min-sim"
+}
