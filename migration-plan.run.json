@@ -188,7 +188,7 @@
       "write_surface_exceptions": []
     },
     {
-      "checkpoint_commit": null,
+      "checkpoint_commit": "5f4ad6b334380c973a1e0b3079212473db77b415",
       "heading": "Phase 2 - Add measured evaluation windows",
       "implementation": {
         "completion": "COMPLETE",
