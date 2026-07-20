@@ -13,7 +13,12 @@ from pydantic import BaseModel, Field
 from ..subagents import SubagentDisabledError, SubagentJob, SubagentThreadBusyError, assistant_launch_metadata
 from ..utilities.middleware import append_system_text, tool_response_json
 from .models import ExperimentKPIs, ExperimentStatus
-from .service import ALLOWED_TRANSITIONS, ExperimentService
+from .service import (
+    ALLOWED_TRANSITIONS,
+    ExperimentNotFoundError,
+    ExperimentService,
+    InvalidExperimentTransitionError,
+)
 
 _RUNTIME_NOT_PROVIDED = cast(ToolRuntime, None)
 
@@ -101,12 +106,20 @@ def _build_experiment_tools(service: ExperimentService) -> list[BaseTool]:
     @tool("get_experiment")
     async def get_experiment(experiment_id: str) -> str:
         """Return one tracked experiment by id."""
-        return tool_response_json(service.get(experiment_id).model_dump(mode="json"))
+        try:
+            experiment = service.get(experiment_id)
+        except ExperimentNotFoundError as exc:
+            return _not_found_response(exc.experiment_id)
+        return tool_response_json(experiment.model_dump(mode="json"))
 
     @tool("get_experiment_activity", args_schema=ExperimentIdArgs)
     async def get_experiment_activity(experiment_id: str) -> str:
         """Return an experiment with all linked researcher and developer jobs."""
-        return tool_response_json(service.get_activity(experiment_id).model_dump(mode="json"))
+        try:
+            activity = service.get_activity(experiment_id)
+        except ExperimentNotFoundError as exc:
+            return _not_found_response(exc.experiment_id)
+        return tool_response_json(activity.model_dump(mode="json"))
 
     @tool("create_experiment", args_schema=CreateExperimentArgs)
     async def create_experiment(
@@ -115,17 +128,30 @@ def _build_experiment_tools(service: ExperimentService) -> list[BaseTool]:
         parent_id: str | None = None,
     ) -> str:
         """Create a draft experiment record and its standard artifacts."""
-        experiment = service.create(
-            name=name,
-            slug=slug,
-            parent_id=parent_id,
-        )
+        try:
+            experiment = service.create(
+                name=name,
+                slug=slug,
+                parent_id=parent_id,
+            )
+        except ExperimentNotFoundError as exc:
+            return _not_found_response(exc.experiment_id)
+        except (ValueError, FileExistsError) as exc:
+            return _creation_error_response(exc, slug=slug, parent_id=parent_id)
         return tool_response_json(experiment.model_dump(mode="json"))
 
     @tool("set_experiment_status", args_schema=SetExperimentStatusArgs)
     async def set_experiment_status(experiment_id: str, status: ExperimentStatus) -> str:
         """Set an experiment lifecycle status."""
-        return tool_response_json(service.set_status(experiment_id, status).model_dump(mode="json"))
+        try:
+            experiment = service.set_status(experiment_id, status)
+        except InvalidExperimentTransitionError as exc:
+            return _transition_error_response(exc)
+        except ExperimentNotFoundError as exc:
+            return _not_found_response(exc.experiment_id)
+        except ValueError as exc:
+            return _status_error_response(exc, experiment_id=experiment_id, status=status)
+        return tool_response_json(experiment.model_dump(mode="json"))
 
     @tool("finalize_experiment", args_schema=FinalizeExperimentArgs)
     async def finalize_experiment(
@@ -144,6 +170,8 @@ def _build_experiment_tools(service: ExperimentService) -> list[BaseTool]:
             )
         except ValueError as exc:
             return _finalization_error_response(exc, experiment_id=experiment_id)
+        except ExperimentNotFoundError as exc:
+            return _not_found_response(exc.experiment_id)
         return tool_response_json(experiment.model_dump(mode="json"))
 
     @tool("dispatch_experiment_research", args_schema=DispatchExperimentResearchArgs)
@@ -156,11 +184,18 @@ def _build_experiment_tools(service: ExperimentService) -> list[BaseTool]:
         disabled_message = service.disabled_subagent_message("researcher")
         if disabled_message is not None:
             return _disabled_stage_response("research", disabled_message)
-        job = await service.dispatch_researcher(
-            experiment_id,
-            prompt,
-            launch_metadata=assistant_launch_metadata(runtime),
-        )
+        try:
+            job = await service.dispatch_researcher(
+                experiment_id,
+                prompt,
+                launch_metadata=assistant_launch_metadata(runtime),
+            )
+        except InvalidExperimentTransitionError as exc:
+            return _dispatch_transition_error_response(exc, stage="research")
+        except SubagentDisabledError as exc:
+            return _disabled_stage_response("research", exc.message)
+        except ExperimentNotFoundError as exc:
+            return _not_found_response(exc.experiment_id)
         return _dispatch_response(service, experiment_id, job, "Research")
 
     @tool("dispatch_experiment_development", args_schema=DispatchExperimentDevelopmentArgs)
@@ -180,6 +215,12 @@ def _build_experiment_tools(service: ExperimentService) -> list[BaseTool]:
             )
         except SubagentThreadBusyError as exc:
             return _thread_busy_response(exc)
+        except InvalidExperimentTransitionError as exc:
+            return _dispatch_transition_error_response(exc, stage="development")
+        except SubagentDisabledError as exc:
+            return _disabled_stage_response("development", exc.message)
+        except ExperimentNotFoundError as exc:
+            return _not_found_response(exc.experiment_id)
         return _dispatch_response(service, experiment_id, job, "Development")
 
     @tool("continue_experiment_job", args_schema=ContinueExperimentJobArgs)
@@ -193,6 +234,8 @@ def _build_experiment_tools(service: ExperimentService) -> list[BaseTool]:
             return _disabled_stage_response("research", exc.message)
         except ValueError as exc:
             return _continuation_error_response(exc, experiment_id=experiment_id, run_id=run_id)
+        except ExperimentNotFoundError as exc:
+            return _not_found_response(exc.experiment_id)
         return _dispatch_response(service, experiment_id, job, "Continuation")
 
     return [
@@ -322,6 +365,76 @@ def _continuation_error_response(exc: ValueError, *, experiment_id: str, run_id:
             "error": str(exc),
             "experiment_id": experiment_id,
             "run_id": run_id,
+        }
+    )
+
+
+def _not_found_response(experiment_id: str) -> str:
+    """Return a manager-facing result for an unknown experiment ID."""
+    return tool_response_json(
+        {
+            "found": False,
+            "error": f"Experiment {experiment_id} was not found.",
+            "experiment_id": experiment_id,
+            "suggested_action": "List experiments and retry with a current experiment ID.",
+        }
+    )
+
+
+def _creation_error_response(exc: ValueError | FileExistsError, *, slug: str, parent_id: str | None) -> str:
+    """Return an expected experiment creation validation error."""
+    return tool_response_json(
+        {
+            "created": False,
+            "error": str(exc),
+            "slug": slug,
+            "parent_id": parent_id,
+            "suggested_action": "Correct the slug or choose unused artifact paths, then retry.",
+        }
+    )
+
+
+def _status_error_response(exc: ValueError, *, experiment_id: str, status: ExperimentStatus) -> str:
+    """Return an expected status update validation error."""
+    return tool_response_json(
+        {
+            "updated": False,
+            "error": str(exc),
+            "experiment_id": experiment_id,
+            "requested_status": status,
+            "suggested_action": "Use finalize_experiment for SUCCESS or FAIL.",
+        }
+    )
+
+
+def _transition_error_response(exc: InvalidExperimentTransitionError) -> str:
+    """Return an expected lifecycle validation error to the manager."""
+    return tool_response_json(
+        {
+            "updated": False,
+            "error": str(exc),
+            "experiment_id": exc.experiment_id,
+            "current_status": exc.current,
+            "requested_status": exc.requested,
+            "allowed_statuses": [
+                status for status in ExperimentStatus if status in ALLOWED_TRANSITIONS[exc.current]
+            ],
+            "suggested_action": "Choose an allowed next status or complete the required lifecycle stage first.",
+        }
+    )
+
+
+def _dispatch_transition_error_response(exc: InvalidExperimentTransitionError, *, stage: str) -> str:
+    """Return lifecycle guidance when an experiment stage cannot be dispatched."""
+    return tool_response_json(
+        {
+            "scheduled": False,
+            "error": str(exc),
+            "experiment_id": exc.experiment_id,
+            "stage": stage,
+            "current_status": exc.current,
+            "requested_status": exc.requested,
+            "suggested_action": "Start or resume work only from a nonterminal experiment status.",
         }
     )
 
