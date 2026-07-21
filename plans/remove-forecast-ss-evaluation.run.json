@@ -147,7 +147,7 @@
       "write_surface_exceptions": []
     },
     {
-      "checkpoint_commit": null,
+      "checkpoint_commit": "47a246779f4ae9c55091f5dd65368f9e5f807374",
       "heading": "Phase 2 - Make action metrics explicit and auditable",
       "implementation": {
         "completion": "COMPLETE",
