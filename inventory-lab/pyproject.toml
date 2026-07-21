@@ -62,6 +62,7 @@ packages = [
     "inventory_lab.envs",
     "inventory_lab.evaluation",
     "inventory_lab.graph",
+    "inventory_lab.policies",
     "inventory_lab.sim",
     "inventory_lab.tracking",
     "inventory_lab.training",
@@ -73,6 +74,7 @@ inventory_lab = "src"
 "inventory_lab.envs" = "src/envs"
 "inventory_lab.evaluation" = "src/evaluation"
 "inventory_lab.graph" = "src/graph"
+"inventory_lab.policies" = "src/policies"
 "inventory_lab.sim" = "src/sim"
 "inventory_lab.tracking" = "src/tracking"
 "inventory_lab.training" = "src/training"

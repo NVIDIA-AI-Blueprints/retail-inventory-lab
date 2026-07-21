@@ -2,9 +2,9 @@
 
 ## Execution State
 
-**Current Phase:** Phase 4 - Package the forecast-aware sS policy
+**Current Phase:** Phase 5 - Expose paired forecast evaluation as a public API
 **Status:** pending
-**Next Phase:** Phase 5 - Expose paired forecast evaluation as a public API
+**Next Phase:** none
 **Final Review:** pending
 **Approval Gate:** Explicit invocation of $implement-plan with this plan path
 
@@ -562,7 +562,7 @@ PYTHONDONTWRITEBYTECODE=1 uv run --directory inventory-lab python -m ruff check 
 `(s, S)` policy that recomputes forecast-dependent thresholds from state on
 every call and has no dependency on repository examples.
 
-**Status:** pending
+**Status:** complete
 
 **Depends on:** Phase 3 - Add the modular forecast state and provider
 
