@@ -32,9 +32,10 @@ def test_repository_state_defaults_to_user_project_root() -> None:
 
     assert expected_root == assistant_config.PROJECT_STATE_ROOT
     assert expected_root / "checkpoints.db" == assistant_config.CHECKPOINTS_DB
+    assert expected_root / "judge_checkpoints.db" == assistant_config.JUDGE_CHECKPOINTS_DB
     assert expected_root / "chat_history" == assistant_config.CHAT_HISTORY
     assert expected_root / "experiments" == assistant_config.EXPERIMENT_STORE
-    assert expected_root / "manager_inbox" == assistant_config.MANAGER_INBOX_STORE
+    assert expected_root / "judge_inbox" == assistant_config.JUDGE_INBOX_STORE
     assert expected_root / "subagents" == assistant_config.SUBAGENT_STORE
     assert assistant_config.LOG_DIR == assistant_config.AGENT_ROOT / "logs"
 
@@ -295,6 +296,7 @@ def test_assistant_config_defaults_tool_call_limit() -> None:
     config = AgentConfig()
 
     assert config.tool_call_limit == 100
+    assert config.judge_max_concurrent == 4
     assert config.model_retry.max_retries == 2
     assert config.model_retry.on_failure == "continue"
     assert config.model_retry.backoff_factor == 2.0
@@ -304,6 +306,37 @@ def test_assistant_config_defaults_tool_call_limit() -> None:
     assert config.summarization.model is None
     assert config.summarization.trigger_tokens == 750_000
     assert config.summarization.keep_messages == 15
+
+
+def test_assistant_config_defaults_and_parses_judge_model(tmp_path: Path) -> None:
+    """Judge model configuration is optional and accepts full model settings."""
+    base = AssistantConfig.from_yaml_file(assistant_config.CONFIG_FILE)
+    assert base.judge_model is None
+
+    path = tmp_path / "config.yaml"
+    path.write_text(
+        """
+model:
+  url: http://manager.example/v1
+  name: manager-model
+judge_model:
+  url: http://judge.example/v1
+  name: judge-model
+  temperature: 0.2
+agent: {}
+subagents:
+  developer:
+    type: acp
+    command: developer
+""".lstrip(),
+        encoding="utf-8",
+    )
+
+    parsed = AssistantConfig.from_yaml_file(path)
+
+    assert parsed.judge_model is not None
+    assert parsed.judge_model.name == "judge-model"
+    assert parsed.judge_model.temperature == 0.2
 
 
 def test_agent_config_rejects_thread_tool_call_limits() -> None:

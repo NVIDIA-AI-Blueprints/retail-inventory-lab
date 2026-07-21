@@ -16,8 +16,10 @@ model:
   max_retries: 3
   empty_response_retries: 5
   timeout: 120
+judge_model: null
 agent:
   tool_call_limit: 100
+  judge_max_concurrent: 4
   model_retry:
     max_retries: 2
     on_failure: continue
@@ -52,7 +54,11 @@ subagents:
   `max_retries` defaults to `3`; `empty_response_retries` defaults to `5`;
   `timeout` defaults to `120` seconds. Empty retries end with the visible
   response `[model returned empty result]`.
+- `judge_model` (optional): accepts the same fields as `model`. When omitted or
+  `null`, the judge uses the main model configuration.
 - `agent` (required): `tool_call_limit` limits each manager run and defaults to `100`.
+  `judge_max_concurrent` limits judge model runs across experiments and defaults
+  to `4`.
   `model_retry` uses the defaults shown above and accepts `continue` or `error`.
   `summarization.model` accepts the same fields as `model`; otherwise the main
   model is used.
@@ -89,8 +95,9 @@ researcher:
 secrets, skills, and logs live there. Repository-specific state lives under
 `$AGENT_ROOT/projects/<repo-key>/`, where `<repo-key>` combines the repository
 directory name with the first 16 hexadecimal characters of the SHA-256 digest
-of its resolved path. That directory contains `checkpoints.db`, `chat_history`,
-`experiments/`, and `subagents/`. `AGENT_EXPERIMENT_STORE` and
+of its resolved path. That directory contains `checkpoints.db`,
+`judge_checkpoints.db`, `judge_inbox/`, `chat_history`, `experiments/`, and
+`subagents/`. `AGENT_EXPERIMENT_STORE`, `AGENT_JUDGE_INBOX_STORE`, and
 `AGENT_SUBAGENT_STORE` may override the registry locations. `AGENT_CONFIG` may
 select another configuration file, and `AGENT_ENV_FILE` may select another
 dotenv secrets file. Application logs are written to

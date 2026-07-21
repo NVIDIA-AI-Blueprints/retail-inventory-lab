@@ -12,9 +12,9 @@ config:
   layout: elk
 ---
 flowchart LR
-    subgraph thirdparty["Third Party Interfaces"]
-        VSCode@{ shape: manual-input, label: "ACP Clients<i><br>VS Code<br>Zed<br>etc...</i>" }
-        LangGraphServe@{ shape: manual-input, label: "LangGraph<br>Agent Server" }
+    subgraph ThirdPartyInterfaces["Third Party Interfaces"]
+        ACPClients@{ shape: manual-input, label: "ACP Clients<i><br>VS Code<br>Zed<br>etc...</i>" }
+        LangGraphServer@{ shape: manual-input, label: "LangGraph<br>Agent Server" }
     end
 
     subgraph InventoryAgent["Inventory Agent"]
@@ -27,72 +27,70 @@ flowchart LR
             LangGraph["LangGraph<br>Agent Graph"]
         end
 
-        subgraph core["Core Application"]
-            Bus@{ shape: das, label: "Event Bus" }
+        subgraph Core["Core Application"]
+            EventBus@{ shape: das, label: "Event Bus" }
 
-            subgraph AgentHarness["Deep Agent Assistant"]
-                direction LR
-                Skills([Skills]) ~~~ Memory([Memory])
-                Nemotron((Nemotron))
-                Checkpointer([Checkpointer]) ~~~ Tools([Tools])
-                Skills & Checkpointer ~~~ Nemotron ~~~ Memory & Tools
+            ManagerAgent(("Manager Agent"))
+            JudgeAgent(("Judge Agent"))
+
+            subgraph JudgeInboxService["Judge Inbox Service"]
+                JudgeInboxCoordinator["Judge Inbox<br>Coordinator"]
+                JudgeConcurrency["Experiment Lock<br>and Judge Semaphore"]
+                JudgeInboxRegistry[("Judge Inbox<br>Registry")]
             end
 
-            subgraph inboxService["Manager Inbox Service"]
-                ManagerInbox["Manager Inbox<br>Coordinator"]
-                ThreadLock["Per-Thread<br>Turn Lock"]
-                ManagerInboxRegistry[("Manager Inbox<br>Registry")]
-            end
+            JudgeDecisionJunction@{ shape: junction }
 
-            subgraph saService["Sub Agent Service"]
+            subgraph SubAgentServiceBoundary["Sub Agent Service"]
                 SubAgentService["Sub Agent<br>Service"]
                 SubAgentRunner["Sub Agent<br>Runner"]
-                SubAgent[("Sub Agent<br>Registry")]
+                SubAgentRegistry[("Sub Agent<br>Registry")]
             end
 
-            subgraph expService["Experiment Service"]
+            subgraph ExperimentServiceBoundary["Experiment Service"]
                 ExperimentService["Experiment<br>Service"]
                 ExperimentRegistry[("Experiment<br>Registry")]
             end
 
-            subgraph apiService["API Service"]
+            subgraph APIServiceBoundary["API Service"]
                 Dashboard@{ shape: manual-input, label: "Dashboard" }
-                Web["APIService"]
+                APIService["APIService"]
             end
         end
     end
 
-    subgraph subagents["External Sub-Agents"]
+    subgraph ExternalSubAgents["External Sub-Agents"]
         Researchers@{ shape: procs, label: "Deep Researchers" }
         Developers@{ shape: procs, label: "Coding Agents<br>- codex<br>- claude<br>- dcode<br>- cursor<br>- opencode<br>- ..." }
     end
 
     %% Frontend entrypoints
     CLI --> Exec & TUI
-    VSCode --> CLI --> ACP
-    LangGraphServe --> LangGraph
-    Dashboard --> Web --> ExperimentService
+    ACPClients --> CLI --> ACP
+    LangGraphServer --> LangGraph
+    Dashboard --> APIService --> ExperimentService
 
-    %% Serialized manager turns
-    Exec --> ThreadLock
-    TUI --> ACP --> ThreadLock
-    ThreadLock --> AgentHarness
-    LangGraph --> AgentHarness
+    %% Manager and judge entrypoints
+    Exec --> ManagerAgent
+    TUI --> ACP --> ManagerAgent
+    LangGraph --> ManagerAgent
+    JudgeConcurrency --> JudgeAgent
+    JudgeAgent -. read only .-> ExperimentService & SubAgentService
 
-    %% Agent tools and durable services
-    Tools --> ExperimentService & SubAgentService
+    %% Durable service actions
+    ManagerAgent --> ExperimentService & SubAgentService
     SubAgentService --> SubAgentRunner
-    SubAgentService --> SubAgent
+    SubAgentService --> SubAgentRegistry
     SubAgentRunner -.-> Researchers & Developers
     ExperimentService --> ExperimentRegistry & SubAgentService
-    ManagerInbox --> ManagerInboxRegistry & ThreadLock
+    JudgeInboxCoordinator --> JudgeInboxRegistry & JudgeConcurrency
+    JudgeInboxCoordinator -- apply decisions --> JudgeDecisionJunction
+    JudgeDecisionJunction --> ExperimentService & SubAgentService
 
     %% Event publication and subscription
-    SubAgentService -- publish JobEnd --> Bus
-    ManagerInbox -. subscribe JobEnd .-> Bus
-    ManagerInbox -- publish ManagerTurnEnd --> Bus
-    ACP -. subscribe ManagerTurnEnd .-> Bus
-    Web -. subscribe events .-> Bus
+    SubAgentService -- publish JobEnd --> EventBus
+    JudgeInboxCoordinator -. subscribe JobEnd .-> EventBus
+    APIService -. subscribe events .-> EventBus
     click Researchers href "https://build.nvidia.com/nvidia/aiq" "NVIDIA research backend"
 ```
 
@@ -117,15 +115,14 @@ The assistant agent loop is the manager logic of the system. It is implemented
 with DeepAgents and includes the memory, skills, and tools needed to orchestrate
 work and manage the experiment workflow. It interacts directly with the user,
 acts on the user's behalf when coordinating subagents, writes experiment plans,
-and writes final experiment reports. The core-owned manager inbox resumes the
-manager when asynchronous service work completes.
+and writes final experiment reports during interactive turns.
 
-The manager inbox service durably queues completed subagent jobs by manager
-thread. A per-thread coordinator waits for the current user turn to finish,
-then consumes queued jobs FIFO and runs the manager on the same checkpointed
-thread. It publishes the resulting manager response as `core.manager-turn-end`.
-ACP only displays that event for an active session; inactive clients receive
-the same response through checkpoint replay when they reconnect.
+The isolated judge agent evaluates experiment-linked subagent completions. The
+judge inbox durably queues `JobEnd` events FIFO per experiment, limits global
+judge concurrency, and stores structured decisions before applying their
+remaining actions through the experiment and subagent services. Each event uses
+its own judge thread and separate checkpoint database. Judge work never enters
+manager history or sends unsolicited ACP messages.
 
 The assistant is designed to be self-evolving. It can capture validated lessons
 from completed experiments, failures, tool usage, and user feedback. It writes
@@ -177,23 +174,24 @@ sub-agent records.
 
 The agent application code is organized around four high-level layers:
 
-- **Agent loop**: the central DeepAgents manager loop. This is where the
+- **Agent loops**: the interactive DeepAgents manager and isolated judge. The
   manager reasons about user requests, plans work, calls tools, delegates to
-  services, evaluates evidence, and writes user-facing responses.
+  services, evaluates evidence, and writes user-facing responses. The judge
+  reads persisted evidence and returns structured experiment decisions.
 - **Frontends**: app-provided interfaces that bridge users or clients to the
   agent loop. Current frontends include ACP, TUI, one-shot execution, and
   LangGraph Agent Server support. ACP is the protocol bridge used by VS Code,
   Zed, other ACP clients, and the TUI process. LangGraph exposes the manager graph through
   `langgraph.json`.
 - **Services**: application logic for durable workflows and long-lived runtime
-  capabilities. These include subagent jobs, experiments, the manager inbox,
+  capabilities. These include subagent jobs, experiments, the judge inbox,
   and the API server.
 - **Event bus**: an application-level event stream used for lifecycle and
   status events such as startup, shutdown, async job status, and subagent job
   completion.
 
-Most application logic should live either in the agent loop itself or in the
-service/registry architecture. The agent loop decides what should happen. A
+Most application logic should live either in an agent loop or in the
+service/registry architecture. An agent decides what should happen. A
 service owns how that operation is performed, persisted, and reported.
 
 Manager middleware appends a fresh local, timezone-aware date and time before
@@ -212,10 +210,11 @@ specific model or operation that component needs.
 
 The event bus is used for decoupled application-level notifications. Services
 publish events such as `subagents.job-start` and `subagents.job-end`. The
-manager inbox service consumes terminal job events and owns manager resumption;
-frontends do not inject synthetic prompts. ACP listens only for completed
-manager turns to update active clients. The API service forwards all event
-topics to connected SSE clients without treating events as persisted state.
+judge inbox service consumes experiment-linked terminal job events and owns
+judge execution and action application. Frontends do not inject synthetic
+prompts or subscribe to judge output. The API service continues forwarding all
+event topics to connected SSE clients without treating events as persisted
+state.
 
 The API service exposes:
 
@@ -284,9 +283,9 @@ The experiment registry stores experiment-oriented state, including experiment
 identity, status, parentage, plan path, research jobs, developer job, source
 directory, run directory, and final report path.
 
-The manager inbox registry stores pending and consumed completion events. It
-provides durable, idempotent FIFO delivery to each manager thread; only the
-manager inbox service reads or writes it.
+The judge inbox registry stores pending completion events, structured decisions,
+and applied-action progress. It provides durable, idempotent FIFO delivery per
+experiment; only the judge inbox service reads or writes it.
 
 The assistant agent may read and write experiment state through the experiment
 service. It should not bypass the service boundary when registering

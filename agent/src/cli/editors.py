@@ -25,6 +25,7 @@ model:
   name: nvidia/nemotron-3-ultra-550b-a55b:free
   api_key_var: OPENROUTER_API_KEY
   temperature: 0
+judge_model: null
 agent: {}
 api:
   host: 127.0.0.1

@@ -12,7 +12,7 @@ from deepagents.backends.filesystem import FilesystemBackend
 from deepagents.backends.protocol import EditResult, FileUploadResponse, WriteResult
 from langchain.agents.middleware import AgentMiddleware, ModelRetryMiddleware, ToolCallLimitMiddleware
 from langchain.agents.middleware.types import AgentState, InputAgentState, ModelRequest, ModelResponse, OutputAgentState
-from langgraph.checkpoint.base import BaseCheckpointSaver
+from langgraph.checkpoint.sqlite.aio import AsyncSqliteSaver
 from langgraph.graph.state import CompiledStateGraph
 from pydantic import BaseModel, ConfigDict, Field
 
@@ -20,7 +20,7 @@ from .. import config
 from ..experiments import ExperimentMiddleware, ExperimentService
 from ..experiments.models import ExperimentKPIs, ExperimentStatus
 from ..subagents import SubagentMiddleware, SubagentService
-from .agent import _build_model
+from .agent import _build_chat_model
 from .middleware import DateTimeMiddleware, EmptyModelResponseRetryMiddleware
 
 _READ_ONLY_EXPERIMENT_TOOLS = frozenset({"list_experiments", "get_experiment", "get_experiment_activity"})
@@ -171,40 +171,45 @@ class _JudgeToolBoundaryMiddleware(AgentMiddleware[Any, Any, Any]):
         return await handler(request.override(tools=visible_tools))
 
 
+def _judge_system_prompt(requested_cwd: str | Path | None) -> str:
+    """Add differing invocation-directory context to the judge prompt."""
+    if requested_cwd is None:
+        return JUDGE_SYSTEM_PROMPT
+    requested = Path(requested_cwd).expanduser().resolve()
+    if requested == config.REPO_ROOT:
+        return JUDGE_SYSTEM_PROMPT
+    return f"""{JUDGE_SYSTEM_PROMPT.rstrip()}
+
+The triggering job requested working directory {str(requested)!r}. The judge
+remains rooted at {str(config.REPO_ROOT)!r}."""
+
+
 def build_judge_graph(
-    *,
-    checkpointer: BaseCheckpointSaver[str] | None,
-    experiment_service: ExperimentService,
-    subagent_service: SubagentService,
-    project_root: str | Path = config.REPO_ROOT,
+    checkpointer: AsyncSqliteSaver,
+    cwd: str | Path | None = None,
+    subagent_service: SubagentService | None = None,
+    experiment_service: ExperimentService | None = None,
 ) -> JudgeGraph:
     """Build the isolated experiment judge graph."""
-    root = Path(project_root).expanduser().resolve()
     runtime_config = config.get_config()
 
     # Expose the project read-only while routing the plan namespace to a
     # dedicated writable backend. FilesystemBackend intentionally provides no
     # shell execution capability.
     backend = CompositeBackend(
-        default=ReadOnlyFilesystemBackend(root_dir=root, virtual_mode=True),
+        default=ReadOnlyFilesystemBackend(root_dir=config.REPO_ROOT, virtual_mode=True),
         routes={
-            "/plans/": FilesystemBackend(root_dir=root / "plans", virtual_mode=True),
+            "/plans/": FilesystemBackend(root_dir=config.REPO_ROOT / "plans", virtual_mode=True),
         },
     )
 
     # Reuse service middleware for its query tools and lifecycle context, but
     # do not register mutation tools on the judge graph.
-    experiment_middleware = ExperimentMiddleware(experiment_service)
-    experiment_middleware.tools = [
-        tool for tool in experiment_middleware.tools if tool.name in _READ_ONLY_EXPERIMENT_TOOLS
-    ]
-    subagent_middleware = SubagentMiddleware(subagent_service)
-    subagent_middleware.tools = [tool for tool in subagent_middleware.tools if tool.name in _READ_ONLY_SUBAGENT_TOOLS]
-
-    model = _build_model()
+    model_config = runtime_config.judge_model or runtime_config.model
+    model = _build_chat_model(model_config)
     middleware: list[AgentMiddleware[Any, Any, Any]] = [
         DateTimeMiddleware(),
-        EmptyModelResponseRetryMiddleware(max_retries=runtime_config.model.empty_response_retries),
+        EmptyModelResponseRetryMiddleware(max_retries=model_config.empty_response_retries),
         ModelRetryMiddleware(
             max_retries=runtime_config.agent.model_retry.max_retries,
             on_failure=runtime_config.agent.model_retry.on_failure,
@@ -214,17 +219,27 @@ def build_judge_graph(
             jitter=runtime_config.agent.model_retry.jitter,
         ),
         ToolCallLimitMiddleware(run_limit=runtime_config.agent.tool_call_limit),
-        experiment_middleware,
-        subagent_middleware,
-        _JudgeToolBoundaryMiddleware(),
     ]
+    if experiment_service is not None:
+        experiment_middleware = ExperimentMiddleware(experiment_service)
+        experiment_middleware.tools = [
+            tool for tool in experiment_middleware.tools if tool.name in _READ_ONLY_EXPERIMENT_TOOLS
+        ]
+        middleware.append(experiment_middleware)
+    if subagent_service is not None:
+        subagent_middleware = SubagentMiddleware(subagent_service)
+        subagent_middleware.tools = [
+            tool for tool in subagent_middleware.tools if tool.name in _READ_ONLY_SUBAGENT_TOOLS
+        ]
+        middleware.append(subagent_middleware)
+    middleware.append(_JudgeToolBoundaryMiddleware())
 
     return create_deep_agent(
         model=model,
         tools=[],
         middleware=middleware,
         backend=backend,
-        system_prompt=JUDGE_SYSTEM_PROMPT,
+        system_prompt=_judge_system_prompt(cwd),
         subagents=[],
         response_format=JudgeDecision,
         checkpointer=checkpointer,

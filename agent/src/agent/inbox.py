@@ -1,185 +1,224 @@
-"""Durable manager completion inbox and per-thread wake-up coordination."""
+"""Durable judge inbox and idempotent experiment-decision execution."""
 
 from __future__ import annotations
 
 import asyncio
 import logging
-from collections.abc import AsyncIterator, Awaitable, Callable
-from contextlib import asynccontextmanager
+from collections.abc import Awaitable, Callable
 from datetime import datetime
 from pathlib import Path
 from typing import TypeAlias
 
 from pydantic import BaseModel, ConfigDict, Field
 
-from ..config import MANAGER_INBOX_STORE
-from ..subagents.events import JobEnd
+from ..config import JUDGE_INBOX_STORE, REPO_ROOT
+from ..experiments import ExperimentService
+from ..subagents.events import ASSISTANT_WORKSPACE_ROOT_METADATA_KEY, JobEnd
+from ..utilities import nested_get
 from ..utilities.eventbus import AssistantEvent, AssistantService, EventBus
 from ..utilities.registry import Registry
 from ..utilities.time import utc_now
+from .judge import (
+    DispatchDevelopmentAction,
+    DispatchResearchAction,
+    FinalizeAction,
+    JudgeDecision,
+    SetStatusAction,
+    UpdatePlanAction,
+    WaitAction,
+)
 
-ManagerCompletionRunner: TypeAlias = Callable[["ManagerInboxItem"], Awaitable[str]]
+JudgeRunner: TypeAlias = Callable[["JudgeInboxItem"], Awaitable[JudgeDecision]]
 
 _LOGGER = logging.getLogger(__name__)
 
 
-class ManagerInboxItem(BaseModel):
-    """Persist one subagent completion awaiting manager consumption."""
+class JudgeInboxItem(BaseModel):
+    """Persist one subagent completion and its judge action progress."""
 
     model_config = ConfigDict(extra="forbid")
 
     event_id: str = Field(min_length=1)
-    thread_id: str = Field(min_length=1)
-    workspace_root: str | None = Field(default=None, min_length=1)
+    experiment_id: str = Field(min_length=1)
+    workspace_root: str = Field(min_length=1)
     sequence: int = Field(ge=1)
     payload: dict[str, object]
+    decision: JudgeDecision | None = None
+    applied_action_count: int = Field(default=0, ge=0)
     queued_at: datetime = Field(default_factory=utc_now)
     consumed_at: datetime | None = None
 
 
-class ManagerTurnEnd(AssistantEvent):
-    """A core-owned manager wake-up produced a response."""
+class JudgeInboxService(AssistantService):
+    """Judge completed experiment jobs and durably apply their decisions."""
 
-    topic = "core.manager-turn-end"
-
-    @property
-    def thread_id(self) -> str | None:
-        """Return the conversation thread receiving the response."""
-        return self.text_value("thread_id")
-
-    @property
-    def content(self) -> str | None:
-        """Return the completed manager response text."""
-        return self.text_value("content")
-
-
-class ManagerInboxService(AssistantService):
-    """Persist job completions and wake manager threads in FIFO order."""
-
-    service_name = "manager-inbox"
+    service_name = "judge-inbox"
     event_sub_topic_glob = JobEnd.topic
 
     def __init__(
         self,
         *,
-        registry: Registry[ManagerInboxItem],
-        run_completion: ManagerCompletionRunner,
+        registry: Registry[JudgeInboxItem],
+        run_judge: JudgeRunner,
+        experiments: ExperimentService,
         event_bus: EventBus,
+        max_concurrent: int,
     ) -> None:
         super().__init__(event_bus=event_bus)
         self._registry = registry
-        self._run_completion = run_completion
-        self._thread_locks: dict[str, asyncio.Lock] = {}
-        self._thread_tasks: dict[str, asyncio.Task[None]] = {}
+        self._run_judge = run_judge
+        self._experiments = experiments
+        self._judge_slots = asyncio.Semaphore(max_concurrent)
+        self._experiment_locks: dict[str, asyncio.Lock] = {}
+        self._experiment_tasks: dict[str, asyncio.Task[None]] = {}
         self._stopping = False
 
     @classmethod
     def from_config(
         cls,
         *,
-        run_completion: ManagerCompletionRunner,
+        run_judge: JudgeRunner,
+        experiments: ExperimentService,
         event_bus: EventBus,
+        max_concurrent: int,
         registry_path: Path | str | None = None,
-    ) -> ManagerInboxService:
-        """Build the manager inbox from its project-scoped registry path."""
+    ) -> JudgeInboxService:
+        """Build the judge inbox from project-scoped configuration."""
         return cls(
             registry=Registry(
-                MANAGER_INBOX_STORE if registry_path is None else registry_path,
-                record_type=ManagerInboxItem,
+                JUDGE_INBOX_STORE if registry_path is None else registry_path,
+                record_type=JudgeInboxItem,
                 key=lambda item: item.event_id,
             ),
-            run_completion=run_completion,
+            run_judge=run_judge,
+            experiments=experiments,
             event_bus=event_bus,
+            max_concurrent=max_concurrent,
         )
 
     async def reconcile(self) -> None:
-        """Resume every thread with unconsumed completion events."""
-        for thread_id in {item.thread_id for item in self.list_pending()}:
-            self._schedule_thread(thread_id)
+        """Resume every experiment with unconsumed completion events."""
+        for experiment_id in {item.experiment_id for item in self.list_pending()}:
+            self._schedule_experiment(experiment_id)
 
     async def stop_all(self) -> None:
-        """Cancel active manager wake-ups while retaining pending records."""
+        """Cancel active judge work while retaining durable progress."""
         self._stopping = True
-        tasks = tuple(self._thread_tasks.values())
+        tasks = tuple(self._experiment_tasks.values())
         for task in tasks:
             task.cancel()
         await asyncio.gather(*tasks, return_exceptions=True)
-        self._thread_tasks.clear()
+        self._experiment_tasks.clear()
 
     async def handle_events(self, event: AssistantEvent) -> None:
-        """Enqueue a routed subagent completion and schedule its manager thread."""
+        """Enqueue a routed experiment job completion."""
         if not isinstance(event, JobEnd):
             return
-        thread_id = event.assistant_thread_id
+        experiment_id = nested_get(event.payload, ("launch_metadata", "experiment_id"))
         event_id = event.text_value("run_id")
-        if thread_id is None or event_id is None:
+        if not isinstance(experiment_id, str) or not experiment_id or event_id is None:
             return
         if self._registry.get(event_id) is None:
             sequence = max((item.sequence for item in self._registry.list_all()), default=0) + 1
             self._registry.save(
-                ManagerInboxItem(
+                JudgeInboxItem(
                     event_id=event_id,
-                    thread_id=thread_id,
-                    workspace_root=event.assistant_workspace_root,
+                    experiment_id=experiment_id,
+                    workspace_root=event.assistant_workspace_root or str(REPO_ROOT),
                     sequence=sequence,
                     payload=event.payload,
                 )
             )
-        self._schedule_thread(thread_id)
+        self._schedule_experiment(experiment_id)
 
-    def list_pending(self, thread_id: str | None = None) -> list[ManagerInboxItem]:
+    def list_pending(self, experiment_id: str | None = None) -> list[JudgeInboxItem]:
         """Return unconsumed completion events in FIFO order."""
         items = [
             item
             for item in self._registry.list_all()
-            if item.consumed_at is None and (thread_id is None or item.thread_id == thread_id)
+            if item.consumed_at is None and (experiment_id is None or item.experiment_id == experiment_id)
         ]
         return sorted(items, key=lambda item: item.sequence)
 
-    @asynccontextmanager
-    async def thread_turn(self, thread_id: str) -> AsyncIterator[None]:
-        """Serialize user and completion turns for one manager thread."""
-        lock = self._thread_locks.setdefault(thread_id, asyncio.Lock())
-        async with lock:
-            yield
-
-    def _schedule_thread(self, thread_id: str) -> None:
-        """Start one FIFO consumer for a thread when it has no active owner."""
-        if self._stopping or thread_id in self._thread_tasks:
+    def _schedule_experiment(self, experiment_id: str) -> None:
+        """Start one FIFO consumer for an experiment when it is idle."""
+        if self._stopping or experiment_id in self._experiment_tasks:
             return
-        task = asyncio.create_task(self._drain_thread(thread_id))
-        self._thread_tasks[thread_id] = task
-        task.add_done_callback(lambda completed: self._handle_thread_done(thread_id, completed))
+        task = asyncio.create_task(self._drain_experiment(experiment_id))
+        self._experiment_tasks[experiment_id] = task
+        task.add_done_callback(lambda completed: self._handle_experiment_done(experiment_id, completed))
 
-    async def _drain_thread(self, thread_id: str) -> None:
-        """Consume pending completion events for one thread under its turn lock."""
-        async with self.thread_turn(thread_id):
-            while pending := self.list_pending(thread_id):
+    async def _drain_experiment(self, experiment_id: str) -> None:
+        """Judge and apply pending events serially for one experiment."""
+        lock = self._experiment_locks.setdefault(experiment_id, asyncio.Lock())
+        async with lock:
+            while pending := self.list_pending(experiment_id):
                 item = pending[0]
-                content = await self._run_completion(item)
+                if item.decision is None:
+                    async with self._judge_slots:
+                        decision = await self._run_judge(item)
+                    if decision.completion_run_id != item.event_id or decision.experiment_id != item.experiment_id:
+                        raise ValueError("Judge decision does not match its inbox event.")
+                    item.decision = decision
+                    self._registry.save(item)
+
+                await self._apply_remaining_actions(item)
                 item.consumed_at = utc_now()
                 self._registry.save(item)
-                if content and self._event_bus is not None:
-                    ManagerTurnEnd(
-                        {
-                            "event_id": item.event_id,
-                            "thread_id": item.thread_id,
-                            "content": content,
-                        }
-                    ).publish(self._event_bus)
 
-    def _handle_thread_done(self, thread_id: str, task: asyncio.Task[None]) -> None:
-        """Release thread ownership, report failures, and close enqueue races."""
-        self._thread_tasks.pop(thread_id, None)
+    async def _apply_remaining_actions(self, item: JudgeInboxItem) -> None:
+        """Apply journaled judge actions from the first incomplete index."""
+        if item.decision is None:
+            raise RuntimeError("Judge decision must be persisted before applying actions.")
+        for index, action in enumerate(item.decision.actions[item.applied_action_count :], item.applied_action_count):
+            action_id = f"judge:{item.event_id}:{index}"
+            launch_metadata: dict[str, object] = {
+                ASSISTANT_WORKSPACE_ROOT_METADATA_KEY: item.workspace_root,
+            }
+            if isinstance(action, UpdatePlanAction):
+                self._experiments.update_plan(item.experiment_id, action.markdown)
+            elif isinstance(action, DispatchResearchAction):
+                await self._experiments.dispatch_researcher(
+                    item.experiment_id,
+                    action.prompt,
+                    launch_metadata=launch_metadata,
+                    action_id=action_id,
+                )
+            elif isinstance(action, DispatchDevelopmentAction):
+                await self._experiments.dispatch_developer(
+                    item.experiment_id,
+                    action.prompt,
+                    thread_id=action.thread_id,
+                    launch_metadata=launch_metadata,
+                    action_id=action_id,
+                )
+            elif isinstance(action, SetStatusAction):
+                self._experiments.set_status(item.experiment_id, action.status)
+            elif isinstance(action, FinalizeAction):
+                self._experiments.finalize(
+                    item.experiment_id,
+                    status=action.status,
+                    report_markdown=action.report_markdown,
+                    kpis=action.kpis,
+                )
+            elif not isinstance(action, WaitAction):
+                raise TypeError(f"Unsupported judge action: {type(action).__name__}")
+
+            item.applied_action_count = index + 1
+            self._registry.save(item)
+
+    def _handle_experiment_done(self, experiment_id: str, task: asyncio.Task[None]) -> None:
+        """Release experiment ownership, report failures, and close enqueue races."""
+        self._experiment_tasks.pop(experiment_id, None)
         if task.cancelled():
             return
         error = task.exception()
         if error is not None:
             _LOGGER.error(
-                "Manager completion processing failed for thread %s.",
-                thread_id,
+                "Judge processing failed for experiment %s.",
+                experiment_id,
                 exc_info=(type(error), error, error.__traceback__),
             )
             return
-        if self.list_pending(thread_id):
-            self._schedule_thread(thread_id)
+        if self.list_pending(experiment_id):
+            self._schedule_experiment(experiment_id)

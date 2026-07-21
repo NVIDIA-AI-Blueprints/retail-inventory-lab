@@ -26,6 +26,7 @@ if TYPE_CHECKING:
 
 EXPERIMENT_ID_METADATA_KEY = "experiment_id"
 EXPERIMENT_JOB_ROLE_METADATA_KEY = "experiment_job_role"
+JUDGE_ACTION_ID_METADATA_KEY = "judge_action_id"
 _RESEARCHER_ROLE = "researcher"
 _DEVELOPER_ROLE = "developer"
 _LOGGER = logging.getLogger(__name__)
@@ -224,6 +225,23 @@ class ExperimentService(AssistantService):
         _LOGGER.info("Updated experiment %s metadata.", experiment_id)
         return updated
 
+    def update_plan(self, experiment_id: str, markdown: str) -> Experiment:
+        """Replace an active experiment plan with normalized Markdown."""
+        current = self.get(experiment_id)
+        if current.plan_md_path is None:
+            raise ValueError(f"Experiment {experiment_id} has no active plan path.")
+        plan = markdown.strip()
+        if not plan:
+            raise ValueError("Experiment plan must not be empty.")
+        if _read_markdown(current.plan_md_path) == plan:
+            return current
+
+        current.plan_md_path.write_text(f"{plan}\n", encoding="utf-8")
+        current.updated_at = utc_now()
+        self._registry.save(current)
+        self._publish(ExperimentUpdated(_experiment_payload(current)))
+        return current
+
     def list_statuses(self) -> list[ExperimentStatusDetail]:
         """Return ordered lifecycle status metadata."""
         return [
@@ -306,13 +324,18 @@ class ExperimentService(AssistantService):
         if status not in {ExperimentStatus.SUCCESS, ExperimentStatus.FAIL}:
             raise ValueError("Final experiment status must be SUCCESS or FAIL.")
         current = self.get(experiment_id)
+        kpis = kpis or ExperimentKPIs()
+        report = report_markdown.strip()
+        if current.status in {ExperimentStatus.SUCCESS, ExperimentStatus.FAIL}:
+            persisted_report = _read_markdown(current.report_md_path)
+            if current.status is status and current.kpis == kpis and persisted_report == report:
+                return current
+            raise InvalidExperimentTransitionError(experiment_id, current.status, status)
         if status not in ALLOWED_TRANSITIONS[current.status]:
             raise InvalidExperimentTransitionError(experiment_id, current.status, status)
-        report = report_markdown.strip()
         if not report:
             raise ValueError("Final experiment report must not be empty.")
 
-        kpis = kpis or ExperimentKPIs()
         if status is ExperimentStatus.SUCCESS:
             missing_kpis = [name for name, value in kpis.model_dump().items() if value is None]
             if missing_kpis:
@@ -351,6 +374,7 @@ class ExperimentService(AssistantService):
         prompt: str,
         *,
         launch_metadata: dict[str, object] | None = None,
+        action_id: str | None = None,
     ) -> SubagentJob:
         """Dispatch research and link the new job to its experiment."""
         experiment = self.get(experiment_id)
@@ -361,6 +385,7 @@ class ExperimentService(AssistantService):
             experiment_id,
             prompt,
             launch_metadata=launch_metadata,
+            action_id=action_id,
         )
         self.set_status(experiment_id, ExperimentStatus.RESEARCH)
         return job
@@ -372,6 +397,7 @@ class ExperimentService(AssistantService):
         *,
         thread_id: str | None = None,
         launch_metadata: dict[str, object] | None = None,
+        action_id: str | None = None,
     ) -> SubagentJob:
         """Dispatch development and link the new job to its experiment."""
         experiment = self.get(experiment_id)
@@ -388,6 +414,7 @@ class ExperimentService(AssistantService):
             prompt,
             thread_id=thread_id,
             launch_metadata=launch_metadata,
+            action_id=action_id,
         )
         self.set_status(experiment_id, ExperimentStatus.DEVELOP)
         return job
@@ -427,11 +454,25 @@ class ExperimentService(AssistantService):
         *,
         thread_id: str | None = None,
         launch_metadata: dict[str, object] | None = None,
+        action_id: str | None = None,
     ) -> SubagentJob:
         """Dispatch experiment work with durable routing metadata."""
         metadata = dict(launch_metadata or {})
         metadata[EXPERIMENT_ID_METADATA_KEY] = experiment_id
         metadata[EXPERIMENT_JOB_ROLE_METADATA_KEY] = role
+        if action_id is not None:
+            metadata[JUDGE_ACTION_ID_METADATA_KEY] = action_id
+            existing_jobs = self._require_subagents().list_jobs(
+                launch_metadata={JUDGE_ACTION_ID_METADATA_KEY: action_id}
+            )
+            if existing_jobs:
+                job = existing_jobs[0]
+                if job.launch_metadata.get(EXPERIMENT_ID_METADATA_KEY) != experiment_id:
+                    raise ValueError(f"Judge action {action_id} belongs to another experiment.")
+                if job.launch_metadata.get(EXPERIMENT_JOB_ROLE_METADATA_KEY) != role:
+                    raise ValueError(f"Judge action {action_id} belongs to another subagent role.")
+                return job
+
         job = await self._require_subagents().dispatch(
             role,
             prompt,

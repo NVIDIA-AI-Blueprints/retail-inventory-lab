@@ -23,6 +23,7 @@ from inventory_agent.experiments.service import (
     ALLOWED_TRANSITIONS,
     EXPERIMENT_ID_METADATA_KEY,
     EXPERIMENT_JOB_ROLE_METADATA_KEY,
+    JUDGE_ACTION_ID_METADATA_KEY,
 )
 from inventory_agent.subagents import SubagentJob
 from inventory_agent.utilities.eventbus import EventBus
@@ -284,6 +285,19 @@ def test_service_creates_standard_artifacts(tmp_path: Path) -> None:
     assert created.created_at.utcoffset() is not None
 
 
+def test_service_updates_plan_idempotently(tmp_path: Path) -> None:
+    """Judge plan updates normalize Markdown and tolerate exact replay."""
+    service = _service(tmp_path)
+    experiment = service.create(name="Policy search", slug="policy-search")
+
+    first = service.update_plan(experiment.id, "  # Revised plan\n\nEvaluate policy A.  ")
+    second = service.update_plan(experiment.id, "# Revised plan\n\nEvaluate policy A.")
+
+    assert first.plan_md_path is not None
+    assert first.plan_md_path.read_text(encoding="utf-8") == "# Revised plan\n\nEvaluate policy A.\n"
+    assert second == first
+
+
 def test_service_uses_configured_repository_root(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     """Experiment artifacts use the service repository regardless of process cwd."""
     service = _service(tmp_path)
@@ -369,6 +383,32 @@ def test_experiment_dispatch_links_jobs_and_resolves_activity(tmp_path: Path) ->
     asyncio.run(run_test())
 
 
+def test_experiment_dispatch_reuses_judge_action(tmp_path: Path) -> None:
+    """Replaying one persisted judge action cannot dispatch duplicate work."""
+
+    async def run_test() -> None:
+        subagents = _FakeSubagents()
+        service = _service(tmp_path, subagents=subagents)
+        experiment = service.create(name="Policy search", slug="policy-search")
+
+        first = await service.dispatch_developer(
+            experiment.id,
+            "Implement policy A.",
+            action_id="judge:run-1:0",
+        )
+        second = await service.dispatch_developer(
+            experiment.id,
+            "Implement policy A.",
+            action_id="judge:run-1:0",
+        )
+
+        assert second == first
+        assert len(subagents.dispatches) == 1
+        assert first.launch_metadata[JUDGE_ACTION_ID_METADATA_KEY] == "judge:run-1:0"
+
+    asyncio.run(run_test())
+
+
 def test_dashboard_summaries_and_activity_include_live_state_and_documents(tmp_path: Path) -> None:
     """Dashboard queries expose active work and rendered experiment documents."""
 
@@ -435,6 +475,30 @@ def test_service_finalizes_report_and_evaluation_results(tmp_path: Path) -> None
         assert service.get(experiment.id) == updated
 
     asyncio.run(run_test())
+
+
+def test_service_finalization_is_idempotent_for_exact_replay(tmp_path: Path) -> None:
+    """Replaying a persisted finalize action returns the terminal experiment."""
+    service = _service(tmp_path)
+    experiment = service.create(name="Failed policy", slug="failed-policy")
+    service.set_status(experiment.id, ExperimentStatus.DEVELOP)
+    service.set_status(experiment.id, ExperimentStatus.EVALUATE)
+    kpis = ExperimentKPIs(mean_total_cost=1234.5)
+
+    first = service.finalize(
+        experiment.id,
+        status=ExperimentStatus.FAIL,
+        report_markdown="# Failure report",
+        kpis=kpis,
+    )
+    second = service.finalize(
+        experiment.id,
+        status=ExperimentStatus.FAIL,
+        report_markdown="  # Failure report  ",
+        kpis=kpis,
+    )
+
+    assert second == first
 
 
 def test_successful_finalization_requires_all_kpis(tmp_path: Path) -> None:

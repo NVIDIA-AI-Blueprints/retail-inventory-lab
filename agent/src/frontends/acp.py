@@ -5,8 +5,7 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
-from collections.abc import AsyncIterator, Awaitable, Callable
-from contextlib import AbstractAsyncContextManager, asynccontextmanager
+from collections.abc import Awaitable, Callable
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, TypeAlias, cast
 
@@ -39,11 +38,10 @@ from deepagents_acp.server import AgentServerACP  # type: ignore[import-untyped]
 from langsmith import tracing_context
 
 from .. import package_version
-from ..agent import AgentGraph, CheckpointMessage, CheckpointSession, ManagerTurnEnd
+from ..agent import AgentGraph, CheckpointMessage, CheckpointSession
 from ..agent.prompts import INTERRUPTED_JOBS_PROMPT_TEMPLATE
 from ..subagents.middleware import assistant_thread_context
 from ..subagents.models import SubagentJob
-from ..utilities.eventbus import AssistantEvent, EventBus, RemoveListener
 
 if TYPE_CHECKING:
     from acp import Client
@@ -53,7 +51,6 @@ AgentFactory: TypeAlias = Callable[["AgentSessionContext"], AgentGraph]
 InterruptedJobs: TypeAlias = Callable[[str], list[SubagentJob]]
 SessionHistory: TypeAlias = Callable[[str], Awaitable[list[CheckpointMessage]]]
 SessionLister: TypeAlias = Callable[[], Awaitable[list[CheckpointSession]]]
-ThreadTurn: TypeAlias = Callable[[str], AbstractAsyncContextManager[None]]
 PromptContentBlock: TypeAlias = (
     TextContentBlock | ImageContentBlock | AudioContentBlock | ResourceContentBlock | EmbeddedResourceContentBlock
 )
@@ -67,26 +64,18 @@ class ThreadAgentServerACP(AgentServerACP):  # type: ignore[misc]
     def __init__(
         self,
         agent: AgentGraph | AgentFactory,
-        event_bus: EventBus,
         interrupted_jobs: InterruptedJobs | None = None,
         session_history: SessionHistory | None = None,
         session_lister: SessionLister | None = None,
         session_cwd: str | None = None,
-        thread_turn: ThreadTurn | None = None,
     ) -> None:
-        self._event_bus = event_bus
         self._interrupted_jobs = interrupted_jobs
         self._session_history = session_history
         self._session_lister = session_lister
         self._session_cwd = str(Path(session_cwd).resolve()) if session_cwd is not None else None
-        self._thread_turn = thread_turn
         self._conn = cast("Client", None)
         self._follow_up_locks: dict[str, asyncio.Lock] = {}
         self._follow_up_tasks: set[asyncio.Task[None]] = set()
-        self._remove_manager_listener: RemoveListener | None = event_bus.listen(
-            ManagerTurnEnd.topic,
-            self._handle_manager_event,
-        )
         super().__init__(agent)
 
     async def initialize(
@@ -219,39 +208,20 @@ class ThreadAgentServerACP(AgentServerACP):  # type: ignore[misc]
         **kwargs: Any,
     ) -> PromptResponse:
         """Process an ACP prompt with the session id available to assistant tools."""
-        turn = self._thread_turn(session_id) if self._thread_turn is not None else _unlocked_turn()
         try:
-            async with turn:
-                with assistant_thread_context(session_id, workspace_root=self._session_cwds.get(session_id)):
-                    return cast(
-                        PromptResponse,
-                        await super().prompt(
-                            prompt=prompt,
-                            session_id=session_id,
-                            message_id=message_id,
-                            **kwargs,
-                        ),
-                    )
+            with assistant_thread_context(session_id, workspace_root=self._session_cwds.get(session_id)):
+                return cast(
+                    PromptResponse,
+                    await super().prompt(
+                        prompt=prompt,
+                        session_id=session_id,
+                        message_id=message_id,
+                        **kwargs,
+                    ),
+                )
         except Exception:
             _LOGGER.exception("ACP prompt failed for session %s.", session_id)
             raise
-
-    async def _handle_manager_event(self, event: AssistantEvent) -> None:
-        """Display a core-owned manager response for an active ACP session."""
-        if not isinstance(event, ManagerTurnEnd) or self._conn is None:
-            return
-        thread_id = event.thread_id
-        content = event.content
-        if thread_id is None or content is None or thread_id not in self._session_cwds:
-            return
-        update = AgentMessageChunk(
-            session_update="agent_message_chunk",
-            content=TextContentBlock(type="text", text=content),
-        )
-        try:
-            await self._conn.session_update(session_id=thread_id, update=update)
-        except Exception:
-            _LOGGER.exception("Failed to display manager response for ACP session %s.", thread_id)
 
     async def _schedule_interrupted_jobs_notice(self, session_id: str) -> None:
         """Ask the manager to notify the user about unresolved interrupted jobs."""
@@ -322,32 +292,22 @@ class ThreadAgentServerACP(AgentServerACP):  # type: ignore[misc]
 
 async def serve_acp(
     agent: AgentGraph | AgentFactory,
-    event_bus: EventBus,
     startup: Callable[[], Awaitable[None]] | None = None,
     interrupted_jobs: InterruptedJobs | None = None,
     session_history: SessionHistory | None = None,
     session_lister: SessionLister | None = None,
     session_cwd: str | None = None,
-    thread_turn: ThreadTurn | None = None,
 ) -> None:
     """Run the Inventory Agent as an ACP server."""
     # pyright false positive: AgentServerACP is concrete at runtime.
     acp_server = ThreadAgentServerACP(  # pyright: ignore[reportAbstractUsage]
         agent,
-        event_bus=event_bus,
         interrupted_jobs=interrupted_jobs,
         session_history=session_history,
         session_lister=session_lister,
         session_cwd=session_cwd,
-        thread_turn=thread_turn,
     )
     if startup is not None:
         await startup()
     _LOGGER.info("Starting ACP server.")
     await run_agent(acp_server)
-
-
-@asynccontextmanager
-async def _unlocked_turn() -> AsyncIterator[None]:
-    """Provide a no-op turn context when no core coordinator is configured."""
-    yield
