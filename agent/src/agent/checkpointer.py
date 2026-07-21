@@ -94,7 +94,7 @@ async def checkpoint_messages(checkpointer: AsyncSqliteSaver, thread_id: str) ->
     thread_config: RunnableConfig = {"configurable": {"thread_id": thread_id, "checkpoint_ns": ""}}
     before: RunnableConfig | None = None
     persisted_messages: list[object] | None = None
-    pending_starts: list[list[object]] = []
+    pending_message_batches: list[list[object]] = []
 
     # Scan newest-first until finding the latest complete messages snapshot.
     while persisted_messages is None:
@@ -110,6 +110,14 @@ async def checkpoint_messages(checkpointer: AsyncSqliteSaver, thread_id: str) ->
             if persisted_messages is not None:
                 continue
 
+            # Pending writes contain completed turns that have not been folded into a channel snapshot.
+            pending_messages: list[object] = []
+            for _, channel, value in checkpoint_tuple.pending_writes or ():
+                if channel == "messages":
+                    pending_messages.extend(_message_list(value))
+            if pending_messages:
+                pending_message_batches.append(pending_messages)
+
             checkpoint = checkpoint_tuple.checkpoint
             if not isinstance(checkpoint, Mapping):
                 continue
@@ -122,22 +130,23 @@ async def checkpoint_messages(checkpointer: AsyncSqliteSaver, thread_id: str) ->
                 persisted_messages = _message_list(channel_values.get("messages"))
                 continue
 
-            # Preserve prompts newer than the latest messages snapshot.
-            start_values = channel_values.get("__start__")
-            if isinstance(start_values, Mapping):
-                start_messages = _message_list(start_values.get("messages"))
-                if start_messages:
-                    pending_starts.append(start_messages)
+            # Fall back to input prompts when no persisted message write is available.
+            if not pending_messages:
+                start_values = channel_values.get("__start__")
+                if isinstance(start_values, Mapping):
+                    start_messages = _message_list(start_values.get("messages"))
+                    if start_messages:
+                        pending_message_batches.append(start_messages)
 
         if checkpoint_count < _CHECKPOINT_HISTORY_BATCH_SIZE or last_config is None:
             break
         before = last_config
 
-    # Append pending prompts in chronological order without duplicating IDs.
+    # Append pending turns in chronological order without duplicating IDs.
     messages = list(persisted_messages or [])
     message_ids = {_message_id(message) for message in messages if _message_id(message) is not None}
-    for start_messages in reversed(pending_starts):
-        for message in start_messages:
+    for pending_messages in reversed(pending_message_batches):
+        for message in pending_messages:
             message_id = _message_id(message)
             if message_id is not None and message_id in message_ids:
                 continue
