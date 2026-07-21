@@ -42,7 +42,7 @@
   },
   "phases": [
     {
-      "checkpoint_commit": null,
+      "checkpoint_commit": "abe1f779bb46cbbe4cca2acad9ee5196b301bb58",
       "heading": "Phase 0 - Remove specialized forecast-bias components",
       "implementation": {
         "completion": "COMPLETE",
