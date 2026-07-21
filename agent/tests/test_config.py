@@ -107,10 +107,18 @@ def test_model_config_uses_request_defaults() -> None:
     """Only the model URL and name are required."""
     config = ModelConfig(url="http://localhost:11434/v1", name="test-model")
 
+    assert config.temperature == 0
     assert config.max_retries == 3
     assert config.empty_response_retries == 5
     assert config.timeout == 120
     assert config.api_key_never_null.get_secret_value() == "not-set"
+
+
+@pytest.mark.parametrize("temperature", [-0.1, 2.1])
+def test_model_config_rejects_temperature_outside_supported_range(temperature: float) -> None:
+    """ModelConfig accepts only OpenAI-compatible temperature values."""
+    with pytest.raises(ValidationError, match="temperature"):
+        ModelConfig(url="http://localhost:11434/v1", name="test-model", temperature=temperature)
 
 
 def test_subagents_config_defaults_max_concurrent() -> None:

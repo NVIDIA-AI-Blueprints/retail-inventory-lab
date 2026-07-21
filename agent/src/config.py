@@ -63,6 +63,12 @@ class ModelConfig(BaseModel):
         min_length=1,
         description="Optional environment variable name containing the model API key.",
     )
+    temperature: float = Field(
+        default=0,
+        ge=0,
+        le=2,
+        description="Sampling temperature passed to the model API.",
+    )
     max_retries: int = Field(
         default=3,
         ge=0,
