@@ -259,11 +259,54 @@
     {
       "checkpoint_commit": null,
       "heading": "Phase 3 - Add the modular forecast state and provider",
-      "implementation": null,
-      "phase_base": null,
-      "review_cycles": [],
-      "status": "pending",
-      "validation": [],
+      "implementation": {
+        "completion": "COMPLETE",
+        "files_changed": [
+          "inventory-lab/src/config/lead_time_forecast.py",
+          "inventory-lab/src/config/__init__.py",
+          "inventory-lab/src/sim/forecast.py",
+          "inventory-lab/src/sim/lead_time_forecast.py",
+          "inventory-lab/src/sim/state.py",
+          "inventory-lab/src/sim/rollout.py",
+          "inventory-lab/src/sim/__init__.py",
+          "inventory-lab/tests/unit/test_lead_time_forecast.py",
+          "inventory-lab/tests/unit/test_rollout_forecast.py",
+          "inventory-lab/tests/unit/test_sim_state.py"
+        ],
+        "result": "Added a strict static-mean forecast config, public provider protocol, deterministic round-then-clip provider, policy-visible forecast state lifecycle, and a validated forecast-before-policy rollout hook with exact legacy compatibility."
+      },
+      "phase_base": "6c5a04deb1eca8aaf563ef59f6efa1d64dc68dc5",
+      "review_cycles": [
+        {
+          "cycle": 1,
+          "findings": [],
+          "repair_verdict": null,
+          "review_verdict": "CLEAR"
+        }
+      ],
+      "status": "complete",
+      "validation": [
+        {
+          "command": "PYTHONDONTWRITEBYTECODE=1 uv run --directory inventory-lab python -m pytest tests/unit/test_lead_time_forecast.py tests/unit/test_rollout_forecast.py tests/unit/test_sim_state.py tests/unit/test_lead_time.py -q -p no:cacheprovider",
+          "exit_code": 0,
+          "result": "122 passed in 2.47s"
+        },
+        {
+          "command": "PYTHONDONTWRITEBYTECODE=1 uv run --directory inventory-lab python -m ruff check src/config/lead_time_forecast.py src/config/__init__.py src/sim/forecast.py src/sim/lead_time_forecast.py src/sim/state.py src/sim/rollout.py src/sim/__init__.py tests/unit/test_lead_time_forecast.py tests/unit/test_rollout_forecast.py tests/unit/test_sim_state.py",
+          "exit_code": 0,
+          "result": "All checks passed"
+        },
+        {
+          "command": "! rg -n \"ForecastSourceMode|error_scale|bias_days|forecast_noise|standard_normal|construct\\(actual|source.*actual|oracle|perfect|noisy\" inventory-lab/src/config/lead_time_forecast.py inventory-lab/src/sim/forecast.py inventory-lab/src/sim/lead_time_forecast.py",
+          "exit_code": 0,
+          "result": "No prohibited forecast APIs or modes found"
+        },
+        {
+          "command": "PYTHONDONTWRITEBYTECODE=1 uv run --directory inventory-lab python scripts/run_mypy.py",
+          "exit_code": 0,
+          "result": "Supplemental logical-package mypy passed for 50 source files"
+        }
+      ],
       "write_surface_exceptions": []
     },
     {

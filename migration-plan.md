@@ -2,9 +2,9 @@
 
 ## Execution State
 
-**Current Phase:** Phase 3 - Add the modular forecast state and provider
+**Current Phase:** Phase 4 - Package the forecast-aware sS policy
 **Status:** pending
-**Next Phase:** Phase 4 - Package the forecast-aware sS policy
+**Next Phase:** Phase 5 - Expose paired forecast evaluation as a public API
 **Final Review:** pending
 **Approval Gate:** Explicit invocation of $implement-plan with this plan path
 
@@ -459,7 +459,7 @@ PYTHONDONTWRITEBYTECODE=1 uv run --directory inventory-lab python -m ruff check 
 from `SimState`, produced through a provider interface that has no access to the
 current actual lead-time realization.
 
-**Status:** pending
+**Status:** complete
 
 **Depends on:** Phase 2 - Add measured evaluation windows
 

@@ -35,6 +35,7 @@ Tensor shapes:
     positive_accepted_action_lines (B,)  int64    masked positive acceptance count
     constraint_binding_action_lines (B,) int64    masked request/acceptance gaps
     inventory_after_arrivals (B, N, K)   float32  step-2 on-hand (I_{t-1} + arrivals)
+    lead_time_forecast (B, E) or None     float32  current policy-visible forecast
 """
 
 from __future__ import annotations
@@ -266,6 +267,10 @@ class SimState:
     # Step-2 intermediate (set each step by transition.step)
     inventory_after_arrivals: Tensor  # (B, N, K)         float32
 
+    # Current policy-visible exogenous forecast. It is populated by rollout
+    # immediately before a forecast-aware policy call.
+    lead_time_forecast: Tensor | None = None
+
     # Initial inventory template (N, K); applied on reset when set.
     _initial_inventory: Tensor | None = None
 
@@ -305,6 +310,11 @@ class SimState:
             positive_accepted_action_lines=self.positive_accepted_action_lines[indices],
             constraint_binding_action_lines=self.constraint_binding_action_lines[indices],
             inventory_after_arrivals=self.inventory_after_arrivals[indices],
+            lead_time_forecast=(
+                None
+                if self.lead_time_forecast is None
+                else self.lead_time_forecast[indices]
+            ),
         )
 
     # -----------------------------------------------------------------------
@@ -378,6 +388,7 @@ class SimState:
             positive_accepted_action_lines=_i(B),
             constraint_binding_action_lines=_i(B),
             inventory_after_arrivals=_f(B, N, K),
+            lead_time_forecast=None,
         )
 
     # -----------------------------------------------------------------------
@@ -501,3 +512,5 @@ class SimState:
         _reset_with_mask(self.realized_shipments, 0.0)
         self.reset_metrics(mask)
         _reset_with_mask(self.inventory_after_arrivals, 0.0)
+        if self.lead_time_forecast is not None:
+            _reset_with_mask(self.lead_time_forecast, 0.0)

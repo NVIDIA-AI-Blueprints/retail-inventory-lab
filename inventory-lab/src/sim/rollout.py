@@ -20,6 +20,7 @@ from inventory_lab.graph.types import CompiledGraph
 from inventory_lab.sim.buffers import StepBuffers
 from inventory_lab.sim.costs import CostModule
 from inventory_lab.sim.demand import DemandSampler
+from inventory_lab.sim.forecast import LeadTimeForecaster
 from inventory_lab.sim.kpi import compute_episode_kpis
 from inventory_lab.sim.lead_time import LeadTimeModule
 from inventory_lab.sim.state import SimState
@@ -114,6 +115,7 @@ def run_rollout(
     warmup_steps: int = 0,
     measurement_steps: int | None = None,
     action_metric_mask: Tensor | None = None,
+    lead_time_forecaster: LeadTimeForecaster | None = None,
 ) -> RolloutResult:
     """Run a batched rollout collecting *num_episodes* complete episodes.
 
@@ -167,6 +169,10 @@ def run_rollout(
         Optional Boolean tensor of shape ``(|F|,)`` on the simulator device.
         It selects flat action identities used by request/acceptance metrics;
         ``None`` includes every eligible action.
+    lead_time_forecaster:
+        Optional provider for a policy-visible ``(B, E)`` lead-time forecast.
+        The forecast is validated and assigned immediately before each policy
+        call. Actual lead time and demand are sampled only after the policy.
     Returns
     -------
     RolloutResult
@@ -310,7 +316,11 @@ def run_rollout(
     wall_start = time.perf_counter()
 
     while episodes_collected < num_episodes:
-        # --- Policy action ---
+        # --- Forecast and policy action ---
+        if lead_time_forecaster is not None:
+            forecast = lead_time_forecaster.forecast(state)
+            _validate_lead_time_forecast(forecast, B, E_edges, dev)
+            state.lead_time_forecast = forecast
         actions = policy(state)  # (B, F)
 
         # --- Record trajectory (pre-step: actions only) ---
@@ -587,6 +597,39 @@ def _compute_batch_env_kpis(
         cost_module,
         action_metric_count=action_metric_count,
     )
+
+
+def _validate_lead_time_forecast(
+    forecast: Tensor,
+    batch_size: int,
+    num_edges: int,
+    device: torch.device,
+) -> None:
+    """Validate a provider result before exposing it to the policy."""
+    if not isinstance(forecast, Tensor):
+        raise TypeError(
+            "lead-time forecaster must return a Tensor, "
+            f"got {type(forecast).__name__}"
+        )
+    if forecast.shape != (batch_size, num_edges):
+        raise ValueError(
+            "lead-time forecast must have shape "
+            f"({batch_size}, {num_edges}), got {tuple(forecast.shape)}"
+        )
+    if forecast.device != device:
+        raise ValueError(
+            f"lead-time forecast must be on simulator device {device}, "
+            f"got {forecast.device}"
+        )
+    if forecast.dtype != torch.float32:
+        raise ValueError(
+            "lead-time forecast must have dtype torch.float32, "
+            f"got {forecast.dtype}"
+        )
+    if not bool(torch.isfinite(forecast).all()):
+        raise ValueError("lead-time forecast must contain only finite values")
+    if not bool((forecast > 0).all()):
+        raise ValueError("lead-time forecast must contain only positive values")
 
 
 __all__ = ["Policy", "RolloutResult", "run_rollout"]

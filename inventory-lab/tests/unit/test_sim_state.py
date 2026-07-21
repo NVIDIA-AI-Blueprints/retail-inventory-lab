@@ -109,6 +109,9 @@ class TestShapes:
         assert state.positive_accepted_action_lines.shape == (batch_size,)
         assert state.constraint_binding_action_lines.shape == (batch_size,)
 
+    def test_lead_time_forecast_starts_absent(self, state):
+        assert state.lead_time_forecast is None
+
 
 # ---------------------------------------------------------------------------
 # Dtype checks
@@ -323,6 +326,52 @@ class TestMetricReset:
             st.reset_metrics(torch.ones(2))
         with pytest.raises(ValueError, match="Boolean with shape"):
             st.reset_metrics(torch.ones(3, dtype=torch.bool))
+
+    def test_preserves_lead_time_forecast(self, baseline_graph_cpu):
+        st = SimState.zeros(3, baseline_graph_cpu, BASELINE_L_MAX, "cpu")
+        st.lead_time_forecast = torch.arange(
+            3 * baseline_graph_cpu.num_edges,
+            dtype=torch.float32,
+        ).reshape(3, baseline_graph_cpu.num_edges)
+        before = st.lead_time_forecast.clone()
+
+        st.reset_metrics(torch.tensor([True, False, True]))
+
+        torch.testing.assert_close(st.lead_time_forecast, before)
+
+
+class TestLeadTimeForecastLifecycle:
+    def test_subset_preserves_selected_rows(self, baseline_graph_cpu):
+        st = SimState.zeros(3, baseline_graph_cpu, BASELINE_L_MAX, "cpu")
+        st.lead_time_forecast = torch.arange(
+            3 * baseline_graph_cpu.num_edges,
+            dtype=torch.float32,
+        ).reshape(3, baseline_graph_cpu.num_edges)
+        indices = torch.tensor([2, 0])
+
+        subset = st.subset(indices)
+
+        assert subset.lead_time_forecast is not None
+        torch.testing.assert_close(subset.lead_time_forecast, st.lead_time_forecast[indices])
+
+    def test_masked_full_reset_clears_selected_rows(self, baseline_graph_cpu):
+        st = SimState.zeros(3, baseline_graph_cpu, BASELINE_L_MAX, "cpu")
+        st.lead_time_forecast = torch.arange(
+            3 * baseline_graph_cpu.num_edges,
+            dtype=torch.float32,
+        ).reshape(3, baseline_graph_cpu.num_edges)
+        before = st.lead_time_forecast.clone()
+        mask = torch.tensor([False, True, False])
+
+        st.reset(mask)
+
+        assert st.lead_time_forecast is not None
+        torch.testing.assert_close(st.lead_time_forecast[0], before[0])
+        torch.testing.assert_close(
+            st.lead_time_forecast[1],
+            torch.zeros(baseline_graph_cpu.num_edges),
+        )
+        torch.testing.assert_close(st.lead_time_forecast[2], before[2])
 
 
 # ---------------------------------------------------------------------------

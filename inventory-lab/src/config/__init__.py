@@ -21,6 +21,7 @@ from .demand import DemandConfig, DemandSamplingConfig, DemandSkuParams, TargetN
 from .evaluation import AggregationConfig, EvaluationConfig, StressTestConfig
 from .experiment import ExecutionConfig, ExperimentConfig, MetadataConfig, load_experiment
 from .lead_time import EdgeGroupParams, EdgeOverrideParams, LeadTimeConfig, LeadTimeSamplingConfig
+from .lead_time_forecast import StaticMeanLeadTimeForecastConfig
 from .network import EdgeConfig, NetworkConfig, NodeConfig
 from .policy import SSNodeParams, SSPolicyConfig, SSSkuParams
 from .simulator import (
@@ -70,6 +71,7 @@ __all__ = [
     "SSSkuParams",
     "ShippingCostConfig",
     "SimulatorConfig",
+    "StaticMeanLeadTimeForecastConfig",
     "StressTestConfig",
     "SupplierModelConfig",
     "TargetNodeDemandParams",
