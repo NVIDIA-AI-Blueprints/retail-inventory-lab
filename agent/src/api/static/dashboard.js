@@ -30,6 +30,7 @@ const ROUTE_VIEWS = {
 
 const REFRESH_EVENTS = [
   "experiments.created",
+  "experiments.updated",
   "experiments.status-changed",
   "experiments.results-changed",
   "subagents.job-scheduled",

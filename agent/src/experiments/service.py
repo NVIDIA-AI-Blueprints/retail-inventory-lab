@@ -11,7 +11,7 @@ from ..subagents.models import SubagentJob
 from ..utilities.eventbus import AssistantService, EventBus
 from ..utilities.registry import Registry
 from ..utilities.time import utc_now
-from .events import ExperimentCreated, ExperimentResultsChanged, ExperimentStatusChanged
+from .events import ExperimentCreated, ExperimentResultsChanged, ExperimentStatusChanged, ExperimentUpdated
 from .models import (
     Experiment,
     ExperimentActivity,
@@ -180,6 +180,49 @@ class ExperimentService(AssistantService):
     def list_all(self) -> list[Experiment]:
         """Return all experiments."""
         return self._registry.list_all()
+
+    def update(
+        self,
+        experiment_id: str,
+        *,
+        name: str | None = None,
+        parent_id: str | None = None,
+    ) -> Experiment:
+        """Update editable experiment metadata."""
+        current = self.get(experiment_id)
+        if name is None and parent_id is None:
+            raise ValueError("Provide at least one experiment field to update: name or parent_id.")
+
+        # Validate lineage before persisting a new parent relationship.
+        if parent_id is not None:
+            ancestor_id: str | None = parent_id
+            visited: set[str] = set()
+            while ancestor_id is not None:
+                if ancestor_id == experiment_id:
+                    raise ValueError(f"Experiment {experiment_id} cannot be its own ancestor.")
+                if ancestor_id in visited:
+                    raise ValueError(f"Experiment lineage already contains a cycle at {ancestor_id}.")
+                visited.add(ancestor_id)
+                ancestor_id = self.get(ancestor_id).parent_id
+
+        # Return the existing record when the requested values are unchanged.
+        next_name = current.name if name is None else name
+        next_parent_id = current.parent_id if parent_id is None else parent_id
+        if next_name == current.name and next_parent_id == current.parent_id:
+            return current
+
+        updated = Experiment.model_validate(
+            {
+                **current.model_dump(),
+                "name": next_name,
+                "parent_id": next_parent_id,
+                "updated_at": utc_now(),
+            }
+        )
+        self._registry.save(updated)
+        self._publish(ExperimentUpdated(_experiment_payload(updated)))
+        _LOGGER.info("Updated experiment %s metadata.", experiment_id)
+        return updated
 
     def list_statuses(self) -> list[ExperimentStatusDetail]:
         """Return ordered lifecycle status metadata."""
@@ -362,7 +405,10 @@ class ExperimentService(AssistantService):
         _experiment_job_role(original)
         return await subagents.continue_interrupted_job(run_id, prompt)
 
-    def _publish(self, event: ExperimentCreated | ExperimentStatusChanged | ExperimentResultsChanged) -> None:
+    def _publish(
+        self,
+        event: ExperimentCreated | ExperimentUpdated | ExperimentStatusChanged | ExperimentResultsChanged,
+    ) -> None:
         """Publish an experiment event when the service has an event bus."""
         if self._event_bus is not None:
             event.publish(self._event_bus)

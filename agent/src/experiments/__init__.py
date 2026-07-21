@@ -1,6 +1,6 @@
 """Experiment service package for Inventory Agent."""
 
-from .events import ExperimentCreated, ExperimentResultsChanged, ExperimentStatusChanged, Stop
+from .events import ExperimentCreated, ExperimentResultsChanged, ExperimentStatusChanged, ExperimentUpdated, Stop
 from .middleware import ExperimentMiddleware
 from .models import (
     Experiment,
@@ -31,6 +31,7 @@ __all__ = [
     "ExperimentStatusChanged",
     "ExperimentStatusDetail",
     "ExperimentSummary",
+    "ExperimentUpdated",
     "InvalidExperimentTransitionError",
     "Stop",
 ]

@@ -137,6 +137,7 @@ def test_experiment_middleware_exposes_service_tools(tmp_path: Path) -> None:
         "get_experiment",
         "get_experiment_activity",
         "create_experiment",
+        "update_experiment",
         "set_experiment_status",
         "finalize_experiment",
         "dispatch_experiment_research",
@@ -210,6 +211,7 @@ def test_experiment_middleware_appends_lifecycle_context(tmp_path: Path) -> None
             "get_experiment",
             "get_experiment_activity",
             "create_experiment",
+            "update_experiment",
             "set_experiment_status",
             "finalize_experiment",
             "dispatch_experiment_research",
@@ -225,6 +227,7 @@ def test_experiment_middleware_appends_lifecycle_context(tmp_path: Path) -> None
 
 def test_finalize_experiment_tool_writes_report_and_kpis(tmp_path: Path) -> None:
     """The manager finalizes an evaluated experiment through one tool call."""
+
     async def run_test() -> None:
         tools = _tools(tmp_path)
         created = json.loads(
@@ -270,9 +273,7 @@ def test_set_experiment_status_tool_returns_transition_error(tmp_path: Path) -> 
 
         # Skipping development must leave the draft unchanged and guide the manager.
         result = json.loads(
-            await tools["set_experiment_status"].ainvoke(
-                {"experiment_id": created["id"], "status": "EVALUATE"}
-            )
+            await tools["set_experiment_status"].ainvoke({"experiment_id": created["id"], "status": "EVALUATE"})
         )
 
         assert result == {
@@ -300,9 +301,7 @@ def test_set_experiment_status_tool_returns_terminal_status_error(tmp_path: Path
         )
 
         result = json.loads(
-            await tools["set_experiment_status"].ainvoke(
-                {"experiment_id": created["id"], "status": "FAIL"}
-            )
+            await tools["set_experiment_status"].ainvoke({"experiment_id": created["id"], "status": "FAIL"})
         )
 
         assert result == {
@@ -325,6 +324,7 @@ def test_experiment_tools_return_unknown_experiment_errors(tmp_path: Path) -> No
         calls = {
             "get_experiment": {"experiment_id": experiment_id},
             "get_experiment_activity": {"experiment_id": experiment_id},
+            "update_experiment": {"experiment_id": experiment_id, "name": "Missing experiment"},
             "set_experiment_status": {"experiment_id": experiment_id, "status": "DEVELOP"},
             "finalize_experiment": {
                 "experiment_id": experiment_id,
@@ -401,6 +401,47 @@ def test_create_experiment_tool_returns_validation_errors(tmp_path: Path) -> Non
             "available_parent_ids": [created["id"]],
             "suggested_action": "Choose an existing experiment as parent_id and retry.",
         }
+
+    asyncio.run(run_test())
+
+
+def test_update_experiment_tool_updates_metadata_and_returns_validation_errors(tmp_path: Path) -> None:
+    """The manager can rename and reparent experiments without corrupting lineage."""
+
+    async def run_test() -> None:
+        tools = _tools(tmp_path)
+        root = json.loads(await tools["create_experiment"].ainvoke({"name": "Root", "slug": "root"}))
+        first_branch = json.loads(
+            await tools["create_experiment"].ainvoke(
+                {"name": "First branch", "slug": "first-branch", "parent_id": root["id"]}
+            )
+        )
+        second_branch = json.loads(
+            await tools["create_experiment"].ainvoke(
+                {"name": "Second branch", "slug": "second-branch", "parent_id": root["id"]}
+            )
+        )
+
+        updated = json.loads(
+            await tools["update_experiment"].ainvoke(
+                {
+                    "experiment_id": first_branch["id"],
+                    "name": "Renamed branch",
+                    "parent_id": second_branch["id"],
+                }
+            )
+        )
+        missing_fields = json.loads(await tools["update_experiment"].ainvoke({"experiment_id": first_branch["id"]}))
+        cycle = json.loads(
+            await tools["update_experiment"].ainvoke({"experiment_id": root["id"], "parent_id": first_branch["id"]})
+        )
+
+        assert updated["name"] == "Renamed branch"
+        assert updated["parent_id"] == second_branch["id"]
+        assert missing_fields["updated"] is False
+        assert "at least one experiment field" in missing_fields["error"]
+        assert cycle["updated"] is False
+        assert "cannot be its own ancestor" in cycle["error"]
 
     asyncio.run(run_test())
 
@@ -488,9 +529,7 @@ def test_disabled_research_returns_guidance_without_changing_experiment(tmp_path
                 {"experiment_id": created["id"], "prompt": "Research inventory policies."}
             )
         )
-        activity = json.loads(
-            await tools["get_experiment_activity"].ainvoke({"experiment_id": created["id"]})
-        )
+        activity = json.loads(await tools["get_experiment_activity"].ainvoke({"experiment_id": created["id"]}))
 
         assert response == {
             "scheduled": False,
@@ -558,9 +597,7 @@ def test_dispatch_experiment_tools_return_terminal_transition_errors(tmp_path: P
         }
         for tool_name, (stage, requested_status) in calls.items():
             result = json.loads(
-                await tools[tool_name].ainvoke(
-                    {"experiment_id": experiment_id, "prompt": f"Start {stage}."}
-                )
+                await tools[tool_name].ainvoke({"experiment_id": experiment_id, "prompt": f"Start {stage}."})
             )
             assert result["scheduled"] is False
             assert result["stage"] == stage

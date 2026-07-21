@@ -74,6 +74,8 @@ The manager uses only the experiment tools for experiment workflow and state:
 - `get_experiment_activity`: inspect an experiment and its research and
   development jobs.
 - `create_experiment`: create a `DRAFT` and its standard artifact paths.
+- `update_experiment`: update an experiment's name or parent. Parent changes
+  must reference an existing experiment and cannot create a lineage cycle.
 - `set_experiment_status`: apply a valid lifecycle transition.
 - `finalize_experiment`: write the report, promote evaluation KPIs, remove the
   plan, and apply `SUCCESS` or `FAIL` in one service operation.
