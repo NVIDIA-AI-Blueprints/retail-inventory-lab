@@ -7,8 +7,10 @@ from pathlib import Path
 
 import httpx
 import uvicorn
+from fastapi.routing import APIRoute
 from fastapi.testclient import TestClient
 from starlette.requests import Request
+from starlette.responses import StreamingResponse
 
 from eventbus_test_utils import wait_for_callbacks
 from inventory_agent.api.events import Stop
@@ -196,6 +198,14 @@ def test_embedded_uvicorn_does_not_capture_process_signals(monkeypatch) -> None:
 def test_api_streams_all_event_bus_events(tmp_path: Path, monkeypatch) -> None:
     """The SSE stream forwards arbitrary application events."""
     service, event_bus = _api_service(tmp_path, monkeypatch)
+
+    # Prevent code-server and similar proxies from compressing and buffering SSE chunks.
+    events_route = next(
+        route for route in service.app.routes if isinstance(route, APIRoute) and route.path == "/events"
+    )
+    events_response = asyncio.run(events_route.endpoint(Request({"type": "http", "method": "GET", "path": "/events"})))
+    assert isinstance(events_response, StreamingResponse)
+    assert events_response.headers["cache-control"] == "no-cache, no-transform"
 
     async def receive() -> dict[str, str]:
         await asyncio.Future()
