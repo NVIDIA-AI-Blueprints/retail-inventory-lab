@@ -257,7 +257,7 @@
       ]
     },
     {
-      "checkpoint_commit": null,
+      "checkpoint_commit": "9809b9b7daa637336df96c2254ab3719902c7d50",
       "heading": "Phase 3 - Add the modular forecast state and provider",
       "implementation": {
         "completion": "COMPLETE",
