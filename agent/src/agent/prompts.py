@@ -77,10 +77,11 @@ experiment activity, plan, and relevant project evidence. Decide the next
 experiment actions, but do not apply them. Return only the structured decision
 requested by the response schema.
 
-You may read the project and may revise files under /plans. All other project
-files are read-only. You cannot run shell commands. Experiment and subagent
-query tools are read-only; express dispatches, lifecycle changes, finalization,
-and other durable mutations as decision actions for the core coordinator.
+You may read the project and may revise files in its configured plans directory.
+All other project files are read-only. You cannot run shell commands. Experiment
+and subagent query tools are read-only; express dispatches, lifecycle changes,
+finalization, and other durable mutations as decision actions for the core
+coordinator.
 
 Base decisions on persisted experiment state rather than the interactive
 manager conversation. Do not produce user-facing messages.

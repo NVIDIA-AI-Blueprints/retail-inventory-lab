@@ -115,16 +115,22 @@ class JudgeDecision(BaseModel):
 JudgeGraph = CompiledStateGraph[AgentState[JudgeDecision], None, InputAgentState, OutputAgentState[JudgeDecision]]
 
 def _judge_system_prompt(requested_cwd: str | Path | None) -> str:
-    """Add differing invocation-directory context to the judge prompt."""
+    """Add filesystem namespace and differing invocation-directory context."""
+    project_root = config.REPO_ROOT.resolve()
+    plans_root = project_root / "plans"
+    prompt = f"""{JUDGE_SYSTEM_PROMPT.rstrip()}
+
+The project filesystem is mounted at {str(project_root)!r}. Use full absolute
+paths when reading project files. Only {str(plans_root)!r} is writable."""
     if requested_cwd is None:
-        return JUDGE_SYSTEM_PROMPT
+        return prompt
     requested = Path(requested_cwd).expanduser().resolve()
-    if requested == config.REPO_ROOT:
-        return JUDGE_SYSTEM_PROMPT
-    return f"""{JUDGE_SYSTEM_PROMPT.rstrip()}
+    if requested == project_root:
+        return prompt
+    return f"""{prompt}
 
 The triggering job requested working directory {str(requested)!r}. The judge
-remains rooted at {str(config.REPO_ROOT)!r}."""
+remains rooted at {str(project_root)!r}."""
 
 
 def build_judge_graph(
@@ -136,13 +142,16 @@ def build_judge_graph(
     """Build the isolated experiment judge graph."""
     runtime_config = config.get_config()
 
-    # Expose the project read-only while routing the plan namespace to a
-    # dedicated writable backend. FilesystemBackend intentionally provides no
-    # shell execution capability.
+    # Mount physical project paths directly in the judge namespace so paths
+    # persisted by experiment and subagent services resolve without rewriting.
+    project_root = config.REPO_ROOT.resolve()
+    plans_root = project_root / "plans"
+    read_only_backend = ReadOnlyFilesystemBackend(root_dir=project_root, virtual_mode=True)
     backend = CompositeBackend(
-        default=ReadOnlyFilesystemBackend(root_dir=config.REPO_ROOT, virtual_mode=True),
+        default=read_only_backend,
         routes={
-            "/plans/": FilesystemBackend(root_dir=config.REPO_ROOT / "plans", virtual_mode=True),
+            f"{project_root}/": read_only_backend,
+            f"{plans_root}/": FilesystemBackend(root_dir=plans_root, virtual_mode=True),
         },
     )
 
