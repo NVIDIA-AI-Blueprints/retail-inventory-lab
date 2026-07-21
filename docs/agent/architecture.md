@@ -21,28 +21,27 @@ flowchart LR
         CLI@{ shape: manual-input, label: "CLI" }
 
         subgraph Frontends["Frontends"]
-            Exec["One Shot<br>Prompts"]
+            OneShotPrompts["One Shot<br>Prompts"]
             TUI["TUI"]
-            ACP["ACP<br>Server"]
-            LangGraph["LangGraph<br>Agent Graph"]
+            ACPServer["ACP<br>Server"]
+            LangGraphAgentGraph["LangGraph<br>Agent Graph"]
         end
 
-        subgraph Core["Core Application"]
-            EventBus@{ shape: das, label: "Event Bus" }
+        feJunction@{ shape: junction }
 
+        subgraph CoreApplication["Core Application"]
             ManagerAgent(("Manager Agent"))
             JudgeAgent(("Judge Agent"))
-            WorkflowMiddleware["Experiment Workflow<br>Middleware"]
-            ExperimentQueryService["Experiment Query<br>Service"]
+            EventBus@{ shape: das, label: "Event Bus" }
+
+            queryService["Experiment Query<br>Service"]
+            tools["Experiment<br>Workflow Tools"]
 
             subgraph JudgeInboxService["Judge Inbox Service"]
                 JudgeInboxCoordinator["Judge Inbox<br>Coordinator"]
-                JudgeConcurrency["Experiment Lock<br>and Judge Semaphore"]
-                JudgeActivity["Active Judge<br>Tracker"]
+                ExperimentLockAndJudgeSemaphore["Experiment Lock<br> and Judge Semaphore"]
                 JudgeInboxRegistry[("Judge Inbox<br>Registry")]
             end
-
-            JudgeDecisionJunction@{ shape: junction }
 
             subgraph SubAgentServiceBoundary["Sub Agent Service"]
                 SubAgentService["Sub Agent<br>Service"]
@@ -63,42 +62,39 @@ flowchart LR
     end
 
     subgraph ExternalSubAgents["External Sub-Agents"]
-        Researchers@{ shape: procs, label: "Deep Researchers" }
-        Developers@{ shape: procs, label: "Coding Agents<br>- codex<br>- claude<br>- dcode<br>- cursor<br>- opencode<br>- ..." }
+        DeepResearchers@{ shape: procs, label: "Deep Researchers" }
+        CodingAgents@{ shape: procs, label: "Coding Agents<br>- codex<br>- claude<br>- dcode<br>- cursor<br>- opencode<br>- ..." }
     end
 
     %% Frontend entrypoints
-    CLI --> Exec & TUI
-    ACPClients --> CLI --> ACP
-    LangGraphServer --> LangGraph
-    Dashboard --> APIService --> ExperimentQueryService
+    CLI --> OneShotPrompts & TUI
+    ACPClients --> CLI --> ACPServer
+    LangGraphServer --> LangGraphAgentGraph
+    Dashboard --> APIService --> queryService
 
-    %% Manager and judge entrypoints
-    Exec --> ManagerAgent
-    TUI --> ACP --> ManagerAgent
-    LangGraph --> ManagerAgent
-    JudgeConcurrency --> JudgeAgent
-    ManagerAgent --> WorkflowMiddleware
-    JudgeAgent -. read only .-> WorkflowMiddleware
-    WorkflowMiddleware -- query --> ExperimentQueryService
-    WorkflowMiddleware -- actions --> ExperimentService & SubAgentService
-    ExperimentQueryService --> ExperimentService & SubAgentService & JudgeActivity
+    %% Serialized manager turns
+    OneShotPrompts --> feJunction --> ManagerAgent
+    TUI --> ACPServer --> feJunction
+    ExperimentLockAndJudgeSemaphore --> JudgeAgent
+    LangGraphAgentGraph --> feJunction
 
-    %% Durable service actions
+    JudgeAgent -.Read Only.-> tools
+
+    %% Agent tools and durable services
+    ManagerAgent --> tools --> ExperimentService & SubAgentService
+    tools --> queryService --> SubAgentService & JudgeInboxCoordinator & ExperimentService
     SubAgentService --> SubAgentRunner
     SubAgentService --> SubAgentRegistry
-    SubAgentRunner -.-> Researchers & Developers
+    SubAgentRunner -.-> DeepResearchers & CodingAgents
     ExperimentService --> ExperimentRegistry & SubAgentService
-    JudgeInboxCoordinator --> JudgeInboxRegistry & JudgeConcurrency
-    JudgeConcurrency --> JudgeActivity
-    JudgeInboxCoordinator -- apply decisions --> JudgeDecisionJunction
-    JudgeDecisionJunction --> ExperimentService & SubAgentService
+    JudgeInboxCoordinator --> JudgeInboxRegistry & ExperimentLockAndJudgeSemaphore
+    JudgeInboxCoordinator --Apply Decisions--> ExperimentService
 
     %% Event publication and subscription
-    SubAgentService -- publish JobEnd --> EventBus
     JudgeInboxCoordinator -. subscribe JobEnd .-> EventBus
     APIService -. subscribe events .-> EventBus
-    click Researchers href "https://build.nvidia.com/nvidia/aiq" "NVIDIA research backend"
+    SubAgentService -- publish JobEnd --> EventBus
+    click DeepResearchers href "https://build.nvidia.com/nvidia/aiq" "NVIDIA research backend"
 ```
 
 Status reflects repository implementation as of July 21, 2026.
