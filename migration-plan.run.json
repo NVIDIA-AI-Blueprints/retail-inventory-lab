@@ -310,7 +310,7 @@
       "write_surface_exceptions": []
     },
     {
-      "checkpoint_commit": null,
+      "checkpoint_commit": "44ab9231e1e85ec5ac257bedbbdfcb0f7761447c",
       "heading": "Phase 4 - Package the forecast-aware sS policy",
       "implementation": {
         "completion": "COMPLETE",
