@@ -1,6 +1,6 @@
 ---
 name: operate-inventory-agent
-description: Configure, inspect, troubleshoot, and operate the Inventory Agent harness. Use for questions about ~/.inventory-agent, config.yaml, .env, logs, user-versus-project state, project initialization, AGENTS.md and skill precedence, the inventory-agent CLI, sessions, ACP Pro installation or configuration, VS Code setup or port forwarding, dashboard access or health, or scheduling one-shot runs with external cron or systemd utilities.
+description: Configure, inspect, troubleshoot, and operate the Inventory Agent harness. Use for questions about ~/.inventory-agent, config.yaml, .env, logs, user-versus-project state, project initialization, AGENTS.md and skill precedence, the inventory-agent CLI, sessions, ACP Client installation or configuration, VS Code setup or port forwarding, dashboard access or health, or scheduling one-shot runs with external cron or systemd utilities.
 ---
 
 # Operate Inventory Agent

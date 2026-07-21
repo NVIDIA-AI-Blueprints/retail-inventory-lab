@@ -99,7 +99,7 @@ starts the assistant services, including the configured HTTP API. The API exists
 only for that process's lifetime. `edit`, `doctor`, `status`, `--help`, and
 `--version` do not start application services.
 
-## VS Code and ACP Pro
+## VS Code and ACP Client
 
 Use project initialization as the canonical repository and VS Code setup path:
 
@@ -137,18 +137,18 @@ untracked for the user to review. Do not run the suggested commands for the
 user; Git identity is their choice.
 
 There is no separate VS Code installation command. Project initialization adds
-the ACP Pro extension recommendation and configures **Inventory Agent** as the
-default ACP Pro agent using `inventory-agent acp`. Do not recreate or merge the
+the ACP Client extension recommendation and configures **Inventory Lab** as an
+ACP Client agent using `inventory-agent acp`. Do not recreate or merge the
 workspace JSON manually when `project init` is applicable.
 
-VS Code will recommend ACP Pro when the repository opens. If the recommendation
+VS Code will recommend ACP Client when the repository opens. If the recommendation
 is not shown, give the user the
-[ACP Pro Marketplace page](https://marketplace.visualstudio.com/items?itemName=duclvz.acp-pro)
+[ACP Client Marketplace page](https://marketplace.visualstudio.com/items?itemName=formulahendry.acp-client)
 and tell them to install it from the Extensions view. In SSH, Dev Container, or
-Codespaces windows, ensure ACP Pro and `inventory-agent` operate in the
+Codespaces windows, ensure ACP Client and `inventory-agent` operate in the
 same remote environment.
 
-If ACP Pro cannot resolve the executable, obtain its absolute path with
+If ACP Client cannot resolve the executable, obtain its absolute path with
 `command -v inventory-agent` in the environment where the extension host runs
 and use that path as `command` in `.vscode/settings.json`. Do not assume an
 integrated shell and the extension host have identical `PATH` values.
@@ -156,11 +156,11 @@ integrated shell and the extension host have identical `PATH` values.
 The assistant uses its default configuration and secret paths without an
 `env` block. For an explicitly selected nondefault installation, add only
 absolute, nonsecret path variables such as `AGENT_CONFIG`, `AGENT_ENV_FILE`, or
-`AGENT_ROOT` under the ACP Pro agent's `env`. Never copy secret values there.
+`AGENT_ROOT` under the ACP Client agent's `env`. Never copy secret values there.
 
-After saving settings, tell the user to run **ACP Pro: New Tab**, select
-**Inventory Agent**, and choose the intended repository root as the
-tab's working directory. ACP Pro launches `inventory-agent acp`; do not
+After saving settings, tell the user to run **ACP: Connect to Agent**, select
+**Inventory Lab**, and use the intended repository root as the working
+directory. ACP Client launches `inventory-agent acp`; do not
 tell the user to start a separate interactive assistant process first.
 
 ## Dashboard and Health
