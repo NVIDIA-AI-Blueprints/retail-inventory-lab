@@ -11,6 +11,7 @@ from typing import TYPE_CHECKING, Any, TypeAlias, cast
 from acp import run_agent
 from acp.schema import (
     AcpMcpServer,
+    AgentCapabilities,
     AgentMessageChunk,
     AudioContentBlock,
     ClientCapabilities,
@@ -26,12 +27,13 @@ from acp.schema import (
     ResourceContentBlock,
     SseMcpServer,
     TextContentBlock,
+    UserMessageChunk,
 )
 from deepagents_acp.server import AgentServerACP  # type: ignore[import-untyped]
 from langsmith import tracing_context
 
 from .. import package_version
-from ..agent import AgentGraph
+from ..agent import AgentGraph, CheckpointMessage
 from ..agent.prompts import INTERRUPTED_JOBS_PROMPT_TEMPLATE, subagent_finished_prompt
 from ..subagents.events import JobEnd
 from ..subagents.middleware import assistant_thread_context
@@ -44,6 +46,7 @@ if TYPE_CHECKING:
 
 AgentFactory: TypeAlias = Callable[["AgentSessionContext"], AgentGraph]
 InterruptedJobs: TypeAlias = Callable[[str], list[SubagentJob]]
+SessionHistory: TypeAlias = Callable[[str], Awaitable[list[CheckpointMessage]]]
 PromptContentBlock: TypeAlias = (
     TextContentBlock | ImageContentBlock | AudioContentBlock | ResourceContentBlock | EmbeddedResourceContentBlock
 )
@@ -59,9 +62,11 @@ class ThreadAgentServerACP(AgentServerACP):  # type: ignore[misc]
         agent: AgentGraph | AgentFactory,
         event_bus: EventBus,
         interrupted_jobs: InterruptedJobs | None = None,
+        session_history: SessionHistory | None = None,
     ) -> None:
         self._event_bus = event_bus
         self._interrupted_jobs = interrupted_jobs
+        self._session_history = session_history
         self._conn = cast("Client", None)
         self._pending_subagent_updates: dict[str, list[AgentMessageChunk]] = {}
         self._pending_subagent_follow_ups: dict[str, list[str]] = {}
@@ -91,13 +96,15 @@ class ThreadAgentServerACP(AgentServerACP):  # type: ignore[misc]
                 **kwargs,
             ),
         )
+        capabilities = (response.agent_capabilities or AgentCapabilities()).model_copy(update={"load_session": True})
         return response.model_copy(
             update={
+                "agent_capabilities": capabilities,
                 "agent_info": Implementation(
                     name="inventory-agent",
                     title="Inventory Agent",
                     version=package_version(),
-                )
+                ),
             }
         )
 
@@ -136,6 +143,7 @@ class ThreadAgentServerACP(AgentServerACP):  # type: ignore[misc]
             if generated_session_id in self._session_models:
                 self._session_models[session_id] = self._session_models.pop(generated_session_id)
 
+        await self._replay_session_history(session_id)
         await self._flush_pending_subagent_updates(session_id)
         await self._flush_pending_subagent_follow_ups(session_id)
         await self._schedule_interrupted_jobs_notice(session_id)
@@ -143,6 +151,27 @@ class ThreadAgentServerACP(AgentServerACP):  # type: ignore[misc]
             modes=new_session.modes,
             config_options=new_session.config_options,
         )
+
+    async def _replay_session_history(self, session_id: str) -> None:
+        """Replay persisted conversation messages while loading an ACP session."""
+        if self._conn is None or self._session_history is None:
+            return
+        for message in await self._session_history(session_id):
+            content = TextContentBlock(type="text", text=message.content)
+            update = (
+                UserMessageChunk(
+                    session_update="user_message_chunk",
+                    content=content,
+                    message_id=message.message_id,
+                )
+                if message.role == "user"
+                else AgentMessageChunk(
+                    session_update="agent_message_chunk",
+                    content=content,
+                    message_id=message.message_id,
+                )
+            )
+            await self._conn.session_update(session_id=session_id, update=update)
 
     async def prompt(
         self,
@@ -316,15 +345,28 @@ async def serve_acp(
     event_bus: EventBus,
     startup: Callable[[], Awaitable[None]] | None = None,
     interrupted_jobs: InterruptedJobs | None = None,
+    session_history: SessionHistory | None = None,
 ) -> None:
     """Run the Inventory Agent as an ACP server."""
     # pyright false positive: AgentServerACP is concrete at runtime.
-    server_kwargs = {"interrupted_jobs": interrupted_jobs} if interrupted_jobs is not None else {}
-    acp_server = ThreadAgentServerACP(  # pyright: ignore[reportAbstractUsage]
-        agent,
-        event_bus=event_bus,
-        **server_kwargs,
-    )
+    if session_history is not None:
+        acp_server = ThreadAgentServerACP(  # pyright: ignore[reportAbstractUsage]
+            agent,
+            event_bus=event_bus,
+            interrupted_jobs=interrupted_jobs,
+            session_history=session_history,
+        )
+    elif interrupted_jobs is not None:
+        acp_server = ThreadAgentServerACP(  # pyright: ignore[reportAbstractUsage]
+            agent,
+            event_bus=event_bus,
+            interrupted_jobs=interrupted_jobs,
+        )
+    else:
+        acp_server = ThreadAgentServerACP(  # pyright: ignore[reportAbstractUsage]
+            agent,
+            event_bus=event_bus,
+        )
     if startup is not None:
         await startup()
     _LOGGER.info("Starting ACP server.")

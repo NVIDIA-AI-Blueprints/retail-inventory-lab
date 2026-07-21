@@ -6,7 +6,7 @@ import asyncio
 from pathlib import Path
 
 import pytest
-from langchain_core.messages import HumanMessage
+from langchain_core.messages import AIMessage, HumanMessage, ToolMessage
 from langgraph.checkpoint.base import empty_checkpoint
 from langgraph.checkpoint.sqlite.aio import AsyncSqliteSaver
 
@@ -17,6 +17,7 @@ def test_message_role_supports_mapping_and_human_message() -> None:
     """The private role helper normalizes mappings and LangChain messages."""
     assert checkpointer._message_role({"role": "user"}) == "user"
     assert checkpointer._message_role(HumanMessage(content="hello")) == "user"
+    assert checkpointer._message_role(AIMessage(content="hello")) == "assistant"
     assert checkpointer._message_role({"role": 123}) == ""
 
 
@@ -72,6 +73,40 @@ def test_checkpoint_session_lifecycle(tmp_path: Path, monkeypatch: pytest.Monkey
             assert [session.thread_id for session in remaining] == ["newer"]
             await checkpointer.delete_checkpoint_session(saver, "newer")
             assert await checkpointer.checkpoint_sessions(saver) == []
+        finally:
+            await saver.conn.close()
+
+    asyncio.run(scenario())
+
+
+def test_checkpoint_messages_returns_ordered_conversation(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Checkpoint history includes user and assistant text while omitting tool messages."""
+    monkeypatch.setattr(checkpointer.config, "CHECKPOINTS_DB", tmp_path / "checkpoints.db")
+
+    async def scenario() -> None:
+        saver = await checkpointer.build_checkpointer()
+        try:
+            checkpoint = empty_checkpoint()
+            checkpoint["id"] = "00000000-0000-4000-8000-000000000001"
+            checkpoint["channel_values"] = {
+                "messages": [
+                    HumanMessage(content="hello", id="user-1"),
+                    AIMessage(content="hi there", id="assistant-1"),
+                    ToolMessage(content="internal result", tool_call_id="tool-1"),
+                ]
+            }
+            await saver.aput(
+                {"configurable": {"thread_id": "thread-1", "checkpoint_ns": ""}},
+                checkpoint,
+                {},
+                {},
+            )
+
+            assert await checkpointer.checkpoint_messages(saver, "thread-1") == [
+                checkpointer.CheckpointMessage(role="user", content="hello", message_id="user-1"),
+                checkpointer.CheckpointMessage(role="assistant", content="hi there", message_id="assistant-1"),
+            ]
+            assert await checkpointer.checkpoint_messages(saver, "missing") == []
         finally:
             await saver.conn.close()
 
