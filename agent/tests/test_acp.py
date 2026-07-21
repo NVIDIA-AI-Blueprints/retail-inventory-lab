@@ -27,6 +27,7 @@ class _FakeContext:
 class _FakeServer:
     agent: acp.AgentFactory
     event_bus: EventBus
+    session_history: acp.SessionHistory | None = None
 
 
 class _FakeConnection:
@@ -139,6 +140,7 @@ def test_thread_agent_server_initializes_with_agent_info(monkeypatch) -> None:
     assert response.agent_info.name == "inventory-agent"
     assert response.agent_info.title == "Inventory Agent"
     assert response.agent_info.version == "1.2.3"
+    assert response.agent_capabilities.load_session is True
 
 
 def test_thread_agent_server_logs_prompt_exception(
@@ -172,6 +174,37 @@ def test_thread_agent_server_loads_existing_session_id() -> None:
 
     assert response is not None
     assert server._session_cwds == {"thread-1": "/workspace"}
+
+
+def test_thread_agent_server_replays_existing_session_history() -> None:
+    """load_session replays persisted user and assistant messages to the client."""
+
+    async def session_history(thread_id: str) -> list[acp.CheckpointMessage]:
+        assert thread_id == "thread-1"
+        return [
+            acp.CheckpointMessage(role="user", content="hello", message_id="user-1"),
+            acp.CheckpointMessage(role="assistant", content="hi", message_id="assistant-1"),
+        ]
+
+    server = acp.ThreadAgentServerACP(
+        lambda _: object(),
+        event_bus=EventBus(),
+        session_history=session_history,
+    )
+    conn = _FakeConnection()
+    server._conn = conn
+
+    asyncio.run(server.load_session(cwd="/workspace", session_id="thread-1"))
+
+    assert [session_id for session_id, _ in conn.updates] == ["thread-1", "thread-1"]
+    first_update = conn.updates[0][1]
+    second_update = conn.updates[1][1]
+    assert first_update.session_update == "user_message_chunk"
+    assert first_update.content.text == "hello"
+    assert first_update.message_id == "user-1"
+    assert second_update.session_update == "agent_message_chunk"
+    assert second_update.content.text == "hi"
+    assert second_update.message_id == "assistant-1"
 
 
 def test_thread_agent_server_asks_manager_to_report_interrupted_jobs() -> None:
