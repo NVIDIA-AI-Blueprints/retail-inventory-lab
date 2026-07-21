@@ -34,11 +34,94 @@
   },
   "final_review": {
     "repair_commits": [],
-    "review_cycles": [],
-    "status": "pending",
-    "validated_commit": null,
-    "validation": [],
-    "verdict": null
+    "review_cycles": [
+      {
+        "base": "d434b692dbac341b163612410339c56692b32112",
+        "cycle": 1,
+        "head": "67145ed03982537a6a756269d304bb4d82947eab",
+        "verdict": "CLEAR"
+      }
+    ],
+    "status": "complete",
+    "validated_commit": "67145ed03982537a6a756269d304bb4d82947eab",
+    "validation": [
+      {
+        "command": "test ! -e inventory-lab/src/config/lead_time_forecast.py",
+        "exit_code": 0,
+        "result": "Deleted file is absent."
+      },
+      {
+        "command": "test ! -e inventory-lab/src/sim/lead_time_forecast.py",
+        "exit_code": 0,
+        "result": "Deleted file is absent."
+      },
+      {
+        "command": "test ! -e inventory-lab/src/evaluation/forecast.py",
+        "exit_code": 0,
+        "result": "Deleted file is absent."
+      },
+      {
+        "command": "test ! -e inventory-lab/tests/unit/test_lead_time_forecast.py",
+        "exit_code": 0,
+        "result": "Deleted file is absent."
+      },
+      {
+        "command": "test ! -e inventory-lab/tests/unit/test_forecast_evaluation_api.py",
+        "exit_code": 0,
+        "result": "Deleted file is absent."
+      },
+      {
+        "command": "test ! -e inventory-lab/tests/regression/test_static_forecast_evaluation.py",
+        "exit_code": 0,
+        "result": "Deleted file is absent."
+      },
+      {
+        "command": "! rg -n \"run_forecast_ss_evaluation|StaticMeanLeadTimeForecastConfig|StaticMeanLeadTimeForecaster|LeadTimeEchelon|ECHELON_KEYS|bias_fractions|echelon_indices_e|ECHELON_(SUPPLIER_WAREHOUSE|WAREHOUSE_DC|DC_RETAILER)|inventory_lab\\.(evaluation\\.forecast|config\\.lead_time_forecast|sim\\.lead_time_forecast)\" README.md inventory-lab agent docs skills workspace --glob '*.{py,md,yaml,yml,json,jsonl,toml}'",
+        "exit_code": 0,
+        "result": "No deleted symbols or module paths remain outside plans."
+      },
+      {
+        "command": "! rg -n \"getattr\\(policy, [\\\"']active_action_mask[\\\"']\" inventory-lab/src/evaluation/monte_carlo.py",
+        "exit_code": 0,
+        "result": "No implicit policy action-mask introspection remains."
+      },
+      {
+        "command": "! rg -n \"\\b(_EnvComponents|_load_env_components)\\b\" inventory-lab/src inventory-lab/tests",
+        "exit_code": 0,
+        "result": "No former private component-loader names remain."
+      },
+      {
+        "command": "rg -n -F \"#subdirectory=inventory-lab\" README.md inventory-lab/AGENTS.md",
+        "exit_code": 0,
+        "result": "Four expected VCS subdirectory install lines found."
+      },
+      {
+        "command": "uv run --directory inventory-lab python -m ruff check src tests examples scripts",
+        "exit_code": 0,
+        "result": "All checks passed."
+      },
+      {
+        "command": "uv run --directory inventory-lab python scripts/run_mypy.py",
+        "exit_code": 0,
+        "result": "Success: no issues found in 51 source files."
+      },
+      {
+        "command": "uv run --directory inventory-lab python -m pytest tests/unit/test_config.py tests/unit/test_env_factory.py tests/unit/test_lead_time.py tests/unit/test_forecast_monte_carlo_api.py tests/unit/test_forecast_ss_policy.py tests/unit/test_rollout_forecast.py tests/unit/test_rollout_randomness.py tests/unit/test_sim_state.py tests/regression/test_forecast_monte_carlo_pairing.py tests/regression/test_installed_agent_orchestration.py -q -p no:cacheprovider",
+        "exit_code": 0,
+        "result": "282 passed and 2 skipped in 9.38 seconds."
+      },
+      {
+        "command": "uv run --directory inventory-lab python -m pytest -m \"not gpu and not slow\" -q -p no:cacheprovider",
+        "exit_code": 0,
+        "result": "831 passed, 25 skipped, and 14 deselected in 33.95 seconds; four dependency deprecation warnings."
+      },
+      {
+        "command": "git diff --check",
+        "exit_code": 0,
+        "result": "No whitespace errors."
+      }
+    ],
+    "verdict": "CLEAR"
   },
   "phases": [
     {
