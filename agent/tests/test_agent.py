@@ -62,8 +62,8 @@ def test_build_agent_graph_wires_deep_agent(monkeypatch: pytest.MonkeyPatch) -> 
     assert model_retry_middleware.jitter == runtime_config.agent.model_retry.jitter
     tool_limit_middleware = captured["middleware"][3]
     assert isinstance(tool_limit_middleware, ToolCallLimitMiddleware)
-    assert tool_limit_middleware.thread_limit == runtime_config.agent.tool_call_limit.thread
-    assert tool_limit_middleware.run_limit == runtime_config.agent.tool_call_limit.run
+    assert tool_limit_middleware.thread_limit is None
+    assert tool_limit_middleware.run_limit == runtime_config.agent.tool_call_limit
     assert captured["subagents"] == []
     assert captured["name"] == "inventory_agent"
     assert "Inventory Agent manager" in captured["system_prompt"]

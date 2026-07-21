@@ -285,8 +285,7 @@ def test_assistant_config_defaults_tool_call_limit() -> None:
     """AgentConfig defaults manager middleware settings."""
     config = AgentConfig()
 
-    assert config.tool_call_limit.run == 100
-    assert config.tool_call_limit.thread == 100
+    assert config.tool_call_limit == 100
     assert config.model_retry.max_retries == 2
     assert config.model_retry.on_failure == "continue"
     assert config.model_retry.backoff_factor == 2.0
@@ -296,6 +295,12 @@ def test_assistant_config_defaults_tool_call_limit() -> None:
     assert config.summarization.model is None
     assert config.summarization.trigger_tokens == 750_000
     assert config.summarization.keep_messages == 15
+
+
+def test_agent_config_rejects_thread_tool_call_limits() -> None:
+    """AgentConfig accepts only a per-run tool-call limit."""
+    with pytest.raises(ValidationError, match="tool_call_limit"):
+        AgentConfig.model_validate({"tool_call_limit": {"run": 100, "thread": 100}})
 
 
 def test_summarization_config_accepts_model_override() -> None:

@@ -124,8 +124,7 @@ def build_agent_graph(
             jitter=runtime_config.agent.model_retry.jitter,
         ),
         ToolCallLimitMiddleware(
-            thread_limit=runtime_config.agent.tool_call_limit.thread,
-            run_limit=runtime_config.agent.tool_call_limit.run,
+            run_limit=runtime_config.agent.tool_call_limit,
         ),
     ]
     if experiment_service is not None:
