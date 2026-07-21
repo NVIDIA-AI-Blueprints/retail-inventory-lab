@@ -7,9 +7,12 @@ from dataclasses import dataclass
 from typing import Literal
 
 import aiosqlite
+from langchain_core.runnables import RunnableConfig
 from langgraph.checkpoint.sqlite.aio import AsyncSqliteSaver
 
 from .. import config
+
+_CHECKPOINT_HISTORY_BATCH_SIZE = 50
 
 
 @dataclass(frozen=True)
@@ -87,19 +90,66 @@ async def delete_checkpoint_session(checkpointer: AsyncSqliteSaver, thread_id: s
 
 
 async def checkpoint_messages(checkpointer: AsyncSqliteSaver, thread_id: str) -> list[CheckpointMessage]:
-    """Return the latest persisted user and assistant messages for a thread."""
-    checkpoint_tuple = await checkpointer.aget_tuple(
-        {"configurable": {"thread_id": thread_id, "checkpoint_ns": ""}},
-    )
-    if checkpoint_tuple is None:
-        return []
+    """Reconstruct persisted user and assistant messages for a thread."""
+    thread_config: RunnableConfig = {"configurable": {"thread_id": thread_id, "checkpoint_ns": ""}}
+    before: RunnableConfig | None = None
+    persisted_messages: list[object] | None = None
+    pending_starts: list[list[object]] = []
 
-    messages = _checkpoint_message_values(checkpoint_tuple.checkpoint)
+    # Scan newest-first until finding the latest complete messages snapshot.
+    while persisted_messages is None:
+        checkpoint_count = 0
+        last_config: RunnableConfig | None = None
+        async for checkpoint_tuple in checkpointer.alist(
+            thread_config,
+            before=before,
+            limit=_CHECKPOINT_HISTORY_BATCH_SIZE,
+        ):
+            checkpoint_count += 1
+            last_config = checkpoint_tuple.config
+            if persisted_messages is not None:
+                continue
+
+            checkpoint = checkpoint_tuple.checkpoint
+            if not isinstance(checkpoint, Mapping):
+                continue
+            channel_values = checkpoint.get("channel_values")
+            if not isinstance(channel_values, Mapping):
+                continue
+
+            # The messages channel is authoritative even when it was cleared.
+            if "messages" in channel_values:
+                persisted_messages = _message_list(channel_values.get("messages"))
+                continue
+
+            # Preserve prompts newer than the latest messages snapshot.
+            start_values = channel_values.get("__start__")
+            if isinstance(start_values, Mapping):
+                start_messages = _message_list(start_values.get("messages"))
+                if start_messages:
+                    pending_starts.append(start_messages)
+
+        if checkpoint_count < _CHECKPOINT_HISTORY_BATCH_SIZE or last_config is None:
+            break
+        before = last_config
+
+    # Append pending prompts in chronological order without duplicating IDs.
+    messages = list(persisted_messages or [])
+    message_ids = {_message_id(message) for message in messages if _message_id(message) is not None}
+    for start_messages in reversed(pending_starts):
+        for message in start_messages:
+            message_id = _message_id(message)
+            if message_id is not None and message_id in message_ids:
+                continue
+            messages.append(message)
+            if message_id is not None:
+                message_ids.add(message_id)
+
     history: list[CheckpointMessage] = []
     for message in messages:
         role = _message_role(message)
         content = _message_text(message)
-        if role == "" or not content:
+        if role == "" or not content.strip():
             continue
         history.append(
             CheckpointMessage(
@@ -184,24 +234,12 @@ def _message_role(message: object) -> Literal["user", "assistant", ""]:
     return ""
 
 
-def _checkpoint_message_values(checkpoint: object) -> list[object]:
-    """Return conversation messages from a checkpoint's channel values."""
-    if not isinstance(checkpoint, Mapping):
-        return []
-    channel_values = checkpoint.get("channel_values")
-    if not isinstance(channel_values, Mapping):
-        return []
-
-    messages = channel_values.get("messages")
-    if isinstance(messages, list):
-        return messages
-
-    # Initial checkpoints store the first request under the start channel.
-    start_values = channel_values.get("__start__")
-    if not isinstance(start_values, Mapping):
-        return []
-    start_messages = start_values.get("messages")
-    return start_messages if isinstance(start_messages, list) else []
+def _message_list(value: object) -> list[object]:
+    """Unwrap a LangGraph delta snapshot into its message list."""
+    snapshot_value = getattr(value, "value", None)
+    if isinstance(snapshot_value, list):
+        return snapshot_value
+    return value if isinstance(value, list) else []
 
 
 def _message_id(message: object) -> str | None:
