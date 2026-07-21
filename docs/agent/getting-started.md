@@ -223,6 +223,8 @@ repository. See the [acpx guide](acpx.md) for the checked-in acpx configuration
 and the distinction between ACP client sessions and assistant conversations.
 Clients that load a persisted assistant session receive its user and assistant
 message history before the session is ready for another prompt.
+Clients that support ACP session listing can discover persisted conversations
+from the current repository's project database.
 
 For source development in VS Code, install the workspace and launch the module
 from the integrated terminal:

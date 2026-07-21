@@ -27,7 +27,10 @@ class _FakeContext:
 class _FakeServer:
     agent: acp.AgentFactory
     event_bus: EventBus
+    interrupted_jobs: acp.InterruptedJobs | None = None
     session_history: acp.SessionHistory | None = None
+    session_lister: acp.SessionLister | None = None
+    session_cwd: str | None = None
 
 
 class _FakeConnection:
@@ -106,6 +109,10 @@ def test_serve_acp_runs_startup_after_server_creation(monkeypatch) -> None:
     class FakeServer:
         agent: acp.AgentFactory
         event_bus: EventBus
+        interrupted_jobs: acp.InterruptedJobs | None = None
+        session_history: acp.SessionHistory | None = None
+        session_lister: acp.SessionLister | None = None
+        session_cwd: str | None = None
 
         def __post_init__(self) -> None:
             calls.append("server")
@@ -133,7 +140,15 @@ def test_thread_agent_server_initializes_with_agent_info(monkeypatch) -> None:
     monkeypatch.setattr(acp.AgentServerACP, "initialize", fake_initialize)
     monkeypatch.setattr(acp, "package_version", lambda: "1.2.3")
 
-    server = acp.ThreadAgentServerACP(lambda _: object(), event_bus=EventBus())
+    async def session_lister() -> list[acp.CheckpointSession]:
+        return []
+
+    server = acp.ThreadAgentServerACP(
+        lambda _: object(),
+        event_bus=EventBus(),
+        session_lister=session_lister,
+        session_cwd="/workspace",
+    )
     response = asyncio.run(server.initialize(protocol_version=1))
 
     assert response.agent_info is not None
@@ -141,6 +156,8 @@ def test_thread_agent_server_initializes_with_agent_info(monkeypatch) -> None:
     assert response.agent_info.title == "Inventory Agent"
     assert response.agent_info.version == "1.2.3"
     assert response.agent_capabilities.load_session is True
+    assert response.agent_capabilities.session_capabilities is not None
+    assert response.agent_capabilities.session_capabilities.list is not None
 
 
 def test_thread_agent_server_logs_prompt_exception(
@@ -205,6 +222,50 @@ def test_thread_agent_server_replays_existing_session_history() -> None:
     assert second_update.session_update == "agent_message_chunk"
     assert second_update.content.text == "hi"
     assert second_update.message_id == "assistant-1"
+
+
+def test_thread_agent_server_lists_project_sessions() -> None:
+    """list_sessions exposes persisted project threads as ACP sessions."""
+
+    async def session_lister() -> list[acp.CheckpointSession]:
+        return [
+            acp.CheckpointSession("thread-1", 3, "checkpoint-3", "first request"),
+            acp.CheckpointSession("thread-2", 1, "checkpoint-1", ""),
+        ]
+
+    server = acp.ThreadAgentServerACP(
+        lambda _: object(),
+        event_bus=EventBus(),
+        session_lister=session_lister,
+        session_cwd="/workspace/project",
+    )
+
+    response = asyncio.run(server.list_sessions(cwd="/workspace/project"))
+
+    assert [session.session_id for session in response.sessions] == ["thread-1", "thread-2"]
+    assert response.sessions[0].cwd == "/workspace/project"
+    assert response.sessions[0].title == "first request"
+    assert response.sessions[0].field_meta == {"checkpointCount": 3}
+    assert response.sessions[1].title is None
+    assert response.next_cursor is None
+
+
+def test_thread_agent_server_filters_sessions_by_project_cwd() -> None:
+    """list_sessions does not expose sessions from another project database."""
+
+    async def session_lister() -> list[acp.CheckpointSession]:
+        raise AssertionError("mismatched project should not query sessions")
+
+    server = acp.ThreadAgentServerACP(
+        lambda _: object(),
+        event_bus=EventBus(),
+        session_lister=session_lister,
+        session_cwd="/workspace/project",
+    )
+
+    response = asyncio.run(server.list_sessions(cwd="/workspace/other"))
+
+    assert response.sessions == []
 
 
 def test_thread_agent_server_asks_manager_to_report_interrupted_jobs() -> None:

@@ -6,6 +6,7 @@ import asyncio
 import json
 import logging
 from collections.abc import Awaitable, Callable
+from pathlib import Path
 from typing import TYPE_CHECKING, Any, TypeAlias, cast
 
 from acp import run_agent
@@ -20,11 +21,15 @@ from acp.schema import (
     ImageContentBlock,
     Implementation,
     InitializeResponse,
+    ListSessionsResponse,
     LoadSessionResponse,
     McpServerStdio,
     NewSessionResponse,
     PromptResponse,
     ResourceContentBlock,
+    SessionCapabilities,
+    SessionInfo,
+    SessionListCapabilities,
     SseMcpServer,
     TextContentBlock,
     UserMessageChunk,
@@ -33,7 +38,7 @@ from deepagents_acp.server import AgentServerACP  # type: ignore[import-untyped]
 from langsmith import tracing_context
 
 from .. import package_version
-from ..agent import AgentGraph, CheckpointMessage
+from ..agent import AgentGraph, CheckpointMessage, CheckpointSession
 from ..agent.prompts import INTERRUPTED_JOBS_PROMPT_TEMPLATE, subagent_finished_prompt
 from ..subagents.events import JobEnd
 from ..subagents.middleware import assistant_thread_context
@@ -47,6 +52,7 @@ if TYPE_CHECKING:
 AgentFactory: TypeAlias = Callable[["AgentSessionContext"], AgentGraph]
 InterruptedJobs: TypeAlias = Callable[[str], list[SubagentJob]]
 SessionHistory: TypeAlias = Callable[[str], Awaitable[list[CheckpointMessage]]]
+SessionLister: TypeAlias = Callable[[], Awaitable[list[CheckpointSession]]]
 PromptContentBlock: TypeAlias = (
     TextContentBlock | ImageContentBlock | AudioContentBlock | ResourceContentBlock | EmbeddedResourceContentBlock
 )
@@ -63,10 +69,14 @@ class ThreadAgentServerACP(AgentServerACP):  # type: ignore[misc]
         event_bus: EventBus,
         interrupted_jobs: InterruptedJobs | None = None,
         session_history: SessionHistory | None = None,
+        session_lister: SessionLister | None = None,
+        session_cwd: str | None = None,
     ) -> None:
         self._event_bus = event_bus
         self._interrupted_jobs = interrupted_jobs
         self._session_history = session_history
+        self._session_lister = session_lister
+        self._session_cwd = str(Path(session_cwd).resolve()) if session_cwd is not None else None
         self._conn = cast("Client", None)
         self._pending_subagent_updates: dict[str, list[AgentMessageChunk]] = {}
         self._pending_subagent_follow_ups: dict[str, list[str]] = {}
@@ -97,6 +107,11 @@ class ThreadAgentServerACP(AgentServerACP):  # type: ignore[misc]
             ),
         )
         capabilities = (response.agent_capabilities or AgentCapabilities()).model_copy(update={"load_session": True})
+        if self._session_lister is not None and self._session_cwd is not None:
+            session_capabilities = (capabilities.session_capabilities or SessionCapabilities()).model_copy(
+                update={"list": SessionListCapabilities()},
+            )
+            capabilities = capabilities.model_copy(update={"session_capabilities": session_capabilities})
         return response.model_copy(
             update={
                 "agent_capabilities": capabilities,
@@ -106,6 +121,32 @@ class ThreadAgentServerACP(AgentServerACP):  # type: ignore[misc]
                     version=package_version(),
                 ),
             }
+        )
+
+    async def list_sessions(
+        self,
+        cwd: str | None = None,
+        cursor: str | None = None,
+        **kwargs: Any,
+    ) -> ListSessionsResponse:
+        """List persisted LangGraph threads for the current project."""
+        del cursor, kwargs
+        if self._session_lister is None or self._session_cwd is None:
+            return ListSessionsResponse(sessions=[])
+        if cwd is not None and str(Path(cwd).resolve()) != self._session_cwd:
+            return ListSessionsResponse(sessions=[])
+
+        sessions = await self._session_lister()
+        return ListSessionsResponse(
+            sessions=[
+                SessionInfo(
+                    session_id=session.thread_id,
+                    cwd=self._session_cwd,
+                    title=session.first_request or None,
+                    field_meta={"checkpointCount": session.checkpoint_count},
+                )
+                for session in sessions
+            ]
         )
 
     async def new_session(
@@ -346,27 +387,19 @@ async def serve_acp(
     startup: Callable[[], Awaitable[None]] | None = None,
     interrupted_jobs: InterruptedJobs | None = None,
     session_history: SessionHistory | None = None,
+    session_lister: SessionLister | None = None,
+    session_cwd: str | None = None,
 ) -> None:
     """Run the Inventory Agent as an ACP server."""
     # pyright false positive: AgentServerACP is concrete at runtime.
-    if session_history is not None:
-        acp_server = ThreadAgentServerACP(  # pyright: ignore[reportAbstractUsage]
-            agent,
-            event_bus=event_bus,
-            interrupted_jobs=interrupted_jobs,
-            session_history=session_history,
-        )
-    elif interrupted_jobs is not None:
-        acp_server = ThreadAgentServerACP(  # pyright: ignore[reportAbstractUsage]
-            agent,
-            event_bus=event_bus,
-            interrupted_jobs=interrupted_jobs,
-        )
-    else:
-        acp_server = ThreadAgentServerACP(  # pyright: ignore[reportAbstractUsage]
-            agent,
-            event_bus=event_bus,
-        )
+    acp_server = ThreadAgentServerACP(  # pyright: ignore[reportAbstractUsage]
+        agent,
+        event_bus=event_bus,
+        interrupted_jobs=interrupted_jobs,
+        session_history=session_history,
+        session_lister=session_lister,
+        session_cwd=session_cwd,
+    )
     if startup is not None:
         await startup()
     _LOGGER.info("Starting ACP server.")
