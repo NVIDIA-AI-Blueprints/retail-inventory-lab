@@ -94,7 +94,8 @@ def test_api_serves_dashboard_experiment_queries_and_checks(tmp_path: Path, monk
         assert dashboard.status_code == 200
         assert "Inventory Lab Experiments" in dashboard.text
         assert "kanban-board" in dashboard.text
-        assert 'href="/cost-evolution"' in dashboard.text
+        assert 'href="./cost-evolution"' in dashboard.text
+        assert 'src="./dashboard.js"' in dashboard.text
         assert "@tailwindcss/browser@4" in dashboard.text
         assert "@awesome.me/webawesome@3.2.1" in dashboard.text
         assert "cytoscape@3.34.0" in dashboard.text
@@ -103,8 +104,10 @@ def test_api_serves_dashboard_experiment_queries_and_checks(tmp_path: Path, monk
         assert all("Inventory Lab Experiments" in page.text for page in dashboard_pages)
         dashboard_script = client.get("/dashboard.js")
         assert dashboard_script.status_code == 200
-        assert "/api/experiment-statuses" in dashboard_script.text
-        assert 'new EventSource("/events")' in dashboard_script.text
+        assert 'new URL(".", import.meta.url)' in dashboard_script.text
+        assert 'appUrl("api/experiment-statuses")' in dashboard_script.text
+        assert 'new EventSource(appUrl("events"))' in dashboard_script.text
+        assert 'fetchJson("/api/' not in dashboard_script.text
         assert "renderLeaderboard" in dashboard_script.text
         assert "activity-led--active" in dashboard_script.text
         assert "No active subagents" in dashboard_script.text

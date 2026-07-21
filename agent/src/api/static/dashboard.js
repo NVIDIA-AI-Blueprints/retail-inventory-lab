@@ -6,6 +6,8 @@ const TONE_CLASSES = {
   danger: "bg-red-50 text-red-700 dark:bg-red-500/15 dark:text-red-300",
 };
 
+const APP_BASE_URL = new URL(".", import.meta.url);
+
 const TONE_COLORS = {
   neutral: "#64748b",
   info: "#2563eb",
@@ -701,7 +703,7 @@ async function showExperimentDetail(experimentId) {
   detailDrawer.label = "Experiment details";
   detailDrawer.open = true;
   try {
-    const activity = await fetchJson(`/api/experiments/${encodeURIComponent(experimentId)}`);
+    const activity = await fetchJson(appUrl(`api/experiments/${encodeURIComponent(experimentId)}`));
     state.selectedActivity = activity;
     const experiment = activity.experiment;
     const status = state.statuses.find((item) => item.status === experiment.status);
@@ -747,8 +749,8 @@ async function refresh() {
   error.classList.add("hidden");
   try {
     const [statuses, experiments] = await Promise.all([
-      fetchJson("/api/experiment-statuses"),
-      fetchJson("/api/experiments"),
+      fetchJson(appUrl("api/experiment-statuses")),
+      fetchJson(appUrl("api/experiments")),
     ]);
     state.statuses = statuses;
     state.experiments = experiments;
@@ -772,7 +774,7 @@ function scheduleRefresh() {
 }
 
 function connectEventStream() {
-  const eventSource = new EventSource("/events");
+  const eventSource = new EventSource(appUrl("events"));
   eventSource.onopen = () => {
     connectionDot.className = "h-2 w-2 rounded-full bg-nvidia";
     connectionLabel.textContent = "Live";
@@ -784,6 +786,17 @@ function connectEventStream() {
   for (const eventName of REFRESH_EVENTS) {
     eventSource.addEventListener(eventName, scheduleRefresh);
   }
+}
+
+function appUrl(path = "") {
+  return new URL(path, APP_BASE_URL);
+}
+
+function currentRoutePath() {
+  const currentPath = window.location.pathname;
+  if (!currentPath.startsWith(APP_BASE_URL.pathname)) return "/";
+  const relativePath = currentPath.slice(APP_BASE_URL.pathname.length).replace(/\/$/, "");
+  return relativePath ? `/${relativePath}` : "/";
 }
 
 function selectView(view) {
@@ -856,8 +869,10 @@ window.addEventListener("resize", () => {
   }, 120);
 });
 
-const routePath = window.location.pathname.replace(/\/$/, "") || "/";
-selectView(ROUTE_VIEWS[routePath] ?? "kanban");
+for (const link of document.querySelectorAll("[data-route]")) {
+  link.href = appUrl(link.dataset.route).href;
+}
+selectView(ROUTE_VIEWS[currentRoutePath()] ?? "kanban");
 applyTheme(systemTheme.matches);
 refresh();
 connectEventStream();

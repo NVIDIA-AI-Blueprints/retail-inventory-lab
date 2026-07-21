@@ -182,7 +182,8 @@ The default address is:
 The assistant must be running. In a remote VS Code workspace, open the
 **Ports** view and forward the configured remote port if VS Code does not do so
 automatically. Then choose **Open in Browser** or **Open in Preview** and use the
-forwarded address. Keep the forwarded port private.
+forwarded address. Keep the forwarded port private. The Dashboard supports
+forwarded subpaths such as code-server's `/proxy/8080/` URL.
 
 Inspect a running service without starting another one:
 
