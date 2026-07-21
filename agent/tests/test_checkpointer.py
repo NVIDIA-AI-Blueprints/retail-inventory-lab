@@ -137,6 +137,54 @@ def test_checkpoint_messages_returns_ordered_conversation(tmp_path: Path, monkey
     asyncio.run(scenario())
 
 
+def test_checkpoint_messages_replays_pending_message_writes(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Checkpoint history reconstructs complete turns stored only as pending writes."""
+    monkeypatch.setattr(checkpointer.config, "CHECKPOINTS_DB", tmp_path / "checkpoints.db")
+
+    async def scenario() -> None:
+        saver = await checkpointer.build_checkpointer()
+        try:
+            conversation = [
+                HumanMessage(content="can you move it back to draft now?", id="user-1"),
+                AIMessage(content="The experiment is back in DRAFT.", id="assistant-1"),
+                HumanMessage(content="what is the status now?", id="user-2"),
+                AIMessage(content="The experiment remains in DRAFT.", id="assistant-2"),
+            ]
+            for index, message in enumerate(conversation, start=1):
+                checkpoint = empty_checkpoint()
+                checkpoint["id"] = f"00000000-0000-4000-8000-{index:012d}"
+                saved_config = await saver.aput(
+                    {"configurable": {"thread_id": "thread-1", "checkpoint_ns": ""}},
+                    checkpoint,
+                    {},
+                    {},
+                )
+                await saver.aput_writes(saved_config, [("messages", [message])], task_id=f"task-{index}")
+
+            assert await checkpointer.checkpoint_messages(saver, "thread-1") == [
+                checkpointer.CheckpointMessage(
+                    role="user",
+                    content="can you move it back to draft now?",
+                    message_id="user-1",
+                ),
+                checkpointer.CheckpointMessage(
+                    role="assistant",
+                    content="The experiment is back in DRAFT.",
+                    message_id="assistant-1",
+                ),
+                checkpointer.CheckpointMessage(role="user", content="what is the status now?", message_id="user-2"),
+                checkpointer.CheckpointMessage(
+                    role="assistant",
+                    content="The experiment remains in DRAFT.",
+                    message_id="assistant-2",
+                ),
+            ]
+        finally:
+            await saver.conn.close()
+
+    asyncio.run(scenario())
+
+
 def test_checkpointer_closes_connection(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     """The SQLite saver exposes its connection for explicit closure."""
     monkeypatch.setattr(checkpointer.config, "CHECKPOINTS_DB", tmp_path / "checkpoints.db")
