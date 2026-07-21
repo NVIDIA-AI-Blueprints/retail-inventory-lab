@@ -33,12 +33,71 @@
     "validation_base": null
   },
   "final_review": {
-    "repair_commits": [],
-    "review_cycles": [],
-    "status": "pending",
-    "validated_commit": null,
-    "validation": [],
-    "verdict": null
+    "repair_commits": [
+      "2ea81b5d7c8ed02f0be623110ccea4bbc08d49ed",
+      "8f8b0a6212ee638118d8017b2a025b83f78e760d"
+    ],
+    "review_cycles": [
+      {
+        "cycle": 1,
+        "findings": [
+          "R001: binary32 validation narrowed legacy lead-time config precision before L_max projection"
+        ],
+        "repair_verdict": "REPAIRED",
+        "review_verdict": "FINDINGS"
+      },
+      {
+        "cycle": 2,
+        "findings": [],
+        "repair_verdict": null,
+        "review_verdict": "CLEAR"
+      }
+    ],
+    "status": "complete",
+    "validated_commit": "8f8b0a6212ee638118d8017b2a025b83f78e760d",
+    "validation": [
+      {
+        "command": "PYTHONDONTWRITEBYTECODE=1 uv run --directory inventory-lab python -m pytest -m \"not gpu and not slow\" -q -p no:cacheprovider",
+        "exit_code": 0,
+        "result": "811 passed, 41 skipped, 14 deselected in 14.19s"
+      },
+      {
+        "command": "PYTHONDONTWRITEBYTECODE=1 uv run --directory inventory-lab python -m ruff check src tests examples scripts",
+        "exit_code": 0,
+        "result": "All checks passed"
+      },
+      {
+        "command": "PYTHONDONTWRITEBYTECODE=1 uv run --directory inventory-lab python scripts/run_mypy.py",
+        "exit_code": 0,
+        "result": "Success: no issues found in 54 source files"
+      },
+      {
+        "command": "PYTHONDONTWRITEBYTECODE=1 uv run --directory inventory-lab python -c \"from inventory_lab.config.lead_time_forecast import StaticMeanLeadTimeForecastConfig; from inventory_lab.evaluation import run_forecast_ss_evaluation; from inventory_lab.policies import ForecastSSPolicy; from inventory_lab.sim import LeadTimeForecaster, StaticMeanLeadTimeForecaster; assert all((StaticMeanLeadTimeForecastConfig, run_forecast_ss_evaluation, ForecastSSPolicy, LeadTimeForecaster, StaticMeanLeadTimeForecaster))\"",
+        "exit_code": 0,
+        "result": "Public import gate passed"
+      },
+      {
+        "command": "! rg -n \"ForecastSourceMode|error_scale|bias_days|forecast_noise|standard_normal|construct\\(actual|source.*actual|oracle|perfect|noisy\" inventory-lab/src/config/lead_time_forecast.py inventory-lab/src/sim/forecast.py inventory-lab/src/sim/lead_time_forecast.py inventory-lab/src/evaluation/forecast.py inventory-lab/src/policies/forecast_ss.py",
+        "exit_code": 0,
+        "result": "No prohibited forecast APIs or modes found"
+      },
+      {
+        "command": "git diff --exit-code ff22ada559bff09aa6d0461ad5b2ce0a04ab6e20 -- agent",
+        "exit_code": 0,
+        "result": "No agent project changes"
+      },
+      {
+        "command": "uv build --package inventory-lab",
+        "exit_code": 0,
+        "result": "Built final source distribution and wheel from 8f8b0a6212ee638118d8017b2a025b83f78e760d"
+      },
+      {
+        "command": "PYTHONDONTWRITEBYTECODE=1 uv run --directory inventory-lab python -c \"from pathlib import Path; import zipfile; wheels=list(Path('../dist').glob('inventory_lab-*.whl')); assert len(wheels)==1, wheels; names=set(zipfile.ZipFile(wheels[0]).namelist()); required={'inventory_lab/policies/__init__.py','inventory_lab/policies/forecast_ss.py','inventory_lab/sim/forecast.py','inventory_lab/sim/lead_time_forecast.py','inventory_lab/evaluation/forecast.py'}; assert required <= names, sorted(required-names)\"",
+        "exit_code": 0,
+        "result": "Final repaired wheel manifest inspection passed"
+      }
+    ],
+    "verdict": "CLEAR"
   },
   "phases": [
     {
