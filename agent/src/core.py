@@ -12,7 +12,6 @@ from typing import TYPE_CHECKING
 from . import config
 from .agent import (
     AgentGraph,
-    JudgeInboxService,
     build_agent_graph,
     build_checkpointer,
     build_judge_graph,
@@ -23,6 +22,7 @@ from .api import APIService
 from .experiments import ExperimentService
 from .frontends.acp import serve_acp
 from .frontends.oneshot import execute_prompt
+from .inbox import JudgeInboxService
 from .logging import shutdown_logging
 from .subagents import SubagentService
 from .utilities.eventbus import EventBus, Shutdown

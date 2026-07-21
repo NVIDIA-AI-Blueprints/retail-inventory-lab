@@ -63,8 +63,9 @@ delegation to AIQ servers behind that durable service boundary.
 
 ## Code Layout
 
-- `src/agent/`: manager and judge construction, prompts, memory, durable inbox,
-  and graph wiring.
+- `src/agent/`: manager and judge construction, prompts, memory, and graph
+  wiring.
+- `src/inbox.py`: durable judge inbox service and decision application.
 - `src/api/`: API service, HTTP endpoints, event stream, and static Dashboard.
 - `src/cli/`: Click command routing, initialization, diagnostics, and live
   status.

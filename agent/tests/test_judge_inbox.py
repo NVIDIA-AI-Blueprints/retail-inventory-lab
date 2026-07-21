@@ -7,9 +7,9 @@ from pathlib import Path
 from typing import cast
 
 from eventbus_test_utils import wait_for_callbacks
-from inventory_agent.agent.inbox import JudgeInboxService
 from inventory_agent.agent.judge import JudgeDecision, SetStatusAction
 from inventory_agent.experiments.models import ExperimentStatus
+from inventory_agent.inbox import JudgeInboxService
 from inventory_agent.subagents.events import JobEnd
 from inventory_agent.utilities.eventbus import EventBus
 

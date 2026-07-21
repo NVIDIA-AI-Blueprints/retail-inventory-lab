@@ -11,14 +11,7 @@ from typing import Any, cast
 
 from pydantic import BaseModel, ConfigDict, Field
 
-from ..config import JUDGE_INBOX_STORE, REPO_ROOT
-from ..experiments import ExperimentService
-from ..subagents.events import ASSISTANT_WORKSPACE_ROOT_METADATA_KEY, JobEnd
-from ..utilities import nested_get
-from ..utilities.eventbus import AssistantEvent, AssistantService, EventBus
-from ..utilities.registry import Registry
-from ..utilities.time import utc_now
-from .judge import (
+from .agent.judge import (
     DispatchDevelopmentAction,
     DispatchResearchAction,
     FinalizeAction,
@@ -28,6 +21,13 @@ from .judge import (
     UpdatePlanAction,
     WaitAction,
 )
+from .config import JUDGE_INBOX_STORE, REPO_ROOT
+from .experiments import ExperimentService
+from .subagents.events import ASSISTANT_WORKSPACE_ROOT_METADATA_KEY, JobEnd
+from .utilities import nested_get
+from .utilities.eventbus import AssistantEvent, AssistantService, EventBus
+from .utilities.registry import Registry
+from .utilities.time import utc_now
 
 _LOGGER = logging.getLogger(__name__)
 
