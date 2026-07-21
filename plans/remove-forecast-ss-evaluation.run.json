@@ -44,11 +44,71 @@
     {
       "checkpoint_commit": null,
       "heading": "Phase 0 - Remove specialized forecast-bias components",
-      "implementation": null,
-      "phase_base": null,
-      "review_cycles": [],
-      "status": "pending",
-      "validation": [],
+      "implementation": {
+        "completion": "COMPLETE",
+        "result": "Removed the specialized forecast-bias config, provider, evaluator, semantic-echelon coupling, and specialized tests; added generic custom-forecaster Monte Carlo and arbitrary-edge edge_day coverage."
+      },
+      "phase_base": "863c32d5b94c3bef3bb601ff1279a64cfeaceb90",
+      "review_cycles": [
+        {
+          "cycle": 1,
+          "repair": "not_required",
+          "verdict": "CLEAR"
+        }
+      ],
+      "status": "complete",
+      "validation": [
+        {
+          "command": "test ! -e inventory-lab/src/config/lead_time_forecast.py",
+          "exit_code": 0,
+          "result": "Deleted file is absent."
+        },
+        {
+          "command": "test ! -e inventory-lab/src/sim/lead_time_forecast.py",
+          "exit_code": 0,
+          "result": "Deleted file is absent."
+        },
+        {
+          "command": "test ! -e inventory-lab/src/evaluation/forecast.py",
+          "exit_code": 0,
+          "result": "Deleted file is absent."
+        },
+        {
+          "command": "test ! -e inventory-lab/tests/unit/test_lead_time_forecast.py",
+          "exit_code": 0,
+          "result": "Deleted file is absent."
+        },
+        {
+          "command": "test ! -e inventory-lab/tests/unit/test_forecast_evaluation_api.py",
+          "exit_code": 0,
+          "result": "Deleted file is absent."
+        },
+        {
+          "command": "test ! -e inventory-lab/tests/regression/test_static_forecast_evaluation.py",
+          "exit_code": 0,
+          "result": "Deleted file is absent."
+        },
+        {
+          "command": "! rg -n \"run_forecast_ss_evaluation|StaticMeanLeadTimeForecastConfig|StaticMeanLeadTimeForecaster|LeadTimeEchelon|ECHELON_KEYS|bias_fractions|echelon_indices_e|ECHELON_(SUPPLIER_WAREHOUSE|WAREHOUSE_DC|DC_RETAILER)|inventory_lab\\.(evaluation\\.forecast|(config|sim)\\.lead_time_forecast)\" inventory-lab/src inventory-lab/tests",
+          "exit_code": 0,
+          "result": "No forbidden live source or test references."
+        },
+        {
+          "command": "uv run --directory inventory-lab python -m ruff check src/config src/sim/lead_time.py src/sim/__init__.py src/evaluation/__init__.py tests/unit/test_lead_time.py",
+          "exit_code": 0,
+          "result": "All checks passed."
+        },
+        {
+          "command": "uv run --directory inventory-lab python -m ruff check tests/unit/test_forecast_monte_carlo_api.py",
+          "exit_code": 0,
+          "result": "All checks passed."
+        },
+        {
+          "command": "uv run --directory inventory-lab python -m pytest tests/unit/test_config.py tests/unit/test_lead_time.py tests/unit/test_forecast_monte_carlo_api.py tests/unit/test_rollout_forecast.py tests/unit/test_rollout_randomness.py tests/unit/test_sim_state.py tests/unit/test_forecast_ss_policy.py -q -p no:cacheprovider",
+          "exit_code": 0,
+          "result": "264 passed and 2 skipped in 3.46 seconds."
+        }
+      ],
       "write_surface_exceptions": []
     },
     {

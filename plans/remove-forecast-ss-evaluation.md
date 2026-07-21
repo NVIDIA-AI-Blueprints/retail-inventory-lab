@@ -8,9 +8,9 @@ experiments with arbitrary state-to-action policies and forecasters.
 
 ## Execution State
 
-**Current Phase:** Phase 0 - Remove specialized forecast-bias components
+**Current Phase:** Phase 1 - Expose generic experiment components
 **Status:** pending
-**Next Phase:** Phase 1 - Expose generic experiment components
+**Next Phase:** Phase 2 - Make action metrics explicit and auditable
 **Final Review:** pending
 **Approval Gate:** Explicit invocation of $implement-plan with this plan path
 
@@ -154,7 +154,7 @@ provider, evaluator, semantic-echelon coupling, or their specialized tests, and
 generic edge-day sampling accepts otherwise-valid graph edges without
 experiment-specific topology restrictions.
 
-**Status:** pending
+**Status:** complete
 
 **Depends on:** none
 

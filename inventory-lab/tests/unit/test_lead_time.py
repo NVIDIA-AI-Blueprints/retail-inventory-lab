@@ -19,13 +19,7 @@ import torch
 
 from inventory_lab.config.lead_time import LeadTimeConfig
 from inventory_lab.graph.compiler import compile_graph
-from inventory_lab.sim.lead_time import (
-    ECHELON_DC_RETAILER,
-    ECHELON_SUPPLIER_WAREHOUSE,
-    ECHELON_WAREHOUSE_DC,
-    LeadTimeModule,
-    _compute_lmax,
-)
+from inventory_lab.sim.lead_time import LeadTimeModule, _compute_lmax
 
 # ---------------------------------------------------------------------------
 # Fixtures
@@ -228,7 +222,6 @@ class TestShapes:
         E = ts1_scenario_dims["E"]
         assert ts1_edge_day_module.mu_e.shape == (E,)
         assert ts1_edge_day_module.sigma_e.shape == (E,)
-        assert ts1_edge_day_module.echelon_indices_e.shape == (E,)
 
 
 # ---------------------------------------------------------------------------
@@ -380,26 +373,23 @@ class TestStochasticValues:
 
 
 class TestEdgeDaySampling:
-    def test_resolved_edge_moments_echelons_and_support(
+    def test_resolved_edge_moments_and_support(
         self,
         ts1_edge_day_module,
         ts1_graph,
     ):
         expected = {
-            "E-1": (3.0, 1.0, ECHELON_SUPPLIER_WAREHOUSE),
-            "E-2": (5.0, 1.5, ECHELON_SUPPLIER_WAREHOUSE),
-            "E-3": (2.0, 0.5, ECHELON_WAREHOUSE_DC),
-            "E-7": (4.0, 1.0, ECHELON_WAREHOUSE_DC),
-            "E-8": (1.0, 0.25, ECHELON_DC_RETAILER),
+            "E-1": (3.0, 1.0),
+            "E-2": (5.0, 1.5),
+            "E-3": (2.0, 0.5),
+            "E-7": (4.0, 1.0),
+            "E-8": (1.0, 0.25),
         }
-        for edge_id, (mean, std, echelon) in expected.items():
+        for edge_id, (mean, std) in expected.items():
             edge_idx = ts1_graph.edge_id_to_idx[edge_id]
             assert ts1_edge_day_module.mu_e[edge_idx].item() == pytest.approx(mean)
             assert ts1_edge_day_module.sigma_e[edge_idx].item() == pytest.approx(std)
-            assert ts1_edge_day_module.echelon_indices_e[edge_idx].item() == echelon
 
-        counts = torch.bincount(ts1_edge_day_module.echelon_indices_e, minlength=3)
-        assert counts.tolist() == [2, 5, 18]
         assert (ts1_edge_day_module.clamp_min, ts1_edge_day_module.clamp_max) == (1, 8)
 
     def test_one_edge_day_draw_is_shared_across_skus_but_not_edges_or_environments(
@@ -485,7 +475,7 @@ class TestEdgeDaySampling:
         assert torch.equal(edge_actual, legacy_actual)
         assert torch.equal(edge_generator.get_state(), legacy_generator.get_state())
 
-    def test_edge_day_rejects_nonsemantic_graph_path(
+    def test_edge_day_supports_graph_paths_outside_forecast_groupings(
         self,
         stochastic_config,
         baseline_graph,
@@ -496,8 +486,24 @@ class TestEdgeDaySampling:
         raw["clamp_max"] = 8
         config = LeadTimeConfig.model_validate(raw)
 
-        with pytest.raises(ValueError, match="exactly one semantic echelon"):
-            LeadTimeModule(config, baseline_graph, device=device)
+        module = LeadTimeModule(config, baseline_graph, device=device)
+        first_generator = torch.Generator(device=device).manual_seed(73)
+        second_generator = torch.Generator(device=device).manual_seed(73)
+
+        first = module.sample(256, generator=first_generator)
+        second = module.sample(256, generator=second_generator)
+
+        assert first.shape == (
+            256,
+            baseline_graph.num_edges,
+            baseline_graph.num_skus,
+        )
+        assert first.dtype == torch.int64
+        assert first.device == torch.device(device)
+        assert torch.equal(first, second)
+        assert torch.equal(first, first[:, :, :1].expand_as(first))
+        assert first.min() >= module.clamp_min
+        assert first.max() <= module.clamp_max
 
     @pytest.mark.parametrize("sampling_scope", ["edge_sku_day", "edge_day"])
     def test_finite_float32_extremes_remain_within_explicit_support(

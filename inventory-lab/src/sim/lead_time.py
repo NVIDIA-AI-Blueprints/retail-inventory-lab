@@ -28,16 +28,8 @@ from torch import Tensor
 from inventory_lab.config.lead_time import LeadTimeConfig
 from inventory_lab.graph.types import (
     LANE_TYPE_MAP,
-    NODE_TYPE_DC,
-    NODE_TYPE_RETAILER,
-    NODE_TYPE_SUPPLIER,
-    NODE_TYPE_WAREHOUSE,
     CompiledGraph,
 )
-
-ECHELON_SUPPLIER_WAREHOUSE = 0
-ECHELON_WAREHOUSE_DC = 1
-ECHELON_DC_RETAILER = 2
 
 
 def _project(values: Tensor, projection: str) -> Tensor:
@@ -124,13 +116,9 @@ class LeadTimeModule:
         # Host conversions happen once at construction; sampling remains
         # tensorized and device-local.
         lane_types_list: list[int] = graph.lane_types.cpu().tolist()
-        edge_src_list: list[int] = graph.edge_src.cpu().tolist()
-        edge_dst_list: list[int] = graph.edge_dst.cpu().tolist()
-        node_types_list: list[int] = graph.node_types.cpu().tolist()
 
         mu_list: list[float] = []
         sigma_list: list[float] = []
-        echelon_indices: list[int] = []
 
         for e_idx in range(E):
             lane_str = _lane_int_to_str[lane_types_list[e_idx]]
@@ -152,30 +140,8 @@ class LeadTimeModule:
             mu_list.append(mu_e)
             sigma_list.append(sigma_e)
 
-            src_type = node_types_list[edge_src_list[e_idx]]
-            dst_type = node_types_list[edge_dst_list[e_idx]]
-            matches = (
-                src_type == NODE_TYPE_SUPPLIER and dst_type == NODE_TYPE_WAREHOUSE,
-                src_type == NODE_TYPE_WAREHOUSE and dst_type == NODE_TYPE_DC,
-                src_type == NODE_TYPE_DC and dst_type == NODE_TYPE_RETAILER,
-            )
-            match_count = sum(matches)
-            if config.sampling_scope == "edge_day" and match_count != 1:
-                raise ValueError(
-                    "edge-day lead-time sampling requires every edge to resolve "
-                    "to exactly one semantic echelon; "
-                    f"edge '{edge_id}' has source/destination node types "
-                    f"{src_type}->{dst_type} and resolved {match_count} echelons"
-                )
-            echelon_indices.append(matches.index(True) if match_count == 1 else -1)
-
         self._mu_e = torch.tensor(mu_list, dtype=torch.float32, device=self._device)
         self._sigma_e = torch.tensor(sigma_list, dtype=torch.float32, device=self._device)
-        self._echelon_indices_e = torch.tensor(
-            echelon_indices,
-            dtype=torch.int64,
-            device=self._device,
-        )
 
         self._mu_ek: Tensor = self._mu_e.unsqueeze(1).expand(E, K).clone()
         self._sigma_ek: Tensor = self._sigma_e.unsqueeze(1).expand(E, K).clone()
@@ -228,17 +194,6 @@ class LeadTimeModule:
     def sigma_e(self) -> Tensor:
         """Resolved edge-level standard deviations, shape ``(E,)`` float32."""
         return self._sigma_e
-
-    @property
-    def echelon_indices_e(self) -> Tensor:
-        """Semantic edge echelons, shape ``(E,)`` int64.
-
-        Values are ``0`` for supplier-to-warehouse, ``1`` for
-        warehouse-to-DC, and ``2`` for DC-to-retailer. Legacy graphs use
-        ``-1`` for paths outside those three echelons; edge-day configurations
-        reject such paths during construction.
-        """
-        return self._echelon_indices_e
 
     @property
     def clamp_min(self) -> int:
@@ -360,9 +315,6 @@ class LeadTimeModule:
 
 
 __all__ = [
-    "ECHELON_DC_RETAILER",
-    "ECHELON_SUPPLIER_WAREHOUSE",
-    "ECHELON_WAREHOUSE_DC",
     "LeadTimeModule",
     "_compute_lmax",
 ]
