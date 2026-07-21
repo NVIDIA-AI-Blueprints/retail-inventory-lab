@@ -3,7 +3,7 @@
 ## Execution State
 
 **Current Phase:** Phase 5 - Expose paired forecast evaluation as a public API
-**Status:** pending
+**Status:** complete
 **Next Phase:** none
 **Final Review:** pending
 **Approval Gate:** Explicit invocation of $implement-plan with this plan path
@@ -650,7 +650,7 @@ static-forecast config values to `inventory-lab`, receive paired Monte Carlo
 results from the forecast-aware policy, and vary treatments without simulator
 changes.
 
-**Status:** pending
+**Status:** complete
 
 **Depends on:** Phase 4 - Package the forecast-aware sS policy
 
@@ -739,7 +739,7 @@ PYTHONDONTWRITEBYTECODE=1 uv run --directory inventory-lab python -m pytest test
 PYTHONDONTWRITEBYTECODE=1 uv run --directory inventory-lab python -m ruff check src/sim/randomness.py src/sim/rollout.py src/evaluation/monte_carlo.py src/evaluation/forecast.py src/evaluation/__init__.py tests/unit/test_rollout_randomness.py tests/unit/test_forecast_evaluation_api.py tests/regression/test_static_forecast_evaluation.py
 PYTHONDONTWRITEBYTECODE=1 uv run --directory inventory-lab python -c "from inventory_lab.config.lead_time_forecast import StaticMeanLeadTimeForecastConfig; from inventory_lab.evaluation import run_forecast_ss_evaluation; from inventory_lab.policies import ForecastSSPolicy; from inventory_lab.sim import LeadTimeForecaster, StaticMeanLeadTimeForecaster; assert all((StaticMeanLeadTimeForecastConfig, run_forecast_ss_evaluation, ForecastSSPolicy, LeadTimeForecaster, StaticMeanLeadTimeForecaster))"
 uv build --package inventory-lab
-PYTHONDONTWRITEBYTECODE=1 uv run --directory inventory-lab python -c "from pathlib import Path; import zipfile; wheels=list(Path('dist').glob('inventory_lab-*.whl')); assert len(wheels)==1, wheels; names=set(zipfile.ZipFile(wheels[0]).namelist()); required={'inventory_lab/policies/__init__.py','inventory_lab/policies/forecast_ss.py','inventory_lab/sim/forecast.py','inventory_lab/sim/lead_time_forecast.py','inventory_lab/evaluation/forecast.py'}; assert required <= names, sorted(required-names)"
+PYTHONDONTWRITEBYTECODE=1 uv run --directory inventory-lab python -c "from pathlib import Path; import zipfile; wheels=list(Path('../dist').glob('inventory_lab-*.whl')); assert len(wheels)==1, wheels; names=set(zipfile.ZipFile(wheels[0]).namelist()); required={'inventory_lab/policies/__init__.py','inventory_lab/policies/forecast_ss.py','inventory_lab/sim/forecast.py','inventory_lab/sim/lead_time_forecast.py','inventory_lab/evaluation/forecast.py'}; assert required <= names, sorted(required-names)"
 ```
 
 **Acceptance checks:**
@@ -785,7 +785,7 @@ PYTHONDONTWRITEBYTECODE=1 uv run --directory inventory-lab python -c "from inven
 ! rg -n "ForecastSourceMode|error_scale|bias_days|forecast_noise|standard_normal|construct\(actual|source.*actual|oracle|perfect|noisy" inventory-lab/src/config/lead_time_forecast.py inventory-lab/src/sim/forecast.py inventory-lab/src/sim/lead_time_forecast.py inventory-lab/src/evaluation/forecast.py inventory-lab/src/policies/forecast_ss.py
 git diff --exit-code ff22ada559bff09aa6d0461ad5b2ce0a04ab6e20 -- agent
 uv build --package inventory-lab
-PYTHONDONTWRITEBYTECODE=1 uv run --directory inventory-lab python -c "from pathlib import Path; import zipfile; wheels=list(Path('dist').glob('inventory_lab-*.whl')); assert len(wheels)==1, wheels; names=set(zipfile.ZipFile(wheels[0]).namelist()); required={'inventory_lab/policies/__init__.py','inventory_lab/policies/forecast_ss.py','inventory_lab/sim/forecast.py','inventory_lab/sim/lead_time_forecast.py','inventory_lab/evaluation/forecast.py'}; assert required <= names, sorted(required-names)"
+PYTHONDONTWRITEBYTECODE=1 uv run --directory inventory-lab python -c "from pathlib import Path; import zipfile; wheels=list(Path('../dist').glob('inventory_lab-*.whl')); assert len(wheels)==1, wheels; names=set(zipfile.ZipFile(wheels[0]).namelist()); required={'inventory_lab/policies/__init__.py','inventory_lab/policies/forecast_ss.py','inventory_lab/sim/forecast.py','inventory_lab/sim/lead_time_forecast.py','inventory_lab/evaluation/forecast.py'}; assert required <= names, sorted(required-names)"
 ```
 
 There is no deferred GPU gate. CPU validation, wheel inspection, and a clear

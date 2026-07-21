@@ -32,7 +32,9 @@ from inventory_lab.graph.compiler import compile_graph
 from inventory_lab.graph.types import CompiledGraph
 from inventory_lab.sim.costs import CostModule
 from inventory_lab.sim.demand import DemandSampler
+from inventory_lab.sim.forecast import LeadTimeForecaster
 from inventory_lab.sim.lead_time import LeadTimeModule
+from inventory_lab.sim.randomness import RANDOMNESS_CONTRACT_VERSION, RANDOMNESS_SCOPE
 from inventory_lab.sim.rollout import RolloutResult, run_rollout
 from inventory_lab.sim.state import build_initial_inventory_fn
 
@@ -52,7 +54,7 @@ class MonteCarloResult:
     ----------
     summary : dict[str, dict[str, float]]
         Per-metric aggregation: ``{metric_name: {"mean": ..., "std": ..., "q0.05": ...}}``.
-    episode_records : list[dict[str, float]]
+    episode_records : list[dict[str, Any]]
         Per-episode flat dicts (one per completed episode across all seeds).
         Each dict has keys: ``episode_id``, ``seed`` (master seed, kept for
         backwards compatibility), ``master_seed``, ``total_cost``,
@@ -71,7 +73,7 @@ class MonteCarloResult:
     """
 
     summary: dict[str, dict[str, float]]
-    episode_records: list[dict[str, float]]
+    episode_records: list[dict[str, Any]]
     node_sku_records: list[dict[str, Any]]
     rollout_results: list[RolloutResult]
     wall_clock_seconds: float
@@ -103,6 +105,7 @@ def run_monte_carlo_evaluation(
     dist_info: DistInfo | None = None,
     retain_rollout_results: bool = True,
     include_node_sku_records: bool = True,
+    lead_time_forecaster: LeadTimeForecaster | None = None,
 ) -> MonteCarloResult:
     """Run Monte Carlo evaluation across multiple seeds.
 
@@ -135,6 +138,10 @@ def run_monte_carlo_evaluation(
     include_node_sku_records:
         Whether to materialize per-episode node/SKU detail records. Summary-only
         consumers can disable this when only aggregate metrics are needed.
+    lead_time_forecaster:
+        Optional policy-visible forecast provider. ``None`` preserves the
+        legacy rollout generator and record shape. A provider activates the
+        version-3 named demand and actual-lead-time streams.
 
     Returns
     -------
@@ -237,7 +244,7 @@ def run_monte_carlo_evaluation(
 
     # --- Run rollouts per seed ---
     all_rollout_results: list[RolloutResult] = []
-    all_episode_records: list[dict[str, float]] = []
+    all_episode_records: list[dict[str, Any]] = []
     all_node_sku_records: list[dict[str, Any]] = []
 
     grouped_plan = _group_episode_plan_by_seed(local_plan)
@@ -245,6 +252,11 @@ def run_monte_carlo_evaluation(
         eps_this_seed = len(specs)
         num_envs = min(local_num_envs, eps_this_seed)
         ep_seeds = [spec.rollout_seed for spec in specs]
+        action_metric_mask = (
+            getattr(policy, "active_action_mask", None)
+            if lead_time_forecaster is not None
+            else None
+        )
 
         _log.info(
             "  Seed %d/%d (master=%d): collecting %d episodes with %d envs",
@@ -270,6 +282,8 @@ def run_monte_carlo_evaluation(
             initial_inventory_fn=initial_inv_fn,
             warmup_steps=resolved_warmup_steps,
             measurement_steps=resolved_measurement_steps,
+            action_metric_mask=action_metric_mask,
+            lead_time_forecaster=lead_time_forecaster,
         )
         if retain_rollout_results:
             all_rollout_results.append(result)
@@ -282,6 +296,26 @@ def run_monte_carlo_evaluation(
                 episode_id=spec.episode_id,
                 master_seed=seed,
             )
+            if lead_time_forecaster is not None:
+                stream_seeds = result.metadata["random_stream_seeds"]
+                rec.update(
+                    {
+                        "randomness_contract_version": result.metadata[
+                            "randomness_contract_version"
+                        ],
+                        "randomness_scope": result.metadata["randomness_scope"],
+                        "rollout_group_seed": result.metadata["rollout_group_seed"],
+                        "rank": dist.rank,
+                        "world_size": dist.world_size,
+                        "batch_row": result.metadata["episode_batch_rows"][_i],
+                        "batch_cycle": result.metadata["episode_batch_cycles"][_i],
+                        "rollout_batch_size": result.metadata["rollout_batch_size"],
+                        "demand_seed": stream_seeds["demand"],
+                        "actual_lead_time_seed": stream_seeds[
+                            "actual_lead_time"
+                        ],
+                    }
+                )
             all_episode_records.append(rec)
 
             if include_node_sku_records:
@@ -355,6 +389,13 @@ def run_monte_carlo_evaluation(
             **_build_graph_view_metadata(graph, experiment_config),
         },
     )
+    if lead_time_forecaster is not None:
+        mc_result.metadata.update(
+            {
+                "randomness_contract_version": RANDOMNESS_CONTRACT_VERSION,
+                "randomness_scope": RANDOMNESS_SCOPE,
+            }
+        )
 
     return mc_result
 
@@ -430,9 +471,9 @@ def _group_episode_plan_by_seed(
 def _merge_distributed_record_payloads(
     rank_payloads: list[Any],
     num_episodes: int,
-) -> tuple[list[dict[str, float]], list[dict[str, Any]], float]:
+) -> tuple[list[dict[str, Any]], list[dict[str, Any]], float]:
     """Merge all rank-local evaluation payloads on rank 0."""
-    episode_records: list[dict[str, float]] = []
+    episode_records: list[dict[str, Any]] = []
     node_sku_records: list[dict[str, Any]] = []
     wall_clock_seconds = 0.0
     for payload in rank_payloads:
@@ -608,15 +649,16 @@ def _kpi_dict_to_flat_record(
     """
     # Reduce each tensor to a scalar on its current device, stack into one
     # 1-D tensor, then move once to CPU. Avoids O(N) host-device syncs.
+    present_keys = [key for key in _FLAT_RECORD_KPI_KEYS if key in kpis]
     scalars = []
-    for key in _FLAT_RECORD_KPI_KEYS:
+    for key in present_keys:
         t = kpis[key].detach()
         if t.numel() == 1:
             scalars.append(t.reshape(()))
         else:
             scalars.append(t.float().mean())
     stacked = torch.stack(scalars).cpu().tolist()
-    values = dict(zip(_FLAT_RECORD_KPI_KEYS, stacked, strict=True))
+    values = dict(zip(present_keys, stacked, strict=True))
     return {
         "episode_id": float(episode_id),
         "seed": float(master_seed),
@@ -734,7 +776,7 @@ def _extract_node_sku_records(
 
 
 def _aggregate_summary(
-    episode_records: list[dict[str, float]],
+    episode_records: list[dict[str, Any]],
     eval_cfg: Any,
 ) -> dict[str, dict[str, float]]:
     """Aggregate per-episode records into statistical summaries per metric."""

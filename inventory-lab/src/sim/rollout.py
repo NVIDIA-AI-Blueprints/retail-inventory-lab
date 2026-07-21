@@ -23,6 +23,12 @@ from inventory_lab.sim.demand import DemandSampler
 from inventory_lab.sim.forecast import LeadTimeForecaster
 from inventory_lab.sim.kpi import compute_episode_kpis
 from inventory_lab.sim.lead_time import LeadTimeModule
+from inventory_lab.sim.randomness import (
+    RANDOMNESS_CONTRACT_VERSION,
+    RANDOMNESS_SCOPE,
+    derive_named_stream_seed,
+    make_named_generator,
+)
 from inventory_lab.sim.state import SimState
 from inventory_lab.sim.transition import step
 
@@ -79,6 +85,7 @@ class RolloutResult:
         - ``costs_by_node_sku``:   (num_episodes, T, N, K, 5)
         - ``actions_by_node_sku``: (num_episodes, T, N, K)
         - ``lead_times``:          (num_episodes, T, E, K)
+        - ``lead_time_forecasts``: (num_episodes, T, E), forecast-aware path only
         All on CPU. ``None`` when trajectory storage is disabled.
     metadata : dict[str, Any]
         Additional metadata (device, num_envs, etc.).
@@ -227,10 +234,21 @@ def run_rollout(
     if seeds is not None and len(seeds) < num_episodes:
         raise ValueError(f"seeds list length ({len(seeds)}) < num_episodes ({num_episodes})")
 
-    # Shared rollout-level generator used for all stochastic draws.
+    # Preserve the legacy shared generator path exactly when no forecaster is
+    # supplied. Forecast-aware rollouts split only the two exogenous streams.
     rollout_gen = torch.Generator(device=dev)
     initial_seed = seeds[0] if seeds is not None else 0
     rollout_gen.manual_seed(initial_seed)
+    if lead_time_forecaster is None:
+        actual_lead_time_gen = rollout_gen
+        demand_gen = rollout_gen
+    else:
+        actual_lead_time_gen = make_named_generator(
+            initial_seed,
+            "actual_lead_time",
+            dev,
+        )
+        demand_gen = make_named_generator(initial_seed, "demand", dev)
 
     # Track which episode seed label each env slot is currently running.
     seed_cursor = 0
@@ -265,6 +283,7 @@ def run_rollout(
     traj_costs_nk: Tensor | None = None
     traj_actions_nk: Tensor | None = None
     traj_lead_times: Tensor | None = None
+    traj_lead_time_forecasts: Tensor | None = None
 
     E_edges = graph.num_edges
 
@@ -278,6 +297,14 @@ def run_rollout(
         traj_costs_nk = torch.zeros(B, T, N, K, 5, dtype=torch.float32, device=dev)
         traj_actions_nk = torch.zeros(B, T, N, K, dtype=torch.float32, device=dev)
         traj_lead_times = torch.zeros(B, T, E_edges, K, dtype=torch.float32, device=dev)
+        if lead_time_forecaster is not None:
+            traj_lead_time_forecasts = torch.zeros(
+                B,
+                T,
+                E_edges,
+                dtype=torch.float32,
+                device=dev,
+            )
 
     # ---------------------------------------------------------------
     # Collection buffers
@@ -297,9 +324,13 @@ def run_rollout(
     collected_traj_costs_nk: list[Tensor] = []
     collected_traj_actions_nk: list[Tensor] = []
     collected_traj_lead_times: list[Tensor] = []
+    collected_traj_lead_time_forecasts: list[Tensor] = []
+    collected_batch_rows: list[Tensor] = []
+    collected_batch_cycles: list[Tensor] = []
 
     # Track per-env step index for trajectory recording
     env_step = torch.zeros(B, dtype=torch.long, device=dev)
+    env_cycle = torch.zeros(B, dtype=torch.long, device=dev)
     batch_idx = torch.arange(B, device=dev)  # constant index vector
 
     # Pre-allocated buffer for inbound action aggregation (trajectory recording)
@@ -331,6 +362,9 @@ def run_rollout(
             vi = batch_idx[valid]
             vt = env_step[valid]
             traj_actions[vi, vt] = actions[valid]  # type: ignore[index]
+            if traj_lead_time_forecasts is not None:
+                assert state.lead_time_forecast is not None
+                traj_lead_time_forecasts[vi, vt] = state.lead_time_forecast[valid]
 
         # --- Batched sampling for lead-times and demand ---
         # Reuse step_buffers' noise scratch tensors to avoid per-step allocator
@@ -338,10 +372,14 @@ def run_rollout(
         # In fixed-lead-time mode the sampler ignores `out` and returns the
         # cached (E, K) tensor.
         lt_out = step_buffers.lead_time_noise if lead_time_module._config.mode != "fixed" else None
-        lt_batch = lead_time_module.sample(B, generator=rollout_gen, out=lt_out)
+        lt_batch = lead_time_module.sample(
+            B,
+            generator=actual_lead_time_gen,
+            out=lt_out,
+        )
         demand_batch = demand_sampler.sample(
             B,
-            generator=rollout_gen,
+            generator=demand_gen,
             out=step_buffers.demand_noise,
         )
 
@@ -442,6 +480,9 @@ def run_rollout(
                 # Per-episode splitting is deferred to after the loop.
                 collected_batch_kpis.append(batch_kpis)
                 collected_seed_batches.append(env_seed[done_indices].clone())
+                if lead_time_forecaster is not None:
+                    collected_batch_rows.append(done_indices.clone())
+                    collected_batch_cycles.append(env_cycle[done_indices].clone())
                 episodes_collected += n_done
 
                 # Collect trajectories: batch-slice all done envs at once.
@@ -473,6 +514,10 @@ def run_rollout(
                     collected_traj_lead_times.append(
                         traj_lead_times[done_indices].clone()  # type: ignore[index]
                     )
+                    if traj_lead_time_forecasts is not None:
+                        collected_traj_lead_time_forecasts.append(
+                            traj_lead_time_forecasts[done_indices].clone()
+                        )
 
             # --- Masked reset for ALL done envs ---
             # Reuse done_indices_all to avoid a second torch.where sync.
@@ -492,6 +537,7 @@ def run_rollout(
                 seed_cursor += n_assign
 
             state.reset(done_mask)
+            env_cycle[done_mask] += 1
             if initial_inventory_fn is not None:
                 initial_inventory_fn(state, done_mask)
 
@@ -507,6 +553,8 @@ def run_rollout(
                 traj_costs_nk[done_mask] = 0.0  # type: ignore[index]
                 traj_actions_nk[done_mask] = 0.0  # type: ignore[index]
                 traj_lead_times[done_mask] = 0.0  # type: ignore[index]
+                if traj_lead_time_forecasts is not None:
+                    traj_lead_time_forecasts[done_mask] = 0.0
 
     wall_end = time.perf_counter()
 
@@ -549,11 +597,38 @@ def run_rollout(
             "actions_by_node_sku": torch.cat(collected_traj_actions_nk, dim=0)[:num_episodes].cpu(),
             "lead_times": torch.cat(collected_traj_lead_times, dim=0)[:num_episodes].cpu(),
         }
+        if collected_traj_lead_time_forecasts:
+            trajectories["lead_time_forecasts"] = torch.cat(
+                collected_traj_lead_time_forecasts,
+                dim=0,
+            )[:num_episodes].cpu()
 
     metadata: dict[str, Any] = {
         "num_envs": B,
         "device": str(dev),
     }
+    if lead_time_forecaster is not None:
+        metadata.update(
+            {
+                "randomness_contract_version": RANDOMNESS_CONTRACT_VERSION,
+                "randomness_scope": RANDOMNESS_SCOPE,
+                "rollout_group_seed": initial_seed,
+                "rollout_batch_size": B,
+                "episode_batch_rows": (
+                    torch.cat(collected_batch_rows)[:num_episodes].cpu().tolist()
+                ),
+                "episode_batch_cycles": (
+                    torch.cat(collected_batch_cycles)[:num_episodes].cpu().tolist()
+                ),
+                "random_stream_seeds": {
+                    "demand": derive_named_stream_seed(initial_seed, "demand"),
+                    "actual_lead_time": derive_named_stream_seed(
+                        initial_seed,
+                        "actual_lead_time",
+                    ),
+                },
+            }
+        )
     if warmup_steps > 0:
         metadata.update(
             {

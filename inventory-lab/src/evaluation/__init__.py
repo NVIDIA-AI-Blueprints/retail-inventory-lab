@@ -1,5 +1,6 @@
 """Evaluation: Monte Carlo runner, KPI reporting, and experiment manifests."""
 
+from inventory_lab.evaluation.forecast import run_forecast_ss_evaluation
 from inventory_lab.evaluation.manifest import ExperimentManifest, build_manifest
 from inventory_lab.evaluation.monte_carlo import (
     MonteCarloResult,
@@ -32,6 +33,7 @@ __all__ = [
     "log_to_tensorboard",
     "policy_evaluation_config_from_args",
     "print_summary_table",
+    "run_forecast_ss_evaluation",
     "run_monte_carlo_evaluation",
     "run_policy_evaluation",
     "save_results",

@@ -7,6 +7,7 @@ from inventory_lab.sim.forecast import LeadTimeForecaster
 from inventory_lab.sim.kpi import compute_episode_kpis
 from inventory_lab.sim.lead_time import LeadTimeModule
 from inventory_lab.sim.lead_time_forecast import StaticMeanLeadTimeForecaster
+from inventory_lab.sim.randomness import derive_named_stream_seed, make_named_generator
 from inventory_lab.sim.rationing import proportional_rationing
 from inventory_lab.sim.rollout import RolloutResult, run_rollout
 from inventory_lab.sim.state import SimState
@@ -22,6 +23,8 @@ __all__ = [
     "StaticMeanLeadTimeForecaster",
     "StepBuffers",
     "compute_episode_kpis",
+    "derive_named_stream_seed",
+    "make_named_generator",
     "proportional_rationing",
     "run_rollout",
     "step",

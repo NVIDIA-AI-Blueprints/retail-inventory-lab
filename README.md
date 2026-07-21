@@ -268,10 +268,60 @@ Primary entry points:
 - `inventory_lab.envs.make_vec_env(...)`
 - `inventory_lab.envs.make_torchrl_env(...)`
 - `inventory_lab.evaluation.run_monte_carlo_evaluation(...)`
+- `inventory_lab.evaluation.run_forecast_ss_evaluation(...)`
 - `inventory_lab.evaluation.run_policy_evaluation(...)`
 
 Experiments are defined by YAML and passed at runtime. Scenarios are not baked
 into the Python package.
+
+#### Paired lead-time forecast treatments from an external project
+
+Keep treatment loops, treatment labels, experiment YAML, and result persistence
+in the consuming repository. The installed library can run each static-bias
+treatment in memory while reusing named demand and actual-lead-time streams:
+
+```python
+from inventory_lab.config import StaticMeanLeadTimeForecastConfig
+from inventory_lab.evaluation import run_forecast_ss_evaluation
+
+treatments = {
+    "baseline": {"supplier_warehouse": 0.0, "warehouse_dc": 0.0, "dc_retailer": 0.0},
+    "retail_plus_25pct": {
+        "supplier_warehouse": 0.0,
+        "warehouse_dc": 0.0,
+        "dc_retailer": 0.25,
+    },
+}
+
+paired_rows = []
+for treatment_id, bias_fractions in treatments.items():
+    forecast = StaticMeanLeadTimeForecastConfig(
+        kind="static_mean",
+        bias_fractions=bias_fractions,
+    )
+    result = run_forecast_ss_evaluation(
+        "/consumer/project/experiments/evaluation.yaml",
+        forecast,
+        store_trajectories=True,
+    )
+    paired_rows.extend(
+        {"treatment_id": treatment_id, **record}
+        for record in result.episode_records
+    )
+```
+
+Pair returned rows on `episode_id`, `master_seed`, `rollout_group_seed`,
+`rank`, `world_size`, `batch_row`, and `batch_cycle`. The provenance also
+contains contract version `3`, scope `rollout_group`, and the demand and
+actual-lead-time seeds; there is no forecast-noise stream. Different treatments
+therefore reuse the exogenous draws while changing policy-visible forecasts.
+`run_forecast_ss_evaluation` never writes files—the consumer decides whether
+and where to persist its labeled records.
+
+For learned or otherwise custom providers, implement the public
+`inventory_lab.sim.LeadTimeForecaster` protocol and pass the object through the
+trailing `lead_time_forecaster=` argument of
+`run_monte_carlo_evaluation`.
 
 ### Deployment
 
