@@ -50,8 +50,8 @@ OBSERVATION_NORMALIZATION_SCALE = 1_000.0
 
 
 @dataclass(frozen=True)
-class _EnvComponents:
-    """Resolved experiment components used to construct inventory environments."""
+class ExperimentComponents:
+    """Resolved components shared by inventory experiment consumers."""
 
     experiment_path: Path | None
     experiment: ExperimentConfig
@@ -63,12 +63,12 @@ class _EnvComponents:
     device: str
 
 
-def _load_env_components(
+def load_experiment_components(
     experiment: str | Path | ExperimentConfig,
     *,
     device: str | None = None,
-) -> _EnvComponents:
-    """Load an experiment YAML and build simulator components for envs."""
+) -> ExperimentComponents:
+    """Resolve an experiment into one authoritative simulator assembly."""
     if isinstance(experiment, ExperimentConfig):
         experiment_path = None
         experiment_config = experiment
@@ -93,7 +93,7 @@ def _load_env_components(
         details = "\n".join(f"- {msg}" for msg in errors)
         raise ValueError(f"Experiment config is inconsistent with compiled graph:\n{details}")
 
-    return _EnvComponents(
+    return ExperimentComponents(
         experiment_path=experiment_path,
         experiment=experiment_config,
         graph=graph,
@@ -130,7 +130,7 @@ def make_vec_env(
     """
     from inventory_lab.envs.vec_env import InventoryVecEnv
 
-    components = _load_env_components(experiment, device=device)
+    components = load_experiment_components(experiment, device=device)
     sim_cfg = components.experiment.simulator
     action_cfg = components.experiment.training.action
     method = action_method if action_method is not None else action_cfg.method
@@ -278,6 +278,8 @@ def _apply_capacity_config(graph: CompiledGraph, experiment: ExperimentConfig) -
 
 
 __all__ = [
+    "ExperimentComponents",
+    "load_experiment_components",
     "make_torchrl_env",
     "make_training_observation_config",
     "make_vec_env",

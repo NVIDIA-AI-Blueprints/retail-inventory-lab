@@ -23,12 +23,9 @@ from typing import Any
 import torch
 from torch import Tensor
 
-from inventory_lab.config.experiment import (
-    ExperimentConfig,
-    validate_experiment_consistency,
-)
+from inventory_lab.config.experiment import ExperimentConfig
 from inventory_lab.distributed import DistInfo, all_gather_object
-from inventory_lab.graph.compiler import compile_graph
+from inventory_lab.envs import load_experiment_components
 from inventory_lab.graph.types import CompiledGraph
 from inventory_lab.sim.costs import CostModule
 from inventory_lab.sim.demand import DemandSampler
@@ -156,6 +153,32 @@ def run_monte_carlo_evaluation(
     """
     wall_start = time.perf_counter()
 
+    resolved_device = device
+    if graph is not None:
+        # Use the pre-compiled graph (capacity constraints already applied).
+        if resolved_device is None:
+            resolved_device = str(graph.device)
+        cost_module = CostModule(experiment_config.cost, graph, device=resolved_device)
+        demand_sampler = DemandSampler(experiment_config.demand, graph, device=resolved_device)
+        lead_time_module = LeadTimeModule(experiment_config.lead_time, graph, device=resolved_device)
+        initial_inv_fn = build_initial_inventory_fn(
+            experiment_config.simulator,
+            graph,
+            resolved_device,
+            policy_config=experiment_config.policy,
+        )
+    else:
+        components = load_experiment_components(experiment_config, device=device)
+        experiment_config = components.experiment
+        graph = components.graph
+        resolved_device = components.device
+        cost_module = components.cost_module
+        demand_sampler = components.demand_sampler
+        lead_time_module = components.lead_time_module
+        initial_inv_fn = components.initial_inventory_fn
+    assert graph is not None
+    assert resolved_device is not None
+
     eval_cfg = experiment_config.evaluation
     sim_cfg = experiment_config.simulator
     resolved_warmup_steps = eval_cfg.warmup_steps or 0
@@ -174,52 +197,6 @@ def run_monte_carlo_evaluation(
             "Distributed evaluation does not support --trajectories yet; "
             "disable trajectory storage or run single-process evaluation."
         )
-
-    resolved_device = device
-    if graph is not None:
-        # Use the pre-compiled graph (capacity constraints already applied).
-        if resolved_device is None:
-            resolved_device = str(graph.device)
-    else:
-        # Resolve device — raise if CUDA requested but unavailable
-        resolved_device = sim_cfg.device
-        if resolved_device is None:
-            raise ValueError("The experiment did not resolve a simulator device.")
-        if resolved_device.startswith("cuda"):
-            from inventory_lab.config.simulator import resolve_device
-
-            resolved_device = resolve_device(resolved_device)
-
-        # Compile graph and apply capacity constraints (X1/X2) so direct API
-        # callers get the same semantics as the example evaluation scripts.
-        graph = compile_graph(experiment_config.network, device=resolved_device)
-
-        sup = experiment_config.simulator.supplier_model
-        if sup is not None and sup.mode == "capacitated" and sup.capacity_per_period is not None:
-            graph.supplier_out_cap = torch.where(
-                graph.supplier_mask,
-                torch.tensor(sup.capacity_per_period, dtype=torch.float32, device=graph.device),
-                graph.supplier_out_cap,
-            )
-            graph.has_finite_supplier_cap = True
-
-        consistency_errors = validate_experiment_consistency(experiment_config, graph)
-        if consistency_errors:
-            details = "\n".join(f"- {msg}" for msg in consistency_errors)
-            raise ValueError(f"Experiment config is inconsistent with compiled graph:\n{details}")
-    assert graph is not None
-    assert resolved_device is not None
-    cost_module = CostModule(experiment_config.cost, graph, device=resolved_device)
-    demand_sampler = DemandSampler(experiment_config.demand, graph, device=resolved_device)
-    lead_time_module = LeadTimeModule(experiment_config.lead_time, graph, device=resolved_device)
-
-    # Initial inventory function
-    initial_inv_fn = build_initial_inventory_fn(
-        sim_cfg,
-        graph,
-        resolved_device,
-        policy_config=experiment_config.policy,
-    )
 
     # --- Seed / episode assignment ---
     seeds = eval_cfg.seeds

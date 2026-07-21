@@ -646,10 +646,10 @@ def _run_ss_monte_carlo(config):
     """Run Monte Carlo with the example-owned (s, S) policy."""
     from examples.ss.policy import SSPolicy
 
-    from inventory_lab.envs.factory import _load_env_components
+    from inventory_lab.envs import load_experiment_components
     from inventory_lab.evaluation.monte_carlo import run_monte_carlo_evaluation
 
-    components = _load_env_components(config, device=config.simulator.device)
+    components = load_experiment_components(config, device=config.simulator.device)
     policy = SSPolicy(components.experiment.policy, components.graph)
     return run_monte_carlo_evaluation(
         components.experiment,

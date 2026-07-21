@@ -21,7 +21,7 @@ from inventory_lab.config.demand import DemandConfig
 from inventory_lab.config.evaluation import AggregationConfig, EvaluationConfig
 from inventory_lab.config.experiment import ExperimentConfig, load_experiment
 from inventory_lab.config.simulator import SimulatorConfig
-from inventory_lab.envs.factory import _load_env_components
+from inventory_lab.envs import load_experiment_components
 from inventory_lab.evaluation.monte_carlo import (
     MonteCarloResult,
     _aggregate_summary,
@@ -80,7 +80,7 @@ def _run_ss_monte_carlo(config: ExperimentConfig, **kwargs):
     """Run Monte Carlo with the example-owned (s, S) policy."""
     from examples.ss.policy import SSPolicy
 
-    components = _load_env_components(config, device=config.simulator.device)
+    components = load_experiment_components(config, device=config.simulator.device)
     policy = SSPolicy(components.experiment.policy, components.graph)
     return run_monte_carlo_evaluation(
         components.experiment,
@@ -324,6 +324,50 @@ class TestMonteCarloIntegration:
         )
 
         assert result.metadata["device"] == "cpu"
+
+    def test_internal_graph_path_uses_public_component_loader(self, monkeypatch):
+        """Internal graph compilation consumes the authoritative public assembly."""
+        from examples.ss.policy import SSPolicy
+
+        from inventory_lab.evaluation import monte_carlo
+
+        config = _small_experiment_config("cpu")
+        eval_dict = config.evaluation.model_dump()
+        eval_dict["num_episodes"] = 1
+        eval_dict["seeds"] = [0]
+        config = config.model_copy(update={"evaluation": EvaluationConfig(**eval_dict)})
+        policy_components = load_experiment_components(config, device="cpu")
+        policy = SSPolicy(policy_components.experiment.policy, policy_components.graph)
+
+        loaded_components = []
+        real_loader = monte_carlo.load_experiment_components
+
+        def recording_loader(experiment, *, device=None):
+            components = real_loader(experiment, device=device)
+            loaded_components.append(components)
+            return components
+
+        monkeypatch.setattr(
+            monte_carlo,
+            "load_experiment_components",
+            recording_loader,
+        )
+
+        result = monte_carlo.run_monte_carlo_evaluation(
+            config,
+            policy=policy,
+            device="cpu",
+            retain_rollout_results=False,
+            include_node_sku_records=False,
+        )
+
+        assert len(loaded_components) == 1
+        assert result.config is loaded_components[0].experiment
+        assert result.metadata["device"] == loaded_components[0].device
+        assert result.metadata["node_labels_by_idx"] == [
+            loaded_components[0].graph.node_idx_to_name[i]
+            for i in range(loaded_components[0].graph.num_nodes)
+        ]
 
     def test_policy_evaluation_runner_builds_env_and_policy(self):
         """The shared script runner evaluates a policy factory against a vec env."""

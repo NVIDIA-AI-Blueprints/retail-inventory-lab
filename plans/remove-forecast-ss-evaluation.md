@@ -8,9 +8,9 @@ experiments with arbitrary state-to-action policies and forecasters.
 
 ## Execution State
 
-**Current Phase:** Phase 1 - Expose generic experiment components
+**Current Phase:** Phase 2 - Make action metrics explicit and auditable
 **Status:** pending
-**Next Phase:** Phase 2 - Make action metrics explicit and auditable
+**Next Phase:** Phase 3 - Verify installed orchestration and public documentation
 **Final Review:** pending
 **Approval Gate:** Explicit invocation of $implement-plan with this plan path
 
@@ -279,7 +279,7 @@ uv run --directory inventory-lab python -m pytest tests/unit/test_config.py test
 device, module set, and initial-inventory function through a public generic API
 without importing private helpers or duplicating simulator assembly.
 
-**Status:** pending
+**Status:** complete
 
 **Depends on:** Phase 0 - Remove specialized forecast-bias components
 
