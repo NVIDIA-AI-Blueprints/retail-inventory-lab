@@ -10,7 +10,12 @@ from .models import (
     ExperimentStatusDetail,
     ExperimentSummary,
 )
-from .service import ExperimentNotFoundError, ExperimentService, InvalidExperimentTransitionError
+from .service import (
+    ExperimentNotFoundError,
+    ExperimentParentRequiredError,
+    ExperimentService,
+    InvalidExperimentTransitionError,
+)
 
 __all__ = [
     "Experiment",
@@ -19,6 +24,7 @@ __all__ = [
     "ExperimentKPIs",
     "ExperimentMiddleware",
     "ExperimentNotFoundError",
+    "ExperimentParentRequiredError",
     "ExperimentResultsChanged",
     "ExperimentService",
     "ExperimentStatus",

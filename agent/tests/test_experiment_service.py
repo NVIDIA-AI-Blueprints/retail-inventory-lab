@@ -11,6 +11,7 @@ from pydantic import ValidationError
 from inventory_agent.experiments import (
     Experiment,
     ExperimentKPIs,
+    ExperimentParentRequiredError,
     ExperimentService,
     ExperimentStatus,
     InvalidExperimentTransitionError,
@@ -156,6 +157,31 @@ def test_service_allows_research_to_be_skipped(tmp_path: Path) -> None:
     assert updated.status is ExperimentStatus.DEVELOP
 
 
+@pytest.mark.parametrize(
+    ("path", "source"),
+    [
+        ([ExperimentStatus.RESEARCH], ExperimentStatus.RESEARCH),
+        ([ExperimentStatus.DEVELOP], ExperimentStatus.DEVELOP),
+        ([ExperimentStatus.DEVELOP, ExperimentStatus.EVALUATE], ExperimentStatus.EVALUATE),
+    ],
+)
+def test_active_experiment_stages_can_return_to_draft(
+    tmp_path: Path,
+    path: list[ExperimentStatus],
+    source: ExperimentStatus,
+) -> None:
+    """Research, development, and evaluation may return to planning."""
+    service = _service(tmp_path)
+    experiment = service.create(name="Policy search", slug="policy-search")
+    for status in path:
+        service.set_status(experiment.id, status)
+
+    updated = service.set_status(experiment.id, ExperimentStatus.DRAFT)
+
+    assert ExperimentStatus.DRAFT in ALLOWED_TRANSITIONS[source]
+    assert updated.status is ExperimentStatus.DRAFT
+
+
 def test_setting_current_status_is_idempotent(tmp_path: Path) -> None:
     """Reapplying the current status returns the existing record."""
     service = _service(tmp_path)
@@ -167,13 +193,18 @@ def test_setting_current_status_is_idempotent(tmp_path: Path) -> None:
 
 
 def test_child_experiment_requires_existing_parent(tmp_path: Path) -> None:
-    """Experiment lineage cannot reference a missing parent."""
+    """Only the first experiment may omit a parent."""
     service = _service(tmp_path)
 
     with pytest.raises(KeyError, match="missing-parent"):
         service.create(name="Child", slug="child", parent_id="missing-parent")
 
     parent = service.create(name="Parent", slug="parent")
+    with pytest.raises(ExperimentParentRequiredError, match="required after the first") as exc_info:
+        service.create(name="Root sibling", slug="root-sibling")
+    assert exc_info.value.available_parent_ids == (parent.id,)
+    assert not (tmp_path / "src" / "root-sibling").exists()
+
     child = service.create(name="Child", slug="child", parent_id=parent.id)
     assert child.parent_id == parent.id
 

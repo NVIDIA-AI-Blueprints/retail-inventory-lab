@@ -123,6 +123,7 @@ def test_api_serves_dashboard_experiment_queries_and_checks(tmp_path: Path, monk
         assert "renderArtifactActions" in dashboard_script.text
         assert 'document.querySelector("#artifact-detail")' in dashboard_script.text
         assert '<wa-dialog id="artifact-detail"' in dashboard.text
+        assert "#artifact-content { --spacing: 0.25rem; }" in dashboard.text
         assert 'matchMedia("(prefers-color-scheme: dark)")' in dashboard.text
         assert "systemTheme.addEventListener" in dashboard_script.text
         assert "localStorage" not in dashboard.text

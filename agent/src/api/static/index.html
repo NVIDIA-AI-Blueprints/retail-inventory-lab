@@ -44,6 +44,8 @@
       }
     </style>
     <style>
+      /* Web Awesome overrides Tailwind's --spacing token inside dialogs. */
+      #artifact-content { --spacing: 0.25rem; }
       body.kanban-active,
       body.lineage-active {
         display: flex;

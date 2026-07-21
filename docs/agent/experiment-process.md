@@ -13,6 +13,8 @@ lineage, and artifact paths.
 flowchart LR
     DRAFT --> RESEARCH -- update plan --> DEVELOP
     DRAFT -- research not needed --> DEVELOP
+    RESEARCH -- replan --> DRAFT
+    DEVELOP -- replan --> DRAFT
 
     subgraph EVALUATE
         goal_met{is goal met}
@@ -22,6 +24,7 @@ flowchart LR
     goal_met -- not likely --> finalize_fail([finalize report<br />and available KPIs]) --> FAIL
     goal_met -- no, update plan --> DEVELOP
     goal_met -- no, more research needed --> RESEARCH
+    goal_met -- replan from draft --> DRAFT
 ```
 
 ## Experiment Record
@@ -34,7 +37,8 @@ paths. Job history remains authoritative in the subagent service:
 - `status`: current lifecycle status.
 - `created_at`: UTC record creation time.
 - `updated_at`: UTC time of the latest lifecycle update.
-- `parent_id`: optional parent experiment for forks or follow-up runs.
+- `parent_id`: parent experiment for lineage; omitted only for the first
+  experiment and required thereafter.
 - `plan_md_path`: Markdown plan for the experiment.
 - `src_dir_path`: source directory containing experiment code.
 - `run_dir_path`: run directory containing generated outputs.
@@ -46,9 +50,10 @@ paths. Job history remains authoritative in the subagent service:
   - `total_cost_std`
   - `cvar_95_total_cost`
 
-Creation accepts a human-readable name, a one-segment slug, and an optional
-parent experiment ID. The service always creates artifacts under the repository
-root selected when the assistant process starts:
+Creation accepts a human-readable name, a one-segment slug, and a parent
+experiment ID. The first experiment may omit its parent; every subsequent
+experiment must reference an existing parent. The service always creates
+artifacts under the repository root selected when the assistant process starts:
 
 ```text
 src_dir_path    = repo_root / "src" / slug
@@ -99,7 +104,8 @@ continues without research. Configure an active researcher backend to enable
 the `RESEARCH` stage.
 
 `RESEARCH` gathers information needed to make the next plan credible. The
-manager delegates this stage with `dispatch_experiment_research`.
+manager delegates this stage with `dispatch_experiment_research`. It may return
+the experiment to `DRAFT` when the research requires replanning.
 
 Researchers complete their assigned topics and return reports. The manager saves
 those reports to disk, then creates or resumes a manager-agent thread to review
@@ -112,7 +118,8 @@ When the plan is ready, with or without research, the manager delegates the
 `DEVELOP` performs the planned implementation work. The developer loops over the
 plan until it concludes that the implementation has reached a useful stopping
 point, either because the planned work is complete, the approach appears blocked,
-or the available evidence supports evaluation.
+or the available evidence supports evaluation. The manager may return the
+experiment to `DRAFT` when the implementation invalidates the plan.
 
 `get_experiment_activity` joins the experiment record with every linked
 researcher and developer job, including status, thread, response, and response
@@ -124,7 +131,7 @@ research reports, implementation results, and evaluation evidence with fresh
 eyes. Evaluation should use the simulator and repository workflows as the source
 of truth for behavior, metrics, and artifacts.
 
-Evaluation has four outcomes:
+Evaluation has five outcomes:
 
 - `yes`: finalize the experiment as `SUCCESS` with all five KPIs.
 - `not likely`: finalize the experiment as `FAIL`, preserving any available
@@ -132,6 +139,8 @@ Evaluation has four outcomes:
 - `no, update plan`: revise `plan.md` and return to `DEVELOP`.
 - `no, more research needed`: dispatch more researcher subagents and return to
   `RESEARCH`.
+- `replan from draft`: return to `DRAFT` when the experiment direction or
+  evaluation criteria need broader revision.
 
 Both terminal states, `SUCCESS` and `FAIL`, produce a final research report.
 When the manager decides the experiment is done, it calls
