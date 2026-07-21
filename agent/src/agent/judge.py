@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-from collections.abc import Awaitable, Callable
 from pathlib import Path
 from typing import Annotated, Any, Literal, TypeAlias
 
@@ -10,7 +9,7 @@ from deepagents import create_deep_agent
 from deepagents.backends import CompositeBackend
 from deepagents.backends.filesystem import FilesystemBackend
 from langchain.agents.middleware import AgentMiddleware, ModelRetryMiddleware, ToolCallLimitMiddleware
-from langchain.agents.middleware.types import AgentState, InputAgentState, ModelRequest, ModelResponse, OutputAgentState
+from langchain.agents.middleware.types import AgentState, InputAgentState, OutputAgentState
 from langgraph.checkpoint.sqlite.aio import AsyncSqliteSaver
 from langgraph.graph.state import CompiledStateGraph
 from pydantic import BaseModel, ConfigDict, Field
@@ -20,7 +19,7 @@ from ..experiments import ExperimentMiddleware, ExperimentService
 from ..experiments.models import ExperimentKPIs, ExperimentStatus
 from ..subagents import SubagentMiddleware, SubagentService
 from .backends import ReadOnlyFilesystemBackend
-from .middleware import DateTimeMiddleware, EmptyModelResponseRetryMiddleware
+from .middleware import DateTimeMiddleware, EmptyModelResponseRetryMiddleware, JudgeToolBoundaryMiddleware
 from .model import build_chat_model
 
 _READ_ONLY_EXPERIMENT_TOOLS = frozenset({"list_experiments", "get_experiment", "get_experiment_activity"})
@@ -130,24 +129,6 @@ class JudgeDecision(BaseModel):
 
 JudgeGraph = CompiledStateGraph[AgentState[JudgeDecision], None, InputAgentState, OutputAgentState[JudgeDecision]]
 
-
-class _JudgeToolBoundaryMiddleware(AgentMiddleware[Any, Any, Any]):
-    """Hide shell execution and nested-agent delegation from the judge model."""
-
-    async def awrap_model_call(
-        self,
-        request: ModelRequest[Any],
-        handler: Callable[[ModelRequest[Any]], Awaitable[ModelResponse[Any]]],
-    ) -> ModelResponse[Any]:
-        hidden_tools = {"execute", "task"}
-        visible_tools = [
-            tool
-            for tool in request.tools
-            if (tool.get("name") if isinstance(tool, dict) else tool.name) not in hidden_tools
-        ]
-        return await handler(request.override(tools=visible_tools))
-
-
 def _judge_system_prompt(requested_cwd: str | Path | None) -> str:
     """Add differing invocation-directory context to the judge prompt."""
     if requested_cwd is None:
@@ -209,7 +190,7 @@ def build_judge_graph(
             tool for tool in subagent_middleware.tools if tool.name in _READ_ONLY_SUBAGENT_TOOLS
         ]
         middleware.append(subagent_middleware)
-    middleware.append(_JudgeToolBoundaryMiddleware())
+    middleware.append(JudgeToolBoundaryMiddleware())
 
     return create_deep_agent(
         model=model,
