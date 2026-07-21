@@ -11,13 +11,14 @@ from pydantic import ValidationError
 from inventory_agent.experiments import (
     Experiment,
     ExperimentKPIs,
+    ExperimentNotFoundError,
     ExperimentParentRequiredError,
     ExperimentService,
     ExperimentStatus,
     InvalidExperimentTransitionError,
     Stop,
 )
-from inventory_agent.experiments.events import ExperimentResultsChanged, ExperimentStatusChanged
+from inventory_agent.experiments.events import ExperimentResultsChanged, ExperimentStatusChanged, ExperimentUpdated
 from inventory_agent.experiments.service import (
     ALLOWED_TRANSITIONS,
     EXPERIMENT_ID_METADATA_KEY,
@@ -207,6 +208,60 @@ def test_child_experiment_requires_existing_parent(tmp_path: Path) -> None:
 
     child = service.create(name="Child", slug="child", parent_id=parent.id)
     assert child.parent_id == parent.id
+
+
+def test_service_updates_experiment_metadata(tmp_path: Path) -> None:
+    """Editable metadata is persisted and publishes an update event."""
+
+    async def run_test() -> None:
+        event_bus = EventBus()
+        service = _service(tmp_path, event_bus)
+        root = service.create(name="Root", slug="root")
+        first_branch = service.create(name="First branch", slug="first-branch", parent_id=root.id)
+        second_branch = service.create(name="Second branch", slug="second-branch", parent_id=root.id)
+        update_event = event_bus.wait_for(ExperimentUpdated)
+
+        updated = service.update(first_branch.id, name="Renamed branch", parent_id=second_branch.id)
+        event = await update_event
+
+        assert updated.name == "Renamed branch"
+        assert updated.parent_id == second_branch.id
+        assert updated.updated_at > first_branch.updated_at
+        assert service.get(first_branch.id) == updated
+        assert event.payload["id"] == first_branch.id
+
+    asyncio.run(run_test())
+
+
+def test_service_rejects_invalid_experiment_updates(tmp_path: Path) -> None:
+    """Updates require a field and preserve an acyclic existing lineage."""
+    service = _service(tmp_path)
+    root = service.create(name="Root", slug="root")
+    child = service.create(name="Child", slug="child", parent_id=root.id)
+    grandchild = service.create(name="Grandchild", slug="grandchild", parent_id=child.id)
+
+    with pytest.raises(ValueError, match="at least one experiment field"):
+        service.update(child.id)
+    with pytest.raises(ExperimentNotFoundError, match="missing-parent"):
+        service.update(child.id, parent_id="missing-parent")
+    with pytest.raises(ValueError, match="cannot be its own ancestor"):
+        service.update(child.id, parent_id=child.id)
+    with pytest.raises(ValueError, match="cannot be its own ancestor"):
+        service.update(root.id, parent_id=grandchild.id)
+
+    assert service.get(root.id).parent_id is None
+    assert service.get(child.id).parent_id == root.id
+
+
+def test_service_update_is_idempotent(tmp_path: Path) -> None:
+    """An update with current values preserves the existing timestamp."""
+    service = _service(tmp_path)
+    root = service.create(name="Root", slug="root")
+    child = service.create(name="Child", slug="child", parent_id=root.id)
+
+    unchanged = service.update(child.id, name=child.name, parent_id=root.id)
+
+    assert unchanged == child
 
 
 def test_service_creates_standard_artifacts(tmp_path: Path) -> None:

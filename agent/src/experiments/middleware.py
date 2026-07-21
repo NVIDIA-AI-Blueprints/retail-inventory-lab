@@ -42,6 +42,14 @@ class SetExperimentStatusArgs(BaseModel):
     status: ExperimentStatus = Field(description="New experiment lifecycle status.")
 
 
+class UpdateExperimentArgs(BaseModel):
+    """Editable experiment metadata."""
+
+    experiment_id: str = Field(description="Experiment id.")
+    name: str | None = Field(default=None, description="Replacement human-readable experiment name.")
+    parent_id: str | None = Field(default=None, description="Replacement parent experiment id.")
+
+
 class FinalizeExperimentArgs(BaseModel):
     """Final report and evaluation results for an experiment."""
 
@@ -144,6 +152,21 @@ def _build_experiment_tools(service: ExperimentService) -> list[BaseTool]:
             return _parent_required_response(exc, slug=slug)
         except (ValueError, FileExistsError) as exc:
             return _creation_error_response(exc, slug=slug, parent_id=parent_id)
+        return tool_response_json(experiment.model_dump(mode="json"))
+
+    @tool("update_experiment", args_schema=UpdateExperimentArgs)
+    async def update_experiment(
+        experiment_id: str,
+        name: str | None = None,
+        parent_id: str | None = None,
+    ) -> str:
+        """Update an experiment's editable metadata."""
+        try:
+            experiment = service.update(experiment_id, name=name, parent_id=parent_id)
+        except ExperimentNotFoundError as exc:
+            return _not_found_response(exc.experiment_id)
+        except ValueError as exc:
+            return _update_error_response(exc, experiment_id=experiment_id)
         return tool_response_json(experiment.model_dump(mode="json"))
 
     @tool("set_experiment_status", args_schema=SetExperimentStatusArgs)
@@ -249,6 +272,7 @@ def _build_experiment_tools(service: ExperimentService) -> list[BaseTool]:
         get_experiment,
         get_experiment_activity,
         create_experiment,
+        update_experiment,
         set_experiment_status,
         finalize_experiment,
         dispatch_experiment_research,
@@ -260,9 +284,7 @@ def _build_experiment_tools(service: ExperimentService) -> list[BaseTool]:
 def _build_experiment_context(service: ExperimentService) -> str:
     """Build manager guidance from the service-owned lifecycle rules."""
     statuses = "\n".join(f"- {status.value}: {status.description}" for status in ExperimentStatus)
-    transitions = "\n".join(
-        _format_transition(source, targets) for source, targets in ALLOWED_TRANSITIONS.items()
-    )
+    transitions = "\n".join(_format_transition(source, targets) for source, targets in ALLOWED_TRANSITIONS.items())
     disabled_research = service.disabled_subagent_message("researcher")
     research_guidance = (
         f"Research is disabled: {disabled_research}"
@@ -284,6 +306,7 @@ Use these tools as the only interface for experiment workflow and state:
 - `get_experiment_activity`: inspect an experiment and its research and development jobs.
 - `create_experiment`: create the first experiment or a child of an existing experiment,
   plus its standard artifact paths. After the first experiment, `parent_id` is required.
+- `update_experiment`: update an experiment's name or parent while preserving valid lineage.
 - `set_experiment_status`: apply an allowed lifecycle transition.
 - `finalize_experiment`: atomically write the final report, promote evaluation KPIs,
   remove the plan, and apply SUCCESS or FAIL.
@@ -416,6 +439,18 @@ def _parent_required_response(exc: ExperimentParentRequiredError, *, slug: str) 
     )
 
 
+def _update_error_response(exc: ValueError, *, experiment_id: str) -> str:
+    """Return corrective experiment update guidance."""
+    return tool_response_json(
+        {
+            "updated": False,
+            "error": str(exc),
+            "experiment_id": experiment_id,
+            "suggested_action": "Provide a valid name or an existing parent that does not create a lineage cycle.",
+        }
+    )
+
+
 def _status_error_response(exc: ValueError, *, experiment_id: str, status: ExperimentStatus) -> str:
     """Return an expected status update validation error."""
     return tool_response_json(
@@ -438,9 +473,7 @@ def _transition_error_response(exc: InvalidExperimentTransitionError) -> str:
             "experiment_id": exc.experiment_id,
             "current_status": exc.current,
             "requested_status": exc.requested,
-            "allowed_statuses": [
-                status for status in ExperimentStatus if status in ALLOWED_TRANSITIONS[exc.current]
-            ],
+            "allowed_statuses": [status for status in ExperimentStatus if status in ALLOWED_TRANSITIONS[exc.current]],
             "suggested_action": "Choose an allowed next status or complete the required lifecycle stage first.",
         }
     )
