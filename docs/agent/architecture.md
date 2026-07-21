@@ -85,7 +85,7 @@ flowchart LR
     tools --> queryService --> SubAgentService & JudgeInboxCoordinator & ExperimentService
     SubAgentService --> SubAgentRunner
     SubAgentService --> SubAgentRegistry
-    SubAgentRunner -.-> DeepResearchers & CodingAgents
+    SubAgentRunner --> DeepResearchers & CodingAgents
     ExperimentService --> ExperimentRegistry & SubAgentService
     JudgeInboxCoordinator --> JudgeInboxRegistry & JudgeAgent
     JudgeInboxCoordinator --Apply Decisions--> ExperimentService
