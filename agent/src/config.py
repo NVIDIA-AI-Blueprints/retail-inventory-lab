@@ -253,23 +253,6 @@ class ClaudeCodeSubagentConfig(OpinionatedSubagentConfigMixin, ACPBaseSubagentCo
 ACPBackendConfig: TypeAlias = ACPSubagentConfig | CodexSubagentConfig | ClaudeCodeSubagentConfig
 
 
-class ToolCallLimits(BaseModel):
-    """Tool-call count limits for managed subagent jobs."""
-
-    model_config = ConfigDict(extra="forbid")
-
-    run: int = Field(
-        default=100,
-        ge=1,
-        description="Maximum tool calls allowed for one subagent run.",
-    )
-    thread: int = Field(
-        default=100,
-        ge=1,
-        description="Maximum tool calls allowed for one subagent thread.",
-    )
-
-
 SubagentConfig: TypeAlias = Annotated[
     AIQSubagentConfig | ACPSubagentConfig | CodexSubagentConfig | ClaudeCodeSubagentConfig,
     Field(discriminator="type"),
@@ -395,9 +378,10 @@ class AgentConfig(BaseModel):
 
     model_config = ConfigDict(extra="forbid")
 
-    tool_call_limit: ToolCallLimits = Field(
-        default_factory=ToolCallLimits,
-        description="Tool-call limits for the manager agent loop.",
+    tool_call_limit: int = Field(
+        default=100,
+        ge=1,
+        description="Maximum tool calls allowed for one manager agent run.",
     )
 
     model_retry: ModelRetryConfig = Field(default_factory=ModelRetryConfig)
