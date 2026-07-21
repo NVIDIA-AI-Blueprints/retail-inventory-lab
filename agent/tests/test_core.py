@@ -4,13 +4,10 @@ from __future__ import annotations
 
 import asyncio
 from pathlib import Path
-from typing import Any
 
 import pytest
 
 from inventory_agent import core
-from inventory_agent.agent import JudgeDecision, JudgeInboxItem
-from inventory_agent.agent.judge import WaitAction
 from inventory_agent.utilities.eventbus import AssistantEvent, EventBus
 
 
@@ -64,6 +61,7 @@ def test_application_bootstrap_constructs_separate_manager_and_judge_state(monke
         "judge-inbox": _FakeService("judge-inbox"),
     }
     checkpointers = [_FakeCheckpointer(), _FakeCheckpointer()]
+    judge_graph = object()
     captured: dict[str, object] = {}
 
     def fake_subagents(config: object, *, event_bus: EventBus) -> _FakeService:
@@ -86,11 +84,25 @@ def test_application_bootstrap_constructs_separate_manager_and_judge_state(monke
         captured.setdefault("checkpoint_paths", []).append(path)  # type: ignore[union-attr]
         return checkpointers.pop(0)
 
+    def fake_build_judge_graph(
+        checkpointer: object,
+        *,
+        cwd: Path,
+        subagent_service: object,
+        experiment_service: object,
+    ) -> object:
+        captured["judge_graph_checkpointer"] = checkpointer
+        captured["judge_graph_cwd"] = cwd
+        captured["judge_graph_subagents"] = subagent_service
+        captured["judge_graph_experiments"] = experiment_service
+        return judge_graph
+
     monkeypatch.setattr(core.SubagentService, "from_config", staticmethod(fake_subagents))
     monkeypatch.setattr(core.ExperimentService, "from_config", staticmethod(fake_experiments))
     monkeypatch.setattr(core.APIService, "from_config", staticmethod(fake_api))
     monkeypatch.setattr(core.JudgeInboxService, "from_config", staticmethod(fake_inbox))
     monkeypatch.setattr(core, "build_checkpointer", fake_build_checkpointer)
+    monkeypatch.setattr(core, "build_judge_graph", fake_build_judge_graph)
 
     application = asyncio.run(core.Application.bootstrap())
 
@@ -99,7 +111,11 @@ def test_application_bootstrap_constructs_separate_manager_and_judge_state(monke
     assert captured["experiments"] is services["experiments"]
     assert captured["event_bus"] is application.event_bus
     assert captured["max_concurrent"] == core.config.get_config().agent.judge_max_concurrent
-    assert callable(captured["run_judge"])
+    assert captured["graph"] is judge_graph
+    assert captured["judge_graph_checkpointer"] is application.judge_checkpointer
+    assert captured["judge_graph_cwd"] == core.config.REPO_ROOT
+    assert captured["judge_graph_subagents"] is services["subagents"]
+    assert captured["judge_graph_experiments"] is services["experiments"]
     assert all(not service.started for service in services.values())
 
 
@@ -174,38 +190,3 @@ def test_application_exec_runs_manager_without_judge_lock(monkeypatch, tmp_path:
     assert response == "done"
     assert captured["cwd"] == tmp_path
     assert captured["thread_id"] == "thread-1"
-
-
-def test_application_runs_judge_in_event_specific_thread(monkeypatch) -> None:
-    """Judge decisions use isolated deterministic threads and structured output."""
-    application = _application()
-    decision = JudgeDecision(
-        completion_run_id="run-1",
-        experiment_id="experiment-1",
-        rationale="No more work is required.",
-        actions=[WaitAction(action="wait", reason="Done.")],
-    )
-    captured: dict[str, Any] = {}
-
-    class FakeGraph:
-        async def ainvoke(self, inputs: object, config: object) -> dict[str, object]:
-            captured.update(inputs=inputs, config=config)
-            return {"structured_response": decision.model_dump()}
-
-    def fake_judge_factory(self: core.Application, **kwargs: object) -> FakeGraph:
-        del self, kwargs
-        return FakeGraph()
-
-    monkeypatch.setattr(core.Application, "judge_factory", fake_judge_factory)
-    item = JudgeInboxItem(
-        event_id="run-1",
-        experiment_id="experiment-1",
-        workspace_root="/workspace",
-        sequence=1,
-        payload={"run_id": "run-1"},
-    )
-
-    result = asyncio.run(application._run_judge(item))
-
-    assert result == decision
-    assert captured["config"]["configurable"]["thread_id"] == "judge:experiment-1:run-1"

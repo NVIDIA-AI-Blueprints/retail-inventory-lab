@@ -3,19 +3,15 @@
 from __future__ import annotations
 
 import asyncio
-import json
 import logging
 from dataclasses import dataclass, field
 from os import PathLike
 from types import TracebackType
-from typing import TYPE_CHECKING, Any, cast
+from typing import TYPE_CHECKING
 
 from . import config
 from .agent import (
     AgentGraph,
-    JudgeDecision,
-    JudgeGraph,
-    JudgeInboxItem,
     JudgeInboxService,
     build_agent_graph,
     build_checkpointer,
@@ -63,13 +59,13 @@ class Application:
         api_service = APIService.from_config(runtime_config.api, experiments=experiment_service, event_bus=event_bus)
         checkpointer = await build_checkpointer(config.CHECKPOINTS_DB)
         judge_checkpointer = await build_checkpointer(config.JUDGE_CHECKPOINTS_DB)
-        application: Application
-
-        async def run_judge(item: JudgeInboxItem) -> JudgeDecision:
-            return await application._run_judge(item)
-
         judge_inbox_service = JudgeInboxService.from_config(
-            run_judge=run_judge,
+            graph=build_judge_graph(
+                judge_checkpointer,
+                cwd=config.REPO_ROOT,
+                subagent_service=subagent_service,
+                experiment_service=experiment_service,
+            ),
             experiments=experiment_service,
             event_bus=event_bus,
             max_concurrent=runtime_config.agent.judge_max_concurrent,
@@ -145,15 +141,6 @@ class Application:
             api_config=config.get_config().api,
         )
 
-    def judge_factory(self, *, cwd: str | PathLike[str] | None = None) -> JudgeGraph:
-        """Build an isolated judge graph for one completed experiment job."""
-        return build_judge_graph(
-            self.judge_checkpointer,
-            cwd=str(cwd) if cwd is not None else None,
-            subagent_service=self.subagent_service,
-            experiment_service=self.experiment_service,
-        )
-
     async def serve(self) -> None:
         """Run long-lived application frontends and services."""
         await asyncio.gather(
@@ -178,23 +165,6 @@ class Application:
         await self.start()
         graph = self.agent_factory(cwd=cwd)
         return await execute_prompt(graph, prompt, thread_id=thread_id)
-
-    async def _run_judge(self, item: JudgeInboxItem) -> JudgeDecision:
-        """Evaluate one completion in an isolated, event-specific judge thread."""
-        graph = self.judge_factory(cwd=item.workspace_root)
-        prompt = (
-            "Evaluate this persisted JobEnd event and return the next experiment decision.\n\n"
-            f"{json.dumps(item.payload, sort_keys=True)}"
-        )
-        result = await graph.ainvoke(
-            {"messages": [{"role": "user", "content": prompt}]},
-            config={
-                "configurable": {"thread_id": f"judge:{item.experiment_id}:{item.event_id}"},
-                "run_name": "judge_experiment_completion",
-            },
-        )
-        structured_response = cast(dict[str, Any], result).get("structured_response")
-        return JudgeDecision.model_validate(structured_response)
 
     async def __aenter__(self) -> Application:
         """Enter the application async context."""

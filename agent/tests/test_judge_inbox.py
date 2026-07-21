@@ -4,10 +4,11 @@ from __future__ import annotations
 
 import asyncio
 from pathlib import Path
+from typing import cast
 
 from eventbus_test_utils import wait_for_callbacks
-from inventory_agent.agent.inbox import JudgeInboxItem, JudgeInboxService
-from inventory_agent.agent.judge import JudgeDecision, SetStatusAction, WaitAction
+from inventory_agent.agent.inbox import JudgeInboxService
+from inventory_agent.agent.judge import JudgeDecision, SetStatusAction
 from inventory_agent.experiments.models import ExperimentStatus
 from inventory_agent.subagents.events import JobEnd
 from inventory_agent.utilities.eventbus import EventBus
@@ -38,14 +39,32 @@ def _job_end(run_id: str, experiment_id: str = "experiment-1") -> JobEnd:
     )
 
 
-def _decision(item: JudgeInboxItem) -> JudgeDecision:
-    """Return a deterministic decision for one inbox item."""
+def _decision(event_id: str, experiment_id: str) -> JudgeDecision:
+    """Return a deterministic decision for one completion event."""
     return JudgeDecision(
-        completion_run_id=item.event_id,
-        experiment_id=item.experiment_id,
+        completion_run_id=event_id,
+        experiment_id=experiment_id,
         rationale="The completed step is ready for evaluation.",
         actions=[SetStatusAction(action="set_status", status=ExperimentStatus.EVALUATE)],
     )
+
+
+class _FakeJudgeGraph:
+    """Return structured decisions while recording judge thread IDs."""
+
+    def __init__(self, *, fail_on_invoke: bool = False) -> None:
+        self.thread_ids: list[str] = []
+        self._fail_on_invoke = fail_on_invoke
+
+    async def ainvoke(self, inputs: object, config: dict[str, object]) -> dict[str, object]:
+        del inputs
+        configurable = cast(dict[str, str], config["configurable"])
+        thread_id = configurable["thread_id"]
+        self.thread_ids.append(thread_id)
+        if self._fail_on_invoke:
+            raise AssertionError(f"judge reran for {thread_id}")
+        _, experiment_id, event_id = thread_id.split(":", maxsplit=2)
+        return {"structured_response": _decision(event_id, experiment_id).model_dump()}
 
 
 async def _wait_for_inbox(service: JudgeInboxService) -> None:
@@ -60,14 +79,10 @@ def test_judge_inbox_serializes_fifo_and_applies_decisions(tmp_path: Path) -> No
     async def scenario() -> None:
         event_bus = EventBus()
         experiments = _FakeExperiments()
-        judged: list[str] = []
-
-        async def run_judge(item: JudgeInboxItem) -> JudgeDecision:
-            judged.append(item.event_id)
-            return _decision(item)
+        graph = _FakeJudgeGraph()
 
         service = JudgeInboxService.from_config(
-            run_judge=run_judge,
+            graph=graph,  # type: ignore[arg-type]
             experiments=experiments,  # type: ignore[arg-type]
             event_bus=event_bus,
             max_concurrent=2,
@@ -79,7 +94,7 @@ def test_judge_inbox_serializes_fifo_and_applies_decisions(tmp_path: Path) -> No
         await wait_for_callbacks(event_bus)
         await _wait_for_inbox(service)
 
-        assert judged == ["run-1", "run-2"]
+        assert graph.thread_ids == ["judge:experiment-1:run-1", "judge:experiment-1:run-2"]
         assert experiments.statuses == [
             ("experiment-1", ExperimentStatus.EVALUATE),
             ("experiment-1", ExperimentStatus.EVALUATE),
@@ -89,7 +104,7 @@ def test_judge_inbox_serializes_fifo_and_applies_decisions(tmp_path: Path) -> No
         _job_end("run-1").publish(event_bus)
         await wait_for_callbacks(event_bus)
         await _wait_for_inbox(service)
-        assert judged == ["run-1", "run-2"]
+        assert graph.thread_ids == ["judge:experiment-1:run-1", "judge:experiment-1:run-2"]
         await service.close()
 
     asyncio.run(scenario())
@@ -106,11 +121,8 @@ def test_judge_inbox_resumes_persisted_decision_without_rerunning_judge(tmp_path
             def set_status(self, experiment_id: str, status: ExperimentStatus) -> None:
                 raise RuntimeError("temporary persistence failure")
 
-        async def run_first_judge(item: JudgeInboxItem) -> JudgeDecision:
-            return _decision(item)
-
         first_service = JudgeInboxService.from_config(
-            run_judge=run_first_judge,
+            graph=_FakeJudgeGraph(),  # type: ignore[arg-type]
             experiments=FailingExperiments(),  # type: ignore[arg-type]
             event_bus=first_bus,
             max_concurrent=1,
@@ -127,11 +139,8 @@ def test_judge_inbox_resumes_persisted_decision_without_rerunning_judge(tmp_path
 
         experiments = _FakeExperiments()
 
-        async def unexpected_judge(item: JudgeInboxItem) -> JudgeDecision:
-            raise AssertionError(f"judge reran for {item.event_id}")
-
         second_service = JudgeInboxService.from_config(
-            run_judge=unexpected_judge,
+            graph=_FakeJudgeGraph(fail_on_invoke=True),  # type: ignore[arg-type]
             experiments=experiments,  # type: ignore[arg-type]
             event_bus=EventBus(),
             max_concurrent=1,
@@ -153,16 +162,8 @@ def test_judge_inbox_ignores_jobs_without_an_experiment(tmp_path: Path) -> None:
     async def scenario() -> None:
         event_bus = EventBus()
 
-        async def run_judge(item: JudgeInboxItem) -> JudgeDecision:
-            return JudgeDecision(
-                completion_run_id=item.event_id,
-                experiment_id=item.experiment_id,
-                rationale="No changes needed.",
-                actions=[WaitAction(action="wait", reason="No experiment context.")],
-            )
-
         service = JudgeInboxService.from_config(
-            run_judge=run_judge,
+            graph=_FakeJudgeGraph(),  # type: ignore[arg-type]
             experiments=_FakeExperiments(),  # type: ignore[arg-type]
             event_bus=event_bus,
             max_concurrent=1,

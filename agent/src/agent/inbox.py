@@ -3,11 +3,11 @@
 from __future__ import annotations
 
 import asyncio
+import json
 import logging
-from collections.abc import Awaitable, Callable
 from datetime import datetime
 from pathlib import Path
-from typing import TypeAlias
+from typing import Any, cast
 
 from pydantic import BaseModel, ConfigDict, Field
 
@@ -23,12 +23,11 @@ from .judge import (
     DispatchResearchAction,
     FinalizeAction,
     JudgeDecision,
+    JudgeGraph,
     SetStatusAction,
     UpdatePlanAction,
     WaitAction,
 )
-
-JudgeRunner: TypeAlias = Callable[["JudgeInboxItem"], Awaitable[JudgeDecision]]
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -59,14 +58,14 @@ class JudgeInboxService(AssistantService):
         self,
         *,
         registry: Registry[JudgeInboxItem],
-        run_judge: JudgeRunner,
+        graph: JudgeGraph,
         experiments: ExperimentService,
         event_bus: EventBus,
         max_concurrent: int,
     ) -> None:
         super().__init__(event_bus=event_bus)
         self._registry = registry
-        self._run_judge = run_judge
+        self._graph = graph
         self._experiments = experiments
         self._judge_slots = asyncio.Semaphore(max_concurrent)
         self._experiment_locks: dict[str, asyncio.Lock] = {}
@@ -77,7 +76,7 @@ class JudgeInboxService(AssistantService):
     def from_config(
         cls,
         *,
-        run_judge: JudgeRunner,
+        graph: JudgeGraph,
         experiments: ExperimentService,
         event_bus: EventBus,
         max_concurrent: int,
@@ -90,7 +89,7 @@ class JudgeInboxService(AssistantService):
                 record_type=JudgeInboxItem,
                 key=lambda item: item.event_id,
             ),
-            run_judge=run_judge,
+            graph=graph,
             experiments=experiments,
             event_bus=event_bus,
             max_concurrent=max_concurrent,
@@ -165,6 +164,22 @@ class JudgeInboxService(AssistantService):
                 await self._apply_remaining_actions(item)
                 item.consumed_at = utc_now()
                 self._registry.save(item)
+
+    async def _run_judge(self, item: JudgeInboxItem) -> JudgeDecision:
+        """Evaluate one completion in an isolated, event-specific judge thread."""
+        prompt = (
+            "Evaluate this persisted JobEnd event and return the next experiment decision.\n\n"
+            f"{json.dumps(item.payload, sort_keys=True)}"
+        )
+        result = await self._graph.ainvoke(
+            {"messages": [{"role": "user", "content": prompt}]},
+            config={
+                "configurable": {"thread_id": f"judge:{item.experiment_id}:{item.event_id}"},
+                "run_name": "judge_experiment_completion",
+            },
+        )
+        structured_response = cast(dict[str, Any], result).get("structured_response")
+        return JudgeDecision.model_validate(structured_response)
 
     async def _apply_remaining_actions(self, item: JudgeInboxItem) -> None:
         """Apply journaled judge actions from the first incomplete index."""
