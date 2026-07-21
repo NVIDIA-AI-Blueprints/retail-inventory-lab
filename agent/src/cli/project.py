@@ -23,15 +23,14 @@ _KEEP_DIRECTORIES = (
     Path("runs"),
     Path("src"),
 )
-_VSCODE_EXTENSIONS = {"recommendations": ["duclvz.acp-pro"]}
+_VSCODE_EXTENSIONS = {"recommendations": ["formulahendry.acp-client"]}
 _VSCODE_SETTINGS = {
-    "acpPro.agents": {
-        "Inventory Agent": {
+    "acp.agents": {
+        "Inventory Lab": {
             "command": "inventory-agent",
             "args": ["acp"],
         }
-    },
-    "acpPro.defaultAgent": "Inventory Agent",
+    }
 }
 
 
@@ -209,7 +208,7 @@ def _create_project_files(project_root: Path) -> None:
         target.mkdir(parents=True)
         (target / ".gitkeep").touch()
 
-    # Configure ACP Pro to discover Inventory Agent in VS Code.
+    # Configure ACP Client to discover Inventory Agent in VS Code.
     vscode_dir = project_root / ".vscode"
     vscode_dir.mkdir()
     _write_json(vscode_dir / "extensions.json", _VSCODE_EXTENSIONS)

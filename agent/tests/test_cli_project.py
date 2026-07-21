@@ -48,16 +48,15 @@ def test_project_init_creates_and_commits_project(tmp_path: Path) -> None:
         Path("src/.gitkeep"),
     }
     assert json.loads((project / ".vscode" / "extensions.json").read_text()) == {
-        "recommendations": ["duclvz.acp-pro"]
+        "recommendations": ["formulahendry.acp-client"]
     }
     assert json.loads((project / ".vscode" / "settings.json").read_text()) == {
-        "acpPro.agents": {
-            "Inventory Agent": {
+        "acp.agents": {
+            "Inventory Lab": {
                 "command": "inventory-agent",
                 "args": ["acp"],
             }
-        },
-        "acpPro.defaultAgent": "Inventory Agent",
+        }
     }
     assert _git(project, "log", "-1", "--pretty=%s") == "Initialize Inventory Agent project"
     assert _git(project, "branch", "--show-current") == "main"

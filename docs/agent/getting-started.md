@@ -38,7 +38,7 @@ Verify the command is available:
 inventory-agent --version
 ```
 
-## Use With VS Code and ACP Pro
+## Use With VS Code and ACP Client
 
 If the assistant is not installed, run:
 
@@ -61,20 +61,20 @@ changing Git configuration. The warning includes project-scoped commands for
 setting the missing values and creating the commit. With an existing `.git`,
 it creates only the project files and runs no Git commands. Open the new project
 in VS Code and install the recommended
-[ACP Pro](https://marketplace.visualstudio.com/items?itemName=duclvz.acp-pro)
+[ACP Client](https://marketplace.visualstudio.com/items?itemName=formulahendry.acp-client)
 extension when VS Code prompts.
 
-Do not place model credentials in `acpPro.agents.env`; the assistant loads its
-own private secret file. If ACP Pro cannot find the command, run `command -v
+Do not place model credentials in `acp.agents.env`; the assistant loads its
+own private secret file. If ACP Client cannot find the command, run `command -v
 inventory-agent` in the integrated terminal and use that absolute path as
 `command` in `.vscode/settings.json`.
 
-Run **ACP Pro: New Tab**, select **Inventory Agent**, and choose the
-repository root as the tab's working directory. ACP Pro launches
+Run **ACP: Connect to Agent**, select **Inventory Lab**, and use the repository
+root as the working directory. ACP Client launches
 `inventory-agent acp`; do not start a separate assistant process first.
 
 In a remote SSH, Dev Container, or Codespaces window, install and configure the
-assistant in the same remote environment where ACP Pro launches commands.
+assistant in the same remote environment where ACP Client launches commands.
 
 ## Configure the Assistant
 
