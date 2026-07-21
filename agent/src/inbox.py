@@ -9,6 +9,7 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any, cast
 
+from langsmith import tracing_context
 from pydantic import BaseModel, ConfigDict, Field
 
 from .agent.judge import (
@@ -167,17 +168,27 @@ class JudgeInboxService(AssistantService):
 
     async def _run_judge(self, item: JudgeInboxItem) -> JudgeDecision:
         """Evaluate one completion in an isolated, event-specific judge thread."""
+        thread_id = f"judge:{item.experiment_id}:{item.event_id}"
         prompt = (
             "Evaluate this persisted JobEnd event and return the next experiment decision.\n\n"
             f"{json.dumps(item.payload, sort_keys=True)}"
         )
-        result = await self._graph.ainvoke(
-            {"messages": [{"role": "user", "content": prompt}]},
-            config={
-                "configurable": {"thread_id": f"judge:{item.experiment_id}:{item.event_id}"},
-                "run_name": "judge_experiment_completion",
+        with tracing_context(
+            parent=False,
+            tags=["judge"],
+            metadata={
+                "thread_id": thread_id,
+                "experiment_id": item.experiment_id,
+                "completion_run_id": item.event_id,
             },
-        )
+        ):
+            result = await self._graph.ainvoke(
+                {"messages": [{"role": "user", "content": prompt}]},
+                config={
+                    "configurable": {"thread_id": thread_id},
+                    "run_name": "judge_experiment_completion",
+                },
+            )
         structured_response = cast(dict[str, Any], result).get("structured_response")
         return JudgeDecision.model_validate(structured_response)
 

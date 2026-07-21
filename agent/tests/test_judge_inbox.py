@@ -3,10 +3,12 @@
 from __future__ import annotations
 
 import asyncio
+from contextlib import contextmanager
 from pathlib import Path
 from typing import cast
 
 from eventbus_test_utils import wait_for_callbacks
+from inventory_agent import inbox
 from inventory_agent.agent.judge import JudgeDecision, SetStatusAction
 from inventory_agent.experiments.models import ExperimentStatus
 from inventory_agent.inbox import JudgeInboxService
@@ -73,13 +75,21 @@ async def _wait_for_inbox(service: JudgeInboxService) -> None:
         await asyncio.gather(*tuple(service._experiment_tasks.values()), return_exceptions=True)
 
 
-def test_judge_inbox_serializes_fifo_and_applies_decisions(tmp_path: Path) -> None:
+def test_judge_inbox_serializes_fifo_and_applies_decisions(tmp_path: Path, monkeypatch) -> None:
     """Completion events are judged and applied in experiment FIFO order."""
 
     async def scenario() -> None:
         event_bus = EventBus()
         experiments = _FakeExperiments()
         graph = _FakeJudgeGraph()
+        trace_contexts: list[dict[str, object]] = []
+
+        @contextmanager
+        def fake_tracing_context(**kwargs: object):
+            trace_contexts.append(kwargs)
+            yield
+
+        monkeypatch.setattr(inbox, "tracing_context", fake_tracing_context)
 
         service = JudgeInboxService.from_config(
             graph=graph,  # type: ignore[arg-type]
@@ -95,6 +105,26 @@ def test_judge_inbox_serializes_fifo_and_applies_decisions(tmp_path: Path) -> No
         await _wait_for_inbox(service)
 
         assert graph.thread_ids == ["judge:experiment-1:run-1", "judge:experiment-1:run-2"]
+        assert trace_contexts == [
+            {
+                "parent": False,
+                "tags": ["judge"],
+                "metadata": {
+                    "thread_id": "judge:experiment-1:run-1",
+                    "experiment_id": "experiment-1",
+                    "completion_run_id": "run-1",
+                },
+            },
+            {
+                "parent": False,
+                "tags": ["judge"],
+                "metadata": {
+                    "thread_id": "judge:experiment-1:run-2",
+                    "experiment_id": "experiment-1",
+                    "completion_run_id": "run-2",
+                },
+            },
+        ]
         assert experiments.statuses == [
             ("experiment-1", ExperimentStatus.EVALUATE),
             ("experiment-1", ExperimentStatus.EVALUATE),
