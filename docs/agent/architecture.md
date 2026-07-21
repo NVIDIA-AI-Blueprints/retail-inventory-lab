@@ -46,6 +46,11 @@ flowchart LR
         ExperimentRegistry[("Experiment<br>Registry")]
     end
 
+    subgraph inboxService["Manager Inbox Service"]
+        ManagerInbox["Manager Inbox<br>Coordinator"]
+        ManagerInboxRegistry[("Manager Inbox<br>Registry")]
+    end
+
     subgraph apiService["API Service"]
         Dashboard@{ shape: manual-input, label: "Dashboard" }
         Web["APIService"]
@@ -56,6 +61,7 @@ flowchart LR
         apiService
         saService
         expService
+        inboxService
         Bus
     end
 
@@ -86,6 +92,10 @@ flowchart LR
     SubAgentService --> SubAgent
     SubAgentRunner -.-> Researchers & Developers
     ExperimentService --> ExperimentRegistry & SubAgentService
+    Bus -- job-end --> ManagerInbox
+    ManagerInbox --> ManagerInboxRegistry
+    ManagerInbox -- serialized manager turn --> Agent
+    Bus -- manager-turn-end --> ACP
     click Researchers href "https://build.nvidia.com/nvidia/aiq" "NVIDIA research backend"
 
     FEJunction -.-> Frontends
@@ -96,7 +106,7 @@ flowchart LR
     class FEJunction junction
 ```
 
-Status reflects repository implementation as of July 13, 2026.
+Status reflects repository implementation as of July 21, 2026.
 
 ## Components
 
@@ -117,8 +127,15 @@ The assistant agent loop is the manager logic of the system. It is implemented
 with DeepAgents and includes the memory, skills, and tools needed to orchestrate
 work and manage the experiment workflow. It interacts directly with the user,
 acts on the user's behalf when coordinating subagents, writes experiment plans,
-and writes final experiment reports. The manager agent receives relevant event
-bus updates so it can resume or react to asynchronous service work.
+and writes final experiment reports. The core-owned manager inbox resumes the
+manager when asynchronous service work completes.
+
+The manager inbox service durably queues completed subagent jobs by manager
+thread. A per-thread coordinator waits for the current user turn to finish,
+then consumes queued jobs FIFO and runs the manager on the same checkpointed
+thread. It publishes the resulting manager response as `core.manager-turn-end`.
+ACP only displays that event for an active session; inactive clients receive
+the same response through checkpoint replay when they reconnect.
 
 The assistant is designed to be self-evolving. It can capture validated lessons
 from completed experiments, failures, tool usage, and user feedback. It writes
@@ -179,7 +196,8 @@ The agent application code is organized around four high-level layers:
   Zed, other ACP clients, and the TUI process. LangGraph exposes the manager graph through
   `langgraph.json`.
 - **Services**: application logic for durable workflows and long-lived runtime
-  capabilities. These include subagent jobs, experiments, and the API server.
+  capabilities. These include subagent jobs, experiments, the manager inbox,
+  and the API server.
 - **Event bus**: an application-level event stream used for lifecycle and
   status events such as startup, shutdown, async job status, and subagent job
   completion.
@@ -203,13 +221,11 @@ component needs persisted state, add a narrow service method that returns the
 specific model or operation that component needs.
 
 The event bus is used for decoupled application-level notifications. Services
-publish events such as `subagents.job-start` and `subagents.job-end`. Frontends
-or other services can listen for those events and decide how to react. The ACP
-frontend listens for subagent job events and sends model-thinking session
-updates to the user. The LangGraph frontend listens for completed subagent jobs
-and resumes the manager graph thread that launched the job, using event routing
-metadata from the subagent job launch. The API service forwards all event topics
-to connected SSE clients without treating events as persisted state.
+publish events such as `subagents.job-start` and `subagents.job-end`. The
+manager inbox service consumes terminal job events and owns manager resumption;
+frontends do not inject synthetic prompts. ACP listens only for completed
+manager turns to update active clients. The API service forwards all event
+topics to connected SSE clients without treating events as persisted state.
 
 The API service exposes:
 
@@ -277,6 +293,10 @@ or API handles, and results.
 The experiment registry stores experiment-oriented state, including experiment
 identity, status, parentage, plan path, research jobs, developer job, source
 directory, run directory, and final report path.
+
+The manager inbox registry stores pending and consumed completion events. It
+provides durable, idempotent FIFO delivery to each manager thread; only the
+manager inbox service reads or writes it.
 
 The assistant agent may read and write experiment state through the experiment
 service. It should not bypass the service boundary when registering

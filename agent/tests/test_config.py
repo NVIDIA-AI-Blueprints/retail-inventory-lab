@@ -34,6 +34,7 @@ def test_repository_state_defaults_to_user_project_root() -> None:
     assert expected_root / "checkpoints.db" == assistant_config.CHECKPOINTS_DB
     assert expected_root / "chat_history" == assistant_config.CHAT_HISTORY
     assert expected_root / "experiments" == assistant_config.EXPERIMENT_STORE
+    assert expected_root / "manager_inbox" == assistant_config.MANAGER_INBOX_STORE
     assert expected_root / "subagents" == assistant_config.SUBAGENT_STORE
     assert assistant_config.LOG_DIR == assistant_config.AGENT_ROOT / "logs"
 

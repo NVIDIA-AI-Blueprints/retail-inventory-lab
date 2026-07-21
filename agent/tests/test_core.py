@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import asyncio
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
 from pathlib import Path
 
 import pytest
@@ -39,6 +41,18 @@ class _FakeAPIService(_FakeSubagentService):
     """Fake API service with startup tracking."""
 
     service_name = "api"
+
+
+class _FakeManagerInboxService(_FakeSubagentService):
+    """Fake manager inbox with per-thread turn contexts."""
+
+    service_name = "manager-inbox"
+
+    @asynccontextmanager
+    async def thread_turn(self, thread_id: str) -> AsyncIterator[None]:
+        """Accept a serialized manager turn."""
+        del thread_id
+        yield
 
 
 class _SubagentsStop(AssistantEvent):
@@ -83,6 +97,7 @@ def test_application_bootstrap_constructs_runtime_without_starting_services(monk
     subagent_service = _FakeSubagentService()
     experiment_service = _FakeExperimentService()
     api_service = _FakeAPIService()
+    manager_inbox_service = _FakeManagerInboxService()
     captured: dict[str, object] = {}
 
     def fake_subagents_from_config(config: object, *, event_bus: EventBus) -> _FakeSubagentService:
@@ -116,6 +131,13 @@ def test_application_bootstrap_constructs_runtime_without_starting_services(monk
     monkeypatch.setattr(core.SubagentService, "from_config", staticmethod(fake_subagents_from_config))
     monkeypatch.setattr(core.ExperimentService, "from_config", staticmethod(fake_experiments_from_config))
     monkeypatch.setattr(core.APIService, "from_config", staticmethod(fake_api_from_config))
+
+    def fake_inbox_from_config(**kwargs: object) -> _FakeManagerInboxService:
+        captured["manager_inbox_event_bus"] = kwargs["event_bus"]
+        captured["run_completion"] = kwargs["run_completion"]
+        return manager_inbox_service
+
+    monkeypatch.setattr(core.ManagerInboxService, "from_config", staticmethod(fake_inbox_from_config))
     monkeypatch.setattr(core, "build_checkpointer", fake_build_checkpointer)
 
     application = asyncio.run(core.Application.bootstrap())
@@ -123,6 +145,7 @@ def test_application_bootstrap_constructs_runtime_without_starting_services(monk
     assert application.subagent_service is subagent_service
     assert application.experiment_service is experiment_service
     assert application.api_service is api_service
+    assert application.manager_inbox_service is manager_inbox_service
     assert application.checkpointer is checkpointer
     assert captured["config"] is core.config.get_config().subagents
     assert captured["event_bus"] is application.event_bus
@@ -131,9 +154,12 @@ def test_application_bootstrap_constructs_runtime_without_starting_services(monk
     assert captured["api_config"] is core.config.get_config().api
     assert captured["api_experiments"] is experiment_service
     assert captured["api_event_bus"] is application.event_bus
+    assert captured["manager_inbox_event_bus"] is application.event_bus
+    assert callable(captured["run_completion"])
     assert subagent_service.started is False
     assert experiment_service.started is False
     assert api_service.started is False
+    assert manager_inbox_service.started is False
 
 
 def test_application_start_starts_subagent_service() -> None:
@@ -141,12 +167,14 @@ def test_application_start_starts_subagent_service() -> None:
     subagent_service = _FakeSubagentService()
     experiment_service = _FakeExperimentService()
     api_service = _FakeAPIService()
+    manager_inbox_service = _FakeManagerInboxService()
     application = core.Application(
         event_bus=EventBus(),
         checkpointer=object(),  # type: ignore[arg-type]
         subagent_service=subagent_service,  # type: ignore[arg-type]
         experiment_service=experiment_service,  # type: ignore[arg-type]
         api_service=api_service,  # type: ignore[arg-type]
+        manager_inbox_service=manager_inbox_service,  # type: ignore[arg-type]
     )
 
     asyncio.run(application.start())
@@ -154,6 +182,7 @@ def test_application_start_starts_subagent_service() -> None:
     assert subagent_service.started is True
     assert experiment_service.started is True
     assert api_service.started is True
+    assert manager_inbox_service.started is True
 
 
 def test_application_close_publishes_shutdown_event() -> None:
@@ -161,6 +190,7 @@ def test_application_close_publishes_shutdown_event() -> None:
     subagent_service = _FakeSubagentService()
     experiment_service = _FakeExperimentService()
     api_service = _FakeAPIService()
+    manager_inbox_service = _FakeManagerInboxService()
     checkpointer = _FakeCheckpointer()
     application = core.Application(
         event_bus=EventBus(),
@@ -168,6 +198,7 @@ def test_application_close_publishes_shutdown_event() -> None:
         subagent_service=subagent_service,  # type: ignore[arg-type]
         experiment_service=experiment_service,  # type: ignore[arg-type]
         api_service=api_service,  # type: ignore[arg-type]
+        manager_inbox_service=manager_inbox_service,  # type: ignore[arg-type]
     )
 
     async def close_subagents(event: AssistantEvent) -> None:
@@ -182,15 +213,21 @@ def test_application_close_publishes_shutdown_event() -> None:
         await api_service.close()
         _APIStop().publish(application.event_bus)
 
+    async def close_manager_inbox(event: AssistantEvent) -> None:
+        await manager_inbox_service.close()
+        application.event_bus.publish("manager-inbox.stop")
+
     application.event_bus.listen("core.shutdown", close_subagents)
     application.event_bus.listen("core.shutdown", close_experiments)
     application.event_bus.listen("core.shutdown", close_api)
+    application.event_bus.listen("core.shutdown", close_manager_inbox)
 
     asyncio.run(application.close())
 
     assert subagent_service.closed is True
     assert experiment_service.closed is True
     assert api_service.closed is True
+    assert manager_inbox_service.closed is True
     assert checkpointer.conn.closed is True
 
 
@@ -203,6 +240,7 @@ def test_application_close_times_out_and_closes_checkpointer(monkeypatch: pytest
         subagent_service=_FakeSubagentService(),  # type: ignore[arg-type]
         experiment_service=_FakeExperimentService(),  # type: ignore[arg-type]
         api_service=_FakeAPIService(),  # type: ignore[arg-type]
+        manager_inbox_service=_FakeManagerInboxService(),  # type: ignore[arg-type]
     )
     monkeypatch.setattr(core, "_SHUTDOWN_TIMEOUT_SECONDS", 0.01)
 
@@ -219,6 +257,7 @@ def test_application_exec_starts_services_builds_graph_and_runs_prompt(monkeypat
     subagent_service = _FakeSubagentService()
     experiment_service = _FakeExperimentService()
     api_service = _FakeAPIService()
+    manager_inbox_service = _FakeManagerInboxService()
     captured: dict[str, object] = {}
 
     def fake_build_agent_graph(
@@ -251,6 +290,7 @@ def test_application_exec_starts_services_builds_graph_and_runs_prompt(monkeypat
         subagent_service=subagent_service,  # type: ignore[arg-type]
         experiment_service=experiment_service,  # type: ignore[arg-type]
         api_service=api_service,  # type: ignore[arg-type]
+        manager_inbox_service=manager_inbox_service,  # type: ignore[arg-type]
     )
 
     response = asyncio.run(application.exec("hello", thread_id="thread-1", cwd=tmp_path))
