@@ -7,8 +7,10 @@ from pathlib import Path
 
 import httpx
 import uvicorn
+from fastapi.routing import APIRoute
 from fastapi.testclient import TestClient
 from starlette.requests import Request
+from starlette.responses import StreamingResponse
 
 from eventbus_test_utils import wait_for_callbacks
 from inventory_agent.api.events import Stop
@@ -197,6 +199,14 @@ def test_api_streams_all_event_bus_events(tmp_path: Path, monkeypatch) -> None:
     """The SSE stream forwards arbitrary application events."""
     service, event_bus = _api_service(tmp_path, monkeypatch)
 
+    # Prevent code-server and similar proxies from compressing and buffering SSE chunks.
+    events_route = next(
+        route for route in service.app.routes if isinstance(route, APIRoute) and route.path == "/events"
+    )
+    events_response = asyncio.run(events_route.endpoint(Request({"type": "http", "method": "GET", "path": "/events"})))
+    assert isinstance(events_response, StreamingResponse)
+    assert events_response.headers["cache-control"] == "no-cache, no-transform"
+
     async def receive() -> dict[str, str]:
         await asyncio.Future()
         return {"type": "http.disconnect"}
@@ -204,6 +214,7 @@ def test_api_streams_all_event_bus_events(tmp_path: Path, monkeypatch) -> None:
     async def run() -> None:
         request = Request({"type": "http", "method": "GET", "path": "/events", "headers": []}, receive)
         stream = service._event_stream(request)
+        connected = await anext(stream)
         next_event = asyncio.create_task(anext(stream))
         while not service._event_queues:
             await asyncio.sleep(0)
@@ -213,6 +224,7 @@ def test_api_streams_all_event_bus_events(tmp_path: Path, monkeypatch) -> None:
         chunk = await next_event
         await stream.aclose()
 
+        assert connected == ": connected\n\n"
         assert "event: core.test" in chunk
         assert 'data: {"topic":"core.test","payload":{"value":7}}' in chunk
         assert not service._event_queues
