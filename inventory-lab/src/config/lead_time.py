@@ -19,7 +19,7 @@ from pydantic import BaseModel, ConfigDict, field_validator, model_validator
 
 
 def _validate_finite_float32(value: float, field_name: str) -> float:
-    """Narrow a moment to finite, non-underflowing simulator precision."""
+    """Validate simulator representability without changing config precision."""
     if not math.isfinite(value):
         raise ValueError(f"{field_name} must be a finite float32 value, got {value}")
     try:
@@ -30,7 +30,7 @@ def _validate_finite_float32(value: float, field_name: str) -> float:
         ) from exc
     if not math.isfinite(narrowed) or (value != 0.0 and narrowed == 0.0):
         raise ValueError(f"{field_name} must be a finite float32 value, got {value}")
-    return narrowed
+    return value
 
 
 class EdgeGroupParams(BaseModel):

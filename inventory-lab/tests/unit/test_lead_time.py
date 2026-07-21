@@ -653,6 +653,52 @@ class TestReproducibility:
 
         assert torch.equal(actual, expected.unsqueeze(0))
 
+    def test_default_scope_preserves_legacy_precision_and_draw_schedule(
+        self,
+        baseline_graph,
+    ):
+        precise_mean = 2.50000001
+        config = LeadTimeConfig(
+            name="legacy_precision_boundary",
+            mode="stochastic",
+            family="normal",
+            bucket_semantics="discrete_arrival_buckets",
+            integer_projection="round",
+            on_device_sampling=True,
+            seed_strategy="global",
+            edge_groups={
+                "INBOUND": {"mean": precise_mean, "std": 1.0},
+                "DELIVERY": {"mean": 1.5, "std": 1.0},
+                "TRANSFER": {"mean": 1.0, "std": 1.0},
+            },
+        )
+        assert {"sampling_scope", "clamp_min", "clamp_max"}.isdisjoint(
+            config.model_fields_set
+        )
+        assert config.edge_groups["INBOUND"].mean == precise_mean
+
+        module = LeadTimeModule(config, baseline_graph, device="cpu")
+        assert module.L_max == 3
+
+        batch_size = 4
+        expected_generator = torch.Generator(device="cpu").manual_seed(0)
+        raw = torch.empty(
+            batch_size,
+            *module.mu_ek.shape,
+            dtype=torch.float32,
+            device="cpu",
+        )
+        raw.normal_(mean=0.0, std=1.0, generator=expected_generator)
+        raw.mul_(module.sigma_ek.unsqueeze(0)).add_(module.mu_ek.unsqueeze(0))
+        expected = raw.round().long().clamp(min=1, max=module.L_max)
+
+        actual_generator = torch.Generator(device="cpu").manual_seed(0)
+        actual = module.sample(batch_size, generator=actual_generator)
+
+        assert expected.max() == module.L_max
+        assert torch.equal(actual, expected)
+        assert torch.equal(actual_generator.get_state(), expected_generator.get_state())
+
     def test_stochastic_different_seeds_differ(self, stochastic_module, device, small_batch_size):
         gen1 = torch.Generator(device=device)
         gen1.manual_seed(1)
