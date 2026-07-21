@@ -182,7 +182,7 @@
       "write_surface_exceptions": []
     },
     {
-      "checkpoint_commit": null,
+      "checkpoint_commit": "3454062533e035ee34d6fad2ff1a17fb72dabc68",
       "heading": "Phase 3 - Verify installed orchestration and public documentation",
       "implementation": {
         "completion": "COMPLETE",
