@@ -170,6 +170,8 @@ class APIService(AssistantService):
         queue: asyncio.Queue[AssistantEvent | None] = asyncio.Queue()
         self._event_queues.add(queue)
         try:
+            # Flush proxy response headers before waiting for the first event.
+            yield ": connected\n\n"
             while not await request.is_disconnected():
                 try:
                     event = await asyncio.wait_for(queue.get(), timeout=_SSE_HEARTBEAT_SECONDS)

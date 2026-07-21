@@ -204,6 +204,7 @@ def test_api_streams_all_event_bus_events(tmp_path: Path, monkeypatch) -> None:
     async def run() -> None:
         request = Request({"type": "http", "method": "GET", "path": "/events", "headers": []}, receive)
         stream = service._event_stream(request)
+        connected = await anext(stream)
         next_event = asyncio.create_task(anext(stream))
         while not service._event_queues:
             await asyncio.sleep(0)
@@ -213,6 +214,7 @@ def test_api_streams_all_event_bus_events(tmp_path: Path, monkeypatch) -> None:
         chunk = await next_event
         await stream.aclose()
 
+        assert connected == ": connected\n\n"
         assert "event: core.test" in chunk
         assert 'data: {"topic":"core.test","payload":{"value":7}}' in chunk
         assert not service._event_queues
