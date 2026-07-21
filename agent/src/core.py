@@ -10,7 +10,7 @@ from types import TracebackType
 from typing import TYPE_CHECKING
 
 from . import config
-from .agent import AgentGraph, build_agent_graph, build_checkpointer, checkpoint_messages
+from .agent import AgentGraph, build_agent_graph, build_checkpointer, checkpoint_messages, checkpoint_sessions
 from .api import APIService
 from .experiments import ExperimentService
 from .frontends.acp import serve_acp
@@ -121,6 +121,8 @@ class Application:
                 startup=self.start,
                 interrupted_jobs=self.subagent_service.list_interrupted,
                 session_history=lambda thread_id: checkpoint_messages(self.checkpointer, thread_id),
+                session_lister=lambda: checkpoint_sessions(self.checkpointer),
+                session_cwd=str(config.REPO_ROOT),
             ),
         )
 
