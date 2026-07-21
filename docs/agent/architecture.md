@@ -41,7 +41,6 @@ flowchart LR
 
             subgraph JudgeInboxService["Judge Inbox Service"]
                 JudgeInboxCoordinator["Judge Inbox<br>Coordinator"]
-                ExperimentLockAndJudgeSemaphore["Experiment Lock<br> and Judge Semaphore"]
                 JudgeInboxRegistry[("Judge Inbox<br>Registry")]
             end
 
@@ -77,7 +76,6 @@ flowchart LR
     %% Serialized manager turns
     OneShotPrompts --> feJunction --> ManagerAgent
     TUI --> ACPServer --> feJunction
-    ExperimentLockAndJudgeSemaphore --> JudgeAgent
     LangGraphAgentGraph --> feJunction
 
     JudgeAgent -.Read Only.-> tools
@@ -89,7 +87,7 @@ flowchart LR
     SubAgentService --> SubAgentRegistry
     SubAgentRunner -.-> DeepResearchers & CodingAgents
     ExperimentService --> ExperimentRegistry & SubAgentService
-    JudgeInboxCoordinator --> JudgeInboxRegistry & ExperimentLockAndJudgeSemaphore
+    JudgeInboxCoordinator --> JudgeInboxRegistry & JudgeAgent
     JudgeInboxCoordinator --Apply Decisions--> ExperimentService
 
     %% Event publication and subscription
