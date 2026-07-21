@@ -357,7 +357,7 @@
       "write_surface_exceptions": []
     },
     {
-      "checkpoint_commit": null,
+      "checkpoint_commit": "8a1ab7476fe12a8112aea6207a25798b324c3ac9",
       "heading": "Phase 5 - Expose paired forecast evaluation as a public API",
       "implementation": {
         "completion": "COMPLETE",
