@@ -112,7 +112,7 @@
       "write_surface_exceptions": []
     },
     {
-      "checkpoint_commit": null,
+      "checkpoint_commit": "0d23158fe5800bbdbbdf3fc16fdbc00db2db9f0f",
       "heading": "Phase 1 - Expose generic experiment components",
       "implementation": {
         "completion": "COMPLETE",
