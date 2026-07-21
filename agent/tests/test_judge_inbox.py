@@ -11,7 +11,7 @@ from eventbus_test_utils import wait_for_callbacks
 from inventory_agent import inbox
 from inventory_agent.agent.judge import JudgeDecision, SetStatusAction
 from inventory_agent.experiments.models import ExperimentStatus
-from inventory_agent.inbox import JudgeInboxService
+from inventory_agent.inbox import JudgeActivity, JudgeInboxItem, JudgeInboxService
 from inventory_agent.subagents.events import JobEnd
 from inventory_agent.utilities.eventbus import EventBus
 
@@ -73,6 +73,24 @@ async def _wait_for_inbox(service: JudgeInboxService) -> None:
     """Wait until every scheduled experiment consumer finishes."""
     while service._experiment_tasks:
         await asyncio.gather(*tuple(service._experiment_tasks.values()), return_exceptions=True)
+
+
+def test_judge_activity_tracks_active_experiment() -> None:
+    """Judge visibility is true only around an active graph invocation."""
+    activity = JudgeActivity()
+    item = JudgeInboxItem(
+        event_id="run-1",
+        experiment_id="experiment-1",
+        workspace_root="/workspace",
+        sequence=1,
+        payload={},
+    )
+
+    activity.start(item)
+    assert activity.is_judging("experiment-1") is True
+
+    activity.finish(item.event_id)
+    assert activity.is_judging("experiment-1") is False
 
 
 def test_judge_inbox_serializes_fifo_and_applies_decisions(tmp_path: Path, monkeypatch) -> None:

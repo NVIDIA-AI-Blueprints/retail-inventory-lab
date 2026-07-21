@@ -1,7 +1,6 @@
 """Experiment service package for Inventory Agent."""
 
 from .events import ExperimentCreated, ExperimentResultsChanged, ExperimentStatusChanged, ExperimentUpdated, Stop
-from .middleware import ExperimentMiddleware
 from .models import (
     Experiment,
     ExperimentActivity,
@@ -10,21 +9,23 @@ from .models import (
     ExperimentStatusDetail,
     ExperimentSummary,
 )
+from .query import ExperimentQueryService
 from .service import (
     ExperimentNotFoundError,
     ExperimentParentRequiredError,
     ExperimentService,
     InvalidExperimentTransitionError,
 )
+from .workflow import ExperimentWorkflowMiddleware
 
 __all__ = [
     "Experiment",
     "ExperimentActivity",
     "ExperimentCreated",
     "ExperimentKPIs",
-    "ExperimentMiddleware",
     "ExperimentNotFoundError",
     "ExperimentParentRequiredError",
+    "ExperimentQueryService",
     "ExperimentResultsChanged",
     "ExperimentService",
     "ExperimentStatus",
@@ -32,6 +33,7 @@ __all__ = [
     "ExperimentStatusDetail",
     "ExperimentSummary",
     "ExperimentUpdated",
+    "ExperimentWorkflowMiddleware",
     "InvalidExperimentTransitionError",
     "Stop",
 ]

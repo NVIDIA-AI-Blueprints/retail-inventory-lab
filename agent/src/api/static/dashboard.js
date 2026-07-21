@@ -131,8 +131,13 @@ function metricMarkup(experiment) {
 }
 
 function renderExperimentCard(experiment, status) {
-  const activityLabel = experiment.is_running ? "Active subagent" : "No active subagents";
-  const activityLed = `<span class="activity-led ${experiment.is_running ? "activity-led--active" : ""}" role="img" aria-label="${activityLabel}" title="${activityLabel}"></span>`;
+  const isActive = experiment.is_running || experiment.is_judging;
+  const activityLabel = experiment.is_judging
+    ? "Judge evaluating"
+    : experiment.is_running
+      ? "Active subagent"
+      : "No active work";
+  const activityLed = `<span class="activity-led ${isActive ? "activity-led--active" : ""}" role="img" aria-label="${activityLabel}" title="${activityLabel}"></span>`;
   return `
     <button
       type="button"
@@ -353,8 +358,13 @@ function renderFamilyTree() {
   lineageSummary.textContent = `${state.experiments.length} experiment${state.experiments.length === 1 ? "" : "s"} · ${rootCount} root${rootCount === 1 ? "" : "s"} · Drag to pan · Scroll to zoom`;
   const cards = state.experiments.map((experiment) => {
     const status = state.statuses.find((item) => item.status === experiment.status);
-    const activityLabel = experiment.is_running ? "Active subagent" : "No active subagents";
-    const activityLed = `<span class="activity-led ${experiment.is_running ? "activity-led--active" : ""}" role="img" aria-label="${activityLabel}" title="${activityLabel}"></span>`;
+    const isActive = experiment.is_running || experiment.is_judging;
+    const activityLabel = experiment.is_judging
+      ? "Judge evaluating"
+      : experiment.is_running
+        ? "Active subagent"
+        : "No active work";
+    const activityLed = `<span class="activity-led ${isActive ? "activity-led--active" : ""}" role="img" aria-label="${activityLabel}" title="${activityLabel}"></span>`;
     return `
       <article
         class="lineage-card"
@@ -579,7 +589,7 @@ function renderCostEvolution(hierarchy) {
     .attr("aria-label", (node) => `${node.data.name}, generation ${node.depth - 1}, mean total cost ${formatNumber(node.data.kpis.mean_total_cost)}`)
     .attr("transform", (node) => `translate(${xScale(node.depth - 1)},${yScale(node.data.kpis.mean_total_cost)})`);
 
-  points.filter((node) => node.data.is_running)
+  points.filter((node) => node.data.is_running || node.data.is_judging)
     .append("circle")
     .attr("class", "running-halo")
     .attr("r", 15);

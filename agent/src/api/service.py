@@ -17,7 +17,7 @@ from pydantic import BaseModel
 
 from ..config import APIConfig
 from ..experiments.models import ExperimentActivity, ExperimentStatusDetail, ExperimentSummary
-from ..experiments.service import ExperimentService
+from ..experiments.query import ExperimentQueryService
 from ..utilities.eventbus import AssistantEvent, AssistantService, EventBus
 
 _SSE_HEARTBEAT_SECONDS = 15.0
@@ -50,12 +50,12 @@ class APIService(AssistantService):
         self,
         *,
         config: APIConfig,
-        experiments: ExperimentService,
+        queries: ExperimentQueryService,
         event_bus: EventBus,
     ) -> None:
         super().__init__(event_bus=event_bus)
         self._config = config
-        self._experiments = experiments
+        self._queries = queries
         self._event_queues: set[asyncio.Queue[AssistantEvent | None]] = set()
         self._server: uvicorn.Server | None = None
         self._server_task: asyncio.Task[None] | None = None
@@ -66,11 +66,11 @@ class APIService(AssistantService):
         cls,
         config: APIConfig,
         *,
-        experiments: ExperimentService,
+        queries: ExperimentQueryService,
         event_bus: EventBus,
     ) -> APIService:
         """Build the API service from validated configuration."""
-        return cls(config=config, experiments=experiments, event_bus=event_bus)
+        return cls(config=config, queries=queries, event_bus=event_bus)
 
     async def start(self) -> None:
         """Start the API service and wait until Uvicorn accepts requests."""
@@ -122,16 +122,16 @@ class APIService(AssistantService):
 
         @app.get("/api/experiment-statuses", response_model=list[ExperimentStatusDetail])
         async def list_experiment_statuses() -> list[ExperimentStatusDetail]:
-            return self._experiments.list_statuses()
+            return self._queries.list_statuses()
 
         @app.get("/api/experiments", response_model=list[ExperimentSummary])
         async def list_experiments() -> list[ExperimentSummary]:
-            return self._experiments.list_summaries()
+            return self._queries.list_experiments()
 
         @app.get("/api/experiments/{experiment_id}", response_model=ExperimentActivity)
         async def get_experiment(experiment_id: str) -> ExperimentActivity:
             try:
-                return self._experiments.get_activity(experiment_id)
+                return self._queries.get_experiment_activity(experiment_id)
             except KeyError:
                 raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Experiment not found.") from None
 

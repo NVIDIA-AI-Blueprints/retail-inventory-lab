@@ -5,7 +5,7 @@ from __future__ import annotations
 from collections.abc import Awaitable, Callable, Iterator, Mapping
 from contextlib import contextmanager
 from contextvars import ContextVar
-from typing import Any, cast
+from typing import TYPE_CHECKING, Any, cast
 
 from langchain.agents.middleware import AgentMiddleware, ModelRequest, ModelResponse
 from langchain.agents.middleware.types import ToolCallRequest
@@ -19,6 +19,9 @@ from ..utilities import nested_get
 from ..utilities.middleware import append_system_text, tool_response_json
 from .events import ASSISTANT_THREAD_ID_METADATA_KEY, ASSISTANT_WORKSPACE_ROOT_METADATA_KEY
 from .service import SubagentService
+
+if TYPE_CHECKING:
+    from ..experiments.query import ExperimentQueryService
 
 _RUNTIME_NOT_PROVIDED = cast(ToolRuntime, None)
 _ACTIVE_ASSISTANT_THREAD_ID: ContextVar[str | None] = ContextVar("active_assistant_thread_id", default=None)
@@ -44,12 +47,12 @@ class StopSubagentArgs(BaseModel):
     thread_id: str = Field(description="Subagent backend thread ID to stop.")
 
 
-class SubagentMiddleware(AgentMiddleware):
-    """Expose managed subagents to the manager agent."""
+class _SubagentToolsMiddleware(AgentMiddleware):
+    """Provide subagent tools and context to the unified workflow layer."""
 
-    def __init__(self, service: SubagentService) -> None:
+    def __init__(self, service: SubagentService, queries: ExperimentQueryService) -> None:
         self._service = service
-        self.tools = _build_subagent_tools(service)
+        self.tools = _build_subagent_tools(service, queries)
 
     async def awrap_model_call(
         self,
@@ -116,18 +119,21 @@ def build_subagent_system_prompt(base_prompt: str, service: SubagentService) -> 
 """
 
 
-def _build_subagent_tools(service: SubagentService) -> list[BaseTool]:
+def _build_subagent_tools(
+    service: SubagentService,
+    queries: ExperimentQueryService,
+) -> list[BaseTool]:
     """Build agent tools backed by the subagent service."""
 
     @tool("list_subagents")
     def list_subagents() -> str:
         """List configured subagents by name and backend type."""
-        return tool_response_json(service.list_subagents())
+        return tool_response_json(queries.list_subagents())
 
     @tool("get_subagent_status")
     def get_subagent_status(subagent_name: str) -> str:
         """Return runtime status for a configured subagent."""
-        status = service.subagent_status(subagent_name)
+        status = queries.get_subagent_status(subagent_name)
         return tool_response_json(
             {
                 "name": status.name,
@@ -141,21 +147,13 @@ def _build_subagent_tools(service: SubagentService) -> list[BaseTool]:
     @tool("get_subagent_job")
     def get_subagent_job(run_id: str) -> str:
         """Return a persisted subagent job by run ID."""
-        job = service.get_job(run_id)
+        job = queries.get_subagent_job(run_id)
         return tool_response_json(job.model_dump(mode="json"))
 
     @tool("list_subagent_jobs")
     def list_subagent_jobs(alive_only: bool = False) -> str:
         """Return persisted subagent jobs, optionally limited to alive jobs."""
-        resumable = {
-            str(subagent["name"]): subagent["resumable"] is True for subagent in service.list_subagents()
-        }
-        return tool_response_json(
-            [
-                job.model_dump(mode="json") | {"resumable": resumable.get(job.subagent, False)}
-                for job in service.list_jobs(alive_only=alive_only)
-            ]
-        )
+        return tool_response_json(queries.list_subagent_jobs(alive_only=alive_only))
 
     @tool("stop_subagent", args_schema=StopSubagentArgs)
     async def stop_subagent(

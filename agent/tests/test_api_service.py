@@ -16,7 +16,7 @@ from eventbus_test_utils import wait_for_callbacks
 from inventory_agent.api.events import Stop
 from inventory_agent.api.service import APIService, _EmbeddedUvicornServer
 from inventory_agent.config import APIConfig
-from inventory_agent.experiments import ExperimentKPIs, ExperimentStatus
+from inventory_agent.experiments import ExperimentKPIs, ExperimentQueryService, ExperimentStatus
 from inventory_agent.experiments.service import ExperimentService
 from inventory_agent.utilities.eventbus import AssistantEvent, EventBus
 
@@ -58,10 +58,11 @@ def test_api_stop_event_topic() -> None:
 def _api_service(tmp_path: Path, monkeypatch) -> tuple[APIService, EventBus]:
     monkeypatch.chdir(tmp_path)
     event_bus = EventBus()
+    subagents = _FakeSubagentService()
     experiments = ExperimentService.from_config(
         registry_path=tmp_path / "experiment-store",
         repo_root=tmp_path,
-        subagents=_FakeSubagentService(),  # type: ignore[arg-type]
+        subagents=subagents,  # type: ignore[arg-type]
         event_bus=event_bus,
     )
     experiment = experiments.create(name="Baseline", slug="baseline")
@@ -79,7 +80,11 @@ def _api_service(tmp_path: Path, monkeypatch) -> tuple[APIService, EventBus]:
             cvar_95_total_cost=132.0,
         ),
     )
-    return APIService.from_config(APIConfig(), experiments=experiments, event_bus=event_bus), event_bus
+    queries = ExperimentQueryService(
+        experiments=experiments,
+        subagents=subagents,  # type: ignore[arg-type]
+    )
+    return APIService.from_config(APIConfig(), queries=queries, event_bus=event_bus), event_bus
 
 
 def test_api_serves_dashboard_experiment_queries_and_checks(tmp_path: Path, monkeypatch) -> None:
@@ -112,7 +117,8 @@ def test_api_serves_dashboard_experiment_queries_and_checks(tmp_path: Path, monk
         assert 'fetchJson("/api/' not in dashboard_script.text
         assert "renderLeaderboard" in dashboard_script.text
         assert "activity-led--active" in dashboard_script.text
-        assert "No active subagents" in dashboard_script.text
+        assert "No active work" in dashboard_script.text
+        assert "Judge evaluating" in dashboard_script.text
         assert "data-kanban-toggle" in dashboard_script.text
         assert "collapsedStatuses" in dashboard_script.text
         assert 'classList.toggle("kanban-active"' in dashboard_script.text
@@ -136,6 +142,7 @@ def test_api_serves_dashboard_experiment_queries_and_checks(tmp_path: Path, monk
         assert experiments.status_code == 200
         assert experiments.json()[0]["name"] == "Baseline"
         assert experiments.json()[0]["is_running"] is False
+        assert experiments.json()[0]["is_judging"] is False
         assert experiments.json()[0]["kpis"] == {
             "mean_total_cost": 123.45,
             "mean_fill_rate_percentage": 98.2,

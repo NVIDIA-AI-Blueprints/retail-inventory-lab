@@ -49,6 +49,25 @@ class JudgeInboxItem(BaseModel):
     consumed_at: datetime | None = None
 
 
+class JudgeActivity:
+    """Track judge graph invocations active in this core process."""
+
+    def __init__(self) -> None:
+        self._active_events: dict[str, str] = {}
+
+    def start(self, item: JudgeInboxItem) -> None:
+        """Mark one inbox event as actively being judged."""
+        self._active_events[item.event_id] = item.experiment_id
+
+    def finish(self, event_id: str) -> None:
+        """Remove one completed or failed judge invocation."""
+        self._active_events.pop(event_id, None)
+
+    def is_judging(self, experiment_id: str) -> bool:
+        """Return whether a judge graph is evaluating an experiment now."""
+        return experiment_id in self._active_events.values()
+
+
 class JudgeInboxService(AssistantService):
     """Judge completed experiment jobs and durably apply their decisions."""
 
@@ -63,11 +82,13 @@ class JudgeInboxService(AssistantService):
         experiments: ExperimentService,
         event_bus: EventBus,
         max_concurrent: int,
+        activity: JudgeActivity | None = None,
     ) -> None:
         super().__init__(event_bus=event_bus)
         self._registry = registry
         self._graph = graph
         self._experiments = experiments
+        self._activity = activity or JudgeActivity()
         self._judge_slots = asyncio.Semaphore(max_concurrent)
         self._experiment_locks: dict[str, asyncio.Lock] = {}
         self._experiment_tasks: dict[str, asyncio.Task[None]] = {}
@@ -82,6 +103,7 @@ class JudgeInboxService(AssistantService):
         event_bus: EventBus,
         max_concurrent: int,
         registry_path: Path | str | None = None,
+        activity: JudgeActivity | None = None,
     ) -> JudgeInboxService:
         """Build the judge inbox from project-scoped configuration."""
         return cls(
@@ -94,6 +116,7 @@ class JudgeInboxService(AssistantService):
             experiments=experiments,
             event_bus=event_bus,
             max_concurrent=max_concurrent,
+            activity=activity,
         )
 
     async def reconcile(self) -> None:
@@ -156,7 +179,11 @@ class JudgeInboxService(AssistantService):
                 item = pending[0]
                 if item.decision is None:
                     async with self._judge_slots:
-                        decision = await self._run_judge(item)
+                        self._activity.start(item)
+                        try:
+                            decision = await self._run_judge(item)
+                        finally:
+                            self._activity.finish(item.event_id)
                     if decision.completion_run_id != item.event_id or decision.experiment_id != item.experiment_id:
                         raise ValueError("Judge decision does not match its inbox event.")
                     item.decision = decision

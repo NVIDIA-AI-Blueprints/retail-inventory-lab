@@ -13,11 +13,12 @@ from langchain_core.messages import AIMessage, SystemMessage
 from eventbus_test_utils import wait_for_callbacks
 from inventory_agent.experiments import (
     Experiment,
-    ExperimentMiddleware,
+    ExperimentQueryService,
     ExperimentService,
     ExperimentStatus,
 )
 from inventory_agent.experiments.events import ExperimentCreated
+from inventory_agent.experiments.middleware import _ExperimentToolsMiddleware
 from inventory_agent.experiments.service import ALLOWED_TRANSITIONS
 from inventory_agent.subagents import SubagentDisabledError, SubagentJob
 from inventory_agent.utilities.eventbus import EventBus
@@ -116,20 +117,22 @@ def _tools(
     event_bus: EventBus | None = None,
 ):
     """Build isolated experiment tools keyed by name."""
+    subagents = _FakeSubagents(
+        disabled_research=disabled_research,
+        disabled_development=disabled_development,
+    )
     service = ExperimentService(
         registry=_experiment_registry(tmp_path / "experiments"),
         repo_root=tmp_path,
-        subagents=_FakeSubagents(
-            disabled_research=disabled_research,
-            disabled_development=disabled_development,
-        ),  # type: ignore[arg-type]
+        subagents=subagents,  # type: ignore[arg-type]
         event_bus=event_bus,
     )
-    return {tool.name: tool for tool in ExperimentMiddleware(service).tools}
+    queries = ExperimentQueryService(experiments=service, subagents=subagents)  # type: ignore[arg-type]
+    return {tool.name: tool for tool in _ExperimentToolsMiddleware(service, queries).tools}
 
 
 def test_experiment_middleware_exposes_service_tools(tmp_path: Path) -> None:
-    """ExperimentMiddleware exposes the complete experiment service surface."""
+    """The workflow's experiment component exposes its complete tool surface."""
     tools = _tools(tmp_path)
 
     assert list(tools) == [
@@ -164,12 +167,17 @@ def test_create_experiment_publishes_from_agent_event_loop(tmp_path: Path) -> No
 
 
 def test_experiment_middleware_appends_lifecycle_context(tmp_path: Path) -> None:
-    """ExperimentMiddleware owns experiment flow guidance."""
+    """The workflow's experiment component owns lifecycle guidance."""
 
     async def run_test() -> None:
-        middleware = ExperimentMiddleware(
-            ExperimentService(registry=_experiment_registry(tmp_path / "experiments"), repo_root=tmp_path)
+        subagents = _FakeSubagents()
+        service = ExperimentService(
+            registry=_experiment_registry(tmp_path / "experiments"),
+            repo_root=tmp_path,
+            subagents=subagents,  # type: ignore[arg-type]
         )
+        queries = ExperimentQueryService(experiments=service, subagents=subagents)  # type: ignore[arg-type]
+        middleware = _ExperimentToolsMiddleware(service, queries)
         captured: dict[str, SystemMessage] = {}
         request = ModelRequest(
             model=object(),

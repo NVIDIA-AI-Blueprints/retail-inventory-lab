@@ -28,13 +28,14 @@ from ..config import (
     SKILLS,
     APIConfig,
 )
-from ..experiments import ExperimentMiddleware, ExperimentService
-from ..subagents import SubagentMiddleware, SubagentService
+from ..experiments import ExperimentQueryService, ExperimentService, ExperimentWorkflowMiddleware
+from ..subagents import SubagentService
 from .middleware import DateTimeMiddleware, EmptyModelResponseRetryMiddleware
 from .model import build_chat_model
 from .prompts import SYSTEM_PROMPT
 
 AgentGraph = CompiledStateGraph[AgentState[object], None, InputAgentState, OutputAgentState[object]]
+
 
 def _build_model() -> ChatOpenAI:
     """Create the OpenAI-compatible chat model from agent config."""
@@ -87,6 +88,7 @@ def build_agent_graph(
     cwd: str | Path | None = None,
     subagent_service: SubagentService | None = None,
     experiment_service: ExperimentService | None = None,
+    experiment_query_service: ExperimentQueryService | None = None,
     api_config: APIConfig | None = None,
 ) -> AgentGraph:
     """Build the manager graph for the configured repository root."""
@@ -114,10 +116,14 @@ def build_agent_graph(
             run_limit=runtime_config.agent.tool_call_limit,
         ),
     ]
-    if experiment_service is not None:
-        middleware.append(ExperimentMiddleware(experiment_service))
-    if subagent_service is not None:
-        middleware.append(SubagentMiddleware(subagent_service))
+    if experiment_service is not None and subagent_service is not None and experiment_query_service is not None:
+        middleware.append(
+            ExperimentWorkflowMiddleware(
+                queries=experiment_query_service,
+                experiments=experiment_service,
+                subagents=subagent_service,
+            )
+        )
     if api_config is not None:
         middleware.append(APIMiddleware(api_config))
 

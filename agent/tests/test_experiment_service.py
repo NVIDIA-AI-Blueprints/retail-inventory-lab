@@ -13,6 +13,7 @@ from inventory_agent.experiments import (
     ExperimentKPIs,
     ExperimentNotFoundError,
     ExperimentParentRequiredError,
+    ExperimentQueryService,
     ExperimentService,
     ExperimentStatus,
     InvalidExperimentTransitionError,
@@ -118,6 +119,11 @@ def _service(
         subagents=subagents,  # type: ignore[arg-type]
         event_bus=event_bus,
     )
+
+
+def _queries(service: ExperimentService, subagents: _FakeSubagents) -> ExperimentQueryService:
+    """Build the combined read model for service integration assertions."""
+    return ExperimentQueryService(experiments=service, subagents=subagents)  # type: ignore[arg-type]
 
 
 def _experiment_registry(path: Path) -> Registry[Experiment]:
@@ -367,7 +373,7 @@ def test_experiment_dispatch_links_jobs_and_resolves_activity(tmp_path: Path) ->
             thread_id="developer-thread",
         )
 
-        activity = service.get_activity(experiment.id)
+        activity = _queries(service, subagents).get_experiment_activity(experiment.id)
 
         assert activity.experiment.status is ExperimentStatus.DEVELOP
         assert activity.researcher_jobs == [research]
@@ -415,14 +421,15 @@ def test_dashboard_summaries_and_activity_include_live_state_and_documents(tmp_p
     async def run_test() -> None:
         subagents = _FakeSubagents()
         service = _service(tmp_path, subagents=subagents)
+        queries = _queries(service, subagents)
         experiment = service.create(name="Policy search", slug="policy-search")
         experiment.plan_md_path.write_text("# Plan\n\nTry policy A.", encoding="utf-8")
         experiment.report_md_path.write_text("# Report\n\nPromising results.", encoding="utf-8")
 
-        summary_before = service.list_summaries()[0]
+        summary_before = queries.list_experiments()[0]
         await service.dispatch_developer(experiment.id, "Implement policy A.")
-        summary_after = service.list_summaries()[0]
-        activity = service.get_activity(experiment.id)
+        summary_after = queries.list_experiments()[0]
+        activity = queries.get_experiment_activity(experiment.id)
 
         assert summary_before.is_running is False
         assert summary_after.is_running is True
@@ -569,7 +576,7 @@ def test_development_dispatch_can_skip_research(tmp_path: Path) -> None:
         experiment = service.create(name="Direct development", slug="direct-development")
 
         development = await service.dispatch_developer(experiment.id, "Implement the completed plan.")
-        activity = service.get_activity(experiment.id)
+        activity = _queries(service, subagents).get_experiment_activity(experiment.id)
 
         assert activity.experiment.status is ExperimentStatus.DEVELOP
         assert activity.researcher_jobs == []
@@ -589,7 +596,7 @@ def test_continuing_experiment_job_appends_role_history(tmp_path: Path) -> None:
 
         continued = await service.continue_job(experiment.id, original.run_id, "Finish the report.")
 
-        activity = service.get_activity(experiment.id)
+        activity = _queries(service, subagents).get_experiment_activity(experiment.id)
         assert activity.researcher_jobs == [original, continued]
         assert continued.parent_run_id == original.run_id
         assert continued.launch_metadata[EXPERIMENT_ID_METADATA_KEY] == experiment.id

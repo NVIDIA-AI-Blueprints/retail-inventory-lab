@@ -47,6 +47,7 @@ def _application() -> core.Application:
         judge_checkpointer=_FakeCheckpointer(),  # type: ignore[arg-type]
         subagent_service=_FakeService("subagents"),  # type: ignore[arg-type]
         experiment_service=_FakeService("experiments"),  # type: ignore[arg-type]
+        experiment_query_service=object(),  # type: ignore[arg-type]
         api_service=_FakeService("api"),  # type: ignore[arg-type]
         judge_inbox_service=_FakeService("judge-inbox"),  # type: ignore[arg-type]
     )
@@ -72,8 +73,8 @@ def test_application_bootstrap_constructs_separate_manager_and_judge_state(monke
         captured["experiment_subagents"] = subagents
         return services["experiments"]
 
-    def fake_api(config: object, *, experiments: object, event_bus: EventBus) -> _FakeService:
-        captured["api_experiments"] = experiments
+    def fake_api(config: object, *, queries: object, event_bus: EventBus) -> _FakeService:
+        captured["api_queries"] = queries
         return services["api"]
 
     def fake_inbox(**kwargs: object) -> _FakeService:
@@ -90,11 +91,13 @@ def test_application_bootstrap_constructs_separate_manager_and_judge_state(monke
         cwd: Path,
         subagent_service: object,
         experiment_service: object,
+        experiment_query_service: object,
     ) -> object:
         captured["judge_graph_checkpointer"] = checkpointer
         captured["judge_graph_cwd"] = cwd
         captured["judge_graph_subagents"] = subagent_service
         captured["judge_graph_experiments"] = experiment_service
+        captured["judge_graph_queries"] = experiment_query_service
         return judge_graph
 
     monkeypatch.setattr(core.SubagentService, "from_config", staticmethod(fake_subagents))
@@ -116,6 +119,8 @@ def test_application_bootstrap_constructs_separate_manager_and_judge_state(monke
     assert captured["judge_graph_cwd"] == core.config.REPO_ROOT
     assert captured["judge_graph_subagents"] is services["subagents"]
     assert captured["judge_graph_experiments"] is services["experiments"]
+    assert captured["judge_graph_queries"] is application.experiment_query_service
+    assert captured["api_queries"] is application.experiment_query_service
     assert all(not service.started for service in services.values())
 
 

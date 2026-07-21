@@ -54,13 +54,14 @@ def test_build_judge_graph_exposes_only_query_service_tools(monkeypatch) -> None
         object(),  # type: ignore[arg-type]
         subagent_service=object(),  # type: ignore[arg-type]
         experiment_service=object(),  # type: ignore[arg-type]
+        experiment_query_service=object(),  # type: ignore[arg-type]
     )
 
     middleware = captured["middleware"]
-    experiment_middleware = next(item for item in middleware if isinstance(item, judge.ExperimentMiddleware))
-    subagent_middleware = next(item for item in middleware if isinstance(item, judge.SubagentMiddleware))
-    assert {tool.name for tool in experiment_middleware.tools} == judge._READ_ONLY_EXPERIMENT_TOOLS
-    assert {tool.name for tool in subagent_middleware.tools} == judge._READ_ONLY_SUBAGENT_TOOLS
+    workflow = next(item for item in middleware if isinstance(item, judge.ExperimentWorkflowMiddleware))
+    assert {tool.name for tool in workflow.tools} == (
+        judge._READ_ONLY_EXPERIMENT_TOOLS | judge._READ_ONLY_SUBAGENT_TOOLS
+    )
 
 
 def test_build_judge_graph_mounts_full_project_paths(monkeypatch, tmp_path: Path) -> None:

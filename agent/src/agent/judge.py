@@ -15,9 +15,9 @@ from langgraph.graph.state import CompiledStateGraph
 from pydantic import BaseModel, ConfigDict, Field
 
 from .. import config
-from ..experiments import ExperimentMiddleware, ExperimentService
+from ..experiments import ExperimentQueryService, ExperimentService, ExperimentWorkflowMiddleware
 from ..experiments.models import ExperimentKPIs, ExperimentStatus
-from ..subagents import SubagentMiddleware, SubagentService
+from ..subagents import SubagentService
 from .backends import ReadOnlyFilesystemBackend
 from .middleware import DateTimeMiddleware, EmptyModelResponseRetryMiddleware, JudgeToolBoundaryMiddleware
 from .model import build_chat_model
@@ -27,6 +27,7 @@ _READ_ONLY_EXPERIMENT_TOOLS = frozenset({"list_experiments", "get_experiment", "
 _READ_ONLY_SUBAGENT_TOOLS = frozenset(
     {"list_subagents", "get_subagent_status", "get_subagent_job", "list_subagent_jobs"}
 )
+
 
 class UpdatePlanAction(BaseModel):
     """Replace the experiment plan with reviewed Markdown."""
@@ -114,6 +115,7 @@ class JudgeDecision(BaseModel):
 
 JudgeGraph = CompiledStateGraph[AgentState[JudgeDecision], None, InputAgentState, OutputAgentState[JudgeDecision]]
 
+
 def _judge_system_prompt(requested_cwd: str | Path | None) -> str:
     """Add filesystem namespace and differing invocation-directory context."""
     project_root = config.REPO_ROOT.resolve()
@@ -138,6 +140,7 @@ def build_judge_graph(
     cwd: str | Path | None = None,
     subagent_service: SubagentService | None = None,
     experiment_service: ExperimentService | None = None,
+    experiment_query_service: ExperimentQueryService | None = None,
 ) -> JudgeGraph:
     """Build the isolated experiment judge graph."""
     runtime_config = config.get_config()
@@ -172,18 +175,18 @@ def build_judge_graph(
         ),
         ToolCallLimitMiddleware(run_limit=runtime_config.agent.tool_call_limit),
     ]
-    if experiment_service is not None:
-        experiment_middleware = ExperimentMiddleware(experiment_service)
-        experiment_middleware.tools = [
-            tool for tool in experiment_middleware.tools if tool.name in _READ_ONLY_EXPERIMENT_TOOLS
+    if experiment_service is not None and subagent_service is not None and experiment_query_service is not None:
+        workflow_middleware = ExperimentWorkflowMiddleware(
+            queries=experiment_query_service,
+            experiments=experiment_service,
+            subagents=subagent_service,
+        )
+        workflow_middleware.tools = [
+            tool
+            for tool in workflow_middleware.tools
+            if tool.name in _READ_ONLY_EXPERIMENT_TOOLS | _READ_ONLY_SUBAGENT_TOOLS
         ]
-        middleware.append(experiment_middleware)
-    if subagent_service is not None:
-        subagent_middleware = SubagentMiddleware(subagent_service)
-        subagent_middleware.tools = [
-            tool for tool in subagent_middleware.tools if tool.name in _READ_ONLY_SUBAGENT_TOOLS
-        ]
-        middleware.append(subagent_middleware)
+        middleware.append(workflow_middleware)
     middleware.append(JudgeToolBoundaryMiddleware())
 
     return create_deep_agent(

@@ -15,7 +15,7 @@ from inventory_agent.agent import agent
 from inventory_agent.agent.middleware import DateTimeMiddleware, EmptyModelResponseRetryMiddleware
 from inventory_agent.api import APIMiddleware
 from inventory_agent.config import CONFIG_FILE, APIConfig, ModelConfig
-from inventory_agent.subagents import SubagentMiddleware
+from inventory_agent.experiments import ExperimentWorkflowMiddleware
 
 
 def test_build_chat_model_uses_configured_temperature() -> None:
@@ -174,8 +174,8 @@ def test_build_agent_graph_uses_existing_memory_files(monkeypatch: pytest.Monkey
     assert captured["memory"] == [str(assistant_agents_md.resolve()), str(workspace_agents_md.resolve())]
 
 
-def test_build_agent_graph_wires_subagent_service(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
-    """build_agent_graph adds subagent middleware when a service is provided."""
+def test_build_agent_graph_requires_complete_workflow_services(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    """A partial service set cannot expose an incomplete workflow surface."""
     model = FakeChatModel()
     backend = object()
     checkpointer = object()
@@ -194,13 +194,30 @@ def test_build_agent_graph_wires_subagent_service(monkeypatch: pytest.MonkeyPatc
 
     assert agent.build_agent_graph(checkpointer, cwd=tmp_path, subagent_service=subagent_service) is graph
     assert captured["tools"] == []
-    assert len(captured["middleware"]) == 5
+    assert len(captured["middleware"]) == 4
     assert isinstance(captured["middleware"][0], DateTimeMiddleware)
     assert isinstance(captured["middleware"][1], EmptyModelResponseRetryMiddleware)
     assert isinstance(captured["middleware"][2], ModelRetryMiddleware)
     assert isinstance(captured["middleware"][3], ToolCallLimitMiddleware)
-    assert isinstance(captured["middleware"][4], SubagentMiddleware)
     assert captured["system_prompt"] == agent.SYSTEM_PROMPT
+
+
+def test_build_agent_graph_consolidates_workflow_middleware(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Manager visibility and actions share one registered middleware."""
+    captured: dict[str, object] = {}
+    monkeypatch.setattr(agent, "_build_model", FakeChatModel)
+    monkeypatch.setattr(agent, "_build_backend", lambda _: object())
+    monkeypatch.setattr(agent, "create_deep_agent", lambda **kwargs: captured.update(kwargs) or object())
+
+    agent.build_agent_graph(
+        object(),  # type: ignore[arg-type]
+        subagent_service=object(),  # type: ignore[arg-type]
+        experiment_service=object(),  # type: ignore[arg-type]
+        experiment_query_service=object(),  # type: ignore[arg-type]
+    )
+
+    workflow = [item for item in captured["middleware"] if isinstance(item, ExperimentWorkflowMiddleware)]
+    assert len(workflow) == 1
 
 
 def test_build_agent_graph_wires_api_middleware(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:

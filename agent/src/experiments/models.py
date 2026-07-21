@@ -87,15 +87,16 @@ class ExperimentStatusDetail(BaseModel):
 
 
 class ExperimentSummary(Experiment):
-    """Experiment record with current linked-job activity."""
+    """Experiment record with current worker and judge activity."""
 
     is_running: bool = False
+    is_judging: bool = False
 
 
 class ExperimentActivity(BaseModel):
     """Experiment state with its resolved researcher and developer jobs."""
 
-    experiment: Experiment
+    experiment: ExperimentSummary
     researcher_jobs: list[SubagentJob]
     developer_jobs: list[SubagentJob]
     plan_markdown: str | None = None

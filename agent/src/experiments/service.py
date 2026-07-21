@@ -14,11 +14,9 @@ from ..utilities.time import utc_now
 from .events import ExperimentCreated, ExperimentResultsChanged, ExperimentStatusChanged, ExperimentUpdated
 from .models import (
     Experiment,
-    ExperimentActivity,
     ExperimentKPIs,
     ExperimentStatus,
     ExperimentStatusDetail,
-    ExperimentSummary,
 )
 
 if TYPE_CHECKING:
@@ -254,39 +252,6 @@ class ExperimentService(AssistantService):
             )
             for status in ExperimentStatus
         ]
-
-    def list_summaries(self) -> list[ExperimentSummary]:
-        """Return experiments with current linked-job activity."""
-        active_experiment_ids: set[str] = set()
-        if self._subagents is not None:
-            for job in self._subagents.list_jobs(alive_only=True):
-                experiment_id = job.launch_metadata.get(EXPERIMENT_ID_METADATA_KEY)
-                if isinstance(experiment_id, str):
-                    active_experiment_ids.add(experiment_id)
-        return [
-            ExperimentSummary(
-                **experiment.model_dump(),
-                is_running=experiment.id in active_experiment_ids,
-            )
-            for experiment in self.list_all()
-        ]
-
-    def get_activity(self, experiment_id: str) -> ExperimentActivity:
-        """Return an experiment with jobs derived from authoritative subagent records."""
-        experiment = self.get(experiment_id)
-        jobs = self._require_subagents().list_jobs(launch_metadata={EXPERIMENT_ID_METADATA_KEY: experiment_id})
-        researcher_jobs: list[SubagentJob] = []
-        developer_jobs: list[SubagentJob] = []
-        jobs_by_role = {_RESEARCHER_ROLE: researcher_jobs, _DEVELOPER_ROLE: developer_jobs}
-        for job in jobs:
-            jobs_by_role[_experiment_job_role(job)].append(job)
-        return ExperimentActivity(
-            experiment=experiment,
-            researcher_jobs=researcher_jobs,
-            developer_jobs=developer_jobs,
-            plan_markdown=_read_markdown(experiment.plan_md_path),
-            report_markdown=_read_markdown(experiment.report_md_path),
-        )
 
     def set_status(self, experiment_id: str, status: ExperimentStatus) -> Experiment:
         """Update an experiment lifecycle status."""
