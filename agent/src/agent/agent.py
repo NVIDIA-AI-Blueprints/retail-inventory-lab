@@ -27,31 +27,18 @@ from ..config import (
     REPO_ROOT,
     SKILLS,
     APIConfig,
-    ModelConfig,
 )
 from ..experiments import ExperimentMiddleware, ExperimentService
 from ..subagents import SubagentMiddleware, SubagentService
 from .middleware import DateTimeMiddleware, EmptyModelResponseRetryMiddleware
+from .model import build_chat_model
 from .prompts import SYSTEM_PROMPT
 
 AgentGraph = CompiledStateGraph[AgentState[object], None, InputAgentState, OutputAgentState[object]]
 
-
-def _build_chat_model(model_config: ModelConfig) -> ChatOpenAI:
-    """Create an OpenAI-compatible chat model from config."""
-    return ChatOpenAI(
-        model=model_config.name,
-        api_key=model_config.api_key_never_null,
-        base_url=model_config.url,
-        temperature=model_config.temperature,
-        max_retries=model_config.max_retries,
-        timeout=model_config.timeout,
-    )
-
-
 def _build_model() -> ChatOpenAI:
     """Create the OpenAI-compatible chat model from agent config."""
-    return _build_chat_model(config.get_config().model)
+    return build_chat_model(config.get_config().model)
 
 
 def _build_summarization_model(default_model: ChatOpenAI) -> ChatOpenAI:
@@ -59,7 +46,7 @@ def _build_summarization_model(default_model: ChatOpenAI) -> ChatOpenAI:
     summarization_model_config = config.get_config().agent.summarization.model
     if summarization_model_config is None:
         return default_model
-    return _build_chat_model(summarization_model_config)
+    return build_chat_model(summarization_model_config)
 
 
 def _build_backend(root_dir: Path) -> LocalShellBackend:

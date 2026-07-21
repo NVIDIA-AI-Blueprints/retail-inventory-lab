@@ -20,7 +20,7 @@ from inventory_agent.subagents import SubagentMiddleware
 
 def test_build_chat_model_uses_configured_temperature() -> None:
     """The chat model receives its configured sampling temperature."""
-    model = agent._build_chat_model(
+    model = agent.build_chat_model(
         ModelConfig(
             url="http://localhost:11434/v1",
             name="test-model",

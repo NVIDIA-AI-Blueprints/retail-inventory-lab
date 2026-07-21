@@ -20,8 +20,8 @@ from .. import config
 from ..experiments import ExperimentMiddleware, ExperimentService
 from ..experiments.models import ExperimentKPIs, ExperimentStatus
 from ..subagents import SubagentMiddleware, SubagentService
-from .agent import _build_chat_model
 from .middleware import DateTimeMiddleware, EmptyModelResponseRetryMiddleware
+from .model import build_chat_model
 
 _READ_ONLY_EXPERIMENT_TOOLS = frozenset({"list_experiments", "get_experiment", "get_experiment_activity"})
 _READ_ONLY_SUBAGENT_TOOLS = frozenset(
@@ -206,7 +206,7 @@ def build_judge_graph(
     # Reuse service middleware for its query tools and lifecycle context, but
     # do not register mutation tools on the judge graph.
     model_config = runtime_config.judge_model or runtime_config.model
-    model = _build_chat_model(model_config)
+    model = build_chat_model(model_config)
     middleware: list[AgentMiddleware[Any, Any, Any]] = [
         DateTimeMiddleware(),
         EmptyModelResponseRetryMiddleware(max_retries=model_config.empty_response_retries),

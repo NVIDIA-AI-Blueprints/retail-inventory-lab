@@ -29,7 +29,7 @@ def test_build_judge_graph_uses_optional_judge_model(monkeypatch, override: bool
     graph = object()
 
     monkeypatch.setattr(judge.config, "get_config", lambda: runtime_config)
-    monkeypatch.setattr(judge, "_build_chat_model", lambda model: built_models.append(model) or object())
+    monkeypatch.setattr(judge, "build_chat_model", lambda model: built_models.append(model) or object())
     monkeypatch.setattr(judge, "create_deep_agent", lambda **kwargs: captured.update(kwargs) or graph)
 
     result = judge.build_judge_graph(object())  # type: ignore[arg-type]
@@ -46,7 +46,7 @@ def test_build_judge_graph_uses_optional_judge_model(monkeypatch, override: bool
 def test_build_judge_graph_exposes_only_query_service_tools(monkeypatch) -> None:
     """Judge middleware cannot directly mutate experiment or subagent state."""
     captured: dict[str, object] = {}
-    monkeypatch.setattr(judge, "_build_chat_model", lambda model: object())
+    monkeypatch.setattr(judge, "build_chat_model", lambda model: object())
     monkeypatch.setattr(judge, "create_deep_agent", lambda **kwargs: captured.update(kwargs) or object())
 
     judge.build_judge_graph(
