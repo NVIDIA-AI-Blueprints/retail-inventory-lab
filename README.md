@@ -181,13 +181,13 @@ complete configuration reference, [`docs/agent_acpx.md`](docs/agent_acpx.md) for
 Install from GitHub:
 
 ```bash
-python -m pip install "inventory-lab @ git+https://github.com/NVIDIA-AI-Blueprints/retail-inventory-lab.git"
+python -m pip install "inventory-lab @ git+https://github.com/NVIDIA-AI-Blueprints/retail-inventory-lab.git#subdirectory=inventory-lab"
 ```
 
 Install the TorchRL extra when using the TorchRL training examples:
 
 ```bash
-python -m pip install "inventory-lab[torchrl] @ git+https://github.com/NVIDIA-AI-Blueprints/retail-inventory-lab.git"
+python -m pip install "inventory-lab[torchrl] @ git+https://github.com/NVIDIA-AI-Blueprints/retail-inventory-lab.git#subdirectory=inventory-lab"
 ```
 
 Create a vectorized Gymnasium-style environment from an experiment YAML:
@@ -265,63 +265,66 @@ Inventory Lab exposes a Python API rather than an HTTP service API.
 
 Primary entry points:
 
+- `inventory_lab.envs.ExperimentComponents`
+- `inventory_lab.envs.load_experiment_components(...)`
 - `inventory_lab.envs.make_vec_env(...)`
 - `inventory_lab.envs.make_torchrl_env(...)`
 - `inventory_lab.evaluation.run_monte_carlo_evaluation(...)`
-- `inventory_lab.evaluation.run_forecast_ss_evaluation(...)`
 - `inventory_lab.evaluation.run_policy_evaluation(...)`
 
 Experiments are defined by YAML and passed at runtime. Scenarios are not baked
 into the Python package.
 
-#### Paired lead-time forecast treatments from an external project
+#### Forecast-aware evaluation from an external project
 
-Keep treatment loops, treatment labels, experiment YAML, and result persistence
-in the consuming repository. The installed library can run each static-bias
-treatment in memory while reusing named demand and actual-lead-time streams:
+The consuming project owns its experiment YAML, referenced component YAML,
+compute config, compiled-network CSV inputs, and result persistence. When those
+assets are outside a repository layout that Inventory Lab can discover, resolve
+them with `load_experiment(path, base_dir=consumer_root)`, then pass the result
+to `load_experiment_components` for one authoritative graph, device, simulator
+module set, and initial-inventory function.
+
+Any callable mapping `SimState` to a dense action tensor can be evaluated with
+`run_monte_carlo_evaluation`. A custom forecast provider implements
+`inventory_lab.sim.LeadTimeForecaster` and is supplied with
+`lead_time_forecaster=`. `ForecastSSPolicy` is one available callable policy;
+it recomputes both dynamic `(s, S)` thresholds from the current
+`state.lead_time_forecast` on every call and independently for every batch row.
+
+Pass `action_metric_mask=` explicitly when request, acceptance, and
+constraint-binding KPIs should cover only selected flat actions. `None` selects
+every eligible action. `ForecastSSPolicy.active_action_mask` selects that
+policy's positive-demand primary actions, while alternative routes remain valid
+simulator actions. The mask affects only those ordering metrics, never policy
+actions, feasibility, transitions, costs, rewards, fill rate, or service level.
+An external agent may treat `ForecastSSPolicy.inactive_primary_count > 0` as a
+warning or error according to its own experiment contract.
 
 ```python
-from inventory_lab.config import StaticMeanLeadTimeForecastConfig
-from inventory_lab.evaluation import run_forecast_ss_evaluation
+from inventory_lab.config import load_experiment
+from inventory_lab.envs import load_experiment_components
+from inventory_lab.evaluation import run_monte_carlo_evaluation
+from inventory_lab.policies import ForecastSSPolicy
 
-treatments = {
-    "baseline": {"supplier_warehouse": 0.0, "warehouse_dc": 0.0, "dc_retailer": 0.0},
-    "retail_plus_25pct": {
-        "supplier_warehouse": 0.0,
-        "warehouse_dc": 0.0,
-        "dc_retailer": 0.25,
-    },
-}
-
-paired_rows = []
-for treatment_id, bias_fractions in treatments.items():
-    forecast = StaticMeanLeadTimeForecastConfig(
-        kind="static_mean",
-        bias_fractions=bias_fractions,
-    )
-    result = run_forecast_ss_evaluation(
-        "/consumer/project/experiments/evaluation.yaml",
-        forecast,
-        store_trajectories=True,
-    )
-    paired_rows.extend(
-        {"treatment_id": treatment_id, **record}
-        for record in result.episode_records
-    )
+experiment = load_experiment(
+    "/consumer/project/experiments/evaluation.yaml",
+    base_dir="/consumer/project",
+)
+components = load_experiment_components(experiment)
+policy = ForecastSSPolicy(
+    components.graph,
+    components.demand_sampler,
+    components.cost_module,
+)
+result = run_monte_carlo_evaluation(
+    components.experiment,
+    policy,
+    graph=components.graph,
+    device=components.device,
+    lead_time_forecaster=consumer_forecaster,
+    action_metric_mask=policy.active_action_mask,
+)
 ```
-
-Pair returned rows on `episode_id`, `master_seed`, `rollout_group_seed`,
-`rank`, `world_size`, `batch_row`, and `batch_cycle`. The provenance also
-contains contract version `3`, scope `rollout_group`, and the demand and
-actual-lead-time seeds; there is no forecast-noise stream. Different treatments
-therefore reuse the exogenous draws while changing policy-visible forecasts.
-`run_forecast_ss_evaluation` never writes files—the consumer decides whether
-and where to persist its labeled records.
-
-For learned or otherwise custom providers, implement the public
-`inventory_lab.sim.LeadTimeForecaster` protocol and pass the object through the
-trailing `lead_time_forecaster=` argument of
-`run_monte_carlo_evaluation`.
 
 ### Deployment
 

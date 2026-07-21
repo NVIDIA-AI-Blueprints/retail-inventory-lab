@@ -184,11 +184,56 @@
     {
       "checkpoint_commit": null,
       "heading": "Phase 3 - Verify installed orchestration and public documentation",
-      "implementation": null,
-      "phase_base": null,
-      "review_cycles": [],
-      "status": "pending",
-      "validation": [],
+      "implementation": {
+        "completion": "COMPLETE",
+        "result": "Replaced specialized public guidance with generic orchestration contracts, corrected VCS subdirectory installs, and added an isolated offline installed-wheel smoke for the complete public boundary."
+      },
+      "phase_base": "88ad89d4b342cc3d90e6b65959fa4eb800a76c3b",
+      "review_cycles": [
+        {
+          "cycle": 1,
+          "repair": "not_required",
+          "verdict": "CLEAR"
+        }
+      ],
+      "status": "complete",
+      "validation": [
+        {
+          "command": "! rg -n \"run_forecast_ss_evaluation|StaticMeanLeadTimeForecastConfig|StaticMeanLeadTimeForecaster|LeadTimeEchelon|ECHELON_KEYS|bias_fractions|echelon_indices_e|ECHELON_(SUPPLIER_WAREHOUSE|WAREHOUSE_DC|DC_RETAILER)|inventory_lab\\.(evaluation\\.forecast|config\\.lead_time_forecast|sim\\.lead_time_forecast)\" README.md inventory-lab agent docs skills workspace --glob '*.{py,md,yaml,yml,json,jsonl,toml}'",
+          "exit_code": 0,
+          "result": "No deleted symbols or module paths remain outside plans."
+        },
+        {
+          "command": "! rg -n \"\\b(_EnvComponents|_load_env_components)\\b\" inventory-lab/src inventory-lab/tests",
+          "exit_code": 0,
+          "result": "No former private component-loader names remain."
+        },
+        {
+          "command": "rg -n -F \"#subdirectory=inventory-lab\" README.md inventory-lab/AGENTS.md",
+          "exit_code": 0,
+          "result": "Four expected VCS subdirectory install lines found."
+        },
+        {
+          "command": "uv run --directory inventory-lab python -m pytest tests/regression/test_installed_agent_orchestration.py -q -p no:cacheprovider",
+          "exit_code": 0,
+          "result": "1 test passed in 6.58 seconds."
+        },
+        {
+          "command": "uv run --directory inventory-lab python -m ruff check src tests examples scripts",
+          "exit_code": 0,
+          "result": "All checks passed."
+        },
+        {
+          "command": "uv run --directory inventory-lab python scripts/run_mypy.py",
+          "exit_code": 0,
+          "result": "Success: no issues found in 51 source files."
+        },
+        {
+          "command": "git diff --check",
+          "exit_code": 0,
+          "result": "No whitespace errors."
+        }
+      ],
       "write_surface_exceptions": []
     }
   ],

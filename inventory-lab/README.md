@@ -4,53 +4,27 @@ Python package for multi-echelon, multi-SKU inventory simulation, environment ad
 
 See the repository-level `../README.md` for full documentation.
 
-## Paired static lead-time forecast evaluation
+## Forecast-aware evaluation
 
-An external project can install `inventory-lab`, keep its experiment YAML and
-treatment labels in that project, and run paired evaluations entirely through
-the installed package:
+An external consumer owns its experiment YAML, referenced component YAML,
+compute config, compiled-network CSV inputs, and result persistence. Use
+`inventory_lab.config.load_experiment(path, base_dir=consumer_root)` when the
+consumer's config root cannot be discovered automatically, then call the public
+`inventory_lab.envs.load_experiment_components` API to resolve one consistent
+`ExperimentComponents` assembly.
 
-```python
-from inventory_lab.config import StaticMeanLeadTimeForecastConfig
-from inventory_lab.evaluation import run_forecast_ss_evaluation
+`inventory_lab.evaluation.run_monte_carlo_evaluation` accepts any callable that
+maps `SimState` to a simulator-compatible dense action tensor. An optional
+custom provider can implement `inventory_lab.sim.LeadTimeForecaster` and be
+passed with `lead_time_forecaster=`. `inventory_lab.policies.ForecastSSPolicy`
+is a dynamic forecast-aware callable: it recomputes both `(s, S)` thresholds
+from the current forecast on every invocation and for every batch row.
 
-treatments = {
-    "baseline": StaticMeanLeadTimeForecastConfig(
-        kind="static_mean",
-        bias_fractions={
-            "supplier_warehouse": 0.0,
-            "warehouse_dc": 0.0,
-            "dc_retailer": 0.0,
-        },
-    ),
-    "upstream_plus_20pct": StaticMeanLeadTimeForecastConfig(
-        kind="static_mean",
-        bias_fractions={
-            "supplier_warehouse": 0.2,
-            "warehouse_dc": 0.0,
-            "dc_retailer": 0.0,
-        },
-    ),
-}
-
-rows = []
-for treatment_id, forecast_config in treatments.items():
-    result = run_forecast_ss_evaluation(
-        "/consumer/project/experiments/evaluation.yaml",
-        forecast_config,
-        store_trajectories=True,
-    )
-    rows.extend({"treatment_id": treatment_id, **record} for record in result.episode_records)
-```
-
-The external orchestrator owns treatment enumeration, labels, persistence, and
-analysis. Pair treatment rows with `episode_id`, `master_seed`,
-`rollout_group_seed`, `rank`, `world_size`, `batch_row`, and `batch_cycle`;
-the accompanying demand and actual-lead-time seeds document the common random
-numbers. The convenience function returns `MonteCarloResult` and does not write
-files.
-
-Custom forecast providers can implement
-`inventory_lab.sim.LeadTimeForecaster` and be passed through the trailing
-`lead_time_forecaster=` argument of
-`inventory_lab.evaluation.run_monte_carlo_evaluation`.
+Use `action_metric_mask=` explicitly when ordering KPIs should cover a selected
+action subset. `None` includes every eligible action;
+`ForecastSSPolicy.active_action_mask` selects its positive-demand primary
+actions. The mask changes only request, acceptance, and constraint-binding
+metrics. It does not alter actions, feasibility, transitions, costs, rewards,
+fill rate, or service level, and alternative eligible routes remain valid.
+Consumers may interpret `ForecastSSPolicy.inactive_primary_count > 0` according
+to their own experiment contract.
