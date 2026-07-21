@@ -191,6 +191,7 @@ def test_experiment_middleware_appends_lifecycle_context(tmp_path: Path) -> None
         context = text_blocks[1]
         assert "Experiment management:" in context
         assert "Research is optional" in context
+        assert "After the first experiment, `parent_id` is required" in context
         assert "goal, constraints" in context
         assert "save useful results" in context
         assert "Evaluate the evidence" in context
@@ -375,9 +376,16 @@ def test_create_experiment_tool_returns_validation_errors(tmp_path: Path) -> Non
         invalid = json.loads(
             await tools["create_experiment"].ainvoke({"name": "Invalid policy", "slug": "nested/policy"})
         )
-        await tools["create_experiment"].ainvoke({"name": "Policy search", "slug": "policy-search"})
+        created = json.loads(
+            await tools["create_experiment"].ainvoke({"name": "Policy search", "slug": "policy-search"})
+        )
+        parent_required = json.loads(
+            await tools["create_experiment"].ainvoke({"name": "Follow-up policy", "slug": "follow-up-policy"})
+        )
         duplicate = json.loads(
-            await tools["create_experiment"].ainvoke({"name": "Duplicate policy", "slug": "policy-search"})
+            await tools["create_experiment"].ainvoke(
+                {"name": "Duplicate policy", "slug": "policy-search", "parent_id": created["id"]}
+            )
         )
 
         assert invalid["created"] is False
@@ -385,6 +393,14 @@ def test_create_experiment_tool_returns_validation_errors(tmp_path: Path) -> Non
         assert duplicate["created"] is False
         assert "artifact paths already exist" in duplicate["error"]
         assert invalid["suggested_action"] == duplicate["suggested_action"]
+        assert parent_required == {
+            "created": False,
+            "error": "A parent experiment is required after the first experiment.",
+            "slug": "follow-up-policy",
+            "parent_id": None,
+            "available_parent_ids": [created["id"]],
+            "suggested_action": "Choose an existing experiment as parent_id and retry.",
+        }
 
     asyncio.run(run_test())
 

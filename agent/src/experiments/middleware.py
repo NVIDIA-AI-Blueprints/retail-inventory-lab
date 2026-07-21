@@ -16,6 +16,7 @@ from .models import ExperimentKPIs, ExperimentStatus
 from .service import (
     ALLOWED_TRANSITIONS,
     ExperimentNotFoundError,
+    ExperimentParentRequiredError,
     ExperimentService,
     InvalidExperimentTransitionError,
 )
@@ -28,7 +29,10 @@ class CreateExperimentArgs(BaseModel):
 
     name: str = Field(description="Human-readable experiment name.")
     slug: str = Field(description="Single path segment used for experiment artifact names.")
-    parent_id: str | None = Field(default=None, description="Optional parent experiment id.")
+    parent_id: str | None = Field(
+        default=None,
+        description="Parent experiment id; required after the first experiment.",
+    )
 
 
 class SetExperimentStatusArgs(BaseModel):
@@ -136,6 +140,8 @@ def _build_experiment_tools(service: ExperimentService) -> list[BaseTool]:
             )
         except ExperimentNotFoundError as exc:
             return _not_found_response(exc.experiment_id)
+        except ExperimentParentRequiredError as exc:
+            return _parent_required_response(exc, slug=slug)
         except (ValueError, FileExistsError) as exc:
             return _creation_error_response(exc, slug=slug, parent_id=parent_id)
         return tool_response_json(experiment.model_dump(mode="json"))
@@ -276,7 +282,8 @@ Use these tools as the only interface for experiment workflow and state:
 - `list_experiments`: list tracked experiments.
 - `get_experiment`: inspect one experiment.
 - `get_experiment_activity`: inspect an experiment and its research and development jobs.
-- `create_experiment`: create an initial experiment and its standard artifact paths.
+- `create_experiment`: create the first experiment or a child of an existing experiment,
+  plus its standard artifact paths. After the first experiment, `parent_id` is required.
 - `set_experiment_status`: apply an allowed lifecycle transition.
 - `finalize_experiment`: atomically write the final report, promote evaluation KPIs,
   remove the plan, and apply SUCCESS or FAIL.
@@ -291,7 +298,8 @@ Allowed experiment lifecycle transitions:
 {transitions}
 
 Workflow:
-1. Inspect existing work before creating an experiment.
+1. Inspect existing work before creating an experiment. If any experiment exists,
+   choose an existing experiment as the new experiment's parent.
 2. After creation, write the returned plan path with the goal, constraints,
    approach, evaluation criteria, expected artifacts, and open questions.
 3. {research_guidance}
@@ -390,6 +398,20 @@ def _creation_error_response(exc: ValueError | FileExistsError, *, slug: str, pa
             "slug": slug,
             "parent_id": parent_id,
             "suggested_action": "Correct the slug or choose unused artifact paths, then retry.",
+        }
+    )
+
+
+def _parent_required_response(exc: ExperimentParentRequiredError, *, slug: str) -> str:
+    """Return lineage guidance when a noninitial experiment omits its parent."""
+    return tool_response_json(
+        {
+            "created": False,
+            "error": str(exc),
+            "slug": slug,
+            "parent_id": None,
+            "available_parent_ids": list(exc.available_parent_ids),
+            "suggested_action": "Choose an existing experiment as parent_id and retry.",
         }
     )
 

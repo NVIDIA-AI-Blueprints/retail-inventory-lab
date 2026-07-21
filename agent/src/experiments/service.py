@@ -32,10 +32,11 @@ _LOGGER = logging.getLogger(__name__)
 
 ALLOWED_TRANSITIONS: dict[ExperimentStatus, frozenset[ExperimentStatus]] = {
     ExperimentStatus.DRAFT: frozenset({ExperimentStatus.RESEARCH, ExperimentStatus.DEVELOP}),
-    ExperimentStatus.RESEARCH: frozenset({ExperimentStatus.DEVELOP}),
-    ExperimentStatus.DEVELOP: frozenset({ExperimentStatus.EVALUATE}),
+    ExperimentStatus.RESEARCH: frozenset({ExperimentStatus.DRAFT, ExperimentStatus.DEVELOP}),
+    ExperimentStatus.DEVELOP: frozenset({ExperimentStatus.DRAFT, ExperimentStatus.EVALUATE}),
     ExperimentStatus.EVALUATE: frozenset(
         {
+            ExperimentStatus.DRAFT,
             ExperimentStatus.RESEARCH,
             ExperimentStatus.DEVELOP,
             ExperimentStatus.SUCCESS,
@@ -63,6 +64,14 @@ class ExperimentNotFoundError(KeyError):
     def __init__(self, experiment_id: str) -> None:
         self.experiment_id = experiment_id
         super().__init__(experiment_id)
+
+
+class ExperimentParentRequiredError(ValueError):
+    """Raised when a noninitial experiment omits its parent."""
+
+    def __init__(self, available_parent_ids: list[str]) -> None:
+        self.available_parent_ids = tuple(available_parent_ids)
+        super().__init__("A parent experiment is required after the first experiment.")
 
 
 class ExperimentService(AssistantService):
@@ -112,6 +121,9 @@ class ExperimentService(AssistantService):
         parent_id: str | None = None,
     ) -> Experiment:
         """Create a draft experiment and its standard artifact paths."""
+        existing_experiments = self.list_all()
+        if parent_id is None and existing_experiments:
+            raise ExperimentParentRequiredError([experiment.id for experiment in existing_experiments])
         if parent_id is not None:
             self.get(parent_id)
         slug_path = Path(slug)
