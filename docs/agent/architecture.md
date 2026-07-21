@@ -12,65 +12,54 @@ config:
   layout: elk
 ---
 flowchart LR
-    User@{ shape: manual-input, label: "CLI" }
     subgraph thirdparty["Third Party Interfaces"]
-        VSCode@{ shape: manual-input, label: "ACP Cients<i><br>VScode<br>Zed<br>etc...</i>" }
+        VSCode@{ shape: manual-input, label: "ACP Clients<i><br>VS Code<br>Zed<br>etc...</i>" }
         LangGraphServe@{ shape: manual-input, label: "LangGraph<br>Agent Server" }
     end
 
-    subgraph Frontends["Frontends"]
-        Exec["One Shot<br>Prompts"]
-        TUI["TUI"]
-        ACP["ACP<br>Server"]
-        LangGraph["LangGraph<br>Agent Graph"]
-    end
+    subgraph InventoryAgent["Inventory Agent"]
+        CLI@{ shape: manual-input, label: "CLI" }
 
-    Bus@{ shape: das, label: "Event Bus" }
+        subgraph Frontends["Frontends"]
+            Exec["One Shot<br>Prompts"]
+            TUI["TUI"]
+            ACP["ACP<br>Server"]
+            LangGraph["LangGraph<br>Agent Graph"]
+        end
 
-    subgraph Agent["Deep Agent Assistant"]
-        direction LR
-        Skills([Skills]) ~~~ Memory([Memory])
-        Nemotron((Nemotron))
-        Checkpointer([Checkpointer]) ~~~ Tools([Tools])
-        Skills & Checkpointer ~~~ Nemotron ~~~ Memory & Tools
-    end
+        subgraph core["Core Application"]
+            Bus@{ shape: das, label: "Event Bus" }
 
-    subgraph saService["Sub Agent Service"]
-        SubAgentService["Sub Agent<br>Service"]
-        SubAgentRunner["Sub Agent<br>Runner"]
-        SubAgent[("Sub Agent<br>Registry")]
-    end
+            subgraph AgentHarness["Deep Agent Assistant"]
+                direction LR
+                Skills([Skills]) ~~~ Memory([Memory])
+                Nemotron((Nemotron))
+                Checkpointer([Checkpointer]) ~~~ Tools([Tools])
+                Skills & Checkpointer ~~~ Nemotron ~~~ Memory & Tools
+            end
 
-    subgraph expService["Experiment Service"]
-        ExperimentService["Experiment<br>Service"]
-        ExperimentRegistry[("Experiment<br>Registry")]
-    end
+            subgraph inboxService["Manager Inbox Service"]
+                ManagerInbox["Manager Inbox<br>Coordinator"]
+                ThreadLock["Per-Thread<br>Turn Lock"]
+                ManagerInboxRegistry[("Manager Inbox<br>Registry")]
+            end
 
-    subgraph inboxService["Manager Inbox Service"]
-        ManagerInbox["Manager Inbox<br>Coordinator"]
-        ManagerInboxRegistry[("Manager Inbox<br>Registry")]
-    end
+            subgraph saService["Sub Agent Service"]
+                SubAgentService["Sub Agent<br>Service"]
+                SubAgentRunner["Sub Agent<br>Runner"]
+                SubAgent[("Sub Agent<br>Registry")]
+            end
 
-    subgraph apiService["API Service"]
-        Dashboard@{ shape: manual-input, label: "Dashboard" }
-        Web["APIService"]
-    end
+            subgraph expService["Experiment Service"]
+                ExperimentService["Experiment<br>Service"]
+                ExperimentRegistry[("Experiment<br>Registry")]
+            end
 
-    subgraph core["Core Application"]
-        Agent
-        apiService
-        saService
-        expService
-        inboxService
-        Bus
-    end
-
-    subgraph s1["Inventory Agent"]
-        User
-        FEJunction@{ shape: junction }
-        Dashboard
-        Frontends
-        core
+            subgraph apiService["API Service"]
+                Dashboard@{ shape: manual-input, label: "Dashboard" }
+                Web["APIService"]
+            end
+        end
     end
 
     subgraph subagents["External Sub-Agents"]
@@ -78,32 +67,33 @@ flowchart LR
         Developers@{ shape: procs, label: "Coding Agents<br>- codex<br>- claude<br>- dcode<br>- cursor<br>- opencode<br>- ..." }
     end
 
-    %% user interfaces to agent
-    User --> Exec
-    User --> TUI
-    VSCode --> User --> ACP
+    %% Frontend entrypoints
+    CLI --> Exec & TUI
+    VSCode --> CLI --> ACP
+    LangGraphServe --> LangGraph
     Dashboard --> Web --> ExperimentService
-    Exec --> Agent
-    TUI --> ACP --> Agent
-    LangGraphServe --> LangGraph --> Agent
 
+    %% Serialized manager turns
+    Exec --> ThreadLock
+    TUI --> ACP --> ThreadLock
+    ThreadLock --> AgentHarness
+    LangGraph --> AgentHarness
+
+    %% Agent tools and durable services
     Tools --> ExperimentService & SubAgentService
     SubAgentService --> SubAgentRunner
     SubAgentService --> SubAgent
     SubAgentRunner -.-> Researchers & Developers
     ExperimentService --> ExperimentRegistry & SubAgentService
-    Bus -- job-end --> ManagerInbox
-    ManagerInbox --> ManagerInboxRegistry
-    ManagerInbox -- serialized manager turn --> Agent
-    Bus -- manager-turn-end --> ACP
+    ManagerInbox --> ManagerInboxRegistry & ThreadLock
+
+    %% Event publication and subscription
+    SubAgentService -- publish JobEnd --> Bus
+    ManagerInbox -. subscribe JobEnd .-> Bus
+    ManagerInbox -- publish ManagerTurnEnd --> Bus
+    ACP -. subscribe ManagerTurnEnd .-> Bus
+    Web -. subscribe events .-> Bus
     click Researchers href "https://build.nvidia.com/nvidia/aiq" "NVIDIA research backend"
-
-    FEJunction -.-> Frontends
-    FEJunction -.Subscribers.- Bus
-    Bus <-.Pub/Sub.-> saService & apiService & expService
-
-    classDef junction fill:#000
-    class FEJunction junction
 ```
 
 Status reflects repository implementation as of July 21, 2026.
