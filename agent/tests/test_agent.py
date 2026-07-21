@@ -14,8 +14,21 @@ from langchain_core.language_models.fake_chat_models import FakeChatModel
 from inventory_agent.agent import agent
 from inventory_agent.agent.middleware import DateTimeMiddleware, EmptyModelResponseRetryMiddleware
 from inventory_agent.api import APIMiddleware
-from inventory_agent.config import CONFIG_FILE, APIConfig
+from inventory_agent.config import CONFIG_FILE, APIConfig, ModelConfig
 from inventory_agent.subagents import SubagentMiddleware
+
+
+def test_build_chat_model_uses_configured_temperature() -> None:
+    """The chat model receives its configured sampling temperature."""
+    model = agent._build_chat_model(
+        ModelConfig(
+            url="http://localhost:11434/v1",
+            name="test-model",
+            temperature=0.6,
+        )
+    )
+
+    assert model.temperature == 0.6
 
 
 def test_build_agent_graph_wires_deep_agent(monkeypatch: pytest.MonkeyPatch) -> None:

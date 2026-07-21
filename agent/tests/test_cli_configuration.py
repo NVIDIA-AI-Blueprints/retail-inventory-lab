@@ -79,6 +79,7 @@ def test_config_command_creates_private_default(
 
     assert result.exit_code == 0, result.output
     assert drafts and "type: disabled" in drafts[0]
+    assert "temperature: 0" in drafts[0]
     assistant_config = config.AssistantConfig.from_yaml_file(config_path)
     assert assistant_config.model.url == "https://openrouter.ai/api/v1"
     assert assistant_config.subagents.disabled_subagents()

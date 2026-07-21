@@ -24,6 +24,7 @@ model:
   url: https://openrouter.ai/api/v1
   name: nvidia/nemotron-3-ultra-550b-a55b:free
   api_key_var: OPENROUTER_API_KEY
+  temperature: 0
 agent: {}
 api:
   host: 127.0.0.1

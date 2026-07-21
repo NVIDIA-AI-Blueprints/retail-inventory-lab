@@ -12,6 +12,7 @@ model:
   url: https://openrouter.ai/api/v1
   name: nvidia/nemotron-3-ultra-550b-a55b:free
   api_key_var: OPENROUTER_API_KEY
+  temperature: 0
   max_retries: 3
   empty_response_retries: 5
   timeout: 120
@@ -47,6 +48,7 @@ subagents:
 ## Field Reference
 
 - `model` (required): `url` and `name` are required. `api_key_var` is optional;
+  `temperature` accepts values from `0` through `2` and defaults to `0`;
   `max_retries` defaults to `3`; `empty_response_retries` defaults to `5`;
   `timeout` defaults to `120` seconds. Empty retries end with the visible
   response `[model returned empty result]`.
