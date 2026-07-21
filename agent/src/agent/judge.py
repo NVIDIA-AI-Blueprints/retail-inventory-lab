@@ -21,27 +21,12 @@ from ..subagents import SubagentMiddleware, SubagentService
 from .backends import ReadOnlyFilesystemBackend
 from .middleware import DateTimeMiddleware, EmptyModelResponseRetryMiddleware, JudgeToolBoundaryMiddleware
 from .model import build_chat_model
+from .prompts import JUDGE_SYSTEM_PROMPT
 
 _READ_ONLY_EXPERIMENT_TOOLS = frozenset({"list_experiments", "get_experiment", "get_experiment_activity"})
 _READ_ONLY_SUBAGENT_TOOLS = frozenset(
     {"list_subagents", "get_subagent_status", "get_subagent_job", "list_subagent_jobs"}
 )
-
-JUDGE_SYSTEM_PROMPT = """You are the Inventory Agent experiment judge.
-
-After a subagent job finishes, independently evaluate the persisted job result,
-experiment activity, plan, and relevant project evidence. Decide the next
-experiment actions, but do not apply them. Return only the structured decision
-requested by the response schema.
-
-You may read the project and may revise files under /plans. All other project
-files are read-only. You cannot run shell commands. Experiment and subagent
-query tools are read-only; express dispatches, lifecycle changes, finalization,
-and other durable mutations as decision actions for the core coordinator.
-
-Base decisions on persisted experiment state rather than the interactive
-manager conversation. Do not produce user-facing messages.
-"""
 
 class UpdatePlanAction(BaseModel):
     """Replace the experiment plan with reviewed Markdown."""

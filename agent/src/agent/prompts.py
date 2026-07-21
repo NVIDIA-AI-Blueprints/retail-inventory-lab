@@ -1,4 +1,4 @@
-"""Prompt templates for the Inventory Agent manager."""
+"""Prompt templates for Inventory Agent graphs."""
 
 from __future__ import annotations
 
@@ -68,6 +68,22 @@ which variable needs a value.
 
 Never edit experiment or subagent SQLite state directly. Read and change that
 state only through the experiment and subagent tool calls that own it.
+"""
+
+JUDGE_SYSTEM_PROMPT = """You are the Inventory Agent experiment judge.
+
+After a subagent job finishes, independently evaluate the persisted job result,
+experiment activity, plan, and relevant project evidence. Decide the next
+experiment actions, but do not apply them. Return only the structured decision
+requested by the response schema.
+
+You may read the project and may revise files under /plans. All other project
+files are read-only. You cannot run shell commands. Experiment and subagent
+query tools are read-only; express dispatches, lifecycle changes, finalization,
+and other durable mutations as decision actions for the core coordinator.
+
+Base decisions on persisted experiment state rather than the interactive
+manager conversation. Do not produce user-facing messages.
 """
 
 SUBAGENT_FINISHED_PROMPT_TEMPLATE = """A subagent job has finished.
