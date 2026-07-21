@@ -1,0 +1,90 @@
+{
+  "baseline": {
+    "commands": [
+      {
+        "command": "uv run --directory inventory-lab python -m ruff check src/config/lead_time_forecast.py src/sim/lead_time.py src/sim/lead_time_forecast.py src/evaluation tests/unit/test_lead_time.py tests/unit/test_lead_time_forecast.py tests/unit/test_forecast_evaluation_api.py tests/unit/test_forecast_ss_policy.py tests/regression/test_static_forecast_evaluation.py",
+        "exit_code": 0,
+        "result": "All checks passed."
+      },
+      {
+        "command": "uv run --directory inventory-lab python -m pytest tests/unit/test_lead_time.py tests/unit/test_lead_time_forecast.py tests/unit/test_forecast_evaluation_api.py tests/unit/test_forecast_ss_policy.py tests/regression/test_static_forecast_evaluation.py -q -p no:cacheprovider",
+        "exit_code": 0,
+        "result": "84 tests passed in 7.23 seconds."
+      },
+      {
+        "command": "uv run --directory inventory-lab python -m pytest -m \"not gpu and not slow\" -q -p no:cacheprovider",
+        "exit_code": 0,
+        "result": "827 passed, 25 skipped, and 14 deselected in 22.36 seconds; four dependency deprecation warnings."
+      }
+    ],
+    "status": "passed",
+    "validated_commit": "d434b692dbac341b163612410339c56692b32112"
+  },
+  "branch": "min-sim-changes",
+  "deferred_gpu": {
+    "commands": [],
+    "eligible_source_commit": null,
+    "hardware": null,
+    "result_commit": null,
+    "runtime": null,
+    "section_present": false,
+    "status": "not_applicable",
+    "validated_at_utc": null,
+    "validation_base": null
+  },
+  "final_review": {
+    "repair_commits": [],
+    "review_cycles": [],
+    "status": "pending",
+    "validated_commit": null,
+    "validation": [],
+    "verdict": null
+  },
+  "phases": [
+    {
+      "checkpoint_commit": null,
+      "heading": "Phase 0 - Remove specialized forecast-bias components",
+      "implementation": null,
+      "phase_base": null,
+      "review_cycles": [],
+      "status": "pending",
+      "validation": [],
+      "write_surface_exceptions": []
+    },
+    {
+      "checkpoint_commit": null,
+      "heading": "Phase 1 - Expose generic experiment components",
+      "implementation": null,
+      "phase_base": null,
+      "review_cycles": [],
+      "status": "pending",
+      "validation": [],
+      "write_surface_exceptions": []
+    },
+    {
+      "checkpoint_commit": null,
+      "heading": "Phase 2 - Make action metrics explicit and auditable",
+      "implementation": null,
+      "phase_base": null,
+      "review_cycles": [],
+      "status": "pending",
+      "validation": [],
+      "write_surface_exceptions": []
+    },
+    {
+      "checkpoint_commit": null,
+      "heading": "Phase 3 - Verify installed orchestration and public documentation",
+      "implementation": null,
+      "phase_base": null,
+      "review_cycles": [],
+      "status": "pending",
+      "validation": [],
+      "write_surface_exceptions": []
+    }
+  ],
+  "plan": "plans/remove-forecast-ss-evaluation.md",
+  "repository_root": "/Users/jcoupe/Documents/git/retail-inventory-lab",
+  "run_base": "d434b692dbac341b163612410339c56692b32112",
+  "schema_version": 2,
+  "worktree": "/Users/jcoupe/Documents/git/retail-inventory-lab"
+}
