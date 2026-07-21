@@ -30,12 +30,14 @@ flowchart LR
         feJunction@{ shape: junction }
 
         subgraph CoreApplication["Core Application"]
-            ManagerAgent(("Manager Agent"))
-            JudgeAgent(("Judge Agent"))
+            subgraph agents
+                ManagerAgent(("Manager Agent"))
+                JudgeAgent(("Judge Agent"))
+                tools["Experiment<br>Workflow Tools"]
+            end
             EventBus@{ shape: das, label: "Event Bus" }
 
             queryService["Experiment Query<br>Service"]
-            tools["Experiment<br>Workflow Tools"]
 
             subgraph JudgeInboxService["Judge Inbox Service"]
                 JudgeInboxCoordinator["Judge Inbox<br>Coordinator"]
@@ -91,8 +93,8 @@ flowchart LR
     JudgeInboxCoordinator --Apply Decisions--> ExperimentService
 
     %% Event publication and subscription
-    JudgeInboxCoordinator -. subscribe JobEnd .-> EventBus
     APIService -. subscribe events .-> EventBus
+    JudgeInboxCoordinator -. subscribe JobEnd .-> EventBus
     SubAgentService -- publish JobEnd --> EventBus
     click DeepResearchers href "https://build.nvidia.com/nvidia/aiq" "NVIDIA research backend"
 ```
