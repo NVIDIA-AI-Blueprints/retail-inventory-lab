@@ -164,6 +164,36 @@ def test_only_active_primary_lines_receive_nonnegative_requests(policy, graph):
     assert policy.inactive_primary_count > 0
 
 
+def test_action_set_diagnostics_distinguish_inactive_primary_and_alternative_routes(
+    policy,
+    graph,
+):
+    valid_primary = policy.primary_action_idx >= 0
+    primary_indices = policy.primary_action_idx[valid_primary]
+    active_indices = policy.active_action_mask.nonzero(as_tuple=False).flatten()
+    inactive_primary = valid_primary & (policy.demand_mean == 0)
+
+    torch.testing.assert_close(
+        active_indices,
+        torch.sort(policy.active_action_idx).values,
+    )
+    assert policy.active_action_count == policy.active_action_idx.numel()
+    assert policy.inactive_primary_count == int(inactive_primary.sum().item())
+    assert policy.inactive_primary_count == (
+        int(valid_primary.sum().item()) - policy.active_action_count
+    )
+
+    primary_mask = torch.zeros(graph.num_actions, dtype=torch.bool, device=graph.device)
+    primary_mask[primary_indices] = True
+    alternative_indices = (~primary_mask).nonzero(as_tuple=False).flatten()
+    assert alternative_indices.numel() > 0
+    assert not policy.active_action_mask[alternative_indices].any()
+    assert graph.edge_sku_mask[
+        graph.action_edge[alternative_indices],
+        graph.action_sku[alternative_indices],
+    ].all()
+
+
 def test_policy_does_not_clip_over_requests_to_edge_bounds(policy, graph):
     state = _forecast_state(graph, batch_size=1, forecast_days=100.0)
 

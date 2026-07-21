@@ -103,6 +103,8 @@ def run_monte_carlo_evaluation(
     retain_rollout_results: bool = True,
     include_node_sku_records: bool = True,
     lead_time_forecaster: LeadTimeForecaster | None = None,
+    *,
+    action_metric_mask: Tensor | None = None,
 ) -> MonteCarloResult:
     """Run Monte Carlo evaluation across multiple seeds.
 
@@ -139,6 +141,11 @@ def run_monte_carlo_evaluation(
         Optional policy-visible forecast provider. ``None`` preserves the
         legacy rollout generator and record shape. A provider activates the
         version-3 named demand and actual-lead-time streams.
+    action_metric_mask:
+        Optional Boolean tensor selecting flat action identities for request,
+        acceptance, and constraint-binding metrics only. ``None`` includes
+        every eligible action. The selection does not change policy actions,
+        feasibility, transitions, costs, rewards, or service metrics.
 
     Returns
     -------
@@ -178,6 +185,30 @@ def run_monte_carlo_evaluation(
         initial_inv_fn = components.initial_inventory_fn
     assert graph is not None
     assert resolved_device is not None
+
+    metric_device = torch.device(resolved_device)
+    if action_metric_mask is None:
+        action_metric_scope = "all_eligible"
+        action_metric_indices = list(range(graph.num_actions))
+    else:
+        if action_metric_mask.dtype != torch.bool or action_metric_mask.shape != (
+            graph.num_actions,
+        ):
+            raise ValueError(
+                "action_metric_mask must be Boolean with shape "
+                f"({graph.num_actions},), got dtype={action_metric_mask.dtype}, "
+                f"shape={tuple(action_metric_mask.shape)}"
+            )
+        if action_metric_mask.device != metric_device:
+            raise ValueError(
+                "action_metric_mask must be on the simulator device "
+                f"{metric_device}, got {action_metric_mask.device}"
+            )
+        action_metric_scope = "explicit"
+        action_metric_indices = (
+            action_metric_mask.nonzero(as_tuple=False).flatten().cpu().tolist()
+        )
+    action_metric_count = len(action_metric_indices)
 
     eval_cfg = experiment_config.evaluation
     sim_cfg = experiment_config.simulator
@@ -229,11 +260,6 @@ def run_monte_carlo_evaluation(
         eps_this_seed = len(specs)
         num_envs = min(local_num_envs, eps_this_seed)
         ep_seeds = [spec.rollout_seed for spec in specs]
-        action_metric_mask = (
-            getattr(policy, "active_action_mask", None)
-            if lead_time_forecaster is not None
-            else None
-        )
 
         _log.info(
             "  Seed %d/%d (master=%d): collecting %d episodes with %d envs",
@@ -352,6 +378,9 @@ def run_monte_carlo_evaluation(
             "rank": dist.rank,
             "world_size": dist.world_size,
             "episode_horizon": sim_cfg.episode_horizon,
+            "action_metric_scope": action_metric_scope,
+            "action_metric_count": action_metric_count,
+            "action_metric_indices": action_metric_indices,
             "node_labels_by_idx": [
                 graph.node_idx_to_name.get(i, f"node_{i}") for i in range(graph.num_nodes)
             ],

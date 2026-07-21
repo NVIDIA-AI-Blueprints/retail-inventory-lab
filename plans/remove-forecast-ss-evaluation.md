@@ -8,9 +8,9 @@ experiments with arbitrary state-to-action policies and forecasters.
 
 ## Execution State
 
-**Current Phase:** Phase 2 - Make action metrics explicit and auditable
+**Current Phase:** Phase 3 - Verify installed orchestration and public documentation
 **Status:** pending
-**Next Phase:** Phase 3 - Verify installed orchestration and public documentation
+**Next Phase:** none
 **Final Review:** pending
 **Approval Gate:** Explicit invocation of $implement-plan with this plan path
 
@@ -374,7 +374,7 @@ uv run --directory inventory-lab python -m pytest tests/unit/test_env_factory.py
 selection and records enough provenance for an external agent to interpret
 ordering KPIs without coupling the evaluator to policy attributes.
 
-**Status:** pending
+**Status:** complete
 
 **Depends on:** Phase 1 - Expose generic experiment components
 

@@ -149,11 +149,36 @@
     {
       "checkpoint_commit": null,
       "heading": "Phase 2 - Make action metrics explicit and auditable",
-      "implementation": null,
-      "phase_base": null,
-      "review_cycles": [],
-      "status": "pending",
-      "validation": [],
+      "implementation": {
+        "completion": "COMPLETE",
+        "result": "Added explicit keyword-only action-metric selection, pre-sharding validation, auditable metadata, and generic physical-invariance and paired-randomness coverage without policy introspection."
+      },
+      "phase_base": "5a6474dd510f32a4aef0ab2e9e59ae43a503fcd7",
+      "review_cycles": [
+        {
+          "cycle": 1,
+          "repair": "not_required",
+          "verdict": "CLEAR"
+        }
+      ],
+      "status": "complete",
+      "validation": [
+        {
+          "command": "! rg -n \"getattr\\(policy, [\\\"']active_action_mask[\\\"']\" inventory-lab/src/evaluation/monte_carlo.py",
+          "exit_code": 0,
+          "result": "No implicit policy action-mask introspection remains."
+        },
+        {
+          "command": "uv run --directory inventory-lab python -m ruff check src/evaluation/monte_carlo.py tests/unit/test_forecast_monte_carlo_api.py tests/unit/test_forecast_ss_policy.py tests/regression/test_forecast_monte_carlo_pairing.py",
+          "exit_code": 0,
+          "result": "All checks passed."
+        },
+        {
+          "command": "uv run --directory inventory-lab python -m pytest tests/unit/test_forecast_monte_carlo_api.py tests/unit/test_forecast_ss_policy.py tests/unit/test_rollout_forecast.py tests/unit/test_rollout_randomness.py tests/regression/test_forecast_monte_carlo_pairing.py -q -p no:cacheprovider",
+          "exit_code": 0,
+          "result": "39 tests passed in 2.80 seconds."
+        }
+      ],
       "write_surface_exceptions": []
     },
     {
