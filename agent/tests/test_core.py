@@ -95,7 +95,7 @@ def test_application_bootstrap_constructs_separate_manager_and_judge_state(monke
     application = asyncio.run(core.Application.bootstrap())
 
     assert application.judge_inbox_service is services["judge-inbox"]
-    assert captured["checkpoint_paths"] == [None, core.config.JUDGE_CHECKPOINTS_DB]
+    assert captured["checkpoint_paths"] == [core.config.CHECKPOINTS_DB, core.config.JUDGE_CHECKPOINTS_DB]
     assert captured["experiments"] is services["experiments"]
     assert captured["event_bus"] is application.event_bus
     assert captured["max_concurrent"] == core.config.get_config().agent.judge_max_concurrent

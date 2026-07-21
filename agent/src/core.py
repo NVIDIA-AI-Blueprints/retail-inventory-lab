@@ -61,7 +61,7 @@ class Application:
         subagent_service = SubagentService.from_config(runtime_config.subagents, event_bus=event_bus)
         experiment_service = ExperimentService.from_config(subagents=subagent_service, event_bus=event_bus)
         api_service = APIService.from_config(runtime_config.api, experiments=experiment_service, event_bus=event_bus)
-        checkpointer = await build_checkpointer()
+        checkpointer = await build_checkpointer(config.CHECKPOINTS_DB)
         judge_checkpointer = await build_checkpointer(config.JUDGE_CHECKPOINTS_DB)
         application: Application
 
