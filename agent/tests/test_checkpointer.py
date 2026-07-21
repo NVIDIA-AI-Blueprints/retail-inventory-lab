@@ -13,6 +13,14 @@ from langgraph.checkpoint.sqlite.aio import AsyncSqliteSaver
 from inventory_agent.agent import checkpointer
 
 
+class _FakeDeltaSnapshot(list[object]):
+    """Match the list-like shape returned by LangGraph delta checkpoints."""
+
+    def __init__(self, value: list[object]) -> None:
+        super().__init__([value])
+        self.value = value
+
+
 def test_message_role_supports_mapping_and_human_message() -> None:
     """The private role helper normalizes mappings and LangChain messages."""
     assert checkpointer._message_role({"role": "user"}) == "user"
@@ -26,6 +34,13 @@ def test_message_text_supports_strings_and_content_blocks() -> None:
     assert checkpointer._message_text({"content": "hello"}) == "hello"
     assert checkpointer._message_text({"content": [{"text": "hello"}, "world", {"ignored": True}]}) == "hello world"
     assert checkpointer._message_text({"content": 123}) == ""
+
+
+def test_message_list_unwraps_delta_snapshot() -> None:
+    """The message helper returns the value carried by a delta snapshot."""
+    messages = [HumanMessage(content="hello")]
+
+    assert checkpointer._message_list(_FakeDeltaSnapshot(messages)) == messages
 
 
 def test_first_request_preview_returns_truncated_first_user_message() -> None:
@@ -80,7 +95,7 @@ def test_checkpoint_session_lifecycle(tmp_path: Path, monkeypatch: pytest.Monkey
 
 
 def test_checkpoint_messages_returns_ordered_conversation(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    """Checkpoint history includes user and assistant text while omitting tool messages."""
+    """Checkpoint history combines the latest snapshot with newer prompts."""
     monkeypatch.setattr(checkpointer.config, "CHECKPOINTS_DB", tmp_path / "checkpoints.db")
 
     async def scenario() -> None:
@@ -92,6 +107,7 @@ def test_checkpoint_messages_returns_ordered_conversation(tmp_path: Path, monkey
                 "messages": [
                     HumanMessage(content="hello", id="user-1"),
                     AIMessage(content="hi there", id="assistant-1"),
+                    AIMessage(content="\n\n", id="assistant-blank"),
                     ToolMessage(content="internal result", tool_call_id="tool-1"),
                 ]
             }
@@ -101,10 +117,18 @@ def test_checkpoint_messages_returns_ordered_conversation(tmp_path: Path, monkey
                 {},
                 {},
             )
+            await _write_checkpoint(
+                saver,
+                "thread-1",
+                "00000000-0000-4000-8000-000000000002",
+                "follow up",
+                message_id="user-2",
+            )
 
             assert await checkpointer.checkpoint_messages(saver, "thread-1") == [
                 checkpointer.CheckpointMessage(role="user", content="hello", message_id="user-1"),
                 checkpointer.CheckpointMessage(role="assistant", content="hi there", message_id="assistant-1"),
+                checkpointer.CheckpointMessage(role="user", content="follow up", message_id="user-2"),
             ]
             assert await checkpointer.checkpoint_messages(saver, "missing") == []
         finally:
@@ -132,11 +156,12 @@ async def _write_checkpoint(
     thread_id: str,
     checkpoint_id: str,
     request: str,
+    message_id: str | None = None,
 ) -> None:
     """Write one checkpoint with a user request."""
     checkpoint = empty_checkpoint()
     checkpoint["id"] = checkpoint_id
-    checkpoint["channel_values"] = {"__start__": {"messages": [{"role": "user", "content": request}]}}
+    checkpoint["channel_values"] = {"__start__": {"messages": [{"role": "user", "content": request, "id": message_id}]}}
     await saver.aput(
         {"configurable": {"thread_id": thread_id, "checkpoint_ns": ""}},
         checkpoint,
