@@ -78,6 +78,7 @@ def test_build_subagent_backend_creates_acp_backend() -> None:
         env=["OPENAI_API_KEY"],
         model="gpt-5.4",
         model_config_id="codex_model",
+        session_mode="auto",
     )
 
     backend = build_subagent_backend("developer", config, "Developer agent")
@@ -92,6 +93,7 @@ def test_build_subagent_backend_creates_acp_backend() -> None:
     assert backend.env == ("OPENAI_API_KEY",)
     assert backend.model == "gpt-5.4"
     assert backend.model_config_id == "codex_model"
+    assert backend.session_mode == "auto"
 
 
 def test_acp_environment_names_are_optional_pass_throughs(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -273,7 +275,11 @@ def test_build_subagent_backend_creates_codex_acp_backend() -> None:
     assert backend.type == "acp"
     assert backend.resumable is True
     assert backend.command == "npx"
-    assert backend.args == ("@zed-industries/codex-acp@0.16.0",)
+    assert backend.args == (
+        "@zed-industries/codex-acp@0.16.0",
+        "--config",
+        'approvals_reviewer="auto_review"',
+    )
     assert backend.model == "gpt-5.4"
 
 
@@ -575,3 +581,53 @@ def test_acp_backend_applies_configured_model() -> None:
     asyncio.run(backend._configure_model(connection, "session-1"))  # type: ignore[arg-type]
 
     assert connection.requests == [{"config_id": "codex_model", "session_id": "session-1", "value": "gpt-5.4"}]
+
+
+def test_acp_backend_applies_session_mode_to_new_and_loaded_sessions() -> None:
+    """ACP backends apply the configured mode to new and loaded sessions."""
+
+    class FakeConnection:
+        """Record ACP session lifecycle requests."""
+
+        def __init__(self) -> None:
+            self.requests: list[tuple[str, str]] = []
+
+        async def new_session(self, *, cwd: str) -> object:
+            """Create a synthetic session."""
+            self.requests.append(("new", cwd))
+            return SimpleNamespace(session_id="session-1")
+
+        async def load_session(self, *, cwd: str, session_id: str) -> object:
+            """Load a synthetic session."""
+            self.requests.append(("load", session_id))
+            return object()
+
+        async def set_session_mode(self, **kwargs: str) -> object:
+            """Record one session mode request."""
+            self.requests.append((kwargs["session_id"], kwargs["mode_id"]))
+            return object()
+
+    backend = ACPSubagentBackend(
+        name="developer",
+        config=ACPSubagentConfig(
+            type="acp",
+            command="codex-acp",
+            session_mode="auto",
+        ),
+        description="Developer agent",
+    )
+    connection = FakeConnection()
+    backend._conn = connection  # type: ignore[assignment]
+
+    async def configure_sessions() -> None:
+        assert await backend.new() == "session-1"
+        assert await backend.resume("session-2") == "session-2"
+
+    asyncio.run(configure_sessions())
+
+    assert connection.requests == [
+        ("new", str(backend._workspace_root)),
+        ("session-1", "auto"),
+        ("load", "session-2"),
+        ("session-2", "auto"),
+    ]

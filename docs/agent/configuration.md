@@ -74,12 +74,14 @@ subagents:
   returns that guidance without creating a job or changing experiment status.
 - An `aiq` subagent requires `type: aiq` and `url`.
 - A custom ACP subagent requires `type: acp` and `command`. Optional fields are
-  `args: []`, `env: []`, `model: null`, `model_config_id: model`, and
+  `args: []`, `env: []`, `model: null`, `model_config_id: model`, `session_mode: null`, and
   `resumable: true`. `permission_policy` defaults to `allow_once`; set it to
   `deny` to reject every headless ACP permission request.
 - A `codex` or `claude-code` subagent may set `type`, optional `model`, and
   optional `permission_policy`. Their command, arguments, environment, model
-  option ID, and resumability are fixed by the assistant.
+  option ID, `auto` session mode, and resumability are fixed by the assistant.
+  Both presets deny headless ACP permission requests by default. The Codex
+  preset enables its automatic approval reviewer.
 
 To enable [AIQ](https://build.nvidia.com/nvidia/aiq) research, replace the
 disabled researcher with:

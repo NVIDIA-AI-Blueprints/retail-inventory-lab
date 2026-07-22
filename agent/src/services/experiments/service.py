@@ -38,7 +38,11 @@ ALLOWED_TRANSITIONS: dict[ExperimentStatus, frozenset[ExperimentStatus]] = {
 }
 
 
-class InvalidExperimentTransitionError(ValueError):
+class ExperimentActionRejectedError(ValueError):
+    """Raised when experiment state rejects a requested lifecycle action."""
+
+
+class InvalidExperimentTransitionError(ExperimentActionRejectedError):
     """Raised when an experiment lifecycle transition is not allowed."""
 
     def __init__(self, experiment_id: str, current: ExperimentStatus, requested: ExperimentStatus) -> None:
@@ -218,10 +222,10 @@ class ExperimentService(AssistantService):
         """Replace an active experiment plan with normalized Markdown."""
         current = self.get(experiment_id)
         if current.plan_md_path is None:
-            raise ValueError(f"Experiment {experiment_id} has no active plan path.")
+            raise ExperimentActionRejectedError(f"Experiment {experiment_id} has no active plan path.")
         plan = markdown.strip()
         if not plan:
-            raise ValueError("Experiment plan must not be empty.")
+            raise ExperimentActionRejectedError("Experiment plan must not be empty.")
         if file_read_no_fail(current.plan_md_path) == plan:
             return current
 
@@ -250,7 +254,7 @@ class ExperimentService(AssistantService):
         if current.status is status:
             return current
         if status in TERMINAL_EXPERIMENT_STATUSES:
-            raise ValueError("Use finalize_experiment to apply a terminal experiment status.")
+            raise ExperimentActionRejectedError("Use finalize_experiment to apply a terminal experiment status.")
         if status not in ALLOWED_TRANSITIONS[current.status]:
             raise InvalidExperimentTransitionError(experiment_id, current.status, status)
         previous_status = current.status
@@ -278,7 +282,7 @@ class ExperimentService(AssistantService):
     ) -> Experiment:
         """Write the report, promote evaluation KPIs, and finish an experiment."""
         if status not in TERMINAL_EXPERIMENT_STATUSES:
-            raise ValueError("Final experiment status must be SUCCESS or FAIL.")
+            raise ExperimentActionRejectedError("Final experiment status must be SUCCESS or FAIL.")
         current = self.get(experiment_id)
         kpis = kpis or ExperimentKPIs()
         report = report_markdown.strip()
@@ -289,14 +293,16 @@ class ExperimentService(AssistantService):
         if status not in ALLOWED_TRANSITIONS[current.status]:
             raise InvalidExperimentTransitionError(experiment_id, current.status, status)
         if not report:
-            raise ValueError("Final experiment report must not be empty.")
+            raise ExperimentActionRejectedError("Final experiment report must not be empty.")
 
         if status is ExperimentStatus.SUCCESS:
             missing_kpis = [name for name, value in kpis.model_dump().items() if value is None]
             if missing_kpis:
-                raise ValueError(f"Successful experiments require all evaluation KPIs: {', '.join(missing_kpis)}")
+                raise ExperimentActionRejectedError(
+                    f"Successful experiments require all evaluation KPIs: {', '.join(missing_kpis)}"
+                )
         if current.report_md_path is None:
-            raise ValueError("Experiment has no report path.")
+            raise ExperimentActionRejectedError("Experiment has no report path.")
 
         validated = Experiment.model_validate(
             {

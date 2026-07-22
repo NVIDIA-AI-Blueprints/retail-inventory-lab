@@ -11,6 +11,7 @@ from pydantic import ValidationError
 from inventory_agent.services.eventbus import EventBus
 from inventory_agent.services.experiments import (
     Experiment,
+    ExperimentActionRejectedError,
     ExperimentKPIs,
     ExperimentNotFoundError,
     ExperimentParentRequiredError,
@@ -498,7 +499,7 @@ def test_successful_finalization_requires_all_kpis(tmp_path: Path) -> None:
     experiment = service.create(name="Policy search", slug="policy-search")
     service.set_status(experiment.id, ExperimentStatus.DEVELOP)
 
-    with pytest.raises(ValueError, match="mean_service_level_percentage"):
+    with pytest.raises(ExperimentActionRejectedError, match="mean_service_level_percentage"):
         service.finalize(
             experiment.id,
             status=ExperimentStatus.SUCCESS,

@@ -170,6 +170,11 @@ class ACPBaseSubagentConfig(SubagentConfigBase):
         min_length=1,
         description="ACP session configuration option ID used to select the model.",
     )
+    session_mode: str | None = Field(
+        default=None,
+        min_length=1,
+        description="Agent-advertised ACP session mode selected for each session when configured.",
+    )
     permission_policy: Literal["allow_once", "deny"] = Field(
         default="allow_once",
         description="Headless response to ACP permission requests from the subagent.",
@@ -179,7 +184,13 @@ class ACPBaseSubagentConfig(SubagentConfigBase):
 class OpinionatedSubagentConfigMixin:
     """Prevent opinionated subagent launch settings from overriding their defaults."""
 
-    _opinionated_fields: ClassVar[tuple[str, ...]] = ("command", "args", "env", "model_config_id")
+    _opinionated_fields: ClassVar[tuple[str, ...]] = (
+        "command",
+        "args",
+        "env",
+        "model_config_id",
+        "session_mode",
+    )
 
     @model_validator(mode="after")
     def _validate_opinionated_defaults(self) -> Self:
@@ -221,7 +232,11 @@ class CodexSubagentConfig(OpinionatedSubagentConfigMixin, ACPBaseSubagentConfig)
         description="Command used to launch the Codex ACP adapter.",
     )
     args: list[str] = Field(
-        default_factory=lambda: ["@zed-industries/codex-acp@0.16.0"],
+        default_factory=lambda: [
+            "@zed-industries/codex-acp@0.16.0",
+            "--config",
+            'approvals_reviewer="auto_review"',
+        ],
         description="Command arguments for the Codex ACP adapter.",
     )
     env: list[str] = Field(
@@ -232,6 +247,15 @@ class CodexSubagentConfig(OpinionatedSubagentConfigMixin, ACPBaseSubagentConfig)
         default="model",
         min_length=1,
         description="ACP session configuration option ID used to select the Codex model.",
+    )
+    session_mode: str = Field(
+        default="auto",
+        min_length=1,
+        description="Fixed Codex ACP session mode.",
+    )
+    permission_policy: Literal["allow_once", "deny"] = Field(
+        default="deny",
+        description="Headless response to ACP permission requests from Codex.",
     )
 
 
@@ -260,6 +284,15 @@ class ClaudeCodeSubagentConfig(OpinionatedSubagentConfigMixin, ACPBaseSubagentCo
         default="model",
         min_length=1,
         description="ACP session configuration option ID used to select the Claude model.",
+    )
+    session_mode: str = Field(
+        default="auto",
+        min_length=1,
+        description="Fixed Claude Agent ACP session mode.",
+    )
+    permission_policy: Literal["allow_once", "deny"] = Field(
+        default="deny",
+        description="Headless response to ACP permission requests from Claude Code.",
     )
 
 

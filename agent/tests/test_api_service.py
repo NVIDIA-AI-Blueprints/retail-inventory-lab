@@ -199,7 +199,10 @@ def test_api_serves_dashboard_experiment_queries_and_checks(tmp_path: Path, monk
         assert 'fetchJson("/api/' not in dashboard_script.text
         assert "renderLeaderboard" in dashboard_script.text
         assert "activity-led--active" in dashboard_script.text
-        assert "activity-led--judging" in dashboard.text
+        assert ".activity-led.activity-led--active" in dashboard.text
+        assert ".activity-led.activity-led--judging" in dashboard.text
+        assert ".activity-led.activity-led--blocked" in dashboard.text
+        assert "background: #3b82f6" in dashboard.text
         assert "No active work" in dashboard_script.text
         assert "Judge evaluating" in dashboard_script.text
         assert "Judge action blocked" in dashboard_script.text
@@ -217,6 +220,7 @@ def test_api_serves_dashboard_experiment_queries_and_checks(tmp_path: Path, monk
         assert "activity-led--blocked" in dashboard.text
         assert "blocked-halo" in dashboard.text
         assert "judging-halo" in dashboard.text
+        assert "text-blue-600 dark:text-blue-400" in dashboard_script.text
         assert "data-kanban-toggle" in dashboard_script.text
         assert "collapsedStatuses" in dashboard_script.text
         assert 'classList.toggle("kanban-active"' in dashboard_script.text

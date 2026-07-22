@@ -183,11 +183,16 @@ def test_codex_subagent_config_provides_acp_defaults() -> None:
 
     assert config.type == "codex"
     assert config.command == "npx"
-    assert config.args == ["@zed-industries/codex-acp@0.16.0"]
+    assert config.args == [
+        "@zed-industries/codex-acp@0.16.0",
+        "--config",
+        'approvals_reviewer="auto_review"',
+    ]
     assert config.env == ["OPENAI_API_KEY"]
     assert config.model == "gpt-5.4"
     assert config.model_config_id == "model"
-    assert config.permission_policy == "allow_once"
+    assert config.session_mode == "auto"
+    assert config.permission_policy == "deny"
     assert config.resumable is True
 
 
@@ -201,7 +206,16 @@ def test_claude_code_subagent_config_provides_acp_defaults() -> None:
     assert config.env == ["ANTHROPIC_API_KEY"]
     assert config.model == "claude-opus-4-6"
     assert config.model_config_id == "model"
+    assert config.session_mode == "auto"
+    assert config.permission_policy == "deny"
     assert config.resumable is True
+
+
+def test_custom_acp_subagent_defaults_to_allow_once_permissions() -> None:
+    """Custom ACP configurations retain their permissive compatibility default."""
+    config = ACPSubagentConfig(type="acp", command="custom-acp")
+
+    assert config.permission_policy == "allow_once"
 
 
 def test_acp_subagent_config_can_disable_thread_resume() -> None:
@@ -227,8 +241,10 @@ def test_opinionated_subagent_config_has_static_thread_resume() -> None:
     [
         (CodexSubagentConfig, {"command": "codex-acp"}),
         (CodexSubagentConfig, {"args": ["other-adapter"]}),
+        (CodexSubagentConfig, {"session_mode": "read-only"}),
         (ClaudeCodeSubagentConfig, {"env": ["OTHER_API_KEY"]}),
         (ClaudeCodeSubagentConfig, {"model_config_id": "other-model"}),
+        (ClaudeCodeSubagentConfig, {"session_mode": "acceptEdits"}),
     ],
 )
 def test_opinionated_subagent_config_rejects_default_overrides(

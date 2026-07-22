@@ -8,21 +8,31 @@ import os
 from contextlib import AbstractAsyncContextManager
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import TYPE_CHECKING, Literal, cast
+from typing import TYPE_CHECKING, Any, Literal
 
-from acp import PROTOCOL_VERSION, Client, text_block
+from acp import PROTOCOL_VERSION, text_block
 from acp.exceptions import RequestError
 from acp.schema import (
     AgentMessageChunk,
     AgentThoughtChunk,
     AllowedOutcome,
     ClientCapabilities,
+    CreateElicitationResponse,
+    CreateTerminalResponse,
     DeniedOutcome,
+    ElicitationMode,
+    EnvVariable,
     Implementation,
+    KillTerminalResponse,
     PermissionOption,
+    ReadTextFileResponse,
+    ReleaseTerminalResponse,
     RequestPermissionResponse,
+    TerminalOutputResponse,
     TextContentBlock,
     ToolCallUpdate,
+    WaitForTerminalExitResponse,
+    WriteTextFileResponse,
 )
 
 from .... import config as assistant_config
@@ -51,6 +61,9 @@ class _ACPBackendClient:
         self._permission_policy = permission_policy
         self._session_output: dict[str, list[str]] = {}
         self._session_activity: dict[str, list[str]] = {}
+
+    def on_connect(self, conn: object) -> None:
+        """Accept the ACP connection callback."""
 
     async def session_update(self, session_id: str, update: object, **kwargs: object) -> None:
         """Capture assistant messages and progress updates from the ACP subagent."""
@@ -91,6 +104,95 @@ class _ACPBackendClient:
 
         self._session_activity.setdefault(session_id, []).append(f"{label}: permission denied")
         return RequestPermissionResponse(outcome=DeniedOutcome(outcome="cancelled"))
+
+    async def write_text_file(
+        self,
+        session_id: str,
+        path: str,
+        content: str,
+        **kwargs: Any,
+    ) -> WriteTextFileResponse:
+        """Decline agent-side client file writes."""
+        return WriteTextFileResponse()
+
+    async def read_text_file(
+        self,
+        session_id: str,
+        path: str,
+        line: int | None = None,
+        limit: int | None = None,
+        **kwargs: Any,
+    ) -> ReadTextFileResponse:
+        """Decline agent-side client file reads."""
+        raise RuntimeError("client-side file reads are not supported by ACP subagents")
+
+    async def create_terminal(
+        self,
+        session_id: str,
+        command: str,
+        args: list[str] | None = None,
+        env: list[EnvVariable] | None = None,
+        cwd: str | None = None,
+        output_byte_limit: int | None = None,
+        **kwargs: Any,
+    ) -> CreateTerminalResponse:
+        """Decline agent-side terminal creation."""
+        raise RuntimeError("client-side terminals are not supported by ACP subagents")
+
+    async def terminal_output(
+        self,
+        session_id: str,
+        terminal_id: str,
+        **kwargs: Any,
+    ) -> TerminalOutputResponse:
+        """Decline agent-side terminal output requests."""
+        raise RuntimeError("client-side terminals are not supported by ACP subagents")
+
+    async def release_terminal(
+        self,
+        session_id: str,
+        terminal_id: str,
+        **kwargs: Any,
+    ) -> ReleaseTerminalResponse | None:
+        """Decline agent-side terminal release requests."""
+        raise RuntimeError("client-side terminals are not supported by ACP subagents")
+
+    async def wait_for_terminal_exit(
+        self,
+        session_id: str,
+        terminal_id: str,
+        **kwargs: Any,
+    ) -> WaitForTerminalExitResponse:
+        """Decline agent-side terminal wait requests."""
+        raise RuntimeError("client-side terminals are not supported by ACP subagents")
+
+    async def kill_terminal(
+        self,
+        session_id: str,
+        terminal_id: str,
+        **kwargs: Any,
+    ) -> KillTerminalResponse | None:
+        """Decline agent-side terminal kill requests."""
+        raise RuntimeError("client-side terminals are not supported by ACP subagents")
+
+    async def create_elicitation(
+        self,
+        message: str,
+        mode: ElicitationMode,
+        **kwargs: Any,
+    ) -> CreateElicitationResponse:
+        """Decline agent-side elicitation requests."""
+        raise RuntimeError("client-side elicitation is not supported by ACP subagents")
+
+    async def complete_elicitation(self, elicitation_id: str, **kwargs: Any) -> None:
+        """Accept elicitation completion notifications."""
+
+    async def ext_method(self, method: str, params: dict[str, Any]) -> dict[str, Any]:
+        """Return an empty response for unsupported extension methods."""
+        return {}
+
+    async def ext_notification(self, method: str, params: dict[str, Any]) -> None:
+        """Ignore unsupported extension notifications."""
 
     def clear_output(self, session_id: str) -> None:
         """Clear captured output for one session."""
@@ -166,10 +268,16 @@ class ACPSubagentBackend:
         """Return the ACP configuration option ID used for model selection."""
         return self.config.model_config_id
 
+    @property
+    def session_mode(self) -> str | None:
+        """Return the configured agent-specific ACP session mode."""
+        return self.config.session_mode
+
     async def new(self) -> str:
         """Start a new ACP session and return its thread ID."""
         conn = await self._ensure_connected()
         session = await conn.new_session(cwd=str(self._workspace_root))
+        await self._configure_session_mode(conn, session.session_id)
         await self._configure_model(conn, session.session_id)
         self._known_threads.add(session.session_id)
         return session.session_id
@@ -180,6 +288,7 @@ class ACPSubagentBackend:
             return thread_id
         conn = await self._ensure_connected()
         await conn.load_session(cwd=str(self._workspace_root), session_id=thread_id)
+        await self._configure_session_mode(conn, thread_id)
         await self._configure_model(conn, thread_id)
         self._known_threads.add(thread_id)
         return thread_id
@@ -327,7 +436,7 @@ class ACPSubagentBackend:
         if self._conn is not None:
             return self._conn
         process_context = spawn_isolated_agent_process(
-            cast(Client, self._client),
+            self._client,
             self.command,
             *self.args,
             env=_subprocess_env(self.env),
@@ -372,6 +481,15 @@ class ACPSubagentBackend:
         if stderr:
             details.append(f"ACP subprocess stderr:\n{stderr}")
         return "\n".join(details)
+
+    async def _configure_session_mode(self, conn: ClientSideConnection, session_id: str) -> None:
+        """Apply the configured agent-specific mode to an ACP session."""
+        if self.session_mode is None:
+            return
+        try:
+            await conn.set_session_mode(session_id=session_id, mode_id=self.session_mode)
+        except RequestError as exc:
+            raise RuntimeError(self._request_error_message("session mode configuration", exc)) from exc
 
     async def _configure_model(self, conn: ClientSideConnection, session_id: str) -> None:
         """Apply the configured model to an ACP session."""

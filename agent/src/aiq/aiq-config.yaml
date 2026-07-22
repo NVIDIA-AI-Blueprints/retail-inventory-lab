@@ -73,6 +73,16 @@ llms:
     max_tokens: 100
 
 functions:
+  data_sources:
+    _type: data_source_registry
+    sources:
+      - id: web_search
+        name: "Web Search"
+        description: "Search the web for current public sources."
+        tools:
+          - web_search_tool
+          - advanced_web_search_tool
+
   web_search_tool:
     _type: tavily_web_search
     max_results: 5
@@ -83,23 +93,12 @@ functions:
     max_results: 2
     advanced_search: true
 
-  knowledge_search:
-    _type: knowledge_retrieval
-    backend: llamaindex
-    collection_name: ${COLLECTION_NAME:-test_collection}
-    generate_summary: true
-    summary_model: summary_llm
-    summary_db: ${AIQ_SUMMARY_DB:-sqlite+aiosqlite:///./summaries.db}
-    top_k: 5
-    chroma_dir: ${AIQ_CHROMA_DIR:-/tmp/chroma_data}
-
   intent_classifier:
     _type: intent_classifier
     llm: nemotron_llm_intent
     verbose: true
     tools:
       - web_search_tool
-      - knowledge_search
 
   clarifier_agent:
     _type: clarifier_agent
@@ -107,7 +106,6 @@ functions:
     planner_llm: nemotron_nano_llm
     tools:
       - web_search_tool
-      - knowledge_search
     max_turns: 3
     enable_plan_approval: true
     log_response_max_chars: 2000
@@ -119,7 +117,6 @@ functions:
     verbose: true
     tools:
       - web_search_tool
-      - knowledge_search
     max_llm_turns: 10
     max_tool_iterations: 5
 
@@ -132,7 +129,6 @@ functions:
     verbose: true
     tools:
       - advanced_web_search_tool
-      - knowledge_search
 
 workflow:
   _type: chat_deepresearcher_agent

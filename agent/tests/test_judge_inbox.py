@@ -8,9 +8,10 @@ from pathlib import Path
 from typing import cast
 
 from eventbus_test_utils import wait_for_callbacks
-from inventory_agent.agent.judge import BlockAction, JudgeDecision, SetStatusAction
+from inventory_agent.agent.judge import BlockAction, FinalizeAction, JudgeDecision, SetStatusAction
 from inventory_agent.services.eventbus import EventBus
-from inventory_agent.services.experiments.models import ExperimentStatus
+from inventory_agent.services.experiments import ExperimentActionRejectedError
+from inventory_agent.services.experiments.models import ExperimentKPIs, ExperimentStatus
 from inventory_agent.services.inbox import JudgeInboxItem, JudgeInboxService
 from inventory_agent.services.inbox import service as inbox
 from inventory_agent.services.inbox.events import JudgeApplyBlocked
@@ -67,10 +68,11 @@ class _FakeJudgeGraph:
 
     def __init__(self, *, fail_on_invoke: bool = False) -> None:
         self.thread_ids: list[str] = []
+        self.inputs: list[object] = []
         self._fail_on_invoke = fail_on_invoke
 
     async def ainvoke(self, inputs: object, config: dict[str, object]) -> dict[str, object]:
-        del inputs
+        self.inputs.append(inputs)
         configurable = cast(dict[str, str], config["configurable"])
         thread_id = configurable["thread_id"]
         self.thread_ids.append(thread_id)
@@ -84,7 +86,7 @@ class _BlockingJudgeGraph(_FakeJudgeGraph):
     """Request intervention once, then return a decision after recovery."""
 
     async def ainvoke(self, inputs: object, config: dict[str, object]) -> dict[str, object]:
-        del inputs
+        self.inputs.append(inputs)
         configurable = cast(dict[str, str], config["configurable"])
         thread_id = configurable["thread_id"]
         self.thread_ids.append(thread_id)
@@ -238,6 +240,10 @@ def test_judge_requested_block_waits_for_manual_resume(tmp_path: Path) -> None:
         await _wait_for_inbox(service)
 
         assert graph.thread_ids == ["judge:experiment-1:run-1", "judge:experiment-1:run-1"]
+        assert "The user has indicated this problem should be resolved" in str(graph.inputs[1])
+        assert "dispatch a fresh subagent of the same role" in str(graph.inputs[1])
+        assert "Do not treat the failed completion as successful evidence" in str(graph.inputs[1])
+        assert '"run_id": "run-1"' in str(graph.inputs[1])
         resumed = service.get("run-1")
         assert resumed is not None
         assert resumed.decision == _decision("run-1", "experiment-1")
@@ -330,6 +336,148 @@ def test_judge_inbox_blocks_failed_apply_until_manually_resumed(tmp_path: Path) 
         assert second_service.list_pending() == []
         assert second_service.is_blocked("experiment-1") is False
         await second_service.close()
+
+    asyncio.run(scenario())
+
+
+def test_judge_inbox_requeues_rejected_decision_for_correction(tmp_path: Path) -> None:
+    """A domain-rejected action returns to the judge instead of blocking the experiment."""
+
+    async def scenario() -> None:
+        invalid = JudgeDecision(
+            completion_run_id="run-1",
+            experiment_id="experiment-1",
+            rationale="The experiment succeeded.",
+            actions=[
+                FinalizeAction(
+                    action="finalize",
+                    status=ExperimentStatus.SUCCESS,
+                    report_markdown="# Success",
+                )
+            ],
+        )
+        corrected = JudgeDecision(
+            completion_run_id="run-1",
+            experiment_id="experiment-1",
+            rationale="The missing KPI evidence requires a failed result.",
+            actions=[
+                FinalizeAction(
+                    action="finalize",
+                    status=ExperimentStatus.FAIL,
+                    report_markdown="# Evaluation incomplete",
+                )
+            ],
+        )
+
+        class CorrectingGraph(_FakeJudgeGraph):
+            def __init__(self) -> None:
+                super().__init__()
+                self.prompts: list[str] = []
+
+            async def ainvoke(self, inputs: object, config: dict[str, object]) -> dict[str, object]:
+                messages = cast(dict[str, list[dict[str, str]]], inputs)["messages"]
+                self.prompts.append(messages[0]["content"])
+                configurable = cast(dict[str, str], config["configurable"])
+                self.thread_ids.append(configurable["thread_id"])
+                decision = invalid if len(self.thread_ids) == 1 else corrected
+                return {"structured_response": decision.model_dump()}
+
+        class RejectingExperiments(_FakeExperiments):
+            def __init__(self) -> None:
+                super().__init__()
+                self.finalizations: list[ExperimentStatus] = []
+
+            def finalize(
+                self,
+                experiment_id: str,
+                *,
+                status: ExperimentStatus,
+                report_markdown: str,
+                kpis: ExperimentKPIs,
+            ) -> None:
+                del experiment_id, report_markdown
+                if status is ExperimentStatus.SUCCESS and kpis.mean_total_cost is None:
+                    raise ExperimentActionRejectedError(
+                        "Successful experiments require all evaluation KPIs: mean_total_cost"
+                    )
+                self.finalizations.append(status)
+
+        graph = CorrectingGraph()
+        experiments = RejectingExperiments()
+        service = JudgeInboxService.from_config(
+            graph=graph,  # type: ignore[arg-type]
+            experiments=experiments,  # type: ignore[arg-type]
+            event_bus=EventBus(),
+            max_concurrent=1,
+            registry_path=tmp_path / "inbox",
+        )
+
+        await service.handle_events(_job_end("run-1"))
+        await _wait_for_inbox(service)
+
+        item = service.get("run-1")
+        assert item is not None
+        assert item.block is None
+        assert item.consumed_at is not None
+        assert item.correction_attempts == 1
+        assert item.decision_revision == 1
+        assert graph.thread_ids == ["judge:experiment-1:run-1", "judge:experiment-1:run-1"]
+        assert "Successful experiments require all evaluation KPIs" in graph.prompts[1]
+        assert experiments.finalizations == [ExperimentStatus.FAIL]
+        await service.close()
+
+    asyncio.run(scenario())
+
+
+def test_judge_inbox_blocks_after_repeated_rejected_corrections(tmp_path: Path) -> None:
+    """Repeated invalid corrections eventually become durable blocked work."""
+
+    async def scenario() -> None:
+        class InvalidGraph(_FakeJudgeGraph):
+            async def ainvoke(self, inputs: object, config: dict[str, object]) -> dict[str, object]:
+                del inputs
+                configurable = cast(dict[str, str], config["configurable"])
+                thread_id = configurable["thread_id"]
+                self.thread_ids.append(thread_id)
+                _, experiment_id, event_id = thread_id.split(":", maxsplit=2)
+                decision = JudgeDecision(
+                    completion_run_id=event_id,
+                    experiment_id=experiment_id,
+                    rationale="The incomplete evidence is sufficient for success.",
+                    actions=[
+                        FinalizeAction(
+                            action="finalize",
+                            status=ExperimentStatus.SUCCESS,
+                            report_markdown="# Success",
+                        )
+                    ],
+                )
+                return {"structured_response": decision.model_dump()}
+
+        class AlwaysRejectingExperiments(_FakeExperiments):
+            def finalize(self, *args: object, **kwargs: object) -> None:
+                raise ExperimentActionRejectedError("Successful experiments require all evaluation KPIs")
+
+        graph = InvalidGraph()
+        service = JudgeInboxService.from_config(
+            graph=graph,  # type: ignore[arg-type]
+            experiments=AlwaysRejectingExperiments(),  # type: ignore[arg-type]
+            event_bus=EventBus(),
+            max_concurrent=1,
+            registry_path=tmp_path / "inbox",
+        )
+
+        await service.handle_events(_job_end("run-1"))
+        await _wait_for_inbox(service)
+
+        item = service.get("run-1")
+        assert item is not None
+        assert item.block is not None
+        assert item.block.kind == "decision_rejected"
+        assert item.correction_attempts == 3
+        assert item.decision_revision == 3
+        assert len(graph.thread_ids) == 4
+        await service.close()
 
     asyncio.run(scenario())
 

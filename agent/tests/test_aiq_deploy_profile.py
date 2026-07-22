@@ -8,6 +8,7 @@ import yaml
 
 _REPOSITORY_ROOT = Path(__file__).parents[2]
 _COMPOSE_PATH = _REPOSITORY_ROOT / "agent" / "src" / "aiq" / "compose.aiq.yaml"
+_CONFIG_PATH = _REPOSITORY_ROOT / "agent" / "src" / "aiq" / "aiq-config.yaml"
 _INIT_SQL_PATH = _REPOSITORY_ROOT / "agent" / "src" / "aiq" / "aiq-init-db.sql"
 _CLI_REFERENCE_PATH = (
     _REPOSITORY_ROOT
@@ -59,6 +60,25 @@ def test_aiq_compose_reconciles_postgres_before_starting_agent() -> None:
     assert services["aiq-agent"]["depends_on"]["aiq-postgres-init"]["condition"] == "service_completed_successfully"
     assert "WHERE NOT EXISTS" in init_sql
     assert "\\gexec" in init_sql
+
+
+def test_aiq_config_registers_only_provisioned_research_sources() -> None:
+    """Web results are captured as sources without exposing a broken knowledge tool."""
+    config = yaml.safe_load(_CONFIG_PATH.read_text(encoding="utf-8"))
+    functions = config["functions"]
+
+    assert functions["data_sources"]["sources"] == [
+        {
+            "id": "web_search",
+            "name": "Web Search",
+            "description": "Search the web for current public sources.",
+            "tools": ["web_search_tool", "advanced_web_search_tool"],
+        }
+    ]
+    assert "knowledge_search" not in functions
+    for agent_name in ("intent_classifier", "clarifier_agent", "shallow_research_agent"):
+        assert functions[agent_name]["tools"] == ["web_search_tool"]
+    assert functions["deep_research_agent"]["tools"] == ["advanced_web_search_tool"]
 
 
 def test_inventory_agent_skill_routes_aiq_install_through_safe_cli_paths() -> None:

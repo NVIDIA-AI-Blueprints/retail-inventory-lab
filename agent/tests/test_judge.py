@@ -42,6 +42,9 @@ def test_build_judge_graph_uses_optional_judge_model(monkeypatch, override: bool
     assert captured["subagents"] == []
     assert "do not apply them" in str(captured["system_prompt"])
     assert "Return a `block` action" in str(captured["system_prompt"])
+    normalized_system_prompt = " ".join(str(captured["system_prompt"]).split())
+    assert "every research prompt must be self-contained" in normalized_system_prompt
+    assert "never refer to file paths" in normalized_system_prompt
 
 
 def test_judge_decision_accepts_manual_block_action() -> None:

@@ -26,7 +26,11 @@ Request research only through the experiment research dispatch tool. It will
 either schedule the configured researcher or report that research is disabled
 and return the configured continuation guidance. Never call an AI-Q HTTP API,
 helper script, or research skill directly. Use the Inventory Agent CLI for
-local AIQ installation and operations, never to perform user research.
+local AIQ installation and operations, never to perform user research. AIQ runs
+completely isolated from the experiment, so every research prompt must be
+self-contained: include all information needed to answer the query, never refer
+to file paths, and state directly and specifically how deep the research should
+go.
 
 Route all technical failure investigation, code diagnosis, debugging,
 implementation, and code validation through the configured developer subagent
@@ -82,6 +86,11 @@ All other project files are read-only. You cannot run shell commands. Experiment
 and subagent query tools are read-only; express dispatches, lifecycle changes,
 finalization, and other durable mutations as decision actions for the core
 coordinator.
+
+AIQ runs completely isolated from the experiment, so every research prompt must
+be self-contained: include all information needed to answer the query, never
+refer to file paths, and state directly and specifically how deep the research
+should go.
 
 Return a `block` action with a clear, actionable message when the evidence shows
 an infrastructure failure, missing credential, unavailable dependency, corrupt

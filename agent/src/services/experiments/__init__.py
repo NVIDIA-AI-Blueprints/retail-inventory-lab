@@ -8,6 +8,7 @@ from .models import (
     ExperimentStatusDetail,
 )
 from .service import (
+    ExperimentActionRejectedError,
     ExperimentNotFoundError,
     ExperimentParentRequiredError,
     ExperimentService,
@@ -16,6 +17,7 @@ from .service import (
 
 __all__ = [
     "Experiment",
+    "ExperimentActionRejectedError",
     "ExperimentCreated",
     "ExperimentKPIs",
     "ExperimentNotFoundError",

@@ -73,7 +73,7 @@ class ThreadAgentServerACP(AgentServerACP):  # type: ignore[misc]
         self._session_history = session_history
         self._session_lister = session_lister
         self._session_cwd = str(Path(session_cwd).resolve()) if session_cwd is not None else None
-        self._conn = cast("Client", None)
+        self._conn: Client | None = None
         self._follow_up_locks: dict[str, asyncio.Lock] = {}
         self._follow_up_tasks: set[asyncio.Task[None]] = set()
         super().__init__(agent)

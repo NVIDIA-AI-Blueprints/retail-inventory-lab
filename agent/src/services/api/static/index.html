@@ -297,17 +297,17 @@
         background: #475569;
         box-shadow: inset 0 1px 1px rgb(255 255 255 / 0.12);
       }
-      .activity-led--active {
+      .activity-led.activity-led--active {
         border-color: #76b900;
         background: #76b900;
         animation: activity-led-pulse 2s ease-in-out infinite;
       }
-      .activity-led--judging {
-        border-color: #d97706;
-        background: #f59e0b;
-        box-shadow: 0 0 6px rgb(245 158 11 / 0.45);
+      .activity-led.activity-led--judging {
+        border-color: #2563eb;
+        background: #3b82f6;
+        box-shadow: 0 0 6px rgb(59 130 246 / 0.45);
       }
-      .activity-led--blocked {
+      .activity-led.activity-led--blocked {
         border-color: #dc2626;
         background: #ef4444;
         box-shadow: 0 0 6px rgb(239 68 68 / 0.5);
@@ -317,7 +317,7 @@
         50% { box-shadow: 0 0 0 4px rgb(118 185 0 / 0.12), 0 0 7px rgb(118 185 0 / 0.48); }
       }
       @media (prefers-reduced-motion: reduce) {
-        .activity-led--active { animation: none; box-shadow: 0 0 5px rgb(118 185 0 / 0.4); }
+        .activity-led.activity-led--active { animation: none; box-shadow: 0 0 5px rgb(118 185 0 / 0.4); }
         #kanban-board > section { transition: none; }
       }
       #kanban-board button[data-experiment-id] > span:last-child {
@@ -394,7 +394,7 @@
       .cost-chart .point-label { fill: #334155; font-size: 0.6875rem; font-weight: 600; pointer-events: none; }
       .dark .cost-chart .point-label { fill: #cbd5e1; }
       .cost-chart .running-halo { fill: none; stroke: #76b900; stroke-width: 2; transform-box: fill-box; transform-origin: center; animation: cost-pulse 1.8s ease-out infinite; }
-      .cost-chart .judging-halo { fill: none; stroke: #f59e0b; stroke-width: 3; }
+      .cost-chart .judging-halo { fill: none; stroke: #3b82f6; stroke-width: 3; }
       .cost-chart .blocked-halo { fill: none; stroke: #ef4444; stroke-width: 3; }
       .cost-chart .axis-label { fill: #64748b; font-size: 0.75rem; font-weight: 600; }
       .dark .cost-chart .axis-label { fill: #94a3b8; }
