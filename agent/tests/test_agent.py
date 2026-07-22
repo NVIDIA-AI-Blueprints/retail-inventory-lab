@@ -13,14 +13,16 @@ from langchain_core.language_models.fake_chat_models import FakeChatModel
 
 from inventory_agent.agent import agent
 from inventory_agent.agent.middleware import DateTimeMiddleware, EmptyModelResponseRetryMiddleware
-from inventory_agent.api import APIMiddleware
 from inventory_agent.config import CONFIG_FILE, APIConfig, ModelConfig
-from inventory_agent.subagents import SubagentMiddleware
+from inventory_agent.services.api import APIMiddleware
+from inventory_agent.services.experiments.middleware import ExperimentToolsMiddleware
+from inventory_agent.services.inbox.middleware import JudgeInboxToolsMiddleware
+from inventory_agent.services.subagents.middleware import SubagentToolsMiddleware
 
 
 def test_build_chat_model_uses_configured_temperature() -> None:
     """The chat model receives its configured sampling temperature."""
-    model = agent._build_chat_model(
+    model = agent.build_chat_model(
         ModelConfig(
             url="http://localhost:11434/v1",
             name="test-model",
@@ -81,6 +83,15 @@ def test_build_agent_graph_wires_deep_agent(monkeypatch: pytest.MonkeyPatch) -> 
     assert captured["name"] == "inventory_agent"
     assert "Inventory Agent manager" in captured["system_prompt"]
     assert "Never call an AI-Q HTTP API" in captured["system_prompt"]
+    normalized_system_prompt = " ".join(str(captured["system_prompt"]).split())
+    assert "every research prompt must be self-contained" in normalized_system_prompt
+    assert "never refer to file paths" in normalized_system_prompt
+    assert "Research depth: <shallow or deep>" in normalized_system_prompt
+    assert "Research these topics:" in normalized_system_prompt
+    assert "Write a report covering:" in normalized_system_prompt
+    assert "Include these sections:" in normalized_system_prompt
+    assert "Do not add a preamble" in normalized_system_prompt
+    assert "access or tool instructions" in normalized_system_prompt
     assert "Route all technical failure investigation" in captured["system_prompt"]
     assert "run diagnostics to determine root cause" in captured["system_prompt"]
     assert "Route all remote-cluster and Slurm execution" in captured["system_prompt"]
@@ -174,8 +185,8 @@ def test_build_agent_graph_uses_existing_memory_files(monkeypatch: pytest.Monkey
     assert captured["memory"] == [str(assistant_agents_md.resolve()), str(workspace_agents_md.resolve())]
 
 
-def test_build_agent_graph_wires_subagent_service(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
-    """build_agent_graph adds subagent middleware when a service is provided."""
+def test_build_agent_graph_requires_complete_workflow_services(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    """A partial service set cannot expose an incomplete workflow surface."""
     model = FakeChatModel()
     backend = object()
     checkpointer = object()
@@ -194,13 +205,37 @@ def test_build_agent_graph_wires_subagent_service(monkeypatch: pytest.MonkeyPatc
 
     assert agent.build_agent_graph(checkpointer, cwd=tmp_path, subagent_service=subagent_service) is graph
     assert captured["tools"] == []
-    assert len(captured["middleware"]) == 5
+    assert len(captured["middleware"]) == 4
     assert isinstance(captured["middleware"][0], DateTimeMiddleware)
     assert isinstance(captured["middleware"][1], EmptyModelResponseRetryMiddleware)
     assert isinstance(captured["middleware"][2], ModelRetryMiddleware)
     assert isinstance(captured["middleware"][3], ToolCallLimitMiddleware)
-    assert isinstance(captured["middleware"][4], SubagentMiddleware)
     assert captured["system_prompt"] == agent.SYSTEM_PROMPT
+
+
+def test_build_agent_graph_registers_service_middleware(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Manager receives separate experiment and subagent middleware."""
+    captured: dict[str, object] = {}
+    monkeypatch.setattr(agent, "_build_model", FakeChatModel)
+    monkeypatch.setattr(agent, "_build_backend", lambda _: object())
+    monkeypatch.setattr(agent, "create_deep_agent", lambda **kwargs: captured.update(kwargs) or object())
+
+    agent.build_agent_graph(
+        object(),  # type: ignore[arg-type]
+        subagent_service=object(),  # type: ignore[arg-type]
+        experiment_service=object(),  # type: ignore[arg-type]
+        judge_inbox_service=object(),  # type: ignore[arg-type]
+    )
+
+    middleware = captured["middleware"]
+    assert sum(isinstance(item, ExperimentToolsMiddleware) for item in middleware) == 1
+    assert sum(isinstance(item, SubagentToolsMiddleware) for item in middleware) == 1
+    assert sum(isinstance(item, JudgeInboxToolsMiddleware) for item in middleware) == 1
+    judge_inbox_middleware = next(item for item in middleware if isinstance(item, JudgeInboxToolsMiddleware))
+    assert {tool.name for tool in judge_inbox_middleware.tools} == {
+        "list_blocked_judge_items",
+        "resume_judge_item",
+    }
 
 
 def test_build_agent_graph_wires_api_middleware(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:

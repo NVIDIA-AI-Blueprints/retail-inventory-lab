@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import asyncio
 
-from inventory_agent.utilities.task_manager import RunTaskManager
+from inventory_agent.services.subagents.task_manager import RunTaskManager
 
 
 def test_run_task_manager_tracks_until_completion() -> None:

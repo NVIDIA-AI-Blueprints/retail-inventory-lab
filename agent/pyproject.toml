@@ -47,21 +47,22 @@ inventory-lab = { workspace = true }
 [tool.setuptools]
 packages = [
     "inventory_agent",
-    "inventory_agent.api",
     "inventory_agent.agent",
     "inventory_agent.cli",
-    "inventory_agent.experiments",
     "inventory_agent.frontends",
-    "inventory_agent.subagents",
-    "inventory_agent.subagents.backends",
-    "inventory_agent.utilities",
+    "inventory_agent.services",
+    "inventory_agent.services.api",
+    "inventory_agent.services.experiments",
+    "inventory_agent.services.inbox",
+    "inventory_agent.services.subagents",
+    "inventory_agent.services.subagents.backends",
 ]
 
 [tool.setuptools.package-dir]
 inventory_agent = "src"
 
 [tool.setuptools.package-data]
-inventory_agent = ["aiq/*", "api/static/*", "skills/**/*"]
+inventory_agent = ["aiq/*", "services/api/static/*", "skills/**/*"]
 
 [tool.mypy]
 python_version = "3.11"
@@ -69,5 +70,5 @@ strict = true
 warn_return_any = true
 warn_unused_configs = true
 disallow_untyped_defs = true
-files = ["src/*.py", "src/api/*.py", "src/agent/*.py", "src/cli/*.py", "src/experiments/*.py", "src/frontends/*.py", "src/subagents/*.py", "src/subagents/backends/*.py", "src/utilities/*.py"]
+files = ["src/*.py", "src/agent/*.py", "src/cli/*.py", "src/frontends/*.py", "src/services/*.py", "src/services/api/*.py", "src/services/experiments/*.py", "src/services/inbox/*.py", "src/services/subagents/*.py", "src/services/subagents/backends/*.py"]
 mypy_path = "."

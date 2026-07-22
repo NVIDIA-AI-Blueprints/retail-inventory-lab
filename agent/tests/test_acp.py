@@ -11,11 +11,9 @@ from typing import Any
 import pytest
 from acp.schema import AgentCapabilities, InitializeResponse
 
-from eventbus_test_utils import wait_for_callbacks
 from inventory_agent.frontends import acp
-from inventory_agent.subagents.events import JobEnd, JobScheduled, JobStart, JobStop
-from inventory_agent.subagents.models import SubagentJob, SubagentJobStatus
-from inventory_agent.utilities.eventbus import EventBus
+from inventory_agent.services.subagents.events import JobEnd, JobScheduled, JobStart, JobStop
+from inventory_agent.services.subagents.models import SubagentJob, SubagentJobStatus
 
 
 @dataclass(frozen=True)
@@ -26,7 +24,6 @@ class _FakeContext:
 @dataclass(frozen=True)
 class _FakeServer:
     agent: acp.AgentFactory
-    event_bus: EventBus
     interrupted_jobs: acp.InterruptedJobs | None = None
     session_history: acp.SessionHistory | None = None
     session_lister: acp.SessionLister | None = None
@@ -80,22 +77,14 @@ def test_serve_acp_builds_agent_from_session_cwd(monkeypatch) -> None:
         return graph
 
     async def fake_run_agent(server: _FakeServer) -> None:
-        captured["event_bus"] = server.event_bus
         captured["graph"] = server.agent(_FakeContext(cwd="/workspace"))
 
     monkeypatch.setattr(acp, "run_agent", fake_run_agent)
     monkeypatch.setattr(acp, "ThreadAgentServerACP", _FakeServer)
 
-    event_bus = EventBus()
-    asyncio.run(
-        acp.serve_acp(
-            agent=fake_agent_factory,
-            event_bus=event_bus,
-        )
-    )
+    asyncio.run(acp.serve_acp(agent=fake_agent_factory))
 
     assert captured == {
-        "event_bus": event_bus,
         "cwd": "/workspace",
         "graph": graph,
     }
@@ -108,7 +97,6 @@ def test_serve_acp_runs_startup_after_server_creation(monkeypatch) -> None:
     @dataclass(frozen=True)
     class FakeServer:
         agent: acp.AgentFactory
-        event_bus: EventBus
         interrupted_jobs: acp.InterruptedJobs | None = None
         session_history: acp.SessionHistory | None = None
         session_lister: acp.SessionLister | None = None
@@ -126,7 +114,7 @@ def test_serve_acp_runs_startup_after_server_creation(monkeypatch) -> None:
     monkeypatch.setattr(acp, "run_agent", fake_run_agent)
     monkeypatch.setattr(acp, "ThreadAgentServerACP", FakeServer)
 
-    asyncio.run(acp.serve_acp(agent=lambda _: object(), event_bus=EventBus(), startup=startup))
+    asyncio.run(acp.serve_acp(agent=lambda _: object(), startup=startup))
 
     assert calls == ["server", "startup", "run"]
 
@@ -145,7 +133,6 @@ def test_thread_agent_server_initializes_with_agent_info(monkeypatch) -> None:
 
     server = acp.ThreadAgentServerACP(
         lambda _: object(),
-        event_bus=EventBus(),
         session_lister=session_lister,
         session_cwd="/workspace",
     )
@@ -170,7 +157,7 @@ def test_thread_agent_server_logs_prompt_exception(
         raise ValueError("original prompt failure")
 
     monkeypatch.setattr(acp.AgentServerACP, "prompt", fake_prompt)
-    server = acp.ThreadAgentServerACP(lambda _: object(), event_bus=EventBus())
+    server = acp.ThreadAgentServerACP(lambda _: object())
     server._session_cwds["thread-1"] = "/workspace"
 
     with (
@@ -185,7 +172,7 @@ def test_thread_agent_server_logs_prompt_exception(
 
 def test_thread_agent_server_loads_existing_session_id() -> None:
     """load_session registers the requested ACP session id."""
-    server = acp.ThreadAgentServerACP(lambda _: object(), event_bus=EventBus())
+    server = acp.ThreadAgentServerACP(lambda _: object())
 
     response = asyncio.run(server.load_session(cwd="/workspace", session_id="thread-1"))
 
@@ -205,7 +192,6 @@ def test_thread_agent_server_replays_existing_session_history() -> None:
 
     server = acp.ThreadAgentServerACP(
         lambda _: object(),
-        event_bus=EventBus(),
         session_history=session_history,
     )
     conn = _FakeConnection()
@@ -235,7 +221,6 @@ def test_thread_agent_server_lists_project_sessions() -> None:
 
     server = acp.ThreadAgentServerACP(
         lambda _: object(),
-        event_bus=EventBus(),
         session_lister=session_lister,
         session_cwd="/workspace/project",
     )
@@ -258,7 +243,6 @@ def test_thread_agent_server_filters_sessions_by_project_cwd() -> None:
 
     server = acp.ThreadAgentServerACP(
         lambda _: object(),
-        event_bus=EventBus(),
         session_lister=session_lister,
         session_cwd="/workspace/project",
     )
@@ -279,7 +263,6 @@ def test_thread_agent_server_asks_manager_to_report_interrupted_jobs() -> None:
     )
     server = acp.ThreadAgentServerACP(
         lambda _: object(),
-        event_bus=EventBus(),
         interrupted_jobs=lambda thread_id: [job] if thread_id == "thread-1" else [],
     )
     conn = _FakeConnection()
@@ -303,133 +286,11 @@ def test_thread_agent_server_asks_manager_to_report_interrupted_jobs() -> None:
     assert '"task": "implement the plan"' in prompt
 
 
-def test_thread_agent_server_routes_subagent_job_end_events_to_session() -> None:
-    """Subagent job-end events are displayed as ACP message updates."""
-
-    async def run_event() -> None:
-        event_bus = EventBus()
-        server = acp.ThreadAgentServerACP(lambda _: object(), event_bus=event_bus)
-        follow_ups = _capture_follow_ups(server)
-        conn = _FakeConnection()
-        server._conn = conn
-        server._session_cwds["assistant-thread-1"] = "/workspace"
-
-        event_bus.publish(
-            JobEnd(
-                {
-                    "run_id": "run-1",
-                    "subagent": "developer",
-                    "status": "DONE",
-                    "thread_id": "subagent-thread-1",
-                    "launch_metadata": {"assistant_thread_id": "assistant-thread-1"},
-                    "response_path": "research/report.md",
-                },
-            )
-        )
-        await wait_for_callbacks(event_bus)
-        await _wait_for_follow_up_tasks(server)
-
-        assert len(conn.updates) == 1
-        session_id, update = conn.updates[0]
-        assert session_id == "assistant-thread-1"
-        assert update.session_update == "agent_message_chunk"
-        assert (
-            update.content.text
-            == "developer subagent job finished (run-1) with status DONE. Response: research/report.md."
-        )
-        follow_up_session_id, follow_up_prompt = follow_ups[0]
-        follow_up_lines = follow_up_prompt.splitlines()
-        assert follow_up_session_id == "assistant-thread-1"
-        assert follow_ups == [("assistant-thread-1", follow_up_prompt)]
-        assert follow_up_lines[0] == "A subagent job has finished."
-        assert follow_up_lines[2].startswith("finished_at: ")
-        assert "run_id: run-1" in follow_up_lines
-        assert "subagent: developer" in follow_up_lines
-        assert "status: DONE" in follow_up_lines
-        assert "response: research/report.md" in follow_up_lines
-        assert follow_up_lines[-1] == (
-            "Retrieve the job with get_subagent_job, evaluate the result, update the plan or continue the next step."
-        )
-
-    asyncio.run(run_event())
-
-
-def test_thread_agent_server_schedules_follow_up_outside_event_callback() -> None:
-    """Subagent event handling schedules manager follow-up work independently."""
-
-    async def run_event() -> None:
-        event_bus = EventBus()
-        server = acp.ThreadAgentServerACP(lambda _: object(), event_bus=event_bus)
-        conn = _FakeConnection()
-        server._conn = conn
-        server._session_cwds["assistant-thread-1"] = "/workspace"
-        follow_up_started = asyncio.Event()
-        release_follow_up = asyncio.Event()
-
-        async def fake_run_subagent_follow_up(session_id: str, prompt: str) -> None:
-            follow_up_started.set()
-            await release_follow_up.wait()
-
-        server._run_subagent_follow_up = fake_run_subagent_follow_up  # type: ignore[method-assign]
-
-        event_bus.publish(
-            JobEnd(
-                {
-                    "run_id": "run-1",
-                    "subagent": "developer",
-                    "status": "DONE",
-                    "thread_id": "subagent-thread-1",
-                    "launch_metadata": {"assistant_thread_id": "assistant-thread-1"},
-                },
-            )
-        )
-        await wait_for_callbacks(event_bus)
-        await follow_up_started.wait()
-
-        assert len(conn.updates) == 1
-        assert len(server._follow_up_tasks) == 1
-
-        release_follow_up.set()
-        await _wait_for_follow_up_tasks(server)
-        assert server._follow_up_tasks == set()
-
-    asyncio.run(run_event())
-
-
-def test_thread_agent_server_runs_follow_up_when_session_update_fails() -> None:
-    """ACP notification failure does not suppress the manager wake-up."""
-
-    async def run_event() -> None:
-        event_bus = EventBus()
-        server = acp.ThreadAgentServerACP(lambda _: object(), event_bus=event_bus)
-        follow_ups = _capture_follow_ups(server)
-        server._conn = _FailingConnection()  # type: ignore[assignment]
-        server._session_cwds["assistant-thread-1"] = "/workspace"
-
-        event_bus.publish(
-            JobEnd(
-                {
-                    "run_id": "run-1",
-                    "subagent": "developer",
-                    "status": "DONE",
-                    "launch_metadata": {"assistant_thread_id": "assistant-thread-1"},
-                }
-            )
-        )
-        await wait_for_callbacks(event_bus)
-        await _wait_for_follow_up_tasks(server)
-
-        assert len(follow_ups) == 1
-        assert follow_ups[0][0] == "assistant-thread-1"
-
-    asyncio.run(run_event())
-
-
 def test_thread_agent_server_serializes_follow_ups_per_session(monkeypatch) -> None:
     """Subagent follow-up prompts do not overlap for one ACP session."""
 
     async def run_follow_ups() -> None:
-        server = acp.ThreadAgentServerACP(lambda _: object(), event_bus=EventBus())
+        server = acp.ThreadAgentServerACP(lambda _: object())
         first_started = asyncio.Event()
         release_first = asyncio.Event()
         active_prompts = 0
@@ -479,7 +340,7 @@ def test_thread_agent_server_starts_follow_up_as_root_trace(monkeypatch) -> None
         yield
 
     async def run_follow_up() -> None:
-        server = acp.ThreadAgentServerACP(lambda _: object(), event_bus=EventBus())
+        server = acp.ThreadAgentServerACP(lambda _: object())
 
         async def fake_prompt(**kwargs: object) -> object:
             return object()
@@ -493,7 +354,7 @@ def test_thread_agent_server_starts_follow_up_as_root_trace(monkeypatch) -> None
     assert tracing_calls == [
         {
             "parent": False,
-            "tags": ["subagent-completion"],
+            "tags": ["interrupted-jobs"],
             "metadata": {"assistant_thread_id": "assistant-thread-1"},
         }
     ]
@@ -503,7 +364,7 @@ def test_thread_agent_server_terminates_follow_up_output() -> None:
     """A completed background follow-up flushes the TUI's partial line."""
 
     async def run_follow_up() -> tuple[str, object]:
-        server = acp.ThreadAgentServerACP(lambda _: object(), event_bus=EventBus())
+        server = acp.ThreadAgentServerACP(lambda _: object())
         conn = _FakeConnection()
         server._conn = conn
 
@@ -550,120 +411,3 @@ def test_subagent_job_end_exposes_assistant_thread_id() -> None:
 
     assert event.assistant_thread_id == "assistant-thread-1"
     assert JobEnd({"launch_metadata": {}}).assistant_thread_id is None
-
-
-def test_thread_agent_server_queues_subagent_events_until_session_loads() -> None:
-    """Subagent events are queued until the launching ACP session is available."""
-
-    async def run_event() -> None:
-        event_bus = EventBus()
-        server = acp.ThreadAgentServerACP(lambda _: object(), event_bus=event_bus)
-        follow_ups = _capture_follow_ups(server)
-        conn = _FakeConnection()
-        server._conn = conn
-
-        event_bus.publish(
-            JobEnd(
-                {
-                    "run_id": "run-1",
-                    "subagent": "researcher",
-                    "status": "DONE",
-                    "thread_id": "subagent-thread-1",
-                    "launch_metadata": {"assistant_thread_id": "assistant-thread-1"},
-                },
-            )
-        )
-        await wait_for_callbacks(event_bus)
-
-        assert conn.updates == []
-        assert "assistant-thread-1" in server._pending_subagent_updates
-        assert "assistant-thread-1" in server._pending_subagent_follow_ups
-
-        await server.load_session(cwd="/workspace", session_id="assistant-thread-1")
-        await _wait_for_follow_up_tasks(server)
-
-        assert len(conn.updates) == 1
-        session_id, update = conn.updates[0]
-        assert session_id == "assistant-thread-1"
-        assert update.session_update == "agent_message_chunk"
-        assert update.content.text == "researcher subagent job finished (run-1) with status DONE."
-        assert server._pending_subagent_updates == {}
-        assert server._pending_subagent_follow_ups == {}
-        assert follow_ups[0][0] == "assistant-thread-1"
-        assert "run_id: run-1" in follow_ups[0][1]
-
-    asyncio.run(run_event())
-
-
-def test_thread_agent_server_wakes_inactive_session_and_releases_it() -> None:
-    """A routed job end temporarily wakes an inactive assistant thread."""
-
-    async def run_event() -> None:
-        event_bus = EventBus()
-        server = acp.ThreadAgentServerACP(lambda _: object(), event_bus=event_bus)
-        conn = _FakeConnection()
-        server._conn = conn
-        calls: list[tuple[str, str | None]] = []
-
-        async def fake_prompt(
-            prompt: list[object],
-            session_id: str,
-            **kwargs: object,
-        ) -> object:
-            calls.append((session_id, server._session_cwds.get(session_id)))
-            return object()
-
-        server.prompt = fake_prompt  # type: ignore[method-assign]
-
-        event_bus.publish(
-            JobEnd(
-                {
-                    "run_id": "run-1",
-                    "subagent": "researcher",
-                    "status": "DONE",
-                    "thread_id": "subagent-thread-1",
-                    "launch_metadata": {
-                        "assistant_thread_id": "assistant-thread-1",
-                        "assistant_workspace_root": "/workspace",
-                    },
-                }
-            )
-        )
-        await wait_for_callbacks(event_bus)
-        await _wait_for_follow_up_tasks(server)
-
-        assert calls == [("assistant-thread-1", "/workspace")]
-        assert server._session_cwds == {}
-        assert server._ephemeral_sessions == set()
-        assert "assistant-thread-1" in server._pending_subagent_updates
-        assert server._pending_subagent_follow_ups == {}
-
-    asyncio.run(run_event())
-
-
-def test_thread_agent_server_ignores_non_terminal_subagent_events() -> None:
-    """Subagent progress events are not displayed by ACP."""
-
-    async def run_event() -> None:
-        event_bus = EventBus()
-        server = acp.ThreadAgentServerACP(lambda _: object(), event_bus=event_bus)
-        conn = _FakeConnection()
-        server._conn = conn
-        server._session_cwds["assistant-thread-1"] = "/workspace"
-
-        event_bus.publish(
-            JobScheduled(
-                {
-                    "run_id": "run-1",
-                    "subagent": "developer",
-                    "status": "PENDING",
-                    "thread_id": "subagent-thread-1",
-                    "launch_metadata": {"assistant_thread_id": "assistant-thread-1"},
-                },
-            )
-        )
-        await wait_for_callbacks(event_bus)
-
-        assert conn.updates == []
-
-    asyncio.run(run_event())

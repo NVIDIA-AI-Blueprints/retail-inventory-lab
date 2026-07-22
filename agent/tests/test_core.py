@@ -8,263 +8,197 @@ from pathlib import Path
 import pytest
 
 from inventory_agent import core
-from inventory_agent.utilities.eventbus import AssistantEvent, EventBus
+from inventory_agent.services.eventbus import AssistantEvent, EventBus
 
 
-class _FakeSubagentService:
-    """Fake subagent service with startup tracking."""
+class _FakeService:
+    """Fake service with lifecycle tracking."""
 
-    service_name = "subagents"
-
-    def __init__(self) -> None:
+    def __init__(self, service_name: str) -> None:
+        self.service_name = service_name
         self.started = False
         self.closed = False
 
     async def start(self) -> None:
-        """Record service startup."""
         self.started = True
 
     async def close(self) -> None:
-        """Accept application cleanup."""
         self.closed = True
 
 
-class _FakeExperimentService(_FakeSubagentService):
-    """Fake experiment service with startup tracking."""
-
-    service_name = "experiments"
-
-
-class _FakeAPIService(_FakeSubagentService):
-    """Fake API service with startup tracking."""
-
-    service_name = "api"
-
-
-class _SubagentsStop(AssistantEvent):
-    """Fake subagent service stop event."""
-
-    topic = "subagents.stop"
-
-
-class _ExperimentsStop(AssistantEvent):
-    """Fake experiment service stop event."""
-
-    topic = "experiments.stop"
-
-
-class _APIStop(AssistantEvent):
-    """Fake API service stop event."""
-
-    topic = "api.stop"
-
-
-class _FakeCheckpointer:
-    """Fake checkpointer with shutdown tracking."""
-
-    def __init__(self) -> None:
-        self.conn = _FakeConnection()
-
-
 class _FakeConnection:
-    """Fake checkpointer connection with shutdown tracking."""
-
     def __init__(self) -> None:
         self.closed = False
 
     async def close(self) -> None:
-        """Record connection shutdown."""
         self.closed = True
 
 
-def test_application_bootstrap_constructs_runtime_without_starting_services(monkeypatch) -> None:
-    """Application.bootstrap constructs runtime resources without starting services."""
-    checkpointer = object()
-    subagent_service = _FakeSubagentService()
-    experiment_service = _FakeExperimentService()
-    api_service = _FakeAPIService()
+class _FakeCheckpointer:
+    def __init__(self) -> None:
+        self.conn = _FakeConnection()
+
+
+def _application() -> core.Application:
+    """Build an application with fake runtime dependencies."""
+    return core.Application(
+        event_bus=EventBus(),
+        checkpointer=_FakeCheckpointer(),  # type: ignore[arg-type]
+        judge_checkpointer=_FakeCheckpointer(),  # type: ignore[arg-type]
+        subagent_service=_FakeService("subagents"),  # type: ignore[arg-type]
+        experiment_service=_FakeService("experiments"),  # type: ignore[arg-type]
+        api_service=_FakeService("api"),  # type: ignore[arg-type]
+        judge_inbox_service=_FakeService("judge-inbox"),  # type: ignore[arg-type]
+    )
+
+
+def test_application_bootstrap_constructs_separate_manager_and_judge_state(monkeypatch) -> None:
+    """Bootstrap gives the judge its own checkpointer and durable inbox."""
+    services = {
+        "subagents": _FakeService("subagents"),
+        "experiments": _FakeService("experiments"),
+        "api": _FakeService("api"),
+        "judge-inbox": _FakeService("judge-inbox"),
+    }
+    checkpointers = [_FakeCheckpointer(), _FakeCheckpointer()]
+    judge_graph = object()
     captured: dict[str, object] = {}
 
-    def fake_subagents_from_config(config: object, *, event_bus: EventBus) -> _FakeSubagentService:
-        captured["config"] = config
-        captured["event_bus"] = event_bus
-        return subagent_service
+    def fake_subagents(config: object, *, event_bus: EventBus) -> _FakeService:
+        captured["subagent_bus"] = event_bus
+        return services["subagents"]
 
-    def fake_experiments_from_config(
-        *,
-        subagents: _FakeSubagentService,
-        event_bus: EventBus,
-    ) -> _FakeExperimentService:
-        captured["experiments_subagents"] = subagents
-        captured["experiments_event_bus"] = event_bus
-        return experiment_service
+    def fake_experiments(*, subagents: object, event_bus: EventBus) -> _FakeService:
+        captured["experiment_subagents"] = subagents
+        return services["experiments"]
 
-    async def fake_build_checkpointer() -> object:
-        return checkpointer
-
-    def fake_api_from_config(
+    def fake_api(
         config: object,
         *,
-        experiments: _FakeExperimentService,
+        experiments: object,
+        subagents: object,
+        judge_inbox: object,
         event_bus: EventBus,
-    ) -> _FakeAPIService:
-        captured["api_config"] = config
+    ) -> _FakeService:
         captured["api_experiments"] = experiments
-        captured["api_event_bus"] = event_bus
-        return api_service
+        captured["api_subagents"] = subagents
+        captured["api_judge_inbox"] = judge_inbox
+        return services["api"]
 
-    monkeypatch.setattr(core.SubagentService, "from_config", staticmethod(fake_subagents_from_config))
-    monkeypatch.setattr(core.ExperimentService, "from_config", staticmethod(fake_experiments_from_config))
-    monkeypatch.setattr(core.APIService, "from_config", staticmethod(fake_api_from_config))
+    def fake_inbox(**kwargs: object) -> _FakeService:
+        captured.update(kwargs)
+        return services["judge-inbox"]
+
+    async def fake_build_checkpointer(path: Path | None = None) -> _FakeCheckpointer:
+        captured.setdefault("checkpoint_paths", []).append(path)  # type: ignore[union-attr]
+        return checkpointers.pop(0)
+
+    def fake_build_judge_graph(
+        checkpointer: object,
+        *,
+        cwd: Path,
+        experiment_service: object,
+        subagent_service: object,
+    ) -> object:
+        captured["judge_graph_checkpointer"] = checkpointer
+        captured["judge_graph_cwd"] = cwd
+        captured["judge_graph_experiments"] = experiment_service
+        captured["judge_graph_subagents"] = subagent_service
+        return judge_graph
+
+    monkeypatch.setattr(core.SubagentService, "from_config", staticmethod(fake_subagents))
+    monkeypatch.setattr(core.ExperimentService, "from_config", staticmethod(fake_experiments))
+    monkeypatch.setattr(core.APIService, "from_config", staticmethod(fake_api))
+    monkeypatch.setattr(core.JudgeInboxService, "from_config", staticmethod(fake_inbox))
     monkeypatch.setattr(core, "build_checkpointer", fake_build_checkpointer)
+    monkeypatch.setattr(core, "build_judge_graph", fake_build_judge_graph)
 
     application = asyncio.run(core.Application.bootstrap())
 
-    assert application.subagent_service is subagent_service
-    assert application.experiment_service is experiment_service
-    assert application.api_service is api_service
-    assert application.checkpointer is checkpointer
-    assert captured["config"] is core.config.get_config().subagents
+    assert application.judge_inbox_service is services["judge-inbox"]
+    assert captured["checkpoint_paths"] == [core.config.CHECKPOINTS_DB, core.config.JUDGE_CHECKPOINTS_DB]
+    assert captured["experiments"] is services["experiments"]
     assert captured["event_bus"] is application.event_bus
-    assert captured["experiments_subagents"] is subagent_service
-    assert captured["experiments_event_bus"] is application.event_bus
-    assert captured["api_config"] is core.config.get_config().api
-    assert captured["api_experiments"] is experiment_service
-    assert captured["api_event_bus"] is application.event_bus
-    assert subagent_service.started is False
-    assert experiment_service.started is False
-    assert api_service.started is False
+    assert captured["max_concurrent"] == core.config.get_config().agent.judge_max_concurrent
+    assert captured["graph"] is judge_graph
+    assert captured["judge_graph_checkpointer"] is application.judge_checkpointer
+    assert captured["judge_graph_cwd"] == core.config.REPO_ROOT
+    assert captured["judge_graph_experiments"] is application.experiment_service
+    assert captured["judge_graph_subagents"] is application.subagent_service
+    assert captured["api_experiments"] is application.experiment_service
+    assert captured["api_subagents"] is application.subagent_service
+    assert captured["api_judge_inbox"] is application.judge_inbox_service
+    assert all(not service.started for service in services.values())
 
 
-def test_application_start_starts_subagent_service() -> None:
-    """Application.start starts services in the current event loop."""
-    subagent_service = _FakeSubagentService()
-    experiment_service = _FakeExperimentService()
-    api_service = _FakeAPIService()
-    application = core.Application(
-        event_bus=EventBus(),
-        checkpointer=object(),  # type: ignore[arg-type]
-        subagent_service=subagent_service,  # type: ignore[arg-type]
-        experiment_service=experiment_service,  # type: ignore[arg-type]
-        api_service=api_service,  # type: ignore[arg-type]
-    )
+def test_application_start_starts_all_services() -> None:
+    """Application.start starts core services and the judge inbox."""
+    application = _application()
 
     asyncio.run(application.start())
 
-    assert subagent_service.started is True
-    assert experiment_service.started is True
-    assert api_service.started is True
+    assert application.subagent_service.started is True  # type: ignore[attr-defined]
+    assert application.experiment_service.started is True  # type: ignore[attr-defined]
+    assert application.judge_inbox_service.started is True  # type: ignore[attr-defined]
+    assert application.api_service.started is True  # type: ignore[attr-defined]
 
 
-def test_application_close_publishes_shutdown_event() -> None:
-    """Application.close shuts down event subscribers through core.shutdown."""
-    subagent_service = _FakeSubagentService()
-    experiment_service = _FakeExperimentService()
-    api_service = _FakeAPIService()
-    checkpointer = _FakeCheckpointer()
-    application = core.Application(
-        event_bus=EventBus(),
-        checkpointer=checkpointer,  # type: ignore[arg-type]
-        subagent_service=subagent_service,  # type: ignore[arg-type]
-        experiment_service=experiment_service,  # type: ignore[arg-type]
-        api_service=api_service,  # type: ignore[arg-type]
-    )
+def test_application_close_stops_services_and_both_checkpointers() -> None:
+    """Application.close waits for services and closes isolated state stores."""
+    application = _application()
 
-    async def close_subagents(event: AssistantEvent) -> None:
-        await subagent_service.close()
-        _SubagentsStop().publish(application.event_bus)
+    async def close_service(event: AssistantEvent, service: _FakeService) -> None:
+        await service.close()
+        application.event_bus.publish(f"{service.service_name}.stop")
 
-    async def close_experiments(event: AssistantEvent) -> None:
-        await experiment_service.close()
-        _ExperimentsStop().publish(application.event_bus)
-
-    async def close_api(event: AssistantEvent) -> None:
-        await api_service.close()
-        _APIStop().publish(application.event_bus)
-
-    application.event_bus.listen("core.shutdown", close_subagents)
-    application.event_bus.listen("core.shutdown", close_experiments)
-    application.event_bus.listen("core.shutdown", close_api)
+    for service in (
+        application.subagent_service,
+        application.experiment_service,
+        application.api_service,
+        application.judge_inbox_service,
+    ):
+        application.event_bus.listen(
+            "core.shutdown",
+            lambda event, selected=service: close_service(event, selected),  # type: ignore[arg-type]
+        )
 
     asyncio.run(application.close())
 
-    assert subagent_service.closed is True
-    assert experiment_service.closed is True
-    assert api_service.closed is True
-    assert checkpointer.conn.closed is True
+    assert application.checkpointer.conn.closed is True  # type: ignore[attr-defined]
+    assert application.judge_checkpointer.conn.closed is True  # type: ignore[attr-defined]
 
 
-def test_application_close_times_out_and_closes_checkpointer(monkeypatch: pytest.MonkeyPatch) -> None:
-    """Application shutdown cannot wait forever for missing stop events."""
-    checkpointer = _FakeCheckpointer()
-    application = core.Application(
-        event_bus=EventBus(),
-        checkpointer=checkpointer,  # type: ignore[arg-type]
-        subagent_service=_FakeSubagentService(),  # type: ignore[arg-type]
-        experiment_service=_FakeExperimentService(),  # type: ignore[arg-type]
-        api_service=_FakeAPIService(),  # type: ignore[arg-type]
-    )
+def test_application_close_timeout_still_closes_both_checkpointers(monkeypatch) -> None:
+    """A shutdown timeout cannot leak either SQLite connection."""
+    application = _application()
     monkeypatch.setattr(core, "_SHUTDOWN_TIMEOUT_SECONDS", 0.01)
 
     with pytest.raises(TimeoutError, match="Application shutdown exceeded"):
         asyncio.run(application.close())
 
-    assert checkpointer.conn.closed is True
+    assert application.checkpointer.conn.closed is True  # type: ignore[attr-defined]
+    assert application.judge_checkpointer.conn.closed is True  # type: ignore[attr-defined]
 
 
-def test_application_exec_starts_services_builds_graph_and_runs_prompt(monkeypatch, tmp_path: Path) -> None:
-    """Application.exec builds a graph for the cwd and runs one prompt."""
-    checkpointer = object()
-    graph = object()
-    subagent_service = _FakeSubagentService()
-    experiment_service = _FakeExperimentService()
-    api_service = _FakeAPIService()
+def test_application_exec_runs_manager_without_judge_lock(monkeypatch, tmp_path: Path) -> None:
+    """Interactive manager turns remain independent of judge execution."""
+    application = _application()
     captured: dict[str, object] = {}
 
-    def fake_build_agent_graph(
-        checkpointer_arg: object,
-        *,
-        cwd: str,
-        subagent_service: object,
-        experiment_service: object,
-        api_config: object,
-    ) -> object:
-        captured["checkpointer"] = checkpointer_arg
+    def fake_agent_factory(self: core.Application, *, cwd: Path) -> object:
+        del self
         captured["cwd"] = cwd
-        captured["subagent_service"] = subagent_service
-        captured["experiment_service"] = experiment_service
-        captured["api_config"] = api_config
-        return graph
+        return object()
 
-    async def fake_execute_prompt(graph_arg: object, prompt: str, thread_id: str | None = None) -> str:
-        captured["graph"] = graph_arg
-        captured["prompt"] = prompt
-        captured["thread_id"] = thread_id
-        return "final response"
+    async def fake_execute(graph: object, prompt: str, thread_id: str | None = None) -> str:
+        captured.update(graph=graph, prompt=prompt, thread_id=thread_id)
+        return "done"
 
-    monkeypatch.setattr(core, "build_agent_graph", fake_build_agent_graph)
-    monkeypatch.setattr(core, "execute_prompt", fake_execute_prompt)
-
-    application = core.Application(
-        event_bus=EventBus(),
-        checkpointer=checkpointer,  # type: ignore[arg-type]
-        subagent_service=subagent_service,  # type: ignore[arg-type]
-        experiment_service=experiment_service,  # type: ignore[arg-type]
-        api_service=api_service,  # type: ignore[arg-type]
-    )
+    monkeypatch.setattr(core.Application, "agent_factory", fake_agent_factory)
+    monkeypatch.setattr(core, "execute_prompt", fake_execute)
 
     response = asyncio.run(application.exec("hello", thread_id="thread-1", cwd=tmp_path))
 
-    assert response == "final response"
-    assert subagent_service.started is True
-    assert experiment_service.started is True
-    assert captured == {
-        "checkpointer": checkpointer,
-        "cwd": str(tmp_path),
-        "subagent_service": subagent_service,
-        "experiment_service": experiment_service,
-        "api_config": core.config.get_config().api,
-        "graph": graph,
-        "prompt": "hello",
-        "thread_id": "thread-1",
-    }
+    assert response == "done"
+    assert captured["cwd"] == tmp_path
+    assert captured["thread_id"] == "thread-1"

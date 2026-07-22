@@ -23,6 +23,10 @@ services, registries, and external subagents:
 - The manager agent loop is implemented with DeepAgents. It interacts with the
   user, writes and updates experiment plans, coordinates subagents, evaluates
   evidence, and writes final experiment reports.
+- The judge agent is an isolated DeepAgents loop. It reviews completed
+  experiment jobs, returns structured decisions, and never shares manager
+  threads or sends unsolicited frontend messages. The judge inbox applies its
+  decisions through the owning services.
 - The sub-agent service manages external workers from spawn to termination. It
   supports AIQ API researchers and ACP stdio developer agents such as Codex,
   Claude, dcode, Cursor, OpenCode, or similar tools.
@@ -48,9 +52,9 @@ For the detailed target architecture, read
 
 Subagent delegation is fire-and-forget. When you dispatch a task to a subagent
 such as a researcher or developer, it is no longer your responsibility to track
-its progress. Do not poll for completion. The runtime will wake the manager
-agent when the job finishes; only then should it call `get_subagent_job` to
-retrieve the result.
+its progress. Do not poll for completion. The runtime judge reviews linked jobs
+when they finish and applies the next experiment actions through core services.
+The manager can inspect those persisted results during a later user turn.
 
 The subagent service is the only component that should talk directly to
 configured subagents. Other code routes subagent work through the subagent
@@ -59,21 +63,21 @@ delegation to AIQ servers behind that durable service boundary.
 
 ## Code Layout
 
-- `src/agent/`: manager agent construction, prompts, memory, and graph
+- `src/agent/`: manager and judge construction, prompts, memory, and graph
   wiring.
-- `src/api/`: API service, HTTP endpoints, event stream, and static Dashboard.
+- `src/services/`: API, experiment, query, and subagent service packages,
+  including the durable judge inbox, shared event-bus lifecycle, registry
+  persistence, middleware, execution, and read models.
 - `src/cli/`: Click command routing, initialization, diagnostics, and live
   status.
 - `src/frontends/`: ACP, TUI, one-shot, and LangGraph entry points.
-- `src/subagents/`: subagent service, registry, middleware, events, models, and
-  backend integrations.
-- `src/utilities/`: shared utility helpers such as the event bus and AIQ client.
+- `src/helpers.py`: small general-purpose helpers shared across components.
 - `src/skills/`: durable assistant skills and skill assets.
 - `tests/`: focused assistant unit tests.
 
-Most application logic should live either in the manager agent loop or in the
-service/registry architecture. The manager agent decides what should happen. A
-service owns how that operation is performed, persisted, and reported.
+Most application logic should live in an agent decision loop or in the
+service/registry architecture. Agents decide what should happen. A service owns
+how that operation is performed, persisted, and reported.
 
 Services are backed by registries for persistence. A registry is a service's
 private persistence boundary. The owning service class is the only runtime class

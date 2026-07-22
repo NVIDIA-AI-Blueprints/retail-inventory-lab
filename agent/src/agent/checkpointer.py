@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from collections.abc import Mapping
 from dataclasses import dataclass
+from pathlib import Path
 from typing import Literal
 
 import aiosqlite
@@ -42,9 +43,9 @@ class _SessionSummary:
     first_request: str
 
 
-async def build_checkpointer() -> AsyncSqliteSaver:
+async def build_checkpointer(path: Path | None = None) -> AsyncSqliteSaver:
     """Create the persistent SQLite LangGraph checkpointer."""
-    conn = await aiosqlite.connect(config.CHECKPOINTS_DB)
+    conn = await aiosqlite.connect(config.CHECKPOINTS_DB if path is None else path)
     checkpointer = AsyncSqliteSaver(conn)
     await checkpointer.setup()
     return checkpointer

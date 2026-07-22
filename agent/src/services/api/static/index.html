@@ -1,0 +1,596 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>Inventory Lab Experiments</title>
+    <script>
+      const darkTheme = matchMedia("(prefers-color-scheme: dark)").matches;
+      document.documentElement.classList.add(darkTheme ? "dark" : "light", darkTheme ? "wa-dark" : "wa-light");
+    </script>
+    <link
+      rel="stylesheet"
+      href="https://cdn.jsdelivr.net/npm/@awesome.me/webawesome@3.2.1/dist-cdn/styles/webawesome.css"
+    >
+    <link
+      rel="stylesheet"
+      href="https://cdn.jsdelivr.net/npm/@awesome.me/webawesome@3.2.1/dist-cdn/styles/themes/default.css"
+    >
+    <script src="https://cdn.jsdelivr.net/npm/@tailwindcss/browser@4"></script>
+    <style type="text/tailwindcss">
+      @custom-variant dark (&:where(.dark, .dark *));
+      @theme { --color-nvidia: #76b900; --color-nvidia-dark: #568800; }
+      @layer base {
+        body { @apply bg-[#f4f5f6] text-[#1e1e1e] antialiased dark:bg-[#111111] dark:text-slate-100; }
+        button { @apply focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-nvidia; }
+      }
+      @layer components {
+        .nav-tab { @apply relative inline-flex h-14 items-center px-1 text-sm font-medium text-slate-500 transition hover:text-[#1e1e1e] dark:text-slate-400 dark:hover:text-white; }
+        .nav-tab[aria-current="page"] { @apply text-[#1e1e1e] after:absolute after:inset-x-0 after:bottom-0 after:h-0.5 after:bg-nvidia dark:text-white; }
+        .status-pill { @apply inline-flex items-center rounded-full px-2 py-0.5 text-[11px] font-semibold tracking-wide; }
+        .metric { @apply rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 dark:border-white/10 dark:bg-white/5; }
+        .markdown { @apply text-sm leading-7 text-slate-700 dark:text-slate-300; }
+        .markdown h1 { @apply mb-4 mt-6 text-2xl font-semibold text-[#1e1e1e] first:mt-0 dark:text-white; }
+        .markdown h2 { @apply mb-3 mt-6 text-xl font-semibold text-[#1e1e1e] dark:text-white; }
+        .markdown h3 { @apply mb-2 mt-5 text-base font-semibold text-[#1e1e1e] dark:text-white; }
+        .markdown p { @apply my-3; }
+        .markdown ul { @apply my-3 list-disc space-y-1 pl-6; }
+        .markdown ol { @apply my-3 list-decimal space-y-1 pl-6; }
+        .markdown code { @apply rounded bg-slate-100 px-1 py-0.5 font-mono text-xs dark:bg-white/10; }
+        .markdown pre { @apply my-4 overflow-auto rounded-lg bg-[#1e1e1e] p-4 text-slate-100; }
+        .markdown pre code { @apply bg-transparent p-0; }
+        .markdown a { @apply text-nvidia-dark underline underline-offset-2 dark:text-nvidia; }
+        .markdown blockquote { @apply my-4 border-l-2 border-nvidia pl-4 text-slate-500 dark:text-slate-400; }
+      }
+    </style>
+    <style>
+      /* Web Awesome overrides Tailwind's --spacing token inside dialogs. */
+      #artifact-content,
+      #job-content { --spacing: 0.25rem; }
+      #toast-region {
+        position: fixed;
+        top: 4.5rem;
+        right: 1rem;
+        z-index: 60;
+        display: flex;
+        width: min(24rem, calc(100vw - 2rem));
+        flex-direction: column;
+        gap: 0.75rem;
+        pointer-events: none;
+      }
+      .judge-blocked-toast {
+        display: grid;
+        grid-template-columns: minmax(0, 1fr) auto;
+        gap: 0.25rem;
+        align-items: start;
+        padding: 0.5rem;
+        border: 1px solid #fecaca;
+        border-radius: 0.75rem;
+        background: #fff;
+        box-shadow: 0 12px 30px rgb(15 23 42 / 0.18);
+        color: #1e1e1e;
+        pointer-events: auto;
+        animation: toast-enter 160ms ease-out;
+      }
+      .judge-blocked-toast__open {
+        display: grid;
+        width: 100%;
+        min-width: 0;
+        grid-template-columns: 0.75rem minmax(0, 1fr);
+        gap: 0.75rem;
+        padding: 0.5rem;
+        border-radius: 0.5rem;
+        color: inherit;
+        text-align: left;
+      }
+      .judge-blocked-toast__open:hover { background: #fff1f2; }
+      .judge-blocked-toast__open:disabled { cursor: default; }
+      .judge-blocked-toast__open:disabled:hover { background: transparent; }
+      .dark .judge-blocked-toast__open:hover { background: rgb(239 68 68 / 0.1); }
+      .dark .judge-blocked-toast {
+        border-color: rgb(239 68 68 / 0.35);
+        background: #272020;
+        color: #f8fafc;
+      }
+      .judge-blocked-toast__indicator {
+        width: 0.75rem;
+        height: 0.75rem;
+        margin-top: 0.2rem;
+        border-radius: 999px;
+        background: #ef4444;
+        box-shadow: 0 0 6px rgb(239 68 68 / 0.5);
+      }
+      .judge-blocked-toast__title { display: block; margin: 0; font-size: 0.875rem; font-weight: 700; }
+      .judge-blocked-toast__message { display: block; margin: 0.25rem 0 0; color: #64748b; font-size: 0.75rem; line-height: 1.25rem; }
+      .dark .judge-blocked-toast__message { color: #cbd5e1; }
+      .judge-blocked-toast__close {
+        margin: 0.25rem 0.25rem 0 0;
+        padding: 0.125rem 0.375rem;
+        border-radius: 0.25rem;
+        color: #64748b;
+        font-size: 1.125rem;
+        line-height: 1;
+      }
+      .judge-blocked-toast__close:hover { background: #f1f5f9; color: #1e1e1e; }
+      .dark .judge-blocked-toast__close:hover { background: rgb(255 255 255 / 0.1); color: #fff; }
+      @keyframes toast-enter {
+        from { opacity: 0; transform: translateY(-0.5rem); }
+        to { opacity: 1; transform: translateY(0); }
+      }
+      @media (prefers-reduced-motion: reduce) {
+        .judge-blocked-toast { animation: none; }
+      }
+      body.kanban-active,
+      body.lineage-active {
+        display: flex;
+        height: 100dvh;
+        flex-direction: column;
+        overflow: hidden;
+      }
+      body.kanban-active > header,
+      body.lineage-active > header { flex: 0 0 auto; }
+      body.kanban-active > main,
+      body.lineage-active > main {
+        display: flex;
+        width: 100%;
+        min-height: 0;
+        flex: 1 1 auto;
+        flex-direction: column;
+      }
+      body.kanban-active #kanban-view { min-height: 0; flex: 1 1 auto; }
+      body.lineage-active #lineage-view {
+        display: flex;
+        min-height: 0;
+        flex: 1 1 auto;
+        flex-direction: column;
+      }
+      body.lineage-active #lineage-content { min-height: 0; flex: 1 1 auto; }
+      #kanban-board {
+        display: flex;
+        height: 100%;
+        align-items: stretch;
+        gap: 1rem;
+        overflow-x: auto;
+        overflow-y: hidden;
+        overscroll-behavior: contain;
+        padding-bottom: 1.25rem;
+        scroll-snap-type: x proximity;
+      }
+      #kanban-board > section {
+        display: flex;
+        flex: 1 0 15rem;
+        min-height: 0;
+        flex-direction: column;
+        overflow: hidden;
+        padding: 0.75rem;
+        border-radius: 0.75rem;
+        background: rgb(226 232 240 / 0.48);
+        scroll-snap-align: start;
+        transition: flex-basis 180ms ease;
+      }
+      #kanban-board > section.kanban-column--collapsed { flex: 0 0 3.5rem; }
+      .dark #kanban-board > section { background: rgb(255 255 255 / 0.035); }
+      #kanban-board > section > header { flex: 0 0 auto; margin-bottom: 0.75rem; padding: 0 0.25rem 0.25rem; }
+      #kanban-board > section > header h2 { flex: 1; font-size: 0.875rem; font-weight: 600; }
+      #kanban-board > section > header > p {
+        min-height: 2rem;
+        margin-top: 0.25rem;
+        overflow: hidden;
+        color: #64748b;
+        font-size: 0.75rem;
+        line-height: 1rem;
+        display: -webkit-box;
+        -webkit-box-orient: vertical;
+        -webkit-line-clamp: 2;
+      }
+      #kanban-board > section > header > div > span {
+        min-width: 1.5rem;
+        padding: 0.125rem 0.375rem;
+        border-radius: 999px;
+        background: white;
+        color: #64748b;
+        box-shadow: 0 1px 2px rgb(15 23 42 / 0.12);
+        font-size: 0.6875rem;
+        font-weight: 600;
+        text-align: center;
+      }
+      #kanban-board > section > header > div,
+      #kanban-board button[data-experiment-id] > span:first-child {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 0.5rem;
+      }
+      .kanban-toggle {
+        display: grid;
+        width: 1.75rem;
+        height: 1.75rem;
+        flex: 0 0 auto;
+        place-items: center;
+        border-radius: 0.375rem;
+        color: #64748b;
+        font-size: 1rem;
+        line-height: 1;
+      }
+      .kanban-toggle:hover { background: rgb(148 163 184 / 0.16); color: #334155; }
+      .dark .kanban-toggle:hover { background: rgb(255 255 255 / 0.08); color: #e2e8f0; }
+      #kanban-board > section.kanban-column--collapsed > header {
+        display: flex;
+        align-items: center;
+        margin: 0;
+        padding: 0;
+      }
+      #kanban-board > section.kanban-column--collapsed > header > div {
+        flex-direction: column;
+        justify-content: flex-start;
+      }
+      #kanban-board > section.kanban-column--collapsed > header h2 {
+        order: 3;
+        flex: 0 0 auto;
+        writing-mode: vertical-rl;
+        transform: none;
+      }
+      #kanban-board > section.kanban-column--collapsed > header > div > span { order: 2; }
+      #kanban-board > section.kanban-column--collapsed .kanban-toggle { order: 1; }
+      #kanban-board > section.kanban-column--collapsed > header > p,
+      #kanban-board > section.kanban-column--collapsed > div { display: none; }
+      #kanban-board > section > div {
+        display: flex;
+        min-height: 0;
+        flex: 1 1 auto;
+        flex-direction: column;
+        gap: 0.75rem;
+        overflow-y: auto;
+        overscroll-behavior-y: contain;
+        padding-right: 0.25rem;
+        scrollbar-gutter: stable;
+      }
+      #kanban-board button[data-experiment-id] {
+        display: block;
+        width: 100%;
+        height: auto !important;
+        padding: 1rem;
+        white-space: normal;
+      }
+      #kanban-board button[data-experiment-id] > span:first-child { margin-bottom: 0.75rem; }
+      #kanban-board button[data-experiment-id] > span:not(:first-child) {
+        display: block;
+      }
+      #kanban-board button[data-experiment-id] > span:nth-child(2) {
+        color: #1e1e1e;
+        font-size: 0.875rem;
+        font-weight: 600;
+        line-height: 1.25rem;
+      }
+      .dark #kanban-board button[data-experiment-id] > span:nth-child(2) { color: white; }
+      #kanban-board button[data-experiment-id] > span:nth-child(3) {
+        margin-top: 0.5rem;
+        overflow: hidden;
+        color: #94a3b8;
+        font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+        font-size: 0.6875rem;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+      }
+      #kanban-board button[data-experiment-id] > div {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 0.25rem 0.75rem;
+        margin-top: 0.75rem;
+        padding-top: 0.75rem;
+        border-top: 1px solid #f1f5f9;
+        color: #64748b;
+        font-size: 0.75rem;
+      }
+      .dark #kanban-board button[data-experiment-id] > div { border-color: rgb(255 255 255 / 0.1); }
+      .activity-led {
+        width: 0.625rem;
+        height: 0.625rem;
+        flex: 0 0 auto;
+        border: 1px solid rgb(148 163 184 / 0.55);
+        border-radius: 999px;
+        background: #cbd5e1;
+        box-shadow: inset 0 1px 1px rgb(255 255 255 / 0.7);
+      }
+      .dark .activity-led {
+        border-color: rgb(100 116 139 / 0.8);
+        background: #475569;
+        box-shadow: inset 0 1px 1px rgb(255 255 255 / 0.12);
+      }
+      .activity-led.activity-led--active {
+        border-color: #76b900;
+        background: #76b900;
+        animation: activity-led-pulse 2s ease-in-out infinite;
+      }
+      .activity-led.activity-led--judging {
+        border-color: #2563eb;
+        background: #3b82f6;
+        box-shadow: 0 0 6px rgb(59 130 246 / 0.45);
+      }
+      .activity-led.activity-led--blocked {
+        border-color: #dc2626;
+        background: #ef4444;
+        box-shadow: 0 0 6px rgb(239 68 68 / 0.5);
+      }
+      @keyframes activity-led-pulse {
+        0%, 100% { box-shadow: 0 0 0 0 rgb(118 185 0 / 0.08), 0 0 4px rgb(118 185 0 / 0.3); }
+        50% { box-shadow: 0 0 0 4px rgb(118 185 0 / 0.12), 0 0 7px rgb(118 185 0 / 0.48); }
+      }
+      @media (prefers-reduced-motion: reduce) {
+        .activity-led.activity-led--active { animation: none; box-shadow: 0 0 5px rgb(118 185 0 / 0.4); }
+        #kanban-board > section { transition: none; }
+      }
+      #kanban-board button[data-experiment-id] > span:last-child {
+        margin-top: 0.75rem;
+        color: #94a3b8;
+        font-size: 0.75rem;
+      }
+      #leaderboard-view > div:first-child {
+        display: grid;
+        grid-template-columns: repeat(3, minmax(0, 1fr));
+        gap: 1rem;
+      }
+      #leaderboard-view > div:first-child > button {
+        display: block;
+        min-width: 0;
+        height: auto !important;
+        padding: 1.25rem;
+        white-space: normal;
+      }
+      #leaderboard-view > div:first-child > button > span {
+        display: block;
+      }
+      #leaderboard-view > div:first-child > button > span:last-child {
+        display: grid;
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+        gap: 0.75rem;
+        margin-top: 1rem;
+      }
+      #leaderboard-view > div:first-child > button > span:nth-child(2) {
+        margin-top: 0.5rem;
+        font-size: 1rem;
+        font-weight: 600;
+      }
+      #leaderboard-view > div:first-child .metric span,
+      #leaderboard-view > div:first-child .metric strong {
+        display: block;
+      }
+      .cost-view-layout { display: grid; height: 100%; min-height: 0; grid-template-columns: minmax(0, 1fr) minmax(18rem, 22rem); gap: 1rem; }
+      .cost-chart-shell {
+        width: 100%;
+        height: 100%;
+        overflow: hidden;
+        border: 1px solid #cbd5e1;
+        border-radius: 0.75rem;
+        background-color: rgb(255 255 255 / 0.72);
+        background-image: radial-gradient(circle at center, rgb(148 163 184 / 0.18) 1px, transparent 1px);
+        background-size: 20px 20px;
+      }
+      .dark .cost-chart-shell {
+        border-color: rgb(255 255 255 / 0.1);
+        background-color: rgb(255 255 255 / 0.025);
+        background-image: radial-gradient(circle at center, rgb(255 255 255 / 0.07) 1px, transparent 1px);
+      }
+      .cost-chart { display: block; width: 100%; height: 100%; }
+      .cost-chart .axis { color: #64748b; font-size: 0.6875rem; }
+      .dark .cost-chart .axis { color: #94a3b8; }
+      .cost-chart .axis path,
+      .cost-chart .axis line { stroke: #cbd5e1; }
+      .dark .cost-chart .axis path,
+      .dark .cost-chart .axis line { stroke: #475569; }
+      .cost-chart .grid line { stroke: #cbd5e1; stroke-opacity: 0.38; }
+      .dark .cost-chart .grid line { stroke: #475569; stroke-opacity: 0.45; }
+      .cost-chart .grid path { display: none; }
+      .cost-chart .ancestry-link { fill: none; stroke: #94a3b8; stroke-width: 1.5; stroke-opacity: 0.58; }
+      .dark .cost-chart .ancestry-link { stroke: #64748b; }
+      .cost-chart .experiment-point { cursor: pointer; outline: none; transition: opacity 120ms ease; }
+      .cost-chart .experiment-point.is-dimmed { opacity: 0.2; }
+      .cost-chart .experiment-point.is-highlighted .point-core { stroke: #76b900; stroke-width: 4; filter: drop-shadow(0 0 5px rgb(118 185 0 / 0.65)); }
+      .cost-chart .experiment-point.is-highlighted .point-label { fill: #568800; font-size: 0.75rem; }
+      .dark .cost-chart .experiment-point.is-highlighted .point-label { fill: #9bd43f; }
+      .cost-chart .point-core { stroke: white; stroke-width: 2; }
+      .dark .cost-chart .point-core { stroke: #111111; }
+      .cost-chart .experiment-point:focus circle:last-of-type { stroke: #76b900; stroke-width: 4; }
+      .cost-chart .point-label { fill: #334155; font-size: 0.6875rem; font-weight: 600; pointer-events: none; }
+      .dark .cost-chart .point-label { fill: #cbd5e1; }
+      .cost-chart .running-halo { fill: none; stroke: #76b900; stroke-width: 2; transform-box: fill-box; transform-origin: center; animation: cost-pulse 1.8s ease-out infinite; }
+      .cost-chart .judging-halo { fill: none; stroke: #3b82f6; stroke-width: 3; }
+      .cost-chart .blocked-halo { fill: none; stroke: #ef4444; stroke-width: 3; }
+      .cost-chart .axis-label { fill: #64748b; font-size: 0.75rem; font-weight: 600; }
+      .dark .cost-chart .axis-label { fill: #94a3b8; }
+      @keyframes cost-pulse {
+        0% { opacity: 0.9; transform: scale(0.72); }
+        80%, 100% { opacity: 0; transform: scale(1.25); }
+      }
+      .cost-ranking { display: flex; min-height: 0; flex-direction: column; overflow: hidden; border: 1px solid #cbd5e1; border-radius: 0.75rem; background: rgb(255 255 255 / 0.92); }
+      .dark .cost-ranking { border-color: rgb(255 255 255 / 0.1); background: rgb(30 30 30 / 0.92); }
+      .cost-ranking__header { flex: 0 0 auto; padding: 1rem; border-bottom: 1px solid #e2e8f0; }
+      .dark .cost-ranking__header { border-color: rgb(255 255 255 / 0.1); }
+      .cost-ranking__scroll { min-height: 0; flex: 1 1 auto; overflow-y: auto; overscroll-behavior: contain; }
+      .cost-ranking table { width: 100%; border-collapse: collapse; }
+      .cost-ranking th { position: sticky; z-index: 1; top: 0; padding: 0.625rem 0.75rem; background: #f8fafc; color: #94a3b8; font-size: 0.625rem; font-weight: 600; letter-spacing: 0.05em; text-align: left; text-transform: uppercase; }
+      .cost-ranking th:last-child { text-align: right; }
+      .dark .cost-ranking th { background: #242424; }
+      .cost-ranking td { padding: 0.75rem; border-top: 1px solid #f1f5f9; vertical-align: middle; }
+      .dark .cost-ranking td { border-color: rgb(255 255 255 / 0.08); }
+      .cost-ranking tr[data-cost-experiment-id] { cursor: pointer; transition: background 120ms ease; }
+      .cost-ranking tr[data-cost-experiment-id]:hover,
+      .cost-ranking tr[data-cost-experiment-id]:focus,
+      .cost-ranking tr[data-cost-experiment-id].is-highlighted { outline: none; background: rgb(118 185 0 / 0.1); }
+      .lineage-graph-shell {
+        position: relative;
+        width: 100%;
+        height: 100%;
+        min-height: 20rem;
+        overflow: hidden;
+        border: 1px solid #cbd5e1;
+        border-radius: 0.75rem;
+        background-color: rgb(255 255 255 / 0.72);
+        background-image: radial-gradient(circle at center, rgb(148 163 184 / 0.2) 1px, transparent 1px);
+        background-size: 20px 20px;
+      }
+      .dark .lineage-graph-shell {
+        border-color: rgb(255 255 255 / 0.1);
+        background-color: rgb(255 255 255 / 0.025);
+        background-image: radial-gradient(circle at center, rgb(255 255 255 / 0.07) 1px, transparent 1px);
+      }
+      #lineage-graph { width: 100%; height: 100%; cursor: grab; touch-action: none; }
+      #lineage-graph:active { cursor: grabbing; }
+      .lineage-card-layer {
+        position: absolute;
+        z-index: 1;
+        inset: 0;
+        overflow: hidden;
+        pointer-events: none;
+      }
+      .lineage-card {
+        position: absolute;
+        width: 228px;
+        min-height: 120px;
+        padding: 0.75rem;
+        border: 1px solid #e2e8f0;
+        border-top: 3px solid var(--lineage-status-color, #64748b);
+        border-radius: 0.625rem;
+        background: rgb(255 255 255 / 0.98);
+        box-shadow: 0 3px 10px rgb(15 23 42 / 0.12);
+        transform-origin: center;
+      }
+      .dark .lineage-card { border-color: rgb(255 255 255 / 0.12); border-top-color: var(--lineage-status-color, #64748b); background: rgb(30 30 30 / 0.98); box-shadow: 0 3px 12px rgb(0 0 0 / 0.3); }
+      .lineage-card--selected { box-shadow: 0 0 0 3px rgb(118 185 0 / 0.22), 0 5px 16px rgb(15 23 42 / 0.18); }
+      .lineage-card__header { display: flex; align-items: center; justify-content: space-between; gap: 0.5rem; }
+      .lineage-card__name {
+        min-height: 2.5rem;
+        margin-top: 0.625rem;
+        overflow: hidden;
+        color: #1e293b;
+        font-size: 0.875rem;
+        font-weight: 600;
+        line-height: 1.25rem;
+        display: -webkit-box;
+        -webkit-box-orient: vertical;
+        -webkit-line-clamp: 2;
+      }
+      .dark .lineage-card__name { color: #f8fafc; }
+      .lineage-card__id { margin-top: 0.5rem; overflow: hidden; color: #94a3b8; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 0.625rem; text-overflow: ellipsis; white-space: nowrap; }
+      .lineage-controls {
+        position: absolute;
+        z-index: 2;
+        right: 0.75rem;
+        bottom: 0.75rem;
+        display: flex;
+        overflow: hidden;
+        border: 1px solid #cbd5e1;
+        border-radius: 0.5rem;
+        background: rgb(255 255 255 / 0.94);
+        box-shadow: 0 2px 8px rgb(15 23 42 / 0.12);
+      }
+      .dark .lineage-controls { border-color: rgb(255 255 255 / 0.12); background: rgb(30 30 30 / 0.94); }
+      .lineage-controls button { width: 2.25rem; height: 2.25rem; color: #475569; font-weight: 600; }
+      .lineage-controls button + button { border-left: 1px solid #e2e8f0; }
+      .lineage-controls button:hover { background: #f1f5f9; color: #1e293b; }
+      .dark .lineage-controls button { color: #cbd5e1; }
+      .dark .lineage-controls button + button { border-color: rgb(255 255 255 / 0.1); }
+      .dark .lineage-controls button:hover { background: rgb(255 255 255 / 0.08); color: white; }
+      #detail-content { --spacing: 0.25rem; }
+      #detail-content .metric span,
+      #detail-content .metric strong {
+        display: block;
+      }
+      .subagent-job-card {
+        display: flex;
+        height: auto !important;
+        white-space: normal;
+      }
+      #job-content pre { tab-size: 2; }
+      @media (max-width: 767px) {
+        .cost-view-layout { grid-template-columns: 1fr; grid-template-rows: minmax(0, 1fr) minmax(10rem, 35%); }
+        #leaderboard-view > div:first-child { grid-template-columns: 1fr; }
+        body > header > div { gap: 1rem; overflow: hidden; }
+        body > header > div > a > span:last-child,
+        body > header > div > div:last-child { display: none; }
+        body > header nav { gap: 1.25rem; }
+      }
+    </style>
+    <script
+      type="module"
+      src="https://cdn.jsdelivr.net/npm/@awesome.me/webawesome@3.2.1/dist-cdn/webawesome.loader.js"
+    ></script>
+    <script defer src="https://cdn.jsdelivr.net/npm/marked@18.0.6/lib/marked.umd.js"></script>
+    <script defer src="https://cdn.jsdelivr.net/npm/dompurify@3.4.12/dist/purify.min.js"></script>
+    <script defer src="https://cdn.jsdelivr.net/npm/cytoscape@3.34.0/dist/cytoscape.min.js"></script>
+    <script defer src="https://cdn.jsdelivr.net/npm/cytoscape-dagre@4.0.0/dist/cytoscape-dagre.js"></script>
+    <script defer src="https://cdn.jsdelivr.net/npm/d3@7.9.0/dist/d3.min.js"></script>
+    <script type="module" src="./dashboard.js"></script>
+  </head>
+  <body class="min-h-screen">
+    <div id="toast-region" aria-live="assertive" aria-atomic="false"></div>
+    <header class="sticky top-0 z-30 border-b border-slate-200 bg-white/95 backdrop-blur dark:border-white/10 dark:bg-[#1e1e1e]/95">
+      <div class="mx-auto flex h-14 max-w-[120rem] items-center gap-6 px-4 sm:px-6 lg:px-8">
+        <a class="flex shrink-0 items-center gap-2.5 font-semibold tracking-tight" href="./" data-route="" aria-label="Inventory Lab home">
+          <span class="h-6 w-1.5 rounded-sm bg-nvidia" aria-hidden="true"></span>
+          <span>Inventory Lab</span>
+        </a>
+        <nav class="flex h-full items-center gap-6" aria-label="Dashboard views">
+          <a class="nav-tab" href="./" data-route="" data-view="kanban">Board</a>
+          <a class="nav-tab" href="./leaderboard" data-route="leaderboard" data-view="leaderboard">Leaderboard</a>
+          <a class="nav-tab" href="./lineage" data-route="lineage" data-view="lineage">Lineage</a>
+          <a class="nav-tab" href="./cost-evolution" data-route="cost-evolution" data-view="cost">Cost</a>
+        </nav>
+        <div class="ml-auto flex items-center gap-3">
+          <span class="hidden items-center gap-2 text-xs text-slate-500 sm:flex dark:text-slate-400">
+            <span id="connection-dot" class="h-2 w-2 rounded-full bg-slate-400"></span>
+            <span id="connection-label" role="status" aria-live="polite">Connecting</span>
+          </span>
+          <button
+            id="theme-toggle"
+            class="grid h-9 w-9 place-items-center rounded-md border border-slate-200 text-slate-600 transition hover:bg-slate-100 dark:border-white/10 dark:text-slate-300 dark:hover:bg-white/10"
+            type="button"
+            aria-label="Switch color theme"
+          ></button>
+          <wa-button id="refresh" size="small" variant="neutral">Refresh</wa-button>
+        </div>
+      </div>
+    </header>
+
+    <main class="mx-auto max-w-[120rem] px-4 py-7 sm:px-6 lg:px-8">
+      <div class="mb-6 flex flex-wrap items-end justify-between gap-3">
+        <div>
+          <h1 id="view-title" class="text-2xl font-semibold tracking-tight">Experiment board</h1>
+          <p id="view-description" class="mt-1 text-sm text-slate-500 dark:text-slate-400">
+            Current work across the experiment lifecycle.
+          </p>
+        </div>
+        <p id="refresh-status" class="text-xs text-slate-500 dark:text-slate-500" aria-live="polite">Loading experiments…</p>
+      </div>
+
+      <div id="error" class="mb-5 hidden" role="alert"></div>
+
+      <section id="kanban-view" data-dashboard-view="kanban">
+        <div
+          id="kanban-board"
+          class="grid auto-cols-[minmax(16rem,1fr)] grid-flow-col gap-4 overflow-x-auto pb-5"
+          aria-label="Experiment kanban board"
+        ></div>
+      </section>
+
+      <section id="leaderboard-view" data-dashboard-view="leaderboard" class="hidden"></section>
+
+      <section id="lineage-view" data-dashboard-view="lineage" class="hidden">
+        <p id="lineage-summary" class="mb-4 text-right text-xs text-slate-500 dark:text-slate-400"></p>
+        <div id="lineage-content"></div>
+      </section>
+    </main>
+
+    <wa-drawer id="experiment-detail" placement="end" style="--size: min(48rem, 100vw)">
+      <div id="detail-content" class="min-h-full"></div>
+    </wa-drawer>
+
+    <wa-dialog id="artifact-detail" style="--width: min(72rem, calc(100vw - 2rem))">
+      <div id="artifact-content" class="max-h-[75vh] overflow-y-auto pr-2"></div>
+    </wa-dialog>
+
+    <wa-dialog id="job-detail" style="--width: min(64rem, calc(100vw - 2rem))">
+      <div id="job-content" class="max-h-[78vh] overflow-y-auto pr-2"></div>
+    </wa-dialog>
+  </body>
+</html>

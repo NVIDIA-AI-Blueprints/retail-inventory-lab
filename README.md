@@ -1,6 +1,6 @@
 # ![NVIDIA logo](docs/assets/nvidia-logo.png) NVIDIA AI Blueprint: Retail Inventory Lab
 
-<img src="docs/assets/readme-hero-origami-atomic.gif" alt="A coordinated team of AI agents optimizing a supply chain through a digital twin" width="100%">
+<img src="docs/assets/inventory-agent-learning-loop.gif" alt="A coordinated team of AI agents optimizing a supply chain through a digital twin" width="100%">
 
 <p align="center"><strong>Teams of specialist AI agents discovering better models for smarter inventory decisions.</strong></p>
 
@@ -40,6 +40,10 @@ cd ~/Documents # or wherever you like to work
 inventory-agent project init MY-NEW-PROJECT
 cd MY-NEW-PROJECT
 ```
+
+Project initialization creates a standalone, non-package uv project and
+installs `inventory-lab` directly from this repository's remote Git package.
+Run project Python commands through `uv run`.
 
 Launch your agent.
 

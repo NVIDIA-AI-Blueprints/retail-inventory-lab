@@ -8,10 +8,12 @@ from typing import Any
 
 from langchain.agents.middleware import AgentMiddleware, ModelRequest, ModelResponse
 from langchain_core.messages import AIMessage
+from langchain_core.tools import BaseTool
 
-from ..utilities.middleware import append_system_text
+from ..helpers import append_system_text
 
 EMPTY_MODEL_RESULT = "[model returned empty result]"
+_JUDGE_PROHIBITED_TOOLS = frozenset({"execute", "task"})
 
 
 class DateTimeMiddleware(AgentMiddleware):
@@ -78,6 +80,29 @@ class EmptyModelResponseRetryMiddleware(AgentMiddleware):
         return _empty_model_response()
 
 
+class JudgeToolBoundaryMiddleware(AgentMiddleware[Any, Any, Any]):
+    """Prevent the judge from seeing or invoking prohibited agent tools."""
+
+    def wrap_model_call(
+        self,
+        request: ModelRequest[Any],
+        handler: Callable[[ModelRequest[Any]], ModelResponse[Any]],
+    ) -> ModelResponse[Any]:
+        """Enforce the judge tool boundary around a synchronous model call."""
+        response = handler(request.override(tools=_judge_visible_tools(request)))
+        _enforce_judge_tool_boundary(response)
+        return response
+
+    async def awrap_model_call(
+        self,
+        request: ModelRequest[Any],
+        handler: Callable[[ModelRequest[Any]], Awaitable[ModelResponse[Any]]],
+    ) -> ModelResponse[Any]:
+        """Enforce the judge tool boundary around an asynchronous model call."""
+        response = await handler(request.override(tools=_judge_visible_tools(request)))
+        _enforce_judge_tool_boundary(response)
+        return response
+
 def _is_empty_model_response(response: ModelResponse[Any]) -> bool:
     """Return whether a response contains no usable assistant result."""
     if response.structured_response is not None:
@@ -91,6 +116,29 @@ def _is_empty_model_response(response: ModelResponse[Any]) -> bool:
 def _empty_model_response() -> ModelResponse[Any]:
     """Return the visible fallback used after empty retries are exhausted."""
     return ModelResponse(result=[AIMessage(content=EMPTY_MODEL_RESULT)])
+
+
+def _judge_visible_tools(request: ModelRequest[Any]) -> list[BaseTool | dict[str, Any]]:
+    """Return tools visible to the judge model."""
+    return [
+        tool
+        for tool in request.tools
+        if (tool.get("name") if isinstance(tool, dict) else tool.name) not in _JUDGE_PROHIBITED_TOOLS
+    ]
+
+
+def _enforce_judge_tool_boundary(response: ModelResponse[Any]) -> None:
+    """Reject prohibited tool calls returned by the judge model."""
+    prohibited_calls = {
+        tool_call["name"]
+        for message in response.result
+        if isinstance(message, AIMessage)
+        for tool_call in message.tool_calls
+        if tool_call["name"] in _JUDGE_PROHIBITED_TOOLS
+    }
+    if prohibited_calls:
+        names = ", ".join(sorted(prohibited_calls))
+        raise PermissionError(f"Judge model attempted prohibited tool calls: {names}.")
 
 
 def _local_now() -> datetime:

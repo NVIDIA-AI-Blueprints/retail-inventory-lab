@@ -27,7 +27,7 @@ Only runtime and session commands require valid configuration.
 | `inventory-agent` | Open the interactive terminal chat. Use `/exit` or `/quit` to leave. |
 | `inventory-agent edit config` | Create the default configuration when missing, then edit and validate a private draft. |
 | `inventory-agent edit secrets` | Create default secret placeholders when missing, then edit and validate a private dotenv draft. |
-| `inventory-agent project init [PATH]` | Create a project skeleton; initialize Git when needed and commit when identity is configured. |
+| `inventory-agent project init [PATH]` | Create a standalone uv project, install Inventory Lab from Git, initialize Git when needed, and commit when identity is configured. |
 | `inventory-agent project status [--json]` | Print a static ASCII experiment kanban board or its JSON representation. |
 | `inventory-agent aiq install` | Install, start, validate, and enable the packaged local AIQ research backend. |
 | `inventory-agent aiq start` | Start the installed AIQ backend and wait for healthy services. |
@@ -121,10 +121,19 @@ creates this project structure:
 .agents/skills/.gitkeep
 .vscode/extensions.json
 .vscode/settings.json
+.gitignore
+pyproject.toml
+uv.lock
 plans/.gitkeep
 runs/.gitkeep
 src/.gitkeep
 ```
+
+The command requires uv, creates a local `.venv`, and installs `inventory-lab`
+from the canonical remote Git repository. The project remains a non-package
+project: `src/` is experiment workspace content, not an installable local
+package. Run its Python commands through `uv run`. Initialization explicitly
+disables parent-workspace discovery and local project/workspace installation.
 
 When `.git` is absent, the command requires Git, initializes a `main` branch,
 and stages the generated files. It creates the initial commit only when both

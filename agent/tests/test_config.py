@@ -32,8 +32,10 @@ def test_repository_state_defaults_to_user_project_root() -> None:
 
     assert expected_root == assistant_config.PROJECT_STATE_ROOT
     assert expected_root / "checkpoints.db" == assistant_config.CHECKPOINTS_DB
+    assert expected_root / "judge_checkpoints.db" == assistant_config.JUDGE_CHECKPOINTS_DB
     assert expected_root / "chat_history" == assistant_config.CHAT_HISTORY
     assert expected_root / "experiments" == assistant_config.EXPERIMENT_STORE
+    assert expected_root / "judge_inbox" == assistant_config.JUDGE_INBOX_STORE
     assert expected_root / "subagents" == assistant_config.SUBAGENT_STORE
     assert assistant_config.LOG_DIR == assistant_config.AGENT_ROOT / "logs"
 
@@ -136,6 +138,7 @@ def test_subagents_config_defaults_max_concurrent() -> None:
         "AIQ-backed research agent for gathering external context and producing research reports."
     )
     assert isinstance(config.developer, ACPSubagentConfig)
+    assert config.researcher.response_cache == Path("reports")
     assert config.developer.model is None
     assert config.developer.model_config_id == "model"
     assert config.developer.resumable is True
@@ -181,10 +184,16 @@ def test_codex_subagent_config_provides_acp_defaults() -> None:
 
     assert config.type == "codex"
     assert config.command == "npx"
-    assert config.args == ["@zed-industries/codex-acp@0.16.0"]
+    assert config.args == [
+        "@zed-industries/codex-acp@0.16.0",
+        "--config",
+        'approvals_reviewer="auto_review"',
+    ]
     assert config.env == ["OPENAI_API_KEY"]
     assert config.model == "gpt-5.4"
     assert config.model_config_id == "model"
+    assert config.session_mode == "auto"
+    assert config.permission_policy == "deny"
     assert config.resumable is True
 
 
@@ -198,7 +207,16 @@ def test_claude_code_subagent_config_provides_acp_defaults() -> None:
     assert config.env == ["ANTHROPIC_API_KEY"]
     assert config.model == "claude-opus-4-6"
     assert config.model_config_id == "model"
+    assert config.session_mode == "auto"
+    assert config.permission_policy == "deny"
     assert config.resumable is True
+
+
+def test_custom_acp_subagent_defaults_to_allow_once_permissions() -> None:
+    """Custom ACP configurations retain their permissive compatibility default."""
+    config = ACPSubagentConfig(type="acp", command="custom-acp")
+
+    assert config.permission_policy == "allow_once"
 
 
 def test_acp_subagent_config_can_disable_thread_resume() -> None:
@@ -224,8 +242,10 @@ def test_opinionated_subagent_config_has_static_thread_resume() -> None:
     [
         (CodexSubagentConfig, {"command": "codex-acp"}),
         (CodexSubagentConfig, {"args": ["other-adapter"]}),
+        (CodexSubagentConfig, {"session_mode": "read-only"}),
         (ClaudeCodeSubagentConfig, {"env": ["OTHER_API_KEY"]}),
         (ClaudeCodeSubagentConfig, {"model_config_id": "other-model"}),
+        (ClaudeCodeSubagentConfig, {"session_mode": "acceptEdits"}),
     ],
 )
 def test_opinionated_subagent_config_rejects_default_overrides(
@@ -294,6 +314,7 @@ def test_assistant_config_defaults_tool_call_limit() -> None:
     config = AgentConfig()
 
     assert config.tool_call_limit == 100
+    assert config.judge_max_concurrent == 4
     assert config.model_retry.max_retries == 2
     assert config.model_retry.on_failure == "continue"
     assert config.model_retry.backoff_factor == 2.0
@@ -303,6 +324,37 @@ def test_assistant_config_defaults_tool_call_limit() -> None:
     assert config.summarization.model is None
     assert config.summarization.trigger_tokens == 750_000
     assert config.summarization.keep_messages == 15
+
+
+def test_assistant_config_defaults_and_parses_judge_model(tmp_path: Path) -> None:
+    """Judge model configuration is optional and accepts full model settings."""
+    base = AssistantConfig.from_yaml_file(assistant_config.CONFIG_FILE)
+    assert base.judge_model is None
+
+    path = tmp_path / "config.yaml"
+    path.write_text(
+        """
+model:
+  url: http://manager.example/v1
+  name: manager-model
+judge_model:
+  url: http://judge.example/v1
+  name: judge-model
+  temperature: 0.2
+agent: {}
+subagents:
+  developer:
+    type: acp
+    command: developer
+""".lstrip(),
+        encoding="utf-8",
+    )
+
+    parsed = AssistantConfig.from_yaml_file(path)
+
+    assert parsed.judge_model is not None
+    assert parsed.judge_model.name == "judge-model"
+    assert parsed.judge_model.temperature == 0.2
 
 
 def test_agent_config_rejects_thread_tool_call_limits() -> None:

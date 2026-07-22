@@ -8,25 +8,30 @@ from pathlib import Path
 import pytest
 from pydantic import ValidationError
 
-from inventory_agent.experiments import (
+from inventory_agent.services.eventbus import EventBus
+from inventory_agent.services.experiments import (
     Experiment,
+    ExperimentActionRejectedError,
     ExperimentKPIs,
     ExperimentNotFoundError,
     ExperimentParentRequiredError,
     ExperimentService,
     ExperimentStatus,
-    InvalidExperimentTransitionError,
     Stop,
 )
-from inventory_agent.experiments.events import ExperimentResultsChanged, ExperimentStatusChanged, ExperimentUpdated
-from inventory_agent.experiments.service import (
+from inventory_agent.services.experiments.events import (
+    ExperimentResultsChanged,
+    ExperimentStatusChanged,
+    ExperimentUpdated,
+)
+from inventory_agent.services.experiments.service import (
     ALLOWED_TRANSITIONS,
     EXPERIMENT_ID_METADATA_KEY,
     EXPERIMENT_JOB_ROLE_METADATA_KEY,
+    JUDGE_ACTION_ID_METADATA_KEY,
 )
-from inventory_agent.subagents import SubagentJob
-from inventory_agent.utilities.eventbus import EventBus
-from inventory_agent.utilities.registry import Registry
+from inventory_agent.services.registry import Registry
+from inventory_agent.services.subagents import SubagentJob
 
 
 def test_experiment_stop_event_topic() -> None:
@@ -124,27 +129,41 @@ def _experiment_registry(path: Path) -> Registry[Experiment]:
     return Registry(path, record_type=Experiment, key=lambda experiment: experiment.id)
 
 
-def test_service_enforces_experiment_lifecycle(tmp_path: Path) -> None:
-    """Only documented lifecycle transitions are accepted."""
+def test_service_allows_every_nonterminal_status_transition(tmp_path: Path) -> None:
+    """Workflow statuses can move directly between every nonterminal column."""
     service = _service(tmp_path)
     experiment = service.create(name="Policy search", slug="policy-search")
-
-    with pytest.raises(InvalidExperimentTransitionError, match="DRAFT to EVALUATE"):
-        service.set_status(experiment.id, ExperimentStatus.EVALUATE)
 
     expected = [
         ExperimentStatus.RESEARCH,
         ExperimentStatus.DEVELOP,
-        ExperimentStatus.EVALUATE,
-        ExperimentStatus.RESEARCH,
+        ExperimentStatus.DRAFT,
         ExperimentStatus.DEVELOP,
-        ExperimentStatus.EVALUATE,
+        ExperimentStatus.RESEARCH,
     ]
     for status in expected:
         assert service.set_status(experiment.id, status).status is status
 
+    all_statuses = frozenset(ExperimentStatus)
+    for source in ExperimentStatus:
+        assert ALLOWED_TRANSITIONS[source] == all_statuses - {source}
+
     with pytest.raises(ValueError, match="finalize_experiment"):
         service.set_status(experiment.id, ExperimentStatus.SUCCESS)
+
+
+def test_service_can_finalize_directly_from_draft(tmp_path: Path) -> None:
+    """Finalization does not require an intermediate workflow status."""
+    service = _service(tmp_path)
+    experiment = service.create(name="Stopped draft", slug="stopped-draft")
+
+    finalized = service.finalize(
+        experiment.id,
+        status=ExperimentStatus.FAIL,
+        report_markdown="# Failure report\n\nThe experiment stopped during planning.",
+    )
+
+    assert finalized.status is ExperimentStatus.FAIL
 
 
 def test_service_allows_research_to_be_skipped(tmp_path: Path) -> None:
@@ -163,7 +182,6 @@ def test_service_allows_research_to_be_skipped(tmp_path: Path) -> None:
     [
         ([ExperimentStatus.RESEARCH], ExperimentStatus.RESEARCH),
         ([ExperimentStatus.DEVELOP], ExperimentStatus.DEVELOP),
-        ([ExperimentStatus.DEVELOP, ExperimentStatus.EVALUATE], ExperimentStatus.EVALUATE),
     ],
 )
 def test_active_experiment_stages_can_return_to_draft(
@@ -171,7 +189,7 @@ def test_active_experiment_stages_can_return_to_draft(
     path: list[ExperimentStatus],
     source: ExperimentStatus,
 ) -> None:
-    """Research, development, and evaluation may return to planning."""
+    """Research and development may return to planning."""
     service = _service(tmp_path)
     experiment = service.create(name="Policy search", slug="policy-search")
     for status in path:
@@ -284,6 +302,19 @@ def test_service_creates_standard_artifacts(tmp_path: Path) -> None:
     assert created.created_at.utcoffset() is not None
 
 
+def test_service_updates_plan_idempotently(tmp_path: Path) -> None:
+    """Judge plan updates normalize Markdown and tolerate exact replay."""
+    service = _service(tmp_path)
+    experiment = service.create(name="Policy search", slug="policy-search")
+
+    first = service.update_plan(experiment.id, "  # Revised plan\n\nEvaluate policy A.  ")
+    second = service.update_plan(experiment.id, "# Revised plan\n\nEvaluate policy A.")
+
+    assert first.plan_md_path is not None
+    assert first.plan_md_path.read_text(encoding="utf-8") == "# Revised plan\n\nEvaluate policy A.\n"
+    assert second == first
+
+
 def test_service_uses_configured_repository_root(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     """Experiment artifacts use the service repository regardless of process cwd."""
     service = _service(tmp_path)
@@ -353,11 +384,11 @@ def test_experiment_dispatch_links_jobs_and_resolves_activity(tmp_path: Path) ->
             thread_id="developer-thread",
         )
 
-        activity = service.get_activity(experiment.id)
+        jobs = subagents.list_jobs(launch_metadata={EXPERIMENT_ID_METADATA_KEY: experiment.id})
 
-        assert activity.experiment.status is ExperimentStatus.DEVELOP
-        assert activity.researcher_jobs == [research]
-        assert activity.developer_jobs == [development, second_development]
+        assert service.get(experiment.id).status is ExperimentStatus.DEVELOP
+        assert [job for job in jobs if job.experiment_role == "researcher"] == [research]
+        assert [job for job in jobs if job.experiment_role == "developer"] == [development, second_development]
         assert research.launch_metadata == {
             "assistant_thread_id": "manager-thread",
             EXPERIMENT_ID_METADATA_KEY: experiment.id,
@@ -369,25 +400,28 @@ def test_experiment_dispatch_links_jobs_and_resolves_activity(tmp_path: Path) ->
     asyncio.run(run_test())
 
 
-def test_dashboard_summaries_and_activity_include_live_state_and_documents(tmp_path: Path) -> None:
-    """Dashboard queries expose active work and rendered experiment documents."""
+def test_experiment_dispatch_reuses_judge_action(tmp_path: Path) -> None:
+    """Replaying one persisted judge action cannot dispatch duplicate work."""
 
     async def run_test() -> None:
         subagents = _FakeSubagents()
         service = _service(tmp_path, subagents=subagents)
         experiment = service.create(name="Policy search", slug="policy-search")
-        experiment.plan_md_path.write_text("# Plan\n\nTry policy A.", encoding="utf-8")
-        experiment.report_md_path.write_text("# Report\n\nPromising results.", encoding="utf-8")
 
-        summary_before = service.list_summaries()[0]
-        await service.dispatch_developer(experiment.id, "Implement policy A.")
-        summary_after = service.list_summaries()[0]
-        activity = service.get_activity(experiment.id)
+        first = await service.dispatch_developer(
+            experiment.id,
+            "Implement policy A.",
+            action_id="judge:run-1:0",
+        )
+        second = await service.dispatch_developer(
+            experiment.id,
+            "Implement policy A.",
+            action_id="judge:run-1:0",
+        )
 
-        assert summary_before.is_running is False
-        assert summary_after.is_running is True
-        assert activity.plan_markdown == "# Plan\n\nTry policy A."
-        assert activity.report_markdown == "# Report\n\nPromising results."
+        assert second == first
+        assert len(subagents.dispatches) == 1
+        assert first.launch_metadata[JUDGE_ACTION_ID_METADATA_KEY] == "judge:run-1:0"
 
     asyncio.run(run_test())
 
@@ -400,7 +434,6 @@ def test_service_finalizes_report_and_evaluation_results(tmp_path: Path) -> None
         service = _service(tmp_path, event_bus)
         experiment = service.create(name="Policy search", slug="policy-search")
         service.set_status(experiment.id, ExperimentStatus.DEVELOP)
-        service.set_status(experiment.id, ExperimentStatus.EVALUATE)
         result_event = event_bus.wait_for(ExperimentResultsChanged)
         status_event = event_bus.wait_for(ExperimentStatusChanged)
 
@@ -431,10 +464,33 @@ def test_service_finalizes_report_and_evaluation_results(tmp_path: Path) -> None
         assert (await result_event).payload["id"] == experiment.id
         terminal_event = await status_event
         assert terminal_event.payload["status"] == "SUCCESS"
-        assert terminal_event.payload["previous_status"] == "EVALUATE"
+        assert terminal_event.payload["previous_status"] == "DEVELOP"
         assert service.get(experiment.id) == updated
 
     asyncio.run(run_test())
+
+
+def test_service_finalization_is_idempotent_for_exact_replay(tmp_path: Path) -> None:
+    """Replaying a persisted finalize action returns the terminal experiment."""
+    service = _service(tmp_path)
+    experiment = service.create(name="Failed policy", slug="failed-policy")
+    service.set_status(experiment.id, ExperimentStatus.DEVELOP)
+    kpis = ExperimentKPIs(mean_total_cost=1234.5)
+
+    first = service.finalize(
+        experiment.id,
+        status=ExperimentStatus.FAIL,
+        report_markdown="# Failure report",
+        kpis=kpis,
+    )
+    second = service.finalize(
+        experiment.id,
+        status=ExperimentStatus.FAIL,
+        report_markdown="  # Failure report  ",
+        kpis=kpis,
+    )
+
+    assert second == first
 
 
 def test_successful_finalization_requires_all_kpis(tmp_path: Path) -> None:
@@ -442,9 +498,8 @@ def test_successful_finalization_requires_all_kpis(tmp_path: Path) -> None:
     service = _service(tmp_path)
     experiment = service.create(name="Policy search", slug="policy-search")
     service.set_status(experiment.id, ExperimentStatus.DEVELOP)
-    service.set_status(experiment.id, ExperimentStatus.EVALUATE)
 
-    with pytest.raises(ValueError, match="mean_service_level_percentage"):
+    with pytest.raises(ExperimentActionRejectedError, match="mean_service_level_percentage"):
         service.finalize(
             experiment.id,
             status=ExperimentStatus.SUCCESS,
@@ -457,7 +512,7 @@ def test_successful_finalization_requires_all_kpis(tmp_path: Path) -> None:
             ),
         )
 
-    assert service.get(experiment.id).status is ExperimentStatus.EVALUATE
+    assert service.get(experiment.id).status is ExperimentStatus.DEVELOP
     assert experiment.plan_md_path is not None and experiment.plan_md_path.exists()
     assert experiment.report_md_path is not None and experiment.report_md_path.read_text(encoding="utf-8") == ""
 
@@ -467,7 +522,6 @@ def test_failed_finalization_accepts_partial_kpis(tmp_path: Path) -> None:
     service = _service(tmp_path)
     experiment = service.create(name="Failed policy", slug="failed-policy")
     service.set_status(experiment.id, ExperimentStatus.DEVELOP)
-    service.set_status(experiment.id, ExperimentStatus.EVALUATE)
 
     updated = service.finalize(
         experiment.id,
@@ -486,12 +540,11 @@ def test_finalization_validates_kpi_ranges_before_writing_artifacts(tmp_path: Pa
     service = _service(tmp_path)
     experiment = service.create(name="Policy search", slug="policy-search")
     service.set_status(experiment.id, ExperimentStatus.DEVELOP)
-    service.set_status(experiment.id, ExperimentStatus.EVALUATE)
 
     with pytest.raises(ValidationError):
         ExperimentKPIs(mean_fill_rate_percentage=101)
 
-    assert service.get(experiment.id).status is ExperimentStatus.EVALUATE
+    assert service.get(experiment.id).status is ExperimentStatus.DEVELOP
     assert experiment.plan_md_path is not None and experiment.plan_md_path.exists()
     assert experiment.report_md_path is not None and experiment.report_md_path.read_text(encoding="utf-8") == ""
 
@@ -505,11 +558,11 @@ def test_development_dispatch_can_skip_research(tmp_path: Path) -> None:
         experiment = service.create(name="Direct development", slug="direct-development")
 
         development = await service.dispatch_developer(experiment.id, "Implement the completed plan.")
-        activity = service.get_activity(experiment.id)
+        jobs = subagents.list_jobs(launch_metadata={EXPERIMENT_ID_METADATA_KEY: experiment.id})
 
-        assert activity.experiment.status is ExperimentStatus.DEVELOP
-        assert activity.researcher_jobs == []
-        assert activity.developer_jobs == [development]
+        assert service.get(experiment.id).status is ExperimentStatus.DEVELOP
+        assert [job for job in jobs if job.experiment_role == "researcher"] == []
+        assert [job for job in jobs if job.experiment_role == "developer"] == [development]
 
     asyncio.run(run_test())
 
@@ -525,8 +578,8 @@ def test_continuing_experiment_job_appends_role_history(tmp_path: Path) -> None:
 
         continued = await service.continue_job(experiment.id, original.run_id, "Finish the report.")
 
-        activity = service.get_activity(experiment.id)
-        assert activity.researcher_jobs == [original, continued]
+        jobs = subagents.list_jobs(launch_metadata={EXPERIMENT_ID_METADATA_KEY: experiment.id})
+        assert [job for job in jobs if job.experiment_role == "researcher"] == [original, continued]
         assert continued.parent_run_id == original.run_id
         assert continued.launch_metadata[EXPERIMENT_ID_METADATA_KEY] == experiment.id
 

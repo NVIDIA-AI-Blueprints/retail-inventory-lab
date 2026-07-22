@@ -1,0 +1,505 @@
+"""Tests for durable judge completion coordination."""
+
+from __future__ import annotations
+
+import asyncio
+from contextlib import contextmanager
+from pathlib import Path
+from typing import cast
+
+from eventbus_test_utils import wait_for_callbacks
+from inventory_agent.agent.judge import BlockAction, FinalizeAction, JudgeDecision, SetStatusAction
+from inventory_agent.services.eventbus import EventBus
+from inventory_agent.services.experiments import ExperimentActionRejectedError
+from inventory_agent.services.experiments.models import ExperimentKPIs, ExperimentStatus
+from inventory_agent.services.inbox import JudgeInboxItem, JudgeInboxService
+from inventory_agent.services.inbox import service as inbox
+from inventory_agent.services.inbox.events import JudgeApplyBlocked
+from inventory_agent.services.subagents.events import JobEnd
+
+
+class _FakeExperiments:
+    """Record programmatically applied judge actions."""
+
+    def __init__(self) -> None:
+        self.statuses: list[tuple[str, ExperimentStatus]] = []
+
+    def set_status(self, experiment_id: str, status: ExperimentStatus) -> None:
+        self.statuses.append((experiment_id, status))
+
+
+def _job_end(run_id: str, experiment_id: str = "experiment-1") -> JobEnd:
+    """Build one experiment-linked terminal subagent event."""
+    return JobEnd(
+        {
+            "run_id": run_id,
+            "subagent": "developer",
+            "status": "DONE",
+            "launch_metadata": {
+                "experiment_id": experiment_id,
+                "assistant_workspace_root": "/workspace",
+            },
+        }
+    )
+
+
+def _decision(event_id: str, experiment_id: str) -> JudgeDecision:
+    """Return a deterministic decision for one completion event."""
+    return JudgeDecision(
+        completion_run_id=event_id,
+        experiment_id=experiment_id,
+        rationale="The completed step is ready for evaluation.",
+        actions=[SetStatusAction(action="set_status", status=ExperimentStatus.DEVELOP)],
+    )
+
+
+def _block_decision(event_id: str, experiment_id: str) -> JudgeDecision:
+    """Return a deterministic human-intervention decision."""
+    return JudgeDecision(
+        completion_run_id=event_id,
+        experiment_id=experiment_id,
+        rationale="The backend cannot make progress without intervention.",
+        actions=[BlockAction(action="block", message="Restore the researcher backend connection.")],
+    )
+
+
+class _FakeJudgeGraph:
+    """Return structured decisions while recording judge thread IDs."""
+
+    def __init__(self, *, fail_on_invoke: bool = False) -> None:
+        self.thread_ids: list[str] = []
+        self.inputs: list[object] = []
+        self._fail_on_invoke = fail_on_invoke
+
+    async def ainvoke(self, inputs: object, config: dict[str, object]) -> dict[str, object]:
+        self.inputs.append(inputs)
+        configurable = cast(dict[str, str], config["configurable"])
+        thread_id = configurable["thread_id"]
+        self.thread_ids.append(thread_id)
+        if self._fail_on_invoke:
+            raise AssertionError(f"judge reran for {thread_id}")
+        _, experiment_id, event_id = thread_id.split(":", maxsplit=2)
+        return {"structured_response": _decision(event_id, experiment_id).model_dump()}
+
+
+class _BlockingJudgeGraph(_FakeJudgeGraph):
+    """Request intervention once, then return a decision after recovery."""
+
+    async def ainvoke(self, inputs: object, config: dict[str, object]) -> dict[str, object]:
+        self.inputs.append(inputs)
+        configurable = cast(dict[str, str], config["configurable"])
+        thread_id = configurable["thread_id"]
+        self.thread_ids.append(thread_id)
+        _, experiment_id, event_id = thread_id.split(":", maxsplit=2)
+        decision = (
+            _block_decision(event_id, experiment_id)
+            if len(self.thread_ids) == 1
+            else _decision(event_id, experiment_id)
+        )
+        return {"structured_response": decision.model_dump()}
+
+
+async def _wait_for_inbox(service: JudgeInboxService) -> None:
+    """Wait until every scheduled experiment consumer finishes."""
+    while service._experiment_tasks:
+        await asyncio.gather(*tuple(service._experiment_tasks.values()), return_exceptions=True)
+
+
+def test_judge_inbox_task_map_reports_judging_state(tmp_path: Path, monkeypatch) -> None:
+    """The existing per-experiment consumer tracks Dashboard judging state."""
+
+    async def scenario() -> None:
+        started = asyncio.Event()
+        release = asyncio.Event()
+        service = JudgeInboxService.from_config(
+            graph=_FakeJudgeGraph(),  # type: ignore[arg-type]
+            experiments=_FakeExperiments(),  # type: ignore[arg-type]
+            event_bus=EventBus(),
+            max_concurrent=1,
+            registry_path=tmp_path / "inbox",
+        )
+
+        async def blocking_judge(item: JudgeInboxItem) -> JudgeDecision:
+            started.set()
+            await release.wait()
+            return _decision(item.event_id, item.experiment_id)
+
+        monkeypatch.setattr(service, "_run_judge", blocking_judge)
+        await service.handle_events(_job_end("run-1"))
+        await started.wait()
+
+        assert service.is_judging("experiment-1") is True
+
+        release.set()
+        await _wait_for_inbox(service)
+        assert service.is_judging("experiment-1") is False
+
+    asyncio.run(scenario())
+
+
+def test_judge_inbox_serializes_fifo_and_applies_decisions(tmp_path: Path, monkeypatch) -> None:
+    """Completion events are judged and applied in experiment FIFO order."""
+
+    async def scenario() -> None:
+        event_bus = EventBus()
+        experiments = _FakeExperiments()
+        graph = _FakeJudgeGraph()
+        trace_contexts: list[dict[str, object]] = []
+
+        @contextmanager
+        def fake_tracing_context(**kwargs: object):
+            trace_contexts.append(kwargs)
+            yield
+
+        monkeypatch.setattr(inbox, "tracing_context", fake_tracing_context)
+
+        service = JudgeInboxService.from_config(
+            graph=graph,  # type: ignore[arg-type]
+            experiments=experiments,  # type: ignore[arg-type]
+            event_bus=event_bus,
+            max_concurrent=2,
+            registry_path=tmp_path / "inbox",
+        )
+        await service.start()
+        _job_end("run-1").publish(event_bus)
+        _job_end("run-2").publish(event_bus)
+        await wait_for_callbacks(event_bus)
+        await _wait_for_inbox(service)
+
+        assert graph.thread_ids == ["judge:experiment-1:run-1", "judge:experiment-1:run-2"]
+        assert trace_contexts == [
+            {
+                "parent": False,
+                "tags": ["judge"],
+                "metadata": {
+                    "thread_id": "judge:experiment-1:run-1",
+                    "experiment_id": "experiment-1",
+                    "completion_run_id": "run-1",
+                },
+            },
+            {
+                "parent": False,
+                "tags": ["judge"],
+                "metadata": {
+                    "thread_id": "judge:experiment-1:run-2",
+                    "experiment_id": "experiment-1",
+                    "completion_run_id": "run-2",
+                },
+            },
+        ]
+        assert experiments.statuses == [
+            ("experiment-1", ExperimentStatus.DEVELOP),
+            ("experiment-1", ExperimentStatus.DEVELOP),
+        ]
+        assert service.get("run-1") is not None
+        assert service.get("missing") is None
+        assert service.list_pending() == []
+
+        _job_end("run-1").publish(event_bus)
+        await wait_for_callbacks(event_bus)
+        await _wait_for_inbox(service)
+        assert graph.thread_ids == ["judge:experiment-1:run-1", "judge:experiment-1:run-2"]
+        await service.close()
+
+    asyncio.run(scenario())
+
+
+def test_judge_requested_block_waits_for_manual_resume(tmp_path: Path) -> None:
+    """A resumed judge-requested block receives a fresh judge decision."""
+
+    async def scenario() -> None:
+        event_bus = EventBus()
+        graph = _BlockingJudgeGraph()
+        blocked_event = event_bus.wait_for(JudgeApplyBlocked)
+        service = JudgeInboxService.from_config(
+            graph=graph,  # type: ignore[arg-type]
+            experiments=_FakeExperiments(),  # type: ignore[arg-type]
+            event_bus=event_bus,
+            max_concurrent=1,
+            registry_path=tmp_path / "inbox",
+        )
+
+        await service.handle_events(_job_end("run-1"))
+        await _wait_for_inbox(service)
+        await wait_for_callbacks(event_bus)
+
+        item = service.get("run-1")
+        assert item is not None
+        assert item.block is not None
+        assert item.block.kind == "judge_requested"
+        assert item.block.message == "Restore the researcher backend connection."
+        assert item.applied_action_count == 1
+        assert item.consumed_at is None
+        assert (await blocked_event).payload["message"] == "Restore the researcher backend connection."
+
+        await service.reconcile()
+        await _wait_for_inbox(service)
+        assert graph.thread_ids == ["judge:experiment-1:run-1"]
+
+        service.resume("run-1")
+        await _wait_for_inbox(service)
+
+        assert graph.thread_ids == ["judge:experiment-1:run-1", "judge:experiment-1:run-1"]
+        assert "The user has indicated this problem should be resolved" in str(graph.inputs[1])
+        assert "dispatch a fresh subagent of the same role" in str(graph.inputs[1])
+        assert "Do not treat the failed completion as successful evidence" in str(graph.inputs[1])
+        assert '"run_id": "run-1"' in str(graph.inputs[1])
+        resumed = service.get("run-1")
+        assert resumed is not None
+        assert resumed.decision == _decision("run-1", "experiment-1")
+        assert service.list_pending() == []
+        await service.close()
+
+    asyncio.run(scenario())
+
+
+def test_judge_execution_error_blocks_without_automatic_retry(tmp_path: Path) -> None:
+    """An uncaught judge error becomes durable blocked work."""
+
+    async def scenario() -> None:
+        graph = _FakeJudgeGraph(fail_on_invoke=True)
+        service = JudgeInboxService.from_config(
+            graph=graph,  # type: ignore[arg-type]
+            experiments=_FakeExperiments(),  # type: ignore[arg-type]
+            event_bus=EventBus(),
+            max_concurrent=1,
+            registry_path=tmp_path / "inbox",
+        )
+
+        await service.handle_events(_job_end("run-1"))
+        await _wait_for_inbox(service)
+        item = service.get("run-1")
+        assert item is not None
+        assert item.decision is None
+        assert item.block is not None
+        assert item.block.kind == "judge_error"
+        assert item.block.error_type == "AssertionError"
+
+        await service.reconcile()
+        await _wait_for_inbox(service)
+        assert graph.thread_ids == ["judge:experiment-1:run-1"]
+        await service.close()
+
+    asyncio.run(scenario())
+
+
+def test_judge_inbox_blocks_failed_apply_until_manually_resumed(tmp_path: Path) -> None:
+    """A failed apply stays blocked until resume retries its persisted decision."""
+
+    async def scenario() -> None:
+        registry_path = tmp_path / "inbox"
+        first_bus = EventBus()
+
+        class FailingExperiments(_FakeExperiments):
+            def set_status(self, experiment_id: str, status: ExperimentStatus) -> None:
+                raise RuntimeError("temporary persistence failure")
+
+        first_service = JudgeInboxService.from_config(
+            graph=_FakeJudgeGraph(),  # type: ignore[arg-type]
+            experiments=FailingExperiments(),  # type: ignore[arg-type]
+            event_bus=first_bus,
+            max_concurrent=1,
+            registry_path=registry_path,
+        )
+        await first_service.start()
+        _job_end("run-1").publish(first_bus)
+        await wait_for_callbacks(first_bus)
+        await _wait_for_inbox(first_service)
+        pending = first_service.list_pending()
+        assert pending[0].decision is not None
+        assert pending[0].applied_action_count == 0
+        assert pending[0].block is not None
+        assert pending[0].block.kind == "apply_error"
+        assert pending[0].block.action_index == 0
+        assert pending[0].block.error_type == "RuntimeError"
+        assert pending[0].block.message == "temporary persistence failure"
+        assert first_service.is_blocked("experiment-1") is True
+        await first_service.close()
+
+        experiments = _FakeExperiments()
+
+        second_service = JudgeInboxService.from_config(
+            graph=_FakeJudgeGraph(fail_on_invoke=True),  # type: ignore[arg-type]
+            experiments=experiments,  # type: ignore[arg-type]
+            event_bus=EventBus(),
+            max_concurrent=1,
+            registry_path=registry_path,
+        )
+        await second_service.start()
+        await _wait_for_inbox(second_service)
+
+        assert experiments.statuses == []
+        second_service.resume("run-1")
+        await _wait_for_inbox(second_service)
+
+        assert experiments.statuses == [("experiment-1", ExperimentStatus.DEVELOP)]
+        assert second_service.list_pending() == []
+        assert second_service.is_blocked("experiment-1") is False
+        await second_service.close()
+
+    asyncio.run(scenario())
+
+
+def test_judge_inbox_requeues_rejected_decision_for_correction(tmp_path: Path) -> None:
+    """A domain-rejected action returns to the judge instead of blocking the experiment."""
+
+    async def scenario() -> None:
+        invalid = JudgeDecision(
+            completion_run_id="run-1",
+            experiment_id="experiment-1",
+            rationale="The experiment succeeded.",
+            actions=[
+                FinalizeAction(
+                    action="finalize",
+                    status=ExperimentStatus.SUCCESS,
+                    report_markdown="# Success",
+                )
+            ],
+        )
+        corrected = JudgeDecision(
+            completion_run_id="run-1",
+            experiment_id="experiment-1",
+            rationale="The missing KPI evidence requires a failed result.",
+            actions=[
+                FinalizeAction(
+                    action="finalize",
+                    status=ExperimentStatus.FAIL,
+                    report_markdown="# Evaluation incomplete",
+                )
+            ],
+        )
+
+        class CorrectingGraph(_FakeJudgeGraph):
+            def __init__(self) -> None:
+                super().__init__()
+                self.prompts: list[str] = []
+
+            async def ainvoke(self, inputs: object, config: dict[str, object]) -> dict[str, object]:
+                messages = cast(dict[str, list[dict[str, str]]], inputs)["messages"]
+                self.prompts.append(messages[0]["content"])
+                configurable = cast(dict[str, str], config["configurable"])
+                self.thread_ids.append(configurable["thread_id"])
+                decision = invalid if len(self.thread_ids) == 1 else corrected
+                return {"structured_response": decision.model_dump()}
+
+        class RejectingExperiments(_FakeExperiments):
+            def __init__(self) -> None:
+                super().__init__()
+                self.finalizations: list[ExperimentStatus] = []
+
+            def finalize(
+                self,
+                experiment_id: str,
+                *,
+                status: ExperimentStatus,
+                report_markdown: str,
+                kpis: ExperimentKPIs,
+            ) -> None:
+                del experiment_id, report_markdown
+                if status is ExperimentStatus.SUCCESS and kpis.mean_total_cost is None:
+                    raise ExperimentActionRejectedError(
+                        "Successful experiments require all evaluation KPIs: mean_total_cost"
+                    )
+                self.finalizations.append(status)
+
+        graph = CorrectingGraph()
+        experiments = RejectingExperiments()
+        service = JudgeInboxService.from_config(
+            graph=graph,  # type: ignore[arg-type]
+            experiments=experiments,  # type: ignore[arg-type]
+            event_bus=EventBus(),
+            max_concurrent=1,
+            registry_path=tmp_path / "inbox",
+        )
+
+        await service.handle_events(_job_end("run-1"))
+        await _wait_for_inbox(service)
+
+        item = service.get("run-1")
+        assert item is not None
+        assert item.block is None
+        assert item.consumed_at is not None
+        assert item.correction_attempts == 1
+        assert item.decision_revision == 1
+        assert graph.thread_ids == ["judge:experiment-1:run-1", "judge:experiment-1:run-1"]
+        assert "Successful experiments require all evaluation KPIs" in graph.prompts[1]
+        assert experiments.finalizations == [ExperimentStatus.FAIL]
+        await service.close()
+
+    asyncio.run(scenario())
+
+
+def test_judge_inbox_blocks_after_repeated_rejected_corrections(tmp_path: Path) -> None:
+    """Repeated invalid corrections eventually become durable blocked work."""
+
+    async def scenario() -> None:
+        class InvalidGraph(_FakeJudgeGraph):
+            async def ainvoke(self, inputs: object, config: dict[str, object]) -> dict[str, object]:
+                del inputs
+                configurable = cast(dict[str, str], config["configurable"])
+                thread_id = configurable["thread_id"]
+                self.thread_ids.append(thread_id)
+                _, experiment_id, event_id = thread_id.split(":", maxsplit=2)
+                decision = JudgeDecision(
+                    completion_run_id=event_id,
+                    experiment_id=experiment_id,
+                    rationale="The incomplete evidence is sufficient for success.",
+                    actions=[
+                        FinalizeAction(
+                            action="finalize",
+                            status=ExperimentStatus.SUCCESS,
+                            report_markdown="# Success",
+                        )
+                    ],
+                )
+                return {"structured_response": decision.model_dump()}
+
+        class AlwaysRejectingExperiments(_FakeExperiments):
+            def finalize(self, *args: object, **kwargs: object) -> None:
+                raise ExperimentActionRejectedError("Successful experiments require all evaluation KPIs")
+
+        graph = InvalidGraph()
+        service = JudgeInboxService.from_config(
+            graph=graph,  # type: ignore[arg-type]
+            experiments=AlwaysRejectingExperiments(),  # type: ignore[arg-type]
+            event_bus=EventBus(),
+            max_concurrent=1,
+            registry_path=tmp_path / "inbox",
+        )
+
+        await service.handle_events(_job_end("run-1"))
+        await _wait_for_inbox(service)
+
+        item = service.get("run-1")
+        assert item is not None
+        assert item.block is not None
+        assert item.block.kind == "decision_rejected"
+        assert item.correction_attempts == 3
+        assert item.decision_revision == 3
+        assert len(graph.thread_ids) == 4
+        await service.close()
+
+    asyncio.run(scenario())
+
+
+def test_judge_inbox_ignores_jobs_without_an_experiment(tmp_path: Path) -> None:
+    """Unlinked subagent completions do not enter the judge workflow."""
+
+    async def scenario() -> None:
+        event_bus = EventBus()
+
+        service = JudgeInboxService.from_config(
+            graph=_FakeJudgeGraph(),  # type: ignore[arg-type]
+            experiments=_FakeExperiments(),  # type: ignore[arg-type]
+            event_bus=event_bus,
+            max_concurrent=1,
+            registry_path=tmp_path / "inbox",
+        )
+        await service.start()
+        JobEnd({"run_id": "run-1", "status": "DONE"}).publish(event_bus)
+        await wait_for_callbacks(event_bus)
+
+        assert service.list_pending() == []
+        await service.close()
+
+    asyncio.run(scenario())

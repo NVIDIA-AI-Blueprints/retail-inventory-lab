@@ -9,6 +9,8 @@ from .checkpointer import (
     checkpoint_sessions,
     delete_checkpoint_session,
 )
+from .judge import JudgeDecision, JudgeGraph, build_judge_graph
+from .model import build_chat_model
 from .prompts import SYSTEM_PROMPT, subagent_finished_prompt
 
 __all__ = [
@@ -16,8 +18,12 @@ __all__ = [
     "AgentGraph",
     "CheckpointMessage",
     "CheckpointSession",
+    "JudgeDecision",
+    "JudgeGraph",
     "build_agent_graph",
+    "build_chat_model",
     "build_checkpointer",
+    "build_judge_graph",
     "checkpoint_messages",
     "checkpoint_sessions",
     "delete_checkpoint_session",

@@ -10,14 +10,22 @@ from types import TracebackType
 from typing import TYPE_CHECKING
 
 from . import config
-from .agent import AgentGraph, build_agent_graph, build_checkpointer, checkpoint_messages, checkpoint_sessions
-from .api import APIService
-from .experiments import ExperimentService
+from .agent import (
+    AgentGraph,
+    build_agent_graph,
+    build_checkpointer,
+    build_judge_graph,
+    checkpoint_messages,
+    checkpoint_sessions,
+)
 from .frontends.acp import serve_acp
 from .frontends.oneshot import execute_prompt
 from .logging import shutdown_logging
-from .subagents import SubagentService
-from .utilities.eventbus import EventBus, Shutdown
+from .services.api import APIService
+from .services.eventbus import EventBus, Shutdown
+from .services.experiments import ExperimentService
+from .services.inbox import JudgeInboxService
+from .services.subagents import SubagentService
 
 if TYPE_CHECKING:
     from deepagents_acp.server import AgentSessionContext  # type: ignore[import-untyped]
@@ -33,9 +41,11 @@ class Application:
 
     event_bus: EventBus
     checkpointer: AsyncSqliteSaver
+    judge_checkpointer: AsyncSqliteSaver
     subagent_service: SubagentService
     experiment_service: ExperimentService
     api_service: APIService
+    judge_inbox_service: JudgeInboxService
     _closed: bool = field(default=False, init=False, repr=False)
 
     @classmethod
@@ -46,14 +56,34 @@ class Application:
         event_bus = EventBus()
         subagent_service = SubagentService.from_config(runtime_config.subagents, event_bus=event_bus)
         experiment_service = ExperimentService.from_config(subagents=subagent_service, event_bus=event_bus)
-        api_service = APIService.from_config(runtime_config.api, experiments=experiment_service, event_bus=event_bus)
-        checkpointer = await build_checkpointer()
+        checkpointer = await build_checkpointer(config.CHECKPOINTS_DB)
+        judge_checkpointer = await build_checkpointer(config.JUDGE_CHECKPOINTS_DB)
+        judge_inbox_service = JudgeInboxService.from_config(
+            graph=build_judge_graph(
+                judge_checkpointer,
+                cwd=config.REPO_ROOT,
+                experiment_service=experiment_service,
+                subagent_service=subagent_service,
+            ),
+            experiments=experiment_service,
+            event_bus=event_bus,
+            max_concurrent=runtime_config.agent.judge_max_concurrent,
+        )
+        api_service = APIService.from_config(
+            runtime_config.api,
+            experiments=experiment_service,
+            subagents=subagent_service,
+            judge_inbox=judge_inbox_service,
+            event_bus=event_bus,
+        )
         application = cls(
             event_bus=event_bus,
             checkpointer=checkpointer,
+            judge_checkpointer=judge_checkpointer,
             subagent_service=subagent_service,
             experiment_service=experiment_service,
             api_service=api_service,
+            judge_inbox_service=judge_inbox_service,
         )
         _LOGGER.info("Application services bootstrapped.")
         return application
@@ -65,6 +95,7 @@ class Application:
             self.subagent_service.start(),
             self.experiment_service.start(),
         )
+        await self.judge_inbox_service.start()
         await self.api_service.start()
         _LOGGER.info("Application services started.")
 
@@ -78,16 +109,20 @@ class Application:
         subagent_stopped = self.event_bus.wait_for(f"{self.subagent_service.service_name}.stop")
         experiment_stopped = self.event_bus.wait_for(f"{self.experiment_service.service_name}.stop")
         api_stopped = self.event_bus.wait_for(f"{self.api_service.service_name}.stop")
+        judge_inbox_stopped = self.event_bus.wait_for(f"{self.judge_inbox_service.service_name}.stop")
         Shutdown().publish(self.event_bus)
         try:
             async with asyncio.timeout(_SHUTDOWN_TIMEOUT_SECONDS):
-                await asyncio.gather(subagent_stopped, experiment_stopped, api_stopped)
+                await asyncio.gather(subagent_stopped, experiment_stopped, api_stopped, judge_inbox_stopped)
         except TimeoutError as exc:
             _LOGGER.exception("Application shutdown timed out.")
             raise TimeoutError(f"Application shutdown exceeded {_SHUTDOWN_TIMEOUT_SECONDS:g} seconds.") from exc
         finally:
             try:
-                await self.checkpointer.conn.close()
+                await asyncio.gather(
+                    self.checkpointer.conn.close(),
+                    self.judge_checkpointer.conn.close(),
+                )
                 _LOGGER.info("Application services stopped.")
             finally:
                 shutdown_logging()
@@ -109,6 +144,7 @@ class Application:
             cwd=str(workspace_cwd),
             subagent_service=self.subagent_service,
             experiment_service=self.experiment_service,
+            judge_inbox_service=self.judge_inbox_service,
             api_config=config.get_config().api,
         )
 
@@ -117,7 +153,6 @@ class Application:
         await asyncio.gather(
             serve_acp(
                 agent=self.agent_factory,
-                event_bus=self.event_bus,
                 startup=self.start,
                 interrupted_jobs=self.subagent_service.list_interrupted,
                 session_history=lambda thread_id: checkpoint_messages(self.checkpointer, thread_id),

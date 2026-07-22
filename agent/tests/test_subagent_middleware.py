@@ -9,18 +9,19 @@ from pathlib import Path
 from langchain.agents.middleware import ModelRequest, ModelResponse
 from langchain_core.messages import AIMessage, SystemMessage
 
-from inventory_agent.subagents import (
+from inventory_agent.services.registry import Registry
+from inventory_agent.services.subagents import (
+    SubagentActivitySink,
     SubagentJob,
     SubagentJobStatus,
     SubagentService,
     SubagentStatus,
     SubagentTurnResult,
 )
-from inventory_agent.subagents.middleware import (
-    SubagentMiddleware,
+from inventory_agent.services.subagents.middleware import (
+    SubagentToolsMiddleware,
     build_subagent_system_prompt,
 )
-from inventory_agent.utilities.registry import Registry
 
 
 class _FakeBackend:
@@ -64,6 +65,10 @@ class _FakeBackend:
         """Return fake status."""
         return SubagentStatus(name=self.name, type="acp", state="idle")
 
+    def set_activity_sink(self, sink: SubagentActivitySink | None) -> None:
+        """Accept the service-owned activity callback."""
+
+
 
 def _service(tmp_path: Path) -> SubagentService:
     """Build a fake subagent service."""
@@ -89,8 +94,9 @@ def test_build_subagent_system_prompt_lists_configured_subagents(tmp_path: Path)
 
 
 def test_subagent_middleware_exposes_tools(tmp_path: Path) -> None:
-    """SubagentMiddleware exposes subagent tools through the middleware API."""
-    middleware = SubagentMiddleware(_service(tmp_path))
+    """Subagent middleware exposes only service mutations."""
+    service = _service(tmp_path)
+    middleware = SubagentToolsMiddleware(service)
 
     assert [tool.name for tool in middleware.tools] == [
         "list_subagents",
@@ -102,10 +108,11 @@ def test_subagent_middleware_exposes_tools(tmp_path: Path) -> None:
 
 
 def test_subagent_middleware_appends_system_context(tmp_path: Path) -> None:
-    """SubagentMiddleware appends subagent context to model requests."""
+    """The workflow's subagent component appends model context."""
 
     async def run_middleware() -> None:
-        middleware = SubagentMiddleware(_service(tmp_path))
+        service = _service(tmp_path)
+        middleware = SubagentToolsMiddleware(service)
         captured: dict[str, SystemMessage] = {}
         request = ModelRequest(
             model=object(),
@@ -141,7 +148,7 @@ def test_subagent_tools_read_jobs(tmp_path: Path) -> None:
     )
     registry.save(job)
     service = SubagentService(backends={"developer": _FakeBackend()}, registry=registry)
-    tools = {tool.name: tool for tool in SubagentMiddleware(service).tools}
+    tools = {tool.name: tool for tool in SubagentToolsMiddleware(service).tools}
 
     job_payload = json.loads(tools["get_subagent_job"].invoke({"run_id": job.run_id}))
     jobs_payload = json.loads(tools["list_subagent_jobs"].invoke({}))

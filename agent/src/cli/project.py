@@ -13,10 +13,14 @@ from rich import box
 from rich.console import Console, Group
 from rich.table import Table
 
-from ..experiments.models import Experiment, ExperimentStatusDetail
-from ..experiments.service import ExperimentService
+from ..services.experiments.models import Experiment, ExperimentStatusDetail
+from ..services.experiments.service import ExperimentService
 
 _INITIAL_COMMIT_MESSAGE = "Initialize Inventory Agent project"
+_INVENTORY_LAB_REQUIREMENT = (
+    "inventory-lab @ "
+    "git+https://github.com/NVIDIA-AI-Blueprints/retail-inventory-lab.git@main#subdirectory=inventory-lab"
+)
 _KEEP_DIRECTORIES = (
     Path(".agents/skills"),
     Path("plans"),
@@ -47,10 +51,13 @@ def project_group() -> None:
 )
 def project_init(path: Path) -> None:
     """Create a project in an empty directory or empty Git repository."""
-    # Resolve repository state before creating any files.
+    # Resolve required tools and repository state before creating any files.
     project_root = path.expanduser().resolve()
     existing_git_repository = (project_root / ".git").exists()
     git = shutil.which("git")
+    uv = shutil.which("uv")
+    if uv is None:
+        raise click.ClickException("uv is required to initialize a project")
     if not existing_git_repository and git is None:
         raise click.ClickException("git is required to initialize a project")
 
@@ -77,11 +84,27 @@ def project_init(path: Path) -> None:
                 git_identity_commands.append(command)
         _run_git(git, project_root, "init", "--quiet", "--initial-branch=main")
 
-    # Materialize the project skeleton after repository setup succeeds.
+    # Initialize an independent non-package project before adding local content.
+    _run_uv(uv, project_root, "init", "--bare", "--no-workspace", "--vcs", "none", ".")
+
+    # Ignore uv's environment before installation and materialize the skeleton.
     try:
         _create_project_files(project_root)
     except OSError as exc:
         raise click.ClickException(f"unable to create project files in {project_root}: {exc}") from exc
+
+    # Install only the canonical remote package and forbid local project discovery.
+    _run_uv(
+        uv,
+        project_root,
+        "add",
+        "--raw",
+        "--no-workspace",
+        "--no-install-project",
+        "--no-install-workspace",
+        "--no-install-local",
+        _INVENTORY_LAB_REQUIREMENT,
+    )
 
     # Stage new projects and commit only when Git has a complete identity.
     if not existing_git_repository:
@@ -103,6 +126,7 @@ def project_init(path: Path) -> None:
         f"Initialized Inventory Agent project in {project_root}\n\n"
         f"Next steps:\n\n"
         f"  cd {shlex.quote(str(project_root))}\n"
+        "  uv run python    # Run project Python\n"
         "  inventory-agent  # Start CLI chat\n"
         "  code .           # Open in VS Code"
     )
@@ -202,6 +226,9 @@ def _experiments_for_status(
 
 def _create_project_files(project_root: Path) -> None:
     """Create the standard project directories and VS Code configuration."""
+    # Keep the project-local environment out of source control.
+    (project_root / ".gitignore").write_text(".venv/\n", encoding="utf-8")
+
     # Keep otherwise-empty workflow directories under source control.
     for directory in _KEEP_DIRECTORIES:
         target = project_root / directory
@@ -263,3 +290,21 @@ def _run_git(git: str, project_root: Path, *args: str) -> None:
     # Prefer Git's own diagnostic when one is available.
     detail = result.stderr.strip() or result.stdout.strip() or f"exit status {result.returncode}"
     raise click.ClickException(f"git {' '.join(args)} failed: {detail}")
+
+
+def _run_uv(uv: str, project_root: Path, *args: str) -> None:
+    """Run one uv command and surface concise initialization errors."""
+    # Keep command construction argument-based so project paths never reach a shell.
+    result = subprocess.run(
+        [uv, *args],
+        cwd=project_root,
+        capture_output=True,
+        check=False,
+        text=True,
+    )
+    if result.returncode == 0:
+        return
+
+    # Prefer uv's diagnostic and keep failures ahead of Git staging or commits.
+    detail = result.stderr.strip() or result.stdout.strip() or f"exit status {result.returncode}"
+    raise click.ClickException(f"uv {' '.join(args)} failed: {detail}")

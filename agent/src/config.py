@@ -17,6 +17,7 @@ AGENTS_MD_ENV_VAR = "AGENT_AGENTS_MD"
 AGENT_ROOT_DEFAULT = "~/.inventory-agent"
 AGENT_ROOT_ENV_VAR = "AGENT_ROOT"
 CHECKPOINTS_DB_DEFAULT = "checkpoints.db"
+JUDGE_CHECKPOINTS_DB_DEFAULT = "judge_checkpoints.db"
 CHAT_HISTORY_DEFAULT = "chat_history"
 CONFIG_FILE_DEFAULT = "config.yaml"
 CONFIG_FILE_ENV_VAR = "AGENT_CONFIG"
@@ -27,6 +28,8 @@ EXPERIMENT_STORE_ENV_VAR = "AGENT_EXPERIMENT_STORE"
 IGNORE_SIGINT_ENV_VAR = "AGENT_IGNORE_SIGINT"
 LOG_DIR_DEFAULT = "logs"
 LOG_DIR_ENV_VAR = "AGENT_LOGS"
+JUDGE_INBOX_STORE_DEFAULT = "judge_inbox"
+JUDGE_INBOX_STORE_ENV_VAR = "AGENT_JUDGE_INBOX_STORE"
 SKILLS_DEFAULT = "skills"
 SKILLS_ENV_VAR = "AGENT_SKILLS"
 SUBAGENT_STORE_DEFAULT = "subagents"
@@ -115,6 +118,11 @@ class AIQSubagentConfig(SubagentConfigBase):
 
     model_config = ConfigDict(extra="forbid")
 
+    response_cache: Path | None = Field(
+        default=Path("reports"),
+        description="Shared project directory where completed AIQ research reports are stored.",
+    )
+
     type: Literal["aiq"] = Field(
         description="Subagent backend type.",
     )
@@ -167,12 +175,27 @@ class ACPBaseSubagentConfig(SubagentConfigBase):
         min_length=1,
         description="ACP session configuration option ID used to select the model.",
     )
+    session_mode: str | None = Field(
+        default=None,
+        min_length=1,
+        description="Agent-advertised ACP session mode selected for each session when configured.",
+    )
+    permission_policy: Literal["allow_once", "deny"] = Field(
+        default="allow_once",
+        description="Headless response to ACP permission requests from the subagent.",
+    )
 
 
 class OpinionatedSubagentConfigMixin:
     """Prevent opinionated subagent launch settings from overriding their defaults."""
 
-    _opinionated_fields: ClassVar[tuple[str, ...]] = ("command", "args", "env", "model_config_id")
+    _opinionated_fields: ClassVar[tuple[str, ...]] = (
+        "command",
+        "args",
+        "env",
+        "model_config_id",
+        "session_mode",
+    )
 
     @model_validator(mode="after")
     def _validate_opinionated_defaults(self) -> Self:
@@ -214,7 +237,11 @@ class CodexSubagentConfig(OpinionatedSubagentConfigMixin, ACPBaseSubagentConfig)
         description="Command used to launch the Codex ACP adapter.",
     )
     args: list[str] = Field(
-        default_factory=lambda: ["@zed-industries/codex-acp@0.16.0"],
+        default_factory=lambda: [
+            "@zed-industries/codex-acp@0.16.0",
+            "--config",
+            'approvals_reviewer="auto_review"',
+        ],
         description="Command arguments for the Codex ACP adapter.",
     )
     env: list[str] = Field(
@@ -225,6 +252,15 @@ class CodexSubagentConfig(OpinionatedSubagentConfigMixin, ACPBaseSubagentConfig)
         default="model",
         min_length=1,
         description="ACP session configuration option ID used to select the Codex model.",
+    )
+    session_mode: str = Field(
+        default="auto",
+        min_length=1,
+        description="Fixed Codex ACP session mode.",
+    )
+    permission_policy: Literal["allow_once", "deny"] = Field(
+        default="deny",
+        description="Headless response to ACP permission requests from Codex.",
     )
 
 
@@ -253,6 +289,15 @@ class ClaudeCodeSubagentConfig(OpinionatedSubagentConfigMixin, ACPBaseSubagentCo
         default="model",
         min_length=1,
         description="ACP session configuration option ID used to select the Claude model.",
+    )
+    session_mode: str = Field(
+        default="auto",
+        min_length=1,
+        description="Fixed Claude Agent ACP session mode.",
+    )
+    permission_policy: Literal["allow_once", "deny"] = Field(
+        default="deny",
+        description="Headless response to ACP permission requests from Claude Code.",
     )
 
 
@@ -389,6 +434,11 @@ class AgentConfig(BaseModel):
         ge=1,
         description="Maximum tool calls allowed for one manager agent run.",
     )
+    judge_max_concurrent: int = Field(
+        default=4,
+        ge=1,
+        description="Maximum number of judge decisions that may run concurrently across experiments.",
+    )
 
     model_retry: ModelRetryConfig = Field(default_factory=ModelRetryConfig)
     summarization: SummarizationConfig = Field(default_factory=SummarizationConfig)
@@ -435,6 +485,10 @@ class AssistantConfig(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     model: ModelConfig
+    judge_model: ModelConfig | None = Field(
+        default=None,
+        description="Optional judge model settings. Defaults to the main assistant model.",
+    )
     agent: AgentConfig
     api: APIConfig = Field(default_factory=APIConfig)
     logging: LoggingConfig = Field(default_factory=LoggingConfig)
@@ -519,10 +573,17 @@ AGENTS_MD = _get_path(AGENTS_MD_DEFAULT, AGENTS_MD_ENV_VAR, kind="file")
 ENV_FILE = _get_path(ENV_FILE_DEFAULT, ENV_FILE_ENV_VAR, kind="file")
 CONFIG_FILE = _get_path(CONFIG_FILE_DEFAULT, CONFIG_FILE_ENV_VAR, kind="file")
 CHECKPOINTS_DB = PROJECT_STATE_ROOT / CHECKPOINTS_DB_DEFAULT
+JUDGE_CHECKPOINTS_DB = PROJECT_STATE_ROOT / JUDGE_CHECKPOINTS_DB_DEFAULT
 CHAT_HISTORY = PROJECT_STATE_ROOT / CHAT_HISTORY_DEFAULT
 SKILLS = _get_path(SKILLS_DEFAULT, SKILLS_ENV_VAR, kind="dir")
 SUBAGENT_STORE = _get_path(SUBAGENT_STORE_DEFAULT, SUBAGENT_STORE_ENV_VAR, kind="dir", root=PROJECT_STATE_ROOT)
 EXPERIMENT_STORE = _get_path(EXPERIMENT_STORE_DEFAULT, EXPERIMENT_STORE_ENV_VAR, kind="dir", root=PROJECT_STATE_ROOT)
+JUDGE_INBOX_STORE = _get_path(
+    JUDGE_INBOX_STORE_DEFAULT,
+    JUDGE_INBOX_STORE_ENV_VAR,
+    kind="dir",
+    root=PROJECT_STATE_ROOT,
+)
 LOG_DIR = _get_path(LOG_DIR_DEFAULT, LOG_DIR_ENV_VAR, kind="dir")
 
 _CONFIG: AssistantConfig | None = None

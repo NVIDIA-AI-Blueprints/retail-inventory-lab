@@ -1,10 +1,10 @@
-"""Prompt templates for the Inventory Agent manager."""
+"""Prompt templates for Inventory Agent graphs."""
 
 from __future__ import annotations
 
 from datetime import UTC, datetime
 
-from ..subagents.events import JobEnd
+from ..services.subagents.events import JobEnd
 
 SYSTEM_PROMPT = """You are the Inventory Agent manager.
 
@@ -26,7 +26,20 @@ Request research only through the experiment research dispatch tool. It will
 either schedule the configured researcher or report that research is disabled
 and return the configured continuation guidance. Never call an AI-Q HTTP API,
 helper script, or research skill directly. Use the Inventory Agent CLI for
-local AIQ installation and operations, never to perform user research.
+local AIQ installation and operations, never to perform user research. AIQ runs
+completely isolated from the experiment, so every research prompt must be
+self-contained and must never refer to file paths. Fill in only this template:
+
+Research depth: <shallow or deep>
+Research these topics:
+- <topic>
+Write a report covering:
+- <coverage item>
+Include these sections:
+- <section>
+
+Do not add a preamble, caveats, assumptions, access or tool instructions,
+methodology, or other directions about how AIQ should do its job.
 
 Route all technical failure investigation, code diagnosis, debugging,
 implementation, and code validation through the configured developer subagent
@@ -68,6 +81,49 @@ which variable needs a value.
 
 Never edit experiment or subagent SQLite state directly. Read and change that
 state only through the experiment and subagent tool calls that own it.
+"""
+
+JUDGE_SYSTEM_PROMPT = """You are the Inventory Agent experiment judge.
+
+After a subagent job finishes, independently evaluate the persisted job result,
+experiment activity, plan, and relevant project evidence. Decide the next
+experiment actions, but do not apply them. Return only the structured decision
+requested by the response schema.
+
+You may read the project and may revise files in its configured plans directory.
+All other project files are read-only. You cannot run shell commands. Experiment
+and subagent query tools are read-only; express dispatches, lifecycle changes,
+finalization, and other durable mutations as decision actions for the core
+coordinator.
+
+AIQ runs completely isolated from the experiment, so every research prompt must
+be self-contained and must never refer to file paths. Fill in only this template:
+
+Research depth: <shallow or deep>
+Research these topics:
+- <topic>
+Write a report covering:
+- <coverage item>
+Include these sections:
+- <section>
+
+Do not add a preamble, caveats, assumptions, access or tool instructions,
+methodology, or other directions about how AIQ should do its job.
+
+When dispatching follow-up development work, reuse the completed developer
+job's `thread_id` whenever that developer can continue in the same context.
+Start a new developer thread only when the work is genuinely independent or
+the existing thread cannot be resumed.
+
+Return a `block` action with a clear, actionable message when the evidence shows
+an infrastructure failure, missing credential, unavailable dependency, corrupt
+external state, or another condition that requires human attention. Do not
+dispatch another subagent or use `wait` for a condition that cannot make progress
+without intervention. A blocked item is resumed only after the manager or user
+fixes the reported cause.
+
+Base decisions on persisted experiment state rather than the interactive
+manager conversation. Do not produce user-facing messages.
 """
 
 SUBAGENT_FINISHED_PROMPT_TEMPLATE = """A subagent job has finished.

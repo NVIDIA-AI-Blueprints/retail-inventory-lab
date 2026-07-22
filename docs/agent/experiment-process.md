@@ -1,30 +1,27 @@
 # Agent Experiment Process
 
 Inventory Agent runs policy discovery experiments as stateful records.
-Each experiment moves through a small lifecycle coordinated by the manager
+Each experiment has a lightweight workflow status coordinated by the manager
 agent. The manager works with the user during drafting, optionally dispatches a
 researcher, dispatches developer subagents, reviews their outputs, and decides
 when to continue, redirect, succeed, or fail.
 
-The experiment service enforces these transitions and persists lifecycle,
-lineage, and artifact paths.
+The experiment service persists status, lineage, and artifact paths. Statuses
+organize the Dashboard; they do not restrict the next status. Each Dashboard
+column separately shows whether an experiment is idle, running, or being judged.
 
 ```mermaid
 flowchart LR
-    DRAFT --> RESEARCH -- update plan --> DEVELOP
+    DRAFT <--> RESEARCH
     DRAFT -- research not needed --> DEVELOP
-    RESEARCH -- replan --> DRAFT
-    DEVELOP -- replan --> DRAFT
-
-    subgraph EVALUATE
-        goal_met{is goal met}
-    end
-
-    DEVELOP --> goal_met -- yes --> finalize_success([finalize report<br />and KPIs]) --> SUCCESS
-    goal_met -- not likely --> finalize_fail([finalize report<br />and available KPIs]) --> FAIL
-    goal_met -- no, update plan --> DEVELOP
-    goal_met -- no, more research needed --> RESEARCH
-    goal_met -- replan from draft --> DRAFT
+    RESEARCH <--> DEVELOP
+    DEVELOP <--> DRAFT
+    DRAFT & RESEARCH & DEVELOP --> judge{judge every<br />completed job}
+    judge -- continue development --> DEVELOP
+    judge -- more research --> RESEARCH
+    judge -- replan --> DRAFT
+    judge -- goal met --> finalize_success([finalize report<br />and KPIs]) --> SUCCESS
+    judge -- stop --> finalize_fail([finalize report<br />and available KPIs]) --> FAIL
 ```
 
 ## Experiment Record
@@ -76,7 +73,8 @@ The manager uses only the experiment tools for experiment workflow and state:
 - `create_experiment`: create a `DRAFT` and its standard artifact paths.
 - `update_experiment`: update an experiment's name or parent. Parent changes
   must reference an existing experiment and cannot create a lineage cycle.
-- `set_experiment_status`: apply a valid lifecycle transition.
+- `set_experiment_status`: move the experiment to any nonterminal workflow
+  status.
 - `finalize_experiment`: write the report, promote evaluation KPIs, remove the
   plan, and apply `SUCCESS` or `FAIL` in one service operation.
 - `dispatch_experiment_research`: delegate `RESEARCH` to a researcher subagent,
@@ -128,21 +126,34 @@ researcher and developer job, including status, thread, response, and response
 path. Jobs record UTC creation, update, execution-start, and completion times.
 `continue_experiment_job` continues interrupted experiment work.
 
-`EVALUATE` answers one question: is the goal met? The manager reviews the plan,
-research reports, implementation results, and evaluation evidence with fresh
-eyes. Evaluation should use the simulator and repository workflows as the source
-of truth for behavior, metrics, and artifacts.
+In the Dashboard experiment drawer, each linked job opens a detail dialog with
+its full prompt, launch metadata, execution identifiers and timestamps,
+response, response path, and parent or resolution run. Completed jobs also show
+the durable judge rationale, proposed actions, action-application progress, and
+the completion event given to the judge. The same joined view is available from
+`GET /api/subagent-jobs/{run_id}`.
+
+The judge evaluates every completed experiment-linked subagent job. Judging is
+runtime activity, not a persisted experiment status. The judge reviews the
+plan, research reports, implementation results, and evaluation evidence with
+fresh eyes. Evaluation should use the simulator and repository workflows as the
+source of truth for behavior, metrics, and artifacts.
 
 Evaluation has five outcomes:
 
 - `yes`: finalize the experiment as `SUCCESS` with all five KPIs.
 - `not likely`: finalize the experiment as `FAIL`, preserving any available
   KPIs.
-- `no, update plan`: revise `plan.md` and return to `DEVELOP`.
-- `no, more research needed`: dispatch more researcher subagents and return to
+- `no, update plan`: revise `plan.md` and continue in `DEVELOP`.
+- `no, more research needed`: dispatch more researcher subagents and move to
   `RESEARCH`.
-- `replan from draft`: return to `DRAFT` when the experiment direction or
+- `replan from draft`: move to `DRAFT` when the experiment direction or
   evaluation criteria need broader revision.
+
+All workflow status changes are allowed. `ALLOWED_TRANSITIONS` remains as an
+explicit service contract so restrictions can be reintroduced later without
+changing consumers. Finalization still uses `finalize_experiment` rather than
+`set_experiment_status` because it atomically writes the report and results.
 
 Both terminal states, `SUCCESS` and `FAIL`, produce a final research report.
 When the manager decides the experiment is done, it calls
