@@ -98,7 +98,8 @@ flowchart LR
     %% Event flow
     APIService -. subscribe events .-> EventBus
     JudgeInboxCoordinator -. subscribe JobEnd .-> EventBus
-    SubAgentService -- publish JobEnd --> EventBus
+    SubAgentService -- publish Job Events --> EventBus
+    ExperimentService -- publish state changes --> EventBus
     JudgeInboxCoordinator -- publish blocked / resumed --> EventBus
 
     click DeepResearchers href "https://build.nvidia.com/nvidia/aiq" "NVIDIA research backend"
@@ -142,10 +143,12 @@ remaining actions through the experiment and subagent services. Each event uses
 its own judge thread and separate checkpoint database. Judge work never enters
 manager history or sends unsolicited ACP messages. The judge can return a
 `block` action when infrastructure or another external condition requires human
-attention. Uncaught judge execution errors and action-application errors also
-become durable blocks. A block holds the experiment's FIFO queue until the
-manager explicitly resumes it. Resume reruns a failed judge invocation, retries
-a failed apply action, or returns a judge-requested block to the judge for a fresh decision.
+attention. Typed decision rejections return to the judge for correction.
+Uncaught judge execution errors, unexpected action-application errors, and
+exhausted correction attempts become durable blocks. A block holds the
+experiment's FIFO queue until the manager explicitly resumes it. Resume reruns
+a failed judge invocation, retries a failed apply action, or returns a
+judge-requested block to the judge for a fresh decision.
 The coordinator supplies Dashboard `is_judging` and `is_blocked` state; the
 experiment record does not persist activity flags that could become stale after
 a process restart.
