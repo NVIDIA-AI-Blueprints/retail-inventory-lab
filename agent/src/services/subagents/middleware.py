@@ -5,7 +5,7 @@ from __future__ import annotations
 from collections.abc import Awaitable, Callable, Iterator, Mapping
 from contextlib import contextmanager
 from contextvars import ContextVar
-from typing import TYPE_CHECKING, Any, cast
+from typing import Any, cast
 
 from langchain.agents.middleware import AgentMiddleware, ModelRequest, ModelResponse
 from langchain.agents.middleware.types import ToolCallRequest
@@ -15,13 +15,9 @@ from langchain_core.tools import BaseTool, tool
 from langgraph.types import Command
 from pydantic import BaseModel, Field
 
-from ..utilities import nested_get
-from ..utilities.middleware import append_system_text, tool_response_json
+from ...helpers import append_system_text, nested_get, tool_response_json
 from .events import ASSISTANT_THREAD_ID_METADATA_KEY, ASSISTANT_WORKSPACE_ROOT_METADATA_KEY
 from .service import SubagentService
-
-if TYPE_CHECKING:
-    from ..experiments.query import ExperimentQueryService
 
 _RUNTIME_NOT_PROVIDED = cast(ToolRuntime, None)
 _ACTIVE_ASSISTANT_THREAD_ID: ContextVar[str | None] = ContextVar("active_assistant_thread_id", default=None)
@@ -47,12 +43,12 @@ class StopSubagentArgs(BaseModel):
     thread_id: str = Field(description="Subagent backend thread ID to stop.")
 
 
-class _SubagentToolsMiddleware(AgentMiddleware):
-    """Provide subagent tools and context to the unified workflow layer."""
+class SubagentToolsMiddleware(AgentMiddleware):
+    """Provide subagent tools and runtime context."""
 
-    def __init__(self, service: SubagentService, queries: ExperimentQueryService) -> None:
+    def __init__(self, service: SubagentService) -> None:
         self._service = service
-        self.tools = _build_subagent_tools(service, queries)
+        self.tools = _build_subagent_tools(service)
 
     async def awrap_model_call(
         self,
@@ -121,39 +117,8 @@ def build_subagent_system_prompt(base_prompt: str, service: SubagentService) -> 
 
 def _build_subagent_tools(
     service: SubagentService,
-    queries: ExperimentQueryService,
 ) -> list[BaseTool]:
     """Build agent tools backed by the subagent service."""
-
-    @tool("list_subagents")
-    def list_subagents() -> str:
-        """List configured subagents by name and backend type."""
-        return tool_response_json(queries.list_subagents())
-
-    @tool("get_subagent_status")
-    def get_subagent_status(subagent_name: str) -> str:
-        """Return runtime status for a configured subagent."""
-        status = queries.get_subagent_status(subagent_name)
-        return tool_response_json(
-            {
-                "name": status.name,
-                "type": status.type,
-                "state": status.state,
-                "active_turn_reasoning": list(status.active_turn_reasoning),
-                "detail": status.detail,
-            }
-        )
-
-    @tool("get_subagent_job")
-    def get_subagent_job(run_id: str) -> str:
-        """Return a persisted subagent job by run ID."""
-        job = queries.get_subagent_job(run_id)
-        return tool_response_json(job.model_dump(mode="json"))
-
-    @tool("list_subagent_jobs")
-    def list_subagent_jobs(alive_only: bool = False) -> str:
-        """Return persisted subagent jobs, optionally limited to alive jobs."""
-        return tool_response_json(queries.list_subagent_jobs(alive_only=alive_only))
 
     @tool("stop_subagent", args_schema=StopSubagentArgs)
     async def stop_subagent(
@@ -165,13 +130,7 @@ def _build_subagent_tools(
         await service.stop_thread(subagent_name, thread_id, launch_metadata=assistant_launch_metadata(runtime))
         return tool_response_json({"stopped": True, "subagent": subagent_name, "thread_id": thread_id})
 
-    return [
-        list_subagents,
-        get_subagent_status,
-        get_subagent_job,
-        list_subagent_jobs,
-        stop_subagent,
-    ]
+    return [stop_subagent]
 
 
 def assistant_launch_metadata(runtime: ToolRuntime | None) -> dict[str, object] | None:

@@ -6,7 +6,6 @@ import logging
 from collections.abc import Callable
 from dataclasses import dataclass
 
-from ..utilities.task_manager import RunTaskManager
 from .backends import SubagentBackend, SubagentReconciliation, SubagentReconciliationAction
 from .models import SubagentJob, SubagentJobStatus
 from .runner import (
@@ -15,6 +14,7 @@ from .runner import (
     SubagentJobRunner,
     UpdateSubagentLifecycle,
 )
+from .task_manager import RunTaskManager
 
 _LOGGER = logging.getLogger(__name__)
 

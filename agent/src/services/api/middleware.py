@@ -7,8 +7,8 @@ from typing import Any
 
 from langchain.agents.middleware import AgentMiddleware, ModelRequest, ModelResponse
 
-from ..config import APIConfig
-from ..utilities.middleware import append_system_text
+from ...config import APIConfig
+from ...helpers import append_system_text
 
 
 class APIMiddleware(AgentMiddleware):

@@ -10,8 +10,7 @@ from uuid import uuid4
 
 from pydantic import BaseModel, ConfigDict, Field
 
-from ..subagents.models import SubagentJob
-from ..utilities.time import utc_now
+from ...helpers import utc_now
 
 ExperimentStatusTone: TypeAlias = Literal["neutral", "info", "warning", "success", "danger"]
 
@@ -75,6 +74,10 @@ class Experiment(BaseModel):
     report_md_path: Path | None = None
     kpis: ExperimentKPIs = Field(default_factory=ExperimentKPIs)
 
+    def to_dict(self) -> dict[str, object]:
+        """Return the JSON-compatible experiment representation."""
+        return self.model_dump(mode="json")
+
 
 class ExperimentStatusDetail(BaseModel):
     """Dashboard metadata for an experiment lifecycle status."""
@@ -84,20 +87,3 @@ class ExperimentStatusDetail(BaseModel):
     description: str
     terminal: bool
     tone: ExperimentStatusTone
-
-
-class ExperimentSummary(Experiment):
-    """Experiment record with current worker and judge activity."""
-
-    is_running: bool = False
-    is_judging: bool = False
-
-
-class ExperimentActivity(BaseModel):
-    """Experiment state with its resolved researcher and developer jobs."""
-
-    experiment: ExperimentSummary
-    researcher_jobs: list[SubagentJob]
-    developer_jobs: list[SubagentJob]
-    plan_markdown: str | None = None
-    report_markdown: str | None = None

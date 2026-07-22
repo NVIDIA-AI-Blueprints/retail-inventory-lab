@@ -18,14 +18,15 @@ from .agent import (
     checkpoint_messages,
     checkpoint_sessions,
 )
-from .api import APIService
-from .experiments import ExperimentQueryService, ExperimentService
 from .frontends.acp import serve_acp
 from .frontends.oneshot import execute_prompt
-from .inbox import JudgeActivity, JudgeInboxService
 from .logging import shutdown_logging
-from .subagents import SubagentService
-from .utilities.eventbus import EventBus, Shutdown
+from .services.api import APIService
+from .services.eventbus import EventBus, Shutdown
+from .services.experiments import ExperimentService
+from .services.inbox import JudgeActivity, JudgeInboxService
+from .services.query import ExperimentQueryService
+from .services.subagents import SubagentService
 
 if TYPE_CHECKING:
     from deepagents_acp.server import AgentSessionContext  # type: ignore[import-untyped]
@@ -74,8 +75,6 @@ class Application:
             graph=build_judge_graph(
                 judge_checkpointer,
                 cwd=config.REPO_ROOT,
-                subagent_service=subagent_service,
-                experiment_service=experiment_service,
                 experiment_query_service=experiment_query_service,
             ),
             experiments=experiment_service,

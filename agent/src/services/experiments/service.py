@@ -4,13 +4,13 @@ from __future__ import annotations
 
 import logging
 from pathlib import Path
-from typing import TYPE_CHECKING, cast
+from typing import TYPE_CHECKING
 
-from ..config import EXPERIMENT_STORE, REPO_ROOT
-from ..subagents.models import SubagentJob
-from ..utilities.eventbus import AssistantService, EventBus
-from ..utilities.registry import Registry
-from ..utilities.time import utc_now
+from ...config import EXPERIMENT_STORE, REPO_ROOT
+from ...helpers import file_read_no_fail, utc_now
+from ..eventbus import AssistantService, EventBus
+from ..registry import Registry
+from ..subagents.models import EXPERIMENT_JOB_ROLE_METADATA_KEY, SubagentJob
 from .events import ExperimentCreated, ExperimentResultsChanged, ExperimentStatusChanged, ExperimentUpdated
 from .models import (
     Experiment,
@@ -23,7 +23,6 @@ if TYPE_CHECKING:
     from ..subagents.service import SubagentService
 
 EXPERIMENT_ID_METADATA_KEY = "experiment_id"
-EXPERIMENT_JOB_ROLE_METADATA_KEY = "experiment_job_role"
 JUDGE_ACTION_ID_METADATA_KEY = "judge_action_id"
 _RESEARCHER_ROLE = "researcher"
 _DEVELOPER_ROLE = "developer"
@@ -159,7 +158,7 @@ class ExperimentService(AssistantService):
             report_md_path=report_md_path,
         )
         self._registry.save(experiment)
-        self._publish(ExperimentCreated(_experiment_payload(experiment)))
+        self._publish(ExperimentCreated(experiment.to_dict()))
         _LOGGER.info("Created experiment %s with status %s.", experiment.id, experiment.status.value)
         return experiment
 
@@ -219,7 +218,7 @@ class ExperimentService(AssistantService):
             }
         )
         self._registry.save(updated)
-        self._publish(ExperimentUpdated(_experiment_payload(updated)))
+        self._publish(ExperimentUpdated(updated.to_dict()))
         _LOGGER.info("Updated experiment %s metadata.", experiment_id)
         return updated
 
@@ -231,13 +230,13 @@ class ExperimentService(AssistantService):
         plan = markdown.strip()
         if not plan:
             raise ValueError("Experiment plan must not be empty.")
-        if _read_markdown(current.plan_md_path) == plan:
+        if file_read_no_fail(current.plan_md_path) == plan:
             return current
 
         current.plan_md_path.write_text(f"{plan}\n", encoding="utf-8")
         current.updated_at = utc_now()
         self._registry.save(current)
-        self._publish(ExperimentUpdated(_experiment_payload(current)))
+        self._publish(ExperimentUpdated(current.to_dict()))
         return current
 
     def list_statuses(self) -> list[ExperimentStatusDetail]:
@@ -266,7 +265,7 @@ class ExperimentService(AssistantService):
         current.status = status
         current.updated_at = utc_now()
         self._registry.save(current)
-        payload = _experiment_payload(current)
+        payload = current.to_dict()
         payload["previous_status"] = previous_status.value
         self._publish(ExperimentStatusChanged(payload))
         _LOGGER.info(
@@ -292,7 +291,7 @@ class ExperimentService(AssistantService):
         kpis = kpis or ExperimentKPIs()
         report = report_markdown.strip()
         if current.status in {ExperimentStatus.SUCCESS, ExperimentStatus.FAIL}:
-            persisted_report = _read_markdown(current.report_md_path)
+            persisted_report = file_read_no_fail(current.report_md_path)
             if current.status is status and current.kpis == kpis and persisted_report == report:
                 return current
             raise InvalidExperimentTransitionError(experiment_id, current.status, status)
@@ -321,8 +320,8 @@ class ExperimentService(AssistantService):
         if current.plan_md_path is not None:
             current.plan_md_path.unlink(missing_ok=True)
         self._registry.save(validated)
-        self._publish(ExperimentResultsChanged(_experiment_payload(validated)))
-        payload = _experiment_payload(validated)
+        self._publish(ExperimentResultsChanged(validated.to_dict()))
+        payload = validated.to_dict()
         payload["previous_status"] = current.status.value
         self._publish(ExperimentStatusChanged(payload))
         _LOGGER.info(
@@ -394,7 +393,7 @@ class ExperimentService(AssistantService):
             raise ValueError(f"Subagent job {run_id} is not linked to experiment {experiment_id}.") from exc
         if original.launch_metadata.get(EXPERIMENT_ID_METADATA_KEY) != experiment_id:
             raise ValueError(f"Subagent job {run_id} is not linked to experiment {experiment_id}.")
-        _experiment_job_role(original)
+        _ = original.experiment_role
         return await subagents.continue_interrupted_job(run_id, prompt)
 
     def _publish(
@@ -446,25 +445,3 @@ class ExperimentService(AssistantService):
         )
         _LOGGER.info("Dispatched %s job %s for experiment %s.", role, job.run_id, experiment_id)
         return job
-
-
-def _experiment_payload(experiment: Experiment) -> dict[str, object]:
-    """Return the standard event payload for an experiment record."""
-    return experiment.model_dump(mode="json")
-
-
-def _experiment_job_role(job: SubagentJob) -> str:
-    """Return and validate an experiment job's persisted role metadata."""
-    role = job.launch_metadata.get(EXPERIMENT_JOB_ROLE_METADATA_KEY)
-    role = cast(str | None, role)
-    if role not in {_RESEARCHER_ROLE, _DEVELOPER_ROLE}:
-        raise ValueError(f"Subagent job {job.run_id} has invalid experiment role metadata: {role!r}.")
-    return role
-
-
-def _read_markdown(path: Path | None) -> str | None:
-    """Return markdown artifact content when the path exists."""
-    if path is None or not path.is_file():
-        return None
-    content = path.read_text(encoding="utf-8").strip()
-    return content or None

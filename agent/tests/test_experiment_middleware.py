@@ -11,18 +11,18 @@ from langchain.agents.middleware import ModelRequest, ModelResponse
 from langchain_core.messages import AIMessage, SystemMessage
 
 from eventbus_test_utils import wait_for_callbacks
-from inventory_agent.experiments import (
+from inventory_agent.services.eventbus import EventBus
+from inventory_agent.services.experiments import (
     Experiment,
-    ExperimentQueryService,
     ExperimentService,
     ExperimentStatus,
 )
-from inventory_agent.experiments.events import ExperimentCreated
-from inventory_agent.experiments.middleware import _ExperimentToolsMiddleware
-from inventory_agent.experiments.service import ALLOWED_TRANSITIONS
-from inventory_agent.subagents import SubagentDisabledError, SubagentJob
-from inventory_agent.utilities.eventbus import EventBus
-from inventory_agent.utilities.registry import Registry
+from inventory_agent.services.experiments.events import ExperimentCreated
+from inventory_agent.services.experiments.middleware import ExperimentToolsMiddleware
+from inventory_agent.services.experiments.service import ALLOWED_TRANSITIONS
+from inventory_agent.services.query import ExperimentQueryService, QueryToolsMiddleware
+from inventory_agent.services.registry import Registry
+from inventory_agent.services.subagents import SubagentDisabledError, SubagentJob
 
 
 @pytest.fixture(autouse=True)
@@ -128,17 +128,20 @@ def _tools(
         event_bus=event_bus,
     )
     queries = ExperimentQueryService(experiments=service, subagents=subagents)  # type: ignore[arg-type]
-    return {tool.name: tool for tool in _ExperimentToolsMiddleware(service, queries).tools}
+    middleware = [QueryToolsMiddleware(queries), ExperimentToolsMiddleware(service)]
+    return {tool.name: tool for item in middleware for tool in item.tools}
 
 
 def test_experiment_middleware_exposes_service_tools(tmp_path: Path) -> None:
-    """The workflow's experiment component exposes its complete tool surface."""
-    tools = _tools(tmp_path)
+    """Experiment middleware exposes only service mutations."""
+    service = ExperimentService(
+        registry=_experiment_registry(tmp_path / "experiments"),
+        repo_root=tmp_path,
+        subagents=_FakeSubagents(),  # type: ignore[arg-type]
+    )
+    tools = {tool.name: tool for tool in ExperimentToolsMiddleware(service).tools}
 
     assert list(tools) == [
-        "list_experiments",
-        "get_experiment",
-        "get_experiment_activity",
         "create_experiment",
         "update_experiment",
         "set_experiment_status",
@@ -176,8 +179,7 @@ def test_experiment_middleware_appends_lifecycle_context(tmp_path: Path) -> None
             repo_root=tmp_path,
             subagents=subagents,  # type: ignore[arg-type]
         )
-        queries = ExperimentQueryService(experiments=service, subagents=subagents)  # type: ignore[arg-type]
-        middleware = _ExperimentToolsMiddleware(service, queries)
+        middleware = ExperimentToolsMiddleware(service)
         captured: dict[str, SystemMessage] = {}
         request = ModelRequest(
             model=object(),

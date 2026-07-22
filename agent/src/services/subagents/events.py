@@ -1,7 +1,7 @@
 """Subagent service events."""
 
-from ..utilities import nested_get
-from ..utilities.eventbus import AssistantEvent
+from ...helpers import nested_get
+from ..eventbus import AssistantEvent
 
 _EVENT_DOMAIN = "subagents"
 ASSISTANT_THREAD_ID_METADATA_KEY = "assistant_thread_id"

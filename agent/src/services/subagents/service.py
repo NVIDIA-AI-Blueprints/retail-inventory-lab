@@ -7,11 +7,10 @@ import logging
 from collections.abc import Mapping
 from pathlib import Path
 
-from ..config import SUBAGENT_STORE, SubagentsConfig
-from ..utilities.eventbus import AssistantService, EventBus
-from ..utilities.registry import Registry
-from ..utilities.task_manager import RunTaskManager
-from ..utilities.time import utc_now
+from ...config import SUBAGENT_STORE, SubagentsConfig
+from ...helpers import utc_now
+from ..eventbus import AssistantService, EventBus
+from ..registry import Registry
 from .backends import (
     SubagentBackend,
     SubagentStatus,
@@ -36,6 +35,7 @@ from .runner import (
     job_event_payload,
     set_backend_workspace_root,
 )
+from .task_manager import RunTaskManager
 
 _LOGGER = logging.getLogger(__name__)
 

@@ -33,15 +33,15 @@ flowchart LR
             subgraph agents
                 ManagerAgent(("Manager Agent"))
                 JudgeAgent(("Judge Agent"))
-                tools["Experiment<br>Workflow Tools"]
             end
-            EventBus@{ shape: das, label: "Event Bus" }
 
+            EventBus@{ shape: das, label: "Event Bus" }
             queryService["Experiment Query<br>Service"]
 
             subgraph JudgeInboxService["Judge Inbox Service"]
                 JudgeInboxCoordinator["Judge Inbox<br>Coordinator"]
                 JudgeInboxRegistry[("Judge Inbox<br>Registry")]
+                JudgeActivity["Judge Activity<br><i>In Memory</i>"]
             end
 
             subgraph SubAgentServiceBoundary["Sub Agent Service"]
@@ -78,26 +78,31 @@ flowchart LR
     TUI --> ACPServer --> feJunction
     LangGraphAgentGraph --> feJunction
 
-    JudgeAgent -.Read Only.-> tools
-
     %% Agent tools and durable services
-    ManagerAgent --> tools --> ExperimentService & SubAgentService
-    tools --> queryService --> SubAgentService & JudgeInboxCoordinator & ExperimentService
-    SubAgentService --> SubAgentRunner
-    SubAgentService --> SubAgentRegistry
+    ManagerAgent --> queryService & ExperimentService & SubAgentService
+    JudgeAgent --> queryService
+
+    queryService --> ExperimentService & SubAgentService
+    queryService --> JudgeActivity
+    JudgeInboxCoordinator --> JudgeActivity
+
+    SubAgentService --> SubAgentRunner & SubAgentRegistry
     SubAgentRunner --> DeepResearchers & CodingAgents
     ExperimentService --> ExperimentRegistry & SubAgentService
-    JudgeInboxCoordinator --> JudgeInboxRegistry & JudgeAgent
-    JudgeInboxCoordinator --Apply Decisions--> ExperimentService
 
-    %% Event publication and subscription
+    JudgeInboxCoordinator --> JudgeInboxRegistry
+    JudgeInboxCoordinator --> JudgeAgent
+    JudgeInboxCoordinator -- Apply Decisions --> ExperimentService
+
+    %% JobEnd feedback loop
     APIService -. subscribe events .-> EventBus
     JudgeInboxCoordinator -. subscribe JobEnd .-> EventBus
     SubAgentService -- publish JobEnd --> EventBus
+
     click DeepResearchers href "https://build.nvidia.com/nvidia/aiq" "NVIDIA research backend"
 ```
 
-Status reflects repository implementation as of July 21, 2026.
+Status reflects repository implementation as of July 22, 2026.
 
 ## Components
 
@@ -124,9 +129,10 @@ and writes final experiment reports during interactive turns.
 The experiment query service is a stateless visibility layer. It combines
 experiment records, linked subagent jobs, and active judge execution into
 `ExperimentSummary` and `ExperimentActivity` views. It has no registry and
-does not mutate owning services. The manager and judge receive this visibility
-through one experiment workflow middleware; manager actions still route to the
-experiment and subagent services.
+does not mutate owning services. Its query middleware exposes the shared
+read-only tool surface to both agents. The manager separately receives
+experiment and subagent mutation middleware; the judge does not. Manager
+actions still route to the experiment and subagent services.
 
 The isolated judge agent evaluates experiment-linked subagent completions. The
 judge inbox durably queues `JobEnd` events FIFO per experiment, limits global

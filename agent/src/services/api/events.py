@@ -1,6 +1,6 @@
 """API service events."""
 
-from ..utilities.eventbus import AssistantEvent
+from ..eventbus import AssistantEvent
 
 
 class Stop(AssistantEvent):

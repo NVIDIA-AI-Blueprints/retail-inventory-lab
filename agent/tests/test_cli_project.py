@@ -12,9 +12,9 @@ from click.testing import CliRunner
 
 from inventory_agent.cli import project as project_cli
 from inventory_agent.cli.runtime import main
-from inventory_agent.experiments.models import Experiment, ExperimentStatus
-from inventory_agent.experiments.service import ExperimentService
-from inventory_agent.utilities.registry import Registry
+from inventory_agent.services.experiments.models import Experiment, ExperimentStatus
+from inventory_agent.services.experiments.service import ExperimentService
+from inventory_agent.services.registry import Registry
 
 
 @pytest.fixture(autouse=True)

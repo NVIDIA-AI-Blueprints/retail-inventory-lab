@@ -7,16 +7,15 @@ from pathlib import Path
 
 import pytest
 
-from inventory_agent.agent import agent, judge
+from inventory_agent.agent import judge
 from inventory_agent.config import ModelConfig
 
 
-def test_build_judge_graph_matches_manager_dependencies_except_api() -> None:
-    """Manager and judge factories accept the same core dependencies."""
-    manager_parameters = list(inspect.signature(agent.build_agent_graph).parameters)
+def test_build_judge_graph_accepts_only_query_visibility() -> None:
+    """The judge graph has no direct dependency on mutation services."""
     judge_parameters = list(inspect.signature(judge.build_judge_graph).parameters)
 
-    assert judge_parameters == [name for name in manager_parameters if name != "api_config"]
+    assert judge_parameters == ["checkpointer", "cwd", "experiment_query_service"]
 
 
 @pytest.mark.parametrize("override", [False, True])
@@ -52,16 +51,20 @@ def test_build_judge_graph_exposes_only_query_service_tools(monkeypatch) -> None
 
     judge.build_judge_graph(
         object(),  # type: ignore[arg-type]
-        subagent_service=object(),  # type: ignore[arg-type]
-        experiment_service=object(),  # type: ignore[arg-type]
         experiment_query_service=object(),  # type: ignore[arg-type]
     )
 
     middleware = captured["middleware"]
-    workflow = next(item for item in middleware if isinstance(item, judge.ExperimentWorkflowMiddleware))
-    assert {tool.name for tool in workflow.tools} == (
-        judge._READ_ONLY_EXPERIMENT_TOOLS | judge._READ_ONLY_SUBAGENT_TOOLS
-    )
+    queries = next(item for item in middleware if isinstance(item, judge.QueryToolsMiddleware))
+    assert {tool.name for tool in queries.tools} == {
+        "list_experiments",
+        "get_experiment",
+        "get_experiment_activity",
+        "list_subagents",
+        "get_subagent_status",
+        "get_subagent_job",
+        "list_subagent_jobs",
+    }
 
 
 def test_build_judge_graph_mounts_full_project_paths(monkeypatch, tmp_path: Path) -> None:

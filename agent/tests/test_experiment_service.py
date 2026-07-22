@@ -8,27 +8,31 @@ from pathlib import Path
 import pytest
 from pydantic import ValidationError
 
-from inventory_agent.experiments import (
+from inventory_agent.services.eventbus import EventBus
+from inventory_agent.services.experiments import (
     Experiment,
     ExperimentKPIs,
     ExperimentNotFoundError,
     ExperimentParentRequiredError,
-    ExperimentQueryService,
     ExperimentService,
     ExperimentStatus,
     InvalidExperimentTransitionError,
     Stop,
 )
-from inventory_agent.experiments.events import ExperimentResultsChanged, ExperimentStatusChanged, ExperimentUpdated
-from inventory_agent.experiments.service import (
+from inventory_agent.services.experiments.events import (
+    ExperimentResultsChanged,
+    ExperimentStatusChanged,
+    ExperimentUpdated,
+)
+from inventory_agent.services.experiments.service import (
     ALLOWED_TRANSITIONS,
     EXPERIMENT_ID_METADATA_KEY,
     EXPERIMENT_JOB_ROLE_METADATA_KEY,
     JUDGE_ACTION_ID_METADATA_KEY,
 )
-from inventory_agent.subagents import SubagentJob
-from inventory_agent.utilities.eventbus import EventBus
-from inventory_agent.utilities.registry import Registry
+from inventory_agent.services.query import ExperimentQueryService
+from inventory_agent.services.registry import Registry
+from inventory_agent.services.subagents import SubagentJob
 
 
 def test_experiment_stop_event_topic() -> None:

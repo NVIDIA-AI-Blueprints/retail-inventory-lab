@@ -11,7 +11,9 @@ import pytest
 
 from eventbus_test_utils import wait_for_callbacks
 from inventory_agent.config import ACPSubagentConfig, AIQSubagentConfig, SubagentsConfig
-from inventory_agent.subagents import (
+from inventory_agent.services.eventbus import AssistantEvent, EventBus
+from inventory_agent.services.registry import Registry
+from inventory_agent.services.subagents import (
     SubagentDisabledError,
     SubagentJob,
     SubagentJobStatus,
@@ -20,10 +22,8 @@ from inventory_agent.subagents import (
     SubagentThreadBusyError,
     SubagentTurnResult,
 )
-from inventory_agent.subagents.backends import SubagentReconciliation, SubagentReconciliationAction
-from inventory_agent.subagents.events import JobEnd, Stop
-from inventory_agent.utilities.eventbus import AssistantEvent, EventBus
-from inventory_agent.utilities.registry import Registry
+from inventory_agent.services.subagents.backends import SubagentReconciliation, SubagentReconciliationAction
+from inventory_agent.services.subagents.events import JobEnd, Stop
 
 
 def test_subagent_stop_event_topic() -> None:
@@ -343,7 +343,7 @@ def test_subagent_service_dispatch_records_success(tmp_path: Path, caplog: pytes
         assert service.list_jobs(alive_only=True) == []
         assert backend.prompts == [("thread-1", "implement the plan")]
 
-    with caplog.at_level(logging.INFO, logger="inventory_agent.subagents"):
+    with caplog.at_level(logging.INFO, logger="inventory_agent.services.subagents"):
         asyncio.run(run_dispatch())
 
     assert "Scheduled subagent job" in caplog.text

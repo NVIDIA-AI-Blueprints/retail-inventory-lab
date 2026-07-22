@@ -15,18 +15,12 @@ from langgraph.graph.state import CompiledStateGraph
 from pydantic import BaseModel, ConfigDict, Field
 
 from .. import config
-from ..experiments import ExperimentQueryService, ExperimentService, ExperimentWorkflowMiddleware
-from ..experiments.models import ExperimentKPIs, ExperimentStatus
-from ..subagents import SubagentService
+from ..services.experiments.models import ExperimentKPIs, ExperimentStatus
+from ..services.query import ExperimentQueryService, QueryToolsMiddleware
 from .backends import ReadOnlyFilesystemBackend
 from .middleware import DateTimeMiddleware, EmptyModelResponseRetryMiddleware, JudgeToolBoundaryMiddleware
 from .model import build_chat_model
 from .prompts import JUDGE_SYSTEM_PROMPT
-
-_READ_ONLY_EXPERIMENT_TOOLS = frozenset({"list_experiments", "get_experiment", "get_experiment_activity"})
-_READ_ONLY_SUBAGENT_TOOLS = frozenset(
-    {"list_subagents", "get_subagent_status", "get_subagent_job", "list_subagent_jobs"}
-)
 
 
 class UpdatePlanAction(BaseModel):
@@ -138,8 +132,6 @@ remains rooted at {str(project_root)!r}."""
 def build_judge_graph(
     checkpointer: AsyncSqliteSaver,
     cwd: str | Path | None = None,
-    subagent_service: SubagentService | None = None,
-    experiment_service: ExperimentService | None = None,
     experiment_query_service: ExperimentQueryService | None = None,
 ) -> JudgeGraph:
     """Build the isolated experiment judge graph."""
@@ -175,18 +167,8 @@ def build_judge_graph(
         ),
         ToolCallLimitMiddleware(run_limit=runtime_config.agent.tool_call_limit),
     ]
-    if experiment_service is not None and subagent_service is not None and experiment_query_service is not None:
-        workflow_middleware = ExperimentWorkflowMiddleware(
-            queries=experiment_query_service,
-            experiments=experiment_service,
-            subagents=subagent_service,
-        )
-        workflow_middleware.tools = [
-            tool
-            for tool in workflow_middleware.tools
-            if tool.name in _READ_ONLY_EXPERIMENT_TOOLS | _READ_ONLY_SUBAGENT_TOOLS
-        ]
-        middleware.append(workflow_middleware)
+    if experiment_query_service is not None:
+        middleware.append(QueryToolsMiddleware(experiment_query_service))
     middleware.append(JudgeToolBoundaryMiddleware())
 
     return create_deep_agent(

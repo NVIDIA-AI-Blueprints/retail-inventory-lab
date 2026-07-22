@@ -65,14 +65,13 @@ delegation to AIQ servers behind that durable service boundary.
 
 - `src/agent/`: manager and judge construction, prompts, memory, and graph
   wiring.
-- `src/inbox.py`: durable judge inbox service and decision application.
-- `src/api/`: API service, HTTP endpoints, event stream, and static Dashboard.
+- `src/services/`: API, experiment, query, and subagent service packages,
+  including the durable judge inbox, shared event-bus lifecycle, registry
+  persistence, middleware, execution, and read models.
 - `src/cli/`: Click command routing, initialization, diagnostics, and live
   status.
 - `src/frontends/`: ACP, TUI, one-shot, and LangGraph entry points.
-- `src/subagents/`: subagent service, registry, middleware, events, models, and
-  backend integrations.
-- `src/utilities/`: shared utility helpers such as the event bus and AIQ client.
+- `src/helpers.py`: small general-purpose helpers shared across components.
 - `src/skills/`: durable assistant skills and skill assets.
 - `tests/`: focused assistant unit tests.
 

@@ -1,17 +1,17 @@
-"""Stateless experiment read-model aggregation."""
+"""Stateless application read-model aggregation."""
 
 from __future__ import annotations
 
 from collections.abc import Callable
 
-from ..subagents import SubagentJob, SubagentService, SubagentStatus
-from .models import ExperimentActivity, ExperimentStatusDetail, ExperimentSummary
-from .service import (
+from ...helpers import file_read_no_fail
+from ..experiments.models import ExperimentStatusDetail
+from ..experiments.service import (
     EXPERIMENT_ID_METADATA_KEY,
     ExperimentService,
-    _experiment_job_role,
-    _read_markdown,
 )
+from ..subagents import SubagentJob, SubagentService, SubagentStatus
+from .models import ExperimentActivity, ExperimentSummary
 
 _RESEARCHER_ROLE = "researcher"
 _DEVELOPER_ROLE = "developer"
@@ -85,13 +85,13 @@ class ExperimentQueryService:
         developer_jobs: list[SubagentJob] = []
         jobs_by_role = {_RESEARCHER_ROLE: researcher_jobs, _DEVELOPER_ROLE: developer_jobs}
         for job in jobs:
-            jobs_by_role[_experiment_job_role(job)].append(job)
+            jobs_by_role[job.experiment_role].append(job)
         return ExperimentActivity(
             experiment=experiment,
             researcher_jobs=researcher_jobs,
             developer_jobs=developer_jobs,
-            plan_markdown=_read_markdown(experiment.plan_md_path),
-            report_markdown=_read_markdown(experiment.report_md_path),
+            plan_markdown=file_read_no_fail(experiment.plan_md_path),
+            report_markdown=file_read_no_fail(experiment.report_md_path),
         )
 
     def list_subagents(self) -> list[dict[str, object]]:
@@ -111,7 +111,9 @@ class ExperimentQueryService:
         resumable = {
             str(subagent["name"]): subagent["resumable"] is True for subagent in self._subagents.list_subagents()
         }
-        return [
-            job.model_dump(mode="json") | {"resumable": resumable.get(job.subagent, False)}
-            for job in self._subagents.list_jobs(alive_only=alive_only)
-        ]
+        jobs: list[dict[str, object]] = []
+        for job in self._subagents.list_jobs(alive_only=alive_only):
+            payload = dict[str, object](job.model_dump(mode="json"))
+            payload["resumable"] = resumable.get(job.subagent, False)
+            jobs.append(payload)
+        return jobs

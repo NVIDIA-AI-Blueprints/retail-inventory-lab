@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from ..utilities.eventbus import AssistantEvent
+from ..eventbus import AssistantEvent
 
 _EVENT_DOMAIN = "experiments"
 

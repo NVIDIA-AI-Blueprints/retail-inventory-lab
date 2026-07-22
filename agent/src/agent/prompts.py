@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from datetime import UTC, datetime
 
-from ..subagents.events import JobEnd
+from ..services.subagents.events import JobEnd
 
 SYSTEM_PROMPT = """You are the Inventory Agent manager.
 

@@ -21,8 +21,8 @@ from acp.schema import (
     ToolCallUpdate,
 )
 
-from ... import config as assistant_config
-from ...config import ACPBackendConfig
+from .... import config as assistant_config
+from ....config import ACPBackendConfig
 from ..models import SubagentJob, SubagentJobStatus
 from .acp_process import spawn_isolated_agent_process
 from .protocol import (

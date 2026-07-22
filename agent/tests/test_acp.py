@@ -12,8 +12,8 @@ import pytest
 from acp.schema import AgentCapabilities, InitializeResponse
 
 from inventory_agent.frontends import acp
-from inventory_agent.subagents.events import JobEnd, JobScheduled, JobStart, JobStop
-from inventory_agent.subagents.models import SubagentJob, SubagentJobStatus
+from inventory_agent.services.subagents.events import JobEnd, JobScheduled, JobStart, JobStop
+from inventory_agent.services.subagents.models import SubagentJob, SubagentJobStatus
 
 
 @dataclass(frozen=True)

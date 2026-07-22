@@ -13,12 +13,13 @@ from starlette.requests import Request
 from starlette.responses import StreamingResponse
 
 from eventbus_test_utils import wait_for_callbacks
-from inventory_agent.api.events import Stop
-from inventory_agent.api.service import APIService, _EmbeddedUvicornServer
 from inventory_agent.config import APIConfig
-from inventory_agent.experiments import ExperimentKPIs, ExperimentQueryService, ExperimentStatus
-from inventory_agent.experiments.service import ExperimentService
-from inventory_agent.utilities.eventbus import AssistantEvent, EventBus
+from inventory_agent.services.api.events import Stop
+from inventory_agent.services.api.service import APIService, _EmbeddedUvicornServer
+from inventory_agent.services.eventbus import AssistantEvent, EventBus
+from inventory_agent.services.experiments import ExperimentKPIs, ExperimentStatus
+from inventory_agent.services.experiments.service import ExperimentService
+from inventory_agent.services.query import ExperimentQueryService
 
 
 class _FakeSubagentService:
@@ -169,7 +170,7 @@ def test_api_serves_dashboard_experiment_queries_and_checks(tmp_path: Path, monk
 def test_api_lifecycle_controls_readiness_and_server(tmp_path: Path, monkeypatch) -> None:
     """Starting and closing the service controls Uvicorn and readiness."""
     service, event_bus = _api_service(tmp_path, monkeypatch)
-    monkeypatch.setattr("inventory_agent.api.service._EmbeddedUvicornServer", _FakeServer)
+    monkeypatch.setattr("inventory_agent.services.api.service._EmbeddedUvicornServer", _FakeServer)
 
     async def run() -> None:
         await service.start()
@@ -196,7 +197,7 @@ def test_embedded_uvicorn_does_not_capture_process_signals(monkeypatch) -> None:
         raise AssertionError("Uvicorn signal capture must remain disabled")
 
     monkeypatch.setattr("uvicorn.Server.capture_signals", fail_capture_signals)
-    server = _EmbeddedUvicornServer(uvicorn.Config("inventory_agent.api.service:APIService"))
+    server = _EmbeddedUvicornServer(uvicorn.Config("inventory_agent.services.api.service:APIService"))
 
     with server.capture_signals():
         pass

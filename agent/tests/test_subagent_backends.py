@@ -8,15 +8,15 @@ from types import SimpleNamespace
 import pytest
 from acp.exceptions import RequestError
 
-import inventory_agent.subagents.backends.acp as acp_backend_module
-import inventory_agent.subagents.backends.acp_process as acp_process_module
+import inventory_agent.services.subagents.backends.acp as acp_backend_module
+import inventory_agent.services.subagents.backends.acp_process as acp_process_module
 from inventory_agent.config import (
     ACPSubagentConfig,
     AIQSubagentConfig,
     ClaudeCodeSubagentConfig,
     CodexSubagentConfig,
 )
-from inventory_agent.subagents import (
+from inventory_agent.services.subagents import (
     ACPSubagentBackend,
     AIQSubagentBackend,
     SubagentJob,

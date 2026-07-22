@@ -4,10 +4,12 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from inventory_agent.experiments import Experiment, ExperimentQueryService, ExperimentService
-from inventory_agent.experiments.service import EXPERIMENT_ID_METADATA_KEY, EXPERIMENT_JOB_ROLE_METADATA_KEY
-from inventory_agent.subagents import SubagentJob, SubagentJobStatus
-from inventory_agent.utilities.registry import Registry
+from inventory_agent.services.experiments import Experiment, ExperimentService
+from inventory_agent.services.experiments.service import EXPERIMENT_ID_METADATA_KEY
+from inventory_agent.services.query import ExperimentQueryService
+from inventory_agent.services.registry import Registry
+from inventory_agent.services.subagents import SubagentJob, SubagentJobStatus
+from inventory_agent.services.subagents.models import EXPERIMENT_JOB_ROLE_METADATA_KEY
 
 
 class _SubagentQueries:
@@ -67,3 +69,4 @@ def test_experiment_queries_combine_subagent_and_judge_activity(tmp_path: Path) 
     assert summary.is_judging is True
     assert activity.experiment == summary
     assert activity.developer_jobs == [job]
+    assert job.experiment_role == "developer"

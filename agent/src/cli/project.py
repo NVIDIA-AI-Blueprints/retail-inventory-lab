@@ -13,8 +13,8 @@ from rich import box
 from rich.console import Console, Group
 from rich.table import Table
 
-from ..experiments.models import Experiment, ExperimentStatusDetail
-from ..experiments.service import ExperimentService
+from ..services.experiments.models import Experiment, ExperimentStatusDetail
+from ..services.experiments.service import ExperimentService
 
 _INITIAL_COMMIT_MESSAGE = "Initialize Inventory Agent project"
 _KEEP_DIRECTORIES = (

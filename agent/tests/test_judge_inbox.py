@@ -8,12 +8,12 @@ from pathlib import Path
 from typing import cast
 
 from eventbus_test_utils import wait_for_callbacks
-from inventory_agent import inbox
 from inventory_agent.agent.judge import JudgeDecision, SetStatusAction
-from inventory_agent.experiments.models import ExperimentStatus
-from inventory_agent.inbox import JudgeActivity, JudgeInboxItem, JudgeInboxService
-from inventory_agent.subagents.events import JobEnd
-from inventory_agent.utilities.eventbus import EventBus
+from inventory_agent.services.eventbus import EventBus
+from inventory_agent.services.experiments.models import ExperimentStatus
+from inventory_agent.services.inbox import JudgeActivity, JudgeInboxItem, JudgeInboxService
+from inventory_agent.services.inbox import service as inbox
+from inventory_agent.services.subagents.events import JobEnd
 
 
 class _FakeExperiments:

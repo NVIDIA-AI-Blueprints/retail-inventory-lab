@@ -13,9 +13,11 @@ from langchain_core.language_models.fake_chat_models import FakeChatModel
 
 from inventory_agent.agent import agent
 from inventory_agent.agent.middleware import DateTimeMiddleware, EmptyModelResponseRetryMiddleware
-from inventory_agent.api import APIMiddleware
 from inventory_agent.config import CONFIG_FILE, APIConfig, ModelConfig
-from inventory_agent.experiments import ExperimentWorkflowMiddleware
+from inventory_agent.services.api import APIMiddleware
+from inventory_agent.services.experiments.middleware import ExperimentToolsMiddleware
+from inventory_agent.services.query import QueryToolsMiddleware
+from inventory_agent.services.subagents.middleware import SubagentToolsMiddleware
 
 
 def test_build_chat_model_uses_configured_temperature() -> None:
@@ -202,8 +204,8 @@ def test_build_agent_graph_requires_complete_workflow_services(monkeypatch: pyte
     assert captured["system_prompt"] == agent.SYSTEM_PROMPT
 
 
-def test_build_agent_graph_consolidates_workflow_middleware(monkeypatch: pytest.MonkeyPatch) -> None:
-    """Manager visibility and actions share one registered middleware."""
+def test_build_agent_graph_registers_service_middleware(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Manager receives separate experiment and subagent middleware."""
     captured: dict[str, object] = {}
     monkeypatch.setattr(agent, "_build_model", FakeChatModel)
     monkeypatch.setattr(agent, "_build_backend", lambda _: object())
@@ -216,8 +218,10 @@ def test_build_agent_graph_consolidates_workflow_middleware(monkeypatch: pytest.
         experiment_query_service=object(),  # type: ignore[arg-type]
     )
 
-    workflow = [item for item in captured["middleware"] if isinstance(item, ExperimentWorkflowMiddleware)]
-    assert len(workflow) == 1
+    middleware = captured["middleware"]
+    assert sum(isinstance(item, QueryToolsMiddleware) for item in middleware) == 1
+    assert sum(isinstance(item, ExperimentToolsMiddleware) for item in middleware) == 1
+    assert sum(isinstance(item, SubagentToolsMiddleware) for item in middleware) == 1
 
 
 def test_build_agent_graph_wires_api_middleware(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:

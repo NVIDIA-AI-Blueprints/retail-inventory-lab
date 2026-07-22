@@ -10,7 +10,7 @@ from langchain.agents.middleware import AgentMiddleware, ModelRequest, ModelResp
 from langchain_core.messages import AIMessage
 from langchain_core.tools import BaseTool
 
-from ..utilities.middleware import append_system_text
+from ..helpers import append_system_text
 
 EMPTY_MODEL_RESULT = "[model returned empty result]"
 _JUDGE_PROHIBITED_TOOLS = frozenset({"execute", "task"})

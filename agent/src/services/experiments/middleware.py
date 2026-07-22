@@ -10,10 +10,9 @@ from langchain.tools import ToolRuntime
 from langchain_core.tools import BaseTool, tool
 from pydantic import BaseModel, Field
 
+from ...helpers import append_system_text, tool_response_json
 from ..subagents import SubagentDisabledError, SubagentJob, SubagentThreadBusyError, assistant_launch_metadata
-from ..utilities.middleware import append_system_text, tool_response_json
 from .models import ExperimentKPIs, ExperimentStatus
-from .query import ExperimentQueryService
 from .service import (
     ALLOWED_TRANSITIONS,
     ExperimentNotFoundError,
@@ -91,12 +90,12 @@ class ContinueExperimentJobArgs(ExperimentIdArgs):
     prompt: str = Field(description="Follow-up instructions for continuing the work.")
 
 
-class _ExperimentToolsMiddleware(AgentMiddleware):
-    """Provide experiment tools and context to the unified workflow layer."""
+class ExperimentToolsMiddleware(AgentMiddleware):
+    """Provide experiment tools and lifecycle context."""
 
-    def __init__(self, service: ExperimentService, queries: ExperimentQueryService) -> None:
+    def __init__(self, service: ExperimentService) -> None:
         self._service = service
-        self.tools = _build_experiment_tools(service, queries)
+        self.tools = _build_experiment_tools(service)
 
     async def awrap_model_call(
         self,
@@ -110,33 +109,8 @@ class _ExperimentToolsMiddleware(AgentMiddleware):
 
 def _build_experiment_tools(
     service: ExperimentService,
-    queries: ExperimentQueryService,
 ) -> list[BaseTool]:
     """Build agent tools backed by the experiment service."""
-
-    @tool("list_experiments")
-    async def list_experiments() -> str:
-        """List all tracked experiments."""
-        experiments = queries.list_experiments()
-        return tool_response_json([experiment.model_dump(mode="json") for experiment in experiments])
-
-    @tool("get_experiment")
-    async def get_experiment(experiment_id: str) -> str:
-        """Return one tracked experiment by id."""
-        try:
-            experiment = queries.get_experiment(experiment_id)
-        except ExperimentNotFoundError as exc:
-            return _not_found_response(exc.experiment_id)
-        return tool_response_json(experiment.model_dump(mode="json"))
-
-    @tool("get_experiment_activity", args_schema=ExperimentIdArgs)
-    async def get_experiment_activity(experiment_id: str) -> str:
-        """Return an experiment with all linked researcher and developer jobs."""
-        try:
-            activity = queries.get_experiment_activity(experiment_id)
-        except ExperimentNotFoundError as exc:
-            return _not_found_response(exc.experiment_id)
-        return tool_response_json(activity.model_dump(mode="json"))
 
     @tool("create_experiment", args_schema=CreateExperimentArgs)
     async def create_experiment(
@@ -273,9 +247,6 @@ def _build_experiment_tools(
         return _dispatch_response(service, experiment_id, job, "Continuation")
 
     return [
-        list_experiments,
-        get_experiment,
-        get_experiment_activity,
         create_experiment,
         update_experiment,
         set_experiment_status,

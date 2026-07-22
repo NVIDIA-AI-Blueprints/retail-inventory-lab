@@ -15,10 +15,10 @@ from fastapi.responses import FileResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
-from ..config import APIConfig
-from ..experiments.models import ExperimentActivity, ExperimentStatusDetail, ExperimentSummary
-from ..experiments.query import ExperimentQueryService
-from ..utilities.eventbus import AssistantEvent, AssistantService, EventBus
+from ...config import APIConfig
+from ..eventbus import AssistantEvent, AssistantService, EventBus
+from ..experiments.models import ExperimentStatusDetail
+from ..query import ExperimentActivity, ExperimentQueryService, ExperimentSummary
 
 _SSE_HEARTBEAT_SECONDS = 15.0
 _STATIC_DIR = Path(__file__).with_name("static")

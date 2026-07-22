@@ -9,8 +9,9 @@ from pathlib import Path
 from typing import Literal
 from uuid import uuid4
 
-from ...config import AIQSubagentConfig
-from ...utilities.aiq_client import (
+from ....config import AIQSubagentConfig
+from ..models import SubagentJob, SubagentJobStatus
+from .aiq_client import (
     FAILED_JOB_STATES,
     HTTP_TIMEOUT_SECONDS,
     SUCCESS_JOB_STATES,
@@ -21,7 +22,6 @@ from ...utilities.aiq_client import (
     request_json_sync,
     validate_base_url,
 )
-from ..models import SubagentJob, SubagentJobStatus
 from .protocol import (
     SubagentOperationNotSupported,
     SubagentReconciliation,

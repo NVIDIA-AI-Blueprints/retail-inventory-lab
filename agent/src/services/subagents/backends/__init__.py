@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from ...config import AIQSubagentConfig, SubagentConfig
+from ....config import AIQSubagentConfig, SubagentConfig
 from .acp import ACPSubagentBackend
 from .aiq import AIQSubagentBackend
 from .protocol import (

@@ -18,7 +18,6 @@ from langgraph.checkpoint.sqlite.aio import AsyncSqliteSaver
 from langgraph.graph.state import CompiledStateGraph
 
 from .. import config
-from ..api import APIMiddleware
 from ..config import (
     AGENT_ROOT,
     AGENT_ROOT_ENV_VAR,
@@ -28,8 +27,12 @@ from ..config import (
     SKILLS,
     APIConfig,
 )
-from ..experiments import ExperimentQueryService, ExperimentService, ExperimentWorkflowMiddleware
-from ..subagents import SubagentService
+from ..services.api import APIMiddleware
+from ..services.experiments import ExperimentService
+from ..services.experiments.middleware import ExperimentToolsMiddleware
+from ..services.query import ExperimentQueryService, QueryToolsMiddleware
+from ..services.subagents import SubagentService
+from ..services.subagents.middleware import SubagentToolsMiddleware
 from .middleware import DateTimeMiddleware, EmptyModelResponseRetryMiddleware
 from .model import build_chat_model
 from .prompts import SYSTEM_PROMPT
@@ -117,12 +120,12 @@ def build_agent_graph(
         ),
     ]
     if experiment_service is not None and subagent_service is not None and experiment_query_service is not None:
-        middleware.append(
-            ExperimentWorkflowMiddleware(
-                queries=experiment_query_service,
-                experiments=experiment_service,
-                subagents=subagent_service,
-            )
+        middleware.extend(
+            [
+                QueryToolsMiddleware(experiment_query_service),
+                SubagentToolsMiddleware(subagent_service),
+                ExperimentToolsMiddleware(experiment_service),
+            ]
         )
     if api_config is not None:
         middleware.append(APIMiddleware(api_config))

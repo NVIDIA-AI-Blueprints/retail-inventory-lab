@@ -8,7 +8,7 @@ from pathlib import Path
 import pytest
 
 from inventory_agent import core
-from inventory_agent.utilities.eventbus import AssistantEvent, EventBus
+from inventory_agent.services.eventbus import AssistantEvent, EventBus
 
 
 class _FakeService:
@@ -89,14 +89,10 @@ def test_application_bootstrap_constructs_separate_manager_and_judge_state(monke
         checkpointer: object,
         *,
         cwd: Path,
-        subagent_service: object,
-        experiment_service: object,
         experiment_query_service: object,
     ) -> object:
         captured["judge_graph_checkpointer"] = checkpointer
         captured["judge_graph_cwd"] = cwd
-        captured["judge_graph_subagents"] = subagent_service
-        captured["judge_graph_experiments"] = experiment_service
         captured["judge_graph_queries"] = experiment_query_service
         return judge_graph
 
@@ -117,8 +113,6 @@ def test_application_bootstrap_constructs_separate_manager_and_judge_state(monke
     assert captured["graph"] is judge_graph
     assert captured["judge_graph_checkpointer"] is application.judge_checkpointer
     assert captured["judge_graph_cwd"] == core.config.REPO_ROOT
-    assert captured["judge_graph_subagents"] is services["subagents"]
-    assert captured["judge_graph_experiments"] is services["experiments"]
     assert captured["judge_graph_queries"] is application.experiment_query_service
     assert captured["api_queries"] is application.experiment_query_service
     assert all(not service.started for service in services.values())

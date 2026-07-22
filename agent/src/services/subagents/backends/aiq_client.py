@@ -6,7 +6,7 @@ import json
 import re
 from urllib import parse, request
 
-from ..subagents.models import SubagentJobStatus
+from ..models import SubagentJobStatus
 
 HTTP_TIMEOUT_SECONDS = 120
 SUCCESS_JOB_STATES = frozenset({"completed", "success"})

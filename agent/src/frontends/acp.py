@@ -40,8 +40,8 @@ from langsmith import tracing_context
 from .. import package_version
 from ..agent import AgentGraph, CheckpointMessage, CheckpointSession
 from ..agent.prompts import INTERRUPTED_JOBS_PROMPT_TEMPLATE
-from ..subagents.middleware import assistant_thread_context
-from ..subagents.models import SubagentJob
+from ..services.subagents.middleware import assistant_thread_context
+from ..services.subagents.models import SubagentJob
 
 if TYPE_CHECKING:
     from acp import Client
