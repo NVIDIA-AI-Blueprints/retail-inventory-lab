@@ -15,8 +15,12 @@ from acp.exceptions import RequestError
 from acp.schema import (
     AgentMessageChunk,
     AgentThoughtChunk,
+    AllowedOutcome,
     ClientCapabilities,
+    DeniedOutcome,
     Implementation,
+    PermissionOption,
+    RequestPermissionResponse,
     TextContentBlock,
     ToolCallUpdate,
 )
@@ -43,7 +47,8 @@ _LOGGER = logging.getLogger(__name__)
 class _ACPBackendClient:
     """Client callbacks used by command-launched ACP subagents."""
 
-    def __init__(self) -> None:
+    def __init__(self, permission_policy: Literal["allow_once", "deny"]) -> None:
+        self._permission_policy = permission_policy
         self._session_output: dict[str, list[str]] = {}
         self._session_activity: dict[str, list[str]] = {}
 
@@ -63,6 +68,29 @@ class _ACPBackendClient:
             label = update.title or update.tool_call_id
             status = update.status or "unknown"
             self._session_activity.setdefault(session_id, []).append(f"{label}: {status}")
+
+    async def request_permission(
+        self,
+        session_id: str,
+        tool_call: ToolCallUpdate,
+        options: list[PermissionOption],
+        **kwargs: object,
+    ) -> RequestPermissionResponse:
+        """Apply the configured headless ACP permission policy."""
+        del kwargs
+        selected = next(
+            (option for option in options if self._permission_policy == "allow_once" and option.kind == "allow_once"),
+            None,
+        )
+        label = tool_call.title or tool_call.tool_call_id
+        if selected is not None:
+            self._session_activity.setdefault(session_id, []).append(f"{label}: permission allowed once")
+            return RequestPermissionResponse(
+                outcome=AllowedOutcome(outcome="selected", option_id=selected.option_id)
+            )
+
+        self._session_activity.setdefault(session_id, []).append(f"{label}: permission denied")
+        return RequestPermissionResponse(outcome=DeniedOutcome(outcome="cancelled"))
 
     def clear_output(self, session_id: str) -> None:
         """Clear captured output for one session."""
@@ -84,7 +112,7 @@ class ACPSubagentBackend:
     name: str
     config: ACPBackendConfig
     description: str
-    _client: _ACPBackendClient = field(default_factory=_ACPBackendClient)
+    _client: _ACPBackendClient = field(init=False)
     _process_context: AbstractAsyncContextManager[tuple[ClientSideConnection, object]] | None = None
     _conn: ClientSideConnection | None = None
     _stderr_task: asyncio.Task[None] | None = None
@@ -93,6 +121,10 @@ class ACPSubagentBackend:
     _known_threads: set[str] = field(default_factory=set)
     _results: dict[str, SubagentTurnResult] = field(default_factory=dict)
     _workspace_root: Path = field(default_factory=Path.cwd)
+
+    def __post_init__(self) -> None:
+        """Build client callbacks from the validated backend policy."""
+        self._client = _ACPBackendClient(self.config.permission_policy)
 
     @property
     def type(self) -> Literal["acp"]:

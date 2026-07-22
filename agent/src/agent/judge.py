@@ -87,13 +87,23 @@ class WaitAction(BaseModel):
     reason: str = Field(min_length=1)
 
 
+class BlockAction(BaseModel):
+    """Pause experiment progression until a human resolves the problem."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    action: Literal["block"]
+    message: str = Field(min_length=1)
+
+
 JudgeAction: TypeAlias = Annotated[
     UpdatePlanAction
     | DispatchResearchAction
     | DispatchDevelopmentAction
     | SetStatusAction
     | FinalizeAction
-    | WaitAction,
+    | WaitAction
+    | BlockAction,
     Field(discriminator="action"),
 ]
 

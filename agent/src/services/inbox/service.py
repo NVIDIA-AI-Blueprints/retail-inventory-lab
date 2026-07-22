@@ -11,6 +11,7 @@ from typing import Any, cast
 from langsmith import tracing_context
 
 from ...agent.judge import (
+    BlockAction,
     DispatchDevelopmentAction,
     DispatchResearchAction,
     FinalizeAction,
@@ -26,7 +27,8 @@ from ..eventbus import AssistantEvent, AssistantService, EventBus
 from ..experiments import ExperimentService
 from ..registry import Registry
 from ..subagents.events import ASSISTANT_WORKSPACE_ROOT_METADATA_KEY, JobEnd
-from .models import JudgeInboxItem
+from .events import JudgeApplyBlocked, JudgeApplyResumed
+from .models import JudgeBlock, JudgeBlockKind, JudgeInboxItem
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -129,6 +131,37 @@ class JudgeInboxService(AssistantService):
         """Return whether the experiment has an active inbox consumer."""
         return experiment_id in self._experiment_tasks
 
+    def list_blocked(self, experiment_id: str | None = None) -> list[JudgeInboxItem]:
+        """Return blocked inbox items in FIFO order."""
+        return [item for item in self.list_pending(experiment_id) if item.block is not None]
+
+    def is_blocked(self, experiment_id: str) -> bool:
+        """Return whether an experiment has a blocked judge action."""
+        return bool(self.list_blocked(experiment_id))
+
+    def resume(self, event_id: str) -> JudgeInboxItem:
+        """Clear one block and resume its experiment queue."""
+        item = self._registry.get(event_id)
+        if item is None:
+            raise KeyError(f"Judge inbox item {event_id!r} does not exist.")
+        if item.block is None:
+            raise ValueError(f"Judge inbox item {event_id!r} is not blocked.")
+
+        # A judge-requested pause needs a fresh decision after the human fixes the dependency.
+        if item.block.kind == "judge_requested":
+            item.decision = None
+            item.applied_action_count = 0
+
+        # Error recovery retains durable progress and retries the interrupted boundary.
+        item.block = None
+        self._registry.save(item)
+        if self._event_bus is not None:
+            JudgeApplyResumed({"event_id": item.event_id, "experiment_id": item.experiment_id}).publish(
+                self._event_bus
+            )
+        self._schedule_experiment(item.experiment_id)
+        return item
+
     def _schedule_experiment(self, experiment_id: str) -> None:
         """Start one FIFO consumer for an experiment when it is idle."""
         if self._stopping or experiment_id in self._experiment_tasks:
@@ -141,15 +174,58 @@ class JudgeInboxService(AssistantService):
         """Judge and apply pending events serially for one experiment."""
         while pending := self.list_pending(experiment_id):
             item = pending[0]
+            if item.block is not None:
+                return
             if item.decision is None:
-                async with self._judge_slots:
-                    decision = await self._run_judge(item)
-                if decision.completion_run_id != item.event_id or decision.experiment_id != item.experiment_id:
-                    raise ValueError("Judge decision does not match its inbox event.")
+                try:
+                    async with self._judge_slots:
+                        decision = await self._run_judge(item)
+                    if decision.completion_run_id != item.event_id or decision.experiment_id != item.experiment_id:
+                        raise ValueError("Judge decision does not match its inbox event.")
+                except asyncio.CancelledError:
+                    raise
+                except Exception as error:
+                    self._block_item(
+                        item,
+                        kind="judge_error",
+                        message=str(error) or type(error).__name__,
+                        error_type=type(error).__name__,
+                    )
+                    _LOGGER.error(
+                        "Judge execution blocked experiment %s.",
+                        experiment_id,
+                        exc_info=(type(error), error, error.__traceback__),
+                    )
+                    return
                 item.decision = decision
                 self._registry.save(item)
 
-            await self._apply_remaining_actions(item)
+            try:
+                await self._apply_remaining_actions(item)
+            except asyncio.CancelledError:
+                raise
+            except Exception as error:
+                if item.decision is None:
+                    raise RuntimeError("Judge decision disappeared while applying actions.") from error
+                action_index = item.applied_action_count
+                action = item.decision.actions[action_index]
+                self._block_item(
+                    item,
+                    kind="apply_error",
+                    message=str(error) or type(error).__name__,
+                    action_index=action_index,
+                    action=action.model_dump(mode="json"),
+                    error_type=type(error).__name__,
+                )
+                _LOGGER.error(
+                    "Judge action %s blocked experiment %s.",
+                    action_index,
+                    experiment_id,
+                    exc_info=(type(error), error, error.__traceback__),
+                )
+                return
+            if item.block is not None:
+                return
             item.consumed_at = utc_now()
             self._registry.save(item)
 
@@ -214,11 +290,50 @@ class JudgeInboxService(AssistantService):
                     report_markdown=action.report_markdown,
                     kpis=action.kpis,
                 )
+            elif isinstance(action, BlockAction):
+                item.applied_action_count = index + 1
+                self._block_item(
+                    item,
+                    kind="judge_requested",
+                    message=action.message,
+                    action_index=index,
+                    action=action.model_dump(mode="json"),
+                )
+                return
             elif not isinstance(action, WaitAction):
                 raise TypeError(f"Unsupported judge action: {type(action).__name__}")
 
             item.applied_action_count = index + 1
             self._registry.save(item)
+
+    def _block_item(
+        self,
+        item: JudgeInboxItem,
+        *,
+        kind: JudgeBlockKind,
+        message: str,
+        action_index: int | None = None,
+        action: dict[str, object] | None = None,
+        error_type: str | None = None,
+    ) -> None:
+        """Persist one manual-recovery boundary and notify API consumers."""
+        item.block = JudgeBlock(
+            kind=kind,
+            message=message,
+            action_index=action_index,
+            action=action,
+            error_type=error_type,
+        )
+        self._registry.save(item)
+        if self._event_bus is not None:
+            JudgeApplyBlocked(
+                {
+                    "event_id": item.event_id,
+                    "experiment_id": item.experiment_id,
+                    "kind": kind,
+                    "message": message,
+                }
+            ).publish(self._event_bus)
 
     def _handle_experiment_done(self, experiment_id: str, task: asyncio.Task[None]) -> None:
         """Release experiment ownership, report failures, and close enqueue races."""
@@ -233,5 +348,6 @@ class JudgeInboxService(AssistantService):
                 exc_info=(type(error), error, error.__traceback__),
             )
             return
-        if self.list_pending(experiment_id):
+        pending = self.list_pending(experiment_id)
+        if pending and pending[0].block is None:
             self._schedule_experiment(experiment_id)

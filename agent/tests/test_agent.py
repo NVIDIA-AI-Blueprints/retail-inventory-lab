@@ -16,6 +16,7 @@ from inventory_agent.agent.middleware import DateTimeMiddleware, EmptyModelRespo
 from inventory_agent.config import CONFIG_FILE, APIConfig, ModelConfig
 from inventory_agent.services.api import APIMiddleware
 from inventory_agent.services.experiments.middleware import ExperimentToolsMiddleware
+from inventory_agent.services.inbox.middleware import JudgeInboxToolsMiddleware
 from inventory_agent.services.subagents.middleware import SubagentToolsMiddleware
 
 
@@ -214,11 +215,18 @@ def test_build_agent_graph_registers_service_middleware(monkeypatch: pytest.Monk
         object(),  # type: ignore[arg-type]
         subagent_service=object(),  # type: ignore[arg-type]
         experiment_service=object(),  # type: ignore[arg-type]
+        judge_inbox_service=object(),  # type: ignore[arg-type]
     )
 
     middleware = captured["middleware"]
     assert sum(isinstance(item, ExperimentToolsMiddleware) for item in middleware) == 1
     assert sum(isinstance(item, SubagentToolsMiddleware) for item in middleware) == 1
+    assert sum(isinstance(item, JudgeInboxToolsMiddleware) for item in middleware) == 1
+    judge_inbox_middleware = next(item for item in middleware if isinstance(item, JudgeInboxToolsMiddleware))
+    assert {tool.name for tool in judge_inbox_middleware.tools} == {
+        "list_blocked_judge_items",
+        "resume_judge_item",
+    }
 
 
 def test_build_agent_graph_wires_api_middleware(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:

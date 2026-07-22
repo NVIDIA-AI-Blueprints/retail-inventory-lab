@@ -18,6 +18,7 @@ class ExperimentSummary(Experiment):
 
     is_running: bool = False
     is_judging: bool = False
+    is_blocked: bool = False
 
 
 class ExperimentActivity(BaseModel):
@@ -26,6 +27,7 @@ class ExperimentActivity(BaseModel):
     experiment: ExperimentSummary
     researcher_jobs: list[SubagentJob]
     developer_jobs: list[SubagentJob]
+    blocked_judge_items: list[JudgeInboxItem]
     plan_markdown: str | None = None
     report_markdown: str | None = None
 

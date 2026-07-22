@@ -144,6 +144,7 @@ class Application:
             cwd=str(workspace_cwd),
             subagent_service=self.subagent_service,
             experiment_service=self.experiment_service,
+            judge_inbox_service=self.judge_inbox_service,
             api_config=config.get_config().api,
         )
 

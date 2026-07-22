@@ -170,6 +170,10 @@ class ACPBaseSubagentConfig(SubagentConfigBase):
         min_length=1,
         description="ACP session configuration option ID used to select the model.",
     )
+    permission_policy: Literal["allow_once", "deny"] = Field(
+        default="allow_once",
+        description="Headless response to ACP permission requests from the subagent.",
+    )
 
 
 class OpinionatedSubagentConfigMixin:

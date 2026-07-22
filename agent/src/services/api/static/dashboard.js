@@ -35,6 +35,8 @@ const REFRESH_EVENTS = [
   "experiments.updated",
   "experiments.status-changed",
   "experiments.results-changed",
+  "experiments.judge-blocked",
+  "experiments.judge-resumed",
   "subagents.job-scheduled",
   "subagents.job-start",
   "subagents.job-end",
@@ -74,6 +76,7 @@ let themeOverride = null;
 const refreshButton = document.querySelector("#refresh");
 const refreshStatus = document.querySelector("#refresh-status");
 const themeToggle = document.querySelector("#theme-toggle");
+const toastRegion = document.querySelector("#toast-region");
 const viewDescription = document.querySelector("#view-description");
 const viewTitle = document.querySelector("#view-title");
 
@@ -149,14 +152,16 @@ function metricMarkup(experiment) {
   return `<div class="mt-3 flex flex-wrap gap-x-3 gap-y-1 border-t border-slate-100 pt-3 text-xs text-slate-500 dark:border-white/10 dark:text-slate-400">${metrics.join("")}</div>`;
 }
 
+function experimentActivity(experiment) {
+  if (experiment.is_blocked) return { className: "activity-led--blocked", label: "Judge action blocked" };
+  if (experiment.is_running) return { className: "activity-led--active", label: "Active subagent" };
+  if (experiment.is_judging) return { className: "activity-led--judging", label: "Judge evaluating" };
+  return { className: "", label: "No active work" };
+}
+
 function renderExperimentCard(experiment, status) {
-  const isActive = experiment.is_running || experiment.is_judging;
-  const activityLabel = experiment.is_judging
-    ? "Judge evaluating"
-    : experiment.is_running
-      ? "Active subagent"
-      : "No active work";
-  const activityLed = `<span class="activity-led ${isActive ? "activity-led--active" : ""}" role="img" aria-label="${activityLabel}" title="${activityLabel}"></span>`;
+  const activity = experimentActivity(experiment);
+  const activityLed = `<span class="activity-led ${activity.className}" role="img" aria-label="${activity.label}" title="${activity.label}"></span>`;
   return `
     <button
       type="button"
@@ -377,13 +382,8 @@ function renderFamilyTree() {
   lineageSummary.textContent = `${state.experiments.length} experiment${state.experiments.length === 1 ? "" : "s"} · ${rootCount} root${rootCount === 1 ? "" : "s"} · Drag to pan · Scroll to zoom`;
   const cards = state.experiments.map((experiment) => {
     const status = state.statuses.find((item) => item.status === experiment.status);
-    const isActive = experiment.is_running || experiment.is_judging;
-    const activityLabel = experiment.is_judging
-      ? "Judge evaluating"
-      : experiment.is_running
-        ? "Active subagent"
-        : "No active work";
-    const activityLed = `<span class="activity-led ${isActive ? "activity-led--active" : ""}" role="img" aria-label="${activityLabel}" title="${activityLabel}"></span>`;
+    const activity = experimentActivity(experiment);
+    const activityLed = `<span class="activity-led ${activity.className}" role="img" aria-label="${activity.label}" title="${activity.label}"></span>`;
     return `
       <article
         class="lineage-card"
@@ -608,9 +608,17 @@ function renderCostEvolution(hierarchy) {
     .attr("aria-label", (node) => `${node.data.name}, generation ${node.depth - 1}, mean total cost ${formatNumber(node.data.kpis.mean_total_cost)}`)
     .attr("transform", (node) => `translate(${xScale(node.depth - 1)},${yScale(node.data.kpis.mean_total_cost)})`);
 
-  points.filter((node) => node.data.is_running || node.data.is_judging)
+  points.filter((node) => node.data.is_running && !node.data.is_blocked)
     .append("circle")
     .attr("class", "running-halo")
+    .attr("r", 15);
+  points.filter((node) => node.data.is_judging && !node.data.is_running && !node.data.is_blocked)
+    .append("circle")
+    .attr("class", "judging-halo")
+    .attr("r", 15);
+  points.filter((node) => node.data.is_blocked)
+    .append("circle")
+    .attr("class", "blocked-halo")
     .attr("r", 15);
   points.append("circle")
     .attr("class", "point-core")
@@ -726,9 +734,45 @@ function renderJobs(title, jobs) {
 
 function judgeState(judge) {
   if (!judge) return { label: "Not queued", tone: TONE_CLASSES.neutral };
+  if (judge.block) return { label: "Blocked", tone: TONE_CLASSES.danger };
   if (!judge.decision) return { label: "Queued", tone: TONE_CLASSES.info };
   if (judge.consumed_at) return { label: "Applied", tone: TONE_CLASSES.success };
   return { label: "Decision pending application", tone: TONE_CLASSES.warning };
+}
+
+function renderBlockedJudgeItems(items) {
+  if (!items.length) return "";
+  const kindLabels = {
+    judge_requested: "Judge requested human attention",
+    judge_error: "Judge execution failed",
+    apply_error: "Judge decision could not be applied",
+  };
+  return `
+    <section class="mt-5 rounded-xl border border-red-200 bg-red-50 p-4 dark:border-red-500/25 dark:bg-red-500/10">
+      <div class="flex items-start gap-3">
+        <span class="mt-1 h-3 w-3 shrink-0 rounded-full bg-red-500 shadow-[0_0_7px_rgb(239_68_68/0.55)]" aria-hidden="true"></span>
+        <div>
+          <h2 class="font-semibold text-red-800 dark:text-red-300">Experiment blocked</h2>
+          <p class="mt-1 text-sm text-red-700 dark:text-red-300/80">Progress is paused until this issue is resolved and the manager resumes the judge item.</p>
+        </div>
+      </div>
+      <div class="mt-4 space-y-3">${items.map((item) => {
+        const block = item.block;
+        const subagent = item.payload?.subagent ?? "subagent";
+        return `
+          <article class="rounded-lg border border-red-200 bg-white p-3 dark:border-red-500/20 dark:bg-[#1e1e1e]">
+            <p class="text-xs font-semibold uppercase tracking-wide text-red-600 dark:text-red-400">${escapeHtml(kindLabels[block.kind] ?? "Manual recovery required")}</p>
+            <p class="mt-2 text-sm font-medium text-slate-900 dark:text-white">${escapeHtml(block.message)}</p>
+            <dl class="mt-3 grid gap-2 text-xs text-slate-500 sm:grid-cols-2 dark:text-slate-400">
+              <div><dt class="font-medium text-slate-400">Affected job</dt><dd class="mt-0.5">${escapeHtml(subagent)}</dd></div>
+              <div><dt class="font-medium text-slate-400">Blocked at</dt><dd class="mt-0.5">${escapeHtml(formatDate(block.blocked_at))}</dd></div>
+              ${block.error_type ? `<div><dt class="font-medium text-slate-400">Error</dt><dd class="mt-0.5 font-mono">${escapeHtml(block.error_type)}</dd></div>` : ""}
+              ${block.action_index !== null ? `<div><dt class="font-medium text-slate-400">Action index</dt><dd class="mt-0.5 font-mono">${escapeHtml(block.action_index)}</dd></div>` : ""}
+            </dl>
+            <button type="button" data-job-run-id="${escapeHtml(item.event_id)}" class="mt-3 text-xs font-semibold text-red-700 underline underline-offset-2 hover:text-red-900 dark:text-red-300 dark:hover:text-red-200">View affected job · ${escapeHtml(item.event_id)}</button>
+          </article>`;
+      }).join("")}</div>
+    </section>`;
 }
 
 async function showJobDetail(runId) {
@@ -785,6 +829,9 @@ async function showJobDetail(runId) {
               <div><dt class="text-xs text-slate-400">Queued</dt><dd class="mt-1">${escapeHtml(formatDate(judge.queued_at))}</dd></div>
               <div><dt class="text-xs text-slate-400">Consumed</dt><dd class="mt-1">${judge.consumed_at ? escapeHtml(formatDate(judge.consumed_at)) : "—"}</dd></div>
             </dl>
+            ${judge.block ? `
+              <p class="mt-4 text-xs font-medium uppercase tracking-wide text-red-500">Blocked reason</p>
+              ${jsonDetailBlock(judge.block)}` : ""}
             <details class="mt-4 rounded-lg border border-slate-200 p-3 dark:border-white/10">
               <summary class="cursor-pointer text-sm font-medium">Completion event input</summary>
               ${jsonDetailBlock(judge.payload)}
@@ -811,8 +858,9 @@ async function showExperimentDetail(experimentId) {
     detailDrawer.label = experiment.name;
     detailContent.innerHTML = `
       <article class="pb-8">
-        <div class="flex flex-wrap items-center gap-2">${status ? statusPill(status) : ""}${[...activity.researcher_jobs, ...activity.developer_jobs].some((job) => ["PENDING", "RUNNING"].includes(job.status)) ? '<span class="inline-flex items-center gap-1.5 text-xs font-medium text-nvidia-dark dark:text-nvidia"><span class="h-2 w-2 animate-pulse rounded-full bg-nvidia"></span>Running</span>' : ""}</div>
+        <div class="flex flex-wrap items-center gap-2">${status ? statusPill(status) : ""}${experiment.is_blocked ? '<span class="inline-flex items-center gap-1.5 text-xs font-medium text-red-600 dark:text-red-400"><span class="h-2 w-2 rounded-full bg-red-500"></span>Blocked</span>' : experiment.is_running ? '<span class="inline-flex items-center gap-1.5 text-xs font-medium text-nvidia-dark dark:text-nvidia"><span class="h-2 w-2 animate-pulse rounded-full bg-nvidia"></span>Running</span>' : experiment.is_judging ? '<span class="inline-flex items-center gap-1.5 text-xs font-medium text-amber-600 dark:text-amber-400"><span class="h-2 w-2 rounded-full bg-amber-500"></span>Judging</span>' : ""}</div>
         <p class="mt-3 font-mono text-xs text-slate-400">${escapeHtml(experiment.id)}</p>
+        ${renderBlockedJudgeItems(activity.blocked_judge_items ?? [])}
         <div class="mt-5 grid grid-cols-2 gap-3">
           <div class="metric"><span class="block text-xs text-slate-400">Mean total cost</span><strong class="mt-1 block text-xl">${experiment.kpis.mean_total_cost === null ? "—" : formatNumber(experiment.kpis.mean_total_cost, { maximumFractionDigits: 2 })}</strong></div>
           <div class="metric"><span class="block text-xs text-slate-400">Mean fill rate</span><strong class="mt-1 block text-xl">${experiment.kpis.mean_fill_rate_percentage === null ? "—" : `${formatNumber(experiment.kpis.mean_fill_rate_percentage, { maximumFractionDigits: 2 })}%`}</strong></div>
@@ -879,6 +927,44 @@ function scheduleRefresh() {
   state.refreshTimer = window.setTimeout(refresh, 250);
 }
 
+function showJudgeBlockedToast(event) {
+  let experimentId = null;
+  let message = "Manual recovery is required.";
+  try {
+    const data = JSON.parse(event.data);
+    if (data?.payload?.experiment_id) experimentId = data.payload.experiment_id;
+    if (data?.payload?.message) message = data.payload.message;
+  } catch {
+    // A malformed notification should still raise a useful generic toast.
+  }
+
+  const toast = document.createElement("div");
+  toast.className = "judge-blocked-toast";
+  toast.setAttribute("role", "alert");
+  const displayExperimentId = experimentId ?? "Unknown experiment";
+  toast.innerHTML = `
+    <button type="button" class="judge-blocked-toast__open" ${experimentId ? "" : "disabled"} aria-label="Open blocked experiment ${escapeHtml(displayExperimentId)}">
+      <span class="judge-blocked-toast__indicator" aria-hidden="true"></span>
+      <span>
+        <span class="judge-blocked-toast__title">Judge action blocked</span>
+        <span class="judge-blocked-toast__message"><strong>${escapeHtml(displayExperimentId)}</strong>: ${escapeHtml(message)}</span>
+      </span>
+    </button>
+    <button type="button" class="judge-blocked-toast__close" aria-label="Dismiss notification">×</button>`;
+  if (experimentId) {
+    toast.querySelector(".judge-blocked-toast__open").addEventListener("click", () => {
+      toast.remove();
+      showExperimentDetail(experimentId);
+    });
+  }
+  toast.querySelector(".judge-blocked-toast__close").addEventListener("click", () => toast.remove());
+  toastRegion.prepend(toast);
+
+  // Keep bursts readable without letting notifications cover the Dashboard.
+  while (toastRegion.children.length > 3) toastRegion.lastElementChild.remove();
+  window.setTimeout(() => toast.remove(), 10000);
+}
+
 function connectEventStream() {
   const eventSource = new EventSource(appUrl("events"));
   eventSource.onopen = () => {
@@ -892,6 +978,7 @@ function connectEventStream() {
   for (const eventName of REFRESH_EVENTS) {
     eventSource.addEventListener(eventName, scheduleRefresh);
   }
+  eventSource.addEventListener("experiments.judge-blocked", showJudgeBlockedToast);
 }
 
 function appUrl(path = "") {

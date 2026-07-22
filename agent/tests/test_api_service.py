@@ -20,7 +20,7 @@ from inventory_agent.services.api.service import APIService, _EmbeddedUvicornSer
 from inventory_agent.services.eventbus import AssistantEvent, EventBus
 from inventory_agent.services.experiments import ExperimentKPIs, ExperimentStatus
 from inventory_agent.services.experiments.service import ExperimentService
-from inventory_agent.services.inbox import JudgeInboxItem
+from inventory_agent.services.inbox import JudgeBlock, JudgeInboxItem
 from inventory_agent.services.subagents import SubagentJob, SubagentJobStatus
 from inventory_agent.services.subagents.models import EXPERIMENT_JOB_ROLE_METADATA_KEY
 
@@ -63,6 +63,20 @@ class _FakeJudgeInbox:
     def is_judging(self, experiment_id: str) -> bool:
         """Return whether an experiment is actively being judged."""
         return False
+
+    def is_blocked(self, experiment_id: str) -> bool:
+        """Return whether an experiment has a blocked judge action."""
+        return any(
+            item.experiment_id == experiment_id and item.block is not None for item in self.items.values()
+        )
+
+    def list_blocked(self, experiment_id: str | None = None) -> list[JudgeInboxItem]:
+        """Return blocked judge items for an experiment."""
+        return [
+            item
+            for item in self.items.values()
+            if item.block is not None and (experiment_id is None or item.experiment_id == experiment_id)
+        ]
 
 
 class _TestEvent(AssistantEvent):
@@ -185,8 +199,24 @@ def test_api_serves_dashboard_experiment_queries_and_checks(tmp_path: Path, monk
         assert 'fetchJson("/api/' not in dashboard_script.text
         assert "renderLeaderboard" in dashboard_script.text
         assert "activity-led--active" in dashboard_script.text
+        assert "activity-led--judging" in dashboard.text
         assert "No active work" in dashboard_script.text
         assert "Judge evaluating" in dashboard_script.text
+        assert "Judge action blocked" in dashboard_script.text
+        assert "showJudgeBlockedToast" in dashboard_script.text
+        assert (
+            'eventSource.addEventListener("experiments.judge-blocked", showJudgeBlockedToast)'
+            in dashboard_script.text
+        )
+        assert 'id="toast-region"' in dashboard.text
+        assert "judge-blocked-toast" in dashboard.text
+        assert "judge-blocked-toast__open" in dashboard_script.text
+        assert "showExperimentDetail(experimentId)" in dashboard_script.text
+        assert "renderBlockedJudgeItems" in dashboard_script.text
+        assert "View affected job" in dashboard_script.text
+        assert "activity-led--blocked" in dashboard.text
+        assert "blocked-halo" in dashboard.text
+        assert "judging-halo" in dashboard.text
         assert "data-kanban-toggle" in dashboard_script.text
         assert "collapsedStatuses" in dashboard_script.text
         assert 'classList.toggle("kanban-active"' in dashboard_script.text
@@ -218,6 +248,7 @@ def test_api_serves_dashboard_experiment_queries_and_checks(tmp_path: Path, monk
         assert experiments.json()[0]["name"] == "Baseline"
         assert experiments.json()[0]["is_running"] is False
         assert experiments.json()[0]["is_judging"] is False
+        assert experiments.json()[0]["is_blocked"] is False
         assert experiments.json()[0]["kpis"] == {
             "mean_total_cost": 123.45,
             "mean_fill_rate_percentage": 98.2,
@@ -243,6 +274,30 @@ def test_api_serves_dashboard_experiment_queries_and_checks(tmp_path: Path, monk
         assert client.get("/api/experiments/missing").status_code == 404
         assert client.get("/health").json() == {"status": "healthy"}
         assert client.get("/ready").status_code == 503
+
+
+def test_api_reports_blocked_judge_apply_state(tmp_path: Path, monkeypatch) -> None:
+    """Experiment summaries expose durable judge blocks."""
+    service, _ = _api_service(tmp_path, monkeypatch)
+    judge_inbox = service._judge_inbox
+    item = next(iter(judge_inbox.items.values()))  # type: ignore[attr-defined]
+    item.consumed_at = None
+    item.block = JudgeBlock(
+        kind="apply_error",
+        action_index=0,
+        action={"action": "wait", "reason": "Review complete."},
+        error_type="RuntimeError",
+        message="registry unavailable",
+    )
+
+    with TestClient(service.app) as client:
+        experiments = client.get("/api/experiments").json()
+        activity = client.get(f"/api/experiments/{item.experiment_id}").json()
+
+    assert experiments[0]["is_blocked"] is True
+    assert activity["experiment"]["is_blocked"] is True
+    assert activity["blocked_judge_items"][0]["event_id"] == item.event_id
+    assert activity["blocked_judge_items"][0]["block"]["message"] == "registry unavailable"
 
 
 def test_api_lifecycle_controls_readiness_and_server(tmp_path: Path, monkeypatch) -> None:

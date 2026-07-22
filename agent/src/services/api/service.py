@@ -145,6 +145,7 @@ class APIService(AssistantService):
                     **experiment.model_dump(),
                     is_running=experiment.id in active_experiment_ids,
                     is_judging=self._judge_inbox.is_judging(experiment.id),
+                    is_blocked=self._judge_inbox.is_blocked(experiment.id),
                 )
                 for experiment in self._experiments.list_all()
             ]
@@ -160,11 +161,13 @@ class APIService(AssistantService):
                 **experiment.model_dump(),
                 is_running=any(job.status in {SubagentJobStatus.PENDING, SubagentJobStatus.RUNNING} for job in jobs),
                 is_judging=self._judge_inbox.is_judging(experiment_id),
+                is_blocked=self._judge_inbox.is_blocked(experiment_id),
             )
             return ExperimentActivity(
                 experiment=summary,
                 researcher_jobs=[job for job in jobs if job.experiment_role == "researcher"],
                 developer_jobs=[job for job in jobs if job.experiment_role == "developer"],
+                blocked_judge_items=self._judge_inbox.list_blocked(experiment_id),
                 plan_markdown=file_read_no_fail(experiment.plan_md_path),
                 report_markdown=file_read_no_fail(experiment.report_md_path),
             )

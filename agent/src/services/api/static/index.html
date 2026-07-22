@@ -47,6 +47,79 @@
       /* Web Awesome overrides Tailwind's --spacing token inside dialogs. */
       #artifact-content,
       #job-content { --spacing: 0.25rem; }
+      #toast-region {
+        position: fixed;
+        top: 4.5rem;
+        right: 1rem;
+        z-index: 60;
+        display: flex;
+        width: min(24rem, calc(100vw - 2rem));
+        flex-direction: column;
+        gap: 0.75rem;
+        pointer-events: none;
+      }
+      .judge-blocked-toast {
+        display: grid;
+        grid-template-columns: minmax(0, 1fr) auto;
+        gap: 0.25rem;
+        align-items: start;
+        padding: 0.5rem;
+        border: 1px solid #fecaca;
+        border-radius: 0.75rem;
+        background: #fff;
+        box-shadow: 0 12px 30px rgb(15 23 42 / 0.18);
+        color: #1e1e1e;
+        pointer-events: auto;
+        animation: toast-enter 160ms ease-out;
+      }
+      .judge-blocked-toast__open {
+        display: grid;
+        width: 100%;
+        min-width: 0;
+        grid-template-columns: 0.75rem minmax(0, 1fr);
+        gap: 0.75rem;
+        padding: 0.5rem;
+        border-radius: 0.5rem;
+        color: inherit;
+        text-align: left;
+      }
+      .judge-blocked-toast__open:hover { background: #fff1f2; }
+      .judge-blocked-toast__open:disabled { cursor: default; }
+      .judge-blocked-toast__open:disabled:hover { background: transparent; }
+      .dark .judge-blocked-toast__open:hover { background: rgb(239 68 68 / 0.1); }
+      .dark .judge-blocked-toast {
+        border-color: rgb(239 68 68 / 0.35);
+        background: #272020;
+        color: #f8fafc;
+      }
+      .judge-blocked-toast__indicator {
+        width: 0.75rem;
+        height: 0.75rem;
+        margin-top: 0.2rem;
+        border-radius: 999px;
+        background: #ef4444;
+        box-shadow: 0 0 6px rgb(239 68 68 / 0.5);
+      }
+      .judge-blocked-toast__title { display: block; margin: 0; font-size: 0.875rem; font-weight: 700; }
+      .judge-blocked-toast__message { display: block; margin: 0.25rem 0 0; color: #64748b; font-size: 0.75rem; line-height: 1.25rem; }
+      .dark .judge-blocked-toast__message { color: #cbd5e1; }
+      .judge-blocked-toast__close {
+        margin: 0.25rem 0.25rem 0 0;
+        padding: 0.125rem 0.375rem;
+        border-radius: 0.25rem;
+        color: #64748b;
+        font-size: 1.125rem;
+        line-height: 1;
+      }
+      .judge-blocked-toast__close:hover { background: #f1f5f9; color: #1e1e1e; }
+      .dark .judge-blocked-toast__close:hover { background: rgb(255 255 255 / 0.1); color: #fff; }
+      @keyframes toast-enter {
+        from { opacity: 0; transform: translateY(-0.5rem); }
+        to { opacity: 1; transform: translateY(0); }
+      }
+      @media (prefers-reduced-motion: reduce) {
+        .judge-blocked-toast { animation: none; }
+      }
       body.kanban-active,
       body.lineage-active {
         display: flex;
@@ -229,6 +302,16 @@
         background: #76b900;
         animation: activity-led-pulse 2s ease-in-out infinite;
       }
+      .activity-led--judging {
+        border-color: #d97706;
+        background: #f59e0b;
+        box-shadow: 0 0 6px rgb(245 158 11 / 0.45);
+      }
+      .activity-led--blocked {
+        border-color: #dc2626;
+        background: #ef4444;
+        box-shadow: 0 0 6px rgb(239 68 68 / 0.5);
+      }
       @keyframes activity-led-pulse {
         0%, 100% { box-shadow: 0 0 0 0 rgb(118 185 0 / 0.08), 0 0 4px rgb(118 185 0 / 0.3); }
         50% { box-shadow: 0 0 0 4px rgb(118 185 0 / 0.12), 0 0 7px rgb(118 185 0 / 0.48); }
@@ -311,6 +394,8 @@
       .cost-chart .point-label { fill: #334155; font-size: 0.6875rem; font-weight: 600; pointer-events: none; }
       .dark .cost-chart .point-label { fill: #cbd5e1; }
       .cost-chart .running-halo { fill: none; stroke: #76b900; stroke-width: 2; transform-box: fill-box; transform-origin: center; animation: cost-pulse 1.8s ease-out infinite; }
+      .cost-chart .judging-halo { fill: none; stroke: #f59e0b; stroke-width: 3; }
+      .cost-chart .blocked-halo { fill: none; stroke: #ef4444; stroke-width: 3; }
       .cost-chart .axis-label { fill: #64748b; font-size: 0.75rem; font-weight: 600; }
       .dark .cost-chart .axis-label { fill: #94a3b8; }
       @keyframes cost-pulse {
@@ -438,6 +523,7 @@
     <script type="module" src="./dashboard.js"></script>
   </head>
   <body class="min-h-screen">
+    <div id="toast-region" aria-live="assertive" aria-atomic="false"></div>
     <header class="sticky top-0 z-30 border-b border-slate-200 bg-white/95 backdrop-blur dark:border-white/10 dark:bg-[#1e1e1e]/95">
       <div class="mx-auto flex h-14 max-w-[120rem] items-center gap-6 px-4 sm:px-6 lg:px-8">
         <a class="flex shrink-0 items-center gap-2.5 font-semibold tracking-tight" href="./" data-route="" aria-label="Inventory Lab home">

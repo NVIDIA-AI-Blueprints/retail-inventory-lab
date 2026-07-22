@@ -7,6 +7,7 @@ from types import SimpleNamespace
 
 import pytest
 from acp.exceptions import RequestError
+from acp.schema import PermissionOption, ToolCallUpdate
 
 import inventory_agent.services.subagents.backends.acp as acp_backend_module
 import inventory_agent.services.subagents.backends.acp_process as acp_process_module
@@ -102,6 +103,51 @@ def test_acp_environment_names_are_optional_pass_throughs(monkeypatch: pytest.Mo
     monkeypatch.setenv("OPENAI_API_KEY", "secret")
 
     assert acp_backend_module._subprocess_env(("OPENAI_API_KEY",))["OPENAI_API_KEY"] == "secret"
+
+
+def test_acp_backend_allows_permission_once_and_records_activity() -> None:
+    """Headless ACP jobs select only a one-time permission option."""
+    backend = ACPSubagentBackend(
+        name="developer",
+        config=ACPSubagentConfig(type="acp", command="agent"),
+        description="Developer agent",
+    )
+    options = [
+        PermissionOption(option_id="always", name="Allow always", kind="allow_always"),
+        PermissionOption(option_id="once", name="Allow once", kind="allow_once"),
+    ]
+
+    response = asyncio.run(
+        backend._client.request_permission(
+            "session-1",
+            ToolCallUpdate(tool_call_id="tool-1", title="Run tests"),
+            options,
+        )
+    )
+
+    assert response.outcome.outcome == "selected"
+    assert response.outcome.option_id == "once"  # type: ignore[union-attr]
+    assert backend._client.activity("session-1") == ("Run tests: permission allowed once",)
+
+
+def test_acp_backend_deny_policy_rejects_permission() -> None:
+    """Headless ACP jobs can reject every permission request."""
+    backend = ACPSubagentBackend(
+        name="developer",
+        config=ACPSubagentConfig(type="acp", command="agent", permission_policy="deny"),
+        description="Developer agent",
+    )
+
+    response = asyncio.run(
+        backend._client.request_permission(
+            "session-1",
+            ToolCallUpdate(tool_call_id="tool-1"),
+            [PermissionOption(option_id="once", name="Allow once", kind="allow_once")],
+        )
+    )
+
+    assert response.outcome.outcome == "cancelled"
+    assert backend._client.activity("session-1") == ("tool-1: permission denied",)
 
 
 def test_acp_process_starts_in_isolated_session(monkeypatch: pytest.MonkeyPatch) -> None:

@@ -8,11 +8,12 @@ from pathlib import Path
 from typing import cast
 
 from eventbus_test_utils import wait_for_callbacks
-from inventory_agent.agent.judge import JudgeDecision, SetStatusAction
+from inventory_agent.agent.judge import BlockAction, JudgeDecision, SetStatusAction
 from inventory_agent.services.eventbus import EventBus
 from inventory_agent.services.experiments.models import ExperimentStatus
 from inventory_agent.services.inbox import JudgeInboxItem, JudgeInboxService
 from inventory_agent.services.inbox import service as inbox
+from inventory_agent.services.inbox.events import JudgeApplyBlocked
 from inventory_agent.services.subagents.events import JobEnd
 
 
@@ -51,6 +52,16 @@ def _decision(event_id: str, experiment_id: str) -> JudgeDecision:
     )
 
 
+def _block_decision(event_id: str, experiment_id: str) -> JudgeDecision:
+    """Return a deterministic human-intervention decision."""
+    return JudgeDecision(
+        completion_run_id=event_id,
+        experiment_id=experiment_id,
+        rationale="The backend cannot make progress without intervention.",
+        actions=[BlockAction(action="block", message="Restore the researcher backend connection.")],
+    )
+
+
 class _FakeJudgeGraph:
     """Return structured decisions while recording judge thread IDs."""
 
@@ -67,6 +78,23 @@ class _FakeJudgeGraph:
             raise AssertionError(f"judge reran for {thread_id}")
         _, experiment_id, event_id = thread_id.split(":", maxsplit=2)
         return {"structured_response": _decision(event_id, experiment_id).model_dump()}
+
+
+class _BlockingJudgeGraph(_FakeJudgeGraph):
+    """Request intervention once, then return a decision after recovery."""
+
+    async def ainvoke(self, inputs: object, config: dict[str, object]) -> dict[str, object]:
+        del inputs
+        configurable = cast(dict[str, str], config["configurable"])
+        thread_id = configurable["thread_id"]
+        self.thread_ids.append(thread_id)
+        _, experiment_id, event_id = thread_id.split(":", maxsplit=2)
+        decision = (
+            _block_decision(event_id, experiment_id)
+            if len(self.thread_ids) == 1
+            else _decision(event_id, experiment_id)
+        )
+        return {"structured_response": decision.model_dump()}
 
 
 async def _wait_for_inbox(service: JudgeInboxService) -> None:
@@ -174,8 +202,83 @@ def test_judge_inbox_serializes_fifo_and_applies_decisions(tmp_path: Path, monke
     asyncio.run(scenario())
 
 
-def test_judge_inbox_resumes_persisted_decision_without_rerunning_judge(tmp_path: Path) -> None:
-    """Restart resumes unapplied actions from the persisted judge decision."""
+def test_judge_requested_block_waits_for_manual_resume(tmp_path: Path) -> None:
+    """A resumed judge-requested block receives a fresh judge decision."""
+
+    async def scenario() -> None:
+        event_bus = EventBus()
+        graph = _BlockingJudgeGraph()
+        blocked_event = event_bus.wait_for(JudgeApplyBlocked)
+        service = JudgeInboxService.from_config(
+            graph=graph,  # type: ignore[arg-type]
+            experiments=_FakeExperiments(),  # type: ignore[arg-type]
+            event_bus=event_bus,
+            max_concurrent=1,
+            registry_path=tmp_path / "inbox",
+        )
+
+        await service.handle_events(_job_end("run-1"))
+        await _wait_for_inbox(service)
+        await wait_for_callbacks(event_bus)
+
+        item = service.get("run-1")
+        assert item is not None
+        assert item.block is not None
+        assert item.block.kind == "judge_requested"
+        assert item.block.message == "Restore the researcher backend connection."
+        assert item.applied_action_count == 1
+        assert item.consumed_at is None
+        assert (await blocked_event).payload["message"] == "Restore the researcher backend connection."
+
+        await service.reconcile()
+        await _wait_for_inbox(service)
+        assert graph.thread_ids == ["judge:experiment-1:run-1"]
+
+        service.resume("run-1")
+        await _wait_for_inbox(service)
+
+        assert graph.thread_ids == ["judge:experiment-1:run-1", "judge:experiment-1:run-1"]
+        resumed = service.get("run-1")
+        assert resumed is not None
+        assert resumed.decision == _decision("run-1", "experiment-1")
+        assert service.list_pending() == []
+        await service.close()
+
+    asyncio.run(scenario())
+
+
+def test_judge_execution_error_blocks_without_automatic_retry(tmp_path: Path) -> None:
+    """An uncaught judge error becomes durable blocked work."""
+
+    async def scenario() -> None:
+        graph = _FakeJudgeGraph(fail_on_invoke=True)
+        service = JudgeInboxService.from_config(
+            graph=graph,  # type: ignore[arg-type]
+            experiments=_FakeExperiments(),  # type: ignore[arg-type]
+            event_bus=EventBus(),
+            max_concurrent=1,
+            registry_path=tmp_path / "inbox",
+        )
+
+        await service.handle_events(_job_end("run-1"))
+        await _wait_for_inbox(service)
+        item = service.get("run-1")
+        assert item is not None
+        assert item.decision is None
+        assert item.block is not None
+        assert item.block.kind == "judge_error"
+        assert item.block.error_type == "AssertionError"
+
+        await service.reconcile()
+        await _wait_for_inbox(service)
+        assert graph.thread_ids == ["judge:experiment-1:run-1"]
+        await service.close()
+
+    asyncio.run(scenario())
+
+
+def test_judge_inbox_blocks_failed_apply_until_manually_resumed(tmp_path: Path) -> None:
+    """A failed apply stays blocked until resume retries its persisted decision."""
 
     async def scenario() -> None:
         registry_path = tmp_path / "inbox"
@@ -199,6 +302,12 @@ def test_judge_inbox_resumes_persisted_decision_without_rerunning_judge(tmp_path
         pending = first_service.list_pending()
         assert pending[0].decision is not None
         assert pending[0].applied_action_count == 0
+        assert pending[0].block is not None
+        assert pending[0].block.kind == "apply_error"
+        assert pending[0].block.action_index == 0
+        assert pending[0].block.error_type == "RuntimeError"
+        assert pending[0].block.message == "temporary persistence failure"
+        assert first_service.is_blocked("experiment-1") is True
         await first_service.close()
 
         experiments = _FakeExperiments()
@@ -213,8 +322,13 @@ def test_judge_inbox_resumes_persisted_decision_without_rerunning_judge(tmp_path
         await second_service.start()
         await _wait_for_inbox(second_service)
 
+        assert experiments.statuses == []
+        second_service.resume("run-1")
+        await _wait_for_inbox(second_service)
+
         assert experiments.statuses == [("experiment-1", ExperimentStatus.DEVELOP)]
         assert second_service.list_pending() == []
+        assert second_service.is_blocked("experiment-1") is False
         await second_service.close()
 
     asyncio.run(scenario())

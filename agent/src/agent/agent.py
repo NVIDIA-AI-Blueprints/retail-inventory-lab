@@ -30,6 +30,8 @@ from ..config import (
 from ..services.api import APIMiddleware
 from ..services.experiments import ExperimentService
 from ..services.experiments.middleware import ExperimentToolsMiddleware
+from ..services.inbox import JudgeInboxService
+from ..services.inbox.middleware import JudgeInboxToolsMiddleware
 from ..services.subagents import SubagentService
 from ..services.subagents.middleware import SubagentToolsMiddleware
 from .middleware import DateTimeMiddleware, EmptyModelResponseRetryMiddleware
@@ -90,6 +92,7 @@ def build_agent_graph(
     cwd: str | Path | None = None,
     subagent_service: SubagentService | None = None,
     experiment_service: ExperimentService | None = None,
+    judge_inbox_service: JudgeInboxService | None = None,
     api_config: APIConfig | None = None,
 ) -> AgentGraph:
     """Build the manager graph for the configured repository root."""
@@ -124,6 +127,8 @@ def build_agent_graph(
                 ExperimentToolsMiddleware(experiment_service, subagent_service),
             ]
         )
+    if judge_inbox_service is not None:
+        middleware.append(JudgeInboxToolsMiddleware(judge_inbox_service))
     if api_config is not None:
         middleware.append(APIMiddleware(api_config))
 

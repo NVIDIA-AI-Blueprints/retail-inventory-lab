@@ -187,6 +187,7 @@ def test_codex_subagent_config_provides_acp_defaults() -> None:
     assert config.env == ["OPENAI_API_KEY"]
     assert config.model == "gpt-5.4"
     assert config.model_config_id == "model"
+    assert config.permission_policy == "allow_once"
     assert config.resumable is True
 
 

@@ -78,12 +78,13 @@ flowchart LR
 
     %% Agent tools use owning services directly
     ManagerAgent --> ExperimentService & SubAgentService
+    ManagerAgent -- inspect / resume blocked work --> JudgeInboxCoordinator
     JudgeAgent -- read only --> ExperimentService & SubAgentService
 
     %% Dashboard read aggregation
     APIService -- read experiment state --> ExperimentService
     APIService -- read job state --> SubAgentService
-    APIService -- read judge state --> JudgeInboxCoordinator
+    APIService -- read judging / blocked state --> JudgeInboxCoordinator
 
     %% Durable ownership
     SubAgentService --> SubAgentRunner & SubAgentRegistry
@@ -92,12 +93,13 @@ flowchart LR
 
     JudgeInboxCoordinator --> JudgeInboxRegistry
     JudgeInboxCoordinator --> JudgeAgent
-    JudgeInboxCoordinator -- Apply Decisions --> ExperimentService
+    JudgeInboxCoordinator -- apply decisions --> ExperimentService
 
     %% Event flow
     APIService -. subscribe events .-> EventBus
     JudgeInboxCoordinator -. subscribe JobEnd .-> EventBus
     SubAgentService -- publish JobEnd --> EventBus
+    JudgeInboxCoordinator -- publish blocked / resumed --> EventBus
 
     click DeepResearchers href "https://build.nvidia.com/nvidia/aiq" "NVIDIA research backend"
 ```
@@ -127,7 +129,9 @@ and writes final experiment reports during interactive turns.
 
 Experiment and subagent middleware expose read tools directly from their
 owning services. The manager also receives mutation tools; the judge receives
-only the read-only middleware variants. Dashboard-specific
+only the read-only middleware variants. Judge inbox middleware gives the
+manager narrow tools to inspect blocked judge work and resume it after the
+reported cause is fixed. Dashboard-specific
 `ExperimentSummary` and `ExperimentActivity` views belong to the API service
 and are not an application-wide service boundary.
 
@@ -136,10 +140,15 @@ judge inbox durably queues `JobEnd` events FIFO per experiment, limits global
 judge concurrency, and stores structured decisions before applying their
 remaining actions through the experiment and subagent services. Each event uses
 its own judge thread and separate checkpoint database. Judge work never enters
-manager history or sends unsolicited ACP messages. The coordinator's active
-per-experiment task map also supplies Dashboard `is_judging` state; the
-experiment record does not persist a flag that could become stale after a
-process restart.
+manager history or sends unsolicited ACP messages. The judge can return a
+`block` action when infrastructure or another external condition requires human
+attention. Uncaught judge execution errors and action-application errors also
+become durable blocks. A block holds the experiment's FIFO queue until the
+manager explicitly resumes it. Resume reruns a failed judge invocation, retries
+a failed apply action, or returns a judge-requested block to the judge for a fresh decision.
+The coordinator supplies Dashboard `is_judging` and `is_blocked` state; the
+experiment record does not persist activity flags that could become stale after
+a process restart.
 
 The assistant is designed to be self-evolving. It can capture validated lessons
 from completed experiments, failures, tool usage, and user feedback. It writes
@@ -227,17 +236,19 @@ specific model or operation that component needs.
 The event bus is used for decoupled application-level notifications. Services
 publish events such as `subagents.job-start` and `subagents.job-end`. The
 judge inbox service consumes experiment-linked terminal job events and owns
-judge execution and action application. Frontends do not inject synthetic
-prompts or subscribe to judge output. The API service continues forwarding all
-event topics to connected SSE clients without treating events as persisted
-state.
+judge execution and action application. It publishes blocked and resumed events
+so the Dashboard can refresh its service-composed state. Frontends do not inject
+synthetic prompts or subscribe to judge output. The API service continues
+forwarding all event topics to connected SSE clients without treating events as
+persisted state.
 
 The API service exposes:
 
 - `/`: static experiment Dashboard.
 - `/api/experiments`: experiment records composed from the experiment, subagent,
-  and judge inbox services.
-- `/api/experiments/{experiment_id}`: one experiment with resolved subagent job activity.
+  and judge inbox services, including running, judging, and blocked activity.
+- `/api/experiments/{experiment_id}`: one experiment with resolved subagent job
+  activity and any blocked judge items with their recovery reasons.
 - `/api/subagent-jobs/{run_id}`: one persisted job with its judge decision and action progress.
 - `/health`: API process health.
 - `/ready`: dependency and HTTP-server readiness.
@@ -303,12 +314,15 @@ final report path. Job relationships remain authoritative in the sub-agent
 registry through experiment launch metadata.
 
 The judge inbox registry stores pending completion events, structured decisions,
-and applied-action progress. It provides durable, idempotent FIFO delivery per
-experiment; only the judge inbox service reads or writes it.
+applied-action progress, and structured block reasons. It provides durable,
+idempotent FIFO delivery per experiment; only the judge inbox service reads or
+writes it.
 
 The manager and judge read experiment and job state through the owning
 experiment and sub-agent services. Manager actions and judge decisions use the
-same boundaries; neither agent accesses a registry directly.
+same boundaries. The manager can inspect and resume blocked work through the
+judge inbox service, while the judge remains read-only. Neither agent accesses a
+registry directly.
 
 ## Naming
 

@@ -41,6 +41,22 @@ def test_build_judge_graph_uses_optional_judge_model(monkeypatch, override: bool
     assert captured["name"] == "inventory_judge"
     assert captured["subagents"] == []
     assert "do not apply them" in str(captured["system_prompt"])
+    assert "Return a `block` action" in str(captured["system_prompt"])
+
+
+def test_judge_decision_accepts_manual_block_action() -> None:
+    """The structured judge response can request human intervention."""
+    decision = judge.JudgeDecision.model_validate(
+        {
+            "completion_run_id": "run-1",
+            "experiment_id": "experiment-1",
+            "rationale": "The configured backend is unavailable.",
+            "actions": [{"action": "block", "message": "Restore the backend and resume this job."}],
+        }
+    )
+
+    assert isinstance(decision.actions[0], judge.BlockAction)
+    assert decision.actions[0].message == "Restore the backend and resume this job."
 
 
 def test_build_judge_graph_exposes_only_read_tools(monkeypatch) -> None:

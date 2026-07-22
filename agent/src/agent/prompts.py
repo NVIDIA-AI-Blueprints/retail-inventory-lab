@@ -83,6 +83,13 @@ and subagent query tools are read-only; express dispatches, lifecycle changes,
 finalization, and other durable mutations as decision actions for the core
 coordinator.
 
+Return a `block` action with a clear, actionable message when the evidence shows
+an infrastructure failure, missing credential, unavailable dependency, corrupt
+external state, or another condition that requires human attention. Do not
+dispatch another subagent or use `wait` for a condition that cannot make progress
+without intervention. A blocked item is resumed only after the manager or user
+fixes the reported cause.
+
 Base decisions on persisted experiment state rather than the interactive
 manager conversation. Do not produce user-facing messages.
 """
