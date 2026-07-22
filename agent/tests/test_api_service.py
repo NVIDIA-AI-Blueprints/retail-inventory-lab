@@ -21,7 +21,12 @@ from inventory_agent.services.eventbus import AssistantEvent, EventBus
 from inventory_agent.services.experiments import ExperimentKPIs, ExperimentStatus
 from inventory_agent.services.experiments.service import ExperimentService
 from inventory_agent.services.inbox import JudgeBlock, JudgeInboxItem
-from inventory_agent.services.subagents import SubagentJob, SubagentJobStatus
+from inventory_agent.services.subagents import (
+    SubagentActivity,
+    SubagentActivityKind,
+    SubagentJob,
+    SubagentJobStatus,
+)
 from inventory_agent.services.subagents.models import EXPERIMENT_JOB_ROLE_METADATA_KEY
 
 
@@ -30,6 +35,7 @@ class _FakeSubagentService:
 
     def __init__(self) -> None:
         self.jobs: dict[str, SubagentJob] = {}
+        self.activity: dict[str, list[SubagentActivity]] = {}
 
     def list_jobs(self, **filters: object) -> list[SubagentJob]:
         """Return jobs matching launch metadata."""
@@ -48,6 +54,10 @@ class _FakeSubagentService:
     def get_job(self, run_id: str) -> SubagentJob:
         """Return one persisted job."""
         return self.jobs[run_id]
+
+    def list_job_activity(self, run_id: str) -> list[SubagentActivity]:
+        """Return captured live activity for one job."""
+        return self.activity.get(run_id, [])
 
 
 class _FakeJudgeInbox:
@@ -140,6 +150,17 @@ def _api_service(tmp_path: Path, monkeypatch) -> tuple[APIService, EventBus]:
         },
     )
     subagents.jobs[job.run_id] = job
+    subagents.activity[job.run_id] = [
+        SubagentActivity(
+            run_id=job.run_id,
+            thread_id="thread-1",
+            sequence=1,
+            kind=SubagentActivityKind.TOOL,
+            message="Run tests",
+            tool_call_id="tool-1",
+            tool_status="completed",
+        )
+    ]
     judge_item = JudgeInboxItem(
         event_id=job.run_id,
         experiment_id=experiment.id,
@@ -196,6 +217,19 @@ def test_api_serves_dashboard_experiment_queries_and_checks(tmp_path: Path, monk
         assert 'new URL(".", import.meta.url)' in dashboard_script.text
         assert 'appUrl("api/experiment-statuses")' in dashboard_script.text
         assert 'new EventSource(appUrl("events"))' in dashboard_script.text
+        assert 'eventSource.addEventListener("subagents.activity", showSubagentActivity)' in dashboard_script.text
+        assert "Activity" in dashboard_script.text
+        assert "mergeJobActivity" in dashboard_script.text
+        assert "item.tool_call_id === update.tool_call_id" in dashboard_script.text
+        assert 'update.message === "Use tool" ? previous.message' in dashboard_script.text
+        assert 'absolute -left-1 top-1 h-2 w-2 rounded-full bg-nvidia' in dashboard_script.text
+        assert 'animate-pulse rounded-full bg-nvidia\"></span>Live' in dashboard_script.text
+        assert 'running: "bg-nvidia/15 text-nvidia-dark' in dashboard_script.text
+        assert 'judging: TONE_CLASSES.info' in dashboard_script.text
+        assert 'done: TONE_CLASSES.neutral' in dashboard_script.text
+        assert 'failed: TONE_CLASSES.danger' in dashboard_script.text
+        assert '["FAIL", "CANCELLED", "INTERRUPTED"]' in dashboard_script.text
+        assert 'connectionDot.className = "h-2 w-2 rounded-full bg-red-500"' in dashboard_script.text
         assert 'fetchJson("/api/' not in dashboard_script.text
         assert "renderLeaderboard" in dashboard_script.text
         assert "activity-led--active" in dashboard_script.text
@@ -228,6 +262,7 @@ def test_api_serves_dashboard_experiment_queries_and_checks(tmp_path: Path, monk
         assert 'aria-label="Winner">🏆' in dashboard_script.text
         assert "renderLineage" in dashboard_script.text
         assert "window.cytoscape" in dashboard_script.text
+        assert job_detail.json()["activity"][0]["message"] == "Run tests"
         assert 'name: "dagre"' in dashboard_script.text
         assert 'classList.toggle("lineage-active"' in dashboard_script.text
         assert "renderCostEvolution" in dashboard_script.text

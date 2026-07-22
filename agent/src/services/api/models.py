@@ -1,10 +1,10 @@
 """Dashboard read models composed from owning services."""
 
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 from ..experiments import Experiment
 from ..inbox import JudgeInboxItem
-from ..subagents import SubagentJob
+from ..subagents import SubagentActivity, SubagentJob
 
 
 class ServiceStatus(BaseModel):
@@ -37,3 +37,4 @@ class SubagentJobDetail(BaseModel):
 
     job: SubagentJob
     judge: JudgeInboxItem | None = None
+    activity: list[SubagentActivity] = Field(default_factory=list)

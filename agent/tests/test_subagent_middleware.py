@@ -11,6 +11,7 @@ from langchain_core.messages import AIMessage, SystemMessage
 
 from inventory_agent.services.registry import Registry
 from inventory_agent.services.subagents import (
+    SubagentActivitySink,
     SubagentJob,
     SubagentJobStatus,
     SubagentService,
@@ -63,6 +64,10 @@ class _FakeBackend:
     def status(self) -> SubagentStatus:
         """Return fake status."""
         return SubagentStatus(name=self.name, type="acp", state="idle")
+
+    def set_activity_sink(self, sink: SubagentActivitySink | None) -> None:
+        """Accept the service-owned activity callback."""
+
 
 
 def _service(tmp_path: Path) -> SubagentService:

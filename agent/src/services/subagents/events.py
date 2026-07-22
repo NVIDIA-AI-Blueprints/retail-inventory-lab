@@ -79,6 +79,17 @@ class JobStart(SubagentEvent):
         return f"{self.text_value('subagent', 'subagent')} subagent job started{_job_fragment(self)}."
 
 
+class JobActivity(SubagentEvent):
+    """A subagent emitted live activity for an active job."""
+
+    topic = f"{_EVENT_DOMAIN}.activity"
+
+    @property
+    def description(self) -> str:
+        """Return a display description for this event."""
+        return f"Subagent activity received{_job_fragment(self)}."
+
+
 class JobStop(SubagentEvent):
     """A subagent job was asked to stop."""
 

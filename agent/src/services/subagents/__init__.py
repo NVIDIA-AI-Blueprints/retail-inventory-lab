@@ -3,6 +3,8 @@
 from .backends import (
     ACPSubagentBackend,
     AIQSubagentBackend,
+    SubagentActivitySink,
+    SubagentActivityUpdate,
     SubagentBackend,
     SubagentNotConnectedError,
     SubagentOperationNotSupported,
@@ -19,7 +21,7 @@ from .middleware import (
     assistant_launch_metadata,
     build_subagent_system_prompt,
 )
-from .models import SubagentJob, SubagentJobStatus
+from .models import SubagentActivity, SubagentActivityKind, SubagentJob, SubagentJobStatus
 from .reconciler import SubagentServiceReconciler
 from .runner import SubagentJobRunner
 from .service import SubagentDisabledError, SubagentService, SubagentThreadBusyError
@@ -27,6 +29,10 @@ from .service import SubagentDisabledError, SubagentService, SubagentThreadBusyE
 __all__ = [
     "ACPSubagentBackend",
     "AIQSubagentBackend",
+    "SubagentActivity",
+    "SubagentActivityKind",
+    "SubagentActivitySink",
+    "SubagentActivityUpdate",
     "SubagentBackend",
     "SubagentDisabledError",
     "SubagentJob",

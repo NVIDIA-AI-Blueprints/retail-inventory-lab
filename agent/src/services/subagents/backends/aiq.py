@@ -23,6 +23,7 @@ from .aiq_client import (
     validate_base_url,
 )
 from .protocol import (
+    SubagentActivitySink,
     SubagentOperationNotSupported,
     SubagentReconciliation,
     SubagentReconciliationAction,
@@ -48,6 +49,7 @@ class AIQSubagentBackend:
     _active_jobs: dict[str, str | None] = field(default_factory=dict)
     _active_turn_reasoning: dict[str, tuple[str, ...]] = field(default_factory=dict)
     _closed: bool = False
+    _activity_sink: SubagentActivitySink | None = None
 
     @property
     def type(self) -> Literal["aiq"]:
@@ -163,7 +165,7 @@ class AIQSubagentBackend:
             return SubagentJobStatus.DONE
         job_id = self._active_jobs[thread_id]
         if job_id is None:
-            return SubagentJobStatus.PENDING
+            return SubagentJobStatus.RUNNING
 
         return await self.remote_job_status(job_id)
 
@@ -247,6 +249,10 @@ class AIQSubagentBackend:
             active_turn_reasoning=active_turn_reasoning,
             detail=detail,
         )
+
+    def set_activity_sink(self, sink: SubagentActivitySink | None) -> None:
+        """Reserve the common activity callback for future AIQ streaming."""
+        self._activity_sink = sink
 
     def set_workspace_root(self, workspace_root: Path) -> None:
         """Accept workspace root updates for backend protocol parity."""

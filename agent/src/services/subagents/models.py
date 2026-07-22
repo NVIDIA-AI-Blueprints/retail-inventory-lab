@@ -26,6 +26,15 @@ class SubagentJobStatus(StrEnum):
     FAIL = "FAIL"
 
 
+class SubagentActivityKind(StrEnum):
+    """User-visible category for one live subagent update."""
+
+    ASSISTANT = "assistant"
+    PROGRESS = "progress"
+    TOOL = "tool"
+    PERMISSION = "permission"
+
+
 TERMINAL_SUBAGENT_JOB_STATUSES = {
     SubagentJobStatus.INTERRUPTED,
     SubagentJobStatus.CANCELLED,
@@ -63,3 +72,18 @@ class SubagentJob(BaseModel):
         if role == "researcher" or role == "developer":
             return role
         raise ValueError(f"Subagent job {self.run_id} has invalid experiment role metadata: {role!r}.")
+
+
+class SubagentActivity(BaseModel):
+    """Ephemeral, job-scoped activity shown while a subagent runs."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    run_id: str = Field(min_length=1)
+    thread_id: str = Field(min_length=1)
+    sequence: int = Field(ge=1)
+    kind: SubagentActivityKind
+    message: str = Field(min_length=1)
+    tool_call_id: str | None = Field(default=None, min_length=1)
+    tool_status: str | None = Field(default=None, min_length=1)
+    created_at: datetime = Field(default_factory=utc_now)

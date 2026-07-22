@@ -178,7 +178,11 @@ class APIService(AssistantService):
                 job = self._subagents.get_job(run_id)
             except KeyError:
                 raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Subagent job not found.") from None
-            return SubagentJobDetail(job=job, judge=self._judge_inbox.get(run_id))
+            return SubagentJobDetail(
+                job=job,
+                judge=self._judge_inbox.get(run_id),
+                activity=self._subagents.list_job_activity(run_id),
+            )
 
         @app.get("/health", response_model=ServiceStatus)
         async def health() -> ServiceStatus:

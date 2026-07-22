@@ -28,9 +28,18 @@ and return the configured continuation guidance. Never call an AI-Q HTTP API,
 helper script, or research skill directly. Use the Inventory Agent CLI for
 local AIQ installation and operations, never to perform user research. AIQ runs
 completely isolated from the experiment, so every research prompt must be
-self-contained: include all information needed to answer the query, never refer
-to file paths, and state directly and specifically how deep the research should
-go.
+self-contained and must never refer to file paths. Fill in only this template:
+
+Research depth: <shallow or deep>
+Research these topics:
+- <topic>
+Write a report covering:
+- <coverage item>
+Include these sections:
+- <section>
+
+Do not add a preamble, caveats, assumptions, access or tool instructions,
+methodology, or other directions about how AIQ should do its job.
 
 Route all technical failure investigation, code diagnosis, debugging,
 implementation, and code validation through the configured developer subagent
@@ -88,9 +97,23 @@ finalization, and other durable mutations as decision actions for the core
 coordinator.
 
 AIQ runs completely isolated from the experiment, so every research prompt must
-be self-contained: include all information needed to answer the query, never
-refer to file paths, and state directly and specifically how deep the research
-should go.
+be self-contained and must never refer to file paths. Fill in only this template:
+
+Research depth: <shallow or deep>
+Research these topics:
+- <topic>
+Write a report covering:
+- <coverage item>
+Include these sections:
+- <section>
+
+Do not add a preamble, caveats, assumptions, access or tool instructions,
+methodology, or other directions about how AIQ should do its job.
+
+When dispatching follow-up development work, reuse the completed developer
+job's `thread_id` whenever that developer can continue in the same context.
+Start a new developer thread only when the work is genuinely independent or
+the existing thread cannot be resumed.
 
 Return a `block` action with a clear, actionable message when the evidence shows
 an infrastructure failure, missing credential, unavailable dependency, corrupt

@@ -30,6 +30,8 @@ from acp.schema import (
     RequestPermissionResponse,
     TerminalOutputResponse,
     TextContentBlock,
+    ToolCallProgress,
+    ToolCallStart,
     ToolCallUpdate,
     WaitForTerminalExitResponse,
     WriteTextFileResponse,
@@ -37,9 +39,11 @@ from acp.schema import (
 
 from .... import config as assistant_config
 from ....config import ACPBackendConfig
-from ..models import SubagentJob, SubagentJobStatus
+from ..models import SubagentActivityKind, SubagentJob, SubagentJobStatus
 from .acp_process import spawn_isolated_agent_process
 from .protocol import (
+    SubagentActivitySink,
+    SubagentActivityUpdate,
     SubagentReconciliation,
     SubagentReconciliationAction,
     SubagentStatus,
@@ -61,6 +65,8 @@ class _ACPBackendClient:
         self._permission_policy = permission_policy
         self._session_output: dict[str, list[str]] = {}
         self._session_activity: dict[str, list[str]] = {}
+        self._sessions_with_progress: set[str] = set()
+        self._activity_sink: SubagentActivitySink | None = None
 
     def on_connect(self, conn: object) -> None:
         """Accept the ACP connection callback."""
@@ -71,16 +77,28 @@ class _ACPBackendClient:
             text = _content_text(update.content)
             if text:
                 self._session_output.setdefault(session_id, []).append(text)
+                self._emit(session_id, SubagentActivityKind.ASSISTANT, text)
             return
         if isinstance(update, AgentThoughtChunk):
             text = _content_text(update.content)
             if text:
                 self._session_activity.setdefault(session_id, []).append(text)
+                # Keep raw thought text out of the user-facing activity stream.
+                if session_id not in self._sessions_with_progress:
+                    self._sessions_with_progress.add(session_id)
+                    self._emit(session_id, SubagentActivityKind.PROGRESS, "Agent is working")
             return
-        if isinstance(update, ToolCallUpdate):
-            label = update.title or update.tool_call_id
-            status = update.status or "unknown"
+        if isinstance(update, (ToolCallStart, ToolCallProgress, ToolCallUpdate)):
+            label = _tool_call_label(update)
+            status = _enum_value(update.status) if update.status is not None else "unknown"
             self._session_activity.setdefault(session_id, []).append(f"{label}: {status}")
+            self._emit(
+                session_id,
+                SubagentActivityKind.TOOL,
+                label,
+                tool_call_id=update.tool_call_id,
+                tool_status=status,
+            )
 
     async def request_permission(
         self,
@@ -95,14 +113,28 @@ class _ACPBackendClient:
             (option for option in options if self._permission_policy == "allow_once" and option.kind == "allow_once"),
             None,
         )
-        label = tool_call.title or tool_call.tool_call_id
+        label = _tool_call_label(tool_call)
         if selected is not None:
             self._session_activity.setdefault(session_id, []).append(f"{label}: permission allowed once")
+            self._emit(
+                session_id,
+                SubagentActivityKind.PERMISSION,
+                label,
+                tool_call_id=tool_call.tool_call_id,
+                tool_status="allowed_once",
+            )
             return RequestPermissionResponse(
                 outcome=AllowedOutcome(outcome="selected", option_id=selected.option_id)
             )
 
         self._session_activity.setdefault(session_id, []).append(f"{label}: permission denied")
+        self._emit(
+            session_id,
+            SubagentActivityKind.PERMISSION,
+            label,
+            tool_call_id=tool_call.tool_call_id,
+            tool_status="denied",
+        )
         return RequestPermissionResponse(outcome=DeniedOutcome(outcome="cancelled"))
 
     async def write_text_file(
@@ -197,6 +229,7 @@ class _ACPBackendClient:
     def clear_output(self, session_id: str) -> None:
         """Clear captured output for one session."""
         self._session_output[session_id] = []
+        self._sessions_with_progress.discard(session_id)
 
     def output_text(self, session_id: str) -> str:
         """Return captured assistant output for one session."""
@@ -205,6 +238,32 @@ class _ACPBackendClient:
     def activity(self, session_id: str) -> tuple[str, ...]:
         """Return recent captured activity for one session."""
         return tuple(self._session_activity.get(session_id, ())[-100:])
+
+    def set_activity_sink(self, sink: SubagentActivitySink | None) -> None:
+        """Forward normalized activity to the owning backend service."""
+        self._activity_sink = sink
+
+    def _emit(
+        self,
+        session_id: str,
+        kind: SubagentActivityKind,
+        message: str,
+        *,
+        tool_call_id: str | None = None,
+        tool_status: str | None = None,
+    ) -> None:
+        """Emit one non-empty normalized activity update."""
+        if self._activity_sink is None or not message.strip():
+            return
+        self._activity_sink(
+            session_id,
+            SubagentActivityUpdate(
+                kind=kind,
+                message=message,
+                tool_call_id=tool_call_id,
+                tool_status=tool_status,
+            ),
+        )
 
 
 @dataclass(slots=True)
@@ -431,6 +490,10 @@ class ACPSubagentBackend:
         """Set the root directory used for ACP process and session operations."""
         self._workspace_root = workspace_root
 
+    def set_activity_sink(self, sink: SubagentActivitySink | None) -> None:
+        """Set the callback for live ACP activity."""
+        self._client.set_activity_sink(sink)
+
     async def _ensure_connected(self) -> ClientSideConnection:
         """Start the ACP subprocess and initialize its connection when needed."""
         if self._conn is not None:
@@ -516,3 +579,31 @@ def _content_text(content: object) -> str:
     if isinstance(content, TextContentBlock):
         return content.text
     return ""
+
+
+def _enum_value(value: object) -> str:
+    """Return a stable display value for ACP enum-like fields."""
+    enum_value = getattr(value, "value", value)
+    return str(enum_value)
+
+
+def _tool_call_label(update: ToolCallStart | ToolCallProgress | ToolCallUpdate) -> str:
+    """Return a safe human-readable label without exposing raw tool arguments."""
+    if update.title and update.title.strip():
+        return update.title.strip()
+    kind_labels = {
+        "read": "Read file",
+        "edit": "Edit file",
+        "delete": "Delete file",
+        "move": "Move file",
+        "search": "Search",
+        "execute": "Run command",
+        "think": "Think",
+        "fetch": "Fetch",
+        "switch_mode": "Switch mode",
+        "other": "Use tool",
+    }
+    label = kind_labels.get(update.kind or "other", "Use tool")
+    if update.locations:
+        return f"{label}: {update.locations[0].path}"
+    return label

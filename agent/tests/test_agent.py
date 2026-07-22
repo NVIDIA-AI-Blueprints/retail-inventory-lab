@@ -85,8 +85,13 @@ def test_build_agent_graph_wires_deep_agent(monkeypatch: pytest.MonkeyPatch) -> 
     assert "Never call an AI-Q HTTP API" in captured["system_prompt"]
     normalized_system_prompt = " ".join(str(captured["system_prompt"]).split())
     assert "every research prompt must be self-contained" in normalized_system_prompt
-    assert "include all information needed" in normalized_system_prompt
     assert "never refer to file paths" in normalized_system_prompt
+    assert "Research depth: <shallow or deep>" in normalized_system_prompt
+    assert "Research these topics:" in normalized_system_prompt
+    assert "Write a report covering:" in normalized_system_prompt
+    assert "Include these sections:" in normalized_system_prompt
+    assert "Do not add a preamble" in normalized_system_prompt
+    assert "access or tool instructions" in normalized_system_prompt
     assert "Route all technical failure investigation" in captured["system_prompt"]
     assert "run diagnostics to determine root cause" in captured["system_prompt"]
     assert "Route all remote-cluster and Slurm execution" in captured["system_prompt"]

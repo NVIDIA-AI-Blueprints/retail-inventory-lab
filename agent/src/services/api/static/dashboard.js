@@ -6,6 +6,13 @@ const TONE_CLASSES = {
   danger: "bg-red-50 text-red-700 dark:bg-red-500/15 dark:text-red-300",
 };
 
+const ACTIVITY_TONE_CLASSES = {
+  running: "bg-nvidia/15 text-nvidia-dark dark:bg-nvidia/15 dark:text-nvidia",
+  judging: TONE_CLASSES.info,
+  done: TONE_CLASSES.neutral,
+  failed: TONE_CLASSES.danger,
+};
+
 const APP_BASE_URL = new URL(".", import.meta.url);
 
 const TONE_COLORS = {
@@ -49,6 +56,9 @@ const state = {
   experiments: [],
   selectedExperimentId: null,
   selectedActivity: null,
+  selectedJobId: null,
+  selectedJobActivity: [],
+  selectedJobStatus: null,
   collapsedStatuses: new Set(),
   leaderboardSortKey: "rank",
   leaderboardSortDirection: "asc",
@@ -124,11 +134,16 @@ function statusPill(status) {
 }
 
 function jobStatusTone(status) {
-  if (status === "DONE") return TONE_CLASSES.success;
-  if (status === "FAIL" || status === "CANCELLED") return TONE_CLASSES.danger;
-  if (status === "INTERRUPTED") return TONE_CLASSES.warning;
-  if (status === "RUNNING" || status === "PENDING") return TONE_CLASSES.info;
-  return TONE_CLASSES.neutral;
+  if (status === "DONE") return ACTIVITY_TONE_CLASSES.done;
+  if (["FAIL", "CANCELLED", "INTERRUPTED"].includes(status)) return ACTIVITY_TONE_CLASSES.failed;
+  if (status === "RUNNING" || status === "PENDING") return ACTIVITY_TONE_CLASSES.running;
+  return ACTIVITY_TONE_CLASSES.done;
+}
+
+function activityStatusTone(status) {
+  if (status === "pending" || status === "in_progress") return ACTIVITY_TONE_CLASSES.running;
+  if (status === "failed" || status === "denied") return ACTIVITY_TONE_CLASSES.failed;
+  return ACTIVITY_TONE_CLASSES.done;
 }
 
 function detailBlock(value, emptyText = "Not recorded") {
@@ -138,6 +153,72 @@ function detailBlock(value, emptyText = "Not recorded") {
 
 function jsonDetailBlock(value) {
   return detailBlock(JSON.stringify(value ?? {}, null, 2));
+}
+
+function activityKindLabel(kind) {
+  return {
+    assistant: "Assistant",
+    progress: "Progress",
+    tool: "Tool",
+    permission: "Permission",
+  }[kind] ?? "Activity";
+}
+
+function mergeJobActivity(existing, updates) {
+  const merged = [...existing];
+  for (const update of updates) {
+    const toolIndex = update.tool_call_id
+      ? merged.findIndex((item) => item.tool_call_id === update.tool_call_id)
+      : -1;
+    if (toolIndex >= 0) {
+      const previous = merged[toolIndex];
+      merged[toolIndex] = {
+        ...previous,
+        ...update,
+        sequence: previous.sequence,
+        message: update.message === "Use tool" ? previous.message : update.message,
+      };
+      continue;
+    }
+    const sequenceIndex = merged.findIndex((item) => item.sequence === update.sequence);
+    if (sequenceIndex >= 0) merged[sequenceIndex] = update;
+    else merged.push(update);
+  }
+  merged.sort((left, right) => left.sequence - right.sequence);
+  return merged.slice(-100);
+}
+
+function renderActivityItem(item) {
+  const status = item.tool_status
+    ? `<span class="rounded px-1.5 py-0.5 font-mono text-[10px] ${activityStatusTone(item.tool_status)}">${escapeHtml(item.tool_status)}</span>`
+    : "";
+  return `
+    <li data-activity-sequence="${escapeHtml(item.sequence)}" class="relative border-l border-slate-200 pb-4 pl-4 last:pb-0 dark:border-white/10">
+      <span class="absolute -left-1 top-1 h-2 w-2 rounded-full bg-nvidia"></span>
+      <div class="flex flex-wrap items-center gap-2">
+        <span class="text-[10px] font-semibold uppercase tracking-wide text-slate-400">${escapeHtml(activityKindLabel(item.kind))}</span>
+        ${status}
+        <time class="text-[10px] text-slate-400">${escapeHtml(new Date(item.created_at).toLocaleTimeString())}</time>
+      </div>
+      <p class="mt-1 whitespace-pre-wrap break-words text-xs leading-5 text-slate-700 dark:text-slate-200">${escapeHtml(item.message)}</p>
+    </li>`;
+}
+
+function renderJobActivity(activity, jobStatus) {
+  const live = jobStatus === "PENDING" || jobStatus === "RUNNING";
+  const content = activity.length
+    ? `<ol id="job-activity-list">${activity.map(renderActivityItem).join("")}</ol>`
+    : `<p class="rounded-lg border border-dashed border-slate-300 p-4 text-sm text-slate-500 dark:border-white/15 dark:text-slate-400">${live ? "Waiting for live activity…" : "No live activity was captured for this job."}</p>`;
+  return `
+    <section id="job-activity">
+      <div class="mb-3 flex items-center justify-between gap-3">
+        <h3 class="text-sm font-semibold">Activity</h3>
+        <span class="inline-flex items-center gap-1.5 text-xs text-slate-400">
+          ${live ? '<span class="h-2 w-2 animate-pulse rounded-full bg-nvidia"></span>Live' : "Completed"}
+        </span>
+      </div>
+      <div id="job-activity-content" class="max-h-80 overflow-auto pr-2" aria-live="polite">${content}</div>
+    </section>`;
 }
 
 function metricMarkup(experiment) {
@@ -733,11 +814,11 @@ function renderJobs(title, jobs) {
 }
 
 function judgeState(judge) {
-  if (!judge) return { label: "Not queued", tone: TONE_CLASSES.neutral };
-  if (judge.block) return { label: "Blocked", tone: TONE_CLASSES.danger };
-  if (!judge.decision) return { label: "Queued", tone: TONE_CLASSES.info };
-  if (judge.consumed_at) return { label: "Applied", tone: TONE_CLASSES.success };
-  return { label: "Decision pending application", tone: TONE_CLASSES.warning };
+  if (!judge) return { label: "Not queued", tone: ACTIVITY_TONE_CLASSES.done };
+  if (judge.block) return { label: "Blocked", tone: ACTIVITY_TONE_CLASSES.failed };
+  if (!judge.decision) return { label: "Queued", tone: ACTIVITY_TONE_CLASSES.judging };
+  if (judge.consumed_at) return { label: "Applied", tone: ACTIVITY_TONE_CLASSES.done };
+  return { label: "Decision pending application", tone: ACTIVITY_TONE_CLASSES.judging };
 }
 
 function renderBlockedJudgeItems(items) {
@@ -777,13 +858,16 @@ function renderBlockedJudgeItems(items) {
 }
 
 async function showJobDetail(runId) {
+  state.selectedJobId = runId;
   await customElements.whenDefined("wa-dialog");
   jobDialog.label = "Subagent job details";
   jobContent.innerHTML = '<div class="grid min-h-72 place-items-center text-sm text-slate-400">Loading job…</div>';
   jobDialog.open = true;
   try {
     const detail = await fetchJson(appUrl(`api/subagent-jobs/${encodeURIComponent(runId)}`));
-    const { job, judge } = detail;
+    const { job, judge, activity } = detail;
+    state.selectedJobActivity = mergeJobActivity([], activity ?? []);
+    state.selectedJobStatus = job.status;
     const judgeStatus = judgeState(judge);
     jobDialog.label = `${job.subagent} job`;
     jobContent.innerHTML = `
@@ -803,6 +887,7 @@ async function showJobDetail(runId) {
           <div><dt class="text-xs text-slate-400">Started</dt><dd class="mt-1">${job.started_at ? escapeHtml(formatDate(job.started_at)) : "—"}</dd></div>
           <div><dt class="text-xs text-slate-400">Finished</dt><dd class="mt-1">${job.finished_at ? escapeHtml(formatDate(job.finished_at)) : "—"}</dd></div>
         </dl>
+        ${renderJobActivity(state.selectedJobActivity, job.status)}
         <section>
           <h3 class="text-sm font-semibold">Input</h3>
           <p class="mt-3 text-xs font-medium uppercase tracking-wide text-slate-400">Prompt</p>
@@ -914,6 +999,9 @@ async function refresh() {
     if (state.selectedExperimentId && detailDrawer.open) {
       await showExperimentDetail(state.selectedExperimentId);
     }
+    if (state.selectedJobId && jobDialog.open) {
+      await showJobDetail(state.selectedJobId);
+    }
   } catch (requestError) {
     error.textContent = requestError instanceof Error ? requestError.message : "Unable to load experiments.";
     error.className = "mb-5 rounded-lg border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-700 dark:border-red-500/20 dark:bg-red-500/10 dark:text-red-300";
@@ -966,6 +1054,23 @@ function showJudgeBlockedToast(event) {
   window.setTimeout(() => toast.remove(), 10000);
 }
 
+function showSubagentActivity(event) {
+  let payload;
+  try {
+    payload = JSON.parse(event.data)?.payload;
+  } catch {
+    return;
+  }
+  if (!payload || payload.run_id !== state.selectedJobId || !jobDialog.open) return;
+
+  state.selectedJobActivity = mergeJobActivity(state.selectedJobActivity, payload.activity ?? []);
+
+  const content = document.querySelector("#job-activity-content");
+  if (!content) return;
+  content.innerHTML = `<ol id="job-activity-list">${state.selectedJobActivity.map(renderActivityItem).join("")}</ol>`;
+  content.scrollTop = content.scrollHeight;
+}
+
 function connectEventStream() {
   const eventSource = new EventSource(appUrl("events"));
   eventSource.onopen = () => {
@@ -973,13 +1078,14 @@ function connectEventStream() {
     connectionLabel.textContent = "Live";
   };
   eventSource.onerror = () => {
-    connectionDot.className = "h-2 w-2 rounded-full bg-amber-400";
+    connectionDot.className = "h-2 w-2 rounded-full bg-red-500";
     connectionLabel.textContent = "Reconnecting";
   };
   for (const eventName of REFRESH_EVENTS) {
     eventSource.addEventListener(eventName, scheduleRefresh);
   }
   eventSource.addEventListener("experiments.judge-blocked", showJudgeBlockedToast);
+  eventSource.addEventListener("subagents.activity", showSubagentActivity);
 }
 
 function appUrl(path = "") {

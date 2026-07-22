@@ -138,6 +138,7 @@ def test_subagents_config_defaults_max_concurrent() -> None:
         "AIQ-backed research agent for gathering external context and producing research reports."
     )
     assert isinstance(config.developer, ACPSubagentConfig)
+    assert config.researcher.response_cache == Path("reports")
     assert config.developer.model is None
     assert config.developer.model_config_id == "model"
     assert config.developer.resumable is True

@@ -14,6 +14,9 @@ from inventory_agent.config import ACPSubagentConfig, AIQSubagentConfig, Subagen
 from inventory_agent.services.eventbus import AssistantEvent, EventBus
 from inventory_agent.services.registry import Registry
 from inventory_agent.services.subagents import (
+    SubagentActivityKind,
+    SubagentActivitySink,
+    SubagentActivityUpdate,
     SubagentDisabledError,
     SubagentJob,
     SubagentJobStatus,
@@ -47,6 +50,7 @@ class _FakeBackend:
         self.prompts: list[tuple[str, str]] = []
         self.resumed_threads: list[str] = []
         self.workspace_roots: list[Path] = []
+        self.activity_sink: SubagentActivitySink | None = None
 
     async def new(self) -> str:
         """Return a stable fake thread id."""
@@ -124,6 +128,15 @@ class _FakeBackend:
         """Record workspace root updates."""
         self.workspace_roots.append(workspace_root)
 
+    def set_activity_sink(self, sink: SubagentActivitySink | None) -> None:
+        """Record the service-owned activity callback."""
+        self.activity_sink = sink
+
+    def emit_activity(self, update: SubagentActivityUpdate) -> None:
+        """Emit activity for the fake active thread."""
+        assert self.activity_sink is not None
+        self.activity_sink("thread-1", update)
+
 
 class _AIQFakeBackend(_FakeBackend):
     """Fake AIQ backend for report artifact tests."""
@@ -131,7 +144,7 @@ class _AIQFakeBackend(_FakeBackend):
     name = "researcher"
     type = "aiq"
     resumable = False
-    response_cache = Path("research")
+    response_cache: Path | None = None
     description = "Researcher agent"
 
 
@@ -359,6 +372,59 @@ def test_subagent_service_get_job_raises_for_missing_run(tmp_path: Path) -> None
         service.get_job("missing-run")
 
 
+def test_subagent_service_buffers_and_publishes_job_scoped_activity(tmp_path: Path) -> None:
+    """Backend updates are associated with the active run and bounded."""
+
+    async def run_dispatch() -> None:
+        event_bus = EventBus()
+        events: list[AssistantEvent] = []
+        event_bus.listen("subagents.activity", events.append)
+        backend = _RunningStatusBackend()
+        service = SubagentService(
+            backends={"developer": backend},
+            registry=_registry(tmp_path / "jobs"),
+            event_bus=event_bus,
+        )
+
+        job = await service.dispatch("developer", "implement the plan")
+        await backend.prompt_started.wait()
+        backend.emit_activity(SubagentActivityUpdate(SubagentActivityKind.ASSISTANT, "First "))
+        backend.emit_activity(SubagentActivityUpdate(SubagentActivityKind.ASSISTANT, "response"))
+        assert service.list_job_activity(job.run_id)[0].message == "First response"
+        for index in range(105):
+            backend.emit_activity(
+                SubagentActivityUpdate(SubagentActivityKind.TOOL, f"tool-{index}", tool_status="completed")
+            )
+        assert events == []
+        service._flush_activity(job.run_id)
+        await wait_for_callbacks(event_bus)
+
+        activity = service.list_job_activity(job.run_id)
+        assert len(activity) == 100
+        assert activity[0].message == "tool-5"
+        assert activity[-1].message == "tool-104"
+        assert all(item.run_id == job.run_id for item in activity)
+        assert len(events) == 1
+        event_activity = events[0].payload["activity"]
+        assert isinstance(event_activity, list)
+        assert event_activity[0]["message"] == "tool-5"
+        assert event_activity[0]["sequence"] == 7
+        assert event_activity[-1]["message"] == "tool-104"
+
+        backend.emit_activity(
+            SubagentActivityUpdate(SubagentActivityKind.TOOL, "final-tool", tool_status="completed")
+        )
+        backend.finish_prompt.set()
+        await _wait_for_job(service, job.run_id)
+        await wait_for_callbacks(event_bus)
+        assert len(events) == 2
+        final_activity = events[-1].payload["activity"]
+        assert isinstance(final_activity, list)
+        assert final_activity[0]["message"] == "final-tool"
+
+    asyncio.run(run_dispatch())
+
+
 def test_subagent_service_filters_jobs_by_launch_metadata(tmp_path: Path) -> None:
     """SubagentService is the authority for experiment job relationships."""
 
@@ -537,10 +603,46 @@ def test_subagent_service_caches_configured_response(tmp_path: Path) -> None:
         assert finished_job.response_path is not None
         assert finished_job.response_path.startswith("research/cool-report-cactus-juice-research")
         assert (workspace / finished_job.response_path).read_text(encoding="utf-8") == "done"
-        assert finished_job.response == (
-            "Subagent has finished. You asked: Cool Report: cactus juice research. "
-            f"The results can be found at {finished_job.response_path}."
+        assert finished_job.response == f"Subagent result saved to {finished_job.response_path}."
+
+    asyncio.run(run_dispatch())
+
+
+def test_research_report_uses_shared_directory_and_h1_slug(tmp_path: Path) -> None:
+    """AIQ research is saved in the shared reports directory using its H1 title."""
+
+    class ResearchBackend(_AIQFakeBackend):
+        response_cache = Path("reports")
+
+        async def prompt(self, thread_id: str, message: str) -> SubagentTurnResult:
+            return SubagentTurnResult(
+                thread_id=thread_id,
+                state="completed",
+                output="# Inventory Policy Findings\n\nShared research result.",
+            )
+
+    async def run_dispatch() -> None:
+        workspace = tmp_path / "workspace"
+        workspace.mkdir()
+        service = SubagentService(
+            backends={"researcher": ResearchBackend()},
+            registry=_registry(tmp_path / "jobs"),
         )
+
+        job = await service.dispatch(
+            "researcher",
+            "Research inventory policies.",
+            launch_metadata={"assistant_workspace_root": str(workspace)},
+        )
+        await _wait_for_job(service, job.run_id)
+        finished_job = service.get_job(job.run_id)
+
+        assert finished_job.response_path is not None
+        assert finished_job.response_path.startswith("reports/inventory-policy-findings-")
+        assert (workspace / finished_job.response_path).read_text(encoding="utf-8") == (
+            "# Inventory Policy Findings\n\nShared research result."
+        )
+        assert finished_job.response == f"Subagent result saved to {finished_job.response_path}."
 
     asyncio.run(run_dispatch())
 

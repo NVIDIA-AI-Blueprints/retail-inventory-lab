@@ -2,16 +2,30 @@
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from enum import StrEnum
 from pathlib import Path
 from typing import Literal, Protocol, TypeAlias
 
-from ..models import SubagentJob, SubagentJobStatus
+from ..models import SubagentActivityKind, SubagentJob, SubagentJobStatus
 
 SubagentBackendType: TypeAlias = Literal["aiq", "acp", "disabled"]
 SubagentRunState: TypeAlias = Literal["idle", "running", "closed", "unavailable"]
 SubagentTurnState: TypeAlias = Literal["completed", "cancelled", "failed"]
+
+
+@dataclass(frozen=True, slots=True)
+class SubagentActivityUpdate:
+    """Backend-neutral live update emitted for one active thread."""
+
+    kind: SubagentActivityKind
+    message: str
+    tool_call_id: str | None = None
+    tool_status: str | None = None
+
+
+SubagentActivitySink: TypeAlias = Callable[[str, SubagentActivityUpdate], None]
 
 
 class SubagentOperationNotSupported(RuntimeError):
@@ -148,4 +162,8 @@ class SubagentBackend(Protocol):
 
     def set_workspace_root(self, workspace_root: Path) -> None:
         """Set the workspace root for backend process/session operations."""
+        ...
+
+    def set_activity_sink(self, sink: SubagentActivitySink | None) -> None:
+        """Set the callback for ephemeral activity from active threads."""
         ...

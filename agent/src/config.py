@@ -118,6 +118,11 @@ class AIQSubagentConfig(SubagentConfigBase):
 
     model_config = ConfigDict(extra="forbid")
 
+    response_cache: Path | None = Field(
+        default=Path("reports"),
+        description="Shared project directory where completed AIQ research reports are stored.",
+    )
+
     type: Literal["aiq"] = Field(
         description="Subagent backend type.",
     )

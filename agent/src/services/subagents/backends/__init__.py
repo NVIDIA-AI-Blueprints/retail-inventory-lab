@@ -6,6 +6,8 @@ from ....config import AIQSubagentConfig, SubagentConfig
 from .acp import ACPSubagentBackend
 from .aiq import AIQSubagentBackend
 from .protocol import (
+    SubagentActivitySink,
+    SubagentActivityUpdate,
     SubagentBackend,
     SubagentNotConnectedError,
     SubagentOperationNotSupported,
@@ -34,6 +36,8 @@ def build_subagent_backends(
 __all__ = [
     "ACPSubagentBackend",
     "AIQSubagentBackend",
+    "SubagentActivitySink",
+    "SubagentActivityUpdate",
     "SubagentBackend",
     "SubagentNotConnectedError",
     "SubagentOperationNotSupported",

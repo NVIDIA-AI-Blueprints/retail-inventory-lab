@@ -45,6 +45,14 @@ def test_build_judge_graph_uses_optional_judge_model(monkeypatch, override: bool
     normalized_system_prompt = " ".join(str(captured["system_prompt"]).split())
     assert "every research prompt must be self-contained" in normalized_system_prompt
     assert "never refer to file paths" in normalized_system_prompt
+    assert "Research depth: <shallow or deep>" in normalized_system_prompt
+    assert "Research these topics:" in normalized_system_prompt
+    assert "Write a report covering:" in normalized_system_prompt
+    assert "Include these sections:" in normalized_system_prompt
+    assert "Do not add a preamble" in normalized_system_prompt
+    assert "access or tool instructions" in normalized_system_prompt
+    assert "reuse the completed developer job's `thread_id`" in normalized_system_prompt
+    assert "new developer thread only when the work is genuinely independent" in normalized_system_prompt
 
 
 def test_judge_decision_accepts_manual_block_action() -> None:

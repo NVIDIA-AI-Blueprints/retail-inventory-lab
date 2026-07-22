@@ -4,7 +4,9 @@ from __future__ import annotations
 
 import asyncio
 import logging
+from collections import deque
 from collections.abc import Mapping
+from functools import partial
 from pathlib import Path
 
 from ...config import SUBAGENT_STORE, SubagentsConfig
@@ -12,6 +14,7 @@ from ...helpers import utc_now
 from ..eventbus import AssistantService, EventBus
 from ..registry import Registry
 from .backends import (
+    SubagentActivityUpdate,
     SubagentBackend,
     SubagentStatus,
     build_subagent_backends,
@@ -19,12 +22,19 @@ from .backends import (
 from .backends.protocol import SubagentTurnState
 from .events import (
     ASSISTANT_THREAD_ID_METADATA_KEY,
+    JobActivity,
     JobEnd,
     JobScheduled,
     JobStart,
     JobStop,
 )
-from .models import TERMINAL_SUBAGENT_JOB_STATUSES, SubagentJob, SubagentJobStatus
+from .models import (
+    TERMINAL_SUBAGENT_JOB_STATUSES,
+    SubagentActivity,
+    SubagentActivityKind,
+    SubagentJob,
+    SubagentJobStatus,
+)
 from .reconciler import SubagentServiceReconciler
 from .runner import (
     BackendObserved,
@@ -38,6 +48,9 @@ from .runner import (
 from .task_manager import RunTaskManager
 
 _LOGGER = logging.getLogger(__name__)
+_MAX_ACTIVITY_ITEMS = 100
+_MAX_ACTIVITY_MESSAGE_CHARS = 4_000
+_ACTIVITY_FLUSH_INTERVAL_SECONDS = 1.0
 
 
 class SubagentThreadBusyError(RuntimeError):
@@ -85,6 +98,13 @@ class SubagentService(AssistantService):
         self._registry = registry
         self._task_manager = RunTaskManager()
         self._thread_dispatch_locks: dict[tuple[str, str], asyncio.Lock] = {}
+        self._active_runs_by_thread: dict[tuple[str, str], str] = {}
+        self._activity_by_run: dict[str, deque[SubagentActivity]] = {}
+        self._activity_sequences: dict[str, int] = {}
+        self._pending_activity_by_run: dict[str, dict[int, SubagentActivity]] = {}
+        self._activity_flush_handles: dict[str, asyncio.TimerHandle] = {}
+        for subagent_name, backend in self._backends.items():
+            backend.set_activity_sink(partial(self._record_activity, subagent_name))
         self._runner = SubagentJobRunner(
             get_job=self.get_job,
             update_lifecycle=self._update_lifecycle,
@@ -131,6 +151,8 @@ class SubagentService(AssistantService):
     async def stop_all(self) -> None:
         """Cancel running job tasks and close all configured subagent backends."""
         _LOGGER.info("Stopping subagent tasks and %d backends.", len(self._backends))
+        for run_id in tuple(self._pending_activity_by_run):
+            self._flush_activity(run_id)
         await self._task_manager.cancel_all()
         for backend in self._backends.values():
             await backend.close()
@@ -220,6 +242,11 @@ class SubagentService(AssistantService):
             raise KeyError(run_id)
         return job
 
+    def list_job_activity(self, run_id: str) -> list[SubagentActivity]:
+        """Return the bounded in-memory activity snapshot for one job."""
+        self.get_job(run_id)
+        return list(self._activity_by_run.get(run_id, ()))
+
     async def dispatch(
         self,
         subagent_name: str,
@@ -260,6 +287,7 @@ class SubagentService(AssistantService):
                 launch_metadata=launch_metadata,
                 parent_run_id=parent_run_id,
             )
+        self._active_runs_by_thread[(subagent_name, active_thread_id)] = job.run_id
         if self._event_bus is not None:
             JobScheduled(job_event_payload(job)).publish(self._event_bus)
 
@@ -321,6 +349,8 @@ class SubagentService(AssistantService):
                     job.finished_at = now
                     self._registry.save(job)
                     cancelled_jobs.append(job)
+                    self._active_runs_by_thread.pop((job.subagent, thread_id), None)
+                    self._flush_activity(job.run_id)
                     # The backend has stopped, so its local watcher is no longer needed.
                     self._task_manager.cancel(job.run_id)
         # Notify subscribers after every affected registry record is terminal.
@@ -346,6 +376,8 @@ class SubagentService(AssistantService):
     def _update_lifecycle(self, run_id: str, update: SubagentLifecycleUpdate) -> SubagentJob:
         """Persist one lifecycle update and publish its resulting event."""
         job = self.get_job(run_id)
+        if job.thread_id is not None and job.status not in TERMINAL_SUBAGENT_JOB_STATUSES:
+            self._active_runs_by_thread[(job.subagent, job.thread_id)] = run_id
         if job.status in TERMINAL_SUBAGENT_JOB_STATUSES:
             if (
                 job.status in {SubagentJobStatus.DONE, SubagentJobStatus.FAIL}
@@ -375,6 +407,9 @@ class SubagentService(AssistantService):
             job.updated_at = now
             job.finished_at = now
             self._registry.save(job)
+            if job.thread_id is not None:
+                self._active_runs_by_thread.pop((job.subagent, job.thread_id), None)
+            self._flush_activity(run_id)
             if self._event_bus is not None:
                 JobEnd(job_event_payload(job)).publish(self._event_bus)
             _LOGGER.info("Subagent job %s finished with status %s.", run_id, job.status.value)
@@ -403,6 +438,9 @@ class SubagentService(AssistantService):
 
         job.updated_at = now
         self._registry.save(job)
+        if job.thread_id is not None and job.status in TERMINAL_SUBAGENT_JOB_STATUSES:
+            self._active_runs_by_thread.pop((job.subagent, job.thread_id), None)
+            self._flush_activity(run_id)
         if job.status is not previous_status:
             _LOGGER.info(
                 "Subagent job %s transitioned from %s to %s.",
@@ -416,6 +454,88 @@ class SubagentService(AssistantService):
             if publish_end:
                 JobEnd(job_event_payload(job)).publish(self._event_bus)
         return job
+
+    def _record_activity(
+        self,
+        subagent_name: str,
+        thread_id: str,
+        update: SubagentActivityUpdate,
+    ) -> None:
+        """Associate backend activity with its active job and publish it."""
+        run_id = self._active_runs_by_thread.get((subagent_name, thread_id))
+        if run_id is None:
+            active_jobs = [
+                job
+                for job in self._registry.list_all()
+                if job.subagent == subagent_name
+                and job.thread_id == thread_id
+                and job.status not in TERMINAL_SUBAGENT_JOB_STATUSES
+            ]
+            if not active_jobs:
+                return
+            run_id = max(active_jobs, key=lambda job: job.created_at).run_id
+            self._active_runs_by_thread[(subagent_name, thread_id)] = run_id
+
+        if not update.message.strip():
+            return
+        message = update.message if update.kind is SubagentActivityKind.ASSISTANT else update.message.strip()
+        message = _bounded_activity_message(message)
+        activity = self._append_activity(run_id, thread_id, update, message)
+        pending = self._pending_activity_by_run.setdefault(run_id, {})
+        pending[activity.sequence] = activity
+        while len(pending) > _MAX_ACTIVITY_ITEMS:
+            # ring memory
+            pending.pop(min(pending))
+        if run_id not in self._activity_flush_handles:
+            # flush cached events periodically.
+            loop = asyncio.get_running_loop()
+            self._activity_flush_handles[run_id] = loop.call_later(
+                _ACTIVITY_FLUSH_INTERVAL_SECONDS,
+                self._flush_activity,
+                run_id,
+            )
+
+    def _flush_activity(self, run_id: str) -> None:
+        """Publish one batch of changed activity entries for a job."""
+        handle = self._activity_flush_handles.pop(run_id, None)
+        if handle is not None:
+            handle.cancel()
+        pending = self._pending_activity_by_run.pop(run_id, {})
+        if not pending or self._event_bus is None:
+            return
+        activity = [pending[sequence].model_dump(mode="json") for sequence in sorted(pending)]
+        JobActivity({"run_id": run_id, "activity": activity}).publish(self._event_bus)
+
+    def _append_activity(
+        self,
+        run_id: str,
+        thread_id: str,
+        update: SubagentActivityUpdate,
+        message: str,
+    ) -> SubagentActivity:
+        """Append an activity item, coalescing streamed assistant text."""
+        items = self._activity_by_run.setdefault(run_id, deque(maxlen=_MAX_ACTIVITY_ITEMS))
+        if items and update.kind is SubagentActivityKind.ASSISTANT and items[-1].kind is update.kind:
+            previous = items[-1]
+            activity = previous.model_copy(
+                update={"message": _bounded_activity_message(previous.message + message), "created_at": utc_now()}
+            )
+            items[-1] = activity
+            return activity
+
+        sequence = self._activity_sequences.get(run_id, 0) + 1
+        self._activity_sequences[run_id] = sequence
+        activity = SubagentActivity(
+            run_id=run_id,
+            thread_id=thread_id,
+            sequence=sequence,
+            kind=update.kind,
+            message=message,
+            tool_call_id=update.tool_call_id,
+            tool_status=update.tool_status,
+        )
+        items.append(activity)
+        return activity
 
     def _create_job(
         self,
@@ -449,3 +569,10 @@ def _job_status_from_turn_state(state: SubagentTurnState) -> SubagentJobStatus:
     if state == "cancelled":
         return SubagentJobStatus.CANCELLED
     return SubagentJobStatus.FAIL
+
+
+def _bounded_activity_message(message: str) -> str:
+    """Keep live event payloads useful without allowing unbounded text."""
+    if len(message) <= _MAX_ACTIVITY_MESSAGE_CHARS:
+        return message
+    return f"…{message[-(_MAX_ACTIVITY_MESSAGE_CHARS - 1):]}"

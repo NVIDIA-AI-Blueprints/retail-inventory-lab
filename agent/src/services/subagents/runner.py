@@ -142,7 +142,7 @@ class SubagentJobRunner:
         # Cache configured responses, but do not fail a completed job if the write fails.
         if cache_path is not None and turn_result.state == "completed" and turn_result.output.strip():
             workspace_root = _workspace_root(job.launch_metadata)
-            response_file = _response_path(workspace_root, cache_path, job)
+            response_file = _response_path(workspace_root, cache_path, job, turn_result.output)
             try:
                 response_file.parent.mkdir(parents=True, exist_ok=True)
                 response_file.write_text(turn_result.output, encoding="utf-8")
@@ -151,10 +151,7 @@ class SubagentJobRunner:
                     if response_file.is_relative_to(workspace_root)
                     else response_file.as_posix()
                 )
-                result = (
-                    f"Subagent has finished. You asked: {job.prompt[:1000]}. "
-                    f"The results can be found at {response_path}."
-                )
+                result = f"Subagent result saved to {response_path}."
             except OSError:
                 _LOGGER.warning("Unable to cache response for subagent job %s.", run_id, exc_info=True)
         self._update_lifecycle(
@@ -201,14 +198,21 @@ def _workspace_root(launch_metadata: dict[str, object]) -> Path:
     return workspace_root.resolve()
 
 
-def _response_path(workspace_root: Path, cache_path: Path, job: SubagentJob) -> Path:
+def _response_path(
+    workspace_root: Path,
+    cache_path: Path,
+    job: SubagentJob,
+    output: str,
+) -> Path:
     """Return a deterministic cache path for a completed subagent response."""
     cache_root = cache_path if cache_path.is_absolute() else workspace_root / cache_path
-    return cache_root / f"{_response_slug(job)}-{job.run_id.removeprefix('subagent-run-')[:8]}.md"
+    return cache_root / f"{_response_slug(job, output)}-{job.run_id.removeprefix('subagent-run-')[:8]}.md"
 
 
-def _response_slug(job: SubagentJob) -> str:
-    """Return a filesystem-safe slug for a subagent response."""
-    words = re.findall(r"[a-z0-9]+", job.prompt.lower())
+def _response_slug(job: SubagentJob, output: str) -> str:
+    """Slugify the report's first Markdown H1, falling back to its prompt."""
+    heading = re.search(r"(?m)^#\s+(.+?)\s*$", output)
+    source = heading.group(1).rstrip("#").strip() if heading is not None else job.prompt
+    words = re.findall(r"[a-z0-9]+", source.lower())
     slug = "-".join(words)[:_RESPONSE_SLUG_LENGTH].strip("-")
     return slug or job.subagent
