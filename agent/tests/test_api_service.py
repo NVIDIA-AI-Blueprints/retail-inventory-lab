@@ -201,11 +201,15 @@ def test_api_serves_dashboard_experiment_queries_and_checks(tmp_path: Path, monk
         assert "highlightExperiment" in dashboard_script.text
         assert "renderArtifactActions" in dashboard_script.text
         assert "data-job-run-id" in dashboard_script.text
+        assert "subagent-job-card" in dashboard_script.text
+        assert ".subagent-job-card {" in dashboard.text
+        assert "height: auto !important;" in dashboard.text
         assert "showJobDetail" in dashboard_script.text
         assert 'document.querySelector("#artifact-detail")' in dashboard_script.text
         assert '<wa-dialog id="artifact-detail"' in dashboard.text
         assert '<wa-dialog id="job-detail"' in dashboard.text
-        assert "#artifact-content { --spacing: 0.25rem; }" in dashboard.text
+        assert "#artifact-content," in dashboard.text
+        assert "#job-content { --spacing: 0.25rem; }" in dashboard.text
         assert 'matchMedia("(prefers-color-scheme: dark)")' in dashboard.text
         assert "systemTheme.addEventListener" in dashboard_script.text
         assert "localStorage" not in dashboard.text

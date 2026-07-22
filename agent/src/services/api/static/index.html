@@ -45,7 +45,8 @@
     </style>
     <style>
       /* Web Awesome overrides Tailwind's --spacing token inside dialogs. */
-      #artifact-content { --spacing: 0.25rem; }
+      #artifact-content,
+      #job-content { --spacing: 0.25rem; }
       body.kanban-active,
       body.lineage-active {
         display: flex;
@@ -409,6 +410,11 @@
       #detail-content .metric span,
       #detail-content .metric strong {
         display: block;
+      }
+      .subagent-job-card {
+        display: flex;
+        height: auto !important;
+        white-space: normal;
       }
       #job-content pre { tab-size: 2; }
       @media (max-width: 767px) {

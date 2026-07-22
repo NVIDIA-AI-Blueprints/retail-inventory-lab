@@ -714,13 +714,12 @@ function renderJobs(title, jobs) {
     <section class="mt-7">
       <h3 class="mb-3 text-sm font-semibold">${escapeHtml(title)}</h3>
       <div class="space-y-2">${jobs.map((job) => `
-        <button type="button" data-job-run-id="${escapeHtml(job.run_id)}" class="group w-full rounded-lg border border-slate-200 p-3 text-left transition hover:border-nvidia/70 hover:bg-slate-50 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-nvidia dark:border-white/10 dark:hover:border-nvidia/70 dark:hover:bg-white/[0.04]" aria-label="View details for ${escapeHtml(job.subagent)} job ${escapeHtml(job.run_id)}">
-          <div class="flex flex-wrap items-center justify-between gap-2">
-            <span class="font-mono text-[11px] text-slate-400">${escapeHtml(job.run_id)}</span>
-            <span class="status-pill ${jobStatusTone(job.status)}">${escapeHtml(job.status)}</span>
+        <button type="button" data-job-run-id="${escapeHtml(job.run_id)}" class="subagent-job-card group w-full flex-col items-stretch rounded-lg border border-slate-200 p-3 text-left transition hover:border-nvidia/70 hover:bg-slate-50 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-nvidia dark:border-white/10 dark:hover:border-nvidia/70 dark:hover:bg-white/[0.04]" aria-label="View details for ${escapeHtml(job.subagent)} job ${escapeHtml(job.run_id)}">
+          <div class="flex min-w-0 items-center gap-2">
+            <span class="min-w-0 flex-1 truncate text-left font-mono text-[11px] leading-4 text-slate-400">${escapeHtml(job.run_id)}</span>
+            <span class="status-pill shrink-0 ${jobStatusTone(job.status)}">${escapeHtml(job.status)}</span>
           </div>
-          <p class="mt-2 line-clamp-2 text-sm text-slate-600 dark:text-slate-300">${escapeHtml(job.prompt)}</p>
-          <span class="mt-2 block text-xs font-medium text-nvidia-dark opacity-0 transition group-hover:opacity-100 group-focus-visible:opacity-100 dark:text-nvidia">View details →</span>
+          <p class="mt-1 line-clamp-2 text-left text-sm leading-4 text-slate-600 dark:text-slate-300">${escapeHtml(job.prompt)}</p>
         </button>`).join("")}</div>
     </section>`;
 }
