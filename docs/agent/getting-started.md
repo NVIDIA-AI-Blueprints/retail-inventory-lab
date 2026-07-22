@@ -53,14 +53,20 @@ Create a new project in an empty directory or a directory containing only
 inventory-agent project init /path/to/project
 ```
 
-The path defaults to `.`. Without an existing `.git`, the command creates the
-project folders and VS Code configuration, initializes a `main` branch, and
-stages the generated files. It creates the first commit when Git user name and
-email are configured; otherwise, it warns and leaves the files staged without
-changing Git configuration. The warning includes project-scoped commands for
-setting the missing values and creating the commit. With an existing `.git`,
-it creates only the project files and runs no Git commands. Open the new project
-in VS Code and install the recommended
+The path defaults to `.`. The command requires uv and creates a standalone,
+non-package Python project with a local `.venv`, `pyproject.toml`, and `uv.lock`.
+It installs `inventory-lab` from the canonical remote Git repository without
+installing the generated project, parent workspace members, or local folders.
+Run project Python commands through `uv run`.
+
+Without an existing `.git`, the command creates the project folders and VS Code
+configuration, initializes a `main` branch, and stages the generated files. It
+creates the first commit when Git user name and email are configured; otherwise,
+it warns and leaves the files staged without changing Git configuration. The
+warning includes project-scoped commands for setting the missing values and
+creating the commit. With an existing `.git`, it creates the uv project and
+other project files but runs no Git commands. Open the new project in VS Code
+and install the recommended
 [ACP Client](https://marketplace.visualstudio.com/items?itemName=formulahendry.acp-client)
 extension when VS Code prompts.
 
@@ -201,7 +207,7 @@ inventory-agent status --json
 | `inventory-agent exec PROMPT` | Run one prompt and exit. |
 | `inventory-agent edit config` | Create, edit, and validate the active YAML configuration. |
 | `inventory-agent edit secrets` | Create, edit, and validate the active dotenv file. |
-| `inventory-agent project init [PATH]` | Create a project skeleton; initialize Git when needed and commit when identity is configured. |
+| `inventory-agent project init [PATH]` | Create a standalone uv project, install Inventory Lab from Git, initialize Git when needed, and commit when identity is configured. |
 | `inventory-agent project status [--json]` | Print a static experiment kanban snapshot. |
 | `inventory-agent doctor [--json]` | Check configuration, paths, secrets, permissions, and subagents. |
 | `inventory-agent status [--json]` | Inspect the running API and show Dashboard and log locations. |

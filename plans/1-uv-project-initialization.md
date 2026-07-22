@@ -46,6 +46,7 @@ path dependencies:
 
 ```bash
 uv add \
+  --raw \
   --no-workspace \
   --no-install-project \
   --no-install-workspace \
@@ -53,7 +54,9 @@ uv add \
   "inventory-lab @ git+https://github.com/NVIDIA-AI-Blueprints/retail-inventory-lab.git@main#subdirectory=inventory-lab"
 ```
 
-The dependency must remain a direct remote Git requirement. Do not use the
+`--raw` keeps the PEP 508 Git requirement directly in `project.dependencies`
+instead of creating a `[tool.uv.sources]` entry. The dependency must remain a
+direct remote Git requirement. Do not use the
 current checkout's `inventory-lab/` directory, a relative path, an absolute
 path, an editable dependency, or uv's workspace dependency source.
 

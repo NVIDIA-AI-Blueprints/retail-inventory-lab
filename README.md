@@ -41,6 +41,10 @@ inventory-agent project init MY-NEW-PROJECT
 cd MY-NEW-PROJECT
 ```
 
+Project initialization creates a standalone, non-package uv project and
+installs `inventory-lab` directly from this repository's remote Git package.
+Run project Python commands through `uv run`.
+
 Launch your agent.
 
 ```bash

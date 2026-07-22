@@ -93,7 +93,47 @@ rather than relying on one shared manager skill list. Verify that external ACP
 developers can actually resolve every skill assigned to them from their launch
 workspace.
 
-## 4. Trial a 120B Manager Model
+## 4. Enforce Manager Folder Permissions in the Backend
+
+Replace the manager's repository-wide `LocalShellBackend` access with a
+role-specific backend policy that matches its simplified responsibilities.
+Prompt instructions are not a permission boundary.
+
+The current backend is rooted at the entire repository, uses non-virtual paths,
+inherits the process environment, and exposes general filesystem/shell
+capabilities. The target manager should not be able to inspect or mutate
+developer-owned source merely because the model chooses to ignore delegation
+guidance.
+
+Define the smallest required access after the skill reassignment is complete:
+
+- allow reads of manager-owned instructions, manager skills, and experiment
+  plans needed for brainstorming;
+- allow writes only to the configured plans directory in the first version;
+- route experiment state, results, jobs, and reports through owning service
+  tools instead of direct registry or artifact access;
+- remove general shell execution from the manager tool surface;
+- do not inherit arbitrary environment variables into manager-executable
+  backend operations;
+- give developer subagents their separately configured workspace permissions;
+  do not reuse the manager restriction as the developer sandbox policy.
+
+Implement permissions in the backend boundary, using canonical resolved paths
+and explicit read/write roots. Reject absolute-path escape, `..` traversal,
+symlink escape, alternate relative spellings, and writes through a permitted
+parent to a disallowed target. Keep the repository/session root derived from
+the validated ACP session context rather than process `cwd` or `PWD`.
+
+If manager-authored durable skills or `AGENTS.md` updates remain valuable, add
+a narrow service/tool for those mutations or explicitly grant their exact
+directories after review. Do not retain repository-wide writes merely to
+preserve speculative self-improvement behavior.
+
+Add tests proving allowed plan reads/writes succeed while source reads, source
+writes, registry access, secret-file access, shell execution, traversal, and
+symlink escapes fail with stable permission errors.
+
+## 5. Trial a 120B Manager Model
 
 Run the simplified manager with a configurable 120B-class model while keeping
 the judge and subagent models fixed. The hypothesis is that a smaller manager
@@ -117,7 +157,7 @@ preserves planning quality while reducing orchestration ambition. Keep the
 model choice in existing validated configuration; do not hardcode a provider or
 model name into agent construction.
 
-## 5. Make the Polling Guard Evidence-Driven
+## 6. Make the Polling Guard Evidence-Driven
 
 Do not build the polling guard initially. First test the combined effect of:
 
@@ -141,7 +181,7 @@ small manager-only middleware that:
 Avoid building a general polling framework unless observed behavior requires
 it.
 
-## 6. Tests and Documentation
+## 7. Tests and Documentation
 
 Add focused contract tests proving:
 
@@ -153,6 +193,9 @@ Add focused contract tests proving:
   ownership;
 - manager skill sources exclude developer-only skills;
 - developer launches can resolve their assigned skills;
+- the manager backend permits only its reviewed read/write roots and exposes no
+  general shell execution;
+- traversal and symlink escapes cannot cross the manager backend boundary;
 - scripted model trials capture tool calls and reveal polling or over-dispatch;
 - a polling guard, if added, is justified by a failing behavioral test first.
 
