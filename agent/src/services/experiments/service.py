@@ -28,21 +28,13 @@ _RESEARCHER_ROLE = "researcher"
 _DEVELOPER_ROLE = "developer"
 _LOGGER = logging.getLogger(__name__)
 
+_ALL_EXPERIMENT_STATUSES = frozenset(ExperimentStatus)
+TERMINAL_EXPERIMENT_STATUSES = frozenset({ExperimentStatus.SUCCESS, ExperimentStatus.FAIL})
+
+# Retain an explicit transition catalog for consumers and future policy, while
+# allowing the judge and manager to move directly between every lifecycle state.
 ALLOWED_TRANSITIONS: dict[ExperimentStatus, frozenset[ExperimentStatus]] = {
-    ExperimentStatus.DRAFT: frozenset({ExperimentStatus.RESEARCH, ExperimentStatus.DEVELOP}),
-    ExperimentStatus.RESEARCH: frozenset({ExperimentStatus.DRAFT, ExperimentStatus.DEVELOP}),
-    ExperimentStatus.DEVELOP: frozenset({ExperimentStatus.DRAFT, ExperimentStatus.EVALUATE}),
-    ExperimentStatus.EVALUATE: frozenset(
-        {
-            ExperimentStatus.DRAFT,
-            ExperimentStatus.RESEARCH,
-            ExperimentStatus.DEVELOP,
-            ExperimentStatus.SUCCESS,
-            ExperimentStatus.FAIL,
-        }
-    ),
-    ExperimentStatus.SUCCESS: frozenset(),
-    ExperimentStatus.FAIL: frozenset(),
+    source: _ALL_EXPERIMENT_STATUSES - {source} for source in ExperimentStatus
 }
 
 
@@ -246,7 +238,7 @@ class ExperimentService(AssistantService):
                 status=status,
                 label=status.value.title(),
                 description=status.description,
-                terminal=not ALLOWED_TRANSITIONS[status],
+                terminal=status in TERMINAL_EXPERIMENT_STATUSES,
                 tone=status.tone,
             )
             for status in ExperimentStatus
@@ -257,7 +249,7 @@ class ExperimentService(AssistantService):
         current = self.get(experiment_id)
         if current.status is status:
             return current
-        if status in {ExperimentStatus.SUCCESS, ExperimentStatus.FAIL}:
+        if status in TERMINAL_EXPERIMENT_STATUSES:
             raise ValueError("Use finalize_experiment to apply a terminal experiment status.")
         if status not in ALLOWED_TRANSITIONS[current.status]:
             raise InvalidExperimentTransitionError(experiment_id, current.status, status)
@@ -285,16 +277,15 @@ class ExperimentService(AssistantService):
         kpis: ExperimentKPIs | None = None,
     ) -> Experiment:
         """Write the report, promote evaluation KPIs, and finish an experiment."""
-        if status not in {ExperimentStatus.SUCCESS, ExperimentStatus.FAIL}:
+        if status not in TERMINAL_EXPERIMENT_STATUSES:
             raise ValueError("Final experiment status must be SUCCESS or FAIL.")
         current = self.get(experiment_id)
         kpis = kpis or ExperimentKPIs()
         report = report_markdown.strip()
-        if current.status in {ExperimentStatus.SUCCESS, ExperimentStatus.FAIL}:
+        if current.status in TERMINAL_EXPERIMENT_STATUSES:
             persisted_report = file_read_no_fail(current.report_md_path)
             if current.status is status and current.kpis == kpis and persisted_report == report:
                 return current
-            raise InvalidExperimentTransitionError(experiment_id, current.status, status)
         if status not in ALLOWED_TRANSITIONS[current.status]:
             raise InvalidExperimentTransitionError(experiment_id, current.status, status)
         if not report:
@@ -341,9 +332,7 @@ class ExperimentService(AssistantService):
         action_id: str | None = None,
     ) -> SubagentJob:
         """Dispatch research and link the new job to its experiment."""
-        experiment = self.get(experiment_id)
-        if experiment.status not in {ExperimentStatus.DRAFT, ExperimentStatus.RESEARCH, ExperimentStatus.EVALUATE}:
-            raise InvalidExperimentTransitionError(experiment_id, experiment.status, ExperimentStatus.RESEARCH)
+        self.get(experiment_id)
         job = await self._dispatch(
             _RESEARCHER_ROLE,
             experiment_id,
@@ -364,14 +353,7 @@ class ExperimentService(AssistantService):
         action_id: str | None = None,
     ) -> SubagentJob:
         """Dispatch development and link the new job to its experiment."""
-        experiment = self.get(experiment_id)
-        if experiment.status not in {
-            ExperimentStatus.DRAFT,
-            ExperimentStatus.RESEARCH,
-            ExperimentStatus.DEVELOP,
-            ExperimentStatus.EVALUATE,
-        }:
-            raise InvalidExperimentTransitionError(experiment_id, experiment.status, ExperimentStatus.DEVELOP)
+        self.get(experiment_id)
         job = await self._dispatch(
             _DEVELOPER_ROLE,
             experiment_id,

@@ -30,32 +30,30 @@ flowchart LR
         feJunction@{ shape: junction }
 
         subgraph CoreApplication["Core Application"]
-            subgraph agents
+            subgraph agents["Agents"]
                 ManagerAgent(("Manager Agent"))
                 JudgeAgent(("Judge Agent"))
             end
 
             EventBus@{ shape: das, label: "Event Bus" }
-            queryService["Experiment Query<br>Service"]
 
-            subgraph JudgeInboxService["Judge Inbox Service"]
+            subgraph JudgeInboxBoundary["Judge Inbox Service"]
                 JudgeInboxCoordinator["Judge Inbox<br>Coordinator"]
                 JudgeInboxRegistry[("Judge Inbox<br>Registry")]
-                JudgeActivity["Judge Activity<br><i>In Memory</i>"]
             end
 
-            subgraph SubAgentServiceBoundary["Sub Agent Service"]
+            subgraph SubAgentBoundary["Sub Agent Service"]
                 SubAgentService["Sub Agent<br>Service"]
                 SubAgentRunner["Sub Agent<br>Runner"]
                 SubAgentRegistry[("Sub Agent<br>Registry")]
             end
 
-            subgraph ExperimentServiceBoundary["Experiment Service"]
+            subgraph ExperimentBoundary["Experiment Service"]
                 ExperimentService["Experiment<br>Service"]
                 ExperimentRegistry[("Experiment<br>Registry")]
             end
 
-            subgraph APIServiceBoundary["API Service"]
+            subgraph APIBoundary["API Service"]
                 Dashboard@{ shape: manual-input, label: "Dashboard" }
                 APIService["APIService"]
             end
@@ -71,21 +69,23 @@ flowchart LR
     CLI --> OneShotPrompts & TUI
     ACPClients --> CLI --> ACPServer
     LangGraphServer --> LangGraphAgentGraph
-    Dashboard --> APIService --> queryService
+    Dashboard --> APIService
 
     %% Serialized manager turns
     OneShotPrompts --> feJunction --> ManagerAgent
     TUI --> ACPServer --> feJunction
     LangGraphAgentGraph --> feJunction
 
-    %% Agent tools and durable services
-    ManagerAgent --> queryService & ExperimentService & SubAgentService
-    JudgeAgent --> queryService
+    %% Agent tools use owning services directly
+    ManagerAgent --> ExperimentService & SubAgentService
+    JudgeAgent -- read only --> ExperimentService & SubAgentService
 
-    queryService --> ExperimentService & SubAgentService
-    queryService --> JudgeActivity
-    JudgeInboxCoordinator --> JudgeActivity
+    %% Dashboard read aggregation
+    APIService -- read experiment state --> ExperimentService
+    APIService -- read job state --> SubAgentService
+    APIService -- read judge state --> JudgeInboxCoordinator
 
+    %% Durable ownership
     SubAgentService --> SubAgentRunner & SubAgentRegistry
     SubAgentRunner --> DeepResearchers & CodingAgents
     ExperimentService --> ExperimentRegistry & SubAgentService
@@ -94,7 +94,7 @@ flowchart LR
     JudgeInboxCoordinator --> JudgeAgent
     JudgeInboxCoordinator -- Apply Decisions --> ExperimentService
 
-    %% JobEnd feedback loop
+    %% Event flow
     APIService -. subscribe events .-> EventBus
     JudgeInboxCoordinator -. subscribe JobEnd .-> EventBus
     SubAgentService -- publish JobEnd --> EventBus
@@ -114,11 +114,10 @@ LangGraph Agent Server.
 
 The API service is a core `AssistantService`, not a frontend. It owns the
 FastAPI application and Uvicorn lifecycle. It serves the static Dashboard at
-the server root, queries the combined experiment read model through the
-experiment query service, and streams application events from the event bus
-over SSE. Its health endpoint
-reports process availability; readiness becomes successful after its dependent
-services start and Uvicorn accepts requests.
+the server root, composes Dashboard views from the experiment, subagent, and
+judge inbox services, and streams application events from the event bus over
+SSE. Its health endpoint reports process availability; readiness becomes
+successful after its dependent services start and Uvicorn accepts requests.
 
 The assistant agent loop is the manager logic of the system. It is implemented
 with DeepAgents and includes the memory, skills, and tools needed to orchestrate
@@ -126,22 +125,21 @@ work and manage the experiment workflow. It interacts directly with the user,
 acts on the user's behalf when coordinating subagents, writes experiment plans,
 and writes final experiment reports during interactive turns.
 
-The experiment query service is a stateless visibility layer. It combines
-experiment records, linked subagent jobs, and active judge execution into
-`ExperimentSummary` and `ExperimentActivity` views. It has no registry and
-does not mutate owning services. Its query middleware exposes the shared
-read-only tool surface to both agents. The manager separately receives
-experiment and subagent mutation middleware; the judge does not. Manager
-actions still route to the experiment and subagent services.
+Experiment and subagent middleware expose read tools directly from their
+owning services. The manager also receives mutation tools; the judge receives
+only the read-only middleware variants. Dashboard-specific
+`ExperimentSummary` and `ExperimentActivity` views belong to the API service
+and are not an application-wide service boundary.
 
 The isolated judge agent evaluates experiment-linked subagent completions. The
 judge inbox durably queues `JobEnd` events FIFO per experiment, limits global
 judge concurrency, and stores structured decisions before applying their
 remaining actions through the experiment and subagent services. Each event uses
 its own judge thread and separate checkpoint database. Judge work never enters
-manager history or sends unsolicited ACP messages. Active judge execution is
-tracked in memory and projected as `is_judging`; the experiment record itself
-does not persist a flag that could become stale after a process restart.
+manager history or sends unsolicited ACP messages. The coordinator's active
+per-experiment task map also supplies Dashboard `is_judging` state; the
+experiment record does not persist a flag that could become stale after a
+process restart.
 
 The assistant is designed to be self-evolving. It can capture validated lessons
 from completed experiments, failures, tool usage, and user feedback. It writes
@@ -181,13 +179,12 @@ response paths, and lifecycle timestamps.
 
 The experiment service provides the persistent database of experiment work and
 codifies the basic experiment workflow rules. It maintains all active and
-historical experiments and owns their lifecycle transitions, status, parentage,
+historical experiments and owns their workflow status changes, parentage,
 plan paths, source directories, run directories, and final report paths. It is
 backed by the experiment registry and exposes experiment state through its
 service API. Experiment-owned dispatch delegates execution to the sub-agent
 service and records experiment and role metadata on the authoritative job
-record. The experiment query service derives joined activity from those
-sub-agent records.
+record. Consumers compose joined activity from those service APIs when needed.
 
 ## Agent Code Architecture
 
@@ -238,8 +235,10 @@ state.
 The API service exposes:
 
 - `/`: static experiment Dashboard.
-- `/api/experiments`: combined experiment records from `ExperimentQueryService`.
+- `/api/experiments`: experiment records composed from the experiment, subagent,
+  and judge inbox services.
 - `/api/experiments/{experiment_id}`: one experiment with resolved subagent job activity.
+- `/api/subagent-jobs/{run_id}`: one persisted job with its judge decision and action progress.
 - `/health`: API process health.
 - `/ready`: dependency and HTTP-server readiness.
 - `/events`: server-sent stream of all application bus events.
@@ -307,10 +306,9 @@ The judge inbox registry stores pending completion events, structured decisions,
 and applied-action progress. It provides durable, idempotent FIFO delivery per
 experiment; only the judge inbox service reads or writes it.
 
-The manager and judge read combined experiment state through the experiment
-query service. Manager actions and judge decisions call the owning experiment
-or sub-agent service; neither agent bypasses those boundaries or accesses a
-registry directly.
+The manager and judge read experiment and job state through the owning
+experiment and sub-agent services. Manager actions and judge decisions use the
+same boundaries; neither agent accesses a registry directly.
 
 ## Naming
 

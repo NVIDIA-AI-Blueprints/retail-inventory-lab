@@ -13,12 +13,15 @@ import uvicorn
 from fastapi import FastAPI, HTTPException, Request, Response, status
 from fastapi.responses import FileResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
-from pydantic import BaseModel
 
 from ...config import APIConfig
+from ...helpers import file_read_no_fail
 from ..eventbus import AssistantEvent, AssistantService, EventBus
-from ..experiments.models import ExperimentStatusDetail
-from ..query import ExperimentActivity, ExperimentQueryService, ExperimentSummary
+from ..experiments import ExperimentNotFoundError, ExperimentService, ExperimentStatusDetail
+from ..experiments.service import EXPERIMENT_ID_METADATA_KEY
+from ..inbox import JudgeInboxService
+from ..subagents import SubagentJobStatus, SubagentService
+from .models import ExperimentActivity, ExperimentSummary, ServiceStatus, SubagentJobDetail
 
 _SSE_HEARTBEAT_SECONDS = 15.0
 _STATIC_DIR = Path(__file__).with_name("static")
@@ -34,12 +37,6 @@ class _EmbeddedUvicornServer(uvicorn.Server):
         yield
 
 
-class ServiceStatus(BaseModel):
-    """Health or readiness state returned by the API service."""
-
-    status: str
-
-
 class APIService(AssistantService):
     """Serve the dashboard, experiment queries, and event stream."""
 
@@ -50,12 +47,16 @@ class APIService(AssistantService):
         self,
         *,
         config: APIConfig,
-        queries: ExperimentQueryService,
+        experiments: ExperimentService,
+        subagents: SubagentService,
+        judge_inbox: JudgeInboxService,
         event_bus: EventBus,
     ) -> None:
         super().__init__(event_bus=event_bus)
         self._config = config
-        self._queries = queries
+        self._experiments = experiments
+        self._subagents = subagents
+        self._judge_inbox = judge_inbox
         self._event_queues: set[asyncio.Queue[AssistantEvent | None]] = set()
         self._server: uvicorn.Server | None = None
         self._server_task: asyncio.Task[None] | None = None
@@ -66,11 +67,19 @@ class APIService(AssistantService):
         cls,
         config: APIConfig,
         *,
-        queries: ExperimentQueryService,
+        experiments: ExperimentService,
+        subagents: SubagentService,
+        judge_inbox: JudgeInboxService,
         event_bus: EventBus,
     ) -> APIService:
         """Build the API service from validated configuration."""
-        return cls(config=config, queries=queries, event_bus=event_bus)
+        return cls(
+            config=config,
+            experiments=experiments,
+            subagents=subagents,
+            judge_inbox=judge_inbox,
+            event_bus=event_bus,
+        )
 
     async def start(self) -> None:
         """Start the API service and wait until Uvicorn accepts requests."""
@@ -122,18 +131,51 @@ class APIService(AssistantService):
 
         @app.get("/api/experiment-statuses", response_model=list[ExperimentStatusDetail])
         async def list_experiment_statuses() -> list[ExperimentStatusDetail]:
-            return self._queries.list_statuses()
+            return self._experiments.list_statuses()
 
         @app.get("/api/experiments", response_model=list[ExperimentSummary])
         async def list_experiments() -> list[ExperimentSummary]:
-            return self._queries.list_experiments()
+            active_experiment_ids = {
+                experiment_id
+                for job in self._subagents.list_jobs(alive_only=True)
+                if isinstance(experiment_id := job.launch_metadata.get(EXPERIMENT_ID_METADATA_KEY), str)
+            }
+            return [
+                ExperimentSummary(
+                    **experiment.model_dump(),
+                    is_running=experiment.id in active_experiment_ids,
+                    is_judging=self._judge_inbox.is_judging(experiment.id),
+                )
+                for experiment in self._experiments.list_all()
+            ]
 
         @app.get("/api/experiments/{experiment_id}", response_model=ExperimentActivity)
         async def get_experiment(experiment_id: str) -> ExperimentActivity:
             try:
-                return self._queries.get_experiment_activity(experiment_id)
-            except KeyError:
+                experiment = self._experiments.get(experiment_id)
+            except ExperimentNotFoundError:
                 raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Experiment not found.") from None
+            jobs = self._subagents.list_jobs(launch_metadata={EXPERIMENT_ID_METADATA_KEY: experiment_id})
+            summary = ExperimentSummary(
+                **experiment.model_dump(),
+                is_running=any(job.status in {SubagentJobStatus.PENDING, SubagentJobStatus.RUNNING} for job in jobs),
+                is_judging=self._judge_inbox.is_judging(experiment_id),
+            )
+            return ExperimentActivity(
+                experiment=summary,
+                researcher_jobs=[job for job in jobs if job.experiment_role == "researcher"],
+                developer_jobs=[job for job in jobs if job.experiment_role == "developer"],
+                plan_markdown=file_read_no_fail(experiment.plan_md_path),
+                report_markdown=file_read_no_fail(experiment.report_md_path),
+            )
+
+        @app.get("/api/subagent-jobs/{run_id}", response_model=SubagentJobDetail)
+        async def get_subagent_job(run_id: str) -> SubagentJobDetail:
+            try:
+                job = self._subagents.get_job(run_id)
+            except KeyError:
+                raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Subagent job not found.") from None
+            return SubagentJobDetail(job=job, judge=self._judge_inbox.get(run_id))
 
         @app.get("/health", response_model=ServiceStatus)
         async def health() -> ServiceStatus:

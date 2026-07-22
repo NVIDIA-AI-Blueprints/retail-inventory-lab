@@ -24,8 +24,7 @@ from .logging import shutdown_logging
 from .services.api import APIService
 from .services.eventbus import EventBus, Shutdown
 from .services.experiments import ExperimentService
-from .services.inbox import JudgeActivity, JudgeInboxService
-from .services.query import ExperimentQueryService
+from .services.inbox import JudgeInboxService
 from .services.subagents import SubagentService
 
 if TYPE_CHECKING:
@@ -45,7 +44,6 @@ class Application:
     judge_checkpointer: AsyncSqliteSaver
     subagent_service: SubagentService
     experiment_service: ExperimentService
-    experiment_query_service: ExperimentQueryService
     api_service: APIService
     judge_inbox_service: JudgeInboxService
     _closed: bool = field(default=False, init=False, repr=False)
@@ -58,29 +56,25 @@ class Application:
         event_bus = EventBus()
         subagent_service = SubagentService.from_config(runtime_config.subagents, event_bus=event_bus)
         experiment_service = ExperimentService.from_config(subagents=subagent_service, event_bus=event_bus)
-        judge_activity = JudgeActivity()
-        experiment_query_service = ExperimentQueryService.from_config(
-            experiments=experiment_service,
-            subagents=subagent_service,
-            is_judging=judge_activity.is_judging,
-        )
-        api_service = APIService.from_config(
-            runtime_config.api,
-            queries=experiment_query_service,
-            event_bus=event_bus,
-        )
         checkpointer = await build_checkpointer(config.CHECKPOINTS_DB)
         judge_checkpointer = await build_checkpointer(config.JUDGE_CHECKPOINTS_DB)
         judge_inbox_service = JudgeInboxService.from_config(
             graph=build_judge_graph(
                 judge_checkpointer,
                 cwd=config.REPO_ROOT,
-                experiment_query_service=experiment_query_service,
+                experiment_service=experiment_service,
+                subagent_service=subagent_service,
             ),
             experiments=experiment_service,
             event_bus=event_bus,
             max_concurrent=runtime_config.agent.judge_max_concurrent,
-            activity=judge_activity,
+        )
+        api_service = APIService.from_config(
+            runtime_config.api,
+            experiments=experiment_service,
+            subagents=subagent_service,
+            judge_inbox=judge_inbox_service,
+            event_bus=event_bus,
         )
         application = cls(
             event_bus=event_bus,
@@ -88,7 +82,6 @@ class Application:
             judge_checkpointer=judge_checkpointer,
             subagent_service=subagent_service,
             experiment_service=experiment_service,
-            experiment_query_service=experiment_query_service,
             api_service=api_service,
             judge_inbox_service=judge_inbox_service,
         )
@@ -151,7 +144,6 @@ class Application:
             cwd=str(workspace_cwd),
             subagent_service=self.subagent_service,
             experiment_service=self.experiment_service,
-            experiment_query_service=self.experiment_query_service,
             api_config=config.get_config().api,
         )
 

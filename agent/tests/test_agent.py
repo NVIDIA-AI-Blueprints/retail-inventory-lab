@@ -16,7 +16,6 @@ from inventory_agent.agent.middleware import DateTimeMiddleware, EmptyModelRespo
 from inventory_agent.config import CONFIG_FILE, APIConfig, ModelConfig
 from inventory_agent.services.api import APIMiddleware
 from inventory_agent.services.experiments.middleware import ExperimentToolsMiddleware
-from inventory_agent.services.query import QueryToolsMiddleware
 from inventory_agent.services.subagents.middleware import SubagentToolsMiddleware
 
 
@@ -215,11 +214,9 @@ def test_build_agent_graph_registers_service_middleware(monkeypatch: pytest.Monk
         object(),  # type: ignore[arg-type]
         subagent_service=object(),  # type: ignore[arg-type]
         experiment_service=object(),  # type: ignore[arg-type]
-        experiment_query_service=object(),  # type: ignore[arg-type]
     )
 
     middleware = captured["middleware"]
-    assert sum(isinstance(item, QueryToolsMiddleware) for item in middleware) == 1
     assert sum(isinstance(item, ExperimentToolsMiddleware) for item in middleware) == 1
     assert sum(isinstance(item, SubagentToolsMiddleware) for item in middleware) == 1
 

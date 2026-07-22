@@ -148,9 +148,9 @@ def test_project_status_prints_static_ascii_kanban(
     )
     registry.save(
         Experiment(
-            id="experiment-evaluate",
-            name="Evaluate policy",
-            status=ExperimentStatus.EVALUATE,
+            id="experiment-develop",
+            name="Develop policy",
+            status=ExperimentStatus.DEVELOP,
         )
     )
     monkeypatch.setattr(project_cli.ExperimentService, "from_config", lambda: service)
@@ -161,9 +161,9 @@ def test_project_status_prints_static_ascii_kanban(
     assert "Experiment Kanban" in result.output
     assert "+" in result.output
     assert "Draft (1)" in result.output
-    assert "Evaluate (1)" in result.output
+    assert "Develop (1)" in result.output
     assert "Draft policy" in result.output
-    assert "Evaluate policy" in result.output
+    assert "Develop policy" in result.output
 
 
 def test_project_status_json_preserves_columns_and_orders_recent_first(

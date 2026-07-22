@@ -9,8 +9,6 @@ from pathlib import Path
 from langchain.agents.middleware import ModelRequest, ModelResponse
 from langchain_core.messages import AIMessage, SystemMessage
 
-from inventory_agent.services.experiments import Experiment, ExperimentService
-from inventory_agent.services.query import ExperimentQueryService, QueryToolsMiddleware
 from inventory_agent.services.registry import Registry
 from inventory_agent.services.subagents import (
     SubagentJob,
@@ -77,20 +75,6 @@ def _registry(path: Path) -> Registry[SubagentJob]:
     return Registry(path, record_type=SubagentJob, key=lambda job: job.run_id)
 
 
-def _queries(tmp_path: Path, subagents: SubagentService) -> ExperimentQueryService:
-    """Build the required combined visibility layer."""
-    experiments = ExperimentService(
-        registry=Registry(
-            tmp_path / "experiments",
-            record_type=Experiment,
-            key=lambda experiment: experiment.id,
-        ),
-        repo_root=tmp_path,
-        subagents=subagents,
-    )
-    return ExperimentQueryService(experiments=experiments, subagents=subagents)
-
-
 def test_build_subagent_system_prompt_lists_configured_subagents(tmp_path: Path) -> None:
     """Subagent prompt context lists configured subagents and usage guidance."""
     prompt = build_subagent_system_prompt("Base prompt.", _service(tmp_path))
@@ -109,7 +93,13 @@ def test_subagent_middleware_exposes_tools(tmp_path: Path) -> None:
     service = _service(tmp_path)
     middleware = SubagentToolsMiddleware(service)
 
-    assert [tool.name for tool in middleware.tools] == ["stop_subagent"]
+    assert [tool.name for tool in middleware.tools] == [
+        "list_subagents",
+        "get_subagent_status",
+        "get_subagent_job",
+        "list_subagent_jobs",
+        "stop_subagent",
+    ]
 
 
 def test_subagent_middleware_appends_system_context(tmp_path: Path) -> None:
@@ -153,7 +143,7 @@ def test_subagent_tools_read_jobs(tmp_path: Path) -> None:
     )
     registry.save(job)
     service = SubagentService(backends={"developer": _FakeBackend()}, registry=registry)
-    tools = {tool.name: tool for tool in QueryToolsMiddleware(_queries(tmp_path, service)).tools}
+    tools = {tool.name: tool for tool in SubagentToolsMiddleware(service).tools}
 
     job_payload = json.loads(tools["get_subagent_job"].invoke({"run_id": job.run_id}))
     jobs_payload = json.loads(tools["list_subagent_jobs"].invoke({}))

@@ -30,7 +30,6 @@ from ..config import (
 from ..services.api import APIMiddleware
 from ..services.experiments import ExperimentService
 from ..services.experiments.middleware import ExperimentToolsMiddleware
-from ..services.query import ExperimentQueryService, QueryToolsMiddleware
 from ..services.subagents import SubagentService
 from ..services.subagents.middleware import SubagentToolsMiddleware
 from .middleware import DateTimeMiddleware, EmptyModelResponseRetryMiddleware
@@ -91,7 +90,6 @@ def build_agent_graph(
     cwd: str | Path | None = None,
     subagent_service: SubagentService | None = None,
     experiment_service: ExperimentService | None = None,
-    experiment_query_service: ExperimentQueryService | None = None,
     api_config: APIConfig | None = None,
 ) -> AgentGraph:
     """Build the manager graph for the configured repository root."""
@@ -119,12 +117,11 @@ def build_agent_graph(
             run_limit=runtime_config.agent.tool_call_limit,
         ),
     ]
-    if experiment_service is not None and subagent_service is not None and experiment_query_service is not None:
+    if experiment_service is not None and subagent_service is not None:
         middleware.extend(
             [
-                QueryToolsMiddleware(experiment_query_service),
                 SubagentToolsMiddleware(subagent_service),
-                ExperimentToolsMiddleware(experiment_service),
+                ExperimentToolsMiddleware(experiment_service, subagent_service),
             ]
         )
     if api_config is not None:

@@ -26,7 +26,7 @@ from ..eventbus import AssistantEvent, AssistantService, EventBus
 from ..experiments import ExperimentService
 from ..registry import Registry
 from ..subagents.events import ASSISTANT_WORKSPACE_ROOT_METADATA_KEY, JobEnd
-from .models import JudgeActivity, JudgeInboxItem
+from .models import JudgeInboxItem
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -45,15 +45,12 @@ class JudgeInboxService(AssistantService):
         experiments: ExperimentService,
         event_bus: EventBus,
         max_concurrent: int,
-        activity: JudgeActivity | None = None,
     ) -> None:
         super().__init__(event_bus=event_bus)
         self._registry = registry
         self._graph = graph
         self._experiments = experiments
-        self._activity = activity or JudgeActivity()
         self._judge_slots = asyncio.Semaphore(max_concurrent)
-        self._experiment_locks: dict[str, asyncio.Lock] = {}
         self._experiment_tasks: dict[str, asyncio.Task[None]] = {}
         self._stopping = False
 
@@ -66,7 +63,6 @@ class JudgeInboxService(AssistantService):
         event_bus: EventBus,
         max_concurrent: int,
         registry_path: Path | str | None = None,
-        activity: JudgeActivity | None = None,
     ) -> JudgeInboxService:
         """Build the judge inbox from project-scoped configuration."""
         return cls(
@@ -79,7 +75,6 @@ class JudgeInboxService(AssistantService):
             experiments=experiments,
             event_bus=event_bus,
             max_concurrent=max_concurrent,
-            activity=activity,
         )
 
     async def reconcile(self) -> None:
@@ -126,6 +121,14 @@ class JudgeInboxService(AssistantService):
         ]
         return sorted(items, key=lambda item: item.sequence)
 
+    def get(self, event_id: str) -> JudgeInboxItem | None:
+        """Return the persisted judge item for a completed job, when present."""
+        return self._registry.get(event_id)
+
+    def is_judging(self, experiment_id: str) -> bool:
+        """Return whether the experiment has an active inbox consumer."""
+        return experiment_id in self._experiment_tasks
+
     def _schedule_experiment(self, experiment_id: str) -> None:
         """Start one FIFO consumer for an experiment when it is idle."""
         if self._stopping or experiment_id in self._experiment_tasks:
@@ -136,25 +139,19 @@ class JudgeInboxService(AssistantService):
 
     async def _drain_experiment(self, experiment_id: str) -> None:
         """Judge and apply pending events serially for one experiment."""
-        lock = self._experiment_locks.setdefault(experiment_id, asyncio.Lock())
-        async with lock:
-            while pending := self.list_pending(experiment_id):
-                item = pending[0]
-                if item.decision is None:
-                    async with self._judge_slots:
-                        self._activity.start(item)
-                        try:
-                            decision = await self._run_judge(item)
-                        finally:
-                            self._activity.finish(item.event_id)
-                    if decision.completion_run_id != item.event_id or decision.experiment_id != item.experiment_id:
-                        raise ValueError("Judge decision does not match its inbox event.")
-                    item.decision = decision
-                    self._registry.save(item)
-
-                await self._apply_remaining_actions(item)
-                item.consumed_at = utc_now()
+        while pending := self.list_pending(experiment_id):
+            item = pending[0]
+            if item.decision is None:
+                async with self._judge_slots:
+                    decision = await self._run_judge(item)
+                if decision.completion_run_id != item.event_id or decision.experiment_id != item.experiment_id:
+                    raise ValueError("Judge decision does not match its inbox event.")
+                item.decision = decision
                 self._registry.save(item)
+
+            await self._apply_remaining_actions(item)
+            item.consumed_at = utc_now()
+            self._registry.save(item)
 
     async def _run_judge(self, item: JudgeInboxItem) -> JudgeDecision:
         """Evaluate one completion in an isolated, event-specific judge thread."""

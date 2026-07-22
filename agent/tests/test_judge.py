@@ -11,11 +11,11 @@ from inventory_agent.agent import judge
 from inventory_agent.config import ModelConfig
 
 
-def test_build_judge_graph_accepts_only_query_visibility() -> None:
-    """The judge graph has no direct dependency on mutation services."""
+def test_build_judge_graph_accepts_owning_read_services() -> None:
+    """The judge graph reads experiment and subagent services directly."""
     judge_parameters = list(inspect.signature(judge.build_judge_graph).parameters)
 
-    assert judge_parameters == ["checkpointer", "cwd", "experiment_query_service"]
+    assert judge_parameters == ["checkpointer", "cwd", "experiment_service", "subagent_service"]
 
 
 @pytest.mark.parametrize("override", [False, True])
@@ -43,7 +43,7 @@ def test_build_judge_graph_uses_optional_judge_model(monkeypatch, override: bool
     assert "do not apply them" in str(captured["system_prompt"])
 
 
-def test_build_judge_graph_exposes_only_query_service_tools(monkeypatch) -> None:
+def test_build_judge_graph_exposes_only_read_tools(monkeypatch) -> None:
     """Judge middleware cannot directly mutate experiment or subagent state."""
     captured: dict[str, object] = {}
     monkeypatch.setattr(judge, "build_chat_model", lambda model: object())
@@ -51,12 +51,14 @@ def test_build_judge_graph_exposes_only_query_service_tools(monkeypatch) -> None
 
     judge.build_judge_graph(
         object(),  # type: ignore[arg-type]
-        experiment_query_service=object(),  # type: ignore[arg-type]
+        experiment_service=object(),  # type: ignore[arg-type]
+        subagent_service=object(),  # type: ignore[arg-type]
     )
 
     middleware = captured["middleware"]
-    queries = next(item for item in middleware if isinstance(item, judge.QueryToolsMiddleware))
-    assert {tool.name for tool in queries.tools} == {
+    experiment_reads = next(item for item in middleware if isinstance(item, judge.ExperimentReadToolsMiddleware))
+    subagent_reads = next(item for item in middleware if isinstance(item, judge.SubagentReadToolsMiddleware))
+    assert {tool.name for item in (experiment_reads, subagent_reads) for tool in item.tools} == {
         "list_experiments",
         "get_experiment",
         "get_experiment_activity",

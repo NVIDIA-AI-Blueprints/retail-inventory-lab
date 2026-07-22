@@ -43,12 +43,20 @@ class StopSubagentArgs(BaseModel):
     thread_id: str = Field(description="Subagent backend thread ID to stop.")
 
 
-class SubagentToolsMiddleware(AgentMiddleware):
+class SubagentReadToolsMiddleware(AgentMiddleware):
+    """Provide read-only tools backed by the subagent service."""
+
+    def __init__(self, service: SubagentService) -> None:
+        self.tools = _build_subagent_read_tools(service)
+
+
+class SubagentToolsMiddleware(SubagentReadToolsMiddleware):
     """Provide subagent tools and runtime context."""
 
     def __init__(self, service: SubagentService) -> None:
+        super().__init__(service)
         self._service = service
-        self.tools = _build_subagent_tools(service)
+        self.tools = [*self.tools, *_build_subagent_mutation_tools(service)]
 
     async def awrap_model_call(
         self,
@@ -115,7 +123,48 @@ def build_subagent_system_prompt(base_prompt: str, service: SubagentService) -> 
 """
 
 
-def _build_subagent_tools(
+def _build_subagent_read_tools(service: SubagentService) -> list[BaseTool]:
+    """Build read-only tools backed by the subagent service."""
+
+    @tool("list_subagents")
+    def list_subagents() -> str:
+        """List configured subagents by name and backend type."""
+        return tool_response_json(service.list_subagents())
+
+    @tool("get_subagent_status")
+    def get_subagent_status(subagent_name: str) -> str:
+        """Return runtime status for a configured subagent."""
+        status = service.subagent_status(subagent_name)
+        return tool_response_json(
+            {
+                "name": status.name,
+                "type": status.type,
+                "state": status.state,
+                "active_turn_reasoning": list(status.active_turn_reasoning),
+                "detail": status.detail,
+            }
+        )
+
+    @tool("get_subagent_job")
+    def get_subagent_job(run_id: str) -> str:
+        """Return a persisted subagent job by run ID."""
+        return tool_response_json(service.get_job(run_id).model_dump(mode="json"))
+
+    @tool("list_subagent_jobs")
+    def list_subagent_jobs(alive_only: bool = False) -> str:
+        """Return persisted subagent jobs, optionally limited to alive jobs."""
+        resumable = {str(item["name"]): item["resumable"] is True for item in service.list_subagents()}
+        jobs: list[dict[str, object]] = []
+        for job in service.list_jobs(alive_only=alive_only):
+            payload = dict[str, object](job.model_dump(mode="json"))
+            payload["resumable"] = resumable.get(job.subagent, False)
+            jobs.append(payload)
+        return tool_response_json(jobs)
+
+    return [list_subagents, get_subagent_status, get_subagent_job, list_subagent_jobs]
+
+
+def _build_subagent_mutation_tools(
     service: SubagentService,
 ) -> list[BaseTool]:
     """Build agent tools backed by the subagent service."""

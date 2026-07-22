@@ -10,11 +10,19 @@ from langchain.tools import ToolRuntime
 from langchain_core.tools import BaseTool, tool
 from pydantic import BaseModel, Field
 
-from ...helpers import append_system_text, tool_response_json
-from ..subagents import SubagentDisabledError, SubagentJob, SubagentThreadBusyError, assistant_launch_metadata
+from ...helpers import append_system_text, file_read_no_fail, tool_response_json
+from ..subagents import (
+    SubagentDisabledError,
+    SubagentJob,
+    SubagentJobStatus,
+    SubagentService,
+    SubagentThreadBusyError,
+    assistant_launch_metadata,
+)
 from .models import ExperimentKPIs, ExperimentStatus
 from .service import (
     ALLOWED_TRANSITIONS,
+    EXPERIMENT_ID_METADATA_KEY,
     ExperimentNotFoundError,
     ExperimentParentRequiredError,
     ExperimentService,
@@ -90,12 +98,20 @@ class ContinueExperimentJobArgs(ExperimentIdArgs):
     prompt: str = Field(description="Follow-up instructions for continuing the work.")
 
 
-class ExperimentToolsMiddleware(AgentMiddleware):
+class ExperimentReadToolsMiddleware(AgentMiddleware):
+    """Provide read-only experiment tools backed by owning services."""
+
+    def __init__(self, experiments: ExperimentService, subagents: SubagentService) -> None:
+        self.tools = _build_experiment_read_tools(experiments, subagents)
+
+
+class ExperimentToolsMiddleware(ExperimentReadToolsMiddleware):
     """Provide experiment tools and lifecycle context."""
 
-    def __init__(self, service: ExperimentService) -> None:
+    def __init__(self, service: ExperimentService, subagents: SubagentService) -> None:
+        super().__init__(service, subagents)
         self._service = service
-        self.tools = _build_experiment_tools(service)
+        self.tools = [*self.tools, *_build_experiment_mutation_tools(service)]
 
     async def awrap_model_call(
         self,
@@ -107,7 +123,67 @@ class ExperimentToolsMiddleware(AgentMiddleware):
         return await handler(request.override(system_message=system_message))
 
 
-def _build_experiment_tools(
+def _build_experiment_read_tools(
+    experiments: ExperimentService,
+    subagents: SubagentService,
+) -> list[BaseTool]:
+    """Build read-only tools from experiment and subagent owners."""
+
+    @tool("list_experiments")
+    async def list_experiments() -> str:
+        """List all tracked experiments."""
+        active_experiment_ids = {
+            experiment_id
+            for job in subagents.list_jobs(alive_only=True)
+            if isinstance(experiment_id := job.launch_metadata.get(EXPERIMENT_ID_METADATA_KEY), str)
+        }
+        payloads = [
+            {**experiment.model_dump(mode="json"), "is_running": experiment.id in active_experiment_ids}
+            for experiment in experiments.list_all()
+        ]
+        return tool_response_json(payloads)
+
+    @tool("get_experiment")
+    async def get_experiment(experiment_id: str) -> str:
+        """Return one tracked experiment by id."""
+        try:
+            experiment = experiments.get(experiment_id)
+        except ExperimentNotFoundError as exc:
+            return _not_found_response(exc.experiment_id)
+        is_running = bool(
+            subagents.list_jobs(
+                alive_only=True,
+                launch_metadata={EXPERIMENT_ID_METADATA_KEY: experiment_id},
+            )
+        )
+        return tool_response_json({**experiment.model_dump(mode="json"), "is_running": is_running})
+
+    @tool("get_experiment_activity")
+    async def get_experiment_activity(experiment_id: str) -> str:
+        """Return an experiment with all linked researcher and developer jobs."""
+        try:
+            experiment = experiments.get(experiment_id)
+        except ExperimentNotFoundError as exc:
+            return _not_found_response(exc.experiment_id)
+        jobs = subagents.list_jobs(launch_metadata={EXPERIMENT_ID_METADATA_KEY: experiment_id})
+        payload = {
+            "experiment": {
+                **experiment.model_dump(mode="json"),
+                "is_running": any(
+                    job.status in {SubagentJobStatus.PENDING, SubagentJobStatus.RUNNING} for job in jobs
+                ),
+            },
+            "researcher_jobs": [job.model_dump(mode="json") for job in jobs if job.experiment_role == "researcher"],
+            "developer_jobs": [job.model_dump(mode="json") for job in jobs if job.experiment_role == "developer"],
+            "plan_markdown": file_read_no_fail(experiment.plan_md_path),
+            "report_markdown": file_read_no_fail(experiment.report_md_path),
+        }
+        return tool_response_json(payload)
+
+    return [list_experiments, get_experiment, get_experiment_activity]
+
+
+def _build_experiment_mutation_tools(
     service: ExperimentService,
 ) -> list[BaseTool]:
     """Build agent tools backed by the experiment service."""
@@ -283,7 +359,7 @@ Use these tools as the only interface for experiment workflow and state:
 - `create_experiment`: create the first experiment or a child of an existing experiment,
   plus its standard artifact paths. After the first experiment, `parent_id` is required.
 - `update_experiment`: update an experiment's name or parent while preserving valid lineage.
-- `set_experiment_status`: apply an allowed lifecycle transition.
+- `set_experiment_status`: move directly to any nonterminal workflow status.
 - `finalize_experiment`: atomically write the final report, promote evaluation KPIs,
   remove the plan, and apply SUCCESS or FAIL.
 - `dispatch_experiment_research`: delegate optional research, or return guidance when research is disabled.
@@ -293,7 +369,7 @@ Use these tools as the only interface for experiment workflow and state:
 Here are all the experiment statuses and what they mean:
 {statuses}
 
-Allowed experiment lifecycle transitions:
+All experiment lifecycle transitions are currently allowed:
 {transitions}
 
 Workflow:
@@ -303,7 +379,7 @@ Workflow:
    approach, evaluation criteria, expected artifacts, and open questions.
 3. {research_guidance}
 4. Dispatch development when the plan is ready.
-5. Evaluate the evidence and apply the next allowed lifecycle transition.
+5. Evaluate the evidence after every completed job and apply the appropriate lifecycle status.
 6. During evaluation, select the authoritative job results and verify they use
    the policy lineage's evaluation context.
 7. Call `finalize_experiment` once with the report, terminal status, and all

@@ -11,7 +11,7 @@ from eventbus_test_utils import wait_for_callbacks
 from inventory_agent.agent.judge import JudgeDecision, SetStatusAction
 from inventory_agent.services.eventbus import EventBus
 from inventory_agent.services.experiments.models import ExperimentStatus
-from inventory_agent.services.inbox import JudgeActivity, JudgeInboxItem, JudgeInboxService
+from inventory_agent.services.inbox import JudgeInboxItem, JudgeInboxService
 from inventory_agent.services.inbox import service as inbox
 from inventory_agent.services.subagents.events import JobEnd
 
@@ -47,7 +47,7 @@ def _decision(event_id: str, experiment_id: str) -> JudgeDecision:
         completion_run_id=event_id,
         experiment_id=experiment_id,
         rationale="The completed step is ready for evaluation.",
-        actions=[SetStatusAction(action="set_status", status=ExperimentStatus.EVALUATE)],
+        actions=[SetStatusAction(action="set_status", status=ExperimentStatus.DEVELOP)],
     )
 
 
@@ -75,22 +75,36 @@ async def _wait_for_inbox(service: JudgeInboxService) -> None:
         await asyncio.gather(*tuple(service._experiment_tasks.values()), return_exceptions=True)
 
 
-def test_judge_activity_tracks_active_experiment() -> None:
-    """Judge visibility is true only around an active graph invocation."""
-    activity = JudgeActivity()
-    item = JudgeInboxItem(
-        event_id="run-1",
-        experiment_id="experiment-1",
-        workspace_root="/workspace",
-        sequence=1,
-        payload={},
-    )
+def test_judge_inbox_task_map_reports_judging_state(tmp_path: Path, monkeypatch) -> None:
+    """The existing per-experiment consumer tracks Dashboard judging state."""
 
-    activity.start(item)
-    assert activity.is_judging("experiment-1") is True
+    async def scenario() -> None:
+        started = asyncio.Event()
+        release = asyncio.Event()
+        service = JudgeInboxService.from_config(
+            graph=_FakeJudgeGraph(),  # type: ignore[arg-type]
+            experiments=_FakeExperiments(),  # type: ignore[arg-type]
+            event_bus=EventBus(),
+            max_concurrent=1,
+            registry_path=tmp_path / "inbox",
+        )
 
-    activity.finish(item.event_id)
-    assert activity.is_judging("experiment-1") is False
+        async def blocking_judge(item: JudgeInboxItem) -> JudgeDecision:
+            started.set()
+            await release.wait()
+            return _decision(item.event_id, item.experiment_id)
+
+        monkeypatch.setattr(service, "_run_judge", blocking_judge)
+        await service.handle_events(_job_end("run-1"))
+        await started.wait()
+
+        assert service.is_judging("experiment-1") is True
+
+        release.set()
+        await _wait_for_inbox(service)
+        assert service.is_judging("experiment-1") is False
+
+    asyncio.run(scenario())
 
 
 def test_judge_inbox_serializes_fifo_and_applies_decisions(tmp_path: Path, monkeypatch) -> None:
@@ -144,9 +158,11 @@ def test_judge_inbox_serializes_fifo_and_applies_decisions(tmp_path: Path, monke
             },
         ]
         assert experiments.statuses == [
-            ("experiment-1", ExperimentStatus.EVALUATE),
-            ("experiment-1", ExperimentStatus.EVALUATE),
+            ("experiment-1", ExperimentStatus.DEVELOP),
+            ("experiment-1", ExperimentStatus.DEVELOP),
         ]
+        assert service.get("run-1") is not None
+        assert service.get("missing") is None
         assert service.list_pending() == []
 
         _job_end("run-1").publish(event_bus)
@@ -197,7 +213,7 @@ def test_judge_inbox_resumes_persisted_decision_without_rerunning_judge(tmp_path
         await second_service.start()
         await _wait_for_inbox(second_service)
 
-        assert experiments.statuses == [("experiment-1", ExperimentStatus.EVALUATE)]
+        assert experiments.statuses == [("experiment-1", ExperimentStatus.DEVELOP)]
         assert second_service.list_pending() == []
         await second_service.close()
 

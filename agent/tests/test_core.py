@@ -47,7 +47,6 @@ def _application() -> core.Application:
         judge_checkpointer=_FakeCheckpointer(),  # type: ignore[arg-type]
         subagent_service=_FakeService("subagents"),  # type: ignore[arg-type]
         experiment_service=_FakeService("experiments"),  # type: ignore[arg-type]
-        experiment_query_service=object(),  # type: ignore[arg-type]
         api_service=_FakeService("api"),  # type: ignore[arg-type]
         judge_inbox_service=_FakeService("judge-inbox"),  # type: ignore[arg-type]
     )
@@ -73,8 +72,17 @@ def test_application_bootstrap_constructs_separate_manager_and_judge_state(monke
         captured["experiment_subagents"] = subagents
         return services["experiments"]
 
-    def fake_api(config: object, *, queries: object, event_bus: EventBus) -> _FakeService:
-        captured["api_queries"] = queries
+    def fake_api(
+        config: object,
+        *,
+        experiments: object,
+        subagents: object,
+        judge_inbox: object,
+        event_bus: EventBus,
+    ) -> _FakeService:
+        captured["api_experiments"] = experiments
+        captured["api_subagents"] = subagents
+        captured["api_judge_inbox"] = judge_inbox
         return services["api"]
 
     def fake_inbox(**kwargs: object) -> _FakeService:
@@ -89,11 +97,13 @@ def test_application_bootstrap_constructs_separate_manager_and_judge_state(monke
         checkpointer: object,
         *,
         cwd: Path,
-        experiment_query_service: object,
+        experiment_service: object,
+        subagent_service: object,
     ) -> object:
         captured["judge_graph_checkpointer"] = checkpointer
         captured["judge_graph_cwd"] = cwd
-        captured["judge_graph_queries"] = experiment_query_service
+        captured["judge_graph_experiments"] = experiment_service
+        captured["judge_graph_subagents"] = subagent_service
         return judge_graph
 
     monkeypatch.setattr(core.SubagentService, "from_config", staticmethod(fake_subagents))
@@ -113,8 +123,11 @@ def test_application_bootstrap_constructs_separate_manager_and_judge_state(monke
     assert captured["graph"] is judge_graph
     assert captured["judge_graph_checkpointer"] is application.judge_checkpointer
     assert captured["judge_graph_cwd"] == core.config.REPO_ROOT
-    assert captured["judge_graph_queries"] is application.experiment_query_service
-    assert captured["api_queries"] is application.experiment_query_service
+    assert captured["judge_graph_experiments"] is application.experiment_service
+    assert captured["judge_graph_subagents"] is application.subagent_service
+    assert captured["api_experiments"] is application.experiment_service
+    assert captured["api_subagents"] is application.subagent_service
+    assert captured["api_judge_inbox"] is application.judge_inbox_service
     assert all(not service.started for service in services.values())
 
 

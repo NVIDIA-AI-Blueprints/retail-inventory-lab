@@ -67,6 +67,8 @@ const leaderboardView = document.querySelector("#leaderboard-view");
 const lineageContent = document.querySelector("#lineage-content");
 const lineageSummary = document.querySelector("#lineage-summary");
 const lineageView = document.querySelector("#lineage-view");
+const jobContent = document.querySelector("#job-content");
+const jobDialog = document.querySelector("#job-detail");
 const systemTheme = window.matchMedia("(prefers-color-scheme: dark)");
 let themeOverride = null;
 const refreshButton = document.querySelector("#refresh");
@@ -116,6 +118,23 @@ function toneClass(tone) {
 
 function statusPill(status) {
   return `<span class="status-pill ${toneClass(status.tone)}">${escapeHtml(status.label)}</span>`;
+}
+
+function jobStatusTone(status) {
+  if (status === "DONE") return TONE_CLASSES.success;
+  if (status === "FAIL" || status === "CANCELLED") return TONE_CLASSES.danger;
+  if (status === "INTERRUPTED") return TONE_CLASSES.warning;
+  if (status === "RUNNING" || status === "PENDING") return TONE_CLASSES.info;
+  return TONE_CLASSES.neutral;
+}
+
+function detailBlock(value, emptyText = "Not recorded") {
+  const text = value === null || value === undefined || value === "" ? emptyText : value;
+  return `<pre class="mt-2 max-h-72 overflow-auto whitespace-pre-wrap break-words rounded-lg bg-slate-100 p-3 text-xs leading-5 text-slate-700 dark:bg-white/[0.06] dark:text-slate-200">${escapeHtml(text)}</pre>`;
+}
+
+function jsonDetailBlock(value) {
+  return detailBlock(JSON.stringify(value ?? {}, null, 2));
 }
 
 function metricMarkup(experiment) {
@@ -695,14 +714,87 @@ function renderJobs(title, jobs) {
     <section class="mt-7">
       <h3 class="mb-3 text-sm font-semibold">${escapeHtml(title)}</h3>
       <div class="space-y-2">${jobs.map((job) => `
-        <div class="rounded-lg border border-slate-200 p-3 dark:border-white/10">
+        <button type="button" data-job-run-id="${escapeHtml(job.run_id)}" class="group w-full rounded-lg border border-slate-200 p-3 text-left transition hover:border-nvidia/70 hover:bg-slate-50 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-nvidia dark:border-white/10 dark:hover:border-nvidia/70 dark:hover:bg-white/[0.04]" aria-label="View details for ${escapeHtml(job.subagent)} job ${escapeHtml(job.run_id)}">
           <div class="flex flex-wrap items-center justify-between gap-2">
             <span class="font-mono text-[11px] text-slate-400">${escapeHtml(job.run_id)}</span>
-            <span class="status-pill ${job.status === "RUNNING" || job.status === "PENDING" ? TONE_CLASSES.success : TONE_CLASSES.neutral}">${escapeHtml(job.status)}</span>
+            <span class="status-pill ${jobStatusTone(job.status)}">${escapeHtml(job.status)}</span>
           </div>
           <p class="mt-2 line-clamp-2 text-sm text-slate-600 dark:text-slate-300">${escapeHtml(job.prompt)}</p>
-        </div>`).join("")}</div>
+          <span class="mt-2 block text-xs font-medium text-nvidia-dark opacity-0 transition group-hover:opacity-100 group-focus-visible:opacity-100 dark:text-nvidia">View details →</span>
+        </button>`).join("")}</div>
     </section>`;
+}
+
+function judgeState(judge) {
+  if (!judge) return { label: "Not queued", tone: TONE_CLASSES.neutral };
+  if (!judge.decision) return { label: "Queued", tone: TONE_CLASSES.info };
+  if (judge.consumed_at) return { label: "Applied", tone: TONE_CLASSES.success };
+  return { label: "Decision pending application", tone: TONE_CLASSES.warning };
+}
+
+async function showJobDetail(runId) {
+  await customElements.whenDefined("wa-dialog");
+  jobDialog.label = "Subagent job details";
+  jobContent.innerHTML = '<div class="grid min-h-72 place-items-center text-sm text-slate-400">Loading job…</div>';
+  jobDialog.open = true;
+  try {
+    const detail = await fetchJson(appUrl(`api/subagent-jobs/${encodeURIComponent(runId)}`));
+    const { job, judge } = detail;
+    const judgeStatus = judgeState(judge);
+    jobDialog.label = `${job.subagent} job`;
+    jobContent.innerHTML = `
+      <article class="space-y-7 pb-2">
+        <header>
+          <div class="flex flex-wrap items-center gap-2">
+            <span class="status-pill ${jobStatusTone(job.status)}">${escapeHtml(job.status)}</span>
+            <span class="status-pill ${judgeStatus.tone}">Judge: ${escapeHtml(judgeStatus.label)}</span>
+          </div>
+          <p class="mt-3 break-all font-mono text-xs text-slate-400">${escapeHtml(job.run_id)}</p>
+        </header>
+        <dl class="grid gap-3 text-sm sm:grid-cols-2 lg:grid-cols-3">
+          <div><dt class="text-xs text-slate-400">Subagent</dt><dd class="mt-1">${escapeHtml(job.subagent)}</dd></div>
+          <div><dt class="text-xs text-slate-400">Thread</dt><dd class="mt-1 break-all font-mono text-xs">${escapeHtml(job.thread_id ?? "None")}</dd></div>
+          <div><dt class="text-xs text-slate-400">Remote job</dt><dd class="mt-1 break-all font-mono text-xs">${escapeHtml(job.remote_job_id ?? "None")}</dd></div>
+          <div><dt class="text-xs text-slate-400">Created</dt><dd class="mt-1">${escapeHtml(formatDate(job.created_at))}</dd></div>
+          <div><dt class="text-xs text-slate-400">Started</dt><dd class="mt-1">${job.started_at ? escapeHtml(formatDate(job.started_at)) : "—"}</dd></div>
+          <div><dt class="text-xs text-slate-400">Finished</dt><dd class="mt-1">${job.finished_at ? escapeHtml(formatDate(job.finished_at)) : "—"}</dd></div>
+        </dl>
+        <section>
+          <h3 class="text-sm font-semibold">Input</h3>
+          <p class="mt-3 text-xs font-medium uppercase tracking-wide text-slate-400">Prompt</p>
+          ${detailBlock(job.prompt)}
+          <p class="mt-4 text-xs font-medium uppercase tracking-wide text-slate-400">Launch metadata</p>
+          ${jsonDetailBlock(job.launch_metadata)}
+        </section>
+        <section>
+          <h3 class="text-sm font-semibold">Output</h3>
+          ${detailBlock(job.response, "No response recorded")}
+          <dl class="mt-4 grid gap-3 text-sm sm:grid-cols-2">
+            <div><dt class="text-xs text-slate-400">Response path</dt><dd class="mt-1 break-all font-mono text-xs">${escapeHtml(job.response_path ?? "None")}</dd></div>
+            <div><dt class="text-xs text-slate-400">Parent / resolution run</dt><dd class="mt-1 break-all font-mono text-xs">${escapeHtml(job.parent_run_id ?? "None")} / ${escapeHtml(job.resolution_run_id ?? "None")}</dd></div>
+          </dl>
+        </section>
+        <section>
+          <h3 class="text-sm font-semibold">Judge result</h3>
+          ${judge?.decision ? `
+            <p class="mt-3 text-xs font-medium uppercase tracking-wide text-slate-400">Rationale</p>
+            ${detailBlock(judge.decision.rationale)}
+            <p class="mt-4 text-xs font-medium uppercase tracking-wide text-slate-400">Actions</p>
+            ${jsonDetailBlock(judge.decision.actions)}
+            <dl class="mt-4 grid gap-3 text-sm sm:grid-cols-3">
+              <div><dt class="text-xs text-slate-400">Applied actions</dt><dd class="mt-1">${escapeHtml(judge.applied_action_count)} / ${escapeHtml(judge.decision.actions.length)}</dd></div>
+              <div><dt class="text-xs text-slate-400">Queued</dt><dd class="mt-1">${escapeHtml(formatDate(judge.queued_at))}</dd></div>
+              <div><dt class="text-xs text-slate-400">Consumed</dt><dd class="mt-1">${judge.consumed_at ? escapeHtml(formatDate(judge.consumed_at)) : "—"}</dd></div>
+            </dl>
+            <details class="mt-4 rounded-lg border border-slate-200 p-3 dark:border-white/10">
+              <summary class="cursor-pointer text-sm font-medium">Completion event input</summary>
+              ${jsonDetailBlock(judge.payload)}
+            </details>` : '<p class="mt-3 rounded-lg border border-dashed border-slate-300 p-4 text-sm text-slate-500 dark:border-white/15 dark:text-slate-400">No judge decision has been recorded for this job.</p>'}
+        </section>
+      </article>`;
+  } catch (requestError) {
+    jobContent.innerHTML = `<p class="rounded-lg bg-red-50 p-4 text-sm text-red-700 dark:bg-red-500/10 dark:text-red-300">${escapeHtml(requestError.message)}</p>`;
+  }
 }
 
 async function showExperimentDetail(experimentId) {
@@ -744,8 +836,13 @@ async function showExperimentDetail(experimentId) {
 }
 
 detailContent.addEventListener("click", (event) => {
-  const target = event.target.closest("[data-artifact-kind]");
-  if (target) showArtifact(target.dataset.artifactKind);
+  const artifactTarget = event.target.closest("[data-artifact-kind]");
+  if (artifactTarget) {
+    showArtifact(artifactTarget.dataset.artifactKind);
+    return;
+  }
+  const jobTarget = event.target.closest("[data-job-run-id]");
+  if (jobTarget) showJobDetail(jobTarget.dataset.jobRunId);
 });
 
 async function fetchJson(url) {

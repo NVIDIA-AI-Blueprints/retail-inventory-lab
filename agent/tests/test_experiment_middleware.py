@@ -20,7 +20,6 @@ from inventory_agent.services.experiments import (
 from inventory_agent.services.experiments.events import ExperimentCreated
 from inventory_agent.services.experiments.middleware import ExperimentToolsMiddleware
 from inventory_agent.services.experiments.service import ALLOWED_TRANSITIONS
-from inventory_agent.services.query import ExperimentQueryService, QueryToolsMiddleware
 from inventory_agent.services.registry import Registry
 from inventory_agent.services.subagents import SubagentDisabledError, SubagentJob
 
@@ -127,21 +126,24 @@ def _tools(
         subagents=subagents,  # type: ignore[arg-type]
         event_bus=event_bus,
     )
-    queries = ExperimentQueryService(experiments=service, subagents=subagents)  # type: ignore[arg-type]
-    middleware = [QueryToolsMiddleware(queries), ExperimentToolsMiddleware(service)]
-    return {tool.name: tool for item in middleware for tool in item.tools}
+    middleware = ExperimentToolsMiddleware(service, subagents)  # type: ignore[arg-type]
+    return {tool.name: tool for tool in middleware.tools}
 
 
 def test_experiment_middleware_exposes_service_tools(tmp_path: Path) -> None:
     """Experiment middleware exposes only service mutations."""
+    subagents = _FakeSubagents()
     service = ExperimentService(
         registry=_experiment_registry(tmp_path / "experiments"),
         repo_root=tmp_path,
-        subagents=_FakeSubagents(),  # type: ignore[arg-type]
+        subagents=subagents,  # type: ignore[arg-type]
     )
-    tools = {tool.name: tool for tool in ExperimentToolsMiddleware(service).tools}
+    tools = {tool.name: tool for tool in ExperimentToolsMiddleware(service, subagents).tools}  # type: ignore[arg-type]
 
     assert list(tools) == [
+        "list_experiments",
+        "get_experiment",
+        "get_experiment_activity",
         "create_experiment",
         "update_experiment",
         "set_experiment_status",
@@ -179,7 +181,7 @@ def test_experiment_middleware_appends_lifecycle_context(tmp_path: Path) -> None
             repo_root=tmp_path,
             subagents=subagents,  # type: ignore[arg-type]
         )
-        middleware = ExperimentToolsMiddleware(service)
+        middleware = ExperimentToolsMiddleware(service, subagents)  # type: ignore[arg-type]
         captured: dict[str, SystemMessage] = {}
         request = ModelRequest(
             model=object(),
@@ -245,7 +247,6 @@ def test_finalize_experiment_tool_writes_report_and_kpis(tmp_path: Path) -> None
         )
         experiment_id = created["id"]
         await tools["set_experiment_status"].ainvoke({"experiment_id": experiment_id, "status": "DEVELOP"})
-        await tools["set_experiment_status"].ainvoke({"experiment_id": experiment_id, "status": "EVALUATE"})
 
         finalized = json.loads(
             await tools["finalize_experiment"].ainvoke(
@@ -272,8 +273,8 @@ def test_finalize_experiment_tool_writes_report_and_kpis(tmp_path: Path) -> None
     asyncio.run(run_test())
 
 
-def test_set_experiment_status_tool_returns_transition_error(tmp_path: Path) -> None:
-    """Invalid transitions return guidance without ending the manager turn."""
+def test_set_experiment_status_tool_allows_direct_status_changes(tmp_path: Path) -> None:
+    """The manager can move directly between workflow columns."""
 
     async def run_test() -> None:
         tools = _tools(tmp_path)
@@ -281,22 +282,16 @@ def test_set_experiment_status_tool_returns_transition_error(tmp_path: Path) -> 
             await tools["create_experiment"].ainvoke({"name": "Policy search", "slug": "policy-search"})
         )
 
-        # Skipping development must leave the draft unchanged and guide the manager.
+        await tools["set_experiment_status"].ainvoke(
+            {"experiment_id": created["id"], "status": "DEVELOP"}
+        )
         result = json.loads(
-            await tools["set_experiment_status"].ainvoke({"experiment_id": created["id"], "status": "EVALUATE"})
+            await tools["set_experiment_status"].ainvoke({"experiment_id": created["id"], "status": "RESEARCH"})
         )
 
-        assert result == {
-            "updated": False,
-            "error": f"Experiment {created['id']} cannot transition from DRAFT to EVALUATE.",
-            "experiment_id": created["id"],
-            "current_status": "DRAFT",
-            "requested_status": "EVALUATE",
-            "allowed_statuses": ["RESEARCH", "DEVELOP"],
-            "suggested_action": "Choose an allowed next status or complete the required lifecycle stage first.",
-        }
+        assert result["status"] == "RESEARCH"
         experiment = json.loads(await tools["get_experiment"].ainvoke({"experiment_id": created["id"]}))
-        assert experiment["status"] == "DRAFT"
+        assert experiment["status"] == "RESEARCH"
 
     asyncio.run(run_test())
 
@@ -466,7 +461,6 @@ def test_finalize_experiment_tool_returns_validation_error(tmp_path: Path) -> No
         )
         experiment_id = created["id"]
         await tools["set_experiment_status"].ainvoke({"experiment_id": experiment_id, "status": "DEVELOP"})
-        await tools["set_experiment_status"].ainvoke({"experiment_id": experiment_id, "status": "EVALUATE"})
 
         # Omitted success KPIs must become a recoverable tool result.
         result = json.loads(
@@ -483,7 +477,7 @@ def test_finalize_experiment_tool_returns_validation_error(tmp_path: Path) -> No
         assert result["finalized"] is False
         assert "require all evaluation KPIs" in result["error"]
         experiment = json.loads(await tools["get_experiment"].ainvoke({"experiment_id": experiment_id}))
-        assert experiment["status"] == "EVALUATE"
+        assert experiment["status"] == "DEVELOP"
         assert experiment["plan_md_path"] is not None
 
     asyncio.run(run_test())
@@ -581,8 +575,8 @@ def test_disabled_development_returns_guidance_without_changing_experiment(tmp_p
     asyncio.run(run_test())
 
 
-def test_dispatch_experiment_tools_return_terminal_transition_errors(tmp_path: Path) -> None:
-    """Terminal experiments reject new stage dispatches without ending the manager turn."""
+def test_dispatch_experiment_tools_can_restart_terminal_experiments(tmp_path: Path) -> None:
+    """A new dispatch can move a terminal experiment back into active work."""
 
     async def run_test() -> None:
         tools = _tools(tmp_path)
@@ -591,7 +585,6 @@ def test_dispatch_experiment_tools_return_terminal_transition_errors(tmp_path: P
         )
         experiment_id = created["id"]
         await tools["set_experiment_status"].ainvoke({"experiment_id": experiment_id, "status": "DEVELOP"})
-        await tools["set_experiment_status"].ainvoke({"experiment_id": experiment_id, "status": "EVALUATE"})
         await tools["finalize_experiment"].ainvoke(
             {
                 "experiment_id": experiment_id,
@@ -609,10 +602,8 @@ def test_dispatch_experiment_tools_return_terminal_transition_errors(tmp_path: P
             result = json.loads(
                 await tools[tool_name].ainvoke({"experiment_id": experiment_id, "prompt": f"Start {stage}."})
             )
-            assert result["scheduled"] is False
-            assert result["stage"] == stage
-            assert result["current_status"] == "FAIL"
-            assert result["requested_status"] == requested_status
+            assert result["job"]["subagent"] == ("researcher" if stage == "research" else "developer")
+            assert result["experiment"]["status"] == requested_status
 
     asyncio.run(run_test())
 

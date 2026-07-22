@@ -1,9 +1,16 @@
-"""Read models composed from authoritative application services."""
+"""Dashboard read models composed from owning services."""
 
 from pydantic import BaseModel
 
-from ..experiments.models import Experiment
-from ..subagents.models import SubagentJob
+from ..experiments import Experiment
+from ..inbox import JudgeInboxItem
+from ..subagents import SubagentJob
+
+
+class ServiceStatus(BaseModel):
+    """Health or readiness state returned by the API service."""
+
+    status: str
 
 
 class ExperimentSummary(Experiment):
@@ -21,3 +28,10 @@ class ExperimentActivity(BaseModel):
     developer_jobs: list[SubagentJob]
     plan_markdown: str | None = None
     report_markdown: str | None = None
+
+
+class SubagentJobDetail(BaseModel):
+    """Persisted subagent execution and its judge decision state."""
+
+    job: SubagentJob
+    judge: JudgeInboxItem | None = None

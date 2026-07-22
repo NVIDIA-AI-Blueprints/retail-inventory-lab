@@ -15,8 +15,11 @@ from langgraph.graph.state import CompiledStateGraph
 from pydantic import BaseModel, ConfigDict, Field
 
 from .. import config
+from ..services.experiments import ExperimentService
+from ..services.experiments.middleware import ExperimentReadToolsMiddleware
 from ..services.experiments.models import ExperimentKPIs, ExperimentStatus
-from ..services.query import ExperimentQueryService, QueryToolsMiddleware
+from ..services.subagents import SubagentService
+from ..services.subagents.middleware import SubagentReadToolsMiddleware
 from .backends import ReadOnlyFilesystemBackend
 from .middleware import DateTimeMiddleware, EmptyModelResponseRetryMiddleware, JudgeToolBoundaryMiddleware
 from .model import build_chat_model
@@ -61,7 +64,6 @@ class SetStatusAction(BaseModel):
         ExperimentStatus.DRAFT,
         ExperimentStatus.RESEARCH,
         ExperimentStatus.DEVELOP,
-        ExperimentStatus.EVALUATE,
     ]
 
 
@@ -132,7 +134,8 @@ remains rooted at {str(project_root)!r}."""
 def build_judge_graph(
     checkpointer: AsyncSqliteSaver,
     cwd: str | Path | None = None,
-    experiment_query_service: ExperimentQueryService | None = None,
+    experiment_service: ExperimentService | None = None,
+    subagent_service: SubagentService | None = None,
 ) -> JudgeGraph:
     """Build the isolated experiment judge graph."""
     runtime_config = config.get_config()
@@ -150,8 +153,7 @@ def build_judge_graph(
         },
     )
 
-    # Reuse service middleware for its query tools and lifecycle context, but
-    # do not register mutation tools on the judge graph.
+    # Give the judge read-only tools from each owning service.
     model_config = runtime_config.judge_model or runtime_config.model
     model = build_chat_model(model_config)
     middleware: list[AgentMiddleware[Any, Any, Any]] = [
@@ -167,8 +169,13 @@ def build_judge_graph(
         ),
         ToolCallLimitMiddleware(run_limit=runtime_config.agent.tool_call_limit),
     ]
-    if experiment_query_service is not None:
-        middleware.append(QueryToolsMiddleware(experiment_query_service))
+    if experiment_service is not None and subagent_service is not None:
+        middleware.extend(
+            [
+                ExperimentReadToolsMiddleware(experiment_service, subagent_service),
+                SubagentReadToolsMiddleware(subagent_service),
+            ]
+        )
     middleware.append(JudgeToolBoundaryMiddleware())
 
     return create_deep_agent(

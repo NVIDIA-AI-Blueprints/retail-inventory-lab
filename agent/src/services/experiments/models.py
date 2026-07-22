@@ -36,7 +36,6 @@ class ExperimentStatus(StrEnum):
     )
     RESEARCH = ("RESEARCH", "Gather optional evidence needed to make the experiment plan credible.", "info")
     DEVELOP = ("DEVELOP", "Implement or train the approach described by the experiment plan.", "warning")
-    EVALUATE = ("EVALUATE", "Evaluate the implementation and evidence against the experiment goal.", "info")
     SUCCESS = (
         "SUCCESS",
         "Terminal state: the experiment goal was met and the final report is written.",

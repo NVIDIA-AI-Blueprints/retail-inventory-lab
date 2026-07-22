@@ -1,6 +1,6 @@
 """Durable judge inbox service and models."""
 
-from .models import JudgeActivity, JudgeInboxItem
+from .models import JudgeInboxItem
 from .service import JudgeInboxService
 
-__all__ = ["JudgeActivity", "JudgeInboxItem", "JudgeInboxService"]
+__all__ = ["JudgeInboxItem", "JudgeInboxService"]

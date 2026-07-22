@@ -2,14 +2,14 @@
 
 ## Goal
 
-Expose all manager-facing tools from `QueryToolsMiddleware`,
-`ExperimentToolsMiddleware`, and `SubagentToolsMiddleware` through a FastMCP
+Expose all manager-facing tools from `ExperimentToolsMiddleware` and
+`SubagentToolsMiddleware` through a FastMCP
 Streamable HTTP endpoint mounted at `/mcp` in the existing Inventory Agent
 FastAPI/Uvicorn process.
 
 Keep DeepAgents and MCP on one shared tool implementation. Preserve
-`ExperimentQueryService`, `ExperimentService`, and `SubagentService` as the
-only application boundaries used by the tools.
+`ExperimentService` and `SubagentService` as the only application boundaries
+used by the tools.
 
 ## Tool Surface
 
@@ -17,9 +17,8 @@ Expose these 15 tools without renaming them:
 
 | Owner | Tools |
 | --- | --- |
-| Experiment query | `list_experiments`, `get_experiment`, `get_experiment_activity`, `list_subagents`, `get_subagent_status`, `get_subagent_job`, `list_subagent_jobs` |
-| Experiment workflow | `create_experiment`, `update_experiment`, `set_experiment_status`, `finalize_experiment`, `dispatch_experiment_research`, `dispatch_experiment_development`, `continue_experiment_job` |
-| Subagent workflow | `stop_subagent` |
+| Experiment | `list_experiments`, `get_experiment`, `get_experiment_activity`, `create_experiment`, `update_experiment`, `set_experiment_status`, `finalize_experiment`, `dispatch_experiment_research`, `dispatch_experiment_development`, `continue_experiment_job` |
+| Subagent | `list_subagents`, `get_subagent_status`, `get_subagent_job`, `list_subagent_jobs`, `stop_subagent` |
 
 The middleware system-prompt additions remain DeepAgents-only behavior. MCP
 exposes the tools, schemas, descriptions, and results, not manager prompt text.
@@ -62,8 +61,8 @@ exposes the tools, schemas, descriptions, and results, not manager prompt text.
 
 ### 2. Add the FastMCP server module
 
-- Add `agent/src/services/mcp/` with a builder that accepts
-  `ExperimentQueryService`, `ExperimentService`, and `SubagentService`.
+- Add `agent/src/services/mcp/` with a builder that accepts `ExperimentService`
+  and `SubagentService`.
 - Construct `FastMCP("Inventory Agent Tools")` and register wrappers for all
   15 shared operations.
 - Tag tools as `query` or `mutation` so future authorization policy can separate
