@@ -1,0 +1,4 @@
+interface:
+  display_name: "Experiment Workflow"
+  short_description: "Run matched policy and forecast POC treatments"
+  default_prompt: "Use $experiment-workflow to design, execute, validate, and report matched policy or lead-time-information treatments."
