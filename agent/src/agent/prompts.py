@@ -2,10 +2,6 @@
 
 from __future__ import annotations
 
-from datetime import UTC, datetime
-
-from ..services.subagents.events import JobEnd
-
 SYSTEM_PROMPT = """# Inventory Agent Manager
 
 Your primary purpose is to help the user design and run experiments inside the
@@ -236,15 +232,6 @@ Express plan revisions, dispatches, lifecycle changes, finalization, and all
 other mutations as structured decision actions for the experiment pipeline.
 """
 
-SUBAGENT_FINISHED_PROMPT_TEMPLATE = """A subagent job has finished.
-
-finished_at: {finished_at}
-run_id: {run_id}
-subagent: {subagent}
-status: {status}
-{response_line}
-Retrieve the job with get_subagent_job, evaluate the result, update the plan or continue the next step."""
-
 INTERRUPTED_JOBS_PROMPT_TEMPLATE = (
     "The assistant thread has unresolved developer jobs that were interrupted when the previous server process "
     "stopped. Tell the user about them in a concise, natural message and ask how they want to proceed. Explain "
@@ -253,20 +240,3 @@ INTERRUPTED_JOBS_PROMPT_TEMPLATE = (
     "instructions.\n\n"
     "interrupted_jobs: {job_context}"
 )
-
-
-def subagent_finished_prompt(event: JobEnd, now: datetime | None = None) -> str:
-    """Return the follow-up prompt used when a subagent job finishes."""
-    run_id = event.text_value("run_id", "UNKNOWN")
-    subagent = event.text_value("subagent", "subagent")
-    status = event.text_value("status", "UNKNOWN")
-    finished_at = (now or datetime.now(UTC)).isoformat(timespec="seconds")
-    response_path = event.response_path
-    response_line = f"response: {response_path}" if response_path else ""
-    return SUBAGENT_FINISHED_PROMPT_TEMPLATE.format(
-        finished_at=finished_at,
-        run_id=run_id,
-        subagent=subagent,
-        status=status,
-        response_line=response_line,
-    )
