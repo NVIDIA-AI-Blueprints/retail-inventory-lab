@@ -6,6 +6,8 @@ import json
 import shlex
 import shutil
 import subprocess
+from importlib.resources import files
+from importlib.resources.abc import Traversable
 from pathlib import Path
 
 import click
@@ -22,22 +24,7 @@ _INVENTORY_LAB_REQUIREMENT = (
     "inventory-lab @ "
     "git+https://github.com/NVIDIA-AI-Blueprints/retail-inventory-lab.git@main#subdirectory=inventory-lab"
 )
-_KEEP_DIRECTORIES = (
-    Path(".agents/skills"),
-    Path("plans"),
-    Path("reports"),
-    Path("runs"),
-    Path("src"),
-)
-_VSCODE_EXTENSIONS = {"recommendations": ["formulahendry.acp-client"]}
-_VSCODE_SETTINGS = {
-    "acp.agents": {
-        "Inventory Lab": {
-            "command": "inventory-agent",
-            "args": ["acp"],
-        }
-    }
-}
+_PROJECT_TEMPLATE = files("inventory_agent").joinpath("project_template")
 
 
 @click.group("project")
@@ -264,27 +251,22 @@ def _experiments_for_status(
 
 
 def _create_project_files(project_root: Path) -> None:
-    """Create the standard project directories and VS Code configuration."""
-    # Keep the project-local environment out of source control.
-    (project_root / ".gitignore").write_text(".venv/\n", encoding="utf-8")
+    """Copy the packaged project skeleton into a new project."""
+    _copy_template_tree(_PROJECT_TEMPLATE, project_root)
     (project_root / "AGENTS.md").touch()
 
-    # Keep otherwise-empty workflow directories under source control.
-    for directory in _KEEP_DIRECTORIES:
-        target = project_root / directory
-        target.mkdir(parents=True)
-        (target / ".gitkeep").touch()
+def _copy_template_tree(source: Traversable, destination: Path) -> None:
+    """Copy package resources recursively while restoring executable scripts."""
+    destination.mkdir(parents=True, exist_ok=True)
+    for entry in source.iterdir():
+        target = destination / entry.name
+        if entry.is_dir():
+            _copy_template_tree(entry, target)
+            continue
 
-    # Configure ACP Client to discover Inventory Agent in VS Code.
-    vscode_dir = project_root / ".vscode"
-    vscode_dir.mkdir()
-    _write_json(vscode_dir / "extensions.json", _VSCODE_EXTENSIONS)
-    _write_json(vscode_dir / "settings.json", _VSCODE_SETTINGS)
-
-
-def _write_json(path: Path, value: object) -> None:
-    """Write deterministic project configuration JSON."""
-    path.write_text(f"{json.dumps(value, indent=2)}\n", encoding="utf-8")
+        target.write_bytes(entry.read_bytes())
+        if target.suffix == ".sh":
+            target.chmod(0o755)
 
 
 def _git_name_command(git: str, project_root: Path) -> str | None:

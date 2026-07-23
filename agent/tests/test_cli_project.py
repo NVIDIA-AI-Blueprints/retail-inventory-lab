@@ -89,7 +89,10 @@ def test_project_init_creates_and_commits_project(tmp_path: Path) -> None:
     assert {path.relative_to(project) for path in project.rglob("*") if path.name != ".git"} >= {
         Path(".agents"),
         Path(".agents/skills"),
-        Path(".agents/skills/.gitkeep"),
+        Path(".agents/skills/inventory-policy-development/SKILL.md"),
+        Path(".agents/skills/run-slurm-cluster/SKILL.md"),
+        Path(".agents/skills/run-slurm-cluster/scripts/submit_slurm_job.sh"),
+        Path(".agents/skills/run-slurm-cluster/scripts/sync_to_cluster.sh"),
         Path(".vscode"),
         Path(".vscode/extensions.json"),
         Path(".vscode/settings.json"),
@@ -119,6 +122,13 @@ def test_project_init_creates_and_commits_project(tmp_path: Path) -> None:
         }
     }
     assert (project / "AGENTS.md").read_text(encoding="utf-8") == ""
+    assert "project-level `pyproject.toml`" in (
+        project / ".agents" / "skills" / "inventory-policy-development" / "SKILL.md"
+    ).read_text(encoding="utf-8")
+    assert os.access(
+        project / ".agents" / "skills" / "run-slurm-cluster" / "scripts" / "submit_slurm_job.sh",
+        os.X_OK,
+    )
     assert _git(project, "log", "-1", "--pretty=%s") == "Initialize Inventory Agent project"
     assert _git(project, "branch", "--show-current") == "main"
     assert _git(project, "status", "--porcelain") == ""

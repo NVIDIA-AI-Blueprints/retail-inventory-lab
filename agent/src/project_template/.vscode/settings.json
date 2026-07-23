@@ -1,0 +1,10 @@
+{
+  "acp.agents": {
+    "Inventory Lab": {
+      "command": "inventory-agent",
+      "args": [
+        "acp"
+      ]
+    }
+  }
+}

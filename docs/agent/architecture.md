@@ -191,10 +191,12 @@ project-scoped workflows under `.agents/skills/` and concise project rules to
 the repository-root `AGENTS.md`. Lessons that apply outside the project go under
 `~/.inventory-agent/skills/` or
 `~/.inventory-agent/AGENTS.md`. These writable locations are loaded by
-the harness; bundled skills under `agent/src/skills/` are application source and
-must not be modified at runtime. This follows the same broad pattern used by
-Hermes Agent: persistent skills are treated as durable agent knowledge that can
-be created, refined, and reused across future tasks. See the
+the harness. Manager-facing bundled skills under `agent/src/skills/` are
+application source and must not be modified at runtime. Developer skills are
+packaged under `agent/src/project_template/.agents/skills/` and copied into each
+new project's writable `.agents/skills/` directory. This follows the same broad
+pattern used by Hermes Agent: persistent skills are treated as durable agent
+knowledge that can be created, refined, and reused across future tasks. See the
 [Hermes Agent Self-Evolution](https://github.com/NousResearch/hermes-agent-self-evolution)
 project and the
 [Hermes skills documentation](https://hermes-agent.nousresearch.com/docs/user-guide/features/skills)

@@ -1,6 +1,6 @@
 ---
 name: inventory-policy-development
-description: Develop, review, train, and evaluate inventory policies with Inventory Lab. Use for policy hypotheses, observation/action/model design, TorchRL integration, portable policy bundles, proof-of-life validation, or fair comparison with parent and baseline policies. Do not use for installing Inventory Lab or manually managing experiment status and orchestration.
+description: Developer guidance for implementing, reviewing, training, and evaluating inventory policies with Inventory Lab. Use for policy hypotheses, observation/action/model design, TorchRL integration, portable policy bundles, proof-of-life validation, or fair comparison with parent and baseline policies. Do not use for installing Inventory Lab or managing experiment lifecycle and orchestration.
 ---
 
 # Inventory Policy Development
@@ -8,20 +8,30 @@ description: Develop, review, train, and evaluate inventory policies with Invent
 Develop policy candidates without duplicating simulator semantics or experiment
 orchestration.
 
+## Project Environment
+
+- Use the existing project environment managed by `uv`; do not create or
+  activate a separate environment for an experiment.
+- Run Python commands through `uv run`.
+- Add shared dependencies to the project-level `pyproject.toml` with `uv add`
+  rather than installing them ad hoc or creating experiment-specific dependency
+  files.
+
 ## Ownership Boundary
 
 - Inventory Lab owns topology, state transitions, demand, lead times, costs,
   rewards, constraints, and KPIs.
 - Policy code owns the mapping from observations to valid actions.
 - The training framework owns collection, losses, optimization, and checkpoints.
-- The assistant's experiment service and subagent manager own experiment records,
-  parentage, status transitions, delegation, reports, and artifact registration.
-- Use the available experiment tools for lifecycle work. Do not recreate that
-  workflow in policy code, documentation, or ad hoc status files.
-- When Inventory Agent loads this skill, the manager delegates policy
-  development and all technical investigation to the developer subagent. The
-  manager frames the task and evaluates returned evidence; it does not inspect,
-  diagnose, modify, or test code itself.
+- The manager collaborates with the user on the experiment plan and dispatches
+  the single appropriate initial worker job.
+- The judge evaluates persisted worker results and selects subsequent actions.
+- The experiment and subagent services own records, parentage, status
+  transitions, delegation, reports, and artifact registration.
+- The developer owns policy implementation, technical investigation,
+  validation, and artifact production.
+- Do not manage experiment lifecycle state or recreate its workflow in policy
+  code, documentation, or ad hoc status files.
 
 ## Workflow
 

@@ -73,6 +73,8 @@ delegation to AIQ servers behind that durable service boundary.
 - `src/frontends/`: ACP, TUI, one-shot, and LangGraph entry points.
 - `src/helpers.py`: small general-purpose helpers shared across components.
 - `src/skills/`: durable assistant skills and skill assets.
+- `src/project_template/`: static project scaffold, including developer skills
+  copied into new projects.
 - `tests/`: focused assistant unit tests.
 
 Most application logic should live in an agent decision loop or in the

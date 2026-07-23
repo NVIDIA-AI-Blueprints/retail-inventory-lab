@@ -57,7 +57,10 @@ The path defaults to `.`. The command requires uv and creates a standalone,
 non-package Python project with a local `.venv`, `pyproject.toml`, and `uv.lock`.
 It installs `inventory-lab` from the canonical remote Git repository without
 installing the generated project, parent workspace members, or local folders.
-Run project Python commands through `uv run`.
+Run project Python commands through `uv run` and keep shared dependencies in
+the generated `pyproject.toml`. New projects include the
+`inventory-policy-development` and `run-slurm-cluster` developer skills under
+`.agents/skills/`.
 
 Without an existing `.git`, the command creates the project folders and VS Code
 configuration, initializes a `main` branch, and stages the generated files. It

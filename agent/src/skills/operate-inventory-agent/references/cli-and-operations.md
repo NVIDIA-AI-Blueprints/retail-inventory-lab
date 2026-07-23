@@ -125,7 +125,8 @@ with any other existing content rather than overwriting it. Initialization
 creates this project structure:
 
 ```text
-.agents/skills/.gitkeep
+.agents/skills/inventory-policy-development/
+.agents/skills/run-slurm-cluster/
 .vscode/extensions.json
 .vscode/settings.json
 .gitignore
@@ -141,8 +142,9 @@ src/.gitkeep
 The command requires uv, creates a local `.venv`, and installs `inventory-lab`
 from the canonical remote Git repository. The project remains a non-package
 project: `src/` is experiment workspace content, not an installable local
-package. Run its Python commands through `uv run`. Initialization explicitly
-disables parent-workspace discovery and local project/workspace installation.
+package. Run its Python commands through `uv run` and keep shared dependencies
+in the project-level `pyproject.toml`. Initialization explicitly disables
+parent-workspace discovery and local project/workspace installation.
 
 When `.git` is absent, the command requires Git, initializes a `main` branch,
 and stages the generated files. It creates the initial commit only when both

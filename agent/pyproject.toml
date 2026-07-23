@@ -62,7 +62,15 @@ packages = [
 inventory_agent = "src"
 
 [tool.setuptools.package-data]
-inventory_agent = ["aiq/*", "services/api/static/*", "skills/**/*"]
+inventory_agent = [
+    "aiq/*",
+    "project_template/.agents/skills/**/*",
+    "project_template/.gitignore",
+    "project_template/.vscode/*.json",
+    "project_template/*/.gitkeep",
+    "services/api/static/*",
+    "skills/**/*",
+]
 
 [tool.mypy]
 python_version = "3.11"
