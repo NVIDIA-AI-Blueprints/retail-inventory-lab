@@ -201,11 +201,56 @@
     {
       "checkpoint_commit": null,
       "heading": "Phase 3 - Prove and document the POC workflow",
-      "implementation": null,
-      "phase_base": null,
-      "review_cycles": [],
-      "status": "pending",
-      "validation": [],
+      "implementation": {
+        "completion": "COMPLETE",
+        "files_changed": [
+          "README.md",
+          "inventory-lab/README.md",
+          "agent/src/skills/experiment-workflow/SKILL.md",
+          "agent/src/skills/experiment-workflow/agents/openai.yaml",
+          "agent/src/skills/experiment-workflow/references/worker-contract.md",
+          "agent/tests/test_experiment_workflow_skill.py",
+          "inventory-lab/tests/regression/test_agent_treatment_worker.py"
+        ],
+        "result": "Proved forecaster-aware and policy-only matched treatments through four real worker subprocesses and aligned the skill, UI metadata, worker contract, and consumer documentation."
+      },
+      "phase_base": "6613fae9aeed20997c59740d98e89b36f92fc9fb",
+      "review_cycles": [
+        {
+          "cycle": 1,
+          "findings": [],
+          "repairs": null,
+          "verdict": "CLEAR"
+        }
+      ],
+      "status": "complete",
+      "validation": [
+        {
+          "command": "PYTHONDONTWRITEBYTECODE=1 uv run --directory inventory-lab python -m pytest tests/regression/test_agent_treatment_worker.py -q -p no:cacheprovider",
+          "exit_code": 0,
+          "result": "Run 1: 2 passed in 8.96s; run 2: 2 passed in 8.65s"
+        },
+        {
+          "command": "PYTHONDONTWRITEBYTECODE=1 uv run --directory agent python -m pytest -q -k experiment_workflow_skill",
+          "exit_code": 0,
+          "result": "1 passed, 287 deselected in 4.30s"
+        },
+        {
+          "command": "PYTHONDONTWRITEBYTECODE=1 uv run --directory inventory-lab python -m ruff check tests/regression/test_agent_treatment_worker.py",
+          "exit_code": 0,
+          "result": "All checks passed"
+        },
+        {
+          "command": "PYTHONDONTWRITEBYTECODE=1 uv run --directory agent python -m ruff check src tests",
+          "exit_code": 0,
+          "result": "All checks passed"
+        },
+        {
+          "command": "git diff --check",
+          "exit_code": 0,
+          "result": "No whitespace errors"
+        }
+      ],
       "write_surface_exceptions": []
     }
   ],

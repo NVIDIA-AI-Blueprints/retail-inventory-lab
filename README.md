@@ -110,6 +110,38 @@ The skill pack is meant for users who want an agent to develop experiments, run
 progressive validation, move serious runs to Slurm when needed, and preserve
 simulator semantics while evaluating new policies.
 
+For repository-local matched-treatment POCs, the assistant also bundles
+[`experiment-workflow`](agent/src/skills/experiment-workflow/SKILL.md). Its
+generic worker runs exactly one treatment per process:
+
+```bash
+PYTHONDONTWRITEBYTECODE=1 uv run --package inventory-lab python \
+  agent/src/skills/experiment-workflow/scripts/run_treatment.py \
+  --experiment path/to/base-experiment.yaml \
+  --driver /absolute/path/to/driver.py:build_treatment \
+  --treatment-id candidate-a \
+  --parameters-json '{"factor":0.25}' \
+  --output-dir path/to/absent-output-root
+```
+
+The agent owns treatment enumeration, process monitoring, retries into new
+directories, pairing checks, analysis, and reporting. The trusted local driver
+owns the runtime policy, optional lead-time-information provider, optional
+action-metric mask, and JSON metadata. The worker keeps the base config's
+device, seeds, horizon, episode assignment, and KPI definitions authoritative,
+then writes Inventory Lab's native result files plus `manifest.json` with the
+treatment identity, absolute driver reference, parameters, metadata, and worker
+contract version.
+
+Pair forecaster-aware treatments only when episode IDs and named demand and
+actual-lead-time stream provenance match. For policy-only treatments, use the
+identical config snapshot, episode IDs, master and rollout seeds, device class,
+horizon, and measured window; do not claim named-stream evidence that was not
+emitted. This is a trusted-local, repository-checkout POC, not a sandbox,
+scheduler, remote artifact service, or production retry system. See the
+[worker contract](agent/src/skills/experiment-workflow/references/worker-contract.md)
+for the exact command and artifact schemas.
+
 If you are not using an agent harness, use the manual path below.
 
 ### Built-In Assistant

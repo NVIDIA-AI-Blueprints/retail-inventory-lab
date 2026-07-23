@@ -3,7 +3,7 @@
 ## Execution State
 
 **Current Phase:** Phase 3 - Prove and document the POC workflow
-**Status:** pending
+**Status:** complete
 **Next Phase:** none
 **Final Review:** pending
 **Approval Gate:** Explicit invocation of $implement-plan with this plan path
@@ -486,7 +486,7 @@ treatments execute through the generic worker on CPU, produce attributable
 artifacts, and demonstrate both supported pairing-evidence paths without a
 dedicated CLI or repository treatment matrix.
 
-**Status:** pending
+**Status:** complete
 
 **Depends on:** Phase 2 - Add the generic single-treatment worker
 

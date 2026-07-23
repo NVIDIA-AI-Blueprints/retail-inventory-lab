@@ -60,6 +60,28 @@ Read `references/worker-contract.md` before implementing or invoking a driver.
 Use `inventory-policy-development` as a companion when the treatment changes
 policy implementation rather than only runtime parameters.
 
+## Run One Treatment
+
+Invoke the repository-local worker from the repository root. The driver path
+must name reviewed, trusted local Python:
+
+```bash
+PYTHONDONTWRITEBYTECODE=1 uv run --package inventory-lab python \
+  agent/src/skills/experiment-workflow/scripts/run_treatment.py \
+  --experiment path/to/base-experiment.yaml \
+  --driver /absolute/path/to/driver.py:build_treatment \
+  --treatment-id candidate-a \
+  --parameters-json '{"factor":0.25}' \
+  --output-dir path/to/absent-output-root
+```
+
+Pass `--base-dir PATH` only when the experiment's component references need an
+explicit config root. For structural validation, replace `--output-dir` with
+`--validate-only`; the two flags are mutually exclusive. The command prints
+exactly one newline-terminated JSON success object to stdout. Treat stderr and a
+nonzero exit code as failure, preserve any claimed partial output root, and let
+the manager agent choose a new directory for a retry.
+
 ## Validate Before Execution
 
 1. Read repository instructions and the base experiment plus every referenced

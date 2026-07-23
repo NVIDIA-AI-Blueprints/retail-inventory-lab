@@ -56,7 +56,9 @@ Supported arguments:
 
 The worker intentionally has no treatment matrix, sweep syntax, device override,
 seed override, episode override, or report generator. The base experiment owns
-runtime context, and the agent owns orchestration.
+runtime context, and the agent owns orchestration. Invoke this command once per
+treatment. A retry is another process with a new absent output root, not a
+resume or overwrite of the earlier worker directory.
 
 ## Driver Factory
 
@@ -245,8 +247,10 @@ demand and actual-lead-time stream provenance before computing paired
 differences. For policy-only treatments without a forecaster, require identical
 config snapshots, episode IDs, master and rollout seeds, device class, horizon,
 and measured window; do not claim named-stream evidence that the evaluator does
-not emit. Record any deliberate fixed-context exception as a separate
-experiment, not as another matched treatment.
+not emit. The manifest's
+`extra.treatment.runtime.lead_time_forecaster_active` field selects which
+evidence rule applies. Record any deliberate fixed-context exception as a
+separate experiment, not as another matched treatment.
 
 ## POC Limitations
 
