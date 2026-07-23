@@ -47,7 +47,7 @@
   },
   "phases": [
     {
-      "checkpoint_commit": null,
+      "checkpoint_commit": "ce66f13c5afa55d3b72de7dd5e9b95c0edb22ebf",
       "heading": "Phase 0 - Migrate the reusable base experiment configs",
       "implementation": {
         "completion": "COMPLETE",
