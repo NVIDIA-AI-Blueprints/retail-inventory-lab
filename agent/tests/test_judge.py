@@ -57,6 +57,7 @@ def test_build_judge_graph_uses_optional_judge_model(monkeypatch, override: bool
     assert "maps simulator observations to requested shipment quantities" in normalized_system_prompt
     assert "Failed, incomplete, or non-substantive output never supports advancement" in normalized_system_prompt
     assert "The experiment pipeline applies the actions" in normalized_system_prompt
+    assert "Each decision may dispatch research or development, never both" in normalized_system_prompt
     assert "Warren B. Powell's Sequential Decision Analytics framing" in normalized_system_prompt
     assert "four universal policy classes" in normalized_system_prompt
     assert "Reinforcement learning is one possible method, not the default" in normalized_system_prompt

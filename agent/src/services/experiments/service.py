@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import logging
 from pathlib import Path
 from typing import TYPE_CHECKING
@@ -88,6 +89,7 @@ class ExperimentService(AssistantService):
         self._registry = registry
         self._repo_root = repo_root.expanduser().resolve()
         self._subagents = subagents
+        self._dispatch_locks: dict[str, asyncio.Lock] = {}
 
     @classmethod
     def from_config(
@@ -359,16 +361,19 @@ class ExperimentService(AssistantService):
         action_id: str | None = None,
     ) -> SubagentJob:
         """Dispatch research and link the new job to its experiment."""
-        self.get(experiment_id)
-        job = await self._dispatch(
-            _RESEARCHER_ROLE,
-            experiment_id,
-            prompt,
-            launch_metadata=launch_metadata,
-            action_id=action_id,
-        )
-        self.set_status(experiment_id, ExperimentStatus.RESEARCH)
-        return job
+        lock = self._dispatch_locks.setdefault(experiment_id, asyncio.Lock())
+        async with lock:
+            self.get(experiment_id)
+            self._ensure_no_active_opposite_role(experiment_id, _RESEARCHER_ROLE)
+            job = await self._dispatch(
+                _RESEARCHER_ROLE,
+                experiment_id,
+                prompt,
+                launch_metadata=launch_metadata,
+                action_id=action_id,
+            )
+            self.set_status(experiment_id, ExperimentStatus.RESEARCH)
+            return job
 
     async def dispatch_developer(
         self,
@@ -380,17 +385,20 @@ class ExperimentService(AssistantService):
         action_id: str | None = None,
     ) -> SubagentJob:
         """Dispatch development and link the new job to its experiment."""
-        self.get(experiment_id)
-        job = await self._dispatch(
-            _DEVELOPER_ROLE,
-            experiment_id,
-            prompt,
-            thread_id=thread_id,
-            launch_metadata=launch_metadata,
-            action_id=action_id,
-        )
-        self.set_status(experiment_id, ExperimentStatus.DEVELOP)
-        return job
+        lock = self._dispatch_locks.setdefault(experiment_id, asyncio.Lock())
+        async with lock:
+            self.get(experiment_id)
+            self._ensure_no_active_opposite_role(experiment_id, _DEVELOPER_ROLE)
+            job = await self._dispatch(
+                _DEVELOPER_ROLE,
+                experiment_id,
+                prompt,
+                thread_id=thread_id,
+                launch_metadata=launch_metadata,
+                action_id=action_id,
+            )
+            self.set_status(experiment_id, ExperimentStatus.DEVELOP)
+            return job
 
     async def continue_job(self, experiment_id: str, run_id: str, prompt: str) -> SubagentJob:
         """Continue an interrupted experiment job and retain its role in job history."""
@@ -418,6 +426,24 @@ class ExperimentService(AssistantService):
         if self._subagents is None:
             raise RuntimeError("Experiment subagent integration is not configured.")
         return self._subagents
+
+    def _ensure_no_active_opposite_role(self, experiment_id: str, requested_role: str) -> None:
+        """Reject dispatch while the experiment has active work of the other role."""
+        opposite_role = _DEVELOPER_ROLE if requested_role == _RESEARCHER_ROLE else _RESEARCHER_ROLE
+        active_opposite_jobs = [
+            job.run_id
+            for job in self._require_subagents().list_jobs(
+                alive_only=True,
+                launch_metadata={EXPERIMENT_ID_METADATA_KEY: experiment_id},
+            )
+            if job.launch_metadata.get(EXPERIMENT_JOB_ROLE_METADATA_KEY) == opposite_role
+        ]
+        if active_opposite_jobs:
+            run_ids = ", ".join(active_opposite_jobs)
+            raise ExperimentActionRejectedError(
+                f"Cannot dispatch {requested_role} work while {opposite_role} work is active "
+                f"for experiment {experiment_id}: {run_ids}."
+            )
 
     async def _stop_active_jobs(self, experiment_id: str) -> None:
         """Stop every active subagent thread linked to an experiment."""

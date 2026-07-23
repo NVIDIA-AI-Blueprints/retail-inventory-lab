@@ -137,6 +137,12 @@ plan, research reports, implementation results, and evaluation evidence with
 fresh eyes. Evaluation should use the simulator and repository workflows as the
 source of truth for behavior, metrics, and artifacts.
 
+A judge decision may dispatch one worker role. Decisions that contain both
+research and development dispatches are rejected before any action is applied
+and returned to the judge for correction. Experiment dispatch also rejects a
+research request while development is active, or a development request while
+research is active.
+
 Evaluation has five outcomes:
 
 - `yes`: finalize the experiment as `SUCCESS` with all five KPIs.

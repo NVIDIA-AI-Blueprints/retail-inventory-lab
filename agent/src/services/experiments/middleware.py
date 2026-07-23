@@ -22,6 +22,7 @@ from ..subagents import (
 from .models import ExperimentKPIs, ExperimentStatus
 from .service import (
     EXPERIMENT_ID_METADATA_KEY,
+    ExperimentActionRejectedError,
     ExperimentNotFoundError,
     ExperimentParentRequiredError,
     ExperimentService,
@@ -64,6 +65,8 @@ Workflow:
 4. {research_guidance}
 5. When the approved plan is ready, dispatch exactly one initial job: research when
    evidence is still needed, or development when existing evidence is sufficient.
+   Never dispatch research while development is active, or development while
+   research is active.
 6. After dispatch, return control to the user without waiting, polling, or manually
    advancing the experiment. Remain available to explain persisted state and answer
    questions.
@@ -324,6 +327,8 @@ def _build_experiment_mutation_tools(
             )
         except InvalidExperimentTransitionError as exc:
             return _dispatch_transition_error_response(exc, stage="research")
+        except ExperimentActionRejectedError as exc:
+            return _dispatch_rejected_response(exc, experiment_id=experiment_id, stage="research")
         except SubagentDisabledError as exc:
             return _disabled_stage_response("research", exc.message)
         except ExperimentNotFoundError as exc:
@@ -349,6 +354,8 @@ def _build_experiment_mutation_tools(
             return _thread_busy_response(exc)
         except InvalidExperimentTransitionError as exc:
             return _dispatch_transition_error_response(exc, stage="development")
+        except ExperimentActionRejectedError as exc:
+            return _dispatch_rejected_response(exc, experiment_id=experiment_id, stage="development")
         except SubagentDisabledError as exc:
             return _disabled_stage_response("development", exc.message)
         except ExperimentNotFoundError as exc:
@@ -521,6 +528,24 @@ def _dispatch_transition_error_response(exc: InvalidExperimentTransitionError, *
             "current_status": exc.current,
             "requested_status": exc.requested,
             "suggested_action": "Start or resume work only from a nonterminal experiment status.",
+        }
+    )
+
+
+def _dispatch_rejected_response(
+    exc: ExperimentActionRejectedError,
+    *,
+    experiment_id: str,
+    stage: str,
+) -> str:
+    """Return guidance when opposite-role experiment work is already active."""
+    return tool_response_json(
+        {
+            "scheduled": False,
+            "error": str(exc),
+            "experiment_id": experiment_id,
+            "stage": stage,
+            "suggested_action": "Wait for or stop the active opposite-role work before retrying.",
         }
     )
 

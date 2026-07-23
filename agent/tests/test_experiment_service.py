@@ -242,18 +242,15 @@ def test_pause_stops_active_jobs_and_returns_experiment_to_draft(tmp_path: Path)
         subagents = _FakeSubagents()
         service = _service(tmp_path, subagents=subagents)
         experiment = service.create(name="Policy search", slug="policy-search")
-        research = await service.dispatch_researcher(experiment.id, "Research the policy.")
-        development = await service.dispatch_developer(experiment.id, "Develop the policy.")
+        first = await service.dispatch_researcher(experiment.id, "Research the policy.")
+        second = await service.dispatch_researcher(experiment.id, "Research another question.")
 
         paused = await service.pause(experiment.id)
 
         assert paused.status is ExperimentStatus.DRAFT
-        assert subagents.stopped_threads == [
-            ("developer", development.thread_id),
-            ("researcher", research.thread_id),
-        ]
-        assert research.status is SubagentJobStatus.CANCELLED
-        assert development.status is SubagentJobStatus.CANCELLED
+        assert subagents.stopped_threads == [("researcher", first.thread_id)]
+        assert first.status is SubagentJobStatus.CANCELLED
+        assert second.status is SubagentJobStatus.CANCELLED
         assert paused.plan_md_path is not None
 
     asyncio.run(run_test())
@@ -441,6 +438,7 @@ def test_experiment_dispatch_links_jobs_and_resolves_activity(tmp_path: Path) ->
             "Research inventory policies.",
             launch_metadata={"assistant_thread_id": "manager-thread"},
         )
+        research.status = SubagentJobStatus.DONE
         development = await service.dispatch_developer(
             experiment.id,
             "Implement the selected policy.",
@@ -465,6 +463,64 @@ def test_experiment_dispatch_links_jobs_and_resolves_activity(tmp_path: Path) ->
         }
         assert development.launch_metadata[EXPERIMENT_ID_METADATA_KEY] == experiment.id
         assert development.launch_metadata[EXPERIMENT_JOB_ROLE_METADATA_KEY] == "developer"
+
+    asyncio.run(run_test())
+
+
+def test_experiment_dispatch_rejects_active_opposite_role(tmp_path: Path) -> None:
+    """An experiment cannot run research and development at the same time."""
+
+    async def run_test() -> None:
+        subagents = _FakeSubagents()
+        service = _service(tmp_path, subagents=subagents)
+        experiment = service.create(name="Policy search", slug="policy-search")
+        research = await service.dispatch_researcher(experiment.id, "Research inventory policies.")
+
+        with pytest.raises(ExperimentActionRejectedError, match="researcher work is active"):
+            await service.dispatch_developer(experiment.id, "Implement the selected policy.")
+
+        assert list(subagents.jobs.values()) == [research]
+        assert service.get(experiment.id).status is ExperimentStatus.RESEARCH
+
+    asyncio.run(run_test())
+
+
+def test_concurrent_cross_role_dispatch_schedules_only_one_job(tmp_path: Path) -> None:
+    """The per-experiment lock makes the opposite-role check atomic."""
+
+    async def run_test() -> None:
+        class YieldingSubagents(_FakeSubagents):
+            async def dispatch(
+                self,
+                subagent_name: str,
+                task: str,
+                *,
+                thread_id: str | None = None,
+                launch_metadata: dict[str, object] | None = None,
+                parent_run_id: str | None = None,
+            ) -> SubagentJob:
+                await asyncio.sleep(0)
+                return await super().dispatch(
+                    subagent_name,
+                    task,
+                    thread_id=thread_id,
+                    launch_metadata=launch_metadata,
+                    parent_run_id=parent_run_id,
+                )
+
+        subagents = YieldingSubagents()
+        service = _service(tmp_path, subagents=subagents)
+        experiment = service.create(name="Policy search", slug="policy-search")
+
+        results = await asyncio.gather(
+            service.dispatch_researcher(experiment.id, "Research the policy."),
+            service.dispatch_developer(experiment.id, "Develop the policy."),
+            return_exceptions=True,
+        )
+
+        assert sum(isinstance(result, SubagentJob) for result in results) == 1
+        assert sum(isinstance(result, ExperimentActionRejectedError) for result in results) == 1
+        assert len(subagents.jobs) == 1
 
     asyncio.run(run_test())
 

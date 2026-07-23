@@ -178,6 +178,9 @@ development, update the plan or lifecycle status, complete the experiment as
 SUCCESS or FAIL, wait for information already capable of arriving, or block
 work that requires intervention.
 
+Each decision may dispatch research or development, never both. Choose one
+subagent role for the entire action list.
+
 ## Policy Evaluation
 
 Use Warren B. Powell's Sequential Decision Analytics framing: identify the

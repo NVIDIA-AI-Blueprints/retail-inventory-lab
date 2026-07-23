@@ -234,6 +234,7 @@ def test_experiment_middleware_appends_lifecycle_context(tmp_path: Path) -> None
         assert "Keep the experiment in DRAFT until the user approves" in context
         assert "explicit or reasonably implied" in context
         assert "dispatch exactly one initial job" in context
+        assert "Never dispatch research while development is active" in context
         assert "return control to the user without waiting, polling" in context
         assert "The judge evaluates completed jobs" in context
         assert "owning services apply those actions" in context
@@ -519,6 +520,7 @@ def test_experiment_tools_dispatch_and_resolve_job_activity(tmp_path: Path) -> N
                 {"experiment_id": experiment_id, "prompt": "Research inventory policies."}
             )
         )
+        await tools["pause_experiment"].ainvoke({"experiment_id": experiment_id})
         development = json.loads(
             await tools["dispatch_experiment_development"].ainvoke(
                 {"experiment_id": experiment_id, "prompt": "Implement the selected policy."}
@@ -532,8 +534,35 @@ def test_experiment_tools_dispatch_and_resolve_job_activity(tmp_path: Path) -> N
             assert "Return control to the user without waiting or polling" in result["message"]
             assert "The judge will evaluate the completed job" in result["message"]
             assert "owning services will apply the next action" in result["message"]
-        assert activity["researcher_jobs"] == [research["job"]]
+        assert activity["researcher_jobs"][0]["run_id"] == research["job"]["run_id"]
+        assert activity["researcher_jobs"][0]["status"] == "CANCELLED"
         assert activity["developer_jobs"] == [development["job"]]
+
+    asyncio.run(run_test())
+
+
+def test_dispatch_tool_rejects_active_opposite_role(tmp_path: Path) -> None:
+    """Manager tools return a corrective result instead of mixing worker roles."""
+
+    async def run_test() -> None:
+        tools = _tools(tmp_path)
+        created = json.loads(
+            await tools["create_experiment"].ainvoke({"name": "Policy search", "slug": "policy-search"})
+        )
+        await tools["dispatch_experiment_research"].ainvoke(
+            {"experiment_id": created["id"], "prompt": "Research inventory policies."}
+        )
+
+        rejected = json.loads(
+            await tools["dispatch_experiment_development"].ainvoke(
+                {"experiment_id": created["id"], "prompt": "Implement the policy."}
+            )
+        )
+
+        assert rejected["scheduled"] is False
+        assert rejected["stage"] == "development"
+        assert "researcher work is active" in rejected["error"]
+        assert "Wait for or stop" in rejected["suggested_action"]
 
     asyncio.run(run_test())
 
@@ -617,12 +646,22 @@ def test_dispatch_experiment_tools_can_restart_terminal_experiments(tmp_path: Pa
             "dispatch_experiment_research": ("research", "RESEARCH"),
             "dispatch_experiment_development": ("development", "DEVELOP"),
         }
-        for tool_name, (stage, requested_status) in calls.items():
+        for index, (tool_name, (stage, requested_status)) in enumerate(calls.items()):
             result = json.loads(
                 await tools[tool_name].ainvoke({"experiment_id": experiment_id, "prompt": f"Start {stage}."})
             )
             assert result["job"]["subagent"] == ("researcher" if stage == "research" else "developer")
             assert result["experiment"]["status"] == requested_status
+            if index == 0:
+                await tools["pause_experiment"].ainvoke({"experiment_id": experiment_id})
+                await tools["finalize_experiment"].ainvoke(
+                    {
+                        "experiment_id": experiment_id,
+                        "status": "FAIL",
+                        "report_markdown": "# Failed experiment",
+                        "kpis": {},
+                    }
+                )
 
     asyncio.run(run_test())
 
