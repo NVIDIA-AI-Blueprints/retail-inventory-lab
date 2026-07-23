@@ -22,8 +22,8 @@ def _request(system_message: SystemMessage | None = None) -> ModelRequest[None]:
     )
 
 
-def test_datetime_middleware_appends_current_time_synchronously() -> None:
-    """DateTimeMiddleware preserves the prompt and appends an aware ISO timestamp."""
+def test_datetime_middleware_prepends_current_time_synchronously() -> None:
+    """DateTimeMiddleware preserves the prompt and prepends an aware ISO timestamp."""
     current = datetime(2026, 7, 15, 9, 30, 45, tzinfo=timezone(timedelta(hours=-4)))
     middleware = DateTimeMiddleware(clock=lambda: current)
     captured: dict[str, SystemMessage] = {}
@@ -36,8 +36,8 @@ def test_datetime_middleware_appends_current_time_synchronously() -> None:
 
     assert response.result[0].text == "ok"
     assert [block["text"] for block in captured["system_message"].content_blocks] == [
-        "Base prompt.",
         "Current date and time: 2026-07-15T09:30:45-04:00.",
+        "Base prompt.",
     ]
 
 
@@ -61,7 +61,7 @@ def test_datetime_middleware_supports_missing_system_prompt_asynchronously() -> 
 
 
 def test_datetime_middleware_preserves_content_block_system_prompt() -> None:
-    """DateTimeMiddleware appends context after existing content blocks."""
+    """DateTimeMiddleware prepends context before existing content blocks."""
     current = datetime(2026, 7, 15, 13, 30, tzinfo=UTC)
     middleware = DateTimeMiddleware(clock=lambda: current)
     captured: dict[str, SystemMessage] = {}
@@ -76,8 +76,8 @@ def test_datetime_middleware_preserves_content_block_system_prompt() -> None:
     )
 
     assert [block["text"] for block in captured["system_message"].content_blocks] == [
-        "Base prompt.",
         "Current date and time: 2026-07-15T13:30:00+00:00.",
+        "Base prompt.",
     ]
 
 

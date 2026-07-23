@@ -123,10 +123,42 @@ SSE. Its health endpoint reports process availability; readiness becomes
 successful after its dependent services start and Uvicorn accepts requests.
 
 The assistant agent loop is the manager logic of the system. It is implemented
-with DeepAgents and includes the memory, skills, and tools needed to orchestrate
-work and manage the experiment workflow. It interacts directly with the user,
-acts on the user's behalf when coordinating subagents, writes experiment plans,
-and writes final experiment reports during interactive turns.
+with DeepAgents and includes the memory, skills, and tools needed to help the
+user plan experiments, start the single appropriate initial worker, explain
+persisted state, and coordinate recovery. After that initial dispatch, the
+manager returns control to the user while the judge and experiment pipeline
+advance the experiment.
+
+### Experiment Workflow
+
+```mermaid
+flowchart LR
+    manager --> gate{Research needed?}
+    gate -- Yes --> researcher
+    gate -- No --> developer
+
+    subgraph workflow_automation[Workflow automation]
+        researcher
+        developer
+        judge
+        pipeline[Experiment pipeline]
+
+        researcher --> judge
+        developer --> judge
+        judge -- Select next action --> pipeline
+
+        pipeline -- More research --> researcher
+        pipeline -- More development --> developer
+    end
+
+    pipeline -- Complete --> pass & fail
+    pipeline -- Intervention needed --> blocked
+    blocked -. Manager coordinates recovery .-> judge
+```
+
+The manager chooses only the initial worker. Each completed worker job returns
+to the judge, which selects the next action. The experiment pipeline applies
+that action until the experiment completes or requires user intervention.
 
 Experiment and subagent middleware expose read tools directly from their
 owning services. The manager also receives mutation tools; the judge receives

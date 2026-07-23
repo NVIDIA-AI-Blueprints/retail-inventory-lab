@@ -2,20 +2,26 @@
 
 from __future__ import annotations
 
+import asyncio
 from pathlib import Path
+from typing import cast
 
 import pytest
 from langchain.agents.middleware import (
+    ModelRequest,
+    ModelResponse,
     ModelRetryMiddleware,
     ToolCallLimitMiddleware,
 )
 from langchain_core.language_models.fake_chat_models import FakeChatModel
+from langchain_core.messages import AIMessage, SystemMessage
 
 from inventory_agent.agent import agent
 from inventory_agent.agent.middleware import DateTimeMiddleware, EmptyModelResponseRetryMiddleware
 from inventory_agent.config import CONFIG_FILE, APIConfig, ModelConfig
 from inventory_agent.services.api import APIMiddleware
 from inventory_agent.services.experiments.middleware import ExperimentToolsMiddleware
+from inventory_agent.services.inbox import JudgeInboxService
 from inventory_agent.services.inbox.middleware import JudgeInboxToolsMiddleware
 from inventory_agent.services.subagents.middleware import SubagentToolsMiddleware
 
@@ -41,6 +47,7 @@ def test_build_agent_graph_wires_deep_agent(monkeypatch: pytest.MonkeyPatch) -> 
     graph = object()
     captured: dict[str, object] = {}
     captured_backend: dict[str, object] = {}
+    registered_profiles: list[tuple[str, object]] = []
 
     def fake_create_deep_agent(**kwargs: object) -> object:
         captured.update(kwargs)
@@ -53,10 +60,19 @@ def test_build_agent_graph_wires_deep_agent(monkeypatch: pytest.MonkeyPatch) -> 
     monkeypatch.setattr(agent, "_build_model", lambda: model)
     monkeypatch.setattr(agent, "_build_backend", fake_build_backend)
     monkeypatch.setattr(agent, "create_deep_agent", fake_create_deep_agent)
+    monkeypatch.setattr(
+        agent,
+        "register_harness_profile",
+        lambda key, profile: registered_profiles.append((key, profile)),
+    )
 
     result = agent.build_agent_graph(checkpointer, cwd="/")
 
     assert result is graph
+    assert registered_profiles[0][0] == "openai"
+    profile = registered_profiles[0][1]
+    assert isinstance(profile, agent.HarnessProfile)
+    assert profile.general_purpose_subagent == agent.GeneralPurposeSubagentProfile(enabled=False)
     assert captured["model"] is model
     assert captured["backend"] is backend
     assert captured["checkpointer"] is checkpointer
@@ -81,9 +97,51 @@ def test_build_agent_graph_wires_deep_agent(monkeypatch: pytest.MonkeyPatch) -> 
     assert tool_limit_middleware.run_limit == runtime_config.agent.tool_call_limit
     assert captured["subagents"] == []
     assert captured["name"] == "inventory_agent"
-    assert "Inventory Agent manager" in captured["system_prompt"]
-    assert "Never call an AI-Q HTTP API" in captured["system_prompt"]
+    assert captured["system_prompt"].startswith("# Inventory Agent Manager")
     normalized_system_prompt = " ".join(str(captured["system_prompt"]).split())
+    assert "primary purpose is to help the user design and run experiments" in normalized_system_prompt
+    assert "inside the Inventory Lab inventory simulator" in normalized_system_prompt
+    assert "https://github.com/NVIDIA-AI-Blueprints/retail-inventory-lab" in captured["system_prompt"]
+    assert "torch-native, Gymnasium-compatible simulator" in normalized_system_prompt
+    assert "train learned models, use NVIDIA cuOpt" in normalized_system_prompt
+    assert "build heuristic controllers" in normalized_system_prompt
+    assert "produces a requested shipment quantity for every eligible edge/SKU action" in normalized_system_prompt
+    assert "Prefer PyTorch, TorchRL, and Gymnasium" in normalized_system_prompt
+    assert "Warren B. Powell's Sequential Decision Analytics framework" in normalized_system_prompt
+    assert "policy function approximations (PFA)" in normalized_system_prompt
+    assert "cost function approximations (CFA)" in normalized_system_prompt
+    assert "value function approximations (VFA)" in normalized_system_prompt
+    assert "direct lookahead policies (LA)" in normalized_system_prompt
+    assert "reinforcement learning is one possible method, not the default" in normalized_system_prompt
+    assert "Python environment managed by `uv`" in normalized_system_prompt
+    assert "`inventory-lab` preinstalled" in normalized_system_prompt
+    assert "do not create or activate another environment" in normalized_system_prompt
+    for responsibility in ("Plan", "Start", "Observe", "Recover"):
+        assert f"**{responsibility}:**" in captured["system_prompt"]
+    assert "The workflow and ownership rules below are authoritative" in normalized_system_prompt
+    assert "Dispatch exactly one initial job" in normalized_system_prompt
+    assert "Return control to the user immediately without waiting or polling" in normalized_system_prompt
+    assert "After each worker job completes, the judge evaluates its persisted result" in normalized_system_prompt
+    assert "Owning services apply that action" in normalized_system_prompt
+    assert "dispatching research or development, completing the experiment, or blocking work" in (
+        normalized_system_prompt
+    )
+    assert "repeat this cycle without manager involvement" in normalized_system_prompt
+    assert "Resume blocked work only after its cause is resolved" in normalized_system_prompt
+    assert "```mermaid" in captured["system_prompt"]
+    assert "judge -- Select next action --> pipeline" in captured["system_prompt"]
+    assert "pipeline -- More research --> researcher" in captured["system_prompt"]
+    assert "pipeline -- More development --> developer" in captured["system_prompt"]
+    assert "pipeline -- Intervention needed --> blocked" in captured["system_prompt"]
+    assert "full repository, filesystem, shell, and diagnostic capabilities" in normalized_system_prompt
+    assert "when the user asks for direct assistance" in normalized_system_prompt
+    assert "silently take over work owned by an experiment worker or the judge" in normalized_system_prompt
+    assert "failed or non-substantive output" in normalized_system_prompt
+    assert "Never call a configured research assistant directly" in normalized_system_prompt
+    assert "bypass the experiment service" in normalized_system_prompt
+    assert "Treat every research assistant as isolated" in normalized_system_prompt
+    assert "AI-Q" not in captured["system_prompt"]
+    assert "AIQ" not in captured["system_prompt"]
     assert "every research prompt must be self-contained" in normalized_system_prompt
     assert "never refer to file paths" in normalized_system_prompt
     assert "Research depth: <shallow or deep>" in normalized_system_prompt
@@ -92,26 +150,30 @@ def test_build_agent_graph_wires_deep_agent(monkeypatch: pytest.MonkeyPatch) -> 
     assert "Include these sections:" in normalized_system_prompt
     assert "Do not add a preamble" in normalized_system_prompt
     assert "access or tool instructions" in normalized_system_prompt
-    assert "Route all technical failure investigation" in captured["system_prompt"]
-    assert "run diagnostics to determine root cause" in captured["system_prompt"]
-    assert "Route all remote-cluster and Slurm execution" in captured["system_prompt"]
-    assert "must not run SSH, rsync" in captured["system_prompt"]
-    assert ".agents/skills/<skill-name>/" in captured["system_prompt"]
-    assert "Never edit skills bundled" in captured["system_prompt"]
     assert "Never edit experiment or subagent SQLite state directly" in captured["system_prompt"]
+    assert "## Workspace Structure" in captured["system_prompt"]
+    assert "`src/`: experiment implementations" in normalized_system_prompt
+    assert "`research/`: shared research reports" in normalized_system_prompt
+    assert "`plans/`: experiment plans" in normalized_system_prompt
+    assert "`runs/`: generated experiment results" in normalized_system_prompt
+    assert "`AGENTS.md`: durable project instructions" in normalized_system_prompt
+    assert "`.agents/skills/`: reusable project-specific skills" in normalized_system_prompt
+    assert captured["system_prompt"].rstrip().endswith(
+        "- `.agents/skills/`: reusable project-specific skills and workflows."
+    )
     assert captured_backend["root_dir"] == agent.REPO_ROOT
     assert captured["skills"] == [
         str(agent.BUNDLED_SKILLS),
         str(agent.SKILLS),
     ]
-    assert "The client requested working directory '/'" in captured["system_prompt"]
+    assert captured["system_prompt"] == agent.SYSTEM_PROMPT
 
 
-def test_build_agent_graph_uses_configured_repo_and_describes_requested_cwd(
+def test_build_agent_graph_uses_configured_repo_without_adding_requested_cwd_to_prompt(
     monkeypatch: pytest.MonkeyPatch,
     tmp_path: Path,
 ) -> None:
-    """The backend stays repo-rooted while a differing client cwd reaches the prompt."""
+    """The backend stays repo-rooted without adding the client cwd to the prompt."""
     model = FakeChatModel()
     backend = object()
     checkpointer = object()
@@ -132,8 +194,7 @@ def test_build_agent_graph_uses_configured_repo_and_describes_requested_cwd(
 
     assert agent.build_agent_graph(checkpointer, cwd=requested_cwd) is graph
     assert captured_backend["root_dir"] == repo_root
-    assert str(requested_cwd) in str(captured["system_prompt"])
-    assert str(repo_root) in str(captured["system_prompt"])
+    assert captured["system_prompt"] == agent.SYSTEM_PROMPT
     assert captured["skills"] == [str(agent.BUNDLED_SKILLS), str(agent.SKILLS)]
 
 
@@ -236,6 +297,38 @@ def test_build_agent_graph_registers_service_middleware(monkeypatch: pytest.Monk
         "list_blocked_judge_items",
         "resume_judge_item",
     }
+
+
+def test_judge_inbox_middleware_explains_blocked_work_recovery() -> None:
+    """The manager receives user-controlled recovery guidance and terminology."""
+
+    async def run_test() -> None:
+        middleware = JudgeInboxToolsMiddleware(cast(JudgeInboxService, object()))
+        captured: dict[str, SystemMessage] = {}
+        request = ModelRequest(
+            model=object(),
+            messages=[],
+            system_message=SystemMessage(content="Base prompt."),
+            state={},
+            runtime=None,
+        )
+
+        async def handler(model_request: ModelRequest[None]) -> ModelResponse[None]:
+            captured["system_message"] = model_request.system_message
+            return ModelResponse(result=[AIMessage(content="ok")])
+
+        await middleware.awrap_model_call(request, handler)
+
+        context = " ".join(captured["system_message"].text.split())
+        assert "judge requests user attention" in context
+        assert "unexpected error" in context
+        assert "does not necessarily mean the entire experiment is blocked or failed" in context
+        assert "do not perform remediation unless the user asks" in context
+        assert "responsible for coordinating recovery and unblocking" in context
+        assert "experiment, task, subagent, or judging" in context
+        assert "without correcting the user" in context
+
+    asyncio.run(run_test())
 
 
 def test_build_agent_graph_wires_api_middleware(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:

@@ -26,6 +26,9 @@ EXPERIMENT_ID_METADATA_KEY = "experiment_id"
 JUDGE_ACTION_ID_METADATA_KEY = "judge_action_id"
 _RESEARCHER_ROLE = "researcher"
 _DEVELOPER_ROLE = "developer"
+_CANCELLATION_REPORT = """# Experiment cancelled
+
+The experiment was cancelled by the user before completion."""
 _LOGGER = logging.getLogger(__name__)
 
 _ALL_EXPERIMENT_STATUSES = frozenset(ExperimentStatus)
@@ -329,6 +332,24 @@ class ExperimentService(AssistantService):
         )
         return validated
 
+    async def pause(self, experiment_id: str) -> Experiment:
+        """Stop active experiment work and return the experiment to draft."""
+        self.get(experiment_id)
+        await self._stop_active_jobs(experiment_id)
+        return self.set_status(experiment_id, ExperimentStatus.DRAFT)
+
+    async def cancel(self, experiment_id: str) -> Experiment:
+        """Stop active experiment work and finish the experiment as failed."""
+        current = self.get(experiment_id)
+        await self._stop_active_jobs(experiment_id)
+        if current.status is ExperimentStatus.FAIL:
+            return current
+        return self.finalize(
+            experiment_id,
+            status=ExperimentStatus.FAIL,
+            report_markdown=_CANCELLATION_REPORT,
+        )
+
     async def dispatch_researcher(
         self,
         experiment_id: str,
@@ -397,6 +418,25 @@ class ExperimentService(AssistantService):
         if self._subagents is None:
             raise RuntimeError("Experiment subagent integration is not configured.")
         return self._subagents
+
+    async def _stop_active_jobs(self, experiment_id: str) -> None:
+        """Stop every active subagent thread linked to an experiment."""
+        subagents = self._require_subagents()
+        active_jobs = subagents.list_jobs(
+            alive_only=True,
+            launch_metadata={EXPERIMENT_ID_METADATA_KEY: experiment_id},
+        )
+        threads = {
+            (job.subagent, job.thread_id)
+            for job in active_jobs
+            if job.thread_id is not None
+        }
+        for subagent_name, thread_id in sorted(threads):
+            await subagents.stop_thread(
+                subagent_name,
+                thread_id,
+                launch_metadata={EXPERIMENT_ID_METADATA_KEY: experiment_id},
+            )
 
     async def _dispatch(
         self,

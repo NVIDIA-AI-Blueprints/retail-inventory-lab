@@ -60,11 +60,14 @@ OPENROUTER_API_KEY=
 
 {_AIQ_ENV_BLOCK}TAVILY_API_KEY=
 """
+_DEFAULT_MEMORY = """\
+# Inventory Agent Memory
+"""
 
 
 @click.group("edit")
 def edit_group() -> None:
-    """Edit assistant configuration and secrets."""
+    """Edit assistant configuration, memory, and secrets."""
 
 
 @edit_group.command("config")
@@ -91,6 +94,14 @@ def edit_secrets_command() -> None:
         success_message=f"Updated secrets: {config.ENV_FILE}",
         prepare=_with_aiq_env_block,
     )
+
+
+@edit_group.command("memory")
+def edit_memory_command() -> None:
+    """Open the user-profile AGENTS.md memory file in the configured editor."""
+    _create_default(config.AGENTS_MD, _DEFAULT_MEMORY)
+    _run_editor(config.AGENTS_MD)
+    click.echo(f"Updated memory: {config.AGENTS_MD}")
 
 
 def _edit_validated_file(

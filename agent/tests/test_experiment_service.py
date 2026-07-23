@@ -31,7 +31,7 @@ from inventory_agent.services.experiments.service import (
     JUDGE_ACTION_ID_METADATA_KEY,
 )
 from inventory_agent.services.registry import Registry
-from inventory_agent.services.subagents import SubagentJob
+from inventory_agent.services.subagents import SubagentJob, SubagentJobStatus
 
 
 def test_experiment_stop_event_topic() -> None:
@@ -51,6 +51,7 @@ class _FakeSubagents:
     def __init__(self) -> None:
         self.jobs: dict[str, SubagentJob] = {}
         self.dispatches: list[dict[str, object]] = []
+        self.stopped_threads: list[tuple[str, str]] = []
 
     async def dispatch(
         self,
@@ -92,6 +93,12 @@ class _FakeSubagents:
     ) -> list[SubagentJob]:
         """Return fake jobs matching launch metadata."""
         jobs = list(self.jobs.values())
+        if alive_only:
+            jobs = [
+                job
+                for job in jobs
+                if job.status in {SubagentJobStatus.PENDING, SubagentJobStatus.RUNNING}
+            ]
         if launch_metadata is None:
             return jobs
         return [
@@ -108,6 +115,23 @@ class _FakeSubagents:
             launch_metadata=original.launch_metadata,
             parent_run_id=run_id,
         )
+
+    async def stop_thread(
+        self,
+        subagent_name: str,
+        thread_id: str,
+        *,
+        launch_metadata: dict[str, object] | None = None,
+    ) -> None:
+        """Cancel active fake jobs on one subagent thread."""
+        self.stopped_threads.append((subagent_name, thread_id))
+        for job in self.jobs.values():
+            if (
+                job.subagent == subagent_name
+                and job.thread_id == thread_id
+                and job.status in {SubagentJobStatus.PENDING, SubagentJobStatus.RUNNING}
+            ):
+                job.status = SubagentJobStatus.CANCELLED
 
 
 def _service(
@@ -209,6 +233,51 @@ def test_setting_current_status_is_idempotent(tmp_path: Path) -> None:
     unchanged = service.set_status(experiment.id, ExperimentStatus.DRAFT)
 
     assert unchanged == experiment
+
+
+def test_pause_stops_active_jobs_and_returns_experiment_to_draft(tmp_path: Path) -> None:
+    """Pausing cancels every active linked thread before changing status."""
+
+    async def run_test() -> None:
+        subagents = _FakeSubagents()
+        service = _service(tmp_path, subagents=subagents)
+        experiment = service.create(name="Policy search", slug="policy-search")
+        research = await service.dispatch_researcher(experiment.id, "Research the policy.")
+        development = await service.dispatch_developer(experiment.id, "Develop the policy.")
+
+        paused = await service.pause(experiment.id)
+
+        assert paused.status is ExperimentStatus.DRAFT
+        assert subagents.stopped_threads == [
+            ("developer", development.thread_id),
+            ("researcher", research.thread_id),
+        ]
+        assert research.status is SubagentJobStatus.CANCELLED
+        assert development.status is SubagentJobStatus.CANCELLED
+        assert paused.plan_md_path is not None
+
+    asyncio.run(run_test())
+
+
+def test_cancel_stops_active_jobs_and_finishes_experiment_as_failed(tmp_path: Path) -> None:
+    """Cancellation stops linked work and records a terminal failure report."""
+
+    async def run_test() -> None:
+        subagents = _FakeSubagents()
+        service = _service(tmp_path, subagents=subagents)
+        experiment = service.create(name="Policy search", slug="policy-search")
+        job = await service.dispatch_developer(experiment.id, "Develop the policy.")
+
+        cancelled = await service.cancel(experiment.id)
+
+        assert cancelled.status is ExperimentStatus.FAIL
+        assert subagents.stopped_threads == [("developer", job.thread_id)]
+        assert job.status is SubagentJobStatus.CANCELLED
+        assert cancelled.plan_md_path is None
+        assert cancelled.report_md_path is not None
+        assert "cancelled by the user" in cancelled.report_md_path.read_text(encoding="utf-8")
+
+    asyncio.run(run_test())
 
 
 def test_child_experiment_requires_existing_parent(tmp_path: Path) -> None:

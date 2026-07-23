@@ -5,7 +5,12 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Any
 
-from deepagents import create_deep_agent
+from deepagents import (
+    GeneralPurposeSubagentProfile,
+    HarnessProfile,
+    create_deep_agent,
+    register_harness_profile,
+)
 from deepagents.backends import LocalShellBackend
 from langchain.agents.middleware import (
     AgentMiddleware,
@@ -74,19 +79,6 @@ def _memory_sources() -> list[str]:
     return sources
 
 
-def _system_prompt(requested_cwd: str | Path | None) -> str:
-    """Add differing client working-directory context to the system prompt."""
-    if requested_cwd is None:
-        return SYSTEM_PROMPT
-    requested = Path(requested_cwd).expanduser().resolve()
-    if requested == REPO_ROOT:
-        return SYSTEM_PROMPT
-    return f"""{SYSTEM_PROMPT.rstrip()}
-
-The client requested working directory {str(requested)!r}. This assistant
-process remains rooted at {str(REPO_ROOT)!r}."""
-
-
 def build_agent_graph(
     checkpointer: AsyncSqliteSaver,
     cwd: str | Path | None = None,
@@ -96,6 +88,15 @@ def build_agent_graph(
     api_config: APIConfig | None = None,
 ) -> AgentGraph:
     """Build the manager graph for the configured repository root."""
+    # The manager delegates durable work through Inventory Agent services, not
+    # DeepAgents' ephemeral general-purpose subagent.
+    register_harness_profile(
+        "openai",
+        HarnessProfile(
+            general_purpose_subagent=GeneralPurposeSubagentProfile(enabled=False),
+        ),
+    )
+
     workspace_skills = REPO_ROOT / ".agents" / "skills"
     runtime_config = config.get_config()
 
@@ -139,7 +140,7 @@ def build_agent_graph(
         skills=skill_sources,
         memory=_memory_sources(),
         backend=backend,
-        system_prompt=_system_prompt(cwd),
+        system_prompt=SYSTEM_PROMPT,
         subagents=[],
         checkpointer=checkpointer,
         name="inventory_agent",

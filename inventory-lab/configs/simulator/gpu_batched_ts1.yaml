@@ -1,7 +1,7 @@
 name: gpu_batched_ts1
 device_source: experiment_compute  # device picked by configs/runtime/compute.yaml
 dtype: float32
-num_envs: 28672
+num_envs: 256
 # num_envs: 32
 # num_envs history: 45056 worked with rollout_length=64 (buffer 2.88M, peak 93/93 GB).
 # Switching rollout_length=90 (episode-aligned) at num_envs=45056 OOM'd by 166 MiB

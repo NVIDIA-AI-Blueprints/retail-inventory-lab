@@ -29,6 +29,7 @@ Only runtime and session commands require valid configuration.
 | `inventory-agent edit secrets` | Create default secret placeholders when missing, then edit and validate a private dotenv draft. |
 | `inventory-agent project init [PATH]` | Create a standalone uv project, install Inventory Lab from Git, initialize Git when needed, and commit when identity is configured. |
 | `inventory-agent project status [--json]` | Print a static ASCII experiment kanban board or its JSON representation. |
+| `inventory-agent project clear [--yes]` | Confirm, then delete all agent state for the current project while preserving repository and user-scoped files. |
 | `inventory-agent aiq install` | Install, start, validate, and enable the packaged local AIQ research backend. |
 | `inventory-agent aiq start` | Start the installed AIQ backend and wait for healthy services. |
 | `inventory-agent aiq restart` | Recreate AIQ containers, apply environment changes, and wait for healthy services. |
@@ -69,6 +70,12 @@ is missing, copies it into a private draft under `/tmp`, opens it with
 Validation failures are inserted as comment headers before the editor reopens.
 The active configuration is unchanged until a valid draft is atomically saved.
 Exit the editor with a non-zero status to cancel.
+
+`project clear` removes the current repository's directory under
+`$AGENT_ROOT/projects/`, including manager and judge sessions, terminal input
+history, experiments, subagent jobs, and judge inbox state. It does not modify
+the repository, global configuration, global memory, global skills, or logs.
+Stop active Inventory Agent processes for the project before clearing it.
 
 ## AIQ Research Backend
 
@@ -122,9 +129,11 @@ creates this project structure:
 .vscode/extensions.json
 .vscode/settings.json
 .gitignore
+AGENTS.md
 pyproject.toml
 uv.lock
 plans/.gitkeep
+reports/.gitkeep
 runs/.gitkeep
 src/.gitkeep
 ```

@@ -1,10 +1,10 @@
 # Agent Experiment Process
 
 Inventory Agent runs policy discovery experiments as stateful records.
-Each experiment has a lightweight workflow status coordinated by the manager
-agent. The manager works with the user during drafting, optionally dispatches a
-researcher, dispatches developer subagents, reviews their outputs, and decides
-when to continue, redirect, succeed, or fail.
+Each experiment has a lightweight workflow status. The manager works with the
+user during drafting and dispatches one initial researcher or developer job.
+After that, the judge evaluates completed work and the experiment pipeline
+applies the next action.
 
 The experiment service persists status, lineage, and artifact paths. Statuses
 organize the Dashboard; they do not restrict the next status. Each Dashboard
@@ -73,8 +73,10 @@ The manager uses only the experiment tools for experiment workflow and state:
 - `create_experiment`: create a `DRAFT` and its standard artifact paths.
 - `update_experiment`: update an experiment's name or parent. Parent changes
   must reference an existing experiment and cannot create a lineage cycle.
-- `set_experiment_status`: move the experiment to any nonterminal workflow
-  status.
+- `pause_experiment`: stop all active linked subagents and return the
+  experiment to `DRAFT`.
+- `cancel_experiment`: stop all active linked subagents and finish the
+  experiment as `FAIL`.
 - `finalize_experiment`: write the report, promote evaluation KPIs, remove the
   plan, and apply `SUCCESS` or `FAIL` in one service operation.
 - `dispatch_experiment_research`: delegate `RESEARCH` to a researcher subagent,
@@ -107,19 +109,15 @@ the `RESEARCH` stage.
 manager delegates this stage with `dispatch_experiment_research`. It may return
 the experiment to `DRAFT` when the research requires replanning.
 
-Researchers complete their assigned topics and return reports. The manager saves
-those reports to disk, then creates or resumes a manager-agent thread to review
-the research with the current plan. The manager may update `plan.md`, request
-more research, or decide the plan is ready for development.
+Researchers complete their assigned topics and return reports. The judge reviews
+the result with the current plan and selects the next pipeline action.
 
 When the plan is ready, with or without research, the manager delegates the
 `DEVELOP` stage with `dispatch_experiment_development`.
 
 `DEVELOP` performs the planned implementation work. The developer loops over the
-plan until it concludes that the implementation has reached a useful stopping
-point, either because the planned work is complete, the approach appears blocked,
-or the available evidence supports evaluation. The manager may return the
-experiment to `DRAFT` when the implementation invalidates the plan.
+plan until it reaches a useful stopping point. The judge may request more
+development, research, replanning, or finalization from the resulting evidence.
 
 `get_experiment_activity` joins the experiment record with every linked
 researcher and developer job, including status, thread, response, and response
@@ -150,17 +148,15 @@ Evaluation has five outcomes:
 - `replan from draft`: move to `DRAFT` when the experiment direction or
   evaluation criteria need broader revision.
 
-All workflow status changes are allowed. `ALLOWED_TRANSITIONS` remains as an
-explicit service contract so restrictions can be reintroduced later without
-changing consumers. Finalization still uses `finalize_experiment` rather than
-`set_experiment_status` because it atomically writes the report and results.
+All workflow status changes remain available to internal pipeline services.
+`ALLOWED_TRANSITIONS` is an explicit service contract so restrictions can be
+reintroduced later without changing consumers. The manager has semantic pause
+and cancellation operations instead of a general status setter.
 
-Both terminal states, `SUCCESS` and `FAIL`, produce a final research report.
-When the manager decides the experiment is done, it calls
-`finalize_experiment` with the report, terminal status, and authoritative
-evaluation KPIs. The service writes the report and removes `plan.md`. The
-report should describe the goal, plan, research context, implementation,
-evaluation evidence, result, and any follow-up work.
+Both evaluated terminal states, `SUCCESS` and `FAIL`, produce a final research
+report. The judge selects finalization and the judge inbox applies it through
+the experiment service. User cancellation records a short cancellation report
+and also finishes the experiment as `FAIL`.
 
 ## Operational Rules
 
@@ -168,14 +164,13 @@ The simulator remains the source of truth for inventory behavior. Agent
 experiments should call into the simulator, environment adapters, and supported
 example workflows rather than duplicating simulator semantics.
 
-Plan updates should be durable. When research or evaluation changes the
-approach, the manager updates `plan.md` before launching more research or the
-next development job.
+Plan updates should be durable. During drafting, the manager collaborates with
+the user and does not launch work until approval is explicit or reasonably
+implied. Later pipeline changes are applied from judge decisions.
 
 Experiment work must use the experiment tools so workflow rules and history
 remain consistent.
 
 Reports are written for both success and failure, and the plan file is removed
-by `finalize_experiment`. A failed experiment is still complete when it records
-what was tried, why the goal is unlikely, and what evidence supports that
-conclusion.
+by finalization. A failed experiment is still complete when it records what was
+tried, why the goal is unlikely, and what evidence supports that conclusion.

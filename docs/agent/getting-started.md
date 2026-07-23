@@ -99,10 +99,19 @@ Create or edit its secret file:
 inventory-agent edit secrets
 ```
 
-Both commands create their default file when it does not exist. They use
+Edit persistent user-profile memory and instructions:
+
+```bash
+inventory-agent edit memory
+```
+
+The configuration and secret commands create their default file when it does not exist. They use
 `$EDITOR`, default to `vim`, validate a private temporary draft, and replace the
 active file only after validation succeeds. Enter secret values in the editor,
 never in chat.
+
+The memory command creates `~/.inventory-agent/AGENTS.md` when missing and
+opens it directly with the same editor.
 
 The default files are:
 
@@ -206,6 +215,7 @@ inventory-agent status --json
 | `inventory-agent acp` | Start the ACP server for VS Code, acpx, or another ACP client. |
 | `inventory-agent exec PROMPT` | Run one prompt and exit. |
 | `inventory-agent edit config` | Create, edit, and validate the active YAML configuration. |
+| `inventory-agent edit memory` | Create or edit persistent user-profile instructions in `AGENTS.md`. |
 | `inventory-agent edit secrets` | Create, edit, and validate the active dotenv file. |
 | `inventory-agent project init [PATH]` | Create a standalone uv project, install Inventory Lab from Git, initialize Git when needed, and commit when identity is configured. |
 | `inventory-agent project status [--json]` | Print a static experiment kanban snapshot. |

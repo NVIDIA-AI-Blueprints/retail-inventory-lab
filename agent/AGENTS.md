@@ -21,8 +21,8 @@ services, registries, and external subagents:
 - The API service owns the FastAPI/Uvicorn server, read-only Dashboard,
   experiment query endpoints, health checks, and application event stream.
 - The manager agent loop is implemented with DeepAgents. It interacts with the
-  user, writes and updates experiment plans, coordinates subagents, evaluates
-  evidence, and writes final experiment reports.
+  user, writes and updates experiment plans, starts the first experiment job,
+  explains persisted state, and helps recover blocked work.
 - The judge agent is an isolated DeepAgents loop. It reviews completed
   experiment jobs, returns structured decisions, and never shares manager
   threads or sends unsolicited frontend messages. The judge inbox applies its

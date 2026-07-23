@@ -5,7 +5,12 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Annotated, Any, Literal, TypeAlias
 
-from deepagents import create_deep_agent
+from deepagents import (
+    GeneralPurposeSubagentProfile,
+    HarnessProfile,
+    create_deep_agent,
+    register_harness_profile,
+)
 from deepagents.backends import CompositeBackend
 from deepagents.backends.filesystem import FilesystemBackend
 from langchain.agents.middleware import AgentMiddleware, ModelRetryMiddleware, ToolCallLimitMiddleware
@@ -129,7 +134,9 @@ def _judge_system_prompt(requested_cwd: str | Path | None) -> str:
     prompt = f"""{JUDGE_SYSTEM_PROMPT.rstrip()}
 
 The project filesystem is mounted at {str(project_root)!r}. Use full absolute
-paths when reading project files. Only {str(plans_root)!r} is writable."""
+paths when reading project files. The backend permits writes only within
+{str(plans_root)!r}, but return plan changes as structured `update_plan` actions
+rather than editing files directly."""
     if requested_cwd is None:
         return prompt
     requested = Path(requested_cwd).expanduser().resolve()
@@ -148,6 +155,15 @@ def build_judge_graph(
     subagent_service: SubagentService | None = None,
 ) -> JudgeGraph:
     """Build the isolated experiment judge graph."""
+    # The judge selects service-owned actions and never delegates work through
+    # DeepAgents' ephemeral general-purpose subagent.
+    register_harness_profile(
+        "openai",
+        HarnessProfile(
+            general_purpose_subagent=GeneralPurposeSubagentProfile(enabled=False),
+        ),
+    )
+
     runtime_config = config.get_config()
 
     # Mount physical project paths directly in the judge namespace so paths

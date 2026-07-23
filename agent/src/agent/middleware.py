@@ -10,8 +10,9 @@ from langchain.agents.middleware import AgentMiddleware, ModelRequest, ModelResp
 from langchain_core.messages import AIMessage
 from langchain_core.tools import BaseTool
 
-from ..helpers import append_system_text
+from ..helpers import prepend_system_text
 
+_DATE_TIME_SYSTEM_PROMPT_TEMPLATE = "Current date and time: {current}."
 EMPTY_MODEL_RESULT = "[model returned empty result]"
 _JUDGE_PROHIBITED_TOOLS = frozenset({"execute", "task"})
 
@@ -27,8 +28,8 @@ class DateTimeMiddleware(AgentMiddleware):
         request: ModelRequest[Any],
         handler: Callable[[ModelRequest[Any]], ModelResponse[Any]],
     ) -> ModelResponse[Any]:
-        """Append fresh date-time context to a synchronous model request."""
-        system_message = append_system_text(request.system_message, self._context())
+        """Prepend fresh date-time context to a synchronous model request."""
+        system_message = prepend_system_text(request.system_message, self._context())
         return handler(request.override(system_message=system_message))
 
     async def awrap_model_call(
@@ -36,15 +37,15 @@ class DateTimeMiddleware(AgentMiddleware):
         request: ModelRequest[Any],
         handler: Callable[[ModelRequest[Any]], Awaitable[ModelResponse[Any]]],
     ) -> ModelResponse[Any]:
-        """Append fresh date-time context to an asynchronous model request."""
-        system_message = append_system_text(request.system_message, self._context())
+        """Prepend fresh date-time context to an asynchronous model request."""
+        system_message = prepend_system_text(request.system_message, self._context())
         return await handler(request.override(system_message=system_message))
 
     def _context(self) -> str:
         current = self._clock()
         if current.utcoffset() is None:
             raise ValueError("clock must return a timezone-aware datetime")
-        return f"Current date and time: {current.isoformat(timespec='seconds')}."
+        return _DATE_TIME_SYSTEM_PROMPT_TEMPLATE.format(current=current.isoformat(timespec="seconds"))
 
 
 class EmptyModelResponseRetryMiddleware(AgentMiddleware):

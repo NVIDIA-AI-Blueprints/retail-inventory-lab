@@ -13,6 +13,7 @@ from rich import box
 from rich.console import Console, Group
 from rich.table import Table
 
+from .. import config
 from ..services.experiments.models import Experiment, ExperimentStatusDetail
 from ..services.experiments.service import ExperimentService
 
@@ -24,6 +25,7 @@ _INVENTORY_LAB_REQUIREMENT = (
 _KEEP_DIRECTORIES = (
     Path(".agents/skills"),
     Path("plans"),
+    Path("reports"),
     Path("runs"),
     Path("src"),
 )
@@ -149,6 +151,43 @@ def project_status(json_output: bool) -> None:
     Console().print(_kanban_table(statuses, experiments))
 
 
+@project_group.command("clear")
+@click.option("-y", "--yes", is_flag=True, help="Skip the confirmation prompt.")
+def project_clear(yes: bool) -> None:
+    """Delete all Inventory Agent state for the current project."""
+    project_state_root = _validated_project_state_root()
+    if not project_state_root.exists():
+        click.echo(f"No Inventory Agent project state exists at {project_state_root}")
+        return
+
+    if not yes:
+        click.confirm(
+            "Permanently delete this project's chat sessions and history, experiments, "
+            "subagent jobs, and judge state? Repository files and global Inventory Agent "
+            "configuration, memory, and skills are preserved. Stop running Inventory Agent "
+            "processes for this project before continuing.",
+            abort=True,
+        )
+
+    try:
+        shutil.rmtree(project_state_root)
+    except OSError as exc:
+        raise click.ClickException(f"unable to clear project state {project_state_root}: {exc}") from exc
+    click.echo(f"Cleared Inventory Agent project state for {config.REPO_ROOT.resolve()}\nRemoved {project_state_root}")
+
+
+def _validated_project_state_root() -> Path:
+    """Return the current project state after enforcing its deletion boundary."""
+    projects_root = (config.AGENT_ROOT / "projects").expanduser().resolve()
+    project_state_root = config.PROJECT_STATE_ROOT.expanduser().resolve()
+    if project_state_root == projects_root or project_state_root.parent != projects_root:
+        raise click.ClickException(
+            f"refusing to clear unsafe project state path {project_state_root}; "
+            f"expected one direct child of {projects_root}"
+        )
+    return project_state_root
+
+
 def _kanban_payload(
     statuses: list[ExperimentStatusDetail],
     experiments: list[Experiment],
@@ -228,6 +267,7 @@ def _create_project_files(project_root: Path) -> None:
     """Create the standard project directories and VS Code configuration."""
     # Keep the project-local environment out of source control.
     (project_root / ".gitignore").write_text(".venv/\n", encoding="utf-8")
+    (project_root / "AGENTS.md").touch()
 
     # Keep otherwise-empty workflow directories under source control.
     for directory in _KEEP_DIRECTORIES:

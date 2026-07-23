@@ -95,10 +95,13 @@ def test_project_init_creates_and_commits_project(tmp_path: Path) -> None:
         Path(".vscode/settings.json"),
         Path("plans"),
         Path("plans/.gitkeep"),
+        Path("reports"),
+        Path("reports/.gitkeep"),
         Path("runs"),
         Path("runs/.gitkeep"),
         Path("src"),
         Path("src/.gitkeep"),
+        Path("AGENTS.md"),
         Path(".gitignore"),
         Path("pyproject.toml"),
         Path("uv.lock"),
@@ -115,6 +118,7 @@ def test_project_init_creates_and_commits_project(tmp_path: Path) -> None:
             }
         }
     }
+    assert (project / "AGENTS.md").read_text(encoding="utf-8") == ""
     assert _git(project, "log", "-1", "--pretty=%s") == "Initialize Inventory Agent project"
     assert _git(project, "branch", "--show-current") == "main"
     assert _git(project, "status", "--porcelain") == ""
@@ -325,6 +329,85 @@ def test_project_status_json_preserves_columns_and_orders_recent_first(
         "experiment-newer",
         "experiment-older",
     ]
+
+
+def test_project_clear_removes_only_current_project_state(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Project clear deletes scoped agent state without touching repository or global files."""
+    repository = tmp_path / "repository"
+    repository.mkdir()
+    repository_marker = repository / "keep.txt"
+    repository_marker.write_text("keep", encoding="utf-8")
+    agent_root = tmp_path / "agent-root"
+    global_marker = agent_root / "AGENTS.md"
+    global_marker.parent.mkdir()
+    global_marker.write_text("global memory", encoding="utf-8")
+    project_state = agent_root / "projects" / "repository-key"
+    project_state.mkdir(parents=True)
+    for relative_path in (
+        Path("checkpoints.db"),
+        Path("judge_checkpoints.db"),
+        Path("chat_history"),
+        Path("experiments/cache.db"),
+        Path("subagents/cache.db"),
+        Path("judge_inbox/cache.db"),
+    ):
+        target = project_state / relative_path
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_text("state", encoding="utf-8")
+    monkeypatch.setattr(project_cli.config, "AGENT_ROOT", agent_root)
+    monkeypatch.setattr(project_cli.config, "PROJECT_STATE_ROOT", project_state)
+    monkeypatch.setattr(project_cli.config, "REPO_ROOT", repository)
+
+    result = CliRunner().invoke(main, ["project", "clear", "--yes"])
+
+    assert result.exit_code == 0, result.output
+    assert not project_state.exists()
+    assert repository_marker.read_text(encoding="utf-8") == "keep"
+    assert global_marker.read_text(encoding="utf-8") == "global memory"
+    assert f"Cleared Inventory Agent project state for {repository}" in result.output
+    assert f"Removed {project_state}" in result.output
+
+
+def test_project_clear_requires_confirmation(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Declining project-state deletion leaves every file intact."""
+    agent_root = tmp_path / "agent-root"
+    project_state = agent_root / "projects" / "repository-key"
+    project_state.mkdir(parents=True)
+    marker = project_state / "checkpoints.db"
+    marker.write_text("state", encoding="utf-8")
+    monkeypatch.setattr(project_cli.config, "AGENT_ROOT", agent_root)
+    monkeypatch.setattr(project_cli.config, "PROJECT_STATE_ROOT", project_state)
+
+    result = CliRunner().invoke(main, ["project", "clear"], input="n\n")
+
+    assert result.exit_code == 1
+    assert marker.read_text(encoding="utf-8") == "state"
+
+
+def test_project_clear_rejects_unsafe_state_root(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Project clear cannot delete the shared projects directory."""
+    agent_root = tmp_path / "agent-root"
+    projects_root = agent_root / "projects"
+    projects_root.mkdir(parents=True)
+    marker = projects_root / "keep.txt"
+    marker.write_text("keep", encoding="utf-8")
+    monkeypatch.setattr(project_cli.config, "AGENT_ROOT", agent_root)
+    monkeypatch.setattr(project_cli.config, "PROJECT_STATE_ROOT", projects_root)
+
+    result = CliRunner().invoke(main, ["project", "clear", "--yes"])
+
+    assert result.exit_code == 1
+    assert "refusing to clear unsafe project state path" in result.output
+    assert marker.read_text(encoding="utf-8") == "keep"
 
 
 def _experiment_service(tmp_path: Path) -> tuple[ExperimentService, Registry[Experiment]]:

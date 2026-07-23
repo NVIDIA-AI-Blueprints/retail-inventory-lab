@@ -1,0 +1,20 @@
+name: cpu_batched_ts1
+device_source: experiment_compute
+dtype: float32
+num_envs: 1024
+episode_horizon: 90
+reset_mode: masked_batched_reset
+on_device_metrics: true
+profile_step_timing: true
+strict_determinism: false
+
+initial_inventory_source: policy_S
+
+supplier_model:
+  mode: uncapacitated
+  infinite_stock: true
+
+notes:
+  description: >
+    CPU simulator execution settings for the ts1 scenario.
+    Reduced num_envs=1024 for CPU training.

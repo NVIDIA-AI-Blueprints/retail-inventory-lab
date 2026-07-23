@@ -9,6 +9,7 @@ Configure and inspect an installed Inventory Agent with:
 
 ```bash
 inventory-agent edit config
+inventory-agent edit memory
 inventory-agent edit secrets
 inventory-agent doctor
 inventory-agent status

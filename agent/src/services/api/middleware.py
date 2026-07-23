@@ -10,17 +10,20 @@ from langchain.agents.middleware import AgentMiddleware, ModelRequest, ModelResp
 from ...config import APIConfig
 from ...helpers import append_system_text
 
+_API_SYSTEM_PROMPT_TEMPLATE = """## API Service
+
+There is a web server running to allow the user
+to easily monitor experiment status. REST API and dashboard:
+- Dashboard: {base_url}/
+- Interactive API docs: {base_url}/docs"""
+
 
 class APIMiddleware(AgentMiddleware):
     """Tell the manager agent where the API service is available."""
 
     def __init__(self, config: APIConfig) -> None:
         base_url = f"http://{config.host}:{config.port}"
-        self._context = f"""There is a web server running to allow the user
-to easily monitor experiment status. REST API and dashboard:
-- Dashboard: {base_url}/
-- Interactive API docs: {base_url}/docs
-- OpenAPI specification: {base_url}/openapi.json"""
+        self._context = _API_SYSTEM_PROMPT_TEMPLATE.format(base_url=base_url)
 
     async def awrap_model_call(
         self,

@@ -86,6 +86,31 @@ def test_config_command_creates_private_default(
     assert stat.S_IMODE(config_path.stat().st_mode) == 0o600
 
 
+def test_edit_memory_opens_user_profile_agents_file(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> None:
+    """Memory editing creates and opens the user-profile AGENTS.md directly."""
+    memory_path = tmp_path / "assistant" / "AGENTS.md"
+    monkeypatch.setattr(config, "AGENTS_MD", memory_path)
+    opened_paths: list[Path] = []
+
+    def fake_editor(path: Path) -> None:
+        opened_paths.append(path)
+        assert path.read_text(encoding="utf-8") == "# Inventory Agent Memory\n"
+        path.write_text("# Inventory Agent Memory\n\nPrefer concise answers.\n", encoding="utf-8")
+
+    monkeypatch.setattr(editors, "_run_editor", fake_editor)
+
+    result = CliRunner().invoke(cli.main, ["edit", "memory"])
+
+    assert result.exit_code == 0, result.output
+    assert opened_paths == [memory_path]
+    assert memory_path.read_text(encoding="utf-8").endswith("Prefer concise answers.\n")
+    assert stat.S_IMODE(memory_path.stat().st_mode) == 0o600
+    assert result.output == f"Updated memory: {memory_path}\n"
+
+
 def test_edit_secrets_creates_private_default(
     monkeypatch: pytest.MonkeyPatch,
     tmp_path: Path,

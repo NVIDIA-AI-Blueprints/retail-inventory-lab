@@ -13,11 +13,11 @@ used by the tools.
 
 ## Tool Surface
 
-Expose these 15 tools without renaming them:
+Expose these 16 tools without renaming them:
 
 | Owner | Tools |
 | --- | --- |
-| Experiment | `list_experiments`, `get_experiment`, `get_experiment_activity`, `create_experiment`, `update_experiment`, `set_experiment_status`, `finalize_experiment`, `dispatch_experiment_research`, `dispatch_experiment_development`, `continue_experiment_job` |
+| Experiment | `list_experiments`, `get_experiment`, `get_experiment_activity`, `create_experiment`, `update_experiment`, `pause_experiment`, `cancel_experiment`, `finalize_experiment`, `dispatch_experiment_research`, `dispatch_experiment_development`, `continue_experiment_job` |
 | Subagent | `list_subagents`, `get_subagent_status`, `get_subagent_job`, `list_subagent_jobs`, `stop_subagent` |
 
 The middleware system-prompt additions remain DeepAgents-only behavior. MCP
