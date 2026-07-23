@@ -153,7 +153,7 @@ def test_build_agent_graph_wires_deep_agent(monkeypatch: pytest.MonkeyPatch) -> 
     assert "Never edit experiment or subagent SQLite state directly" in captured["system_prompt"]
     assert "## Workspace Structure" in captured["system_prompt"]
     assert "`src/`: experiment implementations" in normalized_system_prompt
-    assert "`research/`: shared research reports" in normalized_system_prompt
+    assert "`reports/`: shared research reports" in normalized_system_prompt
     assert "`plans/`: experiment plans" in normalized_system_prompt
     assert "`runs/`: generated experiment results" in normalized_system_prompt
     assert "`AGENTS.md`: durable project instructions" in normalized_system_prompt

@@ -229,7 +229,7 @@ def test_experiment_middleware_appends_lifecycle_context(tmp_path: Path) -> None
         assert "## Experiment Management" in context
         assert "Research is optional" in context
         assert "After the first experiment, `parent_id` is required" in context
-        assert "existing research in `research/`" in context
+        assert "existing reports in `reports/`" in context
         assert "Collaborate with the user" in context
         assert "Keep the experiment in DRAFT until the user approves" in context
         assert "explicit or reasonably implied" in context

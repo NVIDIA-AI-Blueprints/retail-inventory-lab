@@ -140,7 +140,7 @@ Treat these paths as relative to the current workspace root:
 
 - `src/`: experiment implementations, organized under one directory per
   experiment.
-- `research/`: shared research reports; review relevant reports when planning
+- `reports/`: shared research reports; review relevant reports when planning
   new experiments.
 - `plans/`: experiment plans collaboratively authored with the user.
 - `runs/`: generated experiment results and evaluation artifacts.

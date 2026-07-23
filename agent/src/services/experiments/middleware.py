@@ -56,7 +56,7 @@ Here are all the experiment statuses and what they mean:
 Workflow:
 1. Inspect existing work before creating an experiment. If any experiment exists,
    choose an existing experiment as the new experiment's parent. Review relevant
-   existing research in `research/` and account for it in the new plan.
+   existing reports in `reports/` and account for them in the new plan.
 2. Collaborate with the user to brainstorm and draft a concise experiment plan
    covering the hypothesis, constraints, approach, required evidence, evaluation
    criteria, expected artifacts, and open questions.
