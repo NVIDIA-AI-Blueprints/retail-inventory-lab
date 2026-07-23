@@ -1,0 +1,95 @@
+{
+  "baseline": {
+    "commands": [
+      {
+        "command": "PYTHONDONTWRITEBYTECODE=1 uv run --directory inventory-lab python -m pytest tests/unit/test_config.py tests/unit/test_forecast_monte_carlo_api.py tests/regression/test_installed_agent_orchestration.py -q -p no:cacheprovider",
+        "exit_code": 0,
+        "result": "143 passed, 2 skipped in 17.86s"
+      },
+      {
+        "command": "PYTHONDONTWRITEBYTECODE=1 uv run --directory inventory-lab python -m ruff check src tests",
+        "exit_code": 0,
+        "result": "All checks passed"
+      },
+      {
+        "command": "PYTHONDONTWRITEBYTECODE=1 uv run --directory agent python -m pytest -q -k \"test_cli or test_experiment_service\"",
+        "exit_code": 0,
+        "result": "54 passed, 187 deselected in 23.45s"
+      },
+      {
+        "command": "PYTHONDONTWRITEBYTECODE=1 uv run --directory agent python -m ruff check src tests",
+        "exit_code": 0,
+        "result": "All checks passed"
+      }
+    ],
+    "status": "passed",
+    "validated_commit": "e95246fbef4adbd03bf9355a90cffee8df6c5949"
+  },
+  "branch": "min-sim-changes",
+  "deferred_gpu": {
+    "commands": [],
+    "eligible_source_commit": null,
+    "hardware": null,
+    "result_commit": null,
+    "runtime": null,
+    "section_present": false,
+    "status": "not_applicable",
+    "validated_at_utc": null,
+    "validation_base": null
+  },
+  "final_review": {
+    "repair_commits": [],
+    "review_cycles": [],
+    "status": "pending",
+    "validated_commit": null,
+    "validation": [],
+    "verdict": null
+  },
+  "phases": [
+    {
+      "checkpoint_commit": null,
+      "heading": "Phase 0 - Migrate the reusable base experiment configs",
+      "implementation": null,
+      "phase_base": null,
+      "review_cycles": [],
+      "status": "pending",
+      "validation": [],
+      "write_surface_exceptions": []
+    },
+    {
+      "checkpoint_commit": null,
+      "heading": "Phase 1 - Persist generic episode pairing provenance",
+      "implementation": null,
+      "phase_base": null,
+      "review_cycles": [],
+      "status": "pending",
+      "validation": [],
+      "write_surface_exceptions": []
+    },
+    {
+      "checkpoint_commit": null,
+      "heading": "Phase 2 - Add the generic single-treatment worker",
+      "implementation": null,
+      "phase_base": null,
+      "review_cycles": [],
+      "status": "pending",
+      "validation": [],
+      "write_surface_exceptions": []
+    },
+    {
+      "checkpoint_commit": null,
+      "heading": "Phase 3 - Prove and document the POC workflow",
+      "implementation": null,
+      "phase_base": null,
+      "review_cycles": [],
+      "status": "pending",
+      "validation": [],
+      "write_surface_exceptions": []
+    }
+  ],
+  "plan": "plans/generic-sim-plan.md",
+  "repository_root": "/Users/jcoupe/Documents/git/retail-inventory-lab",
+  "run_base": "e95246fbef4adbd03bf9355a90cffee8df6c5949",
+  "schema_version": 2,
+  "worktree": "/Users/jcoupe/Documents/git/retail-inventory-lab"
+}
