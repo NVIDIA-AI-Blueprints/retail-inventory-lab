@@ -49,11 +49,44 @@
     {
       "checkpoint_commit": null,
       "heading": "Phase 0 - Migrate the reusable base experiment configs",
-      "implementation": null,
-      "phase_base": null,
-      "review_cycles": [],
-      "status": "pending",
-      "validation": [],
+      "implementation": {
+        "completion": "COMPLETE",
+        "files_changed": [
+          "inventory-lab/configs/experiments/ts1_lead_time_evaluation_base.yaml",
+          "inventory-lab/configs/evaluation/monte_carlo_lead_time.yaml",
+          "inventory-lab/configs/lead_times/actual_lead_time_distribution.yaml",
+          "inventory-lab/configs/simulator/ts1_lead_time_evaluation.yaml",
+          "inventory-lab/tests/unit/test_config.py"
+        ],
+        "result": "Added four treatment-neutral TS1 configs and focused load, compile, and component-assembly coverage without executing episodes."
+      },
+      "phase_base": "f284f949cdb62f016e796cc1e11a5b0ffc1c76f0",
+      "review_cycles": [
+        {
+          "cycle": 1,
+          "findings": [],
+          "repairs": null,
+          "verdict": "CLEAR"
+        }
+      ],
+      "status": "complete",
+      "validation": [
+        {
+          "command": "PYTHONDONTWRITEBYTECODE=1 uv run --directory inventory-lab python -m pytest tests/unit/test_config.py -q -k agent_orchestrated_ts1_lead_time_base_config -p no:cacheprovider",
+          "exit_code": 0,
+          "result": "1 passed, 134 deselected in 1.13s"
+        },
+        {
+          "command": "PYTHONDONTWRITEBYTECODE=1 uv run --directory inventory-lab python -m ruff check tests/unit/test_config.py",
+          "exit_code": 0,
+          "result": "All checks passed"
+        },
+        {
+          "command": "git diff --check -- inventory-lab/configs inventory-lab/tests/unit/test_config.py plans/generic-sim-plan.md",
+          "exit_code": 0,
+          "result": "No whitespace errors"
+        }
+      ],
       "write_surface_exceptions": []
     },
     {

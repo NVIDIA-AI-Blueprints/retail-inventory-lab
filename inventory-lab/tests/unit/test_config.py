@@ -37,6 +37,7 @@ from inventory_lab.config.compute import (
 )
 from inventory_lab.config.experiment import validate_experiment_consistency
 from inventory_lab.config.simulator import resolve_device
+from inventory_lab.envs import load_experiment_components
 from inventory_lab.graph.compiler import compile_graph
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
@@ -571,6 +572,58 @@ class TestExperimentLoaderResolvesDevice:
         exp = load_experiment(exp_path, base_dir=REPO_ROOT)
         assert exp.compute.device == "cpu"
         assert exp.simulator.device == "cpu"
+
+
+def test_agent_orchestrated_ts1_lead_time_base_config() -> None:
+    experiment_path = (
+        CONFIGS_DIR / "experiments" / "ts1_lead_time_evaluation_base.yaml"
+    )
+    exp = load_experiment(experiment_path, base_dir=REPO_ROOT)
+
+    assert exp.metadata.name == "ts1_lead_time_evaluation"
+    assert exp.evaluation.num_episodes == 1000
+    assert exp.evaluation.seeds == [0, 1, 2, 3, 4]
+    assert exp.evaluation.warmup_steps == 365
+    assert exp.evaluation.measurement_steps == 730
+    assert exp.evaluation.gamma == 1.0
+    assert exp.evaluation.aggregation.compute_quantiles == [0.05, 0.5, 0.95]
+    assert exp.simulator.num_envs == 16384
+    assert exp.simulator.episode_horizon == 1095
+    assert exp.evaluation.warmup_steps + exp.evaluation.measurement_steps == 1095
+    assert exp.simulator.dtype == "float32"
+    assert exp.simulator.reset_mode == "masked_batched_reset"
+    assert exp.simulator.on_device_metrics is True
+    assert exp.simulator.profile_step_timing is True
+    assert exp.simulator.strict_determinism is False
+
+    simulator_raw = _load_yaml(CONFIGS_DIR / "simulator" / "ts1_lead_time_evaluation.yaml")
+    assert simulator_raw["device_source"] == DEVICE_SOURCE_SENTINEL
+    assert "device" not in simulator_raw
+    assert exp.compute.device == "cpu"
+    assert exp.simulator.device == exp.compute.device
+    assert exp.simulator.device_source is None
+
+    components = load_experiment_components(exp)
+
+    assert components.device == "cpu"
+    assert components.graph.num_nodes == 18
+    assert components.graph.num_edges == 25
+    assert components.graph.num_skus == 40
+    assert exp.lead_time.mode == "stochastic"
+    assert exp.lead_time.family == "normal"
+    assert exp.lead_time.bucket_semantics == "discrete_arrival_buckets"
+    assert exp.lead_time.sampling_scope == "edge_day"
+    assert exp.lead_time.on_device_sampling is True
+    assert exp.lead_time.seed_strategy == "per_env_stream"
+    assert len(exp.lead_time.edge_overrides) == 5
+    assert components.cost_module is not None
+    assert components.demand_sampler is not None
+    assert components.lead_time_module.clamp_min == 1
+    assert components.lead_time_module.clamp_max == 95
+    assert components.lead_time_module.mu_ek.shape == (25, 40)
+    assert set(components.lead_time_module.mu_e.tolist()) == {7.0, 21.0, 45.0}
+    assert set(components.lead_time_module.sigma_e.tolist()) == {2.0, 6.0, 10.0}
+    assert callable(components.initial_inventory_fn)
 
 
 class TestRuntimeConfigDeviceFieldRemoved:

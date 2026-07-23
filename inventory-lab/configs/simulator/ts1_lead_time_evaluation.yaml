@@ -1,0 +1,22 @@
+name: ts1_lead_time_evaluation
+device_source: experiment_compute  # device picked by configs/runtime/compute.yaml
+dtype: float32
+num_envs: 16384
+episode_horizon: 1095
+reset_mode: masked_batched_reset
+on_device_metrics: true
+profile_step_timing: true
+strict_determinism: false
+
+initial_inventory_source: policy_S
+
+supplier_model:
+  mode: uncapacitated
+  infinite_stock: true
+
+notes:
+  description: >
+    Reusable TS1 simulator settings for lead-time evaluation. The 1,095-day
+    horizon contains 365 warm-up transitions followed by 730 measured
+    transitions. Initial inventory comes from the configured (s,S) policy's S
+    levels, and supplier inventory remains uncapacitated and infinite.

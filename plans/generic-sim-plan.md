@@ -2,9 +2,9 @@
 
 ## Execution State
 
-**Current Phase:** Phase 0 - Migrate the reusable base experiment configs
+**Current Phase:** Phase 1 - Persist generic episode pairing provenance
 **Status:** pending
-**Next Phase:** Phase 1 - Persist generic episode pairing provenance
+**Next Phase:** Phase 2 - Add the generic single-treatment worker
 **Final Review:** pending
 **Approval Gate:** Explicit invocation of $implement-plan with this plan path
 
@@ -169,7 +169,7 @@ PYTHONDONTWRITEBYTECODE=1 uv run --directory agent python -m ruff check src test
 simulator configs load and assemble on `min-sim-changes` without carrying a
 treatment matrix or specialized runner.
 
-**Status:** pending
+**Status:** complete
 
 **Depends on:** none
 
