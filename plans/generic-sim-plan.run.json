@@ -199,7 +199,7 @@
       "write_surface_exceptions": []
     },
     {
-      "checkpoint_commit": null,
+      "checkpoint_commit": "41c704952875104fcbcb36bc8650f0b298bfe7a9",
       "heading": "Phase 3 - Prove and document the POC workflow",
       "implementation": {
         "completion": "COMPLETE",
