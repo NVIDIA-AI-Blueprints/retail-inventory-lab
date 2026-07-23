@@ -12,6 +12,7 @@ from inventory_lab.config import EvaluationConfig, SimulatorConfig, load_experim
 from inventory_lab.envs import load_experiment_components
 from inventory_lab.evaluation.monte_carlo import (
     MonteCarloResult,
+    _build_episode_plan,
     run_monte_carlo_evaluation,
 )
 from inventory_lab.policies import ForecastSSPolicy
@@ -101,6 +102,7 @@ def test_forecasters_are_paired_and_dynamic_policy_is_responsive(
         "episode_id",
         "seed",
         "master_seed",
+        "rollout_seed",
         "rollout_group_seed",
         "randomness_contract_version",
         "randomness_scope",
@@ -112,14 +114,20 @@ def test_forecasters_are_paired_and_dynamic_policy_is_responsive(
         "demand_seed",
         "actual_lead_time_seed",
     )
-    for short_record, long_record in zip(
+    episode_plan = _build_episode_plan(
+        components.experiment.evaluation.seeds,
+        components.experiment.evaluation.num_episodes,
+    )
+    for short_record, long_record, spec in zip(
         short.episode_records,
         long.episode_records,
+        episode_plan,
         strict=True,
     ):
         assert {key: short_record[key] for key in pairing_fields} == {
             key: long_record[key] for key in pairing_fields
         }
+        assert short_record["rollout_seed"] == float(spec.rollout_seed)
         assert short_record["randomness_contract_version"] == 3
         assert short_record["randomness_scope"] == "rollout_group"
         assert "forecast_noise_seed" not in short_record

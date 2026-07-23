@@ -92,11 +92,43 @@
     {
       "checkpoint_commit": null,
       "heading": "Phase 1 - Persist generic episode pairing provenance",
-      "implementation": null,
-      "phase_base": null,
-      "review_cycles": [],
-      "status": "pending",
-      "validation": [],
+      "implementation": {
+        "completion": "COMPLETE",
+        "files_changed": [
+          "inventory-lab/src/evaluation/monte_carlo.py",
+          "inventory-lab/src/evaluation/reporting.py",
+          "inventory-lab/tests/regression/test_evaluation.py",
+          "inventory-lab/tests/regression/test_forecast_monte_carlo_pairing.py"
+        ],
+        "result": "Persisted each existing EpisodeSpec rollout seed in episode records and the stable empty schema, with focused policy-only and forecaster-aware pairing coverage."
+      },
+      "phase_base": "1157cccf8bf5b6d43a081da76fcb0294c0826379",
+      "review_cycles": [
+        {
+          "cycle": 1,
+          "findings": [],
+          "repairs": null,
+          "verdict": "CLEAR"
+        }
+      ],
+      "status": "complete",
+      "validation": [
+        {
+          "command": "PYTHONDONTWRITEBYTECODE=1 uv run --directory inventory-lab python -m pytest tests/regression/test_evaluation.py tests/regression/test_forecast_monte_carlo_pairing.py -q -p no:cacheprovider",
+          "exit_code": 0,
+          "result": "32 passed in 2.55s"
+        },
+        {
+          "command": "PYTHONDONTWRITEBYTECODE=1 uv run --directory inventory-lab python -m ruff check src/evaluation/monte_carlo.py src/evaluation/reporting.py tests/regression/test_evaluation.py tests/regression/test_forecast_monte_carlo_pairing.py",
+          "exit_code": 0,
+          "result": "All checks passed"
+        },
+        {
+          "command": "git diff --check -- inventory-lab/src/evaluation inventory-lab/tests/regression plans/generic-sim-plan.md",
+          "exit_code": 0,
+          "result": "No whitespace errors"
+        }
+      ],
       "write_surface_exceptions": []
     },
     {

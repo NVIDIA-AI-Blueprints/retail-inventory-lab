@@ -415,16 +415,24 @@ class TestMonteCarloIntegration:
 
 
 class TestSeedProvenance:
-    """Episode records carry rollout-level seed provenance only."""
+    """Episode records carry evaluator-owned seed provenance."""
 
-    def test_master_seed_propagated_to_records(self):
+    def test_episode_plan_seeds_propagated_to_policy_only_records(self):
         config = _small_experiment_config("cpu")
         result = _run_ss_monte_carlo(config)
 
-        master_seeds = set(config.evaluation.seeds)
-        for rec in result.episode_records:
-            assert rec["master_seed"] in {float(s) for s in master_seeds}
+        episode_plan = _build_episode_plan(
+            config.evaluation.seeds,
+            config.evaluation.num_episodes,
+        )
+        assert len(result.episode_records) == len(episode_plan)
+        for rec, spec in zip(result.episode_records, episode_plan, strict=True):
+            assert rec["episode_id"] == float(spec.episode_id)
+            assert rec["master_seed"] == float(spec.master_seed)
             assert rec["seed"] == rec["master_seed"]
+            assert rec["rollout_seed"] == float(spec.rollout_seed)
+            assert "demand_seed" not in rec
+            assert "actual_lead_time_seed" not in rec
 
     def test_shared_gen_only_first_seed_drives_randomness(self):
         """Changing seeds after index 0 has no effect on shared-gen rollouts."""
@@ -537,7 +545,34 @@ class TestSerialization:
         assert "episode_id" in df.columns
         assert "seed" in df.columns
         assert "master_seed" in df.columns
+        assert "rollout_seed" in df.columns
         assert "episode_seed" not in df.columns
+        episode_plan = _build_episode_plan(
+            config.evaluation.seeds,
+            config.evaluation.num_episodes,
+        )
+        assert df["rollout_seed"].tolist() == [
+            float(spec.rollout_seed) for spec in episode_plan
+        ]
+
+    def test_empty_episodes_parquet_has_stable_rollout_seed_column(self, tmp_path):
+        import pandas as pd
+
+        config = _small_experiment_config("cpu")
+        result = MonteCarloResult(
+            summary={},
+            episode_records=[],
+            node_sku_records=[],
+            rollout_results=[],
+            wall_clock_seconds=0.0,
+            config=config,
+        )
+
+        run_dir = save_results(result, output_dir=tmp_path)
+        df = pd.read_parquet(run_dir / "episodes.parquet")
+
+        assert df.empty
+        assert "rollout_seed" in df.columns
 
     def test_node_sku_parquet_has_data(self, tmp_path):
         import pandas as pd

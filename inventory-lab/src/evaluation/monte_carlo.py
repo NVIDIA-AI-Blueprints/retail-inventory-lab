@@ -54,8 +54,8 @@ class MonteCarloResult:
     episode_records : list[dict[str, Any]]
         Per-episode flat dicts (one per completed episode across all seeds).
         Each dict has keys: ``episode_id``, ``seed`` (master seed, kept for
-        backwards compatibility), ``master_seed``, ``total_cost``,
-        per-component costs, ``fill_rate``, ``service_level``,
+        backwards compatibility), ``master_seed``, ``rollout_seed``,
+        ``total_cost``, per-component costs, ``fill_rate``, ``service_level``,
         ``inventory_turns``, ``working_capital_proxy``, and measured-window
         daily, inventory, pipeline, and ordering comparison metrics.
     node_sku_records : list[dict[str, Any]]
@@ -299,6 +299,7 @@ def run_monte_carlo_evaluation(
                 episode_id=spec.episode_id,
                 master_seed=seed,
             )
+            rec["rollout_seed"] = float(spec.rollout_seed)
             if lead_time_forecaster is not None:
                 stream_seeds = result.metadata["random_stream_seeds"]
                 rec.update(

@@ -2,9 +2,9 @@
 
 ## Execution State
 
-**Current Phase:** Phase 1 - Persist generic episode pairing provenance
+**Current Phase:** Phase 2 - Add the generic single-treatment worker
 **Status:** pending
-**Next Phase:** Phase 2 - Add the generic single-treatment worker
+**Next Phase:** Phase 3 - Prove and document the POC workflow
 **Final Review:** pending
 **Approval Gate:** Explicit invocation of $implement-plan with this plan path
 
@@ -287,7 +287,7 @@ git diff --check -- inventory-lab/configs inventory-lab/tests/unit/test_config.p
 needed to verify matched policy-only treatments without changing simulator
 randomness or treatment semantics.
 
-**Status:** pending
+**Status:** complete
 
 **Depends on:** Phase 0 - Migrate the reusable base experiment configs
 

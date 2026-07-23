@@ -96,6 +96,7 @@ def save_results(
                 "episode_id",
                 "seed",
                 "master_seed",
+                "rollout_seed",
                 "total_cost",
                 "holding_cost",
                 "lost_sales_cost",
