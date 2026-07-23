@@ -2,9 +2,9 @@
 
 ## Execution State
 
-**Current Phase:** Phase 2 - Add the generic single-treatment worker
+**Current Phase:** Phase 3 - Prove and document the POC workflow
 **Status:** pending
-**Next Phase:** Phase 3 - Prove and document the POC workflow
+**Next Phase:** none
 **Final Review:** pending
 **Approval Gate:** Explicit invocation of $implement-plan with this plan path
 
@@ -364,7 +364,7 @@ git diff --check -- inventory-lab/src/evaluation inventory-lab/tests/regression 
 policy or lead-time-information treatment through one experiment-neutral
 skill-owned CLI without treatment-specific code in the worker.
 
-**Status:** pending
+**Status:** complete
 
 **Depends on:** Phase 1 - Persist generic episode pairing provenance
 

@@ -134,11 +134,68 @@
     {
       "checkpoint_commit": null,
       "heading": "Phase 2 - Add the generic single-treatment worker",
-      "implementation": null,
-      "phase_base": null,
-      "review_cycles": [],
-      "status": "pending",
-      "validation": [],
+      "implementation": {
+        "completion": "COMPLETE",
+        "files_changed": [
+          "agent/src/skills/experiment-workflow/scripts/run_treatment.py",
+          "agent/src/skills/experiment-workflow/references/worker-contract.md",
+          "agent/tests/test_experiment_treatment_worker.py"
+        ],
+        "result": "Added the generic version-1 single-treatment worker, exact trusted-driver contract enforcement, atomic output ownership, strict provenance, process-level output isolation, and focused unit coverage."
+      },
+      "phase_base": "7feb469ce5cab84c037f2fdbd0f01b2e19eade7f",
+      "review_cycles": [
+        {
+          "cycle": 1,
+          "findings": [
+            "R001: validate-only bytecode cache writes",
+            "R002: non-atomic output-root ownership"
+          ],
+          "repairs": "Disabled bytecode generation before repository and driver imports; atomically claimed the output root and preserved failures.",
+          "verdict": "FINDINGS"
+        },
+        {
+          "cycle": 2,
+          "findings": [
+            "R003: exponent-overflow and mutable parameter provenance",
+            "R004: native and child stdout bypass"
+          ],
+          "repairs": "Added strict canonical parameter snapshots and process file-descriptor stdout isolation.",
+          "verdict": "FINDINGS"
+        },
+        {
+          "cycle": 3,
+          "findings": [
+            "R004: buffered C stdout survived descriptor restoration"
+          ],
+          "repairs": "Flushed native C stdio while stdout still targeted stderr and added a buffered printf subprocess regression.",
+          "verdict": "FINDINGS"
+        },
+        {
+          "cycle": 4,
+          "findings": [],
+          "repairs": null,
+          "verdict": "CLEAR"
+        }
+      ],
+      "status": "complete",
+      "validation": [
+        {
+          "command": "PYTHONDONTWRITEBYTECODE=1 uv run --directory agent python -m pytest -q -k experiment_treatment_worker -p no:cacheprovider",
+          "exit_code": 0,
+          "result": "46 passed, 241 deselected in 7.53s"
+        },
+        {
+          "command": "PYTHONDONTWRITEBYTECODE=1 uv run --directory agent python -m ruff check src tests",
+          "exit_code": 0,
+          "result": "All checks passed"
+        },
+        {
+          "command": "git diff --check",
+          "exit_code": 0,
+          "result": "No whitespace errors"
+        }
+      ],
       "write_surface_exceptions": []
     },
     {

@@ -49,8 +49,10 @@ Supported arguments:
 - `--output-dir PATH`: required for execution, forbidden with
   `--validate-only`, and forbidden for reuse.
 - `--validate-only`: build and validate the treatment without simulation or
-  worker-owned filesystem writes. The trusted driver remains responsible for
-  avoiding import-time or factory side effects.
+  worker-owned filesystem writes. The worker suppresses automatic Python
+  bytecode-cache writes before repository or driver imports. The trusted driver
+  remains responsible for avoiding explicit import-time or factory side
+  effects.
 
 The worker intentionally has no treatment matrix, sweep syntax, device override,
 seed override, episode override, or report generator. The base experiment owns
@@ -67,6 +69,12 @@ build_treatment(components, parameters)
 - `components` is one authoritative
   `inventory_lab.envs.ExperimentComponents` assembly.
 - `parameters` is the decoded JSON object.
+
+Before invoking the factory, the worker validates the complete decoded object
+as strict finite JSON and captures an independent canonical provenance copy.
+The factory receives the initially unchanged decoded object. Driver mutation of
+that object cannot change the parameters printed by validation or persisted in
+the manifest.
 
 Return a mapping with exactly these keys:
 
@@ -106,13 +114,15 @@ The worker:
 4. loads the driver file and calls the named factory once;
 5. validates the returned mapping and JSON metadata;
 6. prints the version-1 validation object and exits in `--validate-only` mode;
-7. otherwise builds an `ExperimentManifest` with `run_type="evaluate"`
-   immediately before evaluation;
-8. calls `run_monte_carlo_evaluation` with the resolved graph, device, policy,
+7. otherwise atomically claims the absent output root, preserving that
+   directory if later execution fails;
+8. builds an `ExperimentManifest` with `run_type="evaluate"` immediately before
+   evaluation;
+9. calls `run_monte_carlo_evaluation` with the resolved graph, device, policy,
    optional provider, and optional action metric mask;
-9. finalizes the manifest after evaluation and saves simulator-native results;
+10. finalizes the manifest after evaluation and saves simulator-native results;
    and
-10. prints the version-1 completion object containing the final run directory.
+11. prints the version-1 completion object containing the final run directory.
 
 The manifest `extra` mapping contains:
 
@@ -135,8 +145,11 @@ The manifest `extra` mapping contains:
 ## Process Output Contract
 
 On success, stdout contains exactly one compact, key-sorted,
-newline-terminated JSON object. Logs and diagnostics go to stderr. A failure
-returns a nonzero exit code and does not print either success object.
+newline-terminated JSON object. The worker redirects both Python stdout and the
+process-level stdout file descriptor to stderr across treatment runtime so
+native writes and inherited child-process diagnostics cannot corrupt the
+success object. A failure returns a nonzero exit code and does not print either
+success object.
 
 Validate-only prints:
 
@@ -201,9 +214,11 @@ The caller supplies an output root that does not exist. Inventory Lab creates:
         └── trajectories/          # only when enabled by a future contract
 ```
 
-The POC worker does not resume a partial directory or overwrite an existing
-output root. Preserve failures for inspection and choose a new treatment-run
-directory for a retry.
+After treatment validation and before manifest construction or evaluation, the
+worker atomically claims the final output-root path component. It does not
+resume a partial directory or overwrite an existing output root. The claimed
+directory remains after later failure so callers can preserve failures for
+inspection and choose a new treatment-run directory for a retry.
 
 The experiment service creates its standard run root eagerly. When using that
 service, pass an absent child such as
