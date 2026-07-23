@@ -23,6 +23,7 @@ import re
 import shutil
 from collections import defaultdict
 from pathlib import Path
+from typing import TypedDict
 from urllib.parse import unquote, urlparse
 
 SKILL_DIR = Path(__file__).resolve().parents[1]
@@ -36,6 +37,39 @@ MARKDOWN_LINK_RE = re.compile(r"(?<!!)\[([^\]]+)\]\(([^)\s]+)(?:\s+\"[^\"]*\")?\
 INLINE_CODE_RE = re.compile(r"`([^`]+)`")
 STRONG_RE = re.compile(r"\*\*([^*]+)\*\*")
 EM_RE = re.compile(r"(?<!\*)\*([^*]+)\*(?!\*)")
+
+
+class _GraphNode(TypedDict):
+    id: str
+    title: str
+    path: str
+    namespace: str
+    summary: str
+    url: str
+    color: str
+    external: bool
+    externalKind: str
+    icon: str
+
+
+class _VisualEdge(TypedDict):
+    source: str
+    target: str
+    relations: set[str]
+    origins: set[str]
+    directions: set[tuple[str, str]]
+
+
+class _GraphEdge(TypedDict):
+    id: str
+    source: str
+    target: str
+    relation: str
+    origin: str
+    bidirectional: bool
+    bodyOnly: bool
+    externalReference: bool
+    indexLink: bool
 
 
 def split_frontmatter(text: str) -> tuple[str, str]:
@@ -657,7 +691,7 @@ def render_graph(nodes: list[dict[str, object]], edges: list[dict[str, object]])
         namespace: namespace_palette[index % len(namespace_palette)] for index, namespace in enumerate(namespaces)
     }
     external_color = "#8b949e"
-    graph_nodes = []
+    graph_nodes: list[_GraphNode] = []
     node_rows = []
     for node in sorted(nodes, key=lambda item: str(item.get("title", "")).lower()):
         path = str(node["path"])
@@ -701,7 +735,7 @@ def render_graph(nodes: list[dict[str, object]], edges: list[dict[str, object]])
 
     edge_rows = []
     seen = set()
-    visual_edges_by_pair: dict[tuple[str, str], dict[str, object]] = {}
+    visual_edges_by_pair: dict[tuple[str, str], _VisualEdge] = {}
     for edge in edges:
         key = (edge.get("source_path"), edge.get("target_path"), edge.get("relation"), edge.get("origin"))
         if key in seen:
@@ -711,7 +745,11 @@ def render_graph(nodes: list[dict[str, object]], edges: list[dict[str, object]])
         target_id = str(edge.get("target", ""))
         relation = str(edge.get("relation", ""))
         if source_id in node_ids and target_id in node_ids and source_id != target_id:
-            pair_key = tuple(sorted((source_id, target_id)))
+            pair_key = (
+                (source_id, target_id)
+                if source_id < target_id
+                else (target_id, source_id)
+            )
             visual_edge = visual_edges_by_pair.setdefault(
                 pair_key,
                 {
@@ -741,7 +779,7 @@ def render_graph(nodes: list[dict[str, object]], edges: list[dict[str, object]])
             "</tr>"
         )
 
-    graph_edges = []
+    graph_edges: list[_GraphEdge] = []
     for visual_edge in visual_edges_by_pair.values():
         directions = visual_edge["directions"]
         source = str(visual_edge["source"])
@@ -779,17 +817,17 @@ def render_graph(nodes: list[dict[str, object]], edges: list[dict[str, object]])
         sort_keys=True,
     ).replace("</", "<\\/")
     focus_options = []
-    for node in sorted(graph_nodes, key=lambda item: item["title"].lower()):
-        selected = " selected" if str(node["path"]) == "index.md" else ""
+    for graph_node in sorted(graph_nodes, key=lambda item: item["title"].lower()):
+        selected = " selected" if graph_node["path"] == "index.md" else ""
         focus_options.append(
             '<option value="'
-            + html.escape(str(node["id"]), quote=True)
+            + html.escape(graph_node["id"], quote=True)
             + '"'
             + selected
             + ">"
-            + html.escape(str(node["title"]))
+            + html.escape(graph_node["title"])
             + " / "
-            + html.escape(str(node["namespace"]))
+            + html.escape(graph_node["namespace"])
             + "</option>"
         )
     visual_script = r"""

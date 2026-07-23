@@ -70,4 +70,8 @@ warn_return_any = true
 warn_unused_configs = true
 disallow_untyped_defs = true
 files = ["src/*.py", "src/api/*.py", "src/assistant/*.py", "src/cli/*.py", "src/experiments/*.py", "src/frontends/*.py", "src/subagents/*.py", "src/subagents/backends/*.py", "src/utilities/*.py"]
+# The treatment worker imports the nonstandard setuptools-mapped
+# ``inventory_lab`` package. Inventory Lab's package-aware mypy harness checks
+# that cross-workspace file as part of its default full-package gate.
+exclude = ["^src/skills/experiment-workflow/scripts/run_treatment\\.py$"]
 mypy_path = "."

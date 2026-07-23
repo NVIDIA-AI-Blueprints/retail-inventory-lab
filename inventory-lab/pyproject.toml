@@ -79,6 +79,9 @@ inventory_lab = "src"
 "inventory_lab.tracking" = "src/tracking"
 "inventory_lab.training" = "src/training"
 
+[tool.setuptools.package-data]
+inventory_lab = ["py.typed"]
+
 [tool.mypy]
 python_version = "3.11"
 strict = true

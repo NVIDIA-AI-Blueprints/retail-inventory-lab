@@ -40,7 +40,7 @@
   "final_review": {
     "repair_commits": [],
     "review_cycles": [],
-    "status": "pending",
+    "status": "in_progress",
     "validated_commit": null,
     "validation": [],
     "verdict": null
