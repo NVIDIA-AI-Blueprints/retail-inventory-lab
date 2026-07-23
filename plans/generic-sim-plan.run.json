@@ -132,7 +132,7 @@
       "write_surface_exceptions": []
     },
     {
-      "checkpoint_commit": null,
+      "checkpoint_commit": "b1468437aa3389afd06c9c98a3c358ad44b051d2",
       "heading": "Phase 2 - Add the generic single-treatment worker",
       "implementation": {
         "completion": "COMPLETE",
