@@ -90,7 +90,7 @@
       "write_surface_exceptions": []
     },
     {
-      "checkpoint_commit": null,
+      "checkpoint_commit": "cfbf787a84189764c13c2db80b95f9a0e9012df7",
       "heading": "Phase 1 - Persist generic episode pairing provenance",
       "implementation": {
         "completion": "COMPLETE",
