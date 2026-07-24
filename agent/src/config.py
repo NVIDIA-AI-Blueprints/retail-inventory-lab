@@ -10,7 +10,16 @@ from pathlib import Path
 from typing import Annotated, Any, ClassVar, Literal, Self, TypeAlias, cast
 
 import yaml
-from pydantic import BaseModel, ConfigDict, Field, SecretStr, ValidationError, model_validator
+from pydantic import (
+    BaseModel,
+    ConfigDict,
+    DirectoryPath,
+    Field,
+    SecretStr,
+    ValidationError,
+    field_validator,
+    model_validator,
+)
 
 AGENTS_MD_DEFAULT = "AGENTS.md"
 AGENTS_MD_ENV_VAR = "AGENT_AGENTS_MD"
@@ -424,6 +433,29 @@ class ModelRetryConfig(BaseModel):
     )
 
 
+class SandboxConfig(BaseModel):
+    """Additional host paths mounted into the manager sandbox."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    read_only_mounts: list[DirectoryPath] = Field(
+        default_factory=list,
+        description="Additional host directories available read-only inside the manager sandbox.",
+    )
+    read_write_mounts: list[DirectoryPath] = Field(
+        default_factory=list,
+        description="Additional host directories available read/write inside the manager sandbox.",
+    )
+
+    @field_validator("read_only_mounts", "read_write_mounts", mode="before")
+    @classmethod
+    def _expand_mount_paths(cls, mounts: object) -> object:
+        """Expand user-home prefixes before validating mount directories."""
+        if not isinstance(mounts, (list, tuple)):
+            return mounts
+        return [Path(mount).expanduser() if isinstance(mount, (str, Path)) else mount for mount in mounts]
+
+
 class AgentConfig(BaseModel):
     """Configuration for the manager agent loop."""
 
@@ -441,6 +473,7 @@ class AgentConfig(BaseModel):
     )
 
     model_retry: ModelRetryConfig = Field(default_factory=ModelRetryConfig)
+    sandbox: SandboxConfig = Field(default_factory=SandboxConfig)
     summarization: SummarizationConfig = Field(default_factory=SummarizationConfig)
 
 

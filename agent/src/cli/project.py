@@ -6,6 +6,8 @@ import json
 import shlex
 import shutil
 import subprocess
+from importlib.resources import files
+from importlib.resources.abc import Traversable
 from pathlib import Path
 
 import click
@@ -13,6 +15,7 @@ from rich import box
 from rich.console import Console, Group
 from rich.table import Table
 
+from .. import config
 from ..services.experiments.models import Experiment, ExperimentStatusDetail
 from ..services.experiments.service import ExperimentService
 
@@ -21,21 +24,7 @@ _INVENTORY_LAB_REQUIREMENT = (
     "inventory-lab @ "
     "git+https://github.com/NVIDIA-AI-Blueprints/retail-inventory-lab.git@main#subdirectory=inventory-lab"
 )
-_KEEP_DIRECTORIES = (
-    Path(".agents/skills"),
-    Path("plans"),
-    Path("runs"),
-    Path("src"),
-)
-_VSCODE_EXTENSIONS = {"recommendations": ["formulahendry.acp-client"]}
-_VSCODE_SETTINGS = {
-    "acp.agents": {
-        "Inventory Lab": {
-            "command": "inventory-agent",
-            "args": ["acp"],
-        }
-    }
-}
+_PROJECT_TEMPLATE = files("inventory_agent").joinpath("project_template")
 
 
 @click.group("project")
@@ -149,6 +138,43 @@ def project_status(json_output: bool) -> None:
     Console().print(_kanban_table(statuses, experiments))
 
 
+@project_group.command("clear")
+@click.option("-y", "--yes", is_flag=True, help="Skip the confirmation prompt.")
+def project_clear(yes: bool) -> None:
+    """Delete all Inventory Agent state for the current project."""
+    project_state_root = _validated_project_state_root()
+    if not project_state_root.exists():
+        click.echo(f"No Inventory Agent project state exists at {project_state_root}")
+        return
+
+    if not yes:
+        click.confirm(
+            "Permanently delete this project's chat sessions and history, experiments, "
+            "subagent jobs, and judge state? Repository files and global Inventory Agent "
+            "configuration, memory, and skills are preserved. Stop running Inventory Agent "
+            "processes for this project before continuing.",
+            abort=True,
+        )
+
+    try:
+        shutil.rmtree(project_state_root)
+    except OSError as exc:
+        raise click.ClickException(f"unable to clear project state {project_state_root}: {exc}") from exc
+    click.echo(f"Cleared Inventory Agent project state for {config.REPO_ROOT.resolve()}\nRemoved {project_state_root}")
+
+
+def _validated_project_state_root() -> Path:
+    """Return the current project state after enforcing its deletion boundary."""
+    projects_root = (config.AGENT_ROOT / "projects").expanduser().resolve()
+    project_state_root = config.PROJECT_STATE_ROOT.expanduser().resolve()
+    if project_state_root == projects_root or project_state_root.parent != projects_root:
+        raise click.ClickException(
+            f"refusing to clear unsafe project state path {project_state_root}; "
+            f"expected one direct child of {projects_root}"
+        )
+    return project_state_root
+
+
 def _kanban_payload(
     statuses: list[ExperimentStatusDetail],
     experiments: list[Experiment],
@@ -225,26 +251,22 @@ def _experiments_for_status(
 
 
 def _create_project_files(project_root: Path) -> None:
-    """Create the standard project directories and VS Code configuration."""
-    # Keep the project-local environment out of source control.
-    (project_root / ".gitignore").write_text(".venv/\n", encoding="utf-8")
+    """Copy the packaged project skeleton into a new project."""
+    _copy_template_tree(_PROJECT_TEMPLATE, project_root)
+    (project_root / "AGENTS.md").touch()
 
-    # Keep otherwise-empty workflow directories under source control.
-    for directory in _KEEP_DIRECTORIES:
-        target = project_root / directory
-        target.mkdir(parents=True)
-        (target / ".gitkeep").touch()
+def _copy_template_tree(source: Traversable, destination: Path) -> None:
+    """Copy package resources recursively while restoring executable scripts."""
+    destination.mkdir(parents=True, exist_ok=True)
+    for entry in source.iterdir():
+        target = destination / entry.name
+        if entry.is_dir():
+            _copy_template_tree(entry, target)
+            continue
 
-    # Configure ACP Client to discover Inventory Agent in VS Code.
-    vscode_dir = project_root / ".vscode"
-    vscode_dir.mkdir()
-    _write_json(vscode_dir / "extensions.json", _VSCODE_EXTENSIONS)
-    _write_json(vscode_dir / "settings.json", _VSCODE_SETTINGS)
-
-
-def _write_json(path: Path, value: object) -> None:
-    """Write deterministic project configuration JSON."""
-    path.write_text(f"{json.dumps(value, indent=2)}\n", encoding="utf-8")
+        target.write_bytes(entry.read_bytes())
+        if target.suffix == ".sh":
+            target.chmod(0o755)
 
 
 def _git_name_command(git: str, project_root: Path) -> str | None:

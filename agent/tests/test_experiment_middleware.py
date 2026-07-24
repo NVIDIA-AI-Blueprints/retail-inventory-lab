@@ -18,10 +18,17 @@ from inventory_agent.services.experiments import (
     ExperimentStatus,
 )
 from inventory_agent.services.experiments.events import ExperimentCreated
-from inventory_agent.services.experiments.middleware import ExperimentToolsMiddleware
-from inventory_agent.services.experiments.service import ALLOWED_TRANSITIONS
+from inventory_agent.services.experiments.middleware import (
+    ExperimentReadToolsMiddleware,
+    ExperimentToolsMiddleware,
+    create_experiment_middleware,
+)
 from inventory_agent.services.registry import Registry
-from inventory_agent.services.subagents import SubagentDisabledError, SubagentJob
+from inventory_agent.services.subagents import SubagentDisabledError, SubagentJob, SubagentJobStatus
+from inventory_agent.services.subagents.middleware import (
+    SubagentReadToolsMiddleware,
+    SubagentToolsMiddleware,
+)
 
 
 @pytest.fixture(autouse=True)
@@ -40,6 +47,7 @@ class _FakeSubagents:
         disabled_development: str | None = None,
     ) -> None:
         self.jobs: dict[str, SubagentJob] = {}
+        self.stopped_threads: list[tuple[str, str]] = []
         self.disabled_research = disabled_research
         self.disabled_development = disabled_development
 
@@ -86,6 +94,12 @@ class _FakeSubagents:
     ) -> list[SubagentJob]:
         """Return fake jobs matching launch metadata."""
         jobs = list(self.jobs.values())
+        if alive_only:
+            jobs = [
+                job
+                for job in jobs
+                if job.status in {SubagentJobStatus.PENDING, SubagentJobStatus.RUNNING}
+            ]
         if launch_metadata is None:
             return jobs
         return [
@@ -106,6 +120,23 @@ class _FakeSubagents:
             launch_metadata=original.launch_metadata,
             parent_run_id=run_id,
         )
+
+    async def stop_thread(
+        self,
+        subagent_name: str,
+        thread_id: str,
+        *,
+        launch_metadata: dict[str, object] | None = None,
+    ) -> None:
+        """Cancel active fake jobs on one subagent thread."""
+        self.stopped_threads.append((subagent_name, thread_id))
+        for job in self.jobs.values():
+            if (
+                job.subagent == subagent_name
+                and job.thread_id == thread_id
+                and job.status in {SubagentJobStatus.PENDING, SubagentJobStatus.RUNNING}
+            ):
+                job.status = SubagentJobStatus.CANCELLED
 
 
 def _tools(
@@ -146,12 +177,42 @@ def test_experiment_middleware_exposes_service_tools(tmp_path: Path) -> None:
         "get_experiment_activity",
         "create_experiment",
         "update_experiment",
-        "set_experiment_status",
+        "pause_experiment",
+        "cancel_experiment",
         "finalize_experiment",
         "dispatch_experiment_research",
         "dispatch_experiment_development",
         "continue_experiment_job",
     ]
+
+
+@pytest.mark.parametrize(
+    ("read_only", "expected_types"),
+    [
+        (True, [ExperimentReadToolsMiddleware, SubagentReadToolsMiddleware]),
+        (False, [ExperimentToolsMiddleware, SubagentToolsMiddleware]),
+    ],
+)
+def test_create_experiment_middleware_selects_role_permissions(
+    tmp_path: Path,
+    read_only: bool,
+    expected_types: list[type[object]],
+) -> None:
+    """The middleware factory returns paired tools with role permissions."""
+    subagents = _FakeSubagents()
+    service = ExperimentService(
+        registry=_experiment_registry(tmp_path / "experiments"),
+        repo_root=tmp_path,
+        subagents=subagents,  # type: ignore[arg-type]
+    )
+
+    middleware = create_experiment_middleware(
+        service,
+        subagents,  # type: ignore[arg-type]
+        read_only=read_only,
+    )
+
+    assert [type(item) for item in middleware] == expected_types
 
 
 def test_create_experiment_publishes_from_agent_event_loop(tmp_path: Path) -> None:
@@ -202,30 +263,30 @@ def test_experiment_middleware_appends_lifecycle_context(tmp_path: Path) -> None
         ]
         assert text_blocks[0] == "Base prompt."
         context = text_blocks[1]
-        assert "Experiment management:" in context
+        assert "## Experiment Management" in context
         assert "Research is optional" in context
         assert "After the first experiment, `parent_id` is required" in context
-        assert "goal, constraints" in context
-        assert "save useful results" in context
-        assert "Evaluate the evidence" in context
-        assert "SUCCESS requires all five KPIs" in context
+        assert "existing reports in `reports/`" in context
+        assert "Collaborate with the user" in context
+        assert "Keep the experiment in DRAFT until the user approves" in context
+        assert "explicit or reasonably implied" in context
+        assert "dispatch exactly one initial job" in context
+        assert "Never dispatch research while development is active" in context
+        assert "return control to the user without waiting, polling" in context
+        assert "The judge evaluates completed jobs" in context
+        assert "owning services apply those actions" in context
+        assert "finalize_experiment" not in context
         for status in ExperimentStatus:
             assert f"- {status.value}: {status.description}" in context
-        for source, targets in ALLOWED_TRANSITIONS.items():
-            ordered_targets = [status.value for status in ExperimentStatus if status in targets]
-            destination = ", ".join(ordered_targets) if ordered_targets else "terminal"
-            assert f"- {source.value} -> {destination}" in context
-        assert "Leave PENDING or RUNNING jobs alone" in context
-        assert "Continue only INTERRUPTED jobs" in context
-        assert "artifacts to the paths returned by" in context
+        assert "All experiment lifecycle transitions" not in context
         for tool_name in (
             "list_experiments",
             "get_experiment",
             "get_experiment_activity",
             "create_experiment",
             "update_experiment",
-            "set_experiment_status",
-            "finalize_experiment",
+            "pause_experiment",
+            "cancel_experiment",
             "dispatch_experiment_research",
             "dispatch_experiment_development",
             "continue_experiment_job",
@@ -233,6 +294,7 @@ def test_experiment_middleware_appends_lifecycle_context(tmp_path: Path) -> None
             assert f"`{tool_name}`" in context
         assert "subagent service" not in context
         assert "subagent registry" not in context
+        assert "only when the user asks" in context
 
     asyncio.run(run_test())
 
@@ -246,8 +308,6 @@ def test_finalize_experiment_tool_writes_report_and_kpis(tmp_path: Path) -> None
             await tools["create_experiment"].ainvoke({"name": "Policy search", "slug": "policy-search"})
         )
         experiment_id = created["id"]
-        await tools["set_experiment_status"].ainvoke({"experiment_id": experiment_id, "status": "DEVELOP"})
-
         finalized = json.loads(
             await tools["finalize_experiment"].ainvoke(
                 {
@@ -273,8 +333,8 @@ def test_finalize_experiment_tool_writes_report_and_kpis(tmp_path: Path) -> None
     asyncio.run(run_test())
 
 
-def test_set_experiment_status_tool_allows_direct_status_changes(tmp_path: Path) -> None:
-    """The manager can move directly between workflow columns."""
+def test_pause_and_cancel_tools_stop_work_before_changing_status(tmp_path: Path) -> None:
+    """The manager has explicit user-facing pause and cancellation operations."""
 
     async def run_test() -> None:
         tools = _tools(tmp_path)
@@ -282,40 +342,20 @@ def test_set_experiment_status_tool_allows_direct_status_changes(tmp_path: Path)
             await tools["create_experiment"].ainvoke({"name": "Policy search", "slug": "policy-search"})
         )
 
-        await tools["set_experiment_status"].ainvoke(
-            {"experiment_id": created["id"], "status": "DEVELOP"}
+        development = json.loads(
+            await tools["dispatch_experiment_development"].ainvoke(
+                {"experiment_id": created["id"], "prompt": "Develop the policy."}
+            )
         )
-        result = json.loads(
-            await tools["set_experiment_status"].ainvoke({"experiment_id": created["id"], "status": "RESEARCH"})
-        )
+        paused = json.loads(await tools["pause_experiment"].ainvoke({"experiment_id": created["id"]}))
 
-        assert result["status"] == "RESEARCH"
-        experiment = json.loads(await tools["get_experiment"].ainvoke({"experiment_id": created["id"]}))
-        assert experiment["status"] == "RESEARCH"
+        assert paused["status"] == "DRAFT"
+        activity = json.loads(await tools["get_experiment_activity"].ainvoke({"experiment_id": created["id"]}))
+        assert activity["developer_jobs"][0]["run_id"] == development["job"]["run_id"]
+        assert activity["developer_jobs"][0]["status"] == "CANCELLED"
 
-    asyncio.run(run_test())
-
-
-def test_set_experiment_status_tool_returns_terminal_status_error(tmp_path: Path) -> None:
-    """Terminal statuses direct the manager to the atomic finalization tool."""
-
-    async def run_test() -> None:
-        tools = _tools(tmp_path)
-        created = json.loads(
-            await tools["create_experiment"].ainvoke({"name": "Policy search", "slug": "policy-search"})
-        )
-
-        result = json.loads(
-            await tools["set_experiment_status"].ainvoke({"experiment_id": created["id"], "status": "FAIL"})
-        )
-
-        assert result == {
-            "updated": False,
-            "error": "Use finalize_experiment to apply a terminal experiment status.",
-            "experiment_id": created["id"],
-            "requested_status": "FAIL",
-            "suggested_action": "Use finalize_experiment for SUCCESS or FAIL.",
-        }
+        cancelled = json.loads(await tools["cancel_experiment"].ainvoke({"experiment_id": created["id"]}))
+        assert cancelled["status"] == "FAIL"
 
     asyncio.run(run_test())
 
@@ -330,7 +370,8 @@ def test_experiment_tools_return_unknown_experiment_errors(tmp_path: Path) -> No
             "get_experiment": {"experiment_id": experiment_id},
             "get_experiment_activity": {"experiment_id": experiment_id},
             "update_experiment": {"experiment_id": experiment_id, "name": "Missing experiment"},
-            "set_experiment_status": {"experiment_id": experiment_id, "status": "DEVELOP"},
+            "pause_experiment": {"experiment_id": experiment_id},
+            "cancel_experiment": {"experiment_id": experiment_id},
             "finalize_experiment": {
                 "experiment_id": experiment_id,
                 "status": "FAIL",
@@ -451,6 +492,21 @@ def test_update_experiment_tool_updates_metadata_and_returns_validation_errors(t
     asyncio.run(run_test())
 
 
+def test_update_experiment_tool_forbids_unrecognized_fields(tmp_path: Path) -> None:
+    """The update schema cannot be used to smuggle in a status change."""
+    tools = _tools(tmp_path)
+    schema = tools["update_experiment"].args_schema
+
+    assert schema is not None
+    with pytest.raises(ValueError, match="Extra inputs are not permitted"):
+        schema.model_validate(
+            {
+                "experiment_id": "experiment-1",
+                "status": "DEVELOP",
+            }
+        )
+
+
 def test_finalize_experiment_tool_returns_validation_error(tmp_path: Path) -> None:
     """Expected finalization errors return to the manager without ending its turn."""
 
@@ -460,8 +516,6 @@ def test_finalize_experiment_tool_returns_validation_error(tmp_path: Path) -> No
             await tools["create_experiment"].ainvoke({"name": "Policy search", "slug": "policy-search"})
         )
         experiment_id = created["id"]
-        await tools["set_experiment_status"].ainvoke({"experiment_id": experiment_id, "status": "DEVELOP"})
-
         # Omitted success KPIs must become a recoverable tool result.
         result = json.loads(
             await tools["finalize_experiment"].ainvoke(
@@ -477,7 +531,7 @@ def test_finalize_experiment_tool_returns_validation_error(tmp_path: Path) -> No
         assert result["finalized"] is False
         assert "require all evaluation KPIs" in result["error"]
         experiment = json.loads(await tools["get_experiment"].ainvoke({"experiment_id": experiment_id}))
-        assert experiment["status"] == "DEVELOP"
+        assert experiment["status"] == "DRAFT"
         assert experiment["plan_md_path"] is not None
 
     asyncio.run(run_test())
@@ -503,6 +557,7 @@ def test_experiment_tools_dispatch_and_resolve_job_activity(tmp_path: Path) -> N
                 {"experiment_id": experiment_id, "prompt": "Research inventory policies."}
             )
         )
+        await tools["pause_experiment"].ainvoke({"experiment_id": experiment_id})
         development = json.loads(
             await tools["dispatch_experiment_development"].ainvoke(
                 {"experiment_id": experiment_id, "prompt": "Implement the selected policy."}
@@ -512,8 +567,39 @@ def test_experiment_tools_dispatch_and_resolve_job_activity(tmp_path: Path) -> N
 
         assert research["experiment"]["status"] == "RESEARCH"
         assert development["experiment"]["status"] == "DEVELOP"
-        assert activity["researcher_jobs"] == [research["job"]]
+        for result in (research, development):
+            assert "Return control to the user without waiting or polling" in result["message"]
+            assert "The judge will evaluate the completed job" in result["message"]
+            assert "owning services will apply the next action" in result["message"]
+        assert activity["researcher_jobs"][0]["run_id"] == research["job"]["run_id"]
+        assert activity["researcher_jobs"][0]["status"] == "CANCELLED"
         assert activity["developer_jobs"] == [development["job"]]
+
+    asyncio.run(run_test())
+
+
+def test_dispatch_tool_rejects_active_opposite_role(tmp_path: Path) -> None:
+    """Manager tools return a corrective result instead of mixing worker roles."""
+
+    async def run_test() -> None:
+        tools = _tools(tmp_path)
+        created = json.loads(
+            await tools["create_experiment"].ainvoke({"name": "Policy search", "slug": "policy-search"})
+        )
+        await tools["dispatch_experiment_research"].ainvoke(
+            {"experiment_id": created["id"], "prompt": "Research inventory policies."}
+        )
+
+        rejected = json.loads(
+            await tools["dispatch_experiment_development"].ainvoke(
+                {"experiment_id": created["id"], "prompt": "Implement the policy."}
+            )
+        )
+
+        assert rejected["scheduled"] is False
+        assert rejected["stage"] == "development"
+        assert "researcher work is active" in rejected["error"]
+        assert "Wait for or stop" in rejected["suggested_action"]
 
     asyncio.run(run_test())
 
@@ -584,7 +670,6 @@ def test_dispatch_experiment_tools_can_restart_terminal_experiments(tmp_path: Pa
             await tools["create_experiment"].ainvoke({"name": "Policy search", "slug": "policy-search"})
         )
         experiment_id = created["id"]
-        await tools["set_experiment_status"].ainvoke({"experiment_id": experiment_id, "status": "DEVELOP"})
         await tools["finalize_experiment"].ainvoke(
             {
                 "experiment_id": experiment_id,
@@ -598,12 +683,22 @@ def test_dispatch_experiment_tools_can_restart_terminal_experiments(tmp_path: Pa
             "dispatch_experiment_research": ("research", "RESEARCH"),
             "dispatch_experiment_development": ("development", "DEVELOP"),
         }
-        for tool_name, (stage, requested_status) in calls.items():
+        for index, (tool_name, (stage, requested_status)) in enumerate(calls.items()):
             result = json.loads(
                 await tools[tool_name].ainvoke({"experiment_id": experiment_id, "prompt": f"Start {stage}."})
             )
             assert result["job"]["subagent"] == ("researcher" if stage == "research" else "developer")
             assert result["experiment"]["status"] == requested_status
+            if index == 0:
+                await tools["pause_experiment"].ainvoke({"experiment_id": experiment_id})
+                await tools["finalize_experiment"].ainvoke(
+                    {
+                        "experiment_id": experiment_id,
+                        "status": "FAIL",
+                        "report_markdown": "# Failed experiment",
+                        "kpis": {},
+                    }
+                )
 
     asyncio.run(run_test())
 

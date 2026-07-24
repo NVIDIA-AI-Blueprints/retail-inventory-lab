@@ -18,7 +18,7 @@ uv run --project /absolute/path/to/retail-inventory-lab/agent \
 
 Avoid `uv run --directory agent` when repository scoping matters because it
 changes the working directory and can select a different project state root.
-Only runtime and session commands require valid configuration.
+Only runtime, sandbox, and session commands require valid configuration.
 
 ## Commands
 
@@ -29,6 +29,7 @@ Only runtime and session commands require valid configuration.
 | `inventory-agent edit secrets` | Create default secret placeholders when missing, then edit and validate a private dotenv draft. |
 | `inventory-agent project init [PATH]` | Create a standalone uv project, install Inventory Lab from Git, initialize Git when needed, and commit when identity is configured. |
 | `inventory-agent project status [--json]` | Print a static ASCII experiment kanban board or its JSON representation. |
+| `inventory-agent project clear [--yes]` | Confirm, then delete all agent state for the current project while preserving repository and user-scoped files. |
 | `inventory-agent aiq install` | Install, start, validate, and enable the packaged local AIQ research backend. |
 | `inventory-agent aiq start` | Start the installed AIQ backend and wait for healthy services. |
 | `inventory-agent aiq restart` | Recreate AIQ containers, apply environment changes, and wait for healthy services. |
@@ -42,6 +43,7 @@ Only runtime and session commands require valid configuration.
 | `inventory-agent acp` | Run the stdio ACP server for an ACP client such as acpx or an editor. |
 | `inventory-agent exec PROMPT...` | Run one prompt, print the final response, and exit. |
 | `inventory-agent exec --thread-id ID PROMPT...` | Continue a named checkpoint thread. |
+| `inventory-agent sandbox` | Open an interactive shell with the manager's exact sandbox paths and environment. |
 | `inventory-agent session list` | List checkpoint threads; `session ls` is an alias. |
 | `inventory-agent session open ID` | Open interactive chat on an existing thread. |
 | `inventory-agent session remove ID` | Delete a thread; `session rm` is an alias. |
@@ -70,6 +72,12 @@ Validation failures are inserted as comment headers before the editor reopens.
 The active configuration is unchanged until a valid draft is atomically saved.
 Exit the editor with a non-zero status to cancel.
 
+`project clear` removes the current repository's directory under
+`$AGENT_ROOT/projects/`, including manager and judge sessions, terminal input
+history, experiments, subagent jobs, and judge inbox state. It does not modify
+the repository, global configuration, global memory, global skills, or logs.
+Stop active Inventory Agent processes for the project before clearing it.
+
 ## AIQ Research Backend
 
 Use the CLI for the supported local AIQ deployment. Instruct the user to run
@@ -97,7 +105,9 @@ Use `acp` through an ACP client; it speaks a protocol over stdin/stdout and is
 not an interactive shell command. A running interactive, ACP, or `exec` process
 starts the assistant services, including the configured HTTP API. The API exists
 only for that process's lifetime. `edit`, `doctor`, `status`, `--help`, and
-`--version` do not start application services.
+`--version` do not start application services. `sandbox` loads runtime
+configuration and opens the manager shell without starting application
+services.
 
 ## VS Code and ACP Client
 
@@ -118,13 +128,16 @@ with any other existing content rather than overwriting it. Initialization
 creates this project structure:
 
 ```text
-.agents/skills/.gitkeep
+.agents/skills/inventory-policy-development/
+.agents/skills/run-slurm-cluster/
 .vscode/extensions.json
 .vscode/settings.json
 .gitignore
+AGENTS.md
 pyproject.toml
 uv.lock
 plans/.gitkeep
+reports/.gitkeep
 runs/.gitkeep
 src/.gitkeep
 ```
@@ -132,8 +145,9 @@ src/.gitkeep
 The command requires uv, creates a local `.venv`, and installs `inventory-lab`
 from the canonical remote Git repository. The project remains a non-package
 project: `src/` is experiment workspace content, not an installable local
-package. Run its Python commands through `uv run`. Initialization explicitly
-disables parent-workspace discovery and local project/workspace installation.
+package. Run its Python commands through `uv run` and keep shared dependencies
+in the project-level `pyproject.toml`. Initialization explicitly disables
+parent-workspace discovery and local project/workspace installation.
 
 When `.git` is absent, the command requires Git, initializes a `main` branch,
 and stages the generated files. It creates the initial commit only when both

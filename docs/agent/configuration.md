@@ -20,6 +20,9 @@ judge_model: null
 agent:
   tool_call_limit: 100
   judge_max_concurrent: 4
+  sandbox:
+    read_only_mounts: []
+    read_write_mounts: []
   model_retry:
     max_retries: 2
     on_failure: continue
@@ -59,6 +62,11 @@ subagents:
 - `agent` (required): `tool_call_limit` limits each manager run and defaults to `100`.
   `judge_max_concurrent` limits judge model runs across experiments and defaults
   to `4`.
+  `sandbox.read_only_mounts` and `sandbox.read_write_mounts` accept lists of
+  additional existing host directories mounted at identical absolute paths.
+  A leading `~` is expanded before validation. Missing paths and non-directory
+  paths are configuration errors. Read-only mounts support inspection;
+  read/write mounts also permit file changes and shell writes.
   `model_retry` uses the defaults shown above and accepts `continue` or `error`.
   `summarization.model` accepts the same fields as `model`; otherwise the main
   model is used.
@@ -111,6 +119,13 @@ cover lifecycle transitions, stable job and experiment identifiers, recovery
 decisions, and failures. Prompts, model responses, secrets, and complete
 configuration payloads are not intentionally logged.
 
+Run `inventory-agent project clear` from a repository to delete its entire
+project-state directory after confirmation. This removes manager and judge
+sessions, terminal history, experiments, subagent jobs, and judge inbox state.
+It preserves repository files and user-scoped configuration, memory, skills,
+and logs. Stop Inventory Agent processes for that project before clearing it.
+Use `--yes` only for deliberate noninteractive cleanup.
+
 Each base log rotates to numbered backups such as `assistant.log.1` after
 `logging.max_bytes`. At most `logging.backup_count` backups are retained per
 base file. Small hidden lock files coordinate TUI, scheduled-run, and
@@ -132,6 +147,11 @@ comment errors and atomically saves only valid syntax. Empty values and unknown
 keys are allowed. Neither command overwrites an existing file with defaults or
 writes secret values. After entering secrets yourself, run
 `inventory-agent doctor`; use `--json` for automation.
+
+`inventory-agent edit memory` creates the private user-profile
+`~/.inventory-agent/AGENTS.md` when missing and opens it directly with
+`$EDITOR`, defaulting to `vim`. DeepAgents loads this file as persistent memory
+for future assistant sessions.
 
 `inventory-agent status` reads the configured API address and queries
 an already-running `/health` and `/ready` endpoint without starting services.

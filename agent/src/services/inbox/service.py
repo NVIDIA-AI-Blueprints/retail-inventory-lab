@@ -34,6 +34,10 @@ _LOGGER = logging.getLogger(__name__)
 _MAX_JUDGE_CORRECTION_ATTEMPTS = 3
 
 
+class _MixedDispatchDecisionError(ExperimentActionRejectedError):
+    """Raised before applying a decision that mixes worker roles."""
+
+
 class JudgeInboxService(AssistantService):
     """Judge completed experiment jobs and durably apply their decisions."""
 
@@ -237,6 +241,11 @@ class JudgeInboxService(AssistantService):
                     attempt=item.correction_attempts,
                     action_index=action_index,
                     action=action.model_dump(mode="json"),
+                    decision=(
+                        item.decision.model_dump(mode="json")
+                        if isinstance(error, _MixedDispatchDecisionError)
+                        else None
+                    ),
                     message=str(error) or type(error).__name__,
                     error_type=type(error).__name__,
                 )
@@ -279,13 +288,21 @@ class JudgeInboxService(AssistantService):
         """Evaluate one completion in an isolated, event-specific judge thread."""
         thread_id = f"judge:{item.experiment_id}:{item.event_id}"
         if item.correction is not None:
-            prompt = (
-                "Correct your previous experiment decision. The owning experiment service rejected one action. "
-                "Actions before the rejected index were already applied and must not be repeated. Read the current "
-                "experiment state, then return a replacement decision containing only actions still needed from "
-                "now.\n\n"
-                f"Correction feedback:\n{json.dumps(item.correction.model_dump(mode='json'), sort_keys=True)}"
-            )
+            if item.correction.decision is not None:
+                prompt = (
+                    "Correct your previous experiment decision. The entire decision was rejected before any "
+                    "actions were applied. Read the current experiment state, then return a replacement decision "
+                    "that dispatches at most one subagent role.\n\n"
+                    f"Correction feedback:\n{json.dumps(item.correction.model_dump(mode='json'), sort_keys=True)}"
+                )
+            else:
+                prompt = (
+                    "Correct your previous experiment decision. The owning experiment service rejected one action. "
+                    "Actions before the rejected index were already applied and must not be repeated. Read the "
+                    "current experiment state, then return a replacement decision containing only actions still "
+                    "needed from now.\n\n"
+                    f"Correction feedback:\n{json.dumps(item.correction.model_dump(mode='json'), sort_keys=True)}"
+                )
         elif item.decision_revision > 0:
             prompt = (
                 "The user has indicated this problem should be resolved and resumed this task. Please retry. "
@@ -325,6 +342,18 @@ class JudgeInboxService(AssistantService):
         """Apply journaled judge actions from the first incomplete index."""
         if item.decision is None:
             raise RuntimeError("Judge decision must be persisted before applying actions.")
+
+        # Reject the complete decision before applying anything when it mixes worker roles.
+        has_research_dispatch = any(isinstance(action, DispatchResearchAction) for action in item.decision.actions)
+        has_development_dispatch = any(
+            isinstance(action, DispatchDevelopmentAction) for action in item.decision.actions
+        )
+        if has_research_dispatch and has_development_dispatch:
+            raise _MixedDispatchDecisionError(
+                "A judge decision cannot dispatch both research and development. "
+                "Return a replacement decision that uses only one subagent role."
+            )
+
         for index, action in enumerate(item.decision.actions[item.applied_action_count :], item.applied_action_count):
             action_id = f"judge:{item.event_id}:{item.decision_revision}:{index}"
             launch_metadata: dict[str, object] = {

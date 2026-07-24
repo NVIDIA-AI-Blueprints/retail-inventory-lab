@@ -20,7 +20,7 @@ and shared responsibility model.
 
 ## Policy Discovery
 
-- [Inventory policy development skill](../agent/src/skills/inventory-policy-development/SKILL.md) -
+- [Inventory policy development skill](../agent/src/project_template/.agents/skills/inventory-policy-development/SKILL.md) -
   agent-facing policy design, training, portability, validation, and comparison
   standards.
 

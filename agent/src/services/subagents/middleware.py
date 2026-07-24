@@ -22,6 +22,27 @@ from .service import SubagentService
 _RUNTIME_NOT_PROVIDED = cast(ToolRuntime, None)
 _ACTIVE_ASSISTANT_THREAD_ID: ContextVar[str | None] = ContextVar("active_assistant_thread_id", default=None)
 _ACTIVE_ASSISTANT_WORKSPACE_ROOT: ContextVar[str | None] = ContextVar("active_assistant_workspace_root", default=None)
+_SUBAGENT_SYSTEM_PROMPT_TEMPLATE = """## Subagent Service
+
+Configured subagents:
+{subagent_lines}
+
+Subagent jobs are asynchronous. Once dispatched, return control without waiting or polling
+for completion. When an experiment-linked job completes, the judge evaluates its persisted
+result and selects the next actions; owning services apply those actions.
+Dispatch and continue experiment work through the experiment tools so every run remains
+linked to its experiment.
+
+If experiment work requires user attention, the experiment is blocked and surfaced on the
+dashboard. Work with the user to resolve the cause, then resume the blocked judge item. Never
+call a configured subagent backend directly or bypass this service with a backend client or
+skill.
+
+Use `list_subagent_jobs`, optionally with `alive_only=true`, and `get_subagent_job` only for
+explicit status, result, or recovery work. Do not repeatedly call status tools while a job is
+running. Use `stop_subagent` to cancel active work. Job status is one of PENDING, RUNNING,
+CANCELLED, INTERRUPTED, DONE, or FAIL. The `list_subagent_jobs` output indicates whether each
+job's backend supports thread resumption."""
 
 
 @contextmanager
@@ -97,19 +118,7 @@ def _build_subagent_context(service: SubagentService) -> str:
         f"- {item['name']} ({item['type']}, resumable={str(item['resumable']).lower()}): {item['description']}"
         for item in subagents
     )
-    return f"""Subagent service:
-Configured subagents:
-{subagent_lines}
-
-Subagent jobs are asynchronous. Dispatch and continue experiment work through
-the experiment tools so every run remains linked to its experiment. Never call
-a configured subagent backend directly or bypass this service with a backend
-client or skill. Use
-`list_subagent_jobs` to review jobs, optionally with `alive_only=true`,
-`get_subagent_job` to inspect one job and read its response, and `stop_subagent`
-to cancel active work. Job status is one of PENDING, RUNNING, CANCELLED,
-INTERRUPTED, DONE, or FAIL. The `list_subagent_jobs` output indicates whether
-each job's backend supports resumption."""
+    return _SUBAGENT_SYSTEM_PROMPT_TEMPLATE.format(subagent_lines=subagent_lines)
 
 
 def build_subagent_system_prompt(base_prompt: str, service: SubagentService) -> str:

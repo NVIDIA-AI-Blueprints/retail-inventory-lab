@@ -1,4 +1,4 @@
-"""Tests for the bundled Slurm skill helper scripts."""
+"""Tests for the project-template Slurm skill helper scripts."""
 
 from __future__ import annotations
 
@@ -9,7 +9,14 @@ from pathlib import Path
 
 import pytest
 
-_SKILL_DIR = Path(__file__).parents[1] / "src" / "skills" / "run-slurm-cluster"
+_SKILL_DIR = (
+    Path(__file__).parents[1]
+    / "src"
+    / "project_template"
+    / ".agents"
+    / "skills"
+    / "run-slurm-cluster"
+)
 _SYNC_SCRIPT = _SKILL_DIR / "scripts" / "sync_to_cluster.sh"
 _SUBMIT_SCRIPT = _SKILL_DIR / "scripts" / "submit_slurm_job.sh"
 
@@ -29,7 +36,7 @@ def _fake_path(tmp_path: Path) -> tuple[Path, dict[str, str]]:
 
 @pytest.mark.parametrize("script", [_SYNC_SCRIPT, _SUBMIT_SCRIPT])
 def test_slurm_helper_has_valid_bash_syntax(script: Path) -> None:
-    """Bundled helpers remain valid Bash programs."""
+    """Template helpers remain valid Bash programs."""
     result = subprocess.run(["bash", "-n", str(script)], capture_output=True, check=False, text=True)
 
     assert result.returncode == 0, result.stderr

@@ -8,7 +8,7 @@ from typing import Any, cast
 from langchain.agents.middleware import AgentMiddleware, ModelRequest, ModelResponse
 from langchain.tools import ToolRuntime
 from langchain_core.tools import BaseTool, tool
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, ConfigDict, Field
 
 from ...helpers import append_system_text, file_read_no_fail, tool_response_json
 from ..subagents import (
@@ -19,10 +19,14 @@ from ..subagents import (
     SubagentThreadBusyError,
     assistant_launch_metadata,
 )
+from ..subagents.middleware import (
+    SubagentReadToolsMiddleware,
+    SubagentToolsMiddleware,
+)
 from .models import ExperimentKPIs, ExperimentStatus
 from .service import (
-    ALLOWED_TRANSITIONS,
     EXPERIMENT_ID_METADATA_KEY,
+    ExperimentActionRejectedError,
     ExperimentNotFoundError,
     ExperimentParentRequiredError,
     ExperimentService,
@@ -30,6 +34,53 @@ from .service import (
 )
 
 _RUNTIME_NOT_PROVIDED = cast(ToolRuntime, None)
+_DISPATCH_RECEIPT_TEMPLATE = (
+    "{label} is running asynchronously and linked to the experiment. Return control to the user "
+    "without waiting or polling. The judge will evaluate the completed job, and owning services "
+    "will apply the next action."
+)
+_EXPERIMENT_SYSTEM_PROMPT_TEMPLATE = """## Experiment Management
+
+Use these tools as the only interface for experiment workflow and state:
+- `list_experiments`: list tracked experiments.
+- `get_experiment`: inspect one experiment.
+- `get_experiment_activity`: inspect an experiment and its research and development jobs.
+- `create_experiment`: create the first experiment or a child of an existing experiment,
+  plus its standard artifact paths. After the first experiment, `parent_id` is required.
+- `update_experiment`: update an experiment's name or parent while preserving valid lineage.
+- `pause_experiment`: stop its active subagents and return it to DRAFT.
+- `cancel_experiment`: stop its active subagents and finish it as FAIL.
+- `dispatch_experiment_research`: delegate optional research, or return guidance when research is disabled.
+- `dispatch_experiment_development`: delegate development to a developer subagent.
+- `continue_experiment_job`: continue an INTERRUPTED experiment job only.
+
+Here are all the experiment statuses and what they mean:
+{statuses}
+
+Workflow:
+1. Inspect existing work before creating an experiment. If any experiment exists,
+   choose an existing experiment as the new experiment's parent. Review relevant
+   existing reports in `reports/` and account for them in the new plan.
+2. Collaborate with the user to brainstorm and draft a concise experiment plan
+   covering the hypothesis, constraints, approach, required evidence, evaluation
+   criteria, expected artifacts, and open questions.
+3. Keep the experiment in DRAFT until the user approves advancing it. Approval may
+   be explicit or reasonably implied by the user's request to proceed.
+4. {research_guidance}
+5. When the approved plan is ready, dispatch exactly one initial job: research when
+   evidence is still needed, or development when existing evidence is sufficient.
+   Never dispatch research while development is active, or development while
+   research is active.
+6. After dispatch, return control to the user without waiting, polling, or manually
+   advancing the experiment. Remain available to explain persisted state and answer
+   questions.
+
+Pause or cancel an experiment only when the user asks. Both operations stop all
+active subagent work before changing the experiment state.
+
+The user and manager own planning. The judge evaluates completed jobs and selects
+subsequent actions from the approved plan; owning services apply those actions and
+usher the experiment through the remaining workflow."""
 
 
 class CreateExperimentArgs(BaseModel):
@@ -43,15 +94,10 @@ class CreateExperimentArgs(BaseModel):
     )
 
 
-class SetExperimentStatusArgs(BaseModel):
-    """Arguments for setting an experiment status."""
-
-    experiment_id: str = Field(description="Experiment id.")
-    status: ExperimentStatus = Field(description="New experiment lifecycle status.")
-
-
 class UpdateExperimentArgs(BaseModel):
     """Editable experiment metadata."""
+
+    model_config = ConfigDict(extra="forbid")
 
     experiment_id: str = Field(description="Experiment id.")
     name: str | None = Field(default=None, description="Replacement human-readable experiment name.")
@@ -121,6 +167,24 @@ class ExperimentToolsMiddleware(ExperimentReadToolsMiddleware):
         """Append experiment lifecycle guidance to each model request."""
         system_message = append_system_text(request.system_message, _build_experiment_context(self._service))
         return await handler(request.override(system_message=system_message))
+
+
+def create_experiment_middleware(
+    experiments: ExperimentService,
+    subagents: SubagentService,
+    *,
+    read_only: bool,
+) -> list[AgentMiddleware[Any, Any, Any]]:
+    """Create paired experiment and subagent middleware for an agent role."""
+    if read_only:
+        return [
+            ExperimentReadToolsMiddleware(experiments, subagents),
+            SubagentReadToolsMiddleware(subagents),
+        ]
+    return [
+        ExperimentToolsMiddleware(experiments, subagents),
+        SubagentToolsMiddleware(subagents),
+    ]
 
 
 def _build_experiment_read_tools(
@@ -224,17 +288,26 @@ def _build_experiment_mutation_tools(
             return _update_error_response(exc, experiment_id=experiment_id)
         return tool_response_json(experiment.model_dump(mode="json"))
 
-    @tool("set_experiment_status", args_schema=SetExperimentStatusArgs)
-    async def set_experiment_status(experiment_id: str, status: ExperimentStatus) -> str:
-        """Set an experiment lifecycle status."""
+    @tool("pause_experiment", args_schema=ExperimentIdArgs)
+    async def pause_experiment(experiment_id: str) -> str:
+        """Stop active experiment work and return the experiment to draft."""
         try:
-            experiment = service.set_status(experiment_id, status)
-        except InvalidExperimentTransitionError as exc:
-            return _transition_error_response(exc)
+            experiment = await service.pause(experiment_id)
         except ExperimentNotFoundError as exc:
             return _not_found_response(exc.experiment_id)
         except ValueError as exc:
-            return _status_error_response(exc, experiment_id=experiment_id, status=status)
+            return _lifecycle_action_error_response(exc, experiment_id=experiment_id, action="pause")
+        return tool_response_json(experiment.model_dump(mode="json"))
+
+    @tool("cancel_experiment", args_schema=ExperimentIdArgs)
+    async def cancel_experiment(experiment_id: str) -> str:
+        """Stop active experiment work and finish the experiment as failed."""
+        try:
+            experiment = await service.cancel(experiment_id)
+        except ExperimentNotFoundError as exc:
+            return _not_found_response(exc.experiment_id)
+        except ValueError as exc:
+            return _lifecycle_action_error_response(exc, experiment_id=experiment_id, action="cancel")
         return tool_response_json(experiment.model_dump(mode="json"))
 
     @tool("finalize_experiment", args_schema=FinalizeExperimentArgs)
@@ -276,6 +349,8 @@ def _build_experiment_mutation_tools(
             )
         except InvalidExperimentTransitionError as exc:
             return _dispatch_transition_error_response(exc, stage="research")
+        except ExperimentActionRejectedError as exc:
+            return _dispatch_rejected_response(exc, experiment_id=experiment_id, stage="research")
         except SubagentDisabledError as exc:
             return _disabled_stage_response("research", exc.message)
         except ExperimentNotFoundError as exc:
@@ -301,6 +376,8 @@ def _build_experiment_mutation_tools(
             return _thread_busy_response(exc)
         except InvalidExperimentTransitionError as exc:
             return _dispatch_transition_error_response(exc, stage="development")
+        except ExperimentActionRejectedError as exc:
+            return _dispatch_rejected_response(exc, experiment_id=experiment_id, stage="development")
         except SubagentDisabledError as exc:
             return _disabled_stage_response("development", exc.message)
         except ExperimentNotFoundError as exc:
@@ -325,7 +402,8 @@ def _build_experiment_mutation_tools(
     return [
         create_experiment,
         update_experiment,
-        set_experiment_status,
+        pause_experiment,
+        cancel_experiment,
         finalize_experiment,
         dispatch_experiment_research,
         dispatch_experiment_development,
@@ -336,71 +414,16 @@ def _build_experiment_mutation_tools(
 def _build_experiment_context(service: ExperimentService) -> str:
     """Build manager guidance from the service-owned lifecycle rules."""
     statuses = "\n".join(f"- {status.value}: {status.description}" for status in ExperimentStatus)
-    transitions = "\n".join(_format_transition(source, targets) for source, targets in ALLOWED_TRANSITIONS.items())
     disabled_research = service.disabled_subagent_message("researcher")
     research_guidance = (
         f"Research is disabled: {disabled_research}"
         if disabled_research is not None
-        else (
-            "Research is optional. When needed, dispatch research, save useful results, "
-            "and update the plan before development."
-        )
+        else "Research is optional. Use it when the approved plan still has evidence gaps."
     )
-    research_ownership = (
-        "The manager continues without a researcher when research is disabled."
-        if disabled_research is not None
-        else "Researcher subagents perform research."
+    return _EXPERIMENT_SYSTEM_PROMPT_TEMPLATE.format(
+        statuses=statuses,
+        research_guidance=research_guidance,
     )
-    return f"""Experiment management:
-Use these tools as the only interface for experiment workflow and state:
-- `list_experiments`: list tracked experiments.
-- `get_experiment`: inspect one experiment.
-- `get_experiment_activity`: inspect an experiment and its research and development jobs.
-- `create_experiment`: create the first experiment or a child of an existing experiment,
-  plus its standard artifact paths. After the first experiment, `parent_id` is required.
-- `update_experiment`: update an experiment's name or parent while preserving valid lineage.
-- `set_experiment_status`: move directly to any nonterminal workflow status.
-- `finalize_experiment`: atomically write the final report, promote evaluation KPIs,
-  remove the plan, and apply SUCCESS or FAIL.
-- `dispatch_experiment_research`: delegate optional research, or return guidance when research is disabled.
-- `dispatch_experiment_development`: delegate development to a developer subagent.
-- `continue_experiment_job`: continue an INTERRUPTED experiment job only.
-
-Here are all the experiment statuses and what they mean:
-{statuses}
-
-All experiment lifecycle transitions are currently allowed:
-{transitions}
-
-Workflow:
-1. Inspect existing work before creating an experiment. If any experiment exists,
-   choose an existing experiment as the new experiment's parent.
-2. After creation, write the returned plan path with the goal, constraints,
-   approach, evaluation criteria, expected artifacts, and open questions.
-3. {research_guidance}
-4. Dispatch development when the plan is ready.
-5. Evaluate the evidence after every completed job and apply the appropriate lifecycle status.
-6. During evaluation, select the authoritative job results and verify they use
-   the policy lineage's evaluation context.
-7. Call `finalize_experiment` once with the report, terminal status, and all
-   available KPIs. SUCCESS requires all five KPIs; FAIL may preserve partial or
-   missing evaluation results.
-
-The user and manager own planning. {research_ownership} Developer subagents
-perform development, and the manager owns evaluation and final reporting.
-
-Leave PENDING or RUNNING jobs alone. Inspect DONE results with
-`get_experiment_activity`. Continue only INTERRUPTED jobs. For FAIL or CANCELLED,
-start a new run with the matching dispatch tool; a failed job does not by itself
-make the experiment fail. Write artifacts to the paths returned by
-`create_experiment`."""
-
-
-def _format_transition(source: ExperimentStatus, targets: frozenset[ExperimentStatus]) -> str:
-    """Format one stable lifecycle transition rule for the manager."""
-    ordered_targets = [status.value for status in ExperimentStatus if status in targets]
-    destination = ", ".join(ordered_targets) if ordered_targets else "terminal"
-    return f"- {source.value} -> {destination}"
 
 
 def _dispatch_response(service: ExperimentService, experiment_id: str, job: SubagentJob, label: str) -> str:
@@ -409,7 +432,7 @@ def _dispatch_response(service: ExperimentService, experiment_id: str, job: Suba
         {
             "experiment": service.get(experiment_id).model_dump(mode="json"),
             "job": job.model_dump(mode="json"),
-            "message": f"{label} is running asynchronously and is linked to the experiment. Do not poll.",
+            "message": _DISPATCH_RECEIPT_TEMPLATE.format(label=label),
         }
     )
 
@@ -503,30 +526,15 @@ def _update_error_response(exc: ValueError, *, experiment_id: str) -> str:
     )
 
 
-def _status_error_response(exc: ValueError, *, experiment_id: str, status: ExperimentStatus) -> str:
-    """Return an expected status update validation error."""
+def _lifecycle_action_error_response(exc: ValueError, *, experiment_id: str, action: str) -> str:
+    """Return an expected pause or cancellation validation error."""
     return tool_response_json(
         {
             "updated": False,
             "error": str(exc),
             "experiment_id": experiment_id,
-            "requested_status": status,
-            "suggested_action": "Use finalize_experiment for SUCCESS or FAIL.",
-        }
-    )
-
-
-def _transition_error_response(exc: InvalidExperimentTransitionError) -> str:
-    """Return an expected lifecycle validation error to the manager."""
-    return tool_response_json(
-        {
-            "updated": False,
-            "error": str(exc),
-            "experiment_id": exc.experiment_id,
-            "current_status": exc.current,
-            "requested_status": exc.requested,
-            "allowed_statuses": [status for status in ExperimentStatus if status in ALLOWED_TRANSITIONS[exc.current]],
-            "suggested_action": "Choose an allowed next status or complete the required lifecycle stage first.",
+            "action": action,
+            "suggested_action": f"Inspect the experiment and retry the {action} operation.",
         }
     )
 
@@ -542,6 +550,24 @@ def _dispatch_transition_error_response(exc: InvalidExperimentTransitionError, *
             "current_status": exc.current,
             "requested_status": exc.requested,
             "suggested_action": "Start or resume work only from a nonterminal experiment status.",
+        }
+    )
+
+
+def _dispatch_rejected_response(
+    exc: ExperimentActionRejectedError,
+    *,
+    experiment_id: str,
+    stage: str,
+) -> str:
+    """Return guidance when opposite-role experiment work is already active."""
+    return tool_response_json(
+        {
+            "scheduled": False,
+            "error": str(exc),
+            "experiment_id": experiment_id,
+            "stage": stage,
+            "suggested_action": "Wait for or stop the active opposite-role work before retrying.",
         }
     )
 

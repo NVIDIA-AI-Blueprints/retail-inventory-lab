@@ -11,6 +11,22 @@ from langchain_core.tools import BaseTool, tool
 from ...helpers import append_system_text, tool_response_json
 from .service import JudgeInboxService
 
+_JUDGE_INBOX_SYSTEM_PROMPT = (
+    "## Judge Inbox Recovery\n\n"
+    "A subagent task may be blocked because the judge requests user attention or because "
+    "judge processing encounters an unexpected error. A block may stop experiment progress, "
+    "but it does not necessarily mean the entire experiment is blocked or failed.\n\n"
+    "Blocked work usually requires user intervention. Help identify the needed intervention, "
+    "but do not perform remediation unless the user asks. The manager is responsible for "
+    "coordinating recovery and unblocking the work.\n\n"
+    "The user may describe this as unblocking the experiment, task, subagent, or judging. "
+    "Treat all of those terms as this judge-inbox recovery mechanism without correcting the user.\n\n"
+    "- Use `list_blocked_judge_items` to inspect judge-requested blocks and processing errors.\n"
+    "- After the reported cause is resolved, use `resume_judge_item`.\n"
+    "- Error blocks retain durable progress and retry the interrupted boundary. "
+    "Judge-requested blocks return the completion to the judge for a fresh decision."
+)
+
 
 class JudgeInboxToolsMiddleware(AgentMiddleware):
     """Expose narrow blocked-work controls to the manager agent."""
@@ -24,14 +40,11 @@ class JudgeInboxToolsMiddleware(AgentMiddleware):
         handler: Callable[[ModelRequest[Any]], Awaitable[ModelResponse[Any]]],
     ) -> ModelResponse[Any]:
         """Tell the manager how to recover blocked judge work."""
-        guidance = (
-            "Judge inbox recovery:\n"
-            "- Use `list_blocked_judge_items` to inspect judge-requested blocks and processing errors.\n"
-            "- After the user or manager fixes the reported cause, use `resume_judge_item`.\n"
-            "- Error blocks retain durable progress and retry the interrupted boundary. "
-            "Judge-requested blocks return the completion to the judge for a fresh decision."
+        return await handler(
+            request.override(
+                system_message=append_system_text(request.system_message, _JUDGE_INBOX_SYSTEM_PROMPT),
+            )
         )
-        return await handler(request.override(system_message=append_system_text(request.system_message, guidance)))
 
 
 def _build_judge_inbox_tools(service: JudgeInboxService) -> list[BaseTool]:

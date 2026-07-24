@@ -7,13 +7,15 @@ CLI, VS Code, the Dashboard, and optional
 
 ## Requirements
 
-- macOS, Linux, or a Linux environment such as WSL.
+- macOS, Linux with `bubblewrap`, or Windows with WSL2 and `bubblewrap`.
 - `curl` and access to GitHub.
 - Docker Compose only if you want to enable
   [AIQ](https://build.nvidia.com/nvidia/aiq) research.
 
 The installer provides `uv` when it is not already available. You do not need
 to clone this repository or create a Python environment before installing.
+Inventory Agent uses macOS Seatbelt directly on macOS and bubblewrap on Linux
+and WSL2. Native Windows and WSL1 are not supported.
 
 ## Install From GitHub
 
@@ -57,7 +59,10 @@ The path defaults to `.`. The command requires uv and creates a standalone,
 non-package Python project with a local `.venv`, `pyproject.toml`, and `uv.lock`.
 It installs `inventory-lab` from the canonical remote Git repository without
 installing the generated project, parent workspace members, or local folders.
-Run project Python commands through `uv run`.
+Run project Python commands through `uv run` and keep shared dependencies in
+the generated `pyproject.toml`. New projects include the
+`inventory-policy-development` and `run-slurm-cluster` developer skills under
+`.agents/skills/`.
 
 Without an existing `.git`, the command creates the project folders and VS Code
 configuration, initializes a `main` branch, and stages the generated files. It
@@ -99,10 +104,19 @@ Create or edit its secret file:
 inventory-agent edit secrets
 ```
 
-Both commands create their default file when it does not exist. They use
+Edit persistent user-profile memory and instructions:
+
+```bash
+inventory-agent edit memory
+```
+
+The configuration and secret commands create their default file when it does not exist. They use
 `$EDITOR`, default to `vim`, validate a private temporary draft, and replace the
 active file only after validation succeeds. Enter secret values in the editor,
 never in chat.
+
+The memory command creates `~/.inventory-agent/AGENTS.md` when missing and
+opens it directly with the same editor.
 
 The default files are:
 
@@ -205,7 +219,9 @@ inventory-agent status --json
 | `inventory-agent` | Start interactive terminal chat. |
 | `inventory-agent acp` | Start the ACP server for VS Code, acpx, or another ACP client. |
 | `inventory-agent exec PROMPT` | Run one prompt and exit. |
+| `inventory-agent sandbox` | Open an interactive shell inside the manager's Seatbelt or bubblewrap sandbox. |
 | `inventory-agent edit config` | Create, edit, and validate the active YAML configuration. |
+| `inventory-agent edit memory` | Create or edit persistent user-profile instructions in `AGENTS.md`. |
 | `inventory-agent edit secrets` | Create, edit, and validate the active dotenv file. |
 | `inventory-agent project init [PATH]` | Create a standalone uv project, install Inventory Lab from Git, initialize Git when needed, and commit when identity is configured. |
 | `inventory-agent project status [--json]` | Print a static experiment kanban snapshot. |

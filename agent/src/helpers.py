@@ -31,6 +31,23 @@ def append_system_text(system_message: SystemMessage | None, text: str) -> Syste
     return SystemMessage(content=content)
 
 
+def prepend_system_text(system_message: SystemMessage | None, text: str) -> SystemMessage:
+    """Prepend text to a model request system message."""
+    if system_message is None:
+        return SystemMessage(content=text)
+    if isinstance(system_message.content, str):
+        base_prompt = system_message.content.lstrip()
+        if not base_prompt:
+            return SystemMessage(content=text)
+        content: list[_MessageContent] = [
+            {"type": "text", "text": text},
+            {"type": "text", "text": base_prompt},
+        ]
+        return SystemMessage(content=content)
+    content = [{"type": "text", "text": text}, *system_message.content]
+    return SystemMessage(content=content)
+
+
 def file_read_no_fail(path: Path | None) -> str | None:
     """Return stripped file content when the path exists."""
     if path is None or not path.is_file():

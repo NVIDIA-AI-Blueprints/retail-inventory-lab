@@ -17,10 +17,13 @@ from prompt_toolkit.output.vt100 import Vt100_Output
 from prompt_toolkit.patch_stdout import patch_stdout
 from rich.console import Console
 
+from inventory_agent.config import APIConfig
 from inventory_agent.frontends.tui import (
     _capture_process_stderr,
+    _dashboard_url,
     _print_session_text,
     _prompt_turn,
+    _startup_panel,
     _tool_call_label,
     _TuiClient,
 )
@@ -43,6 +46,37 @@ class _FakeConnection:
         """Record cancellation and release the fake prompt."""
         self.cancelled_sessions.append(session_id)
         self.prompt_released.set()
+
+
+def test_new_thread_panel_welcomes_user_and_links_dashboard() -> None:
+    """New TUI threads show the Dashboard before the first user prompt."""
+    output = io.StringIO()
+    console = Console(file=output, width=100)
+
+    console.print(_startup_panel(is_new_thread=True, api_config=APIConfig(host="0.0.0.0", port=8080)))
+
+    rendered = output.getvalue()
+    assert "Welcome to Inventory Agent." in rendered
+    assert "Dashboard" in rendered
+    assert "http://127.0.0.1:8080/" in rendered
+
+
+def test_resumed_thread_panel_omits_welcome() -> None:
+    """Loaded TUI threads retain the compact session guidance."""
+    output = io.StringIO()
+    console = Console(file=output, width=80)
+
+    console.print(_startup_panel(is_new_thread=False, api_config=APIConfig()))
+
+    rendered = output.getvalue()
+    assert "Type /exit or /quit to leave." in rendered
+    assert "Welcome to Inventory Agent." not in rendered
+    assert "Dashboard:" not in rendered
+
+
+def test_dashboard_url_brackets_ipv6_hosts() -> None:
+    """Dashboard links are browser-safe for IPv6 API addresses."""
+    assert _dashboard_url(APIConfig(host="::1", port=8080)) == "http://[::1]:8080/"
 
 
 def test_capture_process_stderr_keeps_recent_diagnostics() -> None:

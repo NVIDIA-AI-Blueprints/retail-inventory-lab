@@ -4,22 +4,54 @@ from __future__ import annotations
 
 from collections.abc import Awaitable, Callable
 from datetime import datetime
+from pathlib import Path
 from typing import Any
 
-from langchain.agents.middleware import AgentMiddleware, ModelRequest, ModelResponse
+from langchain.agents.middleware import (
+    AgentMiddleware,
+    ModelRequest,
+    ModelResponse,
+    ModelRetryMiddleware,
+    ToolCallLimitMiddleware,
+)
 from langchain_core.messages import AIMessage
 from langchain_core.tools import BaseTool
 
-from ..helpers import append_system_text
+from ..config import AgentConfig, ModelConfig
+from ..helpers import prepend_system_text
 
+_RUNTIME_CONTEXT_SYSTEM_PROMPT_TEMPLATE = """Current date and time: {current}.
+Current workspace root: {workspace_root}"""
 EMPTY_MODEL_RESULT = "[model returned empty result]"
 _JUDGE_PROHIBITED_TOOLS = frozenset({"execute", "task"})
 
 
-class DateTimeMiddleware(AgentMiddleware):
-    """Add the current local date and time to every model invocation."""
+def create_core_middleware(
+    workspace_root: Path,
+    model_config: ModelConfig,
+    agent_config: AgentConfig,
+) -> list[AgentMiddleware[Any, Any, Any]]:
+    """Create middleware shared by every manager graph."""
+    return [
+        DateTimeMiddleware(workspace_root),
+        EmptyModelResponseRetryMiddleware(max_retries=model_config.empty_response_retries),
+        ModelRetryMiddleware(
+            max_retries=agent_config.model_retry.max_retries,
+            on_failure=agent_config.model_retry.on_failure,
+            backoff_factor=agent_config.model_retry.backoff_factor,
+            initial_delay=agent_config.model_retry.initial_delay,
+            max_delay=agent_config.model_retry.max_delay,
+            jitter=agent_config.model_retry.jitter,
+        ),
+        ToolCallLimitMiddleware(run_limit=agent_config.tool_call_limit),
+    ]
 
-    def __init__(self, clock: Callable[[], datetime] | None = None) -> None:
+
+class DateTimeMiddleware(AgentMiddleware):
+    """Add the current local date, time, and workspace root to every model invocation."""
+
+    def __init__(self, workspace_root: Path, clock: Callable[[], datetime] | None = None) -> None:
+        self._workspace_root = workspace_root.expanduser().resolve()
         self._clock = clock or _local_now
 
     def wrap_model_call(
@@ -27,8 +59,8 @@ class DateTimeMiddleware(AgentMiddleware):
         request: ModelRequest[Any],
         handler: Callable[[ModelRequest[Any]], ModelResponse[Any]],
     ) -> ModelResponse[Any]:
-        """Append fresh date-time context to a synchronous model request."""
-        system_message = append_system_text(request.system_message, self._context())
+        """Prepend fresh date-time context to a synchronous model request."""
+        system_message = prepend_system_text(request.system_message, self._context())
         return handler(request.override(system_message=system_message))
 
     async def awrap_model_call(
@@ -36,15 +68,18 @@ class DateTimeMiddleware(AgentMiddleware):
         request: ModelRequest[Any],
         handler: Callable[[ModelRequest[Any]], Awaitable[ModelResponse[Any]]],
     ) -> ModelResponse[Any]:
-        """Append fresh date-time context to an asynchronous model request."""
-        system_message = append_system_text(request.system_message, self._context())
+        """Prepend fresh date-time context to an asynchronous model request."""
+        system_message = prepend_system_text(request.system_message, self._context())
         return await handler(request.override(system_message=system_message))
 
     def _context(self) -> str:
         current = self._clock()
         if current.utcoffset() is None:
             raise ValueError("clock must return a timezone-aware datetime")
-        return f"Current date and time: {current.isoformat(timespec='seconds')}."
+        return _RUNTIME_CONTEXT_SYSTEM_PROMPT_TEMPLATE.format(
+            current=current.isoformat(timespec="seconds"),
+            workspace_root=self._workspace_root,
+        )
 
 
 class EmptyModelResponseRetryMiddleware(AgentMiddleware):
@@ -102,6 +137,7 @@ class JudgeToolBoundaryMiddleware(AgentMiddleware[Any, Any, Any]):
         response = await handler(request.override(tools=_judge_visible_tools(request)))
         _enforce_judge_tool_boundary(response)
         return response
+
 
 def _is_empty_model_response(response: ModelResponse[Any]) -> bool:
     """Return whether a response contains no usable assistant result."""

@@ -11,7 +11,7 @@ from .checkpointer import (
 )
 from .judge import JudgeDecision, JudgeGraph, build_judge_graph
 from .model import build_chat_model
-from .prompts import SYSTEM_PROMPT, subagent_finished_prompt
+from .prompts import SYSTEM_PROMPT
 
 __all__ = [
     "SYSTEM_PROMPT",
@@ -27,5 +27,4 @@ __all__ = [
     "checkpoint_messages",
     "checkpoint_sessions",
     "delete_checkpoint_session",
-    "subagent_finished_prompt",
 ]

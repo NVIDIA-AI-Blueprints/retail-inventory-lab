@@ -83,14 +83,15 @@ def _registry(path: Path) -> Registry[SubagentJob]:
 def test_build_subagent_system_prompt_lists_configured_subagents(tmp_path: Path) -> None:
     """Subagent prompt context lists configured subagents and usage guidance."""
     prompt = build_subagent_system_prompt("Base prompt.", _service(tmp_path))
+    normalized_prompt = " ".join(prompt.split())
 
-    assert "Base prompt." in prompt
-    assert "- developer (acp, resumable=true): Developer agent" in prompt
-    assert "Subagent jobs are asynchronous" in prompt
-    assert "Dispatch and continue experiment work through" in prompt
-    assert "the experiment tools" in prompt
-    assert "Never call" in prompt
-    assert "backend directly" in prompt
+    assert "Base prompt." in normalized_prompt
+    assert "- developer (acp, resumable=true): Developer agent" in normalized_prompt
+    assert "Subagent jobs are asynchronous" in normalized_prompt
+    assert "Dispatch and continue experiment work through" in normalized_prompt
+    assert "the experiment tools" in normalized_prompt
+    assert "Never call" in normalized_prompt
+    assert "backend directly" in normalized_prompt
 
 
 def test_subagent_middleware_exposes_tools(tmp_path: Path) -> None:
@@ -132,8 +133,12 @@ def test_subagent_middleware_appends_system_context(tmp_path: Path) -> None:
             block["text"] for block in captured["system_message"].content_blocks if block.get("type") == "text"
         ]
         assert text_blocks[0] == "Base prompt."
-        assert "Subagent service:" in text_blocks[1]
-        assert "- developer (acp, resumable=true): Developer agent" in text_blocks[1]
+        context = " ".join(text_blocks[1].split())
+        assert "## Subagent Service" in context
+        assert "- developer (acp, resumable=true): Developer agent" in context
+        assert "the judge evaluates its persisted result" in context
+        assert "the experiment is blocked" in context
+        assert "Do not repeatedly call status tools" in context
 
     asyncio.run(run_middleware())
 

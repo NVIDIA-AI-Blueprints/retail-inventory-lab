@@ -123,10 +123,50 @@ SSE. Its health endpoint reports process availability; readiness becomes
 successful after its dependent services start and Uvicorn accepts requests.
 
 The assistant agent loop is the manager logic of the system. It is implemented
-with DeepAgents and includes the memory, skills, and tools needed to orchestrate
-work and manage the experiment workflow. It interacts directly with the user,
-acts on the user's behalf when coordinating subagents, writes experiment plans,
-and writes final experiment reports during interactive turns.
+with DeepAgents and includes the memory, skills, and tools needed to help the
+user plan experiments, start the single appropriate initial worker, explain
+persisted state, and coordinate recovery. After that initial dispatch, the
+manager returns control to the user while the judge and experiment pipeline
+advance the experiment.
+
+Manager shell commands run through a platform sandbox: bubblewrap on Linux and
+WSL2, and Seatbelt through `/usr/bin/sandbox-exec` on macOS. Both backends keep
+the repository, running uv environment, and reviewed tool paths unchanged
+inside the sandbox. Reads are limited to reviewed runtime, profile, skill, and
+configured roots; writes are limited to the repository, isolated sandbox
+scratch, and configured read/write mounts. Native Windows and WSL1 are
+rejected.
+
+### Experiment Workflow
+
+```mermaid
+flowchart LR
+    manager --> gate{Research needed?}
+    gate -- Yes --> researcher
+    gate -- No --> developer
+
+    subgraph workflow_automation[Workflow automation]
+        researcher
+        developer
+        judge
+        pipeline[Experiment pipeline]
+
+        researcher --> judge
+        developer --> judge
+        judge -- Select next action --> pipeline
+
+        pipeline -- More research --> researcher
+        pipeline -- More development --> developer
+    end
+
+    pipeline -- Complete --> pass & fail
+    pipeline -- Intervention needed --> blocked
+    blocked -. Manager coordinates recovery .-> judge
+```
+
+The manager chooses only the initial worker. Each completed worker job returns
+to the judge, which selects the next action. The experiment pipeline applies
+that action until the experiment completes or requires user intervention.
 
 Experiment and subagent middleware expose read tools directly from their
 owning services. The manager also receives mutation tools; the judge receives
@@ -159,10 +199,12 @@ project-scoped workflows under `.agents/skills/` and concise project rules to
 the repository-root `AGENTS.md`. Lessons that apply outside the project go under
 `~/.inventory-agent/skills/` or
 `~/.inventory-agent/AGENTS.md`. These writable locations are loaded by
-the harness; bundled skills under `agent/src/skills/` are application source and
-must not be modified at runtime. This follows the same broad pattern used by
-Hermes Agent: persistent skills are treated as durable agent knowledge that can
-be created, refined, and reused across future tasks. See the
+the harness. Manager-facing bundled skills under `agent/src/skills/` are
+application source and must not be modified at runtime. Developer skills are
+packaged under `agent/src/project_template/.agents/skills/` and copied into each
+new project's writable `.agents/skills/` directory. This follows the same broad
+pattern used by Hermes Agent: persistent skills are treated as durable agent
+knowledge that can be created, refined, and reused across future tasks. See the
 [Hermes Agent Self-Evolution](https://github.com/NousResearch/hermes-agent-self-evolution)
 project and the
 [Hermes skills documentation](https://hermes-agent.nousresearch.com/docs/user-guide/features/skills)

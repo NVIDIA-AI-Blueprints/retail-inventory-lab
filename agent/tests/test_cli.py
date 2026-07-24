@@ -7,13 +7,14 @@ import os
 import subprocess
 import sys
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 from click.testing import CliRunner
 
 from inventory_agent import config
 from inventory_agent.agent.checkpointer import CheckpointSession
-from inventory_agent.cli import context, doctor, editors, session, status
+from inventory_agent.cli import context, doctor, editors, sandbox, session, status
 from inventory_agent.cli import runtime as cli
 from inventory_agent.cli.doctor import DoctorReport, OperatorCheck
 from inventory_agent.cli.status import EndpointStatus, StatusReport
@@ -291,6 +292,44 @@ def test_exec_command_reads_stdin_and_rejects_empty_input(fake_application: _Fak
     assert fake_application.exec_calls == [("hello from stdin", None)]
     assert empty.exit_code != 0
     assert "Provide a prompt" in empty.output
+
+
+def test_sandbox_command_opens_manager_shell(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Sandbox builds the manager backend without bootstrapping services."""
+    shell_calls = 0
+    sandbox_config = object()
+
+    class FakeShellBackend:
+        def open_shell(self) -> int:
+            nonlocal shell_calls
+            shell_calls += 1
+            return 0
+
+    shell_backend = FakeShellBackend()
+    captured: dict[str, object] = {}
+
+    def fake_build_manager_backend(root_dir: Path, supplied_config: object) -> object:
+        captured["root_dir"] = root_dir
+        captured["sandbox_config"] = supplied_config
+        return SimpleNamespace(default=shell_backend)
+
+    monkeypatch.setattr(sandbox, "SandboxedShellBackend", FakeShellBackend)
+    monkeypatch.setattr(sandbox, "build_manager_backend", fake_build_manager_backend)
+    monkeypatch.setattr(
+        context.CliContext,
+        "prepare_runtime",
+        lambda _self, _ctx: SimpleNamespace(agent=SimpleNamespace(sandbox=sandbox_config)),
+    )
+    monkeypatch.setattr(context.CliContext, "application", lambda _self, _ctx: pytest.fail("application bootstrapped"))
+
+    result = CliRunner().invoke(cli.main, ["sandbox"])
+
+    assert result.exit_code == 0, result.output
+    assert shell_calls == 1
+    assert captured == {
+        "root_dir": config.REPO_ROOT,
+        "sandbox_config": sandbox_config,
+    }
 
 
 def test_session_open_accepts_positional_thread_id(monkeypatch: pytest.MonkeyPatch) -> None:

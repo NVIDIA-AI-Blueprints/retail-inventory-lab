@@ -40,6 +40,7 @@ from rich.console import Console
 from rich.live import Live
 from rich.markdown import Markdown
 from rich.panel import Panel
+from rich.text import Text
 
 from .. import config, package_version
 
@@ -203,7 +204,6 @@ async def run_chat(thread_id: str | None = None) -> None:
     env[config.IGNORE_SIGINT_ENV_VAR] = "1"
     acp_args = ["-m", "inventory_agent.cli", "acp"]
 
-    console.print(Panel("Type /exit or /quit to leave.", title="Inventory Agent"))
     async with spawn_agent_process(
         client,
         sys.executable,
@@ -229,6 +229,7 @@ async def run_chat(thread_id: str | None = None) -> None:
             else:
                 await conn.load_session(cwd=cwd, session_id=thread_id)
                 session_id = thread_id
+            console.print(_startup_panel(is_new_thread=thread_id is None, api_config=config.get_config().api))
             with patch_stdout(raw=True):
                 while True:
                     try:
@@ -263,6 +264,28 @@ async def run_chat(thread_id: str | None = None) -> None:
                 stderr_task.cancel()
                 with suppress(asyncio.CancelledError):
                     await stderr_task
+
+
+def _startup_panel(*, is_new_thread: bool, api_config: config.APIConfig) -> Panel:
+    """Return the new-thread welcome or compact resumed-thread guidance."""
+    if not is_new_thread:
+        return Panel("Type /exit or /quit to leave.", title="Inventory Agent")
+
+    dashboard_url = _dashboard_url(api_config)
+    message = Text("Welcome to Inventory Agent.\n\n")
+    message.append("Plan and run Inventory Lab experiments here, and monitor active work in the Dashboard.\n\n")
+    message.append("Dashboard: ")
+    message.append(dashboard_url, style=f"link {dashboard_url}")
+    message.append("\n\nType /exit or /quit to leave.")
+    return Panel(message, title="Inventory Agent")
+
+
+def _dashboard_url(api_config: config.APIConfig) -> str:
+    """Return a browser-reachable Dashboard URL from the API bind address."""
+    browser_host = "127.0.0.1" if api_config.host in {"0.0.0.0", "::", "[::]"} else api_config.host
+    if ":" in browser_host and not browser_host.startswith("["):
+        browser_host = f"[{browser_host}]"
+    return f"http://{browser_host}:{api_config.port}/"
 
 
 async def _capture_process_stderr(stream: asyncio.StreamReader, chunks: list[str]) -> None:

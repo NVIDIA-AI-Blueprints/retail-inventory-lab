@@ -8,7 +8,15 @@ from pathlib import Path
 from typing import cast
 
 from eventbus_test_utils import wait_for_callbacks
-from inventory_agent.agent.judge import BlockAction, FinalizeAction, JudgeDecision, SetStatusAction
+from inventory_agent.agent.judge import (
+    BlockAction,
+    DispatchDevelopmentAction,
+    DispatchResearchAction,
+    FinalizeAction,
+    JudgeDecision,
+    SetStatusAction,
+    UpdatePlanAction,
+)
 from inventory_agent.services.eventbus import EventBus
 from inventory_agent.services.experiments import ExperimentActionRejectedError
 from inventory_agent.services.experiments.models import ExperimentKPIs, ExperimentStatus
@@ -424,6 +432,72 @@ def test_judge_inbox_requeues_rejected_decision_for_correction(tmp_path: Path) -
         assert graph.thread_ids == ["judge:experiment-1:run-1", "judge:experiment-1:run-1"]
         assert "Successful experiments require all evaluation KPIs" in graph.prompts[1]
         assert experiments.finalizations == [ExperimentStatus.FAIL]
+        await service.close()
+
+    asyncio.run(scenario())
+
+
+def test_judge_inbox_rejects_mixed_dispatch_decision_before_applying_actions(tmp_path: Path) -> None:
+    """A mixed-role decision returns intact to the judge without partial effects."""
+
+    async def scenario() -> None:
+        invalid = JudgeDecision(
+            completion_run_id="run-1",
+            experiment_id="experiment-1",
+            rationale="Research and development should proceed together.",
+            actions=[
+                UpdatePlanAction(action="update_plan", markdown="# Revised plan"),
+                DispatchResearchAction(action="dispatch_research", prompt="Research the policy."),
+                DispatchDevelopmentAction(action="dispatch_development", prompt="Develop the policy."),
+            ],
+        )
+        corrected = _decision("run-1", "experiment-1")
+
+        class CorrectingGraph(_FakeJudgeGraph):
+            def __init__(self) -> None:
+                super().__init__()
+                self.prompts: list[str] = []
+
+            async def ainvoke(self, inputs: object, config: dict[str, object]) -> dict[str, object]:
+                messages = cast(dict[str, list[dict[str, str]]], inputs)["messages"]
+                self.prompts.append(messages[0]["content"])
+                configurable = cast(dict[str, str], config["configurable"])
+                self.thread_ids.append(configurable["thread_id"])
+                decision = invalid if len(self.thread_ids) == 1 else corrected
+                return {"structured_response": decision.model_dump()}
+
+        class RecordingExperiments(_FakeExperiments):
+            def __init__(self) -> None:
+                super().__init__()
+                self.plan_updates: list[str] = []
+
+            def update_plan(self, experiment_id: str, markdown: str) -> None:
+                del experiment_id
+                self.plan_updates.append(markdown)
+
+        graph = CorrectingGraph()
+        experiments = RecordingExperiments()
+        service = JudgeInboxService.from_config(
+            graph=graph,  # type: ignore[arg-type]
+            experiments=experiments,  # type: ignore[arg-type]
+            event_bus=EventBus(),
+            max_concurrent=1,
+            registry_path=tmp_path / "inbox",
+        )
+
+        await service.handle_events(_job_end("run-1"))
+        await _wait_for_inbox(service)
+
+        item = service.get("run-1")
+        assert item is not None
+        assert item.consumed_at is not None
+        assert item.correction_attempts == 1
+        assert item.decision == corrected
+        assert experiments.plan_updates == []
+        assert experiments.statuses == [("experiment-1", ExperimentStatus.DEVELOP)]
+        assert "before any actions were applied" in graph.prompts[1]
+        assert '"dispatch_research"' in graph.prompts[1]
+        assert '"dispatch_development"' in graph.prompts[1]
         await service.close()
 
     asyncio.run(scenario())

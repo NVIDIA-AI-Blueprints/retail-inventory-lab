@@ -31,7 +31,7 @@ from inventory_agent.services.experiments.service import (
     JUDGE_ACTION_ID_METADATA_KEY,
 )
 from inventory_agent.services.registry import Registry
-from inventory_agent.services.subagents import SubagentJob
+from inventory_agent.services.subagents import SubagentJob, SubagentJobStatus
 
 
 def test_experiment_stop_event_topic() -> None:
@@ -51,6 +51,7 @@ class _FakeSubagents:
     def __init__(self) -> None:
         self.jobs: dict[str, SubagentJob] = {}
         self.dispatches: list[dict[str, object]] = []
+        self.stopped_threads: list[tuple[str, str]] = []
 
     async def dispatch(
         self,
@@ -92,6 +93,12 @@ class _FakeSubagents:
     ) -> list[SubagentJob]:
         """Return fake jobs matching launch metadata."""
         jobs = list(self.jobs.values())
+        if alive_only:
+            jobs = [
+                job
+                for job in jobs
+                if job.status in {SubagentJobStatus.PENDING, SubagentJobStatus.RUNNING}
+            ]
         if launch_metadata is None:
             return jobs
         return [
@@ -108,6 +115,23 @@ class _FakeSubagents:
             launch_metadata=original.launch_metadata,
             parent_run_id=run_id,
         )
+
+    async def stop_thread(
+        self,
+        subagent_name: str,
+        thread_id: str,
+        *,
+        launch_metadata: dict[str, object] | None = None,
+    ) -> None:
+        """Cancel active fake jobs on one subagent thread."""
+        self.stopped_threads.append((subagent_name, thread_id))
+        for job in self.jobs.values():
+            if (
+                job.subagent == subagent_name
+                and job.thread_id == thread_id
+                and job.status in {SubagentJobStatus.PENDING, SubagentJobStatus.RUNNING}
+            ):
+                job.status = SubagentJobStatus.CANCELLED
 
 
 def _service(
@@ -209,6 +233,48 @@ def test_setting_current_status_is_idempotent(tmp_path: Path) -> None:
     unchanged = service.set_status(experiment.id, ExperimentStatus.DRAFT)
 
     assert unchanged == experiment
+
+
+def test_pause_stops_active_jobs_and_returns_experiment_to_draft(tmp_path: Path) -> None:
+    """Pausing cancels every active linked thread before changing status."""
+
+    async def run_test() -> None:
+        subagents = _FakeSubagents()
+        service = _service(tmp_path, subagents=subagents)
+        experiment = service.create(name="Policy search", slug="policy-search")
+        first = await service.dispatch_researcher(experiment.id, "Research the policy.")
+        second = await service.dispatch_researcher(experiment.id, "Research another question.")
+
+        paused = await service.pause(experiment.id)
+
+        assert paused.status is ExperimentStatus.DRAFT
+        assert subagents.stopped_threads == [("researcher", first.thread_id)]
+        assert first.status is SubagentJobStatus.CANCELLED
+        assert second.status is SubagentJobStatus.CANCELLED
+        assert paused.plan_md_path is not None
+
+    asyncio.run(run_test())
+
+
+def test_cancel_stops_active_jobs_and_finishes_experiment_as_failed(tmp_path: Path) -> None:
+    """Cancellation stops linked work and records a terminal failure report."""
+
+    async def run_test() -> None:
+        subagents = _FakeSubagents()
+        service = _service(tmp_path, subagents=subagents)
+        experiment = service.create(name="Policy search", slug="policy-search")
+        job = await service.dispatch_developer(experiment.id, "Develop the policy.")
+
+        cancelled = await service.cancel(experiment.id)
+
+        assert cancelled.status is ExperimentStatus.FAIL
+        assert subagents.stopped_threads == [("developer", job.thread_id)]
+        assert job.status is SubagentJobStatus.CANCELLED
+        assert cancelled.plan_md_path is None
+        assert cancelled.report_md_path is not None
+        assert "cancelled by the user" in cancelled.report_md_path.read_text(encoding="utf-8")
+
+    asyncio.run(run_test())
 
 
 def test_child_experiment_requires_existing_parent(tmp_path: Path) -> None:
@@ -372,6 +438,7 @@ def test_experiment_dispatch_links_jobs_and_resolves_activity(tmp_path: Path) ->
             "Research inventory policies.",
             launch_metadata={"assistant_thread_id": "manager-thread"},
         )
+        research.status = SubagentJobStatus.DONE
         development = await service.dispatch_developer(
             experiment.id,
             "Implement the selected policy.",
@@ -396,6 +463,64 @@ def test_experiment_dispatch_links_jobs_and_resolves_activity(tmp_path: Path) ->
         }
         assert development.launch_metadata[EXPERIMENT_ID_METADATA_KEY] == experiment.id
         assert development.launch_metadata[EXPERIMENT_JOB_ROLE_METADATA_KEY] == "developer"
+
+    asyncio.run(run_test())
+
+
+def test_experiment_dispatch_rejects_active_opposite_role(tmp_path: Path) -> None:
+    """An experiment cannot run research and development at the same time."""
+
+    async def run_test() -> None:
+        subagents = _FakeSubagents()
+        service = _service(tmp_path, subagents=subagents)
+        experiment = service.create(name="Policy search", slug="policy-search")
+        research = await service.dispatch_researcher(experiment.id, "Research inventory policies.")
+
+        with pytest.raises(ExperimentActionRejectedError, match="researcher work is active"):
+            await service.dispatch_developer(experiment.id, "Implement the selected policy.")
+
+        assert list(subagents.jobs.values()) == [research]
+        assert service.get(experiment.id).status is ExperimentStatus.RESEARCH
+
+    asyncio.run(run_test())
+
+
+def test_concurrent_cross_role_dispatch_schedules_only_one_job(tmp_path: Path) -> None:
+    """The per-experiment lock makes the opposite-role check atomic."""
+
+    async def run_test() -> None:
+        class YieldingSubagents(_FakeSubagents):
+            async def dispatch(
+                self,
+                subagent_name: str,
+                task: str,
+                *,
+                thread_id: str | None = None,
+                launch_metadata: dict[str, object] | None = None,
+                parent_run_id: str | None = None,
+            ) -> SubagentJob:
+                await asyncio.sleep(0)
+                return await super().dispatch(
+                    subagent_name,
+                    task,
+                    thread_id=thread_id,
+                    launch_metadata=launch_metadata,
+                    parent_run_id=parent_run_id,
+                )
+
+        subagents = YieldingSubagents()
+        service = _service(tmp_path, subagents=subagents)
+        experiment = service.create(name="Policy search", slug="policy-search")
+
+        results = await asyncio.gather(
+            service.dispatch_researcher(experiment.id, "Research the policy."),
+            service.dispatch_developer(experiment.id, "Develop the policy."),
+            return_exceptions=True,
+        )
+
+        assert sum(isinstance(result, SubagentJob) for result in results) == 1
+        assert sum(isinstance(result, ExperimentActionRejectedError) for result in results) == 1
+        assert len(subagents.jobs) == 1
 
     asyncio.run(run_test())
 
