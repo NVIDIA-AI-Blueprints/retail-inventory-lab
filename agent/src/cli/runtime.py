@@ -36,7 +36,7 @@ def main(ctx: click.Context) -> None:
 def acp_command(ctx: click.Context) -> None:
     """Run the ACP server."""
     state = runtime_context(ctx)
-    state.run(state.application(ctx).serve())
+    state.run(state.application(ctx).serve_assistant())
 
 
 @main.command("exec")

@@ -16,7 +16,7 @@ from langchain.agents.middleware import (
 from langchain_core.language_models.fake_chat_models import FakeChatModel
 from langchain_core.messages import AIMessage, SystemMessage
 
-from inventory_agent.agent import agent
+from inventory_agent.agent import manager
 from inventory_agent.agent.disk_access_rules import DiskAccessRules
 from inventory_agent.agent.middleware import DateTimeMiddleware, EmptyModelResponseRetryMiddleware
 from inventory_agent.config import APIConfig, ModelConfig, SandboxConfig
@@ -29,7 +29,7 @@ from inventory_agent.services.subagents.middleware import SubagentToolsMiddlewar
 
 def test_build_chat_model_uses_configured_temperature() -> None:
     """The chat model receives its configured sampling temperature."""
-    model = agent.build_chat_model(
+    model = manager.build_chat_model(
         ModelConfig(
             url="http://localhost:11434/v1",
             name="test-model",
@@ -59,23 +59,23 @@ def test_build_agent_graph_wires_deep_agent(monkeypatch: pytest.MonkeyPatch) -> 
         captured_backend["sandbox_config"] = sandbox_config
         return backend
 
-    monkeypatch.setattr(agent, "_build_model", lambda: model)
-    monkeypatch.setattr(agent, "build_manager_backend", fake_build_backend)
-    monkeypatch.setattr(agent, "create_deep_agent", fake_create_deep_agent)
+    monkeypatch.setattr(manager, "_build_model", lambda: model)
+    monkeypatch.setattr(manager, "build_manager_backend", fake_build_backend)
+    monkeypatch.setattr(manager, "create_deep_agent", fake_create_deep_agent)
     monkeypatch.setattr(
-        agent,
+        manager,
         "register_harness_profile",
         lambda key, profile: registered_profiles.append((key, profile)),
     )
 
-    result = agent.build_agent_graph(checkpointer, cwd="/")
+    result = manager.build_agent_graph(checkpointer, cwd="/")
 
     assert result is graph
     assert registered_profiles[0][0] == "openai"
     profile = registered_profiles[0][1]
-    assert isinstance(profile, agent.HarnessProfile)
+    assert isinstance(profile, manager.HarnessProfile)
     assert profile.excluded_middleware == frozenset({"TodoListMiddleware"})
-    assert profile.general_purpose_subagent == agent.GeneralPurposeSubagentProfile(enabled=False)
+    assert profile.general_purpose_subagent == manager.GeneralPurposeSubagentProfile(enabled=False)
     assert captured["model"] is model
     assert captured["backend"] is backend
     assert captured["checkpointer"] is checkpointer
@@ -84,7 +84,7 @@ def test_build_agent_graph_wires_deep_agent(monkeypatch: pytest.MonkeyPatch) -> 
     assert isinstance(captured["middleware"][0], DateTimeMiddleware)
     empty_response_middleware = captured["middleware"][1]
     assert isinstance(empty_response_middleware, EmptyModelResponseRetryMiddleware)
-    runtime_config = agent.config.get_config()
+    runtime_config = manager.config.get_config()
     assert empty_response_middleware.max_retries == runtime_config.model.empty_response_retries
     model_retry_middleware = captured["middleware"][2]
     assert isinstance(model_retry_middleware, ModelRetryMiddleware)
@@ -175,12 +175,12 @@ def test_build_agent_graph_wires_deep_agent(monkeypatch: pytest.MonkeyPatch) -> 
     assert captured["system_prompt"].rstrip().endswith(
         "- `.agents/skills/`: reusable project-specific skills and workflows."
     )
-    assert captured_backend["root_dir"] == agent.REPO_ROOT
+    assert captured_backend["root_dir"] == manager.REPO_ROOT
     assert captured["skills"] == [
-        str(agent.BUNDLED_SKILLS),
-        str(agent.SKILLS),
+        str(manager.BUNDLED_SKILLS),
+        str(manager.SKILLS),
     ]
-    assert captured["system_prompt"] == agent.SYSTEM_PROMPT
+    assert captured["system_prompt"] == manager.SYSTEM_PROMPT
 
 
 def test_build_agent_graph_uses_configured_repo_without_adding_requested_cwd_to_prompt(
@@ -202,15 +202,15 @@ def test_build_agent_graph_uses_configured_repo_without_adding_requested_cwd_to_
         captured_backend["sandbox_config"] = sandbox_config
         return backend
 
-    monkeypatch.setattr(agent, "_build_model", lambda: model)
-    monkeypatch.setattr(agent, "build_manager_backend", fake_build_backend)
-    monkeypatch.setattr(agent, "REPO_ROOT", repo_root)
-    monkeypatch.setattr(agent, "create_deep_agent", lambda **kwargs: captured.update(kwargs) or graph)
+    monkeypatch.setattr(manager, "_build_model", lambda: model)
+    monkeypatch.setattr(manager, "build_manager_backend", fake_build_backend)
+    monkeypatch.setattr(manager, "REPO_ROOT", repo_root)
+    monkeypatch.setattr(manager, "create_deep_agent", lambda **kwargs: captured.update(kwargs) or graph)
 
-    assert agent.build_agent_graph(checkpointer, cwd=requested_cwd) is graph
+    assert manager.build_agent_graph(checkpointer, cwd=requested_cwd) is graph
     assert captured_backend["root_dir"] == repo_root
-    assert captured["system_prompt"] == agent.SYSTEM_PROMPT
-    assert captured["skills"] == [str(agent.BUNDLED_SKILLS), str(agent.SKILLS)]
+    assert captured["system_prompt"] == manager.SYSTEM_PROMPT
+    assert captured["skills"] == [str(manager.BUNDLED_SKILLS), str(manager.SKILLS)]
 
 
 def test_build_agent_graph_includes_existing_workspace_skills(
@@ -222,14 +222,14 @@ def test_build_agent_graph_includes_existing_workspace_skills(
     workspace_skills.mkdir(parents=True)
     captured: dict[str, object] = {}
 
-    monkeypatch.setattr(agent, "REPO_ROOT", tmp_path)
-    monkeypatch.setattr(agent, "_build_model", FakeChatModel)
-    monkeypatch.setattr(agent, "build_manager_backend", lambda *_: object())
-    monkeypatch.setattr(agent, "create_deep_agent", lambda **kwargs: captured.update(kwargs) or object())
+    monkeypatch.setattr(manager, "REPO_ROOT", tmp_path)
+    monkeypatch.setattr(manager, "_build_model", FakeChatModel)
+    monkeypatch.setattr(manager, "build_manager_backend", lambda *_: object())
+    monkeypatch.setattr(manager, "create_deep_agent", lambda **kwargs: captured.update(kwargs) or object())
 
-    agent.build_agent_graph(object(), cwd=tmp_path)
+    manager.build_agent_graph(object(), cwd=tmp_path)
 
-    assert captured["skills"] == [str(agent.BUNDLED_SKILLS), str(agent.SKILLS), str(workspace_skills)]
+    assert captured["skills"] == [str(manager.BUNDLED_SKILLS), str(manager.SKILLS), str(workspace_skills)]
 
 
 def test_build_agent_graph_uses_existing_memory_files(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
@@ -251,13 +251,13 @@ def test_build_agent_graph_uses_existing_memory_files(monkeypatch: pytest.Monkey
         captured.update(kwargs)
         return graph
 
-    monkeypatch.setattr(agent, "AGENTS_MD", assistant_agents_md)
-    monkeypatch.setattr(agent, "REPO_ROOT", workspace)
-    monkeypatch.setattr(agent, "_build_model", lambda: model)
-    monkeypatch.setattr(agent, "build_manager_backend", lambda *_: backend)
-    monkeypatch.setattr(agent, "create_deep_agent", fake_create_deep_agent)
+    monkeypatch.setattr(manager, "AGENTS_MD", assistant_agents_md)
+    monkeypatch.setattr(manager, "REPO_ROOT", workspace)
+    monkeypatch.setattr(manager, "_build_model", lambda: model)
+    monkeypatch.setattr(manager, "build_manager_backend", lambda *_: backend)
+    monkeypatch.setattr(manager, "create_deep_agent", fake_create_deep_agent)
 
-    assert agent.build_agent_graph(checkpointer, cwd=workspace) is graph
+    assert manager.build_agent_graph(checkpointer, cwd=workspace) is graph
     assert captured["memory"] == [str(assistant_agents_md.resolve()), str(workspace_agents_md.resolve())]
 
 
@@ -274,29 +274,29 @@ def test_build_agent_graph_requires_complete_workflow_services(monkeypatch: pyte
         captured.update(kwargs)
         return graph
 
-    monkeypatch.setattr(agent, "_build_model", lambda: model)
-    monkeypatch.setattr(agent, "build_manager_backend", lambda *_: backend)
-    monkeypatch.setattr(agent, "REPO_ROOT", tmp_path)
-    monkeypatch.setattr(agent, "create_deep_agent", fake_create_deep_agent)
+    monkeypatch.setattr(manager, "_build_model", lambda: model)
+    monkeypatch.setattr(manager, "build_manager_backend", lambda *_: backend)
+    monkeypatch.setattr(manager, "REPO_ROOT", tmp_path)
+    monkeypatch.setattr(manager, "create_deep_agent", fake_create_deep_agent)
 
-    assert agent.build_agent_graph(checkpointer, cwd=tmp_path, subagent_service=subagent_service) is graph
+    assert manager.build_agent_graph(checkpointer, cwd=tmp_path, subagent_service=subagent_service) is graph
     assert captured["tools"] == []
     assert len(captured["middleware"]) == 4
     assert isinstance(captured["middleware"][0], DateTimeMiddleware)
     assert isinstance(captured["middleware"][1], EmptyModelResponseRetryMiddleware)
     assert isinstance(captured["middleware"][2], ModelRetryMiddleware)
     assert isinstance(captured["middleware"][3], ToolCallLimitMiddleware)
-    assert captured["system_prompt"] == agent.SYSTEM_PROMPT
+    assert captured["system_prompt"] == manager.SYSTEM_PROMPT
 
 
 def test_build_agent_graph_registers_service_middleware(monkeypatch: pytest.MonkeyPatch) -> None:
     """Manager receives separate experiment and subagent middleware."""
     captured: dict[str, object] = {}
-    monkeypatch.setattr(agent, "_build_model", FakeChatModel)
-    monkeypatch.setattr(agent, "build_manager_backend", lambda *_: object())
-    monkeypatch.setattr(agent, "create_deep_agent", lambda **kwargs: captured.update(kwargs) or object())
+    monkeypatch.setattr(manager, "_build_model", FakeChatModel)
+    monkeypatch.setattr(manager, "build_manager_backend", lambda *_: object())
+    monkeypatch.setattr(manager, "create_deep_agent", lambda **kwargs: captured.update(kwargs) or object())
 
-    agent.build_agent_graph(
+    manager.build_agent_graph(
         object(),  # type: ignore[arg-type]
         subagent_service=object(),  # type: ignore[arg-type]
         experiment_service=object(),  # type: ignore[arg-type]
@@ -350,11 +350,11 @@ def test_build_agent_graph_wires_api_middleware(monkeypatch: pytest.MonkeyPatch,
     """build_agent_graph adds API middleware when configuration is provided."""
     captured: dict[str, object] = {}
 
-    monkeypatch.setattr(agent, "_build_model", FakeChatModel)
-    monkeypatch.setattr(agent, "build_manager_backend", lambda *_: object())
-    monkeypatch.setattr(agent, "create_deep_agent", lambda **kwargs: captured.update(kwargs) or object())
+    monkeypatch.setattr(manager, "_build_model", FakeChatModel)
+    monkeypatch.setattr(manager, "build_manager_backend", lambda *_: object())
+    monkeypatch.setattr(manager, "create_deep_agent", lambda **kwargs: captured.update(kwargs) or object())
 
-    agent.build_agent_graph(object(), cwd=tmp_path, api_config=APIConfig())  # type: ignore[arg-type]
+    manager.build_agent_graph(object(), cwd=tmp_path, api_config=APIConfig())  # type: ignore[arg-type]
 
     assert isinstance(captured["middleware"][-1], APIMiddleware)
 
@@ -369,7 +369,7 @@ def test_build_manager_backend_supplies_manager_policy(monkeypatch: pytest.Monke
         captured.update(kwargs)
         return backend
 
-    monkeypatch.setattr(agent, "build_agent_backend", fake_build_agent_backend)
+    monkeypatch.setattr(manager, "build_agent_backend", fake_build_agent_backend)
 
     read_only = tmp_path / "read-only"
     read_write = tmp_path / "read-write"
@@ -388,15 +388,15 @@ def test_build_manager_backend_supplies_manager_policy(monkeypatch: pytest.Monke
         git_config=git_config,
         user_config=user_config,
     )
-    monkeypatch.setattr(agent, "create_disk_access_rules", lambda **kwargs: access)
+    monkeypatch.setattr(manager, "create_disk_access_rules", lambda **kwargs: access)
 
-    assert agent.build_manager_backend(tmp_path, sandbox_config) is backend
+    assert manager.build_manager_backend(tmp_path, sandbox_config) is backend
     assert captured["workspace"] == tmp_path
-    assert captured["sandbox_state"] == agent.config.PROJECT_STATE_ROOT / "sandbox"
-    assert captured["tmp_dir"] == agent.config.PROJECT_STATE_ROOT / "sandbox" / "tmp"
-    assert captured["uv_cache_dir"] == agent.config.PROJECT_STATE_ROOT / "sandbox" / "uv-cache"
+    assert captured["sandbox_state"] == manager.config.PROJECT_STATE_ROOT / "sandbox"
+    assert captured["tmp_dir"] == manager.config.PROJECT_STATE_ROOT / "sandbox" / "tmp"
+    assert captured["uv_cache_dir"] == manager.config.PROJECT_STATE_ROOT / "sandbox" / "uv-cache"
     assert captured["readable_roots"] == access.read_only
     assert captured["writable_roots"] == access.read_write
-    assert captured["shell_env"][agent.AGENT_ROOT_ENV_VAR] == str(agent.AGENT_ROOT)
+    assert captured["shell_env"][manager.AGENT_ROOT_ENV_VAR] == str(manager.AGENT_ROOT)
     assert captured["shell_env"]["GIT_CONFIG_GLOBAL"] == str(git_config)
     assert captured["shell_env"]["XDG_CONFIG_HOME"] == str(user_config)

@@ -118,7 +118,7 @@ Useful focused checks:
 ```bash
 uv run --directory agent python -m pytest tests/test_subagent_service.py -q
 uv run --directory agent python -m pytest tests/test_acp.py -q
-uv run --directory agent python -m pytest tests/test_agent.py -q
+uv run --directory agent python -m pytest tests/test_manager.py -q
 uv run --directory agent python -m pytest --collect-only -q
 ```
 

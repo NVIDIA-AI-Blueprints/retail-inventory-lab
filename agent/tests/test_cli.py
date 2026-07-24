@@ -29,7 +29,7 @@ class _FakeApplication:
         self.arena_calls = 0
         self.exec_calls: list[tuple[str, str | None]] = []
 
-    async def serve(self) -> None:
+    async def serve_assistant(self) -> None:
         """Record ACP serving."""
         self.serve_calls += 1
 

@@ -149,7 +149,7 @@ class Application:
             api_config=config.get_config().api,
         )
 
-    async def serve(self) -> None:
+    async def serve_assistant(self) -> None:
         """Run long-lived application frontends and services."""
         await asyncio.gather(
             serve_acp(

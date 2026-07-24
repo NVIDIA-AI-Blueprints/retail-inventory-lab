@@ -5,8 +5,8 @@ from __future__ import annotations
 import click
 
 from .. import config
-from ..agent.agent import build_manager_backend
 from ..agent.backends import SandboxedShellBackend
+from ..agent.manager import build_manager_backend
 from .context import runtime_context
 
 

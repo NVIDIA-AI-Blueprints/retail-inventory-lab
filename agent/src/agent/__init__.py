@@ -1,6 +1,5 @@
 """Inventory Agent graph and persistence internals."""
 
-from .agent import AgentGraph, build_agent_graph
 from .checkpointer import (
     CheckpointMessage,
     CheckpointSession,
@@ -10,6 +9,7 @@ from .checkpointer import (
     delete_checkpoint_session,
 )
 from .judge import JudgeDecision, JudgeGraph, build_judge_graph
+from .manager import AgentGraph, build_agent_graph
 from .model import build_chat_model
 from .prompts import SYSTEM_PROMPT
 
