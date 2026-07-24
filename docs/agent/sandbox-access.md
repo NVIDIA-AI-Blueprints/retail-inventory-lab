@@ -10,6 +10,8 @@ general read access to the host filesystem.
   This includes every path below the workspace, including `.venv`.
 - The current project's sandbox state directory:
   `~/.inventory-agent/projects/<project-key>/sandbox`.
+- DeepAgents conversation history offloaded during context summarization under
+  `<sandbox-state>/conversation_history/`.
 - DeepAgents large tool results, backed by the current project's sandbox state
   and exposed read/write at `/large_tool_results/`.
 - The user's entire `~/.config` directory, when present. It is exposed through

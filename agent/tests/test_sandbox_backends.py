@@ -84,7 +84,16 @@ def test_build_agent_backend_selects_and_configures_platform(
 
     monkeypatch.setattr(factory.platform, "system", lambda: system)
     monkeypatch.setattr(factory, backend_name, FakeBackend)
-    monkeypatch.setattr(factory, "CompositeBackend", lambda default, routes: default)
+    def fake_composite_backend(
+        default: FakeBackend,
+        routes: dict[str, object],
+        *,
+        artifacts_root: str,
+    ) -> FakeBackend:
+        captured["artifacts_root"] = artifacts_root
+        return default
+
+    monkeypatch.setattr(factory, "CompositeBackend", fake_composite_backend)
 
     result = build_agent_backend(
         workspace,
@@ -100,7 +109,9 @@ def test_build_agent_backend_selects_and_configures_platform(
     assert captured["workspace_dir"] == workspace.resolve()
     assert readable.resolve() in captured["readable_roots"]
     assert writable.resolve() in captured["writable_roots"]
+    assert state.resolve() in captured["writable_roots"]
     assert (state / "large_tool_results").resolve() in captured["writable_roots"]
+    assert captured["artifacts_root"] == str(state.resolve())
     assert captured["env"]["TOKEN"] == "value"
     assert captured["env"]["HOME"] == str((state / "home").resolve())
     assert captured["env"]["TMPDIR"] == str(temp.resolve())
@@ -148,6 +159,7 @@ def test_build_agent_backend_routes_readable_and_writable_roots(
     )
 
     assert backend.routes[f"{workspace.resolve()}/"] is backend.default
+    assert backend.artifacts_root == str(state.resolve())
     assert isinstance(backend.routes[f"{readable.resolve()}/"], factory.ReadOnlyFilesystemBackend)
     assert isinstance(backend.routes[f"{writable.resolve()}/"], factory.FilesystemBackend)
     large_tool_results = (state / "large_tool_results").resolve()
@@ -157,6 +169,12 @@ def test_build_agent_backend_routes_readable_and_writable_roots(
 
     assert result.error is None
     assert (large_tool_results / "tool-call-id").read_text(encoding="utf-8") == "large result"
+
+    history_path = f"{backend.artifacts_root}/conversation_history/thread-id.md"
+    history_result = backend.write(history_path, "summarized messages")
+
+    assert history_result.error is None
+    assert (state / "conversation_history" / "thread-id.md").read_text(encoding="utf-8") == "summarized messages"
 
 
 def test_build_agent_backend_keeps_workspace_runtime_writable(

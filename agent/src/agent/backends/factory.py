@@ -61,7 +61,9 @@ def build_agent_backend(
     if not workspace_python.is_file():
         raise RuntimeError(f"Workspace uv environment is missing its Python executable: {workspace_python}")
     readable_paths = _canonical_paths(readable_roots)
-    writable_paths = _canonical_directories((*writable_roots, large_tool_results_path))
+    writable_paths = _canonical_directories(
+        (sandbox_state_path, *writable_roots, large_tool_results_path)
+    )
 
     # Override stateful paths while preserving the explicitly supplied host environment.
     system = platform.system()
@@ -124,4 +126,8 @@ def build_agent_backend(
     routes[f"{large_tool_results_path}/"] = large_tool_results_backend
     routes[_LARGE_TOOL_RESULTS_ROUTE] = large_tool_results_backend
     routes[f"{workspace_path}/"] = shell_backend
-    return CompositeBackend(default=shell_backend, routes=routes)
+    return CompositeBackend(
+        default=shell_backend,
+        routes=routes,
+        artifacts_root=str(sandbox_state_path),
+    )
