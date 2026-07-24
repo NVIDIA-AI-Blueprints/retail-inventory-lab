@@ -39,6 +39,19 @@ def test_logging_routes_root_and_uvicorn_loggers_to_files(monkeypatch) -> None:
     assert all(logger["propagate"] is False for logger in loggers.values())
 
 
+def test_arena_logging_uses_its_own_application_log(monkeypatch) -> None:
+    """Arena can separate its application records from assistant records."""
+    configurations: list[dict[str, object]] = []
+    monkeypatch.setattr(assistant_logging.logging.config, "dictConfig", configurations.append)
+    monkeypatch.setattr(assistant_logging.logging, "captureWarnings", lambda _: None)
+
+    assistant_logging.configure_logging(role="arena")
+
+    handlers = configurations[0]["handlers"]
+    assert isinstance(handlers, dict)
+    assert str(handlers["assistant"]["filename"]).endswith("logs/arena.log")
+
+
 def test_logging_writes_once_when_configured_repeatedly(tmp_path, monkeypatch) -> None:
     """Repeated configuration replaces handlers instead of duplicating records."""
     assistant_log = tmp_path / "assistant.log"

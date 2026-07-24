@@ -14,7 +14,7 @@ import click
 from dotenv import load_dotenv
 
 from .. import config
-from ..logging import configure_logging, shutdown_logging
+from ..logging import LoggingRole, configure_logging, shutdown_logging
 
 if TYPE_CHECKING:
     from ..core import Application
@@ -40,7 +40,12 @@ class CliContext:
             _LOGGER.exception("CLI command failed.")
             raise click.ClickException(f"inventory-agent error: {exc}") from exc
 
-    def prepare_runtime(self, ctx: click.Context) -> config.AssistantConfig:
+    def prepare_runtime(
+        self,
+        ctx: click.Context,
+        *,
+        role: LoggingRole = "assistant",
+    ) -> config.AssistantConfig:
         """Load runtime configuration and logging for runtime commands."""
         load_dotenv(config.ENV_FILE)
         try:
@@ -48,7 +53,7 @@ class CliContext:
         except (FileNotFoundError, ValueError) as exc:
             raise click.ClickException(f"unable to load assistant configuration: {exc}") from exc
         if not self._logging_configured:
-            configure_logging(runtime_config.logging)
+            configure_logging(runtime_config.logging, role=role)
             self._logging_configured = True
             ctx.find_root().call_on_close(shutdown_logging)
         if os.environ.get(config.IGNORE_SIGINT_ENV_VAR):

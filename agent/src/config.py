@@ -25,6 +25,7 @@ AGENTS_MD_DEFAULT = "AGENTS.md"
 AGENTS_MD_ENV_VAR = "AGENT_AGENTS_MD"
 AGENT_ROOT_DEFAULT = "~/.inventory-agent"
 AGENT_ROOT_ENV_VAR = "AGENT_ROOT"
+ARENA_PID_DEFAULT = "arena.pid"
 CHECKPOINTS_DB_DEFAULT = "checkpoints.db"
 JUDGE_CHECKPOINTS_DB_DEFAULT = "judge_checkpoints.db"
 CHAT_HISTORY_DEFAULT = "chat_history"
@@ -579,6 +580,7 @@ def _repo_key(repo_root: Path) -> str:
 REPO_KEY = _repo_key(REPO_ROOT)
 PROJECT_STATE_ROOT = AGENT_ROOT / "projects" / REPO_KEY
 PROJECT_STATE_ROOT.mkdir(mode=0o700, parents=True, exist_ok=True)
+ARENA_PID = PROJECT_STATE_ROOT / ARENA_PID_DEFAULT
 
 
 # Calculate paths to locations in their owning roots

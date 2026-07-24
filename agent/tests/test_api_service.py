@@ -371,11 +371,13 @@ def test_api_lifecycle_controls_readiness_and_server(tmp_path: Path, monkeypatch
         assert service._server is not None
         assert service._server.config.access_log is True
         assert service._server.config.log_config is None
+        server_stopped = asyncio.create_task(service.wait_until_stopped())
         transport = httpx.ASGITransport(app=service.app)
         async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
             response = await client.get("/ready")
         stopped = event_bus.wait_for("api.stop")
         await service.close()
+        await server_stopped
 
         assert response.status_code == 200
         assert response.json() == {"status": "ready"}

@@ -26,11 +26,16 @@ class _FakeApplication:
     def __init__(self) -> None:
         self.checkpointer = object()
         self.serve_calls = 0
+        self.arena_calls = 0
         self.exec_calls: list[tuple[str, str | None]] = []
 
     async def serve(self) -> None:
         """Record ACP serving."""
         self.serve_calls += 1
+
+    async def serve_arena(self) -> None:
+        """Record service-only Arena serving."""
+        self.arena_calls += 1
 
     async def exec(self, prompt: str, thread_id: str | None = None, **kwargs: object) -> str:
         """Record one-shot execution."""
@@ -43,7 +48,7 @@ def fake_application(monkeypatch: pytest.MonkeyPatch) -> _FakeApplication:
     """Route runtime commands to a fake application."""
     application = _FakeApplication()
     monkeypatch.setattr(context.CliContext, "application", lambda _self, _ctx: application)
-    monkeypatch.setattr(context, "configure_logging", lambda _config: None)
+    monkeypatch.setattr(context, "configure_logging", lambda _config, **_kwargs: None)
     monkeypatch.setattr(context, "shutdown_logging", lambda: None)
     return application
 
@@ -140,17 +145,22 @@ def test_default_command_starts_chat_without_application(monkeypatch: pytest.Mon
 
 def test_main_configures_logging(monkeypatch: pytest.MonkeyPatch) -> None:
     """Runtime preparation configures process logging."""
-    calls: list[config.LoggingConfig] = []
+    calls: list[tuple[config.LoggingConfig, str]] = []
 
     async def fake_run_chat(thread_id: str | None = None) -> None:
         return None
 
-    monkeypatch.setattr(context, "configure_logging", calls.append)
+    monkeypatch.setattr(
+        context,
+        "configure_logging",
+        lambda logging_config, *, role: calls.append((logging_config, role)),
+    )
     monkeypatch.setattr(cli, "run_chat", fake_run_chat)
     result = CliRunner().invoke(cli.main, [])
 
     assert result.exit_code == 0, result.output
     assert len(calls) == 1
+    assert calls[0][1] == "assistant"
 
 
 def test_main_can_ignore_sigint_for_tui_child(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -271,6 +281,15 @@ def test_acp_command_rejects_thread_id_option(fake_application: _FakeApplication
     result = CliRunner().invoke(cli.main, ["acp", "--thread-id", "thread-1"])
 
     assert result.exit_code != 0
+    assert fake_application.serve_calls == 0
+
+
+def test_arena_run_starts_services_without_acp(fake_application: _FakeApplication) -> None:
+    """Arena run uses the service-only application path."""
+    result = CliRunner().invoke(cli.main, ["arena", "run"])
+
+    assert result.exit_code == 0, result.output
+    assert fake_application.arena_calls == 1
     assert fake_application.serve_calls == 0
 
 

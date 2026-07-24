@@ -137,6 +137,27 @@ resources, sampling, or registries. Query and mutation tools retain `query` and
 `mutation` tags, and expected domain errors use the same JSON-string results as
 the in-process tools.
 
+Start the core services, judge automation, Dashboard, and MCP endpoint without
+an in-process manager agent or ACP frontend:
+
+```bash
+inventory-agent arena run
+```
+
+Run the same Arena in the background from the current project:
+
+```bash
+inventory-agent arena start
+inventory-agent arena status
+inventory-agent arena logs
+inventory-agent arena logs -f
+inventory-agent arena stop
+```
+
+The project state records the daemon PID and its launch directory. Arena
+application logs use the configured log directory's `arena.log`; `arena logs`
+reads that existing role-specific logging target.
+
 A typical MCP client entry is:
 
 ```json
