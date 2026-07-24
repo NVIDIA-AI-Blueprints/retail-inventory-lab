@@ -124,6 +124,12 @@ class APIService(AssistantService):
                 "or configure another port."
             ) from exc
 
+    async def wait_until_stopped(self) -> None:
+        """Wait for the running HTTP server to stop."""
+        if self._server_task is None:
+            raise RuntimeError("API service is not running.")
+        await asyncio.shield(self._server_task)
+
     async def stop_all(self) -> None:
         """Stop the HTTP server and close active event streams."""
         for queue in tuple(self._event_queues):

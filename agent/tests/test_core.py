@@ -18,12 +18,16 @@ class _FakeService:
         self.service_name = service_name
         self.started = False
         self.closed = False
+        self.waited = False
 
     async def start(self) -> None:
         self.started = True
 
     async def close(self) -> None:
         self.closed = True
+
+    async def wait_until_stopped(self) -> None:
+        self.waited = True
 
 
 class _FakeConnection:
@@ -141,6 +145,21 @@ def test_application_start_starts_all_services() -> None:
     assert application.experiment_service.started is True  # type: ignore[attr-defined]
     assert application.judge_inbox_service.started is True  # type: ignore[attr-defined]
     assert application.api_service.started is True  # type: ignore[attr-defined]
+
+
+def test_application_arena_starts_services_without_manager(monkeypatch) -> None:
+    """Arena serves the API without constructing a manager graph."""
+    application = _application()
+    monkeypatch.setattr(
+        core.Application,
+        "agent_factory",
+        lambda *_args, **_kwargs: pytest.fail("manager agent constructed"),
+    )
+
+    asyncio.run(application.serve_arena())
+
+    assert application.api_service.started is True  # type: ignore[attr-defined]
+    assert application.api_service.waited is True  # type: ignore[attr-defined]
 
 
 def test_application_close_stops_services_and_both_checkpointers() -> None:

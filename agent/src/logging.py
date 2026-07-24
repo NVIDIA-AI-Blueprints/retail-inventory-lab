@@ -4,9 +4,13 @@ from __future__ import annotations
 
 import logging
 import logging.config
+from pathlib import Path
+from typing import Literal
 
 from .config import LOG_DIR, LoggingConfig
 
+LoggingRole = Literal["arena", "assistant"]
+_ARENA_LOG = LOG_DIR / "arena.log"
 _ASSISTANT_LOG = LOG_DIR / "assistant.log"
 _UVICORN_LOG = LOG_DIR / "api.log"
 _UVICORN_ERROR_LOG = LOG_DIR / "api.error.log"
@@ -20,7 +24,16 @@ _CONFIGURED_LOGGERS = (
 )
 
 
-def configure_logging(config: LoggingConfig | None = None) -> None:
+def application_log_path(role: LoggingRole = "assistant") -> Path:
+    """Return the application log used by one process role."""
+    return _ARENA_LOG if role == "arena" else _ASSISTANT_LOG
+
+
+def configure_logging(
+    config: LoggingConfig | None = None,
+    *,
+    role: LoggingRole = "assistant",
+) -> None:
     """Route application and Uvicorn logs to their configured files."""
     config = config or LoggingConfig()
     handler_defaults = {
@@ -47,7 +60,7 @@ def configure_logging(config: LoggingConfig | None = None) -> None:
                 "assistant": {
                     **handler_defaults,
                     "formatter": "default",
-                    "filename": str(_ASSISTANT_LOG),
+                    "filename": str(application_log_path(role)),
                 },
                 "uvicorn": {
                     **handler_defaults,

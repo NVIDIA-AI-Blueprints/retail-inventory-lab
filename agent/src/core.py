@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import signal
 from dataclasses import dataclass, field
 from os import PathLike
 from types import TracebackType
@@ -159,6 +160,28 @@ class Application:
                 session_cwd=str(config.REPO_ROOT),
             ),
         )
+
+    async def serve_arena(self) -> None:
+        """Run core services and MCP without constructing the manager agent."""
+        await self.start()
+        stop_requested = asyncio.Event()
+        loop = asyncio.get_running_loop()
+        loop.add_signal_handler(signal.SIGTERM, stop_requested.set)
+        api_stopped = asyncio.create_task(self.api_service.wait_until_stopped())
+        signal_received = asyncio.create_task(stop_requested.wait())
+        try:
+            done, _ = await asyncio.wait(
+                {api_stopped, signal_received},
+                return_when=asyncio.FIRST_COMPLETED,
+            )
+            if api_stopped in done:
+                await api_stopped
+        finally:
+            loop.remove_signal_handler(signal.SIGTERM)
+            for task in (api_stopped, signal_received):
+                if not task.done():
+                    task.cancel()
+            await asyncio.gather(api_stopped, signal_received, return_exceptions=True)
 
     async def exec(
         self,
