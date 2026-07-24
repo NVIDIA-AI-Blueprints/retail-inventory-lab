@@ -72,6 +72,7 @@ def test_build_agent_graph_wires_deep_agent(monkeypatch: pytest.MonkeyPatch) -> 
     assert registered_profiles[0][0] == "openai"
     profile = registered_profiles[0][1]
     assert isinstance(profile, agent.HarnessProfile)
+    assert profile.excluded_middleware == frozenset({"TodoListMiddleware"})
     assert profile.general_purpose_subagent == agent.GeneralPurposeSubagentProfile(enabled=False)
     assert captured["model"] is model
     assert captured["backend"] is backend

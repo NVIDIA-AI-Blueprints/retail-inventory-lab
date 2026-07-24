@@ -88,11 +88,12 @@ def build_agent_graph(
     api_config: APIConfig | None = None,
 ) -> AgentGraph:
     """Build the manager graph for the configured repository root."""
-    # The manager delegates durable work through Inventory Agent services, not
-    # DeepAgents' ephemeral general-purpose subagent.
+    # Keep the manager on Inventory Agent's durable workflow instead of
+    # DeepAgents' ephemeral subagent and todo-list orchestration.
     register_harness_profile(
         "openai",
         HarnessProfile(
+            excluded_middleware=frozenset({"TodoListMiddleware"}),
             general_purpose_subagent=GeneralPurposeSubagentProfile(enabled=False),
         ),
     )
@@ -107,7 +108,7 @@ def build_agent_graph(
         skill_sources.append(str(workspace_skills))
 
     middleware: list[AgentMiddleware[Any, Any, Any]] = [
-        DateTimeMiddleware(),
+        DateTimeMiddleware(REPO_ROOT),
         EmptyModelResponseRetryMiddleware(max_retries=runtime_config.model.empty_response_retries),
         ModelRetryMiddleware(
             max_retries=runtime_config.agent.model_retry.max_retries,

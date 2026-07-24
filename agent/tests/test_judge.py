@@ -44,6 +44,7 @@ def test_build_judge_graph_uses_optional_judge_model(monkeypatch, override: bool
     assert registered_profiles[0][0] == "openai"
     profile = registered_profiles[0][1]
     assert isinstance(profile, judge.HarnessProfile)
+    assert profile.excluded_middleware == frozenset({"TodoListMiddleware"})
     assert profile.general_purpose_subagent == judge.GeneralPurposeSubagentProfile(enabled=False)
     assert built_models == [judge_model or runtime_config.model]
     assert captured["response_format"] is judge.JudgeDecision

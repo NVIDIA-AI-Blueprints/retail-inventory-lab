@@ -155,11 +155,12 @@ def build_judge_graph(
     subagent_service: SubagentService | None = None,
 ) -> JudgeGraph:
     """Build the isolated experiment judge graph."""
-    # The judge selects service-owned actions and never delegates work through
-    # DeepAgents' ephemeral general-purpose subagent.
+    # Keep the judge focused on one structured decision without DeepAgents'
+    # ephemeral subagent or todo-list orchestration.
     register_harness_profile(
         "openai",
         HarnessProfile(
+            excluded_middleware=frozenset({"TodoListMiddleware"}),
             general_purpose_subagent=GeneralPurposeSubagentProfile(enabled=False),
         ),
     )
@@ -183,7 +184,7 @@ def build_judge_graph(
     model_config = runtime_config.judge_model or runtime_config.model
     model = build_chat_model(model_config)
     middleware: list[AgentMiddleware[Any, Any, Any]] = [
-        DateTimeMiddleware(),
+        DateTimeMiddleware(project_root),
         EmptyModelResponseRetryMiddleware(max_retries=model_config.empty_response_retries),
         ModelRetryMiddleware(
             max_retries=runtime_config.agent.model_retry.max_retries,

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from collections.abc import Awaitable, Callable
 from datetime import datetime
+from pathlib import Path
 from typing import Any
 
 from langchain.agents.middleware import AgentMiddleware, ModelRequest, ModelResponse
@@ -12,15 +13,17 @@ from langchain_core.tools import BaseTool
 
 from ..helpers import prepend_system_text
 
-_DATE_TIME_SYSTEM_PROMPT_TEMPLATE = "Current date and time: {current}."
+_RUNTIME_CONTEXT_SYSTEM_PROMPT_TEMPLATE = """Current date and time: {current}.
+Current workspace root: {workspace_root}"""
 EMPTY_MODEL_RESULT = "[model returned empty result]"
 _JUDGE_PROHIBITED_TOOLS = frozenset({"execute", "task"})
 
 
 class DateTimeMiddleware(AgentMiddleware):
-    """Add the current local date and time to every model invocation."""
+    """Add the current local date, time, and workspace root to every model invocation."""
 
-    def __init__(self, clock: Callable[[], datetime] | None = None) -> None:
+    def __init__(self, workspace_root: Path, clock: Callable[[], datetime] | None = None) -> None:
+        self._workspace_root = workspace_root.expanduser().resolve()
         self._clock = clock or _local_now
 
     def wrap_model_call(
@@ -45,7 +48,10 @@ class DateTimeMiddleware(AgentMiddleware):
         current = self._clock()
         if current.utcoffset() is None:
             raise ValueError("clock must return a timezone-aware datetime")
-        return _DATE_TIME_SYSTEM_PROMPT_TEMPLATE.format(current=current.isoformat(timespec="seconds"))
+        return _RUNTIME_CONTEXT_SYSTEM_PROMPT_TEMPLATE.format(
+            current=current.isoformat(timespec="seconds"),
+            workspace_root=self._workspace_root,
+        )
 
 
 class EmptyModelResponseRetryMiddleware(AgentMiddleware):
