@@ -2,13 +2,13 @@
 
 from __future__ import annotations
 
-from pathlib import Path
 from typing import Annotated
 
 from fastmcp import FastMCP
 from fastmcp.server.dependencies import get_http_headers
 from pydantic import Field
 
+from ... import config
 from ..experiments import ExperimentService
 from ..experiments.operations import ExperimentOperations
 from ..subagents import SubagentService
@@ -19,9 +19,7 @@ from ..subagents.events import (
 from ..subagents.operations import SubagentOperations
 
 ASSISTANT_THREAD_ID_HEADER = "x-inventory-agent-thread-id"
-ASSISTANT_WORKSPACE_ROOT_HEADER = "x-inventory-agent-workspace-root"
 _MAX_THREAD_ID_LENGTH = 256
-_MAX_WORKSPACE_ROOT_LENGTH = 4096
 ExperimentId = Annotated[str, Field(description="Experiment id.")]
 ExperimentName = Annotated[str, Field(description="Human-readable experiment name.")]
 ExperimentSlug = Annotated[
@@ -173,22 +171,14 @@ def build_mcp_server(
 
 
 def _assistant_launch_metadata_from_headers() -> dict[str, object] | None:
-    """Validate optional MCP headers used for assistant event routing."""
+    """Build assistant event routing metadata for this server's workspace."""
     headers = get_http_headers()
     thread_id = headers.get(ASSISTANT_THREAD_ID_HEADER)
-    workspace_root = headers.get(ASSISTANT_WORKSPACE_ROOT_HEADER)
-    if workspace_root and not thread_id:
-        raise ValueError(f"{ASSISTANT_WORKSPACE_ROOT_HEADER} requires {ASSISTANT_THREAD_ID_HEADER}.")
     if not thread_id:
         return None
     if len(thread_id) > _MAX_THREAD_ID_LENGTH:
         raise ValueError(f"{ASSISTANT_THREAD_ID_HEADER} exceeds {_MAX_THREAD_ID_LENGTH} characters.")
-    metadata: dict[str, object] = {ASSISTANT_THREAD_ID_METADATA_KEY: thread_id}
-    if workspace_root:
-        if len(workspace_root) > _MAX_WORKSPACE_ROOT_LENGTH:
-            raise ValueError(f"{ASSISTANT_WORKSPACE_ROOT_HEADER} exceeds {_MAX_WORKSPACE_ROOT_LENGTH} characters.")
-        path = Path(workspace_root).expanduser()
-        if not path.is_absolute() or not path.is_dir():
-            raise ValueError(f"{ASSISTANT_WORKSPACE_ROOT_HEADER} must name an existing absolute directory.")
-        metadata[ASSISTANT_WORKSPACE_ROOT_METADATA_KEY] = str(path.resolve())
-    return metadata
+    return {
+        ASSISTANT_THREAD_ID_METADATA_KEY: thread_id,
+        ASSISTANT_WORKSPACE_ROOT_METADATA_KEY: str(config.REPO_ROOT),
+    }

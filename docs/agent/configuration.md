@@ -168,12 +168,11 @@ asyncio.run(inspect())
 ```
 
 Remote dispatch, continuation, and stop callers may set
-`X-Inventory-Agent-Thread-Id` and `X-Inventory-Agent-Workspace-Root`. The
-workspace header requires the thread header and must identify an existing
-absolute server-side directory. These values only route job events back to an
-assistant session; arbitrary launch metadata is not accepted. Clients that
-omit them can still query and mutate live state but receive no
-ACP-session-specific completion routing.
+`X-Inventory-Agent-Thread-Id` to route job events back to an assistant session.
+The server always associates routed events with its configured project root;
+clients cannot select or override the workspace. Clients that omit the thread
+header can still query and mutate live state but receive no ACP-session-specific
+completion routing.
 
 Each base log rotates to numbered backups such as `assistant.log.1` after
 `logging.max_bytes`. At most `logging.backup_count` backups are retained per

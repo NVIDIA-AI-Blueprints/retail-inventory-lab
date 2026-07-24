@@ -10,9 +10,9 @@ from unittest.mock import MagicMock
 import pytest
 from fastmcp import Client
 
+from inventory_agent import config
 from inventory_agent.services.api.mcp import (
     ASSISTANT_THREAD_ID_HEADER,
-    ASSISTANT_WORKSPACE_ROOT_HEADER,
     _assistant_launch_metadata_from_headers,
     build_mcp_server,
 )
@@ -115,12 +115,13 @@ def test_mcp_headers_create_validated_routing_metadata(
     monkeypatch: pytest.MonkeyPatch,
     tmp_path: Path,
 ) -> None:
-    """Only the two validated routing headers become launch metadata."""
+    """The thread header routes events within the server's fixed workspace."""
+    monkeypatch.setattr(config, "REPO_ROOT", tmp_path)
     monkeypatch.setattr(
         "inventory_agent.services.api.mcp.get_http_headers",
         lambda: {
             ASSISTANT_THREAD_ID_HEADER: "assistant-thread",
-            ASSISTANT_WORKSPACE_ROOT_HEADER: str(tmp_path),
+            "x-inventory-agent-workspace-root": "/client/cannot/override/root",
             "authorization": "secret",
         },
     )
@@ -131,17 +132,3 @@ def test_mcp_headers_create_validated_routing_metadata(
         ASSISTANT_THREAD_ID_METADATA_KEY: "assistant-thread",
         ASSISTANT_WORKSPACE_ROOT_METADATA_KEY: str(tmp_path.resolve()),
     }
-
-
-def test_mcp_workspace_header_requires_thread(
-    monkeypatch: pytest.MonkeyPatch,
-    tmp_path: Path,
-) -> None:
-    """Workspace routing cannot be supplied without an assistant thread."""
-    monkeypatch.setattr(
-        "inventory_agent.services.api.mcp.get_http_headers",
-        lambda: {ASSISTANT_WORKSPACE_ROOT_HEADER: str(tmp_path)},
-    )
-
-    with pytest.raises(ValueError, match="requires"):
-        _assistant_launch_metadata_from_headers()
