@@ -1,5 +1,5 @@
 name: compute_default
-device: cpu   # set to 'cpu' for CPU-only hosts; 'cuda:N' to target a specific GPU
+device: cuda #cpu   # set to 'cpu' for CPU-only hosts; 'cuda:N' to target a specific GPU
 
 notes:
   description: >

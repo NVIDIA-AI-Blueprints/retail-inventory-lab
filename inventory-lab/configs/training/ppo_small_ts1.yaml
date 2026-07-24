@@ -13,9 +13,9 @@ optimizer:
   eps: 1.0e-5
 
 training:
-  total_steps: 23040000             # 23M env steps -> ~100 updates at 230400 steps/rollout (num_envs=256, T=90).
+  total_steps: 8000000000             # 8.0B env steps -> ~3100 updates at 2.58M steps/rollout (num_envs=28672, T=90).
   rollout_length: 90                 # match episode length so every rollout contains exactly one episode boundary per env -> ep/ret/fill present in every log line.
-  minibatch_size: 256                # adjusted for CPU with num_envs=256
+  minibatch_size: 22528               # 180 minibatches per rollout * 2 epochs = 360 grad-steps/rollout. Each sample seen 2x per rollout (vs my-run-1's 4x). See notes.
   update_epochs: 2
   gamma: 0.997                       # near-undiscounted: 0.997^90 ≈ 0.76 at episode end
   gae_lambda: 0.95
@@ -36,7 +36,7 @@ action:
   round_to_int: true   # integer projection for replenishment quantities
 
 runtime:
-  mixed_precision: false
+  mixed_precision: true
   checkpoint_every_updates: 100
   log_every_updates: 2
   eval_every_updates: 100

@@ -1,6 +1,0 @@
-name: compute_cpu
-device: cpu
-
-notes:
-  description: >
-    CPU compute config for hosts without GPU.
