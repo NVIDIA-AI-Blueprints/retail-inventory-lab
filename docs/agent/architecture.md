@@ -119,8 +119,12 @@ The API service is a core `AssistantService`, not a frontend. It owns the
 FastAPI application and Uvicorn lifecycle. It serves the static Dashboard at
 the server root, composes Dashboard views from the experiment, subagent, and
 judge inbox services, and streams application events from the event bus over
-SSE. Its health endpoint reports process availability; readiness becomes
-successful after its dependent services start and Uvicorn accepts requests.
+SSE. It also mounts a FastMCP Streamable HTTP application backed by the same
+transport-neutral experiment and subagent operations used by the manager's
+LangChain tools. FastMCP receives already-constructed owning services and does
+not open registries or subagent backends. Its health endpoint reports process
+availability; readiness becomes successful after its dependent services start
+and Uvicorn accepts requests.
 
 The assistant agent loop is the manager logic of the system. It is implemented
 with DeepAgents and includes the memory, skills, and tools needed to help the
@@ -298,6 +302,8 @@ The API service exposes:
 - `/health`: API process health.
 - `/ready`: dependency and HTTP-server readiness.
 - `/events`: server-sent stream of all application bus events.
+- `/mcp`: FastMCP Streamable HTTP endpoint for manager-facing experiment and
+  subagent tools.
 
 Services that own durable or external work must provide explicit startup and
 shutdown hooks. Startup must reconcile the service's own persisted state before

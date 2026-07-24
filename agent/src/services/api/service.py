@@ -11,7 +11,7 @@ from pathlib import Path
 
 import uvicorn
 from fastapi import FastAPI, HTTPException, Request, Response, status
-from fastapi.responses import FileResponse, StreamingResponse
+from fastapi.responses import FileResponse, RedirectResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 
 from ...config import APIConfig
@@ -21,11 +21,13 @@ from ..experiments import ExperimentNotFoundError, ExperimentService, Experiment
 from ..experiments.service import EXPERIMENT_ID_METADATA_KEY
 from ..inbox import JudgeInboxService
 from ..subagents import SubagentJobStatus, SubagentService
+from .mcp import build_mcp_server
 from .models import ExperimentActivity, ExperimentSummary, ServiceStatus, SubagentJobDetail
 
 _SSE_HEARTBEAT_SECONDS = 15.0
 _STATIC_DIR = Path(__file__).with_name("static")
 _LOGGER = logging.getLogger(__name__)
+_MCP_PATH = "/mcp"
 
 
 class _EmbeddedUvicornServer(uvicorn.Server):
@@ -60,6 +62,7 @@ class APIService(AssistantService):
         self._event_queues: set[asyncio.Queue[AssistantEvent | None]] = set()
         self._server: uvicorn.Server | None = None
         self._server_task: asyncio.Task[None] | None = None
+        self._mcp_server = build_mcp_server(experiments, subagents)
         self.app = self._build_app()
 
     @classmethod
@@ -91,11 +94,10 @@ class APIService(AssistantService):
             host=self._config.host,
             port=self._config.port,
             log_level="info",
-            lifespan="off",
             log_config=None,
         )
         self._server = _EmbeddedUvicornServer(server_config)
-        self._server_task = asyncio.create_task(self._server.serve())
+        self._server_task = asyncio.create_task(self._serve())
         try:
             while not self._server.started:
                 if self._server_task.done():
@@ -108,6 +110,19 @@ class APIService(AssistantService):
             self._server_task = None
             raise
         _LOGGER.info("API service listening on %s:%s.", self._config.host, self._config.port)
+        _LOGGER.info("FastMCP serving at %s.", _MCP_PATH)
+
+    async def _serve(self) -> None:
+        """Run Uvicorn while translating its process-level startup failure."""
+        assert self._server is not None
+        try:
+            await self._server.serve()
+        except SystemExit as exc:
+            raise RuntimeError(
+                f"API server could not bind to {self._config.host}:{self._config.port}. "
+                "The address may already be in use; stop the existing Inventory Agent "
+                "or configure another port."
+            ) from exc
 
     async def stop_all(self) -> None:
         """Stop the HTTP server and close active event streams."""
@@ -127,7 +142,11 @@ class APIService(AssistantService):
             queue.put_nowait(event)
 
     def _build_app(self) -> FastAPI:
-        app = FastAPI(title="Inventory Agent API")
+        mcp_app = self._mcp_server.http_app(path="/")
+        app = FastAPI(
+            title="Inventory Agent API",
+            lifespan=mcp_app.lifespan,
+        )
 
         @app.get("/api/experiment-statuses", response_model=list[ExperimentStatusDetail])
         async def list_experiment_statuses() -> list[ExperimentStatusDetail]:
@@ -212,6 +231,16 @@ class APIService(AssistantService):
         async def dashboard_page() -> FileResponse:
             return FileResponse(_STATIC_DIR / "index.html")
 
+        @app.api_route(
+            _MCP_PATH,
+            methods=["GET", "POST", "DELETE"],
+            include_in_schema=False,
+        )
+        async def redirect_mcp_root() -> RedirectResponse:
+            """Preserve the canonical non-trailing-slash MCP URL."""
+            return RedirectResponse(f"{_MCP_PATH}/", status_code=307)
+
+        app.mount(_MCP_PATH, mcp_app, name="mcp")
         app.mount("/", StaticFiles(directory=_STATIC_DIR, html=True), name="dashboard")
         return app
 

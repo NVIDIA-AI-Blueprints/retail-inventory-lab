@@ -383,8 +383,7 @@ class ACPSubagentBackend:
                 reason="ACP prompt submission had not started; the saved prompt can be dispatched safely.",
                 thread_id=job.thread_id,
             )
-        assistant_thread_id = job.launch_metadata.get("assistant_thread_id")
-        if self.resumable and job.thread_id and isinstance(assistant_thread_id, str) and assistant_thread_id:
+        if self.resumable and job.thread_id:
             return SubagentReconciliation(
                 action=SubagentReconciliationAction.INTERRUPT,
                 reason="ACP process stopped during the turn; its saved thread can be continued explicitly.",
@@ -395,7 +394,7 @@ class ACPSubagentBackend:
         elif not job.thread_id:
             reason = "ACP process stopped during the turn and no saved thread is available for continuation."
         else:
-            reason = "ACP process stopped during the turn and no originating assistant thread can route continuation."
+            reason = "ACP process stopped during the turn and its saved session cannot be resumed."
         return SubagentReconciliation(
             action=SubagentReconciliationAction.CANCEL,
             reason=reason,

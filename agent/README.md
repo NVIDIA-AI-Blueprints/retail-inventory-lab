@@ -3,7 +3,8 @@
 ACP-backed Inventory Agent for inventory-lab.
 
 The application also serves its experiment Dashboard and API at
-`http://127.0.0.1:8080` by default.
+`http://127.0.0.1:8080` by default. Manager-facing MCP tools are available at
+`http://127.0.0.1:8080/mcp`.
 
 Configure and inspect an installed Inventory Agent with:
 

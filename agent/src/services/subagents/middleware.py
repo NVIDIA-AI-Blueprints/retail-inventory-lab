@@ -2,26 +2,22 @@
 
 from __future__ import annotations
 
-from collections.abc import Awaitable, Callable, Iterator, Mapping
-from contextlib import contextmanager
-from contextvars import ContextVar
-from typing import Any, cast
+from collections.abc import Awaitable, Callable
+from typing import Any
 
 from langchain.agents.middleware import AgentMiddleware, ModelRequest, ModelResponse
-from langchain.agents.middleware.types import ToolCallRequest
-from langchain.tools import ToolRuntime
-from langchain_core.messages import ToolMessage
 from langchain_core.tools import BaseTool, tool
-from langgraph.types import Command
-from pydantic import BaseModel, Field
 
-from ...helpers import append_system_text, nested_get, tool_response_json
-from .events import ASSISTANT_THREAD_ID_METADATA_KEY, ASSISTANT_WORKSPACE_ROOT_METADATA_KEY
+from ...helpers import append_system_text
+from .operations import (
+    GetSubagentJobArgs,
+    GetSubagentStatusArgs,
+    ListSubagentJobsArgs,
+    StopSubagentArgs,
+    SubagentOperations,
+)
 from .service import SubagentService
 
-_RUNTIME_NOT_PROVIDED = cast(ToolRuntime, None)
-_ACTIVE_ASSISTANT_THREAD_ID: ContextVar[str | None] = ContextVar("active_assistant_thread_id", default=None)
-_ACTIVE_ASSISTANT_WORKSPACE_ROOT: ContextVar[str | None] = ContextVar("active_assistant_workspace_root", default=None)
 _SUBAGENT_SYSTEM_PROMPT_TEMPLATE = """## Subagent Service
 
 Configured subagents:
@@ -45,25 +41,6 @@ CANCELLED, INTERRUPTED, DONE, or FAIL. The `list_subagent_jobs` output indicates
 job's backend supports thread resumption."""
 
 
-@contextmanager
-def assistant_thread_context(thread_id: str, workspace_root: str | None = None) -> Iterator[None]:
-    """Set active assistant metadata for frontend-owned graph execution."""
-    thread_token = _ACTIVE_ASSISTANT_THREAD_ID.set(thread_id)
-    workspace_token = _ACTIVE_ASSISTANT_WORKSPACE_ROOT.set(workspace_root)
-    try:
-        yield
-    finally:
-        _ACTIVE_ASSISTANT_WORKSPACE_ROOT.reset(workspace_token)
-        _ACTIVE_ASSISTANT_THREAD_ID.reset(thread_token)
-
-
-class StopSubagentArgs(BaseModel):
-    """Arguments for stopping a subagent thread."""
-
-    subagent_name: str = Field(description="Configured subagent name.")
-    thread_id: str = Field(description="Subagent backend thread ID to stop.")
-
-
 class SubagentReadToolsMiddleware(AgentMiddleware):
     """Provide read-only tools backed by the subagent service."""
 
@@ -85,27 +62,11 @@ class SubagentToolsMiddleware(SubagentReadToolsMiddleware):
         handler: Callable[[ModelRequest[Any]], Awaitable[ModelResponse[Any]]],
     ) -> ModelResponse[Any]:
         """Append subagent context to each model request."""
-        token = _ACTIVE_ASSISTANT_THREAD_ID.set(_assistant_thread_id_from_request(request))
-        try:
-            context = _build_subagent_context(self._service)
-            if not context:
-                return await handler(request)
-            system_message = append_system_text(request.system_message, context)
-            return await handler(request.override(system_message=system_message))
-        finally:
-            _ACTIVE_ASSISTANT_THREAD_ID.reset(token)
-
-    async def awrap_tool_call(
-        self,
-        request: ToolCallRequest,
-        handler: Callable[[ToolCallRequest], Awaitable[ToolMessage | Command[Any]]],
-    ) -> ToolMessage | Command[Any]:
-        """Capture manager thread metadata while subagent tools execute."""
-        token = _ACTIVE_ASSISTANT_THREAD_ID.set(_assistant_thread_id_from_runtime(request.runtime))
-        try:
+        context = _build_subagent_context(self._service)
+        if not context:
             return await handler(request)
-        finally:
-            _ACTIVE_ASSISTANT_THREAD_ID.reset(token)
+        system_message = append_system_text(request.system_message, context)
+        return await handler(request.override(system_message=system_message))
 
 
 def _build_subagent_context(service: SubagentService) -> str:
@@ -134,41 +95,27 @@ def build_subagent_system_prompt(base_prompt: str, service: SubagentService) -> 
 
 def _build_subagent_read_tools(service: SubagentService) -> list[BaseTool]:
     """Build read-only tools backed by the subagent service."""
+    operations = SubagentOperations(service)
 
     @tool("list_subagents")
-    def list_subagents() -> str:
+    async def list_subagents() -> str:
         """List configured subagents by name and backend type."""
-        return tool_response_json(service.list_subagents())
+        return await operations.list_subagents()
 
-    @tool("get_subagent_status")
-    def get_subagent_status(subagent_name: str) -> str:
+    @tool("get_subagent_status", args_schema=GetSubagentStatusArgs)
+    async def get_subagent_status(subagent_name: str) -> str:
         """Return runtime status for a configured subagent."""
-        status = service.subagent_status(subagent_name)
-        return tool_response_json(
-            {
-                "name": status.name,
-                "type": status.type,
-                "state": status.state,
-                "active_turn_reasoning": list(status.active_turn_reasoning),
-                "detail": status.detail,
-            }
-        )
+        return await operations.get_subagent_status(subagent_name)
 
-    @tool("get_subagent_job")
-    def get_subagent_job(run_id: str) -> str:
+    @tool("get_subagent_job", args_schema=GetSubagentJobArgs)
+    async def get_subagent_job(run_id: str) -> str:
         """Return a persisted subagent job by run ID."""
-        return tool_response_json(service.get_job(run_id).model_dump(mode="json"))
+        return await operations.get_subagent_job(run_id)
 
-    @tool("list_subagent_jobs")
-    def list_subagent_jobs(alive_only: bool = False) -> str:
+    @tool("list_subagent_jobs", args_schema=ListSubagentJobsArgs)
+    async def list_subagent_jobs(alive_only: bool = False) -> str:
         """Return persisted subagent jobs, optionally limited to alive jobs."""
-        resumable = {str(item["name"]): item["resumable"] is True for item in service.list_subagents()}
-        jobs: list[dict[str, object]] = []
-        for job in service.list_jobs(alive_only=alive_only):
-            payload = dict[str, object](job.model_dump(mode="json"))
-            payload["resumable"] = resumable.get(job.subagent, False)
-            jobs.append(payload)
-        return tool_response_json(jobs)
+        return await operations.list_subagent_jobs(alive_only)
 
     return [list_subagents, get_subagent_status, get_subagent_job, list_subagent_jobs]
 
@@ -177,49 +124,14 @@ def _build_subagent_mutation_tools(
     service: SubagentService,
 ) -> list[BaseTool]:
     """Build agent tools backed by the subagent service."""
+    operations = SubagentOperations(service)
 
     @tool("stop_subagent", args_schema=StopSubagentArgs)
     async def stop_subagent(
         subagent_name: str,
         thread_id: str,
-        runtime: ToolRuntime = _RUNTIME_NOT_PROVIDED,
     ) -> str:
         """Stop a running subagent thread."""
-        await service.stop_thread(subagent_name, thread_id, launch_metadata=assistant_launch_metadata(runtime))
-        return tool_response_json({"stopped": True, "subagent": subagent_name, "thread_id": thread_id})
+        return await operations.stop_subagent(subagent_name, thread_id)
 
     return [stop_subagent]
-
-
-def assistant_launch_metadata(runtime: ToolRuntime | None) -> dict[str, object] | None:
-    """Build launch metadata for routing subagent events back to the ACP session."""
-    assistant_thread_id = _assistant_thread_id_from_runtime(runtime) or _ACTIVE_ASSISTANT_THREAD_ID.get()
-    if assistant_thread_id is None:
-        return None
-    metadata: dict[str, object] = {ASSISTANT_THREAD_ID_METADATA_KEY: assistant_thread_id}
-    workspace_root = _ACTIVE_ASSISTANT_WORKSPACE_ROOT.get()
-    if workspace_root:
-        metadata[ASSISTANT_WORKSPACE_ROOT_METADATA_KEY] = workspace_root
-    return metadata
-
-
-def _assistant_thread_id_from_runtime(runtime: ToolRuntime | None) -> str | None:
-    """Return the active manager thread id from tool runtime config."""
-    if runtime is None:
-        return None
-    assistant_thread_id = nested_get(cast(Mapping[str, object], runtime.config), ("configurable", "thread_id"))
-    if not isinstance(assistant_thread_id, str) or not assistant_thread_id:
-        return None
-    return assistant_thread_id
-
-
-def _assistant_thread_id_from_request(request: ModelRequest[Any]) -> str | None:
-    """Return the active manager thread id from model request runtime config."""
-    runtime = getattr(request, "runtime", None)
-    config = getattr(runtime, "config", None)
-    if not isinstance(config, dict):
-        return None
-    assistant_thread_id = nested_get(config, ("configurable", "thread_id"))
-    if not isinstance(assistant_thread_id, str) or not assistant_thread_id:
-        return None
-    return assistant_thread_id

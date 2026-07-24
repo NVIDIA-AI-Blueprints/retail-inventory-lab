@@ -27,6 +27,7 @@ dependencies = [
     "rich>=13",
     "uvicorn==0.46.0",
     "concurrent-log-handler==0.9.29",
+    "fastmcp==3.4.4",
 ]
 
 [project.optional-dependencies]

@@ -357,7 +357,6 @@ class ExperimentService(AssistantService):
         experiment_id: str,
         prompt: str,
         *,
-        launch_metadata: dict[str, object] | None = None,
         action_id: str | None = None,
     ) -> SubagentJob:
         """Dispatch research and link the new job to its experiment."""
@@ -369,7 +368,6 @@ class ExperimentService(AssistantService):
                 _RESEARCHER_ROLE,
                 experiment_id,
                 prompt,
-                launch_metadata=launch_metadata,
                 action_id=action_id,
             )
             self.set_status(experiment_id, ExperimentStatus.RESEARCH)
@@ -381,7 +379,6 @@ class ExperimentService(AssistantService):
         prompt: str,
         *,
         thread_id: str | None = None,
-        launch_metadata: dict[str, object] | None = None,
         action_id: str | None = None,
     ) -> SubagentJob:
         """Dispatch development and link the new job to its experiment."""
@@ -394,13 +391,17 @@ class ExperimentService(AssistantService):
                 experiment_id,
                 prompt,
                 thread_id=thread_id,
-                launch_metadata=launch_metadata,
                 action_id=action_id,
             )
             self.set_status(experiment_id, ExperimentStatus.DEVELOP)
             return job
 
-    async def continue_job(self, experiment_id: str, run_id: str, prompt: str) -> SubagentJob:
+    async def continue_job(
+        self,
+        experiment_id: str,
+        run_id: str,
+        prompt: str,
+    ) -> SubagentJob:
         """Continue an interrupted experiment job and retain its role in job history."""
         self.get(experiment_id)
         subagents = self._require_subagents()
@@ -458,11 +459,7 @@ class ExperimentService(AssistantService):
             if job.thread_id is not None
         }
         for subagent_name, thread_id in sorted(threads):
-            await subagents.stop_thread(
-                subagent_name,
-                thread_id,
-                launch_metadata={EXPERIMENT_ID_METADATA_KEY: experiment_id},
-            )
+            await subagents.stop_thread(subagent_name, thread_id)
 
     async def _dispatch(
         self,
@@ -471,13 +468,13 @@ class ExperimentService(AssistantService):
         prompt: str,
         *,
         thread_id: str | None = None,
-        launch_metadata: dict[str, object] | None = None,
         action_id: str | None = None,
     ) -> SubagentJob:
         """Dispatch experiment work with durable routing metadata."""
-        metadata = dict(launch_metadata or {})
-        metadata[EXPERIMENT_ID_METADATA_KEY] = experiment_id
-        metadata[EXPERIMENT_JOB_ROLE_METADATA_KEY] = role
+        metadata: dict[str, object] = {
+            EXPERIMENT_ID_METADATA_KEY: experiment_id,
+            EXPERIMENT_JOB_ROLE_METADATA_KEY: role,
+        }
         if action_id is not None:
             metadata[JUDGE_ACTION_ID_METADATA_KEY] = action_id
             existing_jobs = self._require_subagents().list_jobs(

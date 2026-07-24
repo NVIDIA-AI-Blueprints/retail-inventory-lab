@@ -1,44 +1,29 @@
-"""Agent tool wiring for experiment tracking."""
+"""Agent prompt and tool adapters for experiment operations."""
 
 from __future__ import annotations
 
 from collections.abc import Awaitable, Callable
-from typing import Any, cast
+from typing import Any
 
 from langchain.agents.middleware import AgentMiddleware, ModelRequest, ModelResponse
-from langchain.tools import ToolRuntime
 from langchain_core.tools import BaseTool, tool
-from pydantic import BaseModel, ConfigDict, Field
 
-from ...helpers import append_system_text, file_read_no_fail, tool_response_json
-from ..subagents import (
-    SubagentDisabledError,
-    SubagentJob,
-    SubagentJobStatus,
-    SubagentService,
-    SubagentThreadBusyError,
-    assistant_launch_metadata,
-)
-from ..subagents.middleware import (
-    SubagentReadToolsMiddleware,
-    SubagentToolsMiddleware,
-)
+from ...helpers import append_system_text
+from ..subagents import SubagentService
+from ..subagents.middleware import SubagentReadToolsMiddleware, SubagentToolsMiddleware
 from .models import ExperimentKPIs, ExperimentStatus
-from .service import (
-    EXPERIMENT_ID_METADATA_KEY,
-    ExperimentActionRejectedError,
-    ExperimentNotFoundError,
-    ExperimentParentRequiredError,
-    ExperimentService,
-    InvalidExperimentTransitionError,
+from .operations import (
+    ContinueExperimentJobArgs,
+    CreateExperimentArgs,
+    DispatchExperimentDevelopmentArgs,
+    DispatchExperimentResearchArgs,
+    ExperimentIdArgs,
+    ExperimentOperations,
+    FinalizeExperimentArgs,
+    UpdateExperimentArgs,
 )
+from .service import ExperimentService
 
-_RUNTIME_NOT_PROVIDED = cast(ToolRuntime, None)
-_DISPATCH_RECEIPT_TEMPLATE = (
-    "{label} is running asynchronously and linked to the experiment. Return control to the user "
-    "without waiting or polling. The judge will evaluate the completed job, and owning services "
-    "will apply the next action."
-)
 _EXPERIMENT_SYSTEM_PROMPT_TEMPLATE = """## Experiment Management
 
 Use these tools as the only interface for experiment workflow and state:
@@ -83,67 +68,6 @@ subsequent actions from the approved plan; owning services apply those actions a
 usher the experiment through the remaining workflow."""
 
 
-class CreateExperimentArgs(BaseModel):
-    """Arguments for creating an experiment."""
-
-    name: str = Field(description="Human-readable experiment name.")
-    slug: str = Field(description="Single path segment used for experiment artifact names.")
-    parent_id: str | None = Field(
-        default=None,
-        description="Parent experiment id; required after the first experiment.",
-    )
-
-
-class UpdateExperimentArgs(BaseModel):
-    """Editable experiment metadata."""
-
-    model_config = ConfigDict(extra="forbid")
-
-    experiment_id: str = Field(description="Experiment id.")
-    name: str | None = Field(default=None, description="Replacement human-readable experiment name.")
-    parent_id: str | None = Field(default=None, description="Replacement parent experiment id.")
-
-
-class FinalizeExperimentArgs(BaseModel):
-    """Final report and evaluation results for an experiment."""
-
-    experiment_id: str = Field(description="Experiment id.")
-    status: ExperimentStatus = Field(description="Terminal status: SUCCESS or FAIL.")
-    report_markdown: str = Field(min_length=1, description="Complete final experiment report in Markdown.")
-    kpis: ExperimentKPIs = Field(
-        default_factory=ExperimentKPIs,
-        description="Authoritative evaluation KPIs to promote to the experiment.",
-    )
-
-
-class ExperimentIdArgs(BaseModel):
-    """Arguments identifying an experiment."""
-
-    experiment_id: str = Field(description="Experiment id.")
-
-
-class DispatchExperimentResearchArgs(ExperimentIdArgs):
-    """Arguments for dispatching experiment research."""
-
-    prompt: str = Field(description="Research task prompt.")
-
-
-class DispatchExperimentDevelopmentArgs(DispatchExperimentResearchArgs):
-    """Arguments for dispatching experiment development."""
-
-    thread_id: str | None = Field(
-        default=None,
-        description="Existing developer thread ID for a follow-up turn. Omit to create a new thread.",
-    )
-
-
-class ContinueExperimentJobArgs(ExperimentIdArgs):
-    """Arguments for continuing an interrupted experiment job."""
-
-    run_id: str = Field(description="Interrupted linked subagent run ID.")
-    prompt: str = Field(description="Follow-up instructions for continuing the work.")
-
-
 class ExperimentReadToolsMiddleware(AgentMiddleware):
     """Provide read-only experiment tools backed by owning services."""
 
@@ -157,7 +81,10 @@ class ExperimentToolsMiddleware(ExperimentReadToolsMiddleware):
     def __init__(self, service: ExperimentService, subagents: SubagentService) -> None:
         super().__init__(service, subagents)
         self._service = service
-        self.tools = [*self.tools, *_build_experiment_mutation_tools(service)]
+        self.tools = [
+            *self.tools,
+            *_build_experiment_mutation_tools(service, subagents),
+        ]
 
     async def awrap_model_call(
         self,
@@ -165,7 +92,10 @@ class ExperimentToolsMiddleware(ExperimentReadToolsMiddleware):
         handler: Callable[[ModelRequest[Any]], Awaitable[ModelResponse[Any]]],
     ) -> ModelResponse[Any]:
         """Append experiment lifecycle guidance to each model request."""
-        system_message = append_system_text(request.system_message, _build_experiment_context(self._service))
+        system_message = append_system_text(
+            request.system_message,
+            _build_experiment_context(self._service),
+        )
         return await handler(request.override(system_message=system_message))
 
 
@@ -191,66 +121,33 @@ def _build_experiment_read_tools(
     experiments: ExperimentService,
     subagents: SubagentService,
 ) -> list[BaseTool]:
-    """Build read-only tools from experiment and subagent owners."""
+    """Build LangChain adapters for read-only experiment operations."""
+    operations = ExperimentOperations(experiments, subagents)
 
     @tool("list_experiments")
     async def list_experiments() -> str:
         """List all tracked experiments."""
-        active_experiment_ids = {
-            experiment_id
-            for job in subagents.list_jobs(alive_only=True)
-            if isinstance(experiment_id := job.launch_metadata.get(EXPERIMENT_ID_METADATA_KEY), str)
-        }
-        payloads = [
-            {**experiment.model_dump(mode="json"), "is_running": experiment.id in active_experiment_ids}
-            for experiment in experiments.list_all()
-        ]
-        return tool_response_json(payloads)
+        return await operations.list_experiments()
 
-    @tool("get_experiment")
+    @tool("get_experiment", args_schema=ExperimentIdArgs)
     async def get_experiment(experiment_id: str) -> str:
         """Return one tracked experiment by id."""
-        try:
-            experiment = experiments.get(experiment_id)
-        except ExperimentNotFoundError as exc:
-            return _not_found_response(exc.experiment_id)
-        is_running = bool(
-            subagents.list_jobs(
-                alive_only=True,
-                launch_metadata={EXPERIMENT_ID_METADATA_KEY: experiment_id},
-            )
-        )
-        return tool_response_json({**experiment.model_dump(mode="json"), "is_running": is_running})
+        return await operations.get_experiment(experiment_id)
 
-    @tool("get_experiment_activity")
+    @tool("get_experiment_activity", args_schema=ExperimentIdArgs)
     async def get_experiment_activity(experiment_id: str) -> str:
         """Return an experiment with all linked researcher and developer jobs."""
-        try:
-            experiment = experiments.get(experiment_id)
-        except ExperimentNotFoundError as exc:
-            return _not_found_response(exc.experiment_id)
-        jobs = subagents.list_jobs(launch_metadata={EXPERIMENT_ID_METADATA_KEY: experiment_id})
-        payload = {
-            "experiment": {
-                **experiment.model_dump(mode="json"),
-                "is_running": any(
-                    job.status in {SubagentJobStatus.PENDING, SubagentJobStatus.RUNNING} for job in jobs
-                ),
-            },
-            "researcher_jobs": [job.model_dump(mode="json") for job in jobs if job.experiment_role == "researcher"],
-            "developer_jobs": [job.model_dump(mode="json") for job in jobs if job.experiment_role == "developer"],
-            "plan_markdown": file_read_no_fail(experiment.plan_md_path),
-            "report_markdown": file_read_no_fail(experiment.report_md_path),
-        }
-        return tool_response_json(payload)
+        return await operations.get_experiment_activity(experiment_id)
 
     return [list_experiments, get_experiment, get_experiment_activity]
 
 
 def _build_experiment_mutation_tools(
     service: ExperimentService,
+    subagents: SubagentService,
 ) -> list[BaseTool]:
-    """Build agent tools backed by the experiment service."""
+    """Build LangChain adapters for experiment mutation operations."""
+    operations = ExperimentOperations(service, subagents)
 
     @tool("create_experiment", args_schema=CreateExperimentArgs)
     async def create_experiment(
@@ -259,19 +156,7 @@ def _build_experiment_mutation_tools(
         parent_id: str | None = None,
     ) -> str:
         """Create a draft experiment record and its standard artifacts."""
-        try:
-            experiment = service.create(
-                name=name,
-                slug=slug,
-                parent_id=parent_id,
-            )
-        except ExperimentNotFoundError as exc:
-            return _not_found_response(exc.experiment_id)
-        except ExperimentParentRequiredError as exc:
-            return _parent_required_response(exc, slug=slug)
-        except (ValueError, FileExistsError) as exc:
-            return _creation_error_response(exc, slug=slug, parent_id=parent_id)
-        return tool_response_json(experiment.model_dump(mode="json"))
+        return await operations.create_experiment(name, slug, parent_id)
 
     @tool("update_experiment", args_schema=UpdateExperimentArgs)
     async def update_experiment(
@@ -280,35 +165,17 @@ def _build_experiment_mutation_tools(
         parent_id: str | None = None,
     ) -> str:
         """Update an experiment's editable metadata."""
-        try:
-            experiment = service.update(experiment_id, name=name, parent_id=parent_id)
-        except ExperimentNotFoundError as exc:
-            return _not_found_response(exc.experiment_id)
-        except ValueError as exc:
-            return _update_error_response(exc, experiment_id=experiment_id)
-        return tool_response_json(experiment.model_dump(mode="json"))
+        return await operations.update_experiment(experiment_id, name, parent_id)
 
     @tool("pause_experiment", args_schema=ExperimentIdArgs)
     async def pause_experiment(experiment_id: str) -> str:
         """Stop active experiment work and return the experiment to draft."""
-        try:
-            experiment = await service.pause(experiment_id)
-        except ExperimentNotFoundError as exc:
-            return _not_found_response(exc.experiment_id)
-        except ValueError as exc:
-            return _lifecycle_action_error_response(exc, experiment_id=experiment_id, action="pause")
-        return tool_response_json(experiment.model_dump(mode="json"))
+        return await operations.pause_experiment(experiment_id)
 
     @tool("cancel_experiment", args_schema=ExperimentIdArgs)
     async def cancel_experiment(experiment_id: str) -> str:
         """Stop active experiment work and finish the experiment as failed."""
-        try:
-            experiment = await service.cancel(experiment_id)
-        except ExperimentNotFoundError as exc:
-            return _not_found_response(exc.experiment_id)
-        except ValueError as exc:
-            return _lifecycle_action_error_response(exc, experiment_id=experiment_id, action="cancel")
-        return tool_response_json(experiment.model_dump(mode="json"))
+        return await operations.cancel_experiment(experiment_id)
 
     @tool("finalize_experiment", args_schema=FinalizeExperimentArgs)
     async def finalize_experiment(
@@ -317,87 +184,39 @@ def _build_experiment_mutation_tools(
         report_markdown: str,
         kpis: ExperimentKPIs,
     ) -> str:
-        """Write the final report, promote evaluation KPIs, and finish an experiment."""
-        try:
-            experiment = service.finalize(
-                experiment_id,
-                status=status,
-                report_markdown=report_markdown,
-                kpis=kpis,
-            )
-        except ValueError as exc:
-            return _finalization_error_response(exc, experiment_id=experiment_id)
-        except ExperimentNotFoundError as exc:
-            return _not_found_response(exc.experiment_id)
-        return tool_response_json(experiment.model_dump(mode="json"))
+        """Write the final report, promote KPIs, and finish an experiment."""
+        return await operations.finalize_experiment(
+            experiment_id,
+            status,
+            report_markdown,
+            kpis,
+        )
 
     @tool("dispatch_experiment_research", args_schema=DispatchExperimentResearchArgs)
     async def dispatch_experiment_research(
         experiment_id: str,
         prompt: str,
-        runtime: ToolRuntime = _RUNTIME_NOT_PROVIDED,
     ) -> str:
         """Request research or return configured disabled-stage guidance."""
-        disabled_message = service.disabled_subagent_message("researcher")
-        if disabled_message is not None:
-            return _disabled_stage_response("research", disabled_message)
-        try:
-            job = await service.dispatch_researcher(
-                experiment_id,
-                prompt,
-                launch_metadata=assistant_launch_metadata(runtime),
-            )
-        except InvalidExperimentTransitionError as exc:
-            return _dispatch_transition_error_response(exc, stage="research")
-        except ExperimentActionRejectedError as exc:
-            return _dispatch_rejected_response(exc, experiment_id=experiment_id, stage="research")
-        except SubagentDisabledError as exc:
-            return _disabled_stage_response("research", exc.message)
-        except ExperimentNotFoundError as exc:
-            return _not_found_response(exc.experiment_id)
-        return _dispatch_response(service, experiment_id, job, "Research")
+        return await operations.dispatch_experiment_research(experiment_id, prompt)
 
     @tool("dispatch_experiment_development", args_schema=DispatchExperimentDevelopmentArgs)
     async def dispatch_experiment_development(
         experiment_id: str,
         prompt: str,
         thread_id: str | None = None,
-        runtime: ToolRuntime = _RUNTIME_NOT_PROVIDED,
     ) -> str:
         """Dispatch a developer job and link it to an experiment."""
-        try:
-            job = await service.dispatch_developer(
-                experiment_id,
-                prompt,
-                thread_id=thread_id,
-                launch_metadata=assistant_launch_metadata(runtime),
-            )
-        except SubagentThreadBusyError as exc:
-            return _thread_busy_response(exc)
-        except InvalidExperimentTransitionError as exc:
-            return _dispatch_transition_error_response(exc, stage="development")
-        except ExperimentActionRejectedError as exc:
-            return _dispatch_rejected_response(exc, experiment_id=experiment_id, stage="development")
-        except SubagentDisabledError as exc:
-            return _disabled_stage_response("development", exc.message)
-        except ExperimentNotFoundError as exc:
-            return _not_found_response(exc.experiment_id)
-        return _dispatch_response(service, experiment_id, job, "Development")
+        return await operations.dispatch_experiment_development(experiment_id, prompt, thread_id)
 
     @tool("continue_experiment_job", args_schema=ContinueExperimentJobArgs)
-    async def continue_experiment_job(experiment_id: str, run_id: str, prompt: str) -> str:
-        """Continue an interrupted linked job and append the new run to experiment history."""
-        try:
-            job = await service.continue_job(experiment_id, run_id, prompt)
-        except SubagentThreadBusyError as exc:
-            return _thread_busy_response(exc)
-        except SubagentDisabledError as exc:
-            return _disabled_stage_response("research", exc.message)
-        except ValueError as exc:
-            return _continuation_error_response(exc, experiment_id=experiment_id, run_id=run_id)
-        except ExperimentNotFoundError as exc:
-            return _not_found_response(exc.experiment_id)
-        return _dispatch_response(service, experiment_id, job, "Continuation")
+    async def continue_experiment_job(
+        experiment_id: str,
+        run_id: str,
+        prompt: str,
+    ) -> str:
+        """Continue an interrupted linked job and preserve experiment history."""
+        return await operations.continue_experiment_job(experiment_id, run_id, prompt)
 
     return [
         create_experiment,
@@ -423,162 +242,4 @@ def _build_experiment_context(service: ExperimentService) -> str:
     return _EXPERIMENT_SYSTEM_PROMPT_TEMPLATE.format(
         statuses=statuses,
         research_guidance=research_guidance,
-    )
-
-
-def _dispatch_response(service: ExperimentService, experiment_id: str, job: SubagentJob, label: str) -> str:
-    """Return a manager-facing asynchronous experiment dispatch receipt."""
-    return tool_response_json(
-        {
-            "experiment": service.get(experiment_id).model_dump(mode="json"),
-            "job": job.model_dump(mode="json"),
-            "message": _DISPATCH_RECEIPT_TEMPLATE.format(label=label),
-        }
-    )
-
-
-def _thread_busy_response(exc: SubagentThreadBusyError) -> str:
-    """Return an experiment-manager response for a busy developer thread."""
-    return tool_response_json(
-        {
-            "scheduled": False,
-            "error": str(exc),
-            "subagent": exc.subagent_name,
-            "thread_id": exc.thread_id,
-            "active_run_ids": list(exc.active_run_ids),
-            "suggested_action": "Use stop_subagent to cancel the current work, then retry.",
-        }
-    )
-
-
-def _disabled_stage_response(stage: str, message: str) -> str:
-    """Return a manager-facing result for an intentionally disabled stage."""
-    return tool_response_json(
-        {
-            "scheduled": False,
-            "disabled": True,
-            "stage": stage,
-            "message": message,
-        }
-    )
-
-
-def _continuation_error_response(exc: ValueError, *, experiment_id: str, run_id: str) -> str:
-    """Return an expected continuation validation error to the manager."""
-    return tool_response_json(
-        {
-            "scheduled": False,
-            "error": str(exc),
-            "experiment_id": experiment_id,
-            "run_id": run_id,
-        }
-    )
-
-
-def _not_found_response(experiment_id: str) -> str:
-    """Return a manager-facing result for an unknown experiment ID."""
-    return tool_response_json(
-        {
-            "found": False,
-            "error": f"Experiment {experiment_id} was not found.",
-            "experiment_id": experiment_id,
-            "suggested_action": "List experiments and retry with a current experiment ID.",
-        }
-    )
-
-
-def _creation_error_response(exc: ValueError | FileExistsError, *, slug: str, parent_id: str | None) -> str:
-    """Return an expected experiment creation validation error."""
-    return tool_response_json(
-        {
-            "created": False,
-            "error": str(exc),
-            "slug": slug,
-            "parent_id": parent_id,
-            "suggested_action": "Correct the slug or choose unused artifact paths, then retry.",
-        }
-    )
-
-
-def _parent_required_response(exc: ExperimentParentRequiredError, *, slug: str) -> str:
-    """Return lineage guidance when a noninitial experiment omits its parent."""
-    return tool_response_json(
-        {
-            "created": False,
-            "error": str(exc),
-            "slug": slug,
-            "parent_id": None,
-            "available_parent_ids": list(exc.available_parent_ids),
-            "suggested_action": "Choose an existing experiment as parent_id and retry.",
-        }
-    )
-
-
-def _update_error_response(exc: ValueError, *, experiment_id: str) -> str:
-    """Return corrective experiment update guidance."""
-    return tool_response_json(
-        {
-            "updated": False,
-            "error": str(exc),
-            "experiment_id": experiment_id,
-            "suggested_action": "Provide a valid name or an existing parent that does not create a lineage cycle.",
-        }
-    )
-
-
-def _lifecycle_action_error_response(exc: ValueError, *, experiment_id: str, action: str) -> str:
-    """Return an expected pause or cancellation validation error."""
-    return tool_response_json(
-        {
-            "updated": False,
-            "error": str(exc),
-            "experiment_id": experiment_id,
-            "action": action,
-            "suggested_action": f"Inspect the experiment and retry the {action} operation.",
-        }
-    )
-
-
-def _dispatch_transition_error_response(exc: InvalidExperimentTransitionError, *, stage: str) -> str:
-    """Return lifecycle guidance when an experiment stage cannot be dispatched."""
-    return tool_response_json(
-        {
-            "scheduled": False,
-            "error": str(exc),
-            "experiment_id": exc.experiment_id,
-            "stage": stage,
-            "current_status": exc.current,
-            "requested_status": exc.requested,
-            "suggested_action": "Start or resume work only from a nonterminal experiment status.",
-        }
-    )
-
-
-def _dispatch_rejected_response(
-    exc: ExperimentActionRejectedError,
-    *,
-    experiment_id: str,
-    stage: str,
-) -> str:
-    """Return guidance when opposite-role experiment work is already active."""
-    return tool_response_json(
-        {
-            "scheduled": False,
-            "error": str(exc),
-            "experiment_id": experiment_id,
-            "stage": stage,
-            "suggested_action": "Wait for or stop the active opposite-role work before retrying.",
-        }
-    )
-
-
-def _finalization_error_response(exc: ValueError, *, experiment_id: str) -> str:
-    """Return an expected finalization validation error to the manager."""
-    return tool_response_json(
-        {
-            "finalized": False,
-            "error": str(exc),
-            "experiment_id": experiment_id,
-            "suggested_action": "Correct the final report, status, or evaluation KPIs and retry finalization.",
-        }
     )

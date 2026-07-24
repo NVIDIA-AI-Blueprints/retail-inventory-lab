@@ -45,7 +45,6 @@ def _job_end(run_id: str, experiment_id: str = "experiment-1") -> JobEnd:
             "status": "DONE",
             "launch_metadata": {
                 "experiment_id": experiment_id,
-                "assistant_workspace_root": "/workspace",
             },
         }
     )

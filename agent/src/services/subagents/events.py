@@ -1,34 +1,12 @@
 """Subagent service events."""
 
-from ...helpers import nested_get
 from ..eventbus import AssistantEvent
 
 _EVENT_DOMAIN = "subagents"
-ASSISTANT_THREAD_ID_METADATA_KEY = "assistant_thread_id"
-ASSISTANT_WORKSPACE_ROOT_METADATA_KEY = "assistant_workspace_root"
 
 
 class SubagentEvent(AssistantEvent):
     """Base class for subagent service events."""
-
-    @property
-    def assistant_thread_id(self) -> str | None:
-        """Return the manager assistant thread id when this event is routable."""
-        assistant_thread_id = nested_get(self.payload, ("launch_metadata", ASSISTANT_THREAD_ID_METADATA_KEY))
-        if not isinstance(assistant_thread_id, str) or not assistant_thread_id:
-            return None
-        return assistant_thread_id
-
-    @property
-    def assistant_workspace_root(self) -> str | None:
-        """Return the manager workspace root when this event is routable."""
-        workspace_root = nested_get(
-            self.payload,
-            ("launch_metadata", ASSISTANT_WORKSPACE_ROOT_METADATA_KEY),
-        )
-        if not isinstance(workspace_root, str) or not workspace_root:
-            return None
-        return workspace_root
 
     @property
     def response_path(self) -> str | None:

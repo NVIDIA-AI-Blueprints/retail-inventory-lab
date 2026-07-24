@@ -6,11 +6,13 @@ import asyncio
 from pathlib import Path
 
 import httpx
+import pytest
 import uvicorn
 from fastapi.routing import APIRoute
 from fastapi.testclient import TestClient
 from starlette.requests import Request
 from starlette.responses import StreamingResponse
+from starlette.routing import Mount
 
 from eventbus_test_utils import wait_for_callbacks
 from inventory_agent.agent.judge import JudgeDecision, WaitAction
@@ -164,7 +166,6 @@ def _api_service(tmp_path: Path, monkeypatch) -> tuple[APIService, EventBus]:
     judge_item = JudgeInboxItem(
         event_id=job.run_id,
         experiment_id=experiment.id,
-        workspace_root=str(tmp_path),
         sequence=1,
         payload=job.model_dump(mode="json"),
         decision=JudgeDecision(
@@ -190,6 +191,7 @@ def _api_service(tmp_path: Path, monkeypatch) -> tuple[APIService, EventBus]:
 def test_api_serves_dashboard_experiment_queries_and_checks(tmp_path: Path, monkeypatch) -> None:
     """The API exposes its static dashboard and canonical experiment state."""
     service, _ = _api_service(tmp_path, monkeypatch)
+    mounts = {route.path for route in service.app.routes if isinstance(route, Mount)}
 
     with TestClient(service.app) as client:
         dashboard = client.get("/")
@@ -200,6 +202,23 @@ def test_api_serves_dashboard_experiment_queries_and_checks(tmp_path: Path, monk
         activity = client.get(f"/api/experiments/{experiment_id}").json()
         job_id = activity["developer_jobs"][0]["run_id"]
         job_detail = client.get(f"/api/subagent-jobs/{job_id}")
+        mcp_initialize = client.post(
+            "/mcp",
+            headers={
+                "Accept": "application/json, text/event-stream",
+                "Content-Type": "application/json",
+            },
+            json={
+                "jsonrpc": "2.0",
+                "id": 1,
+                "method": "initialize",
+                "params": {
+                    "protocolVersion": "2025-06-18",
+                    "capabilities": {},
+                    "clientInfo": {"name": "test-client", "version": "1"},
+                },
+            },
+        )
 
         assert dashboard.status_code == 200
         assert "Inventory Lab Experiments" in dashboard.text
@@ -313,6 +332,9 @@ def test_api_serves_dashboard_experiment_queries_and_checks(tmp_path: Path, monk
         assert client.get("/api/experiments/missing").status_code == 404
         assert client.get("/health").json() == {"status": "healthy"}
         assert client.get("/ready").status_code == 503
+        assert "/mcp" in mounts
+        assert mcp_initialize.status_code == 200
+        assert '"name":"Inventory Agent Tools"' in mcp_initialize.text
 
 
 def test_api_reports_blocked_judge_apply_state(tmp_path: Path, monkeypatch) -> None:
@@ -360,6 +382,20 @@ def test_api_lifecycle_controls_readiness_and_server(tmp_path: Path, monkeypatch
         assert (await stopped).topic == "api.stop"
 
     asyncio.run(run())
+
+
+def test_api_translates_uvicorn_bind_failure(tmp_path: Path, monkeypatch) -> None:
+    """Uvicorn process exits become actionable API startup errors."""
+    service, _ = _api_service(tmp_path, monkeypatch)
+
+    async def fail_serve(self: _FakeServer) -> None:
+        raise SystemExit(1)
+
+    monkeypatch.setattr(_FakeServer, "serve", fail_serve)
+    monkeypatch.setattr("inventory_agent.services.api.service._EmbeddedUvicornServer", _FakeServer)
+
+    with pytest.raises(RuntimeError, match=r"could not bind to 127\.0\.0\.1:8080.*already be in use"):
+        asyncio.run(service.start())
 
 
 def test_embedded_uvicorn_does_not_capture_process_signals(monkeypatch) -> None:
