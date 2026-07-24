@@ -18,7 +18,6 @@ from .backends import (
 from .middleware import (
     SubagentReadToolsMiddleware,
     SubagentToolsMiddleware,
-    assistant_launch_metadata,
     build_subagent_system_prompt,
 )
 from .models import SubagentActivity, SubagentActivityKind, SubagentJob, SubagentJobStatus
@@ -49,7 +48,6 @@ __all__ = [
     "SubagentThreadBusyError",
     "SubagentToolsMiddleware",
     "SubagentTurnResult",
-    "assistant_launch_metadata",
     "build_subagent_backend",
     "build_subagent_backends",
     "build_subagent_system_prompt",

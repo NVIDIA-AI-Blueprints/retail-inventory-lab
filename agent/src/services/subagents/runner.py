@@ -11,7 +11,6 @@ from pathlib import Path
 from typing import TypeAlias
 
 from .backends import SubagentBackend, SubagentTurnResult
-from .events import ASSISTANT_WORKSPACE_ROOT_METADATA_KEY
 from .models import TERMINAL_SUBAGENT_JOB_STATUSES, SubagentJob, SubagentJobStatus
 
 _JOB_STATUS_POLL_INTERVAL_SECONDS = 1.0
@@ -57,16 +56,17 @@ class SubagentJobRunner:
         get_job: GetSubagentJob,
         update_lifecycle: UpdateSubagentLifecycle,
         max_concurrent: int,
+        workspace_root: Path,
     ) -> None:
         self._get_job = get_job
         self._update_lifecycle = update_lifecycle
         self._capacity = asyncio.Semaphore(max_concurrent)
+        self._workspace_root = workspace_root
 
     async def run_job(self, run_id: str, backend: SubagentBackend, thread_id: str, prompt: str) -> None:
         """Run a subagent prompt and keep the persisted job status updated."""
         # Capacity covers the backend submission and the entire active turn.
         async with self._capacity:
-            set_backend_workspace_root(backend, self._get_job(run_id).launch_metadata)
             # Persist the unsafe-to-redispatch boundary before calling the backend.
             self._update_lifecycle(run_id, SubmissionStarted())
             prompt_task = asyncio.create_task(backend.prompt(thread_id, prompt))
@@ -141,14 +141,13 @@ class SubagentJobRunner:
         cache_path = backend.response_cache
         # Cache configured responses, but do not fail a completed job if the write fails.
         if cache_path is not None and turn_result.state == "completed" and turn_result.output.strip():
-            workspace_root = _workspace_root(job.launch_metadata)
-            response_file = _response_path(workspace_root, cache_path, job, turn_result.output)
+            response_file = _response_path(self._workspace_root, cache_path, job, turn_result.output)
             try:
                 response_file.parent.mkdir(parents=True, exist_ok=True)
                 response_file.write_text(turn_result.output, encoding="utf-8")
                 response_path = (
-                    response_file.relative_to(workspace_root).as_posix()
-                    if response_file.is_relative_to(workspace_root)
+                    response_file.relative_to(self._workspace_root).as_posix()
+                    if response_file.is_relative_to(self._workspace_root)
                     else response_file.as_posix()
                 )
                 result = f"Subagent result saved to {response_path}."
@@ -173,29 +172,6 @@ def job_event_payload(job: SubagentJob) -> dict[str, object]:
         "remote_job_id": job.remote_job_id,
         "response_path": job.response_path,
     }
-
-
-def set_backend_workspace_root(
-    backend: SubagentBackend,
-    launch_metadata: dict[str, object] | None,
-) -> None:
-    """Set the backend workspace root from assistant launch metadata."""
-    if launch_metadata is None:
-        return
-    raw_workspace_root = launch_metadata.get(ASSISTANT_WORKSPACE_ROOT_METADATA_KEY)
-    if not isinstance(raw_workspace_root, str) or not raw_workspace_root:
-        return
-    backend.set_workspace_root(Path(raw_workspace_root).expanduser().resolve())
-
-
-def _workspace_root(launch_metadata: dict[str, object]) -> Path:
-    """Return the workspace root for subagent artifacts."""
-    raw_workspace_root = launch_metadata.get(ASSISTANT_WORKSPACE_ROOT_METADATA_KEY)
-    if isinstance(raw_workspace_root, str) and raw_workspace_root:
-        workspace_root = Path(raw_workspace_root).expanduser()
-    else:
-        workspace_root = Path.cwd()
-    return workspace_root.resolve()
 
 
 def _response_path(

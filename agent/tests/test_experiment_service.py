@@ -120,8 +120,6 @@ class _FakeSubagents:
         self,
         subagent_name: str,
         thread_id: str,
-        *,
-        launch_metadata: dict[str, object] | None = None,
     ) -> None:
         """Cancel active fake jobs on one subagent thread."""
         self.stopped_threads.append((subagent_name, thread_id))
@@ -433,17 +431,12 @@ def test_experiment_dispatch_links_jobs_and_resolves_activity(tmp_path: Path) ->
         service = _service(tmp_path, subagents=subagents)
         experiment = service.create(name="Policy search", slug="policy-search")
 
-        research = await service.dispatch_researcher(
-            experiment.id,
-            "Research inventory policies.",
-            launch_metadata={"assistant_thread_id": "manager-thread"},
-        )
+        research = await service.dispatch_researcher(experiment.id, "Research inventory policies.")
         research.status = SubagentJobStatus.DONE
         development = await service.dispatch_developer(
             experiment.id,
             "Implement the selected policy.",
             thread_id="developer-thread",
-            launch_metadata={"assistant_thread_id": "manager-thread"},
         )
         second_development = await service.dispatch_developer(
             experiment.id,
@@ -457,7 +450,6 @@ def test_experiment_dispatch_links_jobs_and_resolves_activity(tmp_path: Path) ->
         assert [job for job in jobs if job.experiment_role == "researcher"] == [research]
         assert [job for job in jobs if job.experiment_role == "developer"] == [development, second_development]
         assert research.launch_metadata == {
-            "assistant_thread_id": "manager-thread",
             EXPERIMENT_ID_METADATA_KEY: experiment.id,
             EXPERIMENT_JOB_ROLE_METADATA_KEY: "researcher",
         }

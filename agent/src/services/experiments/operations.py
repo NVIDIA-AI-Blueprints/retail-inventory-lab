@@ -242,8 +242,6 @@ class ExperimentOperations:
         self,
         experiment_id: str,
         prompt: str,
-        *,
-        launch_metadata: dict[str, object] | None = None,
     ) -> str:
         """Request research or return configured disabled-stage guidance."""
         disabled_message = self._experiments.disabled_subagent_message("researcher")
@@ -253,7 +251,6 @@ class ExperimentOperations:
             job = await self._experiments.dispatch_researcher(
                 experiment_id,
                 prompt,
-                launch_metadata=launch_metadata,
             )
         except InvalidExperimentTransitionError as exc:
             return _dispatch_transition_error_response(exc, stage="research")
@@ -274,8 +271,6 @@ class ExperimentOperations:
         experiment_id: str,
         prompt: str,
         thread_id: str | None = None,
-        *,
-        launch_metadata: dict[str, object] | None = None,
     ) -> str:
         """Dispatch a developer job and link it to an experiment."""
         try:
@@ -283,7 +278,6 @@ class ExperimentOperations:
                 experiment_id,
                 prompt,
                 thread_id=thread_id,
-                launch_metadata=launch_metadata,
             )
         except SubagentThreadBusyError as exc:
             return _thread_busy_response(exc)
@@ -311,8 +305,6 @@ class ExperimentOperations:
         experiment_id: str,
         run_id: str,
         prompt: str,
-        *,
-        launch_metadata: dict[str, object] | None = None,
     ) -> str:
         """Continue an interrupted linked job."""
         try:
@@ -320,7 +312,6 @@ class ExperimentOperations:
                 experiment_id,
                 run_id,
                 prompt,
-                launch_metadata=launch_metadata,
             )
         except SubagentThreadBusyError as exc:
             return _thread_busy_response(exc)

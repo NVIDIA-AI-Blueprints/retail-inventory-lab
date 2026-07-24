@@ -121,18 +121,18 @@ def test_assistant_event_returns_text_payload_values() -> None:
 def test_nested_get_returns_nested_values() -> None:
     """nested_get returns a value from a nested dictionary path."""
     value = nested_get(
-        {"launch_metadata": {"assistant_thread_id": "thread-1"}},
-        ("launch_metadata", "assistant_thread_id"),
+        {"launch_metadata": {"experiment_id": "experiment-1"}},
+        ("launch_metadata", "experiment_id"),
     )
 
-    assert value == "thread-1"
+    assert value == "experiment-1"
 
 
 def test_nested_get_returns_none_for_missing_or_none_path() -> None:
     """nested_get returns None when a path is absent."""
-    assert nested_get(None, ("launch_metadata", "assistant_thread_id")) is None
-    assert nested_get({}, ("launch_metadata", "assistant_thread_id")) is None
-    assert nested_get({"launch_metadata": {}}, ("launch_metadata", "assistant_thread_id")) is None
+    assert nested_get(None, ("launch_metadata", "experiment_id")) is None
+    assert nested_get({}, ("launch_metadata", "experiment_id")) is None
+    assert nested_get({"launch_metadata": {}}, ("launch_metadata", "experiment_id")) is None
 
 
 def test_nested_get_raises_for_non_dict_intermediate_value() -> None:
@@ -141,10 +141,10 @@ def test_nested_get_raises_for_non_dict_intermediate_value() -> None:
         ValueError,
         match=re.escape(
             "nested value at launch_metadata is not a dict as expected while looking for "
-            "launch_metadata.assistant_thread_id"
+            "launch_metadata.experiment_id"
         ),
     ):
-        nested_get({"launch_metadata": "bad"}, ("launch_metadata", "assistant_thread_id"))
+        nested_get({"launch_metadata": "bad"}, ("launch_metadata", "experiment_id"))
 
 
 def test_event_bus_fires_glob_listeners() -> None:

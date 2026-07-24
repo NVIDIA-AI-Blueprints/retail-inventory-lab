@@ -77,13 +77,7 @@ class SubagentOperations:
         self,
         subagent_name: str,
         thread_id: str,
-        *,
-        launch_metadata: dict[str, object] | None = None,
     ) -> str:
         """Stop a running subagent thread."""
-        await self._service.stop_thread(
-            subagent_name,
-            thread_id,
-            launch_metadata=launch_metadata,
-        )
+        await self._service.stop_thread(subagent_name, thread_id)
         return tool_response_json({"stopped": True, "subagent": subagent_name, "thread_id": thread_id})

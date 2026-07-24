@@ -166,7 +166,6 @@ def _api_service(tmp_path: Path, monkeypatch) -> tuple[APIService, EventBus]:
     judge_item = JudgeInboxItem(
         event_id=job.run_id,
         experiment_id=experiment.id,
-        workspace_root=str(tmp_path),
         sequence=1,
         payload=job.model_dump(mode="json"),
         decision=JudgeDecision(

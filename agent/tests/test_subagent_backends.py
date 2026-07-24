@@ -324,7 +324,7 @@ def test_acp_process_starts_in_isolated_session(monkeypatch: pytest.MonkeyPatch)
 
 
 def test_acp_backend_reconciliation_interrupts_resumable_running_turn() -> None:
-    """ACP reconciliation exposes continuation only with routing context."""
+    """ACP reconciliation exposes continuation for a resumable thread."""
     backend = ACPSubagentBackend(
         name="developer",
         config=ACPSubagentConfig(type="acp", command="agent", resumable=True),
@@ -335,7 +335,6 @@ def test_acp_backend_reconciliation_interrupts_resumable_running_turn() -> None:
         thread_id="thread-1",
         status=SubagentJobStatus.RUNNING,
         prompt="implement this",
-        launch_metadata={"assistant_thread_id": "assistant-1"},
     )
 
     outcome = asyncio.run(backend.reconcile(job))

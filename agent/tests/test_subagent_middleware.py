@@ -68,7 +68,8 @@ class _FakeBackend:
     def set_activity_sink(self, sink: SubagentActivitySink | None) -> None:
         """Accept the service-owned activity callback."""
 
-
+    def set_workspace_root(self, workspace_root: Path) -> None:
+        """Accept the service-owned workspace root."""
 
 def _service(tmp_path: Path) -> SubagentService:
     """Build a fake subagent service."""

@@ -154,7 +154,6 @@ class Application:
             serve_acp(
                 agent=self.agent_factory,
                 startup=self.start,
-                interrupted_jobs=self.subagent_service.list_interrupted,
                 session_history=lambda thread_id: checkpoint_messages(self.checkpointer, thread_id),
                 session_lister=lambda: checkpoint_sessions(self.checkpointer),
                 session_cwd=str(config.REPO_ROOT),

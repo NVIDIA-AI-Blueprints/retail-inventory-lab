@@ -3,14 +3,13 @@
 from __future__ import annotations
 
 from collections.abc import Awaitable, Callable
-from typing import Any, cast
+from typing import Any
 
 from langchain.agents.middleware import AgentMiddleware, ModelRequest, ModelResponse
-from langchain.tools import ToolRuntime
 from langchain_core.tools import BaseTool, tool
 
 from ...helpers import append_system_text
-from ..subagents import SubagentService, assistant_launch_metadata
+from ..subagents import SubagentService
 from ..subagents.middleware import SubagentReadToolsMiddleware, SubagentToolsMiddleware
 from .models import ExperimentKPIs, ExperimentStatus
 from .operations import (
@@ -25,7 +24,6 @@ from .operations import (
 )
 from .service import ExperimentService
 
-_RUNTIME_NOT_PROVIDED = cast(ToolRuntime, None)
 _EXPERIMENT_SYSTEM_PROMPT_TEMPLATE = """## Experiment Management
 
 Use these tools as the only interface for experiment workflow and state:
@@ -198,44 +196,27 @@ def _build_experiment_mutation_tools(
     async def dispatch_experiment_research(
         experiment_id: str,
         prompt: str,
-        runtime: ToolRuntime = _RUNTIME_NOT_PROVIDED,
     ) -> str:
         """Request research or return configured disabled-stage guidance."""
-        return await operations.dispatch_experiment_research(
-            experiment_id,
-            prompt,
-            launch_metadata=assistant_launch_metadata(runtime),
-        )
+        return await operations.dispatch_experiment_research(experiment_id, prompt)
 
     @tool("dispatch_experiment_development", args_schema=DispatchExperimentDevelopmentArgs)
     async def dispatch_experiment_development(
         experiment_id: str,
         prompt: str,
         thread_id: str | None = None,
-        runtime: ToolRuntime = _RUNTIME_NOT_PROVIDED,
     ) -> str:
         """Dispatch a developer job and link it to an experiment."""
-        return await operations.dispatch_experiment_development(
-            experiment_id,
-            prompt,
-            thread_id,
-            launch_metadata=assistant_launch_metadata(runtime),
-        )
+        return await operations.dispatch_experiment_development(experiment_id, prompt, thread_id)
 
     @tool("continue_experiment_job", args_schema=ContinueExperimentJobArgs)
     async def continue_experiment_job(
         experiment_id: str,
         run_id: str,
         prompt: str,
-        runtime: ToolRuntime = _RUNTIME_NOT_PROVIDED,
     ) -> str:
         """Continue an interrupted linked job and preserve experiment history."""
-        return await operations.continue_experiment_job(
-            experiment_id,
-            run_id,
-            prompt,
-            launch_metadata=assistant_launch_metadata(runtime),
-        )
+        return await operations.continue_experiment_job(experiment_id, run_id, prompt)
 
     return [
         create_experiment,

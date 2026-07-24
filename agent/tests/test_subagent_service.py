@@ -72,22 +72,15 @@ class _FakeBackend:
 
     async def reconcile(self, job: SubagentJob) -> SubagentReconciliation:
         """Return the restart policy expected from a resumable local backend."""
-        assistant_thread_id = job.launch_metadata.get("assistant_thread_id")
         if job.status is SubagentJobStatus.PENDING:
             return SubagentReconciliation(
                 SubagentReconciliationAction.REDISPATCH,
                 "prompt was not submitted",
                 thread_id=job.thread_id,
             )
-        if isinstance(assistant_thread_id, str) and assistant_thread_id:
-            return SubagentReconciliation(
-                SubagentReconciliationAction.INTERRUPT,
-                "local process was lost; continuation is available",
-                thread_id=job.thread_id,
-            )
         return SubagentReconciliation(
-            SubagentReconciliationAction.CANCEL,
-            "local process was lost without continuation routing",
+            SubagentReconciliationAction.INTERRUPT,
+            "local process was lost; continuation is available",
             thread_id=job.thread_id,
         )
 
@@ -520,7 +513,7 @@ def test_subagent_service_continues_interrupted_job_as_linked_run(tmp_path: Path
             registry,
             thread_id="developer-thread-1",
             status=SubagentJobStatus.INTERRUPTED,
-            launch_metadata={"assistant_thread_id": "assistant-thread-1"},
+            launch_metadata={"experiment_id": "experiment-1"},
         )
         backend = _FakeBackend()
         service = SubagentService(backends={"developer": backend}, registry=registry)
@@ -533,9 +526,8 @@ def test_subagent_service_continues_interrupted_job_as_linked_run(tmp_path: Path
         assert original.resolution_run_id == continued.run_id
         assert continued.parent_run_id == interrupted.run_id
         assert continued.thread_id == "developer-thread-1"
-        assert continued.launch_metadata == {"assistant_thread_id": "assistant-thread-1"}
+        assert continued.launch_metadata == {"experiment_id": "experiment-1"}
         assert backend.resumed_threads == ["developer-thread-1"]
-        assert service.list_interrupted("assistant-thread-1") == []
 
     asyncio.run(run_continue())
 
@@ -558,7 +550,7 @@ def test_subagent_service_rejects_continuing_failed_job(tmp_path: Path) -> None:
 
 
 def test_subagent_service_passes_workspace_root_to_backend(tmp_path: Path) -> None:
-    """SubagentService gives backends the launching assistant workspace root."""
+    """SubagentService gives backends its configured workspace root."""
 
     async def run_dispatch() -> None:
         workspace = tmp_path / "workspace"
@@ -567,16 +559,13 @@ def test_subagent_service_passes_workspace_root_to_backend(tmp_path: Path) -> No
         service = SubagentService(
             backends={"developer": backend},
             registry=_registry(tmp_path / "jobs"),
+            workspace_root=workspace,
         )
 
-        job = await service.dispatch(
-            "developer",
-            "implement the plan",
-            launch_metadata={"assistant_workspace_root": str(workspace)},
-        )
+        job = await service.dispatch("developer", "implement the plan")
         await _wait_for_job(service, job.run_id)
 
-        assert backend.workspace_roots == [workspace.resolve(), workspace.resolve()]
+        assert backend.workspace_roots == [workspace.resolve()]
 
     asyncio.run(run_dispatch())
 
@@ -589,13 +578,13 @@ def test_subagent_service_caches_configured_response(tmp_path: Path) -> None:
         workspace.mkdir()
         backend = _FakeBackend()
         backend.response_cache = Path("research")
-        service = SubagentService(backends={"developer": backend}, registry=_registry(tmp_path / "jobs"))
-
-        job = await service.dispatch(
-            "developer",
-            "Cool Report: cactus juice research",
-            launch_metadata={"assistant_workspace_root": str(workspace)},
+        service = SubagentService(
+            backends={"developer": backend},
+            registry=_registry(tmp_path / "jobs"),
+            workspace_root=workspace,
         )
+
+        job = await service.dispatch("developer", "Cool Report: cactus juice research")
         await _wait_for_job(service, job.run_id)
         finished_job = service.get_job(job.run_id)
 
@@ -627,13 +616,10 @@ def test_research_report_uses_shared_directory_and_h1_slug(tmp_path: Path) -> No
         service = SubagentService(
             backends={"researcher": ResearchBackend()},
             registry=_registry(tmp_path / "jobs"),
+            workspace_root=workspace,
         )
 
-        job = await service.dispatch(
-            "researcher",
-            "Research inventory policies.",
-            launch_metadata={"assistant_workspace_root": str(workspace)},
-        )
+        job = await service.dispatch("researcher", "Research inventory policies.")
         await _wait_for_job(service, job.run_id)
         finished_job = service.get_job(job.run_id)
 
@@ -660,7 +646,7 @@ def test_subagent_service_publishes_lifecycle_events(tmp_path: Path) -> None:
             event_bus=event_bus,
         )
 
-        launch_metadata = {"assistant_thread_id": "assistant-thread-1"}
+        launch_metadata = {"experiment_id": "experiment-1"}
         job = await service.dispatch("developer", "implement the plan", launch_metadata=launch_metadata)
         await _wait_for_job(service, job.run_id)
         await wait_for_callbacks(event_bus)
@@ -673,7 +659,7 @@ def test_subagent_service_publishes_lifecycle_events(tmp_path: Path) -> None:
 
 
 def test_subagent_service_publishes_stop_events(tmp_path: Path) -> None:
-    """SubagentService publishes stop events with routing metadata."""
+    """SubagentService publishes stop events."""
 
     async def run_stop() -> None:
         event_bus = EventBus()
@@ -685,8 +671,7 @@ def test_subagent_service_publishes_stop_events(tmp_path: Path) -> None:
             event_bus=event_bus,
         )
 
-        launch_metadata = {"assistant_thread_id": "assistant-thread-1"}
-        await service.stop_thread("developer", "thread-1", launch_metadata=launch_metadata)
+        await service.stop_thread("developer", "thread-1")
         await wait_for_callbacks(event_bus)
 
         assert len(events) == 1
@@ -695,7 +680,6 @@ def test_subagent_service_publishes_stop_events(tmp_path: Path) -> None:
             "subagent": "developer",
             "status": "CANCELLED",
             "thread_id": "thread-1",
-            "launch_metadata": launch_metadata,
             "run_ids": [],
         }
 
@@ -721,11 +705,7 @@ def test_subagent_service_stop_marks_running_thread_jobs_cancelled(tmp_path: Pat
         await backend.prompt_started.wait()
         await backend.status_checked.wait()
 
-        await service.stop_thread(
-            "developer",
-            "thread-1",
-            launch_metadata={"assistant_thread_id": "assistant-thread-1"},
-        )
+        await service.stop_thread("developer", "thread-1")
         cancelled_job = service.get_job(job.run_id)
 
         assert cancelled_job.status is SubagentJobStatus.CANCELLED
@@ -782,7 +762,6 @@ def test_subagent_service_start_reconciles_finished_remote_jobs(tmp_path: Path) 
             registry,
             thread_id="thread-1",
             status=SubagentJobStatus.RUNNING,
-            launch_metadata={"assistant_thread_id": "assistant-thread-1"},
             remote_job_id="remote-1",
         )
         backend = _RecoverableAIQBackend()
@@ -810,7 +789,7 @@ def test_subagent_service_start_reconciles_finished_remote_jobs(tmp_path: Path) 
 
 
 def test_subagent_service_interrupts_running_acp_jobs_on_restart(tmp_path: Path) -> None:
-    """Reconciliation interrupts local ACP jobs and preserves their assistant-thread routing."""
+    """Reconciliation interrupts local ACP jobs that can resume."""
 
     async def run_reconcile() -> None:
         registry = _registry(tmp_path / "jobs")
@@ -818,7 +797,6 @@ def test_subagent_service_interrupts_running_acp_jobs_on_restart(tmp_path: Path)
             registry,
             thread_id="developer-thread-1",
             status=SubagentJobStatus.RUNNING,
-            launch_metadata={"assistant_thread_id": "assistant-thread-1"},
         )
         backend = _RecoverableBackend(remote_status=SubagentJobStatus.RUNNING)
         service = SubagentService(backends={"developer": backend}, registry=registry)
@@ -827,27 +805,6 @@ def test_subagent_service_interrupts_running_acp_jobs_on_restart(tmp_path: Path)
 
         assert service.get_job(job.run_id).status is SubagentJobStatus.INTERRUPTED
         assert backend.remote_status_requests == []
-        assert service.list_interrupted("assistant-thread-1") == [service.get_job(job.run_id)]
-        assert service.list_interrupted("other-thread") == []
-
-    asyncio.run(run_reconcile())
-
-
-def test_subagent_service_cancels_unroutable_running_acp_jobs_on_restart(tmp_path: Path) -> None:
-    """Reconciliation cancels ACP jobs without an originating assistant thread."""
-
-    async def run_reconcile() -> None:
-        registry = _registry(tmp_path / "jobs")
-        job = _save_job(
-            registry,
-            thread_id="developer-thread-1",
-            status=SubagentJobStatus.RUNNING,
-        )
-        service = SubagentService(backends={"developer": _RecoverableBackend()}, registry=registry)
-
-        await service.reconcile()
-
-        assert service.get_job(job.run_id).status is SubagentJobStatus.CANCELLED
 
     asyncio.run(run_reconcile())
 
@@ -946,7 +903,7 @@ def test_subagent_service_publishes_when_remote_job_was_finalized_elsewhere(tmp_
             registry,
             thread_id="thread-1",
             status=SubagentJobStatus.RUNNING,
-            launch_metadata={"assistant_thread_id": "assistant-thread-1"},
+            launch_metadata={"experiment_id": "experiment-1"},
             remote_job_id="remote-1",
         )
 
@@ -973,7 +930,7 @@ def test_subagent_service_publishes_when_remote_job_was_finalized_elsewhere(tmp_
         assert finished_job.response == "external result"
         assert event.payload["run_id"] == job.run_id
         assert event.payload["status"] == "DONE"
-        assert event.payload["launch_metadata"] == {"assistant_thread_id": "assistant-thread-1"}
+        assert event.payload["launch_metadata"] == {"experiment_id": "experiment-1"}
 
     asyncio.run(run_start())
 

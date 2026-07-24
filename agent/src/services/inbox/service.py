@@ -21,12 +21,12 @@ from ...agent.judge import (
     UpdatePlanAction,
     WaitAction,
 )
-from ...config import JUDGE_INBOX_STORE, REPO_ROOT
+from ...config import JUDGE_INBOX_STORE
 from ...helpers import nested_get, utc_now
 from ..eventbus import AssistantEvent, AssistantService, EventBus
 from ..experiments import ExperimentActionRejectedError, ExperimentService
 from ..registry import Registry
-from ..subagents.events import ASSISTANT_WORKSPACE_ROOT_METADATA_KEY, JobEnd
+from ..subagents.events import JobEnd
 from .events import JudgeApplyBlocked, JudgeApplyResumed
 from .models import JudgeBlock, JudgeBlockKind, JudgeCorrection, JudgeInboxItem
 
@@ -112,7 +112,6 @@ class JudgeInboxService(AssistantService):
                 JudgeInboxItem(
                     event_id=event_id,
                     experiment_id=experiment_id,
-                    workspace_root=event.assistant_workspace_root or str(REPO_ROOT),
                     sequence=sequence,
                     payload=event.payload,
                 )
@@ -356,16 +355,12 @@ class JudgeInboxService(AssistantService):
 
         for index, action in enumerate(item.decision.actions[item.applied_action_count :], item.applied_action_count):
             action_id = f"judge:{item.event_id}:{item.decision_revision}:{index}"
-            launch_metadata: dict[str, object] = {
-                ASSISTANT_WORKSPACE_ROOT_METADATA_KEY: item.workspace_root,
-            }
             if isinstance(action, UpdatePlanAction):
                 self._experiments.update_plan(item.experiment_id, action.markdown)
             elif isinstance(action, DispatchResearchAction):
                 await self._experiments.dispatch_researcher(
                     item.experiment_id,
                     action.prompt,
-                    launch_metadata=launch_metadata,
                     action_id=action_id,
                 )
             elif isinstance(action, DispatchDevelopmentAction):
@@ -373,7 +368,6 @@ class JudgeInboxService(AssistantService):
                     item.experiment_id,
                     action.prompt,
                     thread_id=action.thread_id,
-                    launch_metadata=launch_metadata,
                     action_id=action_id,
                 )
             elif isinstance(action, SetStatusAction):

@@ -4,23 +4,12 @@ from __future__ import annotations
 
 import asyncio
 import json
-from pathlib import Path
 from unittest.mock import MagicMock
 
-import pytest
 from fastmcp import Client
 
-from inventory_agent import config
-from inventory_agent.services.api.mcp import (
-    ASSISTANT_THREAD_ID_HEADER,
-    _assistant_launch_metadata_from_headers,
-    build_mcp_server,
-)
+from inventory_agent.services.api.mcp import build_mcp_server
 from inventory_agent.services.experiments.operations import ExperimentOperations
-from inventory_agent.services.subagents.events import (
-    ASSISTANT_THREAD_ID_METADATA_KEY,
-    ASSISTANT_WORKSPACE_ROOT_METADATA_KEY,
-)
 
 _EXPECTED_TOOLS = {
     "list_experiments",
@@ -109,26 +98,3 @@ def test_mcp_preserves_corrective_domain_results() -> None:
         assert json.loads(result.data)["created"] is False
 
     asyncio.run(call_tool())
-
-
-def test_mcp_headers_create_validated_routing_metadata(
-    monkeypatch: pytest.MonkeyPatch,
-    tmp_path: Path,
-) -> None:
-    """The thread header routes events within the server's fixed workspace."""
-    monkeypatch.setattr(config, "REPO_ROOT", tmp_path)
-    monkeypatch.setattr(
-        "inventory_agent.services.api.mcp.get_http_headers",
-        lambda: {
-            ASSISTANT_THREAD_ID_HEADER: "assistant-thread",
-            "x-inventory-agent-workspace-root": "/client/cannot/override/root",
-            "authorization": "secret",
-        },
-    )
-
-    metadata = _assistant_launch_metadata_from_headers()
-
-    assert metadata == {
-        ASSISTANT_THREAD_ID_METADATA_KEY: "assistant-thread",
-        ASSISTANT_WORKSPACE_ROOT_METADATA_KEY: str(tmp_path.resolve()),
-    }

@@ -9,7 +9,7 @@ from collections.abc import Mapping
 from functools import partial
 from pathlib import Path
 
-from ...config import SUBAGENT_STORE, SubagentsConfig
+from ...config import REPO_ROOT, SUBAGENT_STORE, SubagentsConfig
 from ...helpers import utc_now
 from ..eventbus import AssistantService, EventBus
 from ..registry import Registry
@@ -20,14 +20,7 @@ from .backends import (
     build_subagent_backends,
 )
 from .backends.protocol import SubagentTurnState
-from .events import (
-    ASSISTANT_THREAD_ID_METADATA_KEY,
-    JobActivity,
-    JobEnd,
-    JobScheduled,
-    JobStart,
-    JobStop,
-)
+from .events import JobActivity, JobEnd, JobScheduled, JobStart, JobStop
 from .models import (
     TERMINAL_SUBAGENT_JOB_STATUSES,
     SubagentActivity,
@@ -43,7 +36,6 @@ from .runner import (
     SubagentLifecycleUpdate,
     SubmissionStarted,
     job_event_payload,
-    set_backend_workspace_root,
 )
 from .task_manager import RunTaskManager
 
@@ -91,8 +83,10 @@ class SubagentService(AssistantService):
         max_concurrent: int = 4,
         disabled_subagents: dict[str, str] | None = None,
         event_bus: EventBus | None = None,
+        workspace_root: Path | str = REPO_ROOT,
     ) -> None:
         super().__init__(event_bus=event_bus)
+        resolved_workspace_root = Path(workspace_root).expanduser().resolve()
         self._backends = dict(backends)
         self._disabled_subagents = dict(disabled_subagents or {})
         self._registry = registry
@@ -104,11 +98,13 @@ class SubagentService(AssistantService):
         self._pending_activity_by_run: dict[str, dict[int, SubagentActivity]] = {}
         self._activity_flush_handles: dict[str, asyncio.TimerHandle] = {}
         for subagent_name, backend in self._backends.items():
+            backend.set_workspace_root(resolved_workspace_root)
             backend.set_activity_sink(partial(self._record_activity, subagent_name))
         self._runner = SubagentJobRunner(
             get_job=self.get_job,
             update_lifecycle=self._update_lifecycle,
             max_concurrent=max_concurrent,
+            workspace_root=resolved_workspace_root,
         )
         self._reconciler = SubagentServiceReconciler(
             backends=self._backends,
@@ -225,16 +221,6 @@ class SubagentService(AssistantService):
             job for job in jobs if all(job.launch_metadata.get(key) == value for key, value in launch_metadata.items())
         ]
 
-    def list_interrupted(self, assistant_thread_id: str) -> list[SubagentJob]:
-        """Return interrupted jobs launched by one assistant thread."""
-        return [
-            job
-            for job in self._registry.list_all()
-            if job.status is SubagentJobStatus.INTERRUPTED
-            and job.resolution_run_id is None
-            and job.launch_metadata.get(ASSISTANT_THREAD_ID_METADATA_KEY) == assistant_thread_id
-        ]
-
     def get_job(self, run_id: str) -> SubagentJob:
         """Return a persisted subagent job by run ID."""
         job = self._registry.get(run_id)
@@ -258,7 +244,6 @@ class SubagentService(AssistantService):
     ) -> SubagentJob:
         """Dispatch a task to a subagent and return the persisted job handle."""
         backend = self._get_backend(subagent_name)
-        set_backend_workspace_root(backend, launch_metadata)
         if thread_id is not None and backend.resumable:
             lock = self._thread_dispatch_locks.setdefault((subagent_name, thread_id), asyncio.Lock())
             async with lock:
@@ -336,8 +321,6 @@ class SubagentService(AssistantService):
         self,
         subagent_name: str,
         thread_id: str,
-        *,
-        launch_metadata: dict[str, object] | None = None,
     ) -> None:
         """Interrupt a running subagent thread."""
         backend = self._get_backend(subagent_name)
@@ -369,7 +352,6 @@ class SubagentService(AssistantService):
                     "subagent": subagent_name,
                     "status": SubagentJobStatus.CANCELLED.value,
                     "thread_id": thread_id,
-                    "launch_metadata": launch_metadata or {},
                     "run_ids": [job.run_id for job in cancelled_jobs],
                 }
             ).publish(self._event_bus)

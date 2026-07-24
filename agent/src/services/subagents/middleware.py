@@ -2,20 +2,13 @@
 
 from __future__ import annotations
 
-from collections.abc import Awaitable, Callable, Iterator, Mapping
-from contextlib import contextmanager
-from contextvars import ContextVar
-from typing import Any, cast
+from collections.abc import Awaitable, Callable
+from typing import Any
 
 from langchain.agents.middleware import AgentMiddleware, ModelRequest, ModelResponse
-from langchain.agents.middleware.types import ToolCallRequest
-from langchain.tools import ToolRuntime
-from langchain_core.messages import ToolMessage
 from langchain_core.tools import BaseTool, tool
-from langgraph.types import Command
 
-from ...helpers import append_system_text, nested_get
-from .events import ASSISTANT_THREAD_ID_METADATA_KEY, ASSISTANT_WORKSPACE_ROOT_METADATA_KEY
+from ...helpers import append_system_text
 from .operations import (
     GetSubagentJobArgs,
     GetSubagentStatusArgs,
@@ -25,9 +18,6 @@ from .operations import (
 )
 from .service import SubagentService
 
-_RUNTIME_NOT_PROVIDED = cast(ToolRuntime, None)
-_ACTIVE_ASSISTANT_THREAD_ID: ContextVar[str | None] = ContextVar("active_assistant_thread_id", default=None)
-_ACTIVE_ASSISTANT_WORKSPACE_ROOT: ContextVar[str | None] = ContextVar("active_assistant_workspace_root", default=None)
 _SUBAGENT_SYSTEM_PROMPT_TEMPLATE = """## Subagent Service
 
 Configured subagents:
@@ -51,18 +41,6 @@ CANCELLED, INTERRUPTED, DONE, or FAIL. The `list_subagent_jobs` output indicates
 job's backend supports thread resumption."""
 
 
-@contextmanager
-def assistant_thread_context(thread_id: str, workspace_root: str | None = None) -> Iterator[None]:
-    """Set active assistant metadata for frontend-owned graph execution."""
-    thread_token = _ACTIVE_ASSISTANT_THREAD_ID.set(thread_id)
-    workspace_token = _ACTIVE_ASSISTANT_WORKSPACE_ROOT.set(workspace_root)
-    try:
-        yield
-    finally:
-        _ACTIVE_ASSISTANT_WORKSPACE_ROOT.reset(workspace_token)
-        _ACTIVE_ASSISTANT_THREAD_ID.reset(thread_token)
-
-
 class SubagentReadToolsMiddleware(AgentMiddleware):
     """Provide read-only tools backed by the subagent service."""
 
@@ -84,27 +62,11 @@ class SubagentToolsMiddleware(SubagentReadToolsMiddleware):
         handler: Callable[[ModelRequest[Any]], Awaitable[ModelResponse[Any]]],
     ) -> ModelResponse[Any]:
         """Append subagent context to each model request."""
-        token = _ACTIVE_ASSISTANT_THREAD_ID.set(_assistant_thread_id_from_request(request))
-        try:
-            context = _build_subagent_context(self._service)
-            if not context:
-                return await handler(request)
-            system_message = append_system_text(request.system_message, context)
-            return await handler(request.override(system_message=system_message))
-        finally:
-            _ACTIVE_ASSISTANT_THREAD_ID.reset(token)
-
-    async def awrap_tool_call(
-        self,
-        request: ToolCallRequest,
-        handler: Callable[[ToolCallRequest], Awaitable[ToolMessage | Command[Any]]],
-    ) -> ToolMessage | Command[Any]:
-        """Capture manager thread metadata while subagent tools execute."""
-        token = _ACTIVE_ASSISTANT_THREAD_ID.set(_assistant_thread_id_from_runtime(request.runtime))
-        try:
+        context = _build_subagent_context(self._service)
+        if not context:
             return await handler(request)
-        finally:
-            _ACTIVE_ASSISTANT_THREAD_ID.reset(token)
+        system_message = append_system_text(request.system_message, context)
+        return await handler(request.override(system_message=system_message))
 
 
 def _build_subagent_context(service: SubagentService) -> str:
@@ -168,47 +130,8 @@ def _build_subagent_mutation_tools(
     async def stop_subagent(
         subagent_name: str,
         thread_id: str,
-        runtime: ToolRuntime = _RUNTIME_NOT_PROVIDED,
     ) -> str:
         """Stop a running subagent thread."""
-        return await operations.stop_subagent(
-            subagent_name,
-            thread_id,
-            launch_metadata=assistant_launch_metadata(runtime),
-        )
+        return await operations.stop_subagent(subagent_name, thread_id)
 
     return [stop_subagent]
-
-
-def assistant_launch_metadata(runtime: ToolRuntime | None) -> dict[str, object] | None:
-    """Build launch metadata for routing subagent events back to the ACP session."""
-    assistant_thread_id = _assistant_thread_id_from_runtime(runtime) or _ACTIVE_ASSISTANT_THREAD_ID.get()
-    if assistant_thread_id is None:
-        return None
-    metadata: dict[str, object] = {ASSISTANT_THREAD_ID_METADATA_KEY: assistant_thread_id}
-    workspace_root = _ACTIVE_ASSISTANT_WORKSPACE_ROOT.get()
-    if workspace_root:
-        metadata[ASSISTANT_WORKSPACE_ROOT_METADATA_KEY] = workspace_root
-    return metadata
-
-
-def _assistant_thread_id_from_runtime(runtime: ToolRuntime | None) -> str | None:
-    """Return the active manager thread id from tool runtime config."""
-    if runtime is None:
-        return None
-    assistant_thread_id = nested_get(cast(Mapping[str, object], runtime.config), ("configurable", "thread_id"))
-    if not isinstance(assistant_thread_id, str) or not assistant_thread_id:
-        return None
-    return assistant_thread_id
-
-
-def _assistant_thread_id_from_request(request: ModelRequest[Any]) -> str | None:
-    """Return the active manager thread id from model request runtime config."""
-    runtime = getattr(request, "runtime", None)
-    config = getattr(runtime, "config", None)
-    if not isinstance(config, dict):
-        return None
-    assistant_thread_id = nested_get(config, ("configurable", "thread_id"))
-    if not isinstance(assistant_thread_id, str) or not assistant_thread_id:
-        return None
-    return assistant_thread_id

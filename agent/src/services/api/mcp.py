@@ -5,21 +5,13 @@ from __future__ import annotations
 from typing import Annotated
 
 from fastmcp import FastMCP
-from fastmcp.server.dependencies import get_http_headers
 from pydantic import Field
 
-from ... import config
 from ..experiments import ExperimentService
 from ..experiments.operations import ExperimentOperations
 from ..subagents import SubagentService
-from ..subagents.events import (
-    ASSISTANT_THREAD_ID_METADATA_KEY,
-    ASSISTANT_WORKSPACE_ROOT_METADATA_KEY,
-)
 from ..subagents.operations import SubagentOperations
 
-ASSISTANT_THREAD_ID_HEADER = "x-inventory-agent-thread-id"
-_MAX_THREAD_ID_LENGTH = 256
 ExperimentId = Annotated[str, Field(description="Experiment id.")]
 ExperimentName = Annotated[str, Field(description="Human-readable experiment name.")]
 ExperimentSlug = Annotated[
@@ -104,7 +96,6 @@ def build_mcp_server(
         return await experiment_operations.dispatch_experiment_research(
             experiment_id,
             prompt,
-            launch_metadata=_assistant_launch_metadata_from_headers(),
         )
 
     @server.tool(tags={"mutation"})
@@ -118,7 +109,6 @@ def build_mcp_server(
             experiment_id,
             prompt,
             thread_id,
-            launch_metadata=_assistant_launch_metadata_from_headers(),
         )
 
     @server.tool(tags={"mutation"})
@@ -132,7 +122,6 @@ def build_mcp_server(
             experiment_id,
             run_id,
             prompt,
-            launch_metadata=_assistant_launch_metadata_from_headers(),
         )
 
     @server.tool(tags={"query"})
@@ -161,24 +150,6 @@ def build_mcp_server(
         thread_id: Annotated[str, Field(description="Subagent backend thread ID to stop.")],
     ) -> str:
         """Stop a running subagent thread."""
-        return await subagent_operations.stop_subagent(
-            subagent_name,
-            thread_id,
-            launch_metadata=_assistant_launch_metadata_from_headers(),
-        )
+        return await subagent_operations.stop_subagent(subagent_name, thread_id)
 
     return server
-
-
-def _assistant_launch_metadata_from_headers() -> dict[str, object] | None:
-    """Build assistant event routing metadata for this server's workspace."""
-    headers = get_http_headers()
-    thread_id = headers.get(ASSISTANT_THREAD_ID_HEADER)
-    if not thread_id:
-        return None
-    if len(thread_id) > _MAX_THREAD_ID_LENGTH:
-        raise ValueError(f"{ASSISTANT_THREAD_ID_HEADER} exceeds {_MAX_THREAD_ID_LENGTH} characters.")
-    return {
-        ASSISTANT_THREAD_ID_METADATA_KEY: thread_id,
-        ASSISTANT_WORKSPACE_ROOT_METADATA_KEY: str(config.REPO_ROOT),
-    }

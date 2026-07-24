@@ -51,7 +51,6 @@ class JudgeInboxItem(BaseModel):
 
     event_id: str = Field(min_length=1)
     experiment_id: str = Field(min_length=1)
-    workspace_root: str = Field(min_length=1)
     sequence: int = Field(ge=1)
     payload: dict[str, object]
     decision: JudgeDecision | None = None
