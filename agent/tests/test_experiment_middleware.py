@@ -18,9 +18,17 @@ from inventory_agent.services.experiments import (
     ExperimentStatus,
 )
 from inventory_agent.services.experiments.events import ExperimentCreated
-from inventory_agent.services.experiments.middleware import ExperimentToolsMiddleware
+from inventory_agent.services.experiments.middleware import (
+    ExperimentReadToolsMiddleware,
+    ExperimentToolsMiddleware,
+    create_experiment_middleware,
+)
 from inventory_agent.services.registry import Registry
 from inventory_agent.services.subagents import SubagentDisabledError, SubagentJob, SubagentJobStatus
+from inventory_agent.services.subagents.middleware import (
+    SubagentReadToolsMiddleware,
+    SubagentToolsMiddleware,
+)
 
 
 @pytest.fixture(autouse=True)
@@ -176,6 +184,35 @@ def test_experiment_middleware_exposes_service_tools(tmp_path: Path) -> None:
         "dispatch_experiment_development",
         "continue_experiment_job",
     ]
+
+
+@pytest.mark.parametrize(
+    ("read_only", "expected_types"),
+    [
+        (True, [ExperimentReadToolsMiddleware, SubagentReadToolsMiddleware]),
+        (False, [ExperimentToolsMiddleware, SubagentToolsMiddleware]),
+    ],
+)
+def test_create_experiment_middleware_selects_role_permissions(
+    tmp_path: Path,
+    read_only: bool,
+    expected_types: list[type[object]],
+) -> None:
+    """The middleware factory returns paired tools with role permissions."""
+    subagents = _FakeSubagents()
+    service = ExperimentService(
+        registry=_experiment_registry(tmp_path / "experiments"),
+        repo_root=tmp_path,
+        subagents=subagents,  # type: ignore[arg-type]
+    )
+
+    middleware = create_experiment_middleware(
+        service,
+        subagents,  # type: ignore[arg-type]
+        read_only=read_only,
+    )
+
+    assert [type(item) for item in middleware] == expected_types
 
 
 def test_create_experiment_publishes_from_agent_event_loop(tmp_path: Path) -> None:

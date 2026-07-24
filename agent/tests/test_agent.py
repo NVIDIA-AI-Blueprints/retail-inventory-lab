@@ -17,8 +17,9 @@ from langchain_core.language_models.fake_chat_models import FakeChatModel
 from langchain_core.messages import AIMessage, SystemMessage
 
 from inventory_agent.agent import agent
+from inventory_agent.agent.disk_access_rules import DiskAccessRules
 from inventory_agent.agent.middleware import DateTimeMiddleware, EmptyModelResponseRetryMiddleware
-from inventory_agent.config import CONFIG_FILE, APIConfig, ModelConfig
+from inventory_agent.config import APIConfig, ModelConfig, SandboxConfig
 from inventory_agent.services.api import APIMiddleware
 from inventory_agent.services.experiments.middleware import ExperimentToolsMiddleware
 from inventory_agent.services.inbox import JudgeInboxService
@@ -53,12 +54,13 @@ def test_build_agent_graph_wires_deep_agent(monkeypatch: pytest.MonkeyPatch) -> 
         captured.update(kwargs)
         return graph
 
-    def fake_build_backend(root_dir: object) -> object:
+    def fake_build_backend(root_dir: object, sandbox_config: object) -> object:
         captured_backend["root_dir"] = root_dir
+        captured_backend["sandbox_config"] = sandbox_config
         return backend
 
     monkeypatch.setattr(agent, "_build_model", lambda: model)
-    monkeypatch.setattr(agent, "_build_backend", fake_build_backend)
+    monkeypatch.setattr(agent, "build_manager_backend", fake_build_backend)
     monkeypatch.setattr(agent, "create_deep_agent", fake_create_deep_agent)
     monkeypatch.setattr(
         agent,
@@ -117,6 +119,17 @@ def test_build_agent_graph_wires_deep_agent(monkeypatch: pytest.MonkeyPatch) -> 
     assert "Python environment managed by `uv`" in normalized_system_prompt
     assert "`inventory-lab` preinstalled" in normalized_system_prompt
     assert "do not create or activate another environment" in normalized_system_prompt
+    assert "## Sandboxed Environment" in captured["system_prompt"]
+    assert "platform sandbox with network access" in normalized_system_prompt
+    assert "current project workspace, including its `.venv`, is read/write" in normalized_system_prompt
+    assert "user's `~/.config` is read/write" in normalized_system_prompt
+    assert "`~/.gitconfig`" in captured["system_prompt"]
+    assert "private `HOME`, temporary files, uv cache, and large tool results" in normalized_system_prompt
+    assert "Other host paths and sibling projects are inaccessible" in normalized_system_prompt
+    assert "identical absolute paths inside and outside the sandbox" in normalized_system_prompt
+    assert "cd <PROJECT_DIR>; inventory-agent sandbox" in captured["system_prompt"]
+    assert "especially to authenticate the agent to a service" in normalized_system_prompt
+    assert "never ask them to send secret values through chat" in normalized_system_prompt
     for responsibility in ("Plan", "Start", "Observe", "Recover"):
         assert f"**{responsibility}:**" in captured["system_prompt"]
     assert "The workflow and ownership rules below are authoritative" in normalized_system_prompt
@@ -184,12 +197,13 @@ def test_build_agent_graph_uses_configured_repo_without_adding_requested_cwd_to_
     captured_backend: dict[str, object] = {}
     captured: dict[str, object] = {}
 
-    def fake_build_backend(root_dir: object) -> object:
+    def fake_build_backend(root_dir: object, sandbox_config: object) -> object:
         captured_backend["root_dir"] = root_dir
+        captured_backend["sandbox_config"] = sandbox_config
         return backend
 
     monkeypatch.setattr(agent, "_build_model", lambda: model)
-    monkeypatch.setattr(agent, "_build_backend", fake_build_backend)
+    monkeypatch.setattr(agent, "build_manager_backend", fake_build_backend)
     monkeypatch.setattr(agent, "REPO_ROOT", repo_root)
     monkeypatch.setattr(agent, "create_deep_agent", lambda **kwargs: captured.update(kwargs) or graph)
 
@@ -210,7 +224,7 @@ def test_build_agent_graph_includes_existing_workspace_skills(
 
     monkeypatch.setattr(agent, "REPO_ROOT", tmp_path)
     monkeypatch.setattr(agent, "_build_model", FakeChatModel)
-    monkeypatch.setattr(agent, "_build_backend", lambda _: object())
+    monkeypatch.setattr(agent, "build_manager_backend", lambda *_: object())
     monkeypatch.setattr(agent, "create_deep_agent", lambda **kwargs: captured.update(kwargs) or object())
 
     agent.build_agent_graph(object(), cwd=tmp_path)
@@ -240,7 +254,7 @@ def test_build_agent_graph_uses_existing_memory_files(monkeypatch: pytest.Monkey
     monkeypatch.setattr(agent, "AGENTS_MD", assistant_agents_md)
     monkeypatch.setattr(agent, "REPO_ROOT", workspace)
     monkeypatch.setattr(agent, "_build_model", lambda: model)
-    monkeypatch.setattr(agent, "_build_backend", lambda _: backend)
+    monkeypatch.setattr(agent, "build_manager_backend", lambda *_: backend)
     monkeypatch.setattr(agent, "create_deep_agent", fake_create_deep_agent)
 
     assert agent.build_agent_graph(checkpointer, cwd=workspace) is graph
@@ -261,7 +275,7 @@ def test_build_agent_graph_requires_complete_workflow_services(monkeypatch: pyte
         return graph
 
     monkeypatch.setattr(agent, "_build_model", lambda: model)
-    monkeypatch.setattr(agent, "_build_backend", lambda _: backend)
+    monkeypatch.setattr(agent, "build_manager_backend", lambda *_: backend)
     monkeypatch.setattr(agent, "REPO_ROOT", tmp_path)
     monkeypatch.setattr(agent, "create_deep_agent", fake_create_deep_agent)
 
@@ -279,7 +293,7 @@ def test_build_agent_graph_registers_service_middleware(monkeypatch: pytest.Monk
     """Manager receives separate experiment and subagent middleware."""
     captured: dict[str, object] = {}
     monkeypatch.setattr(agent, "_build_model", FakeChatModel)
-    monkeypatch.setattr(agent, "_build_backend", lambda _: object())
+    monkeypatch.setattr(agent, "build_manager_backend", lambda *_: object())
     monkeypatch.setattr(agent, "create_deep_agent", lambda **kwargs: captured.update(kwargs) or object())
 
     agent.build_agent_graph(
@@ -337,7 +351,7 @@ def test_build_agent_graph_wires_api_middleware(monkeypatch: pytest.MonkeyPatch,
     captured: dict[str, object] = {}
 
     monkeypatch.setattr(agent, "_build_model", FakeChatModel)
-    monkeypatch.setattr(agent, "_build_backend", lambda _: object())
+    monkeypatch.setattr(agent, "build_manager_backend", lambda *_: object())
     monkeypatch.setattr(agent, "create_deep_agent", lambda **kwargs: captured.update(kwargs) or object())
 
     agent.build_agent_graph(object(), cwd=tmp_path, api_config=APIConfig())  # type: ignore[arg-type]
@@ -345,29 +359,44 @@ def test_build_agent_graph_wires_api_middleware(monkeypatch: pytest.MonkeyPatch,
     assert isinstance(captured["middleware"][-1], APIMiddleware)
 
 
-def test_build_backend_passes_agent_root(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
-    """_build_backend passes the configured agent root to shell commands."""
+def test_build_manager_backend_supplies_manager_policy(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    """build_manager_backend supplies manager-owned paths and environment."""
     captured: dict[str, object] = {}
     backend = object()
 
-    def fake_local_shell_backend(**kwargs: object) -> object:
+    def fake_build_agent_backend(*args: object, **kwargs: object) -> object:
+        captured["args"] = args
         captured.update(kwargs)
         return backend
 
-    monkeypatch.setattr(agent, "LocalShellBackend", fake_local_shell_backend)
+    monkeypatch.setattr(agent, "build_agent_backend", fake_build_agent_backend)
 
-    assert agent._build_backend(tmp_path) is backend
-    assert captured["root_dir"] == tmp_path
-    assert captured["virtual_mode"] is False
-    assert captured["inherit_env"] is True
-    assert captured["env"] == {agent.AGENT_ROOT_ENV_VAR: str(agent.AGENT_ROOT)}
+    read_only = tmp_path / "read-only"
+    read_write = tmp_path / "read-write"
+    read_only.mkdir()
+    read_write.mkdir()
+    user_config = tmp_path / ".config"
+    user_config.mkdir()
+    sandbox_config = SandboxConfig(
+        read_only_mounts=[read_only],
+        read_write_mounts=[read_write],
+    )
+    git_config = tmp_path / ".gitconfig"
+    access = DiskAccessRules(
+        read_only=(read_only, git_config),
+        read_write=(tmp_path, read_write, user_config),
+        git_config=git_config,
+        user_config=user_config,
+    )
+    monkeypatch.setattr(agent, "create_disk_access_rules", lambda **kwargs: access)
 
-
-def test_build_backend_inherits_resolved_config_path(tmp_path: Path) -> None:
-    """Agent shell commands can discover the selected assistant configuration."""
-    backend = agent._build_backend(tmp_path)
-
-    response = backend.execute("printf '%s' \"$AGENT_CONFIG\"")
-
-    assert response.exit_code == 0
-    assert response.output == str(CONFIG_FILE)
+    assert agent.build_manager_backend(tmp_path, sandbox_config) is backend
+    assert captured["workspace"] == tmp_path
+    assert captured["sandbox_state"] == agent.config.PROJECT_STATE_ROOT / "sandbox"
+    assert captured["tmp_dir"] == agent.config.PROJECT_STATE_ROOT / "sandbox" / "tmp"
+    assert captured["uv_cache_dir"] == agent.config.PROJECT_STATE_ROOT / "sandbox" / "uv-cache"
+    assert captured["readable_roots"] == access.read_only
+    assert captured["writable_roots"] == access.read_write
+    assert captured["shell_env"][agent.AGENT_ROOT_ENV_VAR] == str(agent.AGENT_ROOT)
+    assert captured["shell_env"]["GIT_CONFIG_GLOBAL"] == str(git_config)
+    assert captured["shell_env"]["XDG_CONFIG_HOME"] == str(user_config)

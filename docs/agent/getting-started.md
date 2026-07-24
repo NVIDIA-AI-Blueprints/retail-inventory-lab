@@ -7,13 +7,15 @@ CLI, VS Code, the Dashboard, and optional
 
 ## Requirements
 
-- macOS, Linux, or a Linux environment such as WSL.
+- macOS, Linux with `bubblewrap`, or Windows with WSL2 and `bubblewrap`.
 - `curl` and access to GitHub.
 - Docker Compose only if you want to enable
   [AIQ](https://build.nvidia.com/nvidia/aiq) research.
 
 The installer provides `uv` when it is not already available. You do not need
 to clone this repository or create a Python environment before installing.
+Inventory Agent uses macOS Seatbelt directly on macOS and bubblewrap on Linux
+and WSL2. Native Windows and WSL1 are not supported.
 
 ## Install From GitHub
 
@@ -217,6 +219,7 @@ inventory-agent status --json
 | `inventory-agent` | Start interactive terminal chat. |
 | `inventory-agent acp` | Start the ACP server for VS Code, acpx, or another ACP client. |
 | `inventory-agent exec PROMPT` | Run one prompt and exit. |
+| `inventory-agent sandbox` | Open an interactive shell inside the manager's Seatbelt or bubblewrap sandbox. |
 | `inventory-agent edit config` | Create, edit, and validate the active YAML configuration. |
 | `inventory-agent edit memory` | Create or edit persistent user-profile instructions in `AGENTS.md`. |
 | `inventory-agent edit secrets` | Create, edit, and validate the active dotenv file. |

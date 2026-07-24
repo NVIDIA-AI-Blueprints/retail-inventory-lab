@@ -21,6 +21,7 @@ from inventory_agent.config import (
     DisabledSubagentConfig,
     LoggingConfig,
     ModelConfig,
+    SandboxConfig,
     SubagentsConfig,
     SummarizationConfig,
 )
@@ -321,9 +322,47 @@ def test_assistant_config_defaults_tool_call_limit() -> None:
     assert config.model_retry.initial_delay == 1.0
     assert config.model_retry.max_delay == 60.0
     assert config.model_retry.jitter is True
+    assert config.sandbox == SandboxConfig()
+    assert config.sandbox.read_only_mounts == []
+    assert config.sandbox.read_write_mounts == []
     assert config.summarization.model is None
     assert config.summarization.trigger_tokens == 750_000
     assert config.summarization.keep_messages == 15
+
+
+def test_agent_config_parses_additional_sandbox_mounts(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """AgentConfig accepts additional read-only and read/write sandbox directories."""
+    read_only = tmp_path / "reference"
+    read_write = tmp_path / "artifacts"
+    read_only.mkdir()
+    read_write.mkdir()
+    monkeypatch.setenv("HOME", str(tmp_path))
+
+    config = AgentConfig.model_validate(
+        {
+            "sandbox": {
+                "read_only_mounts": ["~/reference"],
+                "read_write_mounts": [str(read_write)],
+            }
+        }
+    )
+
+    assert config.sandbox.read_only_mounts == [read_only]
+    assert config.sandbox.read_write_mounts == [read_write]
+
+
+@pytest.mark.parametrize("invalid_kind", ["missing", "file"])
+def test_agent_config_rejects_invalid_sandbox_mounts(tmp_path: Path, invalid_kind: str) -> None:
+    """Sandbox mounts must exist and identify directories."""
+    invalid_path = tmp_path / invalid_kind
+    if invalid_kind == "file":
+        invalid_path.write_text("not a directory", encoding="utf-8")
+
+    with pytest.raises(ValidationError, match="read_only_mounts"):
+        SandboxConfig(read_only_mounts=[invalid_path])
 
 
 def test_assistant_config_defaults_and_parses_judge_model(tmp_path: Path) -> None:

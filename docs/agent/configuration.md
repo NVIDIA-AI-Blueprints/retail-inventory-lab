@@ -20,6 +20,9 @@ judge_model: null
 agent:
   tool_call_limit: 100
   judge_max_concurrent: 4
+  sandbox:
+    read_only_mounts: []
+    read_write_mounts: []
   model_retry:
     max_retries: 2
     on_failure: continue
@@ -59,6 +62,11 @@ subagents:
 - `agent` (required): `tool_call_limit` limits each manager run and defaults to `100`.
   `judge_max_concurrent` limits judge model runs across experiments and defaults
   to `4`.
+  `sandbox.read_only_mounts` and `sandbox.read_write_mounts` accept lists of
+  additional existing host directories mounted at identical absolute paths.
+  A leading `~` is expanded before validation. Missing paths and non-directory
+  paths are configuration errors. Read-only mounts support inspection;
+  read/write mounts also permit file changes and shell writes.
   `model_retry` uses the defaults shown above and accepts `continue` or `error`.
   `summarization.model` accepts the same fields as `model`; otherwise the main
   model is used.

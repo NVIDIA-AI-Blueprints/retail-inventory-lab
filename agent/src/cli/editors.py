@@ -26,7 +26,10 @@ model:
   api_key_var: OPENROUTER_API_KEY
   temperature: 0
 judge_model: null
-agent: {}
+agent:
+  sandbox:
+    read_only_mounts: []
+    read_write_mounts: []
 api:
   host: 127.0.0.1
   port: 8080

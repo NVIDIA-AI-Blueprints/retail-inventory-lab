@@ -7,16 +7,44 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any
 
-from langchain.agents.middleware import AgentMiddleware, ModelRequest, ModelResponse
+from langchain.agents.middleware import (
+    AgentMiddleware,
+    ModelRequest,
+    ModelResponse,
+    ModelRetryMiddleware,
+    ToolCallLimitMiddleware,
+)
 from langchain_core.messages import AIMessage
 from langchain_core.tools import BaseTool
 
+from ..config import AgentConfig, ModelConfig
 from ..helpers import prepend_system_text
 
 _RUNTIME_CONTEXT_SYSTEM_PROMPT_TEMPLATE = """Current date and time: {current}.
 Current workspace root: {workspace_root}"""
 EMPTY_MODEL_RESULT = "[model returned empty result]"
 _JUDGE_PROHIBITED_TOOLS = frozenset({"execute", "task"})
+
+
+def create_core_middleware(
+    workspace_root: Path,
+    model_config: ModelConfig,
+    agent_config: AgentConfig,
+) -> list[AgentMiddleware[Any, Any, Any]]:
+    """Create middleware shared by every manager graph."""
+    return [
+        DateTimeMiddleware(workspace_root),
+        EmptyModelResponseRetryMiddleware(max_retries=model_config.empty_response_retries),
+        ModelRetryMiddleware(
+            max_retries=agent_config.model_retry.max_retries,
+            on_failure=agent_config.model_retry.on_failure,
+            backoff_factor=agent_config.model_retry.backoff_factor,
+            initial_delay=agent_config.model_retry.initial_delay,
+            max_delay=agent_config.model_retry.max_delay,
+            jitter=agent_config.model_retry.jitter,
+        ),
+        ToolCallLimitMiddleware(run_limit=agent_config.tool_call_limit),
+    ]
 
 
 class DateTimeMiddleware(AgentMiddleware):
@@ -109,6 +137,7 @@ class JudgeToolBoundaryMiddleware(AgentMiddleware[Any, Any, Any]):
         response = await handler(request.override(tools=_judge_visible_tools(request)))
         _enforce_judge_tool_boundary(response)
         return response
+
 
 def _is_empty_model_response(response: ModelResponse[Any]) -> bool:
     """Return whether a response contains no usable assistant result."""

@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from pathlib import Path
-from typing import Annotated, Any, Literal, TypeAlias
+from typing import Annotated, Literal, TypeAlias
 
 from deepagents import (
     GeneralPurposeSubagentProfile,
@@ -13,7 +13,6 @@ from deepagents import (
 )
 from deepagents.backends import CompositeBackend
 from deepagents.backends.filesystem import FilesystemBackend
-from langchain.agents.middleware import AgentMiddleware, ModelRetryMiddleware, ToolCallLimitMiddleware
 from langchain.agents.middleware.types import AgentState, InputAgentState, OutputAgentState
 from langgraph.checkpoint.sqlite.aio import AsyncSqliteSaver
 from langgraph.graph.state import CompiledStateGraph
@@ -21,12 +20,11 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from .. import config
 from ..services.experiments import ExperimentService
-from ..services.experiments.middleware import ExperimentReadToolsMiddleware
+from ..services.experiments.middleware import create_experiment_middleware
 from ..services.experiments.models import ExperimentKPIs, ExperimentStatus
 from ..services.subagents import SubagentService
-from ..services.subagents.middleware import SubagentReadToolsMiddleware
 from .backends import ReadOnlyFilesystemBackend
-from .middleware import DateTimeMiddleware, EmptyModelResponseRetryMiddleware, JudgeToolBoundaryMiddleware
+from .middleware import JudgeToolBoundaryMiddleware, create_core_middleware
 from .model import build_chat_model
 from .prompts import JUDGE_SYSTEM_PROMPT
 
@@ -165,10 +163,12 @@ def build_judge_graph(
         ),
     )
 
+    # load configuration
     runtime_config = config.get_config()
 
-    # Mount physical project paths directly in the judge namespace so paths
-    # persisted by experiment and subagent services resolve without rewriting.
+    # load model and judge's read-only file system backend
+    model_config = runtime_config.judge_model or runtime_config.model
+    model = build_chat_model(model_config)
     project_root = config.REPO_ROOT.resolve()
     plans_root = project_root / "plans"
     read_only_backend = ReadOnlyFilesystemBackend(root_dir=project_root, virtual_mode=True)
@@ -180,31 +180,19 @@ def build_judge_graph(
         },
     )
 
-    # Give the judge read-only tools from each owning service.
-    model_config = runtime_config.judge_model or runtime_config.model
-    model = build_chat_model(model_config)
-    middleware: list[AgentMiddleware[Any, Any, Any]] = [
-        DateTimeMiddleware(project_root),
-        EmptyModelResponseRetryMiddleware(max_retries=model_config.empty_response_retries),
-        ModelRetryMiddleware(
-            max_retries=runtime_config.agent.model_retry.max_retries,
-            on_failure=runtime_config.agent.model_retry.on_failure,
-            backoff_factor=runtime_config.agent.model_retry.backoff_factor,
-            initial_delay=runtime_config.agent.model_retry.initial_delay,
-            max_delay=runtime_config.agent.model_retry.max_delay,
-            jitter=runtime_config.agent.model_retry.jitter,
-        ),
-        ToolCallLimitMiddleware(run_limit=runtime_config.agent.tool_call_limit),
-    ]
+    # mutate the judge with read-only middleware
+    middleware = create_core_middleware(project_root, model_config, runtime_config.agent)
     if experiment_service is not None and subagent_service is not None:
         middleware.extend(
-            [
-                ExperimentReadToolsMiddleware(experiment_service, subagent_service),
-                SubagentReadToolsMiddleware(subagent_service),
-            ]
+            create_experiment_middleware(
+                experiment_service,
+                subagent_service,
+                read_only=True,
+            )
         )
     middleware.append(JudgeToolBoundaryMiddleware())
 
+    # create the judge
     return create_deep_agent(
         model=model,
         tools=[],

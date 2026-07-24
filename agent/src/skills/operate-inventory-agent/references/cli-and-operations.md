@@ -18,7 +18,7 @@ uv run --project /absolute/path/to/retail-inventory-lab/agent \
 
 Avoid `uv run --directory agent` when repository scoping matters because it
 changes the working directory and can select a different project state root.
-Only runtime and session commands require valid configuration.
+Only runtime, sandbox, and session commands require valid configuration.
 
 ## Commands
 
@@ -43,6 +43,7 @@ Only runtime and session commands require valid configuration.
 | `inventory-agent acp` | Run the stdio ACP server for an ACP client such as acpx or an editor. |
 | `inventory-agent exec PROMPT...` | Run one prompt, print the final response, and exit. |
 | `inventory-agent exec --thread-id ID PROMPT...` | Continue a named checkpoint thread. |
+| `inventory-agent sandbox` | Open an interactive shell with the manager's exact sandbox paths and environment. |
 | `inventory-agent session list` | List checkpoint threads; `session ls` is an alias. |
 | `inventory-agent session open ID` | Open interactive chat on an existing thread. |
 | `inventory-agent session remove ID` | Delete a thread; `session rm` is an alias. |
@@ -104,7 +105,9 @@ Use `acp` through an ACP client; it speaks a protocol over stdin/stdout and is
 not an interactive shell command. A running interactive, ACP, or `exec` process
 starts the assistant services, including the configured HTTP API. The API exists
 only for that process's lifetime. `edit`, `doctor`, `status`, `--help`, and
-`--version` do not start application services.
+`--version` do not start application services. `sandbox` loads runtime
+configuration and opens the manager shell without starting application
+services.
 
 ## VS Code and ACP Client
 

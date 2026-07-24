@@ -14,6 +14,7 @@ from .context import CliContext, runtime_context
 from .doctor import doctor_command
 from .editors import edit_group
 from .project import project_group
+from .sandbox import sandbox_command
 from .session import session_group
 from .status import status_command
 
@@ -65,3 +66,4 @@ main.add_command(project_group)
 main.add_command(doctor_command)
 main.add_command(status_command)
 main.add_command(session_group)
+main.add_command(sandbox_command)

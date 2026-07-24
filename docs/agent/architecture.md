@@ -129,6 +129,14 @@ persisted state, and coordinate recovery. After that initial dispatch, the
 manager returns control to the user while the judge and experiment pipeline
 advance the experiment.
 
+Manager shell commands run through a platform sandbox: bubblewrap on Linux and
+WSL2, and Seatbelt through `/usr/bin/sandbox-exec` on macOS. Both backends keep
+the repository, running uv environment, and reviewed tool paths unchanged
+inside the sandbox. Reads are limited to reviewed runtime, profile, skill, and
+configured roots; writes are limited to the repository, isolated sandbox
+scratch, and configured read/write mounts. Native Windows and WSL1 are
+rejected.
+
 ### Experiment Workflow
 
 ```mermaid

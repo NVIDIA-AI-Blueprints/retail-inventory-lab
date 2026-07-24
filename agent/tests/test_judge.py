@@ -9,6 +9,8 @@ import pytest
 
 from inventory_agent.agent import judge
 from inventory_agent.config import ModelConfig
+from inventory_agent.services.experiments.middleware import ExperimentReadToolsMiddleware
+from inventory_agent.services.subagents.middleware import SubagentReadToolsMiddleware
 
 
 def test_build_judge_graph_accepts_owning_read_services() -> None:
@@ -107,8 +109,8 @@ def test_build_judge_graph_exposes_only_read_tools(monkeypatch) -> None:
     )
 
     middleware = captured["middleware"]
-    experiment_reads = next(item for item in middleware if isinstance(item, judge.ExperimentReadToolsMiddleware))
-    subagent_reads = next(item for item in middleware if isinstance(item, judge.SubagentReadToolsMiddleware))
+    experiment_reads = next(item for item in middleware if isinstance(item, ExperimentReadToolsMiddleware))
+    subagent_reads = next(item for item in middleware if isinstance(item, SubagentReadToolsMiddleware))
     assert {tool.name for item in (experiment_reads, subagent_reads) for tool in item.tools} == {
         "list_experiments",
         "get_experiment",

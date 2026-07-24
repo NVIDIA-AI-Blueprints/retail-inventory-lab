@@ -1,4 +1,4 @@
-"""Filesystem backends shared by Inventory Agent graphs."""
+"""Read-only filesystem backend for isolated Inventory Agent graphs."""
 
 from deepagents.backends.filesystem import FilesystemBackend
 from deepagents.backends.protocol import EditResult, FileUploadResponse, WriteResult

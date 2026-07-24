@@ -48,6 +48,7 @@ inventory-lab = { workspace = true }
 packages = [
     "inventory_agent",
     "inventory_agent.agent",
+    "inventory_agent.agent.backends",
     "inventory_agent.cli",
     "inventory_agent.frontends",
     "inventory_agent.services",
@@ -78,5 +79,5 @@ strict = true
 warn_return_any = true
 warn_unused_configs = true
 disallow_untyped_defs = true
-files = ["src/*.py", "src/agent/*.py", "src/cli/*.py", "src/frontends/*.py", "src/services/*.py", "src/services/api/*.py", "src/services/experiments/*.py", "src/services/inbox/*.py", "src/services/subagents/*.py", "src/services/subagents/backends/*.py"]
+files = ["src/*.py", "src/agent/*.py", "src/agent/backends/*.py", "src/cli/*.py", "src/frontends/*.py", "src/services/*.py", "src/services/api/*.py", "src/services/experiments/*.py", "src/services/inbox/*.py", "src/services/subagents/*.py", "src/services/subagents/backends/*.py"]
 mypy_path = "."

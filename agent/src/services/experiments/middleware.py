@@ -19,6 +19,10 @@ from ..subagents import (
     SubagentThreadBusyError,
     assistant_launch_metadata,
 )
+from ..subagents.middleware import (
+    SubagentReadToolsMiddleware,
+    SubagentToolsMiddleware,
+)
 from .models import ExperimentKPIs, ExperimentStatus
 from .service import (
     EXPERIMENT_ID_METADATA_KEY,
@@ -163,6 +167,24 @@ class ExperimentToolsMiddleware(ExperimentReadToolsMiddleware):
         """Append experiment lifecycle guidance to each model request."""
         system_message = append_system_text(request.system_message, _build_experiment_context(self._service))
         return await handler(request.override(system_message=system_message))
+
+
+def create_experiment_middleware(
+    experiments: ExperimentService,
+    subagents: SubagentService,
+    *,
+    read_only: bool,
+) -> list[AgentMiddleware[Any, Any, Any]]:
+    """Create paired experiment and subagent middleware for an agent role."""
+    if read_only:
+        return [
+            ExperimentReadToolsMiddleware(experiments, subagents),
+            SubagentReadToolsMiddleware(subagents),
+        ]
+    return [
+        ExperimentToolsMiddleware(experiments, subagents),
+        SubagentToolsMiddleware(subagents),
+    ]
 
 
 def _build_experiment_read_tools(
