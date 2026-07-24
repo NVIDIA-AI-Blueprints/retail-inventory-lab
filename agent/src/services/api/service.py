@@ -20,8 +20,8 @@ from ..eventbus import AssistantEvent, AssistantService, EventBus
 from ..experiments import ExperimentNotFoundError, ExperimentService, ExperimentStatusDetail
 from ..experiments.service import EXPERIMENT_ID_METADATA_KEY
 from ..inbox import JudgeInboxService
-from ..mcp import build_mcp_server
 from ..subagents import SubagentJobStatus, SubagentService
+from .mcp import build_mcp_server
 from .models import ExperimentActivity, ExperimentSummary, ServiceStatus, SubagentJobDetail
 
 _SSE_HEARTBEAT_SECONDS = 15.0

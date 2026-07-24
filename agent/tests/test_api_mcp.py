@@ -1,4 +1,4 @@
-"""Contract tests for the FastMCP manager tool transport."""
+"""Contract tests for the FastMCP API transport."""
 
 from __future__ import annotations
 
@@ -10,13 +10,13 @@ from unittest.mock import MagicMock
 import pytest
 from fastmcp import Client
 
-from inventory_agent.services.experiments.operations import ExperimentOperations
-from inventory_agent.services.mcp.service import (
+from inventory_agent.services.api.mcp import (
     ASSISTANT_THREAD_ID_HEADER,
     ASSISTANT_WORKSPACE_ROOT_HEADER,
     _assistant_launch_metadata_from_headers,
     build_mcp_server,
 )
+from inventory_agent.services.experiments.operations import ExperimentOperations
 from inventory_agent.services.subagents.events import (
     ASSISTANT_THREAD_ID_METADATA_KEY,
     ASSISTANT_WORKSPACE_ROOT_METADATA_KEY,
@@ -116,7 +116,7 @@ def test_mcp_headers_create_validated_routing_metadata(
 ) -> None:
     """Only the two validated routing headers become launch metadata."""
     monkeypatch.setattr(
-        "inventory_agent.services.mcp.service.get_http_headers",
+        "inventory_agent.services.api.mcp.get_http_headers",
         lambda: {
             ASSISTANT_THREAD_ID_HEADER: "assistant-thread",
             ASSISTANT_WORKSPACE_ROOT_HEADER: str(tmp_path),
@@ -138,7 +138,7 @@ def test_mcp_workspace_header_requires_thread(
 ) -> None:
     """Workspace routing cannot be supplied without an assistant thread."""
     monkeypatch.setattr(
-        "inventory_agent.services.mcp.service.get_http_headers",
+        "inventory_agent.services.api.mcp.get_http_headers",
         lambda: {ASSISTANT_WORKSPACE_ROOT_HEADER: str(tmp_path)},
     )
 

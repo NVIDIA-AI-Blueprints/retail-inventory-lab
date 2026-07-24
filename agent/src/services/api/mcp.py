@@ -1,4 +1,4 @@
-"""FastMCP server backed by shared Inventory Agent operations."""
+"""FastMCP API transport backed by shared Inventory Agent operations."""
 
 from __future__ import annotations
 
