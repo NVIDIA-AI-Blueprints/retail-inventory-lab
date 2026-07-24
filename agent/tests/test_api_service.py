@@ -6,6 +6,7 @@ import asyncio
 from pathlib import Path
 
 import httpx
+import pytest
 import uvicorn
 from fastapi.routing import APIRoute
 from fastapi.testclient import TestClient
@@ -381,6 +382,20 @@ def test_api_lifecycle_controls_readiness_and_server(tmp_path: Path, monkeypatch
         assert (await stopped).topic == "api.stop"
 
     asyncio.run(run())
+
+
+def test_api_translates_uvicorn_bind_failure(tmp_path: Path, monkeypatch) -> None:
+    """Uvicorn process exits become actionable API startup errors."""
+    service, _ = _api_service(tmp_path, monkeypatch)
+
+    async def fail_serve(self: _FakeServer) -> None:
+        raise SystemExit(1)
+
+    monkeypatch.setattr(_FakeServer, "serve", fail_serve)
+    monkeypatch.setattr("inventory_agent.services.api.service._EmbeddedUvicornServer", _FakeServer)
+
+    with pytest.raises(RuntimeError, match=r"could not bind to 127\.0\.0\.1:8080.*already be in use"):
+        asyncio.run(service.start())
 
 
 def test_embedded_uvicorn_does_not_capture_process_signals(monkeypatch) -> None:

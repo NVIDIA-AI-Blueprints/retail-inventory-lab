@@ -97,7 +97,7 @@ class APIService(AssistantService):
             log_config=None,
         )
         self._server = _EmbeddedUvicornServer(server_config)
-        self._server_task = asyncio.create_task(self._server.serve())
+        self._server_task = asyncio.create_task(self._serve())
         try:
             while not self._server.started:
                 if self._server_task.done():
@@ -111,6 +111,18 @@ class APIService(AssistantService):
             raise
         _LOGGER.info("API service listening on %s:%s.", self._config.host, self._config.port)
         _LOGGER.info("FastMCP serving at %s.", _MCP_PATH)
+
+    async def _serve(self) -> None:
+        """Run Uvicorn while translating its process-level startup failure."""
+        assert self._server is not None
+        try:
+            await self._server.serve()
+        except SystemExit as exc:
+            raise RuntimeError(
+                f"API server could not bind to {self._config.host}:{self._config.port}. "
+                "The address may already be in use; stop the existing Inventory Agent "
+                "or configure another port."
+            ) from exc
 
     async def stop_all(self) -> None:
         """Stop the HTTP server and close active event streams."""
