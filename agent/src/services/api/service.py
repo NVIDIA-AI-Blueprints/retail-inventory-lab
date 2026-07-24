@@ -55,8 +55,6 @@ class APIService(AssistantService):
         event_bus: EventBus,
     ) -> None:
         super().__init__(event_bus=event_bus)
-        if config.host not in {"127.0.0.1", "localhost", "::1"}:
-            raise ValueError("MCP mutation tools require a loopback API host.")
         self._config = config
         self._experiments = experiments
         self._subagents = subagents

@@ -6,7 +6,6 @@ import asyncio
 from pathlib import Path
 
 import httpx
-import pytest
 import uvicorn
 from fastapi.routing import APIRoute
 from fastapi.testclient import TestClient
@@ -335,20 +334,6 @@ def test_api_serves_dashboard_experiment_queries_and_checks(tmp_path: Path, monk
         assert "/mcp" in mounts
         assert mcp_initialize.status_code == 200
         assert '"name":"Inventory Agent Tools"' in mcp_initialize.text
-
-
-def test_api_rejects_remote_unauthenticated_mcp(tmp_path: Path, monkeypatch) -> None:
-    """Mutation tools are not exposed on a non-loopback host."""
-    service, event_bus = _api_service(tmp_path, monkeypatch)
-
-    with pytest.raises(ValueError, match="loopback"):
-        APIService.from_config(
-            APIConfig(host="0.0.0.0"),
-            experiments=service._experiments,
-            subagents=service._subagents,
-            judge_inbox=service._judge_inbox,
-            event_bus=event_bus,
-        )
 
 
 def test_api_reports_blocked_judge_apply_state(tmp_path: Path, monkeypatch) -> None:
