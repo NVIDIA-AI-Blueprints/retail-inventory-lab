@@ -37,6 +37,8 @@ agent:
 api:
   host: 127.0.0.1
   port: 8080
+  mcp_enabled: true
+  mcp_path: /mcp
 logging:
   max_bytes: 10485760
   backup_count: 5
@@ -72,7 +74,10 @@ subagents:
   model is used.
 - `api` (optional): `host` defaults to `127.0.0.1` and `port` defaults to
   `8080`. The service hosts the Dashboard, experiment API, health and readiness
-  checks, and SSE event stream.
+  checks, SSE event stream, and manager-facing FastMCP tools. `mcp_enabled`
+  defaults to `true`; `mcp_path` defaults to `/mcp` and cannot shadow another
+  API route. Because the first version has no MCP authentication, enabling MCP
+  requires a loopback host.
 - `logging` (optional): `max_bytes` defaults to 10 MiB per active file and
   `backup_count` defaults to `5`. Rotation uses a process-safe file lock.
 - `subagents` (required): `developer` is required; `researcher` defaults to
@@ -125,6 +130,52 @@ sessions, terminal history, experiments, subagent jobs, and judge inbox state.
 It preserves repository files and user-scoped configuration, memory, skills,
 and logs. Stop Inventory Agent processes for that project before clearing it.
 Use `--yes` only for deliberate noninteractive cleanup.
+
+## MCP Tool Access
+
+The Streamable HTTP endpoint at `http://127.0.0.1:8080/mcp` exposes the same
+16 experiment and subagent operations used by the manager. It does not expose
+manager prompt text, resources, sampling, or registries. Query and mutation
+tools retain `query` and `mutation` tags, and expected domain errors use the
+same JSON-string results as the in-process tools.
+
+A typical MCP client entry is:
+
+```json
+{
+  "mcpServers": {
+    "inventory-agent": {
+      "url": "http://127.0.0.1:8080/mcp"
+    }
+  }
+}
+```
+
+Inspect the server and make a safe query with the installed FastMCP client:
+
+```python
+import asyncio
+
+from fastmcp import Client
+
+
+async def inspect() -> None:
+    async with Client("http://127.0.0.1:8080/mcp") as client:
+        tools = await client.list_tools()
+        print([tool.name for tool in tools])
+        print((await client.call_tool("list_experiments", {})).data)
+
+
+asyncio.run(inspect())
+```
+
+Remote dispatch, continuation, and stop callers may set
+`X-Inventory-Agent-Thread-Id` and `X-Inventory-Agent-Workspace-Root`. The
+workspace header requires the thread header and must identify an existing
+absolute server-side directory. These values only route job events back to an
+assistant session; arbitrary launch metadata is not accepted. Clients that
+omit them can still query and mutate live state but receive no
+ACP-session-specific completion routing.
 
 Each base log rotates to numbered backups such as `assistant.log.1` after
 `logging.max_bytes`. At most `logging.backup_count` backups are retained per

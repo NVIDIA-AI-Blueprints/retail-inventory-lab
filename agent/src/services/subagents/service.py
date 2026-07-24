@@ -300,7 +300,13 @@ class SubagentService(AssistantService):
         )
         return self.get_job(job.run_id)
 
-    async def continue_interrupted_job(self, run_id: str, prompt: str) -> SubagentJob:
+    async def continue_interrupted_job(
+        self,
+        run_id: str,
+        prompt: str,
+        *,
+        launch_metadata: dict[str, object] | None = None,
+    ) -> SubagentJob:
         """Continue an interrupted job as a new run on its existing subagent thread."""
         interrupted_job = self.get_job(run_id)
         if interrupted_job.status is not SubagentJobStatus.INTERRUPTED:
@@ -315,7 +321,10 @@ class SubagentService(AssistantService):
             interrupted_job.subagent,
             prompt,
             thread_id=interrupted_job.thread_id,
-            launch_metadata=interrupted_job.launch_metadata,
+            launch_metadata={
+                **interrupted_job.launch_metadata,
+                **(launch_metadata or {}),
+            },
             parent_run_id=interrupted_job.run_id,
         )
         interrupted_job.resolution_run_id = continued_job.run_id

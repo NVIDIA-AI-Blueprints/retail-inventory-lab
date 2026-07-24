@@ -155,8 +155,14 @@ def test_subagent_tools_read_jobs(tmp_path: Path) -> None:
     service = SubagentService(backends={"developer": _FakeBackend()}, registry=registry)
     tools = {tool.name: tool for tool in SubagentToolsMiddleware(service).tools}
 
-    job_payload = json.loads(tools["get_subagent_job"].invoke({"run_id": job.run_id}))
-    jobs_payload = json.loads(tools["list_subagent_jobs"].invoke({}))
+    async def read_jobs() -> tuple[dict[str, object], list[dict[str, object]]]:
+        job_payload = json.loads(
+            await tools["get_subagent_job"].ainvoke({"run_id": job.run_id})
+        )
+        jobs_payload = json.loads(await tools["list_subagent_jobs"].ainvoke({}))
+        return job_payload, jobs_payload
+
+    job_payload, jobs_payload = asyncio.run(read_jobs())
 
     assert job_payload["run_id"] == job.run_id
     assert [item["run_id"] for item in jobs_payload] == [job.run_id]

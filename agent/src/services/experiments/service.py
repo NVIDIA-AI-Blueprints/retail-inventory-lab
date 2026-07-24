@@ -400,7 +400,14 @@ class ExperimentService(AssistantService):
             self.set_status(experiment_id, ExperimentStatus.DEVELOP)
             return job
 
-    async def continue_job(self, experiment_id: str, run_id: str, prompt: str) -> SubagentJob:
+    async def continue_job(
+        self,
+        experiment_id: str,
+        run_id: str,
+        prompt: str,
+        *,
+        launch_metadata: dict[str, object] | None = None,
+    ) -> SubagentJob:
         """Continue an interrupted experiment job and retain its role in job history."""
         self.get(experiment_id)
         subagents = self._require_subagents()
@@ -411,7 +418,13 @@ class ExperimentService(AssistantService):
         if original.launch_metadata.get(EXPERIMENT_ID_METADATA_KEY) != experiment_id:
             raise ValueError(f"Subagent job {run_id} is not linked to experiment {experiment_id}.")
         _ = original.experiment_role
-        return await subagents.continue_interrupted_job(run_id, prompt)
+        if launch_metadata is None:
+            return await subagents.continue_interrupted_job(run_id, prompt)
+        return await subagents.continue_interrupted_job(
+            run_id,
+            prompt,
+            launch_metadata=launch_metadata,
+        )
 
     def _publish(
         self,

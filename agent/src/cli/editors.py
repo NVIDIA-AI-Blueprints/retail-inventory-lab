@@ -33,6 +33,8 @@ agent:
 api:
   host: 127.0.0.1
   port: 8080
+  mcp_enabled: true
+  mcp_path: /mcp
 subagents:
   developer:
     type: codex

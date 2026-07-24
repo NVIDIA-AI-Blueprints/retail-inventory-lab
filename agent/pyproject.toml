@@ -27,6 +27,7 @@ dependencies = [
     "rich>=13",
     "uvicorn==0.46.0",
     "concurrent-log-handler==0.9.29",
+    "fastmcp==3.4.4",
 ]
 
 [project.optional-dependencies]
@@ -55,6 +56,7 @@ packages = [
     "inventory_agent.services.api",
     "inventory_agent.services.experiments",
     "inventory_agent.services.inbox",
+    "inventory_agent.services.mcp",
     "inventory_agent.services.subagents",
     "inventory_agent.services.subagents.backends",
 ]
@@ -79,5 +81,5 @@ strict = true
 warn_return_any = true
 warn_unused_configs = true
 disallow_untyped_defs = true
-files = ["src/*.py", "src/agent/*.py", "src/agent/backends/*.py", "src/cli/*.py", "src/frontends/*.py", "src/services/*.py", "src/services/api/*.py", "src/services/experiments/*.py", "src/services/inbox/*.py", "src/services/subagents/*.py", "src/services/subagents/backends/*.py"]
+files = ["src/*.py", "src/agent/*.py", "src/agent/backends/*.py", "src/cli/*.py", "src/frontends/*.py", "src/services/*.py", "src/services/api/*.py", "src/services/experiments/*.py", "src/services/inbox/*.py", "src/services/mcp/*.py", "src/services/subagents/*.py", "src/services/subagents/backends/*.py"]
 mypy_path = "."

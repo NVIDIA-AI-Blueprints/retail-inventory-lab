@@ -1,0 +1,89 @@
+"""Transport-neutral operations backed by the subagent service."""
+
+from __future__ import annotations
+
+from pydantic import BaseModel, Field
+
+from ...helpers import tool_response_json
+from .service import SubagentService
+
+
+class StopSubagentArgs(BaseModel):
+    """Arguments for stopping a subagent thread."""
+
+    subagent_name: str = Field(description="Configured subagent name.")
+    thread_id: str = Field(description="Subagent backend thread ID to stop.")
+
+
+class GetSubagentStatusArgs(BaseModel):
+    """Arguments for reading configured subagent status."""
+
+    subagent_name: str = Field(description="Configured subagent name.")
+
+
+class GetSubagentJobArgs(BaseModel):
+    """Arguments for reading a persisted subagent job."""
+
+    run_id: str = Field(description="Persisted subagent run ID.")
+
+
+class ListSubagentJobsArgs(BaseModel):
+    """Arguments for listing persisted subagent jobs."""
+
+    alive_only: bool = Field(
+        default=False,
+        description="Return only pending or running jobs.",
+    )
+
+
+class SubagentOperations:
+    """Expose subagent service behavior without binding it to one transport."""
+
+    def __init__(self, service: SubagentService) -> None:
+        self._service = service
+
+    async def list_subagents(self) -> str:
+        """List configured subagents by name and backend type."""
+        return tool_response_json(self._service.list_subagents())
+
+    async def get_subagent_status(self, subagent_name: str) -> str:
+        """Return runtime status for a configured subagent."""
+        status = self._service.subagent_status(subagent_name)
+        return tool_response_json(
+            {
+                "name": status.name,
+                "type": status.type,
+                "state": status.state,
+                "active_turn_reasoning": list(status.active_turn_reasoning),
+                "detail": status.detail,
+            }
+        )
+
+    async def get_subagent_job(self, run_id: str) -> str:
+        """Return a persisted subagent job by run ID."""
+        return tool_response_json(self._service.get_job(run_id).model_dump(mode="json"))
+
+    async def list_subagent_jobs(self, alive_only: bool = False) -> str:
+        """Return persisted subagent jobs, optionally limited to alive jobs."""
+        resumable = {str(item["name"]): item["resumable"] is True for item in self._service.list_subagents()}
+        jobs: list[dict[str, object]] = []
+        for job in self._service.list_jobs(alive_only=alive_only):
+            payload = dict[str, object](job.model_dump(mode="json"))
+            payload["resumable"] = resumable.get(job.subagent, False)
+            jobs.append(payload)
+        return tool_response_json(jobs)
+
+    async def stop_subagent(
+        self,
+        subagent_name: str,
+        thread_id: str,
+        *,
+        launch_metadata: dict[str, object] | None = None,
+    ) -> str:
+        """Stop a running subagent thread."""
+        await self._service.stop_thread(
+            subagent_name,
+            thread_id,
+            launch_metadata=launch_metadata,
+        )
+        return tool_response_json({"stopped": True, "subagent": subagent_name, "thread_id": thread_id})

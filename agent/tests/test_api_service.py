@@ -6,11 +6,13 @@ import asyncio
 from pathlib import Path
 
 import httpx
+import pytest
 import uvicorn
 from fastapi.routing import APIRoute
 from fastapi.testclient import TestClient
 from starlette.requests import Request
 from starlette.responses import StreamingResponse
+from starlette.routing import Mount
 
 from eventbus_test_utils import wait_for_callbacks
 from inventory_agent.agent.judge import JudgeDecision, WaitAction
@@ -190,6 +192,7 @@ def _api_service(tmp_path: Path, monkeypatch) -> tuple[APIService, EventBus]:
 def test_api_serves_dashboard_experiment_queries_and_checks(tmp_path: Path, monkeypatch) -> None:
     """The API exposes its static dashboard and canonical experiment state."""
     service, _ = _api_service(tmp_path, monkeypatch)
+    mounts = {route.path for route in service.app.routes if isinstance(route, Mount)}
 
     with TestClient(service.app) as client:
         dashboard = client.get("/")
@@ -200,6 +203,23 @@ def test_api_serves_dashboard_experiment_queries_and_checks(tmp_path: Path, monk
         activity = client.get(f"/api/experiments/{experiment_id}").json()
         job_id = activity["developer_jobs"][0]["run_id"]
         job_detail = client.get(f"/api/subagent-jobs/{job_id}")
+        mcp_initialize = client.post(
+            "/mcp",
+            headers={
+                "Accept": "application/json, text/event-stream",
+                "Content-Type": "application/json",
+            },
+            json={
+                "jsonrpc": "2.0",
+                "id": 1,
+                "method": "initialize",
+                "params": {
+                    "protocolVersion": "2025-06-18",
+                    "capabilities": {},
+                    "clientInfo": {"name": "test-client", "version": "1"},
+                },
+            },
+        )
 
         assert dashboard.status_code == 200
         assert "Inventory Lab Experiments" in dashboard.text
@@ -313,6 +333,35 @@ def test_api_serves_dashboard_experiment_queries_and_checks(tmp_path: Path, monk
         assert client.get("/api/experiments/missing").status_code == 404
         assert client.get("/health").json() == {"status": "healthy"}
         assert client.get("/ready").status_code == 503
+        assert "/mcp" in mounts
+        assert mcp_initialize.status_code == 200
+        assert '"name":"Inventory Agent Tools"' in mcp_initialize.text
+
+
+def test_api_can_disable_mcp_mount(tmp_path: Path, monkeypatch) -> None:
+    """Configuration can omit MCP while preserving the existing HTTP API."""
+    service, _ = _api_service(tmp_path, monkeypatch)
+    service._config = APIConfig(mcp_enabled=False)
+    service._mcp_server = None
+    service.app = service._build_app()
+
+    mounts = {route.path for route in service.app.routes if isinstance(route, Mount)}
+
+    assert "/mcp" not in mounts
+
+
+def test_api_rejects_remote_unauthenticated_mcp(tmp_path: Path, monkeypatch) -> None:
+    """Mutation tools are not exposed on a non-loopback host."""
+    service, event_bus = _api_service(tmp_path, monkeypatch)
+
+    with pytest.raises(ValueError, match="loopback"):
+        APIService.from_config(
+            APIConfig(host="0.0.0.0"),
+            experiments=service._experiments,
+            subagents=service._subagents,
+            judge_inbox=service._judge_inbox,
+            event_bus=event_bus,
+        )
 
 
 def test_api_reports_blocked_judge_apply_state(tmp_path: Path, monkeypatch) -> None:

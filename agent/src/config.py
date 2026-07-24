@@ -493,6 +493,25 @@ class APIConfig(BaseModel):
         le=65535,
         description="TCP port used by the Inventory Agent API server.",
     )
+    mcp_enabled: bool = Field(
+        default=True,
+        description="Expose manager-facing tools over Streamable HTTP.",
+    )
+    mcp_path: str = Field(
+        default="/mcp",
+        description="Absolute non-root mount path for the FastMCP endpoint.",
+    )
+
+    @field_validator("mcp_path")
+    @classmethod
+    def _validate_mcp_path(cls, value: str) -> str:
+        """Keep MCP separate from API, health, event, and dashboard routes."""
+        if not value.startswith("/") or value == "/" or value.endswith("/"):
+            raise ValueError("MCP path must be absolute, non-root, and have no trailing slash.")
+        reserved = ("/api", "/events", "/health", "/ready")
+        if any(value == path or value.startswith(f"{path}/") for path in reserved):
+            raise ValueError("MCP path collides with an existing API route.")
+        return value
 
 
 class LoggingConfig(BaseModel):

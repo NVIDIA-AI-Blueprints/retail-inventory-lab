@@ -13,10 +13,16 @@ from langchain.tools import ToolRuntime
 from langchain_core.messages import ToolMessage
 from langchain_core.tools import BaseTool, tool
 from langgraph.types import Command
-from pydantic import BaseModel, Field
 
-from ...helpers import append_system_text, nested_get, tool_response_json
+from ...helpers import append_system_text, nested_get
 from .events import ASSISTANT_THREAD_ID_METADATA_KEY, ASSISTANT_WORKSPACE_ROOT_METADATA_KEY
+from .operations import (
+    GetSubagentJobArgs,
+    GetSubagentStatusArgs,
+    ListSubagentJobsArgs,
+    StopSubagentArgs,
+    SubagentOperations,
+)
 from .service import SubagentService
 
 _RUNTIME_NOT_PROVIDED = cast(ToolRuntime, None)
@@ -55,13 +61,6 @@ def assistant_thread_context(thread_id: str, workspace_root: str | None = None) 
     finally:
         _ACTIVE_ASSISTANT_WORKSPACE_ROOT.reset(workspace_token)
         _ACTIVE_ASSISTANT_THREAD_ID.reset(thread_token)
-
-
-class StopSubagentArgs(BaseModel):
-    """Arguments for stopping a subagent thread."""
-
-    subagent_name: str = Field(description="Configured subagent name.")
-    thread_id: str = Field(description="Subagent backend thread ID to stop.")
 
 
 class SubagentReadToolsMiddleware(AgentMiddleware):
@@ -134,41 +133,27 @@ def build_subagent_system_prompt(base_prompt: str, service: SubagentService) -> 
 
 def _build_subagent_read_tools(service: SubagentService) -> list[BaseTool]:
     """Build read-only tools backed by the subagent service."""
+    operations = SubagentOperations(service)
 
     @tool("list_subagents")
-    def list_subagents() -> str:
+    async def list_subagents() -> str:
         """List configured subagents by name and backend type."""
-        return tool_response_json(service.list_subagents())
+        return await operations.list_subagents()
 
-    @tool("get_subagent_status")
-    def get_subagent_status(subagent_name: str) -> str:
+    @tool("get_subagent_status", args_schema=GetSubagentStatusArgs)
+    async def get_subagent_status(subagent_name: str) -> str:
         """Return runtime status for a configured subagent."""
-        status = service.subagent_status(subagent_name)
-        return tool_response_json(
-            {
-                "name": status.name,
-                "type": status.type,
-                "state": status.state,
-                "active_turn_reasoning": list(status.active_turn_reasoning),
-                "detail": status.detail,
-            }
-        )
+        return await operations.get_subagent_status(subagent_name)
 
-    @tool("get_subagent_job")
-    def get_subagent_job(run_id: str) -> str:
+    @tool("get_subagent_job", args_schema=GetSubagentJobArgs)
+    async def get_subagent_job(run_id: str) -> str:
         """Return a persisted subagent job by run ID."""
-        return tool_response_json(service.get_job(run_id).model_dump(mode="json"))
+        return await operations.get_subagent_job(run_id)
 
-    @tool("list_subagent_jobs")
-    def list_subagent_jobs(alive_only: bool = False) -> str:
+    @tool("list_subagent_jobs", args_schema=ListSubagentJobsArgs)
+    async def list_subagent_jobs(alive_only: bool = False) -> str:
         """Return persisted subagent jobs, optionally limited to alive jobs."""
-        resumable = {str(item["name"]): item["resumable"] is True for item in service.list_subagents()}
-        jobs: list[dict[str, object]] = []
-        for job in service.list_jobs(alive_only=alive_only):
-            payload = dict[str, object](job.model_dump(mode="json"))
-            payload["resumable"] = resumable.get(job.subagent, False)
-            jobs.append(payload)
-        return tool_response_json(jobs)
+        return await operations.list_subagent_jobs(alive_only)
 
     return [list_subagents, get_subagent_status, get_subagent_job, list_subagent_jobs]
 
@@ -177,6 +162,7 @@ def _build_subagent_mutation_tools(
     service: SubagentService,
 ) -> list[BaseTool]:
     """Build agent tools backed by the subagent service."""
+    operations = SubagentOperations(service)
 
     @tool("stop_subagent", args_schema=StopSubagentArgs)
     async def stop_subagent(
@@ -185,8 +171,11 @@ def _build_subagent_mutation_tools(
         runtime: ToolRuntime = _RUNTIME_NOT_PROVIDED,
     ) -> str:
         """Stop a running subagent thread."""
-        await service.stop_thread(subagent_name, thread_id, launch_metadata=assistant_launch_metadata(runtime))
-        return tool_response_json({"stopped": True, "subagent": subagent_name, "thread_id": thread_id})
+        return await operations.stop_subagent(
+            subagent_name,
+            thread_id,
+            launch_metadata=assistant_launch_metadata(runtime),
+        )
 
     return [stop_subagent]
 
