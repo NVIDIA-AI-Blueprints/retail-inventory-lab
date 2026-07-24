@@ -27,10 +27,3 @@ async def build_graph(cwd: str | PathLike[str] | None = None) -> AgentGraph:
         _application = await Application.bootstrap()
     await _application.start()
     return _application.agent_factory(cwd=Path.cwd() if cwd is None else cwd)
-
-
-async def close_application() -> None:
-    """Close the bootstrapped application during process shutdown."""
-    if _application is None:
-        return
-    await _application.close()

@@ -41,11 +41,6 @@ class _FakeConnection:
         self.updates.append((session_id, update))
 
 
-class _FailingConnection:
-    async def session_update(self, session_id: str, update: object, **kwargs: object) -> None:
-        raise RuntimeError("client disconnected")
-
-
 def _capture_follow_ups(server: acp.ThreadAgentServerACP) -> list[tuple[str, str]]:
     """Replace manager follow-up execution with a test recorder."""
     follow_ups: list[tuple[str, str]] = []

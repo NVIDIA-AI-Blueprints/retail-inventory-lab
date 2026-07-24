@@ -76,6 +76,11 @@ jobs:
         working-directory: agent
         run: uv run --package inventory-agent python -m mypy
 
+      - name: Check inventory-agent dead code
+        if: ${{ matrix.package == 'inventory-agent' }}
+        working-directory: agent
+        run: uv run --package inventory-agent python -m vulture
+
       - name: Run inventory-agent tests
         if: ${{ matrix.package == 'inventory-agent' }}
         run: uv run --package inventory-agent python -m pytest agent/tests
