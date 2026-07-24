@@ -104,10 +104,19 @@ def arena_status_command() -> None:
 
 @arena_group.command("logs")
 @click.option("--tail", default=100, show_default=True, type=click.IntRange(min=1))
-def arena_logs_command(tail: int) -> None:
+@click.option("-f", "--follow", is_flag=True, help="Continue showing new log entries.")
+def arena_logs_command(tail: int, follow: bool) -> None:
     """Show recent Inventory Agent application logs."""
     if not _LOG_FILE.is_file():
         raise click.ClickException(f"Arena log does not exist: {_LOG_FILE}")
+    if follow:
+        result = subprocess.run(
+            ["tail", "-n", str(tail), "-F", str(_LOG_FILE)],
+            check=False,
+        )
+        if result.returncode:
+            raise click.ClickException(f"tail failed with exit code {result.returncode}.")
+        return
     lines = _LOG_FILE.read_text(encoding="utf-8", errors="replace").splitlines()
     click.echo("\n".join(lines[-tail:]))
 

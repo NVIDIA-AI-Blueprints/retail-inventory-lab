@@ -150,6 +150,7 @@ Run the same Arena in the background from the current project:
 inventory-agent arena start
 inventory-agent arena status
 inventory-agent arena logs
+inventory-agent arena logs -f
 inventory-agent arena stop
 ```
 

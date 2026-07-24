@@ -146,6 +146,29 @@ def test_logs_prints_only_the_requested_tail(arena_paths: tuple[Path, Path]) -> 
     assert result.output == "two\nthree\n"
 
 
+def test_logs_follow_uses_rotation_aware_tail(
+    monkeypatch: pytest.MonkeyPatch,
+    arena_paths: tuple[Path, Path],
+) -> None:
+    """Arena logs can follow the rotating application log."""
+    _, log_file = arena_paths
+    log_file.parent.mkdir(parents=True)
+    log_file.touch()
+    commands: list[list[str]] = []
+
+    def fake_run(command: list[str], *, check: bool) -> subprocess.CompletedProcess[str]:
+        assert check is False
+        commands.append(command)
+        return subprocess.CompletedProcess(command, 0)
+
+    monkeypatch.setattr(arena.subprocess, "run", fake_run)
+
+    result = CliRunner().invoke(arena.arena_group, ["logs", "-f", "--tail", "25"])
+
+    assert result.exit_code == 0, result.output
+    assert commands == [["tail", "-n", "25", "-F", str(log_file)]]
+
+
 def test_stale_pid_file_is_removed(
     monkeypatch: pytest.MonkeyPatch,
     arena_paths: tuple[Path, Path],
