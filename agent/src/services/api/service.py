@@ -28,7 +28,6 @@ _SSE_HEARTBEAT_SECONDS = 15.0
 _STATIC_DIR = Path(__file__).with_name("static")
 _LOGGER = logging.getLogger(__name__)
 _MCP_PATH = "/mcp"
-_MCP_TOOL_COUNT = 15
 
 
 class _EmbeddedUvicornServer(uvicorn.Server):
@@ -113,11 +112,7 @@ class APIService(AssistantService):
             self._server_task = None
             raise
         _LOGGER.info("API service listening on %s:%s.", self._config.host, self._config.port)
-        _LOGGER.info(
-            "FastMCP serving %d tools at %s.",
-            _MCP_TOOL_COUNT,
-            _MCP_PATH,
-        )
+        _LOGGER.info("FastMCP serving at %s.", _MCP_PATH)
 
     async def stop_all(self) -> None:
         """Stop the HTTP server and close active event streams."""
