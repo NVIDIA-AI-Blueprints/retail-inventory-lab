@@ -10,10 +10,18 @@ from langchain.agents.middleware import AgentMiddleware, ModelRequest, ModelResp
 from ...config import APIConfig
 from ...helpers import append_system_text
 
-_API_SYSTEM_PROMPT_TEMPLATE = """## API Service
+_API_SYSTEM_PROMPT_TEMPLATE = """## Dashboard and API
 
-There is a web server running to allow the user
-to easily monitor experiment status. REST API and dashboard:
+The read-only Dashboard gives the user a live visual view of the experiment pipeline:
+- the experiment lifecycle board, including active, judging, and blocked work;
+- experiment plans, reports, research and development jobs, live job activity,
+  worker responses, judge decisions, and recovery details;
+- result leaderboards, experiment lineage, and cost evolution across related experiments.
+
+Suggest the Dashboard when a visual overview, comparison, or live activity view would
+help. Continue to answer the user's questions directly and use the owning service tools
+for any requested action; the Dashboard does not mutate state.
+
 - Dashboard: {base_url}/
 - Interactive API docs: {base_url}/docs"""
 

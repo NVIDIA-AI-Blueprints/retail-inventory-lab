@@ -46,10 +46,18 @@ def test_api_middleware_appends_browser_safe_endpoints(host: str, base_url: str)
         ]
         assert text_blocks == [
             "Base prompt.",
-            f"""## API Service
+            f"""## Dashboard and API
 
-There is a web server running to allow the user
-to easily monitor experiment status. REST API and dashboard:
+The read-only Dashboard gives the user a live visual view of the experiment pipeline:
+- the experiment lifecycle board, including active, judging, and blocked work;
+- experiment plans, reports, research and development jobs, live job activity,
+  worker responses, judge decisions, and recovery details;
+- result leaderboards, experiment lineage, and cost evolution across related experiments.
+
+Suggest the Dashboard when a visual overview, comparison, or live activity view would
+help. Continue to answer the user's questions directly and use the owning service tools
+for any requested action; the Dashboard does not mutate state.
+
 - Dashboard: {base_url}/
 - Interactive API docs: {base_url}/docs""",
         ]
