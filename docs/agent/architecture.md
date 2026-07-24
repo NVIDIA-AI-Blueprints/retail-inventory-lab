@@ -302,7 +302,7 @@ The API service exposes:
 - `/health`: API process health.
 - `/ready`: dependency and HTTP-server readiness.
 - `/events`: server-sent stream of all application bus events.
-- `/mcp`: loopback-only FastMCP Streamable HTTP endpoint for the 16
+- `/mcp`: loopback-only FastMCP Streamable HTTP endpoint for the 15
   manager-facing experiment and subagent tools.
 
 Services that own durable or external work must provide explicit startup and

@@ -9,7 +9,7 @@ from fastmcp import FastMCP
 from fastmcp.server.dependencies import get_http_headers
 from pydantic import Field
 
-from ..experiments import ExperimentKPIs, ExperimentService, ExperimentStatus
+from ..experiments import ExperimentService
 from ..experiments.operations import ExperimentOperations
 from ..subagents import SubagentService
 from ..subagents.events import (
@@ -96,21 +96,6 @@ def build_mcp_server(
     async def cancel_experiment(experiment_id: ExperimentId) -> str:
         """Stop active experiment work and finish the experiment as failed."""
         return await experiment_operations.cancel_experiment(experiment_id)
-
-    @server.tool(tags={"mutation"})
-    async def finalize_experiment(
-        experiment_id: ExperimentId,
-        status: ExperimentStatus,
-        report_markdown: str,
-        kpis: ExperimentKPIs,
-    ) -> str:
-        """Write the final report, promote KPIs, and finish an experiment."""
-        return await experiment_operations.finalize_experiment(
-            experiment_id,
-            status,
-            report_markdown,
-            kpis,
-        )
 
     @server.tool(tags={"mutation"})
     async def dispatch_experiment_research(

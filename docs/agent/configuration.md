@@ -131,10 +131,11 @@ Use `--yes` only for deliberate noninteractive cleanup.
 ## MCP Tool Access
 
 The Streamable HTTP endpoint at `http://127.0.0.1:8080/mcp` exposes the same
-16 experiment and subagent operations used by the manager. It does not expose
-manager prompt text, resources, sampling, or registries. Query and mutation
-tools retain `query` and `mutation` tags, and expected domain errors use the
-same JSON-string results as the in-process tools.
+15 experiment and subagent operations used by the manager. Judge-only
+finalization is not exposed. The endpoint does not expose manager prompt text,
+resources, sampling, or registries. Query and mutation tools retain `query` and
+`mutation` tags, and expected domain errors use the same JSON-string results as
+the in-process tools.
 
 A typical MCP client entry is:
 

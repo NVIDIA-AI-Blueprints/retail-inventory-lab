@@ -30,7 +30,6 @@ _EXPECTED_TOOLS = {
     "update_experiment",
     "pause_experiment",
     "cancel_experiment",
-    "finalize_experiment",
     "dispatch_experiment_research",
     "dispatch_experiment_development",
     "continue_experiment_job",
@@ -59,7 +58,9 @@ def test_mcp_lists_stable_tool_surface_and_tags() -> None:
         async with Client(build_mcp_server(experiments, subagents)) as client:
             tools = await client.list_tools()
 
-        assert {item.name for item in tools} == _EXPECTED_TOOLS
+        tool_names = {item.name for item in tools}
+        assert tool_names == _EXPECTED_TOOLS
+        assert "finalize_experiment" not in tool_names
         tags = {
             item.name: set(item.meta["fastmcp"]["tags"])  # type: ignore[index]
             for item in tools

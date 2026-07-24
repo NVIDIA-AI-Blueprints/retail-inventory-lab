@@ -28,7 +28,7 @@ _SSE_HEARTBEAT_SECONDS = 15.0
 _STATIC_DIR = Path(__file__).with_name("static")
 _LOGGER = logging.getLogger(__name__)
 _MCP_PATH = "/mcp"
-_MCP_TOOL_COUNT = 16
+_MCP_TOOL_COUNT = 15
 
 
 class _EmbeddedUvicornServer(uvicorn.Server):
