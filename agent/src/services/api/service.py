@@ -27,6 +27,7 @@ from .models import ExperimentActivity, ExperimentSummary, ServiceStatus, Subage
 _SSE_HEARTBEAT_SECONDS = 15.0
 _STATIC_DIR = Path(__file__).with_name("static")
 _LOGGER = logging.getLogger(__name__)
+_MCP_PATH = "/mcp"
 _MCP_TOOL_COUNT = 16
 
 
@@ -55,7 +56,7 @@ class APIService(AssistantService):
         event_bus: EventBus,
     ) -> None:
         super().__init__(event_bus=event_bus)
-        if config.mcp_enabled and config.host not in {"127.0.0.1", "localhost", "::1"}:
+        if config.host not in {"127.0.0.1", "localhost", "::1"}:
             raise ValueError("MCP mutation tools require a loopback API host.")
         self._config = config
         self._experiments = experiments
@@ -64,7 +65,7 @@ class APIService(AssistantService):
         self._event_queues: set[asyncio.Queue[AssistantEvent | None]] = set()
         self._server: uvicorn.Server | None = None
         self._server_task: asyncio.Task[None] | None = None
-        self._mcp_server = build_mcp_server(experiments, subagents) if config.mcp_enabled else None
+        self._mcp_server = build_mcp_server(experiments, subagents)
         self.app = self._build_app()
 
     @classmethod
@@ -112,12 +113,11 @@ class APIService(AssistantService):
             self._server_task = None
             raise
         _LOGGER.info("API service listening on %s:%s.", self._config.host, self._config.port)
-        if self._mcp_server is not None:
-            _LOGGER.info(
-                "FastMCP serving %d tools at %s.",
-                _MCP_TOOL_COUNT,
-                self._config.mcp_path,
-            )
+        _LOGGER.info(
+            "FastMCP serving %d tools at %s.",
+            _MCP_TOOL_COUNT,
+            _MCP_PATH,
+        )
 
     async def stop_all(self) -> None:
         """Stop the HTTP server and close active event streams."""
@@ -137,10 +137,10 @@ class APIService(AssistantService):
             queue.put_nowait(event)
 
     def _build_app(self) -> FastAPI:
-        mcp_app = self._mcp_server.http_app(path="/") if self._mcp_server is not None else None
+        mcp_app = self._mcp_server.http_app(path="/")
         app = FastAPI(
             title="Inventory Agent API",
-            lifespan=mcp_app.lifespan if mcp_app is not None else None,
+            lifespan=mcp_app.lifespan,
         )
 
         @app.get("/api/experiment-statuses", response_model=list[ExperimentStatusDetail])
@@ -226,17 +226,16 @@ class APIService(AssistantService):
         async def dashboard_page() -> FileResponse:
             return FileResponse(_STATIC_DIR / "index.html")
 
-        if mcp_app is not None:
-            @app.api_route(
-                self._config.mcp_path,
-                methods=["GET", "POST", "DELETE"],
-                include_in_schema=False,
-            )
-            async def redirect_mcp_root() -> RedirectResponse:
-                """Preserve the configured non-trailing-slash MCP URL."""
-                return RedirectResponse(f"{self._config.mcp_path}/", status_code=307)
+        @app.api_route(
+            _MCP_PATH,
+            methods=["GET", "POST", "DELETE"],
+            include_in_schema=False,
+        )
+        async def redirect_mcp_root() -> RedirectResponse:
+            """Preserve the canonical non-trailing-slash MCP URL."""
+            return RedirectResponse(f"{_MCP_PATH}/", status_code=307)
 
-            app.mount(self._config.mcp_path, mcp_app, name="mcp")
+        app.mount(_MCP_PATH, mcp_app, name="mcp")
         app.mount("/", StaticFiles(directory=_STATIC_DIR, html=True), name="dashboard")
         return app
 

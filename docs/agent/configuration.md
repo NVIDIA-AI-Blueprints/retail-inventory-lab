@@ -37,8 +37,6 @@ agent:
 api:
   host: 127.0.0.1
   port: 8080
-  mcp_enabled: true
-  mcp_path: /mcp
 logging:
   max_bytes: 10485760
   backup_count: 5
@@ -74,10 +72,9 @@ subagents:
   model is used.
 - `api` (optional): `host` defaults to `127.0.0.1` and `port` defaults to
   `8080`. The service hosts the Dashboard, experiment API, health and readiness
-  checks, SSE event stream, and manager-facing FastMCP tools. `mcp_enabled`
-  defaults to `true`; `mcp_path` defaults to `/mcp` and cannot shadow another
-  API route. Because the first version has no MCP authentication, enabling MCP
-  requires a loopback host.
+  checks, SSE event stream, and manager-facing FastMCP tools at `/mcp`.
+  Because the first version has no MCP authentication, the API requires a
+  loopback host.
 - `logging` (optional): `max_bytes` defaults to 10 MiB per active file and
   `backup_count` defaults to `5`. Rotation uses a process-safe file lock.
 - `subagents` (required): `developer` is required; `researcher` defaults to

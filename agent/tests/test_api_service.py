@@ -338,18 +338,6 @@ def test_api_serves_dashboard_experiment_queries_and_checks(tmp_path: Path, monk
         assert '"name":"Inventory Agent Tools"' in mcp_initialize.text
 
 
-def test_api_can_disable_mcp_mount(tmp_path: Path, monkeypatch) -> None:
-    """Configuration can omit MCP while preserving the existing HTTP API."""
-    service, _ = _api_service(tmp_path, monkeypatch)
-    service._config = APIConfig(mcp_enabled=False)
-    service._mcp_server = None
-    service.app = service._build_app()
-
-    mounts = {route.path for route in service.app.routes if isinstance(route, Mount)}
-
-    assert "/mcp" not in mounts
-
-
 def test_api_rejects_remote_unauthenticated_mcp(tmp_path: Path, monkeypatch) -> None:
     """Mutation tools are not exposed on a non-loopback host."""
     service, event_bus = _api_service(tmp_path, monkeypatch)

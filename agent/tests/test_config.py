@@ -87,18 +87,6 @@ def test_api_config_uses_local_defaults() -> None:
 
     assert config.host == "127.0.0.1"
     assert config.port == 8080
-    assert config.mcp_enabled is True
-    assert config.mcp_path == "/mcp"
-
-
-@pytest.mark.parametrize(
-    "path",
-    ["/", "mcp", "/mcp/", "/api/mcp", "/events/mcp", "/health/mcp", "/ready/mcp"],
-)
-def test_api_config_rejects_invalid_mcp_mount_paths(path: str) -> None:
-    """MCP cannot shadow existing HTTP endpoints or the dashboard."""
-    with pytest.raises(ValidationError, match="MCP path"):
-        APIConfig(mcp_path=path)
 
 
 def test_logging_config_has_bounded_defaults() -> None:
