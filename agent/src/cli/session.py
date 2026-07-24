@@ -5,6 +5,7 @@ from __future__ import annotations
 import click
 
 from ..agent.checkpointer import CheckpointSession, checkpoint_sessions, delete_checkpoint_session
+from ..core import AssistantApplication
 from ..frontends.tui import run_chat
 from .context import runtime_context
 
@@ -19,7 +20,7 @@ def session_group() -> None:
 def session_list_command(ctx: click.Context) -> None:
     """List checkpointed chat sessions."""
     state = runtime_context(ctx)
-    sessions = state.run(checkpoint_sessions(state.application(ctx).checkpointer))
+    sessions = state.run(checkpoint_sessions(state.application(ctx, AssistantApplication).checkpointer))
     if not sessions:
         click.echo("No sessions found.")
         return
@@ -32,7 +33,12 @@ def session_list_command(ctx: click.Context) -> None:
 def session_remove_command(ctx: click.Context, thread_id: str) -> None:
     """Delete a checkpointed chat session."""
     state = runtime_context(ctx)
-    state.run(delete_checkpoint_session(state.application(ctx).checkpointer, thread_id))
+    state.run(
+        delete_checkpoint_session(
+            state.application(ctx, AssistantApplication).checkpointer,
+            thread_id,
+        )
+    )
     click.echo(f"Deleted session {thread_id}.")
 
 

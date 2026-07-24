@@ -23,13 +23,6 @@ agent:
   sandbox:
     read_only_mounts: []
     read_write_mounts: []
-  model_retry:
-    max_retries: 2
-    on_failure: continue
-    backoff_factor: 2.0
-    initial_delay: 1.0
-    max_delay: 60.0
-    jitter: true
   summarization:
     model: null
     trigger_tokens: 750000
@@ -67,7 +60,6 @@ subagents:
   A leading `~` is expanded before validation. Missing paths and non-directory
   paths are configuration errors. Read-only mounts support inspection;
   read/write mounts also permit file changes and shell writes.
-  `model_retry` uses the defaults shown above and accepts `continue` or `error`.
   `summarization.model` accepts the same fields as `model`; otherwise the main
   model is used.
 - `api` (optional): `host` defaults to `127.0.0.1` and `port` defaults to
@@ -130,12 +122,18 @@ Use `--yes` only for deliberate noninteractive cleanup.
 
 ## MCP Tool Access
 
-The Streamable HTTP endpoint at `http://127.0.0.1:8080/mcp` exposes the same
-15 experiment and subagent operations used by the manager. Judge-only
-finalization is not exposed. The endpoint does not expose manager prompt text,
-resources, sampling, or registries. Query and mutation tools retain `query` and
-`mutation` tags, and expected domain errors use the same JSON-string results as
-the in-process tools.
+The Streamable HTTP endpoint at `http://127.0.0.1:8080/mcp` exposes 17
+experiment, subagent, and blocked-judge-recovery operations used by the
+manager. The manager derives this endpoint from `api.host` and `api.port`,
+discovers its LangChain tools over MCP, and does not register duplicate
+in-process workflow tools. Arena must already be running before `acp` or `exec`
+constructs the manager.
+Wildcard bind hosts resolve to `127.0.0.1` for this local client connection.
+Judge-only finalization is not exposed. Manager recovery is limited to listing
+blocked judge items and resuming one after its cause is resolved. The endpoint
+does not expose manager prompt text, resources, sampling, or registries. Query
+and mutation tools retain `query` and `mutation` tags, and expected domain
+errors preserve their JSON-string results.
 
 Start the core services, judge automation, Dashboard, and MCP endpoint without
 an in-process manager agent or ACP frontend:
@@ -151,6 +149,7 @@ inventory-agent arena start
 inventory-agent arena status
 inventory-agent arena logs
 inventory-agent arena logs -f
+inventory-agent arena restart
 inventory-agent arena stop
 ```
 

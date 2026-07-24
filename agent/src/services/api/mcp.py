@@ -7,8 +7,10 @@ from typing import Annotated
 from fastmcp import FastMCP
 from pydantic import Field
 
+from ...helpers import tool_response_json
 from ..experiments import ExperimentService
 from ..experiments.operations import ExperimentOperations
+from ..inbox import JudgeInboxService
 from ..subagents import SubagentService
 from ..subagents.operations import SubagentOperations
 
@@ -29,11 +31,13 @@ ThreadId = Annotated[
 ]
 RunId = Annotated[str, Field(description="Persisted subagent run ID.")]
 SubagentName = Annotated[str, Field(description="Configured subagent name.")]
+EventId = Annotated[str, Field(description="Persisted judge inbox event ID.")]
 
 
 def build_mcp_server(
     experiments: ExperimentService,
     subagents: SubagentService,
+    judge_inbox: JudgeInboxService,
 ) -> FastMCP:
     """Build the manager-facing MCP server from owning services."""
     server = FastMCP("Inventory Agent Tools")
@@ -151,5 +155,19 @@ def build_mcp_server(
     ) -> str:
         """Stop a running subagent thread."""
         return await subagent_operations.stop_subagent(subagent_name, thread_id)
+
+    @server.tool(tags={"query"})
+    async def list_blocked_judge_items(experiment_id: ExperimentId | None = None) -> str:
+        """List blocked judge actions, optionally for one experiment."""
+        return tool_response_json([item.model_dump(mode="json") for item in judge_inbox.list_blocked(experiment_id)])
+
+    @server.tool(tags={"mutation"})
+    async def resume_judge_item(event_id: EventId) -> str:
+        """Retry a blocked judge item after its reported cause has been fixed."""
+        try:
+            item = judge_inbox.resume(event_id)
+        except (KeyError, ValueError) as error:
+            return tool_response_json({"error": str(error), "event_id": event_id})
+        return tool_response_json(item.model_dump(mode="json"))
 
     return server

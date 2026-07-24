@@ -15,11 +15,7 @@ from .backends import (
     build_subagent_backend,
     build_subagent_backends,
 )
-from .middleware import (
-    SubagentReadToolsMiddleware,
-    SubagentToolsMiddleware,
-    build_subagent_system_prompt,
-)
+from .middleware import SubagentReadToolsMiddleware
 from .models import SubagentActivity, SubagentActivityKind, SubagentJob, SubagentJobStatus
 from .reconciler import SubagentServiceReconciler
 from .runner import SubagentJobRunner
@@ -46,9 +42,7 @@ __all__ = [
     "SubagentServiceReconciler",
     "SubagentStatus",
     "SubagentThreadBusyError",
-    "SubagentToolsMiddleware",
     "SubagentTurnResult",
     "build_subagent_backend",
     "build_subagent_backends",
-    "build_subagent_system_prompt",
 ]

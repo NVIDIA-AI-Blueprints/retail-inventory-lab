@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, Field
 
 from ...helpers import file_read_no_fail, tool_response_json
 from ..subagents import (
@@ -29,65 +29,10 @@ _DISPATCH_RECEIPT_TEMPLATE = (
 )
 
 
-class CreateExperimentArgs(BaseModel):
-    """Arguments for creating an experiment."""
-
-    name: str = Field(description="Human-readable experiment name.")
-    slug: str = Field(description="Single path segment used for experiment artifact names.")
-    parent_id: str | None = Field(
-        default=None,
-        description="Parent experiment id; required after the first experiment.",
-    )
-
-
-class UpdateExperimentArgs(BaseModel):
-    """Editable experiment metadata."""
-
-    model_config = ConfigDict(extra="forbid")
-
-    experiment_id: str = Field(description="Experiment id.")
-    name: str | None = Field(default=None, description="Replacement human-readable experiment name.")
-    parent_id: str | None = Field(default=None, description="Replacement parent experiment id.")
-
-
-class FinalizeExperimentArgs(BaseModel):
-    """Final report and evaluation results for an experiment."""
-
-    experiment_id: str = Field(description="Experiment id.")
-    status: ExperimentStatus = Field(description="Terminal status: SUCCESS or FAIL.")
-    report_markdown: str = Field(min_length=1, description="Complete final experiment report in Markdown.")
-    kpis: ExperimentKPIs = Field(
-        default_factory=ExperimentKPIs,
-        description="Authoritative evaluation KPIs to promote to the experiment.",
-    )
-
-
 class ExperimentIdArgs(BaseModel):
     """Arguments identifying an experiment."""
 
     experiment_id: str = Field(description="Experiment id.")
-
-
-class DispatchExperimentResearchArgs(ExperimentIdArgs):
-    """Arguments for dispatching experiment research."""
-
-    prompt: str = Field(description="Research task prompt.")
-
-
-class DispatchExperimentDevelopmentArgs(DispatchExperimentResearchArgs):
-    """Arguments for dispatching experiment development."""
-
-    thread_id: str | None = Field(
-        default=None,
-        description="Existing developer thread ID for a follow-up turn. Omit to create a new thread.",
-    )
-
-
-class ContinueExperimentJobArgs(ExperimentIdArgs):
-    """Arguments for continuing an interrupted experiment job."""
-
-    run_id: str = Field(description="Interrupted linked subagent run ID.")
-    prompt: str = Field(description="Follow-up instructions for continuing the work.")
 
 
 class ExperimentOperations:

@@ -11,7 +11,6 @@ from langchain.agents.middleware import (
     AgentMiddleware,
     ModelRequest,
     ModelResponse,
-    ModelRetryMiddleware,
     ToolCallLimitMiddleware,
 )
 from langchain_core.messages import AIMessage
@@ -35,14 +34,6 @@ def create_core_middleware(
     return [
         DateTimeMiddleware(workspace_root),
         EmptyModelResponseRetryMiddleware(max_retries=model_config.empty_response_retries),
-        ModelRetryMiddleware(
-            max_retries=agent_config.model_retry.max_retries,
-            on_failure=agent_config.model_retry.on_failure,
-            backoff_factor=agent_config.model_retry.backoff_factor,
-            initial_delay=agent_config.model_retry.initial_delay,
-            max_delay=agent_config.model_retry.max_delay,
-            jitter=agent_config.model_retry.jitter,
-        ),
         ToolCallLimitMiddleware(run_limit=agent_config.tool_call_limit),
     ]
 

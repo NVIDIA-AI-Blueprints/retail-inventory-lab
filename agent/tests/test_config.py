@@ -316,12 +316,6 @@ def test_assistant_config_defaults_tool_call_limit() -> None:
 
     assert config.tool_call_limit == 100
     assert config.judge_max_concurrent == 4
-    assert config.model_retry.max_retries == 2
-    assert config.model_retry.on_failure == "continue"
-    assert config.model_retry.backoff_factor == 2.0
-    assert config.model_retry.initial_delay == 1.0
-    assert config.model_retry.max_delay == 60.0
-    assert config.model_retry.jitter is True
     assert config.sandbox == SandboxConfig()
     assert config.sandbox.read_only_mounts == []
     assert config.sandbox.read_write_mounts == []

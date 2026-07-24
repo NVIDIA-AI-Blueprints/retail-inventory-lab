@@ -20,6 +20,7 @@ if TYPE_CHECKING:
     from ..core import Application
 
 _T = TypeVar("_T")
+_ApplicationT = TypeVar("_ApplicationT", bound="Application")
 _LOGGER = logging.getLogger(__name__)
 
 
@@ -60,14 +61,20 @@ class CliContext:
             signal.signal(signal.SIGINT, signal.SIG_IGN)
         return runtime_config
 
-    def application(self, ctx: click.Context) -> Application:
-        """Bootstrap the shared application only when required."""
+    def application(
+        self,
+        ctx: click.Context,
+        application_type: type[_ApplicationT],
+    ) -> _ApplicationT:
+        """Bootstrap the requested application only when required."""
         if self._application is not None:
+            if not isinstance(self._application, application_type):
+                raise RuntimeError(
+                    f"{type(self._application).__name__} is already active; cannot start {application_type.__name__}."
+                )
             return self._application
         self.prepare_runtime(ctx)
-        from ..core import Application
-
-        application = self.run(Application.bootstrap())
+        application = self.run(application_type.bootstrap())
         self._application = application
         ctx.find_root().call_on_close(lambda: asyncio.run(application.close()))
         return application

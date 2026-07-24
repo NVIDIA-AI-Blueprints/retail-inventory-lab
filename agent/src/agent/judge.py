@@ -20,13 +20,13 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from .. import config
 from ..services.experiments import ExperimentService
-from ..services.experiments.middleware import create_experiment_middleware
+from ..services.experiments.middleware import create_experiment_read_middleware
 from ..services.experiments.models import ExperimentKPIs, ExperimentStatus
 from ..services.subagents import SubagentService
 from .backends import ReadOnlyFilesystemBackend
 from .middleware import JudgeToolBoundaryMiddleware, create_core_middleware
 from .model import build_chat_model
-from .prompts import JUDGE_SYSTEM_PROMPT
+from .prompts import build_judge_system_prompt
 
 
 class UpdatePlanAction(BaseModel):
@@ -125,27 +125,6 @@ class JudgeDecision(BaseModel):
 JudgeGraph = CompiledStateGraph[AgentState[JudgeDecision], None, InputAgentState, OutputAgentState[JudgeDecision]]
 
 
-def _judge_system_prompt(requested_cwd: str | Path | None) -> str:
-    """Add filesystem namespace and differing invocation-directory context."""
-    project_root = config.REPO_ROOT.resolve()
-    plans_root = project_root / "plans"
-    prompt = f"""{JUDGE_SYSTEM_PROMPT.rstrip()}
-
-The project filesystem is mounted at {str(project_root)!r}. Use full absolute
-paths when reading project files. The backend permits writes only within
-{str(plans_root)!r}, but return plan changes as structured `update_plan` actions
-rather than editing files directly."""
-    if requested_cwd is None:
-        return prompt
-    requested = Path(requested_cwd).expanduser().resolve()
-    if requested == project_root:
-        return prompt
-    return f"""{prompt}
-
-The triggering job requested working directory {str(requested)!r}. The judge
-remains rooted at {str(project_root)!r}."""
-
-
 def build_judge_graph(
     checkpointer: AsyncSqliteSaver,
     cwd: str | Path | None = None,
@@ -184,10 +163,9 @@ def build_judge_graph(
     middleware = create_core_middleware(project_root, model_config, runtime_config.agent)
     if experiment_service is not None and subagent_service is not None:
         middleware.extend(
-            create_experiment_middleware(
+            create_experiment_read_middleware(
                 experiment_service,
                 subagent_service,
-                read_only=True,
             )
         )
     middleware.append(JudgeToolBoundaryMiddleware())
@@ -198,7 +176,11 @@ def build_judge_graph(
         tools=[],
         middleware=middleware,
         backend=backend,
-        system_prompt=_judge_system_prompt(cwd),
+        system_prompt=build_judge_system_prompt(
+            project_root,
+            runtime_config.subagents,
+            cwd,
+        ),
         subagents=[],
         response_format=JudgeDecision,
         checkpointer=checkpointer,

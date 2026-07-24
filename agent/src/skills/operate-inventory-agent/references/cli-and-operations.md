@@ -136,6 +136,7 @@ creates this project structure:
 AGENTS.md
 pyproject.toml
 uv.lock
+configs/.gitkeep
 plans/.gitkeep
 reports/.gitkeep
 runs/.gitkeep

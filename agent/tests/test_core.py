@@ -1,4 +1,4 @@
-"""Tests for core application runtime helpers."""
+"""Tests for Arena and assistant application runtimes."""
 
 from __future__ import annotations
 
@@ -43,12 +43,11 @@ class _FakeCheckpointer:
         self.conn = _FakeConnection()
 
 
-def _application() -> core.Application:
-    """Build an application with fake runtime dependencies."""
-    return core.Application(
+def _arena_application() -> core.ArenaApplication:
+    """Build an Arena application with fake runtime dependencies."""
+    return core.ArenaApplication(
         event_bus=EventBus(),
         checkpointer=_FakeCheckpointer(),  # type: ignore[arg-type]
-        judge_checkpointer=_FakeCheckpointer(),  # type: ignore[arg-type]
         subagent_service=_FakeService("subagents"),  # type: ignore[arg-type]
         experiment_service=_FakeService("experiments"),  # type: ignore[arg-type]
         api_service=_FakeService("api"),  # type: ignore[arg-type]
@@ -56,15 +55,22 @@ def _application() -> core.Application:
     )
 
 
-def test_application_bootstrap_constructs_separate_manager_and_judge_state(monkeypatch) -> None:
-    """Bootstrap gives the judge its own checkpointer and durable inbox."""
+def _assistant_application() -> core.AssistantApplication:
+    """Build an assistant application with a fake manager checkpointer."""
+    return core.AssistantApplication(
+        checkpointer=_FakeCheckpointer(),  # type: ignore[arg-type]
+    )
+
+
+def test_arena_bootstrap_constructs_services_and_judge_state(monkeypatch) -> None:
+    """Arena owns workflow services and the isolated judge checkpointer."""
     services = {
         "subagents": _FakeService("subagents"),
         "experiments": _FakeService("experiments"),
         "api": _FakeService("api"),
         "judge-inbox": _FakeService("judge-inbox"),
     }
-    checkpointers = [_FakeCheckpointer(), _FakeCheckpointer()]
+    judge_checkpointer = _FakeCheckpointer()
     judge_graph = object()
     captured: dict[str, object] = {}
 
@@ -93,9 +99,9 @@ def test_application_bootstrap_constructs_separate_manager_and_judge_state(monke
         captured.update(kwargs)
         return services["judge-inbox"]
 
-    async def fake_build_checkpointer(path: Path | None = None) -> _FakeCheckpointer:
-        captured.setdefault("checkpoint_paths", []).append(path)  # type: ignore[union-attr]
-        return checkpointers.pop(0)
+    async def fake_build_checkpointer(path: Path) -> _FakeCheckpointer:
+        captured["checkpoint_path"] = path
+        return judge_checkpointer
 
     def fake_build_judge_graph(
         checkpointer: object,
@@ -117,15 +123,12 @@ def test_application_bootstrap_constructs_separate_manager_and_judge_state(monke
     monkeypatch.setattr(core, "build_checkpointer", fake_build_checkpointer)
     monkeypatch.setattr(core, "build_judge_graph", fake_build_judge_graph)
 
-    application = asyncio.run(core.Application.bootstrap())
+    application = asyncio.run(core.ArenaApplication.bootstrap())
 
-    assert application.judge_inbox_service is services["judge-inbox"]
-    assert captured["checkpoint_paths"] == [core.config.CHECKPOINTS_DB, core.config.JUDGE_CHECKPOINTS_DB]
-    assert captured["experiments"] is services["experiments"]
-    assert captured["event_bus"] is application.event_bus
-    assert captured["max_concurrent"] == core.config.get_config().agent.judge_max_concurrent
+    assert captured["checkpoint_path"] == core.config.JUDGE_CHECKPOINTS_DB
+    assert application.checkpointer is judge_checkpointer
     assert captured["graph"] is judge_graph
-    assert captured["judge_graph_checkpointer"] is application.judge_checkpointer
+    assert captured["judge_graph_checkpointer"] is judge_checkpointer
     assert captured["judge_graph_cwd"] == core.config.REPO_ROOT
     assert captured["judge_graph_experiments"] is application.experiment_service
     assert captured["judge_graph_subagents"] is application.subagent_service
@@ -135,9 +138,26 @@ def test_application_bootstrap_constructs_separate_manager_and_judge_state(monke
     assert all(not service.started for service in services.values())
 
 
-def test_application_start_starts_all_services() -> None:
-    """Application.start starts core services and the judge inbox."""
-    application = _application()
+def test_assistant_bootstrap_constructs_only_manager_state(monkeypatch) -> None:
+    """Assistant owns only its manager checkpointer."""
+    checkpointer = _FakeCheckpointer()
+    paths: list[Path] = []
+
+    async def fake_build_checkpointer(path: Path) -> _FakeCheckpointer:
+        paths.append(path)
+        return checkpointer
+
+    monkeypatch.setattr(core, "build_checkpointer", fake_build_checkpointer)
+
+    application = asyncio.run(core.AssistantApplication.bootstrap())
+
+    assert application.checkpointer is checkpointer
+    assert paths == [core.config.CHECKPOINTS_DB]
+
+
+def test_arena_start_starts_all_services() -> None:
+    """Arena starts workflow services and the judge inbox."""
+    application = _arena_application()
 
     asyncio.run(application.start())
 
@@ -147,24 +167,24 @@ def test_application_start_starts_all_services() -> None:
     assert application.api_service.started is True  # type: ignore[attr-defined]
 
 
-def test_application_arena_starts_services_without_manager(monkeypatch) -> None:
+def test_arena_serve_does_not_construct_manager(monkeypatch) -> None:
     """Arena serves the API without constructing a manager graph."""
-    application = _application()
+    application = _arena_application()
     monkeypatch.setattr(
-        core.Application,
-        "agent_factory",
+        core,
+        "build_manager_factory",
         lambda *_args, **_kwargs: pytest.fail("manager agent constructed"),
     )
 
-    asyncio.run(application.serve_arena())
+    asyncio.run(application.serve())
 
     assert application.api_service.started is True  # type: ignore[attr-defined]
     assert application.api_service.waited is True  # type: ignore[attr-defined]
 
 
-def test_application_close_stops_services_and_both_checkpointers() -> None:
-    """Application.close waits for services and closes isolated state stores."""
-    application = _application()
+def test_arena_close_stops_services_and_judge_checkpointer() -> None:
+    """Arena shutdown waits for services and closes judge state."""
+    application = _arena_application()
 
     async def close_service(event: AssistantEvent, service: _FakeService) -> None:
         await service.close()
@@ -184,36 +204,50 @@ def test_application_close_stops_services_and_both_checkpointers() -> None:
     asyncio.run(application.close())
 
     assert application.checkpointer.conn.closed is True  # type: ignore[attr-defined]
-    assert application.judge_checkpointer.conn.closed is True  # type: ignore[attr-defined]
 
 
-def test_application_close_timeout_still_closes_both_checkpointers(monkeypatch) -> None:
-    """A shutdown timeout cannot leak either SQLite connection."""
-    application = _application()
+def test_arena_close_timeout_still_closes_judge_checkpointer(monkeypatch) -> None:
+    """A shutdown timeout cannot leak the judge SQLite connection."""
+    application = _arena_application()
     monkeypatch.setattr(core, "_SHUTDOWN_TIMEOUT_SECONDS", 0.01)
 
-    with pytest.raises(TimeoutError, match="Application shutdown exceeded"):
+    with pytest.raises(TimeoutError, match="Arena shutdown exceeded"):
         asyncio.run(application.close())
 
     assert application.checkpointer.conn.closed is True  # type: ignore[attr-defined]
-    assert application.judge_checkpointer.conn.closed is True  # type: ignore[attr-defined]
 
 
-def test_application_exec_runs_manager_without_judge_lock(monkeypatch, tmp_path: Path) -> None:
-    """Interactive manager turns remain independent of judge execution."""
-    application = _application()
+def test_assistant_close_closes_manager_checkpointer() -> None:
+    """Assistant shutdown closes only manager state."""
+    application = _assistant_application()
+
+    asyncio.run(application.close())
+
+    assert application.checkpointer.conn.closed is True  # type: ignore[attr-defined]
+
+
+def test_assistant_exec_runs_manager_without_arena_services(
+    monkeypatch,
+    tmp_path: Path,
+) -> None:
+    """One-shot manager execution connects through its manager factory."""
+    application = _assistant_application()
     captured: dict[str, object] = {}
 
-    def fake_agent_factory(self: core.Application, *, cwd: Path) -> object:
+    async def fake_manager_factory(self: core.AssistantApplication):
         del self
-        captured["cwd"] = cwd
-        return object()
+
+        def build(cwd: str | Path) -> object:
+            captured["cwd"] = cwd
+            return object()
+
+        return build
 
     async def fake_execute(graph: object, prompt: str, thread_id: str | None = None) -> str:
         captured.update(graph=graph, prompt=prompt, thread_id=thread_id)
         return "done"
 
-    monkeypatch.setattr(core.Application, "agent_factory", fake_agent_factory)
+    monkeypatch.setattr(core.AssistantApplication, "manager_factory", fake_manager_factory)
     monkeypatch.setattr(core, "execute_prompt", fake_execute)
 
     response = asyncio.run(application.exec("hello", thread_id="thread-1", cwd=tmp_path))

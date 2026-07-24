@@ -4,6 +4,9 @@ Inventory Agent coordinates experiment planning, research, development,
 evaluation, reporting, and self-improvement through a DeepAgents-based manager
 loop backed by services and registries.
 
+<details open>
+<summary>Simplified architecture</summary>
+
 ```mermaid
 ---
 config:
@@ -12,40 +15,71 @@ config:
   layout: elk
 ---
 flowchart LR
-    subgraph ThirdPartyInterfaces["Third Party Interfaces"]
-        ACPClients@{ shape: manual-input, label: "ACP Clients<i><br>VS Code<br>Zed<br>etc...</i>" }
-        LangGraphServer@{ shape: manual-input, label: "LangGraph<br>Agent Server" }
+    User(["User"])
+    ManagerAgent(("Manager Agent"))
+
+    subgraph ArenaApplication["Arena Application"]
+        APIService["API Service"]
+        ExperimentService["Experiment Service"]
+        SubAgentService["Subagent Service"]
+        JudgeAgent(("Judge Agent"))
+        EventBus@{ shape: das, label: "Event Bus" }
     end
+
+    subgraph ExternalSubAgents["External Subagents"]
+        Researchers(("NVIDIA AIQ<br>Research<br>Agents"))
+        Developers(("Developer<br>Agents"))
+    end
+
+    User --> ManagerAgent & APIService
+    ManagerAgent --> APIService
+
+    APIService --> ExperimentService & SubAgentService & JudgeAgent
+    ExperimentService --> SubAgentService
+
+    ExperimentService & SubAgentService -.- EventBus -.- JudgeAgent & APIService
+    JudgeAgent --> ExperimentService & SubAgentService
+
+    SubAgentService --> Researchers & Developers
+```
+
+</details>
+
+<details>
+<summary>Detailed architecture</summary>
+
+```mermaid
+---
+config:
+  theme: neo
+  look: neo
+  layout: elk
+---
+flowchart LR
+    User(["User"])
 
     subgraph InventoryAgent["Inventory Agent"]
         CLI@{ shape: manual-input, label: "CLI" }
 
-        subgraph Frontends["Frontends"]
-            OneShotPrompts["One Shot<br>Prompts"]
-            TUI["TUI"]
-            ACPServer["ACP<br>Server"]
-            LangGraphAgentGraph["LangGraph<br>Agent Graph"]
+        subgraph AssistantApplication["Assistant Application"]
+            subgraph Frontends["Frontends"]
+                OneShotPrompts["One Shot<br>Prompts"]
+                TUI["TUI"]
+                ACPServer["ACP<br>Server"]
+            end
+
+            ManagerAgent(("Manager Agent"))
+            ManagerCheckpoints[("Manager<br>Checkpoints")]
+            SandboxedBackend["Sandboxed<br>Backend"]
         end
 
-        feJunction@{ shape: junction }
-
-        subgraph CoreApplication["Core Application"]
-            subgraph agents["Agents"]
-                ManagerAgent(("Manager Agent"))
-                JudgeAgent(("Judge Agent"))
-            end
-
+        subgraph ArenaApplication["Arena Application"]
             EventBus@{ shape: das, label: "Event Bus" }
 
-            subgraph JudgeInboxBoundary["Judge Inbox Service"]
-                JudgeInboxCoordinator["Judge Inbox<br>Coordinator"]
-                JudgeInboxRegistry[("Judge Inbox<br>Registry")]
-            end
-
-            subgraph SubAgentBoundary["Sub Agent Service"]
-                SubAgentService["Sub Agent<br>Service"]
-                SubAgentRunner["Sub Agent<br>Runner"]
-                SubAgentRegistry[("Sub Agent<br>Registry")]
+            subgraph APIBoundary["API Service"]
+                Dashboard@{ shape: manual-input, label: "Dashboard" }
+                APIService["API Service"]
+                MCPEndpoint["MCP<br>Endpoint"]
             end
 
             subgraph ExperimentBoundary["Experiment Service"]
@@ -53,76 +87,85 @@ flowchart LR
                 ExperimentRegistry[("Experiment<br>Registry")]
             end
 
-            subgraph APIBoundary["API Service"]
-                Dashboard@{ shape: manual-input, label: "Dashboard" }
-                APIService["APIService"]
+            subgraph SubAgentBoundary["Subagent Service"]
+                SubAgentService["Subagent<br>Service"]
+                SubAgentRunner["Subagent<br>Runner"]
+                SubAgentRegistry[("Subagent<br>Registry")]
+            end
+
+            subgraph JudgeInboxBoundary["Judge Inbox Service"]
+                JudgeInboxCoordinator["Judge Inbox<br>Coordinator"]
+                JudgeInboxRegistry[("Judge Inbox<br>Registry")]
+                JudgeAgent(("Judge Agent"))
+                JudgeCheckpoints[("Judge<br>Checkpoints")]
             end
         end
     end
 
-    subgraph ExternalSubAgents["External Sub-Agents"]
-        DeepResearchers@{ shape: procs, label: "Deep Researchers" }
-        CodingAgents@{ shape: procs, label: "Coding Agents<br>- codex<br>- claude<br>- dcode<br>- cursor<br>- opencode<br>- ..." }
+    subgraph ExternalSubAgents["External Subagents"]
+        Researchers@{ shape: procs, label: "Research Assistants" }
+        Developers@{ shape: procs, label: "Developer Assistants" }
     end
 
-    %% Frontend entrypoints
+    User --> CLI & ACPServer & Dashboard
+
     CLI --> OneShotPrompts & TUI
-    ACPClients --> CLI --> ACPServer
-    LangGraphServer --> LangGraphAgentGraph
+    TUI --> ACPServer
+    OneShotPrompts --> ManagerAgent
+    ACPServer --> ManagerAgent
+
+    ManagerAgent --> ManagerCheckpoints
+    ManagerAgent --> SandboxedBackend
+    ManagerAgent -- Streamable HTTP tools --> MCPEndpoint
+
+    MCPEndpoint --> APIService
     Dashboard --> APIService
+    APIService -- query / mutate experiments --> ExperimentService
+    APIService -- query / control jobs --> SubAgentService
+    APIService -- inspect / resume blocked work --> JudgeInboxCoordinator
 
-    %% Serialized manager turns
-    OneShotPrompts --> feJunction --> ManagerAgent
-    TUI --> ACPServer --> feJunction
-    LangGraphAgentGraph --> feJunction
-
-    %% Agent tools use owning services directly
-    ManagerAgent --> ExperimentService & SubAgentService
-    ManagerAgent -- inspect / resume blocked work --> JudgeInboxCoordinator
-    JudgeAgent -- read only --> ExperimentService & SubAgentService
-
-    %% Dashboard read aggregation
-    APIService -- read experiment state --> ExperimentService
-    APIService -- read job state --> SubAgentService
-    APIService -- read judging / blocked state --> JudgeInboxCoordinator
-
-    %% Durable ownership
-    SubAgentService --> SubAgentRunner & SubAgentRegistry
-    SubAgentRunner --> DeepResearchers & CodingAgents
     ExperimentService --> ExperimentRegistry & SubAgentService
+    SubAgentService --> SubAgentRunner & SubAgentRegistry
 
     JudgeInboxCoordinator --> JudgeInboxRegistry
     JudgeInboxCoordinator --> JudgeAgent
+    JudgeAgent --> JudgeCheckpoints
+    JudgeAgent -- read-only queries --> ExperimentService & SubAgentService
     JudgeInboxCoordinator -- apply decisions --> ExperimentService
 
-    %% Event flow
-    APIService -. subscribe events .-> EventBus
-    JudgeInboxCoordinator -. subscribe JobEnd .-> EventBus
-    SubAgentService -- publish Job Events --> EventBus
-    ExperimentService -- publish state changes --> EventBus
-    JudgeInboxCoordinator -- publish blocked / resumed --> EventBus
+    SubAgentService -. job events .-> EventBus
+    ExperimentService -. state changes .-> EventBus
+    EventBus --> JudgeInboxCoordinator
+    EventBus --> APIService
+    JudgeInboxCoordinator -. blocked / resumed .-> EventBus
 
-    click DeepResearchers href "https://build.nvidia.com/nvidia/aiq" "NVIDIA research backend"
+    SubAgentRunner -. dispatch .-> Researchers & Developers
 ```
 
-Status reflects repository implementation as of July 22, 2026.
+</details>
+
+Status reflects repository implementation as of July 24, 2026.
 
 ## Components
 
-The user interacts with Inventory Agent through the CLI, Dashboard, or
-third-party interfaces. ACP clients such as VS Code and Zed connect through the
-ACP frontend. The TUI frontend is a shell chat interface that also talks to the
-assistant through ACP. The LangGraph frontend exposes the same manager graph to
-LangGraph Agent Server.
+The user interacts with Inventory Agent through the CLI, Dashboard, or an ACP
+client such as VS Code or Zed. The TUI frontend is a shell chat interface that
+also talks to the assistant through ACP.
 
-The API service is a core `AssistantService`, not a frontend. It owns the
+`AssistantApplication` owns the manager checkpointer and the ACP and one-shot
+frontends. It discovers manager tools from the configured Arena MCP endpoint;
+it does not construct workflow services, the API, or the judge.
+
+`ArenaApplication` owns the event bus, experiment and subagent services, judge
+inbox and judge checkpointer, and the API service. The API service is an
+`AssistantService`, not a frontend. It owns the
 FastAPI application and Uvicorn lifecycle. It serves the static Dashboard at
 the server root, composes Dashboard views from the experiment, subagent, and
 judge inbox services, and streams application events from the event bus over
-SSE. It also mounts a FastMCP Streamable HTTP application backed by the same
-transport-neutral experiment and subagent operations used by the manager's
-LangChain tools. FastMCP receives already-constructed owning services and does
-not open registries or subagent backends. Its health endpoint reports process
+SSE. It also mounts a FastMCP Streamable HTTP application backed by
+transport-neutral experiment, subagent, and blocked-judge-recovery operations.
+FastMCP receives already-constructed owning services and does not open
+registries or subagent backends. Its health endpoint reports process
 availability; readiness becomes successful after its dependent services start
 and Uvicorn accepts requests.
 
@@ -249,14 +292,13 @@ record. Consumers compose joined activity from those service APIs when needed.
 The agent application code is organized around four high-level layers:
 
 - **Agent loops**: the interactive DeepAgents manager and isolated judge. The
-  manager reasons about user requests, plans work, calls tools, delegates to
-  services, evaluates evidence, and writes user-facing responses. The judge
-  reads persisted evidence and returns structured experiment decisions.
+  manager reasons about user requests, plans work, calls Arena tools over MCP,
+  evaluates evidence, and writes user-facing responses. The judge reads
+  persisted evidence and returns structured experiment decisions.
 - **Frontends**: app-provided interfaces that bridge users or clients to the
-  agent loop. Current frontends include ACP, TUI, one-shot execution, and
-  LangGraph Agent Server support. ACP is the protocol bridge used by VS Code,
-  Zed, other ACP clients, and the TUI process. LangGraph exposes the manager graph through
-  `langgraph.json`.
+  agent loop. Current frontends include ACP, TUI, and one-shot execution. ACP
+  is the protocol bridge used by VS Code, Zed, other ACP clients, and the TUI
+  process.
 - **Services**: application logic for durable workflows and long-lived runtime
   capabilities. These include subagent jobs, experiments, the judge inbox,
   and the API server.
@@ -302,8 +344,8 @@ The API service exposes:
 - `/health`: API process health.
 - `/ready`: dependency and HTTP-server readiness.
 - `/events`: server-sent stream of all application bus events.
-- `/mcp`: FastMCP Streamable HTTP endpoint for manager-facing experiment and
-  subagent tools.
+- `/mcp`: FastMCP Streamable HTTP endpoint for manager-facing experiment,
+  subagent, and blocked-judge-recovery tools.
 
 Services that own durable or external work must provide explicit startup and
 shutdown hooks. Startup must reconcile the service's own persisted state before
@@ -320,12 +362,12 @@ provably unsubmitted prompts from ambiguous submission, which is never blindly
 redispatched. Startup
 code cannot assume other services or frontends are already running; any
 cross-service reaction should happen through events emitted later in normal
-operation or through explicit orchestration in `Application`. Shutdown must
+operation or through explicit orchestration in `ArenaApplication`. Shutdown must
 close external connections, cancel local tasks, and leave persisted state in a
 recoverable form.
 
 Every service must provide a `from_config` constructor that builds the service
-from its validated configuration elements. `Application` should use these
+from its validated configuration elements. `ArenaApplication` should use these
 constructors during bootstrap so service wiring stays centralized and config
 shape changes do not leak into frontends, middleware, or the agent loop.
 

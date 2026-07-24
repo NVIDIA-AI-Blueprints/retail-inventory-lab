@@ -83,7 +83,6 @@ Keep transport adapters thin:
   workflow mutations.
 - **TUI:** reuse its interactive permission prompt, adding clear action details
   and rejection/feedback entry.
-- **LangGraph Agent Server:** preserve native interrupt/resume semantics.
 - **One-shot/headless:** fail closed by leaving a durable pending interrupt and
   returning a concise request ID plus instructions for resuming interactively.
   Do not silently approve.

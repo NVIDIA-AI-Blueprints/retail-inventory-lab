@@ -7,37 +7,29 @@ from pathlib import Path
 from typing import cast
 
 import pytest
-from langchain.agents.middleware import (
-    ModelRequest,
-    ModelResponse,
-    ModelRetryMiddleware,
-    ToolCallLimitMiddleware,
-)
+from langchain.agents.middleware import ToolCallLimitMiddleware
 from langchain_core.language_models.fake_chat_models import FakeChatModel
-from langchain_core.messages import AIMessage, SystemMessage
+from langchain_core.tools import BaseTool
 
 from inventory_agent.agent import manager
 from inventory_agent.agent.disk_access_rules import DiskAccessRules
 from inventory_agent.agent.middleware import DateTimeMiddleware, EmptyModelResponseRetryMiddleware
 from inventory_agent.config import APIConfig, ModelConfig, SandboxConfig
-from inventory_agent.services.api import APIMiddleware
-from inventory_agent.services.experiments.middleware import ExperimentToolsMiddleware
-from inventory_agent.services.inbox import JudgeInboxService
-from inventory_agent.services.inbox.middleware import JudgeInboxToolsMiddleware
-from inventory_agent.services.subagents.middleware import SubagentToolsMiddleware
 
 
-def test_build_chat_model_uses_configured_temperature() -> None:
-    """The chat model receives its configured sampling temperature."""
+def test_build_chat_model_uses_configured_options() -> None:
+    """The chat model receives its configured sampling and retry options."""
     model = manager.build_chat_model(
         ModelConfig(
             url="http://localhost:11434/v1",
             name="test-model",
             temperature=0.6,
+            max_retries=7,
         )
     )
 
     assert model.temperature == 0.6
+    assert model.max_retries == 7
 
 
 def test_build_agent_graph_wires_deep_agent(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -80,21 +72,13 @@ def test_build_agent_graph_wires_deep_agent(monkeypatch: pytest.MonkeyPatch) -> 
     assert captured["backend"] is backend
     assert captured["checkpointer"] is checkpointer
     assert captured["tools"] == []
-    assert len(captured["middleware"]) == 4
+    assert len(captured["middleware"]) == 3
     assert isinstance(captured["middleware"][0], DateTimeMiddleware)
     empty_response_middleware = captured["middleware"][1]
     assert isinstance(empty_response_middleware, EmptyModelResponseRetryMiddleware)
     runtime_config = manager.config.get_config()
     assert empty_response_middleware.max_retries == runtime_config.model.empty_response_retries
-    model_retry_middleware = captured["middleware"][2]
-    assert isinstance(model_retry_middleware, ModelRetryMiddleware)
-    assert model_retry_middleware.max_retries == runtime_config.agent.model_retry.max_retries
-    assert model_retry_middleware.on_failure == runtime_config.agent.model_retry.on_failure
-    assert model_retry_middleware.backoff_factor == runtime_config.agent.model_retry.backoff_factor
-    assert model_retry_middleware.initial_delay == runtime_config.agent.model_retry.initial_delay
-    assert model_retry_middleware.max_delay == runtime_config.agent.model_retry.max_delay
-    assert model_retry_middleware.jitter == runtime_config.agent.model_retry.jitter
-    tool_limit_middleware = captured["middleware"][3]
+    tool_limit_middleware = captured["middleware"][2]
     assert isinstance(tool_limit_middleware, ToolCallLimitMiddleware)
     assert tool_limit_middleware.thread_limit is None
     assert tool_limit_middleware.run_limit == runtime_config.agent.tool_call_limit
@@ -105,6 +89,15 @@ def test_build_agent_graph_wires_deep_agent(monkeypatch: pytest.MonkeyPatch) -> 
     assert "primary purpose is to help the user design and run experiments" in normalized_system_prompt
     assert "inside the Inventory Lab inventory simulator" in normalized_system_prompt
     assert "https://github.com/NVIDIA-AI-Blueprints/retail-inventory-lab" in captured["system_prompt"]
+    for resource_path in (
+        "inventory-lab/configs",
+        "docs/lab",
+        "inventory-lab/examples",
+    ):
+        assert (
+            f"https://github.com/NVIDIA-AI-Blueprints/retail-inventory-lab/tree/main/{resource_path}"
+            in captured["system_prompt"]
+        )
     assert "torch-native, Gymnasium-compatible simulator" in normalized_system_prompt
     assert "train learned models, use NVIDIA cuOpt" in normalized_system_prompt
     assert "build heuristic controllers" in normalized_system_prompt
@@ -166,21 +159,22 @@ def test_build_agent_graph_wires_deep_agent(monkeypatch: pytest.MonkeyPatch) -> 
     assert "access or tool instructions" in normalized_system_prompt
     assert "Never edit experiment or subagent SQLite state directly" in captured["system_prompt"]
     assert "## Workspace Structure" in captured["system_prompt"]
+    assert "`configs/`: project-owned experiment and policy configuration" in normalized_system_prompt
     assert "`src/`: experiment implementations" in normalized_system_prompt
     assert "`reports/`: shared research reports" in normalized_system_prompt
     assert "`plans/`: experiment plans" in normalized_system_prompt
     assert "`runs/`: generated experiment results" in normalized_system_prompt
     assert "`AGENTS.md`: durable project instructions" in normalized_system_prompt
     assert "`.agents/skills/`: reusable project-specific skills" in normalized_system_prompt
-    assert captured["system_prompt"].rstrip().endswith(
-        "- `.agents/skills/`: reusable project-specific skills and workflows."
-    )
+    assert "## Judge Inbox Recovery" in captured["system_prompt"]
+    assert "list_blocked_judge_items" in captured["system_prompt"]
+    assert "resume_judge_item" in captured["system_prompt"]
     assert captured_backend["root_dir"] == manager.REPO_ROOT
     assert captured["skills"] == [
         str(manager.BUNDLED_SKILLS),
         str(manager.SKILLS),
     ]
-    assert captured["system_prompt"] == manager.SYSTEM_PROMPT
+    assert captured["system_prompt"] == manager.build_manager_system_prompt(runtime_config.subagents)
 
 
 def test_build_agent_graph_uses_configured_repo_without_adding_requested_cwd_to_prompt(
@@ -209,7 +203,7 @@ def test_build_agent_graph_uses_configured_repo_without_adding_requested_cwd_to_
 
     assert manager.build_agent_graph(checkpointer, cwd=requested_cwd) is graph
     assert captured_backend["root_dir"] == repo_root
-    assert captured["system_prompt"] == manager.SYSTEM_PROMPT
+    assert captured["system_prompt"] == manager.build_manager_system_prompt(manager.config.get_config().subagents)
     assert captured["skills"] == [str(manager.BUNDLED_SKILLS), str(manager.SKILLS)]
 
 
@@ -261,13 +255,13 @@ def test_build_agent_graph_uses_existing_memory_files(monkeypatch: pytest.Monkey
     assert captured["memory"] == [str(assistant_agents_md.resolve()), str(workspace_agents_md.resolve())]
 
 
-def test_build_agent_graph_requires_complete_workflow_services(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
-    """A partial service set cannot expose an incomplete workflow surface."""
+def test_build_agent_graph_registers_arena_mcp_tools(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    """Manager exposes tools loaded from the Arena MCP server."""
     model = FakeChatModel()
     backend = object()
     checkpointer = object()
     graph = object()
-    subagent_service = object()
+    arena_tool = cast(BaseTool, object())
     captured: dict[str, object] = {}
 
     def fake_create_deep_agent(**kwargs: object) -> object:
@@ -279,84 +273,105 @@ def test_build_agent_graph_requires_complete_workflow_services(monkeypatch: pyte
     monkeypatch.setattr(manager, "REPO_ROOT", tmp_path)
     monkeypatch.setattr(manager, "create_deep_agent", fake_create_deep_agent)
 
-    assert manager.build_agent_graph(checkpointer, cwd=tmp_path, subagent_service=subagent_service) is graph
-    assert captured["tools"] == []
-    assert len(captured["middleware"]) == 4
+    assert manager.build_agent_graph(checkpointer, cwd=tmp_path, tools=[arena_tool]) is graph
+    assert captured["tools"] == [arena_tool]
+    assert len(captured["middleware"]) == 3
     assert isinstance(captured["middleware"][0], DateTimeMiddleware)
     assert isinstance(captured["middleware"][1], EmptyModelResponseRetryMiddleware)
-    assert isinstance(captured["middleware"][2], ModelRetryMiddleware)
-    assert isinstance(captured["middleware"][3], ToolCallLimitMiddleware)
-    assert captured["system_prompt"] == manager.SYSTEM_PROMPT
+    assert isinstance(captured["middleware"][2], ToolCallLimitMiddleware)
+    assert captured["system_prompt"] == manager.build_manager_system_prompt(manager.config.get_config().subagents)
 
 
-def test_build_agent_graph_registers_service_middleware(monkeypatch: pytest.MonkeyPatch) -> None:
-    """Manager receives separate experiment and subagent middleware."""
+def test_build_agent_graph_includes_judge_recovery_guidance(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Manager prompt explains recovery through the Arena MCP tools."""
     captured: dict[str, object] = {}
     monkeypatch.setattr(manager, "_build_model", FakeChatModel)
     monkeypatch.setattr(manager, "build_manager_backend", lambda *_: object())
     monkeypatch.setattr(manager, "create_deep_agent", lambda **kwargs: captured.update(kwargs) or object())
 
-    manager.build_agent_graph(
-        object(),  # type: ignore[arg-type]
-        subagent_service=object(),  # type: ignore[arg-type]
-        experiment_service=object(),  # type: ignore[arg-type]
-        judge_inbox_service=object(),  # type: ignore[arg-type]
+    manager.build_agent_graph(object())  # type: ignore[arg-type]
+
+    prompt = str(captured["system_prompt"])
+    assert "## Judge Inbox Recovery" in prompt
+    assert "list_blocked_judge_items" in prompt
+    assert "resume_judge_item" in prompt
+
+
+def test_build_manager_factory_uses_configured_arena_endpoint(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Manager factory discovers Arena tools once and reuses them for workspace graphs."""
+    arena_tools = [cast(BaseTool, object())]
+    graph = object()
+    captured: dict[str, object] = {}
+
+    class FakeMCPClient:
+        def __init__(self, connections: object) -> None:
+            captured["connections"] = connections
+
+        async def get_tools(self, *, server_name: str | None = None) -> list[BaseTool]:
+            captured["server_name"] = server_name
+            return arena_tools
+
+    monkeypatch.setattr(manager, "MultiServerMCPClient", FakeMCPClient)
+    monkeypatch.setattr(
+        manager,
+        "build_agent_graph",
+        lambda *args, **kwargs: captured.update(graph_args=args, graph_kwargs=kwargs) or graph,
     )
 
-    middleware = captured["middleware"]
-    assert sum(isinstance(item, ExperimentToolsMiddleware) for item in middleware) == 1
-    assert sum(isinstance(item, SubagentToolsMiddleware) for item in middleware) == 1
-    assert sum(isinstance(item, JudgeInboxToolsMiddleware) for item in middleware) == 1
-    judge_inbox_middleware = next(item for item in middleware if isinstance(item, JudgeInboxToolsMiddleware))
-    assert {tool.name for tool in judge_inbox_middleware.tools} == {
-        "list_blocked_judge_items",
-        "resume_judge_item",
-    }
-
-
-def test_judge_inbox_middleware_explains_blocked_work_recovery() -> None:
-    """The manager receives user-controlled recovery guidance and terminology."""
-
-    async def run_test() -> None:
-        middleware = JudgeInboxToolsMiddleware(cast(JudgeInboxService, object()))
-        captured: dict[str, SystemMessage] = {}
-        request = ModelRequest(
-            model=object(),
-            messages=[],
-            system_message=SystemMessage(content="Base prompt."),
-            state={},
-            runtime=None,
+    factory = asyncio.run(
+        manager.build_manager_factory(
+            cast(manager.AsyncSqliteSaver, object()),
+            APIConfig(host="0.0.0.0", port=9123),
         )
+    )
+    result = factory("/workspace")
 
-        async def handler(model_request: ModelRequest[None]) -> ModelResponse[None]:
-            captured["system_message"] = model_request.system_message
-            return ModelResponse(result=[AIMessage(content="ok")])
-
-        await middleware.awrap_model_call(request, handler)
-
-        context = " ".join(captured["system_message"].text.split())
-        assert "judge requests user attention" in context
-        assert "unexpected error" in context
-        assert "does not necessarily mean the entire experiment is blocked or failed" in context
-        assert "do not perform remediation unless the user asks" in context
-        assert "responsible for coordinating recovery and unblocking" in context
-        assert "experiment, task, subagent, or judging" in context
-        assert "without correcting the user" in context
-
-    asyncio.run(run_test())
+    assert result is graph
+    connections = captured["connections"]
+    assert isinstance(connections, dict)
+    assert connections["arena"] == {
+        "transport": "streamable_http",
+        "url": "http://127.0.0.1:9123/mcp",
+    }
+    assert captured["server_name"] == "arena"
+    graph_kwargs = captured["graph_kwargs"]
+    assert isinstance(graph_kwargs, dict)
+    assert graph_kwargs["cwd"] == "/workspace"
+    assert graph_kwargs["tools"] == arena_tools
 
 
-def test_build_agent_graph_wires_api_middleware(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
-    """build_agent_graph adds API middleware when configuration is provided."""
+@pytest.mark.parametrize(
+    ("host", "base_url"),
+    [
+        ("192.0.2.10", "http://192.0.2.10:9123"),
+        ("0.0.0.0", "http://127.0.0.1:9123"),
+        ("::", "http://127.0.0.1:9123"),
+        ("::1", "http://[::1]:9123"),
+    ],
+)
+def test_build_agent_graph_renders_dashboard_guidance(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    host: str,
+    base_url: str,
+) -> None:
+    """build_agent_graph renders browser-safe Dashboard URLs in its prompt."""
     captured: dict[str, object] = {}
 
     monkeypatch.setattr(manager, "_build_model", FakeChatModel)
     monkeypatch.setattr(manager, "build_manager_backend", lambda *_: object())
     monkeypatch.setattr(manager, "create_deep_agent", lambda **kwargs: captured.update(kwargs) or object())
 
-    manager.build_agent_graph(object(), cwd=tmp_path, api_config=APIConfig())  # type: ignore[arg-type]
+    manager.build_agent_graph(  # type: ignore[arg-type]
+        object(),
+        cwd=tmp_path,
+        api_config=APIConfig(host=host, port=9123),
+    )
 
-    assert isinstance(captured["middleware"][-1], APIMiddleware)
+    prompt = str(captured["system_prompt"])
+    assert f"Dashboard: {base_url}/" in prompt
+    assert f"Interactive API docs: {base_url}/docs" in prompt
+    assert len(captured["middleware"]) == 3
 
 
 def test_build_manager_backend_supplies_manager_policy(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:

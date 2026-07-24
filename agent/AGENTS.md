@@ -16,8 +16,13 @@ external ACP-compatible coding agents.
 Inventory Agent is organized around frontends, a manager agent loop,
 services, registries, and external subagents:
 
-- Frontends include ACP, TUI, one-shot execution, and LangGraph Agent Server.
-  VS Code and ACPx connect through the ACP frontend.
+- Frontends include ACP, TUI, and one-shot execution. VS Code and ACPx connect
+  through the ACP frontend.
+- `AssistantApplication` owns the manager checkpointer and assistant
+  frontends. It obtains workflow tools from the separately running Arena over
+  MCP.
+- `ArenaApplication` owns workflow services, judge automation, the API,
+  Dashboard, event bus, and judge checkpointer.
 - The API service owns the FastAPI/Uvicorn server, read-only Dashboard,
   experiment query endpoints, health checks, and application event stream.
 - The manager agent loop is implemented with DeepAgents. It interacts with the
@@ -70,7 +75,7 @@ delegation to AIQ servers behind that durable service boundary.
   persistence, middleware, execution, and read models.
 - `src/cli/`: Click command routing, initialization, diagnostics, and live
   status.
-- `src/frontends/`: ACP, TUI, one-shot, and LangGraph entry points.
+- `src/frontends/`: ACP, TUI, and one-shot entry points.
 - `src/helpers.py`: small general-purpose helpers shared across components.
 - `src/skills/`: durable assistant skills and skill assets.
 - `src/project_template/`: static project scaffold, including developer skills
@@ -93,7 +98,7 @@ the service accepts new work. Shutdown must close external connections, cancel
 local tasks, and leave persisted state in a recoverable form.
 
 Every service must provide a `from_config` constructor that builds the service
-from its validated configuration elements. `Application` should use these
+from its validated configuration elements. `ArenaApplication` should use these
 constructors during bootstrap so service wiring stays centralized.
 
 ## Local Development Commands
