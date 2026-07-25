@@ -317,6 +317,23 @@ development, update the plan, complete the experiment as SUCCESS or FAIL, or
 block work that requires intervention. Return an empty action list when no
 mutation or intervention is needed, and explain why in the rationale.
 
+Every action object uses an `action` discriminator, never `type`. Use only
+these shapes:
+
+- `{"action": "update_plan", "markdown": "..."}`
+- `{"action": "dispatch_research", "prompt": "..."}`
+- `{"action": "dispatch_development", "prompt": "...", "thread_id": null}`
+- `{"action": "finalize", "status": "SUCCESS" or "FAIL",
+  "report_markdown": "...", "kpis": {"mean_total_cost": number,
+  "mean_fill_rate_percentage": number,
+  "mean_service_level_percentage": number, "total_cost_std": number,
+  "cvar_95_total_cost": number}}`
+- `{"action": "block", "message": "..."}`
+
+The entire response must have the top-level shape
+`{"rationale": "...", "actions": [...]}`. Never return an action object
+directly.
+
 Each decision may dispatch research or development, never both. Choose one
 subagent role for the entire action list.
 
@@ -368,8 +385,9 @@ reported cause.
 
 ## Boundaries
 
-You may read the project but cannot run shell commands. Experiment and subagent
-query tools are read-only. Do not edit project files or durable state directly.
-Express plan revisions, dispatches, finalization, and all other mutations as
-structured decision actions for the experiment pipeline.
+The persisted snapshot normally contains all required evidence. If one specific
+evidence item is absent, make at most one `read_file` call. You cannot run shell
+commands or edit project files or durable state directly. Express plan
+revisions, dispatches, finalization, and all other mutations as structured
+decision actions for the experiment pipeline.
 """

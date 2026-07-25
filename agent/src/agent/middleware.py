@@ -22,7 +22,7 @@ from ..helpers import prepend_system_text
 _RUNTIME_CONTEXT_SYSTEM_PROMPT_TEMPLATE = """Current date and time: {current}.
 Current workspace root: {workspace_root}"""
 EMPTY_MODEL_RESULT = "[model returned empty result]"
-_JUDGE_PROHIBITED_TOOLS = frozenset({"execute", "task"})
+_JUDGE_ALLOWED_TOOLS = frozenset({"read_file"})
 
 
 def create_core_middleware(
@@ -150,7 +150,7 @@ def _judge_visible_tools(request: ModelRequest[Any]) -> list[BaseTool | dict[str
     return [
         tool
         for tool in request.tools
-        if (tool.get("name") if isinstance(tool, dict) else tool.name) not in _JUDGE_PROHIBITED_TOOLS
+        if (tool.get("name") if isinstance(tool, dict) else tool.name) in _JUDGE_ALLOWED_TOOLS
     ]
 
 
@@ -161,7 +161,7 @@ def _enforce_judge_tool_boundary(response: ModelResponse[Any]) -> None:
         for message in response.result
         if isinstance(message, AIMessage)
         for tool_call in message.tool_calls
-        if tool_call["name"] in _JUDGE_PROHIBITED_TOOLS
+        if tool_call["name"] not in _JUDGE_ALLOWED_TOOLS
     }
     if prohibited_calls:
         names = ", ".join(sorted(prohibited_calls))

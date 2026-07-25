@@ -59,7 +59,13 @@ async def build_manager_factory(
         url=f"http://{client_host}:{api_config.port}/mcp",
     )
     client = MultiServerMCPClient({"arena": connection})
-    tools = await client.get_tools(server_name="arena")
+    try:
+        tools = await client.get_tools(server_name="arena")
+    except Exception as error:
+        raise RuntimeError(
+            f"Unable to connect to the Arena MCP server at {connection['url']}. "
+            "Start it from the project directory with `inventory-agent arena start`."
+        ) from error
 
     def build(cwd: str | Path) -> AgentGraph:
         return build_agent_graph(

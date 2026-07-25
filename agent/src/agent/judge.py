@@ -14,6 +14,7 @@ from deepagents import (
 from deepagents.backends import CompositeBackend
 from deepagents.backends.filesystem import FilesystemBackend
 from langchain.agents.middleware.types import AgentState, InputAgentState, OutputAgentState
+from langchain.agents.structured_output import ProviderStrategy
 from langgraph.checkpoint.sqlite.aio import AsyncSqliteSaver
 from langgraph.graph.state import CompiledStateGraph
 from pydantic import AfterValidator, BaseModel, ConfigDict, Field
@@ -21,7 +22,7 @@ from pydantic import AfterValidator, BaseModel, ConfigDict, Field
 from .. import config
 from ..services.experiments import ExperimentService
 from ..services.experiments.middleware import create_experiment_read_middleware
-from ..services.experiments.models import ExperimentStatus
+from ..services.experiments.models import ExperimentKPIs, ExperimentStatus
 from ..services.subagents import SubagentService
 from .backends import ReadOnlyFilesystemBackend
 from .middleware import JudgeToolBoundaryMiddleware, create_core_middleware
@@ -39,21 +40,10 @@ def _validate_nonempty(value: str) -> str:
 _NonEmptyString = Annotated[str, AfterValidator(_validate_nonempty)]
 
 
-def _compact_judge_schema(value: object) -> None:
-    """Remove annotations that add model latency without changing validation."""
-    if isinstance(value, dict):
-        value.pop("description", None)
-        for child in value.values():
-            _compact_judge_schema(child)
-    elif isinstance(value, list):
-        for child in value:
-            _compact_judge_schema(child)
-
-
 class _JudgeOutputModel(BaseModel):
-    """Keep judge response schemas compact for OpenAI-compatible models."""
+    """Require judge responses to match the declared schema exactly."""
 
-    model_config = ConfigDict(extra="forbid", json_schema_extra=_compact_judge_schema)
+    model_config = ConfigDict(extra="forbid")
 
 
 class UpdatePlanAction(_JudgeOutputModel):
@@ -84,7 +74,7 @@ class FinalizeAction(_JudgeOutputModel):
     action: Literal["finalize"]
     status: Literal[ExperimentStatus.SUCCESS, ExperimentStatus.FAIL]
     report_markdown: _NonEmptyString
-    kpis: dict[str, float] | None = None
+    kpis: ExperimentKPIs | None = None
 
 
 class BlockAction(_JudgeOutputModel):
@@ -104,16 +94,21 @@ JudgeAction: TypeAlias = Annotated[
 ]
 
 
-class JudgeDecision(_JudgeOutputModel):
-    """Validated actions proposed for one completed subagent job."""
+class JudgeResponse(_JudgeOutputModel):
+    """Model-selected actions for one completed subagent job."""
 
-    completion_run_id: _NonEmptyString
-    experiment_id: _NonEmptyString
     rationale: _NonEmptyString
     actions: list[JudgeAction] = Field(default_factory=list)
 
 
-JudgeGraph = CompiledStateGraph[AgentState[JudgeDecision], None, InputAgentState, OutputAgentState[JudgeDecision]]
+class JudgeDecision(JudgeResponse):
+    """Persisted judge response bound to its trusted inbox identifiers."""
+
+    completion_run_id: _NonEmptyString
+    experiment_id: _NonEmptyString
+
+
+JudgeGraph = CompiledStateGraph[AgentState[JudgeResponse], None, InputAgentState, OutputAgentState[JudgeResponse]]
 
 
 def build_judge_graph(
@@ -173,7 +168,7 @@ def build_judge_graph(
             cwd,
         ),
         subagents=[],
-        response_format=JudgeDecision,
+        response_format=ProviderStrategy(JudgeResponse),
         checkpointer=checkpointer,
         name="inventory_judge",
     )

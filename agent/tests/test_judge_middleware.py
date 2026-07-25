@@ -37,7 +37,7 @@ def test_judge_tool_boundary_hides_prohibited_tools_before_model_call() -> None:
     assert visible_tools == ["read_file"]
 
 
-@pytest.mark.parametrize("tool_name", ["execute", "task"])
+@pytest.mark.parametrize("tool_name", ["execute", "task", "write_file", "list_experiments"])
 def test_judge_tool_boundary_rejects_prohibited_calls_after_model_execution(tool_name: str) -> None:
     """A model cannot invoke a prohibited tool by returning a hidden tool call."""
     middleware = JudgeToolBoundaryMiddleware()

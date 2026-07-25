@@ -340,6 +340,31 @@ def test_build_manager_factory_uses_configured_arena_endpoint(monkeypatch: pytes
     assert graph_kwargs["tools"] == arena_tools
 
 
+def test_build_manager_factory_explains_unavailable_arena(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Manager startup identifies the required Arena endpoint and recovery command."""
+
+    class FailingMCPClient:
+        def __init__(self, connections: object) -> None:
+            del connections
+
+        async def get_tools(self, *, server_name: str | None = None) -> list[BaseTool]:
+            del server_name
+            raise ConnectionError("connection refused")
+
+    monkeypatch.setattr(manager, "MultiServerMCPClient", FailingMCPClient)
+
+    with pytest.raises(RuntimeError) as error:
+        asyncio.run(
+            manager.build_manager_factory(
+                cast(manager.AsyncSqliteSaver, object()),
+                APIConfig(host="0.0.0.0", port=9123),
+            )
+        )
+
+    assert "Unable to connect to the Arena MCP server at http://127.0.0.1:9123/mcp" in str(error.value)
+    assert "inventory-agent arena start" in str(error.value)
+
+
 @pytest.mark.parametrize(
     ("host", "base_url"),
     [
