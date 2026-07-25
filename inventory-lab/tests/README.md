@@ -77,7 +77,8 @@ Unit tests validate isolated components with small, explicit inputs.
 - backorder logic when added
 - cost decomposition
 - KPI aggregation helpers
-- `(s, S)` policy logic
+- atomic policy-input snapshot resolution
+- dynamic `(s, S)` policy formula and action logic
 - observation assembly helpers
 - action decoding helpers
 
@@ -115,12 +116,18 @@ Unit tests validate isolated components with small, explicit inputs.
 - reward equals negative total cost when configured that way
 - cost decomposition remains available even when scalar reward is consumed downstream
 
-#### `(s, S)` baseline
+#### Dynamic `(s, S)` policy
 
-- node orders when inventory position falls below `s`
-- order-up-to quantity matches `S - inventory_position`
-- no order when inventory position is already at or above `s`
-- config with `s >= S` is rejected
+- the strict policy config accepts exactly `kind: dynamic_ss_policy`
+- configured defaults publish a complete snapshot, and invalid provider output
+  leaves the prior snapshot unchanged
+- hand-computed `q0`, `alpha`, `Q`, `s`, and `S` match the documented formula
+- inventory position at the inclusive `s` boundary orders up to `S`; values
+  above `s` emit no request
+- only the primary action slot is populated, while feasibility remains
+  simulator-owned
+- maintained experiments use explicit initial inventory and omitted
+  non-supplier node/SKU entries start at zero
 
 ---
 
@@ -155,7 +162,7 @@ Smoke-marked tests validate short end-to-end execution.
 ### Required smoke tests
 
 1. one batched rollout on GPU with reference scenario config
-2. one `(s, S)` baseline evaluation run on GPU
+2. one config-selected dynamic `(s, S)` evaluation run on GPU
 3. one observation and action pass through vectorized environment interface
 4. one centralized MLP forward pass with matching observation/action shapes
 5. one tiny PPO update step with minimal rollout batch
@@ -191,7 +198,8 @@ For a small deterministic or seeded scenario, record a reference rollout and che
 
 #### Baseline KPI regression
 
-For the paper-style scenario and a fixed `(s, S)` policy, verify that KPI outputs stay within tolerances for:
+For the paper-style scenario and the config-selected dynamic `(s, S)` policy,
+verify that KPI outputs stay within tolerances for:
 
 - total cost
 - fill rate
@@ -267,7 +275,8 @@ At minimum, the following must pass:
 4. normal demand sampler runs on GPU
 5. proportional rationing conserves stock
 6. decomposed costs match hand-computed toy case
-7. `(s, S)` baseline generates valid actions
+7. the dynamic `(s, S)` policy generates valid actions from the current atomic
+   policy-input snapshot
 8. one seeded batched GPU rollout completes without CPU fallback
 
 ---
@@ -286,7 +295,9 @@ Done means:
 
 Done means:
 
-- `(s, S)` baseline runs from config
+- the strict `kind: dynamic_ss_policy` config builds the dynamic `(s, S)` policy
+- the observation, action, and charged costs use the same atomic policy-input
+  snapshot
 - Monte Carlo KPI aggregation works
 - regression tolerances are established for reference scenario
 
@@ -316,7 +327,7 @@ Prefer explicit names, for example:
 - `test_graph_compile_paper_reference_network()`
 - `test_fixed_lead_time_pipeline_shift_exact_delivery_day()`
 - `test_proportional_rationing_never_exceeds_available_stock()`
-- `test_ss_policy_orders_up_to_S_when_below_s()`
+- `test_dynamic_ss_policy_orders_up_to_S_at_inclusive_boundary()`
 - `test_seeded_gpu_rollout_reference_scenario_reproducible()`
 - `test_vectorized_env_observation_shape_matches_schema()`
 

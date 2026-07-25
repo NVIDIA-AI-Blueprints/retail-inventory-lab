@@ -330,8 +330,8 @@ class TestRolloutSmoke:
     @pytest.mark.regression
     def test_ts1_deterministic_replay(self, graph, demand_sampler, lead_time_module, cost_module):
         """Same-seed transition.step trajectories on TS1 produce identical state."""
-        from inventory_lab.sim.state import SimState
         from inventory_lab.sim.policy_inputs import resolve_policy_inputs
+        from inventory_lab.sim.state import SimState
         from inventory_lab.sim.transition import step as sim_step
 
         device = str(_dev(graph))

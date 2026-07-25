@@ -39,7 +39,7 @@ than a tuning change.
 | `configs/demand/*.yaml` | Demand process and demand sampling behavior. |
 | `configs/lead_times/*.yaml` | Transit-time process and pipeline bucket behavior. |
 | `configs/costs/*.yaml` | Cost terms and reward conversion. |
-| `configs/policies/*.yaml` | Baseline heuristic policy parameters. |
+| `configs/policies/*.yaml` | Strict selection of the maintained dynamic heuristic policy. |
 | `configs/simulator/*.yaml` | Batched simulator scale and runtime behavior. |
 | `configs/training/*.yaml` | Training defaults, action decoding, and PPO settings. |
 | `configs/evaluation/*.yaml` | Monte Carlo evaluation settings and output controls. |
@@ -101,10 +101,12 @@ Simulator configs own:
 - on-device metrics
 - determinism and profiling flags
 - supplier model
-- initial inventory source
+- explicit initial inventory values
 
 Validation must reject unsupported devices, unsupported dtypes, nonpositive
 horizons, nonpositive environment counts, and ambiguous device fields.
+Maintained experiments specify initial inventory explicitly; an omitted
+non-supplier node/SKU entry starts at zero.
 
 ## Demand And Lead-Time Config
 
@@ -128,9 +130,12 @@ coverage.
 Cost configs own objective terms and reward conversion. They must define all
 required costs for the entities they apply to.
 
-Policy configs own baseline heuristic parameters, such as `(s, S)` thresholds.
-They must reference valid nodes/SKUs and must not encode simulator transition
-logic.
+The maintained policy config is the exact strict selector
+`kind: dynamic_ss_policy`; threshold parameters and extra fields are rejected.
+Before every decision, the simulator resolves and validates one atomic
+policy-input snapshot containing demand moments, lead-time moments, and all five
+cost tensors. The dynamic policy consumes that snapshot, while simulator-owned
+transition logic remains authoritative for feasibility and charged costs.
 
 Training configs own policy-discovery defaults and action decoding parameters.
 They may shape training behavior, but final evaluation must use simulator-owned
@@ -148,7 +153,7 @@ The config layer must reject:
 - malformed demand, lead-time, policy, cost, simulator, training, or evaluation
   fields
 - unsupported device or dtype settings
-- invalid `(s, S)` relationships
+- unsupported policy kinds or extra dynamic-policy fields
 - impossible capacity or inventory settings
 - inconsistent lost-sales/backorder settings
 - training settings that contradict observation/action schemas

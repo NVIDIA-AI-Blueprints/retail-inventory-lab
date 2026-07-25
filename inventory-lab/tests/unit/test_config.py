@@ -2,8 +2,8 @@
 
 Coverage:
 - All existing YAML files parse and validate successfully.
-- Invalid configs (missing nodes, s >= S, bad device strings, etc.) raise
-  clear ValidationError with field-level messages.
+- Invalid configs (missing nodes, extra dynamic-policy fields, bad device
+  strings, etc.) raise clear ValidationError with field-level messages.
 - Experiment config loader resolves sub-config path references correctly.
 """
 
