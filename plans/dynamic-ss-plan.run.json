@@ -62,7 +62,7 @@
   },
   "phases": [
     {
-      "checkpoint_commit": null,
+      "checkpoint_commit": "935883b35612ac045cf32f24b9382b60a3e0bde2",
       "heading": "Phase 0 - Establish atomic policy inputs and authoritative costs",
       "implementation": {
         "completion": "COMPLETE",
@@ -107,11 +107,11 @@
         }
       ],
       "write_surface_exceptions": [
-        "inventory-lab/scripts/run_mypy.py — support exact dotted-module mypy validation",
-        "inventory-lab/tests/performance/test_rollout.py — remove stale KPI expectations",
-        "inventory-lab/tests/property/test_invariants.py — initialize mandatory policy inputs",
-        "inventory-lab/tests/property/test_property.py — initialize mandatory policy inputs",
-        "inventory-lab/tests/unit/test_buffers.py — initialize mandatory policy inputs"
+        "inventory-lab/scripts/run_mypy.py \u2014 support exact dotted-module mypy validation",
+        "inventory-lab/tests/performance/test_rollout.py \u2014 remove stale KPI expectations",
+        "inventory-lab/tests/property/test_invariants.py \u2014 initialize mandatory policy inputs",
+        "inventory-lab/tests/property/test_property.py \u2014 initialize mandatory policy inputs",
+        "inventory-lab/tests/unit/test_buffers.py \u2014 initialize mandatory policy inputs"
       ]
     },
     {
