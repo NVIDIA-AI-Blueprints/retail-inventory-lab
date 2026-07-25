@@ -12,6 +12,7 @@ from torchrl.envs.utils import ExplorationType, set_exploration_type
 
 from inventory_lab.envs.actions import NonNegativityMethod, decode_actions
 from inventory_lab.envs.observations import ObservationConfig, build_obs
+from inventory_lab.sim.policy_inputs import PolicyInputProvider
 
 
 @dataclass(frozen=True)
@@ -25,6 +26,7 @@ class TorchRLSimulatorPolicy:
     action_scale: float = 1.0
     action_round_to_int: bool = False
     observation_transform: nn.Module | None = None
+    policy_input_provider: PolicyInputProvider | None = None
     exploration: ExplorationType = ExplorationType.MEAN
 
     def __call__(self, state: Any) -> torch.Tensor:
@@ -52,6 +54,7 @@ def make_torchrl_simulator_policy(
     actor: nn.Module,
     env: Any,
     observation_transform: nn.Module | None = None,
+    policy_input_provider: PolicyInputProvider | None = None,
     stochastic: bool = False,
 ) -> TorchRLSimulatorPolicy:
     """Create a simulator-callable policy from a TorchRL actor and vec env."""
@@ -63,6 +66,11 @@ def make_torchrl_simulator_policy(
         action_scale=env.action_scale,
         action_round_to_int=env.action_round_to_int,
         observation_transform=observation_transform,
+        policy_input_provider=(
+            policy_input_provider
+            if policy_input_provider is not None
+            else getattr(env, "policy_input_provider", None)
+        ),
         exploration=ExplorationType.RANDOM if stochastic else ExplorationType.MEAN,
     )
 

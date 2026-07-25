@@ -175,11 +175,40 @@
     {
       "checkpoint_commit": null,
       "heading": "Phase 2 - Expose policy inputs through VecEnv and TorchRL",
-      "implementation": null,
-      "phase_base": null,
-      "review_cycles": [],
-      "status": "pending",
-      "validation": [],
+      "implementation": {
+        "completion": "COMPLETE",
+        "result": "Appended mandatory policy-input observations; implemented exact provider timing and terminal/autoreset lifecycle; forwarded providers through environment, evaluation, and adapter paths; updated TorchRL specs, normalization, bundles, and PPO coverage."
+      },
+      "phase_base": "d5ea20e55e331ffa5c8c011800999f27bf35aad2",
+      "review_cycles": [
+        {
+          "cycle": 0,
+          "verdict": "CLEAR"
+        }
+      ],
+      "status": "complete",
+      "validation": [
+        {
+          "command": "PYTHONDONTWRITEBYTECODE=1 uv run --directory inventory-lab --extra torchrl python -m pytest tests/unit/test_observations.py tests/unit/test_vec_env.py tests/unit/test_env_factory.py tests/unit/test_torchrl_env.py tests/unit/test_torchrl_native_mlp_model.py tests/unit/test_torchrl_native_mlp_ppo.py -q -p no:cacheprovider",
+          "exit_code": 0,
+          "result": "89 passed, 2 skipped, 4 deprecation warnings in 2.12s"
+        },
+        {
+          "command": "PYTHONDONTWRITEBYTECODE=1 uv run --directory inventory-lab python -m ruff check src/envs src/training/policy_adapters.py src/evaluation/runner.py examples/mlp tests/unit/test_observations.py tests/unit/test_vec_env.py tests/unit/test_env_factory.py tests/unit/test_torchrl_env.py tests/unit/test_torchrl_native_mlp_model.py tests/unit/test_torchrl_native_mlp_ppo.py",
+          "exit_code": 0,
+          "result": "All checks passed"
+        },
+        {
+          "command": "PYTHONDONTWRITEBYTECODE=1 uv run --directory inventory-lab python scripts/run_mypy.py inventory_lab.envs.observations inventory_lab.envs.vec_env inventory_lab.envs.factory inventory_lab.envs.torchrl_env inventory_lab.training.policy_adapters inventory_lab.evaluation.runner",
+          "exit_code": 0,
+          "result": "No issues found in 6 source files"
+        },
+        {
+          "command": "git diff --check -- inventory-lab/src/envs inventory-lab/src/training inventory-lab/src/evaluation/runner.py inventory-lab/examples/mlp inventory-lab/tests/unit plans/dynamic-ss-plan.md",
+          "exit_code": 0,
+          "result": "No whitespace errors"
+        }
+      ],
       "write_surface_exceptions": []
     },
     {

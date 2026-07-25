@@ -13,10 +13,14 @@ import torch
 from inventory_lab.config.experiment import ExperimentConfig, load_experiment
 from inventory_lab.envs import make_training_observation_config, make_vec_env
 from inventory_lab.envs.actions import NonNegativityMethod
-from inventory_lab.envs.observations import ObservationConfig
+from inventory_lab.envs.observations import (
+    POLICY_INPUT_FEATURE_ORDER,
+    ObservationConfig,
+    compute_obs_dim,
+)
 from inventory_lab.training.normalization import RUNNING_MEAN_STD_EPS
 
-POLICY_BUNDLE_SCHEMA_VERSION = 1
+POLICY_BUNDLE_SCHEMA_VERSION = 2
 GRAPH_CONTRACT_SCHEMA_VERSION = 1
 POLICY_FAMILY = "torchrl_native_mlp"
 
@@ -128,6 +132,13 @@ def context_from_bundle(
     graph = _graph_from_bundle(bundle, device=device)
     obs_config = _observation_config_from_bundle(bundle)
     action_method, action_scale, action_round_to_int = _action_values_from_bundle(bundle)
+    expected_obs_dim = compute_obs_dim(graph, obs_config)
+    if int(model_config["obs_dim"]) != expected_obs_dim:
+        raise ValueError(
+            "policy bundle model_config.obs_dim does not match its graph and "
+            f"mandatory observation layout: {model_config['obs_dim']} != "
+            f"{expected_obs_dim}."
+        )
     return PolicyBundleContext(
         experiment=None,
         graph=graph,
@@ -154,12 +165,27 @@ def is_policy_bundle(checkpoint: Mapping[str, Any]) -> bool:
 
 def validate_policy_bundle(bundle: Mapping[str, Any]) -> None:
     """Validate the top-level native MLP policy-bundle marker fields."""
+    if bundle.get("schema_version") != POLICY_BUNDLE_SCHEMA_VERSION:
+        raise ValueError(
+            "policy bundle schema_version must be "
+            f"{POLICY_BUNDLE_SCHEMA_VERSION}."
+        )
     if bundle.get("policy_family") != POLICY_FAMILY:
         raise ValueError(
             f"policy bundle must have policy_family={POLICY_FAMILY!r}."
         )
     if "actor_state_dict" not in bundle:
         raise ValueError("policy bundle is missing actor_state_dict.")
+    policy_input_features = bundle.get("policy_input_features")
+    if not isinstance(policy_input_features, Mapping):
+        raise ValueError("policy bundle is missing policy_input_features.")
+    if tuple(policy_input_features.get("order", ())) != POLICY_INPUT_FEATURE_ORDER:
+        raise ValueError("policy bundle policy_input_features.order is invalid.")
+    dimension = policy_input_features.get("dimension")
+    if not isinstance(dimension, int) or isinstance(dimension, bool) or dimension <= 0:
+        raise ValueError(
+            "policy bundle policy_input_features.dimension must be a positive integer."
+        )
 
 
 def actor_state_from_bundle(bundle: Mapping[str, Any]) -> Mapping[str, Any]:
@@ -208,6 +234,10 @@ def policy_bundle_from_checkpoint(
         "actor_state_dict": _state_to_cpu(unwrap_ddp_state_dict(actor_state)),
         "model_config": _model_config_from_context(context),
         "observation_config": asdict(context.obs_config),
+        "policy_input_features": {
+            "order": list(POLICY_INPUT_FEATURE_ORDER),
+            "dimension": _policy_input_feature_dim(context),
+        },
         "observation_transform": _observation_transform_state_from_trainer(
             checkpoint,
             context=context,
@@ -270,6 +300,26 @@ def _model_config_from_context(context: PolicyBundleContext) -> dict[str, Any]:
         "log_std_min": context.log_std_min,
         "log_std_max": context.log_std_max,
     }
+
+
+def _policy_input_feature_dim(context: PolicyBundleContext) -> int:
+    """Return the mandatory policy-input suffix width recorded in bundles."""
+    base_config = ObservationConfig(
+        include_action_mask=context.obs_config.include_action_mask,
+        inventory_scale=context.obs_config.inventory_scale,
+        pipeline_scale=context.obs_config.pipeline_scale,
+        lost_sales_scale=context.obs_config.lost_sales_scale,
+        episode_length=context.obs_config.episode_length,
+        mask_infinite_supplier_inventory=context.obs_config.mask_infinite_supplier_inventory,
+    )
+    graph = context.graph
+    physical_dim = (
+        2 * int(graph.num_nodes) * int(graph.num_skus)
+        + int(graph.retailer_mask.sum().item()) * int(graph.num_skus)
+        + 1
+        + (int(graph.num_actions) if base_config.include_action_mask else 0)
+    )
+    return compute_obs_dim(graph, base_config) - physical_dim
 
 
 def _action_config_from_context(context: PolicyBundleContext) -> dict[str, Any]:

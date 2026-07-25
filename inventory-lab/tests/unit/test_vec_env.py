@@ -26,11 +26,15 @@ import inventory_lab.envs.vec_env as vec_env_module
 from inventory_lab.config.cost import CostConfig
 from inventory_lab.config.demand import DemandConfig
 from inventory_lab.config.lead_time import LeadTimeConfig
+from inventory_lab.envs.actions import NonNegativityMethod
 from inventory_lab.envs.vec_env import InventoryVecEnv, obs_dim
 from inventory_lab.graph.compiler import compile_graph
-from inventory_lab.sim.costs import CostModule
+from inventory_lab.policies import DynamicSSPolicy
+from inventory_lab.sim.costs import CostModule, CostParameters
 from inventory_lab.sim.demand import DemandSampler
+from inventory_lab.sim.forecast import ForecastMoments
 from inventory_lab.sim.lead_time import LeadTimeModule
+from inventory_lab.sim.policy_inputs import PolicyInputs
 
 BASELINE_CSV_DIR = (
     Path(__file__).resolve().parents[2] / "configs" / "networks" / "baseline_structure"
@@ -122,6 +126,58 @@ def one_step_env(graph, cost_module, demand_sampler, lead_time_module):
     )
 
 
+class RecordingPolicyInputProvider:
+    def __init__(
+        self,
+        graph,
+        demand_sampler: DemandSampler,
+        lead_time_module: LeadTimeModule,
+        cost_module: CostModule,
+    ) -> None:
+        self.graph = graph
+        self.demand_sampler = demand_sampler
+        self.lead_time_module = lead_time_module
+        self.cost_module = cost_module
+        self.calls: list[int] = []
+        self.snapshots: list[PolicyInputs] = []
+
+    def resolve(self, state) -> PolicyInputs:
+        self.calls.append(int(state.time_step[0].item()))
+        offset = float(len(self.calls))
+        batch_size = state.inventory.shape[0]
+        demand_shape = (batch_size, *self.demand_sampler.mu.shape)
+        lead_shape = (batch_size, self.graph.num_edges)
+        defaults = self.cost_module.default_parameters
+        snapshot = PolicyInputs(
+            demand_forecast=ForecastMoments(
+                mu=self.demand_sampler.mu.unsqueeze(0).expand(demand_shape) + offset,
+                sigma=self.demand_sampler.sigma.unsqueeze(0).expand(demand_shape),
+            ),
+            lead_time_forecast=ForecastMoments(
+                mu=self.lead_time_module.mu_e.unsqueeze(0).expand(lead_shape)
+                + offset,
+                sigma=self.lead_time_module.sigma_e.unsqueeze(0).expand(lead_shape),
+            ),
+            costs=CostParameters(
+                holding=defaults.holding + offset,
+                lost_sales_penalty=defaults.lost_sales_penalty + offset,
+                fixed_order=defaults.fixed_order + offset,
+                variable_order=defaults.variable_order + offset,
+                shipping=defaults.shipping + offset,
+            ),
+        )
+        self.snapshots.append(snapshot)
+        return snapshot
+
+
+def _policy_input_suffix_start(graph) -> int:
+    return (
+        2 * graph.num_nodes * graph.num_skus
+        + int(graph.retailer_mask.sum().item()) * graph.num_skus
+        + 1
+    )
+
+
 # ---------------------------------------------------------------------------
 # Tests: spaces
 # ---------------------------------------------------------------------------
@@ -182,9 +238,15 @@ class TestReset:
         assert info["cost_components"].shape == (B, 5)
 
     def test_reset_obs_is_zero(self, env):
-        """After reset, inventory and pipeline are zero, so obs should be zero."""
+        """After reset, the physical-state prefix is zero."""
         obs, _ = env.reset()
-        assert (obs == 0.0).all()
+        graph = env.graph
+        physical_dim = (
+            2 * graph.num_nodes * graph.num_skus
+            + int(graph.retailer_mask.sum().item()) * graph.num_skus
+            + 1
+        )
+        assert (obs[:, :physical_dim] == 0.0).all()
 
     def test_reset_with_seed(self, env):
         obs1, _ = env.reset(seed=123)
@@ -287,7 +349,7 @@ class TestEpisodeLifecycle:
                 assert terminated.all(), f"Not all terminated at step {T - 1}"
 
     def test_auto_reset_produces_zero_obs(self, env, graph):
-        """After auto-reset, done envs should have zero observation (fresh state)."""
+        """After auto-reset, done envs have a fresh physical-state prefix."""
         env.reset(seed=42)
         dev = _dev(graph)
         F = graph.num_actions
@@ -296,8 +358,12 @@ class TestEpisodeLifecycle:
             action = torch.zeros(B, F, device=dev)
             obs, _reward, _terminated, _truncated, _info = env.step(action)
 
-        # After auto-reset, obs should be zero (fresh state)
-        assert (obs == 0.0).all()
+        physical_dim = (
+            2 * graph.num_nodes * graph.num_skus
+            + int(graph.retailer_mask.sum().item()) * graph.num_skus
+            + 1
+        )
+        assert (obs[:, :physical_dim] == 0.0).all()
 
     def test_final_obs_in_info(self, env, graph):
         """Info contains fixed-shape final_obs rows keyed by done_mask."""
@@ -355,7 +421,12 @@ class TestEpisodeLifecycle:
         obs, _, terminated, _, info = wrapped.step(action)
 
         assert terminated.all()
-        assert (obs == 1.0).all()
+        physical_dim = (
+            2 * graph.num_nodes * graph.num_skus
+            + int(graph.retailer_mask.sum().item()) * graph.num_skus
+            + 1
+        )
+        assert (obs[:, :physical_dim] == 1.0).all()
         assert torch.equal(info["_final_obs"], terminated)
         assert (info["final_obs"] >= 1.0).all()
 
@@ -444,6 +515,108 @@ class TestEpisodeLifecycle:
             obs, _reward, _terminated, _truncated, _info = env.step(action)
             assert obs.shape == (B, obs_dim(graph))
             assert not obs.isnan().any()
+
+    def test_provider_timing_and_cost_identity(
+        self,
+        graph,
+        cost_module,
+        demand_sampler,
+        lead_time_module,
+    ):
+        provider = RecordingPolicyInputProvider(
+            graph,
+            demand_sampler,
+            lead_time_module,
+            cost_module,
+        )
+        env = InventoryVecEnv(
+            num_envs=B,
+            episode_length=2,
+            graph=graph,
+            cost_module=cost_module,
+            demand_sampler=demand_sampler,
+            lead_time_module=lead_time_module,
+            policy_input_provider=provider,
+            action_method=NonNegativityMethod.CLAMP,
+            action_scale=1.0,
+            action_round_to_int=False,
+            device=str(_dev(graph)),
+            seed=42,
+        )
+        try:
+            obs, _ = env.reset()
+            charged_inputs = provider.snapshots[0]
+            suffix_start = _policy_input_suffix_start(graph)
+            demand_width = charged_inputs.demand_forecast.mu[0].numel()
+            torch.testing.assert_close(
+                obs[:, suffix_start : suffix_start + demand_width],
+                charged_inputs.demand_forecast.mu.reshape(B, -1),
+            )
+
+            action = DynamicSSPolicy(graph)(env.state)
+            assert (action > 0).any()
+            next_obs, _reward, terminated, _truncated, info = env.step(action)
+
+            assert not terminated.any()
+            assert provider.calls == [0, 1]
+            expected_costs = CostModule.compute(
+                env.state.inventory,
+                env.state.lost_sales,
+                env.state.realized_shipments,
+                charged_inputs.costs,
+            )
+            torch.testing.assert_close(info["cost_components"], expected_costs)
+            torch.testing.assert_close(
+                next_obs[:, suffix_start : suffix_start + demand_width],
+                provider.snapshots[1].demand_forecast.mu.reshape(B, -1),
+            )
+        finally:
+            env.close()
+
+    def test_terminal_final_obs_keeps_charged_snapshot_and_reset_resolves_step_zero(
+        self,
+        graph,
+        cost_module,
+        demand_sampler,
+        lead_time_module,
+    ):
+        provider = RecordingPolicyInputProvider(
+            graph,
+            demand_sampler,
+            lead_time_module,
+            cost_module,
+        )
+        env = InventoryVecEnv(
+            num_envs=B,
+            episode_length=1,
+            graph=graph,
+            cost_module=cost_module,
+            demand_sampler=demand_sampler,
+            lead_time_module=lead_time_module,
+            policy_input_provider=provider,
+            device=str(_dev(graph)),
+            seed=42,
+        )
+        try:
+            env.reset()
+            obs, _reward, terminated, _truncated, info = env.step(
+                torch.zeros(B, graph.num_actions, device=_dev(graph))
+            )
+
+            assert terminated.all()
+            assert provider.calls == [0, 0]
+            suffix_start = _policy_input_suffix_start(graph)
+            demand_width = provider.snapshots[0].demand_forecast.mu[0].numel()
+            torch.testing.assert_close(
+                info["final_obs"][:, suffix_start : suffix_start + demand_width],
+                provider.snapshots[0].demand_forecast.mu.reshape(B, -1),
+            )
+            torch.testing.assert_close(
+                obs[:, suffix_start : suffix_start + demand_width],
+                provider.snapshots[1].demand_forecast.mu.reshape(B, -1),
+            )
+        finally:
+            env.close()
 
 
 # ---------------------------------------------------------------------------

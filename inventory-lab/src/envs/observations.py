@@ -8,10 +8,11 @@ Feature layout (baseline scenario N=5, E=7, K=10, N_ret=2, |F|=37):
     pipeline summary:      (N, K)    = 50  features  (total inbound per node)
     recent lost sales:     (N_ret,K) = 20  features
     normalised time index: scalar    =  1  feature
+    optional action mask:  (|F|,)    = 37  features
+    policy inputs:                     271 features
     ---
-    total (without mask):            = 121 features
-    optional action mask:  (|F|,)    =  37 features
-    total (with mask):               = 158 features
+    total (without mask):            = 392 features
+    total (with mask):               = 429 features
 
 Design rules (from skills/inventory-policy-development/references/policy-design.md):
 - Every feature has clear business meaning
@@ -29,6 +30,18 @@ from torch import Tensor
 
 from inventory_lab.graph.types import CompiledGraph
 from inventory_lab.sim.state import INFINITE_SUPPLIER_INVENTORY, SimState
+
+POLICY_INPUT_FEATURE_ORDER = (
+    "demand_mu",
+    "demand_sigma",
+    "lead_time_mu",
+    "lead_time_sigma",
+    "holding",
+    "lost_sales_penalty",
+    "fixed_order",
+    "variable_order",
+    "shipping",
+)
 
 
 @dataclass(frozen=True)
@@ -82,7 +95,15 @@ def compute_obs_dim(graph: CompiledGraph, config: ObservationConfig) -> int:
     N_ret = int(graph.retailer_mask.sum().item())
     F = graph.num_actions
 
-    dim = N * K + N * K + N_ret * K + 1
+    policy_input_dim = (
+        2 * N_ret * K
+        + 2 * graph.num_edges
+        + N * K
+        + N_ret * K
+        + graph.num_edges
+        + 2 * graph.num_edges * K
+    )
+    dim = N * K + N * K + N_ret * K + 1 + policy_input_dim
     if config.include_action_mask:
         dim += F
     return dim
@@ -182,7 +203,30 @@ def build_obs(
             mask = torch.ones(B, F, dtype=torch.float32, device=state.inventory.device)
         parts.append(mask)
 
+    inputs = state.policy_inputs
+    if inputs is None:
+        raise ValueError("build_obs requires populated state.policy_inputs")
+    costs = inputs.costs
+    parts.extend(
+        [
+            inputs.demand_forecast.mu.reshape(B, -1),
+            inputs.demand_forecast.sigma.reshape(B, -1),
+            inputs.lead_time_forecast.mu.reshape(B, -1),
+            inputs.lead_time_forecast.sigma.reshape(B, -1),
+            costs.holding.reshape(1, -1).expand(B, -1),
+            costs.lost_sales_penalty.reshape(1, -1).expand(B, -1),
+            costs.fixed_order.reshape(1, -1).expand(B, -1),
+            costs.variable_order.reshape(1, -1).expand(B, -1),
+            costs.shipping.reshape(1, -1).expand(B, -1),
+        ]
+    )
+
     return torch.cat(parts, dim=-1)
 
 
-__all__ = ["ObservationConfig", "build_obs", "compute_obs_dim"]
+__all__ = [
+    "POLICY_INPUT_FEATURE_ORDER",
+    "ObservationConfig",
+    "build_obs",
+    "compute_obs_dim",
+]

@@ -15,6 +15,7 @@ from inventory_lab.distributed import barrier, init_distributed
 from inventory_lab.envs import ObservationConfig, make_vec_env
 from inventory_lab.evaluation.monte_carlo import MonteCarloResult, run_monte_carlo_evaluation
 from inventory_lab.evaluation.reporting import print_summary_table, save_results
+from inventory_lab.sim.policy_inputs import PolicyInputProvider
 
 PolicyFactory = Callable[[Any, dict[str, Any] | None], Any]
 ObservationConfigFactory = Callable[[ExperimentConfig, dict[str, Any]], ObservationConfig | None]
@@ -72,6 +73,7 @@ def run_policy_evaluation(
     retain_rollout_results: bool | None = None,
     include_node_sku_records: bool = True,
     policy_metadata: Mapping[str, Any] | None = None,
+    policy_input_provider: PolicyInputProvider | None = None,
 ) -> MonteCarloResult:
     """Evaluate a policy factory with the standard example-script workflow."""
     experiment = _load_experiment_config(config.experiment)
@@ -103,6 +105,7 @@ def run_policy_evaluation(
         device=device,
         seed=experiment.metadata.seed,
         obs_config=obs_config,
+        policy_input_provider=policy_input_provider,
         action_scale=float(train_config.get("action_scale", experiment.training.action.scale)),
         action_round_to_int=bool(
             train_config.get("round_actions", experiment.training.action.round_to_int)
@@ -110,6 +113,11 @@ def run_policy_evaluation(
     )
     try:
         policy = policy_factory(env, checkpoint)
+        evaluation_provider = (
+            policy_input_provider
+            if policy_input_provider is not None
+            else getattr(policy, "policy_input_provider", None)
+        )
         env_experiment = env.experiment
         if env_experiment is None:
             raise RuntimeError("The evaluation environment has no experiment config.")
@@ -128,6 +136,7 @@ def run_policy_evaluation(
             dist_info=dist_info,
             retain_rollout_results=keep_rollouts,
             include_node_sku_records=include_node_sku_records,
+            policy_input_provider=evaluation_provider,
         )
         result.metadata["policy_evaluation"] = _policy_evaluation_metadata(
             config=config,

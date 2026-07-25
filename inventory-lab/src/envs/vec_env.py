@@ -32,7 +32,7 @@ from inventory_lab.sim.costs import CostModule
 from inventory_lab.sim.demand import DemandSampler
 from inventory_lab.sim.kpi import compute_episode_kpis
 from inventory_lab.sim.lead_time import LeadTimeModule
-from inventory_lab.sim.policy_inputs import resolve_policy_inputs
+from inventory_lab.sim.policy_inputs import PolicyInputProvider, resolve_policy_inputs
 from inventory_lab.sim.state import SimState
 from inventory_lab.sim.transition import step as sim_step
 
@@ -96,6 +96,7 @@ class InventoryVecEnv(gym.vector.VectorEnv[Tensor, Tensor | np.ndarray, Tensor])
         device: str = "cpu",
         seed: int | None = None,
         obs_config: ObservationConfig | None = None,
+        policy_input_provider: PolicyInputProvider | None = None,
         action_method: NonNegativityMethod = NonNegativityMethod.SOFTPLUS,
         action_scale: float = 30.0,
         action_round_to_int: bool = True,
@@ -114,6 +115,7 @@ class InventoryVecEnv(gym.vector.VectorEnv[Tensor, Tensor | np.ndarray, Tensor])
         self._device = torch.device(device)
         self._L_max = lead_time_module.L_max
         self._initial_inventory_fn = initial_inventory_fn
+        self._policy_input_provider = policy_input_provider
 
         # Observation / action config
         self._obs_config = obs_config or ObservationConfig(episode_length=episode_length)
@@ -204,6 +206,10 @@ class InventoryVecEnv(gym.vector.VectorEnv[Tensor, Tensor | np.ndarray, Tensor])
         return self._obs_config
 
     @property
+    def policy_input_provider(self) -> PolicyInputProvider | None:
+        return self._policy_input_provider
+
+    @property
     def action_method(self) -> NonNegativityMethod:
         return self._action_method
 
@@ -287,6 +293,7 @@ class InventoryVecEnv(gym.vector.VectorEnv[Tensor, Tensor | np.ndarray, Tensor])
             self._demand_sampler,
             self._lead_time_module,
             self._cost_module,
+            self._policy_input_provider,
         )
         obs = build_obs(
             self._state,
@@ -381,24 +388,45 @@ class InventoryVecEnv(gym.vector.VectorEnv[Tensor, Tensor | np.ndarray, Tensor])
         )
         info["final_obs"] = final_obs.clone()
         info["_final_obs"] = terminated.clone()
-        self._state.reset(terminated)
-        resolve_policy_inputs(
-            self._state,
-            self._graph,
-            self._demand_sampler,
-            self._lead_time_module,
-            self._cost_module,
-        )
-        reset_obs = build_obs(
-            self._state,
-            self._graph,
-            self._obs_config,
-            pipe_buffer=self._pipe_buffer,
-            mask_buffer=self._mask_buffer,
-        )
-        obs = torch.where(terminated.unsqueeze(1), reset_obs, final_obs)
         if episode_done:
+            # Preserve the charged step diagnostics before the physical reset
+            # clears the simulator's per-step tensors and policy snapshot.
+            info["cost_components"] = info["cost_components"].clone()
+            self._state.reset(terminated)
+            resolve_policy_inputs(
+                self._state,
+                self._graph,
+                self._demand_sampler,
+                self._lead_time_module,
+                self._cost_module,
+                self._policy_input_provider,
+            )
+            obs = build_obs(
+                self._state,
+                self._graph,
+                self._obs_config,
+                pipe_buffer=self._pipe_buffer,
+                mask_buffer=self._mask_buffer,
+            )
             self._steps_since_reset = 0
+        else:
+            # Resolve the next decision snapshot only after the completed
+            # transition, immediately before exposing its actionable state.
+            resolve_policy_inputs(
+                self._state,
+                self._graph,
+                self._demand_sampler,
+                self._lead_time_module,
+                self._cost_module,
+                self._policy_input_provider,
+            )
+            obs = build_obs(
+                self._state,
+                self._graph,
+                self._obs_config,
+                pipe_buffer=self._pipe_buffer,
+                mask_buffer=self._mask_buffer,
+            )
         return obs, reward, terminated, truncated, info
 
     def close_extras(self, **kwargs: Any) -> None:

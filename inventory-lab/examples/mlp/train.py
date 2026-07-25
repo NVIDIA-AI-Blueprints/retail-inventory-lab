@@ -172,6 +172,7 @@ def train(config: TrainConfig) -> None:
                 "seed": experiment.metadata.seed,
                 "global_num_envs": global_num_envs,
                 "local_num_envs": local_num_envs,
+                "observation_dim": base_env.observation_dim,
                 "total_steps": training.total_steps,
                 "rollout_length": training.rollout_length,
                 "updates": updates,

@@ -25,6 +25,7 @@ from inventory_lab.envs.actions import NonNegativityMethod
 from inventory_lab.envs.factory import make_vec_env
 from inventory_lab.envs.observations import ObservationConfig
 from inventory_lab.envs.vec_env import InventoryVecEnv
+from inventory_lab.sim.policy_inputs import PolicyInputProvider
 
 try:
     from tensordict import TensorDict, TensorDictBase
@@ -66,6 +67,7 @@ class InventoryTorchRLEnv(EnvBase):  # type: ignore[misc]
         device: str | None = None,
         seed: int | None = None,
         obs_config: ObservationConfig | None = None,
+        policy_input_provider: PolicyInputProvider | None = None,
         action_method: NonNegativityMethod | str | None = None,
         action_scale: float | None = None,
         action_round_to_int: bool | None = None,
@@ -79,6 +81,7 @@ class InventoryTorchRLEnv(EnvBase):  # type: ignore[misc]
             device=device,
             seed=seed,
             obs_config=obs_config,
+            policy_input_provider=policy_input_provider,
             action_method=action_method,
             action_scale=action_scale,
             action_round_to_int=action_round_to_int,
@@ -150,6 +153,10 @@ class InventoryTorchRLEnv(EnvBase):  # type: ignore[misc]
     @property
     def observation_dim(self) -> int:
         return self._vec.observation_dim
+
+    @property
+    def policy_input_provider(self) -> PolicyInputProvider | None:
+        return self._vec.policy_input_provider
 
     @property
     def num_actions(self) -> int:

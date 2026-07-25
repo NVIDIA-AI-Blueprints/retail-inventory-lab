@@ -297,6 +297,20 @@ def test_native_policy_bundle_file_and_mapping_match(tmp_path: Path) -> None:
         )
         bundle = torch.load(bundle_path, map_location="cpu", weights_only=False)
         assert "graph_contract" in bundle
+        assert bundle["schema_version"] == 2
+        assert bundle["policy_input_features"]["order"] == [
+            "demand_mu",
+            "demand_sigma",
+            "lead_time_mu",
+            "lead_time_sigma",
+            "holding",
+            "lost_sales_penalty",
+            "fixed_order",
+            "variable_order",
+            "shipping",
+        ]
+        assert bundle["policy_input_features"]["dimension"] > 0
+        assert bundle["model_config"]["obs_dim"] == env.observation_dim
         with pytest.raises(ValueError, match="policy bundle"):
             policy_module.NativeMLPPolicy.from_checkpoint(  # pyright: ignore[reportAttributeAccessIssue]
                 full_checkpoint,
@@ -331,4 +345,60 @@ def test_native_policy_bundle_file_and_mapping_match(tmp_path: Path) -> None:
             bundle_policy(env.state),
         )
     finally:
+        env.close()
+
+
+def test_short_ppo_update_uses_mandatory_policy_input_observation() -> None:
+    ppo = _load_ppo_module()
+    _load_policy_module()
+    from policy.model import make_actor_critic
+
+    from inventory_lab.config.experiment import load_experiment
+    from inventory_lab.envs import make_torchrl_env
+
+    experiment = load_experiment(EXPERIMENT_FIXTURE)
+    env = make_torchrl_env(
+        experiment=experiment,
+        num_envs=2,
+        episode_length=2,
+        device="cpu",
+        seed=experiment.metadata.seed,
+    )
+    actor_critic = make_actor_critic(
+        obs_dim=env.observation_dim,
+        action_dim=env.num_actions,
+        hidden_sizes=experiment.training.policy.hidden_sizes,
+        activation=experiment.training.policy.activation,
+        device="cpu",
+        log_std_min=experiment.training.training.log_std_min,
+        log_std_max=experiment.training.training.log_std_max,
+    )
+    collector, advantage, loss_module, optimizer = ppo.make_ppo_training_stack(  # pyright: ignore[reportAttributeAccessIssue]
+        env=env,
+        actor_critic=actor_critic,
+        training=experiment.training.training,
+        optimizer_config=experiment.training.optimizer,
+        frames_per_batch=4,
+        total_frames=4,
+        device="cpu",
+    )
+    try:
+        batch = next(iter(collector))
+        assert batch["observation"].shape[-1] == env.observation_dim
+        assert env.observation_dim > (
+            2 * env.graph.num_nodes * env.graph.num_skus
+            + int(env.graph.retailer_mask.sum().item()) * env.graph.num_skus
+            + 1
+        )
+        advantage(batch)
+        losses = loss_module(batch.reshape(-1))
+        total_loss = losses["loss_objective"] + losses["loss_critic"]
+        if "loss_entropy" in losses:
+            total_loss = total_loss + losses["loss_entropy"]
+        optimizer.zero_grad(set_to_none=True)
+        total_loss.backward()
+        optimizer.step()
+        assert torch.isfinite(total_loss)
+    finally:
+        collector.shutdown()
         env.close()

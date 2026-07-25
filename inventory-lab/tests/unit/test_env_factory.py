@@ -146,3 +146,33 @@ def test_component_loader_applies_runtime_supplier_capacity() -> None:
             17.0,
         ),
     )
+
+
+def test_vec_and_torchrl_factories_forward_policy_input_provider() -> None:
+    pytest.importorskip("torchrl")
+
+    class Provider:
+        def resolve(self, state):
+            raise AssertionError("provider should not resolve before reset")
+
+    provider = Provider()
+    experiment = _baseline_experiment()
+    vec_env = make_vec_env(
+        experiment=experiment,
+        num_envs=2,
+        device="cpu",
+        policy_input_provider=provider,
+    )
+    torchrl_env = make_torchrl_env(
+        experiment=experiment,
+        num_envs=2,
+        device="cpu",
+        policy_input_provider=provider,
+    )
+    try:
+        assert vec_env.policy_input_provider is provider
+        assert torchrl_env.policy_input_provider is provider
+        assert torchrl_env.vec_env.policy_input_provider is provider
+    finally:
+        vec_env.close()
+        torchrl_env.close()

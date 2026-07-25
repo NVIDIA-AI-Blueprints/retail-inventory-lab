@@ -2,9 +2,9 @@
 
 ## Execution State
 
-**Current Phase:** Phase 2 - Expose policy inputs through VecEnv and TorchRL
+**Current Phase:** Phase 3 - Integrate agent orchestration and the CPU demo
 **Status:** pending
-**Next Phase:** Phase 3 - Integrate agent orchestration and the CPU demo
+**Next Phase:** none
 **Final Review:** pending
 **Approval Gate:** Explicit invocation of $implement-plan with this plan path
 
@@ -464,7 +464,7 @@ git diff --check -- inventory-lab/src inventory-lab/examples/ss inventory-lab/co
 **Goal:** VecEnv and TorchRL actors always observe the complete snapshot that
 governs their next action and reward.
 
-**Status:** pending
+**Status:** complete
 
 **Depends on:** Phase 1 - Replace heuristic policy and configuration
 

@@ -21,11 +21,18 @@ import yaml
 from inventory_lab.config.cost import CostConfig
 from inventory_lab.config.demand import DemandConfig
 from inventory_lab.config.lead_time import LeadTimeConfig
-from inventory_lab.envs.observations import ObservationConfig, build_obs, compute_obs_dim
+from inventory_lab.envs.observations import (
+    POLICY_INPUT_FEATURE_ORDER,
+    ObservationConfig,
+    build_obs,
+    compute_obs_dim,
+)
 from inventory_lab.graph.compiler import compile_graph
-from inventory_lab.sim.costs import CostModule
+from inventory_lab.sim.costs import CostModule, CostParameters
 from inventory_lab.sim.demand import DemandSampler
+from inventory_lab.sim.forecast import ForecastMoments
 from inventory_lab.sim.lead_time import LeadTimeModule
+from inventory_lab.sim.policy_inputs import PolicyInputs
 from inventory_lab.sim.state import INFINITE_SUPPLIER_INVENTORY, SimState
 from inventory_lab.sim.transition import step as sim_step
 
@@ -66,7 +73,9 @@ def graph(request):
 
 @pytest.fixture
 def state(graph):
-    return SimState.zeros(B, graph, L_MAX, _dev(graph))
+    state = SimState.zeros(B, graph, L_MAX, _dev(graph))
+    state.policy_inputs = _constant_policy_inputs(state, graph, 0.0)
+    return state
 
 
 @pytest.fixture
@@ -89,6 +98,49 @@ def config_with_normalization():
     )
 
 
+def _constant_policy_inputs(
+    state: SimState,
+    graph,
+    value: float,
+) -> PolicyInputs:
+    device = state.inventory.device
+    N_ret = int(graph.retailer_mask.sum().item())
+    return PolicyInputs(
+        demand_forecast=ForecastMoments(
+            mu=torch.full((B, N_ret, graph.num_skus), value, device=device),
+            sigma=torch.full((B, N_ret, graph.num_skus), value, device=device),
+        ),
+        lead_time_forecast=ForecastMoments(
+            mu=torch.full((B, graph.num_edges), value, device=device),
+            sigma=torch.full((B, graph.num_edges), value, device=device),
+        ),
+        costs=CostParameters(
+            holding=torch.full(
+                (graph.num_nodes, graph.num_skus), value, device=device
+            ),
+            lost_sales_penalty=torch.full(
+                (N_ret, graph.num_skus), value, device=device
+            ),
+            fixed_order=torch.full((graph.num_edges,), value, device=device),
+            variable_order=torch.full(
+                (graph.num_edges, graph.num_skus), value, device=device
+            ),
+            shipping=torch.full(
+                (graph.num_edges, graph.num_skus), value, device=device
+            ),
+        ),
+    )
+
+
+def _physical_obs_dim(graph, config: ObservationConfig) -> int:
+    dim = (
+        2 * graph.num_nodes * graph.num_skus
+        + int(graph.retailer_mask.sum().item()) * graph.num_skus
+        + 1
+    )
+    return dim + (graph.num_actions if config.include_action_mask else 0)
+
+
 # ---------------------------------------------------------------------------
 # Tests: dimension
 # ---------------------------------------------------------------------------
@@ -98,19 +150,15 @@ class TestObsDim:
     """Observation dimension matches documented feature count."""
 
     def test_baseline_dim_without_mask(self, graph, default_config):
-        """N*K + N*K + N_ret*K + 1 = 50 + 50 + 20 + 1 = 121."""
+        """The baseline physical state plus mandatory policy inputs is 392."""
         dim = compute_obs_dim(graph, default_config)
-        N, K = graph.num_nodes, graph.num_skus
-        N_ret = int(graph.retailer_mask.sum().item())
-        expected = N * K + N * K + N_ret * K + 1
-        assert dim == expected
-        assert dim == 121  # baseline scenario
+        assert dim == 392
 
     def test_baseline_dim_with_mask(self, graph, config_with_mask):
-        """121 + 37 = 158 with action mask."""
+        """392 + 37 = 429 with action mask."""
         dim = compute_obs_dim(graph, config_with_mask)
-        assert dim == 121 + graph.num_actions
-        assert dim == 158  # baseline scenario
+        assert dim == 392 + graph.num_actions
+        assert dim == 429
 
 
 # ---------------------------------------------------------------------------
@@ -239,6 +287,56 @@ class TestFeatureContent:
         mask_block = obs[:, mask_start : mask_start + F]
         assert (mask_block == 1.0).all()
 
+    def test_policy_inputs_are_appended_in_fixed_row_major_order(
+        self, state, graph, default_config
+    ):
+        assert POLICY_INPUT_FEATURE_ORDER == (
+            "demand_mu",
+            "demand_sigma",
+            "lead_time_mu",
+            "lead_time_sigma",
+            "holding",
+            "lost_sales_penalty",
+            "fixed_order",
+            "variable_order",
+            "shipping",
+        )
+        inputs = _constant_policy_inputs(state, graph, 0.0)
+        groups = (
+            inputs.demand_forecast.mu,
+            inputs.demand_forecast.sigma,
+            inputs.lead_time_forecast.mu,
+            inputs.lead_time_forecast.sigma,
+            inputs.costs.holding,
+            inputs.costs.lost_sales_penalty,
+            inputs.costs.fixed_order,
+            inputs.costs.variable_order,
+            inputs.costs.shipping,
+        )
+        for index, tensor in enumerate(groups, start=1):
+            tensor.fill_(float(index))
+        state.policy_inputs = inputs
+
+        obs = build_obs(state, graph, default_config)
+        suffix = obs[:, _physical_obs_dim(graph, default_config) :]
+        expected = torch.cat(
+            [
+                tensor.reshape(B, -1)
+                if tensor.shape[0] == B and index < 4
+                else tensor.reshape(1, -1).expand(B, -1)
+                for index, tensor in enumerate(groups)
+            ],
+            dim=-1,
+        )
+
+        torch.testing.assert_close(suffix, expected)
+
+    def test_missing_policy_inputs_are_rejected(self, state, graph, default_config):
+        state.policy_inputs = None
+
+        with pytest.raises(ValueError, match=r"populated state\.policy_inputs"):
+            build_obs(state, graph, default_config)
+
 
 # ---------------------------------------------------------------------------
 # Tests: action-mask integrity on the scaled ts1 graph
@@ -246,6 +344,7 @@ class TestFeatureContent:
 
 
 TS1_CSV_DIR = Path(__file__).resolve().parents[2] / "configs" / "networks" / "test_structure_1"
+TS2_CSV_DIR = Path(__file__).resolve().parents[2] / "configs" / "networks" / "test_structure_2"
 
 
 class TestActionMaskTS1:
@@ -285,6 +384,23 @@ class TestActionMaskTS1:
         assert (dense_mask[ineligible] == 0.0).all()
         # And where eligible, dense_mask must be 1.
         assert (dense_mask[ts1_graph.edge_sku_mask] == 1.0).all()
+
+
+@pytest.mark.parametrize(
+    ("graph_dir", "expected_dim"),
+    [
+        (BASELINE_CSV_DIR, 392),
+        (TS1_CSV_DIR, 6156),
+        (TS2_CSV_DIR, 314851),
+    ],
+)
+def test_policy_input_observation_dimensions_for_maintained_graphs(
+    graph_dir: Path,
+    expected_dim: int,
+) -> None:
+    graph = compile_graph(graph_dir, device="cpu")
+
+    assert compute_obs_dim(graph, ObservationConfig()) == expected_dim
 
 
 # ---------------------------------------------------------------------------
@@ -368,10 +484,10 @@ class TestNormalization:
 
 
 class TestNoLeakage:
-    """Observation must not contain future exogenous information."""
+    """Observation includes forecasts, but not realized simulator demand."""
 
     def test_demand_not_in_obs(self, state, graph, default_config):
-        """Changing demand should not change the observation."""
+        """Changing realized demand should not change the observation."""
         obs1 = build_obs(state, graph, default_config)
 
         state.demand[:] = 999.0
@@ -380,14 +496,14 @@ class TestNoLeakage:
         assert torch.equal(obs1, obs2)
 
     def test_obs_only_uses_documented_state(self, state, graph, default_config):
-        """Obs depends only on inventory, pipeline, lost_sales, and time_step."""
+        """Undocumented transition fields do not affect the observation."""
         # Modify fields that should NOT affect obs
         state.costs[:] = 999.0
         state.realized_shipments[:] = 999.0
         state.cumulative_cost[:] = 999.0
 
         obs = build_obs(state, graph, default_config)
-        # With zero inventory/pipeline/lost_sales/time, obs should be zero
+        # The fixture also supplies a zero-valued policy snapshot.
         assert (obs == 0.0).all()
 
 
@@ -420,6 +536,7 @@ class TestIntegration:
         with open(cost_path) as f:
             cost_config = CostConfig.model_validate(yaml.safe_load(f))
         cost_mod = CostModule(cost_config, graph, device=dev)
+        state.policy_inputs = _constant_policy_inputs(state, graph, 0.0)
 
         config = ObservationConfig(episode_length=30)
         obs_before = build_obs(state, graph, config).clone()
@@ -454,6 +571,7 @@ class TestGPUSmoke:
     def test_obs_on_gpu(self, gpu_device):
         graph = compile_graph(BASELINE_CSV_DIR, device=gpu_device)
         state = SimState.zeros(B, graph, L_MAX, gpu_device)
+        state.policy_inputs = _constant_policy_inputs(state, graph, 0.0)
         config = ObservationConfig()
         obs = build_obs(state, graph, config)
         assert obs.device.type == "cuda"

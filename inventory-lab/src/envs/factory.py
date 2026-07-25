@@ -21,6 +21,7 @@ from inventory_lab.graph.types import CompiledGraph
 from inventory_lab.sim.costs import CostModule
 from inventory_lab.sim.demand import DemandSampler
 from inventory_lab.sim.lead_time import LeadTimeModule
+from inventory_lab.sim.policy_inputs import PolicyInputProvider
 from inventory_lab.sim.state import build_initial_inventory_fn
 
 if TYPE_CHECKING:
@@ -37,6 +38,7 @@ _COMMON_ENV_FACTORY_ARG_NAMES = (
     "device",
     "seed",
     "obs_config",
+    "policy_input_provider",
     "action_method",
     "action_scale",
     "action_round_to_int",
@@ -117,6 +119,7 @@ def make_vec_env(
     device: str | None = None,
     seed: int | None = None,
     obs_config: ObservationConfig | None = None,
+    policy_input_provider: PolicyInputProvider | None = None,
     action_method: NonNegativityMethod | str | None = None,
     action_scale: float | None = None,
     action_round_to_int: bool | None = None,
@@ -144,6 +147,7 @@ def make_vec_env(
         device=components.device,
         seed=seed if seed is not None else components.experiment.metadata.seed,
         obs_config=obs_config,
+        policy_input_provider=policy_input_provider,
         action_method=NonNegativityMethod(method),
         action_scale=action_scale if action_scale is not None else action_cfg.scale,
         action_round_to_int=(
@@ -163,6 +167,7 @@ def make_torchrl_env(
     device: str | None = None,
     seed: int | None = None,
     obs_config: ObservationConfig | None = None,
+    policy_input_provider: PolicyInputProvider | None = None,
     action_method: NonNegativityMethod | str | None = None,
     action_scale: float | None = None,
     action_round_to_int: bool | None = None,
@@ -184,6 +189,7 @@ def make_torchrl_env(
         device=device,
         seed=seed,
         obs_config=obs_config,
+        policy_input_provider=policy_input_provider,
         action_method=action_method,
         action_scale=action_scale,
         action_round_to_int=action_round_to_int,
