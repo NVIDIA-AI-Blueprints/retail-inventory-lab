@@ -27,12 +27,13 @@ def test_experiment_workflow_skill_contract_is_generic_and_poc_scoped() -> None:
     metadata = _frontmatter(skill)
     ui_metadata = yaml.safe_load(UI_METADATA_PATH.read_text(encoding="utf-8"))
     worker_contract = WORKER_CONTRACT_PATH.read_text(encoding="utf-8")
-    combined = "\n".join((skill, worker_contract, str(ui_metadata))).lower()
+    combined = " ".join(
+        "\n".join((skill, worker_contract, str(ui_metadata))).lower().split()
+    )
 
     assert metadata["name"] == "experiment-workflow"
     for term in (
-        "matched policy",
-        "lead-time-information",
+        "matched dynamic policy-input",
         "execute",
         "monitor",
         "analyze",
@@ -41,11 +42,11 @@ def test_experiment_workflow_skill_contract_is_generic_and_poc_scoped() -> None:
         assert term in metadata["description"]
     assert ui_metadata["interface"] == {
         "display_name": "Experiment Workflow",
-        "short_description": "Run matched policy and lead-time POC treatments",
+        "short_description": "Run matched dynamic policy-input POC treatments",
         "default_prompt": (
             "Use $experiment-workflow to design, validate, execute, monitor, "
-            "analyze, and report matched runtime policy or lead-time-information "
-            "treatments through the trusted-local POC worker."
+            "analyze, and report matched dynamic policy-input treatments through "
+            "the trusted-local POC worker."
         ),
     }
 
@@ -73,18 +74,31 @@ def test_experiment_workflow_skill_contract_is_generic_and_poc_scoped() -> None:
 
     assert "one treatment per worker process" in combined
     assert "trusted local" in combined
-    assert "lead_time_forecaster_active" in combined
-    assert "named demand and actual-lead-time stream provenance" in combined
-    assert "master and rollout seeds" in combined
-    assert "do not claim named-stream evidence" in combined
-    assert "arbitrary configuration-backed factor" in combined
+    assert "worker contract version 2" in combined
+    for driver_field in (
+        "policy_input_provider",
+        "action_metric_mask",
+        "metadata",
+    ):
+        assert driver_field in combined
+    assert "the experiment config owns policy selection. the worker builds that policy." in combined
+    assert "do not return a policy" in combined
+    assert "named `demand` and `actual_lead_time`" in combined
+    assert "both named streams unconditionally" in combined
+    assert "master_seed" in combined
+    assert "rollout_seed" in combined
     for unsupported in (
         "authentication",
         "automatic retry",
         "remote artifact",
+        "provider registry",
+        "provider serialization",
         "sandbox",
+        "schedule schema",
         "scheduler",
     ):
         assert unsupported in combined
+    assert "lead_time_forecaster_active" not in combined
+    assert "lead-time-information" not in combined
     assert "forecast-bias" not in combined
     assert "static bias" not in combined

@@ -125,20 +125,19 @@ PYTHONDONTWRITEBYTECODE=1 uv run --package inventory-lab python \
 ```
 
 The agent owns treatment enumeration, process monitoring, retries into new
-directories, pairing checks, analysis, and reporting. The trusted local driver
-owns the runtime policy, optional lead-time-information provider, optional
-action-metric mask, and JSON metadata. The worker keeps the base config's
-device, seeds, horizon, episode assignment, and KPI definitions authoritative,
-then writes Inventory Lab's native result files plus `manifest.json` with the
-treatment identity, absolute driver reference, parameters, metadata, and worker
-contract version.
+directories, pairing checks, analysis, and reporting. Under worker contract
+version 2, the trusted local driver returns exactly an optional complete
+`policy_input_provider`, optional action-metric mask, and strict-JSON metadata.
+The worker builds the config-selected policy and keeps the base config's device,
+seeds, horizon, episode assignment, and KPI definitions authoritative.
 
-Pair forecaster-aware treatments only when episode IDs and named demand and
-actual-lead-time stream provenance match. For policy-only treatments, use the
-identical config snapshot, episode IDs, master and rollout seeds, device class,
-horizon, and measured window; do not claim named-stream evidence that was not
-emitted. This is a trusted-local, repository-checkout POC, not a sandbox,
-scheduler, remote artifact service, or production retry system. See the
+Matched treatments require identical episode IDs plus named `demand` and
+`actual_lead_time` stream provenance, which all worker-v2 rollouts emit
+unconditionally. Validate-only output and the completed manifest retain the
+same canonical driver reference, exact parameters, provider activation, and
+metadata. This is a trusted-local, repository-checkout POC, not a sandbox,
+scheduler, provider registry, remote artifact service, or production retry
+system. See the
 [worker contract](agent/src/skills/experiment-workflow/references/worker-contract.md)
 for the exact command and artifact schemas.
 
@@ -307,7 +306,7 @@ Primary entry points:
 Experiments are defined by YAML and passed at runtime. Scenarios are not baked
 into the Python package.
 
-#### Forecast-aware evaluation from an external project
+#### Dynamic policy-input evaluation from an external project
 
 The consuming project owns its experiment YAML, referenced component YAML,
 compute config, compiled-network CSV inputs, and result persistence. When those
@@ -316,44 +315,44 @@ them with `load_experiment(path, base_dir=consumer_root)`, then pass the result
 to `load_experiment_components` for one authoritative graph, device, simulator
 module set, and initial-inventory function.
 
-Any callable mapping `SimState` to a dense action tensor can be evaluated with
-`run_monte_carlo_evaluation`. A custom forecast provider implements
-`inventory_lab.sim.LeadTimeForecaster` and is supplied with
-`lead_time_forecaster=`. `ForecastSSPolicy` is one available callable policy;
-it recomputes both dynamic `(s, S)` thresholds from the current
-`state.lead_time_forecast` on every call and independently for every batch row.
+`build_policy(experiment.policy, graph)` is the authoritative configuration
+factory. Maintained heuristic configs select `kind: dynamic_ss_policy`.
+`DynamicSSPolicy` is graph-only and recomputes thresholds from
+`state.policy_inputs` before every action.
 
-Pass `action_metric_mask=` explicitly when request, acceptance, and
-constraint-binding KPIs should cover only selected flat actions. `None` selects
-every eligible action. `ForecastSSPolicy.active_action_mask` selects that
-policy's positive-demand primary actions, while alternative routes remain valid
-simulator actions. The mask affects only those ordering metrics, never policy
-actions, feasibility, transitions, costs, rewards, fill rate, or service level.
-An external agent may treat `ForecastSSPolicy.inactive_primary_count > 0` as a
-warning or error according to its own experiment contract.
+An optional trusted-local provider implements
+`resolve(state) -> PolicyInputs` and is supplied with
+`policy_input_provider=`. Each atomic snapshot contains demand moments
+`(B, N_ret, K)`, lead-time moments `(B, E)`, and the five unbatched shared cost
+tensors. With no provider, configured Normal moments and configured costs are
+used. The snapshot seen by action `a_t` is the snapshot charged by transition
+`t`; providers cannot sample actual demand or lead times.
+
+Flat VecEnv/TorchRL observations append demand mean, demand standard deviation,
+lead-time mean, lead-time standard deviation, holding, lost-sales penalty,
+fixed order, variable order, and shipping, in that order. Pass
+`action_metric_mask=` when ordering KPIs should cover only selected actions.
+The mask never changes policy actions, feasibility, transitions, costs,
+rewards, fill rate, or service level.
 
 ```python
 from inventory_lab.config import load_experiment
 from inventory_lab.envs import load_experiment_components
 from inventory_lab.evaluation import run_monte_carlo_evaluation
-from inventory_lab.policies import ForecastSSPolicy
+from inventory_lab.policies import build_policy
 
 experiment = load_experiment(
     "/consumer/project/experiments/evaluation.yaml",
     base_dir="/consumer/project",
 )
 components = load_experiment_components(experiment)
-policy = ForecastSSPolicy(
-    components.graph,
-    components.demand_sampler,
-    components.cost_module,
-)
+policy = build_policy(components.experiment.policy, components.graph)
 result = run_monte_carlo_evaluation(
     components.experiment,
     policy,
     graph=components.graph,
     device=components.device,
-    lead_time_forecaster=consumer_forecaster,
+    policy_input_provider=consumer_provider,
     action_metric_mask=policy.active_action_mask,
 )
 ```

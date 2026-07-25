@@ -452,3 +452,128 @@ relevant module, not restructuring the state or transition:
   inventory position. Requires adding backorder state $B_{n,k,t}$ to $S_t$.
 - **Supply model.** The exogenous production term $Y_{n,k,t}$ in (T2) can be replaced with
   any supply process (stochastic yield, scheduled production, etc.) subject to constraint (X2).
+
+---
+
+## A.12 Dynamic Policy-Input Snapshot and `(s, S)` POC
+
+Before each action, the simulator publishes one atomic policy-visible snapshot:
+
+$$
+X_t = \left(
+  \mu^D_t,\sigma^D_t,\mu^L_t,\sigma^L_t,
+  h_t,p_t,K_t,c^v_t,c^s_t
+\right).
+$$
+
+For a batch of $B$ synchronized environments, demand moments have shape
+$(B,N_{\mathrm{ret}},K)$ and lead-time moments have shape $(B,E)$. Costs are
+shared across batch rows: holding has shape $(N,K)$, lost-sales penalty
+$(N_{\mathrm{ret}},K)$, fixed order $(E)$, and variable order and shipping
+$(E,K)$. All values are finite, nonnegative `float32` tensors on the simulator
+device; lead-time means are strictly positive. A zero demand mean requires zero
+demand standard deviation.
+
+These forecasts are pre-projection Normal moments. Demand moments are
+stationary per-period rates; lead-time demand uses them for every period spanned
+by the current lead-time forecast. The simulator resolves and validates the
+complete snapshot before assignment. A provider failure before an action leaves
+the prior snapshot and physical state unchanged. The snapshot observed for
+$a_t$ is also the source of all five costs charged by transition $t$.
+
+VecEnv and TorchRL append the snapshot to the existing flat observation in
+fixed row-major order:
+
+1. demand mean;
+2. demand standard deviation;
+3. lead-time mean;
+4. lead-time standard deviation;
+5. holding;
+6. lost-sales penalty;
+7. fixed order;
+8. variable order; and
+9. shipping.
+
+Shared costs are expanded across batch rows only while constructing the
+observation. Terminal diagnostics retain the just-charged snapshot; an
+autoreset observation receives a newly resolved step-zero snapshot.
+
+### Dynamic reorder calculation
+
+The maintained heuristic config is exactly:
+
+```yaml
+kind: dynamic_ss_policy
+```
+
+`build_policy(config, graph)` constructs `DynamicSSPolicy` from graph topology
+only. Maintained experiments provide explicit initial inventory; unspecified
+non-supplier node/SKU entries start at zero.
+
+For each node/SKU, the primary inbound edge is the eligible edge with lowest
+priority rank, breaking ties by edge tensor index. Only primary lines with
+reachable downstream retailer demand are active. Along that primary-supply
+tree, means add and variances add under the POC assumption that retailer demand
+streams are independent. The effective penalty is the maximum current
+lost-sales penalty among reachable downstream retailer/SKU streams.
+
+For an active line with rolled demand moments $(\mu_d,\sigma_d)$, primary-edge
+lead-time moments $(\mu_l,\sigma_l)$, fixed cost $K$, destination holding cost
+$h$, and effective penalty $p$:
+
+$$
+q_0 = \sqrt{\frac{2K\mu_d}{h}},
+\qquad
+\alpha_{\mathrm{raw}} =
+\frac{p\mu_d}{p\mu_d+hq_0},
+$$
+
+$$
+\alpha =
+\operatorname{clamp}\!\left(
+  \alpha_{\mathrm{raw}},
+  \operatorname{tiny}_{32},
+  1-\epsilon_{32}
+\right),
+\qquad Q=\lceil q_0\rceil,
+$$
+
+$$
+\mu_{\mathrm{LD}}=\mu_d\mu_l,
+\qquad
+\sigma^2_{\mathrm{LD}}=
+\mu_l\sigma_d^2+\mu_d^2\sigma_l^2,
+$$
+
+$$
+s=\left\lceil
+\mu_{\mathrm{LD}}+\Phi^{-1}(\alpha)\sqrt{\sigma^2_{\mathrm{LD}}}
+\right\rceil,
+\qquad S=s+Q.
+$$
+
+Inventory position is on-hand plus every inbound pipeline bucket. The policy
+requests $\max(S-\mathrm{IP},0)$ when $\mathrm{IP}\leq s$, and zero otherwise.
+Only the primary action slot is populated; simulator feasibility and rationing
+remain authoritative. For $\mu_d=0$, the contract requires
+$\sigma_d=Q=s=S=0$ and no request. Positive-demand active rows require strictly
+positive $K$, $h$, and $p$. Variable-order and shipping costs are observed and
+charged but do not change this EOQ calculation.
+
+### Repository-local treatment worker
+
+Worker contract version 2 accepts a driver result with exactly
+`policy_input_provider`, `action_metric_mask`, and strict-JSON `metadata`. The
+provider may be `None`; the worker rejects a driver-supplied policy and builds
+the config-selected policy itself. Validate-only output and completed manifests
+record the canonical driver reference, exact parameters, provider activation,
+mask activation, and metadata.
+
+Every rollout uses the named `demand` and `actual_lead_time` random streams
+unconditionally. Matched treatments therefore require identical episode and
+named-stream provenance. Forecast and cost trajectories are not persisted.
+
+This is a CPU-complete proof of concept. Horizon forecasts, covariance,
+per-environment costs, asynchronous batch clocks, provider registries, provider
+or schedule serialization, driver hashing, remote serving, retries,
+distributed orchestration, and GPU performance claims are deferred.

@@ -41,10 +41,19 @@ def worker() -> Any:
     return _load_worker()
 
 
+@pytest.fixture(autouse=True)
+def configured_policy(worker: Any, monkeypatch: pytest.MonkeyPatch) -> Mock:
+    """Keep worker unit tests focused on orchestration around policy construction."""
+    policy = Mock()
+    monkeypatch.setattr(worker, "build_policy", Mock(return_value=policy))
+    return policy
+
+
 @pytest.fixture
 def components() -> SimpleNamespace:
     experiment = SimpleNamespace(
         metadata=SimpleNamespace(name="tiny", seed=11),
+        policy=object(),
         simulator=SimpleNamespace(episode_horizon=5),
         evaluation=SimpleNamespace(
             measurement_steps=3,
@@ -62,8 +71,7 @@ def components() -> SimpleNamespace:
 
 def _valid_result() -> dict[str, Any]:
     return {
-        "policy": lambda state: state,
-        "lead_time_forecaster": None,
+        "policy_input_provider": None,
         "action_metric_mask": torch.tensor([True, False, True]),
         "metadata": {"family": "test"},
     }
@@ -191,11 +199,11 @@ def test_experiment_treatment_worker_rejects_missing_and_noncallable_driver(
     ("mutate", "message"),
     [
         (lambda result: result.pop("metadata"), "exactly"),
-        (lambda result: result.update({"extra": True}), "exactly"),
-        (lambda result: result.update({"policy": 1}), "policy"),
+        (lambda result: result.pop("policy_input_provider"), "exactly"),
+        (lambda result: result.update({"policy": Mock()}), "exactly"),
         (
-            lambda result: result.update({"lead_time_forecaster": object()}),
-            "lead_time_forecaster",
+            lambda result: result.update({"policy_input_provider": object()}),
+            "policy_input_provider",
         ),
         (lambda result: result.update({"action_metric_mask": [True]}), "torch.Tensor"),
         (
@@ -247,11 +255,9 @@ def test_experiment_treatment_worker_validate_only_has_no_worker_writes_or_evalu
     experiment_path = tmp_path / "experiment.yaml"
     driver_path = tmp_path / "driver.py"
     parameters = {"factor": 0.25}
-    policy = Mock()
     factory = Mock(
         return_value={
-            "policy": policy,
-            "lead_time_forecaster": None,
+            "policy_input_provider": None,
             "action_metric_mask": None,
             "metadata": {"resolved": 0.25},
         }
@@ -314,10 +320,10 @@ def test_experiment_treatment_worker_validate_only_has_no_worker_writes_or_evalu
             "parameters": parameters,
             "runtime": {
                 "action_metric_mask_active": False,
-                "lead_time_forecaster_active": False,
+                "policy_input_provider_active": False,
             },
         },
-        "worker_contract_version": 1,
+        "worker_contract_version": 2,
     }
     assert output.out == json.dumps(payload, separators=(",", ":"), sort_keys=True) + "\n"
     load_experiment.assert_called_once_with(experiment_path.resolve())
@@ -343,8 +349,7 @@ def test_experiment_treatment_worker_validate_only_disables_bytecode_writes(
     driver_path.write_text(
         "def build(components, parameters):\n"
         "    return {\n"
-        "        'policy': lambda state: state,\n"
-        "        'lead_time_forecaster': None,\n"
+        "        'policy_input_provider': None,\n"
         "        'action_metric_mask': None,\n"
         "        'metadata': parameters,\n"
         "    }\n"
@@ -427,8 +432,7 @@ def test_experiment_treatment_worker_driver_mutation_does_not_change_validation_
         received_parameters.append(parameters)
         parameters["nested"]["factor"] = 99
         return {
-            "policy": Mock(),
-            "lead_time_forecaster": None,
+            "policy_input_provider": None,
             "action_metric_mask": None,
             "metadata": {},
         }
@@ -574,14 +578,12 @@ def test_experiment_treatment_worker_atomically_claims_output_root(
 ) -> None:
     output_dir = tmp_path / "shared-output"
     barrier = threading.Barrier(2)
-    policy = Mock()
 
     def factory(components: Any, parameters: dict[str, Any]) -> dict[str, Any]:
         del components, parameters
         barrier.wait()
         return {
-            "policy": policy,
-            "lead_time_forecaster": None,
+            "policy_input_provider": None,
             "action_metric_mask": None,
             "metadata": {},
         }
@@ -687,6 +689,7 @@ def test_experiment_treatment_worker_rejects_dangling_output_symlink_before_eval
 
 def test_experiment_treatment_worker_execution_forwards_runtime_objects(
     worker: Any,
+    configured_policy: Mock,
     components: SimpleNamespace,
     monkeypatch: pytest.MonkeyPatch,
     tmp_path: Path,
@@ -697,15 +700,13 @@ def test_experiment_treatment_worker_execution_forwards_runtime_objects(
     base_dir = tmp_path / "config-root"
     output_dir = tmp_path / "output"
     run_dir = output_dir / "tiny" / "20260723_120000"
-    policy = Mock()
-    forecaster = SimpleNamespace(forecast=Mock())
+    provider = SimpleNamespace(resolve=Mock())
     action_mask = torch.tensor([True, False, True])
     parameters = {"factor": 0.5}
     metadata = {"resolved": 0.5}
     factory = Mock(
         return_value={
-            "policy": policy,
-            "lead_time_forecaster": forecaster,
+            "policy_input_provider": provider,
             "action_metric_mask": action_mask,
             "metadata": metadata,
         }
@@ -757,7 +758,7 @@ def test_experiment_treatment_worker_execution_forwards_runtime_objects(
         "run_dir": str(run_dir.resolve()),
         "status": "completed",
         "treatment_id": "candidate",
-        "worker_contract_version": 1,
+        "worker_contract_version": 2,
     }
     assert output.out == json.dumps(payload, separators=(",", ":"), sort_keys=True) + "\n"
     load_experiment.assert_called_once_with(
@@ -765,12 +766,16 @@ def test_experiment_treatment_worker_execution_forwards_runtime_objects(
         base_dir=base_dir.resolve(),
     )
     factory.assert_called_once_with(components, parameters)
+    worker.build_policy.assert_called_once_with(
+        components.experiment.policy,
+        components.graph,
+    )
     build_manifest.assert_called_once_with(
         components.experiment,
         run_type="evaluate",
         device="cpu",
         extra={
-            "worker_contract_version": 1,
+            "worker_contract_version": 2,
             "treatment": {
                 "id": "candidate",
                 "driver": f"{driver_path.resolve()}:build",
@@ -778,17 +783,17 @@ def test_experiment_treatment_worker_execution_forwards_runtime_objects(
                 "metadata": metadata,
                 "runtime": {
                     "action_metric_mask_active": True,
-                    "lead_time_forecaster_active": True,
+                    "policy_input_provider_active": True,
                 },
             },
         },
     )
     evaluator.assert_called_once_with(
         components.experiment,
-        policy,
+        configured_policy,
         graph=components.graph,
         device="cpu",
-        lead_time_forecaster=forecaster,
+        policy_input_provider=provider,
         action_metric_mask=action_mask,
     )
     manifest.finalize.assert_called_once_with(1.25)
@@ -816,8 +821,7 @@ def test_experiment_treatment_worker_driver_mutation_does_not_change_manifest_pa
         assert parameters == {"nested": {"factor": 0.25}}
         parameters["nested"]["factor"] = 99
         return {
-            "policy": Mock(),
-            "lead_time_forecaster": None,
+            "policy_input_provider": None,
             "action_metric_mask": None,
             "metadata": {},
         }
@@ -894,7 +898,7 @@ def test_experiment_treatment_worker_redirects_runtime_diagnostics_to_stderr(
     payload = {
         "mode": "validate-only",
         "status": "validated",
-        "worker_contract_version": 1,
+        "worker_contract_version": 2,
     }
 
     def noisy_run(args: argparse.Namespace) -> dict[str, Any]:
@@ -945,8 +949,7 @@ def test_experiment_treatment_worker_redirects_native_and_child_stdout_to_stderr
         "        check=True,\n"
         "    )\n"
         "    return {\n"
-        "        'policy': lambda state: state,\n"
-        "        'lead_time_forecaster': None,\n"
+        "        'policy_input_provider': None,\n"
         "        'action_metric_mask': None,\n"
         "        'metadata': parameters,\n"
         "    }\n"
@@ -997,8 +1000,7 @@ def test_experiment_treatment_worker_flushes_buffered_native_stdout_to_stderr(
         "ctypes.CDLL(None).printf(b'buffered native diagnostic')\n"
         "def build(components, parameters):\n"
         "    return {\n"
-        "        'policy': lambda state: state,\n"
-        "        'lead_time_forecaster': None,\n"
+        "        'policy_input_provider': None,\n"
         "        'action_metric_mask': None,\n"
         "        'metadata': parameters,\n"
         "    }\n"
@@ -1048,10 +1050,10 @@ def test_experiment_treatment_worker_flushes_buffered_native_stdout_to_stderr(
                 "parameters": {},
                 "runtime": {
                     "action_metric_mask_active": False,
-                    "lead_time_forecaster_active": False,
+                    "policy_input_provider_active": False,
                 },
             },
-            "worker_contract_version": 1,
+            "worker_contract_version": 2,
         },
         separators=(",", ":"),
         sort_keys=True,

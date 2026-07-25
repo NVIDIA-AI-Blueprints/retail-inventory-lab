@@ -32,12 +32,12 @@ from inventory_lab.evaluation import (  # noqa: E402
     run_monte_carlo_evaluation,
     save_results,
 )
+from inventory_lab.policies import build_policy  # noqa: E402
 
-WORKER_CONTRACT_VERSION = 1
+WORKER_CONTRACT_VERSION = 2
 _DRIVER_RESULT_KEYS = frozenset(
     {
-        "policy",
-        "lead_time_forecaster",
+        "policy_input_provider",
         "action_metric_mask",
         "metadata",
     }
@@ -146,7 +146,7 @@ def validate_driver_result(
     result: Any,
     components: ExperimentComponents,
 ) -> dict[str, Any]:
-    """Validate the driver's exact version-1 result mapping."""
+    """Validate the driver's exact version-2 result mapping."""
     if not isinstance(result, Mapping):
         raise ValueError("driver factory result must be a mapping")
 
@@ -159,14 +159,10 @@ def validate_driver_result(
             f"{sorted(_DRIVER_RESULT_KEYS)!r}; missing={missing!r}, extra={extra!r}"
         )
 
-    policy = result["policy"]
-    if not callable(policy):
-        raise ValueError("driver result 'policy' must be callable")
-
-    forecaster = result["lead_time_forecaster"]
-    if forecaster is not None and not callable(getattr(forecaster, "forecast", None)):
+    provider = result["policy_input_provider"]
+    if provider is not None and not callable(getattr(provider, "resolve", None)):
         raise ValueError(
-            "driver result 'lead_time_forecaster' must be None or expose a callable forecast"
+            "driver result 'policy_input_provider' must be None or expose a callable resolve"
         )
 
     action_metric_mask = result["action_metric_mask"]
@@ -190,8 +186,7 @@ def validate_driver_result(
 
     metadata = _strict_json_mapping(result["metadata"], label="driver result 'metadata'")
     return {
-        "policy": policy,
-        "lead_time_forecaster": forecaster,
+        "policy_input_provider": provider,
         "action_metric_mask": action_metric_mask,
         "metadata": metadata,
     }
@@ -200,7 +195,7 @@ def validate_driver_result(
 def _runtime_presence(treatment: Mapping[str, Any]) -> dict[str, bool]:
     return {
         "action_metric_mask_active": treatment["action_metric_mask"] is not None,
-        "lead_time_forecaster_active": treatment["lead_time_forecaster"] is not None,
+        "policy_input_provider_active": treatment["policy_input_provider"] is not None,
     }
 
 
@@ -357,6 +352,7 @@ def _run(args: argparse.Namespace) -> dict[str, Any]:
     factory, driver_reference = load_driver_factory(args.driver)
     driver_result = factory(components, args.parameters_json)
     treatment = validate_driver_result(driver_result, components)
+    policy = build_policy(components.experiment.policy, components.graph)
 
     if args.validate_only:
         return _validation_payload(
@@ -389,10 +385,10 @@ def _run(args: argparse.Namespace) -> dict[str, Any]:
     )
     result = run_monte_carlo_evaluation(
         components.experiment,
-        treatment["policy"],
+        policy,
         graph=components.graph,
         device=components.device,
-        lead_time_forecaster=treatment["lead_time_forecaster"],
+        policy_input_provider=treatment["policy_input_provider"],
         action_metric_mask=treatment["action_metric_mask"],
     )
     manifest.finalize(result.wall_clock_seconds)

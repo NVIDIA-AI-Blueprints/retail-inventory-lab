@@ -214,12 +214,67 @@
     {
       "checkpoint_commit": null,
       "heading": "Phase 3 - Integrate agent orchestration and the CPU demo",
-      "implementation": null,
-      "phase_base": null,
-      "review_cycles": [],
-      "status": "pending",
-      "validation": [],
-      "write_surface_exceptions": []
+      "implementation": {
+        "completion": "COMPLETE",
+        "result": "Upgraded the treatment worker and workflow to contract v2; made configured policy construction worker-owned; added a default-preserving scheduled snapshot driver, real matched CPU subprocess evidence, installed-boundary coverage, and reconciled documentation."
+      },
+      "phase_base": "ac2c18828968c12821db2633cb84458997935fcc",
+      "review_cycles": [
+        {
+          "cycle": 0,
+          "findings": [
+            "R001: workflow UI metadata and dedicated contract test retained version-1 semantics"
+          ],
+          "verdict": "FINDINGS"
+        },
+        {
+          "cycle": 1,
+          "repair": "Migrated UI metadata and dedicated workflow contract test to version 2",
+          "verdict": "CLEAR"
+        }
+      ],
+      "status": "complete",
+      "validation": [
+        {
+          "command": "PYTHONDONTWRITEBYTECODE=1 uv run --directory agent python -m pytest -q -k experiment_treatment_worker -p no:cacheprovider",
+          "exit_code": 0,
+          "result": "46 passed, 242 deselected in 6.44s after repair cycle 1"
+        },
+        {
+          "command": "PYTHONDONTWRITEBYTECODE=1 uv run --directory inventory-lab python -m pytest tests/regression/test_agent_treatment_worker.py tests/regression/test_installed_agent_orchestration.py -q -p no:cacheprovider",
+          "exit_code": 0,
+          "result": "2 passed in 13.43s after repair cycle 1"
+        },
+        {
+          "command": "PYTHONDONTWRITEBYTECODE=1 uv run --directory agent python -m ruff check src tests",
+          "exit_code": 0,
+          "result": "All checks passed after repair cycle 1"
+        },
+        {
+          "command": "PYTHONDONTWRITEBYTECODE=1 uv run --directory agent python -m mypy src",
+          "exit_code": 0,
+          "result": "No issues found in 51 source files after repair cycle 1"
+        },
+        {
+          "command": "PYTHONDONTWRITEBYTECODE=1 uv run --directory inventory-lab python -m ruff check examples/ss/dynamic_policy_inputs_driver.py tests/regression/test_agent_treatment_worker.py tests/regression/test_installed_agent_orchestration.py",
+          "exit_code": 0,
+          "result": "All checks passed after repair cycle 1"
+        },
+        {
+          "command": "PYTHONDONTWRITEBYTECODE=1 uv run --directory inventory-lab python scripts/run_mypy.py",
+          "exit_code": 0,
+          "result": "No issues found in 53 package source files and 1 example source file after repair cycle 1"
+        },
+        {
+          "command": "git diff --check -- agent inventory-lab README.md docs plans/dynamic-ss-plan.md",
+          "exit_code": 0,
+          "result": "No whitespace errors after repair cycle 1"
+        }
+      ],
+      "write_surface_exceptions": [
+        "agent/src/skills/experiment-workflow/agents/openai.yaml — migrate workflow UI metadata to v2",
+        "agent/tests/test_experiment_workflow_skill.py — migrate dedicated workflow contract regression to v2"
+      ]
     }
   ],
   "plan": "plans/dynamic-ss-plan.md",

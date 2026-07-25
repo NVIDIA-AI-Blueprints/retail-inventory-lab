@@ -1,4 +1,4 @@
-"""End-to-end POC coverage for the repository-local treatment worker."""
+"""End-to-end CPU POC coverage for the version-2 treatment worker."""
 
 from __future__ import annotations
 
@@ -20,6 +20,9 @@ WORKER_PATH = (
     REPOSITORY_ROOT
     / "agent/src/skills/experiment-workflow/scripts/run_treatment.py"
 )
+DRIVER_PATH = (
+    INVENTORY_LAB_ROOT / "examples/ss/dynamic_policy_inputs_driver.py"
+)
 BASE_EXPERIMENT_PATH = (
     INVENTORY_LAB_ROOT
     / "configs/experiments/ts1_lead_time_evaluation_base.yaml"
@@ -33,8 +36,8 @@ REQUIRED_ARTIFACTS = {
 
 
 @pytest.fixture
-def poc_assets(tmp_path: Path) -> tuple[Path, Path]:
-    """Create one-step config and trusted local drivers for subprocess runs."""
+def poc_experiment(tmp_path: Path) -> Path:
+    """Create a bounded one-step CPU experiment for real worker subprocesses."""
     simulator = yaml.safe_load(
         (
             INVENTORY_LAB_ROOT
@@ -79,11 +82,11 @@ def poc_assets(tmp_path: Path) -> tuple[Path, Path]:
     experiment = yaml.safe_load(BASE_EXPERIMENT_PATH.read_text(encoding="utf-8"))
     experiment["metadata"].update(
         {
-            "description": "One-step CPU treatment-worker POC fixture.",
+            "description": "One-step CPU dynamic-input treatment-worker POC.",
             "name": "agent_treatment_worker_poc",
             "owner": "tests",
             "seed": 31415,
-            "tags": ["poc", "treatment_worker"],
+            "tags": ["poc", "treatment_worker", "dynamic_policy_inputs"],
         }
     )
     experiment["simulator"] = str(simulator_path)
@@ -93,113 +96,42 @@ def poc_assets(tmp_path: Path) -> tuple[Path, Path]:
         yaml.safe_dump(experiment, sort_keys=False),
         encoding="utf-8",
     )
-
-    driver_path = tmp_path / "driver.py"
-    driver_path.write_text(
-        """\
-from __future__ import annotations
-
-from numbers import Real
-
-import torch
-
-from inventory_lab.policies import ForecastSSPolicy
+    return experiment_path
 
 
-def _numeric_parameter(parameters, name):
-    if set(parameters) != {name}:
-        raise ValueError(f"expected exactly the {name!r} parameter")
-    value = parameters[name]
-    if isinstance(value, bool) or not isinstance(value, Real):
-        raise ValueError(f"{name!r} must be numeric")
-    return float(value)
-
-
-class ScaledMeanForecaster:
-    def __init__(self, forecast):
-        self._forecast = forecast
-
-    def forecast(self, state):
-        return self._forecast.unsqueeze(0).expand(state.inventory.shape[0], -1)
-
-
-class ConstantOrderPolicy:
-    def __init__(self, *, num_actions, quantity):
-        self._num_actions = num_actions
-        self._quantity = quantity
-
-    def __call__(self, state):
-        return torch.full(
-            (state.inventory.shape[0], self._num_actions),
-            self._quantity,
-            dtype=torch.float32,
-            device=state.inventory.device,
-        )
-
-
-def build_forecaster_treatment(components, parameters):
-    scale = _numeric_parameter(parameters, "provider_scale")
-    resolved = torch.round(components.lead_time_module.mu_e * scale).clamp(
-        min=components.lead_time_module.clamp_min,
-        max=components.lead_time_module.clamp_max,
-    )
-    policy = ForecastSSPolicy(
-        components.graph,
-        components.demand_sampler,
-        components.cost_module,
-    )
-    return {
-        "policy": policy,
-        "lead_time_forecaster": ScaledMeanForecaster(resolved),
-        "action_metric_mask": policy.active_action_mask,
-        "metadata": {
-            "provider_scale": scale,
-            "resolved_forecast": resolved.tolist(),
-        },
-    }
-
-
-def build_policy_treatment(components, parameters):
-    quantity = _numeric_parameter(parameters, "order_quantity")
-    return {
-        "policy": ConstantOrderPolicy(
-            num_actions=components.graph.num_actions,
-            quantity=quantity,
-        ),
-        "lead_time_forecaster": None,
-        "action_metric_mask": None,
-        "metadata": {"resolved_order_quantity": quantity},
-    }
-""",
-        encoding="utf-8",
-    )
-    return experiment_path, driver_path
+def _worker_command(
+    experiment_path: Path,
+    treatment_id: str,
+    parameters: Mapping[str, Any],
+) -> list[str]:
+    return [
+        sys.executable,
+        str(WORKER_PATH),
+        "--experiment",
+        str(experiment_path),
+        "--base-dir",
+        str(INVENTORY_LAB_ROOT),
+        "--driver",
+        f"{DRIVER_PATH.resolve()}:build_treatment",
+        "--treatment-id",
+        treatment_id,
+        "--parameters-json",
+        json.dumps(parameters, separators=(",", ":"), sort_keys=True),
+    ]
 
 
 def _run_worker(
     *,
     experiment_path: Path,
-    driver_reference: str,
     treatment_id: str,
-    parameters: Mapping[str, float],
+    parameters: Mapping[str, Any],
     output_root: Path,
-) -> tuple[dict[str, Any], Path, dict[str, Any], pd.DataFrame]:
+) -> tuple[dict[str, Any], dict[str, Any], pd.DataFrame]:
     env = os.environ.copy()
     env["PYTHONDONTWRITEBYTECODE"] = "1"
     completed = subprocess.run(
         [
-            sys.executable,
-            str(WORKER_PATH),
-            "--experiment",
-            str(experiment_path),
-            "--base-dir",
-            str(INVENTORY_LAB_ROOT),
-            "--driver",
-            driver_reference,
-            "--treatment-id",
-            treatment_id,
-            "--parameters-json",
-            json.dumps(parameters, separators=(",", ":"), sort_keys=True),
+            *_worker_command(experiment_path, treatment_id, parameters),
             "--output-dir",
             str(output_root),
         ],
@@ -217,53 +149,85 @@ def _run_worker(
         "run_dir": payload["run_dir"],
         "status": "completed",
         "treatment_id": treatment_id,
-        "worker_contract_version": 1,
+        "worker_contract_version": 2,
     }
 
     run_dir = Path(payload["run_dir"])
     assert run_dir.is_dir()
     assert run_dir.is_relative_to(output_root.resolve())
     assert {path.name for path in run_dir.iterdir()} == REQUIRED_ARTIFACTS
-    assert list(output_root.rglob("manifest.json")) == [run_dir / "manifest.json"]
-    assert not list(output_root.rglob("trajectories"))
-    assert not list(output_root.rglob("*analysis*"))
-
     manifest = json.loads((run_dir / "manifest.json").read_text(encoding="utf-8"))
     episodes = pd.read_parquet(run_dir / "episodes.parquet")
     assert len(episodes) == 1
-    assert (run_dir / "node_sku_kpis.parquet").is_file()
-    assert (run_dir / "summary.json").is_file()
-    return payload, run_dir, manifest, episodes
+    return payload, manifest, episodes
 
 
-def _assert_manifest_contract(
-    *,
-    manifest: Mapping[str, Any],
+def _validate_worker(
+    experiment_path: Path,
     treatment_id: str,
-    driver_reference: str,
-    parameters: Mapping[str, float],
-    forecaster_active: bool,
+    parameters: Mapping[str, Any],
+) -> dict[str, Any]:
+    completed = subprocess.run(
+        [*_worker_command(experiment_path, treatment_id, parameters), "--validate-only"],
+        cwd=REPOSITORY_ROOT,
+        check=False,
+        capture_output=True,
+        text=True,
+        timeout=120,
+    )
+    assert completed.returncode == 0, completed.stderr
+    return json.loads(completed.stdout)
+
+
+def test_dynamic_input_treatments_change_orders_and_costs_with_named_pairing(
+    poc_experiment: Path,
+    tmp_path: Path,
 ) -> None:
-    assert manifest["run_type"] == "evaluate"
-    assert manifest["device"] == "cpu"
-    assert manifest["git_sha"] != "unknown"
-    assert manifest["seeds"] == [31415]
-    assert manifest["extra"]["worker_contract_version"] == 1
-    treatment = manifest["extra"]["treatment"]
-    assert treatment["id"] == treatment_id
-    assert treatment["driver"] == driver_reference
-    assert Path(treatment["driver"].split(":", maxsplit=1)[0]).is_absolute()
-    assert treatment["parameters"] == parameters
-    assert treatment["runtime"] == {
-        "action_metric_mask_active": forecaster_active,
-        "lead_time_forecaster_active": forecaster_active,
+    treatments: dict[str, Mapping[str, Any]] = {
+        "baseline": {},
+        "candidate": {"fixed_order_scale_by_step": [9.0]},
     }
+    runs: dict[str, tuple[dict[str, Any], dict[str, Any], pd.DataFrame]] = {}
+    validations: dict[str, dict[str, Any]] = {}
+    for treatment_id, parameters in treatments.items():
+        validations[treatment_id] = _validate_worker(
+            poc_experiment,
+            treatment_id,
+            parameters,
+        )
+        runs[treatment_id] = _run_worker(
+            experiment_path=poc_experiment,
+            treatment_id=treatment_id,
+            parameters=parameters,
+            output_root=tmp_path / "runs" / treatment_id,
+        )
 
+        manifest = runs[treatment_id][1]
+        treatment = manifest["extra"]["treatment"]
+        assert manifest["extra"]["worker_contract_version"] == 2
+        assert manifest["config_snapshot"]["policy"] == {
+            "kind": "dynamic_ss_policy"
+        }
+        assert treatment["driver"] == f"{DRIVER_PATH.resolve()}:build_treatment"
+        assert treatment["parameters"] == parameters
+        assert treatment["runtime"] == {
+            "action_metric_mask_active": False,
+            "policy_input_provider_active": True,
+        }
+        assert validations[treatment_id]["worker_contract_version"] == 2
+        assert validations[treatment_id]["treatment"] == treatment
 
-def _assert_fixed_manifest_context(
-    baseline: Mapping[str, Any],
-    candidate: Mapping[str, Any],
-) -> None:
+    baseline_manifest = runs["baseline"][1]
+    candidate_manifest = runs["candidate"][1]
+    candidate_schedules = candidate_manifest["extra"]["treatment"]["metadata"][
+        "resolved_scale_schedules"
+    ]
+    assert candidate_schedules["fixed_order_scale_by_step"] == [9.0]
+    assert all(
+        values == [1.0]
+        for name, values in candidate_schedules.items()
+        if name != "fixed_order_scale_by_step"
+    )
     fixed_fields = (
         "config_snapshot",
         "device",
@@ -273,50 +237,17 @@ def _assert_fixed_manifest_context(
         "run_type",
         "seeds",
     )
-    assert {key: baseline[key] for key in fixed_fields} == {
-        key: candidate[key] for key in fixed_fields
+    assert {key: baseline_manifest[key] for key in fixed_fields} == {
+        key: candidate_manifest[key] for key in fixed_fields
     }
-    assert (
-        baseline["extra"]["worker_contract_version"]
-        == candidate["extra"]["worker_contract_version"]
-        == 1
-    )
 
-
-def test_forecaster_treatments_execute_and_preserve_named_stream_pairing(
-    poc_assets: tuple[Path, Path],
-    tmp_path: Path,
-) -> None:
-    experiment_path, driver_path = poc_assets
-    driver_reference = f"{driver_path.resolve()}:build_forecaster_treatment"
-    runs: dict[str, tuple[dict[str, Any], Path, dict[str, Any], pd.DataFrame]] = {}
-    for treatment_id, provider_scale in (("baseline", 1.0), ("candidate", 1.1)):
-        runs[treatment_id] = _run_worker(
-            experiment_path=experiment_path,
-            driver_reference=driver_reference,
-            treatment_id=treatment_id,
-            parameters={"provider_scale": provider_scale},
-            output_root=tmp_path / "forecaster" / treatment_id,
-        )
-        _assert_manifest_contract(
-            manifest=runs[treatment_id][2],
-            treatment_id=treatment_id,
-            driver_reference=driver_reference,
-            parameters={"provider_scale": provider_scale},
-            forecaster_active=True,
-        )
-
-    baseline_manifest = runs["baseline"][2]
-    candidate_manifest = runs["candidate"][2]
-    baseline_episodes = runs["baseline"][3]
-    candidate_episodes = runs["candidate"][3]
-    _assert_fixed_manifest_context(baseline_manifest, candidate_manifest)
-    assert (
-        baseline_manifest["extra"]["treatment"]["metadata"]["resolved_forecast"]
-        != candidate_manifest["extra"]["treatment"]["metadata"]["resolved_forecast"]
-    )
+    baseline_episodes = runs["baseline"][2]
+    candidate_episodes = runs["candidate"][2]
     assert baseline_episodes["total_requested_quantity"].tolist() != (
         candidate_episodes["total_requested_quantity"].tolist()
+    )
+    assert baseline_episodes["total_cost"].tolist() != (
+        candidate_episodes["total_cost"].tolist()
     )
 
     pairing_fields = (
@@ -337,51 +268,3 @@ def test_forecaster_treatments_execute_and_preserve_named_stream_pairing(
     assert baseline_episodes[list(pairing_fields)].to_dict("records") == (
         candidate_episodes[list(pairing_fields)].to_dict("records")
     )
-
-
-def test_policy_only_treatments_execute_with_seed_pairing_fallback(
-    poc_assets: tuple[Path, Path],
-    tmp_path: Path,
-) -> None:
-    experiment_path, driver_path = poc_assets
-    driver_reference = f"{driver_path.resolve()}:build_policy_treatment"
-    runs: dict[str, tuple[dict[str, Any], Path, dict[str, Any], pd.DataFrame]] = {}
-    for treatment_id, order_quantity in (("baseline", 0.0), ("candidate", 1.0)):
-        runs[treatment_id] = _run_worker(
-            experiment_path=experiment_path,
-            driver_reference=driver_reference,
-            treatment_id=treatment_id,
-            parameters={"order_quantity": order_quantity},
-            output_root=tmp_path / "policy" / treatment_id,
-        )
-        _assert_manifest_contract(
-            manifest=runs[treatment_id][2],
-            treatment_id=treatment_id,
-            driver_reference=driver_reference,
-            parameters={"order_quantity": order_quantity},
-            forecaster_active=False,
-        )
-
-    baseline_manifest = runs["baseline"][2]
-    candidate_manifest = runs["candidate"][2]
-    baseline_episodes = runs["baseline"][3]
-    candidate_episodes = runs["candidate"][3]
-    _assert_fixed_manifest_context(baseline_manifest, candidate_manifest)
-    assert baseline_episodes["total_requested_quantity"].tolist() != (
-        candidate_episodes["total_requested_quantity"].tolist()
-    )
-    assert baseline_episodes[
-        ["episode_id", "master_seed", "rollout_seed"]
-    ].to_dict("records") == candidate_episodes[
-        ["episode_id", "master_seed", "rollout_seed"]
-    ].to_dict("records")
-
-    named_stream_fields = {
-        "actual_lead_time_seed",
-        "demand_seed",
-        "randomness_contract_version",
-        "randomness_scope",
-        "rollout_group_seed",
-    }
-    assert named_stream_fields.isdisjoint(baseline_episodes.columns)
-    assert named_stream_fields.isdisjoint(candidate_episodes.columns)

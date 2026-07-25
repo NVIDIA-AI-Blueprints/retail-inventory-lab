@@ -3,7 +3,7 @@
 ## Execution State
 
 **Current Phase:** Phase 3 - Integrate agent orchestration and the CPU demo
-**Status:** pending
+**Status:** complete
 **Next Phase:** none
 **Final Review:** pending
 **Approval Gate:** Explicit invocation of $implement-plan with this plan path
@@ -570,7 +570,7 @@ git diff --check -- inventory-lab/src/envs inventory-lab/src/training inventory-
 **Goal:** The repository-local treatment worker executes a configured dynamic
 policy with one custom snapshot provider and produces reproducible CPU evidence.
 
-**Status:** pending
+**Status:** complete
 
 **Depends on:** Phase 2 - Expose policy inputs through VecEnv and TorchRL
 

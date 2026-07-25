@@ -1,4 +1,4 @@
-"""Installed-wheel smoke for the public forecast-aware orchestration boundary."""
+"""Installed-wheel smoke for the public atomic policy-input boundary."""
 
 from __future__ import annotations
 
@@ -85,7 +85,9 @@ def _copy_external_assets(destination: Path) -> Path:
 
 
 @pytest.mark.smoke
-def test_installed_wheel_supports_external_forecast_orchestration(tmp_path: Path) -> None:
+def test_installed_wheel_supports_external_policy_input_orchestration(
+    tmp_path: Path,
+) -> None:
     snapshot = tmp_path / "package-snapshot"
     snapshot.mkdir()
     _copy_package_snapshot(snapshot)
@@ -164,8 +166,6 @@ def test_installed_wheel_supports_external_forecast_orchestration(tmp_path: Path
             ]
 
             import torch
-            from torch import Tensor
-
             import inventory_lab
             from inventory_lab.config import load_experiment
             from inventory_lab.envs import (
@@ -182,18 +182,51 @@ def test_installed_wheel_supports_external_forecast_orchestration(tmp_path: Path
                 NODE_TYPE_SUPPLIER,
                 NODE_TYPE_WAREHOUSE,
             )
-            from inventory_lab.policies import ForecastSSPolicy
-            from inventory_lab.sim import LeadTimeForecaster, SimState
+            from inventory_lab.policies import DynamicSSPolicy, build_policy
+            from inventory_lab.sim import (
+                CostParameters,
+                ForecastMoments,
+                PolicyInputProvider,
+                PolicyInputs,
+                SimState,
+            )
 
 
-            class ResolvedMeanForecaster:
-                def __init__(self, mean: Tensor) -> None:
-                    self._mean = mean
+            class ScaledFixedOrderProvider:
+                def __init__(self, components: ExperimentComponents) -> None:
+                    self._components = components
 
-                def forecast(self, state: SimState) -> Tensor:
-                    return self._mean.unsqueeze(0).expand(
-                        state.inventory.shape[0], -1
-                    ).clone()
+                def resolve(self, state: SimState) -> PolicyInputs:
+                    components = self._components
+                    batch_size = state.inventory.shape[0]
+                    demand = components.demand_sampler
+                    lead_time = components.lead_time_module
+                    costs = components.cost_module.default_parameters
+                    return PolicyInputs(
+                        demand_forecast=ForecastMoments(
+                            mu=demand.mu.unsqueeze(0).expand(
+                                batch_size, -1, -1
+                            ),
+                            sigma=demand.sigma.unsqueeze(0).expand(
+                                batch_size, -1, -1
+                            ),
+                        ),
+                        lead_time_forecast=ForecastMoments(
+                            mu=lead_time.mu_e.unsqueeze(0).expand(
+                                batch_size, -1
+                            ),
+                            sigma=lead_time.sigma_e.unsqueeze(0).expand(
+                                batch_size, -1
+                            ),
+                        ),
+                        costs=CostParameters(
+                            holding=costs.holding,
+                            lost_sales_penalty=costs.lost_sales_penalty,
+                            fixed_order=costs.fixed_order * 2.0,
+                            variable_order=costs.variable_order,
+                            shipping=costs.shipping,
+                        ),
+                    )
 
 
             environment_root = Path(sys.prefix).resolve()
@@ -235,23 +268,19 @@ def test_installed_wheel_supports_external_forecast_orchestration(tmp_path: Path
             assert int(lead_time.mu_e.max()) <= lead_time.clamp_max
             assert not hasattr(lead_time, "echelon_" + "indices_e")
 
-            policy = ForecastSSPolicy(
-                graph,
-                components.demand_sampler,
-                components.cost_module,
-            )
+            policy = build_policy(components.experiment.policy, graph)
+            assert isinstance(policy, DynamicSSPolicy)
             metric_mask = policy.active_action_mask
             assert metric_mask.dtype == torch.bool
             assert policy.active_action_count > 0
-            forecaster: LeadTimeForecaster = ResolvedMeanForecaster(lead_time.mu_e)
+            provider: PolicyInputProvider = ScaledFixedOrderProvider(components)
             result = run_monte_carlo_evaluation(
                 components.experiment,
                 policy,
-                store_trajectories=True,
                 graph=graph,
                 device=components.device,
                 include_node_sku_records=False,
-                lead_time_forecaster=forecaster,
+                policy_input_provider=provider,
                 action_metric_mask=metric_mask,
             )
             assert isinstance(result, MonteCarloResult)
@@ -260,17 +289,8 @@ def test_installed_wheel_supports_external_forecast_orchestration(tmp_path: Path
             assert result.metadata["action_metric_count"] == len(expected_indices)
             assert result.metadata["action_metric_indices"] == expected_indices
             assert len(result.rollout_results) == 1
-            trajectories = result.rollout_results[0].trajectories
-            assert trajectories is not None
-            assert trajectories["lead_time_forecasts"].shape == (
-                1,
-                1,
-                graph.num_edges,
-            )
-            torch.testing.assert_close(
-                trajectories["lead_time_forecasts"][0, 0],
-                lead_time.mu_e,
-            )
+            assert result.episode_records[0]["demand_seed"] >= 0
+            assert result.episode_records[0]["actual_lead_time_seed"] >= 0
             """
         )
     )

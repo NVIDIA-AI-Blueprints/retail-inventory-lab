@@ -26,9 +26,9 @@ composition are visible enough for an agent to modify.
 
 Folder: `examples/ss/`
 
-The `(s, S)` policy is the easiest path. It is a heuristic policy defined by the
-experiment config and built directly inside the example, so there is no training
-script.
+The dynamic `(s, S)` policy is the easiest path. The experiment selects
+`kind: dynamic_ss_policy`; the example calls `build_policy` and evaluates the
+graph-only policy against the current atomic forecast-and-cost snapshot.
 
 ```bash
 uv run --directory inventory-lab python examples/ss/evaluate.py \
@@ -38,6 +38,13 @@ uv run --directory inventory-lab python examples/ss/evaluate.py \
 
 Use this example when you want to see the Monte Carlo evaluation flow without
 touching neural-network code.
+
+`examples/ss/dynamic_policy_inputs_driver.py` is the maintained copyable driver
+for repository-local worker-v2 treatments. Its zero-based, hold-last scale
+schedules can vary demand moments, lead-time moments, and each shared cost
+tensor over time. Omitted schedule fields reuse configured defaults. The driver
+returns only a `policy_input_provider`, optional action-metric mask, and strict
+JSON metadata; the worker constructs the config-selected policy.
 
 ## 2. Train And Evaluate MLP
 

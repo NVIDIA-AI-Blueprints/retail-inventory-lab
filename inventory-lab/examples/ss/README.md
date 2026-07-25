@@ -1,10 +1,9 @@
-# (s, S) Policy Example
+# Dynamic (s, S) Policy Example
 
-The `(s, S)` policy is a config-defined heuristic, so there is no training
-script in this folder. `policy.py` contains the policy implementation, and
-`evaluate.py` passes that policy explicitly into the Monte Carlo evaluator.
-
-## Evaluate
+`evaluate.py` loads the experiment, constructs the configured
+`DynamicSSPolicy` through `build_policy`, and runs Monte Carlo evaluation. The
+policy recomputes `(s, S)` from the current atomic demand, lead-time, and cost
+snapshot before every action.
 
 ```bash
 uv run python examples/ss/evaluate.py \
@@ -12,21 +11,32 @@ uv run python examples/ss/evaluate.py \
   --output-dir artifacts/ss_eval
 ```
 
-This script loads the experiment YAML, builds the config-defined `(s, S)`
-policy from `policy.py`, and runs it through the existing simulator Monte Carlo
-evaluator. It writes KPI summary artifacts and supports `--trajectories` for
-per-step simulator traces.
+## Scheduled policy-input treatment
 
-## Distributed Evaluate
+`dynamic_policy_inputs_driver.py` is a copyable version-2 worker driver. It
+returns exactly one `policy_input_provider`, one optional action-metric mask,
+and JSON metadata; the worker builds the configured policy.
 
-Monte Carlo evaluation can be sharded across ranks with `torchrun`.
+Each optional `*_scale_by_step` array is zero-based and holds its final value
+after the array ends. Omitted arrays reuse configured defaults. For example,
+this treatment changes only fixed-order costs from step 1 onward:
 
 ```bash
-uv run torchrun --nnodes=2 --node_rank=<0-or-1> --nproc_per_node=8 \
-  --rdzv-backend=c10d --rdzv-endpoint=<head_node_ip>:29500 \
-  examples/ss/evaluate.py \
-  --experiment configs/experiments/ts1_multigpu_fast_experiment.yaml \
-  --output-dir /shared/inventory-lab/ss_eval
+PYTHONDONTWRITEBYTECODE=1 uv run --package inventory-lab python \
+  ../agent/src/skills/experiment-workflow/scripts/run_treatment.py \
+  --experiment configs/experiments/baseline_experiment.yaml \
+  --driver "$PWD/examples/ss/dynamic_policy_inputs_driver.py:build_treatment" \
+  --treatment-id higher-fixed-cost \
+  --parameters-json '{"fixed_order_scale_by_step":[1.0,2.0]}' \
+  --output-dir artifacts/dynamic-input-treatment
 ```
 
-Rank 0 gathers, prints, and saves the final evaluation results.
+The available schedules independently scale demand mean and standard deviation,
+lead-time mean and standard deviation, holding, lost-sales penalty, fixed
+order, variable order, and shipping. This is a trusted-local POC extension
+point, not a serialized production schedule schema.
+
+## Distributed evaluation
+
+The standard config-only evaluation can be sharded with `torchrun`. The
+repository-local treatment worker remains one local process per treatment.
