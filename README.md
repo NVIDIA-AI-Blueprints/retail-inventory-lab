@@ -45,9 +45,12 @@ Project initialization creates a standalone, non-package uv project and
 installs `inventory-lab` directly from this repository's remote Git package.
 Run project Python commands through `uv run`.
 
-Launch your agent.
+Start the Arena services for the project, then launch the manager agent.
 
 ```bash
+# Start the Dashboard, experiment services, judge automation, and MCP server
+inventory-agent arena start
+
 # Use the CLI chat
 inventory-agent
 
@@ -171,20 +174,60 @@ for exact simulator semantics.
 
 ## Agent-Driven Workflow
 
-![Inventory Agent architecture](docs/assets/inventory-agent-architecture.png)
+```mermaid
+---
+config:
+  theme: neo
+  look: neo
+  layout: elk
+---
+flowchart LR
+    User(["User"])
+    ManagerAgent(("Manager Agent"))
 
-Inventory Agent is the collaborative control point between you and an
-autonomous research-and-development team. Work with it from the terminal or an
-ACP-capable IDE such as VS Code to explore ideas, define experiments, review
-evidence, and redirect discovery. The Dashboard maintains a project management
-board, a results leaderboard, and other helpful metrics from the Experiment Tracker.
+    subgraph ArenaApplication["Arena Application"]
+        APIService["API Service"]
+        ExperimentService["Experiment Service"]
+        SubAgentService["Subagent Service"]
+        JudgeAgent(("Judge Agent"))
+        EventBus@{ shape: das, label: "Event Bus" }
+    end
 
-For each policy-discovery problem, Inventory Agent creates an experiment
-repository with **inventory-lab** as a dependency. It delegates research to an
-[AIQ deep-research](https://build.nvidia.com/nvidia/aiq) agent and implementation
-or execution to a developer agent such as Codex, Claude, or OpenCode. Results
-return to Inventory Agent, which can choose to proceed with or finish the
-experiment as a success or failure.
+    subgraph ExternalSubAgents["External Subagents"]
+        Researchers(("Research<br>Agents"))
+        Developers(("Developer<br>Agents"))
+    end
+
+    User --> ManagerAgent & APIService
+    ManagerAgent --> APIService
+
+    APIService --> ExperimentService & SubAgentService & JudgeAgent
+    ExperimentService --> SubAgentService
+
+    ExperimentService & SubAgentService -.- EventBus -.- JudgeAgent & APIService
+    JudgeAgent --> ExperimentService & SubAgentService
+
+    SubAgentService --> Researchers & Developers
+```
+
+The manager agent is the conversational control point between you and the
+automated research-and-development pipeline. Work with it from the terminal or
+an ACP-capable IDE such as VS Code to explore ideas, inspect existing work,
+define experiment plans, start a pipeline, review evidence, and recover blocked
+work. The Dashboard provides the project board, results leaderboard, current
+activity, and other experiment metrics.
+
+Arena runs separately from the manager and owns experiment state, subagent
+lifecycle, judge automation, the API, Dashboard, and MCP tools. The manager
+collaborates with the user on a plan and dispatches the first researcher or
+developer job. After that, the judge evaluates every completed job and advances
+the experiment through Arena services until it succeeds, fails, or requires
+human intervention.
+
+Research can be delegated to a configured research assistant, including the
+optional [NVIDIA AIQ](https://build.nvidia.com/nvidia/aiq) backend.
+Implementation, evaluation, and technical execution go to a developer agent
+such as Codex, Claude, or OpenCode.
 
 Each experiment is intended to produce one **Custom Policy**. When that policy
 must learn, the developer connects it to the Gymnasium environment and runs it
@@ -197,8 +240,9 @@ Scenario.
 
 Every completed experiment leaves durable results: policy code, a pass/fail
 outcome, a detailed experiment report, and trained model weights when
-applicable. Its repository contains the scripts needed to reproduce training
-and simulator evaluation.
+applicable. The project workspace contains experiment plans in `plans/`, source
+in `src/`, reports in `reports/`, results in `runs/`, and the scripts needed to
+reproduce training and simulator evaluation.
 
 *These scripts can be run locally, remotely, or in a Slurm environment. Just ask your agent!*
 
