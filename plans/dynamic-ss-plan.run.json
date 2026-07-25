@@ -212,7 +212,7 @@
       "write_surface_exceptions": []
     },
     {
-      "checkpoint_commit": null,
+      "checkpoint_commit": "c74c8c422bf2900562b1e89bffaaf4793e3ad7df",
       "heading": "Phase 3 - Integrate agent orchestration and the CPU demo",
       "implementation": {
         "completion": "COMPLETE",
@@ -272,8 +272,8 @@
         }
       ],
       "write_surface_exceptions": [
-        "agent/src/skills/experiment-workflow/agents/openai.yaml — migrate workflow UI metadata to v2",
-        "agent/tests/test_experiment_workflow_skill.py — migrate dedicated workflow contract regression to v2"
+        "agent/src/skills/experiment-workflow/agents/openai.yaml \u2014 migrate workflow UI metadata to v2",
+        "agent/tests/test_experiment_workflow_skill.py \u2014 migrate dedicated workflow contract regression to v2"
       ]
     }
   ],
