@@ -26,7 +26,7 @@ from .cost import CostConfig
 from .demand import DemandConfig
 from .evaluation import EvaluationConfig
 from .lead_time import LeadTimeConfig
-from .policy import SSPolicyConfig
+from .policy import DynamicSSPolicyConfig
 from .simulator import SimulatorConfig
 from .tracking import TrackingConfig
 from .training import TrainingConfig
@@ -86,7 +86,7 @@ class ExperimentConfig(BaseModel):
     demand: DemandConfig
     lead_time: LeadTimeConfig
     cost: CostConfig
-    policy: SSPolicyConfig
+    policy: DynamicSSPolicyConfig
     simulator: SimulatorConfig
     training: TrainingConfig
     evaluation: EvaluationConfig
@@ -202,7 +202,7 @@ def load_experiment(
     demand = DemandConfig(**_resolve_sub_config(raw["demand"], base_dir))
     lead_time = LeadTimeConfig(**_resolve_sub_config(raw["lead_time"], base_dir))
     cost = CostConfig(**_resolve_sub_config(raw["cost"], base_dir))
-    policy = SSPolicyConfig(**_resolve_sub_config(raw["policy"], base_dir))
+    policy = DynamicSSPolicyConfig(**_resolve_sub_config(raw["policy"], base_dir))
     simulator = SimulatorConfig(**raw_simulator)
     training = TrainingConfig(**_resolve_sub_config(raw["training"], base_dir))
     evaluation = EvaluationConfig(**_resolve_sub_config(raw["evaluation"], base_dir))
@@ -293,37 +293,6 @@ def validate_experiment_consistency(
             if serviceable and serviceable != sku_ids:
                 errors.append(
                     f"Demand target_node '{name}' uses scalar mean/std for all "
-                    f"SKUs, but only a subset is serviceable via inbound edges: "
-                    f"{sorted(serviceable)}. Use per_sku for this node."
-                )
-
-    # Policy parameter nodes must be known nodes with serviceable SKUs
-    for name in config.policy.parameters:
-        if name not in node_names:
-            errors.append(
-                f"Policy parameter node '{name}' not in graph nodes: {sorted(node_names)}"
-            )
-            continue
-        serviceable = serviceable_skus_by_node.get(name, set())
-        params = config.policy.parameters[name]
-        if params.per_sku is not None:
-            for sku_id in params.per_sku:
-                sid = int(sku_id)
-                if sid not in sku_ids:
-                    errors.append(
-                        f"Policy parameter node '{name}' has unknown sku_id "
-                        f"'{sku_id}' not in graph sku_ids: {sorted(sku_ids)}"
-                    )
-                elif sid not in serviceable:
-                    errors.append(
-                        f"Policy parameter node '{name}' includes sku_id "
-                        f"{sid} with no inbound supply path. "
-                        f"Serviceable sku_ids: {sorted(serviceable)}"
-                    )
-        else:
-            if serviceable and serviceable != sku_ids:
-                errors.append(
-                    f"Policy parameter node '{name}' uses scalar s/S for all "
                     f"SKUs, but only a subset is serviceable via inbound edges: "
                     f"{sorted(serviceable)}. Use per_sku for this node."
                 )

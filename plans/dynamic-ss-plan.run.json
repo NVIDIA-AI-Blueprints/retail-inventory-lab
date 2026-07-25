@@ -117,12 +117,60 @@
     {
       "checkpoint_commit": null,
       "heading": "Phase 1 - Replace heuristic policy and configuration",
-      "implementation": null,
-      "phase_base": null,
-      "review_cycles": [],
-      "status": "pending",
-      "validation": [],
-      "write_surface_exceptions": []
+      "implementation": {
+        "completion": "COMPLETE",
+        "result": "Added DynamicSSPolicy and authoritative factory; forwarded policy-input providers; made named actual-process streams unconditional; migrated strict policy and initialization config; removed static and forecast-only policy paths."
+      },
+      "phase_base": "079b718fcc8674c6d77d1d7c001f096e08f8d93d",
+      "review_cycles": [
+        {
+          "cycle": 0,
+          "findings": [
+            "R001: stale warmup metadata and removed initialization field",
+            "R002: insufficient topology, numerical, and cost-sensitivity regression coverage"
+          ],
+          "verdict": "FINDINGS"
+        },
+        {
+          "cycle": 1,
+          "repair": "Migrated warmup consumers and added controlled dynamic-policy topology, numerical, and cost regressions",
+          "verdict": "CLEAR"
+        }
+      ],
+      "status": "complete",
+      "validation": [
+        {
+          "command": "PYTHONDONTWRITEBYTECODE=1 uv run --directory inventory-lab python -m pytest tests/unit/test_dynamic_ss_policy.py tests/unit/test_rollout_forecast.py tests/unit/test_rollout_randomness.py tests/unit/test_forecast_monte_carlo_api.py tests/unit/test_config.py tests/unit/test_sim_state.py tests/regression/test_forecast_monte_carlo_pairing.py tests/regression/test_evaluation.py tests/regression/test_tracking.py tests/performance/test_ts1_structure.py tests/performance/test_ts2_structure.py -q -p no:cacheprovider",
+          "exit_code": 0,
+          "result": "329 passed, 5 skipped in 6.98s after repair cycle 1"
+        },
+        {
+          "command": "PYTHONDONTWRITEBYTECODE=1 uv run --directory inventory-lab python -m ruff check src/sim src/policies src/config src/evaluation/monte_carlo.py src/envs/factory.py examples/ss tests/unit/test_dynamic_ss_policy.py tests/unit/test_rollout_forecast.py tests/unit/test_rollout_randomness.py tests/unit/test_forecast_monte_carlo_api.py tests/unit/test_config.py tests/unit/test_sim_state.py tests/regression/test_forecast_monte_carlo_pairing.py tests/regression/test_evaluation.py tests/regression/test_tracking.py",
+          "exit_code": 0,
+          "result": "All checks passed after repair cycle 1"
+        },
+        {
+          "command": "PYTHONDONTWRITEBYTECODE=1 uv run --directory inventory-lab python scripts/run_mypy.py inventory_lab.sim.policy_inputs inventory_lab.sim.rollout inventory_lab.policies.dynamic_ss inventory_lab.policies.factory inventory_lab.config.policy inventory_lab.config.experiment inventory_lab.config.simulator inventory_lab.evaluation.monte_carlo inventory_lab.envs.factory",
+          "exit_code": 0,
+          "result": "No issues found in 9 source files after repair cycle 1"
+        },
+        {
+          "command": "PYTHONDONTWRITEBYTECODE=1 uv run --directory inventory-lab python -c \"from inventory_lab.config import load_experiment; from inventory_lab.envs import load_experiment_components; from inventory_lab.policies import build_policy; c = load_experiment('configs/experiments/baseline_experiment.yaml'); x = load_experiment_components(c); print(type(build_policy(c.policy, x.graph)).__name__)\"",
+          "exit_code": 0,
+          "result": "DynamicSSPolicy"
+        },
+        {
+          "command": "git diff --check -- inventory-lab/src inventory-lab/examples/ss inventory-lab/configs inventory-lab/tests plans/dynamic-ss-plan.md",
+          "exit_code": 0,
+          "result": "No whitespace errors after repair cycle 1"
+        }
+      ],
+      "write_surface_exceptions": [
+        "inventory-lab/src/sim/forecast.py — remove obsolete LeadTimeForecaster",
+        "inventory-lab/src/sim/__init__.py — remove obsolete public re-export",
+        "inventory-lab/tests/performance/test_rollout.py — migrate deleted static-policy fixtures",
+        "inventory-lab/tests/unit/test_warmup_metrics.py — migrate rollout provenance and removed initialization field"
+      ]
     },
     {
       "checkpoint_commit": null,

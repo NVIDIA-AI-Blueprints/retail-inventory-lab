@@ -1,5 +1,6 @@
 """Installable inventory-control policies."""
 
-from inventory_lab.policies.forecast_ss import ForecastSSPolicy
+from inventory_lab.policies.dynamic_ss import DynamicSSPolicy
+from inventory_lab.policies.factory import build_policy
 
-__all__ = ["ForecastSSPolicy"]
+__all__ = ["DynamicSSPolicy", "build_policy"]

@@ -7,15 +7,12 @@ reset_mode: masked_batched_reset
 on_device_metrics: true
 profile_step_timing: true
 strict_determinism: false
-initial_inventory_source: policy_S
+initial_inventory:
+  sku_broadcast: per_sku
 supplier_model:
   mode: uncapacitated
   infinite_stock: true
-notes: "Simulator settings for test_structure_2 (5-tier scaled network). M6 smoke\
-  \ uses num_envs=64 \u2014 fits comfortably on a single H100. Production num_envs=12288\
-  \ (see configs/networks/test_structure_2/README.md memory budget) is referenced\
-  \ by ts2_experiment.yaml, OOMs on a single H100 by ~5x, and is the M7 acceptance\
-  \ target. episode_horizon=90 matches the ts1 episode-aligned convention so rollout=90\
-  \ in PPO yields exactly one episode boundary per env. initial_inventory_source=policy_S\
-  \ derives starting on-hand from the (s,S) policy's S level. Pipeline inventory initialises\
-  \ to zero. Supplier uses the uncapacitated infinite-stock model."
+notes: >
+  Simulator settings for test_structure_2 (5-tier scaled network). M6 smoke
+  uses num_envs=64. Non-supplier inventory and pipeline inventory start at
+  zero. Supplier inventory uses the uncapacitated infinite-stock model.

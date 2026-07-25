@@ -22,12 +22,11 @@ from pathlib import Path
 import pytest
 import torch
 import yaml
-from examples.ss.policy import SSPolicy
 
 from inventory_lab.config.cost import CostConfig
 from inventory_lab.config.demand import DemandConfig
 from inventory_lab.config.lead_time import LeadTimeConfig
-from inventory_lab.config.policy import SSPolicyConfig
+from inventory_lab.config.policy import DynamicSSPolicyConfig
 from inventory_lab.graph.compiler import compile_graph
 from inventory_lab.graph.types import (
     NODE_TYPE_DC,
@@ -35,6 +34,7 @@ from inventory_lab.graph.types import (
     NODE_TYPE_SUPPLIER,
     NODE_TYPE_WAREHOUSE,
 )
+from inventory_lab.policies import DynamicSSPolicy
 from inventory_lab.sim.costs import CostModule
 from inventory_lab.sim.demand import DemandSampler
 from inventory_lab.sim.lead_time import LeadTimeModule
@@ -100,12 +100,13 @@ def cost_module(graph):
 @pytest.fixture
 def ss_config():
     raw = yaml.safe_load((CONFIGS_DIR / "policies" / "ss_policy_ts2.yaml").open())
-    return SSPolicyConfig.model_validate(raw)
+    return DynamicSSPolicyConfig.model_validate(raw)
 
 
 @pytest.fixture
-def policy(ss_config, graph) -> SSPolicy:
-    return SSPolicy(ss_config, graph)
+def policy(ss_config, graph) -> DynamicSSPolicy:
+    assert ss_config.kind == "dynamic_ss_policy"
+    return DynamicSSPolicy(graph)
 
 
 # ---------------------------------------------------------------------------
@@ -256,10 +257,8 @@ class TestConfigLoading:
         assert demand_sampler.mu.shape == (N_ret, graph.num_skus)
         assert demand_sampler.sigma.shape == (N_ret, graph.num_skus)
 
-    def test_ss_policy_covers_all_stocking_nodes(self, ss_config):
-        """(s,S) policy must define parameters for every stocking node
-        (3 plants + 6 warehouses + 12 DCs + 60 retailers = 81)."""
-        assert len(ss_config.parameters) == 81
+    def test_dynamic_policy_config_is_strict(self, ss_config):
+        assert ss_config.model_dump() == {"kind": "dynamic_ss_policy"}
 
 
 # ---------------------------------------------------------------------------
@@ -309,10 +308,10 @@ class TestTS2GpuSmoke:
 
     def test_gpu_rollout(self, gpu_device):
         graph = compile_graph(TS2_NETWORK_DIR, device=gpu_device)
-        ss_cfg = SSPolicyConfig.model_validate(
+        DynamicSSPolicyConfig.model_validate(
             yaml.safe_load((CONFIGS_DIR / "policies" / "ss_policy_ts2.yaml").open())
         )
-        policy = SSPolicy(ss_cfg, graph)
+        policy = DynamicSSPolicy(graph)
         lt_mod = LeadTimeModule(
             LeadTimeConfig.model_validate(
                 yaml.safe_load((CONFIGS_DIR / "lead_times" / "fixed_ts2.yaml").open())

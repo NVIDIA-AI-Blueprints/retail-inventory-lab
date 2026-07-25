@@ -9,7 +9,8 @@ on_device_metrics: true
 profile_step_timing: true
 strict_determinism: false
 
-initial_inventory_source: policy_S
+initial_inventory:
+  sku_broadcast: per_sku
 
 supplier_model:
   mode: uncapacitated
@@ -22,6 +23,5 @@ notes:
     and is sharded as num_envs / WORLD_SIZE, so 16384 gives 2048 envs per rank
     at WORLD_SIZE=8.
 
-    Scenario semantics are unchanged from gpu_batched_ts1: episode_horizon
-    remains 90, initial inventory comes from the baseline (s,S) policy's S
-    levels, and supplier inventory uses the uncapacitated infinite-stock model.
+    Scenario semantics use episode_horizon 90, explicit zero non-supplier
+    initial inventory, and the uncapacitated infinite-stock supplier model.

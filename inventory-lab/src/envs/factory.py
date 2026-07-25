@@ -104,7 +104,6 @@ def load_experiment_components(
             experiment_config.simulator,
             graph,
             resolved_device,
-            policy_config=experiment_config.policy,
         ),
         device=resolved_device,
     )

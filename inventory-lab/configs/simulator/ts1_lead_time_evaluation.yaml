@@ -8,7 +8,8 @@ on_device_metrics: true
 profile_step_timing: true
 strict_determinism: false
 
-initial_inventory_source: policy_S
+initial_inventory:
+  sku_broadcast: per_sku
 
 supplier_model:
   mode: uncapacitated
@@ -18,5 +19,5 @@ notes:
   description: >
     Reusable TS1 simulator settings for lead-time evaluation. The 1,095-day
     horizon contains 365 warm-up transitions followed by 730 measured
-    transitions. Initial inventory comes from the configured (s,S) policy's S
-    levels, and supplier inventory remains uncapacitated and infinite.
+    transitions. Non-supplier inventory starts at zero and supplier inventory
+    remains uncapacitated and infinite.

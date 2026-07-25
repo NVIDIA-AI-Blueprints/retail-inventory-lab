@@ -2,9 +2,9 @@
 
 ## Execution State
 
-**Current Phase:** Phase 1 - Replace heuristic policy and configuration
+**Current Phase:** Phase 2 - Expose policy inputs through VecEnv and TorchRL
 **Status:** pending
-**Next Phase:** Phase 2 - Expose policy inputs through VecEnv and TorchRL
+**Next Phase:** Phase 3 - Integrate agent orchestration and the CPU demo
 **Final Review:** pending
 **Approval Gate:** Explicit invocation of $implement-plan with this plan path
 
@@ -326,7 +326,7 @@ git diff --check -- inventory-lab/src/sim inventory-lab/src/envs/vec_env.py inve
 policy using current snapshot forecasts and costs, with no threshold or
 point-forecast policy path remaining.
 
-**Status:** pending
+**Status:** complete
 
 **Depends on:** Phase 0 - Establish atomic policy inputs and authoritative costs
 
@@ -363,14 +363,14 @@ point-forecast policy path remaining.
 - `inventory-lab/src/sim/demand.py`
 - `inventory-lab/src/sim/lead_time.py`
 - `inventory-lab/src/evaluation/monte_carlo.py`
-- `inventory-lab/src/policies/forecast_ss.py`
+- Obsolete forecast-only policy module (read before deletion in this phase).
 - `inventory-lab/src/policies/__init__.py`
 - `inventory-lab/src/config/policy.py`
 - `inventory-lab/src/config/experiment.py`
 - `inventory-lab/src/config/simulator.py`
 - `inventory-lab/src/envs/factory.py`
 - `inventory-lab/examples/ss/evaluate.py`
-- `inventory-lab/examples/ss/policy.py`
+- Obsolete static policy example module (read before deletion in this phase).
 
 **Expected write surfaces:**
 

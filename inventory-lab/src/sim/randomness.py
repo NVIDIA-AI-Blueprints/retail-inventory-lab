@@ -1,4 +1,4 @@
-"""Stable named random streams for forecast-aware rollouts."""
+"""Stable named random streams for simulator actual-process rollouts."""
 
 from __future__ import annotations
 

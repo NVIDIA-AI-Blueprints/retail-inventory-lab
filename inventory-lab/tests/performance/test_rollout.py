@@ -18,13 +18,12 @@ from unittest.mock import patch
 import pytest
 import torch
 import yaml
-from examples.ss.policy import SSPolicy
 
 from inventory_lab.config.cost import CostConfig
 from inventory_lab.config.demand import DemandConfig
 from inventory_lab.config.lead_time import LeadTimeConfig
-from inventory_lab.config.policy import SSNodeParams, SSPolicyConfig
 from inventory_lab.graph.compiler import compile_graph
+from inventory_lab.policies import DynamicSSPolicy
 from inventory_lab.sim.costs import CostModule
 from inventory_lab.sim.demand import DemandSampler
 from inventory_lab.sim.lead_time import LeadTimeModule
@@ -89,23 +88,8 @@ def cost_module(graph):
 
 
 @pytest.fixture
-def ss_config() -> SSPolicyConfig:
-    return SSPolicyConfig(
-        name="test_ss",
-        family="sS",
-        inventory_position_definition="on_hand_plus_pipeline",
-        parameters={
-            "warehouse_0": SSNodeParams(s=120, S=400),
-            "warehouse_1": SSNodeParams(s=130, S=450),
-            "retailer_0": SSNodeParams(s=50, S=150),
-            "retailer_1": SSNodeParams(s=30, S=100),
-        },
-    )
-
-
-@pytest.fixture
-def policy(ss_config, graph) -> SSPolicy:
-    return SSPolicy(ss_config, graph)
+def policy(graph) -> DynamicSSPolicy:
+    return DynamicSSPolicy(graph)
 
 
 # ---------------------------------------------------------------------------
@@ -624,13 +608,13 @@ class TestNoCpuInHotPath:
                 store_trajectories=False,
             )
 
-        # One .cpu() call is acceptable: the post-loop seed tensor
-        # transfer at the rollout boundary (same category as trajectory
-        # .cpu() transfers).  Zero hot-path calls remain.
-        assert len(cpu_calls) <= 1, (
+        # Three .cpu() calls are acceptable at the rollout boundary: episode
+        # seed labels plus named-stream batch-row and batch-cycle provenance.
+        # Zero hot-path calls remain.
+        assert len(cpu_calls) <= 3, (
             f"Tensor.cpu() was called {len(cpu_calls)} time(s) during "
-            f"rollout with store_trajectories=False (expected at most 1 "
-            f"for post-loop seed transfer)"
+            f"rollout with store_trajectories=False (expected at most 3 "
+            f"post-loop provenance transfers)"
         )
 
 
@@ -781,18 +765,7 @@ class TestLargeScale:
         cost_config = CostConfig.model_validate(cost_raw)
         cm = CostModule(cost_config, graph, device=device)
 
-        ss_cfg = SSPolicyConfig(
-            name="test_ss",
-            family="sS",
-            inventory_position_definition="on_hand_plus_pipeline",
-            parameters={
-                "warehouse_0": SSNodeParams(s=120, S=400),
-                "warehouse_1": SSNodeParams(s=130, S=450),
-                "retailer_0": SSNodeParams(s=50, S=150),
-                "retailer_1": SSNodeParams(s=30, S=100),
-            },
-        )
-        pol = SSPolicy(ss_cfg, graph)
+        pol = DynamicSSPolicy(graph)
 
         result = run_rollout(
             num_envs=4096,

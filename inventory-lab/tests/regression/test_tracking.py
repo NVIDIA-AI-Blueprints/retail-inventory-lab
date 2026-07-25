@@ -643,14 +643,13 @@ def _load_cpu_experiment():
 
 
 def _run_ss_monte_carlo(config):
-    """Run Monte Carlo with the example-owned (s, S) policy."""
-    from examples.ss.policy import SSPolicy
-
+    """Run Monte Carlo with the configured dynamic policy."""
     from inventory_lab.envs import load_experiment_components
     from inventory_lab.evaluation.monte_carlo import run_monte_carlo_evaluation
+    from inventory_lab.policies import build_policy
 
     components = load_experiment_components(config, device=config.simulator.device)
-    policy = SSPolicy(components.experiment.policy, components.graph)
+    policy = build_policy(components.experiment.policy, components.graph)
     return run_monte_carlo_evaluation(
         components.experiment,
         policy=policy,

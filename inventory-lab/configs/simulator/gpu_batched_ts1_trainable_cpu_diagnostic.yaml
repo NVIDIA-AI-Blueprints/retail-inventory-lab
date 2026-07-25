@@ -8,7 +8,8 @@ on_device_metrics: true
 profile_step_timing: false
 strict_determinism: false
 
-initial_inventory_source: policy_S
+initial_inventory:
+  sku_broadcast: per_sku
 
 supplier_model:
   mode: uncapacitated

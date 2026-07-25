@@ -10,7 +10,8 @@ on_device_metrics: true
 profile_step_timing: true
 strict_determinism: false
 
-initial_inventory_source: policy_S
+initial_inventory:
+  sku_broadcast: per_sku
 
 supplier_model:
   mode: uncapacitated
@@ -26,7 +27,5 @@ notes:
     WORLD_SIZE=8. Retarget non-8-GPU runs by scaling num_envs as
     28672 * GPU_COUNT, and keep the value divisible by WORLD_SIZE.
 
-    The scenario semantics are unchanged from gpu_batched_ts1: rollout length
-    remains episode-aligned at 90 steps, initial inventory comes from the
-    baseline (s,S) policy's S levels, and the supplier uses uncapacitated
-    infinite stock.
+    The scenario uses episode-aligned 90-step rollouts, explicit zero
+    non-supplier initial inventory, and uncapacitated infinite supplier stock.

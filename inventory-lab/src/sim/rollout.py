@@ -20,10 +20,9 @@ from inventory_lab.graph.types import CompiledGraph
 from inventory_lab.sim.buffers import StepBuffers
 from inventory_lab.sim.costs import CostModule
 from inventory_lab.sim.demand import DemandSampler
-from inventory_lab.sim.forecast import LeadTimeForecaster
 from inventory_lab.sim.kpi import compute_episode_kpis
 from inventory_lab.sim.lead_time import LeadTimeModule
-from inventory_lab.sim.policy_inputs import resolve_policy_inputs
+from inventory_lab.sim.policy_inputs import PolicyInputProvider, resolve_policy_inputs
 from inventory_lab.sim.randomness import (
     RANDOMNESS_CONTRACT_VERSION,
     RANDOMNESS_SCOPE,
@@ -86,7 +85,6 @@ class RolloutResult:
         - ``costs_by_node_sku``:   (num_episodes, T, N, K, 5)
         - ``actions_by_node_sku``: (num_episodes, T, N, K)
         - ``lead_times``:          (num_episodes, T, E, K)
-        - ``lead_time_forecasts``: (num_episodes, T, E), forecast-aware path only
         All on CPU. ``None`` when trajectory storage is disabled.
     metadata : dict[str, Any]
         Additional metadata (device, num_envs, etc.).
@@ -123,7 +121,7 @@ def run_rollout(
     warmup_steps: int = 0,
     measurement_steps: int | None = None,
     action_metric_mask: Tensor | None = None,
-    lead_time_forecaster: LeadTimeForecaster | None = None,
+    policy_input_provider: PolicyInputProvider | None = None,
 ) -> RolloutResult:
     """Run a batched rollout collecting *num_episodes* complete episodes.
 
@@ -177,10 +175,9 @@ def run_rollout(
         Optional Boolean tensor of shape ``(|F|,)`` on the simulator device.
         It selects flat action identities used by request/acceptance metrics;
         ``None`` includes every eligible action.
-    lead_time_forecaster:
-        Optional provider for a policy-visible ``(B, E)`` lead-time forecast.
-        The forecast is validated and assigned immediately before each policy
-        call. Actual lead time and demand are sampled only after the policy.
+    policy_input_provider:
+        Optional trusted-local provider for the complete atomic policy-input
+        snapshot. Resolution occurs immediately before every policy call.
     Returns
     -------
     RolloutResult
@@ -227,21 +224,13 @@ def run_rollout(
     if seeds is not None and len(seeds) < num_episodes:
         raise ValueError(f"seeds list length ({len(seeds)}) < num_episodes ({num_episodes})")
 
-    # Preserve the legacy shared generator path exactly when no forecaster is
-    # supplied. Forecast-aware rollouts split only the two exogenous streams.
-    rollout_gen = torch.Generator(device=dev)
     initial_seed = seeds[0] if seeds is not None else 0
-    rollout_gen.manual_seed(initial_seed)
-    if lead_time_forecaster is None:
-        actual_lead_time_gen = rollout_gen
-        demand_gen = rollout_gen
-    else:
-        actual_lead_time_gen = make_named_generator(
-            initial_seed,
-            "actual_lead_time",
-            dev,
-        )
-        demand_gen = make_named_generator(initial_seed, "demand", dev)
+    actual_lead_time_gen = make_named_generator(
+        initial_seed,
+        "actual_lead_time",
+        dev,
+    )
+    demand_gen = make_named_generator(initial_seed, "demand", dev)
 
     # Track which episode seed label each env slot is currently running.
     seed_cursor = 0
@@ -276,7 +265,6 @@ def run_rollout(
     traj_costs_nk: Tensor | None = None
     traj_actions_nk: Tensor | None = None
     traj_lead_times: Tensor | None = None
-    traj_lead_time_forecasts: Tensor | None = None
 
     E_edges = graph.num_edges
 
@@ -290,14 +278,6 @@ def run_rollout(
         traj_costs_nk = torch.zeros(B, T, N, K, 5, dtype=torch.float32, device=dev)
         traj_actions_nk = torch.zeros(B, T, N, K, dtype=torch.float32, device=dev)
         traj_lead_times = torch.zeros(B, T, E_edges, K, dtype=torch.float32, device=dev)
-        if lead_time_forecaster is not None:
-            traj_lead_time_forecasts = torch.zeros(
-                B,
-                T,
-                E_edges,
-                dtype=torch.float32,
-                device=dev,
-            )
 
     # ---------------------------------------------------------------
     # Collection buffers
@@ -317,7 +297,6 @@ def run_rollout(
     collected_traj_costs_nk: list[Tensor] = []
     collected_traj_actions_nk: list[Tensor] = []
     collected_traj_lead_times: list[Tensor] = []
-    collected_traj_lead_time_forecasts: list[Tensor] = []
     collected_batch_rows: list[Tensor] = []
     collected_batch_cycles: list[Tensor] = []
 
@@ -347,11 +326,8 @@ def run_rollout(
             demand_sampler,
             lead_time_module,
             cost_module,
+            policy_input_provider,
         )
-        if lead_time_forecaster is not None:
-            forecast = lead_time_forecaster.forecast(state)
-            _validate_lead_time_forecast(forecast, B, E_edges, dev)
-            state.lead_time_forecast = forecast
         actions = policy(state)  # (B, F)
 
         # --- Record trajectory (pre-step: actions only) ---
@@ -362,9 +338,6 @@ def run_rollout(
             vi = batch_idx[valid]
             vt = env_step[valid]
             traj_actions[vi, vt] = actions[valid]  # type: ignore[index]
-            if traj_lead_time_forecasts is not None:
-                assert state.lead_time_forecast is not None
-                traj_lead_time_forecasts[vi, vt] = state.lead_time_forecast[valid]
 
         # --- Batched sampling for lead-times and demand ---
         # Reuse step_buffers' noise scratch tensors to avoid per-step allocator
@@ -479,9 +452,8 @@ def run_rollout(
                 # Per-episode splitting is deferred to after the loop.
                 collected_batch_kpis.append(batch_kpis)
                 collected_seed_batches.append(env_seed[done_indices].clone())
-                if lead_time_forecaster is not None:
-                    collected_batch_rows.append(done_indices.clone())
-                    collected_batch_cycles.append(env_cycle[done_indices].clone())
+                collected_batch_rows.append(done_indices.clone())
+                collected_batch_cycles.append(env_cycle[done_indices].clone())
                 episodes_collected += n_done
 
                 # Collect trajectories: batch-slice all done envs at once.
@@ -513,8 +485,6 @@ def run_rollout(
                     collected_traj_lead_times.append(
                         traj_lead_times[done_indices].clone()  # type: ignore[index]
                     )
-                    if traj_lead_time_forecasts is not None:
-                        collected_traj_lead_time_forecasts.append(traj_lead_time_forecasts[done_indices].clone())
 
             # --- Masked reset for ALL done envs ---
             # Reuse done_indices_all to avoid a second torch.where sync.
@@ -550,8 +520,6 @@ def run_rollout(
                 traj_costs_nk[done_mask] = 0.0  # type: ignore[index]
                 traj_actions_nk[done_mask] = 0.0  # type: ignore[index]
                 traj_lead_times[done_mask] = 0.0  # type: ignore[index]
-                if traj_lead_time_forecasts is not None:
-                    traj_lead_time_forecasts[done_mask] = 0.0
 
     wall_end = time.perf_counter()
 
@@ -590,34 +558,27 @@ def run_rollout(
             "actions_by_node_sku": torch.cat(collected_traj_actions_nk, dim=0)[:num_episodes].cpu(),
             "lead_times": torch.cat(collected_traj_lead_times, dim=0)[:num_episodes].cpu(),
         }
-        if collected_traj_lead_time_forecasts:
-            trajectories["lead_time_forecasts"] = torch.cat(
-                collected_traj_lead_time_forecasts,
-                dim=0,
-            )[:num_episodes].cpu()
-
     metadata: dict[str, Any] = {
         "num_envs": B,
         "device": str(dev),
+        "randomness_contract_version": RANDOMNESS_CONTRACT_VERSION,
+        "randomness_scope": RANDOMNESS_SCOPE,
+        "rollout_group_seed": initial_seed,
+        "rollout_batch_size": B,
+        "episode_batch_rows": (
+            torch.cat(collected_batch_rows)[:num_episodes].cpu().tolist()
+        ),
+        "episode_batch_cycles": (
+            torch.cat(collected_batch_cycles)[:num_episodes].cpu().tolist()
+        ),
+        "random_stream_seeds": {
+            "demand": derive_named_stream_seed(initial_seed, "demand"),
+            "actual_lead_time": derive_named_stream_seed(
+                initial_seed,
+                "actual_lead_time",
+            ),
+        },
     }
-    if lead_time_forecaster is not None:
-        metadata.update(
-            {
-                "randomness_contract_version": RANDOMNESS_CONTRACT_VERSION,
-                "randomness_scope": RANDOMNESS_SCOPE,
-                "rollout_group_seed": initial_seed,
-                "rollout_batch_size": B,
-                "episode_batch_rows": (torch.cat(collected_batch_rows)[:num_episodes].cpu().tolist()),
-                "episode_batch_cycles": (torch.cat(collected_batch_cycles)[:num_episodes].cpu().tolist()),
-                "random_stream_seeds": {
-                    "demand": derive_named_stream_seed(initial_seed, "demand"),
-                    "actual_lead_time": derive_named_stream_seed(
-                        initial_seed,
-                        "actual_lead_time",
-                    ),
-                },
-            }
-        )
     if warmup_steps > 0:
         metadata.update(
             {
@@ -659,27 +620,6 @@ def _compute_batch_env_kpis(
         graph,
         action_metric_count=action_metric_count,
     )
-
-
-def _validate_lead_time_forecast(
-    forecast: Tensor,
-    batch_size: int,
-    num_edges: int,
-    device: torch.device,
-) -> None:
-    """Validate a provider result before exposing it to the policy."""
-    if not isinstance(forecast, Tensor):
-        raise TypeError(f"lead-time forecaster must return a Tensor, got {type(forecast).__name__}")
-    if forecast.shape != (batch_size, num_edges):
-        raise ValueError(f"lead-time forecast must have shape ({batch_size}, {num_edges}), got {tuple(forecast.shape)}")
-    if forecast.device != device:
-        raise ValueError(f"lead-time forecast must be on simulator device {device}, got {forecast.device}")
-    if forecast.dtype != torch.float32:
-        raise ValueError(f"lead-time forecast must have dtype torch.float32, got {forecast.dtype}")
-    if not bool(torch.isfinite(forecast).all()):
-        raise ValueError("lead-time forecast must contain only finite values")
-    if not bool((forecast > 0).all()):
-        raise ValueError("lead-time forecast must contain only positive values")
 
 
 __all__ = ["Policy", "RolloutResult", "run_rollout"]

@@ -22,7 +22,7 @@ from .evaluation import AggregationConfig, EvaluationConfig, StressTestConfig
 from .experiment import ExecutionConfig, ExperimentConfig, MetadataConfig, load_experiment
 from .lead_time import EdgeGroupParams, EdgeOverrideParams, LeadTimeConfig, LeadTimeSamplingConfig
 from .network import EdgeConfig, NetworkConfig, NodeConfig
-from .policy import SSNodeParams, SSPolicyConfig, SSSkuParams
+from .policy import DynamicSSPolicyConfig
 from .simulator import (
     InitialInventoryConfig,
     SimulatorConfig,
@@ -49,6 +49,7 @@ __all__ = [
     "DemandConfig",
     "DemandSamplingConfig",
     "DemandSkuParams",
+    "DynamicSSPolicyConfig",
     "EdgeConfig",
     "EdgeGroupParams",
     "EdgeOverrideParams",
@@ -65,9 +66,6 @@ __all__ = [
     "OptimizerConfig",
     "PolicyArchConfig",
     "RuntimeConfig",
-    "SSNodeParams",
-    "SSPolicyConfig",
-    "SSSkuParams",
     "ShippingCostConfig",
     "SimulatorConfig",
     "StressTestConfig",

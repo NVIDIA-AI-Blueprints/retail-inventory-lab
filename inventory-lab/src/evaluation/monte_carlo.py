@@ -29,8 +29,8 @@ from inventory_lab.envs import load_experiment_components
 from inventory_lab.graph.types import CompiledGraph
 from inventory_lab.sim.costs import CostModule
 from inventory_lab.sim.demand import DemandSampler
-from inventory_lab.sim.forecast import LeadTimeForecaster
 from inventory_lab.sim.lead_time import LeadTimeModule
+from inventory_lab.sim.policy_inputs import PolicyInputProvider
 from inventory_lab.sim.randomness import RANDOMNESS_CONTRACT_VERSION, RANDOMNESS_SCOPE
 from inventory_lab.sim.rollout import RolloutResult, run_rollout
 from inventory_lab.sim.state import build_initial_inventory_fn
@@ -102,7 +102,7 @@ def run_monte_carlo_evaluation(
     dist_info: DistInfo | None = None,
     retain_rollout_results: bool = True,
     include_node_sku_records: bool = True,
-    lead_time_forecaster: LeadTimeForecaster | None = None,
+    policy_input_provider: PolicyInputProvider | None = None,
     *,
     action_metric_mask: Tensor | None = None,
 ) -> MonteCarloResult:
@@ -137,10 +137,8 @@ def run_monte_carlo_evaluation(
     include_node_sku_records:
         Whether to materialize per-episode node/SKU detail records. Summary-only
         consumers can disable this when only aggregate metrics are needed.
-    lead_time_forecaster:
-        Optional policy-visible forecast provider. ``None`` preserves the
-        legacy rollout generator and record shape. A provider activates the
-        version-3 named demand and actual-lead-time streams.
+    policy_input_provider:
+        Optional trusted-local provider for complete atomic policy inputs.
     action_metric_mask:
         Optional Boolean tensor selecting flat action identities for request,
         acceptance, and constraint-binding metrics only. ``None`` includes
@@ -172,7 +170,6 @@ def run_monte_carlo_evaluation(
             experiment_config.simulator,
             graph,
             resolved_device,
-            policy_config=experiment_config.policy,
         )
     else:
         components = load_experiment_components(experiment_config, device=device)
@@ -281,7 +278,7 @@ def run_monte_carlo_evaluation(
             warmup_steps=resolved_warmup_steps,
             measurement_steps=resolved_measurement_steps,
             action_metric_mask=action_metric_mask,
-            lead_time_forecaster=lead_time_forecaster,
+            policy_input_provider=policy_input_provider,
         )
         if retain_rollout_results:
             all_rollout_results.append(result)
@@ -295,22 +292,21 @@ def run_monte_carlo_evaluation(
                 master_seed=seed,
             )
             rec["rollout_seed"] = float(spec.rollout_seed)
-            if lead_time_forecaster is not None:
-                stream_seeds = result.metadata["random_stream_seeds"]
-                rec.update(
-                    {
-                        "randomness_contract_version": result.metadata["randomness_contract_version"],
-                        "randomness_scope": result.metadata["randomness_scope"],
-                        "rollout_group_seed": result.metadata["rollout_group_seed"],
-                        "rank": dist.rank,
-                        "world_size": dist.world_size,
-                        "batch_row": result.metadata["episode_batch_rows"][_i],
-                        "batch_cycle": result.metadata["episode_batch_cycles"][_i],
-                        "rollout_batch_size": result.metadata["rollout_batch_size"],
-                        "demand_seed": stream_seeds["demand"],
-                        "actual_lead_time_seed": stream_seeds["actual_lead_time"],
-                    }
-                )
+            stream_seeds = result.metadata["random_stream_seeds"]
+            rec.update(
+                {
+                    "randomness_contract_version": result.metadata["randomness_contract_version"],
+                    "randomness_scope": result.metadata["randomness_scope"],
+                    "rollout_group_seed": result.metadata["rollout_group_seed"],
+                    "rank": dist.rank,
+                    "world_size": dist.world_size,
+                    "batch_row": result.metadata["episode_batch_rows"][_i],
+                    "batch_cycle": result.metadata["episode_batch_cycles"][_i],
+                    "rollout_batch_size": result.metadata["rollout_batch_size"],
+                    "demand_seed": stream_seeds["demand"],
+                    "actual_lead_time_seed": stream_seeds["actual_lead_time"],
+                }
+            )
             all_episode_records.append(rec)
 
             if include_node_sku_records:
@@ -383,13 +379,12 @@ def run_monte_carlo_evaluation(
             **_build_graph_view_metadata(graph, experiment_config),
         },
     )
-    if lead_time_forecaster is not None:
-        mc_result.metadata.update(
-            {
-                "randomness_contract_version": RANDOMNESS_CONTRACT_VERSION,
-                "randomness_scope": RANDOMNESS_SCOPE,
-            }
-        )
+    mc_result.metadata.update(
+        {
+            "randomness_contract_version": RANDOMNESS_CONTRACT_VERSION,
+            "randomness_scope": RANDOMNESS_SCOPE,
+        }
+    )
 
     return mc_result
 

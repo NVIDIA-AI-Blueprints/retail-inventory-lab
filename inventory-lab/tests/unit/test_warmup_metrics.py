@@ -22,6 +22,11 @@ from inventory_lab.sim.costs import CostModule
 from inventory_lab.sim.demand import DemandSampler
 from inventory_lab.sim.kpi import compute_episode_kpis
 from inventory_lab.sim.lead_time import LeadTimeModule
+from inventory_lab.sim.randomness import (
+    RANDOMNESS_CONTRACT_VERSION,
+    RANDOMNESS_SCOPE,
+    derive_named_stream_seed,
+)
 from inventory_lab.sim.rollout import RolloutResult, run_rollout
 from inventory_lab.sim.state import SimState
 
@@ -90,6 +95,38 @@ def _run_deterministic_window(**window: int) -> RolloutResult:
     )
 
 
+def _expected_rollout_metadata(
+    *,
+    warmup_steps: int | None = None,
+    measurement_steps: int | None = None,
+) -> dict[str, Any]:
+    metadata: dict[str, Any] = {
+        "num_envs": 1,
+        "device": "cpu",
+        "randomness_contract_version": RANDOMNESS_CONTRACT_VERSION,
+        "randomness_scope": RANDOMNESS_SCOPE,
+        "rollout_group_seed": 17,
+        "rollout_batch_size": 1,
+        "episode_batch_rows": [0],
+        "episode_batch_cycles": [0],
+        "random_stream_seeds": {
+            "demand": derive_named_stream_seed(17, "demand"),
+            "actual_lead_time": derive_named_stream_seed(
+                17,
+                "actual_lead_time",
+            ),
+        },
+    }
+    if warmup_steps is not None:
+        metadata.update(
+            {
+                "warmup_steps": warmup_steps,
+                "measurement_steps": measurement_steps,
+            }
+        )
+    return metadata
+
+
 def test_two_warmup_steps_preserve_state_and_measure_exact_three_step_window() -> None:
     result = _run_deterministic_window(warmup_steps=2, measurement_steps=3)
     assert result.trajectories is not None
@@ -120,12 +157,10 @@ def test_two_warmup_steps_preserve_state_and_measure_exact_three_step_window() -
     assert kpis["requested_order_frequency"].item() == pytest.approx(0.0)
     assert kpis["average_accepted_order_size"].item() == pytest.approx(0.0)
     assert kpis["constraint_binding_frequency"].item() == pytest.approx(0.0)
-    assert result.metadata == {
-        "num_envs": 1,
-        "device": "cpu",
-        "warmup_steps": 2,
-        "measurement_steps": 3,
-    }
+    assert result.metadata == _expected_rollout_metadata(
+        warmup_steps=2,
+        measurement_steps=3,
+    )
 
 
 def test_warmup_lifecycle_resets_reused_env_slots_and_trajectories() -> None:
@@ -190,7 +225,7 @@ def test_zero_warmup_matches_omitted_legacy_full_horizon() -> None:
     omitted = _run_deterministic_window()
     explicit_zero = _run_deterministic_window(warmup_steps=0, measurement_steps=3)
 
-    assert omitted.metadata == explicit_zero.metadata == {"num_envs": 1, "device": "cpu"}
+    assert omitted.metadata == explicit_zero.metadata == _expected_rollout_metadata()
     assert omitted.trajectories is not None
     assert explicit_zero.trajectories is not None
     assert omitted.trajectories.keys() == explicit_zero.trajectories.keys()
@@ -286,7 +321,6 @@ def test_summary_only_monte_carlo_retains_measured_window_episode_fields() -> No
             "device_source": None,
             "num_envs": 1,
             "episode_horizon": 5,
-            "initial_inventory_source": "explicit",
             "initial_inventory": {
                 "sku_broadcast": "uniform",
                 "retailer_0": 5.0,

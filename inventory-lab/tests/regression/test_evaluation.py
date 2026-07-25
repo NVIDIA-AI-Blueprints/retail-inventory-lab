@@ -77,11 +77,11 @@ def _small_experiment_config(device: str = "cpu") -> ExperimentConfig:
 
 
 def _run_ss_monte_carlo(config: ExperimentConfig, **kwargs):
-    """Run Monte Carlo with the example-owned (s, S) policy."""
-    from examples.ss.policy import SSPolicy
+    """Run Monte Carlo with the configured dynamic policy."""
+    from inventory_lab.policies import build_policy
 
     components = load_experiment_components(config, device=config.simulator.device)
-    policy = SSPolicy(components.experiment.policy, components.graph)
+    policy = build_policy(components.experiment.policy, components.graph)
     return run_monte_carlo_evaluation(
         components.experiment,
         policy=policy,
@@ -304,9 +304,8 @@ class TestMonteCarloIntegration:
 
     def test_metadata_uses_precompiled_graph_device_when_device_omitted(self):
         """Evaluation metadata records the device actually used for execution."""
-        from examples.ss.policy import SSPolicy
-
         from inventory_lab.graph.compiler import compile_graph
+        from inventory_lab.policies import build_policy
 
         config = _small_experiment_config("cpu")
         eval_dict = config.evaluation.model_dump()
@@ -317,7 +316,7 @@ class TestMonteCarloIntegration:
 
         result = run_monte_carlo_evaluation(
             config,
-            policy=SSPolicy(config.policy, graph),
+            policy=build_policy(config.policy, graph),
             graph=graph,
             retain_rollout_results=False,
             include_node_sku_records=False,
@@ -327,9 +326,8 @@ class TestMonteCarloIntegration:
 
     def test_internal_graph_path_uses_public_component_loader(self, monkeypatch):
         """Internal graph compilation consumes the authoritative public assembly."""
-        from examples.ss.policy import SSPolicy
-
         from inventory_lab.evaluation import monte_carlo
+        from inventory_lab.policies import build_policy
 
         config = _small_experiment_config("cpu")
         eval_dict = config.evaluation.model_dump()
@@ -337,7 +335,10 @@ class TestMonteCarloIntegration:
         eval_dict["seeds"] = [0]
         config = config.model_copy(update={"evaluation": EvaluationConfig(**eval_dict)})
         policy_components = load_experiment_components(config, device="cpu")
-        policy = SSPolicy(policy_components.experiment.policy, policy_components.graph)
+        policy = build_policy(
+            policy_components.experiment.policy,
+            policy_components.graph,
+        )
 
         loaded_components = []
         real_loader = monte_carlo.load_experiment_components
@@ -370,7 +371,7 @@ class TestMonteCarloIntegration:
 
     def test_policy_evaluation_runner_builds_env_and_policy(self):
         """The shared script runner evaluates a policy factory against a vec env."""
-        from examples.ss.policy import SSPolicy
+        from inventory_lab.policies import build_policy
 
         config = _small_experiment_config("cpu")
         seen_num_envs = None
@@ -379,7 +380,7 @@ class TestMonteCarloIntegration:
             nonlocal seen_num_envs
             assert checkpoint is None
             seen_num_envs = env.num_envs
-            return SSPolicy(env.experiment.policy, env.graph)
+            return build_policy(env.experiment.policy, env.graph)
 
         result = run_policy_evaluation(
             PolicyEvaluationConfig(
@@ -430,8 +431,8 @@ class TestSeedProvenance:
             assert rec["master_seed"] == float(spec.master_seed)
             assert rec["seed"] == rec["master_seed"]
             assert rec["rollout_seed"] == float(spec.rollout_seed)
-            assert "demand_seed" not in rec
-            assert "actual_lead_time_seed" not in rec
+            assert isinstance(rec["demand_seed"], int)
+            assert isinstance(rec["actual_lead_time_seed"], int)
 
     def test_shared_gen_only_first_seed_drives_randomness(self):
         """Changing seeds after index 0 has no effect on shared-gen rollouts."""
@@ -451,12 +452,11 @@ class TestSeedProvenance:
             config.simulator,
             graph,
             "cpu",
-            policy_config=config.policy,
         )
 
-        from examples.ss.policy import SSPolicy
+        from inventory_lab.policies import build_policy
 
-        policy = SSPolicy(config.policy, graph)
+        policy = build_policy(config.policy, graph)
 
         seeds_a = [42, 100, 200, 300]
         seeds_b = [42, 999, 888, 777]  # same first seed, different rest

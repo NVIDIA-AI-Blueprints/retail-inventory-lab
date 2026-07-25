@@ -15,12 +15,11 @@ from pathlib import Path
 import pytest
 import torch
 import yaml
-from examples.ss.policy import SSPolicy
 
 from inventory_lab.config.cost import CostConfig
 from inventory_lab.config.demand import DemandConfig
 from inventory_lab.config.lead_time import LeadTimeConfig
-from inventory_lab.config.policy import SSPolicyConfig
+from inventory_lab.config.policy import DynamicSSPolicyConfig
 from inventory_lab.graph.compiler import compile_graph
 from inventory_lab.graph.types import (
     NODE_TYPE_DC,
@@ -28,6 +27,7 @@ from inventory_lab.graph.types import (
     NODE_TYPE_SUPPLIER,
     NODE_TYPE_WAREHOUSE,
 )
+from inventory_lab.policies import DynamicSSPolicy
 from inventory_lab.sim.costs import CostModule
 from inventory_lab.sim.demand import DemandSampler
 from inventory_lab.sim.lead_time import LeadTimeModule
@@ -100,12 +100,13 @@ def ss_config():
     path = CONFIGS_DIR / "policies" / "ss_policy_ts1.yaml"
     with open(path) as f:
         raw = yaml.safe_load(f)
-    return SSPolicyConfig.model_validate(raw)
+    return DynamicSSPolicyConfig.model_validate(raw)
 
 
 @pytest.fixture
-def policy(ss_config, graph) -> SSPolicy:
-    return SSPolicy(ss_config, graph)
+def policy(ss_config, graph) -> DynamicSSPolicy:
+    assert ss_config.kind == "dynamic_ss_policy"
+    return DynamicSSPolicy(graph)
 
 
 # ---------------------------------------------------------------------------
@@ -330,6 +331,7 @@ class TestRolloutSmoke:
     def test_ts1_deterministic_replay(self, graph, demand_sampler, lead_time_module, cost_module):
         """Same-seed transition.step trajectories on TS1 produce identical state."""
         from inventory_lab.sim.state import SimState
+        from inventory_lab.sim.policy_inputs import resolve_policy_inputs
         from inventory_lab.sim.transition import step as sim_step
 
         device = str(_dev(graph))
@@ -344,6 +346,13 @@ class TestRolloutSmoke:
             actions = torch.zeros(B, graph.num_actions, device=device)
             snapshots: list[torch.Tensor] = []
             for _ in range(8):
+                resolve_policy_inputs(
+                    st,
+                    graph,
+                    demand_sampler,
+                    lead_time_module,
+                    cost_module,
+                )
                 sim_step(
                     st,
                     actions,
@@ -440,8 +449,8 @@ class TestTS1GpuSmoke:
         path = CONFIGS_DIR / "policies" / "ss_policy_ts1.yaml"
         with open(path) as f:
             raw = yaml.safe_load(f)
-        ss_cfg = SSPolicyConfig.model_validate(raw)
-        policy = SSPolicy(ss_cfg, graph)
+        DynamicSSPolicyConfig.model_validate(raw)
+        policy = DynamicSSPolicy(graph)
 
         lt_raw = yaml.safe_load((CONFIGS_DIR / "lead_times" / "fixed_ts1.yaml").open())
         lt_mod = LeadTimeModule(LeadTimeConfig.model_validate(lt_raw), graph, device=gpu_device)
@@ -474,10 +483,10 @@ class TestTS1LargeScale:
 
     def test_large_rollout(self, gpu_device):
         graph = compile_graph(TS1_NETWORK_DIR, device=gpu_device)
-        ss_cfg = SSPolicyConfig.model_validate(
+        DynamicSSPolicyConfig.model_validate(
             yaml.safe_load((CONFIGS_DIR / "policies" / "ss_policy_ts1.yaml").open())
         )
-        policy = SSPolicy(ss_cfg, graph)
+        policy = DynamicSSPolicy(graph)
         lt_mod = LeadTimeModule(
             LeadTimeConfig.model_validate(
                 yaml.safe_load((CONFIGS_DIR / "lead_times" / "fixed_ts1.yaml").open())

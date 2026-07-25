@@ -19,13 +19,11 @@ from inventory_lab.config import (
     ComputeConfig,
     CostConfig,
     DemandConfig,
+    DynamicSSPolicyConfig,
     EvaluationConfig,
     LeadTimeConfig,
     NetworkConfig,
     SimulatorConfig,
-    SSNodeParams,
-    SSPolicyConfig,
-    SSSkuParams,
     TrainingConfig,
     load_compute_config,
     load_experiment,
@@ -119,20 +117,12 @@ class TestExistingYAMLs:
             assert val >= 0, f"lost_sales_penalty[{node}] must be non-negative"
         assert cfg.variable_order_cost.default_per_unit >= 0
 
-    def test_policy_ss(self) -> None:
+    def test_policy_dynamic_ss(self) -> None:
         raw = _load_yaml(CONFIGS_DIR / "policies" / "ss_policy.yaml")
-        cfg = SSPolicyConfig(**raw)
-        assert cfg.family == "sS"
-        assert len(cfg.parameters) > 0
-        for node_id, params in cfg.parameters.items():
-            if params.per_sku is not None:
-                for sku_id, sku_params in params.per_sku.items():
-                    assert sku_params.s < sku_params.S, (
-                        f"s >= S for node '{node_id}' sku '{sku_id}'"
-                    )
-            else:
-                assert params.s is not None and params.S is not None
-                assert params.s < params.S, f"s >= S for node '{node_id}'"
+        cfg = DynamicSSPolicyConfig(**raw)
+        assert cfg.kind == "dynamic_ss_policy"
+        with pytest.raises(ValidationError):
+            DynamicSSPolicyConfig(kind="dynamic_ss_policy", parameters={})
 
     def test_simulator_gpu_batched(self) -> None:
         raw = _load_yaml(CONFIGS_DIR / "simulator" / "gpu_batched.yaml")
@@ -170,7 +160,7 @@ class TestExistingYAMLs:
         assert exp.demand.family in ("normal", "poisson")
         assert exp.lead_time.mode in ("fixed", "stochastic")
         assert isinstance(exp.simulator.device, str) and len(exp.simulator.device) > 0
-        assert exp.policy.family == "sS"
+        assert exp.policy.kind == "dynamic_ss_policy"
         assert exp.network.exists()
         assert exp.execution is not None
 
@@ -298,48 +288,6 @@ class TestNetworkConfig:
         data["nodes"][1]["initial_inventory"] = 100
         cfg = NetworkConfig(**data)
         assert cfg.nodes[1].initial_inventory == 100
-
-
-# ---------------------------------------------------------------------------
-# SSNodeParams: s < S validator
-# ---------------------------------------------------------------------------
-
-
-class TestSSNodeParams:
-    def test_valid_ss(self) -> None:
-        p = SSNodeParams(s=50, S=150)
-        assert p.s < p.S
-
-    def test_s_equal_S_rejected(self) -> None:
-        with pytest.raises(ValidationError, match=r"[Ss]"):
-            SSNodeParams(s=100, S=100)
-
-    def test_s_greater_than_S_rejected(self) -> None:
-        with pytest.raises(ValidationError, match=r"[Ss]"):
-            SSNodeParams(s=200, S=100)
-
-    def test_s_negative_valid(self) -> None:
-        # Negative s is allowed (IP can go below zero in some models)
-        p = SSNodeParams(s=-10, S=100)
-        assert p.s < p.S
-
-    def test_valid_per_sku_thresholds(self) -> None:
-        p = SSNodeParams(
-            per_sku={
-                1001: SSSkuParams(s=10, S=20),
-                1002: SSSkuParams(s=15, S=30),
-            }
-        )
-        assert p.per_sku is not None
-        assert p.per_sku[1001].s < p.per_sku[1001].S
-
-    def test_scalar_and_per_sku_together_rejected(self) -> None:
-        with pytest.raises(ValidationError, match="either scalar s/S or per_sku"):
-            SSNodeParams(
-                s=10,
-                S=20,
-                per_sku={1001: SSSkuParams(s=10, S=20)},
-            )
 
 
 # ---------------------------------------------------------------------------
@@ -1007,20 +955,12 @@ class TestLoadExperiment:
         assert exp.network.exists()
         assert exp.network.is_dir()
 
-    def test_all_ss_params_valid(self, repo_root: Path) -> None:
+    def test_dynamic_policy_config_is_strict(self, repo_root: Path) -> None:
         exp = load_experiment(
             repo_root / "configs" / "experiments" / "baseline_experiment.yaml",
             base_dir=repo_root,
         )
-        for node_id, params in exp.policy.parameters.items():
-            if params.per_sku is not None:
-                for sku_id, sku_params in params.per_sku.items():
-                    assert sku_params.s < sku_params.S, (
-                        f"s >= S for node '{node_id}' sku '{sku_id}'"
-                    )
-            else:
-                assert params.s is not None and params.S is not None
-                assert params.s < params.S, f"s >= S for node '{node_id}'"
+        assert exp.policy.model_dump() == {"kind": "dynamic_ss_policy"}
 
     def test_missing_experiment_file_raises(self, repo_root: Path) -> None:
         with pytest.raises(FileNotFoundError):
@@ -1071,24 +1011,6 @@ class TestExperimentConsistency:
 
         errors = validate_experiment_consistency(bad_exp, graph)
         assert any("retailer_0" in msg and "no inbound supply path" in msg for msg in errors)
-
-    def test_unserviceable_policy_sku_is_rejected(self, repo_root: Path) -> None:
-        exp = load_experiment(
-            repo_root / "configs" / "experiments" / "baseline_experiment.yaml",
-            base_dir=repo_root,
-        )
-        graph = compile_graph(exp.network, device="cpu")
-
-        policy_dict = exp.policy.model_dump()
-        # retailer_0 cannot be supplied with SKU 1004 in baseline_structure.
-        policy_dict["parameters"]["retailer_0"]["per_sku"][1004] = {"s": 50, "S": 100}
-        bad_exp = exp.model_copy(update={"policy": SSPolicyConfig(**policy_dict)})
-
-        errors = validate_experiment_consistency(bad_exp, graph)
-        assert any(
-            "retailer_0" in msg and "1004" in msg and "no inbound supply path" in msg
-            for msg in errors
-        )
 
     def test_scalar_initial_inventory_rejected_for_subset_node(self, repo_root: Path) -> None:
         exp = load_experiment(

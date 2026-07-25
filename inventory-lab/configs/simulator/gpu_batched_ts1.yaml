@@ -13,7 +13,8 @@ on_device_metrics: true
 profile_step_timing: true
 strict_determinism: false
 
-initial_inventory_source: policy_S
+initial_inventory:
+  sku_broadcast: per_sku
 
 supplier_model:
   mode: uncapacitated
@@ -40,8 +41,7 @@ notes:
     (per the runtime hint) before further dropping num_envs. Validate correctness and
     throughput on one GPU first before introducing multi-GPU rollout or
     training complexity.
-    initial_inventory_source=policy_S derives per-node per-SKU starting
-    inventory from the S (order-up-to) level in the baseline (s,S) policy.
+    Non-supplier inventory starts at zero unless explicitly listed.
     Supplier inventory uses the uncapacitated infinite-stock model
     (inventory is never decremented).
     Pipeline inventory is initialized to zero at episode start.
