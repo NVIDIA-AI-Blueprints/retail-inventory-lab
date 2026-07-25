@@ -1,0 +1,110 @@
+{
+  "baseline": {
+    "commands": [
+      {
+        "command": "PYTHONDONTWRITEBYTECODE=1 uv run --directory inventory-lab python -m pytest --collect-only -q -p no:cacheprovider",
+        "exit_code": 0,
+        "result": "874 tests collected in 16.48s"
+      },
+      {
+        "command": "PYTHONDONTWRITEBYTECODE=1 uv run --directory inventory-lab python -m pytest -m \"not gpu and not slow\" -q -p no:cacheprovider",
+        "exit_code": 0,
+        "result": "835 passed, 25 skipped, 14 deselected in 54.67s"
+      },
+      {
+        "command": "PYTHONDONTWRITEBYTECODE=1 uv run --directory inventory-lab python -m ruff check src tests examples scripts",
+        "exit_code": 0,
+        "result": "All checks passed"
+      },
+      {
+        "command": "PYTHONDONTWRITEBYTECODE=1 uv run --directory inventory-lab python scripts/run_mypy.py",
+        "exit_code": 0,
+        "result": "No issues found in 51 source files and 1 additional source file"
+      },
+      {
+        "command": "PYTHONDONTWRITEBYTECODE=1 uv run --directory agent python -m pytest -q -k experiment_treatment_worker -p no:cacheprovider",
+        "exit_code": 0,
+        "result": "46 passed, 242 deselected in 22.66s"
+      },
+      {
+        "command": "PYTHONDONTWRITEBYTECODE=1 uv run --directory agent python -m ruff check src tests",
+        "exit_code": 0,
+        "result": "All checks passed"
+      },
+      {
+        "command": "PYTHONDONTWRITEBYTECODE=1 uv run --directory agent python -m mypy src",
+        "exit_code": 0,
+        "result": "No issues found in 51 source files"
+      }
+    ],
+    "status": "passed",
+    "validated_commit": "0b9a8c543c0166415b6a7962db58f34957f0f599"
+  },
+  "branch": "min-sim-changes",
+  "deferred_gpu": {
+    "commands": [],
+    "eligible_source_commit": null,
+    "hardware": null,
+    "result_commit": null,
+    "runtime": null,
+    "section_present": false,
+    "status": "not_applicable",
+    "validated_at_utc": null,
+    "validation_base": null
+  },
+  "final_review": {
+    "repair_commits": [],
+    "review_cycles": [],
+    "status": "pending",
+    "validated_commit": null,
+    "validation": [],
+    "verdict": null
+  },
+  "phases": [
+    {
+      "checkpoint_commit": null,
+      "heading": "Phase 0 - Establish atomic policy inputs and authoritative costs",
+      "implementation": null,
+      "phase_base": null,
+      "review_cycles": [],
+      "status": "pending",
+      "validation": [],
+      "write_surface_exceptions": []
+    },
+    {
+      "checkpoint_commit": null,
+      "heading": "Phase 1 - Replace heuristic policy and configuration",
+      "implementation": null,
+      "phase_base": null,
+      "review_cycles": [],
+      "status": "pending",
+      "validation": [],
+      "write_surface_exceptions": []
+    },
+    {
+      "checkpoint_commit": null,
+      "heading": "Phase 2 - Expose policy inputs through VecEnv and TorchRL",
+      "implementation": null,
+      "phase_base": null,
+      "review_cycles": [],
+      "status": "pending",
+      "validation": [],
+      "write_surface_exceptions": []
+    },
+    {
+      "checkpoint_commit": null,
+      "heading": "Phase 3 - Integrate agent orchestration and the CPU demo",
+      "implementation": null,
+      "phase_base": null,
+      "review_cycles": [],
+      "status": "pending",
+      "validation": [],
+      "write_surface_exceptions": []
+    }
+  ],
+  "plan": "plans/dynamic-ss-plan.md",
+  "repository_root": "/Users/jcoupe/Documents/git/retail-inventory-lab",
+  "run_base": "0b9a8c543c0166415b6a7962db58f34957f0f599",
+  "schema_version": 2,
+  "worktree": "/Users/jcoupe/Documents/git/retail-inventory-lab"
+}
