@@ -8,6 +8,7 @@ from pathlib import Path
 import click
 
 from .. import package_version
+from ..core import AssistantApplication
 from ..frontends.tui import run_chat
 from .aiq import aiq_group
 from .arena import arena_group
@@ -36,7 +37,7 @@ def main(ctx: click.Context) -> None:
 def acp_command(ctx: click.Context) -> None:
     """Run the ACP server."""
     state = runtime_context(ctx)
-    state.run(state.application(ctx).serve())
+    state.run(state.application(ctx, AssistantApplication).serve())
 
 
 @main.command("exec")
@@ -49,7 +50,13 @@ def exec_command(ctx: click.Context, prompt_parts: tuple[str, ...], command_thre
     if not prompt:
         raise click.UsageError("Provide a prompt argument or pipe prompt text on stdin.")
     state = runtime_context(ctx)
-    response = state.run(state.application(ctx).exec(prompt, thread_id=command_thread_id, cwd=Path.cwd()))
+    response = state.run(
+        state.application(ctx, AssistantApplication).exec(
+            prompt,
+            thread_id=command_thread_id,
+            cwd=Path.cwd(),
+        )
+    )
     if response:
         click.echo(response)
 

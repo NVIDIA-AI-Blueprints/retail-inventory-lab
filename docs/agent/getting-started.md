@@ -220,6 +220,7 @@ inventory-agent status --json
 | `inventory-agent acp` | Start the ACP server for VS Code, acpx, or another ACP client. |
 | `inventory-agent arena run` | Start core services, judge automation, Dashboard, and MCP without a manager agent. |
 | `inventory-agent arena start` | Start Arena as a detached process for the current project. |
+| `inventory-agent arena restart` | Stop and replace the project's detached Arena process, or start it when stopped. |
 | `inventory-agent arena stop` | Stop the project's detached Arena process. |
 | `inventory-agent arena status` | Show the Arena PID and launch directory. |
 | `inventory-agent arena logs` | Show recent Arena entries from `arena.log`. |

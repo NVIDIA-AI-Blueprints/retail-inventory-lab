@@ -14,6 +14,7 @@ from pathlib import Path
 import click
 
 from .. import config
+from ..core import ArenaApplication
 from ..logging import application_log_path
 from .context import runtime_context
 
@@ -41,7 +42,7 @@ def arena_run_command(ctx: click.Context) -> None:
     """Serve the Arena API and MCP tools in the foreground."""
     state = runtime_context(ctx)
     state.prepare_runtime(ctx, role="arena")
-    state.run(state.application(ctx).serve_arena())
+    state.run(state.application(ctx, ArenaApplication).serve())
 
 
 @arena_group.command("start")
@@ -49,6 +50,22 @@ def arena_run_command(ctx: click.Context) -> None:
 def arena_start_command(ctx: click.Context) -> None:
     """Start Arena as a detached process."""
     runtime_context(ctx).prepare_runtime(ctx, role="arena")
+    _start_arena()
+
+
+@arena_group.command("restart")
+@click.pass_context
+def arena_restart_command(ctx: click.Context) -> None:
+    """Restart Arena as a detached process."""
+    runtime_context(ctx).prepare_runtime(ctx, role="arena")
+    active = _active_process()
+    if active is not None:
+        _stop_arena(active)
+    _start_arena()
+
+
+def _start_arena() -> None:
+    """Start and record one detached Arena process."""
     active = _active_process()
     if active is not None:
         raise click.ClickException(f"Arena is already running with PID {active.pid}.")
@@ -69,9 +86,7 @@ def arena_start_command(ctx: click.Context) -> None:
     except subprocess.TimeoutExpired:
         return_code = None
     if return_code is not None:
-        raise click.ClickException(
-            f"Arena exited during startup with code {return_code}; see {_LOG_FILE}."
-        )
+        raise click.ClickException(f"Arena exited during startup with code {return_code}; see {_LOG_FILE}.")
 
     _write_process(_ArenaProcess(pid=process.pid, working_directory=str(working_directory)))
     click.echo(f"Started Arena with PID {process.pid} in {working_directory}.")
@@ -83,7 +98,11 @@ def arena_stop_command() -> None:
     process = _active_process()
     if process is None:
         raise click.ClickException("Arena is not running.")
+    _stop_arena(process)
 
+
+def _stop_arena(process: _ArenaProcess) -> None:
+    """Stop one recorded Arena process and remove its state."""
     os.kill(process.pid, signal.SIGTERM)
     if not _wait_for_exit(process.pid):
         os.kill(process.pid, signal.SIGKILL)

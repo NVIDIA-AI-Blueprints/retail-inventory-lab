@@ -62,7 +62,7 @@ class APIService(AssistantService):
         self._event_queues: set[asyncio.Queue[AssistantEvent | None]] = set()
         self._server: uvicorn.Server | None = None
         self._server_task: asyncio.Task[None] | None = None
-        self._mcp_server = build_mcp_server(experiments, subagents)
+        self._mcp_server = build_mcp_server(experiments, subagents, judge_inbox)
         self.app = self._build_app()
 
     @classmethod

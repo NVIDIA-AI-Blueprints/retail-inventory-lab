@@ -8,13 +8,6 @@ from ...helpers import tool_response_json
 from .service import SubagentService
 
 
-class StopSubagentArgs(BaseModel):
-    """Arguments for stopping a subagent thread."""
-
-    subagent_name: str = Field(description="Configured subagent name.")
-    thread_id: str = Field(description="Subagent backend thread ID to stop.")
-
-
 class GetSubagentStatusArgs(BaseModel):
     """Arguments for reading configured subagent status."""
 

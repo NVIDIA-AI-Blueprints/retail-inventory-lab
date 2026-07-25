@@ -15,7 +15,7 @@ from starlette.responses import StreamingResponse
 from starlette.routing import Mount
 
 from eventbus_test_utils import wait_for_callbacks
-from inventory_agent.agent.judge import JudgeDecision, WaitAction
+from inventory_agent.agent.judge import JudgeDecision
 from inventory_agent.config import APIConfig
 from inventory_agent.services.api.events import Stop
 from inventory_agent.services.api.service import APIService, _EmbeddedUvicornServer
@@ -172,9 +172,8 @@ def _api_service(tmp_path: Path, monkeypatch) -> tuple[APIService, EventBus]:
             completion_run_id=job.run_id,
             experiment_id=experiment.id,
             rationale="The completed job needs no further action.",
-            actions=[WaitAction(action="wait", reason="Review complete.")],
         ),
-        applied_action_count=1,
+        applied_action_count=0,
     )
     return (
         APIService.from_config(
@@ -346,7 +345,7 @@ def test_api_reports_blocked_judge_apply_state(tmp_path: Path, monkeypatch) -> N
     item.block = JudgeBlock(
         kind="apply_error",
         action_index=0,
-        action={"action": "wait", "reason": "Review complete."},
+        action={"action": "block", "message": "Restore the registry."},
         error_type="RuntimeError",
         message="registry unavailable",
     )

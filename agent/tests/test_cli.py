@@ -18,6 +18,7 @@ from inventory_agent.cli import context, doctor, editors, sandbox, session, stat
 from inventory_agent.cli import runtime as cli
 from inventory_agent.cli.doctor import DoctorReport, OperatorCheck
 from inventory_agent.cli.status import EndpointStatus, StatusReport
+from inventory_agent.core import ArenaApplication, AssistantApplication
 
 
 class _FakeApplication:
@@ -26,16 +27,12 @@ class _FakeApplication:
     def __init__(self) -> None:
         self.checkpointer = object()
         self.serve_calls = 0
-        self.arena_calls = 0
+        self.application_types: list[type[object]] = []
         self.exec_calls: list[tuple[str, str | None]] = []
 
     async def serve(self) -> None:
-        """Record ACP serving."""
+        """Record long-lived application serving."""
         self.serve_calls += 1
-
-    async def serve_arena(self) -> None:
-        """Record service-only Arena serving."""
-        self.arena_calls += 1
 
     async def exec(self, prompt: str, thread_id: str | None = None, **kwargs: object) -> str:
         """Record one-shot execution."""
@@ -47,7 +44,16 @@ class _FakeApplication:
 def fake_application(monkeypatch: pytest.MonkeyPatch) -> _FakeApplication:
     """Route runtime commands to a fake application."""
     application = _FakeApplication()
-    monkeypatch.setattr(context.CliContext, "application", lambda _self, _ctx: application)
+
+    def fake_build(
+        _self: object,
+        _ctx: object,
+        application_type: type[object],
+    ) -> _FakeApplication:
+        application.application_types.append(application_type)
+        return application
+
+    monkeypatch.setattr(context.CliContext, "application", fake_build)
     monkeypatch.setattr(context, "configure_logging", lambda _config, **_kwargs: None)
     monkeypatch.setattr(context, "shutdown_logging", lambda: None)
     return application
@@ -194,7 +200,11 @@ def test_doctor_json_does_not_bootstrap_application(monkeypatch: pytest.MonkeyPa
         checks=[OperatorCheck("configuration.valid", "ok", "valid")],
     )
     monkeypatch.setattr(doctor, "_build_doctor_report", lambda: report)
-    monkeypatch.setattr(context.CliContext, "application", lambda _self, _ctx: pytest.fail("application bootstrapped"))
+    monkeypatch.setattr(
+        context.CliContext,
+        "application",
+        lambda _self, _ctx, _application_type: pytest.fail("application bootstrapped"),
+    )
 
     result = CliRunner().invoke(cli.main, ["doctor", "--json"])
 
@@ -268,7 +278,11 @@ def test_status_does_not_bootstrap_application(monkeypatch: pytest.MonkeyPatch) 
     readiness = EndpointStatus("http://localhost:8080/ready", True, 200, "ready", None)
     report = StatusReport("http://localhost:8080/", health, readiness, "/logs")
     monkeypatch.setattr(status, "_build_status_report", lambda: report)
-    monkeypatch.setattr(context.CliContext, "application", lambda _self, _ctx: pytest.fail("application bootstrapped"))
+    monkeypatch.setattr(
+        context.CliContext,
+        "application",
+        lambda _self, _ctx, _application_type: pytest.fail("application bootstrapped"),
+    )
 
     result = CliRunner().invoke(cli.main, ["status", "--json"])
 
@@ -289,8 +303,8 @@ def test_arena_run_starts_services_without_acp(fake_application: _FakeApplicatio
     result = CliRunner().invoke(cli.main, ["arena", "run"])
 
     assert result.exit_code == 0, result.output
-    assert fake_application.arena_calls == 1
-    assert fake_application.serve_calls == 0
+    assert fake_application.serve_calls == 1
+    assert fake_application.application_types == [ArenaApplication]
 
 
 def test_exec_command_accepts_prompt_and_thread_id(fake_application: _FakeApplication) -> None:
@@ -298,6 +312,7 @@ def test_exec_command_accepts_prompt_and_thread_id(fake_application: _FakeApplic
     result = CliRunner().invoke(cli.main, ["exec", "--thread-id", "thread-1", "hello", "there"])
 
     assert result.exit_code == 0, result.output
+    assert fake_application.application_types == [AssistantApplication]
     assert fake_application.exec_calls == [("hello there", "thread-1")]
     assert "assistant response" in result.output
 
@@ -339,7 +354,11 @@ def test_sandbox_command_opens_manager_shell(monkeypatch: pytest.MonkeyPatch) ->
         "prepare_runtime",
         lambda _self, _ctx: SimpleNamespace(agent=SimpleNamespace(sandbox=sandbox_config)),
     )
-    monkeypatch.setattr(context.CliContext, "application", lambda _self, _ctx: pytest.fail("application bootstrapped"))
+    monkeypatch.setattr(
+        context.CliContext,
+        "application",
+        lambda _self, _ctx, _application_type: pytest.fail("application bootstrapped"),
+    )
 
     result = CliRunner().invoke(cli.main, ["sandbox"])
 

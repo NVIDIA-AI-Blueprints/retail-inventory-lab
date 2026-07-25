@@ -399,41 +399,6 @@ class SummarizationConfig(BaseModel):
     )
 
 
-class ModelRetryConfig(BaseModel):
-    """Model retry settings for the manager agent loop."""
-
-    model_config = ConfigDict(extra="forbid")
-
-    max_retries: int = Field(
-        default=2,
-        ge=0,
-        description="Maximum model call retry attempts after the initial request.",
-    )
-    on_failure: Literal["continue", "error"] = Field(
-        default="continue",
-        description="How to handle model failures after retries are exhausted.",
-    )
-    backoff_factor: float = Field(
-        default=2.0,
-        gt=0,
-        description="Exponential backoff multiplier between retry attempts.",
-    )
-    initial_delay: float = Field(
-        default=1.0,
-        ge=0,
-        description="Initial retry delay in seconds.",
-    )
-    max_delay: float = Field(
-        default=60.0,
-        ge=0,
-        description="Maximum retry delay in seconds.",
-    )
-    jitter: bool = Field(
-        default=True,
-        description="Whether to add jitter to model retry delays.",
-    )
-
-
 class SandboxConfig(BaseModel):
     """Additional host paths mounted into the manager sandbox."""
 
@@ -473,7 +438,6 @@ class AgentConfig(BaseModel):
         description="Maximum number of judge decisions that may run concurrently across experiments.",
     )
 
-    model_retry: ModelRetryConfig = Field(default_factory=ModelRetryConfig)
     sandbox: SandboxConfig = Field(default_factory=SandboxConfig)
     summarization: SummarizationConfig = Field(default_factory=SummarizationConfig)
 

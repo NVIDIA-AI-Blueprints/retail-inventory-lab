@@ -17,14 +17,14 @@ from ...agent.judge import (
     FinalizeAction,
     JudgeDecision,
     JudgeGraph,
-    SetStatusAction,
+    JudgeResponse,
     UpdatePlanAction,
-    WaitAction,
 )
 from ...config import JUDGE_INBOX_STORE
-from ...helpers import nested_get, utc_now
+from ...helpers import file_read_no_fail, nested_get, utc_now
 from ..eventbus import AssistantEvent, AssistantService, EventBus
 from ..experiments import ExperimentActionRejectedError, ExperimentService
+from ..experiments.models import ExperimentKPIs
 from ..registry import Registry
 from ..subagents.events import JobEnd
 from .events import JudgeApplyBlocked, JudgeApplyResumed
@@ -151,8 +151,8 @@ class JudgeInboxService(AssistantService):
         if item.block is None:
             raise ValueError(f"Judge inbox item {event_id!r} is not blocked.")
 
-        # A judge-requested pause needs a fresh decision after the human fixes the dependency.
-        if item.block.kind in {"judge_requested", "decision_rejected"}:
+        # Model failures and rejected decisions need a fresh graph thread after recovery.
+        if item.decision is None or item.block.kind in {"judge_requested", "decision_rejected"}:
             item.decision = None
             item.decision_revision += 1
             item.applied_action_count = 0
@@ -285,7 +285,14 @@ class JudgeInboxService(AssistantService):
 
     async def _run_judge(self, item: JudgeInboxItem) -> JudgeDecision:
         """Evaluate one completion in an isolated, event-specific judge thread."""
-        thread_id = f"judge:{item.experiment_id}:{item.event_id}"
+        thread_id = f"judge:{item.experiment_id}:{item.event_id}:{item.decision_revision}"
+        experiment = self._experiments.get(item.experiment_id)
+        snapshot = {
+            "experiment": experiment.model_dump(mode="json"),
+            "plan_markdown": file_read_no_fail(experiment.plan_md_path),
+            "report_markdown": file_read_no_fail(experiment.report_md_path),
+            "completed_job": item.payload,
+        }
         if item.correction is not None:
             if item.correction.decision is not None:
                 prompt = (
@@ -314,10 +321,12 @@ class JudgeInboxService(AssistantService):
                 f"{json.dumps(item.payload, sort_keys=True)}"
             )
         else:
-            prompt = (
-                "Evaluate this persisted JobEnd event and return the next experiment decision.\n\n"
-                f"{json.dumps(item.payload, sort_keys=True)}"
-            )
+            prompt = "Evaluate the persisted experiment snapshot and return the next experiment decision."
+        prompt += (
+            "\n\nThe snapshot contains the normal evidence required for this decision. Do not call tools unless a "
+            "specific required evidence item is absent.\n\n"
+            f"{json.dumps(snapshot, sort_keys=True)}"
+        )
         with tracing_context(
             parent=False,
             tags=["judge"],
@@ -331,11 +340,16 @@ class JudgeInboxService(AssistantService):
                 {"messages": [{"role": "user", "content": prompt}]},
                 config={
                     "configurable": {"thread_id": thread_id},
-                    "run_name": "judge_experiment_completion",
+                    "run_name": "judge_agent",
                 },
             )
-        structured_response = cast(dict[str, Any], result).get("structured_response")
-        return JudgeDecision.model_validate(structured_response)
+        structured_response = JudgeResponse.model_validate(cast(dict[str, Any], result).get("structured_response"))
+        return JudgeDecision(
+            completion_run_id=item.event_id,
+            experiment_id=item.experiment_id,
+            rationale=structured_response.rationale,
+            actions=structured_response.actions,
+        )
 
     async def _apply_remaining_actions(self, item: JudgeInboxItem) -> None:
         """Apply journaled judge actions from the first incomplete index."""
@@ -370,14 +384,12 @@ class JudgeInboxService(AssistantService):
                     thread_id=action.thread_id,
                     action_id=action_id,
                 )
-            elif isinstance(action, SetStatusAction):
-                self._experiments.set_status(item.experiment_id, action.status)
             elif isinstance(action, FinalizeAction):
                 self._experiments.finalize(
                     item.experiment_id,
                     status=action.status,
                     report_markdown=action.report_markdown,
-                    kpis=action.kpis,
+                    kpis=action.kpis or ExperimentKPIs(),
                 )
             elif isinstance(action, BlockAction):
                 item.applied_action_count = index + 1
@@ -389,7 +401,7 @@ class JudgeInboxService(AssistantService):
                     action=action.model_dump(mode="json"),
                 )
                 return
-            elif not isinstance(action, WaitAction):
+            else:
                 raise TypeError(f"Unsupported judge action: {type(action).__name__}")
 
             item.applied_action_count = index + 1

@@ -73,7 +73,7 @@ def test_run_selects_arena_logging_role(monkeypatch: pytest.MonkeyPatch) -> None
     """Arena run configures its role before constructing the application."""
     roles: list[str] = []
 
-    async def serve_arena() -> None:
+    async def serve() -> None:
         return None
 
     monkeypatch.setattr(
@@ -84,7 +84,7 @@ def test_run_selects_arena_logging_role(monkeypatch: pytest.MonkeyPatch) -> None
     monkeypatch.setattr(
         context.CliContext,
         "application",
-        lambda _self, _ctx: SimpleNamespace(serve_arena=serve_arena),
+        lambda _self, _ctx, _application_type: SimpleNamespace(serve=serve),
     )
 
     result = CliRunner().invoke(arena.arena_group, ["run"])
@@ -132,6 +132,38 @@ def test_stop_terminates_the_recorded_process(
     assert result.exit_code == 0, result.output
     assert signals == [(4321, signal.SIGTERM)]
     assert not pid_file.exists()
+
+
+def test_restart_stops_running_arena_before_starting_replacement(
+    monkeypatch: pytest.MonkeyPatch,
+    arena_paths: tuple[Path, Path],
+) -> None:
+    """Arena restart replaces the active daemon through existing lifecycle operations."""
+    process = arena._ArenaProcess(4321, "/tmp/inventory-project")
+    operations: list[tuple[str, object | None]] = []
+    monkeypatch.setattr(arena, "_active_process", lambda: process)
+    monkeypatch.setattr(arena, "_stop_arena", lambda active: operations.append(("stop", active)))
+    monkeypatch.setattr(arena, "_start_arena", lambda: operations.append(("start", None)))
+
+    result = CliRunner().invoke(arena.arena_group, ["restart"])
+
+    assert result.exit_code == 0, result.output
+    assert operations == [("stop", process), ("start", None)]
+
+
+def test_restart_starts_arena_when_stopped(
+    monkeypatch: pytest.MonkeyPatch,
+    arena_paths: tuple[Path, Path],
+) -> None:
+    """Arena restart also starts a project without an active daemon."""
+    operations: list[str] = []
+    monkeypatch.setattr(arena, "_active_process", lambda: None)
+    monkeypatch.setattr(arena, "_start_arena", lambda: operations.append("start"))
+
+    result = CliRunner().invoke(arena.arena_group, ["restart"])
+
+    assert result.exit_code == 0, result.output
+    assert operations == ["start"]
 
 
 def test_logs_prints_only_the_requested_tail(arena_paths: tuple[Path, Path]) -> None:

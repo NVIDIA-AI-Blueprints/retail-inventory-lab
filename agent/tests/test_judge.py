@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import inspect
+import json
 from pathlib import Path
 
 import pytest
@@ -49,7 +50,9 @@ def test_build_judge_graph_uses_optional_judge_model(monkeypatch, override: bool
     assert profile.excluded_middleware == frozenset({"TodoListMiddleware"})
     assert profile.general_purpose_subagent == judge.GeneralPurposeSubagentProfile(enabled=False)
     assert built_models == [judge_model or runtime_config.model]
-    assert captured["response_format"] is judge.JudgeDecision
+    response_format = captured["response_format"]
+    assert isinstance(response_format, judge.ProviderStrategy)
+    assert response_format.schema is judge.JudgeResponse
     assert captured["checkpointer"] is not None
     assert captured["name"] == "inventory_judge"
     assert captured["subagents"] == []
@@ -76,8 +79,8 @@ def test_build_judge_graph_uses_optional_judge_model(monkeypatch, override: bool
     assert "access or tool instructions" in normalized_system_prompt
     assert "reuse the completed developer job's `thread_id`" in normalized_system_prompt
     assert "new developer thread only when the work is genuinely independent" in normalized_system_prompt
-    assert "Use `wait` only when progress can occur without human action" in normalized_system_prompt
-    assert "Do not edit project files or durable state directly" in normalized_system_prompt
+    assert "Return an empty action list when no mutation or intervention is needed" in normalized_system_prompt
+    assert "cannot run shell commands or edit project files or durable state directly" in normalized_system_prompt
     assert "return plan changes as structured `update_plan` actions" in normalized_system_prompt
 
 
@@ -94,6 +97,31 @@ def test_judge_decision_accepts_manual_block_action() -> None:
 
     assert isinstance(decision.actions[0], judge.BlockAction)
     assert decision.actions[0].message == "Restore the backend and resume this job."
+
+
+def test_judge_decision_schema_contains_only_pipeline_actions() -> None:
+    """The judge schema stays shallow enough for OpenAI-compatible models."""
+    schema = json.dumps(judge.JudgeResponse.model_json_schema(), separators=(",", ":"))
+
+    assert judge.JudgeDecision(
+        completion_run_id="run-1",
+        experiment_id="experiment-1",
+        rationale="No mutation is needed.",
+    ).actions == []
+    assert '"update_plan"' in schema
+    assert '"dispatch_research"' in schema
+    assert '"dispatch_development"' in schema
+    assert '"finalize"' in schema
+    assert '"block"' in schema
+    assert '"set_status"' not in schema
+    assert '"wait"' not in schema
+    assert "ExperimentKPIs" in schema
+    assert '"kpis"' in schema
+    assert "Request another research step." in schema
+    assert '"minLength"' not in schema
+    assert len(schema) < 3_600
+    assert '"completion_run_id"' not in schema
+    assert '"experiment_id"' not in schema
 
 
 def test_build_judge_graph_exposes_only_read_tools(monkeypatch) -> None:

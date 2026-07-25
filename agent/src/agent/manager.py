@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import os
+from collections.abc import Callable, Sequence
 from pathlib import Path
 
 from deepagents import (
@@ -13,6 +14,9 @@ from deepagents import (
 )
 from deepagents.backends import CompositeBackend
 from langchain.agents.middleware.types import AgentState, InputAgentState, OutputAgentState
+from langchain_core.tools import BaseTool
+from langchain_mcp_adapters.client import MultiServerMCPClient
+from langchain_mcp_adapters.sessions import StreamableHttpConnection
 from langchain_openai import ChatOpenAI
 from langgraph.checkpoint.sqlite.aio import AsyncSqliteSaver
 from langgraph.graph.state import CompiledStateGraph
@@ -28,19 +32,50 @@ from ..config import (
     APIConfig,
     SandboxConfig,
 )
-from ..services.api import APIMiddleware
-from ..services.experiments import ExperimentService
-from ..services.experiments.middleware import create_experiment_middleware
-from ..services.inbox import JudgeInboxService
-from ..services.inbox.middleware import JudgeInboxToolsMiddleware
-from ..services.subagents import SubagentService
 from .backends import build_agent_backend
 from .disk_access_rules import create_disk_access_rules
 from .middleware import create_core_middleware
 from .model import build_chat_model
-from .prompts import SYSTEM_PROMPT
+from .prompts import build_manager_system_prompt
 
 AgentGraph = CompiledStateGraph[AgentState[object], None, InputAgentState, OutputAgentState[object]]
+ManagerGraphFactory = Callable[[str | Path], AgentGraph]
+
+
+async def build_manager_factory(
+    checkpointer: AsyncSqliteSaver,
+    api_config: APIConfig,
+) -> ManagerGraphFactory:
+    """Connect to Arena and return a workspace-aware manager graph factory.
+
+    MCP tool discovery is asynchronous, while ACP creates a graph synchronously
+    for each session's workspace. The factory bridges those two lifecycle needs.
+    """
+    client_host = "127.0.0.1" if api_config.host in {"0.0.0.0", "::", "[::]"} else api_config.host
+    if ":" in client_host and not client_host.startswith("["):
+        client_host = f"[{client_host}]"
+    connection = StreamableHttpConnection(
+        transport="streamable_http",
+        url=f"http://{client_host}:{api_config.port}/mcp",
+    )
+    client = MultiServerMCPClient({"arena": connection})
+    try:
+        tools = await client.get_tools(server_name="arena")
+    except Exception as error:
+        raise RuntimeError(
+            f"Unable to connect to the Arena MCP server at {connection['url']}. "
+            "Start it from the project directory with `inventory-agent arena start`."
+        ) from error
+
+    def build(cwd: str | Path) -> AgentGraph:
+        return build_agent_graph(
+            checkpointer,
+            cwd=cwd,
+            tools=tools,
+            api_config=api_config,
+        )
+
+    return build
 
 
 def _build_model() -> ChatOpenAI:
@@ -93,9 +128,7 @@ def _memory_sources() -> list[str]:
 def build_agent_graph(
     checkpointer: AsyncSqliteSaver,
     cwd: str | Path | None = None,
-    subagent_service: SubagentService | None = None,
-    experiment_service: ExperimentService | None = None,
-    judge_inbox_service: JudgeInboxService | None = None,
+    tools: Sequence[BaseTool] = (),
     api_config: APIConfig | None = None,
 ) -> AgentGraph:
     """Build the manager graph for the configured repository root."""
@@ -124,28 +157,19 @@ def build_agent_graph(
 
     # mutate the agent with middleware
     middleware = create_core_middleware(REPO_ROOT, runtime_config.model, runtime_config.agent)
-    if experiment_service is not None and subagent_service is not None:
-        middleware.extend(
-            create_experiment_middleware(
-                experiment_service,
-                subagent_service,
-                read_only=False,
-            )
-        )
-    if judge_inbox_service is not None:
-        middleware.append(JudgeInboxToolsMiddleware(judge_inbox_service))
-    if api_config is not None:
-        middleware.append(APIMiddleware(api_config))
 
     # create the agent
     return create_deep_agent(
         model=model,
-        tools=[],
+        tools=list(tools),
         middleware=middleware,
         skills=skill_sources,
         memory=_memory_sources(),
         backend=backend,
-        system_prompt=SYSTEM_PROMPT,
+        system_prompt=build_manager_system_prompt(
+            runtime_config.subagents,
+            api_config,
+        ),
         subagents=[],
         checkpointer=checkpointer,
         name="inventory_agent",

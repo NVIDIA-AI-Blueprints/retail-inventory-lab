@@ -9,13 +9,6 @@ agent:
   tool_call_limit:
     run: 100
     thread: 100
-  model_retry:
-    max_retries: 2
-    on_failure: continue
-    backoff_factor: 2
-    initial_delay: 1
-    max_delay: 60
-    jitter: true
   summarization:
     trigger_tokens: 750000
     keep_messages: 15

@@ -14,136 +14,101 @@ from deepagents import (
 from deepagents.backends import CompositeBackend
 from deepagents.backends.filesystem import FilesystemBackend
 from langchain.agents.middleware.types import AgentState, InputAgentState, OutputAgentState
+from langchain.agents.structured_output import ProviderStrategy
 from langgraph.checkpoint.sqlite.aio import AsyncSqliteSaver
 from langgraph.graph.state import CompiledStateGraph
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import AfterValidator, BaseModel, ConfigDict, Field
 
 from .. import config
 from ..services.experiments import ExperimentService
-from ..services.experiments.middleware import create_experiment_middleware
+from ..services.experiments.middleware import create_experiment_read_middleware
 from ..services.experiments.models import ExperimentKPIs, ExperimentStatus
 from ..services.subagents import SubagentService
 from .backends import ReadOnlyFilesystemBackend
 from .middleware import JudgeToolBoundaryMiddleware, create_core_middleware
 from .model import build_chat_model
-from .prompts import JUDGE_SYSTEM_PROMPT
+from .prompts import build_judge_system_prompt
 
 
-class UpdatePlanAction(BaseModel):
+def _validate_nonempty(value: str) -> str:
+    """Reject empty judge response values without expanding the JSON schema."""
+    if not value:
+        raise ValueError("Value must not be empty.")
+    return value
+
+
+_NonEmptyString = Annotated[str, AfterValidator(_validate_nonempty)]
+
+
+class _JudgeOutputModel(BaseModel):
+    """Require judge responses to match the declared schema exactly."""
+
+    model_config = ConfigDict(extra="forbid")
+
+
+class UpdatePlanAction(_JudgeOutputModel):
     """Replace the experiment plan with reviewed Markdown."""
 
-    model_config = ConfigDict(extra="forbid")
-
     action: Literal["update_plan"]
-    markdown: str = Field(min_length=1)
+    markdown: _NonEmptyString
 
 
-class DispatchResearchAction(BaseModel):
+class DispatchResearchAction(_JudgeOutputModel):
     """Request another research step."""
 
-    model_config = ConfigDict(extra="forbid")
-
     action: Literal["dispatch_research"]
-    prompt: str = Field(min_length=1)
+    prompt: _NonEmptyString
 
 
-class DispatchDevelopmentAction(BaseModel):
+class DispatchDevelopmentAction(_JudgeOutputModel):
     """Request another development or evaluation step."""
 
-    model_config = ConfigDict(extra="forbid")
-
     action: Literal["dispatch_development"]
-    prompt: str = Field(min_length=1)
-    thread_id: str | None = Field(default=None, min_length=1)
+    prompt: _NonEmptyString
+    thread_id: _NonEmptyString | None = None
 
 
-class SetStatusAction(BaseModel):
-    """Move an experiment to a nonterminal lifecycle status."""
-
-    model_config = ConfigDict(extra="forbid")
-
-    action: Literal["set_status"]
-    status: Literal[
-        ExperimentStatus.DRAFT,
-        ExperimentStatus.RESEARCH,
-        ExperimentStatus.DEVELOP,
-    ]
-
-
-class FinalizeAction(BaseModel):
+class FinalizeAction(_JudgeOutputModel):
     """Finalize an experiment with its report and promoted KPIs."""
-
-    model_config = ConfigDict(extra="forbid")
 
     action: Literal["finalize"]
     status: Literal[ExperimentStatus.SUCCESS, ExperimentStatus.FAIL]
-    report_markdown: str = Field(min_length=1)
-    kpis: ExperimentKPIs = Field(default_factory=ExperimentKPIs)
+    report_markdown: _NonEmptyString
+    kpis: ExperimentKPIs | None = None
 
 
-class WaitAction(BaseModel):
-    """Leave the experiment unchanged pending more information."""
-
-    model_config = ConfigDict(extra="forbid")
-
-    action: Literal["wait"]
-    reason: str = Field(min_length=1)
-
-
-class BlockAction(BaseModel):
+class BlockAction(_JudgeOutputModel):
     """Pause experiment progression until a human resolves the problem."""
 
-    model_config = ConfigDict(extra="forbid")
-
     action: Literal["block"]
-    message: str = Field(min_length=1)
+    message: _NonEmptyString
 
 
 JudgeAction: TypeAlias = Annotated[
     UpdatePlanAction
     | DispatchResearchAction
     | DispatchDevelopmentAction
-    | SetStatusAction
     | FinalizeAction
-    | WaitAction
     | BlockAction,
     Field(discriminator="action"),
 ]
 
 
-class JudgeDecision(BaseModel):
-    """Validated actions proposed for one completed subagent job."""
+class JudgeResponse(_JudgeOutputModel):
+    """Model-selected actions for one completed subagent job."""
 
-    model_config = ConfigDict(extra="forbid")
-
-    completion_run_id: str = Field(min_length=1)
-    experiment_id: str = Field(min_length=1)
-    rationale: str = Field(min_length=1)
-    actions: list[JudgeAction] = Field(min_length=1)
+    rationale: _NonEmptyString
+    actions: list[JudgeAction] = Field(default_factory=list)
 
 
-JudgeGraph = CompiledStateGraph[AgentState[JudgeDecision], None, InputAgentState, OutputAgentState[JudgeDecision]]
+class JudgeDecision(JudgeResponse):
+    """Persisted judge response bound to its trusted inbox identifiers."""
+
+    completion_run_id: _NonEmptyString
+    experiment_id: _NonEmptyString
 
 
-def _judge_system_prompt(requested_cwd: str | Path | None) -> str:
-    """Add filesystem namespace and differing invocation-directory context."""
-    project_root = config.REPO_ROOT.resolve()
-    plans_root = project_root / "plans"
-    prompt = f"""{JUDGE_SYSTEM_PROMPT.rstrip()}
-
-The project filesystem is mounted at {str(project_root)!r}. Use full absolute
-paths when reading project files. The backend permits writes only within
-{str(plans_root)!r}, but return plan changes as structured `update_plan` actions
-rather than editing files directly."""
-    if requested_cwd is None:
-        return prompt
-    requested = Path(requested_cwd).expanduser().resolve()
-    if requested == project_root:
-        return prompt
-    return f"""{prompt}
-
-The triggering job requested working directory {str(requested)!r}. The judge
-remains rooted at {str(project_root)!r}."""
+JudgeGraph = CompiledStateGraph[AgentState[JudgeResponse], None, InputAgentState, OutputAgentState[JudgeResponse]]
 
 
 def build_judge_graph(
@@ -184,10 +149,9 @@ def build_judge_graph(
     middleware = create_core_middleware(project_root, model_config, runtime_config.agent)
     if experiment_service is not None and subagent_service is not None:
         middleware.extend(
-            create_experiment_middleware(
+            create_experiment_read_middleware(
                 experiment_service,
                 subagent_service,
-                read_only=True,
             )
         )
     middleware.append(JudgeToolBoundaryMiddleware())
@@ -198,9 +162,13 @@ def build_judge_graph(
         tools=[],
         middleware=middleware,
         backend=backend,
-        system_prompt=_judge_system_prompt(cwd),
+        system_prompt=build_judge_system_prompt(
+            project_root,
+            runtime_config.subagents,
+            cwd,
+        ),
         subagents=[],
-        response_format=JudgeDecision,
+        response_format=ProviderStrategy(JudgeResponse),
         checkpointer=checkpointer,
         name="inventory_judge",
     )

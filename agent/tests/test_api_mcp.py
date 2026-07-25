@@ -27,24 +27,28 @@ _EXPECTED_TOOLS = {
     "get_subagent_job",
     "list_subagent_jobs",
     "stop_subagent",
+    "list_blocked_judge_items",
+    "resume_judge_item",
 }
 
 
-def _services() -> tuple[MagicMock, MagicMock]:
+def _services() -> tuple[MagicMock, MagicMock, MagicMock]:
     experiments = MagicMock()
     experiments.list_all.return_value = []
     subagents = MagicMock()
     subagents.list_jobs.return_value = []
     subagents.list_subagents.return_value = []
-    return experiments, subagents
+    judge_inbox = MagicMock()
+    judge_inbox.list_blocked.return_value = []
+    return experiments, subagents, judge_inbox
 
 
 def test_mcp_lists_stable_tool_surface_and_tags() -> None:
     """FastMCP publishes the manager tools with query and mutation tags."""
-    experiments, subagents = _services()
+    experiments, subagents, judge_inbox = _services()
 
     async def inspect_tools() -> None:
-        async with Client(build_mcp_server(experiments, subagents)) as client:
+        async with Client(build_mcp_server(experiments, subagents, judge_inbox)) as client:
             tools = await client.list_tools()
 
         tool_names = {item.name for item in tools}
@@ -56,9 +60,7 @@ def test_mcp_lists_stable_tool_surface_and_tags() -> None:
         }
         assert tags["list_experiments"] == {"query"}
         assert tags["create_experiment"] == {"mutation"}
-        dispatch = next(
-            item for item in tools if item.name == "dispatch_experiment_development"
-        )
+        dispatch = next(item for item in tools if item.name == "dispatch_experiment_development")
         assert set(dispatch.inputSchema["properties"]) == {
             "experiment_id",
             "prompt",
@@ -70,12 +72,12 @@ def test_mcp_lists_stable_tool_surface_and_tags() -> None:
 
 def test_mcp_and_shared_operation_return_identical_results() -> None:
     """MCP preserves the shared JSON-string operation result."""
-    experiments, subagents = _services()
+    experiments, subagents, judge_inbox = _services()
     operations = ExperimentOperations(experiments, subagents)
 
     async def compare_results() -> None:
         expected = await operations.list_experiments()
-        async with Client(build_mcp_server(experiments, subagents)) as client:
+        async with Client(build_mcp_server(experiments, subagents, judge_inbox)) as client:
             result = await client.call_tool("list_experiments", {})
         assert result.data == expected
         assert json.loads(result.data) == []
@@ -85,11 +87,11 @@ def test_mcp_and_shared_operation_return_identical_results() -> None:
 
 def test_mcp_preserves_corrective_domain_results() -> None:
     """Expected service validation errors remain successful structured tool results."""
-    experiments, subagents = _services()
+    experiments, subagents, judge_inbox = _services()
     experiments.create.side_effect = ValueError("invalid slug")
 
     async def call_tool() -> None:
-        async with Client(build_mcp_server(experiments, subagents)) as client:
+        async with Client(build_mcp_server(experiments, subagents, judge_inbox)) as client:
             result = await client.call_tool(
                 "create_experiment",
                 {"name": "Invalid", "slug": "../invalid"},
@@ -98,3 +100,30 @@ def test_mcp_preserves_corrective_domain_results() -> None:
         assert json.loads(result.data)["created"] is False
 
     asyncio.run(call_tool())
+
+
+def test_mcp_exposes_judge_recovery_through_arena() -> None:
+    """Manager recovery reads and mutations cross the Arena boundary."""
+    experiments, subagents, judge_inbox = _services()
+    item = MagicMock()
+    item.model_dump.return_value = {"event_id": "event-1", "status": "blocked"}
+    judge_inbox.list_blocked.return_value = [item]
+    judge_inbox.resume.return_value = item
+
+    async def call_tools() -> None:
+        async with Client(build_mcp_server(experiments, subagents, judge_inbox)) as client:
+            listed = await client.call_tool(
+                "list_blocked_judge_items",
+                {"experiment_id": "experiment-1"},
+            )
+            resumed = await client.call_tool(
+                "resume_judge_item",
+                {"event_id": "event-1"},
+            )
+
+        assert json.loads(listed.data) == [{"event_id": "event-1", "status": "blocked"}]
+        assert json.loads(resumed.data) == {"event_id": "event-1", "status": "blocked"}
+        judge_inbox.list_blocked.assert_called_once_with("experiment-1")
+        judge_inbox.resume.assert_called_once_with("event-1")
+
+    asyncio.run(call_tools())

@@ -96,6 +96,8 @@ def test_project_init_creates_and_commits_project(tmp_path: Path) -> None:
         Path(".vscode"),
         Path(".vscode/extensions.json"),
         Path(".vscode/settings.json"),
+        Path("configs"),
+        Path("configs/.gitkeep"),
         Path("plans"),
         Path("plans/.gitkeep"),
         Path("reports"),
