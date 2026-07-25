@@ -115,7 +115,7 @@
       ]
     },
     {
-      "checkpoint_commit": null,
+      "checkpoint_commit": "b38390e319ffa35c2904c9d0a561bc33a0197124",
       "heading": "Phase 1 - Replace heuristic policy and configuration",
       "implementation": {
         "completion": "COMPLETE",
@@ -166,10 +166,10 @@
         }
       ],
       "write_surface_exceptions": [
-        "inventory-lab/src/sim/forecast.py — remove obsolete LeadTimeForecaster",
-        "inventory-lab/src/sim/__init__.py — remove obsolete public re-export",
-        "inventory-lab/tests/performance/test_rollout.py — migrate deleted static-policy fixtures",
-        "inventory-lab/tests/unit/test_warmup_metrics.py — migrate rollout provenance and removed initialization field"
+        "inventory-lab/src/sim/forecast.py \u2014 remove obsolete LeadTimeForecaster",
+        "inventory-lab/src/sim/__init__.py \u2014 remove obsolete public re-export",
+        "inventory-lab/tests/performance/test_rollout.py \u2014 migrate deleted static-policy fixtures",
+        "inventory-lab/tests/unit/test_warmup_metrics.py \u2014 migrate rollout provenance and removed initialization field"
       ]
     },
     {
