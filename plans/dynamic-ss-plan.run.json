@@ -53,7 +53,9 @@
     "validation_base": null
   },
   "final_review": {
-    "repair_commits": [],
+    "repair_commits": [
+      "b0b9417fb7b9f140714d915794a4ac4c0e822c2e"
+    ],
     "review_cycles": [
       {
         "cycle": 0,
@@ -66,6 +68,11 @@
       {
         "cycle": 1,
         "repair": "Sorted the TS1 import block and reconciled configuration/testing reference documentation",
+        "verdict": "REPAIRED"
+      },
+      {
+        "cycle": 2,
+        "repair": "Removed stale working-capital and KPI-module coupling comments",
         "verdict": "REPAIRED"
       }
     ],

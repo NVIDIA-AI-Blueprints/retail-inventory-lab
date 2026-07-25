@@ -157,7 +157,7 @@ class CostModule:
         )
 
     # ------------------------------------------------------------------
-    # Public accessors (useful for tests and KPI module)
+    # Public accessors
     # ------------------------------------------------------------------
 
     @property

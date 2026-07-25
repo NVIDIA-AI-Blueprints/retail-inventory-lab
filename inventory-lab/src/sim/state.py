@@ -187,7 +187,7 @@ class SimState:
     cumulative_inventory : Tensor, shape (B, N, K), float32
         Sum of end-of-period on-hand inventory across all steps.
         Dividing by ``measured_step_count`` gives the time-average inventory,
-        used for inventory-turns and working-capital KPIs.
+        used for inventory turns.
     measured_step_count : Tensor, shape (B,), int64
         Number of transitions represented by the metric accumulators. This is
         independent of physical ``time_step`` so a warm-up reset can preserve
