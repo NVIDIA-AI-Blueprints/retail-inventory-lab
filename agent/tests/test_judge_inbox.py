@@ -14,7 +14,6 @@ from inventory_agent.agent.judge import (
     DispatchResearchAction,
     FinalizeAction,
     JudgeDecision,
-    SetStatusAction,
     UpdatePlanAction,
 )
 from inventory_agent.services.eventbus import EventBus
@@ -30,10 +29,10 @@ class _FakeExperiments:
     """Record programmatically applied judge actions."""
 
     def __init__(self) -> None:
-        self.statuses: list[tuple[str, ExperimentStatus]] = []
+        self.plan_updates: list[tuple[str, str]] = []
 
-    def set_status(self, experiment_id: str, status: ExperimentStatus) -> None:
-        self.statuses.append((experiment_id, status))
+    def update_plan(self, experiment_id: str, markdown: str) -> None:
+        self.plan_updates.append((experiment_id, markdown))
 
 
 def _job_end(run_id: str, experiment_id: str = "experiment-1") -> JobEnd:
@@ -56,7 +55,7 @@ def _decision(event_id: str, experiment_id: str) -> JudgeDecision:
         completion_run_id=event_id,
         experiment_id=experiment_id,
         rationale="The completed step is ready for evaluation.",
-        actions=[SetStatusAction(action="set_status", status=ExperimentStatus.DEVELOP)],
+        actions=[UpdatePlanAction(action="update_plan", markdown="# Reviewed plan")],
     )
 
 
@@ -194,9 +193,9 @@ def test_judge_inbox_serializes_fifo_and_applies_decisions(tmp_path: Path, monke
                 },
             },
         ]
-        assert experiments.statuses == [
-            ("experiment-1", ExperimentStatus.DEVELOP),
-            ("experiment-1", ExperimentStatus.DEVELOP),
+        assert experiments.plan_updates == [
+            ("experiment-1", "# Reviewed plan"),
+            ("experiment-1", "# Reviewed plan"),
         ]
         assert service.get("run-1") is not None
         assert service.get("missing") is None
@@ -298,7 +297,8 @@ def test_judge_inbox_blocks_failed_apply_until_manually_resumed(tmp_path: Path) 
         first_bus = EventBus()
 
         class FailingExperiments(_FakeExperiments):
-            def set_status(self, experiment_id: str, status: ExperimentStatus) -> None:
+            def update_plan(self, experiment_id: str, markdown: str) -> None:
+                del experiment_id, markdown
                 raise RuntimeError("temporary persistence failure")
 
         first_service = JudgeInboxService.from_config(
@@ -335,11 +335,11 @@ def test_judge_inbox_blocks_failed_apply_until_manually_resumed(tmp_path: Path) 
         await second_service.start()
         await _wait_for_inbox(second_service)
 
-        assert experiments.statuses == []
+        assert experiments.plan_updates == []
         second_service.resume("run-1")
         await _wait_for_inbox(second_service)
 
-        assert experiments.statuses == [("experiment-1", ExperimentStatus.DEVELOP)]
+        assert experiments.plan_updates == [("experiment-1", "# Reviewed plan")]
         assert second_service.list_pending() == []
         assert second_service.is_blocked("experiment-1") is False
         await second_service.close()
@@ -492,8 +492,7 @@ def test_judge_inbox_rejects_mixed_dispatch_decision_before_applying_actions(tmp
         assert item.consumed_at is not None
         assert item.correction_attempts == 1
         assert item.decision == corrected
-        assert experiments.plan_updates == []
-        assert experiments.statuses == [("experiment-1", ExperimentStatus.DEVELOP)]
+        assert experiments.plan_updates == ["# Reviewed plan"]
         assert "before any actions were applied" in graph.prompts[1]
         assert '"dispatch_research"' in graph.prompts[1]
         assert '"dispatch_development"' in graph.prompts[1]

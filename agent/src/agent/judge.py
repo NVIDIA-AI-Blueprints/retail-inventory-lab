@@ -16,12 +16,12 @@ from deepagents.backends.filesystem import FilesystemBackend
 from langchain.agents.middleware.types import AgentState, InputAgentState, OutputAgentState
 from langgraph.checkpoint.sqlite.aio import AsyncSqliteSaver
 from langgraph.graph.state import CompiledStateGraph
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import AfterValidator, BaseModel, ConfigDict, Field
 
 from .. import config
 from ..services.experiments import ExperimentService
 from ..services.experiments.middleware import create_experiment_read_middleware
-from ..services.experiments.models import ExperimentKPIs, ExperimentStatus
+from ..services.experiments.models import ExperimentStatus
 from ..services.subagents import SubagentService
 from .backends import ReadOnlyFilesystemBackend
 from .middleware import JudgeToolBoundaryMiddleware, create_core_middleware
@@ -29,97 +29,88 @@ from .model import build_chat_model
 from .prompts import build_judge_system_prompt
 
 
-class UpdatePlanAction(BaseModel):
+def _validate_nonempty(value: str) -> str:
+    """Reject empty judge response values without expanding the JSON schema."""
+    if not value:
+        raise ValueError("Value must not be empty.")
+    return value
+
+
+_NonEmptyString = Annotated[str, AfterValidator(_validate_nonempty)]
+
+
+def _compact_judge_schema(value: object) -> None:
+    """Remove annotations that add model latency without changing validation."""
+    if isinstance(value, dict):
+        value.pop("description", None)
+        for child in value.values():
+            _compact_judge_schema(child)
+    elif isinstance(value, list):
+        for child in value:
+            _compact_judge_schema(child)
+
+
+class _JudgeOutputModel(BaseModel):
+    """Keep judge response schemas compact for OpenAI-compatible models."""
+
+    model_config = ConfigDict(extra="forbid", json_schema_extra=_compact_judge_schema)
+
+
+class UpdatePlanAction(_JudgeOutputModel):
     """Replace the experiment plan with reviewed Markdown."""
 
-    model_config = ConfigDict(extra="forbid")
-
     action: Literal["update_plan"]
-    markdown: str = Field(min_length=1)
+    markdown: _NonEmptyString
 
 
-class DispatchResearchAction(BaseModel):
+class DispatchResearchAction(_JudgeOutputModel):
     """Request another research step."""
 
-    model_config = ConfigDict(extra="forbid")
-
     action: Literal["dispatch_research"]
-    prompt: str = Field(min_length=1)
+    prompt: _NonEmptyString
 
 
-class DispatchDevelopmentAction(BaseModel):
+class DispatchDevelopmentAction(_JudgeOutputModel):
     """Request another development or evaluation step."""
 
-    model_config = ConfigDict(extra="forbid")
-
     action: Literal["dispatch_development"]
-    prompt: str = Field(min_length=1)
-    thread_id: str | None = Field(default=None, min_length=1)
+    prompt: _NonEmptyString
+    thread_id: _NonEmptyString | None = None
 
 
-class SetStatusAction(BaseModel):
-    """Move an experiment to a nonterminal lifecycle status."""
-
-    model_config = ConfigDict(extra="forbid")
-
-    action: Literal["set_status"]
-    status: Literal[
-        ExperimentStatus.DRAFT,
-        ExperimentStatus.RESEARCH,
-        ExperimentStatus.DEVELOP,
-    ]
-
-
-class FinalizeAction(BaseModel):
+class FinalizeAction(_JudgeOutputModel):
     """Finalize an experiment with its report and promoted KPIs."""
-
-    model_config = ConfigDict(extra="forbid")
 
     action: Literal["finalize"]
     status: Literal[ExperimentStatus.SUCCESS, ExperimentStatus.FAIL]
-    report_markdown: str = Field(min_length=1)
-    kpis: ExperimentKPIs = Field(default_factory=ExperimentKPIs)
+    report_markdown: _NonEmptyString
+    kpis: dict[str, float] | None = None
 
 
-class WaitAction(BaseModel):
-    """Leave the experiment unchanged pending more information."""
-
-    model_config = ConfigDict(extra="forbid")
-
-    action: Literal["wait"]
-    reason: str = Field(min_length=1)
-
-
-class BlockAction(BaseModel):
+class BlockAction(_JudgeOutputModel):
     """Pause experiment progression until a human resolves the problem."""
 
-    model_config = ConfigDict(extra="forbid")
-
     action: Literal["block"]
-    message: str = Field(min_length=1)
+    message: _NonEmptyString
 
 
 JudgeAction: TypeAlias = Annotated[
     UpdatePlanAction
     | DispatchResearchAction
     | DispatchDevelopmentAction
-    | SetStatusAction
     | FinalizeAction
-    | WaitAction
     | BlockAction,
     Field(discriminator="action"),
 ]
 
 
-class JudgeDecision(BaseModel):
+class JudgeDecision(_JudgeOutputModel):
     """Validated actions proposed for one completed subagent job."""
 
-    model_config = ConfigDict(extra="forbid")
-
-    completion_run_id: str = Field(min_length=1)
-    experiment_id: str = Field(min_length=1)
-    rationale: str = Field(min_length=1)
-    actions: list[JudgeAction] = Field(min_length=1)
+    completion_run_id: _NonEmptyString
+    experiment_id: _NonEmptyString
+    rationale: _NonEmptyString
+    actions: list[JudgeAction] = Field(default_factory=list)
 
 
 JudgeGraph = CompiledStateGraph[AgentState[JudgeDecision], None, InputAgentState, OutputAgentState[JudgeDecision]]

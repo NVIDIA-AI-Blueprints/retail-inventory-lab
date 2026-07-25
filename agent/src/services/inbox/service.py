@@ -9,6 +9,7 @@ from pathlib import Path
 from typing import Any, cast
 
 from langsmith import tracing_context
+from pydantic import ValidationError
 
 from ...agent.judge import (
     BlockAction,
@@ -17,14 +18,13 @@ from ...agent.judge import (
     FinalizeAction,
     JudgeDecision,
     JudgeGraph,
-    SetStatusAction,
     UpdatePlanAction,
-    WaitAction,
 )
 from ...config import JUDGE_INBOX_STORE
 from ...helpers import nested_get, utc_now
 from ..eventbus import AssistantEvent, AssistantService, EventBus
 from ..experiments import ExperimentActionRejectedError, ExperimentService
+from ..experiments.models import ExperimentKPIs
 from ..registry import Registry
 from ..subagents.events import JobEnd
 from .events import JudgeApplyBlocked, JudgeApplyResumed
@@ -370,14 +370,16 @@ class JudgeInboxService(AssistantService):
                     thread_id=action.thread_id,
                     action_id=action_id,
                 )
-            elif isinstance(action, SetStatusAction):
-                self._experiments.set_status(item.experiment_id, action.status)
             elif isinstance(action, FinalizeAction):
+                try:
+                    kpis = ExperimentKPIs.model_validate(action.kpis or {})
+                except ValidationError as error:
+                    raise ExperimentActionRejectedError(f"Invalid finalization KPIs: {error}") from error
                 self._experiments.finalize(
                     item.experiment_id,
                     status=action.status,
                     report_markdown=action.report_markdown,
-                    kpis=action.kpis,
+                    kpis=kpis,
                 )
             elif isinstance(action, BlockAction):
                 item.applied_action_count = index + 1
@@ -389,7 +391,7 @@ class JudgeInboxService(AssistantService):
                     action=action.model_dump(mode="json"),
                 )
                 return
-            elif not isinstance(action, WaitAction):
+            else:
                 raise TypeError(f"Unsupported judge action: {type(action).__name__}")
 
             item.applied_action_count = index + 1

@@ -68,4 +68,5 @@ def test_judge_prompt_includes_worker_capabilities_and_paths(tmp_path: Path) -> 
     assert str(tmp_path) in prompt
     assert str(requested_cwd) in prompt
     assert "return plan changes as structured `update_plan` actions" in prompt
+    assert "Return an empty action list when no mutation or intervention is needed" in " ".join(prompt.split())
     assert "## Experiment Management" not in prompt
