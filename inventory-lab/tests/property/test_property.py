@@ -24,9 +24,11 @@ from inventory_lab.config.cost import CostConfig
 from inventory_lab.config.demand import DemandConfig
 from inventory_lab.config.lead_time import LeadTimeConfig
 from inventory_lab.graph.compiler import compile_graph
-from inventory_lab.sim.costs import CostModule
+from inventory_lab.sim.costs import CostModule, CostParameters
 from inventory_lab.sim.demand import DemandSampler
+from inventory_lab.sim.forecast import ForecastMoments
 from inventory_lab.sim.lead_time import LeadTimeModule
+from inventory_lab.sim.policy_inputs import PolicyInputs
 from inventory_lab.sim.state import SimState
 from inventory_lab.sim.transition import step
 
@@ -42,6 +44,41 @@ pytestmark = pytest.mark.filterwarnings(
 
 def _dev(graph) -> torch.device:
     return graph.node_types.device
+
+
+def _publish_zero_policy_inputs(
+    state: SimState,
+    graph,
+    costs: CostParameters | None = None,
+) -> None:
+    """Publish an explicit zero-cost snapshot for physical invariants."""
+    batch_size = state.inventory.shape[0]
+    num_retailers = int(graph.retailer_mask.sum().item())
+    device = state.inventory.device
+    state.policy_inputs = PolicyInputs(
+        ForecastMoments(
+            torch.zeros(batch_size, num_retailers, graph.num_skus, device=device),
+            torch.zeros(batch_size, num_retailers, graph.num_skus, device=device),
+        ),
+        ForecastMoments(
+            torch.ones(batch_size, graph.num_edges, device=device),
+            torch.zeros(batch_size, graph.num_edges, device=device),
+        ),
+        costs
+        or CostParameters(
+            holding=torch.zeros(graph.num_nodes, graph.num_skus, device=device),
+            lost_sales_penalty=torch.zeros(
+                num_retailers, graph.num_skus, device=device
+            ),
+            fixed_order=torch.zeros(graph.num_edges, device=device),
+            variable_order=torch.zeros(
+                graph.num_edges, graph.num_skus, device=device
+            ),
+            shipping=torch.zeros(
+                graph.num_edges, graph.num_skus, device=device
+            ),
+        ),
+    )
 
 
 @pytest.fixture(scope="module")
@@ -130,6 +167,7 @@ class TestInventoryNonnegativityHypothesis:
     ):
         device = str(_dev(graph))
         st_state = SimState.zeros(B, graph, lead_time_module.L_max, device=device)
+        _publish_zero_policy_inputs(st_state, graph)
         st_state.inventory[:] = inv_level
 
         gen = torch.Generator(device=device)
@@ -186,6 +224,7 @@ class TestCostFinitenessHypothesis:
     ):
         device = str(_dev(graph))
         st_state = SimState.zeros(B, graph, lead_time_module.L_max, device=device)
+        _publish_zero_policy_inputs(st_state, graph, cost_module.default_parameters)
         st_state.inventory[:] = inv_level
 
         gen = torch.Generator(device=device)

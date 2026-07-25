@@ -107,7 +107,6 @@ def save_results(
                 "service_level",
                 "stockout_events",
                 "inventory_turns",
-                "working_capital_proxy",
             ]
         )
     episodes_path = run_dir / "episodes.parquet"

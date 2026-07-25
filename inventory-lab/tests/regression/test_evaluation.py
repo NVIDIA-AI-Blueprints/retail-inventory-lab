@@ -110,7 +110,6 @@ class TestFlatRecordExtraction:
             "fill_rate": torch.tensor([0.85]),
             "service_level": torch.tensor([0.90]),
             "inventory_turns": torch.tensor([4.5]),
-            "working_capital_proxy": torch.tensor([500.0]),
         }
         rec = _kpi_dict_to_flat_record(kpis, episode_id=0, master_seed=42)
         assert rec["episode_id"] == 0.0
@@ -118,7 +117,8 @@ class TestFlatRecordExtraction:
         assert rec["master_seed"] == 42.0
         assert rec["total_cost"] == pytest.approx(100.0)
         assert rec["fill_rate"] == pytest.approx(0.85)
-        assert len(rec) == 14  # 11 KPI fields + episode_id + seed + master_seed
+        assert "working_capital_proxy" not in rec
+        assert len(rec) == 13  # 10 KPI fields + episode_id + seed + master_seed
 
 
 class TestAggregation:
@@ -365,8 +365,7 @@ class TestMonteCarloIntegration:
         assert result.config is loaded_components[0].experiment
         assert result.metadata["device"] == loaded_components[0].device
         assert result.metadata["node_labels_by_idx"] == [
-            loaded_components[0].graph.node_idx_to_name[i]
-            for i in range(loaded_components[0].graph.num_nodes)
+            loaded_components[0].graph.node_idx_to_name[i] for i in range(loaded_components[0].graph.num_nodes)
         ]
 
     def test_policy_evaluation_runner_builds_env_and_policy(self):
@@ -551,9 +550,7 @@ class TestSerialization:
             config.evaluation.seeds,
             config.evaluation.num_episodes,
         )
-        assert df["rollout_seed"].tolist() == [
-            float(spec.rollout_seed) for spec in episode_plan
-        ]
+        assert df["rollout_seed"].tolist() == [float(spec.rollout_seed) for spec in episode_plan]
 
     def test_empty_episodes_parquet_has_stable_rollout_seed_column(self, tmp_path):
         import pandas as pd

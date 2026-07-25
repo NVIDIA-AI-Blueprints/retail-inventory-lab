@@ -23,6 +23,7 @@ from inventory_lab.sim.demand import DemandSampler
 from inventory_lab.sim.forecast import LeadTimeForecaster
 from inventory_lab.sim.kpi import compute_episode_kpis
 from inventory_lab.sim.lead_time import LeadTimeModule
+from inventory_lab.sim.policy_inputs import resolve_policy_inputs
 from inventory_lab.sim.randomness import (
     RANDOMNESS_CONTRACT_VERSION,
     RANDOMNESS_SCOPE,
@@ -196,19 +197,12 @@ def run_rollout(
 
     if warmup_steps < 0:
         raise ValueError(f"warmup_steps must be non-negative, got {warmup_steps}")
-    measured_horizon = (
-        T
-        if warmup_steps == 0
-        else T - warmup_steps
-        if measurement_steps is None
-        else measurement_steps
-    )
+    measured_horizon = T if warmup_steps == 0 else T - warmup_steps if measurement_steps is None else measurement_steps
     if measured_horizon <= 0:
         raise ValueError(f"measurement_steps must be positive, got {measured_horizon}")
     if warmup_steps + measured_horizon != T:
         raise ValueError(
-            "warmup_steps + measurement_steps must equal episode_horizon: "
-            f"{warmup_steps} + {measured_horizon} != {T}"
+            f"warmup_steps + measurement_steps must equal episode_horizon: {warmup_steps} + {measured_horizon} != {T}"
         )
 
     if action_metric_mask is None:
@@ -222,8 +216,7 @@ def run_rollout(
             )
         if action_metric_mask.device != dev:
             raise ValueError(
-                "action_metric_mask must be on the simulator device "
-                f"{dev}, got {action_metric_mask.device}"
+                f"action_metric_mask must be on the simulator device {dev}, got {action_metric_mask.device}"
             )
         resolved_action_metric_mask = action_metric_mask
     action_metric_count = resolved_action_metric_mask.sum()
@@ -348,6 +341,13 @@ def run_rollout(
 
     while episodes_collected < num_episodes:
         # --- Forecast and policy action ---
+        resolve_policy_inputs(
+            state,
+            graph,
+            demand_sampler,
+            lead_time_module,
+            cost_module,
+        )
         if lead_time_forecaster is not None:
             forecast = lead_time_forecaster.forecast(state)
             _validate_lead_time_forecast(forecast, B, E_edges, dev)
@@ -473,7 +473,6 @@ def run_rollout(
                     state,
                     done_indices,
                     graph,
-                    cost_module,
                     action_metric_count,
                 )
                 # Accumulate batch KPIs and seeds on-device.
@@ -515,9 +514,7 @@ def run_rollout(
                         traj_lead_times[done_indices].clone()  # type: ignore[index]
                     )
                     if traj_lead_time_forecasts is not None:
-                        collected_traj_lead_time_forecasts.append(
-                            traj_lead_time_forecasts[done_indices].clone()
-                        )
+                        collected_traj_lead_time_forecasts.append(traj_lead_time_forecasts[done_indices].clone())
 
             # --- Masked reset for ALL done envs ---
             # Reuse done_indices_all to avoid a second torch.where sync.
@@ -566,9 +563,7 @@ def run_rollout(
     for batch_kpis in collected_batch_kpis:
         n = next(iter(batch_kpis.values())).shape[0]
         for i in range(n):
-            kpis = {
-                k: v[i : i + 1].clone() for k, v in batch_kpis.items() if k not in _BATCH_LEVEL_KEYS
-            }
+            kpis = {k: v[i : i + 1].clone() for k, v in batch_kpis.items() if k not in _BATCH_LEVEL_KEYS}
             collected_kpis.append(kpis)
     collected_kpis = collected_kpis[:num_episodes]
 
@@ -586,9 +581,7 @@ def run_rollout(
         # Concatenate along dim 0 and trim to num_episodes.
         trajectories = {
             "inventory": torch.cat(collected_traj_inv, dim=0)[:num_episodes].cpu(),
-            "inventory_after_arrivals": (
-                torch.cat(collected_traj_inv_aa, dim=0)[:num_episodes].cpu()
-            ),
+            "inventory_after_arrivals": (torch.cat(collected_traj_inv_aa, dim=0)[:num_episodes].cpu()),
             "demand": torch.cat(collected_traj_demand, dim=0)[:num_episodes].cpu(),
             "lost_sales": torch.cat(collected_traj_lost, dim=0)[:num_episodes].cpu(),
             "costs": torch.cat(collected_traj_costs, dim=0)[:num_episodes].cpu(),
@@ -614,12 +607,8 @@ def run_rollout(
                 "randomness_scope": RANDOMNESS_SCOPE,
                 "rollout_group_seed": initial_seed,
                 "rollout_batch_size": B,
-                "episode_batch_rows": (
-                    torch.cat(collected_batch_rows)[:num_episodes].cpu().tolist()
-                ),
-                "episode_batch_cycles": (
-                    torch.cat(collected_batch_cycles)[:num_episodes].cpu().tolist()
-                ),
+                "episode_batch_rows": (torch.cat(collected_batch_rows)[:num_episodes].cpu().tolist()),
+                "episode_batch_cycles": (torch.cat(collected_batch_cycles)[:num_episodes].cpu().tolist()),
                 "random_stream_seeds": {
                     "demand": derive_named_stream_seed(initial_seed, "demand"),
                     "actual_lead_time": derive_named_stream_seed(
@@ -652,7 +641,6 @@ def _compute_batch_env_kpis(
     state: SimState,
     indices: Tensor,
     graph: CompiledGraph,
-    cost_module: CostModule | None,
     action_metric_count: Tensor,
 ) -> dict[str, Tensor]:
     """Extract KPIs for a subset of environments from the batched state.
@@ -669,7 +657,6 @@ def _compute_batch_env_kpis(
     return compute_episode_kpis(
         sub,
         graph,
-        cost_module,
         action_metric_count=action_metric_count,
     )
 
@@ -682,25 +669,13 @@ def _validate_lead_time_forecast(
 ) -> None:
     """Validate a provider result before exposing it to the policy."""
     if not isinstance(forecast, Tensor):
-        raise TypeError(
-            "lead-time forecaster must return a Tensor, "
-            f"got {type(forecast).__name__}"
-        )
+        raise TypeError(f"lead-time forecaster must return a Tensor, got {type(forecast).__name__}")
     if forecast.shape != (batch_size, num_edges):
-        raise ValueError(
-            "lead-time forecast must have shape "
-            f"({batch_size}, {num_edges}), got {tuple(forecast.shape)}"
-        )
+        raise ValueError(f"lead-time forecast must have shape ({batch_size}, {num_edges}), got {tuple(forecast.shape)}")
     if forecast.device != device:
-        raise ValueError(
-            f"lead-time forecast must be on simulator device {device}, "
-            f"got {forecast.device}"
-        )
+        raise ValueError(f"lead-time forecast must be on simulator device {device}, got {forecast.device}")
     if forecast.dtype != torch.float32:
-        raise ValueError(
-            "lead-time forecast must have dtype torch.float32, "
-            f"got {forecast.dtype}"
-        )
+        raise ValueError(f"lead-time forecast must have dtype torch.float32, got {forecast.dtype}")
     if not bool(torch.isfinite(forecast).all()):
         raise ValueError("lead-time forecast must contain only finite values")
     if not bool((forecast > 0).all()):

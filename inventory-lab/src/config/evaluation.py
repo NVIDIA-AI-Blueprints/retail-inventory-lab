@@ -20,7 +20,6 @@ SUPPORTED_METRICS = frozenset(
         "stockout_events",
         "service_level",
         "inventory_turns",
-        "working_capital_proxy",
         "var_95",
         "cvar_95",
     }
@@ -79,9 +78,7 @@ class EvaluationConfig(BaseModel):
     def metrics_must_be_supported(cls, v: list[str]) -> list[str]:
         unknown = [m for m in v if m not in SUPPORTED_METRICS]
         if unknown:
-            raise ValueError(
-                f"Unknown metric(s): {unknown}. Supported: {sorted(SUPPORTED_METRICS)}"
-            )
+            raise ValueError(f"Unknown metric(s): {unknown}. Supported: {sorted(SUPPORTED_METRICS)}")
         return v
 
     aggregation: AggregationConfig = AggregationConfig()

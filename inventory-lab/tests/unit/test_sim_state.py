@@ -15,12 +15,10 @@ import pytest
 import torch
 
 from inventory_lab.graph import compile_graph
-from inventory_lab.sim import SimState
+from inventory_lab.sim import CostParameters, ForecastMoments, PolicyInputs, SimState
 from inventory_lab.sim.state import build_initial_inventory_tensor
 
-BASELINE_CSV_DIR = (
-    Path(__file__).resolve().parents[2] / "configs" / "networks" / "baseline_structure"
-)
+BASELINE_CSV_DIR = Path(__file__).resolve().parents[2] / "configs" / "networks" / "baseline_structure"
 BASELINE_L_MAX = 5  # determined by lead-time config; max lead time = 5 (E-2)
 
 
@@ -109,8 +107,82 @@ class TestShapes:
         assert state.positive_accepted_action_lines.shape == (batch_size,)
         assert state.constraint_binding_action_lines.shape == (batch_size,)
 
+    def test_policy_inputs_starts_absent(self, state):
+        assert state.policy_inputs is None
+
     def test_lead_time_forecast_starts_absent(self, state):
         assert state.lead_time_forecast is None
+
+
+def test_subset_slices_forecasts_and_preserves_shared_cost_identity(
+    baseline_graph_cpu,
+) -> None:
+    state = SimState.zeros(3, baseline_graph_cpu, BASELINE_L_MAX, "cpu")
+    costs = CostParameters(
+        holding=torch.zeros(
+            baseline_graph_cpu.num_nodes, baseline_graph_cpu.num_skus
+        ),
+        lost_sales_penalty=torch.zeros(2, baseline_graph_cpu.num_skus),
+        fixed_order=torch.zeros(baseline_graph_cpu.num_edges),
+        variable_order=torch.zeros(
+            baseline_graph_cpu.num_edges, baseline_graph_cpu.num_skus
+        ),
+        shipping=torch.zeros(
+            baseline_graph_cpu.num_edges, baseline_graph_cpu.num_skus
+        ),
+    )
+    state.policy_inputs = PolicyInputs(
+        demand_forecast=ForecastMoments(
+            torch.arange(
+                3 * 2 * baseline_graph_cpu.num_skus, dtype=torch.float32
+            ).reshape(3, 2, baseline_graph_cpu.num_skus),
+            torch.zeros(3, 2, baseline_graph_cpu.num_skus),
+        ),
+        lead_time_forecast=ForecastMoments(
+            torch.ones(3, baseline_graph_cpu.num_edges),
+            torch.zeros(3, baseline_graph_cpu.num_edges),
+        ),
+        costs=costs,
+    )
+
+    subset = state.subset(torch.tensor([2, 0]))
+
+    assert subset.policy_inputs is not None
+    torch.testing.assert_close(
+        subset.policy_inputs.demand_forecast.mu,
+        state.policy_inputs.demand_forecast.mu[[2, 0]],
+    )
+    assert subset.policy_inputs.costs is costs
+
+
+def test_physical_reset_clears_policy_inputs(baseline_graph_cpu) -> None:
+    state = SimState.zeros(2, baseline_graph_cpu, BASELINE_L_MAX, "cpu")
+    costs = CostParameters(
+        holding=torch.zeros(
+            baseline_graph_cpu.num_nodes, baseline_graph_cpu.num_skus
+        ),
+        lost_sales_penalty=torch.zeros(2, baseline_graph_cpu.num_skus),
+        fixed_order=torch.zeros(baseline_graph_cpu.num_edges),
+        variable_order=torch.zeros(
+            baseline_graph_cpu.num_edges, baseline_graph_cpu.num_skus
+        ),
+        shipping=torch.zeros(
+            baseline_graph_cpu.num_edges, baseline_graph_cpu.num_skus
+        ),
+    )
+    state.policy_inputs = PolicyInputs(
+        ForecastMoments(
+            torch.zeros(2, 2, baseline_graph_cpu.num_skus),
+            torch.zeros(2, 2, baseline_graph_cpu.num_skus),
+        ),
+        ForecastMoments(
+            torch.ones(2, baseline_graph_cpu.num_edges),
+            torch.zeros(2, baseline_graph_cpu.num_edges),
+        ),
+        costs,
+    )
+    state.reset(torch.tensor([True, False]))
+    assert state.policy_inputs is None
 
 
 # ---------------------------------------------------------------------------
@@ -267,9 +339,7 @@ class TestMaskedReset:
 
 
 class TestMetricReset:
-    def test_partial_reset_preserves_physical_and_per_step_state(
-        self, baseline_graph, device
-    ):
+    def test_partial_reset_preserves_physical_and_per_step_state(self, baseline_graph, device):
         st = SimState.zeros(3, baseline_graph, BASELINE_L_MAX, device)
         st.inventory.fill_(1.0)
         st.pipeline.fill_(2.0)
@@ -545,9 +615,7 @@ class TestBuildInitialInventoryTensor:
         for n in range(g.num_nodes):
             for k in range(g.num_skus):
                 if (n, k) not in listed_pairs:
-                    assert t[n, k].item() == 0.0, (
-                        f"Expected 0 for unlisted ({n}, {k}), got {t[n, k].item()}"
-                    )
+                    assert t[n, k].item() == 0.0, f"Expected 0 for unlisted ({n}, {k}), got {t[n, k].item()}"
 
     def test_policy_S_supplier_gets_infinite_stock(self, baseline_graph_cpu):
         from inventory_lab.config.simulator import SupplierModelConfig
@@ -634,6 +702,4 @@ class TestBuildInitialInventoryTensor:
         policy_nodes = set(policy_cfg.parameters.keys())
         for name, idx in g.node_name_to_idx.items():
             if name not in policy_nodes and not g.supplier_mask[idx]:
-                assert t[idx].sum().item() == 0.0, (
-                    f"Expected all zeros for node '{name}' (not in policy)"
-                )
+                assert t[idx].sum().item() == 0.0, f"Expected all zeros for node '{name}' (not in policy)"

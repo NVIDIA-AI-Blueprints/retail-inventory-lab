@@ -32,6 +32,7 @@ from inventory_lab.sim.costs import CostModule
 from inventory_lab.sim.demand import DemandSampler
 from inventory_lab.sim.kpi import compute_episode_kpis
 from inventory_lab.sim.lead_time import LeadTimeModule
+from inventory_lab.sim.policy_inputs import resolve_policy_inputs
 from inventory_lab.sim.state import SimState
 from inventory_lab.sim.transition import step as sim_step
 
@@ -251,9 +252,7 @@ class InventoryVecEnv(gym.vector.VectorEnv[Tensor, Tensor | np.ndarray, Tensor])
 
         if self._state is None:
             self._state = SimState.zeros(self._num_envs, self._graph, self._L_max, self._device)
-            self._buffers = StepBuffers.create(
-                self._num_envs, self._graph, self._L_max, self._device
-            )
+            self._buffers = StepBuffers.create(self._num_envs, self._graph, self._L_max, self._device)
             self._pipe_buffer = torch.zeros(
                 self._num_envs,
                 self._graph.num_nodes,
@@ -282,6 +281,13 @@ class InventoryVecEnv(gym.vector.VectorEnv[Tensor, Tensor | np.ndarray, Tensor])
 
         self._steps_since_reset = 0
         self._needs_reset = False
+        resolve_policy_inputs(
+            self._state,
+            self._graph,
+            self._demand_sampler,
+            self._lead_time_module,
+            self._cost_module,
+        )
         obs = build_obs(
             self._state,
             self._graph,
@@ -292,9 +298,7 @@ class InventoryVecEnv(gym.vector.VectorEnv[Tensor, Tensor | np.ndarray, Tensor])
         info = self._build_info()
         return obs, info
 
-    def step(
-        self, action: Tensor | np.ndarray
-    ) -> tuple[Tensor, Tensor, Tensor, Tensor, dict[str, Any]]:
+    def step(self, action: Tensor | np.ndarray) -> tuple[Tensor, Tensor, Tensor, Tensor, dict[str, Any]]:
         """Execute one step across all environments.
 
         Parameters
@@ -368,16 +372,23 @@ class InventoryVecEnv(gym.vector.VectorEnv[Tensor, Tensor | np.ndarray, Tensor])
         # Keep all tensors fixed-shape on device. Consumers use done_mask to
         # identify rows in final_obs and KPI tensors that correspond to
         # completed episodes.
-        obs = build_obs(
+        final_obs = build_obs(
             self._state,
             self._graph,
             self._obs_config,
             pipe_buffer=self._pipe_buffer,
             mask_buffer=self._mask_buffer,
         )
-        info["final_obs"] = obs.clone()
+        info["final_obs"] = final_obs.clone()
         info["_final_obs"] = terminated.clone()
         self._state.reset(terminated)
+        resolve_policy_inputs(
+            self._state,
+            self._graph,
+            self._demand_sampler,
+            self._lead_time_module,
+            self._cost_module,
+        )
         reset_obs = build_obs(
             self._state,
             self._graph,
@@ -385,7 +396,7 @@ class InventoryVecEnv(gym.vector.VectorEnv[Tensor, Tensor | np.ndarray, Tensor])
             pipe_buffer=self._pipe_buffer,
             mask_buffer=self._mask_buffer,
         )
-        obs.copy_(torch.where(terminated.unsqueeze(1), reset_obs, obs))
+        obs = torch.where(terminated.unsqueeze(1), reset_obs, final_obs)
         if episode_done:
             self._steps_since_reset = 0
         return obs, reward, terminated, truncated, info
@@ -420,7 +431,7 @@ class InventoryVecEnv(gym.vector.VectorEnv[Tensor, Tensor | np.ndarray, Tensor])
         }
 
         if terminated_mask is not None:
-            info["kpis"] = compute_episode_kpis(self._state, self._graph, self._cost_module)
+            info["kpis"] = compute_episode_kpis(self._state, self._graph)
             info["done_mask"] = terminated_mask
 
         return info

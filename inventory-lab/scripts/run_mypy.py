@@ -52,7 +52,18 @@ def main() -> int:
         existing_mypy_path = env.get("MYPYPATH")
         env["MYPYPATH"] = os.pathsep.join(path for path in (str(package_root), existing_mypy_path) if path)
         if sys.argv[1:]:
-            checks = [sys.argv[1:]]
+            requested = sys.argv[1:]
+            if all(
+                argument.startswith("inventory_lab.")
+                and "/" not in argument
+                and argument.endswith(tuple("abcdefghijklmnopqrstuvwxyz0123456789_"))
+                for argument in requested
+            ):
+                checks = [
+                    [item for module in requested for item in ("--module", module)]
+                ]
+            else:
+                checks = [requested]
         else:
             worker_path = (
                 project_root.parent

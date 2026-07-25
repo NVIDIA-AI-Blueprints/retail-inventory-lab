@@ -35,7 +35,7 @@ Tensor shapes:
     positive_accepted_action_lines (B,)  int64    masked positive acceptance count
     constraint_binding_action_lines (B,) int64    masked request/acceptance gaps
     inventory_after_arrivals (B, N, K)   float32  step-2 on-hand (I_{t-1} + arrivals)
-    lead_time_forecast (B, E) or None     float32  current policy-visible forecast
+    policy_inputs      PolicyInputs or None       current atomic policy snapshot
 """
 
 from __future__ import annotations
@@ -51,6 +51,7 @@ from inventory_lab.graph.types import CompiledGraph
 
 if TYPE_CHECKING:
     from inventory_lab.config.policy import SSPolicyConfig
+    from inventory_lab.sim.policy_inputs import PolicyInputs
 
 INFINITE_SUPPLIER_INVENTORY = 1e9
 
@@ -267,8 +268,11 @@ class SimState:
     # Step-2 intermediate (set each step by transition.step)
     inventory_after_arrivals: Tensor  # (B, N, K)         float32
 
-    # Current policy-visible exogenous forecast. It is populated by rollout
-    # immediately before a forecast-aware policy call.
+    # Current policy-visible atomic snapshot. Resolvers assign it only after
+    # complete validation.
+    policy_inputs: PolicyInputs | None = None
+
+    # Legacy point lead-time forecast retained until the policy replacement phase.
     lead_time_forecast: Tensor | None = None
 
     # Initial inventory template (N, K); applied on reset when set.
@@ -310,11 +314,8 @@ class SimState:
             positive_accepted_action_lines=self.positive_accepted_action_lines[indices],
             constraint_binding_action_lines=self.constraint_binding_action_lines[indices],
             inventory_after_arrivals=self.inventory_after_arrivals[indices],
-            lead_time_forecast=(
-                None
-                if self.lead_time_forecast is None
-                else self.lead_time_forecast[indices]
-            ),
+            policy_inputs=(None if self.policy_inputs is None else _subset_policy_inputs(self.policy_inputs, indices)),
+            lead_time_forecast=(None if self.lead_time_forecast is None else self.lead_time_forecast[indices]),
         )
 
     # -----------------------------------------------------------------------
@@ -388,6 +389,7 @@ class SimState:
             positive_accepted_action_lines=_i(B),
             constraint_binding_action_lines=_i(B),
             inventory_after_arrivals=_f(B, N, K),
+            policy_inputs=None,
             lead_time_forecast=None,
         )
 
@@ -450,8 +452,7 @@ class SimState:
             )
         if mask.device != self.inventory.device:
             raise ValueError(
-                "metric-reset mask must be on the simulator device "
-                f"{self.inventory.device}, got {mask.device}"
+                f"metric-reset mask must be on the simulator device {self.inventory.device}, got {mask.device}"
             )
 
         def _zero(tensor: Tensor) -> None:
@@ -487,10 +488,7 @@ class SimState:
             Environments where ``mask[b] == False`` are left unchanged.
         """
         if mask.shape != (self.inventory.shape[0],):
-            raise ValueError(
-                f"mask shape {tuple(mask.shape)} does not match batch size "
-                f"{self.inventory.shape[0]}"
-            )
+            raise ValueError(f"mask shape {tuple(mask.shape)} does not match batch size {self.inventory.shape[0]}")
 
         def _mask_for(tensor: Tensor) -> Tensor:
             return mask.reshape((mask.shape[0],) + (1,) * (tensor.ndim - 1))
@@ -512,5 +510,24 @@ class SimState:
         _reset_with_mask(self.realized_shipments, 0.0)
         self.reset_metrics(mask)
         _reset_with_mask(self.inventory_after_arrivals, 0.0)
+        self.policy_inputs = None
         if self.lead_time_forecast is not None:
             _reset_with_mask(self.lead_time_forecast, 0.0)
+
+
+def _subset_policy_inputs(inputs: PolicyInputs, indices: Tensor) -> PolicyInputs:
+    """Slice batched forecasts while retaining the shared costs object."""
+    from inventory_lab.sim.forecast import ForecastMoments
+    from inventory_lab.sim.policy_inputs import PolicyInputs
+
+    return PolicyInputs(
+        demand_forecast=ForecastMoments(
+            mu=inputs.demand_forecast.mu[indices],
+            sigma=inputs.demand_forecast.sigma[indices],
+        ),
+        lead_time_forecast=ForecastMoments(
+            mu=inputs.lead_time_forecast.mu[indices],
+            sigma=inputs.lead_time_forecast.sigma[indices],
+        ),
+        costs=inputs.costs,
+    )

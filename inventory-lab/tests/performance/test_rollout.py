@@ -212,7 +212,6 @@ class TestKPIShapes:
             "positive_requested_action_lines",
             "positive_accepted_action_lines",
             "constraint_binding_action_lines",
-            "working_capital_proxy",
             "inventory_turns",
         }
         # var_95 and cvar_95 are batch-level metrics excluded from
@@ -243,7 +242,7 @@ class TestKPIShapes:
             assert kpi["total_cost"].shape == (1,)
             assert kpi["cost_by_component"].shape == (1, 5)
             assert kpi["fill_rate_by_node_sku"].shape == (1, N_ret, K)
-            assert kpi["working_capital_proxy"].shape == (1,)
+            assert "working_capital_proxy" not in kpi
             assert kpi["inventory_turns"].shape == (1,)
             # var_95 and cvar_95 are NOT in per-episode KPIs
             assert "var_95" not in kpi

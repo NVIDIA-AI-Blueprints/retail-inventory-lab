@@ -253,21 +253,12 @@ class InventoryTorchRLEnv(EnvBase):  # type: ignore[misc]
             "kpi_fixed_cost": torch.zeros(B, dtype=torch.float32, device=device),
             "kpi_variable_cost": torch.zeros(B, dtype=torch.float32, device=device),
             "kpi_shipping_cost": torch.zeros(B, dtype=torch.float32, device=device),
-            "kpi_working_capital_proxy": torch.zeros(B, dtype=torch.float32, device=device),
             "kpi_inventory_turns": torch.zeros(B, dtype=torch.float32, device=device),
             "kpi_cost_by_component": torch.zeros(B, 5, dtype=torch.float32, device=device),
-            "kpi_fill_rate_by_node_sku": torch.zeros(
-                B, N_ret, K, dtype=torch.float32, device=device
-            ),
-            "kpi_stockout_rate_by_node_sku": torch.zeros(
-                B, N_ret, K, dtype=torch.float32, device=device
-            ),
-            "kpi_cumulative_lost_sales_by_node_sku": torch.zeros(
-                B, N_ret, K, dtype=torch.float32, device=device
-            ),
-            "kpi_cumulative_demand_by_node_sku": torch.zeros(
-                B, N_ret, K, dtype=torch.float32, device=device
-            ),
+            "kpi_fill_rate_by_node_sku": torch.zeros(B, N_ret, K, dtype=torch.float32, device=device),
+            "kpi_stockout_rate_by_node_sku": torch.zeros(B, N_ret, K, dtype=torch.float32, device=device),
+            "kpi_cumulative_lost_sales_by_node_sku": torch.zeros(B, N_ret, K, dtype=torch.float32, device=device),
+            "kpi_cumulative_demand_by_node_sku": torch.zeros(B, N_ret, K, dtype=torch.float32, device=device),
         }
 
         if "kpis" not in info:

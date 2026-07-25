@@ -13,7 +13,6 @@ KPIs produced:
   fixed_cost             (B,)         cumulative fixed ordering cost component
   variable_cost          (B,)         cumulative variable ordering cost component
   shipping_cost          (B,)         cumulative shipping cost component
-  working_capital_proxy  (B,)         average inventory value (avg_inv * holding_cost)
   inventory_turns        (B,)         cumulative demand / average on-hand (proxy)
   var_95                 scalar       95th-pct episode cost over the B-env batch
   cvar_95                scalar       conditional VaR: mean of top-5% episode costs
@@ -37,7 +36,6 @@ from inventory_lab.sim.costs import (
     COL_LOST,
     COL_SHIP,
     COL_VAR,
-    CostModule,
 )
 from inventory_lab.sim.state import SimState
 
@@ -45,7 +43,6 @@ from inventory_lab.sim.state import SimState
 def compute_episode_kpis(
     state: SimState,
     graph: CompiledGraph,
-    cost_module: CostModule | None = None,
     *,
     action_metric_count: Tensor | None = None,
 ) -> dict[str, Tensor]:
@@ -61,11 +58,6 @@ def compute_episode_kpis(
         Current :class:`SimState` with up-to-date accumulators.
     graph:
         Compiled graph (read-only; used for retailer mask and node info).
-    cost_module:
-        Optional :class:`~inventory_lab.sim.costs.CostModule` instance.
-        When provided, its ``holding_costs`` tensor is used for the
-        working-capital proxy and inventory-turns calculation.  When
-        ``None``, those two metrics are returned as zeros.
     action_metric_count:
         Scalar count of flat action slots selected by the rollout-owned
         action-metric mask. ``None`` uses all compiled action slots.
@@ -121,25 +113,21 @@ def compute_episode_kpis(
     cost_by_component = state.cumulative_costs_by_component.clone()  # (B, 5)
 
     # ------------------------------------------------------------------
-    # Working capital proxy and inventory turns
+    # Inventory turns
     # ------------------------------------------------------------------
     # Require cumulative_inventory (B, N, K) tracked in transition.
     T_scalar = measured_steps.unsqueeze(1).unsqueeze(2).clamp(min=1.0)
     avg_inventory = state.cumulative_inventory / T_scalar  # (B, N, K)
 
-    if cost_module is not None:
-        h = cost_module.holding_costs.unsqueeze(0)  # (1, N, K)
-        working_capital_proxy = (avg_inventory * h).sum(dim=(1, 2))  # (B,)
-
-        # Inventory turns: total_demand_units / avg_total_on_hand_units.
-        # Exclude supplier nodes whose infinite stock would dominate the denominator.
-        non_supplier = ~graph.supplier_mask  # (N,)
-        avg_total_inv = avg_inventory[:, non_supplier, :].sum(dim=(1, 2)).clamp(min=1e-8)
-        total_demand_units = state.cumulative_demand.sum(dim=(1, 2))
-        inventory_turns = total_demand_units / avg_total_inv  # (B,)
-    else:
-        working_capital_proxy = torch.zeros(state.inventory.shape[0], device=dev)
-        inventory_turns = torch.zeros(state.inventory.shape[0], device=dev)
+    # Exclude supplier nodes whose infinite stock would dominate the denominator.
+    non_supplier = ~graph.supplier_mask  # (N,)
+    avg_total_inv = avg_inventory[:, non_supplier, :].sum(dim=(1, 2))
+    total_demand_units = state.cumulative_demand.sum(dim=(1, 2))
+    inventory_turns = torch.where(
+        avg_total_inv > 0,
+        total_demand_units / avg_total_inv.clamp(min=1e-8),
+        torch.zeros_like(total_demand_units),
+    )
 
     # ------------------------------------------------------------------
     # VaR and CVaR (across the B-environment batch)
@@ -172,8 +160,7 @@ def compute_episode_kpis(
     request_frequency_denom = action_count * measured_steps
     requested_order_frequency = torch.where(
         request_frequency_denom > 0,
-        state.positive_requested_action_lines.float()
-        / request_frequency_denom.clamp(min=1.0),
+        state.positive_requested_action_lines.float() / request_frequency_denom.clamp(min=1.0),
         torch.zeros_like(measured_steps),
     )
     positive_accepted = state.positive_accepted_action_lines.float()
@@ -222,7 +209,6 @@ def compute_episode_kpis(
         "positive_requested_action_lines": state.positive_requested_action_lines.clone(),
         "positive_accepted_action_lines": state.positive_accepted_action_lines.clone(),
         "constraint_binding_action_lines": state.constraint_binding_action_lines.clone(),
-        "working_capital_proxy": working_capital_proxy,  # (B,)
         "inventory_turns": inventory_turns,  # (B,)
         "var_95": var_95,  # scalar
         "cvar_95": cvar_95,  # scalar

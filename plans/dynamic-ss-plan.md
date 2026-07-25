@@ -2,9 +2,9 @@
 
 ## Execution State
 
-**Current Phase:** Phase 0 - Establish atomic policy inputs and authoritative costs
+**Current Phase:** Phase 1 - Replace heuristic policy and configuration
 **Status:** pending
-**Next Phase:** Phase 1 - Replace heuristic policy and configuration
+**Next Phase:** Phase 2 - Expose policy inputs through VecEnv and TorchRL
 **Final Review:** pending
 **Approval Gate:** Explicit invocation of $implement-plan with this plan path
 
@@ -203,7 +203,7 @@ PYTHONDONTWRITEBYTECODE=1 uv run --directory agent python -m mypy src
 **Goal:** The simulator publishes one validated policy-input snapshot and every
 charged-cost path uses that snapshot's shared cost parameters.
 
-**Status:** pending
+**Status:** complete
 
 **Depends on:** none
 

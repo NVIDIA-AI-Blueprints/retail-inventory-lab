@@ -33,19 +33,18 @@ from inventory_lab.config.demand import DemandConfig
 from inventory_lab.config.lead_time import LeadTimeConfig
 from inventory_lab.graph.compiler import compile_graph
 from inventory_lab.sim import transition as transition_module
+from inventory_lab.sim.costs import CostParameters
 from inventory_lab.sim.demand import DemandSampler
+from inventory_lab.sim.forecast import ForecastMoments
 from inventory_lab.sim.lead_time import LeadTimeModule
+from inventory_lab.sim.policy_inputs import PolicyInputs
 from inventory_lab.sim.state import SimState
 from inventory_lab.sim.transition import step
 
-BASELINE_CSV_DIR = (
-    Path(__file__).resolve().parents[2] / "configs" / "networks" / "baseline_structure"
-)
+BASELINE_CSV_DIR = Path(__file__).resolve().parents[2] / "configs" / "networks" / "baseline_structure"
 CONFIGS_DIR = Path(__file__).resolve().parents[2] / "configs"
 
-pytestmark = pytest.mark.filterwarnings(
-    "ignore:transition\\.step\\(\\) called without a CostModule.*:RuntimeWarning"
-)
+pytestmark = pytest.mark.filterwarnings("ignore:transition\\.step\\(\\) called without a CostModule.*:RuntimeWarning")
 
 # ---------------------------------------------------------------------------
 # Device parametrization
@@ -116,6 +115,24 @@ def _fresh_state(graph, lead_time_module, B=4, inventory_value=0.0):
     L_max = lead_time_module.L_max
     device = graph.node_types.device
     st = SimState.zeros(B, graph, L_max, device=str(device))
+    num_retailers = int(graph.retailer_mask.sum().item())
+    st.policy_inputs = PolicyInputs(
+        demand_forecast=ForecastMoments(
+            mu=torch.zeros(B, num_retailers, graph.num_skus, device=device),
+            sigma=torch.zeros(B, num_retailers, graph.num_skus, device=device),
+        ),
+        lead_time_forecast=ForecastMoments(
+            mu=torch.ones(B, graph.num_edges, device=device),
+            sigma=torch.zeros(B, graph.num_edges, device=device),
+        ),
+        costs=CostParameters(
+            holding=torch.zeros(graph.num_nodes, graph.num_skus, device=device),
+            lost_sales_penalty=torch.zeros(num_retailers, graph.num_skus, device=device),
+            fixed_order=torch.zeros(graph.num_edges, device=device),
+            variable_order=torch.zeros(graph.num_edges, graph.num_skus, device=device),
+            shipping=torch.zeros(graph.num_edges, graph.num_skus, device=device),
+        ),
+    )
     if inventory_value != 0.0:
         st.inventory[:] = inventory_value
     return st
@@ -172,9 +189,7 @@ class TestArrivals:
 
         inv_after = st.inventory[:, dst_idx, 0]
         added = (inv_after - inv_before).tolist()
-        assert all(abs(v - 10.0) < 1e-5 for v in added), (
-            f"Expected 10.0 added at dst after arrival, got {added}"
-        )
+        assert all(abs(v - 10.0) < 1e-5 for v in added), f"Expected 10.0 added at dst after arrival, got {added}"
 
     def test_no_arrivals_when_pipeline_empty(self, graph, lead_time_module, zero_demand_sampler):
         """Zero pipeline → zero arrivals → inventory unchanged (no demand case)."""
@@ -194,9 +209,7 @@ class TestArrivals:
         # No arrivals, no demand (zero sampler), no shipments → inventory unchanged.
         torch.testing.assert_close(st.inventory, inv_before)
 
-    def test_inventory_after_arrivals_equals_prev_plus_arrivals(
-        self, graph, lead_time_module, zero_demand_sampler
-    ):
+    def test_inventory_after_arrivals_equals_prev_plus_arrivals(self, graph, lead_time_module, zero_demand_sampler):
         """inventory_after_arrivals == I_{t-1} + arrivals from pipeline slot 0."""
         B = 2
         st = _fresh_state(graph, lead_time_module, B=B, inventory_value=30.0)
@@ -220,9 +233,7 @@ class TestArrivals:
         expected[:, dst_idx, 0] += 7.0
         torch.testing.assert_close(st.inventory_after_arrivals, expected)
 
-    def test_inventory_after_arrivals_shape_and_device(
-        self, graph, lead_time_module, zero_demand_sampler
-    ):
+    def test_inventory_after_arrivals_shape_and_device(self, graph, lead_time_module, zero_demand_sampler):
         """inventory_after_arrivals has shape (B, N, K) on the correct device."""
         B = 4
         st = _fresh_state(graph, lead_time_module, B=B)
@@ -244,9 +255,7 @@ class TestArrivals:
 
 
 class TestDemandFulfillment:
-    def test_zero_demand_leaves_inventory_unchanged(
-        self, graph, lead_time_module, zero_demand_sampler
-    ):
+    def test_zero_demand_leaves_inventory_unchanged(self, graph, lead_time_module, zero_demand_sampler):
         """With zero-demand sampler and no pipeline, inventory stays constant."""
         B = 2
         st = _fresh_state(graph, lead_time_module, B=B, inventory_value=100.0)
@@ -351,9 +360,7 @@ class TestDemandFulfillment:
 
 
 class TestInventoryDeduction:
-    def test_source_inventory_deducted_by_shipment(
-        self, graph, lead_time_module, zero_demand_sampler
-    ):
+    def test_source_inventory_deducted_by_shipment(self, graph, lead_time_module, zero_demand_sampler):
         """Shipping Q units from a warehouse reduces its inventory by Q."""
         B = 2
         # E-3: warehouse_0 → retailer_0, eligible SKU 0 (sku_id=1001).
@@ -372,9 +379,7 @@ class TestInventoryDeduction:
 
         inv_src_after = st.inventory[:, src_idx, 0]
         deducted = (inv_src_before - inv_src_after).tolist()
-        assert all(abs(v - 20.0) < 1e-5 for v in deducted), (
-            f"Expected 20.0 deducted from source, got {deducted}"
-        )
+        assert all(abs(v - 20.0) < 1e-5 for v in deducted), f"Expected 20.0 deducted from source, got {deducted}"
 
     def test_supplier_inventory_not_deducted(self, graph, lead_time_module, zero_demand_sampler):
         """Supplier inventory must not be decremented by any outbound shipments."""
@@ -504,9 +509,7 @@ class TestPipelineShift:
 
         inv_dst_after = st.inventory[:, dst_idx, 0]
         delivered = (inv_dst_after - inv_dst_before).tolist()
-        assert all(abs(v - 10.0) < 1e-5 for v in delivered), (
-            f"Expected delivery of 10.0 at retailer_1, got {delivered}"
-        )
+        assert all(abs(v - 10.0) < 1e-5 for v in delivered), f"Expected delivery of 10.0 at retailer_1, got {delivered}"
 
     def test_lead_time_2_delivers_after_2_steps(self, graph, lead_time_module, zero_demand_sampler):
         """Shipment on E-3 (L=2) arrives exactly 2 steps after placement.
@@ -550,9 +553,7 @@ class TestPipelineShift:
             f"Expected 15.0 in bucket 0 after call #2 shift, got {st.pipeline[:, e3_idx, 0, 0]}"
         )
         # No arrival yet.
-        torch.testing.assert_close(
-            st.inventory[:, dst_idx, 0], inv_dst_before_call3, atol=1e-5, rtol=0.0
-        )
+        torch.testing.assert_close(st.inventory[:, dst_idx, 0], inv_dst_before_call3, atol=1e-5, rtol=0.0)
 
         # Call #3: Step 1 receives from bucket 0 → delivery.
         step(
@@ -566,13 +567,9 @@ class TestPipelineShift:
 
         inv_dst_after_call3 = st.inventory[:, dst_idx, 0]
         delivered = (inv_dst_after_call3 - inv_dst_before_call3).tolist()
-        assert all(abs(v - 15.0) < 1e-5 for v in delivered), (
-            f"Expected 15.0 delivered at call #3, got {delivered}"
-        )
+        assert all(abs(v - 15.0) < 1e-5 for v in delivered), f"Expected 15.0 delivered at call #3, got {delivered}"
 
-    def test_pipeline_slot_cleared_after_receipt(
-        self, graph, lead_time_module, zero_demand_sampler
-    ):
+    def test_pipeline_slot_cleared_after_receipt(self, graph, lead_time_module, zero_demand_sampler):
         """Pipeline slot 0 is cleared after units are received in Step 1."""
         B = 2
         e5_idx = graph.edge_id_to_idx["E-5"]
@@ -714,9 +711,7 @@ class TestRationing:
         with pytest.raises(ValueError, match="Expected actions_flat shape"):
             step(st, actions, graph, zero_demand_sampler, lead_time_module, episode_length=100)
 
-    def test_rationing_scales_down_excess_requests(
-        self, graph, lead_time_module, zero_demand_sampler
-    ):
+    def test_rationing_scales_down_excess_requests(self, graph, lead_time_module, zero_demand_sampler):
         """When total outbound > stock, shipped quantities are scaled proportionally."""
         B = 2
         # Use warehouse_0 as source; it has outbound edges E-3, E-4, E-6.
@@ -790,9 +785,7 @@ class TestRealizedShipments:
 
 
 class TestActionMetrics:
-    def test_masked_metrics_gather_partially_rationed_flat_action(
-        self, graph, lead_time_module, zero_demand_sampler
-    ):
+    def test_masked_metrics_gather_partially_rationed_flat_action(self, graph, lead_time_module, zero_demand_sampler):
         st = _fresh_state(graph, lead_time_module, B=1, inventory_value=0.0)
         selected = _find_action_idx(graph, "E-3", sku_idx=0)
         excluded = _find_action_idx(graph, "E-1", sku_idx=0)
@@ -823,9 +816,7 @@ class TestActionMetrics:
         assert st.positive_accepted_action_lines.item() == 1
         assert st.constraint_binding_action_lines.item() == 1
 
-    def test_action_metric_mask_validation(
-        self, graph, lead_time_module, zero_demand_sampler
-    ):
+    def test_action_metric_mask_validation(self, graph, lead_time_module, zero_demand_sampler):
         st = _fresh_state(graph, lead_time_module, B=1)
         actions = _zero_actions(1, graph)
         with pytest.raises(ValueError, match="Boolean with shape"):

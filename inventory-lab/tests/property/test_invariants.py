@@ -26,8 +26,11 @@ import yaml
 from inventory_lab.config.demand import DemandConfig
 from inventory_lab.config.lead_time import LeadTimeConfig
 from inventory_lab.graph.compiler import compile_graph
+from inventory_lab.sim.costs import CostParameters
 from inventory_lab.sim.demand import DemandSampler
+from inventory_lab.sim.forecast import ForecastMoments
 from inventory_lab.sim.lead_time import LeadTimeModule
+from inventory_lab.sim.policy_inputs import PolicyInputs
 from inventory_lab.sim.rationing import proportional_rationing
 from inventory_lab.sim.state import SimState
 from inventory_lab.sim.transition import step
@@ -55,6 +58,30 @@ def _available_devices():
 
 def _dev(graph) -> torch.device:
     return graph.node_types.device
+
+
+def _publish_zero_policy_inputs(state: SimState, graph) -> None:
+    """Publish an explicit zero-cost snapshot for transition-only invariants."""
+    batch_size = state.inventory.shape[0]
+    num_retailers = int(graph.retailer_mask.sum().item())
+    device = state.inventory.device
+    state.policy_inputs = PolicyInputs(
+        ForecastMoments(
+            torch.zeros(batch_size, num_retailers, graph.num_skus, device=device),
+            torch.zeros(batch_size, num_retailers, graph.num_skus, device=device),
+        ),
+        ForecastMoments(
+            torch.ones(batch_size, graph.num_edges, device=device),
+            torch.zeros(batch_size, graph.num_edges, device=device),
+        ),
+        CostParameters(
+            torch.zeros(graph.num_nodes, graph.num_skus, device=device),
+            torch.zeros(num_retailers, graph.num_skus, device=device),
+            torch.zeros(graph.num_edges, device=device),
+            torch.zeros(graph.num_edges, graph.num_skus, device=device),
+            torch.zeros(graph.num_edges, graph.num_skus, device=device),
+        ),
+    )
 
 
 # ---------------------------------------------------------------------------
@@ -129,6 +156,7 @@ class TestInventoryNonnegativity:
         L_max = lead_time_module.L_max
         device = str(_dev(graph))
         st = SimState.zeros(B, graph, L_max, device=device)
+        _publish_zero_policy_inputs(st, graph)
         st.inventory[:] = initial_inventory
         gen = torch.Generator(device=device)
         gen.manual_seed(seed)
@@ -177,6 +205,7 @@ class TestInventoryNonnegativity:
         L_max = lead_time_module.L_max
         device = str(_dev(graph))
         st = SimState.zeros(B, graph, L_max, device=device)
+        _publish_zero_policy_inputs(st, graph)
         st.inventory[:, graph.supplier_mask, :] = 1000.0
         gen = torch.Generator(device=device)
         gen.manual_seed(42)
@@ -211,6 +240,7 @@ class TestPipelineNonnegativity:
         L_max = lead_time_module.L_max
         device = str(_dev(graph))
         st = SimState.zeros(B, graph, L_max, device=device)
+        _publish_zero_policy_inputs(st, graph)
         st.inventory[:] = 200.0
         gen = torch.Generator(device=device)
         gen.manual_seed(10)
@@ -243,6 +273,7 @@ class TestLostSalesNonnegativity:
         L_max = lead_time_module.L_max
         device = str(_dev(graph))
         st = SimState.zeros(B, graph, L_max, device=device)
+        _publish_zero_policy_inputs(st, graph)
         gen = torch.Generator(device=device)
         gen.manual_seed(20)
         for _ in range(15):
@@ -272,6 +303,7 @@ class TestDemandDecomposition:
         L_max = lead_time_module.L_max
         device = str(_dev(graph))
         st = SimState.zeros(B, graph, L_max, device=device)
+        _publish_zero_policy_inputs(st, graph)
         st.inventory[:] = 50.0
         gen = torch.Generator(device=device)
         gen.manual_seed(30)
@@ -489,6 +521,7 @@ class TestPipelineConservation:
         L_max = lead_time_module.L_max
         device = str(_dev(graph))
         st = SimState.zeros(B, graph, L_max, device=device)
+        _publish_zero_policy_inputs(st, graph)
         st.pipeline[:, :, :, 1] = 3.0
         st.pipeline[:, :, :, 2] = 5.0
 
@@ -518,6 +551,7 @@ class TestPipelineConservation:
         L_max = lead_time_module.L_max
         device = str(_dev(graph))
         st = SimState.zeros(B, graph, L_max, device=device)
+        _publish_zero_policy_inputs(st, graph)
         st.pipeline[:, e5_idx, 0, 0] = 12.0
 
         inv_dst_before = st.inventory[:, dst_idx, 0].clone()
@@ -551,6 +585,7 @@ class TestMultiStepStress:
         L_max = lead_time_module.L_max
         device = str(_dev(graph))
         st = SimState.zeros(B, graph, L_max, device=device)
+        _publish_zero_policy_inputs(st, graph)
         st.inventory[:] = 80.0
         gen = torch.Generator(device=device)
         gen.manual_seed(seed)
@@ -601,6 +636,7 @@ class TestGPUInvariants:
 
         B = 512
         st = SimState.zeros(B, graph, lt_mod.L_max, device=gpu_device)
+        _publish_zero_policy_inputs(st, graph)
         st.inventory[:] = 100.0
         gen = torch.Generator(device=gpu_device)
         gen.manual_seed(0)
@@ -636,6 +672,7 @@ class TestGPUInvariants:
 
         B = 64
         st = SimState.zeros(B, graph, lt_mod.L_max, device=gpu_device)
+        _publish_zero_policy_inputs(st, graph)
         st.pipeline[:, :, :, 1] = 3.0
         st.pipeline[:, :, :, 2] = 5.0
 

@@ -56,7 +56,7 @@ class MonteCarloResult:
         Each dict has keys: ``episode_id``, ``seed`` (master seed, kept for
         backwards compatibility), ``master_seed``, ``rollout_seed``,
         ``total_cost``, per-component costs, ``fill_rate``, ``service_level``,
-        ``inventory_turns``, ``working_capital_proxy``, and measured-window
+        ``inventory_turns`` and measured-window
         daily, inventory, pipeline, and ordering comparison metrics.
     node_sku_records : list[dict[str, Any]]
         Per-episode, per-node, per-SKU breakdowns: ``fill_rate``,
@@ -191,9 +191,7 @@ def run_monte_carlo_evaluation(
         action_metric_scope = "all_eligible"
         action_metric_indices = list(range(graph.num_actions))
     else:
-        if action_metric_mask.dtype != torch.bool or action_metric_mask.shape != (
-            graph.num_actions,
-        ):
+        if action_metric_mask.dtype != torch.bool or action_metric_mask.shape != (graph.num_actions,):
             raise ValueError(
                 "action_metric_mask must be Boolean with shape "
                 f"({graph.num_actions},), got dtype={action_metric_mask.dtype}, "
@@ -201,13 +199,10 @@ def run_monte_carlo_evaluation(
             )
         if action_metric_mask.device != metric_device:
             raise ValueError(
-                "action_metric_mask must be on the simulator device "
-                f"{metric_device}, got {action_metric_mask.device}"
+                f"action_metric_mask must be on the simulator device {metric_device}, got {action_metric_mask.device}"
             )
         action_metric_scope = "explicit"
-        action_metric_indices = (
-            action_metric_mask.nonzero(as_tuple=False).flatten().cpu().tolist()
-        )
+        action_metric_indices = action_metric_mask.nonzero(as_tuple=False).flatten().cpu().tolist()
     action_metric_count = len(action_metric_indices)
 
     eval_cfg = experiment_config.evaluation
@@ -304,9 +299,7 @@ def run_monte_carlo_evaluation(
                 stream_seeds = result.metadata["random_stream_seeds"]
                 rec.update(
                     {
-                        "randomness_contract_version": result.metadata[
-                            "randomness_contract_version"
-                        ],
+                        "randomness_contract_version": result.metadata["randomness_contract_version"],
                         "randomness_scope": result.metadata["randomness_scope"],
                         "rollout_group_seed": result.metadata["rollout_group_seed"],
                         "rank": dist.rank,
@@ -315,9 +308,7 @@ def run_monte_carlo_evaluation(
                         "batch_cycle": result.metadata["episode_batch_cycles"][_i],
                         "rollout_batch_size": result.metadata["rollout_batch_size"],
                         "demand_seed": stream_seeds["demand"],
-                        "actual_lead_time_seed": stream_seeds[
-                            "actual_lead_time"
-                        ],
+                        "actual_lead_time_seed": stream_seeds["actual_lead_time"],
                     }
                 )
             all_episode_records.append(rec)
@@ -342,8 +333,8 @@ def run_monte_carlo_evaluation(
         }
         gathered_payloads = all_gather_object(rank_payload)
         if dist.rank == 0:
-            all_episode_records, all_node_sku_records, local_wall_clock = (
-                _merge_distributed_record_payloads(gathered_payloads, num_episodes)
+            all_episode_records, all_node_sku_records, local_wall_clock = _merge_distributed_record_payloads(
+                gathered_payloads, num_episodes
             )
         else:
             all_episode_records = []
@@ -382,12 +373,8 @@ def run_monte_carlo_evaluation(
             "action_metric_scope": action_metric_scope,
             "action_metric_count": action_metric_count,
             "action_metric_indices": action_metric_indices,
-            "node_labels_by_idx": [
-                graph.node_idx_to_name.get(i, f"node_{i}") for i in range(graph.num_nodes)
-            ],
-            "sku_ids_by_idx": [
-                sid for sid, _ in sorted(graph.sku_id_to_idx.items(), key=lambda x: x[1])
-            ],
+            "node_labels_by_idx": [graph.node_idx_to_name.get(i, f"node_{i}") for i in range(graph.num_nodes)],
+            "sku_ids_by_idx": [sid for sid, _ in sorted(graph.sku_id_to_idx.items(), key=lambda x: x[1])],
             "serviceable_sku_ids_by_node": {
                 name: sorted(skus) for name, skus in graph.serviceable_skus_by_node().items()
             },
@@ -625,7 +612,6 @@ _FLAT_RECORD_KPI_KEYS: tuple[str, ...] = (
     "fill_rate",
     "service_level",
     "inventory_turns",
-    "working_capital_proxy",
     "average_daily_total_cost",
     "average_daily_holding_cost",
     "average_daily_lost_sales_cost",
@@ -801,7 +787,6 @@ def _aggregate_summary(
         "stockout_events": "stockout_events",
         "service_level": "service_level",
         "inventory_turns": "inventory_turns",
-        "working_capital_proxy": "working_capital_proxy",
         "var_95": None,  # computed from total_cost distribution
         "cvar_95": None,  # computed from total_cost distribution
     }

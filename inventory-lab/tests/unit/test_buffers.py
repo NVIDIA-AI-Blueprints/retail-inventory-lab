@@ -17,8 +17,11 @@ from inventory_lab.config.demand import DemandConfig
 from inventory_lab.config.lead_time import LeadTimeConfig
 from inventory_lab.graph.compiler import compile_graph
 from inventory_lab.sim.buffers import StepBuffers
+from inventory_lab.sim.costs import CostParameters
 from inventory_lab.sim.demand import DemandSampler
+from inventory_lab.sim.forecast import ForecastMoments
 from inventory_lab.sim.lead_time import LeadTimeModule
+from inventory_lab.sim.policy_inputs import PolicyInputs
 from inventory_lab.sim.state import SimState
 from inventory_lab.sim.transition import step
 
@@ -33,6 +36,30 @@ def _available_devices():
     if torch.cuda.is_available():
         devices.append("cuda:0")
     return devices
+
+
+def _publish_zero_policy_inputs(state: SimState, graph) -> None:
+    """Publish an explicit zero-cost snapshot for buffer parity tests."""
+    batch_size = state.inventory.shape[0]
+    num_retailers = int(graph.retailer_mask.sum().item())
+    device = state.inventory.device
+    state.policy_inputs = PolicyInputs(
+        ForecastMoments(
+            torch.zeros(batch_size, num_retailers, graph.num_skus, device=device),
+            torch.zeros(batch_size, num_retailers, graph.num_skus, device=device),
+        ),
+        ForecastMoments(
+            torch.ones(batch_size, graph.num_edges, device=device),
+            torch.zeros(batch_size, graph.num_edges, device=device),
+        ),
+        CostParameters(
+            torch.zeros(graph.num_nodes, graph.num_skus, device=device),
+            torch.zeros(num_retailers, graph.num_skus, device=device),
+            torch.zeros(graph.num_edges, device=device),
+            torch.zeros(graph.num_edges, graph.num_skus, device=device),
+            torch.zeros(graph.num_edges, graph.num_skus, device=device),
+        ),
+    )
 
 
 @pytest.fixture(params=_available_devices(), scope="module")
@@ -155,6 +182,7 @@ class TestBufferEquivalence:
         dev = graph.node_types.device
         L_max = lead_time_module.L_max
         st = SimState.zeros(B, graph, L_max, device=str(dev))
+        _publish_zero_policy_inputs(st, graph)
         st.inventory[:] = 50.0
 
         bufs = None
@@ -176,7 +204,6 @@ class TestBufferEquivalence:
                 episode_length=num_steps + 5,
                 generator=gen,
                 buffers=bufs,
-                allow_zero_reward=True,
             )
             snapshots.append(
                 {
@@ -228,6 +255,7 @@ class TestBufferEquivalence:
         results = {}
         for label, use_bufs in [("no_buf", False), ("buf", True)]:
             st = SimState.zeros(B, graph, L_max, device=str(dev))
+            _publish_zero_policy_inputs(st, graph)
             st.inventory[:] = 100.0
             bufs = StepBuffers.create(B, graph, L_max, dev) if use_bufs else None
 
@@ -245,7 +273,6 @@ class TestBufferEquivalence:
                     episode_length=20,
                     generator=gen,
                     buffers=bufs,
-                    allow_zero_reward=True,
                 )
             results[label] = {
                 "inventory": st.inventory.clone(),

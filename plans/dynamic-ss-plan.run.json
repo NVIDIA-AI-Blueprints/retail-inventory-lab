@@ -64,12 +64,55 @@
     {
       "checkpoint_commit": null,
       "heading": "Phase 0 - Establish atomic policy inputs and authoritative costs",
-      "implementation": null,
-      "phase_base": null,
-      "review_cycles": [],
-      "status": "pending",
-      "validation": [],
-      "write_surface_exceptions": []
+      "implementation": {
+        "completion": "COMPLETE",
+        "result": "Added atomic policy-input contracts and validation; routed transition charging through snapshot costs; removed zero-reward and working-capital paths; initialized existing rollout and VecEnv paths; added focused lifecycle, cost, transition, KPI, and evaluation coverage."
+      },
+      "phase_base": "7963f5d72022997cf63edf59731ffd7d41cdd771",
+      "review_cycles": [
+        {
+          "cycle": 0,
+          "findings": [
+            "R001: transition coverage did not distinguish custom snapshot costs from configured defaults"
+          ],
+          "verdict": "FINDINGS"
+        },
+        {
+          "cycle": 1,
+          "repair": "Added a discriminating custom-snapshot transition cost regression",
+          "verdict": "CLEAR"
+        }
+      ],
+      "status": "complete",
+      "validation": [
+        {
+          "command": "PYTHONDONTWRITEBYTECODE=1 uv run --directory inventory-lab --extra torchrl python -m pytest tests/unit/test_policy_inputs.py tests/unit/test_sim_state.py tests/unit/test_costs.py tests/unit/test_transition.py tests/unit/test_kpi.py tests/unit/test_rollout_forecast.py tests/unit/test_vec_env.py tests/unit/test_torchrl_env.py tests/regression/test_evaluation.py -q -p no:cacheprovider",
+          "exit_code": 0,
+          "result": "239 passed, 5 skipped in 3.02s after repair cycle 1"
+        },
+        {
+          "command": "PYTHONDONTWRITEBYTECODE=1 uv run --directory inventory-lab python -m ruff check src/sim src/envs/vec_env.py src/envs/torchrl_env.py src/config/evaluation.py src/evaluation/monte_carlo.py src/evaluation/reporting.py tests/unit/test_policy_inputs.py tests/unit/test_sim_state.py tests/unit/test_costs.py tests/unit/test_transition.py tests/unit/test_kpi.py tests/unit/test_rollout_forecast.py tests/unit/test_vec_env.py tests/unit/test_torchrl_env.py tests/regression/test_evaluation.py",
+          "exit_code": 0,
+          "result": "All checks passed after repair cycle 1"
+        },
+        {
+          "command": "PYTHONDONTWRITEBYTECODE=1 uv run --directory inventory-lab python scripts/run_mypy.py inventory_lab.sim.forecast inventory_lab.sim.costs inventory_lab.sim.policy_inputs inventory_lab.sim.state inventory_lab.sim.transition inventory_lab.sim.kpi inventory_lab.sim.rollout inventory_lab.envs.vec_env inventory_lab.envs.torchrl_env inventory_lab.config.evaluation inventory_lab.evaluation.monte_carlo inventory_lab.evaluation.reporting",
+          "exit_code": 0,
+          "result": "No issues found in 12 source files after repair cycle 1"
+        },
+        {
+          "command": "git diff --check -- inventory-lab/src/sim inventory-lab/src/envs/vec_env.py inventory-lab/src/envs/torchrl_env.py inventory-lab/src/config/evaluation.py inventory-lab/src/evaluation/monte_carlo.py inventory-lab/src/evaluation/reporting.py inventory-lab/configs/evaluation inventory-lab/tests/unit inventory-lab/tests/regression/test_evaluation.py inventory-lab/tests/fixtures/evaluation_quick.yaml plans/dynamic-ss-plan.md",
+          "exit_code": 0,
+          "result": "No whitespace errors after repair cycle 1"
+        }
+      ],
+      "write_surface_exceptions": [
+        "inventory-lab/scripts/run_mypy.py — support exact dotted-module mypy validation",
+        "inventory-lab/tests/performance/test_rollout.py — remove stale KPI expectations",
+        "inventory-lab/tests/property/test_invariants.py — initialize mandatory policy inputs",
+        "inventory-lab/tests/property/test_property.py — initialize mandatory policy inputs",
+        "inventory-lab/tests/unit/test_buffers.py — initialize mandatory policy inputs"
+      ]
     },
     {
       "checkpoint_commit": null,

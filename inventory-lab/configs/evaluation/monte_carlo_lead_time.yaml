@@ -15,7 +15,6 @@ metrics:
   - stockout_events
   - service_level
   - inventory_turns
-  - working_capital_proxy
   - var_95
   - cvar_95
 
