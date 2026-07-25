@@ -173,7 +173,7 @@
       ]
     },
     {
-      "checkpoint_commit": null,
+      "checkpoint_commit": "92295edead8e635ad02aac9fd179c09dc2439142",
       "heading": "Phase 2 - Expose policy inputs through VecEnv and TorchRL",
       "implementation": {
         "completion": "COMPLETE",
