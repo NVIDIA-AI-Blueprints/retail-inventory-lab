@@ -147,12 +147,11 @@ class DynamicSSPolicy:
         alpha = alpha_raw.clamp(min=finfo.tiny, max=1.0 - finfo.eps)
         order_quantity = torch.ceil(q0)
         lead_mu = inputs.lead_time_forecast.mu[:, self._active_edge_idx]
-        lead_sigma = inputs.lead_time_forecast.sigma[:, self._active_edge_idx]
         lead_demand_mean = safe_mu * lead_mu
-        lead_demand_variance = lead_mu * sigma_d.square() + safe_mu.square() * lead_sigma.square()
+        lead_demand_std = sigma_d * torch.sqrt(lead_mu)
         reorder_point = torch.ceil(
             lead_demand_mean
-            + torch.special.ndtri(alpha) * torch.sqrt(lead_demand_variance)
+            + torch.special.ndtri(alpha) * lead_demand_std
         )
         order_up_to = reorder_point + order_quantity
 

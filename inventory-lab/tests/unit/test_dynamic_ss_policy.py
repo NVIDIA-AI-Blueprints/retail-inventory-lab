@@ -164,7 +164,6 @@ def test_documented_formula_matches_hand_computation(components) -> None:
     mu_d = inputs.demand_forecast.mu[:, retailer_pos, sku_idx]
     sigma_d = inputs.demand_forecast.sigma[:, retailer_pos, sku_idx]
     mu_l = inputs.lead_time_forecast.mu[:, edge_idx]
-    sigma_l = inputs.lead_time_forecast.sigma[:, edge_idx]
     fixed = inputs.costs.fixed_order[edge_idx]
     holding = inputs.costs.holding[node_idx, sku_idx]
     penalty = inputs.costs.lost_sales_penalty[retailer_pos, sku_idx]
@@ -173,10 +172,9 @@ def test_documented_formula_matches_hand_computation(components) -> None:
         penalty * mu_d + holding * expected_q0
     )
     expected_q = torch.ceil(expected_q0)
-    expected_variance = mu_l * sigma_d.square() + mu_d.square() * sigma_l.square()
     expected_s = torch.ceil(
         mu_d * mu_l
-        + torch.special.ndtri(expected_alpha) * torch.sqrt(expected_variance)
+        + torch.special.ndtri(expected_alpha) * sigma_d * torch.sqrt(mu_l)
     )
     torch.testing.assert_close(q0[:, line], expected_q0)
     torch.testing.assert_close(alpha[:, line], expected_alpha)
@@ -328,11 +326,11 @@ def test_upstream_rollup_adds_means_variances_and_uses_max_penalty(
         penalty * mu_d + holding * expected_q0
     )
     lead_mu = state.policy_inputs.lead_time_forecast.mu[:, edge_idx]
-    lead_sigma = state.policy_inputs.lead_time_forecast.sigma[:, edge_idx]
     expected_reorder = torch.ceil(
         mu_d * lead_mu
         + torch.special.ndtri(expected_alpha)
-        * torch.sqrt(lead_mu * variance_d + mu_d.square() * lead_sigma.square())
+        * torch.sqrt(variance_d)
+        * torch.sqrt(lead_mu)
     )
     torch.testing.assert_close(q0[:, line], expected_q0)
     torch.testing.assert_close(alpha[:, line], expected_alpha)
