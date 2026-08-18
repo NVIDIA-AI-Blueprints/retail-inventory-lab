@@ -1,12 +1,14 @@
 # Config Ownership Clean-Cutover Plan
 
 Replace the `min-sim-changes` configuration contract so Inventory Lab owns
-immutable simulator scenarios while Inventory Lab Assistant owns each run's
-policy selection, execution resources, training or evaluation protocol,
-tracking, provenance, and artifact routing. This is a strict clean cutover: the
-completed repository exposes only the new contracts, retains semantic values
-from the selected baseline and TS1 lead-time configurations, and ships no
-legacy configuration loader, converter, alias, or compatibility path.
+immutable simulator scenarios while the caller owns each run's policy
+selection, execution resources, training or evaluation protocol, tracking,
+provenance, and artifact routing. Inventory Lab Assistant is the caller for
+assistant-managed runs; a terminal user or Python program is the caller for
+standalone runs. This is a strict clean cutover: the completed repository
+exposes only the new contracts, retains semantic values from the selected
+baseline and TS1 lead-time configurations, and ships no legacy configuration
+loader, converter, alias, or compatibility path.
 
 ## Execution State
 
@@ -41,9 +43,21 @@ authoritative.
 - Inventory Lab remains authoritative for topology, state, actual demand,
   actual lead times, constraints, feasibility, actual costs, rewards, and KPI
   definitions. Agent code must not duplicate those semantics.
-- Inventory Lab Assistant owns run identity, policy selection, resource shape,
-  seeds, training and evaluation protocols, treatments, retries, tracking,
-  provenance, comparisons, reports, and artifact routing.
+- Run intent is caller-owned. For assistant-managed runs, Inventory Lab
+  Assistant owns run identity, policy selection, resource shape, seeds,
+  training and evaluation protocols, treatments, retries, tracking,
+  provenance, comparisons, reports, and artifact routing. For standalone runs,
+  a terminal user or Python program supplies the applicable policy, runtime,
+  seed, protocol, tracking, and output values directly to Inventory Lab; no
+  assistant process, package import, state root, service, RunSpec, or receipt is
+  required.
+- Inventory Lab owns the reusable strict `ScenarioReference`, `RuntimeConfig`,
+  `EvaluationProtocol`, `TrainingProtocol`, policy-construction, and tracking
+  models and the Python execution APIs that consume them. Agent `RunSpec`
+  composes those public models for managed execution, but Inventory Lab never
+  imports, parses, or accepts an assistant `RunSpec`. Standalone CLIs are thin
+  adapters that construct the same Inventory Lab models and invoke the same
+  Python APIs rather than a second execution stack.
 - This intentional public-API break advances both workspace projects to version
   `0.2.0`. `inventory-lab-assistant` has one explicit
   `inventory-lab==0.2.0` runtime
@@ -88,6 +102,31 @@ authoritative.
   selection, runtime shape, the mode-owned protocol, tracking, a digest-bound
   treatment specification, and safe relative artifact metadata. It contains no
   simulator truth.
+- Standalone terminal commands use separate inputs instead of a composite run
+  document. Every example CLI accepts exactly one of `--scenario <built-in-id>`
+  or `--scenario-path <bundle-root>`, plus explicit `--device`, `--num-envs`,
+  `--world-size`, `--horizon`, `--base-seed`, and `--output-dir` values. Dynamic
+  `(s, S)` evaluation and fresh MLP training require
+  `--policy-config <yaml>`. Evaluation accepts
+  `--evaluation-protocol <yaml>`; serialized MLP evaluation additionally
+  requires `--policy-bundle <path>`. Training accepts
+  `--training-protocol <yaml>`, optional
+  `--post-training-evaluation-protocol <yaml>`, and optional
+  `--resume-checkpoint <path>`. Tracking is opt-in through
+  `--tracking-config <yaml>`. The `--validate-only` flag switches any of the
+  three CLIs into full input resolution and validation without simulator
+  allocation, training, tracking, or filesystem writes. Protocol and tracking
+  YAMLs are strict, user-owned serializations of Inventory Lab's public models,
+  not simulator scenarios or legacy experiment configurations.
+- Copyable standalone examples live under
+  `inventory-lab/examples/configs/{policies,evaluation,training,tracking}`. They may
+  retain selected workflow values for demonstration, but are caller-owned and
+  cannot become package-level defaults, built-in scenario inputs, or a unified
+  standalone `run.yaml`. The terminal adapters must not import agent modules,
+  read `AGENT_ROOT`, call `ExperimentService`, consume agent reference RunSpecs,
+  or emit assistant receipts. Successful standalone execution retains the
+  existing Inventory Lab manifest contract under the caller's explicit output
+  directory.
 - Policy selection is explicit. Dynamic `(s, S)` carries no neural observation
   or action-decoder fields. Fresh MLP training carries architecture,
   observation construction and normalization, and neural action decoding in
@@ -164,6 +203,11 @@ authoritative.
   Later edits to `run.yaml` require a new run ID and cannot change, resume, or
   finalize a claimed run. A receipt embeds the canonical RunSpec data as well as
   its digest so historical runs remain reconstructible.
+- The trusted managed-worker CLI transports only the experiment ID and claimed
+  run ID. The worker loads the immutable `run-spec.json` through
+  `ExperimentService`, verifies it, and passes its nested Inventory Lab model
+  values to Python APIs in process. Agent-owned parameters are not expanded
+  into worker CLI flags, and the simulator never reads agent state itself.
 - New experiment records require workspace and run-spec paths in addition to
   the existing source, plan, run-output, and report paths. Historical assistant
   records remain loadable and inspectable through the same `Experiment` model;
@@ -196,8 +240,9 @@ authoritative.
 - Only `baseline_experiment.yaml` and
   `ts1_lead_time_evaluation_base.yaml`, plus the files and compiled graph data
   they directly reference, are translation sources. Their retained values are
-  authored directly into the new scenarios and reference run specifications;
-  no migration command or legacy-schema parser is added.
+  authored directly into the new scenarios, agent reference run
+  specifications, and copyable standalone protocol examples; no migration
+  command or legacy-schema parser is added.
 - Every assistant-managed completed run exclusively creates
   `runs/<run-id>/receipt.json` as strict `RunReceipt` schema version 1. The
   receipt records the embedded canonical RunSpec and digest, scenario digest,
@@ -229,9 +274,11 @@ authoritative.
 - The removed experiment YAMLs, legacy loader APIs, and worker contract versions
   are an intentional breaking change. User-facing documentation must state that
   only `baseline` and `ts1` are retained at cutover, no configuration migration
-  tool is supplied, installed consumers must use scenario and protocol APIs,
-  and future networks join through the catalog or workspace-scenario contract
-  rather than restoring compositional experiment YAML.
+  tool is supplied, installed consumers must use scenario and protocol Python
+  APIs, repository users may invoke the thin example CLIs without installing or
+  running the assistant, and future networks join through the catalog or
+  workspace-scenario contract rather than restoring compositional experiment
+  YAML.
 - No dependency additions other than the one-way
   `inventory-lab-assistant -> inventory-lab` dependency and an assistant
   `torchrl` extra that depends on `inventory-lab[torchrl]==0.2.0` are authorized.
@@ -432,7 +479,8 @@ git diff --check
 
 **Goal:** Make simulator assembly, evaluation, and training consume explicit
 runtime and mode-owned protocols without requiring `ExperimentConfig` or PPO
-configuration for evaluation.
+configuration for evaluation, so both managed and standalone callers can use
+the same Inventory Lab Python APIs.
 
 **Status:** pending
 
@@ -442,6 +490,10 @@ configuration for evaluation.
 
 - Add strict runtime, evaluation, and training protocol models that
   contain only effective fields identified in Global Constraints.
+- Refactor the effective dynamic `(s, S)`, fresh-MLP construction, and tracking
+  fields into strict Inventory Lab models usable both inside agent RunSpec and
+  as direct Python or standalone-CLI inputs; ownership of the values remains
+  with the caller.
 - Separate pure launcher resolution from hardware initialization. The pure
   resolver validates standard launcher variables against `world_size`, derives
   `local_num_envs` and local PPO minibatch size, selects the intended
@@ -453,6 +505,10 @@ configuration for evaluation.
   seed, observation configuration, and policy-owned action decoder explicitly.
 - Refactor Monte Carlo evaluation to accept scenario components, evaluation
   protocol, and runtime values directly.
+- Keep the Python boundary model-oriented rather than adding an Inventory Lab
+  copy of agent `RunSpec`: evaluation and training callers pass the scenario,
+  policy or policy bundle, runtime, seed, protocol, tracking, and output
+  arguments explicitly to the existing library subsystems.
 - Make dynamic `(s, S)` evaluation independent of training configuration.
 - Make MLP training own explicit observation construction/normalization and
   neural action decoding; make serialized MLP evaluation obtain and validate
@@ -463,13 +519,16 @@ configuration for evaluation.
 **Out of scope:**
 
 - Decision-context cost separation, agent workspace persistence, treatment
-  worker changes, and legacy API deletion.
+  worker changes, legacy API deletion, and final standalone CLI syntax or
+  copyable protocol examples, which Phase 5 owns.
 
 **Required reads:**
 
 - `inventory-lab/src/config/simulator.py`
+- `inventory-lab/src/config/policy.py`
 - `inventory-lab/src/config/evaluation.py`
 - `inventory-lab/src/config/training.py`
+- `inventory-lab/src/config/tracking.py`
 - `inventory-lab/src/envs/factory.py`
 - `inventory-lab/src/envs/vec_env.py`
 - `inventory-lab/src/envs/torchrl_env.py`
@@ -484,13 +543,14 @@ configuration for evaluation.
 
 **Expected write surfaces:**
 
-- `inventory-lab/src/config/{runtime,evaluation,training}.py`
+- `inventory-lab/src/config/{runtime,policy,evaluation,training,tracking}.py`
 - `inventory-lab/src/config/__init__.py`
 - `inventory-lab/src/envs/{factory,vec_env,torchrl_env}.py`
 - `inventory-lab/src/evaluation/{runner,monte_carlo,manifest,reporting}.py`
 - `inventory-lab/examples/{ss/evaluate.py,mlp/train.py,mlp/evaluate.py}`
 - `inventory-lab/examples/mlp/policy/**`
 - `inventory-lab/tests/unit/test_runtime_config.py`
+- `inventory-lab/tests/unit/test_config.py`
 - `inventory-lab/tests/unit/test_distributed_runtime.py`
 - `inventory-lab/tests/unit/test_env_factory.py`
 - `inventory-lab/tests/regression/test_evaluation.py`
@@ -503,25 +563,30 @@ configuration for evaluation.
    validation for horizon windows, device/world-size combinations, global
    environment-batch divisibility, global PPO-minibatch divisibility, and
    nonempty per-rank evaluation episode assignment.
-2. Implement pure launcher-environment resolution, local environment and
+2. Define strict policy-construction and tracking models with no scenario truth,
+   agent identity, treatment, retry, comparison, or provenance fields; tracking
+   destinations remain explicit caller-owned values in the tracking model.
+3. Implement pure launcher-environment resolution, local environment and
    minibatch derivation, intended local CUDA device-string selection, rank-0
    ownership, and mismatch failures. Keep hardware initialization behind the
    existing runtime boundary and do not invoke it in validation.
-3. Add explicit scenario-based environment assembly alongside current internal
+4. Add explicit scenario-based environment assembly alongside current internal
    callers.
-4. Refactor Monte Carlo evaluation and reporting to use the new protocol.
-5. Remove evaluation's dependency on `training.action`.
-6. Move observation and neural action contracts into MLP construction and
-   policy bundles; reject bundle/scenario graph and RunSpec conflicts before
-   environment allocation.
-7. Add CPU evaluation, policy-bundle, window, seed, launcher-mismatch,
+5. Refactor Monte Carlo evaluation and reporting to use the new protocol.
+6. Remove evaluation's dependency on `training.action`.
+7. Move observation and neural action contracts into MLP construction and
+   policy bundles; reject bundle/scenario graph and conflicting caller-supplied
+   values before environment allocation.
+8. Prove direct Python construction and CPU evaluation work without importing
+   an agent model or reading agent state.
+9. Add CPU evaluation, policy-bundle, window, seed, launcher-mismatch,
    distributed-shape, sharding, and rank-0 write-ownership tests.
 
 **Validation commands:**
 
 ```bash
-uv run --directory inventory-lab python -m ruff check src/config src/envs src/evaluation examples/ss examples/mlp tests/unit/test_runtime_config.py tests/unit/test_distributed_runtime.py tests/unit/test_env_factory.py tests/regression/test_evaluation.py tests/unit/test_torchrl_native_mlp_model.py
-uv run --directory inventory-lab python -m pytest tests/unit/test_runtime_config.py tests/unit/test_distributed_runtime.py tests/unit/test_env_factory.py tests/regression/test_evaluation.py -m "not gpu and not multi_gpu" -q -p no:cacheprovider
+uv run --directory inventory-lab python -m ruff check src/config src/envs src/evaluation examples/ss examples/mlp tests/unit/test_config.py tests/unit/test_runtime_config.py tests/unit/test_distributed_runtime.py tests/unit/test_env_factory.py tests/regression/test_evaluation.py tests/unit/test_torchrl_native_mlp_model.py
+uv run --directory inventory-lab python -m pytest tests/unit/test_config.py tests/unit/test_runtime_config.py tests/unit/test_distributed_runtime.py tests/unit/test_env_factory.py tests/regression/test_evaluation.py -m "not gpu and not multi_gpu" -q -p no:cacheprovider
 uv run --directory inventory-lab --extra torchrl python -m pytest tests/unit/test_torchrl_native_mlp_model.py tests/unit/test_torchrl_env.py -m "not gpu and not multi_gpu" -q -p no:cacheprovider
 uv run --directory inventory-lab python scripts/run_mypy.py
 git diff --check
@@ -530,6 +595,12 @@ git diff --check
 **Acceptance checks:**
 
 - [ ] Dynamic `(s, S)` evaluation builds with no training protocol.
+- [ ] A Python caller can construct Inventory Lab scenario, runtime, policy,
+      and evaluation-protocol objects and complete a CPU evaluation without an
+      assistant import, `AGENT_ROOT`, `ExperimentService`, or agent `RunSpec`.
+- [ ] Inventory Lab exposes no composite standalone execution schema that
+      duplicates agent `RunSpec` or restores `ExperimentConfig` under a new
+      name.
 - [ ] A 20,000-episode evaluation protocol remains distinct from `num_envs`.
 - [ ] CPU and CUDA run values can coexist without changing shared scenario
       files.
@@ -571,7 +642,9 @@ workspace and freeze one immutable canonical snapshot for each claimed run.
 **Scope:**
 
 - Add strict `RunSpec` schema version 1 and discriminated mode models that
-  compose scenario references with Inventory Lab runtime and protocol models.
+  compose Inventory Lab scenario-reference, runtime, protocol,
+  policy-construction, and tracking models with agent-owned identity,
+  treatment, provenance, and artifact-routing fields.
 - Support only `evaluate` and `train` modes with the exact policy,
   observation/action, `base_seed`, `episode_seeds`, and mode constraints in
   Global Constraints; reject the legacy and speculative `simulate` shapes.
@@ -976,7 +1049,8 @@ git diff --check
 
 **Goal:** Express the selected baseline and TS1 lead-time cutover workflows on
 the new ownership model, including an unambiguous 20,000-episode dynamic
-`(s, S)` demo, without closing the reference-spec extension surface.
+`(s, S)` demo and agent-independent terminal workflows, without closing either
+extension surface.
 
 **Status:** pending
 
@@ -1008,6 +1082,21 @@ the new ownership model, including an unambiguous 20,000-episode dynamic
   supplier behavior from simulator files inside the scenario bundles.
 - Update the `(s, S)` and MLP command-line examples to consume scenarios and
   explicit mode-owned protocols without reading a legacy experiment YAML.
+- Implement the standalone CLI contract from Global Constraints as argument
+  parsing and YAML-to-model loading only. The CLIs must call the same Inventory
+  Lab Python APIs available to managed workers, and must not introduce a
+  standalone RunSpec, aggregate run YAML, agent adapter, or separate execution
+  implementation.
+- Add strict copyable policy, evaluation, training, and tracking examples under
+  `inventory-lab/examples/configs`. The baseline and TS1 examples retain values
+  only from the two selected source closures; the tiny CPU examples exist only
+  to make terminal smoke validation bounded and are clearly labeled as
+  validation inputs rather than reference scientific protocols.
+- Keep run identity, treatment orchestration, retries, comparisons, claimed-run
+  snapshots, and receipts out of the standalone CLI. A custom decision-context
+  provider or treatment remains available through the Inventory Lab Python API;
+  the CLI must not load arbitrary driver code or duplicate the assistant's
+  digest-bound treatment contract.
 - Add focused source-to-target tests for the two selected dependency closures;
   the tests must fail if an unselected experiment or TS2 asset is incorporated.
 - Fix the selected reference values as follows: baseline uses `base_seed: 42`, CPU,
@@ -1022,6 +1111,9 @@ the new ownership model, including an unambiguous 20,000-episode dynamic
 
 - A migration CLI, legacy-schema parser, migration receipt, old-record upgrade,
   TS2 workflow, unselected experiment manifest, or compatibility fixture.
+- A unified standalone run document, a second experiment service, arbitrary
+  treatment-driver loading from the terminal, GPU launch commands, or GPU
+  qualification.
 
 **Required reads:**
 
@@ -1047,7 +1139,9 @@ the new ownership model, including an unambiguous 20,000-episode dynamic
 **Expected write surfaces:**
 
 - `inventory-lab/examples/{README.md,ss/README.md,ss/evaluate.py,mlp/train.py,mlp/evaluate.py}`
+- `inventory-lab/examples/configs/{policies,evaluation,training,tracking}/**`
 - `inventory-lab/tests/smoke/test_dynamic_ss_run_spec.py`
+- `inventory-lab/tests/smoke/test_standalone_cli.py`
 - `agent/src/reference_run_specs/**`
 - `agent/pyproject.toml`
 - `agent/tests/test_reference_run_specs.py`
@@ -1071,19 +1165,30 @@ the new ownership model, including an unambiguous 20,000-episode dynamic
 4. Move tracking and artifact destinations into each agent-owned spec, keep all
    paths safe and relative to the experiment workspace, and package the four
    reference specs as agent resources.
-5. Update Inventory Lab example CLIs and documentation to use scenario and
-   protocol APIs directly.
-6. Add exact selected-source parity, strict mode, digest, ownership, and demo
-   smoke tests.
+5. Author copyable caller-owned policy, protocol, and tracking YAMLs, including
+   bounded CPU-smoke inputs and selected baseline and TS1 examples, using the
+   same strict Inventory Lab models composed by agent RunSpec.
+6. Replace `--experiment` in all three Inventory Lab example CLIs with the exact
+   standalone arguments in Global Constraints. Centralize only shared argument
+   parsing and model loading; keep policy-specific execution in its existing
+   example and call the same lower-level Python APIs as managed execution.
+7. Add terminal documentation for dynamic `(s, S)` evaluation, fresh MLP
+   training, and serialized MLP evaluation, plus equivalent direct-Python
+   construction examples. State which artifacts are library manifests versus
+   assistant receipts.
+8. Add exact selected-source parity, strict mode, digest, ownership, demo, CLI
+   no-agent-import, validate-only no-write, and bounded end-to-end CPU smoke
+   tests.
 
 **Validation commands:**
 
 ```bash
-uv run --directory inventory-lab python -m ruff check examples tests/smoke/test_dynamic_ss_run_spec.py
-uv run --directory inventory-lab python -m pytest tests/smoke/test_dynamic_ss_run_spec.py -m "not gpu and not multi_gpu" -q -p no:cacheprovider
+uv run --directory inventory-lab python -m ruff check examples tests/smoke/test_dynamic_ss_run_spec.py tests/smoke/test_standalone_cli.py
+uv run --directory inventory-lab --extra torchrl python -m pytest tests/smoke/test_dynamic_ss_run_spec.py tests/smoke/test_standalone_cli.py -m "not gpu and not multi_gpu" -q -p no:cacheprovider
 uv run --directory agent python -m ruff check .
 uv run --directory agent python -m pytest -m "not gpu and not multi_gpu" -q -p no:cacheprovider
-uv run --directory inventory-lab python examples/ss/evaluate.py --help
+uv run --directory inventory-lab python examples/ss/evaluate.py --scenario baseline --policy-config examples/configs/policies/dynamic_ss_cpu_smoke.yaml --device cpu --num-envs 2 --world-size 1 --horizon 2 --base-seed 42 --evaluation-protocol examples/configs/evaluation/cpu_smoke.yaml --output-dir /tmp/inventory-lab-ss-validate --validate-only
+uv run --directory inventory-lab --extra torchrl python examples/mlp/train.py --scenario baseline --policy-config examples/configs/policies/mlp_cpu_smoke.yaml --device cpu --num-envs 2 --world-size 1 --horizon 2 --base-seed 42 --training-protocol examples/configs/training/cpu_smoke.yaml --post-training-evaluation-protocol examples/configs/evaluation/cpu_smoke.yaml --output-dir /tmp/inventory-lab-mlp-train-validate --validate-only
 uv run --directory inventory-lab --extra torchrl python examples/mlp/train.py --help
 uv run --directory inventory-lab --extra torchrl python examples/mlp/evaluate.py --help
 git diff --check
@@ -1107,28 +1212,46 @@ git diff --check
       fields.
 - [ ] The retained run values match only the two selected manifests and their
       direct references; no TS2 or other experiment config is translated.
-- [ ] Policy, runtime, protocols, tracking, and artifact routes appear only in
-      agent-owned run specs, never in simulator scenarios.
+- [ ] Policy, runtime, protocols, tracking, and artifact routes never appear in
+      simulator scenarios. Their values are agent-owned in managed RunSpecs and
+      caller-owned in standalone CLI arguments or copyable example YAMLs.
 - [ ] Every reference has `treatment.kind: none`; `base_seed` and
       `episode_seeds` remain distinct and match the selected sources.
 - [ ] The dynamic `(s, S)` example validates exactly 20,000 episodes without
       setting `num_envs` to 20,000.
-- [ ] User-facing commands no longer require a legacy experiment YAML.
+- [ ] All three user-facing CLIs run from the terminal with `AGENT_ROOT` unset
+      and no assistant process or import; none accepts `--experiment`, an agent
+      `run.yaml`, or an agent reference RunSpec.
+- [ ] A bounded CPU smoke trains an MLP through the terminal, reloads its policy
+      bundle in the terminal evaluation command, and executes dynamic `(s, S)`
+      evaluation; each run writes only the documented Inventory Lab manifest
+      and outputs below its explicit temporary output directory.
+- [ ] `--validate-only` resolves and validates scenario, policy or policy bundle,
+      runtime, protocol, tracking, and output inputs without allocating a
+      simulator, initializing tracking, or writing the output directory.
+- [ ] The CLI adapters and managed workers share Inventory Lab model and
+      execution APIs; there is no aggregate standalone run schema or duplicate
+      train/evaluate implementation.
+- [ ] Standalone policy/protocol/tracking files parse through strict Inventory
+      Lab models, are documented as caller-owned examples, and cannot be loaded
+      as scenario inputs or treated as package defaults.
 - [ ] No migration CLI, legacy-schema parser, or migration receipt is present.
 - [ ] Documentation defines how a future scenario may add optional reference
       specs through the same parser, digest, packaging, and validation contract
       without restoring legacy experiment YAML.
 - [ ] Documentation shows that scaling a future run changes only agent-owned
-      runtime values and launcher inputs; it does not fork scenario truth or add
-      rank-local fields to RunSpec.
+      runtime values and launcher inputs for managed runs, or caller-supplied
+      runtime arguments for standalone runs; it does not fork scenario truth or
+      add rank-local fields to RunSpec.
 - [ ] Every Phase 5 command passes on CPU without CUDA, `torchrun`, NCCL, or a
       GPU-marked test.
 
 **Review focus:**
 
 - Accidental carryover of the TS1 training config, baseline policy ambiguity,
-  unselected-config leakage, example/simulator ownership regression, and
-  command documentation drift.
+  unselected-config leakage, recreation of composite experiment configuration,
+  agent imports from standalone code, example/simulator ownership regression,
+  and command documentation drift.
 
 ## Phase 6 - Complete clean cutover
 
@@ -1147,8 +1270,10 @@ documentation, packaging, and validation on the new contracts only.
 - Remove the entire old `inventory-lab/configs` tree after proving every
   retained selected semantic input exists under
   `inventory-lab/src/scenarios` and every selected workflow exists under
-  `agent/src/reference_run_specs`, while the unpackaged TS2 test fixture remains
-  under `inventory-lab/tests/fixtures/scenarios/ts2`.
+  `agent/src/reference_run_specs` for managed execution and as separate
+  caller-owned protocol examples under `inventory-lab/examples/configs` for
+  standalone execution, while the unpackaged TS2 test fixture remains under
+  `inventory-lab/tests/fixtures/scenarios/ts2`.
 - Update exports, package data, tests, skills, root documentation, architecture
   documentation, configuration documentation, and repository `AGENTS.md`
   governance to expose only the new boundary and document the intentional
@@ -1204,7 +1329,8 @@ documentation, packaging, and validation on the new contracts only.
    entries without expanding the selected translation scope.
 2. Remove old APIs and config trees only after the two cutover scenarios and
    four cutover reference run specs are present and their catalog-driven
-   extension contracts are tested.
+   extension contracts are tested, and after standalone example configs reload
+   through their owning Inventory Lab models.
 3. Replace source-dependent parity tests with canonical graph/tensor identity
    assertions, then remove every old configuration tree.
 4. Tighten schemas and negative tests so removed and inert fields fail clearly.
@@ -1223,7 +1349,9 @@ uv run --directory inventory-lab python scripts/run_mypy.py
 uv run --directory agent python -m mypy src
 uv run --directory inventory-lab python -m pytest -m "not gpu and not multi_gpu and not slow and not live" -q -p no:cacheprovider
 uv run --directory agent python -m pytest -m "not gpu and not multi_gpu" -q -p no:cacheprovider
-uv run --directory inventory-lab python examples/ss/evaluate.py --help
+uv run --directory inventory-lab --extra torchrl python -m pytest tests/smoke/test_standalone_cli.py -m "not gpu and not multi_gpu" -q -p no:cacheprovider
+uv run --directory inventory-lab python examples/ss/evaluate.py --scenario baseline --policy-config examples/configs/policies/dynamic_ss_cpu_smoke.yaml --device cpu --num-envs 2 --world-size 1 --horizon 2 --base-seed 42 --evaluation-protocol examples/configs/evaluation/cpu_smoke.yaml --output-dir /tmp/inventory-lab-ss-validate --validate-only
+uv run --directory inventory-lab --extra torchrl python examples/mlp/train.py --scenario baseline --policy-config examples/configs/policies/mlp_cpu_smoke.yaml --device cpu --num-envs 2 --world-size 1 --horizon 2 --base-seed 42 --training-protocol examples/configs/training/cpu_smoke.yaml --post-training-evaluation-protocol examples/configs/evaluation/cpu_smoke.yaml --output-dir /tmp/inventory-lab-mlp-train-validate --validate-only
 uv run --directory inventory-lab --extra torchrl python examples/mlp/train.py --help
 uv run --directory inventory-lab --extra torchrl python examples/mlp/evaluate.py --help
 uv lock --check
@@ -1245,8 +1373,13 @@ git diff --check
 - [ ] Permanent tests pin the reviewed baseline and TS1 graph identities and
       resolved semantic tensor hashes without importing an old loader or source
       configuration tree.
-- [ ] Reference and production run specs are agent-owned and contain all
-      orchestration configuration.
+- [ ] Reference and production RunSpecs are agent-owned and contain all managed
+      orchestration configuration. Standalone policy/protocol/tracking examples
+      remain Inventory Lab inputs owned by their terminal or Python caller and
+      are never loaded by the simulator scenario loader.
+- [ ] Inventory Lab can be used from Python and through all three example CLIs
+      without the assistant package, process, state root, RunSpec, or receipt;
+      the standalone path emits only its library manifest and requested outputs.
 - [ ] At cutover no retired TS2, multi-node, multi-GPU, scale-out, smoke, or
       diagnostic asset is packaged as a scenario or reference RunSpec.
 - [ ] Removing retired multi-GPU configuration assets does not remove the
@@ -1270,9 +1403,10 @@ git diff --check
 
 - Missed legacy consumers, stale governance, accidental retained-scenario
   semantic deletion, retired-asset leakage, package-data drift, cross-project
-  ownership violations, a closed-world built-in ID implementation, accidental
-  removal of generic distributed capability, and any config fallback that
-  weakens the clean break.
+  ownership violations, a closed-world built-in ID implementation, a hidden
+  standalone dependency on agent state, recreation of composite experiment
+  configuration, accidental removal of generic distributed capability, and any
+  config fallback that weakens the clean break.
 
 ## Final Validation Commands
 
@@ -1285,7 +1419,9 @@ uv run --directory inventory-lab python scripts/run_mypy.py
 uv run --directory agent python -m mypy src
 uv run --directory inventory-lab python -m pytest -m "not gpu and not multi_gpu and not slow and not live" -q -p no:cacheprovider
 uv run --directory agent python -m pytest -m "not gpu and not multi_gpu" -q -p no:cacheprovider
-uv run --directory inventory-lab python examples/ss/evaluate.py --help
+uv run --directory inventory-lab --extra torchrl python -m pytest tests/smoke/test_standalone_cli.py -m "not gpu and not multi_gpu" -q -p no:cacheprovider
+uv run --directory inventory-lab python examples/ss/evaluate.py --scenario baseline --policy-config examples/configs/policies/dynamic_ss_cpu_smoke.yaml --device cpu --num-envs 2 --world-size 1 --horizon 2 --base-seed 42 --evaluation-protocol examples/configs/evaluation/cpu_smoke.yaml --output-dir /tmp/inventory-lab-ss-validate --validate-only
+uv run --directory inventory-lab --extra torchrl python examples/mlp/train.py --scenario baseline --policy-config examples/configs/policies/mlp_cpu_smoke.yaml --device cpu --num-envs 2 --world-size 1 --horizon 2 --base-seed 42 --training-protocol examples/configs/training/cpu_smoke.yaml --post-training-evaluation-protocol examples/configs/evaluation/cpu_smoke.yaml --output-dir /tmp/inventory-lab-mlp-train-validate --validate-only
 uv run --directory inventory-lab --extra torchrl python examples/mlp/train.py --help
 uv run --directory inventory-lab --extra torchrl python examples/mlp/evaluate.py --help
 uv lock --check
