@@ -8,6 +8,7 @@ Maps to the transition function infrastructure (not the semantics).
 from __future__ import annotations
 
 import logging
+import math
 import re
 from typing import Any, Literal
 
@@ -48,6 +49,29 @@ class SupplierModelConfig(BaseModel):
                     f"capacity_per_period must be positive, got {self.capacity_per_period}"
                 )
         return self
+
+
+class InitialStateConfig(BaseModel):
+    """Strict initial on-hand inventory owned by a scenario bundle."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    inventory: dict[str, float | dict[int, float]]
+
+    @field_validator("inventory")
+    @classmethod
+    def inventory_values_must_be_finite_and_nonnegative(
+        cls, value: dict[str, float | dict[int, float]]
+    ) -> dict[str, float | dict[int, float]]:
+        for node_name, node_value in value.items():
+            quantities = node_value.values() if isinstance(node_value, dict) else (node_value,)
+            for quantity in quantities:
+                if not math.isfinite(quantity) or quantity < 0:
+                    raise ValueError(
+                        f"initial inventory for node '{node_name}' must be finite "
+                        f"and non-negative, got {quantity}"
+                    )
+        return value
 
 
 class SimulatorConfig(BaseModel):
@@ -195,6 +219,7 @@ def resolve_device(device: str) -> str:
 
 __all__ = [
     "InitialInventoryConfig",
+    "InitialStateConfig",
     "SimulatorConfig",
     "SupplierModelConfig",
     "resolve_device",

@@ -12,11 +12,11 @@ loader, converter, alias, or compatibility path.
 
 ## Execution State
 
-**Current Phase:** Phase 0 - Establish scenario bundle contract
+**Current Phase:** Phase 1 - Decouple runtime and run protocols
 
 **Status:** pending
 
-**Next Phase:** Phase 1 - Decouple runtime and run protocols
+**Next Phase:** Phase 2 - Add agent-owned run specifications
 
 **Final Review:** pending
 
@@ -313,7 +313,7 @@ uv run --directory agent python -m pytest -m "not gpu and not multi_gpu" -q -p n
 **Goal:** Add an atomic, digest-bound simulator scenario API and semantically
 equivalent built-in baseline and TS1 bundles without cutting over callers yet.
 
-**Status:** pending
+**Status:** complete
 
 **Depends on:** none
 

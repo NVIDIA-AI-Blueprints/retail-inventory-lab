@@ -14,7 +14,8 @@ REPO_ROOT = Path(__file__).resolve().parent.parent
 CONFIGS_DIR = REPO_ROOT / "configs"
 BASELINE_NETWORK_DIR = CONFIGS_DIR / "networks" / "baseline_structure"
 TS1_NETWORK_DIR = CONFIGS_DIR / "networks" / "test_structure_1"
-TS2_NETWORK_DIR = CONFIGS_DIR / "networks" / "test_structure_2"
+TS2_SCENARIO_DIR = REPO_ROOT / "tests" / "fixtures" / "scenarios" / "ts2"
+TS2_NETWORK_DIR = TS2_SCENARIO_DIR / "graph"
 
 
 @pytest.fixture

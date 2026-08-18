@@ -4,15 +4,13 @@ Covers the maintained TS2 scale scenario:
 - Graph compilation succeeds with the planned (N, E, K, |F|, N_ret).
 - Plants reuse NODE_TYPE_WAREHOUSE. Plants and DCs are excluded from
   retailer_mask and supplier_mask.
-- Companion ts2 YAMLs (demand, lead-time, costs, (s,S) policy) load against
-  the compiled graph.
-- (s,S) baseline batched rollout completes on a single GPU at smoke
-  num_envs.
+- The path-loaded ts2 scenario bundle resolves demand, lead-time, and cost
+  components against the compiled graph.
+- The (s,S) baseline batched rollout completes on CPU at smoke num_envs.
 
 The tests intentionally exercise the full ts2 dimensions so any future
-graph-compiler / config-loader regression breaks here. They run on CPU
-by default (parametrized via the ``device`` fixture) and add CUDA-only
-GPU smoke variants behind ``@pytest.mark.gpu``.
+graph-compiler / scenario-loader regression breaks here. The maintained
+fixtures and rollout are explicitly CPU-only.
 """
 
 from __future__ import annotations
@@ -21,13 +19,9 @@ from pathlib import Path
 
 import pytest
 import torch
-import yaml
 
-from inventory_lab.config.cost import CostConfig
-from inventory_lab.config.demand import DemandConfig
-from inventory_lab.config.lead_time import LeadTimeConfig
+from inventory_lab.config import ScenarioReference, load_scenario_components
 from inventory_lab.config.policy import DynamicSSPolicyConfig
-from inventory_lab.graph.compiler import compile_graph
 from inventory_lab.graph.types import (
     NODE_TYPE_DC,
     NODE_TYPE_RETAILER,
@@ -35,9 +29,6 @@ from inventory_lab.graph.types import (
     NODE_TYPE_WAREHOUSE,
 )
 from inventory_lab.policies import DynamicSSPolicy
-from inventory_lab.sim.costs import CostModule
-from inventory_lab.sim.demand import DemandSampler
-from inventory_lab.sim.lead_time import LeadTimeModule
 from inventory_lab.sim.rollout import RolloutResult, run_rollout
 
 # NOTE: Smoke marker is applied per-class so heavy classes are not promoted
@@ -45,24 +36,15 @@ from inventory_lab.sim.rollout import RolloutResult, run_rollout
 # and short rollout checks; the heavier PPO acceptance regression stays opt-in
 # via ``pytest -m regression`` or the full suite.
 
-TS2_NETWORK_DIR = Path(__file__).resolve().parents[2] / "configs" / "networks" / "test_structure_2"
-CONFIGS_DIR = Path(__file__).resolve().parents[2] / "configs"
+TS2_SCENARIO_DIR = Path(__file__).resolve().parents[1] / "fixtures" / "scenarios" / "ts2"
 
-# Smoke num_envs / horizon — chosen to fit comfortably on a single GPU.
-# See configs/networks/test_structure_2/README.md for the memory budget.
+# CPU smoke num_envs / horizon — deliberately small enough for routine tests.
 SMOKE_B = 16
 SMOKE_T = 10
 
 # ---------------------------------------------------------------------------
 # Helpers
 # ---------------------------------------------------------------------------
-
-
-def _available_devices():
-    devices = ["cpu"]
-    if torch.cuda.is_available():
-        devices.append("cuda:0")
-    return devices
 
 
 def _dev(graph) -> torch.device:
@@ -74,33 +56,38 @@ def _dev(graph) -> torch.device:
 # ---------------------------------------------------------------------------
 
 
-@pytest.fixture(params=_available_devices(), ids=lambda d: d.replace(":", ""))
-def graph(request):
-    return compile_graph(TS2_NETWORK_DIR, device=request.param)
+@pytest.fixture(scope="module")
+def scenario_components():
+    return load_scenario_components(
+        ScenarioReference(path="ts2"),
+        workspace_root=TS2_SCENARIO_DIR.parent,
+        device="cpu",
+    )
 
 
 @pytest.fixture
-def lead_time_module(graph):
-    raw = yaml.safe_load((CONFIGS_DIR / "lead_times" / "fixed_ts2.yaml").open())
-    return LeadTimeModule(LeadTimeConfig.model_validate(raw), graph, device=str(_dev(graph)))
+def graph(scenario_components):
+    return scenario_components.graph
 
 
 @pytest.fixture
-def demand_sampler(graph):
-    raw = yaml.safe_load((CONFIGS_DIR / "demand" / "normal_iid_ts2.yaml").open())
-    return DemandSampler(DemandConfig.model_validate(raw), graph, device=str(_dev(graph)))
+def lead_time_module(scenario_components):
+    return scenario_components.lead_time_module
 
 
 @pytest.fixture
-def cost_module(graph):
-    raw = yaml.safe_load((CONFIGS_DIR / "costs" / "ts2_costs.yaml").open())
-    return CostModule(CostConfig.model_validate(raw), graph, device=str(_dev(graph)))
+def demand_sampler(scenario_components):
+    return scenario_components.demand_sampler
+
+
+@pytest.fixture
+def cost_module(scenario_components):
+    return scenario_components.cost_module
 
 
 @pytest.fixture
 def ss_config():
-    raw = yaml.safe_load((CONFIGS_DIR / "policies" / "ss_policy_ts2.yaml").open())
-    return DynamicSSPolicyConfig.model_validate(raw)
+    return DynamicSSPolicyConfig(kind="dynamic_ss_policy")
 
 
 @pytest.fixture
@@ -294,56 +281,3 @@ class TestRolloutSmoke:
             cost_by_comp = ep_kpis["cost_by_component"]
             assert cost_by_comp.shape[-1] == 5
             assert torch.isfinite(cost_by_comp).all()
-
-
-# ---------------------------------------------------------------------------
-# GPU-only smoke (selectable via pytest -m gpu)
-# ---------------------------------------------------------------------------
-
-
-@pytest.mark.gpu
-@pytest.mark.smoke
-class TestTS2GpuSmoke:
-    """Single-GPU rollout smoke at the ts2 SMOKE_B / SMOKE_T budget."""
-
-    def test_gpu_rollout(self, gpu_device):
-        graph = compile_graph(TS2_NETWORK_DIR, device=gpu_device)
-        DynamicSSPolicyConfig.model_validate(
-            yaml.safe_load((CONFIGS_DIR / "policies" / "ss_policy_ts2.yaml").open())
-        )
-        policy = DynamicSSPolicy(graph)
-        lt_mod = LeadTimeModule(
-            LeadTimeConfig.model_validate(
-                yaml.safe_load((CONFIGS_DIR / "lead_times" / "fixed_ts2.yaml").open())
-            ),
-            graph,
-            device=gpu_device,
-        )
-        dm_mod = DemandSampler(
-            DemandConfig.model_validate(
-                yaml.safe_load((CONFIGS_DIR / "demand" / "normal_iid_ts2.yaml").open())
-            ),
-            graph,
-            device=gpu_device,
-        )
-        c_mod = CostModule(
-            CostConfig.model_validate(
-                yaml.safe_load((CONFIGS_DIR / "costs" / "ts2_costs.yaml").open())
-            ),
-            graph,
-            device=gpu_device,
-        )
-        result = run_rollout(
-            num_envs=SMOKE_B,
-            episode_horizon=SMOKE_T,
-            device=gpu_device,
-            graph=graph,
-            policy=policy,
-            cost_module=c_mod,
-            demand_sampler=dm_mod,
-            lead_time_module=lt_mod,
-            num_episodes=SMOKE_B,
-            seeds=list(range(SMOKE_B)),
-        )
-        assert isinstance(result, RolloutResult)
-        assert result.num_episodes == SMOKE_B

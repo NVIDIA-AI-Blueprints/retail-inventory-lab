@@ -2,10 +2,12 @@
 
 ## Purpose
 
-Configuration is part of the simulator contract. It defines the supply-chain
-scenario, stochastic processes, costs, runtime scale, training defaults,
-evaluation settings, and tracking behavior without hardcoding those choices in
-simulator code.
+Configuration is part of the simulator contract. Inventory Lab owns immutable
+simulator scenario bundles; callers own runtime scale, policy selection,
+training or evaluation protocols, tracking, and artifact routing.
+
+The scenario API is available during the clean cutover alongside the legacy
+experiment loader. Later cutover phases remove that legacy composition path.
 
 Every config change should be classifiable under one of the MDP elements:
 
@@ -33,6 +35,8 @@ than a tuning change.
 
 | Path | Owns |
 | --- | --- |
+| `src/scenarios/catalog.yaml` | Versioned catalog of packaged built-in scenarios. |
+| `src/scenarios/<id>/scenario.yaml` | Atomic scenario manifest and semantic input references. |
 | `configs/experiments/*.yaml` | Composition of all sub-configs for one run. |
 | `configs/runtime/compute.yaml` | Runtime device selection for experiments. |
 | `configs/networks/*` | Compiled graph CSVs and network topology inputs. |
@@ -47,6 +51,25 @@ than a tuning change.
 
 The executable schemas live in `inventory-lab/src/config/`. This document is a
 human and agent guide to the contract, not a replacement for the code validators.
+
+## Scenario Bundles
+
+`ScenarioConfig` schema version 1 contains exactly six semantic children: a
+compiled graph, actual demand process, actual lead-time process, objective,
+initial state, and supplier model. It contains no device, environment batch,
+horizon, seed, policy, training, evaluation, tracking, or artifact fields.
+
+Built-in IDs are safe slugs resolved through catalog schema version 1 and
+package resources. The initial catalog contains exactly `baseline` and `ts1`.
+Workspace scenarios use an explicit relative bundle path and the same schema
+and digest rules. TS2 remains a path-loaded test fixture and is not packaged.
+
+Scenario identity is SHA-256 over the exact bytes of `scenario.yaml` and every
+declared semantic input. Inputs are sorted by POSIX-relative path; each is
+framed as UTF-8 path, NUL, raw bytes, NUL. Symlinks, missing files, duplicate
+references, paths outside the bundle, and incomplete or unrecognized compiled
+graph CSV sets are rejected. Documentation that is not a declared input is
+excluded from identity.
 
 ## Experiment Config
 
@@ -129,6 +152,12 @@ coverage.
 
 Cost configs own objective terms and reward conversion. They must define all
 required costs for the entities they apply to.
+
+Compiled edge costs retain physical transport and shipment-setup costs.
+Scenario objective values are explicit business additions: fixed ordering
+overhead is added to compiled setup cost, and the scenario shipping surcharge
+is added to compiled per-unit transport cost. Neither source silently replaces
+the other.
 
 The maintained policy config is the exact strict selector
 `kind: dynamic_ss_policy`; threshold parameters and extra fields are rejected.

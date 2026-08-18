@@ -14,6 +14,7 @@ from inventory_lab.config.experiment import (
     validate_experiment_consistency,
 )
 from inventory_lab.config.simulator import resolve_device
+from inventory_lab.config.scenario import ScenarioComponents, load_scenario_components
 from inventory_lab.envs.actions import NonNegativityMethod
 from inventory_lab.envs.observations import ObservationConfig
 from inventory_lab.graph.compiler import compile_graph
@@ -284,7 +285,9 @@ def _apply_capacity_config(graph: CompiledGraph, experiment: ExperimentConfig) -
 
 __all__ = [
     "ExperimentComponents",
+    "ScenarioComponents",
     "load_experiment_components",
+    "load_scenario_components",
     "make_torchrl_env",
     "make_training_observation_config",
     "make_vec_env",

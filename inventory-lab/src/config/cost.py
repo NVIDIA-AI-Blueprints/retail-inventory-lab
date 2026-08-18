@@ -99,9 +99,38 @@ class CostConfig(BaseModel):
         return self
 
 
+class ObjectiveConfig(BaseModel):
+    """Strict simulator-owned business-cost additions for a scenario."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    reward_mode: Literal["negative_total_cost"]
+    holding_cost: dict[str, float]
+    lost_sales_penalty: dict[str, float]
+    fixed_order_cost: dict[str, float]
+    variable_order_cost: VariableOrderCostConfig
+    shipping_cost: ShippingCostConfig
+
+    @model_validator(mode="after")
+    def validate_costs(self) -> ObjectiveConfig:
+        groups = (
+            ("holding_cost", self.holding_cost),
+            ("lost_sales_penalty", self.lost_sales_penalty),
+            ("fixed_order_cost", self.fixed_order_cost),
+        )
+        for field_name, values in groups:
+            for node_id, value in values.items():
+                if value < 0:
+                    raise ValueError(
+                        f"{field_name} for node '{node_id}' must be non-negative, got {value}"
+                    )
+        return self
+
+
 __all__ = [
     "AccountingConfig",
     "CostConfig",
+    "ObjectiveConfig",
     "ShippingCostConfig",
     "VariableOrderCostConfig",
 ]

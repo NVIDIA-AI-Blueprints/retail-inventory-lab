@@ -44,11 +44,56 @@
     {
       "checkpoint_commit": null,
       "heading": "Phase 0 - Establish scenario bundle contract",
-      "implementation": null,
-      "phase_base": null,
-      "review_cycles": [],
-      "status": "pending",
-      "validation": [],
+      "implementation": {
+        "completion": "COMPLETE",
+        "result": "Implemented the Phase 0 scenario API, catalog, digest, packaged baseline and TS1 bundles, path-loaded TS2 fixture, parity and package-resource coverage, and documentation within declared write surfaces."
+      },
+      "phase_base": "e9248dbfedbb17e5ab8450c4654aa506825cce3d",
+      "review_cycles": [
+        {
+          "cycle": 1,
+          "repair": "REPAIRED R001 manifest-override digest bypass and R002 noncanonical catalog path aliases.",
+          "verdict": "FINDINGS"
+        },
+        {
+          "cycle": 2,
+          "repair": "REPAIRED remaining R002 standalone-dot path alias across all shared path consumers.",
+          "verdict": "FINDINGS"
+        },
+        {
+          "cycle": 3,
+          "repair": "REPAIRED R003 stale TS2 GPU documentation; subsequent fresh review found a new lead-time key consistency defect.",
+          "verdict": "FINDINGS"
+        },
+        {
+          "cycle": 4,
+          "repair": "REPAIRED noncanonical ActualLeadTimeConfig edge-group keys with minimum-scope rejection and focused regressions.",
+          "verdict": "CLEAR"
+        }
+      ],
+      "status": "complete",
+      "validation": [
+        {
+          "command": "uv run --directory inventory-lab python -m ruff check src/config/scenario.py src/config tests/unit/test_scenario_config.py tests/unit/test_scenario_catalog.py tests/unit/test_selected_scenario_parity.py tests/regression/test_packaged_scenarios.py tests/performance/test_ts2_structure.py tests/unit/test_observations.py tests/unit/test_config.py",
+          "exit_code": 0,
+          "result": "All checks passed after repair cycle 4."
+        },
+        {
+          "command": "uv run --directory inventory-lab python -m pytest tests/unit/test_scenario_config.py tests/unit/test_scenario_catalog.py tests/unit/test_selected_scenario_parity.py tests/regression/test_packaged_scenarios.py tests/performance/test_ts2_structure.py tests/unit/test_observations.py tests/unit/test_config.py -m \"not gpu and not multi_gpu\" -q -p no:cacheprovider",
+          "exit_code": 0,
+          "result": "219 passed, 1 skipped, 2 deselected in 9.21s after repair cycle 4."
+        },
+        {
+          "command": "uv run --directory inventory-lab python scripts/run_mypy.py",
+          "exit_code": 0,
+          "result": "59 package sources and 1 script source clean after a sandbox-only shared uv cache retry."
+        },
+        {
+          "command": "git diff --check",
+          "exit_code": 0,
+          "result": "No whitespace errors after repair cycle 3."
+        }
+      ],
       "write_surface_exceptions": []
     },
     {

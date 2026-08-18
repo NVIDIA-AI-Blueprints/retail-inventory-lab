@@ -1,0 +1,178 @@
+"""Unit coverage for strict scenario manifests and bundle identity."""
+
+from __future__ import annotations
+
+import os
+import shutil
+from pathlib import Path
+
+import pytest
+import yaml
+from pydantic import ValidationError
+
+from inventory_lab.config import ScenarioConfig, ScenarioReference
+from inventory_lab.config.scenario import (
+    load_scenario,
+    load_scenario_components,
+    scenario_bundle_digest,
+)
+
+SCENARIO_ROOT = Path(__file__).resolve().parents[2] / "src" / "scenarios"
+
+
+def test_scenario_schema_version_is_required_and_independent() -> None:
+    raw = yaml.safe_load((SCENARIO_ROOT / "baseline" / "scenario.yaml").read_text())
+    raw.pop("schema_version")
+    with pytest.raises(ValidationError, match="schema_version"):
+        ScenarioConfig.model_validate(raw)
+    raw["schema_version"] = 2
+    with pytest.raises(ValidationError, match="unsupported scenario schema_version"):
+        ScenarioConfig.model_validate(raw)
+
+
+@pytest.mark.parametrize("scenario_id", ["../baseline", "a/b", "/baseline", "A", "a.b"])
+def test_unsafe_builtin_ids_are_rejected_before_lookup(scenario_id: str) -> None:
+    with pytest.raises(ValidationError, match="safe slug"):
+        ScenarioReference(id=scenario_id)
+
+
+def test_safe_future_id_parses_before_catalog_resolution() -> None:
+    reference = ScenarioReference(id="future_network-2")
+    assert reference.id == "future_network-2"
+    with pytest.raises(ValueError, match="Available IDs: baseline, ts1"):
+        load_scenario(reference)
+
+
+def test_reference_requires_exactly_one_source() -> None:
+    with pytest.raises(ValidationError, match="exactly one"):
+        ScenarioReference()
+    with pytest.raises(ValidationError, match="exactly one"):
+        ScenarioReference(id="baseline", path="scenarios/baseline")
+
+
+def test_reference_rejects_bundle_root_alias() -> None:
+    with pytest.raises(ValidationError, match="safe POSIX-relative path"):
+        ScenarioReference(path=".")
+
+
+@pytest.mark.parametrize(
+    "field_name",
+    ["compiled_graph", "demand", "lead_time", "objective", "initial_state", "supplier"],
+)
+def test_scenario_rejects_bundle_root_as_child_path(field_name: str) -> None:
+    raw = yaml.safe_load((SCENARIO_ROOT / "baseline" / "scenario.yaml").read_text())
+    raw[field_name] = "."
+
+    with pytest.raises(ValidationError, match="safe POSIX-relative path"):
+        ScenarioConfig.model_validate(raw)
+
+
+def test_digest_is_stable_when_directory_enumeration_changes(monkeypatch) -> None:
+    bundle = SCENARIO_ROOT / "baseline"
+    expected = scenario_bundle_digest(bundle)
+    original = Path.iterdir
+
+    def reversed_iterdir(path: Path):
+        return iter(reversed(list(original(path))))
+
+    monkeypatch.setattr(Path, "iterdir", reversed_iterdir)
+    assert scenario_bundle_digest(bundle) == expected
+
+
+def test_content_and_relative_path_change_identity(tmp_path: Path) -> None:
+    original = SCENARIO_ROOT / "baseline"
+    copy = tmp_path / "scenario"
+    shutil.copytree(original, copy)
+    initial = scenario_bundle_digest(copy)
+    demand = copy / "demand.yaml"
+    demand.write_bytes(demand.read_bytes() + b"\n")
+    assert scenario_bundle_digest(copy) != initial
+
+    shutil.rmtree(copy)
+    shutil.copytree(original, copy)
+    manifest_path = copy / "scenario.yaml"
+    manifest = yaml.safe_load(manifest_path.read_text())
+    (copy / "actual-demand.yaml").write_bytes((copy / "demand.yaml").read_bytes())
+    manifest["demand"] = "actual-demand.yaml"
+    manifest_path.write_text(yaml.safe_dump(manifest, sort_keys=False))
+    assert scenario_bundle_digest(copy) != initial
+
+
+def test_digest_cannot_use_a_caller_supplied_manifest(tmp_path: Path) -> None:
+    bundle = tmp_path / "scenario"
+    shutil.copytree(SCENARIO_ROOT / "baseline", bundle)
+    manifest = yaml.safe_load((bundle / "scenario.yaml").read_text())
+    (bundle / "alternate-demand.yaml").write_bytes(
+        (bundle / "demand.yaml").read_bytes() + b"\n"
+    )
+    alternate = ScenarioConfig.model_validate(
+        {**manifest, "demand": "alternate-demand.yaml"}
+    )
+
+    with pytest.raises(TypeError, match="unexpected keyword argument 'config'"):
+        scenario_bundle_digest(bundle, config=alternate)  # type: ignore[call-arg]
+
+
+def test_symlink_and_unrecognized_graph_csv_are_rejected(tmp_path: Path) -> None:
+    bundle = tmp_path / "scenario"
+    shutil.copytree(SCENARIO_ROOT / "baseline", bundle)
+    (bundle / "demand.yaml").unlink()
+    os.symlink(SCENARIO_ROOT / "baseline" / "demand.yaml", bundle / "demand.yaml")
+    with pytest.raises(ValueError, match="symlinks"):
+        scenario_bundle_digest(bundle)
+
+    shutil.rmtree(bundle)
+    shutil.copytree(SCENARIO_ROOT / "baseline", bundle)
+    (bundle / "graph" / "unexpected.csv").write_text("x\n")
+    with pytest.raises(ValueError, match="unrecognized CSV"):
+        scenario_bundle_digest(bundle)
+
+
+def test_duplicate_child_references_are_rejected() -> None:
+    raw = yaml.safe_load((SCENARIO_ROOT / "baseline" / "scenario.yaml").read_text())
+    raw["supplier"] = raw["initial_state"]
+    with pytest.raises(ValidationError, match="unique"):
+        ScenarioConfig.model_validate(raw)
+
+
+def test_scenario_has_no_run_intent_fields() -> None:
+    forbidden = {
+        "device",
+        "num_envs",
+        "horizon",
+        "seed",
+        "policy",
+        "training",
+        "evaluation",
+        "tracking",
+        "artifacts",
+        "digest",
+    }
+    assert forbidden.isdisjoint(ScenarioConfig.model_fields)
+
+
+@pytest.mark.parametrize(
+    ("authored_key", "keep_canonical"),
+    [
+        pytest.param("inbound", False, id="lowercase"),
+        pytest.param(" INBOUND ", False, id="surrounding-whitespace"),
+        pytest.param("inbound", True, id="normalization-collision"),
+    ],
+)
+def test_noncanonical_lead_time_groups_fail_before_component_construction(
+    tmp_path: Path, authored_key: str, keep_canonical: bool
+) -> None:
+    bundle = tmp_path / "scenario"
+    shutil.copytree(SCENARIO_ROOT / "baseline", bundle)
+    lead_time_path = bundle / "lead_time.yaml"
+    raw = yaml.safe_load(lead_time_path.read_text())
+    inbound = raw["edge_groups"]["INBOUND"]
+    if not keep_canonical:
+        del raw["edge_groups"]["INBOUND"]
+    raw["edge_groups"][authored_key] = inbound
+    lead_time_path.write_text(yaml.safe_dump(raw, sort_keys=False), encoding="utf-8")
+
+    with pytest.raises(ValidationError, match="canonical lane_type spelling"):
+        load_scenario_components(
+            ScenarioReference(path="scenario"), workspace_root=tmp_path
+        )

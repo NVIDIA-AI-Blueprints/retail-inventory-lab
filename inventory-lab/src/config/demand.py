@@ -105,7 +105,28 @@ class DemandConfig(BaseModel):
     notes: Any | None = None
 
 
+class ActualDemandConfig(BaseModel):
+    """Strict simulator-owned actual-demand process for a scenario bundle."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    family: Literal["normal"]
+    nonnegative_projection: Literal["clamp_zero"]
+    integer_projection: Literal["floor", "round", "ceil"]
+    target_nodes: dict[str, TargetNodeDemandParams]
+
+    @field_validator("target_nodes")
+    @classmethod
+    def target_nodes_must_not_be_empty(
+        cls, value: dict[str, TargetNodeDemandParams]
+    ) -> dict[str, TargetNodeDemandParams]:
+        if not value:
+            raise ValueError("target_nodes cannot be empty")
+        return value
+
+
 __all__ = [
+    "ActualDemandConfig",
     "DemandConfig",
     "DemandSamplingConfig",
     "DemandSkuParams",
