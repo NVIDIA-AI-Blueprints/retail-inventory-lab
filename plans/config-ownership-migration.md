@@ -1,12 +1,12 @@
-# Config Ownership Migration Plan
+# Config Ownership Clean-Cutover Plan
 
-Migrate the `min-sim-changes` configuration contract so Inventory Lab owns one
-immutable simulator scenario definition while Inventory Lab Assistant owns each
-run's policy selection, execution resources, training or evaluation protocol,
-tracking, provenance, and artifact routing. This is a clean-break migration:
-the completed repository exposes only the new contracts, while a bounded
-one-time migration command converts legacy experiment YAMLs into new workspace
-artifacts.
+Replace the `min-sim-changes` configuration contract so Inventory Lab owns
+immutable simulator scenarios while Inventory Lab Assistant owns each run's
+policy selection, execution resources, training or evaluation protocol,
+tracking, provenance, and artifact routing. This is a strict clean cutover: the
+completed repository exposes only the new contracts, retains semantic values
+from the selected baseline and TS1 lead-time configurations, and ships no
+legacy configuration loader, converter, alias, or compatibility path.
 
 ## Execution State
 
@@ -28,11 +28,13 @@ artifacts.
 - `plans/config-ownership-migration.md`
 - `docs/config_schema.md`
 - `docs/agent_experiment_process.md`
-- `inventory-lab/configs/networks/COMPILED_GRAPH_SPEC.md`
-- `inventory-lab/src/config/experiment.py`
-- `inventory-lab/src/envs/factory.py`
-- `inventory-lab/src/sim/policy_inputs.py`
-- `agent/src/skills/experiment-workflow/references/worker-contract.md`
+- `docs/inventory_lab_assistant_architecture.md`
+
+The repository guidance and documentation above describe the pre-cutover
+baseline until their owning phases update them. For conflicts limited to the
+target configuration ownership, lifecycle, or public API, this plan is the
+authoritative target contract; all unrelated repository guidance remains
+authoritative.
 
 ## Global Constraints
 
@@ -42,29 +44,93 @@ artifacts.
 - Inventory Lab Assistant owns run identity, policy selection, resource shape,
   seeds, training and evaluation protocols, treatments, retries, tracking,
   provenance, comparisons, reports, and artifact routing.
+- This intentional public-API break advances both workspace projects to version
+  `0.2.0`. `inventory-lab-assistant` has one explicit
+  `inventory-lab==0.2.0` runtime
+  dependency and imports its scenario, runtime, and protocol models rather than
+  copying them. Inventory Lab never imports the assistant. The dependency must
+  work in the workspace and when both projects are installed from wheels.
 - A simulator scenario is an atomic bundle containing `scenario.yaml`, its
   referenced files, and its compiled graph. A run selects one scenario bundle;
   it cannot independently mix network, demand, lead-time, cost, initial-state,
   or supplier files from different scenarios.
-- Scenario identity is SHA-256 over every regular file in the bundle. Sort
-  POSIX-relative paths lexicographically and hash, for each file, the UTF-8
-  relative path, one NUL byte, the raw file bytes, and one NUL byte. Reject
-  symlinks and paths that escape the bundle root.
-- Ship exactly three built-in scenario IDs: `baseline`, `ts1`, and `ts2`.
-  Workspace-local scenario variants use a path relative to `run.yaml` and the
-  same digest algorithm.
+- `ScenarioConfig` schema version 1 and the built-in catalog schema version 1
+  are strict, independently versioned contracts. `scenario.yaml` includes
+  `schema_version: 1`, has no digest field, and explicitly references every semantic
+  input. Scenario identity is SHA-256 over the exact bytes of `scenario.yaml`
+  and its transitive declared inputs only. Sort POSIX-relative paths
+  lexicographically and hash, for each file, the UTF-8 relative path, one NUL
+  byte, the raw file bytes, and one NUL byte. Reject duplicate references,
+  symlinks, missing files, and paths outside the bundle root. For a declared
+  compiled-graph directory, include exactly the CSV inputs recognized by the
+  graph compiler, reject missing or unrecognized CSV inputs, and exclude
+  Markdown documentation. Other documentation outside the declared input set
+  does not affect scenario identity.
+- The clean-cutover built-in scenario catalog ships exactly `baseline` and
+  `ts1` as Inventory Lab package resources under
+  `inventory-lab/src/scenarios`, so ID resolution works from both a checkout
+  and an installed wheel. This is the initial catalog, not a closed-world enum:
+  built-in IDs are safe slugs matching `^[a-z][a-z0-9_-]*$`, and the loader
+  resolves them through a strict versioned package catalog rather than
+  hard-coded ID branches or `Literal["baseline", "ts1"]`. A future built-in
+  network is added by a reviewed scenario bundle, catalog entry, digest/parity
+  tests, and package-resource test without changing RunSpec schema or loader
+  code. The existing TS2 topology is retained only as an unpackaged test fixture
+  under `inventory-lab/tests/fixtures/scenarios/ts2`; it proves the loader and
+  simulator remain topology-generic but is not a catalog entry or reference
+  workflow. Workspace-local scenarios use a path relative to `run.yaml` and the
+  same bundle digest algorithm without joining the built-in catalog.
 - `RunSpec` schema version 1 is strict and uses a discriminated `mode` of
-  `simulate`, `evaluate`, or `train`. It contains metadata and seed, a scenario
-  reference and digest, policy selection, runtime shape, the mode-owned
-  protocol, tracking, and safe relative artifact metadata. It contains no
+  `evaluate` or `train`. Standalone simulator and environment smoke code calls
+  Inventory Lab APIs directly and does not create a third public `simulate`
+  mode without an action-source contract. A RunSpec contains metadata,
+  `base_seed`, a scenario reference and digest, a discriminated policy
+  selection, runtime shape, the mode-owned protocol, tracking, a digest-bound
+  treatment specification, and safe relative artifact metadata. It contains no
   simulator truth.
+- Policy selection is explicit. Dynamic `(s, S)` carries no neural observation
+  or action-decoder fields. Fresh MLP training carries architecture,
+  observation construction and normalization, and neural action decoding in
+  its training policy specification. Serialized MLP evaluation obtains the
+  exact observation layout, normalization state, model architecture, and action
+  decoder from the digest-bound policy bundle and rejects conflicting RunSpec
+  values. Evaluation protocols use `episode_seeds`; `base_seed` is never reused
+  as an implicit episode-seed list.
+- A treatment specification records a stable treatment ID, strict canonical
+  JSON parameters, a safe workspace-relative decision-context driver path and
+  SHA-256 digest, optional decision-context schedule paths and digests, optional
+  action-metric-mask data and digest, and resolved metadata. A no-treatment run
+  uses an explicit `kind: none` variant. No provider, driver argument, or
+  treatment parameter may affect execution without changing RunSpec identity.
+- RunSpec identity is SHA-256 over the validated model's
+  `model_dump(mode="json", exclude_none=False)` serialized as UTF-8 JSON with
+  `sort_keys=True`, `separators=(",", ":")`, `ensure_ascii=False`,
+  `allow_nan=False`, and no trailing newline. An evaluate run selecting a
+  serialized policy requires a safe workspace-relative policy-bundle path and
+  its SHA-256 digest. A train run may declare a safe workspace-relative resume
+  checkpoint and digest; fresh training forbids both. Dynamic `(s, S)` runs
+  forbid policy-bundle and checkpoint references.
 - `evaluate` requires an evaluation protocol and no training protocol.
   `train` requires a training protocol and may contain a post-training
-  evaluation protocol. `simulate` requires neither PPO nor checkpoint fields.
-- `runtime` exposes only `device`, positive global `num_envs`, and optional
-  positive `world_size`. When `world_size` is present, `num_envs` must be
-  divisible by it. Inventory Lab remains fixed to float32 and its implemented
-  reset and on-device metric behavior.
+  evaluation protocol.
+- `runtime` exposes only `device`, positive global `num_envs`, and positive
+  `world_size` defaulting to 1. `num_envs` is always the global batch and must be
+  divisible by `world_size`; per-rank `local_num_envs` is derived and never
+  serialized. With `world_size == 1`, `device` may be `cpu`, `cuda`, or
+  `cuda:<ordinal>`. With `world_size > 1`, `device` must be `cuda`; the standard
+  launcher environment (`RANK`, `LOCAL_RANK`, and `WORLD_SIZE`) must match the
+  RunSpec, and each process binds `cuda:<LOCAL_RANK>`. Rank, local rank,
+  hostnames, rendezvous endpoints, and per-rank device ordinals are runtime
+  facts rather than scenario or RunSpec fields. Inventory Lab remains fixed to
+  float32 and its implemented reset and on-device metric behavior.
+- Retiring the old multi-GPU and scale-out YAML files does not remove
+  distributed capability. Environment construction, training, evaluation,
+  episode sharding, named random streams, checkpointing, tracking, and artifact
+  ownership must remain world-size aware. Rank 0 alone writes user-facing
+  outputs, trackers, checkpoints, policy bundles, and the authoritative receipt;
+  every rank validates the same RunSpec and scenario digest before allocation.
+  Future single-node multi-GPU or launcher-managed multi-node runs use the same
+  RunSpec schema by changing runtime values, not simulator scenarios.
 - Dynamic `(s, S)` emits simulator-compatible quantities directly. Neural
   action decoding (`method`, `scale`, and integer rounding) belongs to the
   trainable policy or serialized policy bundle, never to simulator or
@@ -76,40 +142,112 @@ artifacts.
 - An actual-cost treatment must materialize a workspace-local scenario variant
   with a new digest before execution. The treatment worker cannot accept an
   actual-cost override.
-- Production run specifications live at
+- Production run specification drafts live at
   `$AGENT_ROOT/projects/<repo-key>/experiment-workspaces/<slug>/run.yaml`.
   Implement this as a dedicated `EXPERIMENT_WORKSPACE_ROOT` beside, not inside,
   the private `EXPERIMENT_STORE` registry directory.
-- Preserve the current repository-local `src/<slug>`, `plans/<slug>.md`,
-  `runs/<slug>`, and report paths. This migration adds the agent-state run-spec
-  workspace but does not relocate implementation source or existing artifacts.
-- Existing experiment registry records remain loadable. A record without a
-  valid `run_spec_path` cannot dispatch new development or evaluation work
-  until the service validates and writes a run specification.
+- Repository-local `src/<slug>` and `plans/<slug>.md` remain version-controlled
+  implementation and plan sources. Run outputs, receipts, checkpoints, and
+  reports live under the same agent-owned experiment workspace as `run.yaml`;
+  no new execution artifact is written under repository-local `runs/` or
+  source directories. Finalization never deletes or clears the repository plan
+  path from the experiment record.
+- Each workspace contains exactly `run.yaml`, optional workspace-local
+  `scenarios/`, `runs/`, and `reports/` at its root. Run-spec artifact paths are
+  strict relative paths resolving inside `runs/` or `reports/`; receipts and
+  checkpoints are run outputs, not sibling roots.
+- `run.yaml` is a mutable draft only. Before execution, `ExperimentService`
+  atomically claims a new absent `runs/<run-id>/` directory, validates every
+  referenced input, captures the exact approved-plan digest, and writes the
+  canonical RunSpec bytes once to `runs/<run-id>/run-spec.json`. That snapshot
+  is exclusive, immutable, and the sole RunSpec authority for that execution.
+  Later edits to `run.yaml` require a new run ID and cannot change, resume, or
+  finalize a claimed run. A receipt embeds the canonical RunSpec data as well as
+  its digest so historical runs remain reconstructible.
+- New experiment records require workspace and run-spec paths in addition to
+  the existing source, plan, run-output, and report paths. Historical assistant
+  records remain loadable and inspectable through the same `Experiment` model;
+  they are not rewritten, deleted, or given synthesized paths. An explicit
+  `attach_experiment_workspace` service operation may add caller-supplied,
+  validated workspace and run-spec paths to a nonterminal historical record; it
+  never infers paths or runs during startup. Code-development dispatch remains
+  available before a RunSpec is frozen, but every trusted execution worker and
+  successful finalization requires an immutable claimed-run snapshot.
 - Run-spec writes go through `ExperimentService`, validate before mutation,
   use an exclusive temporary file in the target directory, atomically replace
   `run.yaml`, and never expose secret values. No runtime component writes the
   private registry directly.
+- A workspace-local scenario is accepted only as a complete caller-authored
+  bundle. `ExperimentService` may atomically install and validate that complete
+  bundle but cannot patch semantic fields, derive an actual-cost variant, or
+  compose simulator truth. Any actual-cost variant must exist, validate, and be
+  digest-bound before the run is claimed.
 - The legacy public APIs `ExperimentConfig`, `load_experiment`,
   `ExperimentComponents`, `load_experiment_components`, `PolicyInputs`, and
-  `PolicyInputProvider` have no final compatibility aliases. Internal
-  coexistence is permitted only while earlier phases prepare the cutover.
+  `PolicyInputProvider` have no final compatibility aliases. Existing call
+  sites may remain only until their owning phase cuts them over; no phase may
+  add a dual-path loader, adapter, negotiation layer, or fallback.
 - Remove and reject the currently inert configuration keys rather than
   silently preserving them: simulator dtype/reset/metric/profiling/determinism
   declarations; demand and lead-time device/sampling capability declarations;
   cost risk/accounting declarations; evaluation gamma/comparison/stress-test
   declarations; training mixed precision/evaluation cadence/early stopping;
   and redundant execution enable flags.
-- The migration command recognizes only the legacy schema committed at the
-  plan's run base. It fails on unknown fields, records every known dropped inert
-  field in `migration.json`, refuses an existing destination, and never edits
-  the source tree.
-- No dependency additions, GPU execution, remote services, registry deletion,
-  result deletion, Git push, pull request, rebase, stash, or destructive cleanup
-  are authorized by this plan.
-- CPU tests and static distributed-shape tests define completion. GPU and
-  multi-node performance qualification are outside the current definition of
-  done because the migration must not change tensorized simulator behavior.
+- Only `baseline_experiment.yaml` and
+  `ts1_lead_time_evaluation_base.yaml`, plus the files and compiled graph data
+  they directly reference, are translation sources. Their retained values are
+  authored directly into the new scenarios and reference run specifications;
+  no migration command or legacy-schema parser is added.
+- Every assistant-managed completed run exclusively creates
+  `runs/<run-id>/receipt.json` as strict `RunReceipt` schema version 1. The
+  receipt records the embedded canonical RunSpec and digest, scenario digest,
+  Inventory Lab distribution version and installed-distribution identity,
+  repository Git SHA plus a canonical dirty-diff digest when applicable,
+  compiled graph ID and `compiler_version`, source-tree and frozen
+  approved-plan digests, treatment/driver/schedule/mask digests, every input
+  policy-bundle or resume-checkpoint digest, and produced artifact paths and
+  SHA-256 digests plus resolved `world_size` and ordered per-rank execution
+  evidence. For an installed wheel, distribution identity is SHA-256 over its
+  sorted `RECORD` entries and referenced installed-file bytes; editable/source
+  installs instead record resolved source root, Git SHA, and canonical dirty
+  diff digest without reading secrets or untracked files outside approved source
+  surfaces.
+  Missing or mismatched input identity blocks execution before simulator
+  allocation; missing or mismatched output identity blocks successful
+  finalization. Receipt creation is atomic and never overwrites an existing run
+  receipt. Standalone Inventory Lab examples retain their library-owned manifest
+  contract and do not write assistant receipts.
+- The receipt's approved-plan digest is copied from the immutable run claim; it
+  is SHA-256 over the plan's exact bytes at claim time and is never recomputed
+  from later phase-status or plan-bookkeeping edits.
+  Source-tree identity uses the scenario digest framing over every regular file
+  below the experiment `src/<slug>` directory, sorted by POSIX-relative path;
+  it excludes only `__pycache__` directories, `*.pyc`, and `.DS_Store`, and
+  rejects symlinks. Produced artifacts are recorded individually by safe
+  run-relative path and exact-file SHA-256 rather than by directory timestamp or
+  size.
+- The removed experiment YAMLs, legacy loader APIs, and worker contract versions
+  are an intentional breaking change. User-facing documentation must state that
+  only `baseline` and `ts1` are retained at cutover, no configuration migration
+  tool is supplied, installed consumers must use scenario and protocol APIs,
+  and future networks join through the catalog or workspace-scenario contract
+  rather than restoring compositional experiment YAML.
+- No dependency additions other than the one-way
+  `inventory-lab-assistant -> inventory-lab` dependency and an assistant
+  `torchrl` extra that depends on `inventory-lab[torchrl]==0.2.0` are authorized.
+  GPU execution, remote services, registry deletion, result deletion, Git push,
+  pull request, rebase, stash, and destructive cleanup are also unauthorized.
+- This plan is implemented and validated on CPU only. CPU tests and pure/static
+  launcher-environment, device-string, distributed-shape, global/local
+  environment batch, global/local PPO minibatch, episode-sharding, per-rank
+  evidence aggregation, rank-failure, and rank-0 ownership tests define
+  completion. Tests may validate `cuda` strings and synthetic launcher mappings
+  but must not initialize CUDA, NCCL, `torch.distributed`, or allocate a CUDA
+  tensor. No baseline, phase, final, review, or deferred gate may require a GPU,
+  `nvidia-smi`, `torchrun`, or a GPU-marked test. Actual single-GPU, multi-GPU,
+  and multi-node qualification is a separate future plan and is not an
+  eligibility or completion gate here; this plan preserves the generic runtime
+  contract without claiming hardware validation.
 - Preserve unrelated dirty work. Every phase may update only its listed write
   surfaces plus coordinator-owned plan and run-ledger bookkeeping.
 
@@ -119,14 +257,14 @@ Run from the repository root before Phase 0:
 
 ```bash
 git status --short
-uv run --directory inventory-lab python -m pytest tests/unit/test_config.py tests/unit/test_env_factory.py tests/unit/test_dynamic_ss_policy.py tests/regression/test_evaluation.py -q -p no:cacheprovider
-uv run --directory agent python -m pytest -q -p no:cacheprovider
+uv run --directory inventory-lab python -m pytest tests/unit/test_config.py tests/unit/test_env_factory.py tests/unit/test_dynamic_ss_policy.py tests/regression/test_evaluation.py -m "not gpu and not multi_gpu" -q -p no:cacheprovider
+uv run --directory agent python -m pytest -m "not gpu and not multi_gpu" -q -p no:cacheprovider
 ```
 
 ## Phase 0 - Establish scenario bundle contract
 
-**Goal:** Add an atomic, digest-bound simulator scenario API and equivalent
-built-in baseline, TS1, and TS2 bundles without cutting over current callers.
+**Goal:** Add an atomic, digest-bound simulator scenario API and semantically
+equivalent built-in baseline and TS1 bundles without cutting over callers yet.
 
 **Status:** pending
 
@@ -136,15 +274,32 @@ built-in baseline, TS1, and TS2 bundles without cutting over current callers.
 
 - Add strict `ScenarioConfig`, `ScenarioReference`, bundle hashing,
   `load_scenario`, `ScenarioComponents`, and `load_scenario_components` APIs.
+- Require `schema_version: 1` in every scenario and reject missing or unknown
+  scenario schema versions before component construction.
+- Add strict built-in scenario catalog schema version 1. Resolve safe-slug IDs
+  from that catalog with `importlib.resources`; path-based loading is only for
+  an explicitly referenced workspace-local scenario beside `run.yaml`.
+- Keep built-in reference validation catalog-driven: safe unknown IDs parse as
+  references and fail only during catalog resolution with the available IDs,
+  while traversal, separators, absolute paths, and malformed slugs fail during
+  model validation.
 - Give a scenario exactly these semantic children: compiled network, actual
   demand process, actual lead-time process, actual objective, initial state,
   and supplier model.
 - Move semantic validation currently spread across `ExperimentConfig` and the
   environment factory into scenario validation without changing transition
   behavior.
-- Materialize `baseline`, `ts1`, and `ts2` scenario bundles from current values
-  and prove their resolved semantic tensors and graph identities match the
-  legacy compositions.
+- Materialize only `baseline` and `ts1` scenario bundles from the selected
+  source values and prove their resolved semantic tensors and graph identities
+  match those source compositions.
+- Copy the existing TS2 topology and the minimum semantic companions needed by
+  its maintained structural tests to
+  `inventory-lab/tests/fixtures/scenarios/ts2`; load it only by explicit test
+  path and never add it to package data or the built-in catalog.
+- Make the maintained TS2 structural and rollout fixtures explicitly CPU-only;
+  do not dynamically add CUDA to an unmarked fixture when CUDA happens to be
+  visible. Existing GPU-marked tests may remain but are never selected by this
+  plan.
 - Document physical graph cost precedence: compiled edge costs remain physical
   transport/setup costs, while scenario objective fields remain explicit
   business cost additions.
@@ -162,6 +317,24 @@ built-in baseline, TS1, and TS2 bundles without cutting over current callers.
 - `inventory-lab/src/config/cost.py`
 - `inventory-lab/src/config/simulator.py`
 - `inventory-lab/src/graph/compiler.py`
+- `inventory-lab/configs/networks/COMPILED_GRAPH_SPEC.md`
+- `inventory-lab/configs/experiments/baseline_experiment.yaml`
+- `inventory-lab/configs/networks/baseline_structure`
+- `inventory-lab/configs/demand/normal_iid.yaml`
+- `inventory-lab/configs/lead_times/stochastic.yaml`
+- `inventory-lab/configs/costs/baseline_costs.yaml`
+- `inventory-lab/configs/simulator/gpu_batched.yaml`
+- `inventory-lab/configs/experiments/ts1_lead_time_evaluation_base.yaml`
+- `inventory-lab/configs/networks/test_structure_1`
+- `inventory-lab/configs/demand/normal_iid_ts1.yaml`
+- `inventory-lab/configs/lead_times/actual_lead_time_distribution.yaml`
+- `inventory-lab/configs/costs/ts1_costs.yaml`
+- `inventory-lab/configs/simulator/ts1_lead_time_evaluation.yaml`
+- `inventory-lab/configs/networks/test_structure_2`
+- `inventory-lab/configs/demand/normal_iid_ts2.yaml`
+- `inventory-lab/configs/lead_times/fixed_ts2.yaml`
+- `inventory-lab/configs/costs/ts2_costs.yaml`
+- `inventory-lab/configs/policies/ss_policy_ts2.yaml`
 - `inventory-lab/src/sim/costs.py`
 - `inventory-lab/src/sim/demand.py`
 - `inventory-lab/src/sim/lead_time.py`
@@ -174,43 +347,81 @@ built-in baseline, TS1, and TS2 bundles without cutting over current callers.
 - `inventory-lab/src/config/__init__.py`
 - `inventory-lab/src/config/{demand,lead_time,cost,simulator}.py`
 - `inventory-lab/src/envs/factory.py`
-- `inventory-lab/configs/scenarios/**`
+- `inventory-lab/src/scenarios/**`
+- `inventory-lab/pyproject.toml`
 - `inventory-lab/tests/unit/test_scenario_config.py`
+- `inventory-lab/tests/unit/test_scenario_catalog.py`
+- `inventory-lab/tests/unit/test_selected_scenario_parity.py`
+- `inventory-lab/tests/regression/test_packaged_scenarios.py`
+- `inventory-lab/tests/fixtures/scenarios/ts2/**`
+- `inventory-lab/tests/performance/test_ts2_structure.py`
+- `inventory-lab/tests/conftest.py`
+- `inventory-lab/tests/unit/test_observations.py`
+- `inventory-lab/tests/README.md`
 - `inventory-lab/tests/unit/test_config.py`
 - `docs/config_schema.md`
 - `plans/config-ownership-migration.md`
 
 **Implementation order:**
 
-1. Define the strict scenario and reference models and bundle-hash utility.
-2. Implement path containment, symlink rejection, digest verification, and
+1. Define the strict scenario, reference, and catalog models plus the
+   bundle-hash utility; built-in IDs use the fixed safe-slug grammar rather than
+   a closed enum.
+2. Implement catalog uniqueness, package-path containment, path containment,
+   symlink rejection, digest verification, and
    existing graph/config consistency checks.
-3. Add scenario-component assembly using the existing graph compiler and
-   simulator modules.
-4. Build the three scenario bundles from current semantic values.
-5. Add equivalence, negative validation, digest, and public-export tests.
-6. Document the scenario boundary and cost precedence.
+3. Add package-resource and workspace-path resolution plus scenario-component
+   assembly using the existing graph compiler and simulator modules.
+4. Build the two scenario bundles from the selected semantic values, stripping
+   execution and inert capability declarations.
+5. Relocate TS2 to the unpackaged test-fixture tree and update its existing
+   structural tests to exercise generic path-based loading without treating it
+   as a cutover translation source.
+6. Add exact graph/tensor parity, schema-version rejection, negative validation,
+   digest, public-export, catalog-extension, and installed-package resource
+   tests. Translation parity remains limited to the baseline and TS1 sources.
+7. Package the scenario resources and document the scenario boundary and cost
+   precedence.
 
 **Validation commands:**
 
 ```bash
-uv run --directory inventory-lab python -m ruff check src/config/scenario.py src/config tests/unit/test_scenario_config.py tests/unit/test_config.py
-uv run --directory inventory-lab python -m pytest tests/unit/test_scenario_config.py tests/unit/test_config.py -q -p no:cacheprovider
+uv run --directory inventory-lab python -m ruff check src/config/scenario.py src/config tests/unit/test_scenario_config.py tests/unit/test_scenario_catalog.py tests/unit/test_selected_scenario_parity.py tests/regression/test_packaged_scenarios.py tests/performance/test_ts2_structure.py tests/unit/test_observations.py tests/unit/test_config.py
+uv run --directory inventory-lab python -m pytest tests/unit/test_scenario_config.py tests/unit/test_scenario_catalog.py tests/unit/test_selected_scenario_parity.py tests/regression/test_packaged_scenarios.py tests/performance/test_ts2_structure.py tests/unit/test_observations.py tests/unit/test_config.py -m "not gpu and not multi_gpu" -q -p no:cacheprovider
 uv run --directory inventory-lab python scripts/run_mypy.py
 git diff --check
 ```
 
 **Acceptance checks:**
 
-- [ ] Each built-in scenario loads through its public ID and validates its
-      declared digest.
+- [ ] The cutover catalog contains exactly `baseline` and `ts1`; each loads by
+  ID and returns a stable computed digest without a self-declared digest
+  field.
+- [ ] Missing and unknown `ScenarioConfig.schema_version` values are rejected;
+      schema version 1 is independent of catalog schema version 1.
+- [ ] Built-in reference validation accepts a safe synthetic future ID without
+      a code or schema edit, rejects unsafe IDs before lookup, and a catalog
+      fixture containing a third valid bundle resolves through the same generic
+      catalog path used by `baseline` and `ts1`.
+- [ ] A wheel built from `inventory-lab/` contains both scenario bundles and a
+      fresh process can load them by ID without a repository `configs/` tree.
 - [ ] Reordering directory enumeration does not change a bundle digest.
 - [ ] File-byte, relative-path, symlink, traversal, and cross-scenario changes
       are rejected or change identity as specified.
 - [ ] Graph, demand, lead-time, objective, initial inventory, and supplier
-      semantics match the legacy baseline, TS1, and TS2 compositions.
+      semantics match the selected baseline and TS1 source compositions.
+- [ ] No TS2 or unselected experiment value is copied into a scenario bundle.
+- [ ] TS2 remains runnable through the generic path loader from
+      `tests/fixtures/scenarios/ts2`, is absent from built wheel package data,
+      and preserves its maintained dimension and structural assertions. Its
+      unmarked fixture is fixed to CPU and cannot allocate CUDA even when CUDA
+      is visible.
 - [ ] Scenario APIs contain no device, batch, horizon, seed, policy, training,
       evaluation, tracking, or artifact fields.
+- [ ] Adding a future built-in requires only a valid scenario bundle, one
+      catalog entry, parity/semantic tests, and package-data coverage; it does
+      not require a RunSpec schema change, loader branch, or legacy experiment
+      YAML.
 
 **Review focus:**
 
@@ -229,14 +440,23 @@ configuration for evaluation.
 
 **Scope:**
 
-- Add strict runtime, simulation, evaluation, and training protocol models that
+- Add strict runtime, evaluation, and training protocol models that
   contain only effective fields identified in Global Constraints.
+- Separate pure launcher resolution from hardware initialization. The pure
+  resolver validates standard launcher variables against `world_size`, derives
+  `local_num_envs` and local PPO minibatch size, selects the intended
+  `cuda:<LOCAL_RANK>` string for distributed CUDA runs, and exposes rank-0
+  ownership without importing or initializing `torch.distributed`. The existing
+  hardware initializer consumes that resolved contract at runtime but is not
+  invoked by this plan's tests.
 - Refactor environment factories to accept a scenario, runtime shape, horizon,
   seed, observation configuration, and policy-owned action decoder explicitly.
 - Refactor Monte Carlo evaluation to accept scenario components, evaluation
   protocol, and runtime values directly.
 - Make dynamic `(s, S)` evaluation independent of training configuration.
-- Make MLP training and serialized MLP evaluation own neural action decoding.
+- Make MLP training own explicit observation construction/normalization and
+  neural action decoding; make serialized MLP evaluation obtain and validate
+  those values only from its policy bundle.
 - Preserve existing episode assignment, named random streams, warm-up,
   measurement, KPI, distributed sharding, bundle, and checkpoint behavior.
 
@@ -271,6 +491,7 @@ configuration for evaluation.
 - `inventory-lab/examples/{ss/evaluate.py,mlp/train.py,mlp/evaluate.py}`
 - `inventory-lab/examples/mlp/policy/**`
 - `inventory-lab/tests/unit/test_runtime_config.py`
+- `inventory-lab/tests/unit/test_distributed_runtime.py`
 - `inventory-lab/tests/unit/test_env_factory.py`
 - `inventory-lab/tests/regression/test_evaluation.py`
 - `inventory-lab/tests/unit/test_torchrl_native_mlp_model.py`
@@ -279,20 +500,29 @@ configuration for evaluation.
 **Implementation order:**
 
 1. Define strict runtime and mode-owned protocol models with cross-field
-   validation for horizon windows and distributed batch divisibility.
-2. Add explicit scenario-based environment assembly alongside current internal
+   validation for horizon windows, device/world-size combinations, global
+   environment-batch divisibility, global PPO-minibatch divisibility, and
+   nonempty per-rank evaluation episode assignment.
+2. Implement pure launcher-environment resolution, local environment and
+   minibatch derivation, intended local CUDA device-string selection, rank-0
+   ownership, and mismatch failures. Keep hardware initialization behind the
+   existing runtime boundary and do not invoke it in validation.
+3. Add explicit scenario-based environment assembly alongside current internal
    callers.
-3. Refactor Monte Carlo evaluation and reporting to use the new protocol.
-4. Remove evaluation's dependency on `training.action`.
-5. Move neural action decoding into MLP construction and policy bundles.
-6. Add CPU evaluation, policy-bundle, window, seed, and distributed-shape tests.
+4. Refactor Monte Carlo evaluation and reporting to use the new protocol.
+5. Remove evaluation's dependency on `training.action`.
+6. Move observation and neural action contracts into MLP construction and
+   policy bundles; reject bundle/scenario graph and RunSpec conflicts before
+   environment allocation.
+7. Add CPU evaluation, policy-bundle, window, seed, launcher-mismatch,
+   distributed-shape, sharding, and rank-0 write-ownership tests.
 
 **Validation commands:**
 
 ```bash
-uv run --directory inventory-lab python -m ruff check src/config src/envs src/evaluation examples/ss examples/mlp tests/unit/test_runtime_config.py tests/unit/test_env_factory.py tests/regression/test_evaluation.py tests/unit/test_torchrl_native_mlp_model.py
-uv run --directory inventory-lab python -m pytest tests/unit/test_runtime_config.py tests/unit/test_env_factory.py tests/regression/test_evaluation.py -q -p no:cacheprovider
-uv run --directory inventory-lab --extra torchrl python -m pytest tests/unit/test_torchrl_native_mlp_model.py tests/unit/test_torchrl_env.py -q -p no:cacheprovider
+uv run --directory inventory-lab python -m ruff check src/config src/envs src/evaluation examples/ss examples/mlp tests/unit/test_runtime_config.py tests/unit/test_distributed_runtime.py tests/unit/test_env_factory.py tests/regression/test_evaluation.py tests/unit/test_torchrl_native_mlp_model.py
+uv run --directory inventory-lab python -m pytest tests/unit/test_runtime_config.py tests/unit/test_distributed_runtime.py tests/unit/test_env_factory.py tests/regression/test_evaluation.py -m "not gpu and not multi_gpu" -q -p no:cacheprovider
+uv run --directory inventory-lab --extra torchrl python -m pytest tests/unit/test_torchrl_native_mlp_model.py tests/unit/test_torchrl_env.py -m "not gpu and not multi_gpu" -q -p no:cacheprovider
 uv run --directory inventory-lab python scripts/run_mypy.py
 git diff --check
 ```
@@ -303,21 +533,36 @@ git diff --check
 - [ ] A 20,000-episode evaluation protocol remains distinct from `num_envs`.
 - [ ] CPU and CUDA run values can coexist without changing shared scenario
       files.
-- [ ] Invalid horizon windows and non-divisible distributed batches fail before
+- [ ] Invalid horizon windows, non-divisible environment batches, non-divisible
+      PPO minibatches, and empty per-rank evaluation assignments fail before
       environment allocation.
-- [ ] MLP bundles preserve and validate their own action decoder.
+- [ ] `world_size > 1` rejects `cpu` and explicit `cuda:<ordinal>`, requires
+      matching `RANK`/`LOCAL_RANK`/`WORLD_SIZE`, derives the expected local
+      batches, and purely resolves each process's intended launcher-assigned
+      CUDA ordinal without CUDA or process-group initialization.
+- [ ] CPU-only tests prove global episode assignment and named random streams
+      are invariant to world size, each episode is assigned exactly once, and
+      only rank 0 claims filesystem, tracker, checkpoint, bundle, and receipt
+      writes.
+- [ ] MLP bundles preserve and validate their observation layout,
+      normalization state, model architecture, and action decoder; dynamic
+      `(s, S)` protocols contain none of those neural fields.
+- [ ] Every Phase 1 validation command completes with CUDA unavailable and does
+      not execute tests marked `gpu` or `multi_gpu`.
 - [ ] Existing seed assignment, warm-up, measurement, KPI, and artifact shapes
       remain unchanged.
 
 **Review focus:**
 
 - Hidden fallbacks to legacy experiment or training config, action double
-  decoding, distributed global/local batch confusion, and seed drift.
+  decoding, launcher mismatch, rank-local values leaking into RunSpec,
+  distributed global/local batch confusion, duplicate episode assignment,
+  non-rank-0 writes, and seed drift.
 
 ## Phase 2 - Add agent-owned run specifications
 
-**Goal:** Persist strict run specifications in a dedicated agent-state
-workspace and require a valid spec before new experiment dispatch.
+**Goal:** Persist strict run-specification drafts in a dedicated agent-state
+workspace and freeze one immutable canonical snapshot for each claimed run.
 
 **Status:** pending
 
@@ -327,67 +572,115 @@ workspace and require a valid spec before new experiment dispatch.
 
 - Add strict `RunSpec` schema version 1 and discriminated mode models that
   compose scenario references with Inventory Lab runtime and protocol models.
+- Support only `evaluate` and `train` modes with the exact policy,
+  observation/action, `base_seed`, `episode_seeds`, and mode constraints in
+  Global Constraints; reject the legacy and speculative `simulate` shapes.
+- Declare the one-way `inventory-lab-assistant` runtime dependency on
+  `inventory-lab==0.2.0`, advance both packages to `0.2.0`, and add an assistant
+  `torchrl` extra using `inventory-lab[torchrl]==0.2.0`. Add isolated-wheel tests
+  that install the base wheels and the training extra, construct and validate a
+  synthetic RunSpec through installed APIs, and import Inventory Lab's TorchRL
+  adapter without the workspace checkout on `sys.path`.
 - Support bundled scenario references by ID and workspace scenario references
   by safe relative path; require and verify the scenario digest in both cases.
+- Compute the canonical RunSpec digest and bind the treatment, decision-context
+  driver/schedules/mask, input policy bundles, and resume checkpoints exactly
+  where the selected mode permits them.
 - Add `EXPERIMENT_WORKSPACE_ROOT` under repository-specific agent state without
   placing user artifacts inside `EXPERIMENT_STORE`.
-- Add `workspace_dir_path` and `run_spec_path` to experiment records with
-  backward-compatible defaults for existing registry records.
-- Make experiment creation atomically claim its workspace directory while
-  preserving current repository artifact paths.
+- Extend new experiment records with required workspace and run-spec paths while
+  retaining load-only inspectability for historical records that lack them.
+- Make new experiment creation atomically claim its workspace directory while
+  creating repository source and plan locations and workspace-owned `runs/`
+  and `reports/` locations as one rollback-safe operation. Do not relocate,
+  rewrite, or infer paths for historical records.
+- Preserve repository plan files and their record paths through success and
+  failure finalization; reports move to the workspace without deleting the
+  approved plan or writing a report under repository source.
 - Add service and manager-tool operations to validate and atomically write a
   complete `run.yaml`; expose validation errors without partial writes.
-- Block new development dispatch when the run specification is absent, invalid,
-  or digest-mismatched.
+- Add `claim_run` to atomically create `runs/<run-id>/run-spec.json`, capture the
+  approved-plan digest, verify every declared input, and persist a run claim.
+  The snapshot cannot be replaced, and resume/finalization addresses the claim
+  rather than the current draft.
+- Add explicit `attach_experiment_workspace` and complete-bundle installation
+  operations with the non-inference and semantic-ownership limits in Global
+  Constraints. Do not gate ordinary code-development dispatch; trusted worker
+  execution is gated by `claim_run` in Phase 4.
 
 **Out of scope:**
 
-- Treatment-worker conversion, legacy YAML conversion, existing registry
-  deletion, and Dashboard redesign.
+- Receipt schema or registration, treatment-worker cutover, selected
+  reference-workflow authoring, automatic historical-record conversion,
+  registry deletion, and Dashboard redesign.
 
 **Required reads:**
 
 - `agent/src/config.py`
+- `agent/pyproject.toml`
+- `inventory-lab/pyproject.toml`
+- `inventory-lab/pyproject.toml`
+- `uv.lock`
 - `agent/src/experiments/models.py`
 - `agent/src/experiments/service.py`
 - `agent/src/experiments/middleware.py`
+- `inventory-lab/src/evaluation/manifest.py`
 - `agent/tests/test_config.py`
 - `agent/tests/test_experiment_service.py`
 - `agent/tests/test_experiment_middleware.py`
+- `agent/tests/test_registry.py`
 - `docs/assistant_configuration.md`
 - `docs/agent_experiment_process.md`
 
 **Expected write surfaces:**
 
 - `agent/src/config.py`
-- `agent/src/experiments/{run_spec,models,service,middleware}.py`
+- `agent/pyproject.toml`
+- `uv.lock`
+- `agent/src/experiments/{run_spec,run_claim,models,service,middleware}.py`
 - `agent/src/experiments/__init__.py`
 - `agent/tests/test_run_spec.py`
+- `agent/tests/test_run_claim.py`
+- `agent/tests/test_inventory_lab_dependency.py`
 - `agent/tests/test_config.py`
 - `agent/tests/test_experiment_service.py`
 - `agent/tests/test_experiment_middleware.py`
+- `agent/tests/test_registry.py`
 - `docs/assistant_configuration.md`
 - `docs/agent_experiment_process.md`
 - `plans/config-ownership-migration.md`
 
 **Implementation order:**
 
-1. Define run-spec models and strict mode-dependent validation.
-2. Add the repository-specific experiment workspace root.
-3. Extend experiment records with optional workspace and run-spec paths.
-4. Update creation preflight and rollback so no partial workspace or repository
-   artifact tree remains after failure.
-5. Add atomic service validation/write and manager-tool surfaces.
-6. Enforce the dispatch gate and add old-record, collision, atomicity, path,
-   digest, and mode tests.
-7. Document state-root ownership and the manager workflow.
+1. Advance both packages to `0.2.0`, add the explicit assistant base and
+   TorchRL-extra dependencies, and add isolated-wheel validation.
+2. Define strict evaluate/train run-spec models, policy and treatment
+   discriminants, canonical identity, input digests, and mode-dependent
+   validation.
+3. Add the repository-specific experiment workspace root.
+4. Extend new experiment records with required workspace paths while preserving
+   read-only inspection of historical records without synthesizing fields.
+5. Update creation preflight and rollback so no partial workspace, source, or
+   plan tree remains after failure.
+6. Update finalization to preserve the repository plan and write new reports
+   only under the experiment workspace.
+7. Add atomic draft validation/write, complete local-scenario installation,
+   explicit historical attachment, and immutable run-claim service/tool
+   surfaces.
+8. Add tests for draft replacement, claim exclusivity, post-claim draft edits,
+   immutable canonical reconstruction, approved-plan capture, historical
+   attachment, collisions, rollback, path containment, treatment and input
+   digests, modes, and artifact locations.
+9. Document dependency direction, state-root ownership, the intentional public
+   break, and the manager workflow.
 
 **Validation commands:**
 
 ```bash
 uv run --directory agent python -m ruff check .
-uv run --directory agent python -m pytest -q -p no:cacheprovider
+uv run --directory agent python -m pytest -m "not gpu and not multi_gpu" -q -p no:cacheprovider
 uv run --directory agent python -m mypy src
+uv lock --check
 git diff --check
 ```
 
@@ -396,26 +689,52 @@ git diff --check
 - [ ] New workspaces resolve under
       `$AGENT_ROOT/projects/<repo-key>/experiment-workspaces` and not under the
       registry directory.
-- [ ] Existing registry records without new fields still deserialize and remain
-      inspectable.
+- [ ] Each workspace resolves `run.yaml`, optional `scenarios/`, `runs/`, and
+      `reports/` as its only root-level contract paths.
+- [ ] Both wheels report version `0.2.0`; the assistant base wheel declares
+      `inventory-lab==0.2.0`, its TorchRL extra declares
+      `inventory-lab[torchrl]==0.2.0`, and isolated base/training-extra installs
+      validate a synthetic RunSpec and import the Inventory Lab TorchRL adapter
+      outside the checkout.
+- [ ] Canonically equivalent RunSpecs have the same digest; a field change,
+      treatment parameter, driver/schedule/mask byte change, policy-bundle byte
+      change, resume-checkpoint byte change, traversal, or symlink changes or
+      invalidates the bound identity before a run claim.
+- [ ] Historical registry records without workspace fields still deserialize
+      and remain inspectable without mutation; only an explicit attachment can
+      add supplied paths to a nonterminal record, and startup performs no write.
 - [ ] Run-spec validation failure writes no `run.yaml` and changes no registry
       record.
 - [ ] A valid write is atomic, updates `run_spec_path`, and returns the verified
       scenario identity.
-- [ ] New development dispatch is blocked until the run specification is valid.
-- [ ] Repository-local source, plan, run, and report paths retain their current
-      locations.
+- [ ] A run claim atomically creates one absent run directory and immutable
+      canonical `run-spec.json`, captures the approved-plan digest once, and
+      cannot be overwritten or changed by later edits to `run.yaml`.
+- [ ] Ordinary code-development dispatch remains available before claim;
+      no Phase 2 path executes simulator work.
+- [ ] Repository source and plan paths remain in Git, while `run.yaml`, run
+      outputs, receipts, checkpoints, and reports resolve inside the same
+      agent-owned experiment workspace.
+- [ ] Success and failure finalization preserve the plan file and `plan_md_path`;
+      no new report or run artifact is written beneath repository source.
+- [ ] A complete local scenario bundle can be installed only through the
+      service after Inventory Lab validation; the service cannot patch or
+      derive scenario semantics.
+- [ ] Every Phase 2 command passes on CPU without CUDA, `torchrun`, NCCL, or a
+      GPU-marked test.
 
 **Review focus:**
 
-- Registry/service ownership, rollback completeness, symlink and traversal
-  safety, atomic replacement, and accidental persistence of secrets.
+- Dependency direction and versioning, registry/service ownership,
+  historical-record immutability, run-snapshot reconstructibility, approved-plan
+  capture timing, rollback completeness, identity canonicalization, symlink and
+  traversal safety, atomic replacement, and accidental persistence of secrets.
 
 ## Phase 3 - Separate decision context from transition truth
 
-**Goal:** Ensure policy-visible treatments cannot mutate actual simulator
-processes or charged costs, and upgrade the trusted-local worker to the new run
-contract.
+**Goal:** Ensure policy-visible decision context cannot mutate actual simulator
+processes or charged costs across simulator, policy, environment, and evaluation
+APIs.
 
 **Status:** pending
 
@@ -431,44 +750,49 @@ contract.
   decision context.
 - Update dynamic `(s, S)` to consume decision-context forecasts without access
   to future actual realizations.
-- Upgrade the treatment worker and maintained schedule driver to contract
-  version 3 using `run.yaml` and decision-context providers.
-- Rename cost schedules as forecast schedules and reject actual-process or
-  actual-cost overrides in driver results.
-- Preserve pairing, random-stream, manifest, output-claim, retry, and strict
-  JSON behavior.
+- Rename simulator-facing cost context as cost forecasts and reject any API
+  path that attempts to pass actual-process or charged-cost overrides through a
+  decision-context provider.
 
 **Out of scope:**
 
-- Serialized remote providers, arbitrary plugins, production schedulers,
-  automatic retries, or actual scenario mutation inside the worker.
+- Worker-contract migration, receipt creation, serialized remote providers,
+  arbitrary plugins, production schedulers, automatic retries, or actual
+  scenario mutation.
 
 **Required reads:**
 
 - `inventory-lab/src/sim/policy_inputs.py`
+- `inventory-lab/src/sim/state.py`
 - `inventory-lab/src/sim/transition.py`
 - `inventory-lab/src/sim/rollout.py`
 - `inventory-lab/src/sim/costs.py`
 - `inventory-lab/src/policies/dynamic_ss.py`
+- `inventory-lab/src/envs/factory.py`
+- `inventory-lab/src/envs/vec_env.py`
+- `inventory-lab/src/envs/torchrl_env.py`
+- `inventory-lab/src/envs/observations.py`
+- `inventory-lab/src/training/policy_adapters.py`
+- `inventory-lab/src/evaluation/manifest.py`
+- `inventory-lab/examples/mlp/policy/bundle.py`
 - `inventory-lab/examples/ss/dynamic_policy_inputs_driver.py`
-- `agent/src/skills/experiment-workflow/SKILL.md`
-- `agent/src/skills/experiment-workflow/references/worker-contract.md`
-- `agent/src/skills/experiment-workflow/scripts/run_treatment.py`
-- `agent/tests/test_experiment_treatment_worker.py`
 
 **Expected write surfaces:**
 
-- `inventory-lab/src/sim/{decision_context,transition,rollout,costs,__init__}.py`
+- `inventory-lab/src/sim/{decision_context,state,transition,rollout,costs,__init__}.py`
 - `inventory-lab/src/sim/policy_inputs.py`
 - `inventory-lab/src/policies/dynamic_ss.py`
-- `inventory-lab/src/evaluation/{runner,monte_carlo}.py`
+- `inventory-lab/src/envs/{factory,vec_env,torchrl_env,observations}.py`
+- `inventory-lab/src/training/policy_adapters.py`
+- `inventory-lab/src/evaluation/{runner,monte_carlo,manifest}.py`
 - `inventory-lab/examples/ss/dynamic_policy_inputs_driver.py`
+- `inventory-lab/examples/mlp/policy/bundle.py`
 - `inventory-lab/tests/unit/test_decision_context.py`
-- `inventory-lab/tests/unit/test_dynamic_ss_policy.py`
-- `inventory-lab/tests/unit/test_transition.py`
-- `agent/src/skills/experiment-workflow/{SKILL.md,references/worker-contract.md,scripts/run_treatment.py}`
-- `agent/tests/test_experiment_treatment_worker.py`
-- `agent/tests/test_experiment_workflow_skill.py`
+- `inventory-lab/tests/unit/test_policy_inputs.py`
+- `inventory-lab/tests/unit/{test_buffers,test_costs,test_dynamic_ss_policy,test_env_factory,test_forecast_monte_carlo_api,test_kpi,test_observations,test_rollout_forecast,test_rollout_randomness,test_sim_state,test_torchrl_env,test_transition,test_vec_env}.py`
+- `inventory-lab/tests/property/{test_invariants,test_property}.py`
+- `inventory-lab/tests/regression/{test_agent_treatment_worker,test_evaluation,test_forecast_monte_carlo_pairing,test_installed_agent_orchestration}.py`
+- `inventory-lab/tests/performance/test_ts1_structure.py`
 - `plans/config-ownership-migration.md`
 
 **Implementation order:**
@@ -476,22 +800,22 @@ contract.
 1. Add decision-context models, provider protocol, validation, and configured
    default construction.
 2. Change transition cost input to actual `CostModule` parameters.
-3. Update rollout and dynamic policy call sites and remove old public names.
+3. Update state, rollout, environment, observation, training-adapter,
+   evaluation, policy-bundle, and dynamic-policy call sites and remove old
+   public names atomically.
 4. Add tests proving forecast changes can change actions while actual process
    samples and charged cost tensors remain fixed.
-5. Upgrade worker parsing, provenance, validation, and manifests to `RunSpec`
-   and contract version 3.
-6. Update the maintained driver, skill contract, and worker regression suite.
+5. Update every Inventory Lab source, example, and test consumer of the removed
+   public names; Phase 4 owns the assistant worker and skill consumers.
 
 **Validation commands:**
 
 ```bash
-uv run --directory inventory-lab python -m ruff check src/sim src/policies src/evaluation examples/ss tests/unit/test_decision_context.py tests/unit/test_dynamic_ss_policy.py tests/unit/test_transition.py
-uv run --directory inventory-lab python -m pytest tests/unit/test_decision_context.py tests/unit/test_dynamic_ss_policy.py tests/unit/test_transition.py tests/regression/test_evaluation.py -q -p no:cacheprovider
-uv run --directory agent python -m ruff check .
-uv run --directory agent python -m pytest -q -p no:cacheprovider
+uv run --directory inventory-lab python -m ruff check src tests examples/ss examples/mlp/policy
+uv run --directory inventory-lab python -m pytest tests/unit/test_decision_context.py tests/unit/test_buffers.py tests/unit/test_costs.py tests/unit/test_dynamic_ss_policy.py tests/unit/test_env_factory.py tests/unit/test_forecast_monte_carlo_api.py tests/unit/test_kpi.py tests/unit/test_observations.py tests/unit/test_rollout_forecast.py tests/unit/test_rollout_randomness.py tests/unit/test_sim_state.py tests/unit/test_transition.py tests/unit/test_vec_env.py tests/property/test_invariants.py tests/property/test_property.py tests/regression/test_evaluation.py tests/regression/test_forecast_monte_carlo_pairing.py -m "not gpu and not multi_gpu" -q -p no:cacheprovider
+uv run --directory inventory-lab --extra torchrl python -m pytest tests/unit/test_torchrl_env.py -m "not gpu and not multi_gpu" -q -p no:cacheprovider
 uv run --directory inventory-lab python scripts/run_mypy.py
-uv run --directory agent python -m mypy src
+! rg -n "PolicyInputs|PolicyInputProvider|policy_inputs|policy_input_provider" inventory-lab/src inventory-lab/tests inventory-lab/examples
 git diff --check
 ```
 
@@ -503,22 +827,21 @@ git diff --check
       and realizations unchanged under matched seeds.
 - [ ] Cost-forecast treatments may change dynamic-policy actions but cannot
       directly change charged cost tensors.
-- [ ] Worker contract version 3 accepts only a valid `RunSpec`, provider,
-      optional action-metric mask, and strict metadata.
-- [ ] Actual cost or actual stochastic-process overrides are rejected by the
-      worker contract.
-- [ ] Pairing, absent-output ownership, manifest provenance, and failure output
-      behavior remain covered.
+- [ ] The obsolete decision-context-name search returns no source, test, skill,
+      example, or command reference inside Inventory Lab after the atomic
+      cutover.
+- [ ] Every Phase 3 command passes on CPU without CUDA, `torchrun`, NCCL, or a
+      GPU-marked test.
 
 **Review focus:**
 
-- Information leakage, accidental reuse of forecast costs as truth, worker
-  write-boundary regressions, and matched-randomness drift.
+- Information leakage, accidental reuse of forecast costs as truth, hidden
+  actual-process override paths, and matched-randomness drift.
 
-## Phase 4 - Migrate shipped workflows and legacy projects
+## Phase 4 - Bind workers and immutable receipts
 
-**Goal:** Move supported examples to the new ownership model and provide one
-deterministic, non-overwriting conversion path for legacy experiment YAMLs.
+**Goal:** Execute only immutable claimed runs and produce a reconstructible,
+digest-complete receipt before successful assistant finalization.
 
 **Status:** pending
 
@@ -526,43 +849,194 @@ deterministic, non-overwriting conversion path for legacy experiment YAMLs.
 
 **Scope:**
 
-- Move maintained training, evaluation, tracking, and policy examples under
-  `inventory-lab/examples/configs/`; clearly label them templates rather than
-  simulator scenario truth.
-- Update the `(s, S)` and MLP command-line examples to load a scenario and take
-  run-owned values explicitly.
-- Add `agent/scripts/migrate_legacy_experiment.py` with exact
-  `--experiment`, `--destination`, and optional `--base-dir` arguments.
-- Convert each legacy experiment into `run.yaml`, a scenario reference or
-  workspace scenario copy, and `migration.json` containing source paths,
-  source SHA-256 values, the resolved legacy identity, the new scenario digest,
-  and known dropped inert fields.
-- Refuse unknown fields, ambiguous scenario matches, existing destinations,
-  missing references, and post-write reload or digest failures.
-- Golden-test all 14 committed legacy experiment YAMLs and the 20,000-episode
-  dynamic `(s, S)` demonstration.
+- Add strict `RunReceipt` schema version 1, executor-side exclusive atomic
+  creation, service-side registration, and the success-finalization gate.
+- Upgrade the trusted-local treatment worker and maintained schedule driver to
+  contract version 3. The worker accepts an experiment ID and claimed run ID,
+  loads only `runs/<run-id>/run-spec.json` through `ExperimentService`, and
+  rejects direct `run.yaml`, legacy experiment YAML, version-2 arguments, and
+  out-of-band treatment/provider parameters.
+- Construct the decision-context driver/provider only from the digest-bound
+  treatment specification. Rename cost schedules as forecast schedules and
+  reject actual-process or actual-cost overrides.
+- Verify the frozen approved-plan digest and every scenario, source, treatment,
+  driver, schedule, mask, policy-bundle, and checkpoint input before simulator
+  allocation. Verify every declared output before successful completion.
+- Implement the installed-distribution and editable/source provenance rules in
+  Global Constraints. Canonical dirty-diff identity hashes `git diff --binary
+  --no-ext-diff HEAD -- <approved-paths>` bytes plus sorted untracked approved
+  source-file path/content framing; it never hashes `.env`, credentials, agent
+  state, or paths outside the approved source surface.
+- Embed the canonical RunSpec data and ordered per-rank evidence in the receipt.
+  CPU execution emits exactly rank 0/world size 1 evidence. Pure CPU tests cover
+  deterministic synthetic multi-rank ordering, complete-rank requirements,
+  duplicate/missing rank rejection, rank-failure rejection, and rank-0-only
+  receipt ownership without initializing a process group.
+- Preserve pairing, named random streams, manifest provenance, absent-output
+  ownership, retry-as-new-run-ID behavior, strict JSON, and validate-only
+  no-write behavior.
 
 **Out of scope:**
 
-- Automatic conversion of arbitrary historical schemas, overwriting external
-  experiment projects, or claiming old and new digests are interchangeable.
+- GPU or distributed process launch, remote providers, arbitrary plugins,
+  production schedulers, automatic retries, actual scenario mutation, registry
+  deletion, and selected reference workflows.
+
+**Required reads:**
+
+- `agent/src/experiments/run_spec.py`
+- `agent/src/experiments/run_claim.py`
+- `agent/src/experiments/service.py`
+- `agent/src/experiments/middleware.py`
+- `agent/src/skills/experiment-workflow/SKILL.md`
+- `agent/src/skills/experiment-workflow/references/worker-contract.md`
+- `agent/src/skills/experiment-workflow/scripts/run_treatment.py`
+- `inventory-lab/src/evaluation/manifest.py`
+- `inventory-lab/src/evaluation/reporting.py`
+- `inventory-lab/examples/ss/dynamic_policy_inputs_driver.py`
+- `inventory-lab/tests/regression/test_agent_treatment_worker.py`
+- `agent/tests/test_experiment_treatment_worker.py`
+
+**Expected write surfaces:**
+
+- `agent/src/experiments/{run_receipt,models,service,middleware,__init__}.py`
+- `agent/src/skills/experiment-workflow/{SKILL.md,references/worker-contract.md,scripts/run_treatment.py}`
+- `agent/tests/test_run_receipt.py`
+- `agent/tests/test_experiment_treatment_worker.py`
+- `agent/tests/test_experiment_workflow_skill.py`
+- `agent/tests/test_experiment_service.py`
+- `agent/tests/test_experiment_middleware.py`
+- `inventory-lab/examples/ss/dynamic_policy_inputs_driver.py`
+- `inventory-lab/tests/regression/{test_agent_treatment_worker,test_installed_agent_orchestration}.py`
+- `docs/agent_experiment_process.md`
+- `plans/config-ownership-migration.md`
+
+**Implementation order:**
+
+1. Define the strict receipt, installed/editable software provenance, canonical
+   dirty-diff, per-rank evidence, artifact, and service-registration models.
+2. Add exclusive executor receipt creation and service registration/finalization
+   gates rooted at the immutable run claim.
+3. Upgrade the worker CLI and driver contract to claimed-run-only version 3 and
+   build decision context exclusively from the bound treatment specification.
+4. Verify all inputs before allocation and all outputs before receipt creation;
+   keep validate-only write-free and retry output roots absent.
+5. Add focused CPU tests for identity changes, plan-capture stability after plan
+   bookkeeping edits, installed/editable provenance, secret-path exclusion,
+   synthetic rank evidence, failed-rank behavior, path containment, symlinks,
+   atomicity, pairing, manifests, and worker compatibility rejection.
+6. Update the workflow skill and process documentation to the claimed-run and
+   receipt contract.
+
+**Validation commands:**
+
+```bash
+uv run --directory inventory-lab python -m ruff check examples/ss/dynamic_policy_inputs_driver.py tests/regression/test_agent_treatment_worker.py tests/regression/test_installed_agent_orchestration.py
+uv run --directory inventory-lab python -m pytest tests/regression/test_agent_treatment_worker.py tests/regression/test_installed_agent_orchestration.py -m "not gpu and not multi_gpu" -q -p no:cacheprovider
+uv run --directory agent python -m ruff check .
+uv run --directory agent python -m pytest -m "not gpu and not multi_gpu" -q -p no:cacheprovider
+uv run --directory agent python -m mypy src
+uv run --directory inventory-lab python scripts/run_mypy.py
+! rg -n "PolicyInputs|PolicyInputProvider|policy_inputs|policy_input_provider|worker_contract_version.:.2" agent/"src"/skills/experiment-workflow agent/"tests" inventory-lab/examples/ss inventory-lab/tests/regression/test_agent_treatment_worker.py
+git diff --check
+```
+
+**Acceptance checks:**
+
+- [ ] The worker accepts only an immutable claimed run snapshot and rejects a
+      mutable draft, legacy experiment YAML, legacy arguments, unbound provider,
+      or treatment data not represented in the snapshot digest.
+- [ ] Input mismatches fail before simulator allocation; output mismatches fail
+      before receipt creation and successful finalization.
+- [ ] The receipt embeds the canonical RunSpec, uses the plan digest captured at
+      claim time despite later plan bookkeeping, and binds every identity listed
+      in Global Constraints.
+- [ ] Installed-wheel and editable/source provenance are deterministic, reject
+      missing approved files and symlinks, and never inspect excluded secret or
+      external paths.
+- [ ] CPU single-rank execution emits one rank-evidence entry. Pure CPU tests
+      reject synthetic missing, duplicate, failed, or unordered rank evidence
+      and prove only synthetic rank 0 can own receipt/output writes.
+- [ ] Receipt creation is exclusive and atomic, cannot overwrite an existing
+      receipt, and cannot escape the claimed run directory.
+- [ ] `SUCCESS` requires a registered matching receipt and promoted KPI output;
+      pre-execution `FAIL` remains possible without a receipt.
+- [ ] Pairing, random streams, strict JSON, manifests, absent-output ownership,
+      retry-as-new-run-ID, and validate-only no-write behavior remain covered.
+- [ ] Every Phase 4 command passes on CPU without CUDA, `torchrun`, NCCL, or a
+      GPU-marked test.
+
+**Review focus:**
+
+- Run-claim bypasses, out-of-band treatment state, mutable-plan identity,
+  incomplete software provenance, secret traversal, receipt overwrite or path
+  escape, false rank consensus, non-rank-0 ownership, and pairing drift.
+
+## Phase 5 - Author selected reference workflows
+
+**Goal:** Express the selected baseline and TS1 lead-time cutover workflows on
+the new ownership model, including an unambiguous 20,000-episode dynamic
+`(s, S)` demo, without closing the reference-spec extension surface.
+
+**Status:** pending
+
+**Depends on:** Phase 4 - Bind workers and immutable receipts
+
+**Scope:**
+
+- Add agent-owned reference run specifications for baseline PPO training,
+  baseline dynamic `(s, S)` evaluation, TS1 lead-time dynamic `(s, S)`
+  evaluation, and the 20,000-episode TS1 demo.
+- Treat those four files as the cutover reference set, not a permanent maximum;
+  future scenario-specific reference specs use the same strict RunSpec parser,
+  scenario digest binding, package-data path, and tests without changing the
+  RunSpec schema.
+- Keep all four cutover references on CPU. Document only the schema fact that
+  changing agent-owned runtime values never changes scenario truth; do not add
+  a CUDA launch command or claim GPU qualification in this plan.
+- Split the mixed baseline source into separate train and evaluate specs. The
+  training spec selects the MLP and owns its action decoder; the dynamic
+  `(s, S)` policy appears only in the separate evaluation spec. The training
+  spec may run its own post-training evaluation, but cross-policy comparison is
+  orchestration across separate runs rather than a `compare_against` field.
+- Omit the TS1 training configuration entirely from the TS1 evaluation and demo
+  specs because evaluation mode cannot carry a training protocol.
+- Give all four references an explicit `kind: none` treatment. Move device,
+  environment count, horizon, `base_seed`, `episode_seeds`,
+  evaluation/training protocol, policy selection, tracking, and artifact
+  routing into the reference run specs. Retain only initial inventory and
+  supplier behavior from simulator files inside the scenario bundles.
+- Update the `(s, S)` and MLP command-line examples to consume scenarios and
+  explicit mode-owned protocols without reading a legacy experiment YAML.
+- Add focused source-to-target tests for the two selected dependency closures;
+  the tests must fail if an unselected experiment or TS2 asset is incorporated.
+- Fix the selected reference values as follows: baseline uses `base_seed: 42`, CPU,
+  `num_envs: 256`, horizon 90, and evaluation defaults of zero warm-up plus 90
+  measured steps; TS1 uses `base_seed: 42`, CPU, `num_envs: 16384`, horizon
+  1095, five explicit `episode_seeds: [0, 1, 2, 3, 4]`, 365 warm-up steps, and
+  730 measured steps. Baseline evaluation retains the selected source's same
+  explicit episode-seed list independently of `base_seed`.
+  The ordinary evaluation specs use 1,000 episodes; only the demo uses 20,000.
+
+**Out of scope:**
+
+- A migration CLI, legacy-schema parser, migration receipt, old-record upgrade,
+  TS2 workflow, unselected experiment manifest, or compatibility fixture.
 
 **Required reads:**
 
 - `inventory-lab/configs/experiments/baseline_experiment.yaml`
-- `inventory-lab/configs/experiments/multinode_smoke_experiment.yaml`
-- `inventory-lab/configs/experiments/ts1_experiment.yaml`
 - `inventory-lab/configs/experiments/ts1_lead_time_evaluation_base.yaml`
-- `inventory-lab/configs/experiments/ts1_multigpu_fast_experiment.yaml`
-- `inventory-lab/configs/experiments/ts1_multigpu_my_run1_r90_4x_klguard_experiment.yaml`
-- `inventory-lab/configs/experiments/ts1_multigpu_my_run1_repro_experiment.yaml`
-- `inventory-lab/configs/experiments/ts1_multigpu_scaleout_experiment.yaml`
-- `inventory-lab/configs/experiments/ts1_trainable_cpu_diagnostic_experiment.yaml`
-- `inventory-lab/configs/experiments/ts2_baseline_scaleout_experiment.yaml`
-- `inventory-lab/configs/experiments/ts2_experiment.yaml`
-- `inventory-lab/configs/experiments/ts2_multigpu_fast_experiment.yaml`
-- `inventory-lab/configs/experiments/ts2_multigpu_scaleout_experiment.yaml`
-- `inventory-lab/configs/experiments/ts2_smoke_experiment.yaml`
+- `inventory-lab/configs/runtime/compute.yaml`
+- `inventory-lab/configs/policies/ss_policy.yaml`
+- `inventory-lab/configs/policies/ss_policy_ts1.yaml`
+- `inventory-lab/configs/simulator/gpu_batched.yaml`
+- `inventory-lab/configs/simulator/ts1_lead_time_evaluation.yaml`
+- `inventory-lab/configs/training/ppo_small.yaml`
+- `inventory-lab/configs/training/ppo_small_ts1_multigpu_my_run1_repro.yaml`
+- `inventory-lab/configs/evaluation/monte_carlo.yaml`
+- `inventory-lab/configs/evaluation/monte_carlo_lead_time.yaml`
+- `inventory-lab/configs/tracking/mlflow.yaml`
 - `inventory-lab/examples/README.md`
 - `inventory-lab/examples/ss/README.md`
 - `inventory-lab/examples/ss/evaluate.py`
@@ -572,37 +1046,43 @@ deterministic, non-overwriting conversion path for legacy experiment YAMLs.
 
 **Expected write surfaces:**
 
-- `inventory-lab/examples/configs/**`
 - `inventory-lab/examples/{README.md,ss/README.md,ss/evaluate.py,mlp/train.py,mlp/evaluate.py}`
-- `inventory-lab/tests/unit/test_legacy_experiment_migration_fixtures.py`
 - `inventory-lab/tests/smoke/test_dynamic_ss_run_spec.py`
-- `agent/scripts/migrate_legacy_experiment.py`
-- `agent/tests/test_migrate_legacy_experiment.py`
+- `agent/src/reference_run_specs/**`
+- `agent/pyproject.toml`
+- `agent/tests/test_reference_run_specs.py`
 - `README.md`
 - `docs/config_schema.md`
+- `docs/agent_experiment_process.md`
 - `plans/config-ownership-migration.md`
 
 **Implementation order:**
 
-1. Add example-owned templates and update example loaders and commands.
-2. Implement strict legacy parsing and deterministic field mapping without
-   calling the legacy runtime loader.
-3. Implement absent-destination claiming, scenario matching or copying,
-   migration receipt generation, and final reload verification.
-4. Add positive golden conversions for all committed experiments.
-5. Add failure tests for unknown fields, collisions, ambiguity, missing files,
-   digest mismatches, and partial-write cleanup.
-6. Add the 20,000-episode dynamic `(s, S)` validation smoke and update user
-   documentation.
+1. Author the baseline PPO train spec and separate baseline dynamic `(s, S)`
+   evaluation spec against the `baseline` scenario digest; retain the active
+   PPO, explicit observation/normalization and action-decoder contract, and
+   post-training evaluation values while dropping the globally listed inert
+   fields.
+2. Author the TS1 lead-time evaluation spec against the `ts1` scenario digest,
+   excluding every training field.
+3. Author the 20,000-episode TS1 demo as a distinct run spec whose
+   `num_episodes` is 20,000 and whose `num_envs` remains the selected runtime
+   batch size.
+4. Move tracking and artifact destinations into each agent-owned spec, keep all
+   paths safe and relative to the experiment workspace, and package the four
+   reference specs as agent resources.
+5. Update Inventory Lab example CLIs and documentation to use scenario and
+   protocol APIs directly.
+6. Add exact selected-source parity, strict mode, digest, ownership, and demo
+   smoke tests.
 
 **Validation commands:**
 
 ```bash
-uv run --directory inventory-lab python -m ruff check examples tests/unit/test_legacy_experiment_migration_fixtures.py tests/smoke/test_dynamic_ss_run_spec.py
-uv run --directory inventory-lab python -m pytest tests/unit/test_legacy_experiment_migration_fixtures.py tests/smoke/test_dynamic_ss_run_spec.py -q -p no:cacheprovider
+uv run --directory inventory-lab python -m ruff check examples tests/smoke/test_dynamic_ss_run_spec.py
+uv run --directory inventory-lab python -m pytest tests/smoke/test_dynamic_ss_run_spec.py -m "not gpu and not multi_gpu" -q -p no:cacheprovider
 uv run --directory agent python -m ruff check .
-uv run --directory agent python -m pytest -q -p no:cacheprovider
-uv run --directory agent python scripts/migrate_legacy_experiment.py --help
+uv run --directory agent python -m pytest -m "not gpu and not multi_gpu" -q -p no:cacheprovider
 uv run --directory inventory-lab python examples/ss/evaluate.py --help
 uv run --directory inventory-lab --extra torchrl python examples/mlp/train.py --help
 uv run --directory inventory-lab --extra torchrl python examples/mlp/evaluate.py --help
@@ -611,59 +1091,90 @@ git diff --check
 
 **Acceptance checks:**
 
-- [ ] Training, evaluation, tracking, and policy templates are outside the
-      simulator scenario tree and are identified as examples.
-- [ ] All 14 committed legacy experiment files convert and reload with active
-      values preserved and inert values explicitly recorded as dropped.
-- [ ] The migration command never edits its source and never overwrites or
-      merges a destination.
-- [ ] Failed conversion leaves no apparently valid `run.yaml`.
+- [ ] At cutover exactly four reference specs exist: baseline PPO train,
+      baseline dynamic `(s, S)` evaluate, TS1 lead-time dynamic `(s, S)`
+      evaluate, and the TS1 20,000-episode demo.
+- [ ] A wheel built from `agent/` contains all four reference run specs and they
+      reload through the same strict `RunSpec` parser used for production.
+- [ ] Baseline training selects the MLP/action decoder; baseline dynamic
+      `(s, S)` evaluation is a separate run and has no training protocol.
+- [ ] Baseline MLP training owns explicit observation, normalization, model, and
+      action-decoder values; serialized-policy evaluation rejects any conflicting
+      copy outside the policy bundle.
+- [ ] Cross-policy comparison composes separate run identities in orchestration;
+      no reference spec carries the removed `compare_against` declaration.
+- [ ] TS1 evaluation and demo specs contain no training or neural action-decoder
+      fields.
+- [ ] The retained run values match only the two selected manifests and their
+      direct references; no TS2 or other experiment config is translated.
+- [ ] Policy, runtime, protocols, tracking, and artifact routes appear only in
+      agent-owned run specs, never in simulator scenarios.
+- [ ] Every reference has `treatment.kind: none`; `base_seed` and
+      `episode_seeds` remain distinct and match the selected sources.
 - [ ] The dynamic `(s, S)` example validates exactly 20,000 episodes without
       setting `num_envs` to 20,000.
 - [ ] User-facing commands no longer require a legacy experiment YAML.
+- [ ] No migration CLI, legacy-schema parser, or migration receipt is present.
+- [ ] Documentation defines how a future scenario may add optional reference
+      specs through the same parser, digest, packaging, and validation contract
+      without restoring legacy experiment YAML.
+- [ ] Documentation shows that scaling a future run changes only agent-owned
+      runtime values and launcher inputs; it does not fork scenario truth or add
+      rank-local fields to RunSpec.
+- [ ] Every Phase 5 command passes on CPU without CUDA, `torchrun`, NCCL, or a
+      GPU-marked test.
 
 **Review focus:**
 
-- Silent data loss, false provenance equivalence, source overwrite risk,
-  example/simulator ownership regression, and command documentation drift.
+- Accidental carryover of the TS1 training config, baseline policy ambiguity,
+  unselected-config leakage, example/simulator ownership regression, and
+  command documentation drift.
 
-## Phase 5 - Complete clean cutover
+## Phase 6 - Complete clean cutover
 
 **Goal:** Remove the legacy configuration surface and finish repository-wide
 documentation, packaging, and validation on the new contracts only.
 
 **Status:** pending
 
-**Depends on:** Phase 4 - Migrate shipped workflows and legacy projects
+**Depends on:** Phase 5 - Author selected reference workflows
 
 **Scope:**
 
 - Remove legacy config models, loaders, component assembly, device sentinel,
   execution flags, old policy-input names, and compatibility-only internal
   paths.
-- Remove the old `configs/costs`, `configs/demand`, `configs/evaluation`,
-  `configs/experiments`, `configs/lead_times`, `configs/networks`,
-  `configs/policies`, `configs/runtime`, `configs/simulator`,
-  `configs/tracking`, and `configs/training` trees after proving every retained
-  semantic input exists in `configs/scenarios` and every retained workflow
-  template exists under examples.
+- Remove the entire old `inventory-lab/configs` tree after proving every
+  retained selected semantic input exists under
+  `inventory-lab/src/scenarios` and every selected workflow exists under
+  `agent/src/reference_run_specs`, while the unpackaged TS2 test fixture remains
+  under `inventory-lab/tests/fixtures/scenarios/ts2`.
 - Update exports, package data, tests, skills, root documentation, architecture
-  documentation, and configuration documentation to expose only the new
-  boundary.
+  documentation, configuration documentation, and repository `AGENTS.md`
+  governance to expose only the new boundary and document the intentional
+  breaking change.
 - Add explicit rejection tests for legacy top-level YAML keys and removed inert
   fields.
+- Replace temporary source-parity fixtures with permanent assertions for the
+  reviewed baseline and TS1 graph identities and resolved semantic tensor
+  hashes before deleting the selected source files.
 - Confirm no runtime import or documentation command references a removed path
   or public API.
 
 **Out of scope:**
 
-- Legacy loader aliases, registry deletion, GPU performance tuning, policy
-  algorithm changes, simulator semantic changes, and external project writes.
+- Legacy loader aliases, record conversion, generic config migration, automatic
+  registry deletion, any GPU execution or qualification, policy algorithm
+  changes, simulator semantic changes, and external project writes.
+- Historical experiment-record deletion, mutation, or inferred-path upgrade.
 
 **Required reads:**
 
 - `inventory-lab/src/config/__init__.py`
 - `inventory-lab/src/__init__.py`
+- `AGENTS.md`
+- `inventory-lab/AGENTS.md`
+- `agent/AGENTS.md`
 - `agent/src/skills/experiment-workflow/SKILL.md`
 - `README.md`
 - `docs/config_schema.md`
@@ -680,20 +1191,28 @@ documentation, packaging, and validation on the new contracts only.
 - `agent/src/**`
 - `agent/tests/**`
 - `agent/pyproject.toml`
+- `AGENTS.md`
+- `inventory-lab/AGENTS.md`
+- `agent/AGENTS.md`
 - `README.md`
 - `docs/**`
 - `plans/config-ownership-migration.md`
 
 **Implementation order:**
 
-1. Inventory all legacy imports, paths, documentation references, and package
-   data entries.
-2. Remove legacy APIs and config trees only after their new owners are present.
-3. Tighten schemas and negative tests so removed and inert fields fail clearly.
-4. Update exports, packaging, skills, and documentation.
-5. Run focused tests, full CPU suites, static checks, CLI help checks, and
+1. Inventory all old imports, paths, documentation references, and package data
+   entries without expanding the selected translation scope.
+2. Remove old APIs and config trees only after the two cutover scenarios and
+   four cutover reference run specs are present and their catalog-driven
+   extension contracts are tested.
+3. Replace source-dependent parity tests with canonical graph/tensor identity
+   assertions, then remove every old configuration tree.
+4. Tighten schemas and negative tests so removed and inert fields fail clearly.
+5. Update exports, packaging, skills, `AGENTS.md` governance, and breaking-change
+   documentation.
+6. Run focused tests, full CPU suites, static checks, CLI help checks, and
    repository-wide searches for obsolete names.
-6. Hand off for fresh repository-wide independent review and repair before
+7. Hand off for fresh repository-wide independent review and repair before
    final validation.
 
 **Validation commands:**
@@ -703,32 +1222,57 @@ uv run ruff check inventory-lab/src inventory-lab/tests inventory-lab/examples a
 uv run --directory inventory-lab python scripts/run_mypy.py
 uv run --directory agent python -m mypy src
 uv run --directory inventory-lab python -m pytest -m "not gpu and not multi_gpu and not slow and not live" -q -p no:cacheprovider
-uv run --directory agent python -m pytest -q -p no:cacheprovider
+uv run --directory agent python -m pytest -m "not gpu and not multi_gpu" -q -p no:cacheprovider
 uv run --directory inventory-lab python examples/ss/evaluate.py --help
 uv run --directory inventory-lab --extra torchrl python examples/mlp/train.py --help
 uv run --directory inventory-lab --extra torchrl python examples/mlp/evaluate.py --help
-rg -n "ExperimentConfig|load_experiment|ExperimentComponents|load_experiment_components|PolicyInputs|PolicyInputProvider" inventory-lab agent README.md docs
+uv lock --check
+! rg -n "ExperimentConfig|load_experiment|ExperimentComponents|load_experiment_components|PolicyInputs|PolicyInputProvider|configs[/]experiments|--experiment[ =]" AGENTS.md inventory-lab/AGENTS.md agent/AGENTS.md inventory-lab/src inventory-lab/examples agent/"src" README.md docs
+! rg -n "ts2|multinode_smoke|multigpu|scaleout" inventory-lab/src/scenarios agent/"src"/reference_run_specs
 git diff --check
 ```
 
 **Acceptance checks:**
 
-- [ ] The obsolete-name search returns no runtime, test, skill, or command
-      reference; historical migration documentation may name removed APIs only
-      in an explicitly marked legacy section.
-- [ ] Legacy config paths and public API imports fail with actionable migration
-      guidance rather than fallback behavior.
-- [ ] Only simulator scenario truth remains under `inventory-lab/configs`.
-- [ ] Real run specs are agent-owned and example orchestration templates are
-      clearly separated from scenarios.
+- [ ] The obsolete-name search returns no source, skill, example, documentation,
+      governance, or command reference.
+- [ ] Old config paths and public API exports are absent; strict new schemas
+      reject old top-level keys without aliases, translation, or fallback.
+- [ ] The old `inventory-lab/configs` tree is absent; the only packaged
+      simulator scenarios in the cutover catalog are `baseline` and `ts1`, with
+      no TS2 or unselected workflow copied forward. The TS2 fixture remains
+      unpackaged and its CPU structural tests pass through the generic loader.
+- [ ] Permanent tests pin the reviewed baseline and TS1 graph identities and
+      resolved semantic tensor hashes without importing an old loader or source
+      configuration tree.
+- [ ] Reference and production run specs are agent-owned and contain all
+      orchestration configuration.
+- [ ] At cutover no retired TS2, multi-node, multi-GPU, scale-out, smoke, or
+      diagnostic asset is packaged as a scenario or reference RunSpec.
+- [ ] Removing retired multi-GPU configuration assets does not remove the
+      catalog-agnostic `world_size`, launcher-resolution, distributed sharding,
+      or rank-0 ownership APIs and tests.
+- [ ] Historical experiment-registry records remain inspectable byte-for-byte,
+      are not rewritten during startup, and change only through explicit
+      caller-supplied workspace attachment; trusted execution still requires a
+      claimed v1 RunSpec snapshot.
+- [ ] User-facing documentation identifies the retained scenarios, removed
+      APIs, absence of migration tooling, new installed-consumer entry points,
+      deliberate compatibility break, future catalog/workspace scenario
+      extension procedure, CPU-only validation boundary, and the fact that GPU
+      qualification requires a separate future plan.
 - [ ] Full CPU tests, Ruff, Mypy, CLI checks, and package-data checks pass.
+- [ ] No baseline, phase, final, or review command invokes `nvidia-smi`,
+      `torchrun`, CUDA, NCCL, or tests marked `gpu` or `multi_gpu`.
 - [ ] Fresh repository-wide review reports no correctness findings.
 
 **Review focus:**
 
-- Missed legacy consumers, accidental semantic deletion, package-data drift,
-  cross-project ownership violations, and any fallback that weakens the clean
-  break.
+- Missed legacy consumers, stale governance, accidental retained-scenario
+  semantic deletion, retired-asset leakage, package-data drift, cross-project
+  ownership violations, a closed-world built-in ID implementation, accidental
+  removal of generic distributed capability, and any config fallback that
+  weakens the clean break.
 
 ## Final Validation Commands
 
@@ -740,12 +1284,13 @@ uv run ruff check inventory-lab/src inventory-lab/tests inventory-lab/examples a
 uv run --directory inventory-lab python scripts/run_mypy.py
 uv run --directory agent python -m mypy src
 uv run --directory inventory-lab python -m pytest -m "not gpu and not multi_gpu and not slow and not live" -q -p no:cacheprovider
-uv run --directory agent python -m pytest -q -p no:cacheprovider
+uv run --directory agent python -m pytest -m "not gpu and not multi_gpu" -q -p no:cacheprovider
 uv run --directory inventory-lab python examples/ss/evaluate.py --help
 uv run --directory inventory-lab --extra torchrl python examples/mlp/train.py --help
 uv run --directory inventory-lab --extra torchrl python examples/mlp/evaluate.py --help
-uv run --directory agent python scripts/migrate_legacy_experiment.py --help
-rg -n "ExperimentConfig|load_experiment|ExperimentComponents|load_experiment_components|PolicyInputs|PolicyInputProvider" inventory-lab agent README.md docs
+uv lock --check
+! rg -n "ExperimentConfig|load_experiment|ExperimentComponents|load_experiment_components|PolicyInputs|PolicyInputProvider|configs[/]experiments|--experiment[ =]" AGENTS.md inventory-lab/AGENTS.md agent/AGENTS.md inventory-lab/src inventory-lab/examples agent/"src" README.md docs
+! rg -n "ts2|multinode_smoke|multigpu|scaleout" inventory-lab/src/scenarios agent/"src"/reference_run_specs
 .venv/bin/python /Users/jcoupe/.agents/skills/implement-plan/scripts/lint_plan.py plans/config-ownership-migration.md --repository-root .
 git diff --check
 ```
