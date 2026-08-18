@@ -97,7 +97,7 @@
       "write_surface_exceptions": []
     },
     {
-      "checkpoint_commit": null,
+      "checkpoint_commit": "9c906544e5051fa0bd0a0c11236241344422fb89",
       "heading": "Phase 1 - Decouple runtime and run protocols",
       "implementation": {
         "completion": "COMPLETE",
