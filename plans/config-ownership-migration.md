@@ -12,11 +12,11 @@ loader, converter, alias, or compatibility path.
 
 ## Execution State
 
-**Current Phase:** Phase 1 - Decouple runtime and run protocols
+**Current Phase:** Phase 2 - Add agent-owned run specifications
 
 **Status:** pending
 
-**Next Phase:** Phase 2 - Add agent-owned run specifications
+**Next Phase:** Phase 3 - Separate decision context from transition truth
 
 **Final Review:** pending
 
@@ -482,7 +482,7 @@ runtime and mode-owned protocols without requiring `ExperimentConfig` or PPO
 configuration for evaluation, so both managed and standalone callers can use
 the same Inventory Lab Python APIs.
 
-**Status:** pending
+**Status:** complete
 
 **Depends on:** Phase 0 - Establish scenario bundle contract
 

@@ -9,7 +9,7 @@ from __future__ import annotations
 
 from typing import Any, Literal
 
-from pydantic import BaseModel, ConfigDict, field_validator
+from pydantic import BaseModel, ConfigDict, Field, PositiveInt, field_validator, model_validator
 
 SUPPORTED_METRICS = frozenset(
     {
@@ -115,4 +115,74 @@ class EvaluationConfig(BaseModel):
         return v
 
 
-__all__ = ["AggregationConfig", "EvaluationConfig", "StressTestConfig"]
+class EvaluationProtocol(BaseModel):
+    """Caller-owned Monte Carlo protocol independent of training configuration."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    num_episodes: PositiveInt
+    episode_seeds: list[int] = Field(min_length=1)
+    warmup_steps: int = 0
+    measurement_steps: PositiveInt | None = None
+    metrics: list[str] = Field(min_length=1)
+    aggregation: AggregationConfig = Field(default_factory=AggregationConfig)
+
+    @field_validator("episode_seeds")
+    @classmethod
+    def episode_seeds_are_unique(cls, value: list[int]) -> list[int]:
+        if len(value) != len(set(value)):
+            raise ValueError("episode_seeds must not contain duplicates")
+        return value
+
+    @field_validator("warmup_steps")
+    @classmethod
+    def warmup_is_nonnegative(cls, value: int) -> int:
+        if value < 0:
+            raise ValueError("warmup_steps must be non-negative")
+        return value
+
+    @field_validator("metrics")
+    @classmethod
+    def protocol_metrics_supported(cls, value: list[str]) -> list[str]:
+        unknown = sorted(set(value) - SUPPORTED_METRICS)
+        if unknown:
+            raise ValueError(
+                f"Unknown metric(s): {unknown}. Supported: {sorted(SUPPORTED_METRICS)}"
+            )
+        if len(value) != len(set(value)):
+            raise ValueError("metrics must not contain duplicates")
+        return value
+
+    @model_validator(mode="after")
+    def assignments_can_cover_every_rank(self) -> EvaluationProtocol:
+        if len(self.episode_seeds) != self.num_episodes:
+            raise ValueError(
+                "episode_seeds must contain exactly one seed per evaluation episode"
+            )
+        return self
+
+    def validate_for_execution(self, *, horizon: int, world_size: int) -> None:
+        """Validate window and sharding constraints known at execution time."""
+        if horizon <= 0:
+            raise ValueError("horizon must be positive")
+        if world_size <= 0:
+            raise ValueError("world_size must be positive")
+        if self.warmup_steps >= horizon:
+            raise ValueError("warmup_steps must be less than horizon")
+        measured = self.measurement_steps or (horizon - self.warmup_steps)
+        if self.warmup_steps + measured != horizon:
+            raise ValueError(
+                "warmup_steps + measurement_steps must equal horizon"
+            )
+        if self.num_episodes < world_size:
+            raise ValueError(
+                "num_episodes must be at least world_size so every rank receives an episode"
+            )
+
+
+__all__ = [
+    "AggregationConfig",
+    "EvaluationConfig",
+    "EvaluationProtocol",
+    "StressTestConfig",
+]

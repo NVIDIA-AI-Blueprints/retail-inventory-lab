@@ -18,21 +18,33 @@ import pytest
 import torch
 
 from inventory_lab.config.demand import DemandConfig
-from inventory_lab.config.evaluation import AggregationConfig, EvaluationConfig
+from inventory_lab.config.evaluation import (
+    AggregationConfig,
+    EvaluationConfig,
+    EvaluationProtocol,
+)
 from inventory_lab.config.experiment import ExperimentConfig, load_experiment
+from inventory_lab.config.runtime import RuntimeConfig, resolve_launcher_runtime
+from inventory_lab.config.scenario import load_scenario_components
 from inventory_lab.config.simulator import SimulatorConfig
+from inventory_lab.distributed import DistInfo
 from inventory_lab.envs import load_experiment_components
+from inventory_lab.evaluation.manifest import build_scenario_manifest
 from inventory_lab.evaluation.monte_carlo import (
+    EpisodeSpec,
     MonteCarloResult,
     _aggregate_summary,
     _build_episode_plan,
     _kpi_dict_to_flat_record,
     _merge_distributed_record_payloads,
     _shard_episode_plan,
+    _singleton_episode_plan,
     run_monte_carlo_evaluation,
+    run_scenario_evaluation,
 )
 from inventory_lab.evaluation.reporting import print_summary_table, save_results
 from inventory_lab.evaluation.runner import PolicyEvaluationConfig, run_policy_evaluation
+from inventory_lab.sim.randomness import derive_named_stream_seed
 
 CONFIGS_DIR = Path(__file__).resolve().parents[2] / "configs"
 
@@ -89,6 +101,138 @@ def _run_ss_monte_carlo(config: ExperimentConfig, **kwargs):
         device=components.device,
         **kwargs,
     )
+
+
+def test_direct_scenario_evaluation_has_no_training_or_agent_dependency(
+    tmp_path: Path,
+) -> None:
+    from inventory_lab.config.policy import DynamicSSPolicyConfig
+    from inventory_lab.policies import build_policy
+
+    components = load_scenario_components("baseline", device="cpu")
+    runtime = RuntimeConfig(device="cpu", num_envs=2)
+    protocol = EvaluationProtocol(
+        num_episodes=3,
+        episode_seeds=[101, 202, 303],
+        metrics=["total_cost", "fill_rate"],
+    )
+    policy = build_policy(
+        DynamicSSPolicyConfig(kind="dynamic_ss_policy"), components.graph
+    )
+
+    result = run_scenario_evaluation(
+        scenario_components=components,
+        policy=policy,
+        runtime=runtime,
+        evaluation_protocol=protocol,
+        horizon=3,
+        retain_rollout_results=False,
+    )
+
+    assert result.config is None
+    assert len(result.episode_records) == 3
+    assert result.metadata["global_num_envs"] == 2
+    assert result.metadata["num_episodes"] == 3
+    assert result.metadata["num_envs_per_rollout"] == 1
+    assert result.metadata["rollout_batch_sizes"] == [1, 1, 1]
+    assert [int(record["master_seed"]) for record in result.episode_records] == [
+        101,
+        202,
+        303,
+    ]
+    manifest = build_scenario_manifest(
+        scenario=components.scenario,
+        runtime=runtime,
+        evaluation_protocol=protocol,
+        base_seed=7,
+        horizon=3,
+    )
+    output = save_results(result, output_dir=tmp_path, manifest=manifest)
+    assert output is not None
+    assert (output / "summary.json").is_file()
+    assert (output / "manifest.json").is_file()
+
+
+def test_scenario_evaluation_rejects_incoherent_dist_info_before_rollout() -> None:
+    components = load_scenario_components("baseline", device="cpu")
+    runtime = RuntimeConfig(device="cpu", num_envs=1)
+    resolved = resolve_launcher_runtime(runtime, launcher_environment={})
+    protocol = EvaluationProtocol(
+        num_episodes=1,
+        episode_seeds=[101],
+        metrics=["total_cost"],
+    )
+
+    with pytest.raises(ValueError, match="dist_info does not match"):
+        run_scenario_evaluation(
+            scenario_components=components,
+            policy=lambda _state: None,
+            runtime=runtime,
+            resolved_runtime=resolved,
+            evaluation_protocol=protocol,
+            horizon=1,
+            dist_info=DistInfo(rank=1),
+        )
+
+
+def test_scenario_evaluation_rejects_partial_zero_warmup_before_rollout(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from inventory_lab.evaluation import monte_carlo
+
+    components = load_scenario_components("baseline", device="cpu")
+    runtime = RuntimeConfig(device="cpu", num_envs=1)
+    protocol = EvaluationProtocol(
+        num_episodes=1,
+        episode_seeds=[101],
+        warmup_steps=0,
+        measurement_steps=1,
+        metrics=["total_cost"],
+    )
+    monkeypatch.setattr(
+        monte_carlo,
+        "run_rollout",
+        lambda **_kwargs: pytest.fail("run_rollout must not be reached"),
+    )
+
+    with pytest.raises(ValueError, match="must equal horizon"):
+        run_scenario_evaluation(
+            scenario_components=components,
+            policy=lambda _state: None,
+            runtime=runtime,
+            evaluation_protocol=protocol,
+            horizon=2,
+        )
+
+
+def test_scenario_evaluation_rejects_undersized_nonzero_window_before_rollout(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from inventory_lab.evaluation import monte_carlo
+
+    components = load_scenario_components("baseline", device="cpu")
+    runtime = RuntimeConfig(device="cpu", num_envs=1)
+    protocol = EvaluationProtocol(
+        num_episodes=1,
+        episode_seeds=[101],
+        warmup_steps=2,
+        measurement_steps=3,
+        metrics=["total_cost"],
+    )
+    monkeypatch.setattr(
+        monte_carlo,
+        "run_rollout",
+        lambda **_kwargs: pytest.fail("run_rollout must not be reached"),
+    )
+
+    with pytest.raises(ValueError, match="must equal horizon"):
+        run_scenario_evaluation(
+            scenario_components=components,
+            policy=lambda _state: None,
+            runtime=runtime,
+            evaluation_protocol=protocol,
+            horizon=10,
+        )
 
 
 # ---------------------------------------------------------------------------
@@ -212,6 +356,42 @@ class TestDistributedEpisodePlanning:
         assert [int(r["episode_id"]) for r in episodes] == [0, 1, 2]
         assert [int(r["episode_id"]) for r in node_sku] == [0, 1, 2, 3]
         assert wall == 2.5
+
+    def test_explicit_episode_plan_uses_one_seed_per_rollout(self) -> None:
+        plan = [
+            EpisodeSpec(episode_id=index, master_seed=seed, rollout_seed=seed)
+            for index, seed in enumerate([10, 20, 30, 40, 50])
+        ]
+
+        batches = _singleton_episode_plan(plan)
+
+        assert [len(specs) for _, specs in batches] == [1, 1, 1, 1, 1]
+        assert [
+            spec.rollout_seed for _, specs in batches for spec in specs
+        ] == [10, 20, 30, 40, 50]
+
+    @pytest.mark.parametrize("world_size", [1, 2, 3])
+    def test_explicit_seed_assignment_is_exact_across_world_sizes(
+        self, world_size: int
+    ) -> None:
+        seeds = [10, 20, 30, 40, 50, 60]
+        plan = [
+            EpisodeSpec(episode_id=index, master_seed=seed, rollout_seed=seed)
+            for index, seed in enumerate(seeds)
+        ]
+
+        assigned = [
+            spec
+            for rank in range(world_size)
+            for _, batch in _singleton_episode_plan(
+                _shard_episode_plan(plan, rank=rank, world_size=world_size)
+            )
+            for spec in batch
+        ]
+
+        assert sorted(spec.episode_id for spec in assigned) == list(range(len(seeds)))
+        assert sorted(spec.master_seed for spec in assigned) == seeds
+        assert all(spec.master_seed == spec.rollout_seed for spec in assigned)
 
 
 # ---------------------------------------------------------------------------
@@ -433,6 +613,82 @@ class TestSeedProvenance:
             assert rec["rollout_seed"] == float(spec.rollout_seed)
             assert isinstance(rec["demand_seed"], int)
             assert isinstance(rec["actual_lead_time_seed"], int)
+
+    def test_explicit_seed_trajectory_and_streams_are_batch_and_shard_invariant(self):
+        from inventory_lab.config.policy import DynamicSSPolicyConfig
+        from inventory_lab.policies import build_policy
+
+        components = load_scenario_components("baseline", device="cpu")
+        policy = build_policy(
+            DynamicSSPolicyConfig(kind="dynamic_ss_policy"), components.graph
+        )
+        seeds = [101, 202, 303, 404, 505, 606]
+        plan = [
+            EpisodeSpec(episode_id=index, master_seed=seed, rollout_seed=seed)
+            for index, seed in enumerate(seeds)
+        ]
+
+        def evaluate_shards(world_size: int, num_envs: int):
+            by_seed = {}
+            for rank in range(world_size):
+                shard = _shard_episode_plan(plan, rank=rank, world_size=world_size)
+                shard_seeds = [spec.rollout_seed for spec in shard]
+                protocol = EvaluationProtocol(
+                    num_episodes=len(shard_seeds),
+                    episode_seeds=shard_seeds,
+                    metrics=["total_cost", "fill_rate"],
+                )
+                result = run_scenario_evaluation(
+                    scenario_components=components,
+                    policy=policy,
+                    runtime=RuntimeConfig(device="cpu", num_envs=num_envs),
+                    evaluation_protocol=protocol,
+                    horizon=4,
+                    store_trajectories=True,
+                    include_node_sku_records=False,
+                )
+                assert result.metadata["rollout_batch_sizes"] == [1] * len(shard)
+                for record, rollout_result in zip(
+                    result.episode_records, result.rollout_results, strict=True
+                ):
+                    rollout_seed = int(record["rollout_seed"])
+                    assert record["rollout_batch_size"] == 1
+                    assert record["batch_row"] == 0
+                    assert record["batch_cycle"] == 0
+                    assert record["demand_seed"] == derive_named_stream_seed(
+                        rollout_seed, "demand"
+                    )
+                    assert record["actual_lead_time_seed"] == derive_named_stream_seed(
+                        rollout_seed, "actual_lead_time"
+                    )
+                    assert rollout_result.trajectories is not None
+                    by_seed[rollout_seed] = (record, rollout_result.trajectories)
+            return by_seed
+
+        expected = evaluate_shards(world_size=1, num_envs=1)
+        for world_size in (1, 2, 3):
+            actual = evaluate_shards(world_size=world_size, num_envs=4)
+            assert actual.keys() == expected.keys()
+            for seed in seeds:
+                expected_record, expected_trajectory = expected[seed]
+                actual_record, actual_trajectory = actual[seed]
+                assert actual_record["total_cost"] == pytest.approx(
+                    expected_record["total_cost"]
+                )
+                assert actual_record["fill_rate"] == pytest.approx(
+                    expected_record["fill_rate"]
+                )
+                assert actual_record["demand_seed"] == expected_record["demand_seed"]
+                assert (
+                    actual_record["actual_lead_time_seed"]
+                    == expected_record["actual_lead_time_seed"]
+                )
+                assert actual_trajectory.keys() == expected_trajectory.keys()
+                for name, expected_tensor in expected_trajectory.items():
+                    assert torch.equal(actual_trajectory[name], expected_tensor), (
+                        f"trajectory {name} drifted for rollout seed {seed} "
+                        f"at world_size={world_size}"
+                    )
 
     def test_shared_gen_only_first_seed_drives_randomness(self):
         """Changing seeds after index 0 has no effect on shared-gen rollouts."""

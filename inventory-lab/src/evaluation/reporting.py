@@ -48,7 +48,7 @@ def save_results(
         :class:`~inventory_lab.tracking.tracker.CompositeTracker` so a
         broken MLflow backend cannot affect local-disk persistence.
     """
-    if output_dir is None:
+    if output_dir is None and result.config is not None:
         output_dir = result.config.evaluation.output_dir
     if output_dir is None:
         _log.info("No output_dir specified; skipping result serialization.")
@@ -57,7 +57,7 @@ def save_results(
     import pandas as pd
 
     output_dir = Path(output_dir)
-    exp_name = result.config.metadata.name
+    exp_name = _result_name(result)
     timestamp = datetime.now(UTC).strftime("%Y%m%d_%H%M%S")
     run_dir = output_dir / exp_name / timestamp
     run_dir.mkdir(parents=True, exist_ok=True)
@@ -192,7 +192,7 @@ def print_summary_table(result: Any) -> None:
     console = Console()
 
     # --- Header ---
-    exp_name = result.config.metadata.name
+    exp_name = _result_name(result)
     n_eps = len(result.episode_records)
     n_seeds = result.metadata.get("num_seeds", 0)
     wall_s = result.wall_clock_seconds
@@ -280,6 +280,13 @@ def _fmt(value: float | None) -> str:
     if abs(value) >= 1:
         return f"{value:.3f}"
     return f"{value:.4f}"
+
+
+def _result_name(result: Any) -> str:
+    if result.config is not None:
+        return str(result.config.metadata.name)
+    reference = result.metadata.get("scenario_reference", {})
+    return str(reference.get("id") or Path(reference.get("path", "scenario")).name)
 
 
 __all__ = [

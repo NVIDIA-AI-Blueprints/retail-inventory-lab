@@ -291,6 +291,11 @@ class TrainerCheckpointSaver:
                 )
             return
 
+        # Every rank participates in the finite-state collective above, but
+        # only the authoritative rank may mutate checkpoint or bundle paths.
+        if self.dist_info.rank != 0:
+            return
+
         self.checkpoint_path.parent.mkdir(parents=True, exist_ok=True)
         update_checkpoint_path = self._update_checkpoint_path(self.update)
         torch.save(state, self.checkpoint_path)

@@ -4,6 +4,8 @@ from inventory_lab.envs.actions import NonNegativityMethod, decode_actions
 from inventory_lab.envs.factory import (
     ExperimentComponents,
     load_experiment_components,
+    make_scenario_torchrl_env,
+    make_scenario_vec_env,
     make_torchrl_env,
     make_training_observation_config,
     make_vec_env,
@@ -22,6 +24,8 @@ __all__ = [
     "compute_obs_dim",
     "decode_actions",
     "load_experiment_components",
+    "make_scenario_torchrl_env",
+    "make_scenario_vec_env",
     "make_torchrl_env",
     "make_training_observation_config",
     "make_vec_env",

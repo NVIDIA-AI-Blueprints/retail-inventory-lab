@@ -23,7 +23,14 @@ from typing import Any
 import torch
 from torch import Tensor
 
+from inventory_lab.config.evaluation import EvaluationConfig, EvaluationProtocol
 from inventory_lab.config.experiment import ExperimentConfig
+from inventory_lab.config.runtime import (
+    ResolvedRuntime,
+    RuntimeConfig,
+    resolve_launcher_runtime,
+)
+from inventory_lab.config.scenario import ScenarioComponents
 from inventory_lab.distributed import DistInfo, all_gather_object
 from inventory_lab.envs import load_experiment_components
 from inventory_lab.graph.types import CompiledGraph
@@ -74,7 +81,7 @@ class MonteCarloResult:
     node_sku_records: list[dict[str, Any]]
     rollout_results: list[RolloutResult]
     wall_clock_seconds: float
-    config: ExperimentConfig
+    config: ExperimentConfig | None
     metadata: dict[str, Any] = field(default_factory=dict)
 
 
@@ -92,8 +99,41 @@ class EpisodeSpec:
 # ---------------------------------------------------------------------------
 
 
+def run_scenario_evaluation(
+    *,
+    scenario_components: ScenarioComponents,
+    policy: Any,
+    runtime: RuntimeConfig,
+    resolved_runtime: ResolvedRuntime | None = None,
+    evaluation_protocol: EvaluationProtocol,
+    horizon: int,
+    dist_info: DistInfo | None = None,
+    store_trajectories: bool = False,
+    retain_rollout_results: bool = True,
+    include_node_sku_records: bool = True,
+    policy_input_provider: PolicyInputProvider | None = None,
+    action_metric_mask: Tensor | None = None,
+) -> MonteCarloResult:
+    """Evaluate directly from public Inventory Lab models, without a RunSpec."""
+    return run_monte_carlo_evaluation(
+        None,
+        policy,
+        store_trajectories=store_trajectories,
+        dist_info=dist_info,
+        retain_rollout_results=retain_rollout_results,
+        include_node_sku_records=include_node_sku_records,
+        policy_input_provider=policy_input_provider,
+        action_metric_mask=action_metric_mask,
+        scenario_components=scenario_components,
+        evaluation_protocol=evaluation_protocol,
+        runtime=runtime,
+        resolved_runtime=resolved_runtime,
+        horizon=horizon,
+    )
+
+
 def run_monte_carlo_evaluation(
-    experiment_config: ExperimentConfig,
+    experiment_config: ExperimentConfig | None,
     policy: Any,
     store_trajectories: bool = False,
     graph: CompiledGraph | None = None,
@@ -105,6 +145,11 @@ def run_monte_carlo_evaluation(
     policy_input_provider: PolicyInputProvider | None = None,
     *,
     action_metric_mask: Tensor | None = None,
+    scenario_components: ScenarioComponents | None = None,
+    evaluation_protocol: EvaluationProtocol | None = None,
+    runtime: RuntimeConfig | None = None,
+    resolved_runtime: ResolvedRuntime | None = None,
+    horizon: int | None = None,
 ) -> MonteCarloResult:
     """Run Monte Carlo evaluation across multiple seeds.
 
@@ -159,7 +204,61 @@ def run_monte_carlo_evaluation(
     wall_start = time.perf_counter()
 
     resolved_device = device
-    if graph is not None:
+    scenario_metadata_source: Any
+    eval_cfg: EvaluationConfig | EvaluationProtocol
+    if scenario_components is not None:
+        if experiment_config is not None:
+            raise ValueError(
+                "scenario_components and experiment_config are mutually exclusive"
+            )
+        if evaluation_protocol is None or runtime is None or horizon is None:
+            raise ValueError(
+                "scenario evaluation requires evaluation_protocol, runtime, and horizon"
+            )
+        if graph is not None or num_envs_override is not None:
+            raise ValueError(
+                "scenario evaluation derives graph and local environment batch from public models"
+            )
+        resolved = resolved_runtime or resolve_launcher_runtime(runtime)
+        if resolved.runtime != runtime:
+            raise ValueError("resolved_runtime does not belong to runtime")
+        evaluation_protocol.validate_for_execution(
+            horizon=horizon, world_size=runtime.world_size
+        )
+        if str(scenario_components.device) != resolved.device:
+            raise ValueError(
+                "scenario_components device does not match resolved runtime device"
+            )
+        graph = scenario_components.graph
+        resolved_device = scenario_components.device
+        cost_module = scenario_components.cost_module
+        demand_sampler = scenario_components.demand_sampler
+        lead_time_module = scenario_components.lead_time_module
+        initial_inv_fn = scenario_components.initial_inventory_fn
+        eval_cfg = evaluation_protocol
+        episode_horizon = horizon
+        global_num_envs = runtime.num_envs
+        local_num_envs = resolved.local_num_envs
+        scenario_metadata_source = scenario_components.scenario
+        scenario_result_metadata = {
+            "scenario_reference": scenario_components.scenario.reference.model_dump(
+                mode="json", exclude_none=True
+            ),
+            "scenario_digest": scenario_components.scenario.digest,
+            "evaluation_protocol": evaluation_protocol.model_dump(mode="json"),
+        }
+        if runtime.world_size > 1 and dist_info is None:
+            raise ValueError("distributed scenario evaluation requires resolved dist_info")
+        if dist_info is not None and (
+            dist_info.world_size != resolved.world_size
+            or dist_info.rank != resolved.rank
+            or dist_info.local_rank != resolved.local_rank
+            or dist_info.is_distributed != resolved.is_distributed
+        ):
+            raise ValueError("dist_info does not match resolved_runtime")
+    elif graph is not None:
+        if experiment_config is None:
+            raise ValueError("experiment_config is required with a legacy graph")
         # Use the pre-compiled graph (capacity constraints already applied).
         if resolved_device is None:
             resolved_device = str(graph.device)
@@ -171,7 +270,17 @@ def run_monte_carlo_evaluation(
             graph,
             resolved_device,
         )
+        eval_cfg = experiment_config.evaluation
+        episode_horizon = experiment_config.simulator.episode_horizon
+        global_num_envs = experiment_config.simulator.num_envs
+        local_num_envs = num_envs_override or global_num_envs
+        scenario_metadata_source = experiment_config
+        scenario_result_metadata = {}
     else:
+        if experiment_config is None:
+            raise ValueError(
+                "provide experiment_config or explicit scenario_components"
+            )
         components = load_experiment_components(experiment_config, device=device)
         experiment_config = components.experiment
         graph = components.graph
@@ -180,6 +289,12 @@ def run_monte_carlo_evaluation(
         demand_sampler = components.demand_sampler
         lead_time_module = components.lead_time_module
         initial_inv_fn = components.initial_inventory_fn
+        eval_cfg = experiment_config.evaluation
+        episode_horizon = experiment_config.simulator.episode_horizon
+        global_num_envs = experiment_config.simulator.num_envs
+        local_num_envs = num_envs_override or global_num_envs
+        scenario_metadata_source = experiment_config
+        scenario_result_metadata = {}
     assert graph is not None
     assert resolved_device is not None
 
@@ -202,17 +317,14 @@ def run_monte_carlo_evaluation(
         action_metric_indices = action_metric_mask.nonzero(as_tuple=False).flatten().cpu().tolist()
     action_metric_count = len(action_metric_indices)
 
-    eval_cfg = experiment_config.evaluation
-    sim_cfg = experiment_config.simulator
     resolved_warmup_steps = eval_cfg.warmup_steps or 0
     if resolved_warmup_steps == 0:
-        resolved_measurement_steps = sim_cfg.episode_horizon
+        resolved_measurement_steps = episode_horizon
     elif eval_cfg.measurement_steps is None:
-        resolved_measurement_steps = sim_cfg.episode_horizon - resolved_warmup_steps
+        resolved_measurement_steps = episode_horizon - resolved_warmup_steps
     else:
         resolved_measurement_steps = eval_cfg.measurement_steps
     dist = dist_info if dist_info is not None else DistInfo()
-    local_num_envs = num_envs_override if num_envs_override is not None else sim_cfg.num_envs
     if local_num_envs <= 0:
         raise ValueError(f"local num_envs must be positive, got {local_num_envs}")
     if dist.is_distributed and store_trajectories:
@@ -222,9 +334,20 @@ def run_monte_carlo_evaluation(
         )
 
     # --- Seed / episode assignment ---
-    seeds = eval_cfg.seeds
+    seeds = (
+        eval_cfg.episode_seeds
+        if isinstance(eval_cfg, EvaluationProtocol)
+        else eval_cfg.seeds
+    )
     num_episodes = eval_cfg.num_episodes
-    episode_plan = _build_episode_plan(seeds, num_episodes)
+    episode_plan = (
+        [
+            EpisodeSpec(episode_id=index, master_seed=seed, rollout_seed=seed)
+            for index, seed in enumerate(seeds)
+        ]
+        if isinstance(eval_cfg, EvaluationProtocol)
+        else _build_episode_plan(seeds, num_episodes)
+    )
     local_plan = _shard_episode_plan(episode_plan, dist.rank, dist.world_size)
 
     _log.info(
@@ -232,7 +355,7 @@ def run_monte_carlo_evaluation(
         num_episodes,
         len(seeds),
         local_num_envs,
-        sim_cfg.episode_horizon,
+        episode_horizon,
     )
     if dist.is_distributed:
         _log.info(
@@ -247,16 +370,22 @@ def run_monte_carlo_evaluation(
     all_episode_records: list[dict[str, Any]] = []
     all_node_sku_records: list[dict[str, Any]] = []
 
-    grouped_plan = _group_episode_plan_by_seed(local_plan)
-    for seed_idx, (seed, specs) in enumerate(grouped_plan):
+    rollout_plan = (
+        _singleton_episode_plan(local_plan)
+        if isinstance(eval_cfg, EvaluationProtocol)
+        else _group_episode_plan_by_seed(local_plan)
+    )
+    rollout_batch_sizes: list[int] = []
+    for seed_idx, (seed, specs) in enumerate(rollout_plan):
         eps_this_seed = len(specs)
         num_envs = min(local_num_envs, eps_this_seed)
         ep_seeds = [spec.rollout_seed for spec in specs]
+        rollout_batch_sizes.append(num_envs)
 
         _log.info(
             "  Seed %d/%d (master=%d): collecting %d episodes with %d envs",
             seed_idx + 1,
-            len(grouped_plan),
+            len(rollout_plan),
             seed,
             eps_this_seed,
             num_envs,
@@ -264,7 +393,7 @@ def run_monte_carlo_evaluation(
 
         result = run_rollout(
             num_envs=num_envs,
-            episode_horizon=sim_cfg.episode_horizon,
+            episode_horizon=episode_horizon,
             device=resolved_device,
             graph=graph,
             policy=policy,
@@ -289,7 +418,7 @@ def run_monte_carlo_evaluation(
             rec = _kpi_dict_to_flat_record(
                 kpis,
                 episode_id=spec.episode_id,
-                master_seed=seed,
+                master_seed=spec.master_seed,
             )
             rec["rollout_seed"] = float(spec.rollout_seed)
             stream_seeds = result.metadata["random_stream_seeds"]
@@ -360,12 +489,13 @@ def run_monte_carlo_evaluation(
             "device": resolved_device,
             "num_seeds": len(seeds),
             "num_episodes": len(all_episode_records),
-            "num_envs_per_rollout": local_num_envs,
-            "global_num_envs": sim_cfg.num_envs,
+            "num_envs_per_rollout": max(rollout_batch_sizes, default=0),
+            "rollout_batch_sizes": rollout_batch_sizes,
+            "global_num_envs": global_num_envs,
             "distributed": dist.is_distributed,
             "rank": dist.rank,
             "world_size": dist.world_size,
-            "episode_horizon": sim_cfg.episode_horizon,
+            "episode_horizon": episode_horizon,
             "action_metric_scope": action_metric_scope,
             "action_metric_count": action_metric_count,
             "action_metric_indices": action_metric_indices,
@@ -376,7 +506,8 @@ def run_monte_carlo_evaluation(
             },
             "retailer_node_indices": graph.retailer_mask.nonzero(as_tuple=False).flatten().tolist(),
             "edge_labels_by_idx": _build_edge_labels(graph),
-            **_build_graph_view_metadata(graph, experiment_config),
+            **scenario_result_metadata,
+            **_build_graph_view_metadata(graph, scenario_metadata_source),
         },
     )
     mc_result.metadata.update(
@@ -457,6 +588,13 @@ def _group_episode_plan_by_seed(
     return list(grouped.items())
 
 
+def _singleton_episode_plan(
+    episode_plan: list[EpisodeSpec],
+) -> list[tuple[int, list[EpisodeSpec]]]:
+    """Give each explicit episode seed its own named random streams."""
+    return [(spec.master_seed, [spec]) for spec in episode_plan]
+
+
 def _merge_distributed_record_payloads(
     rank_payloads: list[Any],
     num_episodes: int,
@@ -487,7 +625,7 @@ def _merge_distributed_record_payloads(
 
 def _build_graph_view_metadata(
     graph: CompiledGraph,
-    experiment_config: ExperimentConfig,
+    experiment_config: Any,
 ) -> dict[str, Any]:
     """Build graph-view metadata for evaluation artifacts."""
     # --- Node records ---
@@ -843,4 +981,5 @@ __all__ = [
     "MonteCarloResult",
     "episode_records_from_kpi_batch_row",
     "run_monte_carlo_evaluation",
+    "run_scenario_evaluation",
 ]

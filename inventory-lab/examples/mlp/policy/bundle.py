@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import math
 from collections.abc import Mapping
 from dataclasses import asdict, dataclass
 from pathlib import Path
@@ -11,6 +12,8 @@ from typing import Any
 import torch
 
 from inventory_lab.config.experiment import ExperimentConfig, load_experiment
+from inventory_lab.config.scenario import ScenarioComponents
+from inventory_lab.config.training import ActionConfig
 from inventory_lab.envs import make_training_observation_config, make_vec_env
 from inventory_lab.envs.actions import NonNegativityMethod
 from inventory_lab.envs.observations import (
@@ -41,6 +44,7 @@ class PolicyBundleContext:
     activation: str
     log_std_min: float | None
     log_std_max: float | None
+    observation_clip: float | None = None
 
 
 def load_checkpoint(checkpoint: str | Path | Mapping[str, Any]) -> dict[str, Any]:
@@ -119,6 +123,7 @@ def context_from_env(env: object) -> PolicyBundleContext:
         activation=policy.activation,
         log_std_min=training.log_std_min,
         log_std_max=training.log_std_max,
+        observation_clip=training.observation_clip,
     )
 
 
@@ -152,6 +157,7 @@ def context_from_bundle(
         activation=str(model_config["activation"]),
         log_std_min=_optional_float(model_config.get("log_std_min")),
         log_std_max=_optional_float(model_config.get("log_std_max")),
+        observation_clip=None,
     )
 
 
@@ -186,6 +192,202 @@ def validate_policy_bundle(bundle: Mapping[str, Any]) -> None:
         raise ValueError(
             "policy bundle policy_input_features.dimension must be a positive integer."
         )
+    # Parse every construction contract while validation is still allocation-free.
+    model_config = model_config_from_bundle(bundle)
+    _validate_model_config(model_config)
+    _observation_config_from_bundle(bundle)
+    _action_values_from_bundle(bundle)
+    _validate_observation_transform(
+        bundle.get("observation_transform"), obs_dim=int(model_config["obs_dim"])
+    )
+    contract = bundle.get("graph_contract")
+    if not isinstance(contract, Mapping):
+        raise ValueError("policy bundle is missing graph_contract.")
+    if contract.get("schema_version") != GRAPH_CONTRACT_SCHEMA_VERSION:
+        raise ValueError(
+            f"policy bundle graph_contract.schema_version must be {GRAPH_CONTRACT_SCHEMA_VERSION}."
+        )
+
+
+def validate_policy_bundle_for_scenario(
+    bundle: Mapping[str, Any],
+    *,
+    scenario_components: ScenarioComponents,
+    observation: ObservationConfig | None = None,
+    action_decoder: ActionConfig | None = None,
+) -> None:
+    """Reject graph or caller-neural conflicts before environment allocation."""
+    validate_policy_bundle(bundle)
+    contract = bundle["graph_contract"]
+    assert isinstance(contract, Mapping)
+    graph = scenario_components.graph
+    comparisons = {
+        "compiled_graph_id": getattr(graph, "compiled_graph_id", None),
+        "graph_name": getattr(graph, "graph_name", None),
+        "num_nodes": graph.num_nodes,
+        "num_edges": graph.num_edges,
+        "num_skus": graph.num_skus,
+        "num_actions": graph.num_actions,
+        "node_id_to_idx": dict(graph.node_id_to_idx),
+        "edge_id_to_idx": dict(graph.edge_id_to_idx),
+        "sku_id_to_idx": dict(graph.sku_id_to_idx),
+        "node_idx_to_name": dict(graph.node_idx_to_name),
+        "node_name_to_idx": dict(graph.node_name_to_idx),
+    }
+    for key, actual in comparisons.items():
+        if contract.get(key) != actual:
+            raise ValueError(
+                f"policy bundle graph_contract.{key} does not match scenario graph"
+            )
+    tensor_comparisons = {
+        "retailer_mask": graph.retailer_mask,
+        "supplier_mask": graph.supplier_mask,
+        "retailer_indices": graph.retailer_indices,
+        "edge_dst": graph.edge_dst,
+        "action_edge": graph.action_edge,
+        "action_sku": graph.action_sku,
+    }
+    for key, actual in tensor_comparisons.items():
+        bundled = contract.get(key)
+        if bundled is None or not torch.equal(
+            torch.as_tensor(bundled, dtype=actual.dtype).cpu(), actual.detach().cpu()
+        ):
+            raise ValueError(
+                f"policy bundle graph_contract.{key} does not match scenario graph"
+            )
+
+    bundled_observation = _observation_config_from_bundle(bundle)
+    if observation is not None and observation != bundled_observation:
+        raise ValueError(
+            "caller observation configuration conflicts with the policy bundle"
+        )
+    method, scale, round_to_int = _action_values_from_bundle(bundle)
+    if action_decoder is not None and (
+        action_decoder.method != method.value
+        or action_decoder.scale != scale
+        or action_decoder.round_to_int != round_to_int
+    ):
+        raise ValueError("caller action decoder conflicts with the policy bundle")
+
+    model_config = model_config_from_bundle(bundle)
+    expected_obs_dim = compute_obs_dim(graph, bundled_observation)
+    if int(model_config["obs_dim"]) != expected_obs_dim:
+        raise ValueError("policy bundle observation dimension does not match scenario graph")
+    if int(model_config["action_dim"]) != graph.num_actions:
+        raise ValueError("policy bundle action dimension does not match scenario graph")
+
+
+def _validate_model_config(config: Mapping[str, Any]) -> None:
+    required = {
+        "obs_dim",
+        "action_dim",
+        "hidden_sizes",
+        "activation",
+        "log_std_min",
+        "log_std_max",
+    }
+    missing = sorted(required - set(config))
+    if missing:
+        raise ValueError(f"policy bundle model_config is missing fields: {missing}")
+    for key in ("obs_dim", "action_dim"):
+        value = config[key]
+        if not isinstance(value, int) or isinstance(value, bool) or value <= 0:
+            raise ValueError(f"policy bundle model_config.{key} must be positive")
+    hidden_sizes = config["hidden_sizes"]
+    if not isinstance(hidden_sizes, (list, tuple)) or not hidden_sizes or any(
+        not isinstance(size, int) or isinstance(size, bool) or size <= 0
+        for size in hidden_sizes
+    ):
+        raise ValueError("policy bundle model_config.hidden_sizes must be positive integers")
+    if config["activation"] not in {"relu", "tanh", "elu", "leaky_relu"}:
+        raise ValueError("policy bundle model_config.activation is invalid")
+    log_std_min = _optional_finite_float(config["log_std_min"], name="log_std_min")
+    log_std_max = _optional_finite_float(config["log_std_max"], name="log_std_max")
+    if (
+        log_std_min is not None
+        and log_std_max is not None
+        and log_std_min > log_std_max
+    ):
+        raise ValueError(
+            "policy bundle model_config.log_std_min must be <= log_std_max"
+        )
+
+
+def _validate_observation_transform(state: Any, *, obs_dim: int) -> None:
+    if state is None:
+        return
+    if not isinstance(state, Mapping):
+        raise ValueError("policy bundle observation_transform must be a mapping")
+    unknown = sorted(set(state) - {"running_mean_std", "clip"})
+    if unknown:
+        raise ValueError(f"policy bundle observation_transform has unknown fields: {unknown}")
+    running = state.get("running_mean_std")
+    if running is not None:
+        if not isinstance(running, Mapping):
+            raise ValueError("policy bundle running_mean_std must be a mapping")
+        for key in ("mean", "var", "count", "eps"):
+            if key not in running:
+                raise ValueError(f"policy bundle running_mean_std is missing {key}")
+        mean = torch.as_tensor(running["mean"], dtype=torch.float32)
+        var = torch.as_tensor(running["var"], dtype=torch.float32)
+        count = torch.as_tensor(running["count"], dtype=torch.float64)
+        if mean.shape != (obs_dim,) or var.shape != (obs_dim,):
+            raise ValueError("policy bundle normalization shape does not match obs_dim")
+        if count.numel() != 1 or not torch.isfinite(count).all() or bool((count < 0).any()):
+            raise ValueError("policy bundle normalization count is invalid")
+        if not torch.isfinite(mean).all() or not torch.isfinite(var).all() or bool((var < 0).any()):
+            raise ValueError("policy bundle normalization state is invalid")
+        eps = running["eps"]
+        if (
+            not isinstance(eps, (int, float))
+            or isinstance(eps, bool)
+            or not math.isfinite(float(eps))
+            or float(eps) <= 0
+        ):
+            raise ValueError("policy bundle normalization eps must be finite and positive")
+    clip = state.get("clip")
+    if clip is not None:
+        if not isinstance(clip, Mapping):
+            raise ValueError("policy bundle observation clip must be a mapping")
+        low = clip.get("low")
+        high = clip.get("high")
+        bounds: dict[str, torch.Tensor] = {}
+        for name, value in (("low", low), ("high", high)):
+            if value is None:
+                continue
+            try:
+                bound = torch.as_tensor(value)
+            except (TypeError, ValueError, RuntimeError) as exc:
+                raise ValueError(
+                    f"policy bundle observation clip {name} must be numeric"
+                ) from exc
+            if bound.dtype == torch.bool or (
+                not (bound.dtype.is_floating_point or bound.dtype.is_complex)
+                and bound.dtype
+                not in (
+                    torch.uint8,
+                    torch.int8,
+                    torch.int16,
+                    torch.int32,
+                    torch.int64,
+                )
+            ):
+                raise ValueError(
+                    f"policy bundle observation clip {name} must be numeric"
+                )
+            if bound.is_complex() or not torch.isfinite(bound).all():
+                raise ValueError(
+                    f"policy bundle observation clip {name} must be finite"
+                )
+            if bound.ndim > 1 or bound.numel() not in (1, obs_dim):
+                raise ValueError(
+                    f"policy bundle observation clip {name} has invalid shape"
+                )
+            bounds[name] = bound.reshape(-1)
+        if "low" in bounds and "high" in bounds and bool(
+            (bounds["low"] > bounds["high"]).any()
+        ):
+            raise ValueError("policy bundle observation clip bounds are inverted")
 
 
 def actor_state_from_bundle(bundle: Mapping[str, Any]) -> Mapping[str, Any]:
@@ -340,10 +542,20 @@ def _action_values_from_bundle(
 ) -> tuple[NonNegativityMethod, float, bool]:
     raw_config = bundle.get("action_config")
     if isinstance(raw_config, Mapping):
+        required = {"method", "scale", "round_to_int"}
+        missing = sorted(required - set(raw_config))
+        if missing:
+            raise ValueError(
+                f"policy bundle action_config is missing fields: {missing}"
+            )
+        try:
+            action = ActionConfig.model_validate(dict(raw_config), strict=True)
+        except ValueError as exc:
+            raise ValueError("policy bundle action_config is invalid") from exc
         return (
-            NonNegativityMethod(raw_config.get("method", NonNegativityMethod.SOFTPLUS)),
-            float(raw_config.get("scale", 1.0)),
-            bool(raw_config.get("round_to_int", False)),
+            NonNegativityMethod(action.method),
+            action.scale,
+            action.round_to_int,
         )
     raise ValueError("policy bundle is missing action_config.")
 
@@ -351,6 +563,26 @@ def _action_values_from_bundle(
 def _observation_config_from_bundle(bundle: Mapping[str, Any]) -> ObservationConfig:
     raw_config = bundle.get("observation_config")
     if isinstance(raw_config, Mapping):
+        for name in ("inventory_scale", "pipeline_scale", "lost_sales_scale"):
+            value = raw_config.get(name, 1.0)
+            if (
+                not isinstance(value, (int, float))
+                or isinstance(value, bool)
+                or not math.isfinite(float(value))
+                or float(value) <= 0
+            ):
+                raise ValueError(
+                    f"policy bundle observation_config.{name} must be finite and positive"
+                )
+        episode_length = raw_config.get("episode_length")
+        if episode_length is not None and (
+            not isinstance(episode_length, int)
+            or isinstance(episode_length, bool)
+            or episode_length <= 0
+        ):
+            raise ValueError(
+                "policy bundle observation_config.episode_length must be a positive integer or null"
+            )
         return ObservationConfig(**dict(raw_config))
     raise ValueError("policy bundle is missing observation_config.")
 
@@ -498,9 +730,11 @@ def _observation_clip_bounds(
     context: PolicyBundleContext,
 ) -> tuple[torch.Tensor | None, torch.Tensor | None] | None:
     experiment = context.experiment
-    if experiment is None:
-        return None
-    clip = experiment.training.training.observation_clip
+    clip = (
+        context.observation_clip
+        if context.observation_clip is not None
+        else (experiment.training.training.observation_clip if experiment is not None else None)
+    )
     if clip is None:
         return None
     return torch.tensor(-float(clip)), torch.tensor(float(clip))
@@ -510,6 +744,17 @@ def _optional_float(value: Any) -> float | None:
     if value is None:
         return None
     return float(value)
+
+
+def _optional_finite_float(value: Any, *, name: str) -> float | None:
+    if value is not None and (
+        not isinstance(value, (int, float)) or isinstance(value, bool)
+    ):
+        raise ValueError(f"policy bundle model_config.{name} must be numeric")
+    resolved = _optional_float(value)
+    if resolved is not None and not math.isfinite(resolved):
+        raise ValueError(f"policy bundle model_config.{name} must be finite")
+    return resolved
 
 
 def _graph_tensor(
@@ -566,4 +811,5 @@ __all__ = [
     "save_policy_bundle",
     "unwrap_ddp_state_dict",
     "validate_policy_bundle",
+    "validate_policy_bundle_for_scenario",
 ]

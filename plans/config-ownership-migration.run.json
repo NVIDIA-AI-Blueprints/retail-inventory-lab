@@ -99,12 +99,71 @@
     {
       "checkpoint_commit": null,
       "heading": "Phase 1 - Decouple runtime and run protocols",
-      "implementation": null,
-      "phase_base": null,
-      "review_cycles": [],
-      "status": "pending",
-      "validation": [],
-      "write_surface_exceptions": []
+      "implementation": {
+        "completion": "COMPLETE",
+        "result": "Added strict runtime, evaluation, PPO training, policy-construction, and tracking models; pure launcher resolution; scenario-based environment, evaluation, serialized-policy, and training boundaries; rank-zero artifact ownership; and CPU-only distributed and neural-contract coverage."
+      },
+      "phase_base": "718c5a4b474bb0dc58f52abd4b0cfd379ca9c5d9",
+      "review_cycles": [
+        {
+          "cycle": 1,
+          "repair": "Threaded ResolvedRuntime; enforced rank-zero checkpoint writes; integrated serialized-bundle validation; added direct training boundary.",
+          "verdict": "FINDINGS"
+        },
+        {
+          "cycle": 2,
+          "repair": "Reconciled zero-warmup measurement; preserved tracking destinations; made decoder and neural numerics strict.",
+          "verdict": "FINDINGS"
+        },
+        {
+          "cycle": 3,
+          "repair": "Separated PPO-only protocol fields; validated fresh-policy and bundle observation numerics; bounded LOCAL_RANK.",
+          "verdict": "FINDINGS"
+        },
+        {
+          "cycle": 4,
+          "repair": "Enforced exact evaluation windows; reconciled episode planning and metadata; validated effective public floats.",
+          "verdict": "FINDINGS"
+        },
+        {
+          "cycle": 5,
+          "repair": "Made explicit-seed evaluation singleton and seed-truthful across batch and shard layouts.",
+          "verdict": "CLEAR"
+        }
+      ],
+      "status": "complete",
+      "validation": [
+        {
+          "command": "uv run --directory inventory-lab python -m ruff check src/config src/envs src/evaluation examples/ss examples/mlp tests/unit/test_config.py tests/unit/test_runtime_config.py tests/unit/test_distributed_runtime.py tests/unit/test_env_factory.py tests/regression/test_evaluation.py tests/unit/test_torchrl_native_mlp_model.py",
+          "exit_code": 0,
+          "result": "All checks passed after repair cycle 5."
+        },
+        {
+          "command": "uv run --directory inventory-lab python -m pytest tests/unit/test_config.py tests/unit/test_runtime_config.py tests/unit/test_distributed_runtime.py tests/unit/test_env_factory.py tests/regression/test_evaluation.py -m \"not gpu and not multi_gpu\" -q -p no:cacheprovider",
+          "exit_code": 0,
+          "result": "223 passed, 1 skipped, 1 deselected in 2.95s."
+        },
+        {
+          "command": "uv run --directory inventory-lab --extra torchrl python -m pytest tests/unit/test_torchrl_native_mlp_model.py tests/unit/test_torchrl_env.py -m \"not gpu and not multi_gpu\" -q -p no:cacheprovider",
+          "exit_code": 0,
+          "result": "16 passed with 4 upstream deprecation warnings in 1.76s."
+        },
+        {
+          "command": "uv run --directory inventory-lab python scripts/run_mypy.py",
+          "exit_code": 0,
+          "result": "60 package sources and 1 script source clean."
+        },
+        {
+          "command": "git diff --check",
+          "exit_code": 0,
+          "result": "No whitespace errors."
+        }
+      ],
+      "write_surface_exceptions": [
+        "inventory-lab/src/envs/__init__.py - established public environment namespace export",
+        "inventory-lab/src/evaluation/__init__.py - established public evaluation namespace export",
+        "inventory-lab/examples/mlp/ppo.py - owning all-rank collective and rank-zero checkpoint mutation contract"
+      ]
     },
     {
       "checkpoint_commit": null,

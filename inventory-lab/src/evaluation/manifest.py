@@ -21,6 +21,10 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
+from inventory_lab.config.evaluation import EvaluationProtocol
+from inventory_lab.config.runtime import RuntimeConfig
+from inventory_lab.config.scenario import LoadedScenario
+
 _log = logging.getLogger(__name__)
 
 
@@ -288,7 +292,54 @@ def build_manifest(
     )
 
 
+def build_scenario_manifest(
+    *,
+    scenario: LoadedScenario,
+    runtime: RuntimeConfig,
+    evaluation_protocol: EvaluationProtocol,
+    base_seed: int,
+    horizon: int,
+    tracker: Any | None = None,
+    extra: dict[str, Any] | None = None,
+) -> ExperimentManifest:
+    """Build a standalone evaluation manifest from the public model boundary."""
+    evaluation_protocol.validate_for_execution(
+        horizon=horizon, world_size=runtime.world_size
+    )
+    git_sha, git_dirty = _get_git_info()
+    tracker_meta = _extract_tracker_metadata(tracker) if tracker is not None else {
+        "mlflow_run_id": None,
+        "mlflow_experiment_name": None,
+        "tensorboard_log_dir": None,
+    }
+    name = scenario.reference.id or Path(scenario.reference.path or "scenario").name
+    return ExperimentManifest(
+        experiment_name=name,
+        run_type="evaluate",
+        config_snapshot={
+            "scenario": {
+                "reference": scenario.reference.model_dump(mode="json", exclude_none=True),
+                "digest": scenario.digest,
+            },
+            "runtime": runtime.model_dump(mode="json"),
+            "evaluation_protocol": evaluation_protocol.model_dump(mode="json"),
+            "base_seed": base_seed,
+            "horizon": horizon,
+        },
+        git_sha=git_sha,
+        git_dirty=git_dirty,
+        seeds=[base_seed, *[seed for seed in evaluation_protocol.episode_seeds if seed != base_seed]],
+        device=runtime.device,
+        start_time=datetime.now(UTC).isoformat(),
+        mlflow_run_id=tracker_meta["mlflow_run_id"],
+        mlflow_experiment_name=tracker_meta["mlflow_experiment_name"],
+        tensorboard_log_dir=tracker_meta["tensorboard_log_dir"],
+        extra=extra or {},
+    )
+
+
 __all__ = [
     "ExperimentManifest",
     "build_manifest",
+    "build_scenario_manifest",
 ]

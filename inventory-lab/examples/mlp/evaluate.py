@@ -3,16 +3,25 @@
 from __future__ import annotations
 
 import argparse
+from pathlib import Path
 from typing import Any
 
 from policy import NativeMLPPolicy
+from policy.bundle import load_checkpoint, validate_policy_bundle_for_scenario
 
+from inventory_lab.config.evaluation import EvaluationProtocol
+from inventory_lab.config.runtime import ResolvedRuntime, RuntimeConfig
+from inventory_lab.config.scenario import ScenarioComponents
+from inventory_lab.distributed import DistInfo
 from inventory_lab.envs import make_training_observation_config
 from inventory_lab.evaluation import (
+    MonteCarloResult,
     PolicyEvaluationConfig,
     add_policy_evaluation_args,
     policy_evaluation_config_from_args,
     run_policy_evaluation,
+    run_scenario_evaluation,
+    save_results,
 )
 
 
@@ -35,6 +44,48 @@ def evaluate(config: PolicyEvaluationConfig, *, stochastic: bool = True) -> None
             "evaluation_mode": "stochastic" if stochastic else "deterministic",
         },
     )
+
+
+def evaluate_serialized_policy(
+    *,
+    scenario_components: ScenarioComponents,
+    runtime: RuntimeConfig,
+    resolved_runtime: ResolvedRuntime,
+    evaluation_protocol: EvaluationProtocol,
+    horizon: int,
+    policy_bundle: str | Path | dict[str, Any],
+    dist_info: DistInfo | None = None,
+    output_dir: str | Path | None = None,
+    store_trajectories: bool = False,
+    stochastic: bool = True,
+) -> MonteCarloResult:
+    """Validate a self-contained bundle before any rollout environment allocation."""
+    bundle = load_checkpoint(policy_bundle)
+    validate_policy_bundle_for_scenario(
+        bundle,
+        scenario_components=scenario_components,
+    )
+    # Construction validates model state and normalization state while still
+    # allocation-free with respect to the simulator rollout environment.
+    policy = NativeMLPPolicy.from_checkpoint(
+        bundle,
+        device=resolved_runtime.device,
+        stochastic=stochastic,
+    )
+    result = run_scenario_evaluation(
+        scenario_components=scenario_components,
+        policy=policy,
+        runtime=runtime,
+        resolved_runtime=resolved_runtime,
+        evaluation_protocol=evaluation_protocol,
+        horizon=horizon,
+        dist_info=dist_info,
+        store_trajectories=store_trajectories,
+        retain_rollout_results=store_trajectories,
+    )
+    if resolved_runtime.owns_filesystem_writes:
+        save_results(result, output_dir=output_dir)
+    return result
 
 
 def _load_policy(
