@@ -42,7 +42,7 @@
   },
   "phases": [
     {
-      "checkpoint_commit": null,
+      "checkpoint_commit": "a2805421488e8525f890f55b901d4aeb250ed796",
       "heading": "Phase 0 - Establish scenario bundle contract",
       "implementation": {
         "completion": "COMPLETE",
