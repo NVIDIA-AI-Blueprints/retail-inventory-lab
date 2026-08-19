@@ -409,7 +409,7 @@ def test_k_h_and_p_independently_change_controlled_actions(components) -> None:
         assert policy(state)[0, action_idx] != base_action
 
 
-def test_per_unit_costs_leave_actions_unchanged_but_change_charged_costs(
+def test_per_unit_cost_forecasts_leave_actions_and_charged_costs_unchanged(
     components,
 ) -> None:
     graph, _, cost_module = components
@@ -476,8 +476,8 @@ def test_per_unit_costs_leave_actions_unchanged_but_change_charged_costs(
         lead_time_override=lead_times,
     )
     torch.testing.assert_close(changed_state.costs[:, :3], base_state.costs[:, :3])
-    assert torch.all(changed_state.costs[:, 3:] > base_state.costs[:, 3:])
-    assert torch.all(changed_reward < base_reward)
+    torch.testing.assert_close(changed_state.costs[:, 3:], base_state.costs[:, 3:])
+    torch.testing.assert_close(changed_reward, base_reward)
 
 
 @pytest.mark.parametrize(

@@ -148,12 +148,22 @@ class CostModule:
         # ------------------------------------------------------------------
         c_s = graph.edge_costs.clone().to(self._device) + config.shipping_cost.default_per_unit
         c_s = c_s * graph.edge_sku_mask.float()
-        self._default_parameters = CostParameters(
+        self._actual_parameters = CostParameters(
             holding=h,
             lost_sales_penalty=p,
             fixed_order=k_e,
             variable_order=c_v,
             shipping=c_s,
+        )
+        # Policy inputs are intentionally independent of the tensors used for
+        # charging. Trusted local providers may mutate their forecast snapshot;
+        # that must not rewrite simulator truth.
+        self._default_parameters = CostParameters(
+            holding=h.clone(),
+            lost_sales_penalty=p.clone(),
+            fixed_order=k_e.clone(),
+            variable_order=c_v.clone(),
+            shipping=c_s.clone(),
         )
 
     # ------------------------------------------------------------------
@@ -162,7 +172,7 @@ class CostModule:
 
     @property
     def default_parameters(self) -> CostParameters:
-        """Configured cost template used by the default policy-input resolver."""
+        """Configured policy-visible cost forecast."""
         return self._default_parameters
 
     @property

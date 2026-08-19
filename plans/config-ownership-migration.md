@@ -12,11 +12,11 @@ loader, converter, alias, or compatibility path.
 
 ## Execution State
 
-**Current Phase:** Phase 3 - Enforce simulator-truth isolation
+**Current Phase:** Phase 4 - Execute immutable claims
 
 **Status:** pending
 
-**Next Phase:** Phase 4 - Execute immutable claims
+**Next Phase:** Phase 5 - Migrate selected workflows
 
 **Final Review:** pending
 
@@ -716,7 +716,7 @@ git diff --check
 **Goal:** Ensure policy-visible forecasts cannot override actual simulator
 processes or charged costs.
 
-**Status:** pending
+**Status:** complete
 
 **Depends on:** Phase 2 - Add agent-owned run specifications
 

@@ -12,7 +12,7 @@ The ten steps in order:
   6. Pipeline shift       -- roll pipeline, insert new shipments at lead-time bucket
   7. Sample demand        -- call DemandSampler
   8. Fulfillment/lost sales -- min(inv, demand); deduct sales; record lost
-  9. Compute costs        -- CostModule using the current policy-input snapshot
+  9. Compute costs        -- actual parameters owned by CostModule
  10. Advance time         -- increment time_step, set done flags
 
 All hot-path operations are vectorised over the batch dimension B.
@@ -82,7 +82,9 @@ def step(
         ``time_step >= episode_length``.
     cost_module:
         :class:`~inventory_lab.sim.costs.CostModule` calculator. Cost values
-        always come from ``state.policy_inputs.costs``.
+        come from its configured parameters, never from policy-visible cost
+        forecasts. When omitted, the transition retains the existing explicit
+        zero-cost behavior used by simulator-only callers.
     generator:
         Optional :class:`torch.Generator` for reproducible stochastic samples.
         Used only when *demand_override* and *lead_time_override* are both
@@ -117,7 +119,6 @@ def step(
     dev = state.inventory.device
     if state.policy_inputs is None:
         raise ValueError("transition.step requires populated state.policy_inputs")
-    cost_parameters = state.policy_inputs.costs
 
     N = graph.num_nodes
     E = graph.num_edges
@@ -285,23 +286,35 @@ def step(
 
     # ------------------------------------------------------------------
     # Step 9. Compute decomposed costs.
-    # CostModule computes all 5 components using only the snapshot parameters.
+    # CostModule owns actual charged-cost parameters. Policy-visible cost
+    # forecasts may affect actions, but never transition charging.
     # ------------------------------------------------------------------
     detailed_costs_out: Tensor | None = None
-    if compute_detailed_costs:
+    if cost_module is None:
+        state.costs = torch.zeros(B, 5, dtype=torch.float32, device=dev)
+        if compute_detailed_costs:
+            detailed_costs_out = torch.zeros(
+                B,
+                N,
+                graph.num_skus,
+                5,
+                dtype=torch.float32,
+                device=dev,
+            )
+    elif compute_detailed_costs:
         state.costs, detailed_costs_out = CostModule.compute_with_detailed(
             state.inventory,
             state.lost_sales,
             a_bar,
             graph,
-            cost_parameters,
+            cost_module._actual_parameters,
         )
     else:
         state.costs = CostModule.compute(
             state.inventory,
             state.lost_sales,
             a_bar,
-            cost_parameters,
+            cost_module._actual_parameters,
         )
 
     total_cost = state.costs.sum(dim=1)  # (B,)

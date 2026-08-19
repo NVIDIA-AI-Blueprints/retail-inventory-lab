@@ -55,8 +55,9 @@ def test_providers_are_paired_and_dynamic_policy_is_responsive(
     active_mask = policy.active_action_mask
 
     class Provider:
-        def __init__(self, days: float) -> None:
+        def __init__(self, days: float, demand_scale: float = 1.0) -> None:
             self.days = days
+            self.demand_scale = demand_scale
 
         def resolve(self, state: SimState) -> PolicyInputs:
             configured = configured_policy_inputs(
@@ -66,7 +67,10 @@ def test_providers_are_paired_and_dynamic_policy_is_responsive(
                 components.cost_module,
             )
             return PolicyInputs(
-                configured.demand_forecast,
+                ForecastMoments(
+                    configured.demand_forecast.mu * self.demand_scale,
+                    configured.demand_forecast.sigma * self.demand_scale,
+                ),
                 ForecastMoments(
                     torch.full_like(configured.lead_time_forecast.mu, self.days),
                     torch.zeros_like(configured.lead_time_forecast.sigma),
@@ -74,19 +78,20 @@ def test_providers_are_paired_and_dynamic_policy_is_responsive(
                 configured.costs,
             )
 
-    def run(days: float) -> MonteCarloResult:
+    def run(days: float, demand_scale: float = 1.0) -> MonteCarloResult:
         return run_monte_carlo_evaluation(
             components.experiment,
             policy,
             store_trajectories=True,
             graph=components.graph,
             device=components.device,
-            policy_input_provider=Provider(days),
+            policy_input_provider=Provider(days, demand_scale),
             action_metric_mask=active_mask,
         )
 
     short = run(1.0)
     long = run(8.0)
+    high_demand = run(1.0, demand_scale=3.0)
     assert set(tmp_path.iterdir()) == before
     pairing_fields = (
         "episode_id",
@@ -108,29 +113,37 @@ def test_providers_are_paired_and_dynamic_policy_is_responsive(
         components.experiment.evaluation.seeds,
         components.experiment.evaluation.num_episodes,
     )
-    for short_record, long_record, spec in zip(
-        short.episode_records,
-        long.episode_records,
-        episode_plan,
-        strict=True,
-    ):
-        assert {key: short_record[key] for key in pairing_fields} == {
-            key: long_record[key] for key in pairing_fields
-        }
-        assert short_record["rollout_seed"] == float(spec.rollout_seed)
+    for treatment in (long, high_demand):
+        for short_record, treatment_record, spec in zip(
+            short.episode_records,
+            treatment.episode_records,
+            episode_plan,
+            strict=True,
+        ):
+            assert {key: short_record[key] for key in pairing_fields} == {
+                key: treatment_record[key] for key in pairing_fields
+            }
+            assert short_record["rollout_seed"] == float(spec.rollout_seed)
 
     short_rollout = short.rollout_results[0]
     long_rollout = long.rollout_results[0]
+    high_demand_rollout = high_demand.rollout_results[0]
     assert short_rollout.trajectories is not None
     assert long_rollout.trajectories is not None
-    for key in ("demand", "lead_times"):
-        torch.testing.assert_close(
-            short_rollout.trajectories[key],
-            long_rollout.trajectories[key],
-        )
+    assert high_demand_rollout.trajectories is not None
+    for treatment_rollout in (long_rollout, high_demand_rollout):
+        for key in ("demand", "lead_times"):
+            torch.testing.assert_close(
+                short_rollout.trajectories[key],
+                treatment_rollout.trajectories[key],
+            )
     assert not torch.equal(
         short_rollout.trajectories["actions"],
         long_rollout.trajectories["actions"],
+    )
+    assert not torch.equal(
+        short_rollout.trajectories["actions"],
+        high_demand_rollout.trajectories["actions"],
     )
     assert set(short_rollout.trajectories).isdisjoint(
         {"lead_time_forecasts", "demand_forecasts", "cost_parameters"}

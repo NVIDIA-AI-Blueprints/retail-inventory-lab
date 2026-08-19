@@ -515,8 +515,8 @@ class TestFullDecompositionAndReward:
 class TestCostsInTransition:
     """Verify that step() correctly updates state.costs and cumulative_cost."""
 
-    def test_step_charges_only_custom_snapshot_costs(self, cost_module, graph):
-        """Aggregate and detailed transition costs use the published snapshot."""
+    def test_step_charges_actual_cost_module_not_policy_forecast(self, cost_module, graph):
+        """Policy-visible cost changes do not override charged costs."""
         from pathlib import Path
 
         import yaml
@@ -526,7 +526,6 @@ class TestCostsInTransition:
         from inventory_lab.sim.demand import DemandSampler
         from inventory_lab.sim.lead_time import LeadTimeModule
         from inventory_lab.sim.policy_inputs import (
-            PolicyInputs,
             configured_policy_inputs,
             resolve_policy_inputs,
         )
@@ -561,22 +560,22 @@ class TestCostsInTransition:
         state.inventory[:] = 50.0
 
         configured_inputs = configured_policy_inputs(state, demand_sampler, lt_module, cost_module)
-        custom_costs = CostParameters(
-            holding=torch.full_like(cost_module.default_parameters.holding, 7.0),
-            lost_sales_penalty=torch.full_like(cost_module.default_parameters.lost_sales_penalty, 11.0),
-            fixed_order=torch.full_like(cost_module.default_parameters.fixed_order, 13.0),
-            variable_order=torch.full_like(cost_module.default_parameters.variable_order, 17.0),
-            shipping=torch.full_like(cost_module.default_parameters.shipping, 19.0),
+        actual_costs = CostParameters(
+            holding=configured_inputs.costs.holding.clone(),
+            lost_sales_penalty=configured_inputs.costs.lost_sales_penalty.clone(),
+            fixed_order=configured_inputs.costs.fixed_order.clone(),
+            variable_order=configured_inputs.costs.variable_order.clone(),
+            shipping=configured_inputs.costs.shipping.clone(),
         )
-        custom_inputs = PolicyInputs(
-            demand_forecast=configured_inputs.demand_forecast,
-            lead_time_forecast=configured_inputs.lead_time_forecast,
-            costs=custom_costs,
-        )
+        configured_inputs.costs.holding.fill_(7.0)
+        configured_inputs.costs.lost_sales_penalty.fill_(11.0)
+        configured_inputs.costs.fixed_order.fill_(13.0)
+        configured_inputs.costs.variable_order.fill_(17.0)
+        configured_inputs.costs.shipping.fill_(19.0)
 
         class CustomProvider:
             def resolve(self, _state):
-                return custom_inputs
+                return configured_inputs
 
         resolve_policy_inputs(
             state,
@@ -586,8 +585,7 @@ class TestCostsInTransition:
             cost_module=cost_module,
             provider=CustomProvider(),
         )
-        assert state.policy_inputs is custom_inputs
-        assert state.policy_inputs.costs is custom_costs
+        assert state.policy_inputs is configured_inputs
 
         actions = torch.full((B, graph.num_actions), 20.0, device=device)
         demand = torch.full(
@@ -609,28 +607,28 @@ class TestCostsInTransition:
         assert isinstance(result, tuple)
         reward, detailed_costs = result
 
+        forecast_costs = CostModule.compute(
+            state.inventory,
+            state.lost_sales,
+            state.realized_shipments,
+            configured_inputs.costs,
+        )
         expected = CostModule.compute(
             state.inventory,
             state.lost_sales,
             state.realized_shipments,
-            custom_costs,
+            actual_costs,
         )
         expected_detailed = CostModule.compute_detailed(
             state.inventory,
             state.lost_sales,
             state.realized_shipments,
             graph,
-            custom_costs,
-        )
-        configured_costs = CostModule.compute(
-            state.inventory,
-            state.lost_sales,
-            state.realized_shipments,
-            cost_module.default_parameters,
+            actual_costs,
         )
 
         assert (expected > 0).all()
-        assert ((expected - configured_costs).abs() > 1e-4).all()
+        assert ((expected - forecast_costs).abs() > 1e-4).all()
         torch.testing.assert_close(state.costs, expected)
         torch.testing.assert_close(reward, -expected.sum(dim=1))
         torch.testing.assert_close(state.cumulative_cost, expected.sum(dim=1))

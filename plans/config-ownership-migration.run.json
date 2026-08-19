@@ -287,11 +287,46 @@
     {
       "checkpoint_commit": null,
       "heading": "Phase 3 - Enforce simulator-truth isolation",
-      "implementation": null,
-      "phase_base": null,
-      "review_cycles": [],
-      "status": "pending",
-      "validation": [],
+      "implementation": {
+        "completion": "COMPLETE",
+        "result": "Separated policy-visible cost forecasts from module-owned actual charging tensors, preserved zero-cost detailed-output behavior, and covered demand and lead-time forecast pairing under matched seeds."
+      },
+      "phase_base": "3ef9b230e046cb9d541cbfdc956a440485ae950f",
+      "review_cycles": [
+        {
+          "cycle": 1,
+          "repair": "REPAIRED mutable forecast/actual cost tensor aliasing, zero-cost detailed-output shape, and missing demand-forecast pairing coverage; fresh review returned CLEAR.",
+          "verdict": "FINDINGS"
+        },
+        {
+          "cycle": 2,
+          "repair": null,
+          "verdict": "CLEAR"
+        }
+      ],
+      "status": "complete",
+      "validation": [
+        {
+          "command": "uv run --directory inventory-lab python -m ruff check src/sim/policy_inputs.py src/sim/transition.py src/sim/costs.py src/policies/dynamic_ss.py tests/unit/test_policy_inputs.py tests/unit/test_costs.py tests/unit/test_dynamic_ss_policy.py tests/unit/test_transition.py tests/regression/test_forecast_monte_carlo_pairing.py",
+          "exit_code": 0,
+          "result": "All checks passed after repair cycle 1."
+        },
+        {
+          "command": "uv run --directory inventory-lab python -m pytest tests/unit/test_policy_inputs.py tests/unit/test_costs.py tests/unit/test_dynamic_ss_policy.py tests/unit/test_transition.py tests/regression/test_forecast_monte_carlo_pairing.py -m \"not gpu and not multi_gpu\" -q -p no:cacheprovider",
+          "exit_code": 0,
+          "result": "92 passed, 3 deselected in 1.54s."
+        },
+        {
+          "command": "uv run --directory inventory-lab python scripts/run_mypy.py",
+          "exit_code": 0,
+          "result": "60 package sources and 1 script source clean."
+        },
+        {
+          "command": "git diff --check",
+          "exit_code": 0,
+          "result": "No whitespace errors."
+        }
+      ],
       "write_surface_exceptions": []
     },
     {

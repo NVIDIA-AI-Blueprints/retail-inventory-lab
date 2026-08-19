@@ -625,6 +625,26 @@ class TestCostsStub:
         assert reward.shape == (B,)
         assert reward.sum().item() == 0.0
 
+    def test_detailed_costs_are_zero(self, graph, lead_time_module, zero_demand_sampler):
+        """Detailed mode preserves its tuple contract without a cost module."""
+        B = 2
+        st = _fresh_state(graph, lead_time_module, B=B)
+        result = step(
+            st,
+            _zero_actions(B, graph),
+            graph,
+            zero_demand_sampler,
+            lead_time_module,
+            episode_length=100,
+            compute_detailed_costs=True,
+        )
+
+        assert isinstance(result, tuple)
+        reward, detailed = result
+        torch.testing.assert_close(reward, torch.zeros_like(reward))
+        torch.testing.assert_close(detailed, torch.zeros_like(detailed))
+        assert detailed.shape == (B, graph.num_nodes, graph.num_skus, 5)
+
 
 # ---------------------------------------------------------------------------
 # Step 10: Time and done flags
