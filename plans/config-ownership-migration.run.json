@@ -410,7 +410,7 @@
       "write_surface_exceptions": []
     },
     {
-      "checkpoint_commit": null,
+      "checkpoint_commit": "bb39a1ec6167bb74de9e1e7a4529c9245c04f1e5",
       "heading": "Phase 5 - Migrate selected workflows",
       "implementation": {
         "completion": "COMPLETE",
