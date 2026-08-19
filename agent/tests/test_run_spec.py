@@ -103,6 +103,12 @@ def test_artifact_and_serialized_policy_paths_are_contained() -> None:
     [
         ("artifacts", "report_path", "reports/r1.md"),
         ("treatment", "resolved_metadata", {"source": "derived"}),
+        ("treatment", "schedules", []),
+        (
+            "treatment",
+            "action_metric_mask",
+            {"path": "runs/inputs/mask.json", "digest": "2" * 64},
+        ),
     ],
 )
 def test_unused_identity_fields_are_rejected(section: str, field: str, value: object) -> None:
@@ -136,7 +142,7 @@ def test_unused_metadata_fields_are_rejected(field: str, value: object) -> None:
         validate_run_spec(run_spec)
 
 
-def test_treatment_parameters_and_bound_files_affect_identity() -> None:
+def test_treatment_parameters_and_driver_affect_identity() -> None:
     first = _spec()
     first["treatment"] = {
         "kind": "decision_context",
@@ -146,6 +152,11 @@ def test_treatment_parameters_and_bound_files_affect_identity() -> None:
     }
     second = deepcopy(first)
     second["treatment"]["parameters"]["bias"] = 0.2  # type: ignore[index]
+
+    assert run_spec_digest(validate_run_spec(first)) != run_spec_digest(validate_run_spec(second))
+
+    second = deepcopy(first)
+    second["treatment"]["driver"]["digest"] = "2" * 64  # type: ignore[index]
 
     assert run_spec_digest(validate_run_spec(first)) != run_spec_digest(validate_run_spec(second))
 

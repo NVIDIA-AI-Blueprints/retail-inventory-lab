@@ -84,8 +84,6 @@ class DecisionContextTreatment(BaseModel):
     treatment_id: str
     parameters: dict[str, JsonValue] = Field(default_factory=dict)
     driver: FileReference
-    schedules: list[FileReference] = Field(default_factory=list)
-    action_metric_mask: FileReference | None = None
 
     @field_validator("treatment_id")
     @classmethod
@@ -93,16 +91,6 @@ class DecisionContextTreatment(BaseModel):
         if not _SAFE_ID_RE.fullmatch(value):
             raise ValueError("treatment_id must be a safe identifier")
         return value
-
-    @model_validator(mode="after")
-    def paths_are_unique(self) -> DecisionContextTreatment:
-        paths = [self.driver.path, *(item.path for item in self.schedules)]
-        if self.action_metric_mask is not None:
-            paths.append(self.action_metric_mask.path)
-        if len(paths) != len(set(paths)):
-            raise ValueError("treatment input paths must be unique")
-        return self
-
 
 TreatmentSpec: TypeAlias = Annotated[NoTreatment | DecisionContextTreatment, Field(discriminator="kind")]
 

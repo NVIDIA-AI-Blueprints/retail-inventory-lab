@@ -11,6 +11,7 @@ from .models import (
     ExperimentSummary,
 )
 from .run_claim import RunClaim
+from .run_receipt import ProducedArtifact, RunReceipt, canonical_run_receipt_bytes
 from .run_spec import (
     ArtifactRouting,
     DecisionContextTreatment,
@@ -45,12 +46,15 @@ __all__ = [
     "FileReference",
     "InvalidExperimentTransitionError",
     "NoTreatment",
+    "ProducedArtifact",
     "RunClaim",
     "RunMetadata",
+    "RunReceipt",
     "RunSpec",
     "SerializedMLPRunPolicy",
     "Stop",
     "TrainRunSpec",
+    "canonical_run_receipt_bytes",
     "canonical_run_spec_bytes",
     "run_spec_digest",
     "validate_run_spec",

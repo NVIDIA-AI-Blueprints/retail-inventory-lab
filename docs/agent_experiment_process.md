@@ -48,6 +48,7 @@ paths. Job history remains authoritative in the subagent service:
 - `workspace_path`: agent-owned run-intent and output workspace for new records.
 - `run_spec_path`: mutable `run.yaml` draft for new records.
 - `run_claims`: immutable canonical snapshots keyed by run ID.
+- `run_receipts`: minimal completed-run receipts keyed by run ID.
 - `kpis`: promoted results from the authoritative evaluation:
   - `mean_total_cost`
   - `mean_fill_rate_percentage`
@@ -87,7 +88,7 @@ The manager uses only the experiment tools for experiment workflow and state:
   `runs/<run-id>/run-spec.json` snapshot and capture the approved-plan digest.
 - `finalize_experiment`: write the workspace report, promote evaluation KPIs,
   preserve the repository plan path, and apply `SUCCESS` or `FAIL`; `SUCCESS`
-  requires the immutable claimed run ID.
+  requires the immutable claimed run ID and its registered matching receipt.
 - `dispatch_experiment_research`: delegate `RESEARCH` to a researcher subagent,
   or return continuation guidance when research is disabled.
 - `dispatch_experiment_development`: delegate `DEVELOP` to a developer subagent.
@@ -165,11 +166,20 @@ Workspace-local scenarios are complete bundles authored by callers. The
 experiment service validates their digest-bound contents; it does not install,
 copy, patch, or derive scenario semantics.
 
+The trusted local worker accepts only the experiment ID and claimed run ID. It
+loads the immutable snapshot through the experiment service, revalidates every
+bound input before simulator allocation, and writes only to the snapshot's
+artifact routes. After execution it validates the produced files and
+exclusively creates `runs/<run-id>/receipt.json`. The strict receipt contains
+only experiment and run IDs, RunSpec, scenario, and approved-plan digests,
+Inventory Lab version, and produced-file paths with SHA-256 digests.
+
 Both terminal states, `SUCCESS` and `FAIL`, produce a final research report.
 When the manager decides the experiment is done, it calls
 `finalize_experiment` with the report, terminal status, and authoritative
 evaluation KPIs. A successful call also supplies the immutable claimed run ID;
-failure finalization may omit it. The service writes the report inside the experiment workspace
+failure finalization may omit it. `SUCCESS` also requires a registered receipt
+that still matches its claim, receipt file, and produced artifacts. The service writes the report inside the experiment workspace
 and preserves `plan.md` and its record path. The
 report should describe the goal, plan, research context, implementation,
 evaluation evidence, result, and any follow-up work.

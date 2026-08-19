@@ -16,6 +16,7 @@ import yaml
 from yaml.constructor import ConstructorError
 from yaml.nodes import MappingNode
 
+from inventory_lab import __version__ as inventory_lab_version
 from inventory_lab.config import load_scenario
 
 from ..config import EXPERIMENT_STORE, EXPERIMENT_WORKSPACE_ROOT, REPO_ROOT, repository_state_root
@@ -33,6 +34,7 @@ from .models import (
     ExperimentSummary,
 )
 from .run_claim import RunClaim
+from .run_receipt import ProducedArtifact, RunReceipt, canonical_run_receipt_bytes
 from .run_spec import (
     DecisionContextTreatment,
     EvaluateRunSpec,
@@ -264,7 +266,60 @@ class ExperimentService(AssistantService):
             raise ValueError(f"Claimed RunSpec experiment identity mismatch for run {run_id!r}")
         if run_spec.scenario_digest != claim.scenario_digest:
             raise ValueError(f"Claimed RunSpec scenario identity mismatch for run {run_id!r}")
+        self._verify_run_spec_inputs(run_spec, workspace)
         return run_spec
+
+    def register_run_receipt(
+        self,
+        experiment_id: str,
+        run_id: str,
+        *,
+        artifact_paths: list[str],
+    ) -> RunReceipt:
+        """Exclusively create and register one verified claimed-run receipt."""
+        _validate_safe_segment(run_id, field_name="run_id")
+        experiment = self.get(experiment_id)
+        run_spec = self.load_run_spec(experiment_id, run_id=run_id)
+        claim = experiment.run_claims[run_id]
+        if run_id in experiment.run_receipts:
+            raise FileExistsError(f"Run {run_id!r} already has a registered receipt")
+
+        workspace, _ = self._require_workspace_paths(experiment)
+        run_dir = self._resolve_output_root(workspace, "runs") / run_id
+        receipt_path = run_dir / "receipt.json"
+        _reject_symlink_path(workspace, receipt_path, description="Run receipt", allow_missing=True)
+        if receipt_path.exists():
+            raise FileExistsError(f"Run {run_id!r} already has a receipt")
+
+        allowed_roots = tuple(PurePosixPath(value) for value in _run_artifact_paths(run_spec))
+        produced: list[ProducedArtifact] = []
+        for relative_path in sorted(artifact_paths):
+            candidate = PurePosixPath(relative_path)
+            if not any(candidate == root or root in candidate.parents for root in allowed_roots):
+                raise ValueError(f"Produced artifact {relative_path!r} is outside RunSpec artifact routes")
+            path = workspace.joinpath(*candidate.parts)
+            _reject_symlink_path(workspace, path, description=f"Produced artifact {relative_path}")
+            path = _contained(run_dir, path, description="produced artifact path")
+            if not path.is_file():
+                raise ValueError(f"Produced artifact {relative_path!r} must be a regular file")
+            produced.append(
+                ProducedArtifact(path=relative_path, digest=hashlib.sha256(path.read_bytes()).hexdigest())
+            )
+
+        receipt = RunReceipt(
+            experiment_id=experiment_id,
+            run_id=run_id,
+            run_spec_digest=claim.run_spec_digest,
+            scenario_digest=claim.scenario_digest,
+            approved_plan_digest=claim.approved_plan_digest,
+            inventory_lab_version=inventory_lab_version,
+            artifacts=tuple(produced),
+        )
+        _exclusive_atomic_write(receipt_path, canonical_run_receipt_bytes(receipt))
+        experiment.run_receipts[run_id] = receipt
+        experiment.updated_at = utc_now()
+        self._registry.save(experiment)
+        return receipt
 
     def write_run_spec(self, experiment_id: str, value: object) -> dict[str, str]:
         """Validate all bound inputs, then atomically replace the mutable draft."""
@@ -361,11 +416,7 @@ class ExperimentService(AssistantService):
         if isinstance(run_spec, TrainRunSpec) and run_spec.resume_checkpoint is not None:
             _verify_file_digest(workspace, run_spec.resume_checkpoint.path, run_spec.resume_checkpoint.digest)
         if isinstance(run_spec.treatment, DecisionContextTreatment):
-            references = [run_spec.treatment.driver, *run_spec.treatment.schedules]
-            if run_spec.treatment.action_metric_mask is not None:
-                references.append(run_spec.treatment.action_metric_mask)
-            for reference in references:
-                _verify_file_digest(workspace, reference.path, reference.digest)
+            _verify_file_digest(workspace, run_spec.treatment.driver.path, run_spec.treatment.driver.digest)
         return cast(str, loaded.digest)
 
     def _read_approved_plan(self, plan_path: Path) -> bytes:
@@ -486,7 +537,10 @@ class ExperimentService(AssistantService):
 
         if status is ExperimentStatus.SUCCESS and claimed_run_id is None:
             raise ValueError("Successful finalization requires claimed_run_id")
-        if claimed_run_id is not None:
+        if status is ExperimentStatus.SUCCESS:
+            assert claimed_run_id is not None
+            self._load_registered_receipt(experiment_id, claimed_run_id)
+        elif claimed_run_id is not None:
             _validate_safe_segment(claimed_run_id, field_name="claimed_run_id")
             self.load_run_spec(experiment_id, run_id=claimed_run_id)
 
@@ -529,6 +583,32 @@ class ExperimentService(AssistantService):
             validated.status.value,
         )
         return validated
+
+    def _load_registered_receipt(self, experiment_id: str, run_id: str) -> RunReceipt:
+        """Load and revalidate the receipt required for successful finalization."""
+        _validate_safe_segment(run_id, field_name="claimed_run_id")
+        experiment = self.get(experiment_id)
+        claim = experiment.run_claims.get(run_id)
+        receipt = experiment.run_receipts.get(run_id)
+        if claim is None or receipt is None:
+            raise ValueError("Successful finalization requires a registered run receipt")
+        workspace, _ = self._require_workspace_paths(experiment)
+        receipt_path = workspace / "runs" / run_id / "receipt.json"
+        _reject_symlink_path(workspace, receipt_path, description="Run receipt")
+        if not receipt_path.is_file() or receipt_path.read_bytes() != canonical_run_receipt_bytes(receipt):
+            raise ValueError("Registered run receipt does not match receipt.json")
+        if (
+            receipt.experiment_id != experiment_id
+            or receipt.run_id != run_id
+            or receipt.run_spec_digest != claim.run_spec_digest
+            or receipt.scenario_digest != claim.scenario_digest
+            or receipt.approved_plan_digest != claim.approved_plan_digest
+        ):
+            raise ValueError("Registered run receipt does not match the immutable claim")
+        self.load_run_spec(experiment_id, run_id=run_id)
+        for artifact in receipt.artifacts:
+            _verify_file_digest(workspace, artifact.path, artifact.digest)
+        return receipt
 
     async def dispatch_researcher(
         self,
@@ -712,6 +792,16 @@ def _exclusive_write(path: Path, payload: bytes) -> None:
     finally:
         if descriptor >= 0:
             os.close(descriptor)
+
+
+def _exclusive_atomic_write(path: Path, payload: bytes) -> None:
+    """Publish a complete new file atomically without replacing an existing path."""
+    temporary = path.with_name(f".{path.name}.{uuid4().hex}.tmp")
+    try:
+        _exclusive_write(temporary, payload)
+        os.link(temporary, path)
+    finally:
+        temporary.unlink(missing_ok=True)
 
 
 def _load_run_spec_yaml(source: Path) -> EvaluateRunSpec | TrainRunSpec:

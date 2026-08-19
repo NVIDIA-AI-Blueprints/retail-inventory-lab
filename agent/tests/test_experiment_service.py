@@ -153,6 +153,14 @@ def _claim_baseline_run(service: ExperimentService, experiment: Experiment) -> s
         },
     )
     service.claim_run(experiment.id, run_id)
+    assert experiment.workspace_path is not None
+    artifact = experiment.workspace_path / "runs" / run_id / "results.json"
+    artifact.write_text("{}\n", encoding="utf-8")
+    service.register_run_receipt(
+        experiment.id,
+        run_id,
+        artifact_paths=[f"runs/{run_id}/results.json"],
+    )
     return run_id
 
 

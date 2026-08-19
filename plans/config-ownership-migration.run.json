@@ -332,11 +332,81 @@
     {
       "checkpoint_commit": null,
       "heading": "Phase 4 - Execute immutable claims",
-      "implementation": null,
-      "phase_base": null,
-      "review_cycles": [],
-      "status": "pending",
-      "validation": [],
+      "implementation": {
+        "completion": "COMPLETE",
+        "result": "Added a minimal immutable RunReceipt, claim-only trusted-local worker execution, pre-allocation bound-input and output-route validation, exclusive receipt registration, and receipt-gated successful finalization."
+      },
+      "phase_base": "3d5873cce82a5492299d89330f086545d1fe969b",
+      "review_cycles": [
+        {
+          "cycle": 1,
+          "repair": "REPAIRED inert treatment file-reference fields and stale worker-version wording.",
+          "verdict": "FINDINGS"
+        },
+        {
+          "cycle": 2,
+          "repair": "REPAIRED the stale mutable worker command in the scheduled-treatment README.",
+          "verdict": "FINDINGS"
+        },
+        {
+          "cycle": 3,
+          "repair": "REPAIRED reuse of a claimed run directory after partial execution.",
+          "verdict": "FINDINGS"
+        },
+        {
+          "cycle": 4,
+          "repair": "REPAIRED intermediate output-route symlink rejection, explicit README working directory, and write-surface reconciliation.",
+          "verdict": "FINDINGS"
+        },
+        {
+          "cycle": 5,
+          "repair": null,
+          "verdict": "CLEAR"
+        }
+      ],
+      "status": "complete",
+      "validation": [
+        {
+          "command": "uv run --directory inventory-lab python -m ruff check examples/ss/dynamic_policy_inputs_driver.py tests/regression/test_agent_treatment_worker.py tests/regression/test_installed_agent_orchestration.py",
+          "exit_code": 0,
+          "result": "All checks passed after repair cycle 4."
+        },
+        {
+          "command": "uv run --directory inventory-lab python -m pytest tests/regression/test_agent_treatment_worker.py tests/regression/test_installed_agent_orchestration.py -m \"not gpu and not multi_gpu\" -q -p no:cacheprovider",
+          "exit_code": 0,
+          "result": "2 passed in 10.76s."
+        },
+        {
+          "command": "uv run --directory agent python -m ruff check .",
+          "exit_code": 0,
+          "result": "All checks passed."
+        },
+        {
+          "command": "uv run --directory agent python -m pytest -m \"not gpu and not multi_gpu\" -q -p no:cacheprovider",
+          "exit_code": 0,
+          "result": "294 passed in 46.36s."
+        },
+        {
+          "command": "uv run --directory agent python -m mypy src",
+          "exit_code": 0,
+          "result": "54 source files clean."
+        },
+        {
+          "command": "uv run --directory inventory-lab python scripts/run_mypy.py",
+          "exit_code": 0,
+          "result": "60 package sources and 1 script source clean."
+        },
+        {
+          "command": "! rg -n \"worker_contract_version.:.2|--experiment-config|--run-spec\" agent/src/skills/experiment-workflow agent/tests inventory-lab/examples/ss inventory-lab/tests/regression/test_agent_treatment_worker.py",
+          "exit_code": 0,
+          "result": "No obsolete worker contract or CLI tokens found."
+        },
+        {
+          "command": "git diff --check",
+          "exit_code": 0,
+          "result": "No whitespace errors."
+        }
+      ],
       "write_surface_exceptions": []
     },
     {

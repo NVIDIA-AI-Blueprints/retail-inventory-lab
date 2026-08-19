@@ -287,6 +287,14 @@ def test_success_requires_verified_claim_and_preserves_plan(tmp_path: Path) -> N
     experiment.plan_md_path.write_text("# Plan\n", encoding="utf-8")
     service.write_run_spec(experiment.id, _spec(experiment.id))
     service.claim_run(experiment.id, "r1")
+    assert experiment.workspace_path is not None
+    artifact = experiment.workspace_path / "runs" / "r1" / "results.json"
+    artifact.write_text("{}\n", encoding="utf-8")
+    service.register_run_receipt(
+        experiment.id,
+        "r1",
+        artifact_paths=["runs/r1/results.json"],
+    )
     service.set_status(experiment.id, ExperimentStatus.DEVELOP)
     service.set_status(experiment.id, ExperimentStatus.EVALUATE)
     finalized = service.finalize(

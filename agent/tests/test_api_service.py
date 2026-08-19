@@ -88,6 +88,14 @@ def _api_service(tmp_path: Path, monkeypatch) -> tuple[APIService, EventBus]:
         },
     )
     experiments.claim_run(experiment.id, "r1")
+    assert experiment.workspace_path is not None
+    artifact = experiment.workspace_path / "runs" / "r1" / "results.json"
+    artifact.write_text("{}\n", encoding="utf-8")
+    experiments.register_run_receipt(
+        experiment.id,
+        "r1",
+        artifact_paths=["runs/r1/results.json"],
+    )
     experiments.set_status(experiment.id, ExperimentStatus.DEVELOP)
     experiments.set_status(experiment.id, ExperimentStatus.EVALUATE)
     experiments.finalize(

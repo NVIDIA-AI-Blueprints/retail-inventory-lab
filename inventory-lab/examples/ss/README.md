@@ -13,22 +13,23 @@ uv run python examples/ss/evaluate.py \
 
 ## Scheduled policy-input treatment
 
-`dynamic_policy_inputs_driver.py` is a copyable version-2 worker driver. It
+`dynamic_policy_inputs_driver.py` is a copyable immutable-claim worker driver. It
 returns exactly one `policy_input_provider`, one optional action-metric mask,
-and JSON metadata; the worker builds the configured policy.
+and JSON metadata; the worker builds the configured policy. Bind the driver and
+treatment parameters in the assistant-owned RunSpec, then claim a new run ID to
+freeze that RunSpec before invoking the worker.
 
 Each optional `*_scale_by_step` array is zero-based and holds its final value
 after the array ends. Omitted arrays reuse configured defaults. For example,
 this treatment changes only fixed-order costs from step 1 onward:
 
+From the repository root, run:
+
 ```bash
-PYTHONDONTWRITEBYTECODE=1 uv run --package inventory-lab python \
-  ../agent/src/skills/experiment-workflow/scripts/run_treatment.py \
-  --experiment configs/experiments/baseline_experiment.yaml \
-  --driver "$PWD/examples/ss/dynamic_policy_inputs_driver.py:build_treatment" \
-  --treatment-id higher-fixed-cost \
-  --parameters-json '{"fixed_order_scale_by_step":[1.0,2.0]}' \
-  --output-dir artifacts/dynamic-input-treatment
+PYTHONDONTWRITEBYTECODE=1 uv run --directory agent python \
+  src/skills/experiment-workflow/scripts/run_treatment.py \
+  --experiment-id <experiment-id> \
+  --run-id <claimed-run-id>
 ```
 
 The available schedules independently scale demand mean and standard deviation,

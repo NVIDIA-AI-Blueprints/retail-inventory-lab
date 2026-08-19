@@ -12,11 +12,11 @@ loader, converter, alias, or compatibility path.
 
 ## Execution State
 
-**Current Phase:** Phase 4 - Execute immutable claims
+**Current Phase:** Phase 5 - Migrate selected workflows
 
 **Status:** pending
 
-**Next Phase:** Phase 5 - Migrate selected workflows
+**Next Phase:** Phase 6 - Complete clean cutover
 
 **Final Review:** pending
 
@@ -802,7 +802,7 @@ git diff --check
 **Goal:** Execute only immutable claimed runs and create one minimal immutable
 receipt before successful assistant finalization.
 
-**Status:** pending
+**Status:** complete
 
 **Depends on:** Phase 3 - Enforce simulator-truth isolation
 
@@ -843,14 +843,15 @@ receipt before successful assistant finalization.
 
 **Expected write surfaces:**
 
-- `agent/src/experiments/{run_receipt,models,service,middleware,__init__}.py`
+- `agent/src/experiments/{run_spec,run_receipt,models,service,middleware,__init__}.py`
 - `agent/src/skills/experiment-workflow/{SKILL.md,references/worker-contract.md,scripts/run_treatment.py}`
 - `agent/tests/test_run_receipt.py`
+- `agent/tests/{test_run_spec,test_run_claim,test_api_service}.py`
 - `agent/tests/test_experiment_treatment_worker.py`
 - `agent/tests/test_experiment_workflow_skill.py`
 - `agent/tests/test_experiment_service.py`
 - `agent/tests/test_experiment_middleware.py`
-- `inventory-lab/examples/ss/dynamic_policy_inputs_driver.py`
+- `inventory-lab/examples/ss/{README.md,dynamic_policy_inputs_driver.py}`
 - `inventory-lab/tests/regression/{test_agent_treatment_worker,test_installed_agent_orchestration}.py`
 - `docs/agent_experiment_process.md`
 - `plans/config-ownership-migration.md`

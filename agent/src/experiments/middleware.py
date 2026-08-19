@@ -45,7 +45,7 @@ class FinalizeExperimentArgs(BaseModel):
     )
     claimed_run_id: str | None = Field(
         default=None,
-        description="Immutable claimed run required for successful finalization.",
+        description="Immutable claimed run with a registered receipt required for successful finalization.",
     )
 
 
@@ -294,9 +294,12 @@ Workflow:
 6. During evaluation, select the authoritative job results and verify they use
    the policy lineage's evaluation context.
 7. Before trusted execution, write and claim the approved RunSpec draft.
-8. Call `finalize_experiment` once with the report, terminal status, and all
-   available KPIs. SUCCESS requires all five KPIs and the immutable claimed run
-   ID; FAIL may preserve partial or missing evaluation results without a claim.
+8. Execute the immutable claim through the trusted local worker, which registers
+   its minimal receipt after validating outputs.
+9. Call `finalize_experiment` once with the report, terminal status, and all
+   available KPIs. SUCCESS requires all five KPIs, the immutable claimed run
+   ID, and its matching registered receipt; FAIL may preserve partial or missing
+   evaluation results without a claim.
 
 The user and manager own planning. {research_ownership} Developer subagents
 perform development, and the manager owns evaluation and final reporting.

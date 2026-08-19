@@ -95,6 +95,9 @@ class _FakeSubagents:
         )
 
 
+_TOOL_SERVICES: dict[int, ExperimentService] = {}
+
+
 def _tools(tmp_path: Path, *, disabled_research: str | None = None):
     """Build isolated experiment tools keyed by name."""
     service = ExperimentService(
@@ -103,7 +106,9 @@ def _tools(tmp_path: Path, *, disabled_research: str | None = None):
         workspace_root=tmp_path / "agent-state" / "experiment-workspaces",
         subagents=_FakeSubagents(disabled_research=disabled_research),  # type: ignore[arg-type]
     )
-    return {tool.name: tool for tool in ExperimentMiddleware(service).tools}
+    tools = {tool.name: tool for tool in ExperimentMiddleware(service).tools}
+    _TOOL_SERVICES[id(tools)] = service
+    return tools
 
 
 def _write_and_claim(tools: dict[str, object], created: dict[str, object], run_id: str = "r1") -> None:
@@ -132,6 +137,14 @@ def _write_and_claim(tools: dict[str, object], created: dict[str, object], run_i
     claim_tool = tools["claim_experiment_run"]
     assert json.loads(write_tool.invoke({"experiment_id": created["id"], "run_spec": run_spec}))["written"]  # type: ignore[union-attr]
     claim_tool.invoke({"experiment_id": created["id"], "run_id": run_id})  # type: ignore[union-attr]
+    workspace = Path(str(created["workspace_path"]))
+    artifact = workspace / "runs" / run_id / "results.json"
+    artifact.write_text("{}\n", encoding="utf-8")
+    _TOOL_SERVICES[id(tools)].register_run_receipt(
+        str(created["id"]),
+        run_id,
+        artifact_paths=[f"runs/{run_id}/results.json"],
+    )
 
 
 def test_experiment_middleware_exposes_service_tools(tmp_path: Path) -> None:

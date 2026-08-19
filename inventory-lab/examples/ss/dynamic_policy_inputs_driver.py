@@ -12,7 +12,7 @@ from collections.abc import Mapping, Sequence
 from numbers import Real
 from typing import Any
 
-from inventory_lab.envs import ExperimentComponents
+from inventory_lab.config import ScenarioComponents
 from inventory_lab.sim import CostParameters, ForecastMoments, PolicyInputs, SimState
 from inventory_lab.sim.policy_inputs import configured_policy_inputs
 
@@ -60,7 +60,7 @@ class ScheduledPolicyInputProvider:
 
     def __init__(
         self,
-        components: ExperimentComponents,
+        components: ScenarioComponents,
         schedules: Mapping[str, tuple[float, ...]],
     ) -> None:
         self._demand_sampler = components.demand_sampler
@@ -110,10 +110,10 @@ class ScheduledPolicyInputProvider:
 
 
 def build_treatment(
-    components: ExperimentComponents,
+    components: ScenarioComponents,
     parameters: Mapping[str, Any],
 ) -> dict[str, Any]:
-    """Build the exact version-2 treatment-worker result mapping.
+    """Build the immutable-claim treatment-worker result mapping.
 
     Omitted schedules reuse configured values.  After a schedule's final
     element, its last value remains active.
