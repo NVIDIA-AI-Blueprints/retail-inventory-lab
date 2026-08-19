@@ -1,29 +1,26 @@
 # Dynamic (s, S) Policy Example
 
-`evaluate.py` loads the experiment, constructs the configured
-`DynamicSSPolicy` through `build_policy`, and runs Monte Carlo evaluation. The
-policy recomputes `(s, S)` from the current atomic demand, lead-time, and cost
-snapshot before every action.
+`evaluate.py` accepts a scenario plus separate caller-owned policy, runtime, and
+evaluation-protocol inputs. It calls the public scenario evaluation core and
+writes an Inventory Lab manifest below the explicit output directory.
 
 ```bash
-uv run python examples/ss/evaluate.py \
-  --experiment configs/experiments/baseline_experiment.yaml \
-  --output-dir artifacts/ss_eval
+uv run --directory inventory-lab python examples/ss/evaluate.py \
+  --scenario baseline \
+  --policy-config examples/configs/policies/dynamic_ss_cpu_smoke.yaml \
+  --device cpu --num-envs 2 --world-size 1 --horizon 2 --base-seed 42 \
+  --evaluation-protocol examples/configs/evaluation/cpu_smoke.yaml \
+  --output-dir /tmp/inventory-lab-ss
 ```
 
-## Scheduled policy-input treatment
+The terminal command is independent of the assistant. It accepts neither a
+legacy experiment YAML nor an assistant RunSpec and does not create assistant
+claims or receipts. Custom decision-context providers are available through the
+Inventory Lab Python API rather than arbitrary CLI driver loading.
 
-`dynamic_policy_inputs_driver.py` is a copyable immutable-claim worker driver. It
-returns exactly one `policy_input_provider`, one optional action-metric mask,
-and JSON metadata; the worker builds the configured policy. Bind the driver and
-treatment parameters in the assistant-owned RunSpec, then claim a new run ID to
-freeze that RunSpec before invoking the worker.
-
-Each optional `*_scale_by_step` array is zero-based and holds its final value
-after the array ends. Omitted arrays reuse configured defaults. For example,
-this treatment changes only fixed-order costs from step 1 onward:
-
-From the repository root, run:
+The repository-local `dynamic_policy_inputs_driver.py` remains an assistant
+managed-treatment driver. It is digest-bound in an immutable assistant RunSpec
+and is executed only through the claimed-run worker:
 
 ```bash
 PYTHONDONTWRITEBYTECODE=1 uv run --directory agent python \
@@ -31,13 +28,3 @@ PYTHONDONTWRITEBYTECODE=1 uv run --directory agent python \
   --experiment-id <experiment-id> \
   --run-id <claimed-run-id>
 ```
-
-The available schedules independently scale demand mean and standard deviation,
-lead-time mean and standard deviation, holding, lost-sales penalty, fixed
-order, variable order, and shipping. This is a trusted-local POC extension
-point, not a serialized production schedule schema.
-
-## Distributed evaluation
-
-The standard config-only evaluation can be sharded with `torchrun`. The
-repository-local treatment worker remains one local process per treatment.

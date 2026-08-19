@@ -166,6 +166,15 @@ Workspace-local scenarios are complete bundles authored by callers. The
 experiment service validates their digest-bound contents; it does not install,
 copy, patch, or derive scenario semantics.
 
+The assistant package ships exactly two source-faithful reference RunSpecs:
+baseline MLP training with post-training evaluation and TS1 dynamic `(s, S)`
+evaluation. Both use CPU runtime, an explicit no-treatment selection, and 1,000
+explicit per-episode seeds. Scaling a future managed run changes only the
+assistant-owned runtime and launcher inputs; it never changes scenario truth or
+adds rank-local fields to the RunSpec. Standalone terminal examples instead take
+separate caller-owned scenario, policy, runtime, and protocol inputs and write an
+Inventory Lab manifest, not an assistant receipt.
+
 The trusted local worker accepts only the experiment ID and claimed run ID. It
 loads the immutable snapshot through the experiment service, revalidates every
 bound input before simulator allocation, and writes only to the snapshot's

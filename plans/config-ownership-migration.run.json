@@ -412,11 +412,71 @@
     {
       "checkpoint_commit": null,
       "heading": "Phase 5 - Migrate selected workflows",
-      "implementation": null,
-      "phase_base": null,
-      "review_cycles": [],
-      "status": "pending",
-      "validation": [],
+      "implementation": {
+        "completion": "COMPLETE",
+        "result": "Packaged exactly two source-faithful CPU reference RunSpecs, migrated the three standalone CLIs to separate caller-owned inputs and shared Inventory Lab cores, and added only bounded smoke configs, tests, and documentation."
+      },
+      "phase_base": "478ee3c792baefcae4e5b46f56e973b5da64e3a9",
+      "review_cycles": [
+        {
+          "cycle": 1,
+          "repair": "REPAIRED doubled shell-continuation backslashes in copyable standalone commands.",
+          "verdict": "FINDINGS"
+        },
+        {
+          "cycle": 2,
+          "repair": null,
+          "verdict": "CLEAR"
+        }
+      ],
+      "status": "complete",
+      "validation": [
+        {
+          "command": "uv run --directory inventory-lab python -m ruff check examples tests/smoke/test_dynamic_ss_run_spec.py tests/smoke/test_standalone_cli.py",
+          "exit_code": 0,
+          "result": "All checks passed after repair cycle 1."
+        },
+        {
+          "command": "uv run --directory inventory-lab --extra torchrl python -m pytest tests/smoke/test_dynamic_ss_run_spec.py tests/smoke/test_standalone_cli.py -m \"not gpu and not multi_gpu\" -q -p no:cacheprovider",
+          "exit_code": 0,
+          "result": "6 passed in 9.04s."
+        },
+        {
+          "command": "uv run --directory agent python -m ruff check .",
+          "exit_code": 0,
+          "result": "All checks passed."
+        },
+        {
+          "command": "uv run --directory agent python -m pytest -m \"not gpu and not multi_gpu\" -q -p no:cacheprovider",
+          "exit_code": 0,
+          "result": "296 passed in 44.87s."
+        },
+        {
+          "command": "uv run --directory inventory-lab python examples/ss/evaluate.py --scenario baseline --policy-config examples/configs/policies/dynamic_ss_cpu_smoke.yaml --device cpu --num-envs 2 --world-size 1 --horizon 2 --base-seed 42 --evaluation-protocol examples/configs/evaluation/cpu_smoke.yaml --output-dir /tmp/inventory-lab-ss-validate --validate-only",
+          "exit_code": 0,
+          "result": "Validated without output."
+        },
+        {
+          "command": "uv run --directory inventory-lab --extra torchrl python examples/mlp/train.py --scenario baseline --policy-config examples/configs/policies/mlp_cpu_smoke.yaml --device cpu --num-envs 2 --world-size 1 --horizon 2 --base-seed 42 --training-protocol examples/configs/training/cpu_smoke.yaml --post-training-evaluation-protocol examples/configs/evaluation/cpu_smoke.yaml --output-dir /tmp/inventory-lab-mlp-train-validate --validate-only",
+          "exit_code": 0,
+          "result": "Validated without output."
+        },
+        {
+          "command": "uv run --directory inventory-lab --extra torchrl python examples/mlp/train.py --help",
+          "exit_code": 0,
+          "result": "Displayed the separate-input training CLI."
+        },
+        {
+          "command": "uv run --directory inventory-lab --extra torchrl python examples/mlp/evaluate.py --help",
+          "exit_code": 0,
+          "result": "Displayed the separate-input evaluation CLI."
+        },
+        {
+          "command": "git diff --check",
+          "exit_code": 0,
+          "result": "No whitespace errors."
+        }
+      ],
       "write_surface_exceptions": []
     },
     {

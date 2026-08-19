@@ -12,11 +12,11 @@ loader, converter, alias, or compatibility path.
 
 ## Execution State
 
-**Current Phase:** Phase 5 - Migrate selected workflows
+**Current Phase:** Phase 6 - Complete clean cutover
 
 **Status:** pending
 
-**Next Phase:** Phase 6 - Complete clean cutover
+**Next Phase:** none
 
 **Final Review:** pending
 
@@ -909,7 +909,7 @@ git diff --check
 **Goal:** Express the two selected source workflows on the new ownership model
 and keep existing terminal workflows independent of the assistant.
 
-**Status:** pending
+**Status:** complete
 
 **Depends on:** Phase 4 - Execute immutable claims
 

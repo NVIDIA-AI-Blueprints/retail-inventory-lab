@@ -1,0 +1,19 @@
+kind: fresh_mlp
+architecture:
+  family: mlp
+  hidden_sizes: [8]
+  activation: relu
+observation:
+  include_action_mask: false
+  inventory_scale: 1.0
+  pipeline_scale: 1.0
+  lost_sales_scale: 1.0
+  mask_infinite_supplier_inventory: true
+  normalize: false
+  clip: null
+action_decoder:
+  method: softplus
+  scale: 30.0
+  round_to_int: true
+log_std_min: -2.0
+log_std_max: 1.5

@@ -52,6 +52,11 @@ than a tuning change.
 The executable schemas live in `inventory-lab/src/config/`. This document is a
 human and agent guide to the contract, not a replacement for the code validators.
 
+The copyable files under `inventory-lab/examples/configs/` are caller-owned
+policy, evaluation, training, and tracking inputs. They are not package defaults,
+scenario children, or a composite run document. The `cpu_smoke.yaml` files are
+bounded validation inputs, not scientific reference protocols.
+
 ## Scenario Bundles
 
 `ScenarioConfig` schema version 1 contains exactly six semantic children: a

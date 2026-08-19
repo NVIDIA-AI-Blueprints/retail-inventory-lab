@@ -115,20 +115,16 @@ For repository-local matched-treatment POCs, the assistant also bundles
 generic worker runs exactly one treatment per process:
 
 ```bash
-PYTHONDONTWRITEBYTECODE=1 uv run --package inventory-lab python \
-  agent/src/skills/experiment-workflow/scripts/run_treatment.py \
-  --experiment path/to/base-experiment.yaml \
-  --driver /absolute/path/to/driver.py:build_treatment \
-  --treatment-id candidate-a \
-  --parameters-json '{"factor":0.25}' \
-  --output-dir path/to/absent-output-root
+PYTHONDONTWRITEBYTECODE=1 uv run --directory agent python \
+  src/skills/experiment-workflow/scripts/run_treatment.py \
+  --experiment-id <experiment-id> \
+  --run-id <claimed-run-id>
 ```
 
-The agent owns treatment enumeration, process monitoring, retries into new
-directories, pairing checks, analysis, and reporting. Under worker contract
-version 2, the trusted local driver returns exactly an optional complete
+The agent owns the immutable run claim, treatment selection, analysis, and
+reporting. The trusted local driver returns exactly an optional complete
 `policy_input_provider`, optional action-metric mask, and strict-JSON metadata.
-The worker builds the config-selected policy and keeps the base config's device,
+The worker builds the frozen RunSpec-selected policy and keeps its runtime,
 seeds, horizon, episode assignment, and KPI definitions authoritative.
 
 Matched treatments require identical episode IDs plus named `demand` and
@@ -378,16 +374,25 @@ Run the supported examples from the repository root:
 
 ```bash
 uv run --directory inventory-lab python examples/ss/evaluate.py \
-  --experiment configs/experiments/baseline_experiment.yaml \
+  --scenario baseline \
+  --policy-config examples/configs/policies/dynamic_ss_cpu_smoke.yaml \
+  --device cpu --num-envs 2 --world-size 1 --horizon 2 --base-seed 42 \
+  --evaluation-protocol examples/configs/evaluation/cpu_smoke.yaml \
   --output-dir artifacts/ss_eval
 
 uv run --directory inventory-lab --extra torchrl python examples/mlp/train.py \
-  --experiment configs/experiments/baseline_experiment.yaml \
+  --scenario baseline \
+  --policy-config examples/configs/policies/mlp_cpu_smoke.yaml \
+  --device cpu --num-envs 2 --world-size 1 --horizon 2 --base-seed 42 \
+  --training-protocol examples/configs/training/cpu_smoke.yaml \
+  --post-training-evaluation-protocol examples/configs/evaluation/cpu_smoke.yaml \
   --output-dir runs/mlp_demo
 
 uv run --directory inventory-lab --extra torchrl python examples/mlp/evaluate.py \
-  --experiment configs/experiments/baseline_experiment.yaml \
+  --scenario baseline \
   --checkpoint runs/mlp_demo/torchrl_native_mlp_policy_bundle.pt \
+  --device cpu --num-envs 2 --world-size 1 --horizon 2 --base-seed 42 \
+  --evaluation-protocol examples/configs/evaluation/cpu_smoke.yaml \
   --output-dir artifacts/mlp_eval
 ```
 
@@ -399,7 +404,8 @@ simulator core.
 
 Common customization paths:
 
-- Add or modify experiment YAML under `inventory-lab/configs/experiments/`.
+- Add a complete scenario bundle and select runtime, policy, and protocol inputs
+  separately in the caller.
 - Add network inputs under `inventory-lab/configs/networks/` using the compiled graph CSV
   contract described in
   [`inventory-lab/configs/networks/COMPILED_GRAPH_SPEC.md`](inventory-lab/configs/networks/COMPILED_GRAPH_SPEC.md).
