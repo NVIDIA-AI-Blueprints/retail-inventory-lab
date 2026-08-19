@@ -285,7 +285,7 @@
       ]
     },
     {
-      "checkpoint_commit": null,
+      "checkpoint_commit": "9af16bb4d7b5d882be9a473b3258e6b44f580cec",
       "heading": "Phase 3 - Enforce simulator-truth isolation",
       "implementation": {
         "completion": "COMPLETE",
