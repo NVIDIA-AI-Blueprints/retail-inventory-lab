@@ -24,6 +24,7 @@ ENV_FILE_DEFAULT = ".env"
 ENV_FILE_ENV_VAR = "AGENT_ENV_FILE"
 EXPERIMENT_STORE_DEFAULT = "experiments"
 EXPERIMENT_STORE_ENV_VAR = "AGENT_EXPERIMENT_STORE"
+EXPERIMENT_WORKSPACE_DEFAULT = "experiment-workspaces"
 IGNORE_SIGINT_ENV_VAR = "AGENT_IGNORE_SIGINT"
 LOG_DIR_DEFAULT = "logs"
 LOG_DIR_ENV_VAR = "AGENT_LOGS"
@@ -500,7 +501,14 @@ def _repo_key(repo_root: Path) -> str:
 
 
 REPO_KEY = _repo_key(REPO_ROOT)
-PROJECT_STATE_ROOT = AGENT_ROOT / "projects" / REPO_KEY
+
+
+def repository_state_root(repo_root: Path) -> Path:
+    """Return the repository-specific state root below the configured agent root."""
+    return AGENT_ROOT / "projects" / _repo_key(repo_root)
+
+
+PROJECT_STATE_ROOT = repository_state_root(REPO_ROOT)
 PROJECT_STATE_ROOT.mkdir(mode=0o700, parents=True, exist_ok=True)
 
 
@@ -533,6 +541,8 @@ CHAT_HISTORY = PROJECT_STATE_ROOT / CHAT_HISTORY_DEFAULT
 SKILLS = _get_path(SKILLS_DEFAULT, SKILLS_ENV_VAR, kind="dir")
 SUBAGENT_STORE = _get_path(SUBAGENT_STORE_DEFAULT, SUBAGENT_STORE_ENV_VAR, kind="dir", root=PROJECT_STATE_ROOT)
 EXPERIMENT_STORE = _get_path(EXPERIMENT_STORE_DEFAULT, EXPERIMENT_STORE_ENV_VAR, kind="dir", root=PROJECT_STATE_ROOT)
+EXPERIMENT_WORKSPACE_ROOT = PROJECT_STATE_ROOT / EXPERIMENT_WORKSPACE_DEFAULT
+EXPERIMENT_WORKSPACE_ROOT.mkdir(mode=0o700, parents=True, exist_ok=True)
 LOG_DIR = _get_path(LOG_DIR_DEFAULT, LOG_DIR_ENV_VAR, kind="dir")
 
 _CONFIG: AssistantConfig | None = None

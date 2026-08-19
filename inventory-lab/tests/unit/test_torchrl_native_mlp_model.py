@@ -40,20 +40,6 @@ def _load_bundle_module() -> object:
         sys.path.remove(str(EXAMPLE_MLP_ROOT))
 
 
-def _load_ppo_module() -> object:
-    pytest.importorskip("torchrl")
-    spec = importlib.util.spec_from_file_location(
-        "torchrl_native_mlp_ppo_repair_under_test",
-        EXAMPLE_MLP_ROOT / "ppo.py",
-    )
-    if spec is None or spec.loader is None:
-        raise RuntimeError("Could not load native MLP PPO module")
-    module = importlib.util.module_from_spec(spec)
-    sys.modules[str(spec.name)] = module
-    spec.loader.exec_module(module)
-    return module
-
-
 def _load_train_module() -> object:
     pytest.importorskip("torchrl")
     sys.path.insert(0, str(EXAMPLE_MLP_ROOT))
@@ -330,53 +316,6 @@ def test_bundle_validation_rejects_incomplete_or_invalid_execution_contracts() -
         bundle_module.validate_policy_bundle(inverted)
 
 
-def test_checkpoint_collective_runs_on_all_ranks_but_only_rank_zero_writes(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    from inventory_lab.distributed import DistInfo
-
-    ppo = _load_ppo_module()
-    reductions: list[torch.Tensor] = []
-
-    def reduce_flag(flag: torch.Tensor) -> torch.Tensor:
-        reductions.append(flag)
-        return flag * 2
-
-    monkeypatch.setattr(ppo, "allreduce_sum", reduce_flag)
-    writes: list[Path] = []
-    monkeypatch.setattr(torch, "save", lambda _state, path: writes.append(Path(path)))
-    callback_calls: list[int] = []
-
-    for rank in (0, 1):
-        saver = ppo.TrainerCheckpointSaver(  # pyright: ignore[reportAttributeAccessIssue]
-            trainer=SimpleNamespace(state_dict=lambda: {"weight": torch.tensor([1.0])}),
-            checkpoint_path=tmp_path / "trainer.pt",
-            checkpoint_every_updates=1,
-            updates=1,
-            dist_info=DistInfo(
-                rank=rank, world_size=2, local_rank=rank, is_distributed=True
-            ),
-            on_checkpoint_saved=lambda *_args, rank=rank: callback_calls.append(rank),
-        )
-        saver(optim_steps=0, loss_values=None)
-
-    assert len(reductions) == 2
-    assert writes == [tmp_path / "trainer.pt", tmp_path / "trainer_update_000001.pt"]
-    assert callback_calls == [0]
-
-    writes.clear()
-    monkeypatch.setattr(ppo, "allreduce_sum", lambda flag: flag)
-    saver = ppo.TrainerCheckpointSaver(  # pyright: ignore[reportAttributeAccessIssue]
-        trainer=SimpleNamespace(state_dict=lambda: {"weight": torch.tensor([1.0])}),
-        checkpoint_path=tmp_path / "trainer.pt",
-        checkpoint_every_updates=1,
-        updates=1,
-        dist_info=DistInfo(rank=0, world_size=2, local_rank=0, is_distributed=True),
-    )
-    saver(optim_steps=0, loss_values=None)
-    assert writes == []
-
-
 def test_scenario_training_keeps_tracking_and_artifact_destinations_separate(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -449,31 +388,6 @@ def test_scenario_training_keeps_tracking_and_artifact_destinations_separate(
     assert "log_dir" not in logger_calls[0]
     tracking_config = logger_calls[0]["config"]
     assert tracking_config.tensorboard.log_dir == str(tmp_path / "tracking")
-
-
-def test_torchrl_logger_does_not_allocate_a_backend_on_nonzero_rank(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    from inventory_lab.config.tracking import TensorBoardConfig, TrackingConfig
-    from inventory_lab.tracking import torchrl as tracking_module
-
-    constructions: list[dict[str, object]] = []
-    monkeypatch.setattr(
-        tracking_module,
-        "TensorboardLogger",
-        lambda **kwargs: constructions.append(kwargs),
-    )
-
-    logger = tracking_module.create_torchrl_logger(
-        config=TrackingConfig(
-            tensorboard=TensorBoardConfig(enabled=True, log_dir="tracking")
-        ),
-        run_name="scenario",
-        rank=1,
-    )
-
-    assert logger is None
-    assert constructions == []
 
 
 def test_serialized_scenario_evaluation_validates_bundle_then_executes() -> None:

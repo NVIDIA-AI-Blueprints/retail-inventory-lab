@@ -83,7 +83,7 @@ def evaluate_serialized_policy(
         store_trajectories=store_trajectories,
         retain_rollout_results=store_trajectories,
     )
-    if resolved_runtime.owns_filesystem_writes:
+    if resolved_runtime.is_rank_zero:
         save_results(result, output_dir=output_dir)
     return result
 

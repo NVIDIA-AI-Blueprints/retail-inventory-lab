@@ -186,6 +186,55 @@ def test_checkpoint_saver_preserves_last_finite_snapshot(tmp_path: Path) -> None
     ]
 
 
+def test_shared_scenario_checkpoint_collects_all_ranks_but_only_writer_saves(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    ppo = _load_ppo_module()
+    from inventory_lab.distributed import DistInfo
+
+    collective_calls: list[float] = []
+
+    def record_collective(local_flag: torch.Tensor) -> torch.Tensor:
+        collective_calls.append(float(local_flag.item()))
+        return local_flag.new_tensor(2.0)
+
+    monkeypatch.setattr(ppo, "allreduce_sum", record_collective)
+    checkpoint_path = tmp_path / "shared-trainer.pt"
+    callback_ranks: list[int] = []
+
+    for rank, write_checkpoint in ((1, False), (0, True)):
+        state = {"weight": torch.tensor([float(rank)])}
+        saver = ppo.TrainerCheckpointSaver(  # pyright: ignore[reportAttributeAccessIssue]
+            trainer=SimpleNamespace(state_dict=lambda state=state: state),
+            checkpoint_path=checkpoint_path,
+            checkpoint_every_updates=1,
+            updates=1,
+            dist_info=DistInfo(
+                rank=rank,
+                world_size=2,
+                local_rank=rank,
+                is_distributed=True,
+            ),
+            write_checkpoint=write_checkpoint,
+            on_checkpoint_saved=lambda *_args, rank=rank: callback_ranks.append(rank),
+        )
+        saver(optim_steps=0, loss_values=None)
+
+    assert collective_calls == [1.0, 1.0]
+    assert callback_ranks == [0]
+    assert torch.load(
+        checkpoint_path, map_location="cpu", weights_only=False
+    )["weight"].item() == pytest.approx(0.0)
+    assert (
+        torch.load(
+            tmp_path / "shared-trainer_update_000001.pt",
+            map_location="cpu",
+            weights_only=False,
+        )["weight"].item()
+        == pytest.approx(0.0)
+    )
+
+
 def test_native_policy_replays_checkpointed_observation_clip() -> None:
     tensordict = pytest.importorskip("tensordict")
     from inventory_lab.training.normalization import normalize_and_clip_transform_from_state

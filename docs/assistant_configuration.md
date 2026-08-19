@@ -87,7 +87,11 @@ secrets, skills, and logs live there. Repository-specific state lives under
 `$AGENT_ROOT/projects/<repo-key>/`, where `<repo-key>` combines the repository
 directory name with the first 16 hexadecimal characters of the SHA-256 digest
 of its resolved path. That directory contains `checkpoints.db`, `chat_history`,
-`experiments/`, and `subagents/`. `AGENT_EXPERIMENT_STORE` and
+the private `experiments/` registry, `subagents/`, and the separate
+`experiment-workspaces/` tree. Each new workspace contains its mutable
+`run.yaml` draft plus `runs/` and `reports/`; optional complete local scenario
+bundles live under `scenarios/`. Run specifications and artifacts are never
+stored inside the private registry. `AGENT_EXPERIMENT_STORE` and
 `AGENT_SUBAGENT_STORE` may override the registry locations. `AGENT_CONFIG` may
 select another configuration file, and `AGENT_ENV_FILE` may select another
 dotenv secrets file. Application logs are written to

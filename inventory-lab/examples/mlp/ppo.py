@@ -261,6 +261,7 @@ class TrainerCheckpointSaver:
     updates: int
     dist_info: DistInfo
     on_checkpoint_saved: CheckpointSavedCallback | None = None
+    write_checkpoint: bool = True
     update: int = 0
 
     def __call__(
@@ -291,9 +292,7 @@ class TrainerCheckpointSaver:
                 )
             return
 
-        # Every rank participates in the finite-state collective above, but
-        # only the authoritative rank may mutate checkpoint or bundle paths.
-        if self.dist_info.rank != 0:
+        if not self.write_checkpoint:
             return
 
         self.checkpoint_path.parent.mkdir(parents=True, exist_ok=True)

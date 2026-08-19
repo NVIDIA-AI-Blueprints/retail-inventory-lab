@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import argparse
 import math
-import os
 from collections.abc import Mapping
 from dataclasses import dataclass
 from pathlib import Path
@@ -23,7 +22,7 @@ from torchrl.trainers import Trainer, UpdateWeights
 
 from inventory_lab.config.experiment import load_experiment
 from inventory_lab.config.policy import FreshMLPPolicyConfig
-from inventory_lab.config.runtime import ResolvedRuntime, RuntimeConfig, resolve_launcher_runtime
+from inventory_lab.config.runtime import ResolvedRuntime
 from inventory_lab.config.scenario import ScenarioComponents
 from inventory_lab.config.tracking import (
     MLflowConfig,
@@ -36,6 +35,7 @@ from inventory_lab.distributed import (
     DistInfo,
     barrier,
     init_distributed,
+    shard_env_batch_size,
     shard_seed,
 )
 from inventory_lab.envs import (
@@ -97,7 +97,7 @@ def train_scenario(
     )
     seed = base_seed + resolved.rank * 10_000
     torch.manual_seed(seed)
-    if output_dir is not None and resolved.owns_filesystem_writes:
+    if output_dir is not None and resolved.is_rank_zero:
         Path(output_dir).mkdir(parents=True, exist_ok=True)
 
     observation = ObservationConfig(
@@ -208,7 +208,7 @@ def train_scenario(
     )
     bundle_path = (
         Path(output_dir) / POLICY_BUNDLE_NAME
-        if output_dir is not None and resolved.owns_bundle_writes
+        if output_dir is not None and resolved.is_rank_zero
         else None
     )
     bundle_context = PolicyBundleContext(
@@ -233,6 +233,7 @@ def train_scenario(
             checkpoint_every_updates=training_protocol.checkpoint_every_updates,
             updates=updates,
             dist_info=dist_info,
+            write_checkpoint=resolved.is_rank_zero,
             on_checkpoint_saved=(
                 _make_policy_bundle_exporter(
                     base_env, bundle_path, context=bundle_context
@@ -292,38 +293,11 @@ def train(config: TrainConfig) -> None:
     optimizer_config = training_config.optimizer
     action_config = training_config.action
 
-    # Resolve launcher shape without touching hardware, then let the existing
-    # runtime boundary initialize hardware from that validated contract.
-    requested_device = experiment.simulator.device or "cpu"
-    configured_world_size = int(os.environ.get("WORLD_SIZE", "1"))
-    runtime_config = RuntimeConfig(
-        device=requested_device,
-        num_envs=experiment.simulator.num_envs,
-        world_size=configured_world_size,
-    )
-    training_protocol = TrainingProtocol(
-        optimizer=optimizer_config,
-        training=training.model_dump(
-            exclude={
-                "normalize_observations",
-                "observation_clip",
-                "log_std_min",
-                "log_std_max",
-            }
-        ),
-        checkpoint_every_updates=(
-            runtime.checkpoint_every_updates if runtime is not None else None
-        ),
-        log_every_updates=runtime.log_every_updates if runtime is not None else None,
-    )
-    resolved_runtime = resolve_launcher_runtime(
-        runtime_config,
-        global_minibatch_size=training.minibatch_size,
-    )
-    dist_info, device_id = init_distributed(resolved_runtime.device)
+    # setup distributed training
+    dist_info, device_id = init_distributed(experiment.simulator.device or "cpu")
     device = torch.device(device_id)
-    global_num_envs = runtime_config.num_envs
-    local_num_envs = resolved_runtime.local_num_envs
+    global_num_envs = experiment.simulator.num_envs
+    local_num_envs = shard_env_batch_size(global_num_envs)
     seed = shard_seed(experiment.metadata.seed)
     torch.manual_seed(seed)
 
@@ -372,8 +346,10 @@ def train(config: TrainConfig) -> None:
     ]
 
     # Calculate training parameters and extract config
-    local_minibatch_size = training_protocol.local_minibatch_size(
-        world_size=runtime_config.world_size
+    local_minibatch_size = (
+        training.minibatch_size // dist_info.world_size
+        if dist_info.is_distributed
+        else training.minibatch_size
     )
     updates = math.ceil(training.total_steps / (global_num_envs * training.rollout_length))
     local_frames_per_batch = local_num_envs * training.rollout_length
@@ -385,7 +361,12 @@ def train(config: TrainConfig) -> None:
         else None
     )
     trainer_checkpoint_path = (
-        Path(config.output_dir) / TRAINER_CHECKPOINT_NAME
+        Path(config.output_dir)
+        / (
+            f"torchrl_native_mlp_trainer_rank{dist_info.rank:05d}.pt"
+            if dist_info.is_distributed
+            else TRAINER_CHECKPOINT_NAME
+        )
         if config.output_dir is not None
         else None
     )

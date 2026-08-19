@@ -34,8 +34,11 @@ def test_repository_state_defaults_to_user_project_root() -> None:
     assert expected_root / "checkpoints.db" == assistant_config.CHECKPOINTS_DB
     assert expected_root / "chat_history" == assistant_config.CHAT_HISTORY
     assert expected_root / "experiments" == assistant_config.EXPERIMENT_STORE
+    assert expected_root / "experiment-workspaces" == assistant_config.EXPERIMENT_WORKSPACE_ROOT
+    assert assistant_config.EXPERIMENT_STORE not in assistant_config.EXPERIMENT_WORKSPACE_ROOT.parents
     assert expected_root / "subagents" == assistant_config.SUBAGENT_STORE
     assert assistant_config.LOG_DIR == assistant_config.AGENT_ROOT / "logs"
+    assert assistant_config.repository_state_root(assistant_config.REPO_ROOT) == expected_root
 
 
 def test_get_path_exports_selected_path(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:

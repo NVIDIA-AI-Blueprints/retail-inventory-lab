@@ -10,9 +10,27 @@ from .models import (
     ExperimentStatusDetail,
     ExperimentSummary,
 )
+from .run_claim import RunClaim
+from .run_spec import (
+    ArtifactRouting,
+    DecisionContextTreatment,
+    EvaluateRunSpec,
+    FileReference,
+    NoTreatment,
+    RunMetadata,
+    RunSpec,
+    SerializedMLPRunPolicy,
+    TrainRunSpec,
+    canonical_run_spec_bytes,
+    run_spec_digest,
+    validate_run_spec,
+)
 from .service import ExperimentService, InvalidExperimentTransitionError
 
 __all__ = [
+    "ArtifactRouting",
+    "DecisionContextTreatment",
+    "EvaluateRunSpec",
     "Experiment",
     "ExperimentActivity",
     "ExperimentCreated",
@@ -24,6 +42,16 @@ __all__ = [
     "ExperimentStatusChanged",
     "ExperimentStatusDetail",
     "ExperimentSummary",
+    "FileReference",
     "InvalidExperimentTransitionError",
+    "NoTreatment",
+    "RunClaim",
+    "RunMetadata",
+    "RunSpec",
+    "SerializedMLPRunPolicy",
     "Stop",
+    "TrainRunSpec",
+    "canonical_run_spec_bytes",
+    "run_spec_digest",
+    "validate_run_spec",
 ]

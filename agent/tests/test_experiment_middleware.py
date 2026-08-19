@@ -10,6 +10,7 @@ import pytest
 from langchain.agents.middleware import ModelRequest, ModelResponse
 from langchain_core.messages import AIMessage, SystemMessage
 
+from inventory_lab.config import load_scenario
 from inventory_lab_assistant.experiments import (
     Experiment,
     ExperimentMiddleware,
@@ -99,9 +100,38 @@ def _tools(tmp_path: Path, *, disabled_research: str | None = None):
     service = ExperimentService(
         registry=_experiment_registry(tmp_path / "experiments"),
         repo_root=tmp_path,
+        workspace_root=tmp_path / "agent-state" / "experiment-workspaces",
         subagents=_FakeSubagents(disabled_research=disabled_research),  # type: ignore[arg-type]
     )
     return {tool.name: tool for tool in ExperimentMiddleware(service).tools}
+
+
+def _write_and_claim(tools: dict[str, object], created: dict[str, object], run_id: str = "r1") -> None:
+    run_spec = {
+        "schema_version": 1,
+        "mode": "evaluate",
+        "metadata": {"experiment_id": created["id"]},
+        "base_seed": 7,
+        "horizon": 10,
+        "scenario": {"id": "baseline"},
+        "scenario_digest": load_scenario("baseline").digest,
+        "policy": {"kind": "dynamic_ss_policy"},
+        "runtime": {"device": "cpu", "num_envs": 1},
+        "tracking": {"backends": []},
+        "artifacts": {
+            "run_output_dir": f"runs/{run_id}",
+        },
+        "evaluation_protocol": {
+            "num_episodes": 1,
+            "episode_seeds": [101],
+            "measurement_steps": 10,
+            "metrics": ["total_cost"],
+        },
+    }
+    write_tool = tools["write_experiment_run_spec"]
+    claim_tool = tools["claim_experiment_run"]
+    assert json.loads(write_tool.invoke({"experiment_id": created["id"], "run_spec": run_spec}))["written"]  # type: ignore[union-attr]
+    claim_tool.invoke({"experiment_id": created["id"], "run_id": run_id})  # type: ignore[union-attr]
 
 
 def test_experiment_middleware_exposes_service_tools(tmp_path: Path) -> None:
@@ -114,6 +144,8 @@ def test_experiment_middleware_exposes_service_tools(tmp_path: Path) -> None:
         "get_experiment_activity",
         "create_experiment",
         "set_experiment_status",
+        "write_experiment_run_spec",
+        "claim_experiment_run",
         "finalize_experiment",
         "dispatch_experiment_research",
         "dispatch_experiment_development",
@@ -126,7 +158,11 @@ def test_experiment_middleware_appends_lifecycle_context(tmp_path: Path) -> None
 
     async def run_test() -> None:
         middleware = ExperimentMiddleware(
-            ExperimentService(registry=_experiment_registry(tmp_path / "experiments"), repo_root=tmp_path)
+            ExperimentService(
+                registry=_experiment_registry(tmp_path / "experiments"),
+                repo_root=tmp_path,
+                workspace_root=tmp_path / "agent-state" / "experiment-workspaces",
+            )
         )
         captured: dict[str, SystemMessage] = {}
         request = ModelRequest(
@@ -169,6 +205,8 @@ def test_experiment_middleware_appends_lifecycle_context(tmp_path: Path) -> None
             "get_experiment_activity",
             "create_experiment",
             "set_experiment_status",
+            "write_experiment_run_spec",
+            "claim_experiment_run",
             "finalize_experiment",
             "dispatch_experiment_research",
             "dispatch_experiment_development",
@@ -184,10 +222,9 @@ def test_experiment_middleware_appends_lifecycle_context(tmp_path: Path) -> None
 def test_finalize_experiment_tool_writes_report_and_kpis(tmp_path: Path) -> None:
     """The manager finalizes an evaluated experiment through one tool call."""
     tools = _tools(tmp_path)
-    created = json.loads(
-        tools["create_experiment"].invoke({"name": "Policy search", "slug": "policy-search"})
-    )
+    created = json.loads(tools["create_experiment"].invoke({"name": "Policy search", "slug": "policy-search"}))
     experiment_id = created["id"]
+    _write_and_claim(tools, created)
     tools["set_experiment_status"].invoke({"experiment_id": experiment_id, "status": "DEVELOP"})
     tools["set_experiment_status"].invoke({"experiment_id": experiment_id, "status": "EVALUATE"})
 
@@ -204,14 +241,61 @@ def test_finalize_experiment_tool_writes_report_and_kpis(tmp_path: Path) -> None
                     "total_cost_std": 45.6,
                     "cvar_95_total_cost": 1400.0,
                 },
+                "claimed_run_id": "r1",
             }
         )
     )
 
     assert finalized["status"] == "SUCCESS"
     assert finalized["kpis"]["mean_total_cost"] == 1234.5
-    assert finalized["plan_md_path"] is None
+    assert finalized["plan_md_path"] == created["plan_md_path"]
     assert Path(finalized["report_md_path"]).read_text(encoding="utf-8").startswith("# Final report")
+
+
+@pytest.mark.parametrize(
+    "payload",
+    [
+        "mode: evaluate\nmode: do-not-serialize-this-secret-marker\n",
+        "? [do-not-serialize-this-secret-marker]\n: value\n",
+        "? {do-not-serialize-this-secret-marker: value}\n: value\n",
+    ],
+)
+def test_claim_tool_redacts_malformed_draft_parse_failures(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture, payload: str
+) -> None:
+    tools = _tools(tmp_path)
+    created = json.loads(tools["create_experiment"].invoke({"name": "Test", "slug": "test"}))
+    workspace = Path(created["workspace_path"])
+    marker = "do-not-serialize-this-secret-marker"
+    (workspace / "run.yaml").write_text(payload, encoding="utf-8")
+
+    response = tools["claim_experiment_run"].invoke({"experiment_id": created["id"], "run_id": "r1"})
+    persisted = tools["get_experiment"].invoke({"experiment_id": created["id"]})
+
+    assert json.loads(response) == {"claimed": False, "error": "RunSpec claim failed"}
+    assert marker not in response
+    assert marker not in persisted
+    assert marker not in caplog.text
+    assert list((workspace / "runs").iterdir()) == []
+
+
+def test_claim_tool_returns_generic_failure_for_duplicate_claim(tmp_path: Path) -> None:
+    tools = _tools(tmp_path)
+    created = json.loads(tools["create_experiment"].invoke({"name": "Test", "slug": "test"}))
+    _write_and_claim(tools, created)
+    workspace = Path(created["workspace_path"])
+    snapshot_path = workspace / "runs" / "r1" / "run-spec.json"
+    original_snapshot = snapshot_path.read_bytes()
+    original_claim = json.loads(tools["get_experiment"].invoke({"experiment_id": created["id"]}))["run_claims"][
+        "r1"
+    ]
+
+    response = tools["claim_experiment_run"].invoke({"experiment_id": created["id"], "run_id": "r1"})
+
+    assert json.loads(response) == {"claimed": False, "error": "RunSpec claim failed"}
+    assert snapshot_path.read_bytes() == original_snapshot
+    persisted = json.loads(tools["get_experiment"].invoke({"experiment_id": created["id"]}))
+    assert persisted["run_claims"] == {"r1": original_claim}
 
 
 def _experiment_registry(path: Path) -> Registry[Experiment]:
@@ -224,9 +308,7 @@ def test_experiment_tools_dispatch_and_resolve_job_activity(tmp_path: Path) -> N
 
     async def run_test() -> None:
         tools = _tools(tmp_path)
-        created = json.loads(
-            tools["create_experiment"].invoke({"name": "Policy search", "slug": "policy-search"})
-        )
+        created = json.loads(tools["create_experiment"].invoke({"name": "Policy search", "slug": "policy-search"}))
         experiment_id = created["id"]
 
         research = json.loads(
@@ -255,9 +337,7 @@ def test_disabled_research_returns_guidance_without_changing_experiment(tmp_path
     async def run_test() -> None:
         message = "Research is disabled; continue without this step."
         tools = _tools(tmp_path, disabled_research=message)
-        created = json.loads(
-            tools["create_experiment"].invoke({"name": "Policy search", "slug": "policy-search"})
-        )
+        created = json.loads(tools["create_experiment"].invoke({"name": "Policy search", "slug": "policy-search"}))
 
         response = json.loads(
             await tools["dispatch_experiment_research"].ainvoke(
@@ -283,9 +363,7 @@ def test_continue_experiment_job_returns_validation_error(tmp_path: Path) -> Non
 
     async def run_test() -> None:
         tools = _tools(tmp_path)
-        created = json.loads(
-            tools["create_experiment"].invoke({"name": "Policy search", "slug": "policy-search"})
-        )
+        created = json.loads(tools["create_experiment"].invoke({"name": "Policy search", "slug": "policy-search"}))
         research = json.loads(
             await tools["dispatch_experiment_research"].ainvoke(
                 {"experiment_id": created["id"], "prompt": "Research inventory policies."}

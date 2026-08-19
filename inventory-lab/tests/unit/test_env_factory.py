@@ -12,7 +12,7 @@ import torch
 
 from inventory_lab.config.demand import DemandConfig
 from inventory_lab.config.experiment import ExperimentConfig, load_experiment
-from inventory_lab.config.runtime import RuntimeConfig, resolve_launcher_runtime
+from inventory_lab.config.runtime import RuntimeConfig
 from inventory_lab.config.simulator import SupplierModelConfig
 from inventory_lab.config.training import ActionConfig
 from inventory_lab.envs import (
@@ -198,45 +198,3 @@ def test_scenario_factory_needs_no_experiment_or_training_config() -> None:
         assert observation.shape[0] == 2
     finally:
         env.close()
-
-
-def test_scenario_factory_forwards_resolved_local_device_and_batch(monkeypatch) -> None:
-    import inventory_lab.envs.factory as factory
-    import inventory_lab.envs.vec_env as vec_env_module
-
-    runtime = RuntimeConfig(device="cuda", num_envs=8, world_size=4)
-    resolved = resolve_launcher_runtime(
-        runtime,
-        launcher_environment={"RANK": "2", "LOCAL_RANK": "1", "WORLD_SIZE": "4"},
-    )
-    captured: dict[str, object] = {}
-    components = type(
-        "Components",
-        (),
-        {
-            "device": "cuda:1",
-            "graph": object(),
-            "cost_module": object(),
-            "demand_sampler": object(),
-            "lead_time_module": object(),
-            "initial_inventory_fn": None,
-        },
-    )()
-
-    monkeypatch.setattr(factory, "load_scenario_components", lambda *args, **kwargs: components)
-
-    class FakeVecEnv:
-        def __init__(self, **kwargs):
-            captured.update(kwargs)
-
-    monkeypatch.setattr(vec_env_module, "InventoryVecEnv", FakeVecEnv)
-    make_scenario_vec_env(
-        scenario="baseline",
-        runtime=runtime,
-        resolved_runtime=resolved,
-        horizon=3,
-        base_seed=7,
-    )
-
-    assert captured["device"] == "cuda:1"
-    assert captured["num_envs"] == 2

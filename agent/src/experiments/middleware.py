@@ -8,7 +8,7 @@ from typing import Any, cast
 from langchain.agents.middleware import AgentMiddleware, ModelRequest, ModelResponse
 from langchain.tools import ToolRuntime
 from langchain_core.tools import BaseTool, tool
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, ValidationError
 
 from ..subagents import SubagentDisabledError, SubagentJob, SubagentThreadBusyError, assistant_launch_metadata
 from ..utilities.middleware import append_system_text, tool_response_json
@@ -43,6 +43,10 @@ class FinalizeExperimentArgs(BaseModel):
         default_factory=ExperimentKPIs,
         description="Authoritative evaluation KPIs to promote to the experiment.",
     )
+    claimed_run_id: str | None = Field(
+        default=None,
+        description="Immutable claimed run required for successful finalization.",
+    )
 
 
 class ExperimentIdArgs(BaseModel):
@@ -71,6 +75,18 @@ class ContinueExperimentJobArgs(ExperimentIdArgs):
 
     run_id: str = Field(description="Interrupted linked subagent run ID.")
     prompt: str = Field(description="Follow-up instructions for continuing the work.")
+
+
+class WriteRunSpecArgs(ExperimentIdArgs):
+    """Complete mutable RunSpec draft for validation and atomic persistence."""
+
+    run_spec: dict[str, Any]
+
+
+class ClaimRunArgs(ExperimentIdArgs):
+    """Arguments for freezing a new immutable managed run."""
+
+    run_id: str
 
 
 class ExperimentMiddleware(AgentMiddleware):
@@ -133,6 +149,7 @@ def _build_experiment_tools(service: ExperimentService) -> list[BaseTool]:
         status: ExperimentStatus,
         report_markdown: str,
         kpis: ExperimentKPIs,
+        claimed_run_id: str | None = None,
     ) -> str:
         """Write the final report, promote evaluation KPIs, and finish an experiment."""
         experiment = service.finalize(
@@ -140,8 +157,27 @@ def _build_experiment_tools(service: ExperimentService) -> list[BaseTool]:
             status=status,
             report_markdown=report_markdown,
             kpis=kpis,
+            claimed_run_id=claimed_run_id,
         )
         return tool_response_json(experiment.model_dump(mode="json"))
+
+    @tool("write_experiment_run_spec", args_schema=WriteRunSpecArgs)
+    def write_experiment_run_spec(experiment_id: str, run_spec: dict[str, Any]) -> str:
+        """Validate bound inputs and atomically write the complete run.yaml draft."""
+        try:
+            identity = service.write_run_spec(experiment_id, run_spec)
+        except (FileNotFoundError, ValueError, ValidationError):
+            return tool_response_json({"written": False, "error": "RunSpec validation failed"})
+        return tool_response_json({"written": True, **identity})
+
+    @tool("claim_experiment_run", args_schema=ClaimRunArgs)
+    def claim_experiment_run(experiment_id: str, run_id: str) -> str:
+        """Freeze the verified draft as one exclusive immutable run snapshot."""
+        try:
+            claim = service.claim_run(experiment_id, run_id)
+        except (FileExistsError, FileNotFoundError, ValueError, ValidationError):
+            return tool_response_json({"claimed": False, "error": "RunSpec claim failed"})
+        return tool_response_json({"claimed": True, **claim.model_dump(mode="json")})
 
     @tool("dispatch_experiment_research", args_schema=DispatchExperimentResearchArgs)
     async def dispatch_experiment_research(
@@ -198,6 +234,8 @@ def _build_experiment_tools(service: ExperimentService) -> list[BaseTool]:
         get_experiment_activity,
         create_experiment,
         set_experiment_status,
+        write_experiment_run_spec,
+        claim_experiment_run,
         finalize_experiment,
         dispatch_experiment_research,
         dispatch_experiment_development,
@@ -232,8 +270,10 @@ Use these tools as the only interface for experiment workflow and state:
 - `get_experiment_activity`: inspect an experiment and its research and development jobs.
 - `create_experiment`: create an initial experiment and its standard artifact paths.
 - `set_experiment_status`: apply an allowed lifecycle transition.
+- `write_experiment_run_spec`: validate bound inputs and atomically replace the mutable `run.yaml` draft.
+- `claim_experiment_run`: freeze one exclusive immutable `runs/<run-id>/run-spec.json` snapshot.
 - `finalize_experiment`: atomically write the final report, promote evaluation KPIs,
-  remove the plan, and apply SUCCESS or FAIL.
+  preserve the repository plan, and apply SUCCESS or FAIL.
 - `dispatch_experiment_research`: delegate optional research, or return guidance when research is disabled.
 - `dispatch_experiment_development`: delegate development to a developer subagent.
 - `continue_experiment_job`: continue an INTERRUPTED experiment job only.
@@ -253,9 +293,10 @@ Workflow:
 5. Evaluate the evidence and apply the next allowed lifecycle transition.
 6. During evaluation, select the authoritative job results and verify they use
    the policy lineage's evaluation context.
-7. Call `finalize_experiment` once with the report, terminal status, and all
-   available KPIs. SUCCESS requires all five KPIs; FAIL may preserve partial or
-   missing evaluation results.
+7. Before trusted execution, write and claim the approved RunSpec draft.
+8. Call `finalize_experiment` once with the report, terminal status, and all
+   available KPIs. SUCCESS requires all five KPIs and the immutable claimed run
+   ID; FAIL may preserve partial or missing evaluation results without a claim.
 
 The user and manager own planning. {research_ownership} Developer subagents
 perform development, and the manager owns evaluation and final reporting.

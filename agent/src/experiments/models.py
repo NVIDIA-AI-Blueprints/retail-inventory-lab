@@ -12,6 +12,7 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from ..subagents.models import SubagentJob
 from ..utilities.time import utc_now
+from .run_claim import RunClaim
 
 ExperimentStatusTone: TypeAlias = Literal["neutral", "info", "warning", "success", "danger"]
 
@@ -73,6 +74,9 @@ class Experiment(BaseModel):
     src_dir_path: Path | None = None
     run_dir_path: Path | None = None
     report_md_path: Path | None = None
+    workspace_path: Path | None = None
+    run_spec_path: Path | None = None
+    run_claims: dict[str, RunClaim] = Field(default_factory=dict)
     kpis: ExperimentKPIs = Field(default_factory=ExperimentKPIs)
 
 

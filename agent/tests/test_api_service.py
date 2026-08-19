@@ -10,6 +10,7 @@ from fastapi.testclient import TestClient
 from starlette.requests import Request
 
 from eventbus_test_utils import wait_for_callbacks
+from inventory_lab.config import load_scenario
 from inventory_lab_assistant.api.events import Stop
 from inventory_lab_assistant.api.service import APIService
 from inventory_lab_assistant.config import APIConfig
@@ -62,6 +63,31 @@ def _api_service(tmp_path: Path, monkeypatch) -> tuple[APIService, EventBus]:
         event_bus=event_bus,
     )
     experiment = experiments.create(name="Baseline", slug="baseline")
+    assert experiment.plan_md_path is not None
+    experiment.plan_md_path.write_text("# Approved plan\n", encoding="utf-8")
+    experiments.write_run_spec(
+        experiment.id,
+        {
+            "schema_version": 1,
+            "mode": "evaluate",
+            "metadata": {"experiment_id": experiment.id},
+            "base_seed": 7,
+            "horizon": 10,
+            "scenario": {"id": "baseline"},
+            "scenario_digest": load_scenario("baseline").digest,
+            "policy": {"kind": "dynamic_ss_policy"},
+            "runtime": {"device": "cpu", "num_envs": 1},
+            "tracking": {"backends": []},
+            "artifacts": {"run_output_dir": "runs/r1"},
+            "evaluation_protocol": {
+                "num_episodes": 1,
+                "episode_seeds": [101],
+                "measurement_steps": 10,
+                "metrics": ["total_cost"],
+            },
+        },
+    )
+    experiments.claim_run(experiment.id, "r1")
     experiments.set_status(experiment.id, ExperimentStatus.DEVELOP)
     experiments.set_status(experiment.id, ExperimentStatus.EVALUATE)
     experiments.finalize(
@@ -75,6 +101,7 @@ def _api_service(tmp_path: Path, monkeypatch) -> tuple[APIService, EventBus]:
             total_cost_std=4.5,
             cvar_95_total_cost=132.0,
         ),
+        claimed_run_id="r1",
     )
     return APIService.from_config(APIConfig(), experiments=experiments, event_bus=event_bus), event_bus
 

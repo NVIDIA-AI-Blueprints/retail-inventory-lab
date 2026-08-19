@@ -172,11 +172,7 @@ Smoke-marked tests validate short end-to-end execution.
 Smoke tests should be fast enough to run frequently.
 They should catch shape mismatches, device errors, invalid config wiring, and gross semantic breakage.
 
-When topology, graph compilation, or scenario wiring changes, smoke validation
-should cover the packaged baseline scenario and at least one maintained scaled
-scenario expected to stay healthy. TS1 is a packaged built-in. TS2 is retained
-only under `tests/fixtures/scenarios/ts2` and must be loaded by explicit path;
-its structural and rollout fixtures are always CPU-only, even on CUDA hosts.
+When topology, graph compilation, or scenario wiring changes, smoke validation should cover the baseline graph and at least one maintained scaled scenario expected to stay healthy. In the current repo, the full scaled-network gate covers both `test_structure_1` and `test_structure_2` when scaled-network behavior is in scope.
 
 Smoke selection is not the same as full scaled-network validation. Use
 `pytest -m smoke` for quick end-to-end diagnostics, and use the explicit

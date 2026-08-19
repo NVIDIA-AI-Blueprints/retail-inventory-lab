@@ -62,7 +62,8 @@ horizon, seed, policy, training, evaluation, tracking, or artifact fields.
 Built-in IDs are safe slugs resolved through catalog schema version 1 and
 package resources. The initial catalog contains exactly `baseline` and `ts1`.
 Workspace scenarios use an explicit relative bundle path and the same schema
-and digest rules. TS2 remains a path-loaded test fixture and is not packaged.
+and digest rules. TS2 remains under the pre-cutover test configuration tree and
+is not packaged as a scenario bundle.
 
 Scenario identity is SHA-256 over the exact bytes of `scenario.yaml` and every
 declared semantic input. Inputs are sorted by POSIX-relative path; each is

@@ -344,9 +344,7 @@ class TestFeatureContent:
 
 
 TS1_CSV_DIR = Path(__file__).resolve().parents[2] / "configs" / "networks" / "test_structure_1"
-TS2_CSV_DIR = (
-    Path(__file__).resolve().parents[1] / "fixtures" / "scenarios" / "ts2" / "graph"
-)
+TS2_CSV_DIR = Path(__file__).resolve().parents[2] / "configs" / "networks" / "test_structure_2"
 
 
 class TestActionMaskTS1:

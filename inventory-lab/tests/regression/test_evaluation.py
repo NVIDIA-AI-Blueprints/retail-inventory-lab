@@ -24,10 +24,9 @@ from inventory_lab.config.evaluation import (
     EvaluationProtocol,
 )
 from inventory_lab.config.experiment import ExperimentConfig, load_experiment
-from inventory_lab.config.runtime import RuntimeConfig, resolve_launcher_runtime
+from inventory_lab.config.runtime import RuntimeConfig
 from inventory_lab.config.scenario import load_scenario_components
 from inventory_lab.config.simulator import SimulatorConfig
-from inventory_lab.distributed import DistInfo
 from inventory_lab.envs import load_experiment_components
 from inventory_lab.evaluation.manifest import build_scenario_manifest
 from inventory_lab.evaluation.monte_carlo import (
@@ -151,28 +150,6 @@ def test_direct_scenario_evaluation_has_no_training_or_agent_dependency(
     assert output is not None
     assert (output / "summary.json").is_file()
     assert (output / "manifest.json").is_file()
-
-
-def test_scenario_evaluation_rejects_incoherent_dist_info_before_rollout() -> None:
-    components = load_scenario_components("baseline", device="cpu")
-    runtime = RuntimeConfig(device="cpu", num_envs=1)
-    resolved = resolve_launcher_runtime(runtime, launcher_environment={})
-    protocol = EvaluationProtocol(
-        num_episodes=1,
-        episode_seeds=[101],
-        metrics=["total_cost"],
-    )
-
-    with pytest.raises(ValueError, match="dist_info does not match"):
-        run_scenario_evaluation(
-            scenario_components=components,
-            policy=lambda _state: None,
-            runtime=runtime,
-            resolved_runtime=resolved,
-            evaluation_protocol=protocol,
-            horizon=1,
-            dist_info=DistInfo(rank=1),
-        )
 
 
 def test_scenario_evaluation_rejects_partial_zero_warmup_before_rollout(

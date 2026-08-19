@@ -2,11 +2,23 @@
 
 from __future__ import annotations
 
+import hashlib
+import json
 import logging
-from pathlib import Path
+import os
+import shutil
+from contextlib import suppress
+from pathlib import Path, PurePosixPath
 from typing import TYPE_CHECKING, cast
+from uuid import uuid4
 
-from ..config import EXPERIMENT_STORE, REPO_ROOT
+import yaml
+from yaml.constructor import ConstructorError
+from yaml.nodes import MappingNode
+
+from inventory_lab.config import load_scenario
+
+from ..config import EXPERIMENT_STORE, EXPERIMENT_WORKSPACE_ROOT, REPO_ROOT, repository_state_root
 from ..subagents.models import SubagentJob
 from ..utilities.eventbus import AssistantService, EventBus
 from ..utilities.registry import Registry
@@ -20,6 +32,16 @@ from .models import (
     ExperimentStatusDetail,
     ExperimentSummary,
 )
+from .run_claim import RunClaim
+from .run_spec import (
+    DecisionContextTreatment,
+    EvaluateRunSpec,
+    SerializedMLPRunPolicy,
+    TrainRunSpec,
+    canonical_run_spec_bytes,
+    run_spec_digest,
+    validate_run_spec,
+)
 
 if TYPE_CHECKING:
     from ..subagents.service import SubagentService
@@ -29,6 +51,35 @@ EXPERIMENT_JOB_ROLE_METADATA_KEY = "experiment_job_role"
 _RESEARCHER_ROLE = "researcher"
 _DEVELOPER_ROLE = "developer"
 _LOGGER = logging.getLogger(__name__)
+
+
+class _UniqueKeyLoader(yaml.SafeLoader):
+    """Safe YAML loader that rejects duplicate RunSpec keys."""
+
+
+def _construct_unique_mapping(loader: _UniqueKeyLoader, node: MappingNode, deep: bool = False) -> dict[object, object]:
+    mapping: dict[object, object] = {}
+    for key_node, value_node in node.value:
+        key = loader.construct_object(key_node, deep=deep)  # type: ignore[no-untyped-call]
+        if not isinstance(key, str):
+            raise ConstructorError(
+                "while constructing a mapping",
+                node.start_mark,
+                "mapping keys must be strings",
+                key_node.start_mark,
+            )
+        if key in mapping:
+            raise ConstructorError(
+                "while constructing a mapping",
+                node.start_mark,
+                "found duplicate mapping key",
+                key_node.start_mark,
+            )
+        mapping[key] = loader.construct_object(value_node, deep=deep)  # type: ignore[no-untyped-call]
+    return mapping
+
+
+_UniqueKeyLoader.add_constructor(yaml.resolver.BaseResolver.DEFAULT_MAPPING_TAG, _construct_unique_mapping)
 
 ALLOWED_TRANSITIONS: dict[ExperimentStatus, frozenset[ExperimentStatus]] = {
     ExperimentStatus.DRAFT: frozenset({ExperimentStatus.RESEARCH, ExperimentStatus.DEVELOP}),
@@ -67,12 +118,21 @@ class ExperimentService(AssistantService):
         *,
         registry: Registry[Experiment],
         repo_root: Path = REPO_ROOT,
+        workspace_root: Path | None = None,
         subagents: SubagentService | None = None,
         event_bus: EventBus | None = None,
     ) -> None:
         super().__init__(event_bus=event_bus)
         self._registry = registry
         self._repo_root = repo_root.expanduser().resolve()
+        configured_workspace_root = (
+            EXPERIMENT_WORKSPACE_ROOT
+            if workspace_root is None and self._repo_root == REPO_ROOT
+            else repository_state_root(self._repo_root) / "experiment-workspaces"
+            if workspace_root is None
+            else workspace_root
+        )
+        self._workspace_root = configured_workspace_root.expanduser().resolve()
         self._subagents = subagents
 
     @classmethod
@@ -81,6 +141,7 @@ class ExperimentService(AssistantService):
         *,
         registry_path: Path | str | None = None,
         repo_root: Path = REPO_ROOT,
+        workspace_root: Path | None = None,
         subagents: SubagentService | None = None,
         event_bus: EventBus | None = None,
     ) -> ExperimentService:
@@ -92,6 +153,7 @@ class ExperimentService(AssistantService):
                 key=lambda experiment: experiment.id,
             ),
             repo_root=repo_root,
+            workspace_root=workspace_root,
             subagents=subagents,
             event_bus=event_bus,
         )
@@ -113,36 +175,207 @@ class ExperimentService(AssistantService):
         root = self._repo_root
         src_dir_path = root / "src" / slug
         plan_md_path = root / "plans" / f"{slug}.md"
-        run_dir_path = root / "runs" / slug
-        report_md_path = src_dir_path / "README.md"
+        workspace_path = self._workspace_root / slug
+        run_spec_path = workspace_path / "run.yaml"
+        run_dir_path = workspace_path / "runs"
+        report_md_path = workspace_path / "reports" / "final-report.md"
 
-        artifact_paths = (src_dir_path, plan_md_path, run_dir_path, report_md_path)
+        artifact_paths = (src_dir_path, plan_md_path, workspace_path)
         existing_paths = [path for path in artifact_paths if path.exists()]
         if existing_paths:
             paths = ", ".join(str(path) for path in existing_paths)
             raise FileExistsError(f"Experiment slug {slug!r} is not unique; artifact paths already exist: {paths}")
 
-        src_dir_path.mkdir(parents=True)
-        run_dir_path.mkdir(parents=True)
-        plan_md_path.parent.mkdir(parents=True, exist_ok=True)
-        plan_md_path.touch()
-        report_md_path.touch()
+        created_paths: list[Path] = []
+        possibly_new_parents = [self._workspace_root, src_dir_path.parent, plan_md_path.parent]
+        existing_parents = {path for path in possibly_new_parents if path.exists()}
+        try:
+            self._workspace_root.mkdir(mode=0o700, parents=True, exist_ok=True)
+            workspace_path.mkdir(mode=0o700)
+            created_paths.append(workspace_path)
+            run_dir_path.mkdir(mode=0o700)
+            report_md_path.parent.mkdir(mode=0o700)
+            src_dir_path.mkdir(parents=True)
+            created_paths.append(src_dir_path)
+            plan_md_path.parent.mkdir(parents=True, exist_ok=True)
+            plan_md_path.touch(exist_ok=False)
+            created_paths.append(plan_md_path)
 
-        now = utc_now()
-        experiment = Experiment(
-            name=name,
-            created_at=now,
-            updated_at=now,
-            parent_id=parent_id,
-            plan_md_path=plan_md_path,
-            src_dir_path=src_dir_path,
-            run_dir_path=run_dir_path,
-            report_md_path=report_md_path,
-        )
-        self._registry.save(experiment)
+            now = utc_now()
+            experiment = Experiment(
+                name=name,
+                created_at=now,
+                updated_at=now,
+                parent_id=parent_id,
+                plan_md_path=plan_md_path,
+                src_dir_path=src_dir_path,
+                run_dir_path=run_dir_path,
+                report_md_path=report_md_path,
+                workspace_path=workspace_path,
+                run_spec_path=run_spec_path,
+            )
+            self._registry.save(experiment)
+        except Exception:
+            for path in reversed(created_paths):
+                if path.is_dir():
+                    shutil.rmtree(path)
+                else:
+                    path.unlink(missing_ok=True)
+            for path in possibly_new_parents:
+                if path not in existing_parents:
+                    with suppress(OSError):
+                        path.rmdir()
+            raise
         self._publish(ExperimentCreated(_experiment_payload(experiment)))
         _LOGGER.info("Created experiment %s with status %s.", experiment.id, experiment.status.value)
         return experiment
+
+    def load_run_spec(self, experiment_id: str, *, run_id: str | None = None) -> EvaluateRunSpec | TrainRunSpec:
+        """Load a validated draft or one immutable claimed snapshot."""
+        experiment = self.get(experiment_id)
+        if run_id is None:
+            workspace, path = self._require_workspace_paths(experiment)
+            _reject_symlink_path(workspace, path, description="RunSpec draft")
+            run_spec = _load_run_spec_yaml(path)
+            if run_spec.metadata.experiment_id != experiment.id:
+                raise ValueError("RunSpec metadata.experiment_id must match the experiment record")
+            return run_spec
+        try:
+            claim = experiment.run_claims[run_id]
+        except KeyError as exc:
+            raise KeyError(f"Unknown run claim {run_id!r} for experiment {experiment_id}") from exc
+        if claim.run_id != run_id:
+            raise ValueError(f"Run claim identity mismatch for run {run_id!r}")
+        workspace, _ = self._require_workspace_paths(experiment)
+        runs_root = workspace / "runs"
+        expected_path = runs_root / run_id / "run-spec.json"
+        if claim.run_spec_path != expected_path:
+            raise ValueError(f"Run claim path mismatch for run {run_id!r}")
+        _reject_symlink_path(workspace, expected_path, description="Run claim snapshot")
+        if not expected_path.is_file():
+            raise ValueError(f"Run claim snapshot for run {run_id!r} must be a regular file")
+        raw = expected_path.read_bytes()
+        if hashlib.sha256(raw).hexdigest() != claim.run_spec_digest:
+            raise ValueError(f"Claimed RunSpec snapshot digest mismatch for run {run_id!r}")
+        run_spec = validate_run_spec(_load_json_mapping(raw, source=expected_path))
+        if run_spec_digest(run_spec) != claim.run_spec_digest:
+            raise ValueError(f"Claimed RunSpec snapshot is not canonical for run {run_id!r}")
+        if run_spec.metadata.experiment_id != experiment_id:
+            raise ValueError(f"Claimed RunSpec experiment identity mismatch for run {run_id!r}")
+        if run_spec.scenario_digest != claim.scenario_digest:
+            raise ValueError(f"Claimed RunSpec scenario identity mismatch for run {run_id!r}")
+        return run_spec
+
+    def write_run_spec(self, experiment_id: str, value: object) -> dict[str, str]:
+        """Validate all bound inputs, then atomically replace the mutable draft."""
+        experiment = self.get(experiment_id)
+        workspace, run_spec_path = self._require_workspace_paths(experiment)
+        try:
+            run_spec = validate_run_spec(value)
+        except Exception:
+            raise ValueError("Invalid RunSpec") from None
+        if run_spec.metadata.experiment_id != experiment.id:
+            raise ValueError("RunSpec metadata.experiment_id must match the experiment record")
+        scenario_digest = self._verify_run_spec_inputs(run_spec, workspace)
+        payload = yaml.safe_dump(
+            run_spec.model_dump(mode="json", exclude_none=False), sort_keys=True, allow_unicode=True
+        ).encode("utf-8")
+        _reject_symlink_path(workspace, run_spec_path, description="RunSpec draft", allow_missing=True)
+        _atomic_write(run_spec_path, payload)
+        return {"run_spec_digest": run_spec_digest(run_spec), "scenario_digest": scenario_digest}
+
+    def claim_run(self, experiment_id: str, run_id: str) -> RunClaim:
+        """Freeze one exclusive canonical snapshot and persist its approved-plan identity."""
+        _validate_safe_segment(run_id, field_name="run_id")
+        experiment = self.get(experiment_id)
+        workspace, _ = self._require_workspace_paths(experiment)
+        if run_id in experiment.run_claims:
+            raise FileExistsError(f"Run {run_id!r} is already claimed")
+        if experiment.plan_md_path is None:
+            raise ValueError("A tracked experiment plan is required before claiming a run")
+        run_spec = self.load_run_spec(experiment_id)
+        scenario_digest = self._verify_run_spec_inputs(run_spec, workspace)
+        expected_prefix = ("runs", run_id)
+        for path in _run_artifact_paths(run_spec):
+            parts = PurePosixPath(path).parts
+            if parts[:2] != expected_prefix:
+                raise ValueError(f"Run artifact path {path!r} must be inside runs/{run_id}/")
+            if len(parts) >= 3 and parts[2] in {"run-spec.json", "receipt.json"}:
+                raise ValueError(f"Run artifact path {path!r} overlaps claim-owned metadata")
+
+        snapshot = canonical_run_spec_bytes(run_spec)
+        plan_digest = hashlib.sha256(self._read_approved_plan(experiment.plan_md_path)).hexdigest()
+        runs_root = self._resolve_output_root(workspace, "runs")
+        run_dir = runs_root / run_id
+        snapshot_path = run_dir / "run-spec.json"
+        run_dir.mkdir(mode=0o700, exist_ok=False)
+        try:
+            _exclusive_write(snapshot_path, snapshot)
+            claim = RunClaim(
+                run_id=run_id,
+                run_spec_path=snapshot_path,
+                run_spec_digest=hashlib.sha256(snapshot).hexdigest(),
+                scenario_digest=scenario_digest,
+                approved_plan_digest=plan_digest,
+            )
+            experiment.run_claims[run_id] = claim
+            experiment.updated_at = utc_now()
+            self._registry.save(experiment)
+        except Exception:
+            shutil.rmtree(run_dir)
+            raise
+        return claim
+
+    def _require_workspace_paths(self, experiment: Experiment) -> tuple[Path, Path]:
+        if experiment.workspace_path is None or experiment.run_spec_path is None:
+            raise ValueError("Historical experiment has no managed workspace")
+        if experiment.workspace_path.is_symlink():
+            raise ValueError("Experiment workspace cannot be a symlink")
+        workspace = _contained(self._workspace_root, experiment.workspace_path, description="workspace")
+        if not workspace.is_dir():
+            raise ValueError("Experiment workspace must be an existing directory")
+        run_spec_path = _contained(workspace, experiment.run_spec_path, description="run_spec_path")
+        if run_spec_path != workspace / "run.yaml":
+            raise ValueError("Experiment run_spec_path must be workspace/run.yaml")
+        return workspace, run_spec_path
+
+    def _resolve_output_root(self, workspace: Path, root_name: str) -> Path:
+        """Validate one fixed workspace output directory."""
+        if root_name not in {"runs", "reports"}:
+            raise ValueError("Unsupported workspace output root")
+        root = workspace / root_name
+        if root.is_symlink():
+            raise ValueError(f"Workspace {root_name} root cannot be a symlink")
+        if not root.is_dir():
+            raise ValueError(f"Workspace {root_name} root must be an existing directory")
+        return root
+
+    def _verify_run_spec_inputs(self, run_spec: EvaluateRunSpec | TrainRunSpec, workspace: Path) -> str:
+        if run_spec.scenario.path is not None and PurePosixPath(run_spec.scenario.path).parts[0] != "scenarios":
+            raise ValueError("Workspace scenario paths must resolve inside scenarios/")
+        loaded = load_scenario(run_spec.scenario, workspace_root=workspace)
+        if loaded.digest != run_spec.scenario_digest:
+            raise ValueError("RunSpec scenario_digest does not match the selected scenario bundle")
+        if isinstance(run_spec.policy, SerializedMLPRunPolicy):
+            _verify_file_digest(workspace, run_spec.policy.bundle_path, run_spec.policy.bundle_digest)
+        if isinstance(run_spec, TrainRunSpec) and run_spec.resume_checkpoint is not None:
+            _verify_file_digest(workspace, run_spec.resume_checkpoint.path, run_spec.resume_checkpoint.digest)
+        if isinstance(run_spec.treatment, DecisionContextTreatment):
+            references = [run_spec.treatment.driver, *run_spec.treatment.schedules]
+            if run_spec.treatment.action_metric_mask is not None:
+                references.append(run_spec.treatment.action_metric_mask)
+            for reference in references:
+                _verify_file_digest(workspace, reference.path, reference.digest)
+        return cast(str, loaded.digest)
+
+    def _read_approved_plan(self, plan_path: Path) -> bytes:
+        """Read the direct, non-symlink repository plan selected for a claim."""
+        plans_root = self._repo_root / "plans"
+        if plan_path.parent != plans_root or not plan_path.name:
+            raise ValueError("Experiment plan must be a direct child of the repository plans directory")
+        if plan_path.is_symlink() or not plan_path.is_file():
+            raise ValueError("Approved experiment plan must be a regular non-symlink file")
+        return plan_path.read_bytes()
 
     def disabled_subagent_message(self, subagent_name: str) -> str | None:
         """Return guidance when an experiment subagent role is disabled."""
@@ -209,27 +442,27 @@ class ExperimentService(AssistantService):
 
     def set_status(self, experiment_id: str, status: ExperimentStatus) -> Experiment:
         """Update an experiment lifecycle status."""
-        current = self.get(experiment_id)
-        if current.status is status:
-            return current
         if status in {ExperimentStatus.SUCCESS, ExperimentStatus.FAIL}:
             raise ValueError("Use finalize_experiment to apply a terminal experiment status.")
-        if status not in ALLOWED_TRANSITIONS[current.status]:
-            raise InvalidExperimentTransitionError(experiment_id, current.status, status)
-        previous_status = current.status
-        current.status = status
-        current.updated_at = utc_now()
-        self._registry.save(current)
-        payload = _experiment_payload(current)
+        updated = self.get(experiment_id)
+        previous_status = updated.status
+        if previous_status is status:
+            return updated
+        if status not in ALLOWED_TRANSITIONS[previous_status]:
+            raise InvalidExperimentTransitionError(experiment_id, previous_status, status)
+        updated.status = status
+        updated.updated_at = utc_now()
+        self._registry.save(updated)
+        payload = _experiment_payload(updated)
         payload["previous_status"] = previous_status.value
         self._publish(ExperimentStatusChanged(payload))
         _LOGGER.info(
             "Experiment %s transitioned from %s to %s.",
-            current.id,
+            updated.id,
             previous_status.value,
-            current.status.value,
+            updated.status.value,
         )
-        return current
+        return updated
 
     def finalize(
         self,
@@ -238,16 +471,24 @@ class ExperimentService(AssistantService):
         status: ExperimentStatus,
         report_markdown: str,
         kpis: ExperimentKPIs | None = None,
+        claimed_run_id: str | None = None,
     ) -> Experiment:
         """Write the report, promote evaluation KPIs, and finish an experiment."""
         if status not in {ExperimentStatus.SUCCESS, ExperimentStatus.FAIL}:
             raise ValueError("Final experiment status must be SUCCESS or FAIL.")
         current = self.get(experiment_id)
+        previous_status = current.status
         if status not in ALLOWED_TRANSITIONS[current.status]:
             raise InvalidExperimentTransitionError(experiment_id, current.status, status)
         report = report_markdown.strip()
         if not report:
             raise ValueError("Final experiment report must not be empty.")
+
+        if status is ExperimentStatus.SUCCESS and claimed_run_id is None:
+            raise ValueError("Successful finalization requires claimed_run_id")
+        if claimed_run_id is not None:
+            _validate_safe_segment(claimed_run_id, field_name="claimed_run_id")
+            self.load_run_spec(experiment_id, run_id=claimed_run_id)
 
         kpis = kpis or ExperimentKPIs()
         if status is ExperimentStatus.SUCCESS:
@@ -257,27 +498,34 @@ class ExperimentService(AssistantService):
         if current.report_md_path is None:
             raise ValueError("Experiment has no report path.")
 
-        validated = Experiment.model_validate(
-            {
-                **current.model_dump(),
-                "kpis": kpis,
-                "status": status,
-                "plan_md_path": None,
-                "updated_at": utc_now(),
-            }
-        )
-        current.report_md_path.write_text(f"{report}\n", encoding="utf-8")
-        if current.plan_md_path is not None:
-            current.plan_md_path.unlink(missing_ok=True)
-        self._registry.save(validated)
+        workspace, _ = self._require_workspace_paths(current)
+        reports_root = self._resolve_output_root(workspace, "reports")
+        report_path = _contained(reports_root, current.report_md_path, description="report path")
+        if report_path != reports_root / "final-report.md" or report_path.is_symlink():
+            raise ValueError("Experiment report path must be reports/final-report.md")
+        previous_report = report_path.read_bytes() if report_path.exists() else None
+        report_payload = f"{report}\n".encode()
+        _atomic_write(report_path, report_payload)
+        try:
+            current.kpis = kpis
+            current.status = status
+            current.updated_at = utc_now()
+            self._registry.save(current)
+        except Exception:
+            if previous_report is None:
+                report_path.unlink(missing_ok=True)
+            else:
+                _atomic_write(report_path, previous_report)
+            raise
+        validated = current
         self._publish(ExperimentResultsChanged(_experiment_payload(validated)))
         payload = _experiment_payload(validated)
-        payload["previous_status"] = current.status.value
+        payload["previous_status"] = previous_status.value
         self._publish(ExperimentStatusChanged(payload))
         _LOGGER.info(
             "Finalized experiment %s from %s with status %s.",
             validated.id,
-            current.status.value,
+            previous_status.value,
             validated.status.value,
         )
         return validated
@@ -396,3 +644,109 @@ def _read_markdown(path: Path | None) -> str | None:
         return None
     content = path.read_text(encoding="utf-8").strip()
     return content or None
+
+
+def _validate_safe_segment(value: str, *, field_name: str) -> None:
+    path = Path(value)
+    if not value or path.is_absolute() or len(path.parts) != 1 or value in {".", ".."}:
+        raise ValueError(f"{field_name} must be one non-empty relative path segment")
+
+
+def _contained(root: Path, path: Path, *, description: str) -> Path:
+    resolved_root = root.expanduser().resolve()
+    candidate = path.expanduser()
+    if not candidate.is_absolute():
+        candidate = resolved_root / candidate
+    resolved = candidate.resolve(strict=False)
+    try:
+        resolved.relative_to(resolved_root)
+    except ValueError as exc:
+        raise ValueError(f"{description} must resolve inside {resolved_root}") from exc
+    return resolved
+
+
+def _verify_file_digest(workspace: Path, relative_path: str, expected: str) -> None:
+    path = workspace.joinpath(*PurePosixPath(relative_path).parts)
+    _reject_symlink_path(workspace, path, description=f"Input file {relative_path}")
+    path = _contained(workspace, path, description="input path")
+    if not path.is_file():
+        raise ValueError(f"Input file {relative_path} must be a regular file")
+    actual = hashlib.sha256(path.read_bytes()).hexdigest()
+    if actual != expected:
+        raise ValueError(f"Input digest mismatch for {relative_path}")
+
+
+def _reject_symlink_path(root: Path, path: Path, *, description: str, allow_missing: bool = False) -> None:
+    relative = path.relative_to(root)
+    current = root
+    for part in relative.parts:
+        current = current / part
+        if current.is_symlink():
+            raise ValueError(f"{description} cannot contain symlinks")
+        if not current.exists():
+            if allow_missing:
+                return
+            raise ValueError(f"{description} does not exist")
+
+
+def _atomic_write(path: Path, payload: bytes) -> None:
+    temporary = path.with_name(f".{path.name}.{uuid4().hex}.tmp")
+    try:
+        _exclusive_write(temporary, payload)
+        os.replace(temporary, path)
+    finally:
+        temporary.unlink(missing_ok=True)
+
+
+def _exclusive_write(path: Path, payload: bytes) -> None:
+    descriptor = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+    try:
+        with os.fdopen(descriptor, "wb") as file:
+            descriptor = -1
+            file.write(payload)
+            file.flush()
+            os.fsync(file.fileno())
+    except Exception:
+        path.unlink(missing_ok=True)
+        raise
+    finally:
+        if descriptor >= 0:
+            os.close(descriptor)
+
+
+def _load_run_spec_yaml(source: Path) -> EvaluateRunSpec | TrainRunSpec:
+    if not source.is_file():
+        raise FileNotFoundError(f"RunSpec draft does not exist: {source}")
+    try:
+        value = yaml.load(source.read_text(encoding="utf-8"), Loader=_UniqueKeyLoader)
+    except ConstructorError as exc:
+        detail = ": duplicate key" if "duplicate mapping key" in str(exc) else ""
+        raise ValueError(f"Invalid RunSpec YAML at {source}{detail}") from None
+    except (UnicodeDecodeError, yaml.YAMLError):
+        raise ValueError(f"Invalid RunSpec YAML at {source}") from None
+    if not isinstance(value, dict):
+        raise ValueError(f"RunSpec YAML must contain a mapping: {source}")
+    return validate_run_spec(value)
+
+
+def _load_json_mapping(payload: bytes, *, source: Path) -> dict[str, object]:
+    try:
+        value = json.loads(payload)
+    except (UnicodeDecodeError, json.JSONDecodeError) as exc:
+        raise ValueError(f"Invalid claimed RunSpec JSON at {source}") from exc
+    if not isinstance(value, dict):
+        raise ValueError(f"Claimed RunSpec JSON must contain a mapping: {source}")
+    return cast(dict[str, object], value)
+
+
+def _run_artifact_paths(run_spec: EvaluateRunSpec | TrainRunSpec) -> list[str]:
+    artifacts = run_spec.artifacts
+    return [
+        path
+        for path in (
+            artifacts.run_output_dir,
+            artifacts.checkpoint_dir,
+            artifacts.policy_bundle_path,
+        )
+        if path is not None
+    ]

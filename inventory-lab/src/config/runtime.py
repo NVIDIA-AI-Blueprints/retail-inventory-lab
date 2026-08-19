@@ -62,27 +62,6 @@ class ResolvedRuntime:
     def is_rank_zero(self) -> bool:
         return self.rank == 0
 
-    @property
-    def owns_filesystem_writes(self) -> bool:
-        return self.is_rank_zero
-
-    @property
-    def owns_tracker_writes(self) -> bool:
-        return self.is_rank_zero
-
-    @property
-    def owns_checkpoint_writes(self) -> bool:
-        return self.is_rank_zero
-
-    @property
-    def owns_bundle_writes(self) -> bool:
-        return self.is_rank_zero
-
-    @property
-    def owns_receipt_writes(self) -> bool:
-        return self.is_rank_zero
-
-
 def resolve_launcher_runtime(
     runtime: RuntimeConfig,
     *,

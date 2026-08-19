@@ -9,6 +9,12 @@ when to continue, redirect, succeed, or fail.
 The experiment service enforces these transitions and persists lifecycle,
 lineage, and artifact paths.
 
+Version 0.2.0 is an intentional clean cutover. `inventory-lab-assistant`
+depends one way on `inventory-lab==0.2.0` (and
+`inventory-lab[torchrl]==0.2.0` through its `torchrl` extra) so managed RunSpecs
+reuse Inventory Lab's public models. Inventory Lab never imports the assistant,
+and no legacy run-document converter or compatibility loader is provided.
+
 ```mermaid
 flowchart LR
     DRAFT --> RESEARCH -- update plan --> DEVELOP
@@ -39,6 +45,9 @@ paths. Job history remains authoritative in the subagent service:
 - `src_dir_path`: source directory containing experiment code.
 - `run_dir_path`: run directory containing generated outputs.
 - `report_md_path`: final lab report markdown path.
+- `workspace_path`: agent-owned run-intent and output workspace for new records.
+- `run_spec_path`: mutable `run.yaml` draft for new records.
+- `run_claims`: immutable canonical snapshots keyed by run ID.
 - `kpis`: promoted results from the authoritative evaluation:
   - `mean_total_cost`
   - `mean_fill_rate_percentage`
@@ -53,8 +62,10 @@ root selected when the assistant process starts:
 ```text
 src_dir_path    = repo_root / "src" / slug
 plan_md_path    = repo_root / "plans" / f"{slug}.md"
-run_dir_path    = repo_root / "runs" / slug
-report_md_path  = src_dir_path / "README.md"
+workspace_path  = EXPERIMENT_WORKSPACE_ROOT / slug
+run_spec_path   = workspace_path / "run.yaml"
+run_dir_path    = workspace_path / "runs"
+report_md_path  = workspace_path / "reports" / "final-report.md"
 ```
 
 The slug must be unique. Creation fails before writing anything if any of these
@@ -70,8 +81,13 @@ The manager uses only the experiment tools for experiment workflow and state:
   development jobs.
 - `create_experiment`: create a `DRAFT` and its standard artifact paths.
 - `set_experiment_status`: apply a valid lifecycle transition.
-- `finalize_experiment`: write the report, promote evaluation KPIs, remove the
-  plan, and apply `SUCCESS` or `FAIL` in one service operation.
+- `write_experiment_run_spec`: validate every bound input and atomically replace
+  the complete mutable `run.yaml` draft.
+- `claim_experiment_run`: freeze one exclusive canonical
+  `runs/<run-id>/run-spec.json` snapshot and capture the approved-plan digest.
+- `finalize_experiment`: write the workspace report, promote evaluation KPIs,
+  preserve the repository plan path, and apply `SUCCESS` or `FAIL`; `SUCCESS`
+  requires the immutable claimed run ID.
 - `dispatch_experiment_research`: delegate `RESEARCH` to a researcher subagent,
   or return continuation guidance when research is disabled.
 - `dispatch_experiment_development`: delegate `DEVELOP` to a developer subagent.
@@ -133,10 +149,28 @@ Evaluation has four outcomes:
 - `no, more research needed`: dispatch more researcher subagents and return to
   `RESEARCH`.
 
+Before trusted execution, the manager writes a complete schema-version-1
+RunSpec draft and claims a new run ID. Claiming revalidates every digest-bound
+input and freezes canonical JSON once. Later draft edits require a new run ID
+and cannot alter a claimed snapshot. Ordinary development dispatch remains
+available before a claim. The RunSpec metadata contains only the experiment ID;
+human-readable names remain on the experiment record and tracking labels remain
+in tracking configuration. Treatment and tracking configuration must remain
+nonsecret. The workspace is trusted local assistant
+state: operations validate paths and reject symlinks when entered, but do not
+promise protection from adversarial directory replacement or a transaction
+spanning independent assistant processes and the registry.
+
+Workspace-local scenarios are complete bundles authored by callers. The
+experiment service validates their digest-bound contents; it does not install,
+copy, patch, or derive scenario semantics.
+
 Both terminal states, `SUCCESS` and `FAIL`, produce a final research report.
 When the manager decides the experiment is done, it calls
 `finalize_experiment` with the report, terminal status, and authoritative
-evaluation KPIs. The service writes the report and removes `plan.md`. The
+evaluation KPIs. A successful call also supplies the immutable claimed run ID;
+failure finalization may omit it. The service writes the report inside the experiment workspace
+and preserves `plan.md` and its record path. The
 report should describe the goal, plan, research context, implementation,
 evaluation evidence, result, and any follow-up work.
 
@@ -153,7 +187,7 @@ next development job.
 Experiment work must use the experiment tools so workflow rules and history
 remain consistent.
 
-Reports are written for both success and failure, and the plan file is removed
+Reports are written for both success and failure, and the plan file is preserved
 by `finalize_experiment`. A failed experiment is still complete when it records
 what was tried, why the goal is unlikely, and what evidence supports that
 conclusion.

@@ -8,6 +8,7 @@ from pathlib import Path
 import pytest
 from pydantic import ValidationError
 
+from inventory_lab.config import load_scenario
 from inventory_lab_assistant.experiments import (
     Experiment,
     ExperimentKPIs,
@@ -112,6 +113,7 @@ def _service(
     return ExperimentService(
         registry=_experiment_registry(tmp_path / "experiments"),
         repo_root=tmp_path,
+        workspace_root=tmp_path / "agent-state" / "experiment-workspaces",
         subagents=subagents,  # type: ignore[arg-type]
         event_bus=event_bus,
     )
@@ -120,6 +122,38 @@ def _service(
 def _experiment_registry(path: Path) -> Registry[Experiment]:
     """Build an isolated experiment registry."""
     return Registry(path, record_type=Experiment, key=lambda experiment: experiment.id)
+
+
+def _claim_baseline_run(service: ExperimentService, experiment: Experiment) -> str:
+    run_id = "r1"
+    assert experiment.plan_md_path is not None
+    experiment.plan_md_path.write_text("# Approved plan\n", encoding="utf-8")
+    service.write_run_spec(
+        experiment.id,
+        {
+            "schema_version": 1,
+            "mode": "evaluate",
+            "metadata": {"experiment_id": experiment.id},
+            "base_seed": 7,
+            "horizon": 10,
+            "scenario": {"id": "baseline"},
+            "scenario_digest": load_scenario("baseline").digest,
+            "policy": {"kind": "dynamic_ss_policy"},
+            "runtime": {"device": "cpu", "num_envs": 1},
+            "tracking": {"backends": []},
+            "artifacts": {
+                "run_output_dir": f"runs/{run_id}",
+            },
+            "evaluation_protocol": {
+                "num_episodes": 1,
+                "episode_seeds": [101],
+                "measurement_steps": 10,
+                "metrics": ["total_cost"],
+            },
+        },
+    )
+    service.claim_run(experiment.id, run_id)
+    return run_id
 
 
 def test_service_enforces_experiment_lifecycle(tmp_path: Path) -> None:
@@ -185,12 +219,16 @@ def test_service_creates_standard_artifacts(tmp_path: Path) -> None:
 
     assert created.src_dir_path == tmp_path / "src" / "policy-search"
     assert created.plan_md_path == tmp_path / "plans" / "policy-search.md"
-    assert created.run_dir_path == tmp_path / "runs" / "policy-search"
-    assert created.report_md_path == tmp_path / "src" / "policy-search" / "README.md"
+    workspace = tmp_path / "agent-state" / "experiment-workspaces" / "policy-search"
+    assert created.workspace_path == workspace
+    assert created.run_spec_path == workspace / "run.yaml"
+    assert created.run_dir_path == workspace / "runs"
+    assert created.report_md_path == workspace / "reports" / "final-report.md"
     assert created.src_dir_path.is_dir()
     assert created.plan_md_path.is_file()
     assert created.run_dir_path.is_dir()
-    assert created.report_md_path.is_file()
+    assert created.report_md_path.parent.is_dir()
+    assert not created.report_md_path.exists()
 
     restored = service.get(created.id)
     assert restored == created
@@ -221,7 +259,7 @@ def test_service_rejects_invalid_slugs(tmp_path: Path, slug: str) -> None:
 
 @pytest.mark.parametrize(
     "existing_path",
-    [Path("src/baseline"), Path("plans/baseline.md"), Path("runs/baseline")],
+    [Path("src/baseline"), Path("plans/baseline.md"), Path("agent-state/experiment-workspaces/baseline")],
 )
 def test_service_rejects_slug_with_existing_artifact_path(tmp_path: Path, existing_path: Path) -> None:
     """An existing standard artifact path means the slug is already in use."""
@@ -239,7 +277,8 @@ def test_service_rejects_slug_with_existing_artifact_path(tmp_path: Path, existi
     assert service.list_all() == []
     assert not (tmp_path / "src" / "baseline").exists() or existing_path == Path("src/baseline")
     assert not (tmp_path / "plans" / "baseline.md").exists() or existing_path == Path("plans/baseline.md")
-    assert not (tmp_path / "runs" / "baseline").exists() or existing_path == Path("runs/baseline")
+    workspace = tmp_path / "agent-state" / "experiment-workspaces" / "baseline"
+    assert not workspace.exists() or existing_path == Path("agent-state/experiment-workspaces/baseline")
 
 
 def test_experiment_dispatch_links_jobs_and_resolves_activity(tmp_path: Path) -> None:
@@ -315,6 +354,7 @@ def test_service_finalizes_report_and_evaluation_results(tmp_path: Path) -> None
         experiment = service.create(name="Policy search", slug="policy-search")
         service.set_status(experiment.id, ExperimentStatus.DEVELOP)
         service.set_status(experiment.id, ExperimentStatus.EVALUATE)
+        claimed_run_id = _claim_baseline_run(service, experiment)
         result_event = event_bus.wait_for(ExperimentResultsChanged)
         status_event = event_bus.wait_for(ExperimentStatusChanged)
 
@@ -329,6 +369,7 @@ def test_service_finalizes_report_and_evaluation_results(tmp_path: Path) -> None
                 total_cost_std=45.6,
                 cvar_95_total_cost=1400.0,
             ),
+            claimed_run_id=claimed_run_id,
         )
 
         assert updated.status is ExperimentStatus.SUCCESS
@@ -337,10 +378,11 @@ def test_service_finalizes_report_and_evaluation_results(tmp_path: Path) -> None
         assert updated.kpis.mean_service_level_percentage == 97.2
         assert updated.kpis.total_cost_std == 45.6
         assert updated.kpis.cvar_95_total_cost == 1400.0
-        assert updated.plan_md_path is None
+        assert updated.plan_md_path == experiment.plan_md_path
         assert experiment.plan_md_path is not None
-        assert not experiment.plan_md_path.exists()
+        assert experiment.plan_md_path.exists()
         assert experiment.report_md_path is not None
+        assert experiment.report_md_path == experiment.workspace_path / "reports" / "final-report.md"
         assert experiment.report_md_path.read_text(encoding="utf-8") == "# Final report\n\nThe policy improved cost.\n"
         assert (await result_event).payload["id"] == experiment.id
         terminal_event = await status_event
@@ -357,6 +399,7 @@ def test_successful_finalization_requires_all_kpis(tmp_path: Path) -> None:
     experiment = service.create(name="Policy search", slug="policy-search")
     service.set_status(experiment.id, ExperimentStatus.DEVELOP)
     service.set_status(experiment.id, ExperimentStatus.EVALUATE)
+    claimed_run_id = _claim_baseline_run(service, experiment)
 
     with pytest.raises(ValueError, match="mean_service_level_percentage"):
         service.finalize(
@@ -369,11 +412,12 @@ def test_successful_finalization_requires_all_kpis(tmp_path: Path) -> None:
                 total_cost_std=45.6,
                 cvar_95_total_cost=1400.0,
             ),
+            claimed_run_id=claimed_run_id,
         )
 
     assert service.get(experiment.id).status is ExperimentStatus.EVALUATE
     assert experiment.plan_md_path is not None and experiment.plan_md_path.exists()
-    assert experiment.report_md_path is not None and experiment.report_md_path.read_text(encoding="utf-8") == ""
+    assert experiment.report_md_path is not None and not experiment.report_md_path.exists()
 
 
 def test_failed_finalization_accepts_partial_kpis(tmp_path: Path) -> None:
@@ -407,7 +451,7 @@ def test_finalization_validates_kpi_ranges_before_writing_artifacts(tmp_path: Pa
 
     assert service.get(experiment.id).status is ExperimentStatus.EVALUATE
     assert experiment.plan_md_path is not None and experiment.plan_md_path.exists()
-    assert experiment.report_md_path is not None and experiment.report_md_path.read_text(encoding="utf-8") == ""
+    assert experiment.report_md_path is not None and not experiment.report_md_path.exists()
 
 
 def test_development_dispatch_can_skip_research(tmp_path: Path) -> None:
