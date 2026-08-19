@@ -166,127 +166,127 @@
       ]
     },
     {
-      "checkpoint_commit": null,
+      "checkpoint_commit": "8837ff60f8c0f675689b4bd04cc96897b29eeaae",
       "heading": "Phase 2 - Add agent-owned run specifications",
-            "implementation": {
-                "completion": "COMPLETE",
-                "result": "Implemented the reduced trusted-local contract: strict RunSpec drafts, atomic fixed-path run.yaml replacement, exclusive immutable claims, workspace-contained artifacts, plan-preserving claim-gated finalization, and one-way 0.2.0 dependency. Removed adversarial filesystem transactions, cross-process locks, heuristic secret scanning, attachment/installer APIs, TS2 relocation, and migration-specific distributed qualification."
-            },
+      "implementation": {
+        "completion": "COMPLETE",
+        "result": "Implemented the reduced trusted-local contract: strict RunSpec drafts, atomic fixed-path run.yaml replacement, exclusive immutable claims, workspace-contained artifacts, plan-preserving claim-gated finalization, and one-way 0.2.0 dependency. Removed adversarial filesystem transactions, cross-process locks, heuristic secret scanning, attachment/installer APIs, TS2 relocation, and migration-specific distributed qualification."
+      },
       "phase_base": "ac3c07185663524b517e422082e448104f069ee4",
-            "review_cycles": [
-                {
-                    "cycle": 1,
-                    "repair": "REPAIRED output-root symlink escape, SUCCESS claim binding, secret rejection and error sanitization, and isolated wheel validation.",
-                    "verdict": "FINDINGS"
-                },
-                {
-                    "cycle": 2,
-                    "repair": "REPAIRED credential vocabulary and validation leakage, output-root check/use races, and final report/registry rollback.",
-                    "verdict": "FINDINGS"
-                },
-                {
-                    "cycle": 3,
-                    "repair": "REPAIRED cyclic YAML traversal, concurrent claim lost updates, and bound-input and snapshot read races.",
-                    "verdict": "FINDINGS"
-                },
-                {
-                    "cycle": 4,
-                    "repair": "REPAIRED stale whole-record saves, approved-plan symlink races, non-string YAML key leakage, and URI query/fragment credential detection.",
-                    "verdict": "FINDINGS"
-                },
-                {
-                    "cycle": 5,
-                    "repair": "REPAIRED scheme-less credential URI gaps and cross-service draft, claim, finalization, and rollback races; final fresh review found a remaining workspace-inode continuity defect.",
-                    "verdict": "FINDINGS"
-                },
-                {
-                    "cycle": 6,
-                    "repair": "User-directed minimum-scope repair removed adversarial hardening and speculative services/tests; fresh review found seed-plan inconsistency, shared checkpoint ownership, and stale bookkeeping.",
-                    "verdict": "FINDINGS"
-                },
-                {
-                    "cycle": 7,
-                    "repair": "Reconciled explicit per-episode seed guidance, restored one-writer ownership only for shared scenario checkpoints, and refreshed bookkeeping; fresh review found two unused RunSpec identity fields.",
-                    "verdict": "FINDINGS"
-                },
-                {
-                    "cycle": 8,
-                    "repair": "Removed unused treatment metadata and RunSpec report routing; fresh review found mode-inert artifact routes and reserved claim-file collisions.",
-                    "verdict": "FINDINGS"
-                },
-                {
-                    "cycle": 9,
-                    "repair": "Made artifact routing mode-specific and reserved immutable claim files; fresh review found an unused metadata identity envelope.",
-                    "verdict": "FINDINGS"
-                },
-                {
-                    "cycle": 10,
-                    "repair": "Reduced RunMetadata to experiment_id; fresh review found missing draft identity binding and duplicate-claim tool mapping.",
-                    "verdict": "FINDINGS"
-                },
-                {
-                    "cycle": 11,
-                    "repair": "Bound mutable drafts to their experiment and mapped duplicate claims to structured tool failure; fresh full review returned CLEAR.",
-                    "verdict": "CLEAR"
-                }
-            ],
-            "status": "complete",
-            "validation": [
-                {
-                    "command": "uv run --directory agent python -m ruff check .",
-                    "exit_code": 0,
-                    "result": "All checks passed after the user-directed minimum-scope repair."
-                },
-                {
-                    "command": "uv run --directory agent python -m pytest -m \"not gpu and not multi_gpu\" -q -p no:cacheprovider",
-                    "exit_code": 0,
-                    "result": "325 passed in 47.32s after binding draft identity and duplicate-claim tool errors."
-                },
-                {
-                    "command": "uv run --directory agent python -m mypy src",
-                    "exit_code": 0,
-                    "result": "53 source files clean."
-                },
-                {
-                    "command": "uv run --directory inventory-lab python -m ruff check src tests examples",
-                    "exit_code": 0,
-                    "result": "All checks passed."
-                },
-                {
-                    "command": "uv run --directory inventory-lab python -m pytest tests/unit/test_scenario_config.py tests/unit/test_scenario_catalog.py tests/unit/test_selected_scenario_parity.py tests/regression/test_packaged_scenarios.py tests/unit/test_config.py tests/unit/test_runtime_config.py tests/unit/test_env_factory.py tests/regression/test_evaluation.py -m \"not gpu and not multi_gpu\" -q -p no:cacheprovider",
-                    "exit_code": 0,
-                    "result": "246 passed, 1 skipped, 1 deselected in 9.87s."
-                },
-                {
-                    "command": "uv run --directory inventory-lab --extra torchrl python -m pytest tests/unit/test_torchrl_native_mlp_model.py tests/unit/test_torchrl_env.py -m \"not gpu and not multi_gpu\" -q -p no:cacheprovider",
-                    "exit_code": 0,
-                    "result": "14 passed with 4 upstream deprecation warnings."
-                },
-                {
-                    "command": "uv run --directory inventory-lab python scripts/run_mypy.py",
-                    "exit_code": 0,
-                    "result": "60 package sources and 1 script source clean."
-                },
-                {
-                    "command": "uv lock --check",
-                    "exit_code": 0,
-                    "result": "Resolved 240 packages successfully."
-                },
-                {
-                    "command": "git diff --check",
-                    "exit_code": 0,
-                    "result": "No whitespace errors."
-                }
-            ],
-            "write_surface_exceptions": [
-                "inventory-lab/pyproject.toml - owning distribution version required by Phase 2 acceptance",
-                "inventory-lab/src/__init__.py - owning public package version required by Phase 2 acceptance",
-                "agent/tests/test_api_service.py - existing direct finalization caller requiring claim-bound regression setup"
-            ]
+      "review_cycles": [
+        {
+          "cycle": 1,
+          "repair": "REPAIRED output-root symlink escape, SUCCESS claim binding, secret rejection and error sanitization, and isolated wheel validation.",
+          "verdict": "FINDINGS"
+        },
+        {
+          "cycle": 2,
+          "repair": "REPAIRED credential vocabulary and validation leakage, output-root check/use races, and final report/registry rollback.",
+          "verdict": "FINDINGS"
+        },
+        {
+          "cycle": 3,
+          "repair": "REPAIRED cyclic YAML traversal, concurrent claim lost updates, and bound-input and snapshot read races.",
+          "verdict": "FINDINGS"
+        },
+        {
+          "cycle": 4,
+          "repair": "REPAIRED stale whole-record saves, approved-plan symlink races, non-string YAML key leakage, and URI query/fragment credential detection.",
+          "verdict": "FINDINGS"
+        },
+        {
+          "cycle": 5,
+          "repair": "REPAIRED scheme-less credential URI gaps and cross-service draft, claim, finalization, and rollback races; final fresh review found a remaining workspace-inode continuity defect.",
+          "verdict": "FINDINGS"
+        },
+        {
+          "cycle": 6,
+          "repair": "User-directed minimum-scope repair removed adversarial hardening and speculative services/tests; fresh review found seed-plan inconsistency, shared checkpoint ownership, and stale bookkeeping.",
+          "verdict": "FINDINGS"
+        },
+        {
+          "cycle": 7,
+          "repair": "Reconciled explicit per-episode seed guidance, restored one-writer ownership only for shared scenario checkpoints, and refreshed bookkeeping; fresh review found two unused RunSpec identity fields.",
+          "verdict": "FINDINGS"
+        },
+        {
+          "cycle": 8,
+          "repair": "Removed unused treatment metadata and RunSpec report routing; fresh review found mode-inert artifact routes and reserved claim-file collisions.",
+          "verdict": "FINDINGS"
+        },
+        {
+          "cycle": 9,
+          "repair": "Made artifact routing mode-specific and reserved immutable claim files; fresh review found an unused metadata identity envelope.",
+          "verdict": "FINDINGS"
+        },
+        {
+          "cycle": 10,
+          "repair": "Reduced RunMetadata to experiment_id; fresh review found missing draft identity binding and duplicate-claim tool mapping.",
+          "verdict": "FINDINGS"
+        },
+        {
+          "cycle": 11,
+          "repair": "Bound mutable drafts to their experiment and mapped duplicate claims to structured tool failure; fresh full review returned CLEAR.",
+          "verdict": "CLEAR"
+        }
+      ],
+      "status": "complete",
+      "validation": [
+        {
+          "command": "uv run --directory agent python -m ruff check .",
+          "exit_code": 0,
+          "result": "All checks passed after the user-directed minimum-scope repair."
+        },
+        {
+          "command": "uv run --directory agent python -m pytest -m \"not gpu and not multi_gpu\" -q -p no:cacheprovider",
+          "exit_code": 0,
+          "result": "325 passed in 47.32s after binding draft identity and duplicate-claim tool errors."
+        },
+        {
+          "command": "uv run --directory agent python -m mypy src",
+          "exit_code": 0,
+          "result": "53 source files clean."
+        },
+        {
+          "command": "uv run --directory inventory-lab python -m ruff check src tests examples",
+          "exit_code": 0,
+          "result": "All checks passed."
+        },
+        {
+          "command": "uv run --directory inventory-lab python -m pytest tests/unit/test_scenario_config.py tests/unit/test_scenario_catalog.py tests/unit/test_selected_scenario_parity.py tests/regression/test_packaged_scenarios.py tests/unit/test_config.py tests/unit/test_runtime_config.py tests/unit/test_env_factory.py tests/regression/test_evaluation.py -m \"not gpu and not multi_gpu\" -q -p no:cacheprovider",
+          "exit_code": 0,
+          "result": "246 passed, 1 skipped, 1 deselected in 9.87s."
+        },
+        {
+          "command": "uv run --directory inventory-lab --extra torchrl python -m pytest tests/unit/test_torchrl_native_mlp_model.py tests/unit/test_torchrl_env.py -m \"not gpu and not multi_gpu\" -q -p no:cacheprovider",
+          "exit_code": 0,
+          "result": "14 passed with 4 upstream deprecation warnings."
+        },
+        {
+          "command": "uv run --directory inventory-lab python scripts/run_mypy.py",
+          "exit_code": 0,
+          "result": "60 package sources and 1 script source clean."
+        },
+        {
+          "command": "uv lock --check",
+          "exit_code": 0,
+          "result": "Resolved 240 packages successfully."
+        },
+        {
+          "command": "git diff --check",
+          "exit_code": 0,
+          "result": "No whitespace errors."
+        }
+      ],
+      "write_surface_exceptions": [
+        "inventory-lab/pyproject.toml - owning distribution version required by Phase 2 acceptance",
+        "inventory-lab/src/__init__.py - owning public package version required by Phase 2 acceptance",
+        "agent/tests/test_api_service.py - existing direct finalization caller requiring claim-bound regression setup"
+      ]
     },
     {
       "checkpoint_commit": null,
-            "heading": "Phase 3 - Enforce simulator-truth isolation",
+      "heading": "Phase 3 - Enforce simulator-truth isolation",
       "implementation": null,
       "phase_base": null,
       "review_cycles": [],
@@ -296,7 +296,7 @@
     },
     {
       "checkpoint_commit": null,
-            "heading": "Phase 4 - Execute immutable claims",
+      "heading": "Phase 4 - Execute immutable claims",
       "implementation": null,
       "phase_base": null,
       "review_cycles": [],
@@ -306,7 +306,7 @@
     },
     {
       "checkpoint_commit": null,
-            "heading": "Phase 5 - Migrate selected workflows",
+      "heading": "Phase 5 - Migrate selected workflows",
       "implementation": null,
       "phase_base": null,
       "review_cycles": [],
