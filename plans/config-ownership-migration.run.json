@@ -480,7 +480,7 @@
       "write_surface_exceptions": []
     },
     {
-      "checkpoint_commit": null,
+      "checkpoint_commit": "3cf10821b3cf6e7d8230f1ded94d7e47d694a243",
       "heading": "Phase 6 - Complete clean cutover",
       "implementation": {
         "completion": "COMPLETE",
