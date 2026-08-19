@@ -15,6 +15,7 @@ from collections.abc import Callable, Mapping, Sequence
 from pathlib import Path, PurePosixPath
 from types import ModuleType
 from typing import Any, cast
+from urllib.parse import urlparse
 
 sys.dont_write_bytecode = True
 
@@ -22,12 +23,19 @@ import torch  # noqa: E402
 
 from inventory_lab.config import (  # noqa: E402
     DynamicSSPolicyConfig,
+    MLflowConfig,
+    MLflowTrackingConfig,
+    TensorBoardConfig,
+    TensorBoardTrackingConfig,
+    TrackingConfig,
+    TrackingProtocol,
     load_scenario_components,
     resolve_launcher_runtime,
 )
 from inventory_lab.distributed import init_resolved_runtime  # noqa: E402
 from inventory_lab.evaluation import run_scenario_evaluation, save_results  # noqa: E402
 from inventory_lab.policies import build_policy  # noqa: E402
+from inventory_lab.tracking import create_tracker  # noqa: E402
 
 _DRIVER_RESULT_KEYS = frozenset({"policy_input_provider", "action_metric_mask", "metadata"})
 
@@ -126,6 +134,123 @@ def _output_path(workspace: Path, relative_path: str, run_id: str) -> Path:
     return resolved
 
 
+def _managed_local_path(
+    value: str,
+    *,
+    workspace: Path,
+    output_root: Path,
+    label: str,
+) -> Path:
+    relative = PurePosixPath(value)
+    if value != relative.as_posix() or relative.is_absolute() or ".." in relative.parts:
+        raise ValueError(f"{label} must be a safe workspace-relative path")
+    path = workspace.joinpath(*relative.parts)
+    resolved = path.resolve(strict=False)
+    if not resolved.is_relative_to(output_root.resolve(strict=False)):
+        raise ValueError(f"{label} must stay inside the run output directory")
+    current = workspace
+    for part in relative.parts:
+        current /= part
+        if current.is_symlink():
+            raise ValueError(f"{label} cannot contain symlinks")
+        if not current.exists():
+            break
+    return resolved
+
+
+def _managed_uri(
+    value: str,
+    *,
+    workspace: Path,
+    output_root: Path,
+    label: str,
+) -> tuple[str, bool]:
+    parsed = urlparse(value)
+    if parsed.scheme not in {"", "file", "sqlite"}:
+        return value, False
+    if parsed.query or parsed.fragment or parsed.params:
+        raise ValueError(f"{label} local URI cannot contain parameters, a query, or a fragment")
+    if parsed.scheme == "file":
+        if parsed.netloc not in {"", "localhost"}:
+            raise ValueError(f"{label} local file URI cannot name a remote host")
+        raw_path = parsed.path.lstrip("/")
+    elif parsed.scheme == "sqlite":
+        prefix = "sqlite:///"
+        if not value.startswith(prefix) or value.startswith("sqlite:////"):
+            raise ValueError(f"{label} must use a workspace-relative sqlite:/// URI")
+        raw_path = value[len(prefix) :]
+    else:
+        raw_path = value
+    path = _managed_local_path(
+        raw_path,
+        workspace=workspace,
+        output_root=output_root,
+        label=label,
+    )
+    if parsed.scheme == "file":
+        return path.as_uri(), True
+    if parsed.scheme == "sqlite":
+        return f"sqlite:///{path}", True
+    return str(path), True
+
+
+def _managed_tracking_config(
+    protocol: TrackingProtocol,
+    *,
+    workspace: Path,
+    output_root: Path,
+) -> TrackingConfig:
+    tensorboard = TensorBoardConfig(enabled=False)
+    mlflow = MLflowConfig(enabled=False)
+    for backend in protocol.backends:
+        if isinstance(backend, TensorBoardTrackingConfig):
+            log_dir = _managed_local_path(
+                backend.log_dir,
+                workspace=workspace,
+                output_root=output_root,
+                label="TensorBoard log_dir",
+            )
+            tensorboard = TensorBoardConfig(enabled=True, log_dir=str(log_dir))
+            continue
+        if not isinstance(backend, MLflowTrackingConfig):
+            raise ValueError(f"unsupported tracking backend: {backend.kind}")
+        tracking_uri, tracking_is_local = _managed_uri(
+            backend.tracking_uri,
+            workspace=workspace,
+            output_root=output_root,
+            label="MLflow tracking_uri",
+        )
+        artifact_location = backend.artifact_location
+        if artifact_location is None and tracking_is_local:
+            artifact_location = str(output_root / "mlflow-artifacts")
+        elif artifact_location is not None:
+            artifact_location, _ = _managed_uri(
+                artifact_location,
+                workspace=workspace,
+                output_root=output_root,
+                label="MLflow artifact_location",
+            )
+        mlflow = MLflowConfig(
+            enabled=True,
+            tracking_uri=tracking_uri,
+            artifact_location=artifact_location,
+            experiment_name=backend.experiment_name,
+            run_name=backend.run_name,
+            tags=backend.tags,
+        )
+    return TrackingConfig(tensorboard=tensorboard, mlflow=mlflow)
+
+
+@contextlib.contextmanager
+def _frozen_tracking_environment() -> Any:
+    names = ("MLFLOW_TRACKING_URI", "MLFLOW_ARTIFACT_URI")
+    saved = {name: os.environ.pop(name) for name in names if name in os.environ}
+    try:
+        yield
+    finally:
+        os.environ.update(saved)
+
+
 def _execute(service: Any, experiment_id: str, run_id: str) -> dict[str, Any] | None:
     # Loading verifies the snapshot and every digest-bound input before simulator allocation.
     run_spec = service.load_run_spec(experiment_id, run_id=run_id)
@@ -135,6 +260,11 @@ def _execute(service: Any, experiment_id: str, run_id: str) -> dict[str, Any] | 
     dist_info = init_resolved_runtime(resolved_runtime)
     workspace = _workspace_path(service, experiment_id)
     output_root = _output_path(workspace, run_spec.artifacts.run_output_dir, run_id)
+    tracking_config = _managed_tracking_config(
+        run_spec.tracking,
+        workspace=workspace,
+        output_root=output_root,
+    )
     components = load_scenario_components(
         run_spec.scenario,
         device=resolved_runtime.device,
@@ -155,24 +285,47 @@ def _execute(service: Any, experiment_id: str, run_id: str) -> dict[str, Any] | 
         )
 
     policy = build_policy(run_spec.policy, components.graph)
-    result = run_scenario_evaluation(
-        scenario_components=components,
-        policy=policy,
-        runtime=run_spec.runtime,
-        resolved_runtime=resolved_runtime,
-        evaluation_protocol=run_spec.evaluation_protocol,
-        horizon=run_spec.horizon,
-        dist_info=dist_info,
-        policy_input_provider=treatment["policy_input_provider"],
-        action_metric_mask=treatment["action_metric_mask"],
-    )
+    tracker = None
+    if dist_info.rank == 0:
+        with _frozen_tracking_environment():
+            tracker = create_tracker(tracking_config)
+        tracker.start_run(
+            run_name=run_id,
+            params={
+                "experiment_id": experiment_id,
+                "run_id": run_id,
+                "scenario_digest": run_spec.scenario_digest,
+            },
+        )
+    try:
+        result = run_scenario_evaluation(
+            scenario_components=components,
+            policy=policy,
+            runtime=run_spec.runtime,
+            resolved_runtime=resolved_runtime,
+            evaluation_protocol=run_spec.evaluation_protocol,
+            horizon=run_spec.horizon,
+            dist_info=dist_info,
+            policy_input_provider=treatment["policy_input_provider"],
+            action_metric_mask=treatment["action_metric_mask"],
+        )
+        if tracker is not None:
+            tracker.log_summary(result.summary)
+            run_dir = save_results(result, output_dir=output_root, tracker=tracker)
+        else:
+            run_dir = None
+    finally:
+        if tracker is not None:
+            tracker.end_run()
     if dist_info.rank != 0:
         return None
-    run_dir = save_results(result, output_dir=output_root)
     if run_dir is None:
         raise RuntimeError("Inventory Lab did not persist evaluation outputs")
+    claim_snapshot = workspace / "runs" / run_id / "run-spec.json"
     artifact_paths = sorted(
-        path.relative_to(workspace).as_posix() for path in run_dir.rglob("*") if path.is_file()
+        path.relative_to(workspace).as_posix()
+        for path in output_root.rglob("*")
+        if path.is_file() and path != claim_snapshot
     )
     receipt = service.register_run_receipt(
         experiment_id,

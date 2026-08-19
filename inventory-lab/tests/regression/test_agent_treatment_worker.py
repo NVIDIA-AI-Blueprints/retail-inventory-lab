@@ -41,7 +41,14 @@ service.write_run_spec(experiment.id, {
     "scenario_digest": load_scenario("baseline").digest,
     "policy": {"kind": "dynamic_ss_policy"},
     "runtime": {"device": "cpu", "num_envs": 1},
-    "tracking": {"backends": []},
+    "tracking": {
+        "backends": [
+            {
+                "kind": "tensorboard",
+                "log_dir": "runs/r1/output/tracking",
+            }
+        ]
+    },
     "treatment": {"kind": "none"},
     "artifacts": {"run_output_dir": "runs/r1/output"},
     "evaluation_protocol": {
@@ -63,6 +70,7 @@ print(json.dumps({"experiment_id": experiment.id, "workspace": str(experiment.wo
         timeout=120,
     )
     identity = json.loads(setup.stdout)
+    cwd_entries_before = sorted(path.relative_to(repository) for path in repository.rglob("*"))
     completed = subprocess.run(
         [
             sys.executable,
@@ -96,3 +104,9 @@ print(json.dumps({"experiment_id": experiment.id, "workspace": str(experiment.wo
     assert receipt["run_id"] == "r1"
     assert receipt["inventory_lab_version"] == "0.2.0"
     assert receipt["artifacts"]
+    artifact_paths = [artifact["path"] for artifact in receipt["artifacts"]]
+    assert any(
+        path.startswith("runs/r1/output/tracking/") and "/events.out.tfevents" in path
+        for path in artifact_paths
+    )
+    assert sorted(path.relative_to(repository) for path in repository.rglob("*")) == cwd_entries_before

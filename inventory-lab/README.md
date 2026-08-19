@@ -39,19 +39,20 @@ or service metrics.
 
 ## Agent-owned matched treatments
 
-From a checkout containing both workspace projects, an agent can run the
-repository-local version-2 worker:
+From a checkout containing both workspace projects, an agent can run one
+already-claimed immutable RunSpec with the repository-local worker:
 
 ```text
 agent/src/skills/experiment-workflow/scripts/run_treatment.py
 ```
 
-A reviewed `FILE:CALLABLE` driver receives resolved scenario components and
-strict JSON parameters, then returns exactly `policy_input_provider`,
-`action_metric_mask`, and `metadata`. The worker constructs the configured
-policy itself and records the canonical driver reference, exact parameters,
-provider/mask activation, and metadata in validate-only output and
-`manifest.json`.
+A decision-context treatment binds one workspace-relative driver file by digest.
+That file exposes the fixed `build_treatment` entry point, which receives
+resolved scenario components and strict JSON parameters and returns exactly
+`policy_input_provider`, `action_metric_mask`, and `metadata`. The worker builds
+the frozen RunSpec-selected policy, writes evaluation and local tracking outputs
+only below the claimed output route, and registers those files in the
+digest-validated receipt.
 
 The maintained copyable driver is
 `examples/ss/dynamic_policy_inputs_driver.py`. Its time-indexed scale schedules

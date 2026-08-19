@@ -127,13 +127,14 @@ reporting. The trusted local driver returns exactly an optional complete
 The worker builds the frozen RunSpec-selected policy and keeps its runtime,
 seeds, horizon, episode assignment, and KPI definitions authoritative.
 
-Matched treatments require identical episode IDs plus named `demand` and
-`actual_lead_time` stream provenance, which all worker-v2 rollouts emit
-unconditionally. Validate-only output and the completed manifest retain the
-same canonical driver reference, exact parameters, provider activation, and
-metadata. This is a trusted-local, repository-checkout POC, not a sandbox,
-scheduler, provider registry, remote artifact service, or production retry
-system. See the
+Matched treatments use identical frozen evaluation protocols and episode seeds;
+the simulator derives the named `demand` and `actual_lead_time` streams from
+those seeds. A decision-context treatment names one digest-bound workspace file
+with the fixed `build_treatment` entry point. The worker writes only below the
+claimed RunSpec output route, invokes the frozen tracking selection there, and
+registers every produced local file in the digest-validated receipt. This is a
+trusted-local, repository-checkout POC, not a sandbox, scheduler, provider
+registry, remote artifact service, or production retry system. See the
 [worker contract](agent/src/skills/experiment-workflow/references/worker-contract.md)
 for the exact command and artifact schemas.
 

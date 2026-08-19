@@ -562,12 +562,13 @@ charged but do not change this EOQ calculation.
 
 ### Repository-local treatment worker
 
-Worker contract version 2 accepts a driver result with exactly
-`policy_input_provider`, `action_metric_mask`, and strict-JSON `metadata`. The
-provider may be `None`; the worker rejects a driver-supplied policy and builds
-the config-selected policy itself. Validate-only output and completed manifests
-record the canonical driver reference, exact parameters, provider activation,
-mask activation, and metadata.
+The immutable-claim worker loads one digest-bound workspace driver with the
+fixed `build_treatment` entry point. Its result contains exactly
+`policy_input_provider`, `action_metric_mask`, and strict-JSON `metadata`; the
+provider may be `None`. The worker rejects a driver-supplied policy, builds the
+frozen RunSpec-selected policy, writes evaluation and local tracking outputs
+below the claimed output route, and registers every produced file in the
+digest-validated receipt.
 
 Every rollout uses the named `demand` and `actual_lead_time` random streams
 unconditionally. Matched treatments therefore require identical episode and

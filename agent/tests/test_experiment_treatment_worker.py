@@ -32,6 +32,7 @@ def _spec(
     *,
     treatment: dict[str, object] | None = None,
     run_output_dir: str = "runs/r1/output",
+    tracking: dict[str, object] | None = None,
 ) -> Any:
     return validate_run_spec(
         {
@@ -44,7 +45,7 @@ def _spec(
             "scenario_digest": load_scenario("baseline").digest,
             "policy": {"kind": "dynamic_ss_policy"},
             "runtime": {"device": "cpu", "num_envs": 1},
-            "tracking": {"backends": []},
+            "tracking": tracking or {"backends": []},
             "treatment": treatment or {"kind": "none"},
             "artifacts": {"run_output_dir": run_output_dir},
             "evaluation_protocol": {
@@ -133,13 +134,15 @@ def test_worker_executes_frozen_spec_and_registers_produced_files(
         lambda *args, **kwargs: calls.append("allocate") or components,
     )
     monkeypatch.setattr(worker, "build_policy", lambda *args: object())
+    result = SimpleNamespace(summary={})
+
     def run_scenario_evaluation(**kwargs: object) -> object:
         assert kwargs["dist_info"] is dist_info
-        return object()
+        return result
 
     monkeypatch.setattr(worker, "run_scenario_evaluation", run_scenario_evaluation)
 
-    def save_results(result: object, *, output_dir: Path) -> Path:
+    def save_results(result: object, *, output_dir: Path, tracker: object) -> Path:
         calls.append("save")
         run_dir = output_dir / "baseline" / "20260818_000000"
         run_dir.mkdir(parents=True)
@@ -155,6 +158,37 @@ def test_worker_executes_frozen_spec_and_registers_produced_files(
         "run_spec_digest": "a" * 64,
         "status": "completed",
     }
+
+
+def test_tracking_local_destination_outside_output_is_rejected_before_allocation(
+    worker: Any, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    workspace = tmp_path / "workspace"
+    (workspace / "runs" / "r1").mkdir(parents=True)
+
+    class Service:
+        def load_run_spec(self, experiment_id: str, *, run_id: str) -> Any:
+            return _spec(
+                "e1",
+                tracking={
+                    "backends": [
+                        {"kind": "tensorboard", "log_dir": "runs/r1/tracking"}
+                    ]
+                },
+            )
+
+        def get(self, experiment_id: str) -> Any:
+            return SimpleNamespace(workspace_path=workspace)
+
+    monkeypatch.setattr(worker, "resolve_launcher_runtime", lambda value: SimpleNamespace(device="cpu"))
+    monkeypatch.setattr(worker, "init_resolved_runtime", lambda value: SimpleNamespace(rank=0))
+    monkeypatch.setattr(
+        worker,
+        "load_scenario_components",
+        lambda *args, **kwargs: pytest.fail("allocation must not occur"),
+    )
+    with pytest.raises(ValueError, match="inside the run output directory"):
+        worker._execute(Service(), "e1", "r1")
 
 
 def test_nonzero_rank_evaluates_without_publishing(
