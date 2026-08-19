@@ -124,6 +124,9 @@ the environment clearly supports them.
 
 - Keep assistant orchestration in `agent/`; keep simulator semantics in
   `inventory-lab/src/sim/`.
+- Compose managed run intent only in assistant-owned RunSpecs using Inventory
+  Lab's public scenario/runtime/protocol models. Do not copy simulator truth or
+  restore legacy Inventory Lab run-document loaders.
 - Prefer service APIs over direct registry access.
 - Route external subagent work through the subagent service.
 - Keep event bus usage decoupled: services publish lifecycle events, frontends

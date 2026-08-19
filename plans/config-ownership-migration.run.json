@@ -482,11 +482,106 @@
     {
       "checkpoint_commit": null,
       "heading": "Phase 6 - Complete clean cutover",
-      "implementation": null,
-      "phase_base": null,
-      "review_cycles": [],
-      "status": "pending",
-      "validation": [],
+      "implementation": {
+        "completion": "COMPLETE",
+        "result": "Removed the legacy configuration tree, loaders, wrappers, inert fields, compatibility execution paths, and TS2-only migration tests; retained scenario-only APIs, distributed composition roots, strict caller protocols, focused semantics, and breaking-change documentation."
+      },
+      "phase_base": "eb7cc9c4854a1f526fbca77c6e9ed921f0ebf9d1",
+      "review_cycles": [
+        {
+          "cycle": 1,
+          "repair": "REPAIRED retained legacy section schemas/inert fields, restored compact evaluation/distributed/initial-state coverage, and removed stale deleted-path references.",
+          "verdict": "FINDINGS"
+        },
+        {
+          "cycle": 2,
+          "repair": "REPAIRED distributed initialization handoff across retained entrypoints and rank-derived stochastic policy-action seeding.",
+          "verdict": "FINDINGS"
+        },
+        {
+          "cycle": 3,
+          "repair": "REPAIRED stale plan required reads and rank-zero-only managed output, receipt, and completion ownership.",
+          "verdict": "FINDINGS"
+        },
+        {
+          "cycle": 4,
+          "repair": null,
+          "verdict": "CLEAR"
+        }
+      ],
+      "status": "complete",
+      "validation": [
+        {
+          "command": "uv run ruff check inventory-lab/src inventory-lab/tests inventory-lab/examples agent/src agent/tests agent/scripts",
+          "exit_code": 0,
+          "result": "All checks passed after repair cycle 3."
+        },
+        {
+          "command": "uv run --directory inventory-lab python scripts/run_mypy.py",
+          "exit_code": 0,
+          "result": "57 package sources and 1 example source clean."
+        },
+        {
+          "command": "uv run --directory agent python -m mypy src",
+          "exit_code": 0,
+          "result": "54 source files clean."
+        },
+        {
+          "command": "uv run --directory inventory-lab python -m pytest -m \"not gpu and not multi_gpu and not slow and not live\" -q -p no:cacheprovider",
+          "exit_code": 0,
+          "result": "669 passed, 12 deselected, 4 upstream TorchRL deprecation warnings in 23.17s."
+        },
+        {
+          "command": "uv run --directory agent python -m pytest -m \"not gpu and not multi_gpu\" -q -p no:cacheprovider",
+          "exit_code": 0,
+          "result": "298 passed in 46.15s."
+        },
+        {
+          "command": "uv run --directory inventory-lab --extra torchrl python -m pytest tests/smoke/test_standalone_cli.py -m \"not gpu and not multi_gpu\" -q -p no:cacheprovider",
+          "exit_code": 0,
+          "result": "5 passed in 8.70s."
+        },
+        {
+          "command": "uv run --directory inventory-lab python examples/ss/evaluate.py --scenario baseline --policy-config examples/configs/policies/dynamic_ss_cpu_smoke.yaml --device cpu --num-envs 2 --world-size 1 --horizon 2 --base-seed 42 --evaluation-protocol examples/configs/evaluation/cpu_smoke.yaml --output-dir /tmp/inventory-lab-ss-validate --validate-only",
+          "exit_code": 0,
+          "result": "Validated without output."
+        },
+        {
+          "command": "uv run --directory inventory-lab --extra torchrl python examples/mlp/train.py --scenario baseline --policy-config examples/configs/policies/mlp_cpu_smoke.yaml --device cpu --num-envs 2 --world-size 1 --horizon 2 --base-seed 42 --training-protocol examples/configs/training/cpu_smoke.yaml --post-training-evaluation-protocol examples/configs/evaluation/cpu_smoke.yaml --output-dir /tmp/inventory-lab-mlp-train-validate --validate-only",
+          "exit_code": 0,
+          "result": "Validated without output."
+        },
+        {
+          "command": "uv run --directory inventory-lab --extra torchrl python examples/mlp/train.py --help",
+          "exit_code": 0,
+          "result": "Displayed the standalone training CLI."
+        },
+        {
+          "command": "uv run --directory inventory-lab --extra torchrl python examples/mlp/evaluate.py --help",
+          "exit_code": 0,
+          "result": "Displayed the standalone evaluation CLI."
+        },
+        {
+          "command": "uv lock --check",
+          "exit_code": 0,
+          "result": "Resolved 240 packages successfully."
+        },
+        {
+          "command": "! rg -n \"ExperimentConfig|load_experiment|ExperimentComponents|load_experiment_components|configs[/]experiments|--experiment[ =]\" AGENTS.md inventory-lab/AGENTS.md agent/AGENTS.md inventory-lab/src inventory-lab/examples agent/src README.md docs",
+          "exit_code": 0,
+          "result": "No obsolete APIs, paths, or CLI arguments found."
+        },
+        {
+          "command": ".venv/bin/python /Users/jcoupe/.agents/skills/implement-plan/scripts/lint_plan.py plans/config-ownership-migration.md --repository-root .",
+          "exit_code": 0,
+          "result": "VALID."
+        },
+        {
+          "command": "git diff --check",
+          "exit_code": 0,
+          "result": "No whitespace errors."
+        }
+      ],
       "write_surface_exceptions": []
     }
   ],

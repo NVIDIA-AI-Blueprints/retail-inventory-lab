@@ -24,7 +24,7 @@ import pytest
 import torch
 import yaml
 
-from inventory_lab.config.cost import CostConfig
+from inventory_lab.config.cost import ObjectiveConfig
 from inventory_lab.graph.compiler import compile_graph
 from inventory_lab.sim.costs import (
     COL_FIXED,
@@ -36,8 +36,8 @@ from inventory_lab.sim.costs import (
     CostParameters,
 )
 
-BASELINE_CSV_DIR = Path(__file__).resolve().parents[2] / "configs" / "networks" / "baseline_structure"
-CONFIGS_DIR = Path(__file__).resolve().parents[2] / "configs"
+BASELINE_CSV_DIR = Path(__file__).resolve().parents[2] / "src" / "scenarios" / "baseline" / "graph"
+CONFIGS_DIR = Path(__file__).resolve().parents[2] / "tests" / "fixtures" / "configs"
 
 
 # ---------------------------------------------------------------------------
@@ -71,7 +71,7 @@ def cost_config():
     path = CONFIGS_DIR / "costs" / "baseline_costs.yaml"
     with open(path) as f:
         raw = yaml.safe_load(f)
-    return CostConfig.model_validate(raw)
+    return ObjectiveConfig.model_validate(raw)
 
 
 @pytest.fixture(scope="module")
@@ -521,8 +521,8 @@ class TestCostsInTransition:
 
         import yaml
 
-        from inventory_lab.config.demand import DemandConfig
-        from inventory_lab.config.lead_time import LeadTimeConfig
+        from inventory_lab.config.demand import ActualDemandConfig
+        from inventory_lab.config.lead_time import ActualLeadTimeConfig
         from inventory_lab.sim.demand import DemandSampler
         from inventory_lab.sim.lead_time import LeadTimeModule
         from inventory_lab.sim.policy_inputs import (
@@ -532,21 +532,18 @@ class TestCostsInTransition:
         from inventory_lab.sim.state import SimState
         from inventory_lab.sim.transition import step
 
-        configs_dir = Path(__file__).resolve().parents[2] / "configs"
+        configs_dir = Path(__file__).resolve().parents[2] / "tests" / "fixtures" / "configs"
         device = str(_dev(graph))
 
         with open(configs_dir / "lead_times" / "fixed.yaml") as f:
-            lt_config = LeadTimeConfig.model_validate(yaml.safe_load(f))
+            lt_config = ActualLeadTimeConfig.model_validate(yaml.safe_load(f))
         lt_module = LeadTimeModule(lt_config, graph, device=device)
 
-        demand_cfg = DemandConfig.model_validate(
+        demand_cfg = ActualDemandConfig.model_validate(
             {
-                "name": "zero_demand_cost_test",
                 "family": "normal",
-                "on_device_sampling": True,
                 "nonnegative_projection": "clamp_zero",
                 "integer_projection": "round",
-                "seed_strategy": "per_env_stream",
                 "target_nodes": {
                     "retailer_0": {"mean": 0.1, "std": 0.0},
                     "retailer_1": {"mean": 0.1, "std": 0.0},
@@ -642,27 +639,24 @@ class TestCostsInTransition:
 
         import yaml
 
-        from inventory_lab.config.demand import DemandConfig
-        from inventory_lab.config.lead_time import LeadTimeConfig
+        from inventory_lab.config.demand import ActualDemandConfig
+        from inventory_lab.config.lead_time import ActualLeadTimeConfig
         from inventory_lab.sim.demand import DemandSampler
         from inventory_lab.sim.lead_time import LeadTimeModule
         from inventory_lab.sim.state import SimState
         from inventory_lab.sim.transition import step
 
-        configs_dir = Path(__file__).resolve().parents[2] / "configs"
+        configs_dir = Path(__file__).resolve().parents[2] / "tests" / "fixtures" / "configs"
         device = str(_dev(graph))
         with open(configs_dir / "lead_times" / "fixed.yaml") as f:
-            lt_config = LeadTimeConfig.model_validate(yaml.safe_load(f))
+            lt_config = ActualLeadTimeConfig.model_validate(yaml.safe_load(f))
         lt_module = LeadTimeModule(lt_config, graph, device=device)
 
-        demand_cfg = DemandConfig.model_validate(
+        demand_cfg = ActualDemandConfig.model_validate(
             {
-                "name": "zero_demand_compat",
                 "family": "normal",
-                "on_device_sampling": True,
                 "nonnegative_projection": "clamp_zero",
                 "integer_projection": "round",
-                "seed_strategy": "per_env_stream",
                 "target_nodes": {
                     "retailer_0": {"mean": 0.1, "std": 0.0},
                     "retailer_1": {"mean": 0.1, "std": 0.0},
@@ -792,7 +786,7 @@ class TestGPUCosts:
         path = CONFIGS_DIR / "costs" / "baseline_costs.yaml"
         with open(path) as f:
             raw = yaml.safe_load(f)
-        cost_cfg = CostConfig.model_validate(raw)
+        cost_cfg = ObjectiveConfig.model_validate(raw)
         cm_cpu = CostModule(cost_cfg, graph_cpu, device="cpu")
         cm_gpu = CostModule(cost_cfg, graph_gpu, device=gpu_device)
 

@@ -18,7 +18,7 @@ import logging
 import torch
 from torch import Tensor
 
-from inventory_lab.config.demand import DemandConfig
+from inventory_lab.config.demand import ActualDemandConfig
 from inventory_lab.graph.types import CompiledGraph
 
 logger = logging.getLogger(__name__)
@@ -33,7 +33,7 @@ class DemandSampler:
     Parameters
     ----------
     config:
-        Validated DemandConfig loaded from demand/*.yaml.
+        Validated scenario-owned actual demand configuration.
     graph:
         Compiled graph. Used to resolve retailer node names to tensor indices
         and to determine N_ret.
@@ -43,7 +43,7 @@ class DemandSampler:
 
     def __init__(
         self,
-        config: DemandConfig,
+        config: ActualDemandConfig,
         graph: CompiledGraph,
         device: torch.device | str,
     ) -> None:
@@ -62,7 +62,7 @@ class DemandSampler:
         K = graph.num_skus
 
         # Build mu and sigma tensors of shape (N_ret, K).
-        # sku_broadcast: uniform -- same (mean, std) for all K SKUs at a node.
+        # Scalar node parameters apply to every SKU at that node.
         mu = torch.zeros(N_ret, K, dtype=torch.float32, device=self._device)
         sigma = torch.zeros(N_ret, K, dtype=torch.float32, device=self._device)
 

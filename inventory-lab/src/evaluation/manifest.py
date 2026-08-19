@@ -181,15 +181,6 @@ def _get_git_info() -> tuple[str, bool]:
     return sha, dirty
 
 
-def _config_to_snapshot(config: Any) -> dict[str, Any]:
-    """Serialize an ExperimentConfig to a JSON-safe dict."""
-    if hasattr(config, "model_dump"):
-        result: dict[str, Any] = config.model_dump(mode="json")
-        return result
-    # Fallback for non-Pydantic objects
-    return {"repr": repr(config)}
-
-
 def _extract_tracker_metadata(tracker: Any) -> dict[str, str | None]:
     """Extract MLflow run ID and TensorBoard log dir from a CompositeTracker.
 
@@ -226,70 +217,6 @@ def _extract_tracker_metadata(tracker: Any) -> dict[str, str | None]:
                     result["tensorboard_log_dir"] = getattr(cfg, "log_dir", None)
 
     return result
-
-
-def build_manifest(
-    config: Any,
-    run_type: str,
-    device: str = "cpu",
-    tracker: Any | None = None,
-    extra: dict[str, Any] | None = None,
-) -> ExperimentManifest:
-    """Build an ExperimentManifest from an ExperimentConfig and runtime state.
-
-    This is the main entry point for creating manifests. Call it after
-    ``tracker.start_run()`` so that MLflow run IDs are available.
-
-    Parameters
-    ----------
-    config:
-        :class:`~inventory_lab.config.experiment.ExperimentConfig`.
-    run_type:
-        One of ``"baseline"``, ``"train"``, ``"evaluate"``, ``"sweep"``.
-    device:
-        PyTorch device string.
-    tracker:
-        :class:`~inventory_lab.tracking.tracker.CompositeTracker` (optional).
-    extra:
-        Additional metadata to include in the manifest.
-
-    Returns
-    -------
-    ExperimentManifest with start_time set. Call ``finalize()`` when the
-    run completes.
-    """
-    git_sha, git_dirty = _get_git_info()
-    config_snapshot = _config_to_snapshot(config)
-
-    # Gather seeds
-    seeds: list[int] = [config.metadata.seed]
-    eval_seeds = getattr(config.evaluation, "seeds", None)
-    if eval_seeds:
-        seeds.extend(s for s in eval_seeds if s != config.metadata.seed)
-
-    # Tracker metadata
-    tracker_meta: dict[str, str | None] = {
-        "mlflow_run_id": None,
-        "mlflow_experiment_name": None,
-        "tensorboard_log_dir": None,
-    }
-    if tracker is not None:
-        tracker_meta = _extract_tracker_metadata(tracker)
-
-    return ExperimentManifest(
-        experiment_name=config.metadata.name,
-        run_type=run_type,
-        config_snapshot=config_snapshot,
-        git_sha=git_sha,
-        git_dirty=git_dirty,
-        seeds=seeds,
-        device=device,
-        start_time=datetime.now(UTC).isoformat(),
-        mlflow_run_id=tracker_meta["mlflow_run_id"],
-        mlflow_experiment_name=tracker_meta["mlflow_experiment_name"],
-        tensorboard_log_dir=tracker_meta["tensorboard_log_dir"],
-        extra=extra or {},
-    )
 
 
 def build_scenario_manifest(
@@ -340,6 +267,5 @@ def build_scenario_manifest(
 
 __all__ = [
     "ExperimentManifest",
-    "build_manifest",
     "build_scenario_manifest",
 ]

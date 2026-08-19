@@ -75,11 +75,16 @@ Run examples from the repository root:
 
 ```bash
 uv run --directory inventory-lab python examples/ss/evaluate.py \
-  --experiment configs/experiments/baseline_experiment.yaml \
+  --scenario baseline --policy-config examples/configs/policies/dynamic_ss_cpu_smoke.yaml \
+  --device cpu --num-envs 2 --world-size 1 --horizon 2 --base-seed 42 \
+  --evaluation-protocol examples/configs/evaluation/cpu_smoke.yaml \
   --output-dir artifacts/ss_eval
 
 uv run --directory inventory-lab --extra torchrl python examples/mlp/train.py \
-  --experiment configs/experiments/baseline_experiment.yaml \
+  --scenario baseline --policy-config examples/configs/policies/mlp_cpu_smoke.yaml \
+  --device cpu --num-envs 2 --world-size 1 --horizon 2 --base-seed 42 \
+  --training-protocol examples/configs/training/cpu_smoke.yaml \
+  --post-training-evaluation-protocol examples/configs/evaluation/cpu_smoke.yaml \
   --output-dir runs/mlp_demo
 ```
 
@@ -127,9 +132,9 @@ task calls for them or the environment clearly supports them.
 - Keep simulator semantics in `src/sim/`; do not reimplement costs, rewards,
   feasibility, transition order, demand, lead times, or KPI accumulation in
   examples, adapters, or assistant code.
-- Keep workflows config-backed. Experiment YAML should own simulator scale,
-  devices, seeds, policy settings, PPO/runtime settings, and tracking backend
-  selection.
+- Keep simulator truth in immutable scenario bundles. Callers pass runtime,
+  seeds, policy, protocol, tracking, and output inputs separately; do not add a
+  composite run document or compatibility loader.
 - Keep hot-path rollout logic tensorized on the selected device. Avoid
   `.cpu()`, `.numpy()`, `.tolist()`, and `.item()` inside per-step or
   per-environment loops.

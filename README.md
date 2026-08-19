@@ -217,141 +217,35 @@ Install the TorchRL extra when using the TorchRL training examples:
 python -m pip install "inventory-lab[torchrl] @ git+https://github.com/NVIDIA-AI-Blueprints/retail-inventory-lab.git#subdirectory=inventory-lab"
 ```
 
-Create a vectorized Gymnasium-style environment from an experiment YAML:
+Inventory Lab 0.2.0 is an intentional clean cutover. It ships immutable
+`baseline` and `ts1` scenario bundles; callers supply runtime, policy, protocol,
+tracking, and output inputs separately. The removed experiment-YAML APIs have no
+aliases, converter, or fallback.
+
+Create a vectorized Gymnasium-style environment directly from a scenario:
 
 ```python
-from inventory_lab.envs import make_vec_env
+from inventory_lab.config import RuntimeConfig
+from inventory_lab.envs import make_scenario_vec_env
 
-env = make_vec_env(experiment="configs/experiments/baseline_experiment.yaml")
-
-obs, info = env.reset(seed=0)
-action = env.action_space.sample()
-obs, reward, terminated, truncated, info = env.step(action)
-env.close()
-```
-
-Create a TorchRL environment for rollout/training code:
-
-```python
-from inventory_lab.envs import make_torchrl_env
-
-env = make_torchrl_env(experiment="configs/experiments/baseline_experiment.yaml")
-tensordict = env.reset()
-```
-
-### Overview
-
-Inventory Lab separates simulator semantics from policy discovery:
-
-```text
-experiment YAML
-  -> config validation
-  -> graph compilation
-  -> simulator rollout
-  -> Gymnasium / TorchRL environment adapters
-  -> policy discovery or Monte Carlo evaluation
-```
-
-The simulator is the source of truth. Code in `inventory-lab/src/sim/` owns
-state, stochastic demand and lead times, transition order, feasibility, costs,
-rewards, and KPIs. Environment adapters are thin: they load an experiment
-config, compile the graph, build observations, decode actions, and call the
-simulator.
-
-#### Software Components
-
-- `inventory-lab/src/sim/`: tensorized simulator state, transition, demand,
-  lead times, costs, rewards, rollout, and KPIs.
-- `inventory-lab/src/envs/`: Gymnasium-style vector environment and TorchRL
-  adapter factories.
-- `inventory-lab/src/evaluation/`: Monte Carlo evaluation, reporting,
-  manifests, and result artifacts.
-- `inventory-lab/src/config/`: validated configuration models for experiments
-  and scenario components.
-- `inventory-lab/src/graph/`: compiled network CSV loading and graph tensor
-  construction.
-- `examples/ss/`: config-defined `(s, S)` heuristic evaluation workflow.
-- `examples/mlp/`: TorchRL-native PPO training and evaluation workflow.
-- `configs/`: maintained experiment, network, demand, lead-time, cost, policy,
-  simulator, training, evaluation, and tracking YAML/CSV inputs.
-
-#### Hardware Requirements
-
-- Python `>=3.11,<3.14`.
-- CPU is sufficient for small local checks and many unit tests.
-- NVIDIA GPUs are recommended for large batched rollouts and training runs.
-- Multi-GPU and multi-node workflows use `torchrun`; see
-  [`examples/README.md`](examples/README.md).
-- Memory requirements scale with `num_envs`, horizon, node count, edge count,
-  SKU count, and action count. The TS2 scaled scenario is documented in
-  [`configs/networks/test_structure_2/README.md`](configs/networks/test_structure_2/README.md).
-
-#### API Definition
-
-Inventory Lab exposes a Python API rather than an HTTP service API.
-
-Primary entry points:
-
-- `inventory_lab.envs.ExperimentComponents`
-- `inventory_lab.envs.load_experiment_components(...)`
-- `inventory_lab.envs.make_vec_env(...)`
-- `inventory_lab.envs.make_torchrl_env(...)`
-- `inventory_lab.evaluation.run_monte_carlo_evaluation(...)`
-- `inventory_lab.evaluation.run_policy_evaluation(...)`
-
-Experiments are defined by YAML and passed at runtime. Scenarios are not baked
-into the Python package.
-
-#### Dynamic policy-input evaluation from an external project
-
-The consuming project owns its experiment YAML, referenced component YAML,
-compute config, compiled-network CSV inputs, and result persistence. When those
-assets are outside a repository layout that Inventory Lab can discover, resolve
-them with `load_experiment(path, base_dir=consumer_root)`, then pass the result
-to `load_experiment_components` for one authoritative graph, device, simulator
-module set, and initial-inventory function.
-
-`build_policy(experiment.policy, graph)` is the authoritative configuration
-factory. Maintained heuristic configs select `kind: dynamic_ss_policy`.
-`DynamicSSPolicy` is graph-only and recomputes thresholds from
-`state.policy_inputs` before every action.
-
-An optional trusted-local provider implements
-`resolve(state) -> PolicyInputs` and is supplied with
-`policy_input_provider=`. Each atomic snapshot contains demand moments
-`(B, N_ret, K)`, lead-time moments `(B, E)`, and the five unbatched shared cost
-tensors. With no provider, configured Normal moments and configured costs are
-used. The snapshot seen by action `a_t` is the snapshot charged by transition
-`t`; providers cannot sample actual demand or lead times.
-
-Flat VecEnv/TorchRL observations append demand mean, demand standard deviation,
-lead-time mean, lead-time standard deviation, holding, lost-sales penalty,
-fixed order, variable order, and shipping, in that order. Pass
-`action_metric_mask=` when ordering KPIs should cover only selected actions.
-The mask never changes policy actions, feasibility, transitions, costs,
-rewards, fill rate, or service level.
-
-```python
-from inventory_lab.config import load_experiment
-from inventory_lab.envs import load_experiment_components
-from inventory_lab.evaluation import run_monte_carlo_evaluation
-from inventory_lab.policies import build_policy
-
-experiment = load_experiment(
-    "/consumer/project/experiments/evaluation.yaml",
-    base_dir="/consumer/project",
+env = make_scenario_vec_env(
+    scenario="baseline",
+    runtime=RuntimeConfig(device="cpu", num_envs=2),
+    horizon=30,
+    base_seed=42,
 )
-components = load_experiment_components(experiment)
-policy = build_policy(components.experiment.policy, components.graph)
-result = run_monte_carlo_evaluation(
-    components.experiment,
-    policy,
-    graph=components.graph,
-    device=components.device,
-    policy_input_provider=consumer_provider,
-    action_metric_mask=policy.active_action_mask,
-)
+obs, info = env.reset()
 ```
+
+The simulator remains the source of truth for topology, actual demand and lead
+times, constraints, feasibility, charged costs, rewards, and KPIs. Standalone
+callers use the three scripts under `inventory-lab/examples/`; assistant-managed
+runs instead use agent-owned immutable RunSpecs and minimal receipts. Inventory
+Lab never imports the assistant.
+
+Primary Python entry points are
+`load_scenario_components`, `make_scenario_vec_env`,
+`make_scenario_torchrl_env`, and `run_scenario_evaluation`.
 
 ### Deployment
 
@@ -406,11 +300,8 @@ Common customization paths:
 
 - Add a complete scenario bundle and select runtime, policy, and protocol inputs
   separately in the caller.
-- Add network inputs under `inventory-lab/configs/networks/` using the compiled graph CSV
-  contract described in
-  [`inventory-lab/configs/networks/COMPILED_GRAPH_SPEC.md`](inventory-lab/configs/networks/COMPILED_GRAPH_SPEC.md).
-- Add demand, lead-time, cost, policy, simulator, training, or tracking YAML
-  under the matching `inventory-lab/configs/` subdirectory.
+- Add a complete scenario bundle under `inventory-lab/src/scenarios/` and add its reviewed catalog entry.
+- Copy the separate policy, evaluation, training, and tracking examples under `inventory-lab/examples/configs/`.
 - Copy `inventory-lab/examples/ss/` for heuristic policy evaluation.
 - Copy `inventory-lab/examples/mlp/` for TorchRL PPO policy discovery with model, rollout,
   loss, checkpoint, tracking, and evaluation code visible.
@@ -426,7 +317,7 @@ KPI logic.
 docs/                     shared simulator, config, and agent references
 inventory-lab/            inventory-lab Python package project
 inventory-lab/src/        inventory-lab import package
-inventory-lab/configs/    maintained scenario and experiment inputs
+inventory-lab/src/scenarios/ packaged simulator scenario bundles
 inventory-lab/examples/   copyable policy-discovery workflows
 inventory-lab/tests/      unit, property, regression, and performance checks
 agent/                    Inventory Lab Assistant Python package project

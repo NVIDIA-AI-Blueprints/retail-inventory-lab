@@ -10,8 +10,8 @@ shared responsibility model.
 
 ## Configuration
 
-- [`config_schema.md`](config_schema.md) - experiment YAML and sub-config
-  contracts for scenarios, simulator scale, training, evaluation, and tracking.
+- [`config_schema.md`](config_schema.md) - scenario and caller-owned runtime,
+  policy, training, evaluation, and tracking contracts.
 
 ## Simulator Contract
 

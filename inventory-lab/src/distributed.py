@@ -12,11 +12,14 @@ import atexit
 import os
 from collections.abc import Mapping
 from dataclasses import dataclass
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 import torch
 import torch.distributed as dist
 from torch import Tensor
+
+if TYPE_CHECKING:
+    from inventory_lab.config.runtime import ResolvedRuntime
 
 SEED_STRIDE = 10_000
 
@@ -130,6 +133,20 @@ def init_distributed(device: str) -> tuple[DistInfo, str]:
         atexit.register(cleanup)
         _CLEANUP_REGISTERED = True
     return _DIST_INFO, resolved_device
+
+
+def init_resolved_runtime(resolved_runtime: ResolvedRuntime) -> DistInfo:
+    """Initialize and verify distributed state for a resolved launcher runtime."""
+    info, device = init_distributed(resolved_runtime.device)
+    if (
+        info.rank != resolved_runtime.rank
+        or info.world_size != resolved_runtime.world_size
+        or info.local_rank != resolved_runtime.local_rank
+        or info.is_distributed != resolved_runtime.is_distributed
+        or device != resolved_runtime.device
+    ):
+        raise RuntimeError("initialized distributed state does not match resolved runtime")
+    return info
 
 
 def get_dist_info() -> DistInfo:
@@ -253,6 +270,7 @@ __all__ = [
     "format_env_snapshot",
     "get_dist_info",
     "init_distributed",
+    "init_resolved_runtime",
     "is_main_process",
     "nccl_env_snapshot",
     "shard_env_batch_size",

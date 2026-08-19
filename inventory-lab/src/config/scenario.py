@@ -8,7 +8,6 @@ import re
 from dataclasses import dataclass
 from importlib import resources
 from pathlib import Path, PurePosixPath
-from types import SimpleNamespace
 from typing import TYPE_CHECKING, Any, cast
 
 import torch
@@ -17,13 +16,11 @@ from pydantic import BaseModel, ConfigDict, field_validator, model_validator
 from yaml.constructor import ConstructorError
 from yaml.nodes import MappingNode
 
-from inventory_lab.config.cost import CostConfig, ObjectiveConfig
-from inventory_lab.config.demand import ActualDemandConfig, DemandConfig
-from inventory_lab.config.lead_time import ActualLeadTimeConfig, LeadTimeConfig
+from inventory_lab.config.cost import ObjectiveConfig
+from inventory_lab.config.demand import ActualDemandConfig
+from inventory_lab.config.lead_time import ActualLeadTimeConfig
 from inventory_lab.config.simulator import (
-    InitialInventoryConfig,
     InitialStateConfig,
-    SimulatorConfig,
     SupplierModelConfig,
 )
 from inventory_lab.graph.compiler import compile_graph
@@ -31,7 +28,7 @@ from inventory_lab.graph.types import LANE_TYPE_MAP, CompiledGraph
 from inventory_lab.sim.costs import CostModule
 from inventory_lab.sim.demand import DemandSampler
 from inventory_lab.sim.lead_time import LeadTimeModule
-from inventory_lab.sim.state import build_initial_inventory_fn
+from inventory_lab.sim.state import build_scenario_initial_inventory_fn
 
 if TYPE_CHECKING:
     pass
@@ -487,22 +484,15 @@ def load_scenario_components(
         )
         graph.has_finite_supplier_cap = True
 
-    legacy_initial = InitialInventoryConfig.model_validate(
-        {"sku_broadcast": "per_sku", **scenario.initial_state.inventory}
-    )
-    semantic_proxy = cast(
-        SimulatorConfig,
-        SimpleNamespace(initial_inventory=legacy_initial, supplier_model=scenario.supplier),
-    )
     return ScenarioComponents(
         scenario=scenario,
         graph=graph,
-        cost_module=CostModule(cast(CostConfig, scenario.objective), graph, device=device),
-        demand_sampler=DemandSampler(cast(DemandConfig, scenario.demand), graph, device=device),
-        lead_time_module=LeadTimeModule(
-            cast(LeadTimeConfig, scenario.lead_time), graph, device=device
+        cost_module=CostModule(scenario.objective, graph, device=device),
+        demand_sampler=DemandSampler(scenario.demand, graph, device=device),
+        lead_time_module=LeadTimeModule(scenario.lead_time, graph, device=device),
+        initial_inventory_fn=build_scenario_initial_inventory_fn(
+            scenario.initial_state.inventory, scenario.supplier, graph, device
         ),
-        initial_inventory_fn=build_initial_inventory_fn(semantic_proxy, graph, device),
         device=device,
     )
 

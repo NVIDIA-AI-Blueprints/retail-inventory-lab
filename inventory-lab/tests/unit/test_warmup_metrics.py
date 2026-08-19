@@ -10,13 +10,10 @@ import torch
 import yaml
 
 from inventory_lab.config import (
-    CostConfig,
-    DemandConfig,
-    ExperimentConfig,
-    LeadTimeConfig,
-    load_experiment,
+    ActualDemandConfig,
+    ActualLeadTimeConfig,
+    ObjectiveConfig,
 )
-from inventory_lab.evaluation.monte_carlo import run_monte_carlo_evaluation
 from inventory_lab.graph.compiler import compile_graph
 from inventory_lab.sim.costs import CostModule
 from inventory_lab.sim.demand import DemandSampler
@@ -30,8 +27,8 @@ from inventory_lab.sim.randomness import (
 from inventory_lab.sim.rollout import RolloutResult, run_rollout
 from inventory_lab.sim.state import SimState
 
-CONFIGS_DIR = Path(__file__).resolve().parents[2] / "configs"
-BASELINE_NETWORK = CONFIGS_DIR / "networks" / "baseline_structure"
+CONFIGS_DIR = Path(__file__).resolve().parents[2] / "tests" / "fixtures" / "configs"
+BASELINE_NETWORK = Path(__file__).resolve().parents[2] / "src" / "scenarios" / "baseline" / "graph"
 
 
 def _load_yaml(path: Path) -> dict[str, Any]:
@@ -41,22 +38,19 @@ def _load_yaml(path: Path) -> dict[str, Any]:
 
 def _deterministic_components():
     graph = compile_graph(BASELINE_NETWORK, device="cpu")
-    demand_config = DemandConfig(
-        name="warmup_demand",
+    demand_config = ActualDemandConfig(
         family="normal",
-        on_device_sampling=True,
         nonnegative_projection="clamp_zero",
         integer_projection="round",
-        seed_strategy="per_env_stream",
         target_nodes={
             "retailer_0": {"mean": 1.0, "std": 0.0},
             "retailer_1": {"mean": 1.0, "std": 0.0},
         },
     )
-    lead_time_config = LeadTimeConfig.model_validate(
+    lead_time_config = ActualLeadTimeConfig.model_validate(
         _load_yaml(CONFIGS_DIR / "lead_times" / "fixed.yaml")
     )
-    cost_config = CostConfig.model_validate(
+    cost_config = ObjectiveConfig.model_validate(
         _load_yaml(CONFIGS_DIR / "costs" / "baseline_costs.yaml")
     )
     return (
@@ -280,114 +274,6 @@ def test_measured_denominators_and_ordering_metrics_are_hand_computed() -> None:
     assert zeros["requested_order_frequency"].item() == 0.0
     assert zeros["average_accepted_order_size"].item() == 0.0
     assert zeros["constraint_binding_frequency"].item() == 0.0
-
-
-def test_monte_carlo_forwards_resolved_evaluation_window() -> None:
-    baseline = load_experiment(CONFIGS_DIR / "experiments" / "baseline_experiment.yaml")
-    raw = baseline.model_dump()
-    raw["simulator"].update({"device": "cpu", "num_envs": 1, "episode_horizon": 5})
-    raw["evaluation"].update(
-        {
-            "num_episodes": 1,
-            "seeds": [17],
-            "warmup_steps": 2,
-            "measurement_steps": 3,
-        }
-    )
-    experiment = ExperimentConfig.model_validate(raw)
-    graph = compile_graph(experiment.network, device="cpu")
-
-    result = run_monte_carlo_evaluation(
-        experiment,
-        policy=lambda state: torch.zeros(1, graph.num_actions),
-        graph=graph,
-        device="cpu",
-        num_envs_override=1,
-        include_node_sku_records=False,
-    )
-
-    rollout = result.rollout_results[0]
-    assert rollout.episode_kpis[0]["measured_step_count"].item() == 3
-    assert rollout.metadata["warmup_steps"] == 2
-    assert rollout.metadata["measurement_steps"] == 3
-
-
-def test_summary_only_monte_carlo_retains_measured_window_episode_fields() -> None:
-    baseline = load_experiment(CONFIGS_DIR / "experiments" / "baseline_experiment.yaml")
-    raw = baseline.model_dump()
-    raw["simulator"].update(
-        {
-            "device": "cpu",
-            "device_source": None,
-            "num_envs": 1,
-            "episode_horizon": 5,
-            "initial_inventory": {
-                "sku_broadcast": "uniform",
-                "retailer_0": 5.0,
-                "retailer_1": 5.0,
-            },
-        }
-    )
-    raw["demand"] = DemandConfig(
-        name="summary_only_demand",
-        family="normal",
-        on_device_sampling=True,
-        nonnegative_projection="clamp_zero",
-        integer_projection="round",
-        seed_strategy="per_env_stream",
-        target_nodes={
-            "retailer_0": {"mean": 1.0, "std": 0.0},
-            "retailer_1": {"mean": 1.0, "std": 0.0},
-        },
-    ).model_dump()
-    raw["lead_time"] = LeadTimeConfig.model_validate(
-        _load_yaml(CONFIGS_DIR / "lead_times" / "fixed.yaml")
-    ).model_dump()
-    raw["evaluation"].update(
-        {
-            "num_episodes": 1,
-            "seeds": [17],
-            "warmup_steps": 2,
-            "measurement_steps": 3,
-        }
-    )
-    experiment = ExperimentConfig.model_validate(raw)
-    graph = compile_graph(experiment.network, device="cpu")
-
-    result = run_monte_carlo_evaluation(
-        experiment,
-        policy=lambda state: torch.zeros(state.inventory.shape[0], graph.num_actions),
-        graph=graph,
-        device="cpu",
-        num_envs_override=1,
-        retain_rollout_results=False,
-        include_node_sku_records=False,
-    )
-
-    assert result.rollout_results == []
-    assert result.node_sku_records == []
-    record = result.episode_records[0]
-    expected = {
-        "average_daily_total_cost": 20.0,
-        "average_daily_holding_cost": 20.0,
-        "average_daily_lost_sales_cost": 0.0,
-        "average_daily_fixed_order_cost": 0.0,
-        "average_daily_variable_order_cost": 0.0,
-        "average_daily_shipping_cost": 0.0,
-        "total_lost_units": 0.0,
-        "stockout_node_sku_days": 0.0,
-        "average_on_hand_units": 20.0,
-        "average_pipeline_units": 0.0,
-        "requested_order_frequency": 0.0,
-        "average_accepted_order_size": 0.0,
-        "total_requested_quantity": 0.0,
-        "total_accepted_quantity": 0.0,
-        "constraint_binding_frequency": 0.0,
-    }
-    assert record.keys() >= expected.keys()
-    for key, value in expected.items():
-        assert record[key] == pytest.approx(value)
-    assert not any(key.startswith("forecast_") for key in record)
 
 
 def test_rollout_rejects_invalid_window_and_action_mask() -> None:

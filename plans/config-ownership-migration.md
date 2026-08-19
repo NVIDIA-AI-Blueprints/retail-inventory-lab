@@ -14,7 +14,7 @@ loader, converter, alias, or compatibility path.
 
 **Current Phase:** Phase 6 - Complete clean cutover
 
-**Status:** pending
+**Status:** complete
 
 **Next Phase:** none
 
@@ -314,25 +314,15 @@ equivalent built-in baseline and TS1 bundles without cutting over callers yet.
 
 **Required reads:**
 
-- `inventory-lab/src/config/experiment.py`
+- `inventory-lab/src/config/scenario.py`
 - `inventory-lab/src/config/demand.py`
 - `inventory-lab/src/config/lead_time.py`
 - `inventory-lab/src/config/cost.py`
 - `inventory-lab/src/config/simulator.py`
 - `inventory-lab/src/graph/compiler.py`
-- `inventory-lab/configs/networks/COMPILED_GRAPH_SPEC.md`
-- `inventory-lab/configs/experiments/baseline_experiment.yaml`
-- `inventory-lab/configs/networks/baseline_structure`
-- `inventory-lab/configs/demand/normal_iid.yaml`
-- `inventory-lab/configs/lead_times/stochastic.yaml`
-- `inventory-lab/configs/costs/baseline_costs.yaml`
-- `inventory-lab/configs/simulator/gpu_batched.yaml`
-- `inventory-lab/configs/experiments/ts1_lead_time_evaluation_base.yaml`
-- `inventory-lab/configs/networks/test_structure_1`
-- `inventory-lab/configs/demand/normal_iid_ts1.yaml`
-- `inventory-lab/configs/lead_times/actual_lead_time_distribution.yaml`
-- `inventory-lab/configs/costs/ts1_costs.yaml`
-- `inventory-lab/configs/simulator/ts1_lead_time_evaluation.yaml`
+- `inventory-lab/src/scenarios/catalog.yaml`
+- `inventory-lab/src/scenarios/baseline`
+- `inventory-lab/src/scenarios/ts1`
 - `inventory-lab/src/sim/costs.py`
 - `inventory-lab/src/sim/demand.py`
 - `inventory-lab/src/sim/lead_time.py`
@@ -458,7 +448,6 @@ the same Inventory Lab Python APIs.
 - `inventory-lab/src/envs/factory.py`
 - `inventory-lab/src/envs/vec_env.py`
 - `inventory-lab/src/envs/torchrl_env.py`
-- `inventory-lab/src/evaluation/runner.py`
 - `inventory-lab/src/evaluation/monte_carlo.py`
 - `inventory-lab/src/evaluation/manifest.py`
 - `inventory-lab/src/evaluation/reporting.py`
@@ -964,18 +953,13 @@ and keep existing terminal workflows independent of the assistant.
 
 **Required reads:**
 
-- `inventory-lab/configs/experiments/baseline_experiment.yaml`
-- `inventory-lab/configs/experiments/ts1_lead_time_evaluation_base.yaml`
-- `inventory-lab/configs/runtime/compute.yaml`
-- `inventory-lab/configs/policies/ss_policy.yaml`
-- `inventory-lab/configs/policies/ss_policy_ts1.yaml`
-- `inventory-lab/configs/simulator/gpu_batched.yaml`
-- `inventory-lab/configs/simulator/ts1_lead_time_evaluation.yaml`
-- `inventory-lab/configs/training/ppo_small.yaml`
-- `inventory-lab/configs/training/ppo_small_ts1_multigpu_my_run1_repro.yaml`
-- `inventory-lab/configs/evaluation/monte_carlo.yaml`
-- `inventory-lab/configs/evaluation/monte_carlo_lead_time.yaml`
-- `inventory-lab/configs/tracking/mlflow.yaml`
+- `agent/src/reference_run_specs/baseline_mlp_train.json`
+- `agent/src/reference_run_specs/ts1_dynamic_ss_evaluate.json`
+- `inventory-lab/examples/configs/policies/dynamic_ss_cpu_smoke.yaml`
+- `inventory-lab/examples/configs/policies/mlp_cpu_smoke.yaml`
+- `inventory-lab/examples/configs/training/cpu_smoke.yaml`
+- `inventory-lab/examples/configs/evaluation/cpu_smoke.yaml`
+- `inventory-lab/examples/configs/tracking/cpu_smoke.yaml`
 - `inventory-lab/examples/README.md`
 - `inventory-lab/examples/ss/README.md`
 - `inventory-lab/examples/ss/evaluate.py`
@@ -1086,7 +1070,7 @@ git diff --check
 **Goal:** Remove the legacy configuration surface and finish repository-wide
 documentation, packaging, and validation on the new contracts only.
 
-**Status:** pending
+**Status:** complete
 
 **Depends on:** Phase 5 - Migrate selected workflows
 

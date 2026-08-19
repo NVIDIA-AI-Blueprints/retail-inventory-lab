@@ -16,8 +16,7 @@ GPU -> policy -> GPU sim step without per-step CPU/GPU copies.
 
 from __future__ import annotations
 
-from pathlib import Path
-from typing import TYPE_CHECKING, Any, ClassVar
+from typing import Any, ClassVar
 
 import gymnasium as gym
 import numpy as np
@@ -35,9 +34,6 @@ from inventory_lab.sim.lead_time import LeadTimeModule
 from inventory_lab.sim.policy_inputs import PolicyInputProvider, resolve_policy_inputs
 from inventory_lab.sim.state import SimState
 from inventory_lab.sim.transition import step as sim_step
-
-if TYPE_CHECKING:
-    from inventory_lab.config.experiment import ExperimentConfig
 
 
 def obs_dim(graph: CompiledGraph, obs_config: ObservationConfig | None = None) -> int:
@@ -101,8 +97,6 @@ class InventoryVecEnv(gym.vector.VectorEnv[Tensor, Tensor | np.ndarray, Tensor])
         action_scale: float = 30.0,
         action_round_to_int: bool = True,
         initial_inventory_fn: Any | None = None,
-        experiment: ExperimentConfig | None = None,
-        experiment_path: Path | None = None,
     ) -> None:
         super().__init__()
 
@@ -122,8 +116,6 @@ class InventoryVecEnv(gym.vector.VectorEnv[Tensor, Tensor | np.ndarray, Tensor])
         self._action_method = action_method
         self._action_scale = action_scale
         self._action_round_to_int = action_round_to_int
-        self._experiment = experiment
-        self._experiment_path = experiment_path
 
         # RNG
         self._generator = torch.Generator(device=self._device)
@@ -188,14 +180,6 @@ class InventoryVecEnv(gym.vector.VectorEnv[Tensor, Tensor | np.ndarray, Tensor])
     @property
     def graph(self) -> CompiledGraph:
         return self._graph
-
-    @property
-    def experiment(self) -> ExperimentConfig | None:
-        return self._experiment
-
-    @property
-    def experiment_path(self) -> Path | None:
-        return self._experiment_path
 
     @property
     def device(self) -> torch.device:

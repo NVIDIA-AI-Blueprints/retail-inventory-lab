@@ -23,9 +23,9 @@ import torch
 import yaml
 
 import inventory_lab.envs.vec_env as vec_env_module
-from inventory_lab.config.cost import CostConfig
-from inventory_lab.config.demand import DemandConfig
-from inventory_lab.config.lead_time import LeadTimeConfig
+from inventory_lab.config.cost import ObjectiveConfig
+from inventory_lab.config.demand import ActualDemandConfig
+from inventory_lab.config.lead_time import ActualLeadTimeConfig
 from inventory_lab.envs.actions import NonNegativityMethod
 from inventory_lab.envs.vec_env import InventoryVecEnv, obs_dim
 from inventory_lab.graph.compiler import compile_graph
@@ -37,9 +37,9 @@ from inventory_lab.sim.lead_time import LeadTimeModule
 from inventory_lab.sim.policy_inputs import PolicyInputs
 
 BASELINE_CSV_DIR = (
-    Path(__file__).resolve().parents[2] / "configs" / "networks" / "baseline_structure"
+    Path(__file__).resolve().parents[2] / "src" / "scenarios" / "baseline" / "graph"
 )
-CONFIGS_DIR = Path(__file__).resolve().parents[2] / "configs"
+CONFIGS_DIR = Path(__file__).resolve().parents[2] / "tests" / "fixtures" / "configs"
 
 # ---------------------------------------------------------------------------
 # Helpers
@@ -72,7 +72,7 @@ def lead_time_module(graph):
     path = CONFIGS_DIR / "lead_times" / "fixed.yaml"
     with open(path) as f:
         raw = yaml.safe_load(f)
-    config = LeadTimeConfig.model_validate(raw)
+    config = ActualLeadTimeConfig.model_validate(raw)
     return LeadTimeModule(config, graph, device=str(_dev(graph)))
 
 
@@ -81,7 +81,7 @@ def demand_sampler(graph):
     path = CONFIGS_DIR / "demand" / "normal_iid.yaml"
     with open(path) as f:
         raw = yaml.safe_load(f)
-    config = DemandConfig.model_validate(raw)
+    config = ActualDemandConfig.model_validate(raw)
     return DemandSampler(config, graph, device=str(_dev(graph)))
 
 
@@ -90,7 +90,7 @@ def cost_module(graph):
     path = CONFIGS_DIR / "costs" / "baseline_costs.yaml"
     with open(path) as f:
         raw = yaml.safe_load(f)
-    config = CostConfig.model_validate(raw)
+    config = ObjectiveConfig.model_validate(raw)
     return CostModule(config, graph, device=str(_dev(graph)))
 
 
@@ -563,7 +563,7 @@ class TestEpisodeLifecycle:
                 env.state.inventory,
                 env.state.lost_sales,
                 env.state.realized_shipments,
-                charged_inputs.costs,
+                cost_module.default_parameters,
             )
             torch.testing.assert_close(info["cost_components"], expected_costs)
             torch.testing.assert_close(
@@ -682,17 +682,17 @@ class TestGPUSmoke:
 
         lt_path = CONFIGS_DIR / "lead_times" / "fixed.yaml"
         with open(lt_path) as f:
-            lt_config = LeadTimeConfig.model_validate(yaml.safe_load(f))
+            lt_config = ActualLeadTimeConfig.model_validate(yaml.safe_load(f))
         lt_mod = LeadTimeModule(lt_config, graph, device=dev)
 
         dm_path = CONFIGS_DIR / "demand" / "normal_iid.yaml"
         with open(dm_path) as f:
-            dm_config = DemandConfig.model_validate(yaml.safe_load(f))
+            dm_config = ActualDemandConfig.model_validate(yaml.safe_load(f))
         dm_sampler = DemandSampler(dm_config, graph, device=dev)
 
         cost_path = CONFIGS_DIR / "costs" / "baseline_costs.yaml"
         with open(cost_path) as f:
-            cost_config = CostConfig.model_validate(yaml.safe_load(f))
+            cost_config = ObjectiveConfig.model_validate(yaml.safe_load(f))
         cost_mod = CostModule(cost_config, graph, device=dev)
 
         env = InventoryVecEnv(

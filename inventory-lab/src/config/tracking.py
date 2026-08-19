@@ -50,11 +50,7 @@ class MLflowConfig(BaseModel):
 
 
 class TrackingConfig(BaseModel):
-    """Unified experiment tracking configuration.
-
-    When ``None`` on ``ExperimentConfig``, defaults to TensorBoard-only
-    (backward compatible).
-    """
+    """Unified tracking configuration for direct library callers."""
 
     model_config = ConfigDict(extra="forbid")
 

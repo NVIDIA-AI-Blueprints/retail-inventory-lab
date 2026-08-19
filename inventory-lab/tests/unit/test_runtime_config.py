@@ -17,7 +17,6 @@ from inventory_lab.config.training import (
     OptimizerConfig,
     PolicyArchConfig,
     PPOTrainingParams,
-    TrainingParams,
 )
 
 
@@ -116,15 +115,6 @@ def test_training_protocol_rejects_policy_owned_fields(field: str) -> None:
     data["training"][field] = True if field == "normalize_observations" else 1.0
     with pytest.raises(ValidationError, match="Extra inputs are not permitted"):
         TrainingProtocol.model_validate(data)
-
-
-def test_training_protocol_rejects_legacy_training_params_instance() -> None:
-    legacy = TrainingParams(**_training_protocol().training.model_dump())
-    with pytest.raises(ValidationError, match="normalize_observations"):
-        TrainingProtocol(
-            optimizer=OptimizerConfig(name="adam", lr=3e-4),
-            training=legacy,
-        )
 
 
 @pytest.mark.parametrize(

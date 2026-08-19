@@ -16,6 +16,7 @@ from inventory_lab.config import (
     load_scenario_components,
     resolve_launcher_runtime,
 )
+from inventory_lab.distributed import init_resolved_runtime
 from inventory_lab.evaluation import (
     build_scenario_manifest,
     print_summary_table,
@@ -56,6 +57,7 @@ def main() -> None:
         device=args.device, num_envs=args.num_envs, world_size=args.world_size
     )
     resolved = resolve_launcher_runtime(runtime)
+    dist_info = None if args.validate_only else init_resolved_runtime(resolved)
     policy_config = _load_model(args.policy_config, DynamicSSPolicyConfig)
     protocol = _load_model(args.evaluation_protocol, EvaluationProtocol)
     protocol.validate_for_execution(horizon=args.horizon, world_size=runtime.world_size)
@@ -70,6 +72,7 @@ def main() -> None:
         resolved_runtime=resolved,
         evaluation_protocol=protocol,
         horizon=args.horizon,
+        dist_info=dist_info,
         store_trajectories=args.trajectories,
     )
     if resolved.is_rank_zero:

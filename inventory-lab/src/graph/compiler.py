@@ -3,7 +3,7 @@
 Loads the 6 compiled-graph CSVs from a directory and produces a
 :class:`CompiledGraph` with all index tensors placed on ``device``.
 
-Loading order follows the spec in ``configs/networks/COMPILED_GRAPH_SPEC.md``:
+The fixed input loading order is:
   1. compiled_graphs.csv
   2. compiled_nodes.csv
   3. compiled_edges.csv

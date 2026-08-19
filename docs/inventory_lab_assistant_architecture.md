@@ -265,6 +265,12 @@ research delegation to AIQ servers behind the same service API.
 
 ## Data Boundaries
 
+Inventory Lab 0.2.0 exposes immutable `baseline` and `ts1` scenario bundles and
+separate runtime, policy, training, evaluation, and tracking models. The
+assistant depends on those public models and composes managed intent in its own
+strict RunSpec. Inventory Lab never imports the assistant or accepts a RunSpec.
+The removed composite experiment configuration has no alias or migration tool.
+
 The sub-agent registry stores execution-oriented state for subagent work,
 including job identifiers, status, topic or task metadata, backend type, process
 or API handles, and results.

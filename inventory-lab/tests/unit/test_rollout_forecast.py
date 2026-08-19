@@ -9,7 +9,7 @@ import pytest
 import torch
 import yaml
 
-from inventory_lab.config import CostConfig, DemandConfig, LeadTimeConfig
+from inventory_lab.config import ActualDemandConfig, ActualLeadTimeConfig, ObjectiveConfig
 from inventory_lab.graph import compile_graph
 from inventory_lab.sim import ForecastMoments, PolicyInputs, SimState
 from inventory_lab.sim import rollout as rollout_module
@@ -18,7 +18,7 @@ from inventory_lab.sim.demand import DemandSampler
 from inventory_lab.sim.lead_time import LeadTimeModule
 from inventory_lab.sim.rollout import run_rollout
 
-CONFIGS = Path(__file__).resolve().parents[2] / "configs"
+CONFIGS = Path(__file__).resolve().parents[2] / "tests" / "fixtures" / "configs"
 
 
 def _load(path: Path) -> dict:
@@ -26,19 +26,22 @@ def _load(path: Path) -> dict:
 
 
 def _kwargs() -> dict[str, Any]:
-    graph = compile_graph(CONFIGS / "networks" / "baseline_structure", device="cpu")
+    graph = compile_graph(
+        Path(__file__).resolve().parents[2] / "src" / "scenarios" / "baseline" / "graph",
+        device="cpu",
+    )
     demand = DemandSampler(
-        DemandConfig.model_validate(_load(CONFIGS / "demand" / "normal_iid.yaml")),
+        ActualDemandConfig.model_validate(_load(CONFIGS / "demand" / "normal_iid.yaml")),
         graph,
         "cpu",
     )
     lead_time = LeadTimeModule(
-        LeadTimeConfig.model_validate(_load(CONFIGS / "lead_times" / "stochastic.yaml")),
+        ActualLeadTimeConfig.model_validate(_load(CONFIGS / "lead_times" / "stochastic.yaml")),
         graph,
         "cpu",
     )
     costs = CostModule(
-        CostConfig.model_validate(_load(CONFIGS / "costs" / "baseline_costs.yaml")),
+        ObjectiveConfig.model_validate(_load(CONFIGS / "costs" / "baseline_costs.yaml")),
         graph,
         "cpu",
     )

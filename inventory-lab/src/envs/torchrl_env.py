@@ -15,15 +15,10 @@ then exposes the result through TorchRL ``TensorDict``/``EnvBase`` APIs.
 
 from __future__ import annotations
 
-from pathlib import Path
 from typing import Any, Self
 
 import torch
 
-from inventory_lab.config.experiment import ExperimentConfig
-from inventory_lab.envs.actions import NonNegativityMethod
-from inventory_lab.envs.factory import make_vec_env
-from inventory_lab.envs.observations import ObservationConfig
 from inventory_lab.envs.vec_env import InventoryVecEnv
 from inventory_lab.sim.policy_inputs import PolicyInputProvider
 
@@ -57,41 +52,6 @@ class InventoryTorchRLEnv(EnvBase):  # type: ignore[misc]
     - ``"kpi_*"``: terminal-step KPI tensors for Monte Carlo evaluation.
       ``"kpi_done"`` marks which rows contain valid KPI values.
     """
-
-    def __init__(
-        self,
-        *,
-        experiment: str | Path | ExperimentConfig,
-        num_envs: int | None = None,
-        episode_length: int | None = None,
-        device: str | None = None,
-        seed: int | None = None,
-        obs_config: ObservationConfig | None = None,
-        policy_input_provider: PolicyInputProvider | None = None,
-        action_method: NonNegativityMethod | str | None = None,
-        action_scale: float | None = None,
-        action_round_to_int: bool | None = None,
-        include_kpis: bool = False,
-        run_type_checks: bool = False,
-    ) -> None:
-        vec_env = make_vec_env(
-            experiment=experiment,
-            num_envs=num_envs,
-            episode_length=episode_length,
-            device=device,
-            seed=seed,
-            obs_config=obs_config,
-            policy_input_provider=policy_input_provider,
-            action_method=action_method,
-            action_scale=action_scale,
-            action_round_to_int=action_round_to_int,
-        )
-        self._init_from_vec_env(
-            vec_env,
-            seed=seed,
-            include_kpis=include_kpis,
-            run_type_checks=run_type_checks,
-        )
 
     @classmethod
     def from_vec_env(
@@ -141,10 +101,6 @@ class InventoryTorchRLEnv(EnvBase):  # type: ignore[misc]
     @property
     def graph(self) -> Any:
         return self._vec.graph
-
-    @property
-    def experiment(self) -> Any:
-        return self._vec.experiment
 
     @property
     def num_envs(self) -> int:

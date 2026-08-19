@@ -11,10 +11,8 @@ from typing import Any
 
 import torch
 
-from inventory_lab.config.experiment import ExperimentConfig, load_experiment
 from inventory_lab.config.scenario import ScenarioComponents
 from inventory_lab.config.training import ActionConfig
-from inventory_lab.envs import make_training_observation_config, make_vec_env
 from inventory_lab.envs.actions import NonNegativityMethod
 from inventory_lab.envs.observations import (
     POLICY_INPUT_FEATURE_ORDER,
@@ -32,7 +30,6 @@ POLICY_FAMILY = "torchrl_native_mlp"
 class PolicyBundleContext:
     """Experiment/env-derived pieces needed to build or load a policy bundle."""
 
-    experiment: ExperimentConfig | None
     graph: Any
     obs_config: ObservationConfig
     action_method: NonNegativityMethod
@@ -57,76 +54,6 @@ def load_checkpoint(checkpoint: str | Path | Mapping[str, Any]) -> dict[str, Any
     return loaded
 
 
-def resolve_device(
-    *,
-    device: torch.device | str | None,
-    env: object | None,
-) -> torch.device:
-    """Resolve the device requested for loading a checkpoint or bundle."""
-    if device is not None:
-        return torch.device(device)
-    env_device = getattr(env, "device", None)
-    if env_device is not None:
-        return torch.device(env_device)
-    return torch.device("cpu")
-
-
-def resolve_bundle_context(
-    *,
-    env: object | None,
-    experiment: str | Path | ExperimentConfig | None,
-    device: torch.device,
-) -> PolicyBundleContext:
-    """Resolve experiment/env context needed to export a bundle from a checkpoint."""
-    if env is not None:
-        return context_from_env(env)
-    if experiment is None:
-        raise ValueError("env or experiment is required for native MLP inference.")
-    experiment_config = (
-        experiment
-        if isinstance(experiment, ExperimentConfig)
-        else load_experiment(experiment)
-    )
-    action_config = experiment_config.training.action
-    vec_env = make_vec_env(
-        experiment=experiment_config,
-        num_envs=1,
-        device=str(device),
-        obs_config=make_training_observation_config(experiment_config),
-        action_scale=action_config.scale,
-        action_round_to_int=action_config.round_to_int,
-    )
-    try:
-        return context_from_env(vec_env)
-    finally:
-        vec_env.close()
-
-
-def context_from_env(env: object) -> PolicyBundleContext:
-    """Build bundle context from an inventory env instance."""
-    source_env = getattr(env, "vec_env", env)
-    experiment = getattr(source_env, "experiment", None)
-    if not isinstance(experiment, ExperimentConfig):
-        raise ValueError("env must expose an ExperimentConfig via env.experiment.")
-    training = experiment.training.training
-    policy = experiment.training.policy
-    return PolicyBundleContext(
-        experiment=experiment,
-        graph=source_env.graph,
-        obs_config=source_env.obs_config,
-        action_method=source_env.action_method,
-        action_scale=float(source_env.action_scale),
-        action_round_to_int=bool(source_env.action_round_to_int),
-        obs_dim=int(source_env.observation_dim),
-        action_dim=int(source_env.num_actions),
-        hidden_sizes=tuple(int(size) for size in policy.hidden_sizes),
-        activation=policy.activation,
-        log_std_min=training.log_std_min,
-        log_std_max=training.log_std_max,
-        observation_clip=training.observation_clip,
-    )
-
-
 def context_from_bundle(
     bundle: Mapping[str, Any],
     *,
@@ -145,7 +72,6 @@ def context_from_bundle(
             f"{expected_obs_dim}."
         )
     return PolicyBundleContext(
-        experiment=None,
         graph=graph,
         obs_config=obs_config,
         action_method=action_method,
@@ -454,21 +380,15 @@ def save_policy_bundle(
     checkpoint: str | Path | Mapping[str, Any],
     output_path: str | Path,
     *,
-    env: object | None = None,
-    experiment: str | Path | ExperimentConfig | None = None,
-    device: torch.device | str | None = None,
+    context: PolicyBundleContext | None = None,
 ) -> Path:
     """Write a native MLP inference bundle derived from a checkpoint."""
     checkpoint_dict = load_checkpoint(checkpoint)
     if is_policy_bundle(checkpoint_dict):
         bundle = checkpoint_dict
     else:
-        resolved_device = resolve_device(device=device, env=env)
-        context = resolve_bundle_context(
-            env=env,
-            experiment=experiment,
-            device=resolved_device,
-        )
+        if context is None:
+            raise ValueError("context is required when exporting a trainer checkpoint")
         bundle = policy_bundle_from_checkpoint(checkpoint_dict, context=context)
     output_path = Path(output_path)
     output_path.parent.mkdir(parents=True, exist_ok=True)
@@ -659,10 +579,8 @@ def _graph_name(
     graph_name = checkpoint.get("graph_name")
     if isinstance(graph_name, str):
         return graph_name
-    experiment = context.experiment
-    if experiment is None:
-        return None
-    return experiment.metadata.name
+    name = getattr(context.graph, "graph_name", None)
+    return name if isinstance(name, str) else None
 
 
 def _observation_transform_state_from_trainer(
@@ -729,12 +647,7 @@ def _running_mean_std_observation_stats(
 def _observation_clip_bounds(
     context: PolicyBundleContext,
 ) -> tuple[torch.Tensor | None, torch.Tensor | None] | None:
-    experiment = context.experiment
-    clip = (
-        context.observation_clip
-        if context.observation_clip is not None
-        else (experiment.training.training.observation_clip if experiment is not None else None)
-    )
+    clip = context.observation_clip
     if clip is None:
         return None
     return torch.tensor(-float(clip)), torch.tensor(float(clip))
@@ -801,13 +714,10 @@ __all__ = [
     "PolicyBundleContext",
     "actor_state_from_bundle",
     "context_from_bundle",
-    "context_from_env",
     "is_policy_bundle",
     "load_checkpoint",
     "model_config_from_bundle",
     "policy_bundle_from_checkpoint",
-    "resolve_bundle_context",
-    "resolve_device",
     "save_policy_bundle",
     "unwrap_ddp_state_dict",
     "validate_policy_bundle",

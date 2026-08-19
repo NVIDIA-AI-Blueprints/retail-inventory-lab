@@ -6,6 +6,7 @@ import argparse
 from pathlib import Path
 from typing import Any, TypeVar
 
+import torch
 import yaml
 from policy import NativeMLPPolicy
 from policy.bundle import load_checkpoint, validate_policy_bundle_for_scenario
@@ -19,7 +20,7 @@ from inventory_lab.config import (
     load_scenario_components,
     resolve_launcher_runtime,
 )
-from inventory_lab.distributed import DistInfo
+from inventory_lab.distributed import SEED_STRIDE, DistInfo, init_resolved_runtime
 from inventory_lab.evaluation import (
     MonteCarloResult,
     build_scenario_manifest,
@@ -51,6 +52,19 @@ def evaluate_serialized_policy(
     stochastic: bool = True,
 ) -> MonteCarloResult:
     """Validate a self-contained bundle before any rollout environment allocation."""
+    effective_dist_info = dist_info or DistInfo(
+        rank=resolved_runtime.rank,
+        world_size=resolved_runtime.world_size,
+        local_rank=resolved_runtime.local_rank,
+        is_distributed=resolved_runtime.is_distributed,
+    )
+    if (
+        effective_dist_info.rank != resolved_runtime.rank
+        or effective_dist_info.world_size != resolved_runtime.world_size
+        or effective_dist_info.local_rank != resolved_runtime.local_rank
+        or effective_dist_info.is_distributed != resolved_runtime.is_distributed
+    ):
+        raise ValueError("dist_info does not match resolved_runtime")
     bundle = load_checkpoint(policy_bundle)
     validate_policy_bundle_for_scenario(
         bundle,
@@ -61,6 +75,8 @@ def evaluate_serialized_policy(
         device=resolved_runtime.device,
         stochastic=stochastic,
     )
+    if stochastic:
+        torch.manual_seed(base_seed + effective_dist_info.rank * SEED_STRIDE)
     result = run_scenario_evaluation(
         scenario_components=scenario_components,
         policy=policy,
@@ -68,7 +84,7 @@ def evaluate_serialized_policy(
         resolved_runtime=resolved_runtime,
         evaluation_protocol=evaluation_protocol,
         horizon=horizon,
-        dist_info=dist_info,
+        dist_info=effective_dist_info,
         store_trajectories=store_trajectories,
         retain_rollout_results=store_trajectories,
     )
@@ -115,6 +131,7 @@ def main() -> None:
         device=args.device, num_envs=args.num_envs, world_size=args.world_size
     )
     resolved = resolve_launcher_runtime(runtime)
+    dist_info = None if args.validate_only else init_resolved_runtime(resolved)
     protocol = _load_model(args.evaluation_protocol, EvaluationProtocol)
     protocol.validate_for_execution(horizon=args.horizon, world_size=runtime.world_size)
     components = load_scenario_components(args.scenario, device=resolved.device)
@@ -129,6 +146,7 @@ def main() -> None:
         evaluation_protocol=protocol,
         horizon=args.horizon,
         base_seed=args.base_seed,
+        dist_info=dist_info,
         policy_bundle=bundle,
         output_dir=args.output_dir,
         store_trajectories=args.trajectories,

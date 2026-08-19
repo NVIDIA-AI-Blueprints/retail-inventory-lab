@@ -9,7 +9,7 @@ Covers:
 - Stochastic mode: sample returns (B, E, K) int64
 - Values clamped to [1, L_max]
 - Reproducibility under fixed seed (stochastic mode)
-- Both configs/lead_times/fixed.yaml and stochastic.yaml work end-to-end
+- Both strict scenario-style fixed and stochastic fixtures work end-to-end
 """
 
 from __future__ import annotations
@@ -17,7 +17,7 @@ from __future__ import annotations
 import pytest
 import torch
 
-from inventory_lab.config.lead_time import LeadTimeConfig
+from inventory_lab.config.lead_time import ActualLeadTimeConfig
 from inventory_lab.graph.compiler import compile_graph
 from inventory_lab.sim.lead_time import LeadTimeModule, _compute_lmax
 
@@ -38,7 +38,7 @@ def fixed_config(configs_dir):
     path = configs_dir / "lead_times" / "fixed.yaml"
     with open(path) as f:
         raw = yaml.safe_load(f)
-    return LeadTimeConfig.model_validate(raw)
+    return ActualLeadTimeConfig.model_validate(raw)
 
 
 @pytest.fixture
@@ -48,7 +48,7 @@ def stochastic_config(configs_dir):
     path = configs_dir / "lead_times" / "stochastic.yaml"
     with open(path) as f:
         raw = yaml.safe_load(f)
-    return LeadTimeConfig.model_validate(raw)
+    return ActualLeadTimeConfig.model_validate(raw)
 
 
 @pytest.fixture
@@ -73,7 +73,7 @@ def ts1_fixed_config(configs_dir):
     path = configs_dir / "lead_times" / "fixed_ts1.yaml"
     with open(path) as f:
         raw = yaml.safe_load(f)
-    return LeadTimeConfig.model_validate(raw)
+    return ActualLeadTimeConfig.model_validate(raw)
 
 
 @pytest.fixture
@@ -83,7 +83,7 @@ def ts1_stochastic_config(configs_dir):
     path = configs_dir / "lead_times" / "stochastic_ts1.yaml"
     with open(path) as f:
         raw = yaml.safe_load(f)
-    return LeadTimeConfig.model_validate(raw)
+    return ActualLeadTimeConfig.model_validate(raw)
 
 
 @pytest.fixture
@@ -91,7 +91,7 @@ def ts1_edge_day_config(ts1_stochastic_config):
     raw = ts1_stochastic_config.model_dump()
     raw["sampling_scope"] = "edge_day"
     raw["clamp_max"] = 8
-    return LeadTimeConfig.model_validate(raw)
+    return ActualLeadTimeConfig.model_validate(raw)
 
 
 @pytest.fixture
@@ -139,8 +139,7 @@ class TestLMax:
         assert ts1_edge_day_module.L_max == 8
 
     def test_minimum_only_support_expands_pipeline_depth(self, baseline_graph, device):
-        config = LeadTimeConfig(
-            name="minimum_only_fixed",
+        config = ActualLeadTimeConfig(
             mode="fixed",
             family="deterministic",
             bucket_semantics="discrete_arrival_buckets",
@@ -410,8 +409,7 @@ class TestEdgeDaySampling:
         assert actual[:, :, 0].unique(dim=1).shape[1] > 1
 
     def test_round_then_clip_and_clip_mask(self, ts1_graph, device):
-        config = LeadTimeConfig(
-            name="edge_day_projection",
+        config = ActualLeadTimeConfig(
             mode="stochastic",
             family="normal",
             bucket_semantics="discrete_arrival_buckets",
@@ -419,8 +417,6 @@ class TestEdgeDaySampling:
             clamp_min=2,
             clamp_max=4,
             sampling_scope="edge_day",
-            on_device_sampling=True,
-            seed_strategy="global",
             edge_groups={
                 "INBOUND": {"mean": 1.49, "std": 0.0},
                 "DELIVERY": {"mean": 4.51, "std": 0.0},
@@ -484,7 +480,7 @@ class TestEdgeDaySampling:
         raw = stochastic_config.model_dump()
         raw["sampling_scope"] = "edge_day"
         raw["clamp_max"] = 8
-        config = LeadTimeConfig.model_validate(raw)
+        config = ActualLeadTimeConfig.model_validate(raw)
 
         module = LeadTimeModule(config, baseline_graph, device=device)
         first_generator = torch.Generator(device=device).manual_seed(73)
@@ -513,8 +509,7 @@ class TestEdgeDaySampling:
         device,
     ):
         float32_max = float.fromhex("0x1.fffffep127")
-        config = LeadTimeConfig(
-            name="extreme_finite_moments",
+        config = ActualLeadTimeConfig(
             mode="stochastic",
             family="normal",
             bucket_semantics="discrete_arrival_buckets",
@@ -522,8 +517,6 @@ class TestEdgeDaySampling:
             clamp_min=2,
             clamp_max=4,
             sampling_scope=sampling_scope,
-            on_device_sampling=True,
-            seed_strategy="global",
             edge_groups={
                 "INBOUND": {"mean": float32_max, "std": float32_max},
                 "DELIVERY": {"mean": float32_max, "std": float32_max},
@@ -546,8 +539,7 @@ class TestEdgeDaySampling:
         device,
     ):
         smallest_positive_float32 = float.fromhex("0x1p-149")
-        config = LeadTimeConfig(
-            name="minimum_float32_moments",
+        config = ActualLeadTimeConfig(
             mode="stochastic",
             family="normal",
             bucket_semantics="discrete_arrival_buckets",
@@ -555,8 +547,6 @@ class TestEdgeDaySampling:
             clamp_min=1,
             clamp_max=4,
             sampling_scope="edge_day",
-            on_device_sampling=True,
-            seed_strategy="global",
             edge_groups={
                 "INBOUND": {"mean": 3.0, "std": 1.0},
                 "TRANSFER": {"mean": 2.0, "std": 0.0},
@@ -664,14 +654,11 @@ class TestReproducibility:
         baseline_graph,
     ):
         precise_mean = 2.50000001
-        config = LeadTimeConfig(
-            name="legacy_precision_boundary",
+        config = ActualLeadTimeConfig(
             mode="stochastic",
             family="normal",
             bucket_semantics="discrete_arrival_buckets",
             integer_projection="round",
-            on_device_sampling=True,
-            seed_strategy="global",
             edge_groups={
                 "INBOUND": {"mean": precise_mean, "std": 1.0},
                 "DELIVERY": {"mean": 1.5, "std": 1.0},
@@ -733,8 +720,7 @@ class TestIntegerProjection:
 
     def test_lmax_ceil_non_integer_mean(self, baseline_graph, device):
         """ceil projection with non-integer mean should ceil L_max."""
-        config = LeadTimeConfig(
-            name="test_ceil",
+        config = ActualLeadTimeConfig(
             mode="fixed",
             family="deterministic",
             bucket_semantics="discrete_arrival_buckets",
@@ -751,8 +737,7 @@ class TestIntegerProjection:
 
     def test_lmax_floor_non_integer_mean(self, baseline_graph, device):
         """floor projection with non-integer mean should floor L_max."""
-        config = LeadTimeConfig(
-            name="test_floor",
+        config = ActualLeadTimeConfig(
             mode="fixed",
             family="deterministic",
             bucket_semantics="discrete_arrival_buckets",
@@ -768,8 +753,7 @@ class TestIntegerProjection:
 
     def test_fixed_ceil_samples_match_projection(self, baseline_graph, device):
         """Fixed mode with ceil should ceil the mean, not floor it."""
-        config = LeadTimeConfig(
-            name="test_fixed_ceil",
+        config = ActualLeadTimeConfig(
             mode="fixed",
             family="deterministic",
             bucket_semantics="discrete_arrival_buckets",
@@ -788,14 +772,11 @@ class TestIntegerProjection:
 
     def test_stochastic_floor_projection(self, baseline_graph, device):
         """Stochastic mode with floor should floor samples, not round."""
-        config = LeadTimeConfig(
-            name="test_stochastic_floor",
+        config = ActualLeadTimeConfig(
             mode="stochastic",
             family="normal",
             bucket_semantics="discrete_arrival_buckets",
             integer_projection="floor",
-            on_device_sampling=True,
-            seed_strategy="global",
             edge_groups={
                 "INBOUND": {"mean": 2.6, "std": 0.01},
                 "DELIVERY": {"mean": 2.6, "std": 0.01},
@@ -812,14 +793,11 @@ class TestIntegerProjection:
 
     def test_stochastic_ceil_projection(self, baseline_graph, device):
         """Stochastic mode with ceil should ceil samples, not round."""
-        config = LeadTimeConfig(
-            name="test_stochastic_ceil",
+        config = ActualLeadTimeConfig(
             mode="stochastic",
             family="normal",
             bucket_semantics="discrete_arrival_buckets",
             integer_projection="ceil",
-            on_device_sampling=True,
-            seed_strategy="global",
             edge_groups={
                 "INBOUND": {"mean": 2.1, "std": 0.01},
                 "DELIVERY": {"mean": 2.1, "std": 0.01},

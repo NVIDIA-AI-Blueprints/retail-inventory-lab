@@ -12,7 +12,7 @@ where:
   c_ship  = sum_{e,k}  c_s[e,k] * a_bar[e,k,t]       (shipping, per unit)
 
 Cost parameter resolution:
-  h[n,k]   -- config.holding_cost[node_name], broadcast across K (sku_broadcast: uniform)
+  h[n,k]   -- config.holding_cost[node_name], broadcast across K
   p[n,k]   -- config.lost_sales_penalty[node_name], broadcast across K, retailer-indexed
   K_e      -- graph.edge_fixed_costs[e] (compiled, physical fixed/setup cost)
                + config.fixed_order_cost[dst_node_name] (config, business ordering overhead)
@@ -34,7 +34,7 @@ from dataclasses import dataclass
 import torch
 from torch import Tensor
 
-from inventory_lab.config.cost import CostConfig
+from inventory_lab.config.cost import ObjectiveConfig
 from inventory_lab.graph.types import CompiledGraph
 
 _log = logging.getLogger(__name__)
@@ -64,7 +64,7 @@ class CostModule:
     Parameters
     ----------
     config:
-        Validated :class:`CostConfig` loaded from ``costs/*.yaml``.
+        Validated scenario-owned :class:`ObjectiveConfig`.
     graph:
         Compiled graph.  Provides node names, edge endpoints, compiled
         transport costs (``edge_costs``), and compiled fixed costs
@@ -75,7 +75,7 @@ class CostModule:
 
     def __init__(
         self,
-        config: CostConfig,
+        config: ObjectiveConfig,
         graph: CompiledGraph,
         device: torch.device | str,
     ) -> None:
@@ -89,7 +89,7 @@ class CostModule:
 
         # ------------------------------------------------------------------
         # h[n,k]: (N, K) float32 -- holding cost per unit per node per SKU.
-        # sku_broadcast: uniform → same scalar for all K.
+        # Node-level values apply uniformly across SKUs.
         # Nodes not listed in config default to 0.
         # ------------------------------------------------------------------
         h = torch.zeros(N, K, dtype=torch.float32, device=self._device)

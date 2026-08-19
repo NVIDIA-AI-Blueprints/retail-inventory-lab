@@ -13,8 +13,8 @@ import pytest
 import torch
 import yaml
 
-from inventory_lab.config.demand import DemandConfig
-from inventory_lab.config.lead_time import LeadTimeConfig
+from inventory_lab.config.demand import ActualDemandConfig
+from inventory_lab.config.lead_time import ActualLeadTimeConfig
 from inventory_lab.graph.compiler import compile_graph
 from inventory_lab.sim.buffers import StepBuffers
 from inventory_lab.sim.costs import CostParameters
@@ -26,9 +26,9 @@ from inventory_lab.sim.state import SimState
 from inventory_lab.sim.transition import step
 
 BASELINE_CSV_DIR = (
-    Path(__file__).resolve().parents[2] / "configs" / "networks" / "baseline_structure"
+    Path(__file__).resolve().parents[2] / "src" / "scenarios" / "baseline" / "graph"
 )
-CONFIGS_DIR = Path(__file__).resolve().parents[2] / "configs"
+CONFIGS_DIR = Path(__file__).resolve().parents[2] / "tests" / "fixtures" / "configs"
 
 
 def _available_devices():
@@ -72,7 +72,7 @@ def lead_time_module(graph):
     path = CONFIGS_DIR / "lead_times" / "fixed.yaml"
     with open(path) as f:
         raw = yaml.safe_load(f)
-    config = LeadTimeConfig.model_validate(raw)
+    config = ActualLeadTimeConfig.model_validate(raw)
     device = graph.node_types.device
     return LeadTimeModule(config, graph, device=str(device))
 
@@ -82,7 +82,7 @@ def real_demand_sampler(graph):
     path = CONFIGS_DIR / "demand" / "normal_iid.yaml"
     with open(path) as f:
         raw = yaml.safe_load(f)
-    config = DemandConfig.model_validate(raw)
+    config = ActualDemandConfig.model_validate(raw)
     device = graph.node_types.device
     return DemandSampler(config, graph, device=str(device))
 

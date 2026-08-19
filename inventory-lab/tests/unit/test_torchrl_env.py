@@ -2,27 +2,32 @@
 
 from __future__ import annotations
 
-from pathlib import Path
-
 import pytest
 import torch
 
-EXPERIMENT_FIXTURE = (
-    Path(__file__).resolve().parents[1] / "fixtures" / "experiment_trainable_tiny.yaml"
-)
+from inventory_lab.config import RuntimeConfig
+from inventory_lab.envs import make_scenario_torchrl_env, make_scenario_vec_env
+
+
+def _make_env(seed: int):
+    return make_scenario_torchrl_env(
+        scenario="baseline",
+        runtime=RuntimeConfig(device="cpu", num_envs=2),
+        horizon=4,
+        base_seed=seed,
+    )
 
 
 def test_from_vec_env_wraps_existing_vector_env() -> None:
     pytest.importorskip("torchrl")
 
-    from inventory_lab.envs import make_vec_env
     from inventory_lab.envs.torchrl_env import InventoryTorchRLEnv
 
-    vec_env = make_vec_env(
-        experiment=EXPERIMENT_FIXTURE,
-        num_envs=2,
-        device="cpu",
-        seed=7,
+    vec_env = make_scenario_vec_env(
+        scenario="baseline",
+        runtime=RuntimeConfig(device="cpu", num_envs=2),
+        horizon=4,
+        base_seed=7,
     )
     env = InventoryTorchRLEnv.from_vec_env(vec_env, seed=7)
 
@@ -45,17 +50,10 @@ def test_from_vec_env_wraps_existing_vector_env() -> None:
         env.close()
 
 
-def test_make_torchrl_env_wraps_factory_vector_env() -> None:
+def test_scenario_torchrl_env_wraps_factory_vector_env() -> None:
     pytest.importorskip("torchrl")
 
-    from inventory_lab.envs import make_torchrl_env
-
-    env = make_torchrl_env(
-        experiment=EXPERIMENT_FIXTURE,
-        num_envs=2,
-        device="cpu",
-        seed=11,
-    )
+    env = _make_env(11)
 
     try:
         assert env.vec_env.num_envs == 2
@@ -72,18 +70,13 @@ def test_make_torchrl_env_wraps_factory_vector_env() -> None:
 def test_training_env_observation_clip_is_checkpointed() -> None:
     pytest.importorskip("torchrl")
 
-    from inventory_lab.config.training import TrainingParams
-    from inventory_lab.envs import make_torchrl_env, transform_torchrl_training_env
+    from inventory_lab.config.training import PPOTrainingParams
+    from inventory_lab.envs import transform_torchrl_training_env
 
-    base_env = make_torchrl_env(
-        experiment=EXPERIMENT_FIXTURE,
-        num_envs=2,
-        device="cpu",
-        seed=13,
-    )
+    base_env = _make_env(13)
     env = transform_torchrl_training_env(
         base_env,
-        training=TrainingParams(
+        training=PPOTrainingParams(
             total_steps=4,
             rollout_length=2,
             minibatch_size=2,
@@ -93,10 +86,10 @@ def test_training_env_observation_clip_is_checkpointed() -> None:
             clip_ratio=0.2,
             value_loss_coef=0.5,
             entropy_coef=0.0,
-            normalize_observations=True,
             normalize_rewards=False,
-            observation_clip=0.25,
         ),
+        normalize_observations=True,
+        observation_clip=0.25,
     )
 
     try:
@@ -115,18 +108,13 @@ def test_training_env_observation_clip_is_checkpointed() -> None:
 def test_training_env_reward_clip_is_checkpointed() -> None:
     pytest.importorskip("torchrl")
 
-    from inventory_lab.config.training import TrainingParams
-    from inventory_lab.envs import make_torchrl_env, transform_torchrl_training_env
+    from inventory_lab.config.training import PPOTrainingParams
+    from inventory_lab.envs import transform_torchrl_training_env
 
-    base_env = make_torchrl_env(
-        experiment=EXPERIMENT_FIXTURE,
-        num_envs=2,
-        device="cpu",
-        seed=17,
-    )
+    base_env = _make_env(17)
     env = transform_torchrl_training_env(
         base_env,
-        training=TrainingParams(
+        training=PPOTrainingParams(
             total_steps=4,
             rollout_length=2,
             minibatch_size=2,
@@ -136,7 +124,6 @@ def test_training_env_reward_clip_is_checkpointed() -> None:
             clip_ratio=0.2,
             value_loss_coef=0.5,
             entropy_coef=0.0,
-            normalize_observations=False,
             normalize_rewards=True,
             reward_clip=0.5,
         ),
@@ -158,22 +145,17 @@ def test_training_env_reward_clip_is_checkpointed() -> None:
 def test_training_normalization_uses_cumulative_welford_stats() -> None:
     pytest.importorskip("torchrl")
 
-    from inventory_lab.config.training import TrainingParams
-    from inventory_lab.envs import make_torchrl_env, transform_torchrl_training_env
+    from inventory_lab.config.training import PPOTrainingParams
+    from inventory_lab.envs import transform_torchrl_training_env
     from inventory_lab.training.normalization import (
         RUNNING_MEAN_STD_EPS,
         RunningMeanStdTransform,
     )
 
-    base_env = make_torchrl_env(
-        experiment=EXPERIMENT_FIXTURE,
-        num_envs=2,
-        device="cpu",
-        seed=19,
-    )
+    base_env = _make_env(19)
     env = transform_torchrl_training_env(
         base_env,
-        training=TrainingParams(
+        training=PPOTrainingParams(
             total_steps=4,
             rollout_length=2,
             minibatch_size=2,
@@ -183,9 +165,9 @@ def test_training_normalization_uses_cumulative_welford_stats() -> None:
             clip_ratio=0.2,
             value_loss_coef=0.5,
             entropy_coef=0.0,
-            normalize_observations=True,
             normalize_rewards=True,
         ),
+        normalize_observations=True,
     )
 
     try:

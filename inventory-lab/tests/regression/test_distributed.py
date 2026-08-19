@@ -9,6 +9,7 @@ import pytest
 import torch
 
 import inventory_lab.distributed as dist_mod
+from inventory_lab.config.runtime import RuntimeConfig, resolve_launcher_runtime
 
 
 @pytest.fixture(autouse=True)
@@ -63,6 +64,46 @@ def test_init_distributed_world_size_one_is_noop(
     assert info == dist_mod.DistInfo()
     assert device == "cuda:0"
     assert calls == []
+
+
+def test_init_resolved_runtime_verifies_initialized_facts(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    runtime = RuntimeConfig(device="cuda", num_envs=4, world_size=2)
+    resolved = resolve_launcher_runtime(
+        runtime,
+        launcher_environment={"RANK": "1", "LOCAL_RANK": "1", "WORLD_SIZE": "2"},
+    )
+    expected = dist_mod.DistInfo(
+        rank=1, world_size=2, local_rank=1, is_distributed=True
+    )
+    calls: list[str] = []
+    monkeypatch.setattr(
+        dist_mod,
+        "init_distributed",
+        lambda device: calls.append(device) or (expected, "cuda:1"),
+    )
+
+    assert dist_mod.init_resolved_runtime(resolved) == expected
+    assert calls == ["cuda:1"]
+
+
+def test_init_resolved_runtime_rejects_mismatched_initialized_facts(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    runtime = RuntimeConfig(device="cuda", num_envs=4, world_size=2)
+    resolved = resolve_launcher_runtime(
+        runtime,
+        launcher_environment={"RANK": "1", "LOCAL_RANK": "1", "WORLD_SIZE": "2"},
+    )
+    monkeypatch.setattr(
+        dist_mod,
+        "init_distributed",
+        lambda device: (dist_mod.DistInfo(), device),
+    )
+
+    with pytest.raises(RuntimeError, match="does not match resolved runtime"):
+        dist_mod.init_resolved_runtime(resolved)
 
 
 def test_collectives_are_noops_at_world_size_one(

@@ -76,6 +76,19 @@ def _load_evaluate_module() -> object:
         sys.path.remove(str(EXAMPLE_MLP_ROOT))
 
 
+def _load_ss_evaluate_module() -> object:
+    path = EXAMPLE_MLP_ROOT.parent / "ss" / "evaluate.py"
+    spec = importlib.util.spec_from_file_location(
+        "dynamic_ss_evaluate_runtime_repair_under_test", path
+    )
+    if spec is None or spec.loader is None:
+        raise RuntimeError("Could not load dynamic (s, S) evaluate module")
+    module = importlib.util.module_from_spec(spec)
+    sys.modules[str(spec.name)] = module
+    spec.loader.exec_module(module)
+    return module
+
+
 def test_shared_actor_critic_uses_one_bounded_global_log_std_vector() -> None:
     model = _load_model_module()
     shared = model.SharedActorCriticNetwork(  # pyright: ignore[reportAttributeAccessIssue]
@@ -456,3 +469,204 @@ def test_serialized_scenario_evaluation_validates_bundle_then_executes() -> None
     )
 
     assert len(result.episode_records) == 1
+
+
+def _distributed_runtime() -> tuple[object, object]:
+    from inventory_lab.config.runtime import RuntimeConfig, resolve_launcher_runtime
+    from inventory_lab.distributed import DistInfo
+
+    runtime = RuntimeConfig(device="cuda", num_envs=4, world_size=2)
+    resolved = resolve_launcher_runtime(
+        runtime,
+        launcher_environment={"RANK": "1", "LOCAL_RANK": "1", "WORLD_SIZE": "2"},
+    )
+    return resolved, DistInfo(rank=1, world_size=2, local_rank=1, is_distributed=True)
+
+
+def test_standalone_evaluation_entrypoints_initialize_once_and_pass_dist_info(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    resolved, dist_info = _distributed_runtime()
+    protocol = SimpleNamespace(validate_for_execution=lambda **kwargs: None)
+
+    mlp = _load_evaluate_module()
+    mlp_args = SimpleNamespace(
+        scenario="baseline",
+        checkpoint="bundle.pt",
+        device="cuda",
+        num_envs=4,
+        world_size=2,
+        horizon=2,
+        base_seed=7,
+        evaluation_protocol="evaluation.yaml",
+        output_dir="output",
+        trajectories=False,
+        stochastic=True,
+        deterministic=False,
+        validate_only=False,
+    )
+    mlp_init_calls: list[object] = []
+    mlp_evaluate_calls: list[dict[str, object]] = []
+    monkeypatch.setattr(mlp, "build_parser", lambda: SimpleNamespace(parse_args=lambda: mlp_args))
+    monkeypatch.setattr(mlp, "resolve_launcher_runtime", lambda runtime: resolved)
+    monkeypatch.setattr(
+        mlp,
+        "init_resolved_runtime",
+        lambda value: mlp_init_calls.append(value) or dist_info,
+    )
+    monkeypatch.setattr(mlp, "_load_model", lambda *args: protocol)
+    monkeypatch.setattr(mlp, "load_scenario_components", lambda *args, **kwargs: object())
+    monkeypatch.setattr(mlp, "load_checkpoint", lambda path: {})
+    monkeypatch.setattr(mlp, "validate_policy_bundle_for_scenario", lambda *args, **kwargs: None)
+    monkeypatch.setattr(
+        mlp,
+        "evaluate_serialized_policy",
+        lambda **kwargs: mlp_evaluate_calls.append(kwargs),
+    )
+
+    mlp.main()
+
+    assert mlp_init_calls == [resolved]
+    assert mlp_evaluate_calls[0]["dist_info"] == dist_info
+
+    ss = _load_ss_evaluate_module()
+    ss_args = SimpleNamespace(
+        scenario="baseline",
+        policy_config="policy.yaml",
+        device="cuda",
+        num_envs=4,
+        world_size=2,
+        horizon=2,
+        base_seed=7,
+        evaluation_protocol="evaluation.yaml",
+        output_dir="output",
+        trajectories=False,
+        validate_only=False,
+    )
+    ss_init_calls: list[object] = []
+    ss_evaluate_calls: list[dict[str, object]] = []
+    monkeypatch.setattr(ss, "build_parser", lambda: SimpleNamespace(parse_args=lambda: ss_args))
+    monkeypatch.setattr(ss, "resolve_launcher_runtime", lambda runtime: resolved)
+    monkeypatch.setattr(
+        ss,
+        "init_resolved_runtime",
+        lambda value: ss_init_calls.append(value) or dist_info,
+    )
+    monkeypatch.setattr(ss, "_load_model", lambda *args: protocol)
+    monkeypatch.setattr(
+        ss,
+        "load_scenario_components",
+        lambda *args, **kwargs: SimpleNamespace(graph=object()),
+    )
+    monkeypatch.setattr(ss, "build_policy", lambda *args: object())
+    monkeypatch.setattr(
+        ss,
+        "run_scenario_evaluation",
+        lambda **kwargs: ss_evaluate_calls.append(kwargs) or object(),
+    )
+
+    ss.main()
+
+    assert ss_init_calls == [resolved]
+    assert ss_evaluate_calls[0]["dist_info"] == dist_info
+
+
+def test_training_entrypoint_initializes_once_and_reuses_dist_info(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    train_module = _load_train_module()
+    resolved, dist_info = _distributed_runtime()
+    protocol = SimpleNamespace(
+        training=SimpleNamespace(minibatch_size=2),
+        validate_for_execution=lambda **kwargs: None,
+    )
+    init_calls: list[object] = []
+    train_calls: list[dict[str, object]] = []
+    evaluate_calls: list[dict[str, object]] = []
+    monkeypatch.setattr(train_module, "resolve_launcher_runtime", lambda *args, **kwargs: resolved)
+    monkeypatch.setattr(
+        train_module,
+        "init_resolved_runtime",
+        lambda value: init_calls.append(value) or dist_info,
+    )
+    monkeypatch.setattr(train_module, "_load_model", lambda *args: protocol)
+    monkeypatch.setattr(
+        train_module, "load_scenario_components", lambda *args, **kwargs: object()
+    )
+    monkeypatch.setattr(
+        train_module, "train_scenario", lambda **kwargs: train_calls.append(kwargs)
+    )
+    monkeypatch.setitem(
+        sys.modules,
+        "evaluate",
+        SimpleNamespace(
+            evaluate_serialized_policy=lambda **kwargs: evaluate_calls.append(kwargs)
+        ),
+    )
+
+    train_module.train(  # pyright: ignore[reportAttributeAccessIssue]
+        train_module.TrainConfig(  # pyright: ignore[reportAttributeAccessIssue]
+            scenario="baseline",
+            policy_config="policy.yaml",
+            device="cuda",
+            num_envs=4,
+            world_size=2,
+            horizon=2,
+            base_seed=7,
+            training_protocol="training.yaml",
+            post_training_evaluation_protocol="evaluation.yaml",
+            output_dir="output",
+        )
+    )
+
+    assert init_calls == [resolved]
+    assert train_calls[0]["dist_info"] == dist_info
+    assert evaluate_calls[0]["dist_info"] == dist_info
+
+
+def test_stochastic_serialized_policy_actions_are_seeded_by_base_seed_and_rank(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    evaluate_module = _load_evaluate_module()
+    resolved, dist_info = _distributed_runtime()
+
+    class StochasticPolicy:
+        def __call__(self, state: object) -> torch.Tensor:
+            return torch.rand(4)
+
+    monkeypatch.setattr(evaluate_module, "load_checkpoint", lambda value: {})
+    monkeypatch.setattr(
+        evaluate_module,
+        "validate_policy_bundle_for_scenario",
+        lambda *args, **kwargs: None,
+    )
+    monkeypatch.setattr(
+        evaluate_module.NativeMLPPolicy,
+        "from_checkpoint",
+        staticmethod(lambda *args, **kwargs: StochasticPolicy()),
+    )
+    monkeypatch.setattr(
+        evaluate_module,
+        "run_scenario_evaluation",
+        lambda *, policy, **kwargs: [policy(None) for _ in range(3)],
+    )
+
+    def evaluate(seed: int) -> list[torch.Tensor]:
+        return evaluate_module.evaluate_serialized_policy(  # pyright: ignore[reportAttributeAccessIssue]
+            scenario_components=object(),
+            runtime=resolved.runtime,
+            resolved_runtime=resolved,
+            evaluation_protocol=SimpleNamespace(episode_seeds=[101]),
+            horizon=1,
+            policy_bundle={},
+            base_seed=seed,
+            dist_info=dist_info,
+            stochastic=True,
+        )
+
+    first = evaluate(7)
+    repeated = evaluate(7)
+    changed = evaluate(8)
+
+    assert all(torch.equal(left, right) for left, right in zip(first, repeated, strict=True))
+    assert any(not torch.equal(left, right) for left, right in zip(first, changed, strict=True))

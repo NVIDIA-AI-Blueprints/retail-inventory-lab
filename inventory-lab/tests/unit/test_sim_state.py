@@ -14,11 +14,12 @@ from pathlib import Path
 import pytest
 import torch
 
+from inventory_lab.config.simulator import SupplierModelConfig
 from inventory_lab.graph import compile_graph
 from inventory_lab.sim import CostParameters, ForecastMoments, PolicyInputs, SimState
-from inventory_lab.sim.state import build_initial_inventory_tensor
+from inventory_lab.sim.state import build_scenario_initial_inventory_fn
 
-BASELINE_CSV_DIR = Path(__file__).resolve().parents[2] / "configs" / "networks" / "baseline_structure"
+BASELINE_CSV_DIR = Path(__file__).resolve().parents[2] / "src" / "scenarios" / "baseline" / "graph"
 BASELINE_L_MAX = 5  # determined by lead-time config; max lead time = 5 (E-2)
 
 
@@ -413,129 +414,31 @@ class TestFactoryValidation:
 
 
 # ---------------------------------------------------------------------------
-# Code review fix: unknown node/SKU in apply_initial_inventory
+# Scenario-owned initial inventory
 # ---------------------------------------------------------------------------
 
 
-class TestApplyInitialInventoryValidation:
-    """apply_initial_inventory must raise on unknown node names and SKU IDs."""
-
-    def test_unknown_node_raises(self, baseline_graph_cpu):
-        from inventory_lab.config.simulator import InitialInventoryConfig, SimulatorConfig
-
-        st = SimState.zeros(4, baseline_graph_cpu, BASELINE_L_MAX, "cpu")
-        sim_cfg = SimulatorConfig(
-            name="test",
-            device="cpu",
-            dtype="float32",
-            num_envs=4,
-            episode_horizon=10,
-            reset_mode="masked_batched_reset",
-            on_device_metrics=True,
-            profile_step_timing=False,
-            strict_determinism=False,
-            initial_inventory=InitialInventoryConfig(typo_node=100),
-        )
-        with pytest.raises(ValueError, match="not found in compiled graph"):
-            st.apply_initial_inventory(sim_cfg, baseline_graph_cpu)
-
-    def test_unknown_sku_raises(self, baseline_graph_cpu):
-        from inventory_lab.config.simulator import InitialInventoryConfig, SimulatorConfig
-
-        st = SimState.zeros(4, baseline_graph_cpu, BASELINE_L_MAX, "cpu")
-        sim_cfg = SimulatorConfig(
-            name="test",
-            device="cpu",
-            dtype="float32",
-            num_envs=4,
-            episode_horizon=10,
-            reset_mode="masked_batched_reset",
-            on_device_metrics=True,
-            profile_step_timing=False,
-            strict_determinism=False,
-            initial_inventory=InitialInventoryConfig(warehouse_0={99999: 100}),
-        )
-        with pytest.raises(ValueError, match="not found in compiled graph"):
-            st.apply_initial_inventory(sim_cfg, baseline_graph_cpu)
-
-
-# ---------------------------------------------------------------------------
-# build_initial_inventory_tensor
-# ---------------------------------------------------------------------------
-
-
-def _make_sim_cfg(**kwargs):
-    """Helper to construct a SimulatorConfig for tests."""
-    from inventory_lab.config.simulator import SimulatorConfig
-
-    defaults = dict(
-        name="test",
-        device="cpu",
-        dtype="float32",
-        num_envs=4,
-        episode_horizon=10,
-        reset_mode="masked_batched_reset",
-        on_device_metrics=True,
-        profile_step_timing=False,
-        strict_determinism=False,
+def test_scenario_initial_inventory_supports_per_node_and_per_sku(
+    baseline_graph_cpu,
+):
+    state = SimState.zeros(2, baseline_graph_cpu, BASELINE_L_MAX, "cpu")
+    initialize = build_scenario_initial_inventory_fn(
+        {
+            "warehouse_0": {1001: 12.0, 1002: 7.0},
+            "retailer_0": 3.0,
+        },
+        SupplierModelConfig(mode="uncapacitated", infinite_stock=True),
+        baseline_graph_cpu,
+        "cpu",
     )
-    defaults.update(kwargs)
-    return SimulatorConfig(**defaults)
 
-class TestBuildInitialInventoryTensor:
-    """Tests for explicit initial inventory construction.
-
-    All index lookups go through the graph's own mapping dicts so the tests
-    survive changes to the baseline network CSV files or SKU catalogue.
-    """
-
-    def _idx(self, graph, node_name: str) -> int:
-        return graph.node_name_to_idx[node_name]
-
-    def _sku(self, graph, sku_id: int) -> int:
-        return graph.sku_id_to_idx[sku_id]
-
-    def test_supplier_gets_infinite_stock(self, baseline_graph_cpu):
-        from inventory_lab.config.simulator import SupplierModelConfig
-
-        g = baseline_graph_cpu
-        sim_cfg = _make_sim_cfg(
-            supplier_model=SupplierModelConfig(mode="uncapacitated", infinite_stock=True),
-        )
-        t = build_initial_inventory_tensor(sim_cfg, g, "cpu")
-        assert (t[g.supplier_mask] == 1e9).all()
-
-    def test_explicit_values_and_omitted_skus(self, baseline_graph_cpu):
-        from inventory_lab.config.simulator import InitialInventoryConfig
-
-        g = baseline_graph_cpu
-        sim_cfg = _make_sim_cfg(
-            initial_inventory=InitialInventoryConfig(warehouse_0={1001: 100, 1002: 200}),
-        )
-        t = build_initial_inventory_tensor(sim_cfg, g, "cpu")
-        n = self._idx(g, "warehouse_0")
-        assert t[n, self._sku(g, 1001)].item() == 100.0
-        assert t[n, self._sku(g, 1002)].item() == 200.0
-        # An unlisted SKU at the same node stays zero
-        assert t[n, self._sku(g, 1003)].item() == 0.0
-
-    def test_explicit_broadcast_scalar(self, baseline_graph_cpu):
-        from inventory_lab.config.simulator import InitialInventoryConfig
-
-        g = baseline_graph_cpu
-        sim_cfg = _make_sim_cfg(
-            initial_inventory=InitialInventoryConfig(warehouse_0=50),
-        )
-        t = build_initial_inventory_tensor(sim_cfg, g, "cpu")
-        n = self._idx(g, "warehouse_0")
-        assert (t[n] == 50.0).all()
-
-    def test_omitted_non_supplier_nodes_are_zero(self, baseline_graph_cpu):
-        g = baseline_graph_cpu
-        sim_cfg = _make_sim_cfg()
-        t = build_initial_inventory_tensor(sim_cfg, g, "cpu")
-        for name, idx in g.node_name_to_idx.items():
-            if not g.supplier_mask[idx]:
-                assert t[idx].sum().item() == 0.0, (
-                    f"Expected all zeros for omitted node '{name}'"
-                )
+    assert initialize is not None
+    initialize(state)
+    warehouse = baseline_graph_cpu.node_name_to_idx["warehouse_0"]
+    retailer = baseline_graph_cpu.node_name_to_idx["retailer_0"]
+    sku_1001 = baseline_graph_cpu.sku_id_to_idx[1001]
+    sku_1002 = baseline_graph_cpu.sku_id_to_idx[1002]
+    assert state.inventory[:, warehouse, sku_1001].tolist() == [12.0, 12.0]
+    assert state.inventory[:, warehouse, sku_1002].tolist() == [7.0, 7.0]
+    assert torch.all(state.inventory[:, retailer] == 3.0)
+    assert torch.all(state.inventory[:, baseline_graph_cpu.supplier_mask] == 1e9)

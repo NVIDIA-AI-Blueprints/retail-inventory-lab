@@ -11,10 +11,9 @@ from pathlib import Path
 import pytest
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
-CONFIGS_DIR = REPO_ROOT / "configs"
-BASELINE_NETWORK_DIR = CONFIGS_DIR / "networks" / "baseline_structure"
-TS1_NETWORK_DIR = CONFIGS_DIR / "networks" / "test_structure_1"
-TS2_NETWORK_DIR = CONFIGS_DIR / "networks" / "test_structure_2"
+CONFIGS_DIR = REPO_ROOT / "tests" / "fixtures" / "configs"
+BASELINE_NETWORK_DIR = REPO_ROOT / "src" / "scenarios" / "baseline" / "graph"
+TS1_NETWORK_DIR = REPO_ROOT / "src" / "scenarios" / "ts1" / "graph"
 
 
 @pytest.fixture
@@ -99,7 +98,6 @@ def baseline_scenario_dims() -> dict[str, int]:
         "L_max": 5,
     }
 
-
 @pytest.fixture
 def ts1_network_dir() -> Path:
     return TS1_NETWORK_DIR
@@ -115,26 +113,4 @@ def ts1_scenario_dims() -> dict[str, int]:
         "F": 375,
         "N_ret": 12,
         "L_max": 5,
-    }
-
-
-@pytest.fixture
-def ts2_network_dir() -> Path:
-    return TS2_NETWORK_DIR
-
-
-@pytest.fixture
-def ts2_scenario_dims() -> dict[str, int]:
-    """Expected dimensions for the test_structure_2 scaled scenario.
-
-    See ``configs/networks/test_structure_2/README.md`` for the memory
-    budget and topology rationale.
-    """
-    return {
-        "N": 82,
-        "E": 150,
-        "K": 400,
-        "F": 7740,
-        "N_ret": 60,
-        "L_max": 7,
     }

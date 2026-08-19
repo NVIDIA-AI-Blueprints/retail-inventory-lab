@@ -22,7 +22,7 @@ from inventory_lab.envs.actions import NonNegativityMethod, decode_actions
 from inventory_lab.graph.compiler import compile_graph
 
 BASELINE_CSV_DIR = (
-    Path(__file__).resolve().parents[2] / "configs" / "networks" / "baseline_structure"
+    Path(__file__).resolve().parents[2] / "src" / "scenarios" / "baseline" / "graph"
 )
 
 B = 8

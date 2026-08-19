@@ -108,17 +108,39 @@ def test_worker_executes_frozen_spec_and_registers_produced_files(
         graph=SimpleNamespace(num_actions=1),
         device="cpu",
     )
-    runtime = SimpleNamespace(device="cpu")
+    runtime = SimpleNamespace(
+        device="cpu",
+        rank=0,
+        world_size=1,
+        local_rank=0,
+        is_distributed=False,
+    )
+    dist_info = SimpleNamespace(
+        rank=0,
+        world_size=1,
+        local_rank=0,
+        is_distributed=False,
+    )
     monkeypatch.setattr(worker, "resolve_launcher_runtime", lambda value: runtime)
+    monkeypatch.setattr(
+        worker,
+        "init_resolved_runtime",
+        lambda value: calls.append("initialize") or dist_info,
+    )
     monkeypatch.setattr(
         worker,
         "load_scenario_components",
         lambda *args, **kwargs: calls.append("allocate") or components,
     )
     monkeypatch.setattr(worker, "build_policy", lambda *args: object())
-    monkeypatch.setattr(worker, "run_scenario_evaluation", lambda **kwargs: object())
+    def run_scenario_evaluation(**kwargs: object) -> object:
+        assert kwargs["dist_info"] is dist_info
+        return object()
+
+    monkeypatch.setattr(worker, "run_scenario_evaluation", run_scenario_evaluation)
 
     def save_results(result: object, *, output_dir: Path) -> Path:
+        calls.append("save")
         run_dir = output_dir / "baseline" / "20260818_000000"
         run_dir.mkdir(parents=True)
         (run_dir / "summary.json").write_text("{}\n", encoding="utf-8")
@@ -126,13 +148,68 @@ def test_worker_executes_frozen_spec_and_registers_produced_files(
 
     monkeypatch.setattr(worker, "save_results", save_results)
     payload = worker._execute(Service(), "e1", "r1")
-    assert calls == ["load", "allocate", "receipt"]
+    assert calls == ["load", "initialize", "allocate", "save", "receipt"]
     assert payload == {
         "experiment_id": "e1",
         "run_id": "r1",
         "run_spec_digest": "a" * 64,
         "status": "completed",
     }
+
+
+def test_nonzero_rank_evaluates_without_publishing(
+    worker: Any, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    workspace = tmp_path / "workspace"
+    (workspace / "runs" / "r1").mkdir(parents=True)
+    run_spec = _spec("e1")
+
+    class Service:
+        def load_run_spec(self, experiment_id: str, *, run_id: str) -> Any:
+            return run_spec
+
+        def get(self, experiment_id: str) -> Any:
+            return SimpleNamespace(workspace_path=workspace)
+
+        def register_run_receipt(self, experiment_id: str, run_id: str, **kwargs: Any) -> Any:
+            pytest.fail("nonzero rank must not register a receipt")
+
+    components = SimpleNamespace(
+        graph=SimpleNamespace(num_actions=1),
+        device="cpu",
+    )
+    resolved_runtime = SimpleNamespace(device="cpu")
+    dist_info = SimpleNamespace(rank=1)
+    monkeypatch.setattr(worker, "resolve_launcher_runtime", lambda value: resolved_runtime)
+    monkeypatch.setattr(worker, "init_resolved_runtime", lambda value: dist_info)
+    monkeypatch.setattr(worker, "load_scenario_components", lambda *args, **kwargs: components)
+    monkeypatch.setattr(worker, "build_policy", lambda *args: object())
+
+    def run_scenario_evaluation(**kwargs: object) -> object:
+        assert kwargs["dist_info"] is dist_info
+        return object()
+
+    monkeypatch.setattr(worker, "run_scenario_evaluation", run_scenario_evaluation)
+    monkeypatch.setattr(
+        worker,
+        "save_results",
+        lambda *args, **kwargs: pytest.fail("nonzero rank must not save results"),
+    )
+
+    assert worker._execute(Service(), "e1", "r1") is None
+
+
+def test_main_suppresses_nonzero_rank_completion(
+    worker: Any, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    experiments = SimpleNamespace(ExperimentService=SimpleNamespace(from_config=lambda: object()))
+    monkeypatch.setattr(worker.importlib, "import_module", lambda name: experiments)
+    monkeypatch.setattr(worker, "_execute", lambda *args: None)
+
+    assert worker.main(["--experiment-id", "e1", "--run-id", "r1"]) == 0
+    captured = capsys.readouterr()
+    assert captured.out == ""
+    assert captured.err == ""
 
 
 def test_output_route_must_be_unclaimed_and_inside_run(worker: Any, tmp_path: Path) -> None:

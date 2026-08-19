@@ -19,9 +19,9 @@ import pytest
 import torch
 import yaml
 
-from inventory_lab.config.cost import CostConfig
-from inventory_lab.config.demand import DemandConfig
-from inventory_lab.config.lead_time import LeadTimeConfig
+from inventory_lab.config.cost import ObjectiveConfig
+from inventory_lab.config.demand import ActualDemandConfig
+from inventory_lab.config.lead_time import ActualLeadTimeConfig
 from inventory_lab.graph.compiler import compile_graph
 from inventory_lab.policies import DynamicSSPolicy
 from inventory_lab.sim.costs import CostModule
@@ -30,9 +30,9 @@ from inventory_lab.sim.lead_time import LeadTimeModule
 from inventory_lab.sim.rollout import RolloutResult, run_rollout
 
 BASELINE_CSV_DIR = (
-    Path(__file__).resolve().parents[2] / "configs" / "networks" / "baseline_structure"
+    Path(__file__).resolve().parents[2] / "src" / "scenarios" / "baseline" / "graph"
 )
-CONFIGS_DIR = Path(__file__).resolve().parents[2] / "configs"
+CONFIGS_DIR = Path(__file__).resolve().parents[2] / "tests" / "fixtures" / "configs"
 
 # ---------------------------------------------------------------------------
 # Helpers
@@ -65,7 +65,7 @@ def lead_time_module(graph):
     path = CONFIGS_DIR / "lead_times" / "fixed.yaml"
     with open(path) as f:
         raw = yaml.safe_load(f)
-    config = LeadTimeConfig.model_validate(raw)
+    config = ActualLeadTimeConfig.model_validate(raw)
     return LeadTimeModule(config, graph, device=str(_dev(graph)))
 
 
@@ -74,7 +74,7 @@ def demand_sampler(graph):
     path = CONFIGS_DIR / "demand" / "normal_iid.yaml"
     with open(path) as f:
         raw = yaml.safe_load(f)
-    config = DemandConfig.model_validate(raw)
+    config = ActualDemandConfig.model_validate(raw)
     return DemandSampler(config, graph, device=str(_dev(graph)))
 
 
@@ -83,7 +83,7 @@ def cost_module(graph):
     path = CONFIGS_DIR / "costs" / "baseline_costs.yaml"
     with open(path) as f:
         raw = yaml.safe_load(f)
-    config = CostConfig.model_validate(raw)
+    config = ObjectiveConfig.model_validate(raw)
     return CostModule(config, graph, device=str(_dev(graph)))
 
 
@@ -750,19 +750,19 @@ class TestLargeScale:
         lt_path = CONFIGS_DIR / "lead_times" / "fixed.yaml"
         with open(lt_path) as f:
             lt_raw = yaml.safe_load(f)
-        lt_config = LeadTimeConfig.model_validate(lt_raw)
+        lt_config = ActualLeadTimeConfig.model_validate(lt_raw)
         lt_module = LeadTimeModule(lt_config, graph, device=device)
 
         demand_path = CONFIGS_DIR / "demand" / "normal_iid.yaml"
         with open(demand_path) as f:
             demand_raw = yaml.safe_load(f)
-        demand_config = DemandConfig.model_validate(demand_raw)
+        demand_config = ActualDemandConfig.model_validate(demand_raw)
         ds = DemandSampler(demand_config, graph, device=device)
 
         cost_path = CONFIGS_DIR / "costs" / "baseline_costs.yaml"
         with open(cost_path) as f:
             cost_raw = yaml.safe_load(f)
-        cost_config = CostConfig.model_validate(cost_raw)
+        cost_config = ObjectiveConfig.model_validate(cost_raw)
         cm = CostModule(cost_config, graph, device=device)
 
         pol = DynamicSSPolicy(graph)

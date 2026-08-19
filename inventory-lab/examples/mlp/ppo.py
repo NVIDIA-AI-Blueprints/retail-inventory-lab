@@ -29,7 +29,7 @@ if TYPE_CHECKING:
     from torchrl.record.loggers import Logger
     from torchrl.trainers import Trainer
 
-    from inventory_lab.config.training import OptimizerConfig, TrainingParams
+    from inventory_lab.config.training import OptimizerConfig, PPOTrainingParams
 
 CheckpointSavedCallback = Callable[[Mapping[str, object], Path, Path, int], None]
 
@@ -38,7 +38,7 @@ def make_ppo_training_stack(
     *,
     env: EnvBase,
     actor_critic: ActorValueOperator,
-    training: TrainingParams,
+    training: PPOTrainingParams,
     optimizer_config: OptimizerConfig,
     optimizer_params: Iterable[nn.Parameter] | None = None,
     frames_per_batch: int | None = None,

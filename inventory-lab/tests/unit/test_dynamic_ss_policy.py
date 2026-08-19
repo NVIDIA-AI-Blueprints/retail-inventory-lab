@@ -9,7 +9,7 @@ import pytest
 import torch
 import yaml
 
-from inventory_lab.config import CostConfig, DemandConfig, LeadTimeConfig
+from inventory_lab.config import ActualDemandConfig, ActualLeadTimeConfig, ObjectiveConfig
 from inventory_lab.graph import compile_graph
 from inventory_lab.policies import DynamicSSPolicy, build_policy
 from inventory_lab.sim import CostParameters, ForecastMoments, PolicyInputs, SimState
@@ -19,7 +19,7 @@ from inventory_lab.sim.lead_time import LeadTimeModule
 from inventory_lab.sim.policy_inputs import resolve_policy_inputs
 from inventory_lab.sim.transition import step as transition_step
 
-CONFIGS = Path(__file__).resolve().parents[2] / "configs"
+CONFIGS = Path(__file__).resolve().parents[2] / "tests" / "fixtures" / "configs"
 
 
 def _load(path: Path) -> dict:
@@ -28,19 +28,22 @@ def _load(path: Path) -> dict:
 
 @pytest.fixture
 def components():
-    graph = compile_graph(CONFIGS / "networks" / "baseline_structure", device="cpu")
+    graph = compile_graph(
+        Path(__file__).resolve().parents[2] / "src" / "scenarios" / "baseline" / "graph",
+        device="cpu",
+    )
     demand = DemandSampler(
-        DemandConfig.model_validate(_load(CONFIGS / "demand" / "normal_iid.yaml")),
+        ActualDemandConfig.model_validate(_load(CONFIGS / "demand" / "normal_iid.yaml")),
         graph,
         "cpu",
     )
     lead_time = LeadTimeModule(
-        LeadTimeConfig.model_validate(_load(CONFIGS / "lead_times" / "stochastic.yaml")),
+        ActualLeadTimeConfig.model_validate(_load(CONFIGS / "lead_times" / "stochastic.yaml")),
         graph,
         "cpu",
     )
     costs = CostModule(
-        CostConfig.model_validate(_load(CONFIGS / "costs" / "baseline_costs.yaml")),
+        ObjectiveConfig.model_validate(_load(CONFIGS / "costs" / "baseline_costs.yaml")),
         graph,
         "cpu",
     )
@@ -141,11 +144,10 @@ def _controlled_inputs(
 
 
 def test_factory_builds_graph_only_dynamic_policy() -> None:
-    from inventory_lab.config import load_experiment
+    from inventory_lab.config import DynamicSSPolicyConfig, load_scenario_components
 
-    config = load_experiment(CONFIGS / "experiments" / "baseline_experiment.yaml")
-    graph = compile_graph(config.network, device="cpu")
-    policy = build_policy(config.policy, graph)
+    graph = load_scenario_components("baseline", device="cpu").graph
+    policy = build_policy(DynamicSSPolicyConfig(kind="dynamic_ss_policy"), graph)
     assert isinstance(policy, DynamicSSPolicy)
     assert vars(policy).keys().isdisjoint({"demand_sampler", "cost_module", "forecast"})
 
@@ -414,12 +416,12 @@ def test_per_unit_cost_forecasts_leave_actions_and_charged_costs_unchanged(
 ) -> None:
     graph, _, cost_module = components
     demand_sampler = DemandSampler(
-        DemandConfig.model_validate(_load(CONFIGS / "demand" / "normal_iid.yaml")),
+        ActualDemandConfig.model_validate(_load(CONFIGS / "demand" / "normal_iid.yaml")),
         graph,
         "cpu",
     )
     lead_time_module = LeadTimeModule(
-        LeadTimeConfig.model_validate(_load(CONFIGS / "lead_times" / "fixed.yaml")),
+        ActualLeadTimeConfig.model_validate(_load(CONFIGS / "lead_times" / "fixed.yaml")),
         graph,
         "cpu",
     )

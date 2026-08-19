@@ -20,9 +20,9 @@ import yaml
 from hypothesis import HealthCheck, given, settings
 from hypothesis import strategies as st
 
-from inventory_lab.config.cost import CostConfig
-from inventory_lab.config.demand import DemandConfig
-from inventory_lab.config.lead_time import LeadTimeConfig
+from inventory_lab.config.cost import ObjectiveConfig
+from inventory_lab.config.demand import ActualDemandConfig
+from inventory_lab.config.lead_time import ActualLeadTimeConfig
 from inventory_lab.graph.compiler import compile_graph
 from inventory_lab.sim.costs import CostModule, CostParameters
 from inventory_lab.sim.demand import DemandSampler
@@ -33,9 +33,9 @@ from inventory_lab.sim.state import SimState
 from inventory_lab.sim.transition import step
 
 BASELINE_CSV_DIR = (
-    Path(__file__).resolve().parents[2] / "configs" / "networks" / "baseline_structure"
+    Path(__file__).resolve().parents[2] / "src" / "scenarios" / "baseline" / "graph"
 )
-CONFIGS_DIR = Path(__file__).resolve().parents[2] / "configs"
+CONFIGS_DIR = Path(__file__).resolve().parents[2] / "tests" / "fixtures" / "configs"
 
 pytestmark = pytest.mark.filterwarnings(
     "ignore:transition\\.step\\(\\) called without a CostModule.*:RuntimeWarning"
@@ -91,7 +91,7 @@ def lead_time_module(graph):
     path = CONFIGS_DIR / "lead_times" / "fixed.yaml"
     with open(path) as f:
         raw = yaml.safe_load(f)
-    config = LeadTimeConfig.model_validate(raw)
+    config = ActualLeadTimeConfig.model_validate(raw)
     return LeadTimeModule(config, graph, device=str(_dev(graph)))
 
 
@@ -100,7 +100,7 @@ def demand_sampler(graph):
     path = CONFIGS_DIR / "demand" / "normal_iid.yaml"
     with open(path) as f:
         raw = yaml.safe_load(f)
-    config = DemandConfig.model_validate(raw)
+    config = ActualDemandConfig.model_validate(raw)
     return DemandSampler(config, graph, device=str(_dev(graph)))
 
 
@@ -109,7 +109,7 @@ def cost_module(graph):
     path = CONFIGS_DIR / "costs" / "baseline_costs.yaml"
     with open(path) as f:
         raw = yaml.safe_load(f)
-    config = CostConfig.model_validate(raw)
+    config = ObjectiveConfig.model_validate(raw)
     return CostModule(config, graph, device=str(_dev(graph)))
 
 

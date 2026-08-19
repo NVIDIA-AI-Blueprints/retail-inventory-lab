@@ -35,8 +35,10 @@ from inventory_lab.config.tracking import (
 )
 from inventory_lab.config.training import TrainingProtocol
 from inventory_lab.distributed import (
+    SEED_STRIDE,
     DistInfo,
     barrier,
+    init_resolved_runtime,
 )
 from inventory_lab.envs import (
     ObservationConfig,
@@ -104,7 +106,7 @@ def train_scenario(
     local_minibatch_size = training_protocol.local_minibatch_size(
         world_size=resolved.world_size
     )
-    seed = base_seed + resolved.rank * 10_000
+    seed = base_seed + resolved.rank * SEED_STRIDE
     torch.manual_seed(seed)
     if output_dir is not None and resolved.is_rank_zero:
         Path(output_dir).mkdir(parents=True, exist_ok=True)
@@ -221,7 +223,6 @@ def train_scenario(
         else None
     )
     bundle_context = PolicyBundleContext(
-        experiment=None,
         graph=base_env.graph,
         obs_config=observation,
         action_method=base_env.vec_env.action_method,
@@ -245,7 +246,7 @@ def train_scenario(
             write_checkpoint=resolved.is_rank_zero,
             on_checkpoint_saved=(
                 _make_policy_bundle_exporter(
-                    base_env, bundle_path, context=bundle_context
+                    bundle_path, context=bundle_context
                 )
                 if bundle_path is not None
                 else None
@@ -308,6 +309,7 @@ def train(config: TrainConfig) -> None:
         runtime,
         global_minibatch_size=training_protocol.training.minibatch_size,
     )
+    dist_info = None if config.validate_only else init_resolved_runtime(resolved)
     policy = _load_model(config.policy_config, FreshMLPPolicyConfig)
     evaluation_protocol = _load_model(
         config.post_training_evaluation_protocol, EvaluationProtocol
@@ -334,6 +336,7 @@ def train(config: TrainConfig) -> None:
         tracking=tracking,
         output_dir=config.output_dir,
         resume_checkpoint=config.checkpoint,
+        dist_info=dist_info,
     )
 
     # The bundle owns neural construction and normalization for evaluation.
@@ -346,6 +349,7 @@ def train(config: TrainConfig) -> None:
         evaluation_protocol=evaluation_protocol,
         horizon=config.horizon,
         base_seed=config.base_seed,
+        dist_info=dist_info,
         policy_bundle=Path(config.output_dir) / POLICY_BUNDLE_NAME,
         output_dir=Path(config.output_dir) / "post_training_evaluation",
     )
@@ -377,10 +381,9 @@ def parse_args() -> TrainConfig:
 
 
 def _make_policy_bundle_exporter(
-    env: object,
     bundle_path: Path,
     *,
-    context: PolicyBundleContext | None = None,
+    context: PolicyBundleContext,
 ):
     """Create a checkpoint callback that exports rank-local native MLP bundles."""
 
@@ -390,15 +393,11 @@ def _make_policy_bundle_exporter(
         _update_checkpoint_path: Path,
         update: int,
     ) -> None:
-        if context is None:
-            save_policy_bundle(state, bundle_path, env=env)
-            save_policy_bundle(state, _policy_bundle_update_path(bundle_path, update), env=env)
-        else:
-            from policy.bundle import policy_bundle_from_checkpoint
+        from policy.bundle import policy_bundle_from_checkpoint
 
-            bundle = policy_bundle_from_checkpoint(state, context=context)
-            save_policy_bundle(bundle, bundle_path)
-            save_policy_bundle(bundle, _policy_bundle_update_path(bundle_path, update))
+        bundle = policy_bundle_from_checkpoint(state, context=context)
+        save_policy_bundle(bundle, bundle_path)
+        save_policy_bundle(bundle, _policy_bundle_update_path(bundle_path, update))
 
     return export_bundle
 

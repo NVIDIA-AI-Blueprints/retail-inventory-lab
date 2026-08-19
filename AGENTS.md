@@ -36,6 +36,10 @@ assistant, examples, or environment adapters.
   or large result files unless the task explicitly asks for that.
 - Update documentation when a public command, config shape, example workflow,
   assistant workflow, or library API changes.
+- Inventory Lab scenario bundles own simulator truth. Standalone callers pass
+  runtime, policy, protocol, tracking, and output inputs separately; managed
+  composition belongs to assistant-owned RunSpecs. Do not restore the removed
+  composite experiment configuration path.
 
 ## Shared Commands
 

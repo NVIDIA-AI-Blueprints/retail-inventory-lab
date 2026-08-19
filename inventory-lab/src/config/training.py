@@ -9,7 +9,7 @@ Training config must not redefine transition or reward semantics
 from __future__ import annotations
 
 import math
-from typing import Any, Literal
+from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, field_validator, model_validator
 
@@ -133,22 +133,6 @@ class PPOTrainingParams(BaseModel):
         return v
 
 
-class TrainingParams(PPOTrainingParams):
-    """Legacy PPO parameters, including policy-owned neural settings."""
-
-    normalize_observations: bool | None = None
-    observation_clip: float | None = None
-    log_std_min: float | None = None
-    log_std_max: float | None = None
-
-    @field_validator("observation_clip")
-    @classmethod
-    def observation_clip_positive(cls, v: float | None) -> float | None:
-        if v is not None and v <= 0:
-            raise ValueError(f"observation_clip must be positive when set, got {v}")
-        return v
-
-
 class ActionConfig(BaseModel):
     """Action decoding settings for the RL policy."""
 
@@ -164,42 +148,6 @@ class ActionConfig(BaseModel):
         if not math.isfinite(v) or v <= 0:
             raise ValueError(f"scale must be finite and positive, got {v}")
         return v
-
-
-class RuntimeConfig(BaseModel):
-    """Training runtime and logging settings.
-
-    Device placement is owned by the experiment compute config
-    (``configs/runtime/compute.yaml``) and flows through ``simulator.device``;
-    the training runtime does not carry its own device knob.
-    """
-
-    model_config = ConfigDict(extra="forbid")
-
-    mixed_precision: bool = False
-    checkpoint_every_updates: int | None = None
-    log_every_updates: int | None = None
-    eval_every_updates: int | None = None
-    eval_episodes: int | None = None
-    early_stop_patience: int | None = None
-
-
-class TrainingConfig(BaseModel):
-    """Full RL training configuration.
-
-    Training config may not redefine environment transition or reward semantics.
-    """
-
-    model_config = ConfigDict(extra="forbid")
-
-    name: str
-    algorithm: Literal["ppo"]
-    policy: PolicyArchConfig
-    optimizer: OptimizerConfig
-    training: TrainingParams
-    action: ActionConfig = ActionConfig()
-    runtime: RuntimeConfig | None = None
-    notes: Any | None = None
 
 
 class TrainingProtocol(BaseModel):
@@ -234,8 +182,5 @@ __all__ = [
     "OptimizerConfig",
     "PPOTrainingParams",
     "PolicyArchConfig",
-    "RuntimeConfig",
-    "TrainingConfig",
-    "TrainingParams",
     "TrainingProtocol",
 ]

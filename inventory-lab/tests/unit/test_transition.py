@@ -29,8 +29,8 @@ import pytest
 import torch
 import yaml
 
-from inventory_lab.config.demand import DemandConfig
-from inventory_lab.config.lead_time import LeadTimeConfig
+from inventory_lab.config.demand import ActualDemandConfig
+from inventory_lab.config.lead_time import ActualLeadTimeConfig
 from inventory_lab.graph.compiler import compile_graph
 from inventory_lab.sim import transition as transition_module
 from inventory_lab.sim.costs import CostParameters
@@ -41,8 +41,8 @@ from inventory_lab.sim.policy_inputs import PolicyInputs
 from inventory_lab.sim.state import SimState
 from inventory_lab.sim.transition import step
 
-BASELINE_CSV_DIR = Path(__file__).resolve().parents[2] / "configs" / "networks" / "baseline_structure"
-CONFIGS_DIR = Path(__file__).resolve().parents[2] / "configs"
+BASELINE_CSV_DIR = Path(__file__).resolve().parents[2] / "src" / "scenarios" / "baseline" / "graph"
+CONFIGS_DIR = Path(__file__).resolve().parents[2] / "tests" / "fixtures" / "configs"
 
 pytestmark = pytest.mark.filterwarnings("ignore:transition\\.step\\(\\) called without a CostModule.*:RuntimeWarning")
 
@@ -73,7 +73,7 @@ def lead_time_module(graph):
     path = CONFIGS_DIR / "lead_times" / "fixed.yaml"
     with open(path) as f:
         raw = yaml.safe_load(f)
-    config = LeadTimeConfig.model_validate(raw)
+    config = ActualLeadTimeConfig.model_validate(raw)
     device = graph.node_types.device
     return LeadTimeModule(config, graph, device=str(device))
 
@@ -81,14 +81,11 @@ def lead_time_module(graph):
 @pytest.fixture(scope="module")
 def zero_demand_sampler(graph):
     """DemandSampler that returns exactly zero demand (mean=0.1, std=0 → round(0.1)=0)."""
-    config = DemandConfig.model_validate(
+    config = ActualDemandConfig.model_validate(
         {
-            "name": "zero_demand_test",
             "family": "normal",
-            "on_device_sampling": True,
             "nonnegative_projection": "clamp_zero",
             "integer_projection": "round",
-            "seed_strategy": "per_env_stream",
             "target_nodes": {
                 "retailer_0": {"mean": 0.1, "std": 0.0},
                 "retailer_1": {"mean": 0.1, "std": 0.0},
@@ -105,7 +102,7 @@ def real_demand_sampler(graph):
     path = CONFIGS_DIR / "demand" / "normal_iid.yaml"
     with open(path) as f:
         raw = yaml.safe_load(f)
-    config = DemandConfig.model_validate(raw)
+    config = ActualDemandConfig.model_validate(raw)
     device = graph.node_types.device
     return DemandSampler(config, graph, device=str(device))
 
@@ -907,16 +904,13 @@ class TestGPUTransition:
         """All returned state tensors are on CUDA after step()."""
         graph = compile_graph(BASELINE_CSV_DIR, device=gpu_device)
         with open(CONFIGS_DIR / "lead_times" / "fixed.yaml") as f:
-            lt_cfg = LeadTimeConfig.model_validate(yaml.safe_load(f))
+            lt_cfg = ActualLeadTimeConfig.model_validate(yaml.safe_load(f))
         lt_mod = LeadTimeModule(lt_cfg, graph, device=gpu_device)
-        demand_cfg = DemandConfig.model_validate(
+        demand_cfg = ActualDemandConfig.model_validate(
             {
-                "name": "gpu_device_test",
                 "family": "normal",
-                "on_device_sampling": True,
                 "nonnegative_projection": "clamp_zero",
                 "integer_projection": "round",
-                "seed_strategy": "per_env_stream",
                 "target_nodes": {
                     "retailer_0": {"mean": 5.0, "std": 1.0},
                     "retailer_1": {"mean": 3.0, "std": 1.0},
@@ -955,16 +949,13 @@ class TestGPUTransition:
         for dev in ("cpu", gpu_device):
             graph = compile_graph(BASELINE_CSV_DIR, device=dev)
             with open(CONFIGS_DIR / "lead_times" / "fixed.yaml") as f:
-                lt_cfg = LeadTimeConfig.model_validate(yaml.safe_load(f))
+                lt_cfg = ActualLeadTimeConfig.model_validate(yaml.safe_load(f))
             lt_mod = LeadTimeModule(lt_cfg, graph, device=dev)
-            demand_cfg = DemandConfig.model_validate(
+            demand_cfg = ActualDemandConfig.model_validate(
                 {
-                    "name": "parity_test",
                     "family": "normal",
-                    "on_device_sampling": True,
                     "nonnegative_projection": "clamp_zero",
                     "integer_projection": "round",
-                    "seed_strategy": "per_env_stream",
                     "target_nodes": {
                         "retailer_0": {"mean": 0.1, "std": 0.0},
                         "retailer_1": {"mean": 0.1, "std": 0.0},

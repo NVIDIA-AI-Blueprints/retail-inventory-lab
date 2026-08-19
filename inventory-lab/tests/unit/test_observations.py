@@ -18,9 +18,9 @@ import pytest
 import torch
 import yaml
 
-from inventory_lab.config.cost import CostConfig
-from inventory_lab.config.demand import DemandConfig
-from inventory_lab.config.lead_time import LeadTimeConfig
+from inventory_lab.config.cost import ObjectiveConfig
+from inventory_lab.config.demand import ActualDemandConfig
+from inventory_lab.config.lead_time import ActualLeadTimeConfig
 from inventory_lab.envs.observations import (
     POLICY_INPUT_FEATURE_ORDER,
     ObservationConfig,
@@ -37,9 +37,9 @@ from inventory_lab.sim.state import INFINITE_SUPPLIER_INVENTORY, SimState
 from inventory_lab.sim.transition import step as sim_step
 
 BASELINE_CSV_DIR = (
-    Path(__file__).resolve().parents[2] / "configs" / "networks" / "baseline_structure"
+    Path(__file__).resolve().parents[2] / "src" / "scenarios" / "baseline" / "graph"
 )
-CONFIGS_DIR = Path(__file__).resolve().parents[2] / "configs"
+CONFIGS_DIR = Path(__file__).resolve().parents[2] / "tests" / "fixtures" / "configs"
 
 B = 8
 L_MAX = 5
@@ -343,8 +343,7 @@ class TestFeatureContent:
 # ---------------------------------------------------------------------------
 
 
-TS1_CSV_DIR = Path(__file__).resolve().parents[2] / "configs" / "networks" / "test_structure_1"
-TS2_CSV_DIR = Path(__file__).resolve().parents[2] / "configs" / "networks" / "test_structure_2"
+TS1_CSV_DIR = Path(__file__).resolve().parents[2] / "src" / "scenarios" / "ts1" / "graph"
 
 
 class TestActionMaskTS1:
@@ -391,7 +390,6 @@ class TestActionMaskTS1:
     [
         (BASELINE_CSV_DIR, 392),
         (TS1_CSV_DIR, 6156),
-        (TS2_CSV_DIR, 314851),
     ],
 )
 def test_policy_input_observation_dimensions_for_maintained_graphs(
@@ -524,17 +522,17 @@ class TestIntegration:
 
         lt_path = CONFIGS_DIR / "lead_times" / "fixed.yaml"
         with open(lt_path) as f:
-            lt_config = LeadTimeConfig.model_validate(yaml.safe_load(f))
+            lt_config = ActualLeadTimeConfig.model_validate(yaml.safe_load(f))
         lt_mod = LeadTimeModule(lt_config, graph, device=dev)
 
         dm_path = CONFIGS_DIR / "demand" / "normal_iid.yaml"
         with open(dm_path) as f:
-            dm_config = DemandConfig.model_validate(yaml.safe_load(f))
+            dm_config = ActualDemandConfig.model_validate(yaml.safe_load(f))
         dm_sampler = DemandSampler(dm_config, graph, device=dev)
 
         cost_path = CONFIGS_DIR / "costs" / "baseline_costs.yaml"
         with open(cost_path) as f:
-            cost_config = CostConfig.model_validate(yaml.safe_load(f))
+            cost_config = ObjectiveConfig.model_validate(yaml.safe_load(f))
         cost_mod = CostModule(cost_config, graph, device=dev)
         state.policy_inputs = _constant_policy_inputs(state, graph, 0.0)
 

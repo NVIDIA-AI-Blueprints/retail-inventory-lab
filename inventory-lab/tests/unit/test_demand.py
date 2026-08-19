@@ -15,7 +15,7 @@ from __future__ import annotations
 import pytest
 import torch
 
-from inventory_lab.config.demand import DemandConfig
+from inventory_lab.config.demand import ActualDemandConfig
 from inventory_lab.graph.compiler import compile_graph
 from inventory_lab.sim.demand import DemandSampler
 
@@ -36,7 +36,7 @@ def demand_config(configs_dir):
     path = configs_dir / "demand" / "normal_iid.yaml"
     with open(path) as f:
         raw = yaml.safe_load(f)
-    return DemandConfig.model_validate(raw)
+    return ActualDemandConfig.model_validate(raw)
 
 
 @pytest.fixture
@@ -204,15 +204,12 @@ class TestStatistics:
 
     def test_per_sku_means_can_differ(self, baseline_graph, device):
         """Distinct per-SKU means produce distinct sampled averages."""
-        from inventory_lab.config.demand import DemandConfig
+        from inventory_lab.config.demand import ActualDemandConfig
 
-        cfg = DemandConfig(
-            name="per_sku_diff",
+        cfg = ActualDemandConfig(
             family="normal",
-            on_device_sampling=True,
             nonnegative_projection="clamp_zero",
             integer_projection="round",
-            seed_strategy="per_env_stream",
             target_nodes={
                 "retailer_0": {
                     "per_sku": {
@@ -243,16 +240,13 @@ class TestStatistics:
 
 class TestValidation:
     def test_unknown_node_raises(self, demand_config, baseline_graph, device):
-        """DemandConfig referencing a non-existent node name should raise ValueError."""
-        from inventory_lab.config.demand import DemandConfig, TargetNodeDemandParams
+        """ActualDemandConfig referencing a non-existent node name should raise ValueError."""
+        from inventory_lab.config.demand import ActualDemandConfig, TargetNodeDemandParams
 
-        bad_config = DemandConfig(
-            name="bad",
+        bad_config = ActualDemandConfig(
             family="normal",
-            on_device_sampling=True,
             nonnegative_projection="clamp_zero",
             integer_projection="round",
-            seed_strategy="per_env_stream",
             target_nodes={
                 "nonexistent_node": TargetNodeDemandParams(mean=10.0, std=2.0),
             },
@@ -261,16 +255,13 @@ class TestValidation:
             DemandSampler(bad_config, baseline_graph, device=device)
 
     def test_unknown_sku_raises(self, baseline_graph, device):
-        """DemandConfig with unknown sku_id should raise ValueError."""
-        from inventory_lab.config.demand import DemandConfig
+        """ActualDemandConfig with unknown sku_id should raise ValueError."""
+        from inventory_lab.config.demand import ActualDemandConfig
 
-        bad_config = DemandConfig(
-            name="bad_sku",
+        bad_config = ActualDemandConfig(
             family="normal",
-            on_device_sampling=True,
             nonnegative_projection="clamp_zero",
             integer_projection="round",
-            seed_strategy="per_env_stream",
             target_nodes={
                 "retailer_0": {
                     "per_sku": {

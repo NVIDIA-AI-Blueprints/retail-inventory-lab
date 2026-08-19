@@ -30,7 +30,7 @@ from inventory_lab.graph import (
 # ---------------------------------------------------------------------------
 
 BASELINE_CSV_DIR = (
-    Path(__file__).resolve().parents[2] / "configs" / "networks" / "baseline_structure"
+    Path(__file__).resolve().parents[2] / "src" / "scenarios" / "baseline" / "graph"
 )
 
 

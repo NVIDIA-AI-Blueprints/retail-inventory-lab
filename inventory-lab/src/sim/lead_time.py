@@ -1,6 +1,6 @@
 """Lead-time module.
 
-Device-side module that resolves lead-time parameters from ``lead_times/*.yaml``
+Device-side module that resolves scenario-owned lead-time parameters
 and optionally samples stochastic lead times per period.
 
 Implements equation (L) from docs/math_appendix.md A.4:
@@ -25,7 +25,7 @@ from __future__ import annotations
 import torch
 from torch import Tensor
 
-from inventory_lab.config.lead_time import LeadTimeConfig
+from inventory_lab.config.lead_time import ActualLeadTimeConfig
 from inventory_lab.graph.types import (
     LANE_TYPE_MAP,
     CompiledGraph,
@@ -41,7 +41,7 @@ def _project(values: Tensor, projection: str) -> Tensor:
     return values.round()
 
 
-def _compute_lmax(config: LeadTimeConfig) -> int:
+def _compute_lmax(config: ActualLeadTimeConfig) -> int:
     """Resolve pipeline depth from explicit support or the legacy rule.
 
     An explicit upper clamp is authoritative. Otherwise, ``L_max`` is the
@@ -89,7 +89,7 @@ class LeadTimeModule:
     Parameters
     ----------
     config:
-        Validated LeadTimeConfig loaded from lead_times/*.yaml.
+        Validated scenario-owned actual lead-time configuration.
     graph:
         Compiled graph.  Provides ``lane_types`` (E,) and ``edge_id_to_idx``
         to resolve edge-group keys and edge-override IDs.
@@ -99,7 +99,7 @@ class LeadTimeModule:
 
     def __init__(
         self,
-        config: LeadTimeConfig,
+        config: ActualLeadTimeConfig,
         graph: CompiledGraph,
         device: torch.device | str,
     ) -> None:

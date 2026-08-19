@@ -25,6 +25,7 @@ from inventory_lab.config import (  # noqa: E402
     load_scenario_components,
     resolve_launcher_runtime,
 )
+from inventory_lab.distributed import init_resolved_runtime  # noqa: E402
 from inventory_lab.evaluation import run_scenario_evaluation, save_results  # noqa: E402
 from inventory_lab.policies import build_policy  # noqa: E402
 
@@ -125,12 +126,13 @@ def _output_path(workspace: Path, relative_path: str, run_id: str) -> Path:
     return resolved
 
 
-def _execute(service: Any, experiment_id: str, run_id: str) -> dict[str, Any]:
+def _execute(service: Any, experiment_id: str, run_id: str) -> dict[str, Any] | None:
     # Loading verifies the snapshot and every digest-bound input before simulator allocation.
     run_spec = service.load_run_spec(experiment_id, run_id=run_id)
     if run_spec.mode != "evaluate" or not isinstance(run_spec.policy, DynamicSSPolicyConfig):
         raise ValueError("this treatment worker supports dynamic-policy evaluation claims only")
     resolved_runtime = resolve_launcher_runtime(run_spec.runtime)
+    dist_info = init_resolved_runtime(resolved_runtime)
     workspace = _workspace_path(service, experiment_id)
     output_root = _output_path(workspace, run_spec.artifacts.run_output_dir, run_id)
     components = load_scenario_components(
@@ -160,9 +162,12 @@ def _execute(service: Any, experiment_id: str, run_id: str) -> dict[str, Any]:
         resolved_runtime=resolved_runtime,
         evaluation_protocol=run_spec.evaluation_protocol,
         horizon=run_spec.horizon,
+        dist_info=dist_info,
         policy_input_provider=treatment["policy_input_provider"],
         action_metric_mask=treatment["action_metric_mask"],
     )
+    if dist_info.rank != 0:
+        return None
     run_dir = save_results(result, output_dir=output_root)
     if run_dir is None:
         raise RuntimeError("Inventory Lab did not persist evaluation outputs")
@@ -224,7 +229,8 @@ def main(argv: Sequence[str] | None = None) -> int:
     except Exception as exc:
         print(f"error: {exc}", file=sys.stderr)
         return 1
-    print(json.dumps(payload, separators=(",", ":"), sort_keys=True))
+    if payload is not None:
+        print(json.dumps(payload, separators=(",", ":"), sort_keys=True))
     return 0
 
 

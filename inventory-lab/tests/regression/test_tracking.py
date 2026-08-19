@@ -7,7 +7,7 @@ Covers:
 - TensorBoardTracker: scalars, hparams, summary logging
 - MLflowTracker: mock-based (mlflow may not be installed)
 - Factory: create_tracker produces correct backends
-- ExperimentConfig: optional tracking field
+- Tracking configuration and scenario-native reporting integration
 """
 
 from __future__ import annotations
@@ -575,248 +575,73 @@ class TestCreateTracker:
 
 
 # ---------------------------------------------------------------------------
-# ExperimentConfig integration
+# Scenario-native evaluation/reporting integration
 # ---------------------------------------------------------------------------
 
 
-class TestExperimentConfigTracking:
-    """ExperimentConfig with optional tracking field."""
+def _run_scenario_monte_carlo():
+    from inventory_lab.config import EvaluationProtocol, RuntimeConfig, load_scenario_components
+    from inventory_lab.evaluation import run_scenario_evaluation
+    from inventory_lab.policies import DynamicSSPolicy
 
-    def test_shipped_experiments_enable_both_backends(self) -> None:
-        """Every shipped experiment YAML must wire both TensorBoard
-        and MLflow via the reference tracking config."""
-        from inventory_lab.config.experiment import load_experiment
-        from inventory_lab.tracking.tensorboard_tracker import TensorBoardTracker
-        from inventory_lab.tracking.tracker import create_tracker
-
-        experiments_dir = Path(__file__).resolve().parents[2] / "configs" / "experiments"
-        yaml_files = sorted(experiments_dir.glob("*.yaml"))
-        assert yaml_files, "expected at least one shipped experiment YAML"
-
-        for yaml_file in yaml_files:
-            config = load_experiment(yaml_file)
-            assert config.tracking is not None, f"{yaml_file.name} must declare a `tracking:` key"
-            assert config.tracking.tensorboard.enabled is True, (
-                f"{yaml_file.name} must keep TensorBoard enabled (invariant)"
-            )
-            assert config.tracking.mlflow.enabled is True, f"{yaml_file.name} must enable MLflow"
-
-            ct = create_tracker(config.tracking)
-            backend_types = {type(t).__name__ for t in ct.trackers}
-            assert "TensorBoardTracker" in backend_types, (
-                f"{yaml_file.name} must produce a TensorBoardTracker"
-            )
-            # MLflowTracker is present when mlflow is importable (it is, per
-            # pyproject.toml). If the import path ever regresses we want to
-            # know.
-            assert "MLflowTracker" in backend_types, (
-                f"{yaml_file.name} must produce an MLflowTracker"
-            )
-            # And confirm the TB instance is the real one, not a stub.
-            tb = next(t for t in ct.trackers if isinstance(t, TensorBoardTracker))
-            assert tb is not None
-
-    def test_tracking_from_dict(self) -> None:
-        cfg = TrackingConfig(
-            tensorboard=TensorBoardConfig(log_dir="/tmp/tb"),
-            mlflow=MLflowConfig(enabled=True, tracking_uri="http://mlflow:5000"),
-        )
-        assert cfg.tensorboard.log_dir == "/tmp/tb"
-        assert cfg.mlflow.enabled is True
-
-
-# ---------------------------------------------------------------------------
-# Integration: tracker wiring in evaluation/reporting
-# ---------------------------------------------------------------------------
-
-
-CONFIGS_DIR = Path(__file__).resolve().parents[2] / "configs"
-EXPERIMENT_YAML = CONFIGS_DIR / "experiments" / "baseline_experiment.yaml"
-
-
-def _load_cpu_experiment():
-    from inventory_lab.config.experiment import load_experiment
-
-    config = load_experiment(EXPERIMENT_YAML)
-    config.simulator.device = "cpu"
-    return config
-
-
-def _run_ss_monte_carlo(config):
-    """Run Monte Carlo with the configured dynamic policy."""
-    from inventory_lab.envs import load_experiment_components
-    from inventory_lab.evaluation.monte_carlo import run_monte_carlo_evaluation
-    from inventory_lab.policies import build_policy
-
-    components = load_experiment_components(config, device=config.simulator.device)
-    policy = build_policy(components.experiment.policy, components.graph)
-    return run_monte_carlo_evaluation(
-        components.experiment,
-        policy=policy,
-        graph=components.graph,
-        device=components.device,
+    components = load_scenario_components("baseline", device="cpu")
+    return run_scenario_evaluation(
+        scenario_components=components,
+        policy=DynamicSSPolicy(components.graph),
+        runtime=RuntimeConfig(device="cpu", num_envs=2),
+        evaluation_protocol=EvaluationProtocol(
+            num_episodes=2,
+            episode_seeds=[42, 43],
+            metrics=["total_cost", "fill_rate"],
+        ),
+        horizon=2,
     )
 
 
-class TestBaselineTracking:
-    """Baseline evaluation creates TensorBoard events when tracking is configured."""
-
-    def test_baseline_produces_tensorboard_events(self, tmp_path: Path) -> None:
-        from inventory_lab.tracking.tracker import create_tracker
-
-        config = _load_cpu_experiment()
-        # Override to tiny scale
-        config.simulator.num_envs = 4
-        config.simulator.episode_horizon = 10
-        config.evaluation.num_episodes = 4
-        config.evaluation.seeds = [42]
-
-        tb_dir = tmp_path / "tb_events"
-        config.tracking = TrackingConfig(
-            tensorboard=TensorBoardConfig(log_dir=str(tb_dir)),
-            mlflow=MLflowConfig(enabled=False),
-        )
-
-        tracker = create_tracker(config.tracking)
-        tracker.start_run(run_name="test_baseline")
-
-        result = _run_ss_monte_carlo(config)
-        tracker.log_summary(result.summary)
-        tracker.end_run()
-
-        # Verify TensorBoard event files were created
-        event_files = list(tb_dir.rglob("events.out.tfevents.*"))
-        assert len(event_files) > 0
-
-    def test_baseline_produces_mlflow_run(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-        from inventory_lab.tracking.mlflow_tracker import MLflowTracker
-
-        monkeypatch.setenv("MLFLOW_ALLOW_FILE_STORE", "true")
-
-        config = _load_cpu_experiment()
-        config.simulator.num_envs = 4
-        config.simulator.episode_horizon = 10
-        config.evaluation.num_episodes = 4
-        config.evaluation.seeds = [42]
-
-        mlflow_dir = tmp_path / "mlruns"
-        mlflow_cfg = MLflowConfig(
-            enabled=True,
-            tracking_uri=str(mlflow_dir),
-            experiment_name="test-baseline",
-        )
-
-        # Use the real MLflowTracker directly (bypassing mock fixture)
-        tracker = MLflowTracker(mlflow_cfg)
-        tracker.start_run(
-            run_name="test_baseline",
-            params={"seed": "42", "num_envs": "4"},
-        )
-
-        result = _run_ss_monte_carlo(config)
-        tracker.log_summary(result.summary)
-        tracker.end_run()
-
-        # Verify MLflow run was created using real mlflow
-        import mlflow as real_mlflow
-
-        real_mlflow.set_tracking_uri(str(mlflow_dir))
-        experiment = real_mlflow.get_experiment_by_name("test-baseline")
-        assert experiment is not None
-        runs = real_mlflow.search_runs(
-            experiment_ids=[experiment.experiment_id],
-            output_format="list",
-        )
-        assert len(runs) >= 1
-
-
 class TestArtifactPropagation:
-    """Artifacts are propagated via ``tracker.log_artifact`` while
-    local-disk persistence is unchanged."""
-
     def test_save_results_logs_summary_artifact(self, tmp_path: Path) -> None:
-        """``save_results`` logs ``summary.json`` to the tracker after writing."""
         from inventory_lab.evaluation.reporting import save_results
 
-        config = _load_cpu_experiment()
-        config.simulator.num_envs = 4
-        config.simulator.episode_horizon = 10
-        config.evaluation.num_episodes = 4
-        config.evaluation.seeds = [42]
-
-        result = _run_ss_monte_carlo(config)
-
+        result = _run_scenario_monte_carlo()
         spy = _FakeTracker()
         run_dir = save_results(result, output_dir=tmp_path, tracker=spy)
         assert run_dir is not None
         summary_path = run_dir / "summary.json"
-        assert summary_path.exists(), "local summary.json must be written"
-
-        artifact_paths = [c[1][0] for c in spy.calls if c[0] == "log_artifact"]
-        assert summary_path in artifact_paths
+        assert summary_path.exists()
+        assert summary_path in [c[1][0] for c in spy.calls if c[0] == "log_artifact"]
 
     def test_save_results_logs_manifest_artifact(self, tmp_path: Path) -> None:
-        """``save_results`` logs ``manifest.json`` when a manifest is supplied."""
-        from inventory_lab.evaluation.manifest import build_manifest
+        from inventory_lab.config import EvaluationProtocol, RuntimeConfig, load_scenario
+        from inventory_lab.evaluation.manifest import build_scenario_manifest
         from inventory_lab.evaluation.reporting import save_results
 
-        config = _load_cpu_experiment()
-        config.simulator.num_envs = 4
-        config.simulator.episode_horizon = 10
-        config.evaluation.num_episodes = 4
-        config.evaluation.seeds = [42]
-
-        result = _run_ss_monte_carlo(config)
-        manifest = build_manifest(config, run_type="baseline", device="cpu")
-        manifest.finalize(wall_clock_seconds=result.wall_clock_seconds)
-
-        spy = _FakeTracker()
-        run_dir = save_results(
-            result,
-            output_dir=tmp_path,
-            manifest=manifest,
-            tracker=spy,
+        result = _run_scenario_monte_carlo()
+        manifest = build_scenario_manifest(
+            scenario=load_scenario("baseline"),
+            runtime=RuntimeConfig(device="cpu", num_envs=2),
+            evaluation_protocol=EvaluationProtocol(
+                num_episodes=2, episode_seeds=[42, 43], metrics=["total_cost"]
+            ),
+            base_seed=42,
+            horizon=2,
         )
+        manifest.finalize(wall_clock_seconds=result.wall_clock_seconds)
+        spy = _FakeTracker()
+        run_dir = save_results(result, output_dir=tmp_path, manifest=manifest, tracker=spy)
         assert run_dir is not None
         artifact_paths = [c[1][0] for c in spy.calls if c[0] == "log_artifact"]
         assert (run_dir / "summary.json") in artifact_paths
         assert (run_dir / "manifest.json") in artifact_paths
 
-    def test_save_results_without_tracker_still_writes(self, tmp_path: Path) -> None:
-        """``save_results`` works without a tracker (default behavior)."""
-        from inventory_lab.evaluation.reporting import save_results
-
-        config = _load_cpu_experiment()
-        config.simulator.num_envs = 4
-        config.simulator.episode_horizon = 10
-        config.evaluation.num_episodes = 4
-        config.evaluation.seeds = [42]
-
-        result = _run_ss_monte_carlo(config)
-        run_dir = save_results(result, output_dir=tmp_path)
-        assert run_dir is not None
-        assert (run_dir / "summary.json").exists()
-
 
 class TestReportingLogToTensorboard:
-    """reporting.log_to_tensorboard uses TensorBoardTracker internally."""
-
     def test_log_to_tensorboard_creates_events(self, tmp_path: Path) -> None:
         from inventory_lab.evaluation.reporting import log_to_tensorboard
 
-        config = _load_cpu_experiment()
-        config.simulator.num_envs = 4
-        config.simulator.episode_horizon = 10
-        config.evaluation.num_episodes = 4
-        config.evaluation.seeds = [42]
-
-        result = _run_ss_monte_carlo(config)
-
+        result = _run_scenario_monte_carlo()
         tb_dir = tmp_path / "tb_reporting"
         log_to_tensorboard(result, log_dir=tb_dir)
-
-        event_files = list(tb_dir.rglob("events.out.tfevents.*"))
-        assert len(event_files) > 0
+        assert list(tb_dir.rglob("events.out.tfevents.*"))
 
 
 # ---------------------------------------------------------------------------

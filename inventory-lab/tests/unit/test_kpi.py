@@ -16,14 +16,14 @@ import pytest
 import torch
 import yaml
 
-from inventory_lab.config.cost import CostConfig
+from inventory_lab.config.cost import ObjectiveConfig
 from inventory_lab.graph.compiler import compile_graph
 from inventory_lab.sim.costs import CostModule
 from inventory_lab.sim.kpi import compute_episode_kpis
 from inventory_lab.sim.state import SimState
 
-BASELINE_CSV_DIR = Path(__file__).resolve().parents[2] / "configs" / "networks" / "baseline_structure"
-CONFIGS_DIR = Path(__file__).resolve().parents[2] / "configs"
+BASELINE_CSV_DIR = Path(__file__).resolve().parents[2] / "src" / "scenarios" / "baseline" / "graph"
+CONFIGS_DIR = Path(__file__).resolve().parents[2] / "tests" / "fixtures" / "configs"
 
 # Expected KPI keys.
 EXPECTED_KEYS = {
@@ -93,7 +93,7 @@ def cost_config():
     path = CONFIGS_DIR / "costs" / "baseline_costs.yaml"
     with open(path) as f:
         raw = yaml.safe_load(f)
-    return CostConfig.model_validate(raw)
+    return ObjectiveConfig.model_validate(raw)
 
 
 @pytest.fixture(scope="module")
@@ -522,26 +522,23 @@ class TestEndToEndKpis:
 
         import yaml
 
-        from inventory_lab.config.demand import DemandConfig
-        from inventory_lab.config.lead_time import LeadTimeConfig
+        from inventory_lab.config.demand import ActualDemandConfig
+        from inventory_lab.config.lead_time import ActualLeadTimeConfig
         from inventory_lab.sim.demand import DemandSampler
         from inventory_lab.sim.lead_time import LeadTimeModule
         from inventory_lab.sim.transition import step
 
-        configs_dir = Path(__file__).resolve().parents[2] / "configs"
+        configs_dir = Path(__file__).resolve().parents[2] / "tests" / "fixtures" / "configs"
         device = str(_dev(graph))
         with open(configs_dir / "lead_times" / "fixed.yaml") as f:
-            lt_cfg = LeadTimeConfig.model_validate(yaml.safe_load(f))
+            lt_cfg = ActualLeadTimeConfig.model_validate(yaml.safe_load(f))
         lt_module = LeadTimeModule(lt_cfg, graph, device=device)
 
-        demand_cfg = DemandConfig.model_validate(
+        demand_cfg = ActualDemandConfig.model_validate(
             {
-                "name": "kpi_test_demand",
                 "family": "normal",
-                "on_device_sampling": True,
                 "nonnegative_projection": "clamp_zero",
                 "integer_projection": "round",
-                "seed_strategy": "per_env_stream",
                 "target_nodes": {
                     "retailer_0": {"mean": 5.0, "std": 0.0},
                     "retailer_1": {"mean": 3.0, "std": 0.0},
@@ -602,26 +599,23 @@ class TestEndToEndKpis:
 
         import yaml
 
-        from inventory_lab.config.demand import DemandConfig
-        from inventory_lab.config.lead_time import LeadTimeConfig
+        from inventory_lab.config.demand import ActualDemandConfig
+        from inventory_lab.config.lead_time import ActualLeadTimeConfig
         from inventory_lab.sim.demand import DemandSampler
         from inventory_lab.sim.lead_time import LeadTimeModule
         from inventory_lab.sim.transition import step
 
-        configs_dir = Path(__file__).resolve().parents[2] / "configs"
+        configs_dir = Path(__file__).resolve().parents[2] / "tests" / "fixtures" / "configs"
         device = str(_dev(graph))
         with open(configs_dir / "lead_times" / "fixed.yaml") as f:
-            lt_cfg = LeadTimeConfig.model_validate(yaml.safe_load(f))
+            lt_cfg = ActualLeadTimeConfig.model_validate(yaml.safe_load(f))
         lt_module = LeadTimeModule(lt_cfg, graph, device=device)
 
-        demand_cfg = DemandConfig.model_validate(
+        demand_cfg = ActualDemandConfig.model_validate(
             {
-                "name": "kpi_accum_test",
                 "family": "normal",
-                "on_device_sampling": True,
                 "nonnegative_projection": "clamp_zero",
                 "integer_projection": "round",
-                "seed_strategy": "per_env_stream",
                 "target_nodes": {
                     "retailer_0": {"mean": 2.0, "std": 0.0},
                     "retailer_1": {"mean": 2.0, "std": 0.0},

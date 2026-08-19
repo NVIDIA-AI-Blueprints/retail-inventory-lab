@@ -7,7 +7,7 @@ See the repository-level `../README.md` for full documentation.
 
 ## Dynamic policy inputs
 
-Maintained heuristic experiments select the strict policy config:
+Maintained heuristic callers select the strict policy config:
 
 ```yaml
 kind: dynamic_ss_policy
@@ -25,7 +25,7 @@ standard deviation, holding, lost-sales penalty, fixed order, variable order,
 and shipping. Shared costs are expanded across batch rows only for observation
 construction.
 
-`run_monte_carlo_evaluation(..., policy_input_provider=provider)` accepts one
+`run_scenario_evaluation(..., policy_input_provider=provider)` accepts one
 trusted-local provider implementing `resolve(state) -> PolicyInputs`. With
 `None`, configured Normal moments and configured costs are used. Providers may
 inspect current state but may not mutate it, sample actuals, or access simulator
@@ -46,7 +46,7 @@ repository-local version-2 worker:
 agent/src/skills/experiment-workflow/scripts/run_treatment.py
 ```
 
-A reviewed `FILE:CALLABLE` driver receives resolved `ExperimentComponents` and
+A reviewed `FILE:CALLABLE` driver receives resolved scenario components and
 strict JSON parameters, then returns exactly `policy_input_provider`,
 `action_metric_mask`, and `metadata`. The worker constructs the configured
 policy itself and records the canonical driver reference, exact parameters,

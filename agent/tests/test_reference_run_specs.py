@@ -6,7 +6,6 @@ import json
 from importlib import resources
 
 from inventory_lab.config import FreshMLPPolicyConfig, load_scenario
-from inventory_lab.evaluation.monte_carlo import _build_episode_plan
 from inventory_lab_assistant.experiments import validate_run_spec
 
 
@@ -56,20 +55,21 @@ def test_reference_run_specs_match_selected_source_workflows() -> None:
     assert not hasattr(ts1, "training_protocol")
 
 
-def test_references_pin_legacy_seed_expansion_and_no_treatment() -> None:
-    expected = [
-        episode.rollout_seed
-        for episode in _build_episode_plan([0, 1, 2, 3, 4], 1_000)
-    ]
-    assert len(expected) == len(set(expected)) == 1_000
-
-    for reference in _references().values():
+def test_references_pin_explicit_episode_seeds_and_no_treatment() -> None:
+    references = _references()
+    protocols = []
+    for reference in references.values():
         protocol = (
             reference.post_training_evaluation_protocol
             if reference.mode == "train"
             else reference.evaluation_protocol
         )
+        protocols.append(protocol)
         assert reference.treatment.kind == "none"
         assert reference.base_seed == 42
         assert protocol.num_episodes == 1_000
-        assert protocol.episode_seeds == expected
+        assert len(protocol.episode_seeds) == len(set(protocol.episode_seeds)) == 1_000
+
+    assert protocols[0].episode_seeds == protocols[1].episode_seeds
+    assert protocols[0].episode_seeds[:3] == [398764591, 1478610112, 1537364731]
+    assert protocols[0].episode_seeds[-3:] == [1010941114, 1742722554, 2025950338]

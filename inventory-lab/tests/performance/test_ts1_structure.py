@@ -16,9 +16,9 @@ import pytest
 import torch
 import yaml
 
-from inventory_lab.config.cost import CostConfig
-from inventory_lab.config.demand import DemandConfig
-from inventory_lab.config.lead_time import LeadTimeConfig
+from inventory_lab.config.cost import ObjectiveConfig
+from inventory_lab.config.demand import ActualDemandConfig
+from inventory_lab.config.lead_time import ActualLeadTimeConfig
 from inventory_lab.config.policy import DynamicSSPolicyConfig
 from inventory_lab.graph.compiler import compile_graph
 from inventory_lab.graph.types import (
@@ -39,8 +39,8 @@ from inventory_lab.sim.rollout import RolloutResult, run_rollout
 # rollout, and GPU smoke classes; large-scale stress tests stay opt-in via
 # ``pytest -m performance`` or ``pytest -m slow``.
 
-TS1_NETWORK_DIR = Path(__file__).resolve().parents[2] / "configs" / "networks" / "test_structure_1"
-CONFIGS_DIR = Path(__file__).resolve().parents[2] / "configs"
+TS1_NETWORK_DIR = Path(__file__).resolve().parents[2] / "src" / "scenarios" / "ts1" / "graph"
+CONFIGS_DIR = Path(__file__).resolve().parents[2] / "tests" / "fixtures" / "configs"
 
 # ---------------------------------------------------------------------------
 # Helpers
@@ -73,7 +73,7 @@ def lead_time_module(graph):
     path = CONFIGS_DIR / "lead_times" / "fixed_ts1.yaml"
     with open(path) as f:
         raw = yaml.safe_load(f)
-    config = LeadTimeConfig.model_validate(raw)
+    config = ActualLeadTimeConfig.model_validate(raw)
     return LeadTimeModule(config, graph, device=str(_dev(graph)))
 
 
@@ -82,7 +82,7 @@ def demand_sampler(graph):
     path = CONFIGS_DIR / "demand" / "normal_iid_ts1.yaml"
     with open(path) as f:
         raw = yaml.safe_load(f)
-    config = DemandConfig.model_validate(raw)
+    config = ActualDemandConfig.model_validate(raw)
     return DemandSampler(config, graph, device=str(_dev(graph)))
 
 
@@ -91,7 +91,7 @@ def cost_module(graph):
     path = CONFIGS_DIR / "costs" / "ts1_costs.yaml"
     with open(path) as f:
         raw = yaml.safe_load(f)
-    config = CostConfig.model_validate(raw)
+    config = ObjectiveConfig.model_validate(raw)
     return CostModule(config, graph, device=str(_dev(graph)))
 
 
@@ -453,11 +453,11 @@ class TestTS1GpuSmoke:
         policy = DynamicSSPolicy(graph)
 
         lt_raw = yaml.safe_load((CONFIGS_DIR / "lead_times" / "fixed_ts1.yaml").open())
-        lt_mod = LeadTimeModule(LeadTimeConfig.model_validate(lt_raw), graph, device=gpu_device)
+        lt_mod = LeadTimeModule(ActualLeadTimeConfig.model_validate(lt_raw), graph, device=gpu_device)
         dm_raw = yaml.safe_load((CONFIGS_DIR / "demand" / "normal_iid_ts1.yaml").open())
-        dm_mod = DemandSampler(DemandConfig.model_validate(dm_raw), graph, device=gpu_device)
+        dm_mod = DemandSampler(ActualDemandConfig.model_validate(dm_raw), graph, device=gpu_device)
         c_raw = yaml.safe_load((CONFIGS_DIR / "costs" / "ts1_costs.yaml").open())
-        c_mod = CostModule(CostConfig.model_validate(c_raw), graph, device=gpu_device)
+        c_mod = CostModule(ObjectiveConfig.model_validate(c_raw), graph, device=gpu_device)
 
         result = run_rollout(
             num_envs=16,
@@ -488,21 +488,21 @@ class TestTS1LargeScale:
         )
         policy = DynamicSSPolicy(graph)
         lt_mod = LeadTimeModule(
-            LeadTimeConfig.model_validate(
+            ActualLeadTimeConfig.model_validate(
                 yaml.safe_load((CONFIGS_DIR / "lead_times" / "fixed_ts1.yaml").open())
             ),
             graph,
             device=gpu_device,
         )
         dm_mod = DemandSampler(
-            DemandConfig.model_validate(
+            ActualDemandConfig.model_validate(
                 yaml.safe_load((CONFIGS_DIR / "demand" / "normal_iid_ts1.yaml").open())
             ),
             graph,
             device=gpu_device,
         )
         c_mod = CostModule(
-            CostConfig.model_validate(
+            ObjectiveConfig.model_validate(
                 yaml.safe_load((CONFIGS_DIR / "costs" / "ts1_costs.yaml").open())
             ),
             graph,
