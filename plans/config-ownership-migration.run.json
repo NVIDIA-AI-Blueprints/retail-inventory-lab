@@ -330,7 +330,7 @@
       "write_surface_exceptions": []
     },
     {
-      "checkpoint_commit": null,
+      "checkpoint_commit": "27dc8939dcb773eb6fffc8a1f1bf914746e196b1",
       "heading": "Phase 4 - Execute immutable claims",
       "implementation": {
         "completion": "COMPLETE",
