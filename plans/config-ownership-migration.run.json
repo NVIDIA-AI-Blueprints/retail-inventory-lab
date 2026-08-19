@@ -33,12 +33,96 @@
     "validation_base": null
   },
   "final_review": {
-    "repair_commits": [],
-    "review_cycles": [],
-    "status": "pending",
-    "validated_commit": null,
-    "validation": [],
-    "verdict": null
+    "repair_commits": [
+      "0b0ecf98da69b3e0d7ee3a728ba8b0ae8c3dc734"
+    ],
+    "review_cycles": [
+      {
+        "cycle": 1,
+        "repair": "Completed frozen managed tracking under the claimed output route, included all local tracking outputs in receipt validation, and corrected stale worker-contract documentation.",
+        "verdict": "FINDINGS"
+      },
+      {
+        "cycle": 2,
+        "repair": null,
+        "verdict": "CLEAR"
+      }
+    ],
+    "status": "complete",
+    "validated_commit": "0b0ecf98da69b3e0d7ee3a728ba8b0ae8c3dc734",
+    "validation": [
+      {
+        "command": "uv run ruff check inventory-lab/src inventory-lab/tests inventory-lab/examples agent/src agent/tests agent/scripts",
+        "exit_code": 0,
+        "result": "All checks passed after final repair cycle 1."
+      },
+      {
+        "command": "uv run --directory inventory-lab python scripts/run_mypy.py",
+        "exit_code": 0,
+        "result": "57 package sources and 1 script source clean."
+      },
+      {
+        "command": "uv run --directory agent python -m mypy src",
+        "exit_code": 0,
+        "result": "54 source files clean."
+      },
+      {
+        "command": "uv run --directory inventory-lab python -m pytest -m \"not gpu and not multi_gpu and not slow and not live\" -q -p no:cacheprovider",
+        "exit_code": 0,
+        "result": "669 passed, 12 deselected, with 4 upstream TorchRL deprecation warnings."
+      },
+      {
+        "command": "uv run --directory agent python -m pytest -m \"not gpu and not multi_gpu\" -q -p no:cacheprovider",
+        "exit_code": 0,
+        "result": "299 passed."
+      },
+      {
+        "command": "uv run --directory inventory-lab --extra torchrl python -m pytest tests/smoke/test_standalone_cli.py -m \"not gpu and not multi_gpu\" -q -p no:cacheprovider",
+        "exit_code": 0,
+        "result": "5 passed."
+      },
+      {
+        "command": "uv run --directory inventory-lab python examples/ss/evaluate.py --scenario baseline --policy-config examples/configs/policies/dynamic_ss_cpu_smoke.yaml --device cpu --num-envs 2 --world-size 1 --horizon 2 --base-seed 42 --evaluation-protocol examples/configs/evaluation/cpu_smoke.yaml --output-dir /tmp/inventory-lab-ss-validate --validate-only",
+        "exit_code": 0,
+        "result": "Validated without output."
+      },
+      {
+        "command": "uv run --directory inventory-lab --extra torchrl python examples/mlp/train.py --scenario baseline --policy-config examples/configs/policies/mlp_cpu_smoke.yaml --device cpu --num-envs 2 --world-size 1 --horizon 2 --base-seed 42 --training-protocol examples/configs/training/cpu_smoke.yaml --post-training-evaluation-protocol examples/configs/evaluation/cpu_smoke.yaml --output-dir /tmp/inventory-lab-mlp-train-validate --validate-only",
+        "exit_code": 0,
+        "result": "Validated without output."
+      },
+      {
+        "command": "uv run --directory inventory-lab --extra torchrl python examples/mlp/train.py --help",
+        "exit_code": 0,
+        "result": "Displayed the standalone training CLI."
+      },
+      {
+        "command": "uv run --directory inventory-lab --extra torchrl python examples/mlp/evaluate.py --help",
+        "exit_code": 0,
+        "result": "Displayed the standalone evaluation CLI."
+      },
+      {
+        "command": "uv lock --check",
+        "exit_code": 0,
+        "result": "Resolved 240 packages successfully."
+      },
+      {
+        "command": "! rg -n \"ExperimentConfig|load_experiment|ExperimentComponents|load_experiment_components|configs[/]experiments|--experiment[ =]\" AGENTS.md inventory-lab/AGENTS.md agent/AGENTS.md inventory-lab/src inventory-lab/examples agent/src README.md docs",
+        "exit_code": 0,
+        "result": "No obsolete APIs, paths, or CLI arguments found."
+      },
+      {
+        "command": ".venv/bin/python /Users/jcoupe/.agents/skills/implement-plan/scripts/lint_plan.py plans/config-ownership-migration.md --repository-root .",
+        "exit_code": 0,
+        "result": "VALID."
+      },
+      {
+        "command": "git diff --check",
+        "exit_code": 0,
+        "result": "No whitespace errors."
+      }
+    ],
+    "verdict": "CLEAR"
   },
   "phases": [
     {
