@@ -176,7 +176,7 @@
       ]
     },
     {
-      "checkpoint_commit": null,
+      "checkpoint_commit": "1fc8df3b2998b60a377e9df8b08757360dcc2dcb",
       "heading": "Phase 2 - Formalize the policy-facing POMDP contract",
       "implementation": {
         "completion": "COMPLETE",
