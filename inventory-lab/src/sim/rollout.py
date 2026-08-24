@@ -27,6 +27,7 @@ from inventory_lab.sim.randomness import (
     RANDOMNESS_CONTRACT_VERSION,
     RANDOMNESS_SCOPE,
     derive_named_stream_seed,
+    derive_rollout_group_seed,
     make_named_generator,
 )
 from inventory_lab.sim.state import SimState
@@ -64,10 +65,10 @@ class RolloutResult:
         Per-environment tensors are squeezed to scalars or 1-D where
         the batch dimension was 1 (single env slice).
     episode_seeds : list[int]
-        Per-episode seed labels (parallel to ``episode_kpis``).
-        These are metadata labels only. A single shared generator is
-        seeded from ``seeds[0]`` and drives all stochastic draws, so
-        reproducibility is at the rollout level only.
+        Immutable per-episode seed identities (parallel to ``episode_kpis``).
+        The complete ordered list and allocated batch size derive one rollout
+        group seed; one device-local generator per named stream drives batched
+        stochastic draws. Reproducibility is fixed-topology only.
     num_episodes : int
         Total number of completed episodes.
     horizon : int
@@ -146,13 +147,11 @@ def run_rollout(
     num_episodes:
         Total number of complete episodes to collect.
     seeds:
-        Optional list of seeds for reproducibility.
-        A single rollout-level generator is seeded from ``seeds[0]``
-        and shared across all envs. Reproducibility is per-rollout:
-        same ``seeds[0]`` + same ``num_envs`` = identical results.
-        Additional entries in ``seeds`` are carried through as
-        per-episode metadata labels in the result.
-        If ``None``, sequential integers are used.
+        Optional exact list of one seed identity per episode. The ordered list
+        and ``num_envs`` derive the version-4 rollout-group seed. If ``None``,
+        sequential integers are used. Exact replay requires the same ordered
+        seeds, batch size, device class, policy RNG configuration, and pinned
+        PyTorch/CUDA runtime.
     store_trajectories:
         When ``True``, pre-allocate and fill per-step trajectory tensors
         on-device, then transfer to CPU at the end.
@@ -182,10 +181,22 @@ def run_rollout(
     -------
     RolloutResult
         Collected KPIs, seeds, timing, and optional trajectories.
+
+    Notes
+    -----
+    Direct multi-cycle calls retain the allocated ``num_envs`` for every
+    cycle. Surplus rows in a partial final cycle may consume named-stream RNG
+    draws, but are omitted from episode results. This is intentional and part
+    of version-4 fixed-topology replay.
     """
     dev = torch.device(device)
     B = num_envs
     T = episode_horizon
+
+    if B < 1:
+        raise ValueError(f"num_envs must be positive, got {B}")
+    if num_episodes < 1:
+        raise ValueError(f"num_episodes must be positive, got {num_episodes}")
 
     N = graph.num_nodes
     K = graph.num_skus
@@ -221,25 +232,26 @@ def run_rollout(
     # ---------------------------------------------------------------
     # Seed management
     # ---------------------------------------------------------------
-    if seeds is not None and len(seeds) < num_episodes:
-        raise ValueError(f"seeds list length ({len(seeds)}) < num_episodes ({num_episodes})")
-
-    initial_seed = seeds[0] if seeds is not None else 0
+    if seeds is not None and len(seeds) != num_episodes:
+        raise ValueError(
+            f"seeds list length ({len(seeds)}) must equal num_episodes ({num_episodes})"
+        )
+    episode_seeds = list(seeds) if seeds is not None else list(range(num_episodes))
+    rollout_group_seed = derive_rollout_group_seed(episode_seeds, B)
     actual_lead_time_gen = make_named_generator(
-        initial_seed,
+        rollout_group_seed,
         "actual_lead_time",
         dev,
     )
-    demand_gen = make_named_generator(initial_seed, "demand", dev)
+    demand_gen = make_named_generator(rollout_group_seed, "demand", dev)
 
     # Track which episode seed label each env slot is currently running.
     seed_cursor = 0
     n_initial = min(B, num_episodes)
     env_seed = torch.full((B,), -1, dtype=torch.long, device=dev)
-    if seeds is not None:
-        env_seed[:n_initial] = torch.tensor(seeds[:n_initial], dtype=torch.long, device=dev)
-    else:
-        env_seed[:n_initial] = torch.arange(n_initial, dtype=torch.long, device=dev)
+    env_seed[:n_initial] = torch.tensor(
+        episode_seeds[:n_initial], dtype=torch.long, device=dev
+    )
     seed_cursor = n_initial
 
     # ---------------------------------------------------------------
@@ -311,7 +323,7 @@ def run_rollout(
         inbound_buffer = torch.zeros(B, N, K, dtype=torch.float32, device=dev)
 
     # Pre-allocate seeds on GPU to avoid per-reset CPU→GPU transfers
-    all_seeds_t = torch.tensor(seeds, dtype=torch.long, device=dev) if seeds is not None else None
+    all_seeds_t = torch.tensor(episode_seeds, dtype=torch.long, device=dev)
 
     # ---------------------------------------------------------------
     # Rollout loop
@@ -490,15 +502,7 @@ def run_rollout(
             # Reuse done_indices_all to avoid a second torch.where sync.
             n_assign = min(n_done_all, num_episodes - seed_cursor)
             if n_assign > 0:
-                if all_seeds_t is not None:
-                    new_seeds = all_seeds_t[seed_cursor : seed_cursor + n_assign]
-                else:
-                    new_seeds = torch.arange(
-                        seed_cursor,
-                        seed_cursor + n_assign,
-                        dtype=torch.long,
-                        device=dev,
-                    )
+                new_seeds = all_seeds_t[seed_cursor : seed_cursor + n_assign]
                 env_seed[done_indices_all[:n_assign]] = new_seeds
 
                 seed_cursor += n_assign
@@ -563,7 +567,7 @@ def run_rollout(
         "device": str(dev),
         "randomness_contract_version": RANDOMNESS_CONTRACT_VERSION,
         "randomness_scope": RANDOMNESS_SCOPE,
-        "rollout_group_seed": initial_seed,
+        "rollout_group_seed": rollout_group_seed,
         "rollout_batch_size": B,
         "episode_batch_rows": (
             torch.cat(collected_batch_rows)[:num_episodes].cpu().tolist()
@@ -572,9 +576,9 @@ def run_rollout(
             torch.cat(collected_batch_cycles)[:num_episodes].cpu().tolist()
         ),
         "random_stream_seeds": {
-            "demand": derive_named_stream_seed(initial_seed, "demand"),
+            "demand": derive_named_stream_seed(rollout_group_seed, "demand"),
             "actual_lead_time": derive_named_stream_seed(
-                initial_seed,
+                rollout_group_seed,
                 "actual_lead_time",
             ),
         },

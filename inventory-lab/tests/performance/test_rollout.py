@@ -643,6 +643,23 @@ class TestSeedValidation:
                 seeds=[1, 2, 3],  # too few
             )
 
+    def test_excess_seeds_are_not_silently_discarded(
+        self, graph, policy, cost_module, demand_sampler, lead_time_module
+    ):
+        with pytest.raises(ValueError, match="must equal num_episodes"):
+            run_rollout(
+                num_envs=2,
+                episode_horizon=2,
+                device=str(_dev(graph)),
+                graph=graph,
+                policy=policy,
+                cost_module=cost_module,
+                demand_sampler=demand_sampler,
+                lead_time_module=lead_time_module,
+                num_episodes=2,
+                seeds=[1, 2, 3],
+            )
+
     def test_full_rollout_reproducibility(
         self, graph, policy, cost_module, demand_sampler, lead_time_module
     ):
@@ -698,6 +715,44 @@ class TestSeedValidation:
         costs1 = [kpi["total_cost"].item() for kpi in r1.episode_kpis]
         costs2 = [kpi["total_cost"].item() for kpi in r2.episode_kpis]
         assert costs1 != costs2, "Different seed lists must produce different results"
+
+    def test_direct_partial_final_cycle_replays_with_fixed_allocated_batch(
+        self, graph, policy, cost_module, demand_sampler, lead_time_module
+    ):
+        """A 4-row rollout collecting 10 episodes keeps its fixed topology.
+
+        Rows 2 and 3 in the final cycle are intentionally stepped and may
+        consume named-stream draws, but they never produce episode records.
+        """
+        kwargs = dict(
+            num_envs=4,
+            episode_horizon=3,
+            device=str(_dev(graph)),
+            graph=graph,
+            policy=policy,
+            cost_module=cost_module,
+            demand_sampler=demand_sampler,
+            lead_time_module=lead_time_module,
+            num_episodes=10,
+            seeds=list(range(10)),
+            store_trajectories=True,
+        )
+        first = run_rollout(**kwargs)
+        second = run_rollout(**kwargs)
+
+        assert first.episode_seeds == list(range(10))
+        assert first.metadata["rollout_batch_size"] == 4
+        assert first.metadata["episode_batch_rows"] == [0, 1, 2, 3, 0, 1, 2, 3, 0, 1]
+        assert first.metadata["episode_batch_cycles"] == [0, 0, 0, 0, 1, 1, 1, 1, 2, 2]
+        assert first.metadata == second.metadata
+        assert first.trajectories is not None and second.trajectories is not None
+        for key in first.trajectories:
+            torch.testing.assert_close(
+                first.trajectories[key],
+                second.trajectories[key],
+                rtol=0.0,
+                atol=0.0,
+            )
 
 
 # ---------------------------------------------------------------------------

@@ -10,16 +10,20 @@ Covers:
 
 from __future__ import annotations
 
+import json
+import statistics
 from pathlib import Path
 
 import pytest
 import torch
 import yaml
 
+from inventory_lab.config import EvaluationProtocol, RuntimeConfig, load_scenario_components
 from inventory_lab.config.cost import ObjectiveConfig
 from inventory_lab.config.demand import ActualDemandConfig
 from inventory_lab.config.lead_time import ActualLeadTimeConfig
 from inventory_lab.config.policy import DynamicSSPolicyConfig
+from inventory_lab.evaluation import run_scenario_evaluation
 from inventory_lab.graph.compiler import compile_graph
 from inventory_lab.graph.types import (
     NODE_TYPE_DC,
@@ -473,6 +477,75 @@ class TestTS1GpuSmoke:
         )
         assert isinstance(result, RolloutResult)
         assert result.num_episodes == 16
+
+
+@pytest.mark.gpu
+@pytest.mark.performance
+class TestTS1MonteCarloScaling:
+    """Synchronized fixed-workload CUDA scaling regression."""
+
+    def test_dynamic_ss_monte_carlo_batch_scaling(self, gpu_device):
+        components = load_scenario_components("ts1", device=gpu_device)
+        policy = DynamicSSPolicy(components.graph)
+        protocol = EvaluationProtocol(
+            num_episodes=32,
+            episode_seeds=list(range(32)),
+            metrics=["total_cost"],
+        )
+        measurements: dict[int, dict[str, float | int]] = {}
+
+        for batch_size in (1, 8, 32):
+            runtime = RuntimeConfig(device=gpu_device, num_envs=batch_size)
+            kwargs = {
+                "scenario_components": components,
+                "policy": policy,
+                "runtime": runtime,
+                "evaluation_protocol": protocol,
+                "horizon": 64,
+                "store_trajectories": False,
+                "retain_rollout_results": False,
+                "include_node_sku_records": False,
+            }
+
+            # One untimed warm-up establishes kernels and allocator state.
+            warm = run_scenario_evaluation(**kwargs)
+            expected_groups = [batch_size] * (32 // batch_size)
+            assert warm.metadata["rollout_batch_sizes"] == expected_groups
+
+            throughputs: list[float] = []
+            peak_bytes: list[int] = []
+            for _ in range(5):
+                torch.cuda.synchronize()
+                torch.cuda.reset_peak_memory_stats()
+                start = torch.cuda.Event(enable_timing=True)
+                end = torch.cuda.Event(enable_timing=True)
+                start.record()
+                result = run_scenario_evaluation(**kwargs)
+                end.record()
+                end.synchronize()
+                elapsed_seconds = start.elapsed_time(end) / 1_000.0
+                throughputs.append((32 * 64) / elapsed_seconds)
+                peak_bytes.append(torch.cuda.max_memory_allocated())
+                assert result.metadata["rollout_batch_sizes"] == expected_groups
+
+            measurements[batch_size] = {
+                "median_environment_steps_per_second": statistics.median(throughputs),
+                "peak_allocated_cuda_bytes": max(peak_bytes),
+            }
+
+        baseline = float(measurements[1]["median_environment_steps_per_second"])
+        for batch_size in (1, 8, 32):
+            measurements[batch_size]["speedup_vs_batch_1"] = (
+                float(measurements[batch_size]["median_environment_steps_per_second"])
+                / baseline
+            )
+
+        assert float(measurements[8]["median_environment_steps_per_second"]) >= baseline
+        assert float(measurements[32]["median_environment_steps_per_second"]) >= float(
+            measurements[8]["median_environment_steps_per_second"]
+        )
+        assert float(measurements[32]["speedup_vs_batch_1"]) >= 1.25
+        print(json.dumps(measurements, sort_keys=True))
 
 
 @pytest.mark.slow

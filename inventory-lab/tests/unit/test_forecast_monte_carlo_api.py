@@ -40,7 +40,7 @@ def test_provider_is_forwarded_and_action_mask_is_validated() -> None:
         policy_input_provider=provider,
     )
     assert provider.calls == 1
-    assert result.episode_records[0]["randomness_scope"] == "rollout_group"
+    assert result.episode_records[0]["randomness_scope"] == "fixed_execution_topology"
 
     with pytest.raises(ValueError, match="Boolean with shape"):
         run_scenario_evaluation(

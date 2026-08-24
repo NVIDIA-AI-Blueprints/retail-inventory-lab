@@ -16,7 +16,12 @@ from inventory_lab.sim.costs import CostModule
 from inventory_lab.sim.demand import DemandSampler
 from inventory_lab.sim.lead_time import LeadTimeModule
 from inventory_lab.sim.policy_inputs import configured_policy_inputs
-from inventory_lab.sim.randomness import derive_named_stream_seed, make_named_generator
+from inventory_lab.sim.randomness import (
+    RANDOMNESS_CONTRACT_VERSION,
+    derive_named_stream_seed,
+    derive_rollout_group_seed,
+    make_named_generator,
+)
 from inventory_lab.sim.rollout import run_rollout
 
 CONFIGS = Path(__file__).resolve().parents[2] / "tests" / "fixtures" / "configs"
@@ -92,6 +97,39 @@ def test_named_stream_seed_contract_and_golden_values() -> None:
         derive_named_stream_seed(123, "forecast_noise")  # type: ignore[arg-type]
 
 
+def test_version_4_group_seed_canonical_encoding_is_stable_and_sensitive() -> None:
+    seeds = [11, 22, 33, 44]
+    assert RANDOMNESS_CONTRACT_VERSION == 4
+    assert derive_rollout_group_seed(seeds, 4) == 8545343197093870013
+    assert derive_rollout_group_seed(seeds, 4) == derive_rollout_group_seed(
+        list(seeds), 4
+    )
+    assert derive_rollout_group_seed(seeds, 4) != derive_rollout_group_seed(
+        list(reversed(seeds)), 4
+    )
+    assert derive_rollout_group_seed(seeds, 4) != derive_rollout_group_seed(seeds, 2)
+
+
+@pytest.mark.parametrize(
+    ("episode_seeds", "batch_size", "error", "match"),
+    [
+        ([], 1, ValueError, "must not be empty"),
+        ([1], 0, ValueError, "at least 1"),
+        ([1], 2, ValueError, "must not exceed"),
+        ([1.0], 1, TypeError, "only integers"),
+        ([1], True, TypeError, "must be an integer"),
+    ],
+)
+def test_version_4_group_seed_rejects_malformed_inputs(
+    episode_seeds: list[int],
+    batch_size: int,
+    error: type[Exception],
+    match: str,
+) -> None:
+    with pytest.raises(error, match=match):
+        derive_rollout_group_seed(episode_seeds, batch_size)
+
+
 def test_all_treatments_share_named_actual_processes_without_input_trajectories() -> None:
     default = _rollout(None)
     short = _rollout(0.5)
@@ -111,8 +149,11 @@ def test_all_treatments_share_named_actual_processes_without_input_trajectories(
         assert set(result.trajectories).isdisjoint(
             {"lead_time_forecasts", "demand_forecasts", "cost_parameters"}
         )
-    assert default.metadata["randomness_contract_version"] == 3
-    assert default.metadata["randomness_scope"] == "rollout_group"
+    assert default.metadata["randomness_contract_version"] == 4
+    assert default.metadata["randomness_scope"] == "fixed_execution_topology"
+    assert default.metadata["rollout_group_seed"] == 658835755553009540
+    assert default.metadata["episode_batch_rows"] == [0, 1, 0]
+    assert default.metadata["episode_batch_cycles"] == [0, 0, 1]
     assert default.metadata["random_stream_seeds"] == short.metadata[
         "random_stream_seeds"
     ]

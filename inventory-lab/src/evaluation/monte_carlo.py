@@ -58,7 +58,7 @@ class MonteCarloResult:
         Per-episode, per-node, per-SKU breakdowns: ``fill_rate``,
         ``stockout_rate``, ``cumulative_lost_sales``, ``cumulative_demand``.
     rollout_results : list[RolloutResult]
-        Raw per-seed rollout results (for trajectory access).
+        Raw per-group rollout results (for trajectory access).
     wall_clock_seconds : float
         Total wall-clock time for the full evaluation.
     """
@@ -266,25 +266,24 @@ def run_monte_carlo_evaluation(
             len(local_plan),
         )
 
-    # --- Run rollouts per seed ---
+    # --- Run consecutive, bounded device-local rollout groups ---
     all_rollout_results: list[RolloutResult] = []
     all_episode_records: list[dict[str, Any]] = []
     all_node_sku_records: list[dict[str, Any]] = []
 
-    rollout_plan = _singleton_episode_plan(local_plan)
+    rollout_plan = _bounded_episode_plan(local_plan, local_num_envs)
     rollout_batch_sizes: list[int] = []
-    for seed_idx, (seed, specs) in enumerate(rollout_plan):
-        eps_this_seed = len(specs)
-        num_envs = min(local_num_envs, eps_this_seed)
+    for group_idx, specs in enumerate(rollout_plan):
+        episodes_in_group = len(specs)
+        num_envs = episodes_in_group
         ep_seeds = [spec.rollout_seed for spec in specs]
         rollout_batch_sizes.append(num_envs)
 
         _log.info(
-            "  Seed %d/%d (master=%d): collecting %d episodes with %d envs",
-            seed_idx + 1,
+            "  Group %d/%d: collecting %d episodes with %d envs",
+            group_idx + 1,
             len(rollout_plan),
-            seed,
-            eps_this_seed,
+            episodes_in_group,
             num_envs,
         )
 
@@ -297,7 +296,7 @@ def run_monte_carlo_evaluation(
             cost_module=cost_module,
             demand_sampler=demand_sampler,
             lead_time_module=lead_time_module,
-            num_episodes=eps_this_seed,
+            num_episodes=episodes_in_group,
             seeds=ep_seeds,
             store_trajectories=store_trajectories,
             initial_inventory_fn=initial_inv_fn,
@@ -345,6 +344,13 @@ def run_monte_carlo_evaluation(
 
     wall_end = time.perf_counter()
     local_wall_clock = wall_end - wall_start
+    rank_local_batch_sizes: list[dict[str, Any]] = [
+        {
+            "rank": dist.rank,
+            "batch_sizes": rollout_batch_sizes,
+            "max_batch_size": max(rollout_batch_sizes, default=0),
+        }
+    ]
 
     if dist.is_distributed:
         rank_payload = {
@@ -352,9 +358,24 @@ def run_monte_carlo_evaluation(
             "episode_records": all_episode_records,
             "node_sku_records": all_node_sku_records,
             "wall_clock_seconds": local_wall_clock,
+            "rollout_batch_sizes": rollout_batch_sizes,
         }
         gathered_payloads = all_gather_object(rank_payload)
         if dist.rank == 0:
+            rank_local_batch_sizes = sorted(
+                (
+                    {
+                        "rank": int(payload["rank"]),
+                        "batch_sizes": list(payload.get("rollout_batch_sizes", [])),
+                        "max_batch_size": max(
+                            payload.get("rollout_batch_sizes", []), default=0
+                        ),
+                    }
+                    for payload in gathered_payloads
+                    if payload is not None
+                ),
+                key=lambda item: int(item["rank"]),
+            )
             all_episode_records, all_node_sku_records, local_wall_clock = _merge_distributed_record_payloads(
                 gathered_payloads, num_episodes
             )
@@ -387,6 +408,7 @@ def run_monte_carlo_evaluation(
             "num_episodes": len(all_episode_records),
             "num_envs_per_rollout": max(rollout_batch_sizes, default=0),
             "rollout_batch_sizes": rollout_batch_sizes,
+            "rank_local_batch_sizes": rank_local_batch_sizes,
             "global_num_envs": global_num_envs,
             "distributed": dist.is_distributed,
             "rank": dist.rank,
@@ -438,11 +460,17 @@ def _shard_episode_plan(
     return episode_plan[rank::world_size]
 
 
-def _singleton_episode_plan(
+def _bounded_episode_plan(
     episode_plan: list[EpisodeSpec],
-) -> list[tuple[int, list[EpisodeSpec]]]:
-    """Give each explicit episode seed its own named random streams."""
-    return [(spec.master_seed, [spec]) for spec in episode_plan]
+    max_batch_size: int,
+) -> list[list[EpisodeSpec]]:
+    """Partition consecutive local episodes into non-empty bounded groups."""
+    if max_batch_size < 1:
+        raise ValueError(f"max_batch_size must be positive, got {max_batch_size}")
+    return [
+        episode_plan[start : start + max_batch_size]
+        for start in range(0, len(episode_plan), max_batch_size)
+    ]
 
 
 def _merge_distributed_record_payloads(

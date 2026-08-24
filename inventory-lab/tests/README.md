@@ -233,6 +233,15 @@ Performance tests exist to verify that the simulator remains GPU-native and scal
 - CPU utilization during rollout generation
 - time split across stepping, policy forward pass, and logging
 
+The maintained TS1 Monte Carlo scaling regression uses deterministic dynamic
+`(s, S)`, 32 episodes of 64 steps, no trajectory storage, and allocated batch
+sizes 1, 8, and 32. For each size it warms once, resets peak CUDA memory, and
+times five evaluations with CUDA events and synchronized event completion. It
+reports median environment-steps per second, speedup versus batch size 1, and
+peak allocated CUDA bytes. The test requires monotonic median throughput and at
+least 1.25x speedup at batch size 32. It is marked `gpu` and `performance`, and
+skips when CUDA is unavailable rather than treating CPU execution as evidence.
+
 ### Performance test design rules
 
 - profile the simulator separately from the trainer when possible

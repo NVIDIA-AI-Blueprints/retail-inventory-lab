@@ -9,9 +9,9 @@ simplification fixes.
 
 ## Execution State
 
-**Current Phase:** Phase 0 - Restore GPU-first batched Monte Carlo execution
+**Current Phase:** Phase 1 - Remove configured-path CUDA synchronization
 **Status:** pending
-**Next Phase:** Phase 1 - Remove configured-path CUDA synchronization
+**Next Phase:** Phase 2 - Formalize the policy-facing POMDP contract
 **Final Review:** pending
 **Approval Gate:** Explicit invocation of $implement-plan with this plan path
 
@@ -91,7 +91,7 @@ uv run --directory agent python -m pytest -q -p no:cacheprovider
 `local_num_envs`, preserves exact fixed-topology replay, and has a reproducible
 CUDA scaling benchmark.
 
-**Status:** pending
+**Status:** complete
 
 **Depends on:** none
 

@@ -54,6 +54,38 @@ decisions but cannot replace actual demand, actual lead times, or charged costs.
 Evaluation uses one explicit seed per episode; runtime rank facts are derived
 from launcher state rather than persisted in scenario or run intent.
 
+## Evaluation randomness and batching
+
+Randomness contract version 4 has scope `fixed_execution_topology`. Each rank
+round-robin shards the authoritative ordered episode plan, then partitions its
+local episodes into consecutive groups bounded by `local_num_envs`. Monte Carlo
+calls `run_rollout()` with allocated `num_envs`, active `num_episodes`, and group
+size all equal, so a non-divisible final group is allocated at its smaller
+active size.
+
+Each group retains the ordered explicit episode seeds as immutable identities.
+Its 63-bit seed is derived by SHA-256 over UTF-8 compact canonical JSON with
+exactly these fields:
+
+```json
+{"contract_version":4,"episode_seeds":[11,22],"rollout_batch_size":2}
+```
+
+Keys are sorted, separators are `,` and `:`, and the first eight digest bytes
+are interpreted as little-endian unsigned data before masking to 63 bits. Empty
+seed lists, batch sizes below one, and batch sizes greater than the seed count
+are rejected. The group seed derives one device-local generator for each named
+`demand` and `actual_lead_time` stream; sampling remains batched on the selected
+device.
+
+Exact replay requires identical ordered episode seeds, local batch size,
+world-size/rank assignment, device class, policy RNG configuration, and pinned
+PyTorch/CUDA runtime. Version 4 does not promise invariance across batch sizes,
+rank counts, device classes, runtimes, or stochastic-policy configurations.
+Direct multi-cycle rollouts keep their originally allocated batch size. In a
+partial final cycle, surplus rows may consume random draws but do not create
+episode records; this consumption is part of fixed-topology replay.
+
 Version 0.2.0 deliberately rejects the removed top-level experiment shape.
 Consumers must select a scenario and pass the relevant caller-owned models
 directly; backward compatibility is not provided.

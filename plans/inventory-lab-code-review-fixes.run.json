@@ -59,11 +59,46 @@
     {
       "checkpoint_commit": null,
       "heading": "Phase 0 - Restore GPU-first batched Monte Carlo execution",
-      "implementation": null,
-      "phase_base": null,
-      "review_cycles": [],
-      "status": "pending",
-      "validation": [],
+      "implementation": {
+        "completion": "COMPLETE",
+        "result": "Implemented version-4 fixed-topology rollout-group seeding, bounded device-local Monte Carlo groups, placement and rank-local batch metadata, replay and partial-group coverage, and the synchronized TS1 CUDA scaling benchmark within declared write surfaces."
+      },
+      "phase_base": "37bea238ee7f63cfdd3dd10aa5a2f8f4edb7370c",
+      "review_cycles": [
+        {
+          "cycle": 1,
+          "repair": "REPAIRED R001 by using the explicit gpu_device string for benchmark runtime construction so loaded components and resolved runtime agree.",
+          "verdict": "FINDINGS"
+        },
+        {
+          "cycle": 2,
+          "repair": null,
+          "verdict": "CLEAR"
+        }
+      ],
+      "status": "complete",
+      "validation": [
+        {
+          "command": "uv run --directory inventory-lab python -m pytest tests/unit/test_rollout_randomness.py tests/unit/test_forecast_monte_carlo_api.py tests/unit/test_warmup_metrics.py tests/regression/test_evaluation.py tests/regression/test_distributed.py tests/performance/test_rollout.py tests/performance/test_ts1_structure.py -m \"not gpu and not slow\" -q -p no:cacheprovider",
+          "exit_code": 0,
+          "result": "87 passed, 4 deselected in 2.11s after repair cycle 1."
+        },
+        {
+          "command": "uv run --directory inventory-lab python -m ruff check src/sim/randomness.py src/sim/rollout.py src/evaluation/monte_carlo.py tests/unit/test_rollout_randomness.py tests/unit/test_forecast_monte_carlo_api.py tests/unit/test_warmup_metrics.py tests/regression/test_evaluation.py tests/regression/test_distributed.py tests/performance/test_rollout.py tests/performance/test_ts1_structure.py",
+          "exit_code": 0,
+          "result": "All checks passed after repair cycle 1."
+        },
+        {
+          "command": "uv run --directory inventory-lab python scripts/run_mypy.py",
+          "exit_code": 0,
+          "result": "No issues in 57 source files or the additional checked source file after repair cycle 1."
+        },
+        {
+          "command": "git diff --check",
+          "exit_code": 0,
+          "result": "No whitespace errors after repair cycle 1."
+        }
+      ],
       "write_surface_exceptions": []
     },
     {

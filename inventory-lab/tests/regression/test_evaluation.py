@@ -15,6 +15,7 @@ from inventory_lab.evaluation import run_scenario_evaluation
 from inventory_lab.evaluation.monte_carlo import (
     EpisodeSpec,
     _aggregate_summary,
+    _bounded_episode_plan,
     _merge_distributed_record_payloads,
     _shard_episode_plan,
 )
@@ -52,6 +53,11 @@ def test_direct_scenario_evaluation_is_reproducible_and_self_describing() -> Non
         include_node_sku_records=False,
     )
     assert first.episode_records == second.episode_records
+    assert len(first.rollout_results) == 1
+    assert first.metadata["rollout_batch_sizes"] == [2]
+    assert first.metadata["rank_local_batch_sizes"] == [
+        {"rank": 0, "batch_sizes": [2], "max_batch_size": 2}
+    ]
     assert first.metadata["scenario_reference"] == {"id": "baseline"}
     assert first.metadata["scenario_digest"] == components.scenario.digest
 
@@ -98,6 +104,10 @@ def test_round_robin_sharding_and_merge_are_deterministic() -> None:
         [1, 4, 7],
         [2, 5, 8],
     ]
+    assert [
+        [spec.episode_id for spec in group]
+        for group in _bounded_episode_plan(shards[0], 3)
+    ] == [[0, 3, 6], [9]]
 
     payloads = [
         {
@@ -115,3 +125,71 @@ def test_round_robin_sharding_and_merge_are_deterministic() -> None:
     assert [int(record["episode_id"]) for record in episodes] == list(range(10))
     assert [int(record["episode_id"]) for record in node_sku] == list(range(10))
     assert wall == 3.0
+
+
+def test_four_local_episodes_fill_one_device_local_group() -> None:
+    components = load_scenario_components("baseline", device="cpu")
+    result = run_scenario_evaluation(
+        scenario_components=components,
+        policy=lambda state: torch.zeros(
+            state.inventory.shape[0], components.graph.num_actions
+        ),
+        runtime=RuntimeConfig(device="cpu", num_envs=4),
+        evaluation_protocol=EvaluationProtocol(
+            num_episodes=4,
+            episode_seeds=[11, 22, 33, 44],
+            metrics=["total_cost"],
+        ),
+        horizon=2,
+        include_node_sku_records=False,
+    )
+
+    assert len(result.rollout_results) == 1
+    assert result.rollout_results[0].metadata["num_envs"] == 4
+    assert result.rollout_results[0].num_episodes == 4
+    assert result.metadata["rollout_batch_sizes"] == [4]
+    assert [record["rollout_batch_size"] for record in result.episode_records] == [
+        4,
+        4,
+        4,
+        4,
+    ]
+    assert [record["batch_row"] for record in result.episode_records] == [0, 1, 2, 3]
+    assert [record["batch_cycle"] for record in result.episode_records] == [0, 0, 0, 0]
+
+
+def test_non_divisible_evaluation_uses_one_smaller_group_without_extra_rows() -> None:
+    components = load_scenario_components("baseline", device="cpu")
+    result = run_scenario_evaluation(
+        scenario_components=components,
+        policy=lambda state: torch.zeros(
+            state.inventory.shape[0], components.graph.num_actions
+        ),
+        runtime=RuntimeConfig(device="cpu", num_envs=4),
+        evaluation_protocol=EvaluationProtocol(
+            num_episodes=10,
+            episode_seeds=list(range(10)),
+            metrics=["total_cost"],
+        ),
+        horizon=2,
+        include_node_sku_records=False,
+    )
+
+    assert result.metadata["rollout_batch_sizes"] == [4, 4, 2]
+    assert [rollout.num_episodes for rollout in result.rollout_results] == [4, 4, 2]
+    assert [record["episode_id"] for record in result.episode_records] == [
+        float(index) for index in range(10)
+    ]
+    assert [record["rollout_batch_size"] for record in result.episode_records] == [
+        4,
+        4,
+        4,
+        4,
+        4,
+        4,
+        4,
+        4,
+        2,
+        2,
+    ]
+    assert [record["batch_row"] for record in result.episode_records[-2:]] == [0, 1]

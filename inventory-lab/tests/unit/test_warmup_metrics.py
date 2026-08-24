@@ -23,6 +23,7 @@ from inventory_lab.sim.randomness import (
     RANDOMNESS_CONTRACT_VERSION,
     RANDOMNESS_SCOPE,
     derive_named_stream_seed,
+    derive_rollout_group_seed,
 )
 from inventory_lab.sim.rollout import RolloutResult, run_rollout
 from inventory_lab.sim.state import SimState
@@ -94,19 +95,20 @@ def _expected_rollout_metadata(
     warmup_steps: int | None = None,
     measurement_steps: int | None = None,
 ) -> dict[str, Any]:
+    group_seed = derive_rollout_group_seed([17], 1)
     metadata: dict[str, Any] = {
         "num_envs": 1,
         "device": "cpu",
         "randomness_contract_version": RANDOMNESS_CONTRACT_VERSION,
         "randomness_scope": RANDOMNESS_SCOPE,
-        "rollout_group_seed": 17,
+        "rollout_group_seed": group_seed,
         "rollout_batch_size": 1,
         "episode_batch_rows": [0],
         "episode_batch_cycles": [0],
         "random_stream_seeds": {
-            "demand": derive_named_stream_seed(17, "demand"),
+            "demand": derive_named_stream_seed(group_seed, "demand"),
             "actual_lead_time": derive_named_stream_seed(
-                17,
+                group_seed,
                 "actual_lead_time",
             ),
         },
