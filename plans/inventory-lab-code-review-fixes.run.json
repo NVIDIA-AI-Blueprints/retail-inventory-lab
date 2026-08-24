@@ -57,7 +57,7 @@
   },
   "phases": [
     {
-      "checkpoint_commit": null,
+      "checkpoint_commit": "5e4474982c2473a66e8b282ddbcd521e1848bded",
       "heading": "Phase 0 - Restore GPU-first batched Monte Carlo execution",
       "implementation": {
         "completion": "COMPLETE",
