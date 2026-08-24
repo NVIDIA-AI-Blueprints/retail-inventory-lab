@@ -1,0 +1,125 @@
+{
+  "baseline": {
+    "commands": [
+      {
+        "command": "uv run --directory inventory-lab python -m ruff check src tests examples scripts",
+        "exit_code": 0,
+        "result": "All checks passed."
+      },
+      {
+        "command": "uv run --directory inventory-lab python scripts/run_mypy.py",
+        "exit_code": 0,
+        "result": "No issues in 57 source files or the additional checked source file."
+      },
+      {
+        "command": "uv run --directory inventory-lab python -m pytest -q -p no:cacheprovider",
+        "exit_code": 0,
+        "result": "669 passed, 12 skipped, 4 warnings in 53.02s."
+      },
+      {
+        "command": "uv run --directory agent python -m ruff check src tests",
+        "exit_code": 0,
+        "result": "All checks passed."
+      },
+      {
+        "command": "uv run --directory agent python -m mypy src",
+        "exit_code": 0,
+        "result": "No issues in 54 source files."
+      },
+      {
+        "command": "uv run --directory agent python -m pytest -q -p no:cacheprovider",
+        "exit_code": 0,
+        "result": "299 passed in 64.53s."
+      }
+    ],
+    "status": "passed",
+    "validated_commit": "14c821e268d70ab863500cb14d15ffe93f3cc32b"
+  },
+  "branch": "min-sim-changes",
+  "deferred_gpu": {
+    "commands": [],
+    "eligible_source_commit": null,
+    "hardware": null,
+    "result_commit": null,
+    "runtime": null,
+    "section_present": true,
+    "status": "not_eligible",
+    "validated_at_utc": null,
+    "validation_base": null
+  },
+  "final_review": {
+    "repair_commits": [],
+    "review_cycles": [],
+    "status": "pending",
+    "validated_commit": null,
+    "validation": [],
+    "verdict": null
+  },
+  "phases": [
+    {
+      "checkpoint_commit": null,
+      "heading": "Phase 0 - Restore GPU-first batched Monte Carlo execution",
+      "implementation": null,
+      "phase_base": null,
+      "review_cycles": [],
+      "status": "pending",
+      "validation": [],
+      "write_surface_exceptions": []
+    },
+    {
+      "checkpoint_commit": null,
+      "heading": "Phase 1 - Remove configured-path CUDA synchronization",
+      "implementation": null,
+      "phase_base": null,
+      "review_cycles": [],
+      "status": "pending",
+      "validation": [],
+      "write_surface_exceptions": []
+    },
+    {
+      "checkpoint_commit": null,
+      "heading": "Phase 2 - Formalize the policy-facing POMDP contract",
+      "implementation": null,
+      "phase_base": null,
+      "review_cycles": [],
+      "status": "pending",
+      "validation": [],
+      "write_surface_exceptions": []
+    },
+    {
+      "checkpoint_commit": null,
+      "heading": "Phase 3 - Remove unsupported storage-capacity semantics",
+      "implementation": null,
+      "phase_base": null,
+      "review_cycles": [],
+      "status": "pending",
+      "validation": [],
+      "write_surface_exceptions": []
+    },
+    {
+      "checkpoint_commit": null,
+      "heading": "Phase 4 - Remove the inert action-mask observation surface",
+      "implementation": null,
+      "phase_base": null,
+      "review_cycles": [],
+      "status": "pending",
+      "validation": [],
+      "write_surface_exceptions": []
+    },
+    {
+      "checkpoint_commit": null,
+      "heading": "Phase 5 - Isolate decision-context treatment components",
+      "implementation": null,
+      "phase_base": null,
+      "review_cycles": [],
+      "status": "pending",
+      "validation": [],
+      "write_surface_exceptions": []
+    }
+  ],
+  "plan": "plans/inventory-lab-code-review-fixes.md",
+  "repository_root": "/Users/jcoupe/Documents/git/retail-inventory-lab",
+  "run_base": "14c821e268d70ab863500cb14d15ffe93f3cc32b",
+  "schema_version": 2,
+  "worktree": "/Users/jcoupe/Documents/git/retail-inventory-lab"
+}
