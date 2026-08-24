@@ -1,4 +1,4 @@
-# Mathematical Appendix: Multi-Echelon Multi-SKU Inventory MDP
+# Mathematical Appendix: Multi-Echelon Multi-SKU Inventory MDP and Policy POMDP
 
 This appendix generalizes the formulation in equations (2)–(6) of the base document
 (*Simulation-Based Reinforcement Learning for Inventory Management*, NVIDIA Retail & CPG Team)
@@ -54,7 +54,7 @@ $$
 
 *MDP element: state variables.*
 
-The Markov state at the end of period $t$ is:
+The hidden physical Markov state at the end of period $t$ is:
 
 $$
 S_t = \bigl(\mathbf{I}_t,\; \mathbf{P}_t,\; t\bigr) \tag{S}
@@ -80,6 +80,39 @@ $$
 \text{IP}_{n,k,t} = I_{n,k,t} + \sum_{e \in \mathcal{E}^{\text{in}}(n)}
 \sum_{\tau=1}^{L_{\max}} P_{e,k,t,\tau} \tag{IP}
 $$
+
+`SimState` also retains the most recent transition outputs and KPI accumulators
+(for example, demand, lost sales, costs, cumulative cost, and cumulative
+demand). These support observations and reporting but are not part of the
+physical Markov state: they do not determine the next inventory or pipeline
+state.
+
+### Policy-facing observation
+
+The flat policy interface is a partially observable Markov decision process
+(POMDP). The pre-Step-1 observation used to choose $\mathbf{a}_t$ applies an
+observation function to the end-of-period state and lost-sales output from
+period $t-1$, plus the current decision snapshot $X_t$:
+
+$$
+O_t = g(S_{t-1},\; \text{lost}_{t-1},\; X_t). \tag{OBS}
+$$
+
+In addition to on-hand inventory, recent lost sales, time, and the features in
+$X_t$, the function exposes only destination/SKU pipeline totals
+
+$$
+\widehat{P}^{\mathrm{obs}}_{n,k,t} =
+\sum_{e \in \mathcal{E}^{\text{in}}(n)}
+\sum_{\tau=1}^{L_{\max}} P_{e,k,t-1,\tau}. \tag{OBS-P}
+$$
+
+Thus the observation aggregates over both inbound edges and realized
+remaining-time buckets. The edge identity and the bucket holding the next
+arrival remain hidden: two physical states can have the same $O_t$ but
+different arrivals in the next transition. Visible lead-time forecast moments
+describe a distribution for decisions; they do not reveal sampled actual lead
+times or future arrival buckets. This is the no-future-arrival-leak contract.
 
 ---
 
@@ -176,9 +209,11 @@ supply capacity (see A.7).
 > term, remove the supplier-deduction skip, and update this appendix plus the
 > simulator tests.
 
-**Step 3. Controller action.** The controller observes the pre-demand state
-$(\tilde{\mathbf{I}}_t,\, \mathbf{P}_{t-1},\, t)$ and chooses $\mathbf{a}_t$
-per equation (A).
+**Step 3. Controller action.** The action passed to the transition was chosen
+from the pre-Step-1 policy observation $O_t$ in equation (OBS). Although this
+accounting sequence lists the action after arrivals, the policy does not
+observe $R_t$, $\tilde{\mathbf{I}}_t$, or the realized pipeline bucket that
+produces $R_t$. It chooses $\mathbf{a}_t$ per equation (A).
 
 **Step 4. Constraint enforcement and proportional rationing.** The requested actions are
 projected to feasible shipments $\bar{\mathbf{a}}_t$ in two stages.
@@ -320,6 +355,11 @@ $$
 Scalar reward is $r_t = -c(S_t, \mathbf{a}_t)$. Cost decomposition is always preserved
 alongside the scalar.
 
+Every coefficient charged in these five terms is resolved from the immutable
+scenario's actual `CostModule` parameters. Cost values in the policy-visible
+snapshot $X_t$ may change a decision, but they never replace the scenario
+parameters used to compute costs, rewards, or KPIs.
+
 ---
 
 ## A.7 Constraints
@@ -403,7 +443,7 @@ For $B$ parallel environments:
 | Tensor | Shape | Description |
 |---|---|---|
 | $\mathbf{I}_t$ | $(B,\, N,\, K)$ | On-hand inventory |
-| $\mathbf{P}_t$ | $(B,\, E,\, K,\, L_{\max})$ | Pipeline inventory |
+| $\mathbf{P}_t$ | $(B,\, E,\, K,\, L_{\max})$ | Hidden pipeline inventory by realized arrival bucket |
 | $\mathbf{D}_t$ | $(B,\, |\mathcal{N}^{\text{ret}}|,\, K)$ | Demand realizations |
 | $\mathbf{a}_t$ | $(B,\, |\mathcal{F}|)$ | Requested actions (eligible subset) |
 | $\bar{\mathbf{a}}_t$ | $(B,\, |\mathcal{F}|)$ | Post-rationing realized shipments |

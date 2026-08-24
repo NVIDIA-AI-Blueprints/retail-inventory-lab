@@ -178,11 +178,41 @@
     {
       "checkpoint_commit": null,
       "heading": "Phase 2 - Formalize the policy-facing POMDP contract",
-      "implementation": null,
-      "phase_base": null,
-      "review_cycles": [],
-      "status": "pending",
-      "validation": [],
+      "implementation": {
+        "completion": "COMPLETE",
+        "result": "Documented the hidden physical Markov state and policy-facing POMDP without changing observation behavior, corrected policy information timing and charged-cost ownership wording, and added focused observation-aliasing coverage for unequal next arrivals."
+      },
+      "phase_base": "36e04e39aeaf7e38d4c5ea69f0c94b4ad2df9588",
+      "review_cycles": [
+        {
+          "cycle": 1,
+          "repair": "REPAIRED R001 with a documentation-only indexing correction that defines the pre-Step-1 observation from the completed prior state, prior lost-sales output, and current decision snapshot.",
+          "verdict": "FINDINGS"
+        },
+        {
+          "cycle": 2,
+          "repair": null,
+          "verdict": "CLEAR"
+        }
+      ],
+      "status": "complete",
+      "validation": [
+        {
+          "command": "uv run --directory inventory-lab python -m pytest tests/unit/test_observations.py -q -p no:cacheprovider",
+          "exit_code": 0,
+          "result": "30 passed, 1 skipped after repair cycle 1."
+        },
+        {
+          "command": "uv run --directory inventory-lab python -m ruff check tests/unit/test_observations.py",
+          "exit_code": 0,
+          "result": "All checks passed after repair cycle 1."
+        },
+        {
+          "command": "git diff --check",
+          "exit_code": 0,
+          "result": "No whitespace errors after repair cycle 1."
+        }
+      ],
       "write_surface_exceptions": []
     },
     {

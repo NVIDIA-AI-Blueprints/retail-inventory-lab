@@ -5,6 +5,22 @@ adapters, and Monte Carlo evaluation.
 
 See the repository-level `../README.md` for full documentation.
 
+## Policy-facing POMDP
+
+The simulator keeps the physical Markov state, including the full
+edge/SKU/realized-lead-time pipeline. The flat policy observation is partial:
+it sums pipeline inventory over inbound edges and all remaining-time buckets to
+one destination/SKU total. Consequently, equal observations can correspond to
+different next-period arrivals. Visible lead-time forecast moments describe a
+distribution; they never disclose sampled actual lead times or realized future
+arrival buckets.
+
+Recent lost sales and time are observed, while KPI accumulators remain
+reporting state rather than physical transition state. This policy interface is
+therefore a POMDP with no future-arrival leak. See
+[`docs/math_appendix.md`](../docs/math_appendix.md) for the observation function
+and timing contract.
+
 ## Dynamic policy inputs
 
 Maintained heuristic callers select the strict policy config:
@@ -17,7 +33,8 @@ Build it with `inventory_lab.policies.build_policy(config, graph)`. Before each
 action, the simulator publishes an atomic `PolicyInputs` snapshot containing
 demand forecast moments `(B, N_ret, K)`, lead-time forecast moments `(B, E)`,
 and the five shared cost tensors. The snapshot drives `DynamicSSPolicy`, while
-the scenario cost module remains authoritative for charged costs.
+the scenario cost module's actual parameters remain authoritative for every
+charged cost, reward, and KPI.
 
 VecEnv and TorchRL observations always append the flattened snapshot in this
 order: demand mean, demand standard deviation, lead-time mean, lead-time

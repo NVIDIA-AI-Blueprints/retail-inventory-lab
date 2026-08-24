@@ -9,9 +9,9 @@ simplification fixes.
 
 ## Execution State
 
-**Current Phase:** Phase 2 - Formalize the policy-facing POMDP contract
+**Current Phase:** Phase 3 - Remove unsupported storage-capacity semantics
 **Status:** pending
-**Next Phase:** Phase 3 - Remove unsupported storage-capacity semantics
+**Next Phase:** Phase 4 - Remove the inert action-mask observation surface
 **Final Review:** pending
 **Approval Gate:** Explicit invocation of $implement-plan with this plan path
 
@@ -286,7 +286,7 @@ git diff --check
 **Goal:** Documentation and tests distinguish hidden Markov simulator state from
 the partial policy observation without changing observation values.
 
-**Status:** pending
+**Status:** complete
 
 **Depends on:** Phase 1 - Remove configured-path CUDA synchronization
 
@@ -340,12 +340,12 @@ git diff --check
 
 **Acceptance checks:**
 
-- [ ] Realized-bucket pipeline is hidden state; destination/SKU total is partial
+- [x] Realized-bucket pipeline is hidden state; destination/SKU total is partial
       observation.
-- [ ] Documentation labels the interface a POMDP with no future-arrival leak.
-- [ ] Charged costs remain actual scenario costs.
-- [ ] Equal observations with unequal next arrivals are tested.
-- [ ] Observation layout and dimension are unchanged.
+- [x] Documentation labels the interface a POMDP with no future-arrival leak.
+- [x] Charged costs remain actual scenario costs.
+- [x] Equal observations with unequal next arrivals are tested.
+- [x] Observation layout and dimension are unchanged.
 
 **Review focus:**
 

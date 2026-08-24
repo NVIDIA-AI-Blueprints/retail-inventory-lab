@@ -15,8 +15,9 @@ shared responsibility model.
 
 ## Simulator Contract
 
-- [`math_appendix.md`](math_appendix.md) - formal MDP, simulator state/action
-  semantics, transition order, cost equations, rewards, constraints, and tensor
+- [`math_appendix.md`](math_appendix.md) - formal hidden-state MDP and
+  policy-facing POMDP, simulator state/action semantics, information timing,
+  transition order, scenario-charged costs, rewards, constraints, and tensor
   shapes.
 
 ## Policy Discovery And Training

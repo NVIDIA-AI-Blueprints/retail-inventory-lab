@@ -484,6 +484,48 @@ class TestNormalization:
 class TestNoLeakage:
     """Observation includes forecasts, but not realized simulator demand."""
 
+    def test_equal_pipeline_totals_can_have_unequal_next_arrivals(
+        self, state, graph, default_config
+    ):
+        """Realized arrival buckets remain hidden behind pipeline totals."""
+        edge = 0
+        sku = 0
+        destination = int(graph.edge_dst[edge].item())
+        state.pipeline[:] = 0.0
+        state.pipeline[0, edge, sku, 0] = 5.0
+        state.pipeline[1, edge, sku, 1] = 5.0
+
+        obs = build_obs(state, graph, default_config)
+        torch.testing.assert_close(obs[0], obs[1])
+
+        lt_path = CONFIGS_DIR / "lead_times" / "fixed.yaml"
+        with open(lt_path) as f:
+            lt_config = ActualLeadTimeConfig.model_validate(yaml.safe_load(f))
+        lead_time_module = LeadTimeModule(lt_config, graph, device=_dev(graph))
+
+        dm_path = CONFIGS_DIR / "demand" / "normal_iid.yaml"
+        with open(dm_path) as f:
+            dm_config = ActualDemandConfig.model_validate(yaml.safe_load(f))
+        demand_sampler = DemandSampler(dm_config, graph, device=_dev(graph))
+
+        sim_step(
+            state=state,
+            actions=torch.zeros(B, graph.num_actions, device=_dev(graph)),
+            graph=graph,
+            demand_sampler=demand_sampler,
+            lead_time_module=lead_time_module,
+            episode_length=30,
+            demand_override=torch.zeros(
+                B,
+                int(graph.retailer_mask.sum().item()),
+                graph.num_skus,
+                device=_dev(graph),
+            ),
+        )
+
+        assert state.inventory_after_arrivals[0, destination, sku] == 5.0
+        assert state.inventory_after_arrivals[1, destination, sku] == 0.0
+
     def test_demand_not_in_obs(self, state, graph, default_config):
         """Changing realized demand should not change the observation."""
         obs1 = build_obs(state, graph, default_config)
