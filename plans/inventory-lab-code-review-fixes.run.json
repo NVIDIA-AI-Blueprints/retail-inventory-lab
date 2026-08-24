@@ -216,7 +216,7 @@
       "write_surface_exceptions": []
     },
     {
-      "checkpoint_commit": null,
+      "checkpoint_commit": "515007b300dd38f12dea629c9b09e1c883621288",
       "heading": "Phase 3 - Remove unsupported storage-capacity semantics",
       "implementation": {
         "completion": "COMPLETE",
