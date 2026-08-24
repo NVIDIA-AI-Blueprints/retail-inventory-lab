@@ -21,9 +21,6 @@ shared responsibility model.
 
 ## Policy Discovery And Training
 
-- [`inventory_lab_assistant_architecture.md`](inventory_lab_assistant_architecture.md) -
-  system architecture for Inventory Lab Assistant frontends, manager loop,
-  services, registries, and external subagents.
 - [`agent_experiment_process.md`](agent_experiment_process.md) - lifecycle,
   state transitions, jobs, artifacts, and report expectations for agent-run
   experiments.
@@ -42,5 +39,6 @@ shared responsibility model.
 
 ## Testing
 
-- [`../tests/README.md`](../tests/README.md) - test tiers, acceptance groups,
-  simulator invariants, and closeout guidance for agents changing behavior.
+- [`../inventory-lab/tests/README.md`](../inventory-lab/tests/README.md) - test
+  tiers, acceptance groups, simulator invariants, and closeout guidance for
+  agents changing behavior.

@@ -2,11 +2,10 @@
 
 ## Ownership boundary
 
-Inventory Lab 0.2.0 is an intentional clean cutover. Inventory Lab owns
-immutable simulator scenarios; callers separately own runtime scale, policy
-selection, training or evaluation protocols, tracking, and output routing.
-There is no legacy composite run document, loader, alias, converter, or
-migration tool.
+Inventory Lab owns immutable simulator scenarios; callers separately own
+runtime scale, policy selection, training or evaluation protocols, tracking,
+and output routing. There is no legacy composite run document, loader, alias,
+converter, or migration tool.
 
 The executable schemas live in `inventory-lab/src/config/`. Standalone example
 inputs live under `inventory-lab/examples/configs/`; they are caller-owned
@@ -21,9 +20,9 @@ supplier model. It contains no device, environment batch, horizon, seed,
 policy, training, evaluation, tracking, or artifact fields.
 
 Built-in IDs are safe slugs resolved through the versioned package catalog. The
-catalog initially contains exactly `baseline` and `ts1`; TS2 is not retained by
-this cutover. Workspace scenarios use a relative bundle path and the same
-strict schema and digest rules.
+catalog contains exactly `baseline` and `ts1`; TS2 is not a packaged scenario.
+Workspace scenarios use a relative bundle path and the same strict schema and
+digest rules.
 
 Scenario identity is SHA-256 over the exact bytes of `scenario.yaml` and its
 declared semantic inputs. Paths are sorted and framed as UTF-8 relative path,

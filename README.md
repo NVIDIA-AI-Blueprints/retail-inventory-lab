@@ -218,10 +218,11 @@ Install the TorchRL extra when using the TorchRL training examples:
 python -m pip install "inventory-lab[torchrl] @ git+https://github.com/NVIDIA-AI-Blueprints/retail-inventory-lab.git#subdirectory=inventory-lab"
 ```
 
-Inventory Lab 0.2.0 is an intentional clean cutover. It ships immutable
-`baseline` and `ts1` scenario bundles; callers supply runtime, policy, protocol,
-tracking, and output inputs separately. The removed experiment-YAML APIs have no
-aliases, converter, or fallback.
+Inventory Lab 0.2.0 ships immutable `baseline` and `ts1` scenario bundles;
+callers supply runtime, policy, protocol, tracking, and output inputs
+separately. The removed experiment-YAML APIs have no aliases, converter, or
+fallback. See [`docs/config_schema.md`](docs/config_schema.md) for the complete
+ownership and validation contract.
 
 Create a vectorized Gymnasium-style environment directly from a scenario:
 
@@ -299,9 +300,9 @@ simulator core.
 
 Common customization paths:
 
-- Add a complete scenario bundle and select runtime, policy, and protocol inputs
+- Add a complete scenario bundle under `inventory-lab/src/scenarios/`, add its
+  reviewed catalog entry, and select runtime, policy, and protocol inputs
   separately in the caller.
-- Add a complete scenario bundle under `inventory-lab/src/scenarios/` and add its reviewed catalog entry.
 - Copy the separate policy, evaluation, training, and tracking examples under `inventory-lab/examples/configs/`.
 - Copy `inventory-lab/examples/ss/` for heuristic policy evaluation.
 - Copy `inventory-lab/examples/mlp/` for TorchRL PPO policy discovery with model, rollout,
