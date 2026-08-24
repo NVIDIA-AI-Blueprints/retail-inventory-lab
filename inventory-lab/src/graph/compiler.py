@@ -233,9 +233,7 @@ def compile_graph(
     )
 
     # Node-level capacity constraints (A.7) — default to inf (unconstrained)
-    node_storage_cap_t = torch.full((N,), math.inf, dtype=torch.float32, device=dev)
     supplier_out_cap_t = torch.full((N,), math.inf, dtype=torch.float32, device=dev)
-    has_finite_storage_cap = False
     has_finite_supplier_cap = False
 
     # Derived convenience fields
@@ -270,9 +268,7 @@ def compile_graph(
         edge_fixed_costs=edge_fixed_costs_t,
         edge_ship_bounds=edge_ship_bounds_t,
         capacity_pools=capacity_pools,
-        node_storage_cap=node_storage_cap_t,
         supplier_out_cap=supplier_out_cap_t,
-        has_finite_storage_cap=has_finite_storage_cap,
         has_finite_supplier_cap=has_finite_supplier_cap,
         retailer_indices=retailer_indices_t,
         node_name_to_idx=name_to_idx,

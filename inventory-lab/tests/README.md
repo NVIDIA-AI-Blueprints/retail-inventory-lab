@@ -139,7 +139,7 @@ Property tests validate invariants over many randomized cases.
 
 1. inventory does not become negative unless explicitly modeled otherwise
 2. shipments do not exceed available inventory unless explicitly allowed
-3. total allocation obeys upstream capacity constraints
+3. total allocation obeys supplier and shared-pool capacity constraints
 4. pipeline quantities are conserved across bucket shifts except for delivered arrivals
 5. lost sales and backorders are mutually consistent with scenario flags
 6. cost components are finite when state and action inputs are finite

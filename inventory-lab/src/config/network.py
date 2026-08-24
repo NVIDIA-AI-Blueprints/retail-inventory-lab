@@ -26,7 +26,6 @@ class NodeConfig(BaseModel):
     id: str
     type: Literal["supplier", "warehouse", "retailer", "distribution_center"]
     capacity: float | None = None
-    storage_capacity: float | None = None
     initial_inventory: float | None = None
 
 
@@ -87,18 +86,6 @@ class NetworkConfig(BaseModel):
                 "lost_sales and backorders cannot both be True. "
                 "Dual-mode is not currently supported."
             )
-
-        # Initial inventory must not exceed storage capacity where defined
-        for node in self.nodes:
-            if (
-                node.initial_inventory is not None
-                and node.storage_capacity is not None
-                and node.initial_inventory > node.storage_capacity
-            ):
-                raise ValueError(
-                    f"Node '{node.id}': initial_inventory ({node.initial_inventory}) "
-                    f"exceeds storage_capacity ({node.storage_capacity})"
-                )
 
         return self
 

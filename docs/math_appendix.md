@@ -364,31 +364,12 @@ parameters used to compute costs, rewards, or KPIs.
 
 ## A.7 Constraints
 
-**Storage capacity (dispatch-time).** Total on-hand plus inbound dispatch (newly realized
-shipments entering the pipeline this period) at any destination node must not exceed node
-storage capacity. The constraint is enforced *proactively* in Step 4 (see
-`inventory-lab/src/sim/rationing.py`, Stage 4) by scaling inbound shipments destined for
-node $n$ down so that:
-
-$$
-\sum_{k \in \mathcal{K}} I_{n,k,t-1}
-+ \sum_{k \in \mathcal{K}} \sum_{e \in \mathcal{E}^{\text{in}}(n)} \bar{a}_{e,k,t}
-\;\leq\; \bar{I}_n
-\qquad \forall\, n \in \mathcal{N}
-\tag{X1}
-$$
-
-Items already in the pipeline (in-transit but not yet arrived) are not re-scaled.
-Equivalently, end-of-period on-hand $I_{n,k,t}$ remains bounded by $\bar{I}_n$ when no
-demand is realized at node $n$, but the binding quantity tracked by the simulator is the
-dispatch-time sum above.
-
 **Supply capacity.** Total outbound flow from each supplier is bounded per period:
 
 $$
 \sum_{\substack{e \in \mathcal{E}^{\text{out}}(n) \\ k \in \mathcal{A}_e}}
 \bar{a}_{e,k,t} \leq C^{\text{sup}}_{n,t} \qquad \forall\, n \in \mathcal{N}^{\text{sup}}
-\tag{X2}
+\tag{X1}
 $$
 
 The uncapacitated supplier is the special case $C^{\text{sup}}_{n,t} = \infty$.
@@ -397,7 +378,7 @@ The uncapacitated supplier is the special case $C^{\text{sup}}_{n,t} = \infty$.
 
 $$
 \bar{a}_{e,k,t} \in \{0\} \cup [\underline{q}_e,\; \bar{q}_e]
-\qquad \forall\, (e,k) \in \mathcal{F} \tag{X3}
+\qquad \forall\, (e,k) \in \mathcal{F} \tag{X2}
 $$
 
 **Shared capacity pools.** For each capacity pool $p$ with member edge set $\mathcal{M}_p$,
@@ -405,13 +386,13 @@ consumption coefficient $\alpha^p_e$, and time-bucketed capacity $C^p_t$:
 
 $$
 \sum_{e \in \mathcal{M}_p} \alpha^p_e \sum_{k \in \mathcal{A}_e}
-\bar{a}_{e,k,t} \leq C^p_t \tag{X4}
+\bar{a}_{e,k,t} \leq C^p_t \tag{X3}
 $$
 
 **Inventory nonnegativity** (guaranteed by rationing):
 
 $$
-I_{n,k,t} \geq 0 \qquad \forall\, n, k \tag{X5}
+I_{n,k,t} \geq 0 \qquad \forall\, n, k \tag{X4}
 $$
 
 ---
@@ -491,7 +472,7 @@ relevant module, not restructuring the state or transition:
 - **Backorders.** Replace (T4b) with a backlog accumulator and modify (T4c) to allow negative
   inventory position. Requires adding backorder state $B_{n,k,t}$ to $S_t$.
 - **Supply model.** The exogenous production term $Y_{n,k,t}$ in (T2) can be replaced with
-  any supply process (stochastic yield, scheduled production, etc.) subject to constraint (X2).
+  any supply process (stochastic yield, scheduled production, etc.) subject to constraint (X1).
 
 ---
 

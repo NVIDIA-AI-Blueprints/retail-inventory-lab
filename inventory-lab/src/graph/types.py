@@ -160,9 +160,7 @@ class CompiledGraph:
     capacity_pools: CapacityPools
 
     # Node-level capacity constraints (A.7)
-    node_storage_cap: Tensor  # (N,) float32, inf = unconstrained (X1)
-    supplier_out_cap: Tensor  # (N,) float32, inf = unconstrained (X2, only supplier slots)
-    has_finite_storage_cap: bool  # True if any node has finite storage cap (avoids hot-path sync)
+    supplier_out_cap: Tensor  # (N,) float32, inf = unconstrained (X1, only supplier slots)
     has_finite_supplier_cap: bool  # True if any supplier has finite outbound cap
 
     # Derived convenience fields (built at compile time)

@@ -9,9 +9,9 @@ simplification fixes.
 
 ## Execution State
 
-**Current Phase:** Phase 3 - Remove unsupported storage-capacity semantics
+**Current Phase:** Phase 4 - Remove the inert action-mask observation surface
 **Status:** pending
-**Next Phase:** Phase 4 - Remove the inert action-mask observation surface
+**Next Phase:** Phase 5 - Isolate decision-context treatment components
 **Final Review:** pending
 **Approval Gate:** Explicit invocation of $implement-plan with this plan path
 
@@ -356,7 +356,7 @@ git diff --check
 **Goal:** No public model, graph field, rationing branch, documentation, or test
 claims destination storage capacity support.
 
-**Status:** pending
+**Status:** complete
 
 **Depends on:** Phase 2 - Formalize the policy-facing POMDP contract
 
@@ -408,9 +408,9 @@ git diff --check
 
 **Acceptance checks:**
 
-- [ ] Obsolete-symbol search returns status 1 with no matches.
-- [ ] Supported constraints retain behavior and consistent `X1`-`X4` labels.
-- [ ] No overflow semantics are introduced.
+- [x] Obsolete-symbol search returns status 1 with no matches.
+- [x] Supported constraints retain behavior and consistent `X1`-`X4` labels.
+- [x] No overflow semantics are introduced.
 
 **Review focus:**
 
