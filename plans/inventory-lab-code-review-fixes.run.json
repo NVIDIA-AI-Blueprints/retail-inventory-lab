@@ -256,7 +256,7 @@
       "write_surface_exceptions": []
     },
     {
-      "checkpoint_commit": null,
+      "checkpoint_commit": "29a6b6f09764a48c581785da44dbac7ef587d29a",
       "heading": "Phase 4 - Remove the inert action-mask observation surface",
       "implementation": {
         "completion": "COMPLETE",
