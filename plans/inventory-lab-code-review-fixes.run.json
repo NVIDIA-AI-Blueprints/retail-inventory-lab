@@ -38,22 +38,69 @@
   "branch": "min-sim-changes",
   "deferred_gpu": {
     "commands": [],
-    "eligible_source_commit": null,
+    "eligible_source_commit": "7a2bf65018e3aed611f4c60fb2a93105d8488a56",
     "hardware": null,
     "result_commit": null,
     "runtime": null,
     "section_present": true,
-    "status": "not_eligible",
+    "status": "eligible",
     "validated_at_utc": null,
     "validation_base": null
   },
   "final_review": {
     "repair_commits": [],
-    "review_cycles": [],
-    "status": "pending",
-    "validated_commit": null,
-    "validation": [],
-    "verdict": null
+    "review_cycles": [
+      {
+        "cycle": 1,
+        "repair": null,
+        "verdict": "CLEAR"
+      }
+    ],
+    "status": "complete",
+    "validated_commit": "7a2bf65018e3aed611f4c60fb2a93105d8488a56",
+    "validation": [
+      {
+        "command": "uv run --directory inventory-lab python -m ruff check src tests examples scripts",
+        "exit_code": 0,
+        "result": "All checks passed."
+      },
+      {
+        "command": "uv run --directory inventory-lab python scripts/run_mypy.py",
+        "exit_code": 0,
+        "result": "No issues in 57 source files and 1 additional source file."
+      },
+      {
+        "command": "uv run --directory inventory-lab python -m pytest -q -p no:cacheprovider",
+        "exit_code": 0,
+        "result": "695 passed, 15 skipped, with 4 pre-existing TorchRL deprecation warnings in 40.04s."
+      },
+      {
+        "command": "uv run --directory agent python -m ruff check src tests",
+        "exit_code": 0,
+        "result": "All checks passed."
+      },
+      {
+        "command": "uv run --directory agent python -m mypy src",
+        "exit_code": 0,
+        "result": "No issues in 54 source files."
+      },
+      {
+        "command": "uv run --directory agent python -m pytest -q -p no:cacheprovider",
+        "exit_code": 0,
+        "result": "300 passed in 53.22s."
+      },
+      {
+        "command": "bash -c 'rg -ni \"storage[_ -]?capacity|node_storage_cap|has_finite_storage_cap\" inventory-lab/src inventory-lab/tests inventory-lab/examples agent docs; code=$?; test \"$code\" -eq 1'",
+        "exit_code": 0,
+        "result": "Obsolete-symbol search produced no matches and rg returned status 1 as required."
+      },
+      {
+        "command": "git diff --check",
+        "exit_code": 0,
+        "result": "No whitespace errors."
+      }
+    ],
+    "verdict": "CLEAR"
   },
   "phases": [
     {
