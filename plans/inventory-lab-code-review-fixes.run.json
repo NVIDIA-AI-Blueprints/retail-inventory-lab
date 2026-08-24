@@ -296,7 +296,7 @@
       "write_surface_exceptions": []
     },
     {
-      "checkpoint_commit": null,
+      "checkpoint_commit": "b468262cb537c675d9c89d8d25533302f979a2e9",
       "heading": "Phase 5 - Isolate decision-context treatment components",
       "implementation": {
         "completion": "COMPLETE",
