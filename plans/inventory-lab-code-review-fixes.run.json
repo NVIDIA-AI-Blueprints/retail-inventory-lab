@@ -102,7 +102,7 @@
       "write_surface_exceptions": []
     },
     {
-      "checkpoint_commit": null,
+      "checkpoint_commit": "96f33d9a0bb91f8df3bb667f5bb3e1bf73f9f493",
       "heading": "Phase 1 - Remove configured-path CUDA synchronization",
       "implementation": {
         "completion": "COMPLETE",
