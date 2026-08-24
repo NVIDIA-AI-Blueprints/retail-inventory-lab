@@ -27,7 +27,12 @@ The worker:
 3. resolves runtime from the frozen RunSpec;
 4. supports the maintained dynamic-policy evaluation path and fails closed for
    other policy or mode selections;
-5. loads only a digest-bound treatment driver and passes only frozen parameters;
+5. retains the first scenario component load exclusively for policy,
+   simulation, charged costs, metadata, and receipts; for decision-context
+   treatment only, loads a second distinct component set from the same frozen
+   scenario reference, workspace root, and resolved device, passes only that
+   set and frozen parameters to the digest-bound driver, and validates any
+   returned metric mask against the execution graph and device;
 6. writes results only below the frozen output route;
 7. revalidates inputs and produced files before exclusive receipt creation; and
 8. emits one completion object only after receipt registration.
@@ -46,7 +51,9 @@ artifact digest. Failure finalization does not require a receipt.
 
 ## Local Boundary
 
-The workspace and driver are trusted local state. This contract adds no
+The workspace and driver are trusted local state. Separate component loads
+isolate simulator objects from driver mutation; they do not sandbox or prevent
+arbitrary side effects by trusted local Python code. This contract adds no
 authentication, sandboxing, build or source attestation, per-rank evidence,
 remote providers, plugins, schedulers, retries, distributed or GPU
-qualification, scenario mutation, deletion, or cross-process transaction.
+qualification, deletion, or cross-process transaction.

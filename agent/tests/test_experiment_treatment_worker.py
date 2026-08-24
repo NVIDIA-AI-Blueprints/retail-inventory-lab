@@ -8,6 +8,7 @@ from types import SimpleNamespace
 from typing import Any
 
 import pytest
+import torch
 
 from inventory_lab.config import load_scenario
 from inventory_lab_assistant.experiments import validate_run_spec
@@ -158,6 +159,104 @@ def test_worker_executes_frozen_spec_and_registers_produced_files(
         "run_spec_digest": "a" * 64,
         "status": "completed",
     }
+
+
+def test_decision_context_uses_isolated_components_for_driver(
+    worker: Any, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    workspace = tmp_path / "workspace"
+    driver_path = workspace / "runs" / "inputs" / "driver.py"
+    driver_path.parent.mkdir(parents=True)
+    driver_path.write_text("# digest-bound test driver\n", encoding="utf-8")
+    (workspace / "runs" / "r1").mkdir()
+    run_spec = _spec(
+        "e1",
+        treatment={
+            "kind": "decision_context",
+            "treatment_id": "scheduled-inputs",
+            "parameters": {"holding_scale_by_step": [2.0]},
+            "driver": {"path": "runs/inputs/driver.py", "digest": "1" * 64},
+        },
+    )
+
+    class Service:
+        def load_run_spec(self, experiment_id: str, *, run_id: str) -> Any:
+            return run_spec
+
+        def get(self, experiment_id: str) -> Any:
+            return SimpleNamespace(workspace_path=workspace)
+
+        def register_run_receipt(self, experiment_id: str, run_id: str, **kwargs: Any) -> Any:
+            return SimpleNamespace(run_spec_digest="a" * 64)
+
+    def components(label: str) -> Any:
+        return SimpleNamespace(
+            label=label,
+            graph=SimpleNamespace(num_actions=1),
+            cost_module=SimpleNamespace(
+                _actual_parameters=SimpleNamespace(holding=torch.tensor([1.0]))
+            ),
+            device="cpu",
+        )
+
+    execution_components = components("execution")
+    treatment_components = components("treatment")
+    loaded: list[tuple[object, object, object]] = []
+    component_sets = iter((execution_components, treatment_components))
+
+    def load_components(reference: object, *, device: object, workspace_root: object) -> Any:
+        loaded.append((reference, device, workspace_root))
+        return next(component_sets)
+
+    provider = SimpleNamespace(resolve=lambda state: state)
+
+    def factory(received: Any, parameters: dict[str, object]) -> dict[str, object]:
+        assert received is treatment_components
+        assert parameters == {"holding_scale_by_step": [2.0]}
+        received.graph.num_actions = 2
+        received.cost_module._actual_parameters.holding.fill_(999.0)
+        return {
+            "policy_input_provider": provider,
+            "action_metric_mask": torch.tensor([True]),
+            "metadata": {"schedule_semantics": "zero_based_hold_last"},
+        }
+
+    resolved_runtime = SimpleNamespace(device="cpu")
+    dist_info = SimpleNamespace(rank=0)
+    monkeypatch.setattr(worker, "resolve_launcher_runtime", lambda value: resolved_runtime)
+    monkeypatch.setattr(worker, "init_resolved_runtime", lambda value: dist_info)
+    monkeypatch.setattr(worker, "load_scenario_components", load_components)
+    monkeypatch.setattr(worker, "_load_driver_factory", lambda path: factory)
+
+    def build_policy(config: object, graph: object) -> object:
+        assert graph is execution_components.graph
+        return object()
+
+    monkeypatch.setattr(worker, "build_policy", build_policy)
+
+    def evaluate(**kwargs: Any) -> Any:
+        assert kwargs["scenario_components"] is execution_components
+        assert kwargs["policy_input_provider"] is provider
+        assert torch.equal(kwargs["action_metric_mask"], torch.tensor([True]))
+        assert execution_components.graph.num_actions == 1
+        assert execution_components.cost_module._actual_parameters.holding.item() == 1.0
+        return SimpleNamespace(summary={})
+
+    monkeypatch.setattr(worker, "run_scenario_evaluation", evaluate)
+
+    def save_results(result: object, *, output_dir: Path, tracker: object) -> Path:
+        run_dir = output_dir / "baseline"
+        run_dir.mkdir(parents=True)
+        return run_dir
+
+    monkeypatch.setattr(worker, "save_results", save_results)
+
+    assert worker._execute(Service(), "e1", "r1") is not None
+    assert loaded == [
+        (run_spec.scenario, resolved_runtime.device, workspace),
+        (run_spec.scenario, resolved_runtime.device, workspace),
+    ]
+    assert execution_components is not treatment_components
 
 
 def test_tracking_local_destination_outside_output_is_rejected_before_allocation(

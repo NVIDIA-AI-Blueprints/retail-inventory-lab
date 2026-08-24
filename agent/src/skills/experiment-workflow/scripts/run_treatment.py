@@ -265,7 +265,7 @@ def _execute(service: Any, experiment_id: str, run_id: str) -> dict[str, Any] | 
         workspace=workspace,
         output_root=output_root,
     )
-    components = load_scenario_components(
+    execution_components = load_scenario_components(
         run_spec.scenario,
         device=resolved_runtime.device,
         workspace_root=workspace,
@@ -279,12 +279,17 @@ def _execute(service: Any, experiment_id: str, run_id: str) -> dict[str, Any] | 
     if run_spec.treatment.kind == "decision_context":
         driver_path = _resolve_workspace_file(workspace, run_spec.treatment.driver.path)
         factory = _load_driver_factory(driver_path)
+        treatment_components = load_scenario_components(
+            run_spec.scenario,
+            device=resolved_runtime.device,
+            workspace_root=workspace,
+        )
         treatment = _validate_driver_result(
-            factory(components, dict(run_spec.treatment.parameters)),
-            components,
+            factory(treatment_components, dict(run_spec.treatment.parameters)),
+            execution_components,
         )
 
-    policy = build_policy(run_spec.policy, components.graph)
+    policy = build_policy(run_spec.policy, execution_components.graph)
     tracker = None
     if dist_info.rank == 0:
         with _frozen_tracking_environment():
@@ -299,7 +304,7 @@ def _execute(service: Any, experiment_id: str, run_id: str) -> dict[str, Any] | 
         )
     try:
         result = run_scenario_evaluation(
-            scenario_components=components,
+            scenario_components=execution_components,
             policy=policy,
             runtime=run_spec.runtime,
             resolved_runtime=resolved_runtime,

@@ -10,7 +10,7 @@ simplification fixes.
 ## Execution State
 
 **Current Phase:** Phase 5 - Isolate decision-context treatment components
-**Status:** pending
+**Status:** complete
 **Next Phase:** none
 **Final Review:** pending
 **Approval Gate:** Explicit invocation of $implement-plan with this plan path
@@ -498,7 +498,7 @@ git diff --check
 **Goal:** Treatment drivers cannot mutate components used for policy,
 simulation, charged costs, or metadata.
 
-**Status:** pending
+**Status:** complete
 
 **Depends on:** Phase 4 - Remove the inert action-mask observation surface
 
@@ -551,11 +551,11 @@ git diff --check
 
 **Acceptance checks:**
 
-- [ ] No-treatment loads once; decision-context loads two distinct sets from the
+- [x] No-treatment loads once; decision-context loads two distinct sets from the
       same identity/device.
-- [ ] Treatment mutation cannot change execution graph or charged costs.
-- [ ] Scheduled treatment behavior remains unchanged.
-- [ ] Documentation makes no arbitrary-side-effect sandboxing claim.
+- [x] Treatment mutation cannot change execution graph or charged costs.
+- [x] Scheduled treatment behavior remains unchanged.
+- [x] Documentation makes no arbitrary-side-effect sandboxing claim.
 
 **Review focus:**
 

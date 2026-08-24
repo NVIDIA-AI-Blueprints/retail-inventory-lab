@@ -298,11 +298,41 @@
     {
       "checkpoint_commit": null,
       "heading": "Phase 5 - Isolate decision-context treatment components",
-      "implementation": null,
-      "phase_base": null,
-      "review_cycles": [],
-      "status": "pending",
-      "validation": [],
+      "implementation": {
+        "completion": "COMPLETE",
+        "result": "Retained the first scenario-component load exclusively for execution and added one isolated second load only for decision-context driver construction; validated returned masks against execution components and documented the trusted-local object-isolation boundary without claiming sandboxing."
+      },
+      "phase_base": "040fb6b9a026216d88006108ec9ffaf62fc2f08b",
+      "review_cycles": [
+        {
+          "cycle": 1,
+          "repair": null,
+          "verdict": "CLEAR"
+        }
+      ],
+      "status": "complete",
+      "validation": [
+        {
+          "command": "uv run --directory agent python -m pytest -q -p no:cacheprovider -k treatment_worker",
+          "exit_code": 0,
+          "result": "12 passed, 288 deselected."
+        },
+        {
+          "command": "uv run --directory agent python -m ruff check src tests",
+          "exit_code": 0,
+          "result": "All checks passed."
+        },
+        {
+          "command": "uv run --directory agent python -m mypy src",
+          "exit_code": 0,
+          "result": "No issues in 54 source files."
+        },
+        {
+          "command": "git diff --check",
+          "exit_code": 0,
+          "result": "No whitespace errors."
+        }
+      ],
       "write_surface_exceptions": []
     }
   ],

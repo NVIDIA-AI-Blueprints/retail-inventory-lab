@@ -42,8 +42,14 @@ PYTHONDONTWRITEBYTECODE=1 uv run --directory agent python \
 
 The worker accepts only those two identities. It loads the frozen snapshot
 through `ExperimentService`, revalidates bound inputs before simulator
-allocation, executes the selected dynamic-policy evaluation, validates the
-produced files, and exclusively creates and registers `receipt.json`.
+allocation, and retains the first loaded scenario components exclusively for
+policy construction, simulation, charged costs, metadata, and receipts. For a
+decision-context treatment, it loads a second distinct component set from the
+same frozen scenario reference, workspace root, and resolved device and passes
+only that set to the driver. It validates the driver's metric mask against the
+execution graph and device, executes the selected dynamic-policy evaluation,
+validates the produced files, and exclusively creates and registers
+`receipt.json`. A run without treatment performs only the execution load.
 
 Preserve failed outputs and use a new run ID for another attempt. Do not edit a
 claimed snapshot or receipt.
@@ -60,8 +66,11 @@ whose claim and artifact digests still validate.
 
 ## Boundary
 
-The worker trusts reviewed local code and assistant-owned local state. It
-rejects invalid paths and symlinks at validation boundaries, but provides no
-authentication, untrusted-code sandbox, remote provider, plugin registry,
-scheduler, automatic retry, filesystem/registry transaction, distributed
-control plane, or GPU qualification.
+The worker trusts reviewed local code and assistant-owned local state. Separate
+component loads prevent a treatment driver from mutating the objects used for
+simulation or charged costs, but do not constrain arbitrary side effects by
+trusted local Python code. The worker rejects invalid paths and symlinks at
+validation boundaries, but provides no authentication, untrusted-code sandbox,
+remote provider, plugin registry, scheduler, automatic retry,
+filesystem/registry transaction, distributed control plane, or GPU
+qualification.
