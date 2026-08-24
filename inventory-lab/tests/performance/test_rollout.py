@@ -12,12 +12,14 @@ Covers:
 
 from __future__ import annotations
 
+from collections.abc import Iterable
 from pathlib import Path
 from unittest.mock import patch
 
 import pytest
 import torch
 import yaml
+from torch.autograd.profiler_util import FunctionEvent
 
 from inventory_lab.config.cost import ObjectiveConfig
 from inventory_lab.config.demand import ActualDemandConfig
@@ -27,7 +29,9 @@ from inventory_lab.policies import DynamicSSPolicy
 from inventory_lab.sim.costs import CostModule
 from inventory_lab.sim.demand import DemandSampler
 from inventory_lab.sim.lead_time import LeadTimeModule
+from inventory_lab.sim.policy_inputs import resolve_policy_inputs
 from inventory_lab.sim.rollout import RolloutResult, run_rollout
+from inventory_lab.sim.state import SimState
 
 BASELINE_CSV_DIR = (
     Path(__file__).resolve().parents[2] / "src" / "scenarios" / "baseline" / "graph"
@@ -48,6 +52,98 @@ def _available_devices():
 
 def _dev(graph) -> torch.device:
     return graph.node_types.device
+
+
+def _assert_profile_range_has_no_sync_or_d2h(
+    events: Iterable[FunctionEvent],
+    range_name: str,
+) -> None:
+    """Reject CUDA synchronization and device-to-host copies in one range."""
+    all_events = list(events)
+    selected_indices: set[int] = set()
+    selected_ids: set[int] = set()
+    for index, event in enumerate(all_events):
+        current = event
+        while current is not None:
+            if current.name == range_name:
+                selected_indices.add(index)
+                selected_ids.add(event.id)
+                break
+            current = current.cpu_parent
+
+    assert selected_indices, f"profile range {range_name!r} was not recorded"
+    # CUDA activities have no cpu_parent; Kineto links them to CPU events by
+    # correlation ID instead.
+    changed = True
+    while changed:
+        changed = False
+        for index, event in enumerate(all_events):
+            if index in selected_indices:
+                continue
+            if (
+                event.linked_correlation_id > 0
+                and event.linked_correlation_id in selected_ids
+            ):
+                selected_indices.add(index)
+                selected_ids.add(event.id)
+                changed = True
+
+    forbidden = (
+        "cudadevicesynchronize",
+        "cudastreamsynchronize",
+        "cudaeventsynchronize",
+        "cudamemcpydtoh",
+        "memcpy dtoh",
+        "memcpy d2h",
+    )
+    offenders = [
+        all_events[index].name
+        for index in sorted(selected_indices)
+        if any(token in all_events[index].name.lower() for token in forbidden)
+    ]
+    assert not offenders, f"{range_name} contains forbidden CUDA events: {offenders}"
+
+
+def _function_event(
+    event_id: int,
+    name: str,
+    *,
+    device_type: torch.autograd.DeviceType = torch.autograd.DeviceType.CPU,
+    linked_correlation_id: int = 0,
+) -> FunctionEvent:
+    return FunctionEvent(
+        id=event_id,
+        name=name,
+        thread=1,
+        start_us=float(event_id),
+        end_us=float(event_id + 1),
+        use_device="cuda",
+        device_type=device_type,
+        linked_correlation_id=linked_correlation_id,
+    )
+
+
+def test_profile_range_attributes_linked_d2h_device_event() -> None:
+    range_name = "configured_hot_path"
+    profile_range = _function_event(1, range_name)
+    runtime_copy = _function_event(2, "cudaMemcpyAsync")
+    runtime_copy.set_cpu_parent(profile_range)
+    _assert_profile_range_has_no_sync_or_d2h(
+        [profile_range, runtime_copy],
+        range_name,
+    )
+
+    device_copy = _function_event(
+        3,
+        "Memcpy DtoH",
+        device_type=torch.autograd.DeviceType.CUDA,
+        linked_correlation_id=runtime_copy.id,
+    )
+    with pytest.raises(AssertionError, match="Memcpy DtoH"):
+        _assert_profile_range_has_no_sync_or_d2h(
+            [profile_range, runtime_copy, device_copy],
+            range_name,
+        )
 
 
 # ---------------------------------------------------------------------------
@@ -616,6 +712,65 @@ class TestNoCpuInHotPath:
             f"rollout with store_trajectories=False (expected at most 3 "
             f"post-loop provenance transfers)"
         )
+
+
+@pytest.mark.gpu
+@pytest.mark.performance
+def test_warmed_configured_resolver_default_path_has_no_cuda_sync_or_d2h(
+    gpu_device,
+) -> None:
+    """Profile the resolver-only path used by default/MLP policy callers."""
+    graph = compile_graph(BASELINE_CSV_DIR, device=gpu_device)
+    lead_time_module = LeadTimeModule(
+        ActualLeadTimeConfig.model_validate(
+            yaml.safe_load((CONFIGS_DIR / "lead_times" / "fixed.yaml").read_text())
+        ),
+        graph,
+        gpu_device,
+    )
+    demand_sampler = DemandSampler(
+        ActualDemandConfig.model_validate(
+            yaml.safe_load((CONFIGS_DIR / "demand" / "normal_iid.yaml").read_text())
+        ),
+        graph,
+        gpu_device,
+    )
+    cost_module = CostModule(
+        ObjectiveConfig.model_validate(
+            yaml.safe_load((CONFIGS_DIR / "costs" / "baseline_costs.yaml").read_text())
+        ),
+        graph,
+        gpu_device,
+    )
+    state = SimState.zeros(32, graph, lead_time_module.L_max, gpu_device)
+    for _ in range(3):
+        resolve_policy_inputs(
+            state,
+            graph,
+            demand_sampler,
+            lead_time_module,
+            cost_module,
+        )
+    torch.cuda.synchronize()
+
+    range_name = "configured_resolver_default_policy"
+    with (
+        torch.profiler.profile(
+            activities=[
+                torch.profiler.ProfilerActivity.CPU,
+                torch.profiler.ProfilerActivity.CUDA,
+            ]
+        ) as profiler,
+        torch.profiler.record_function(range_name),
+    ):
+        resolve_policy_inputs(
+            state,
+            graph,
+            demand_sampler,
+            lead_time_module,
+            cost_module,
+        )
+    _assert_profile_range_has_no_sync_or_d2h(profiler.events(), range_name)
 
 
 # ---------------------------------------------------------------------------

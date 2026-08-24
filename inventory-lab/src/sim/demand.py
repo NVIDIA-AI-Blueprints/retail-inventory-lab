@@ -92,6 +92,13 @@ class DemandSampler:
                 mu[ret_idx, :] = params.mean
                 sigma[ret_idx, :] = params.std
 
+        if not bool(torch.isfinite(mu).all()) or not bool(torch.isfinite(sigma).all()):
+            raise ValueError("configured demand moments must contain only finite float32 values")
+        if not bool((mu >= 0).all()) or not bool((sigma >= 0).all()):
+            raise ValueError("configured demand moments must contain only nonnegative values")
+        if not bool((sigma[mu == 0] == 0).all()):
+            raise ValueError("configured demand sigma must be zero wherever mu is zero")
+
         self._mu = mu  # (N_ret, K)
         self._sigma = sigma  # (N_ret, K)
         self._N_ret = N_ret

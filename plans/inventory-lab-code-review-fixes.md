@@ -9,9 +9,9 @@ simplification fixes.
 
 ## Execution State
 
-**Current Phase:** Phase 1 - Remove configured-path CUDA synchronization
+**Current Phase:** Phase 2 - Formalize the policy-facing POMDP contract
 **Status:** pending
-**Next Phase:** Phase 2 - Formalize the policy-facing POMDP contract
+**Next Phase:** Phase 3 - Remove unsupported storage-capacity semantics
 **Final Review:** pending
 **Approval Gate:** Explicit invocation of $implement-plan with this plan path
 
@@ -195,7 +195,7 @@ git diff --check
 policy call performs no tensor-to-Python extraction, device-to-host copy, or
 explicit CUDA synchronization.
 
-**Status:** pending
+**Status:** complete
 
 **Depends on:** Phase 0 - Restore GPU-first batched Monte Carlo execution
 

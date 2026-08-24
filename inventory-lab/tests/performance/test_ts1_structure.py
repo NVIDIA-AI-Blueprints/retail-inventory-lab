@@ -12,11 +12,13 @@ from __future__ import annotations
 
 import json
 import statistics
+from collections.abc import Iterable
 from pathlib import Path
 
 import pytest
 import torch
 import yaml
+from torch.autograd.profiler_util import FunctionEvent
 
 from inventory_lab.config import EvaluationProtocol, RuntimeConfig, load_scenario_components
 from inventory_lab.config.cost import ObjectiveConfig
@@ -35,7 +37,9 @@ from inventory_lab.policies import DynamicSSPolicy
 from inventory_lab.sim.costs import CostModule
 from inventory_lab.sim.demand import DemandSampler
 from inventory_lab.sim.lead_time import LeadTimeModule
+from inventory_lab.sim.policy_inputs import resolve_policy_inputs
 from inventory_lab.sim.rollout import RolloutResult, run_rollout
+from inventory_lab.sim.state import SimState
 
 # NOTE: Smoke marker is applied per-class below rather than module-wide so the
 # heavy ``TestTS1LargeScale`` performance/slow test is not auto-promoted into
@@ -60,6 +64,98 @@ def _available_devices():
 
 def _dev(graph) -> torch.device:
     return graph.node_types.device
+
+
+def _assert_profile_range_has_no_sync_or_d2h(
+    events: Iterable[FunctionEvent],
+    range_name: str,
+) -> None:
+    """Reject CUDA synchronization and device-to-host copies in one range."""
+    all_events = list(events)
+    selected_indices: set[int] = set()
+    selected_ids: set[int] = set()
+    for index, event in enumerate(all_events):
+        current = event
+        while current is not None:
+            if current.name == range_name:
+                selected_indices.add(index)
+                selected_ids.add(event.id)
+                break
+            current = current.cpu_parent
+
+    assert selected_indices, f"profile range {range_name!r} was not recorded"
+    # CUDA activities have no cpu_parent; Kineto links them to CPU events by
+    # correlation ID instead.
+    changed = True
+    while changed:
+        changed = False
+        for index, event in enumerate(all_events):
+            if index in selected_indices:
+                continue
+            if (
+                event.linked_correlation_id > 0
+                and event.linked_correlation_id in selected_ids
+            ):
+                selected_indices.add(index)
+                selected_ids.add(event.id)
+                changed = True
+
+    forbidden = (
+        "cudadevicesynchronize",
+        "cudastreamsynchronize",
+        "cudaeventsynchronize",
+        "cudamemcpydtoh",
+        "memcpy dtoh",
+        "memcpy d2h",
+    )
+    offenders = [
+        all_events[index].name
+        for index in sorted(selected_indices)
+        if any(token in all_events[index].name.lower() for token in forbidden)
+    ]
+    assert not offenders, f"{range_name} contains forbidden CUDA events: {offenders}"
+
+
+def _function_event(
+    event_id: int,
+    name: str,
+    *,
+    device_type: torch.autograd.DeviceType = torch.autograd.DeviceType.CPU,
+    linked_correlation_id: int = 0,
+) -> FunctionEvent:
+    return FunctionEvent(
+        id=event_id,
+        name=name,
+        thread=1,
+        start_us=float(event_id),
+        end_us=float(event_id + 1),
+        use_device="cuda",
+        device_type=device_type,
+        linked_correlation_id=linked_correlation_id,
+    )
+
+
+def test_profile_range_attributes_linked_d2h_device_event() -> None:
+    range_name = "configured_hot_path"
+    profile_range = _function_event(1, range_name)
+    runtime_copy = _function_event(2, "cudaMemcpyAsync")
+    runtime_copy.set_cpu_parent(profile_range)
+    _assert_profile_range_has_no_sync_or_d2h(
+        [profile_range, runtime_copy],
+        range_name,
+    )
+
+    device_copy = _function_event(
+        3,
+        "Memcpy DtoH",
+        device_type=torch.autograd.DeviceType.CUDA,
+        linked_correlation_id=runtime_copy.id,
+    )
+    with pytest.raises(AssertionError, match="Memcpy DtoH"):
+        _assert_profile_range_has_no_sync_or_d2h(
+            [profile_range, runtime_copy, device_copy],
+            range_name,
+        )
 
 
 # ---------------------------------------------------------------------------
@@ -477,6 +573,51 @@ class TestTS1GpuSmoke:
         )
         assert isinstance(result, RolloutResult)
         assert result.num_episodes == 16
+
+
+@pytest.mark.gpu
+@pytest.mark.performance
+def test_warmed_configured_resolver_dynamic_ss_has_no_cuda_sync_or_d2h(
+    gpu_device,
+) -> None:
+    components = load_scenario_components("ts1", device=gpu_device)
+    policy = DynamicSSPolicy(components.graph)
+    state = SimState.zeros(
+        32,
+        components.graph,
+        components.lead_time_module.L_max,
+        gpu_device,
+    )
+    for _ in range(3):
+        resolve_policy_inputs(
+            state,
+            components.graph,
+            components.demand_sampler,
+            components.lead_time_module,
+            components.cost_module,
+        )
+        policy(state)
+    torch.cuda.synchronize()
+
+    range_name = "configured_resolver_dynamic_ss"
+    with (
+        torch.profiler.profile(
+            activities=[
+                torch.profiler.ProfilerActivity.CPU,
+                torch.profiler.ProfilerActivity.CUDA,
+            ]
+        ) as profiler,
+        torch.profiler.record_function(range_name),
+    ):
+        resolve_policy_inputs(
+            state,
+            components.graph,
+            components.demand_sampler,
+            components.lead_time_module,
+            components.cost_module,
+        )
+        policy(state)
+    _assert_profile_range_has_no_sync_or_d2h(profiler.events(), range_name)
 
 
 @pytest.mark.gpu

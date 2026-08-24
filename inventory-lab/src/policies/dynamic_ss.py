@@ -6,7 +6,10 @@ import torch
 from torch import Tensor
 
 from inventory_lab.graph.types import CompiledGraph
-from inventory_lab.sim.policy_inputs import validate_policy_inputs
+from inventory_lab.sim.policy_inputs import (
+    _configured_trusted_source,
+    _ConfiguredPolicyInputSource,
+)
 from inventory_lab.sim.state import SimState
 
 
@@ -41,6 +44,20 @@ class DynamicSSPolicy:
         ]
         self._has_active_actions = self._active_action_idx.numel() > 0
         self._ip_buffer: Tensor | None = None
+        self._validated_configured_source: _ConfiguredPolicyInputSource | None = None
+
+    def _trusted_configured_source(
+        self,
+        state: SimState,
+    ) -> _ConfiguredPolicyInputSource | None:
+        """Return a configured source whose DynamicSS contract is established."""
+        source = _configured_trusted_source(state)
+        validated = self._validated_configured_source
+        if source is None or validated is None:
+            return None
+        if all(current is prior for current, prior in zip(source, validated, strict=True)):
+            return source
+        return None
 
     @property
     def primary_action_idx(self) -> Tensor:
@@ -96,7 +113,7 @@ class DynamicSSPolicy:
         inputs = state.policy_inputs
         if inputs is None:
             raise ValueError("DynamicSSPolicy requires state.policy_inputs")
-        validate_policy_inputs(inputs, state, self.graph)
+        trusted_configured = self._trusted_configured_source(state) is not None
 
         batch_size = state.inventory.shape[0]
         line_count = self._active_action_idx.numel()
@@ -126,9 +143,10 @@ class DynamicSSPolicy:
         ).max(dim=1).values
 
         positive_demand = mu_d > 0
-        _require_positive_when_active("K", fixed_cost, positive_demand)
-        _require_positive_when_active("h", holding_cost, positive_demand)
-        _require_positive_when_active("p", effective_penalty, positive_demand)
+        if not trusted_configured:
+            _require_positive_when_active("K", fixed_cost, positive_demand)
+            _require_positive_when_active("h", holding_cost, positive_demand)
+            _require_positive_when_active("p", effective_penalty, positive_demand)
 
         safe_mu = torch.where(positive_demand, mu_d, 1.0)
         safe_fixed = torch.where(positive_demand, fixed_cost.unsqueeze(0), 1.0)
@@ -161,18 +179,22 @@ class DynamicSSPolicy:
         order_quantity = torch.where(positive_demand, order_quantity, zero)
         reorder_point = torch.where(positive_demand, reorder_point, zero)
         order_up_to = torch.where(positive_demand, order_up_to, zero)
-        _require_finite(
-            q0=q0,
-            alpha=alpha,
-            order_quantity=order_quantity,
-            reorder_point=reorder_point,
-            order_up_to=order_up_to,
-        )
+        if not trusted_configured:
+            _require_finite(
+                q0=q0,
+                alpha=alpha,
+                order_quantity=order_quantity,
+                reorder_point=reorder_point,
+                order_up_to=order_up_to,
+            )
         return q0, alpha, order_quantity, reorder_point, order_up_to
 
     def __call__(self, state: SimState) -> Tensor:
         """Return dense, nonnegative, unconstrained primary-edge requests."""
-        _validate_state(state, self.graph)
+        configured_source = _configured_trusted_source(state)
+        trusted_configured = self._trusted_configured_source(state) is not None
+        if not trusted_configured:
+            _validate_state(state, self.graph)
         batch_size = state.inventory.shape[0]
         actions = torch.zeros(
             batch_size,
@@ -182,6 +204,8 @@ class DynamicSSPolicy:
         )
         _, _, _, reorder_point, order_up_to = self.compute_reorder_levels(state)
         if not self._has_active_actions:
+            if configured_source is not None:
+                self._validated_configured_source = configured_source
             return actions
 
         if (
@@ -201,12 +225,15 @@ class DynamicSSPolicy:
             (order_up_to - active_ip).clamp_min(0.0),
             0.0,
         )
-        _require_finite(requests=requests)
+        if not trusted_configured:
+            _require_finite(requests=requests)
         actions.scatter_(
             1,
             self._active_action_idx.unsqueeze(0).expand(batch_size, -1),
             requests,
         )
+        if configured_source is not None:
+            self._validated_configured_source = configured_source
         return actions
 
 

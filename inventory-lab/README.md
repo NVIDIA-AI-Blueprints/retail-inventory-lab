@@ -16,8 +16,8 @@ kind: dynamic_ss_policy
 Build it with `inventory_lab.policies.build_policy(config, graph)`. Before each
 action, the simulator publishes an atomic `PolicyInputs` snapshot containing
 demand forecast moments `(B, N_ret, K)`, lead-time forecast moments `(B, E)`,
-and the five shared cost tensors. The same snapshot drives
-`DynamicSSPolicy` and supplies the costs charged for its action.
+and the five shared cost tensors. The snapshot drives `DynamicSSPolicy`, while
+the scenario cost module remains authoritative for charged costs.
 
 VecEnv and TorchRL observations always append the flattened snapshot in this
 order: demand mean, demand standard deviation, lead-time mean, lead-time
@@ -27,10 +27,17 @@ construction.
 
 `run_scenario_evaluation(..., policy_input_provider=provider)` accepts one
 trusted-local provider implementing `resolve(state) -> PolicyInputs`. With
-`None`, configured Normal moments and configured costs are used. Providers may
-inspect current state but may not mutate it, sample actuals, or access simulator
-random generators. Named `demand` and `actual_lead_time` random streams are
-unconditional, enabling matched-treatment provenance checks.
+`None`, the resolver publishes configured Normal moments and configured costs
+without repeating per-decision numeric validation or device-scalar extraction.
+External provider candidates are completely validated before publication.
+Resolver-owned trust origin is internal: it is absent from observations,
+serialization, and scientific metadata, and provider-supplied markers are
+ignored. A contract-compliant provider failure preserves the prior snapshot;
+trusted-local provider code that mutates state directly has no rollback
+guarantee. Providers may inspect current state but may not mutate it, sample
+actuals, or access simulator random generators. Named `demand` and
+`actual_lead_time` random streams are unconditional, enabling matched-treatment
+provenance checks.
 
 Use `action_metric_mask=` when ordering KPIs should cover a selected action
 subset. The mask changes only request, acceptance, and constraint-binding

@@ -470,16 +470,26 @@ For a batch of $B$ synchronized environments, demand moments have shape
 $(B,N_{\mathrm{ret}},K)$ and lead-time moments have shape $(B,E)$. Costs are
 shared across batch rows: holding has shape $(N,K)$, lost-sales penalty
 $(N_{\mathrm{ret}},K)$, fixed order $(E)$, and variable order and shipping
-$(E,K)$. All values are finite, nonnegative `float32` tensors on the simulator
-device; lead-time means are strictly positive. A zero demand mean requires zero
-demand standard deviation.
+$(E,K)$. Configured values are finite, nonnegative `float32` tensors on the
+simulator device by construction; lead-time means are strictly positive, and a
+zero demand mean has zero demand standard deviation. The resolver publishes
+these already-validated scenario-module outputs as a trusted configured
+snapshot without repeating numeric guards or extracting device scalars on
+every decision. An external provider crosses a separate trust boundary: its
+complete candidate is checked for type, shape, dtype, device, finiteness, sign,
+and the zero-demand rule before publication.
 
 These forecasts are pre-projection Normal moments. Demand moments are
 stationary per-period rates; lead-time demand uses them for every period spanned
-by the current lead-time forecast. The simulator resolves and validates the
-complete snapshot before assignment. A provider failure before an action leaves
-the prior snapshot and physical state unchanged. The snapshot observed for
-$a_t$ is also the source of all five costs charged by transition $t$.
+by the current lead-time forecast. The resolver owns an internal
+configured-versus-external origin marker. The marker is not part of
+`PolicyInputs`, observations, serialization, or scientific metadata, and a
+provider cannot select the configured trusted path. For a contract-compliant
+provider that does not mutate simulator state, a resolution or validation
+failure leaves the prior snapshot unchanged. No rollback is promised for
+arbitrary mutation performed inside trusted-local provider code. Policy-visible
+cost forecasts influence decisions only; the scenario cost module remains the
+source of all five costs charged by transition $t$.
 
 VecEnv and TorchRL append the snapshot to the existing flat observation in
 fixed row-major order:

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from dataclasses import replace
 from pathlib import Path
+from unittest.mock import patch
 
 import pytest
 import torch
@@ -183,6 +184,106 @@ def test_documented_formula_matches_hand_computation(components) -> None:
     torch.testing.assert_close(quantity[:, line], expected_q)
     torch.testing.assert_close(reorder[:, line], expected_s)
     torch.testing.assert_close(order_up_to[:, line], expected_s + expected_q)
+
+
+def test_warmed_configured_resolution_and_policy_avoid_scalar_extraction(
+    components,
+) -> None:
+    graph, state, costs = components
+    demand = DemandSampler(
+        ActualDemandConfig.model_validate(_load(CONFIGS / "demand" / "normal_iid.yaml")),
+        graph,
+        "cpu",
+    )
+    lead_time = LeadTimeModule(
+        ActualLeadTimeConfig.model_validate(_load(CONFIGS / "lead_times" / "stochastic.yaml")),
+        graph,
+        "cpu",
+    )
+    policy = DynamicSSPolicy(graph)
+    resolve_policy_inputs(state, graph, demand, lead_time, costs)
+    expected = policy(state).clone()
+
+    with (
+        patch.object(torch.Tensor, "item", side_effect=AssertionError("scalar extraction")),
+        patch.object(torch.Tensor, "__bool__", side_effect=AssertionError("tensor truth extraction")),
+        patch.object(torch.Tensor, "cpu", side_effect=AssertionError("device-to-host copy")),
+    ):
+        resolve_policy_inputs(state, graph, demand, lead_time, costs)
+        actual = policy(state)
+
+    torch.testing.assert_close(actual, expected, rtol=0.0, atol=0.0)
+
+
+def test_external_validated_snapshot_keeps_policy_specific_failures(
+    components,
+) -> None:
+    graph, state, costs = components
+    demand = DemandSampler(
+        ActualDemandConfig.model_validate(_load(CONFIGS / "demand" / "normal_iid.yaml")),
+        graph,
+        "cpu",
+    )
+    lead_time = LeadTimeModule(
+        ActualLeadTimeConfig.model_validate(_load(CONFIGS / "lead_times" / "stochastic.yaml")),
+        graph,
+        "cpu",
+    )
+    assert state.policy_inputs is not None
+    configured = state.policy_inputs
+
+    class Provider:
+        def resolve(self, _state: SimState) -> PolicyInputs:
+            return PolicyInputs(
+                configured.demand_forecast,
+                configured.lead_time_forecast,
+                _costs_with(
+                    configured.costs,
+                    fixed_order=torch.zeros_like(configured.costs.fixed_order),
+                ),
+            )
+
+    resolve_policy_inputs(state, graph, demand, lead_time, costs, Provider())
+    with pytest.raises(ValueError, match="positive-demand active K values"):
+        DynamicSSPolicy(graph)(state)
+
+
+@pytest.mark.parametrize(
+    ("field", "symbol"),
+    [
+        ("fixed_order", "K"),
+        ("holding", "h"),
+        ("lost_sales_penalty", "p"),
+    ],
+)
+def test_configured_trusted_snapshot_establishes_formula_cost_contract_once(
+    components,
+    field: str,
+    symbol: str,
+) -> None:
+    graph, state, costs = components
+    demand = DemandSampler(
+        ActualDemandConfig.model_validate(_load(CONFIGS / "demand" / "normal_iid.yaml")),
+        graph,
+        "cpu",
+    )
+    lead_time = LeadTimeModule(
+        ActualLeadTimeConfig.model_validate(_load(CONFIGS / "lead_times" / "stochastic.yaml")),
+        graph,
+        "cpu",
+    )
+    configured = costs.default_parameters
+    costs._default_parameters = _costs_with(
+        configured,
+        **{field: torch.zeros_like(getattr(configured, field))},
+    )
+    resolve_policy_inputs(state, graph, demand, lead_time, costs)
+
+    with pytest.raises(
+        ValueError,
+        match=rf"positive-demand active {symbol} values",
+    ):
+        DynamicSSPolicy(graph)(state)
 
 
 def test_inclusive_boundary_and_all_pipeline_buckets_drive_only_primary(components) -> None:

@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from dataclasses import FrozenInstanceError
+from dataclasses import FrozenInstanceError, replace
 from pathlib import Path
 
 import pytest
@@ -19,9 +19,10 @@ from inventory_lab.sim import (
     PolicyInputs,
     SimState,
 )
+from inventory_lab.sim import policy_inputs as policy_inputs_module
 from inventory_lab.sim.demand import DemandSampler
 from inventory_lab.sim.lead_time import LeadTimeModule
-from inventory_lab.sim.policy_inputs import resolve_policy_inputs
+from inventory_lab.sim.policy_inputs import _is_configured_trusted, resolve_policy_inputs
 
 CONFIGS = Path(__file__).resolve().parents[2] / "tests" / "fixtures" / "configs"
 
@@ -84,6 +85,81 @@ def test_configured_defaults_publish_all_rows_and_shared_costs(components) -> No
     assert inputs.costs is costs.default_parameters
 
 
+def test_configured_resolution_does_not_repeat_generic_validation(
+    components,
+    monkeypatch,
+) -> None:
+    state, graph, demand, lead_time, costs = components
+
+    def unexpected_validation(*_args, **_kwargs) -> None:
+        raise AssertionError("configured resolution repeated generic validation")
+
+    monkeypatch.setattr(
+        policy_inputs_module,
+        "validate_policy_inputs",
+        unexpected_validation,
+    )
+    resolved = resolve_policy_inputs(state, graph, demand, lead_time, costs)
+    assert state.policy_inputs is resolved
+    assert _is_configured_trusted(state)
+
+
+@pytest.mark.parametrize("mean", [float("nan"), float("inf")])
+def test_demand_sampler_rejects_nonfinite_configured_moments(
+    components,
+    mean: float,
+) -> None:
+    _, graph, _, _, _ = components
+    raw = _load(CONFIGS / "demand" / "normal_iid.yaml")
+    raw["target_nodes"]["retailer_0"]["per_sku"][1001]["mean"] = mean
+
+    with pytest.raises(ValueError, match="finite float32"):
+        DemandSampler(ActualDemandConfig.model_validate(raw), graph, "cpu")
+
+
+def test_demand_sampler_rejects_negative_assembled_moments(components) -> None:
+    _, graph, _, _, _ = components
+    config = ActualDemandConfig.model_validate(
+        _load(CONFIGS / "demand" / "normal_iid.yaml")
+    )
+    params = config.target_nodes["retailer_0"].per_sku
+    assert params is not None
+    params[1001].mean = -1.0
+
+    with pytest.raises(ValueError, match="nonnegative"):
+        DemandSampler(config, graph, "cpu")
+
+
+def test_cost_module_rejects_float32_overflow(components) -> None:
+    _, graph, _, _, _ = components
+    raw = _load(CONFIGS / "costs" / "baseline_costs.yaml")
+    raw["variable_order_cost"]["default_per_unit"] = 1e40
+
+    with pytest.raises(ValueError, match=r"costs\.variable_order.*finite float32"):
+        CostModule(ObjectiveConfig.model_validate(raw), graph, "cpu")
+
+
+@pytest.mark.parametrize(
+    ("edge_cost", "message"),
+    [(float("nan"), "finite float32"), (-1.0, "nonnegative")],
+)
+def test_cost_module_rejects_invalid_graph_derived_costs(
+    components,
+    edge_cost: float,
+    message: str,
+) -> None:
+    _, graph, _, _, _ = components
+    edge_costs = graph.edge_costs.clone()
+    edge_costs[0, 0] = edge_cost
+    invalid_graph = replace(graph, edge_costs=edge_costs)
+    config = ObjectiveConfig.model_validate(
+        _load(CONFIGS / "costs" / "baseline_costs.yaml")
+    )
+
+    with pytest.raises(ValueError, match=message):
+        CostModule(config, invalid_graph, "cpu")
+
+
 def test_invalid_provider_result_is_atomic(components) -> None:
     state, graph, demand, lead_time, costs = components
     prior = resolve_policy_inputs(state, graph, demand, lead_time, costs)
@@ -102,7 +178,99 @@ def test_invalid_provider_result_is_atomic(components) -> None:
     with pytest.raises(ValueError, match="finite"):
         resolve_policy_inputs(state, graph, demand, lead_time, costs, InvalidProvider())
     assert state.policy_inputs is prior
+    assert _is_configured_trusted(state)
     assert state.time_step.eq(0).all()
+
+
+def test_provider_cannot_spoof_configured_trust(components) -> None:
+    state, graph, demand, lead_time, costs = components
+    configured = resolve_policy_inputs(state, graph, demand, lead_time, costs)
+
+    class SpoofingProvider:
+        def resolve(self, provider_state: SimState) -> PolicyInputs:
+            provider_state._policy_inputs_origin = object()  # type: ignore[assignment]
+            candidate = PolicyInputs(
+                configured.demand_forecast,
+                configured.lead_time_forecast,
+                configured.costs,
+            )
+            object.__setattr__(candidate, "_policy_inputs_origin", "configured_trusted")
+            return candidate
+
+    resolved = resolve_policy_inputs(
+        state,
+        graph,
+        demand,
+        lead_time,
+        costs,
+        SpoofingProvider(),
+    )
+    assert state.policy_inputs is resolved
+    assert not _is_configured_trusted(state)
+    assert "_policy_inputs_origin" not in PolicyInputs.__dataclass_fields__
+
+
+def test_direct_snapshot_replacement_cannot_reuse_stale_configured_trust(
+    components,
+) -> None:
+    state, graph, demand, lead_time, costs = components
+    configured = resolve_policy_inputs(state, graph, demand, lead_time, costs)
+    state.policy_inputs = PolicyInputs(
+        configured.demand_forecast,
+        configured.lead_time_forecast,
+        configured.costs,
+    )
+    assert not _is_configured_trusted(state)
+
+
+@pytest.mark.parametrize(
+    "candidate_update",
+    [
+        lambda valid: PolicyInputs(
+            ForecastMoments(valid.demand_forecast.mu[:, :-1], valid.demand_forecast.sigma[:, :-1]),
+            valid.lead_time_forecast,
+            valid.costs,
+        ),
+        lambda valid: PolicyInputs(
+            valid.demand_forecast,
+            ForecastMoments(
+                valid.lead_time_forecast.mu.to(torch.float64),
+                valid.lead_time_forecast.sigma,
+            ),
+            valid.costs,
+        ),
+        lambda valid: PolicyInputs(
+            valid.demand_forecast,
+            ForecastMoments(
+                torch.zeros_like(valid.lead_time_forecast.mu),
+                valid.lead_time_forecast.sigma,
+            ),
+            valid.costs,
+        ),
+    ],
+)
+def test_external_provider_candidates_are_completely_validated(
+    components,
+    candidate_update,
+) -> None:
+    state, graph, demand, lead_time, costs = components
+    valid = resolve_policy_inputs(state, graph, demand, lead_time, costs)
+
+    class InvalidProvider:
+        def resolve(self, _state: SimState) -> PolicyInputs:
+            return candidate_update(valid)
+
+    with pytest.raises(ValueError):
+        resolve_policy_inputs(
+            state,
+            graph,
+            demand,
+            lead_time,
+            costs,
+            InvalidProvider(),
+        )
+    assert state.policy_inputs is valid
+    assert _is_configured_trusted(state)
 
 
 def test_asynchronous_clocks_are_rejected_before_provider_call(components) -> None:

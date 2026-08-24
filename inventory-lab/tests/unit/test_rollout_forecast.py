@@ -179,3 +179,6 @@ def test_provider_none_matches_omission() -> None:
     assert omitted.trajectories.keys() == explicit.trajectories.keys()
     for key, value in omitted.trajectories.items():
         torch.testing.assert_close(value, explicit.trajectories[key])
+    metadata_text = repr(omitted.metadata)
+    assert "configured_trusted" not in metadata_text
+    assert "external_validated" not in metadata_text

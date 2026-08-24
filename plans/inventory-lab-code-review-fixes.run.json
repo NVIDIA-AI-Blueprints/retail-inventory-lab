@@ -104,12 +104,76 @@
     {
       "checkpoint_commit": null,
       "heading": "Phase 1 - Remove configured-path CUDA synchronization",
-      "implementation": null,
-      "phase_base": null,
-      "review_cycles": [],
-      "status": "pending",
-      "validation": [],
-      "write_surface_exceptions": []
+      "implementation": {
+        "completion": "COMPLETE",
+        "result": "Implemented resolver-owned configured trust, complete external-provider validation, source-bound first-call DynamicSS compatibility validation with a synchronization-free warmed path, profiler correlation coverage, and one-time configured demand/cost construction validation."
+      },
+      "phase_base": "5f2acba1fe524f011d6f71d9abfe7c9b335ed93b",
+      "review_cycles": [
+        {
+          "cycle": 1,
+          "repair": "REPAIRED R001 by attributing parentless CUDA activities through linked correlation IDs and adding synthetic D2H regressions.",
+          "verdict": "FINDINGS"
+        },
+        {
+          "cycle": 2,
+          "repair": "BLOCKED R002 pending authority for two configured constructor owners; later resumed under explicit user approval.",
+          "verdict": "FINDINGS"
+        },
+        {
+          "cycle": 3,
+          "repair": "REPAIRED R002 with minimal one-time validation in the two user-approved configured constructor owners.",
+          "verdict": "FINDINGS"
+        },
+        {
+          "cycle": 4,
+          "repair": "REPAIRED R003 with a policy-local configured-source proof latch that preserves first-call DynamicSS compatibility checks and removes repeated warmed-path guards.",
+          "verdict": "CLEAR"
+        }
+      ],
+      "status": "complete",
+      "validation": [
+        {
+          "command": "uv run --directory inventory-lab python -m pytest tests/unit/test_policy_inputs.py tests/unit/test_rollout_forecast.py tests/unit/test_dynamic_ss_policy.py tests/performance/test_rollout.py tests/performance/test_ts1_structure.py -m \"not gpu and not slow\" -q -p no:cacheprovider",
+          "exit_code": 0,
+          "result": "93 passed, 6 deselected in 2.39s after repair cycle 4."
+        },
+        {
+          "command": "uv run --directory inventory-lab python -m ruff check src/sim/policy_inputs.py src/sim/state.py src/policies/dynamic_ss.py tests/unit/test_policy_inputs.py tests/unit/test_rollout_forecast.py tests/unit/test_dynamic_ss_policy.py tests/performance/test_rollout.py tests/performance/test_ts1_structure.py",
+          "exit_code": 0,
+          "result": "All checks passed after repair cycle 4."
+        },
+        {
+          "command": "uv run --directory inventory-lab python -m ruff check src/sim/demand.py src/sim/costs.py tests/unit/test_policy_inputs.py",
+          "exit_code": 0,
+          "result": "Approved owning-boundary exceptions passed focused Ruff validation."
+        },
+        {
+          "command": "uv run --directory inventory-lab python -m pytest tests/unit/test_demand.py tests/unit/test_costs.py -q -p no:cacheprovider",
+          "exit_code": 0,
+          "result": "60 passed, 1 skipped."
+        },
+        {
+          "command": "uv run --directory inventory-lab python scripts/run_mypy.py",
+          "exit_code": 0,
+          "result": "No issues in 57 source files or the additional checked source file after an environment-only uv cache retry."
+        },
+        {
+          "command": "git diff --check",
+          "exit_code": 0,
+          "result": "No whitespace errors after repair cycle 4."
+        }
+      ],
+      "write_surface_exceptions": [
+        {
+          "path": "inventory-lab/src/sim/demand.py",
+          "reason": "User-approved owning constructor for one-time configured demand validation."
+        },
+        {
+          "path": "inventory-lab/src/sim/costs.py",
+          "reason": "User-approved owning constructor for one-time configured cost validation, including graph-derived values."
+        }
+      ]
     },
     {
       "checkpoint_commit": null,

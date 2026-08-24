@@ -148,6 +148,21 @@ class CostModule:
         # ------------------------------------------------------------------
         c_s = graph.edge_costs.clone().to(self._device) + config.shipping_cost.default_per_unit
         c_s = c_s * graph.edge_sku_mask.float()
+        for name, value in (
+            ("holding", h),
+            ("lost_sales_penalty", p),
+            ("fixed_order", k_e),
+            ("variable_order", c_v),
+            ("shipping", c_s),
+        ):
+            if not bool(torch.isfinite(value).all()):
+                raise ValueError(
+                    f"configured costs.{name} must contain only finite float32 values"
+                )
+            if not bool((value >= 0).all()):
+                raise ValueError(
+                    f"configured costs.{name} must contain only nonnegative values"
+                )
         self._actual_parameters = CostParameters(
             holding=h,
             lost_sales_penalty=p,

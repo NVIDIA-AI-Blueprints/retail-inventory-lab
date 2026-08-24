@@ -50,7 +50,11 @@ from inventory_lab.config.simulator import SupplierModelConfig
 from inventory_lab.graph.types import CompiledGraph
 
 if TYPE_CHECKING:
-    from inventory_lab.sim.policy_inputs import PolicyInputs
+    from inventory_lab.sim.policy_inputs import (
+        PolicyInputs,
+        _ConfiguredPolicyInputSource,
+        _PolicyInputOrigin,
+    )
 
 INFINITE_SUPPLIER_INVENTORY = 1e9
 
@@ -176,6 +180,13 @@ class SimState:
     # complete validation.
     policy_inputs: PolicyInputs | None = None
 
+    # Resolver-owned trust provenance. This is deliberately separate from the
+    # policy-visible value object so it cannot enter observations or persisted
+    # scientific metadata.
+    _policy_inputs_origin: _PolicyInputOrigin | None = None
+    _policy_inputs_origin_snapshot: PolicyInputs | None = None
+    _policy_inputs_configured_source: _ConfiguredPolicyInputSource | None = None
+
     # Initial inventory template (N, K); applied on reset when set.
     _initial_inventory: Tensor | None = None
 
@@ -191,6 +202,16 @@ class SimState:
         indices:
             1-D int64 tensor of environment indices to extract.
         """
+        subset_policy_inputs = (
+            None
+            if self.policy_inputs is None
+            else _subset_policy_inputs(self.policy_inputs, indices)
+        )
+        origin = (
+            self._policy_inputs_origin
+            if self.policy_inputs is self._policy_inputs_origin_snapshot
+            else None
+        )
         return SimState(
             inventory=self.inventory[indices],
             pipeline=self.pipeline[indices],
@@ -215,7 +236,14 @@ class SimState:
             positive_accepted_action_lines=self.positive_accepted_action_lines[indices],
             constraint_binding_action_lines=self.constraint_binding_action_lines[indices],
             inventory_after_arrivals=self.inventory_after_arrivals[indices],
-            policy_inputs=(None if self.policy_inputs is None else _subset_policy_inputs(self.policy_inputs, indices)),
+            policy_inputs=subset_policy_inputs,
+            _policy_inputs_origin=origin,
+            _policy_inputs_origin_snapshot=(
+                subset_policy_inputs if origin is not None else None
+            ),
+            _policy_inputs_configured_source=(
+                self._policy_inputs_configured_source if origin is not None else None
+            ),
         )
 
     # -----------------------------------------------------------------------
@@ -372,6 +400,9 @@ class SimState:
         self.reset_metrics(mask)
         _reset_with_mask(self.inventory_after_arrivals, 0.0)
         self.policy_inputs = None
+        self._policy_inputs_origin = None
+        self._policy_inputs_origin_snapshot = None
+        self._policy_inputs_configured_source = None
 
 
 def _subset_policy_inputs(inputs: PolicyInputs, indices: Tensor) -> PolicyInputs:

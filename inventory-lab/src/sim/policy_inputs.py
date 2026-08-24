@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
+from enum import Enum
 from typing import Protocol
 
 import torch
@@ -23,6 +24,16 @@ class PolicyInputs:
     demand_forecast: ForecastMoments
     lead_time_forecast: ForecastMoments
     costs: CostParameters
+
+
+class _PolicyInputOrigin(Enum):
+    """Resolver-owned trust classification for the current snapshot."""
+
+    CONFIGURED_TRUSTED = "configured_trusted"
+    EXTERNAL_VALIDATED = "external_validated"
+
+
+_ConfiguredPolicyInputSource = tuple[DemandSampler, LeadTimeModule, CostModule]
 
 
 class PolicyInputProvider(Protocol):
@@ -62,17 +73,53 @@ def resolve_policy_inputs(
     cost_module: CostModule,
     provider: PolicyInputProvider | None = None,
 ) -> PolicyInputs:
-    """Resolve, completely validate, then atomically publish one snapshot."""
-    if state.time_step.numel() and not bool(torch.eq(state.time_step, state.time_step[0]).all()):
-        raise ValueError("policy inputs require synchronized state.time_step values")
-    candidate = (
-        configured_policy_inputs(state, demand_sampler, lead_time_module, cost_module)
-        if provider is None
-        else provider.resolve(state)
-    )
-    validate_policy_inputs(candidate, state, graph)
+    """Resolve and atomically publish one resolver-classified snapshot.
+
+    Configured values are outputs of already-validated scenario modules and do
+    not repeat numeric validation in the decision hot path. External provider
+    values cross a trust boundary and are completely validated before either
+    the snapshot or its origin is published.
+    """
+    if provider is None:
+        candidate = configured_policy_inputs(
+            state,
+            demand_sampler,
+            lead_time_module,
+            cost_module,
+        )
+        origin = _PolicyInputOrigin.CONFIGURED_TRUSTED
+        configured_source = (demand_sampler, lead_time_module, cost_module)
+    else:
+        if state.time_step.numel() and not bool(
+            torch.eq(state.time_step, state.time_step[0]).all()
+        ):
+            raise ValueError("policy inputs require synchronized state.time_step values")
+        candidate = provider.resolve(state)
+        validate_policy_inputs(candidate, state, graph)
+        origin = _PolicyInputOrigin.EXTERNAL_VALIDATED
+        configured_source = None
     state.policy_inputs = candidate
+    state._policy_inputs_origin = origin
+    state._policy_inputs_origin_snapshot = candidate
+    state._policy_inputs_configured_source = configured_source
     return candidate
+
+
+def _is_configured_trusted(state: SimState) -> bool:
+    """Return whether the current snapshot was published from configuration."""
+    return (
+        state._policy_inputs_origin is _PolicyInputOrigin.CONFIGURED_TRUSTED
+        and state.policy_inputs is state._policy_inputs_origin_snapshot
+    )
+
+
+def _configured_trusted_source(
+    state: SimState,
+) -> _ConfiguredPolicyInputSource | None:
+    """Return the configured modules only while resolver trust is current."""
+    if not _is_configured_trusted(state):
+        return None
+    return state._policy_inputs_configured_source
 
 
 def validate_policy_inputs(

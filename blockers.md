@@ -416,3 +416,312 @@ serializes service instances, but a held workspace descriptor does not yet pin
 authoritative validation to the exact directory inode receiving the mutation.
 Until that is repaired and reviewed, Phase 2 cannot be checkpointed and no later
 phase may begin.
+
+## 2026-08-24T20:45:15Z - Phase 1 - Remove configured-path CUDA synchronization
+
+- Branch: `min-sim-changes`
+- HEAD: `5f2acba1fe524f011d6f71d9abfe7c9b335ed93b`
+- Phase base: `5f2acba1fe524f011d6f71d9abfe7c9b335ed93b`
+- Classification: `SCOPE`
+
+### Blocking condition
+
+The second fresh review found that the new configured-trusted hot path relies
+on configured component outputs being validated once at construction, but the
+current `DemandSampler` and `CostModule` construction boundaries can still
+produce nonfinite `float32` tensors. The repair agent reproduced accepted
+`NaN` demand and a finite configured cost (`1e40`) that overflows to infinity
+when materialized as `float32`. A complete repair therefore requires minimal
+one-time checks in two unlisted owning files:
+`inventory-lab/src/sim/demand.py` and `inventory-lab/src/sim/costs.py`.
+
+The phase-mode contract allows one additional owning-contract file. Repairing
+only one constructor would knowingly leave the other trusted source invalid,
+so repair cycle 2 returned `BLOCKED` without edits. The user additionally
+directed that the solution not be over-engineered. The proposed recovery is
+therefore deliberately narrow: authorize exactly those two constructor files
+plus focused regressions in already-declared Phase 1 test surfaces. Add no
+generalized validation framework, caching layer, resolver checks, broad config
+cleanup, or unrelated refactor.
+
+The exact decision required to resume is authorization for that two-file
+owning-boundary exception. Without it, Phase 1 and all later phases remain
+blocked.
+
+### Implementation report
+
+- Completion reported `COMPLETE` before review gating.
+- Configured snapshots now publish as resolver-owned `configured_trusted`
+  values without repeated generic validation, synchronized-clock extraction,
+  or repeated DynamicSS state/input/output guards.
+- External provider candidates remain completely validated and publish only as
+  `external_validated`; provider origin markers and direct snapshot replacement
+  cannot select configured trust.
+- Origin is bound to resolver-published snapshot identity, propagated safely
+  through state subsetting, cleared on reset, and excluded from observations,
+  serialization, and rollout/scientific metadata.
+- Contract-compliant provider failures preserve the prior snapshot and trust
+  identity; no rollback is claimed for arbitrary provider mutation.
+- Configured DynamicSS output parity is protected while `.item()`, tensor truth
+  extraction, and `.cpu()` are patched to fail.
+- Warmed CUDA profiler tests cover resolver-only default/MLP and
+  resolver-plus-DynamicSS ranges and skip honestly without CUDA.
+- Files changed by implementation:
+  `docs/math_appendix.md`, `inventory-lab/README.md`,
+  `inventory-lab/src/policies/dynamic_ss.py`,
+  `inventory-lab/src/sim/policy_inputs.py`,
+  `inventory-lab/src/sim/state.py`,
+  `inventory-lab/tests/performance/test_rollout.py`,
+  `inventory-lab/tests/performance/test_ts1_structure.py`,
+  `inventory-lab/tests/unit/test_dynamic_ss_policy.py`,
+  `inventory-lab/tests/unit/test_policy_inputs.py`, and
+  `inventory-lab/tests/unit/test_rollout_forecast.py`.
+- No implementation write-surface exception was reported.
+- Initial exact validation: 82 passed and 6 deselected; Ruff, Mypy, and
+  `git diff --check` passed; two CUDA profiler tests skipped on the CPU host.
+
+### Review and repair history
+
+#### Review 1 - FINDINGS
+
+- R001, MEDIUM, both performance-test profiler helpers: selecting events only
+  through `cpu_parent` omitted parentless CUDA device events linked through
+  profiler correlation IDs. A linked `Memcpy DtoH` could therefore escape
+  detection and make the no-D2H acceptance gate falsely pass.
+- All other Phase 1 acceptance checks passed in review 1.
+
+#### Repair 1 - REPAIRED
+
+- Retained CPU-parent traversal for runtime synchronization calls and added
+  transitive `linked_correlation_id` attribution for CUDA activities.
+- Added DtoH/D2H device-event detection, required named-range presence, and
+  added CPU-runnable synthetic `FunctionEvent` regressions in both declared
+  performance-test files.
+- No write-surface exception. Exact post-repair validation passed with 84 tests
+  passed and 6 deselected; Ruff, Mypy, and `git diff --check` passed; actual
+  CUDA tests skipped honestly.
+
+#### Review 2 - FINDINGS
+
+- R002, MEDIUM, `inventory-lab/src/sim/policy_inputs.py:80`: configured inputs
+  are now trusted without repeated boundary validation, but equivalent
+  one-time construction validation is incomplete.
+- Evidence: a maintained baseline demand fixture changed to `NaN` was accepted
+  by configuration and `DemandSampler`; the resolver published it with
+  configured trust while its mean tensor was nonfinite. A cost value of `1e40`
+  can likewise overflow when `CostModule` assembles `float32` policy-visible
+  tensors, including graph-derived configured costs.
+- Contract violated: configured values must already be finite, nonnegative,
+  valid `float32` scenario-module outputs, and Phase 1 explicitly leaves
+  first-boundary validation in scope.
+- Impact: malformed scenarios can publish nonfinite trusted snapshots while
+  DynamicSS correctly skips repeated hot-path guards.
+- Root-cause direction: perform complete validation once in each owning
+  constructor, retaining the synchronization-free resolver and policy path.
+
+#### Repair 2 - BLOCKED
+
+- The repair agent verified two independent owning construction boundaries:
+  `DemandSampler` and `CostModule`.
+- No changes were made because complete correction requires two unlisted files,
+  while the phase-mode exception permits one. A partial one-file repair was
+  rejected.
+- The current partial diff still passes the exact Phase 1 commands: 84 passed,
+  6 deselected; Ruff passed; Mypy passed for 57 source files plus 1 additional
+  source file; `git diff --check` passed.
+
+### Current files and full-diff summary
+
+Tracked modifications from `phase_base` are:
+
+- `docs/math_appendix.md`
+- `inventory-lab/README.md`
+- `inventory-lab/src/policies/dynamic_ss.py`
+- `inventory-lab/src/sim/policy_inputs.py`
+- `inventory-lab/src/sim/state.py`
+- `inventory-lab/tests/performance/test_rollout.py`
+- `inventory-lab/tests/performance/test_ts1_structure.py`
+- `inventory-lab/tests/unit/test_dynamic_ss_policy.py`
+- `inventory-lab/tests/unit/test_policy_inputs.py`
+- `inventory-lab/tests/unit/test_rollout_forecast.py`
+- `plans/inventory-lab-code-review-fixes.md`
+- `plans/inventory-lab-code-review-fixes.run.json`
+
+The diff contains 592 insertions and 43 deletions across 12 tracked files before
+this coordinator-owned blocker entry. There are no other untracked files.
+`blockers.md` is the only coordinator-owned write-surface exception. The full
+Phase 1 product diff, blocked plan/ledger state, and blocker evidence remain
+uncommitted and unstaged for inspection. Phase 2 has not started.
+
+### Validation evidence
+
+- `uv run --directory inventory-lab python -m pytest tests/unit/test_policy_inputs.py tests/unit/test_rollout_forecast.py tests/unit/test_dynamic_ss_policy.py tests/performance/test_rollout.py tests/performance/test_ts1_structure.py -m "not gpu and not slow" -q -p no:cacheprovider`: exit 0; 84 passed, 6 deselected in 2.19s after repair cycle 1.
+- `uv run --directory inventory-lab python -m ruff check src/sim/policy_inputs.py src/sim/state.py src/policies/dynamic_ss.py tests/unit/test_policy_inputs.py tests/unit/test_rollout_forecast.py tests/unit/test_dynamic_ss_policy.py tests/performance/test_rollout.py tests/performance/test_ts1_structure.py`: exit 0; all checks passed.
+- `uv run --directory inventory-lab python scripts/run_mypy.py`: exit 0; no
+  issues in 57 source files plus 1 additional checked source file.
+- `git diff --check`: exit 0.
+- Direct CUDA profiler tests: 2 skipped because CUDA is unavailable; no GPU
+  result is claimed.
+
+### Recovery attempted and remaining risk
+
+Repair cycle 1 closed profiler attribution R001 without expanding product
+scope. Repair cycle 2 reproduced and classified R002 but made no edits because
+the minimum complete solution crosses two owning constructors. Until both
+configured sources receive one-time finite/range validation and the full phase
+is revalidated and freshly reviewed, trusted configured snapshots can contain
+nonfinite values. No later phase may begin.
+
+## 2026-08-24T20:59:22Z - Phase 1 - Remove configured-path CUDA synchronization
+
+- Branch: `min-sim-changes`
+- HEAD: `5f2acba1fe524f011d6f71d9abfe7c9b335ed93b`
+- Phase base: `5f2acba1fe524f011d6f71d9abfe7c9b335ed93b`
+- Classification: `REVIEW`
+
+### Blocking condition
+
+After the user authorized the exact two-file owning-boundary exception, repair
+cycle 3 closed the configured-demand and configured-cost construction defect.
+The mandatory fresh whole-phase review then found a new actionable DynamicSS
+semantic regression. This was the third and final automatic repair cycle, so a
+fourth repair was not launched.
+
+Generic configured costs correctly allow zero because zero is valid for
+charging and non-DynamicSS policies. DynamicSS has a stronger documented
+contract: positive-demand active rows require strictly positive fixed order
+cost `K`, holding cost `h`, and lost-sales penalty `p`. The configured-trusted
+branch skips both repeated generic validation and these policy-specific guards
+without establishing the stronger invariant once. The reviewer reproduced
+configured zero holding and zero penalty cases that previously raised but now
+returned all-zero actions; zero holding also produced nonfinite internal reorder
+levels.
+
+The exact decision required to resume is explicit authorization for a fourth
+fresh repair cycle and direction to establish the DynamicSS-specific
+`K`/`h`/`p` compatibility invariant once at a configured policy-composition
+boundary. The repair must preserve globally valid zero-cost semantics, avoid
+per-step validation/synchronization, and add no generalized validation or
+caching framework. Without that authorization, Phase 1 and later phases remain
+blocked.
+
+### Implementation report
+
+- Completion reported `COMPLETE` before review gating.
+- Resolver-owned configured trust removes repeated numeric validation,
+  synchronized clock extraction, and repeated DynamicSS state/input/output
+  guards from the warmed path.
+- External provider candidates remain fully validated and cannot spoof
+  configured trust; direct snapshot replacement also loses trust.
+- Snapshot origin is internal, identity-bound, subset/reset safe, and excluded
+  from observations, persistence, and scientific metadata.
+- Contract-compliant provider failures preserve the prior snapshot.
+- Configured maintained-policy output parity is exact, and warmed profiler
+  ranges cover resolver-only and resolver-plus-DynamicSS paths.
+- The user-approved constructor exceptions now validate configured demand and
+  cost tensors once before trusted publication.
+- No caching layer, generalized validation framework, resolver-time check, or
+  unrelated refactor was added.
+
+### Review and repair history
+
+The preceding `2026-08-24T20:45:15Z` Phase 1 blocker entry contains the complete
+implementation report, review 1 R001 profiler-correlation finding, repair 1,
+review 2 R002 configured-construction finding, and the initially blocked repair
+2 scope audit. That history remains unchanged.
+
+#### User-authorized resume
+
+- Authorized exactly two owning-boundary exceptions:
+  `inventory-lab/src/sim/demand.py` and
+  `inventory-lab/src/sim/costs.py`.
+- Required focused regressions and explicitly prohibited over-engineering.
+
+#### Repair 3 - REPAIRED R002
+
+- `DemandSampler` now checks its fully assembled demand mean and standard
+  deviation tensors once for finite `float32`, nonnegative values, and zero
+  standard deviation wherever mean is zero.
+- `CostModule` now checks all five fully assembled configured cost tensors once
+  for finite `float32` and nonnegative values, including graph-derived fixed
+  and shipping costs.
+- `inventory-lab/tests/unit/test_policy_inputs.py` adds focused construction
+  regressions for NaN/infinite/negative demand, float32-overflowing configured
+  costs, and nonfinite/negative graph-derived costs.
+- Approved write-surface exceptions:
+  `inventory-lab/src/sim/demand.py` and
+  `inventory-lab/src/sim/costs.py` only.
+- No other exception or new abstraction was introduced.
+
+#### Mandatory review 3 - FINDINGS
+
+- R003, MEDIUM, `inventory-lab/src/policies/dynamic_ss.py:128`:
+  configured trust skips `_require_positive_when_active` and finite-output
+  checks, although constructor validation proves only generic nonnegativity.
+- Evidence: configured positive demand with zero holding cost produced
+  nonfinite `q0`, `alpha`, `Q`, `s`, and `S`, then silently emitted finite
+  all-zero actions. Zero lost-sales penalty likewise returned all-zero actions.
+  Before Phase 1, both cases raised the documented positive-demand formula-cost
+  error.
+- Contract violated: simulator semantics and DynamicSS math/actions must remain
+  unchanged; positive-demand active rows require positive `K`, `h`, and `p`.
+- Impact: a schema-valid DynamicSS scenario can silently change from explicit
+  configuration failure to incorrect replenishment behavior.
+- Required root-cause direction: keep generic zero costs legal, but establish
+  DynamicSS-specific compatibility once before actions at an existing
+  configured composition boundary. Do not restore per-step generic validation
+  or add generalized validation/caching.
+- Required proof: configured-trusted positive-demand cases with zero active
+  `K`, `h`, and `p` each fail before actions, while external-provider failures,
+  maintained output parity, exact Phase 1 validation, and profiler coverage
+  remain intact.
+
+### Current files and full-diff summary
+
+Tracked modifications from the immutable phase base are:
+
+- `blockers.md` (coordinator-owned append-only exception)
+- `docs/math_appendix.md`
+- `inventory-lab/README.md`
+- `inventory-lab/src/policies/dynamic_ss.py`
+- `inventory-lab/src/sim/costs.py` (user-approved owning exception)
+- `inventory-lab/src/sim/demand.py` (user-approved owning exception)
+- `inventory-lab/src/sim/policy_inputs.py`
+- `inventory-lab/src/sim/state.py`
+- `inventory-lab/tests/performance/test_rollout.py`
+- `inventory-lab/tests/performance/test_ts1_structure.py`
+- `inventory-lab/tests/unit/test_dynamic_ss_policy.py`
+- `inventory-lab/tests/unit/test_policy_inputs.py`
+- `inventory-lab/tests/unit/test_rollout_forecast.py`
+- `plans/inventory-lab-code-review-fixes.md`
+- `plans/inventory-lab-code-review-fixes.run.json`
+
+Before this new blocker section, the full diff contained 826 insertions and 44
+deletions across 15 tracked files. There are no other untracked files. The
+partial Phase 1 diff, blocked plan/ledger state, and blocker history remain
+uncommitted and unstaged. Phase 2 has not started.
+
+### Validation evidence
+
+- Exact Phase 1 pytest command: exit 0; 90 passed, 6 deselected in 2.10s.
+- Exact Phase 1 Ruff command: exit 0; all checks passed.
+- Targeted approved-exception Ruff command for `demand.py`, `costs.py`, and
+  `test_policy_inputs.py`: exit 0; all checks passed.
+- Existing demand/cost unit suites: exit 0; 60 passed, 1 CUDA-dependent test
+  skipped.
+- Exact Phase 1 Mypy command: exit 0; no issues in 57 source files plus 1
+  additional checked source file.
+- `git diff --check`: exit 0.
+- CUDA profiler tests: skipped honestly because CUDA is unavailable; no GPU
+  result is claimed.
+- Mandatory review 3 verdict: `FINDINGS`, R003 as documented above.
+
+### Recovery attempted and remaining risk
+
+Three repair cycles were completed or audited. They closed profiler attribution
+and configured construction validation while preserving the no-over-engineering
+constraint. The remaining risk is policy-specific: generic constructor trust
+does not prove the stronger DynamicSS formula preconditions, so invalid
+configured policy/scenario combinations can silently alter actions. Until a
+user-authorized fourth repair establishes that invariant once and a fresh review
+returns `CLEAR`, Phase 1 cannot be checkpointed and no later phase may begin.
