@@ -23,7 +23,6 @@ class ObservationConstructionConfig(BaseModel):
 
     model_config = ConfigDict(extra="forbid", frozen=True)
 
-    include_action_mask: bool = False
     inventory_scale: PositiveFloat = 1.0
     pipeline_scale: PositiveFloat = 1.0
     lost_sales_scale: PositiveFloat = 1.0

@@ -9,9 +9,9 @@ simplification fixes.
 
 ## Execution State
 
-**Current Phase:** Phase 4 - Remove the inert action-mask observation surface
+**Current Phase:** Phase 5 - Isolate decision-context treatment components
 **Status:** pending
-**Next Phase:** Phase 5 - Isolate decision-context treatment components
+**Next Phase:** none
 **Final Review:** pending
 **Approval Gate:** Explicit invocation of $implement-plan with this plan path
 
@@ -421,7 +421,7 @@ git diff --check
 **Goal:** Policy observations and native MLP bundles no longer carry the
 optional all-ones action mask.
 
-**Status:** pending
+**Status:** complete
 
 **Depends on:** Phase 3 - Remove unsupported storage-capacity semantics
 
@@ -484,10 +484,10 @@ git diff --check
 
 **Acceptance checks:**
 
-- [ ] Strict unknown-field rejection needs no test-only string fragmentation.
-- [ ] Observations contain only informative features.
-- [ ] Version-3 bundles round-trip; version-2 bundles fail.
-- [ ] Action eligibility, ordering, and dimensions are unchanged.
+- [x] Strict unknown-field rejection needs no test-only string fragmentation.
+- [x] Observations contain only informative features.
+- [x] Version-3 bundles round-trip; version-2 bundles fail.
+- [x] Action eligibility, ordering, and dimensions are unchanged.
 
 **Review focus:**
 

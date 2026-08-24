@@ -8,11 +8,9 @@ Feature layout (baseline scenario N=5, E=7, K=10, N_ret=2, |F|=37):
     pipeline summary:      (N, K)    = 50  features  (total inbound per node)
     recent lost sales:     (N_ret,K) = 20  features
     normalised time index: scalar    =  1  feature
-    optional action mask:  (|F|,)    = 37  features
     policy inputs:                     271 features
     ---
-    total (without mask):            = 392 features
-    total (with mask):               = 429 features
+    total:                           = 392 features
 
 Design rules (from skills/inventory-policy-development/references/policy-design.md):
 - Every feature has clear business meaning
@@ -50,8 +48,6 @@ class ObservationConfig:
 
     Parameters
     ----------
-    include_action_mask:
-        If True, append valid-action mask (|F|,) to the observation vector.
     inventory_scale:
         Divisor for on-hand inventory normalisation. 1.0 = no scaling.
     pipeline_scale:
@@ -67,7 +63,6 @@ class ObservationConfig:
         not a useful neural-network feature.
     """
 
-    include_action_mask: bool = False
     inventory_scale: float = 1.0
     pipeline_scale: float = 1.0
     lost_sales_scale: float = 1.0
@@ -93,8 +88,6 @@ def compute_obs_dim(graph: CompiledGraph, config: ObservationConfig) -> int:
     N = graph.num_nodes
     K = graph.num_skus
     N_ret = int(graph.retailer_mask.sum().item())
-    F = graph.num_actions
-
     policy_input_dim = (
         2 * N_ret * K
         + 2 * graph.num_edges
@@ -103,10 +96,7 @@ def compute_obs_dim(graph: CompiledGraph, config: ObservationConfig) -> int:
         + graph.num_edges
         + 2 * graph.num_edges * K
     )
-    dim = N * K + N * K + N_ret * K + 1 + policy_input_dim
-    if config.include_action_mask:
-        dim += F
-    return dim
+    return N * K + N * K + N_ret * K + 1 + policy_input_dim
 
 
 def build_obs(
@@ -115,7 +105,6 @@ def build_obs(
     config: ObservationConfig,
     *,
     pipe_buffer: Tensor | None = None,
-    mask_buffer: Tensor | None = None,
 ) -> Tensor:
     """Build a flat observation tensor from simulator state.
 
@@ -131,12 +120,6 @@ def build_obs(
         Optional pre-allocated (B, N, K) tensor for pipeline scatter.
         When provided, zeroed in-place and reused to avoid per-step
         GPU allocation.
-    mask_buffer:
-        Optional pre-allocated (B, |F|) tensor used in place of allocating
-        a fresh ones-tensor when ``config.include_action_mask`` is True.
-        The buffer must be filled with 1.0 by the caller (eligibility is
-        baked into |F|, so the mask values are constant for a given B/F).
-
     Returns
     -------
     Tensor
@@ -185,23 +168,6 @@ def build_obs(
         time_feat = state.time_step.float().unsqueeze(-1)  # (B, 1)
 
     parts = [inv, pipe_flat, lost, time_feat]
-
-    # --- Optional action mask: (|F|,) broadcast to (B, |F|) ---
-    if config.include_action_mask:
-        # Build a static mask from the edge-SKU eligibility.
-        # action_edge and action_sku define eligible pairs — mask is all-ones
-        # for the flat action vector (eligibility is baked into F).
-        # The mask is 1.0 for eligible actions; graph padding would be 0.0
-        # but since F = |eligible pairs| there is no padding in the action vector.
-        F = graph.num_actions
-        if mask_buffer is not None:
-            assert mask_buffer.shape == (B, F), (
-                f"mask_buffer shape {tuple(mask_buffer.shape)} != ({B}, {F})"
-            )
-            mask = mask_buffer
-        else:
-            mask = torch.ones(B, F, dtype=torch.float32, device=state.inventory.device)
-        parts.append(mask)
 
     inputs = state.policy_inputs
     if inputs is None:

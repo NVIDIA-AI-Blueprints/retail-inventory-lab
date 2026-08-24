@@ -6,7 +6,12 @@ import pytest
 from pydantic import ValidationError
 
 import inventory_lab.config as config
-from inventory_lab.config import ObjectiveConfig, ScenarioConfig, load_scenario
+from inventory_lab.config import (
+    ObjectiveConfig,
+    ObservationConstructionConfig,
+    ScenarioConfig,
+    load_scenario,
+)
 
 
 def test_legacy_top_level_experiment_shape_is_strictly_rejected() -> None:
@@ -52,3 +57,8 @@ def test_scenario_objective_rejects_removed_accounting_field() -> None:
     objective["accounting"] = {"aggregate_on_device": True}
     with pytest.raises(ValidationError, match="accounting"):
         ObjectiveConfig.model_validate(objective)
+
+
+def test_observation_config_rejects_removed_action_mask_field() -> None:
+    with pytest.raises(ValidationError, match="include_action_mask"):
+        ObservationConstructionConfig.model_validate({"include_action_mask": False})

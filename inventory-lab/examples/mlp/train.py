@@ -112,7 +112,6 @@ def train_scenario(
         Path(output_dir).mkdir(parents=True, exist_ok=True)
 
     observation = ObservationConfig(
-        include_action_mask=policy.observation.include_action_mask,
         inventory_scale=float(policy.observation.inventory_scale),
         pipeline_scale=float(policy.observation.pipeline_scale),
         lost_sales_scale=float(policy.observation.lost_sales_scale),

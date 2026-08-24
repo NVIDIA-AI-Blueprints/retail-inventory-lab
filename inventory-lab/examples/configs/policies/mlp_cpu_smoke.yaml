@@ -4,7 +4,6 @@ architecture:
   hidden_sizes: [8]
   activation: relu
 observation:
-  include_action_mask: false
   inventory_scale: 1.0
   pipeline_scale: 1.0
   lost_sales_scale: 1.0

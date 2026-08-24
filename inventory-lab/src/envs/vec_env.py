@@ -156,7 +156,6 @@ class InventoryVecEnv(gym.vector.VectorEnv[Tensor, Tensor | np.ndarray, Tensor])
         self._state: SimState | None = None
         self._buffers: StepBuffers | None = None
         self._pipe_buffer: Tensor | None = None
-        self._mask_buffer: Tensor | None = None
         self._truncated: Tensor | None = None
         self._needs_reset = True
         self._steps_since_reset = 0
@@ -250,13 +249,6 @@ class InventoryVecEnv(gym.vector.VectorEnv[Tensor, Tensor | np.ndarray, Tensor])
                 dtype=torch.float32,
                 device=self._device,
             )
-            if self._obs_config.include_action_mask:
-                self._mask_buffer = torch.ones(
-                    self._num_envs,
-                    self._graph.num_actions,
-                    dtype=torch.float32,
-                    device=self._device,
-                )
             self._truncated = torch.zeros(
                 self._num_envs,
                 dtype=torch.bool,
@@ -284,7 +276,6 @@ class InventoryVecEnv(gym.vector.VectorEnv[Tensor, Tensor | np.ndarray, Tensor])
             self._graph,
             self._obs_config,
             pipe_buffer=self._pipe_buffer,
-            mask_buffer=self._mask_buffer,
         )
         info = self._build_info()
         return obs, info
@@ -368,7 +359,6 @@ class InventoryVecEnv(gym.vector.VectorEnv[Tensor, Tensor | np.ndarray, Tensor])
             self._graph,
             self._obs_config,
             pipe_buffer=self._pipe_buffer,
-            mask_buffer=self._mask_buffer,
         )
         info["final_obs"] = final_obs.clone()
         info["_final_obs"] = terminated.clone()
@@ -390,7 +380,6 @@ class InventoryVecEnv(gym.vector.VectorEnv[Tensor, Tensor | np.ndarray, Tensor])
                 self._graph,
                 self._obs_config,
                 pipe_buffer=self._pipe_buffer,
-                mask_buffer=self._mask_buffer,
             )
             self._steps_since_reset = 0
         else:
@@ -409,7 +398,6 @@ class InventoryVecEnv(gym.vector.VectorEnv[Tensor, Tensor | np.ndarray, Tensor])
                 self._graph,
                 self._obs_config,
                 pipe_buffer=self._pipe_buffer,
-                mask_buffer=self._mask_buffer,
             )
         return obs, reward, terminated, truncated, info
 
@@ -418,7 +406,6 @@ class InventoryVecEnv(gym.vector.VectorEnv[Tensor, Tensor | np.ndarray, Tensor])
         self._state = None
         self._buffers = None
         self._pipe_buffer = None
-        self._mask_buffer = None
         self._truncated = None
         self._needs_reset = True
 

@@ -5,7 +5,6 @@ Covers:
 - Feature layout: inventory, pipeline summary, lost sales, time
 - No future information leakage (demand/lead-time not in obs)
 - Normalization is applied correctly
-- Optional action mask appended when configured
 - GPU tensor placement preserved
 - Device parametrized: CPU and CUDA
 """
@@ -84,11 +83,6 @@ def default_config():
 
 
 @pytest.fixture
-def config_with_mask():
-    return ObservationConfig(include_action_mask=True)
-
-
-@pytest.fixture
 def config_with_normalization():
     return ObservationConfig(
         inventory_scale=100.0,
@@ -132,13 +126,12 @@ def _constant_policy_inputs(
     )
 
 
-def _physical_obs_dim(graph, config: ObservationConfig) -> int:
-    dim = (
+def _physical_obs_dim(graph) -> int:
+    return (
         2 * graph.num_nodes * graph.num_skus
         + int(graph.retailer_mask.sum().item()) * graph.num_skus
         + 1
     )
-    return dim + (graph.num_actions if config.include_action_mask else 0)
 
 
 # ---------------------------------------------------------------------------
@@ -149,16 +142,10 @@ def _physical_obs_dim(graph, config: ObservationConfig) -> int:
 class TestObsDim:
     """Observation dimension matches documented feature count."""
 
-    def test_baseline_dim_without_mask(self, graph, default_config):
+    def test_baseline_dim(self, graph, default_config):
         """The baseline physical state plus mandatory policy inputs is 392."""
         dim = compute_obs_dim(graph, default_config)
         assert dim == 392
-
-    def test_baseline_dim_with_mask(self, graph, config_with_mask):
-        """392 + 37 = 429 with action mask."""
-        dim = compute_obs_dim(graph, config_with_mask)
-        assert dim == 392 + graph.num_actions
-        assert dim == 429
 
 
 # ---------------------------------------------------------------------------
@@ -181,12 +168,6 @@ class TestObsShape:
     def test_device(self, state, graph, default_config):
         obs = build_obs(state, graph, default_config)
         assert obs.device == _dev(graph)
-
-    def test_shape_with_mask(self, state, graph, config_with_mask):
-        obs = build_obs(state, graph, config_with_mask)
-        expected_dim = compute_obs_dim(graph, config_with_mask)
-        assert obs.shape == (B, expected_dim)
-
 
 # ---------------------------------------------------------------------------
 # Tests: feature content
@@ -276,17 +257,6 @@ class TestFeatureContent:
         expected = torch.tensor(15.0 / 30.0, device=_dev(graph))
         torch.testing.assert_close(obs[0, time_idx], expected)
 
-    def test_action_mask_all_ones(self, state, graph, config_with_mask):
-        """Action mask is all ones (no padding in flat action vector)."""
-        N, K = graph.num_nodes, graph.num_skus
-        N_ret = int(graph.retailer_mask.sum().item())
-        F = graph.num_actions
-
-        obs = build_obs(state, graph, config_with_mask)
-        mask_start = 2 * N * K + N_ret * K + 1
-        mask_block = obs[:, mask_start : mask_start + F]
-        assert (mask_block == 1.0).all()
-
     def test_policy_inputs_are_appended_in_fixed_row_major_order(
         self, state, graph, default_config
     ):
@@ -318,7 +288,7 @@ class TestFeatureContent:
         state.policy_inputs = inputs
 
         obs = build_obs(state, graph, default_config)
-        suffix = obs[:, _physical_obs_dim(graph, default_config) :]
+        suffix = obs[:, _physical_obs_dim(graph) :]
         expected = torch.cat(
             [
                 tensor.reshape(B, -1)
@@ -339,21 +309,15 @@ class TestFeatureContent:
 
 
 # ---------------------------------------------------------------------------
-# Tests: action-mask integrity on the scaled ts1 graph
+# Tests: action-index integrity on the scaled ts1 graph
 # ---------------------------------------------------------------------------
 
 
 TS1_CSV_DIR = Path(__file__).resolve().parents[2] / "src" / "scenarios" / "ts1" / "graph"
 
 
-class TestActionMaskTS1:
-    """Invariant 7 (tests/README.md): masks preserve invalid-edge exclusion.
-
-    Baseline coverage in ``test_action_mask_all_ones`` only exercises a graph
-    where |F| equals every (e, k) pair, so the all-ones expectation is trivially
-    satisfied. ts1 has |F|=375 over 25*40=1000 (e, k) slots, so any future
-    change introducing |F| padding or stricter eligibility must surface here.
-    """
+class TestActionIndicesTS1:
+    """The flat action set contains exactly the eligible edge/SKU pairs."""
 
     @pytest.fixture(params=_available_devices(), ids=lambda d: d.replace(":", ""))
     def ts1_graph(self, request):
@@ -370,20 +334,6 @@ class TestActionMaskTS1:
         """Every (action_edge[i], action_sku[i]) must satisfy edge_sku_mask=True."""
         eligibility = ts1_graph.edge_sku_mask[ts1_graph.action_edge, ts1_graph.action_sku]
         assert eligibility.all(), "action_edge / action_sku reference an ineligible (e, k) pair"
-
-    def test_dense_mask_zero_on_ineligible_pairs(self, ts1_graph):
-        """Expanding the |F|-mask back to (E, K) must zero out ineligible pairs."""
-        device = ts1_graph.node_types.device
-        E = ts1_graph.num_edges
-        K = ts1_graph.num_skus
-        dense_mask = torch.zeros(E, K, dtype=torch.float32, device=device)
-        dense_mask[ts1_graph.action_edge, ts1_graph.action_sku] = 1.0
-        # Where edge_sku_mask is False, dense_mask must be 0.
-        ineligible = ~ts1_graph.edge_sku_mask
-        assert (dense_mask[ineligible] == 0.0).all()
-        # And where eligible, dense_mask must be 1.
-        assert (dense_mask[ts1_graph.edge_sku_mask] == 1.0).all()
-
 
 @pytest.mark.parametrize(
     ("graph_dir", "expected_dim"),

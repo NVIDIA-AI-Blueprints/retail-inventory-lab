@@ -21,7 +21,7 @@ from inventory_lab.envs.observations import (
 )
 from inventory_lab.training.normalization import RUNNING_MEAN_STD_EPS
 
-POLICY_BUNDLE_SCHEMA_VERSION = 2
+POLICY_BUNDLE_SCHEMA_VERSION = 3
 GRAPH_CONTRACT_SCHEMA_VERSION = 1
 POLICY_FAMILY = "torchrl_native_mlp"
 
@@ -427,7 +427,6 @@ def _model_config_from_context(context: PolicyBundleContext) -> dict[str, Any]:
 def _policy_input_feature_dim(context: PolicyBundleContext) -> int:
     """Return the mandatory policy-input suffix width recorded in bundles."""
     base_config = ObservationConfig(
-        include_action_mask=context.obs_config.include_action_mask,
         inventory_scale=context.obs_config.inventory_scale,
         pipeline_scale=context.obs_config.pipeline_scale,
         lost_sales_scale=context.obs_config.lost_sales_scale,
@@ -439,7 +438,6 @@ def _policy_input_feature_dim(context: PolicyBundleContext) -> int:
         2 * int(graph.num_nodes) * int(graph.num_skus)
         + int(graph.retailer_mask.sum().item()) * int(graph.num_skus)
         + 1
-        + (int(graph.num_actions) if base_config.include_action_mask else 0)
     )
     return compute_obs_dim(graph, base_config) - physical_dim
 
@@ -483,6 +481,18 @@ def _action_values_from_bundle(
 def _observation_config_from_bundle(bundle: Mapping[str, Any]) -> ObservationConfig:
     raw_config = bundle.get("observation_config")
     if isinstance(raw_config, Mapping):
+        allowed = {
+            "inventory_scale",
+            "pipeline_scale",
+            "lost_sales_scale",
+            "episode_length",
+            "mask_infinite_supplier_inventory",
+        }
+        unknown = sorted(set(raw_config) - allowed)
+        if unknown:
+            raise ValueError(
+                f"policy bundle observation_config has unknown fields: {unknown}"
+            )
         for name in ("inventory_scale", "pipeline_scale", "lost_sales_scale"):
             value = raw_config.get(name, 1.0)
             if (

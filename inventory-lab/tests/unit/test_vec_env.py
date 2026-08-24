@@ -661,7 +661,6 @@ class TestWrapperThinness:
         assert env._state is None
         assert env._buffers is None
         assert env._pipe_buffer is None
-        assert env._mask_buffer is None
         assert env._truncated is None
 
 

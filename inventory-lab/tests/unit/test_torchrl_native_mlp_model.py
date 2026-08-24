@@ -250,6 +250,17 @@ def test_bundle_validation_rejects_incomplete_or_invalid_execution_contracts() -
         ),
     }
     bundle_module.validate_policy_bundle(bundle)
+    assert bundle_module.POLICY_BUNDLE_SCHEMA_VERSION == 3
+
+    version_2 = deepcopy(bundle)
+    version_2["schema_version"] = 2
+    with pytest.raises(ValueError, match="schema_version must be 3"):
+        bundle_module.validate_policy_bundle(version_2)
+
+    removed_observation_field = deepcopy(bundle)
+    removed_observation_field["observation_config"]["include_action_mask"] = False
+    with pytest.raises(ValueError, match="observation_config has unknown fields"):
+        bundle_module.validate_policy_bundle(removed_observation_field)
 
     for field in ("method", "scale", "round_to_int"):
         invalid = deepcopy(bundle)
@@ -327,6 +338,45 @@ def test_bundle_validation_rejects_incomplete_or_invalid_execution_contracts() -
     inverted["model_config"]["log_std_max"] = 1.0
     with pytest.raises(ValueError, match="log_std_min must be <= log_std_max"):
         bundle_module.validate_policy_bundle(inverted)
+
+
+def test_version_3_bundle_round_trip(tmp_path: Path) -> None:
+    from inventory_lab.config.scenario import load_scenario_components
+    from inventory_lab.envs import ObservationConfig, compute_obs_dim
+    from inventory_lab.envs.actions import NonNegativityMethod
+
+    bundle_module = _load_bundle_module()
+    graph = load_scenario_components("baseline", device="cpu").graph
+    observation = ObservationConfig()
+    context = bundle_module.PolicyBundleContext(
+        graph=graph,
+        obs_config=observation,
+        action_method=NonNegativityMethod.SOFTPLUS,
+        action_scale=30.0,
+        action_round_to_int=True,
+        obs_dim=compute_obs_dim(graph, observation),
+        action_dim=graph.num_actions,
+        hidden_sizes=(4,),
+        activation="relu",
+        log_std_min=None,
+        log_std_max=None,
+    )
+    bundle = bundle_module.policy_bundle_from_checkpoint(
+        {"collector": {"policy_state_dict": {"weight": torch.ones(1)}}},
+        context=context,
+    )
+    path = bundle_module.save_policy_bundle(bundle, tmp_path / "policy.pt")
+
+    loaded = bundle_module.load_checkpoint(path)
+    bundle_module.validate_policy_bundle(loaded)
+    loaded_context = bundle_module.context_from_bundle(
+        loaded,
+        device=torch.device("cpu"),
+    )
+
+    assert loaded["schema_version"] == 3
+    assert loaded_context.obs_config == observation
+    assert loaded_context.obs_dim == context.obs_dim
 
 
 def test_scenario_training_keeps_tracking_and_artifact_destinations_separate(
