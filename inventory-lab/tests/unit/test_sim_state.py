@@ -111,45 +111,9 @@ class TestShapes:
     def test_policy_inputs_starts_absent(self, state):
         assert state.policy_inputs is None
 
-def test_subset_slices_forecasts_and_preserves_shared_cost_identity(
-    baseline_graph_cpu,
-) -> None:
-    state = SimState.zeros(3, baseline_graph_cpu, BASELINE_L_MAX, "cpu")
-    costs = CostParameters(
-        holding=torch.zeros(
-            baseline_graph_cpu.num_nodes, baseline_graph_cpu.num_skus
-        ),
-        lost_sales_penalty=torch.zeros(2, baseline_graph_cpu.num_skus),
-        fixed_order=torch.zeros(baseline_graph_cpu.num_edges),
-        variable_order=torch.zeros(
-            baseline_graph_cpu.num_edges, baseline_graph_cpu.num_skus
-        ),
-        shipping=torch.zeros(
-            baseline_graph_cpu.num_edges, baseline_graph_cpu.num_skus
-        ),
-    )
-    state.policy_inputs = PolicyInputs(
-        demand_forecast=ForecastMoments(
-            torch.arange(
-                3 * 2 * baseline_graph_cpu.num_skus, dtype=torch.float32
-            ).reshape(3, 2, baseline_graph_cpu.num_skus),
-            torch.zeros(3, 2, baseline_graph_cpu.num_skus),
-        ),
-        lead_time_forecast=ForecastMoments(
-            torch.ones(3, baseline_graph_cpu.num_edges),
-            torch.zeros(3, baseline_graph_cpu.num_edges),
-        ),
-        costs=costs,
-    )
 
-    subset = state.subset(torch.tensor([2, 0]))
-
-    assert subset.policy_inputs is not None
-    torch.testing.assert_close(
-        subset.policy_inputs.demand_forecast.mu,
-        state.policy_inputs.demand_forecast.mu[[2, 0]],
-    )
-    assert subset.policy_inputs.costs is costs
+def test_subset_api_is_absent() -> None:
+    assert not hasattr(SimState, "subset")
 
 
 def test_physical_reset_clears_policy_inputs(baseline_graph_cpu) -> None:

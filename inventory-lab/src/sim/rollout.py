@@ -443,11 +443,11 @@ def run_rollout(
             remaining = num_episodes - episodes_collected
             n_collect = min(B, remaining)
             cycle_indices = batch_idx[:n_collect]
-            batch_kpis = _compute_batch_env_kpis(
+            batch_kpis = compute_episode_kpis(
                 state,
-                cycle_indices,
                 graph,
-                action_metric_count,
+                action_metric_count=action_metric_count,
+                row_count=n_collect,
             )
             collected_batch_kpis.append(batch_kpis)
             collected_seed_batches.append(env_seed[cycle_indices].clone())
@@ -568,30 +568,6 @@ def run_rollout(
         wall_clock_seconds=wall_end - wall_start,
         trajectories=trajectories,
         metadata=metadata,
-    )
-
-
-def _compute_batch_env_kpis(
-    state: SimState,
-    indices: Tensor,
-    graph: CompiledGraph,
-    action_metric_count: Tensor,
-) -> dict[str, Tensor]:
-    """Extract KPIs for a subset of environments from the batched state.
-
-    Creates a temporary SimState view over the selected *indices* and calls
-    :func:`compute_episode_kpis`.  All tensors stay on-device.
-
-    Parameters
-    ----------
-    indices:
-        1-D int64 tensor of environment indices to extract.
-    """
-    sub = state.subset(indices)
-    return compute_episode_kpis(
-        sub,
-        graph,
-        action_metric_count=action_metric_count,
     )
 
 

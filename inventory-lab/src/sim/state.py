@@ -182,63 +182,6 @@ class SimState:
     _initial_inventory: Tensor | None = None
 
     # -----------------------------------------------------------------------
-    # Subset extraction
-    # -----------------------------------------------------------------------
-
-    def subset(self, indices: Tensor) -> SimState:
-        """Return a new SimState containing only the environments at *indices*.
-
-        Parameters
-        ----------
-        indices:
-            1-D int64 tensor of environment indices to extract.
-        """
-        subset_policy_inputs = (
-            None
-            if self.policy_inputs is None
-            else _subset_policy_inputs(self.policy_inputs, indices)
-        )
-        origin = (
-            self._policy_inputs_origin
-            if self.policy_inputs is self._policy_inputs_origin_snapshot
-            else None
-        )
-        return SimState(
-            inventory=self.inventory[indices],
-            pipeline=self.pipeline[indices],
-            time_step=self.time_step[indices],
-            done=self.done[indices],
-            lost_sales=self.lost_sales[indices],
-            demand=self.demand[indices],
-            costs=self.costs[indices],
-            realized_shipments=self.realized_shipments[indices],
-            cumulative_cost=self.cumulative_cost[indices],
-            cumulative_costs_by_component=self.cumulative_costs_by_component[indices],
-            cumulative_lost_sales=self.cumulative_lost_sales[indices],
-            cumulative_demand=self.cumulative_demand[indices],
-            stockout_steps=self.stockout_steps[indices],
-            cumulative_inventory=self.cumulative_inventory[indices],
-            measured_step_count=self.measured_step_count[indices],
-            cumulative_on_hand_units=self.cumulative_on_hand_units[indices],
-            cumulative_pipeline_units=self.cumulative_pipeline_units[indices],
-            cumulative_requested_quantity=self.cumulative_requested_quantity[indices],
-            cumulative_accepted_quantity=self.cumulative_accepted_quantity[indices],
-            positive_requested_action_lines=self.positive_requested_action_lines[indices],
-            positive_accepted_action_lines=self.positive_accepted_action_lines[indices],
-            constraint_binding_action_lines=self.constraint_binding_action_lines[indices],
-            inventory_after_arrivals=self.inventory_after_arrivals[indices],
-            policy_inputs=subset_policy_inputs,
-            _policy_inputs_origin=origin,
-            _policy_inputs_origin_snapshot=(
-                subset_policy_inputs if origin is not None else None
-            ),
-            _policy_inputs_configured_source=(
-                self._policy_inputs_configured_source if origin is not None else None
-            ),
-            _initial_inventory=self._initial_inventory,
-        )
-
-    # -----------------------------------------------------------------------
     # Factory
     # -----------------------------------------------------------------------
 
@@ -422,21 +365,3 @@ class SimState:
         self._policy_inputs_origin = None
         self._policy_inputs_origin_snapshot = None
         self._policy_inputs_configured_source = None
-
-
-def _subset_policy_inputs(inputs: PolicyInputs, indices: Tensor) -> PolicyInputs:
-    """Slice batched forecasts while retaining the shared costs object."""
-    from inventory_lab.sim.forecast import ForecastMoments
-    from inventory_lab.sim.policy_inputs import PolicyInputs
-
-    return PolicyInputs(
-        demand_forecast=ForecastMoments(
-            mu=inputs.demand_forecast.mu[indices],
-            sigma=inputs.demand_forecast.sigma[indices],
-        ),
-        lead_time_forecast=ForecastMoments(
-            mu=inputs.lead_time_forecast.mu[indices],
-            sigma=inputs.lead_time_forecast.sigma[indices],
-        ),
-        costs=inputs.costs,
-    )

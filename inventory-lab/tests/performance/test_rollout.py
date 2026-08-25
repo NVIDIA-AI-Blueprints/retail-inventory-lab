@@ -28,6 +28,7 @@ from inventory_lab.graph.compiler import compile_graph
 from inventory_lab.policies import DynamicSSPolicy
 from inventory_lab.sim.costs import CostModule
 from inventory_lab.sim.demand import DemandSampler
+from inventory_lab.sim.kpi import compute_episode_kpis
 from inventory_lab.sim.lead_time import LeadTimeModule
 from inventory_lab.sim.policy_inputs import resolve_policy_inputs
 from inventory_lab.sim.rollout import RolloutResult, run_rollout
@@ -153,6 +154,34 @@ def test_profile_range_attributes_linked_d2h_device_event() -> None:
             [profile_range, dynamic_index],
             range_name,
         )
+
+
+def test_partial_kpi_profile_reads_no_physical_or_policy_state(graph) -> None:
+    """Profile partial KPI extraction with non-accumulator state inaccessible."""
+    state = SimState.zeros(4, graph, 5, _dev(graph))
+    state.measured_step_count.fill_(3)
+    inaccessible = object()
+    for name in (
+        "inventory",
+        "pipeline",
+        "time_step",
+        "done",
+        "lost_sales",
+        "demand",
+        "costs",
+        "realized_shipments",
+        "inventory_after_arrivals",
+        "policy_inputs",
+    ):
+        setattr(state, name, inaccessible)
+
+    with torch.profiler.profile(
+        activities=[torch.profiler.ProfilerActivity.CPU]
+    ) as profiler:
+        kpis = compute_episode_kpis(state, graph, row_count=2)
+
+    assert kpis["total_cost"].shape == (2,)
+    assert any(event.name == "aten::slice" for event in profiler.events())
 
 
 # ---------------------------------------------------------------------------

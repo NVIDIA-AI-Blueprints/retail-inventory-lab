@@ -466,11 +466,41 @@
     {
       "checkpoint_commit": null,
       "heading": "Phase 8 - Remove full-state KPI subsetting",
-      "implementation": null,
-      "phase_base": null,
-      "review_cycles": [],
-      "status": "pending",
-      "validation": [],
+      "implementation": {
+        "completion": "COMPLETE",
+        "result": "Added strict accumulator-prefix KPI extraction, computed VaR/CVaR only over selected rows, removed temporary SimState and policy-input subsetting, and preserved bitwise full/partial KPI, replay, warmup, and partial-cycle behavior."
+      },
+      "phase_base": "a9d7d604323c8b008c4d1df258ec440eda216ec1",
+      "review_cycles": [
+        {
+          "cycle": 1,
+          "repair": null,
+          "verdict": "CLEAR"
+        }
+      ],
+      "status": "complete",
+      "validation": [
+        {
+          "command": "uv run --directory inventory-lab python -m pytest tests/unit/test_sim_state.py tests/unit/test_kpi.py tests/unit/test_rollout_randomness.py tests/performance/test_rollout.py -m \"not gpu and not slow\" -q -p no:cacheprovider",
+          "exit_code": 0,
+          "result": "117 passed, 4 deselected."
+        },
+        {
+          "command": "uv run --directory inventory-lab python -m ruff check src/sim/state.py src/sim/kpi.py src/sim/rollout.py tests/unit/test_sim_state.py tests/unit/test_kpi.py tests/unit/test_rollout_randomness.py tests/performance/test_rollout.py",
+          "exit_code": 0,
+          "result": "All checks passed."
+        },
+        {
+          "command": "uv run --directory inventory-lab python scripts/run_mypy.py",
+          "exit_code": 0,
+          "result": "No issues in 58 source files and 1 additional source file."
+        },
+        {
+          "command": "git diff --check",
+          "exit_code": 0,
+          "result": "No whitespace errors."
+        }
+      ],
       "write_surface_exceptions": []
     },
     {

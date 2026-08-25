@@ -145,6 +145,62 @@ class TestAllKeysPresent:
 
 
 # ---------------------------------------------------------------------------
+# Prefix selection
+# ---------------------------------------------------------------------------
+
+
+class TestRowCount:
+    def test_partial_prefix_matches_full_batch_state_bitwise(self, graph):
+        full_state = _make_state(4, graph)
+        prefix_state = _make_state(2, graph)
+        accumulator_names = (
+            "cumulative_cost",
+            "cumulative_costs_by_component",
+            "cumulative_lost_sales",
+            "cumulative_demand",
+            "stockout_steps",
+            "cumulative_inventory",
+            "measured_step_count",
+            "cumulative_on_hand_units",
+            "cumulative_pipeline_units",
+            "cumulative_requested_quantity",
+            "cumulative_accepted_quantity",
+            "positive_requested_action_lines",
+            "positive_accepted_action_lines",
+            "constraint_binding_action_lines",
+        )
+
+        for offset, name in enumerate(accumulator_names, start=1):
+            tensor = getattr(full_state, name)
+            values = torch.arange(
+                tensor.numel(), dtype=tensor.dtype, device=tensor.device
+            ).reshape(tensor.shape)
+            tensor.copy_(values.remainder(7).add(offset))
+            getattr(prefix_state, name).copy_(tensor[:2])
+
+        # Make the surplus rows obvious tail-risk outliers.
+        full_state.cumulative_cost[:] = torch.tensor(
+            [2.0, 9.0, 1000.0, 2000.0], device=_dev(graph)
+        )
+        prefix_state.cumulative_cost.copy_(full_state.cumulative_cost[:2])
+
+        expected = compute_episode_kpis(prefix_state, graph)
+        partial = compute_episode_kpis(full_state, graph, row_count=2)
+
+        assert partial.keys() == expected.keys()
+        for name in expected:
+            assert torch.equal(partial[name], expected[name]), name
+        assert partial["var_95"].item() == 9.0
+        assert partial["cvar_95"].item() == 9.0
+
+    @pytest.mark.parametrize("row_count", [0, -1, 5, True, 1.5])
+    def test_invalid_row_count_fails(self, graph, row_count):
+        state = _make_state(4, graph)
+        with pytest.raises(ValueError, match="row_count"):
+            compute_episode_kpis(state, graph, row_count=row_count)
+
+
+# ---------------------------------------------------------------------------
 # Fill rate
 # ---------------------------------------------------------------------------
 

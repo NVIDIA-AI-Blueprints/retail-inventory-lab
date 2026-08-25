@@ -2,9 +2,9 @@
 
 ## Execution State
 
-**Current Phase:** Phase 8 - Remove full-state KPI subsetting
+**Current Phase:** Phase 9 - Remove speculative network configuration
 **Status:** pending
-**Next Phase:** Phase 9 - Remove speculative network configuration
+**Next Phase:** none
 **Final Review:** pending
 **Approval Gate:** Explicit invocation of $implement-plan with this plan path
 
@@ -771,7 +771,7 @@ git diff --check
 **Goal:** Partial final-cycle KPI extraction selects accumulator prefixes and
 constructs no temporary `SimState`.
 
-**Status:** pending
+**Status:** complete
 
 **Depends on:** none
 
@@ -827,10 +827,10 @@ git diff --check
 
 **Acceptance checks:**
 
-- [ ] Full/partial deterministic outputs are bitwise equal, including VaR/CVaR.
-- [ ] No state/policy-input subset API or production call remains.
-- [ ] Partial extraction reads only KPI accumulators.
-- [ ] Replay and partial-cycle tests retain meaning and pass.
+- [x] Full/partial deterministic outputs are bitwise equal, including VaR/CVaR.
+- [x] No state/policy-input subset API or production call remains.
+- [x] Partial extraction reads only KPI accumulators.
+- [x] Replay and partial-cycle tests retain meaning and pass.
 
 **Review focus:**
 
