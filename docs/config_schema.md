@@ -207,6 +207,32 @@ times, transition order, feasibility, charged costs, rewards, and KPIs. A
 local policy only requests actions; mutable policy code receives policy-side
 scenario components loaded independently from execution-owned components.
 
+The standalone example composes the public models without a composite run
+document:
+
+```bash
+uv run --directory inventory-lab python examples/policy/evaluate.py \
+  --scenario baseline --policy-config examples/policy/policy.yaml \
+  --device cpu --num-envs 2 --world-size 1 --horizon 2 --base-seed 42 \
+  --evaluation-protocol examples/configs/evaluation/cpu_smoke.yaml \
+  --output-dir artifacts/local_policy_eval --trajectories
+```
+
+`--validate-only` performs config, path, asset, scenario-component, factory,
+runtime, and evaluation-protocol validation without initializing rollout or
+writing output. Standalone source and asset paths resolve only relative to the
+policy config file's parent; there is no policy-root CLI override. Rank-zero
+results use the completed execution identity and the existing result artifact
+schemas. `manifest.extra.local_policy` contains the exact validated policy
+config, the source-file SHA-256, and a name-sorted mapping of asset SHA-256
+values, but never the absolute policy root. This policy identity is separate
+from the resolved simulator execution identity.
+
+Local policy internals may use rules, models, solvers, search, or any other
+trusted implementation. Only the implementation-neutral construction and
+action boundaries are prescribed; policies still cannot replace transition,
+feasibility, cost, reward, or KPI semantics owned by the simulator.
+
 Native MLP policy bundles use schema version 4 only. They persist the exact
 observation and action model dumps, actor and graph construction contracts, and
 the learned observation-transform state. Schema version 3 and observation

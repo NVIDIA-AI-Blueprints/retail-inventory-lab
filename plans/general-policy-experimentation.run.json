@@ -131,12 +131,70 @@
     {
       "checkpoint_commit": null,
       "heading": "Phase 1 - Add standalone local policy evaluation",
-      "implementation": null,
-      "phase_base": null,
-      "review_cycles": [],
-      "status": "pending",
-      "validation": [],
-      "write_surface_exceptions": []
+      "implementation": {
+        "completion": "COMPLETE",
+        "result": "Added standalone trusted-local policy evaluation, a state-aware example with one JSON asset, side-effect-free validate-only behavior, reloadable two-episode evidence, and public workflow documentation."
+      },
+      "phase_base": "fafc4bd1fe7c8d7d14025967d460cf966db4b1ae",
+      "review_cycles": [
+        {
+          "cycle": 1,
+          "findings": [
+            "R001 MEDIUM: seed assertions discarded episode order and pairing.",
+            "R002 MEDIUM: smoke did not protect independent execution and policy component ownership."
+          ],
+          "repair": "Added exact ordered episode/master/rollout seed assertions with negative fixtures and instrumented component-loading, construction, and rollout boundaries.",
+          "verdict": "FINDINGS"
+        },
+        {
+          "cycle": 2,
+          "findings": [
+            "R003 MEDIUM: independent component loads were not checked for identical source and resolved scenario identity."
+          ],
+          "repair": "Added fail-closed source-digest, resolved-device, and canonical component-digest equality checks plus validate-only and execution drift regressions.",
+          "verdict": "FINDINGS"
+        },
+        {
+          "cycle": 3,
+          "findings": [],
+          "repair": null,
+          "verdict": "CLEAR"
+        }
+      ],
+      "status": "complete",
+      "validation": [
+        {
+          "command": "uv run --directory inventory-lab python -m pytest tests/smoke/test_local_python_policy_run.py -q -p no:cacheprovider",
+          "exit_code": 0,
+          "result": "8 passed in 1.59s after two repair cycles."
+        },
+        {
+          "command": "uv run --directory inventory-lab python examples/policy/evaluate.py --scenario baseline --policy-config examples/policy/policy.yaml --device cpu --num-envs 2 --world-size 1 --horizon 2 --base-seed 42 --evaluation-protocol examples/configs/evaluation/cpu_smoke.yaml --output-dir /tmp/inventory-lab-local-policy-smoke --validate-only",
+          "exit_code": 0,
+          "result": "Validate-only passed and the requested output path remained absent."
+        },
+        {
+          "command": "uv run --directory inventory-lab python -m ruff check examples/policy/evaluate.py examples/policy/example_policy.py tests/smoke/test_local_python_policy_run.py",
+          "exit_code": 0,
+          "result": "All checks passed."
+        },
+        {
+          "command": "uv run --directory inventory-lab python scripts/run_mypy.py",
+          "exit_code": 0,
+          "result": "No issues in 58 core source files and 1 example source file."
+        },
+        {
+          "command": "git diff --check",
+          "exit_code": 0,
+          "result": "No whitespace errors."
+        }
+      ],
+      "write_surface_exceptions": [
+        {
+          "path": "inventory-lab/examples/policy/selection.json",
+          "reason": "Required declared JSON asset for the Phase 1 state-aware example policy."
+        }
+      ]
     },
     {
       "checkpoint_commit": null,
