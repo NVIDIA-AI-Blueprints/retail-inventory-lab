@@ -3,7 +3,7 @@
 ## Execution State
 
 **Current Phase:** Phase 2 - Add managed local policy evaluation
-**Status:** pending
+**Status:** complete
 **Next Phase:** none
 **Final Review:** pending
 **Approval Gate:** Explicit invocation of $implement-plan with this plan path
@@ -346,7 +346,7 @@ git diff --check
 digest-bound local policy through the same construction contract as standalone
 evaluation.
 
-**Status:** pending
+**Status:** complete
 
 **Depends on:** Phase 1 - Add standalone local policy evaluation
 

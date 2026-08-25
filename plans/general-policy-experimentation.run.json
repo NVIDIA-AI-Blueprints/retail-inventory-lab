@@ -199,11 +199,42 @@
     {
       "checkpoint_commit": null,
       "heading": "Phase 2 - Add managed local policy evaluation",
-      "implementation": null,
-      "phase_base": null,
-      "review_cycles": [],
-      "status": "pending",
-      "validation": [],
+      "implementation": {
+        "completion": "COMPLETE",
+        "result": "Added evaluation-only digest-bound local policy RunSpecs, service verification at all lifecycle boundaries, managed worker construction with pairwise component isolation, schema-1 receipt integration, end-to-end evidence, and workflow documentation."
+      },
+      "phase_base": "bf162f2e3ba303735394f3bff764ff62398a8c99",
+      "review_cycles": [
+        {
+          "cycle": 1,
+          "findings": [],
+          "repair": null,
+          "verdict": "CLEAR"
+        }
+      ],
+      "status": "complete",
+      "validation": [
+        {
+          "command": "uv run --package inventory-lab-assistant python -m pytest agent -q -k \"run_spec or experiment_service or experiment_treatment_worker or reference_run_specs\" -p no:cacheprovider",
+          "exit_code": 0,
+          "result": "79 passed, 242 deselected in 4.49s."
+        },
+        {
+          "command": "uv run --package inventory-lab-assistant python -m ruff check agent",
+          "exit_code": 0,
+          "result": "All checks passed."
+        },
+        {
+          "command": "uv run --directory agent python -m mypy --config-file pyproject.toml",
+          "exit_code": 0,
+          "result": "No issues in 52 source files."
+        },
+        {
+          "command": "git diff --check",
+          "exit_code": 0,
+          "result": "No whitespace errors."
+        }
+      ],
       "write_surface_exceptions": []
     }
   ],

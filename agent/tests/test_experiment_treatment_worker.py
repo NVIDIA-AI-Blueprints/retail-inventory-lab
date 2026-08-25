@@ -2,7 +2,10 @@
 
 from __future__ import annotations
 
+import hashlib
 import importlib.util
+import json
+import shutil
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
@@ -12,7 +15,8 @@ import torch
 
 from inventory_lab.config import load_scenario
 from inventory_lab.evaluation.manifest import ExecutionIdentity
-from inventory_lab_assistant.experiments import validate_run_spec
+from inventory_lab_assistant.experiments import Experiment, ExperimentService, validate_run_spec
+from inventory_lab_assistant.utilities.registry import Registry
 
 WORKER_PATH = (
     Path(__file__).resolve().parents[1]
@@ -32,6 +36,7 @@ def worker() -> Any:
 def _spec(
     experiment_id: str,
     *,
+    policy: dict[str, object] | None = None,
     treatment: dict[str, object] | None = None,
     run_output_dir: str = "runs/r1/output",
     tracking: dict[str, object] | None = None,
@@ -45,7 +50,7 @@ def _spec(
             "horizon": 2,
             "scenario": {"id": "baseline"},
             "scenario_digest": load_scenario("baseline").digest,
-            "policy": {"kind": "dynamic_ss_policy"},
+            "policy": policy or {"kind": "dynamic_ss_policy"},
             "runtime": {"device": "cpu", "num_envs": 1},
             "tracking": tracking or {"backends": []},
             "treatment": treatment or {"kind": "none"},
@@ -153,7 +158,7 @@ def test_worker_executes_frozen_spec_and_registers_produced_files(
         "load_scenario_components",
         lambda *args, **kwargs: calls.append("allocate") or components,
     )
-    monkeypatch.setattr(worker, "build_policy", lambda *args: object())
+    monkeypatch.setattr(worker, "build_evaluation_policy", lambda *args, **kwargs: object())
     result = _completed_result(run_spec.scenario_digest)
 
     def run_scenario_evaluation(**kwargs: object) -> object:
@@ -248,11 +253,11 @@ def test_decision_context_uses_isolated_components_for_driver(
     monkeypatch.setattr(worker, "load_scenario_components", load_components)
     monkeypatch.setattr(worker, "_load_driver_factory", lambda path: factory)
 
-    def build_policy(config: object, graph: object) -> object:
+    def build_policy(config: object, graph: object, **kwargs: object) -> object:
         assert graph is execution_components.graph
         return object()
 
-    monkeypatch.setattr(worker, "build_policy", build_policy)
+    monkeypatch.setattr(worker, "build_evaluation_policy", build_policy)
 
     def evaluate(**kwargs: Any) -> Any:
         assert kwargs["scenario_components"] is execution_components
@@ -277,6 +282,175 @@ def test_decision_context_uses_isolated_components_for_driver(
         (run_spec.scenario, resolved_runtime.device, workspace),
     ]
     assert execution_components is not treatment_components
+
+
+def test_local_policy_uses_detached_inputs_and_isolated_components(
+    worker: Any, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    workspace = tmp_path / "workspace"
+    driver_path = workspace / "runs" / "inputs" / "driver.py"
+    driver_path.parent.mkdir(parents=True)
+    driver_path.write_text("# digest-bound driver\n", encoding="utf-8")
+    (workspace / "runs" / "r1").mkdir(parents=True)
+    run_spec = _spec(
+        "e1",
+        policy={
+            "kind": "local_python_policy",
+            "source": {"path": "runs/inputs/policy.py", "digest": "1" * 64},
+            "parameters": {"nested": {"thresholds": [1.0, 2.0]}},
+            "assets": {
+                "selection": {"path": "runs/inputs/selection.json", "digest": "2" * 64},
+            },
+        },
+        treatment={
+            "kind": "decision_context",
+            "treatment_id": "isolated",
+            "parameters": {},
+            "driver": {"path": "runs/inputs/driver.py", "digest": "3" * 64},
+        },
+    )
+
+    class Service:
+        def load_run_spec(self, experiment_id: str, *, run_id: str) -> Any:
+            return run_spec
+
+        def get(self, experiment_id: str) -> Any:
+            return SimpleNamespace(workspace_path=workspace)
+
+        def register_run_receipt(self, experiment_id: str, run_id: str, **kwargs: Any) -> Any:
+            return SimpleNamespace(run_spec_digest="a" * 64)
+
+    def components(label: str) -> Any:
+        return SimpleNamespace(
+            label=label,
+            graph=SimpleNamespace(num_actions=1),
+            cost_module=SimpleNamespace(holding=torch.tensor([1.0])),
+            device="cpu",
+        )
+
+    execution_components = components("execution")
+    treatment_components = components("treatment")
+    policy_components = components("policy")
+    component_sets = iter((execution_components, treatment_components, policy_components))
+    monkeypatch.setattr(worker, "resolve_launcher_runtime", lambda value: SimpleNamespace(device="cpu"))
+    monkeypatch.setattr(worker, "init_resolved_runtime", lambda value: SimpleNamespace(rank=0))
+    monkeypatch.setattr(worker, "load_scenario_components", lambda *args, **kwargs: next(component_sets))
+
+    def treatment_factory(components: Any, parameters: dict[str, object]) -> dict[str, object]:
+        assert components is treatment_components
+        components.graph.num_actions = 42
+        return {
+            "policy_input_provider": None,
+            "action_metric_mask": None,
+            "metadata": {},
+        }
+
+    monkeypatch.setattr(worker, "_load_driver_factory", lambda path: treatment_factory)
+
+    def build_local(config: Any, graph: object, **kwargs: object) -> object:
+        assert graph is policy_components.graph
+        assert config.source_path == "runs/inputs/policy.py"
+        assert config.asset_paths == {"selection": "runs/inputs/selection.json"}
+        assert kwargs["policy_root"] == workspace
+        config.parameters["nested"]["thresholds"].append(999.0)
+        policy_components.graph.num_actions = 99
+        policy_components.cost_module.holding.fill_(999.0)
+        return object()
+
+    monkeypatch.setattr(worker, "build_evaluation_policy", build_local)
+
+    def evaluate(**kwargs: Any) -> Any:
+        assert kwargs["scenario_components"] is execution_components
+        assert execution_components.graph.num_actions == 1
+        assert execution_components.cost_module.holding.item() == 1.0
+        assert run_spec.policy.parameters == {"nested": {"thresholds": [1.0, 2.0]}}
+        return _completed_result(run_spec.scenario_digest)
+
+    monkeypatch.setattr(worker, "run_scenario_evaluation", evaluate)
+    monkeypatch.setattr(worker, "save_results", lambda *args, **kwargs: workspace / "runs/r1/output")
+
+    assert worker._execute(Service(), "e1", "r1") is not None
+    assert len({id(execution_components), id(policy_components), id(treatment_components)}) == 3
+
+
+def test_managed_local_policy_two_episode_evaluation(worker: Any, tmp_path: Path) -> None:
+    repository = tmp_path / "repository"
+    workspace_root = tmp_path / "workspaces"
+    service = ExperimentService(
+        registry=Registry(tmp_path / "registry", record_type=Experiment, key=lambda item: item.id),
+        repo_root=repository,
+        workspace_root=workspace_root,
+    )
+    experiment = service.create(name="Managed local policy", slug="managed-local")
+    assert experiment.plan_md_path is not None and experiment.workspace_path is not None
+    experiment.plan_md_path.write_text("# Approved plan\n", encoding="utf-8")
+    inputs = experiment.workspace_path / "runs" / "inputs"
+    inputs.mkdir()
+    example_root = Path(__file__).resolve().parents[2] / "inventory-lab/examples/policy"
+    source = inputs / "example_policy.py"
+    asset = inputs / "selection.json"
+    shutil.copyfile(example_root / "example_policy.py", source)
+    shutil.copyfile(example_root / "selection.json", asset)
+    source_digest = hashlib.sha256(source.read_bytes()).hexdigest()
+    asset_digest = hashlib.sha256(asset.read_bytes()).hexdigest()
+    run_spec_value = {
+        "schema_version": 1,
+        "mode": "evaluate",
+        "metadata": {"experiment_id": experiment.id},
+        "base_seed": 42,
+        "horizon": 2,
+        "scenario": {"id": "baseline"},
+        "scenario_digest": load_scenario("baseline").digest,
+        "policy": {
+            "kind": "local_python_policy",
+            "source": {"path": "runs/inputs/example_policy.py", "digest": source_digest},
+            "parameters": {"reorder_point": 5.0, "request_quantity": 25.0},
+            "assets": {
+                "selection": {"path": "runs/inputs/selection.json", "digest": asset_digest},
+            },
+        },
+        "runtime": {"device": "cpu", "num_envs": 2, "world_size": 1},
+        "tracking": {"backends": []},
+        "treatment": {"kind": "none"},
+        "artifacts": {"run_output_dir": "runs/r1/output"},
+        "evaluation_protocol": {
+            "num_episodes": 2,
+            "episode_seeds": [101, 102],
+            "warmup_steps": 0,
+            "measurement_steps": 2,
+            "metrics": ["total_cost", "fill_rate"],
+        },
+    }
+    identity = service.write_run_spec(experiment.id, run_spec_value)
+    claim = service.claim_run(experiment.id, "r1")
+    snapshot = claim.run_spec_path.read_bytes()
+
+    payload = worker._execute(service, experiment.id, "r1")
+
+    assert payload is not None and payload["status"] == "completed"
+    assert claim.run_spec_path.read_bytes() == snapshot
+    claimed = service.load_run_spec(experiment.id, run_id="r1")
+    assert claimed.policy.source.digest == source_digest
+    assert claimed.policy.assets["selection"].digest == asset_digest
+    assert claim.scenario_digest == identity["scenario_digest"]
+    receipt = service.get(experiment.id).run_receipts["r1"]
+    assert receipt.schema_version == 1
+    assert receipt.run_spec_digest == claim.run_spec_digest
+    assert receipt.scenario_digest == claim.scenario_digest
+    assert receipt.approved_plan_digest == claim.approved_plan_digest
+    assert receipt.artifacts
+    for artifact_record in receipt.artifacts:
+        artifact_path = experiment.workspace_path.joinpath(*Path(artifact_record.path).parts)
+        assert artifact_path.is_relative_to(experiment.workspace_path / "runs" / "r1" / "output")
+        assert hashlib.sha256(artifact_path.read_bytes()).hexdigest() == artifact_record.digest
+    episodes_path = next((experiment.workspace_path / "runs" / "r1" / "output").rglob("episodes.parquet"))
+    import pandas as pd
+
+    episodes = pd.read_parquet(episodes_path)
+    assert episodes["seed"].tolist() == [101, 102]
+    summary_path = next((experiment.workspace_path / "runs" / "r1" / "output").rglob("summary.json"))
+    summary = json.loads(summary_path.read_text(encoding="utf-8"))
+    assert summary["num_episodes"] == 2
 
 
 def test_tracking_local_destination_outside_output_is_rejected_before_allocation(
@@ -336,7 +510,7 @@ def test_nonzero_rank_evaluates_without_publishing(
     monkeypatch.setattr(worker, "resolve_launcher_runtime", lambda value: resolved_runtime)
     monkeypatch.setattr(worker, "init_resolved_runtime", lambda value: dist_info)
     monkeypatch.setattr(worker, "load_scenario_components", lambda *args, **kwargs: components)
-    monkeypatch.setattr(worker, "build_policy", lambda *args: object())
+    monkeypatch.setattr(worker, "build_evaluation_policy", lambda *args, **kwargs: object())
 
     def run_scenario_evaluation(**kwargs: object) -> object:
         assert kwargs["dist_info"] is dist_info
@@ -392,7 +566,7 @@ def test_policy_mutation_failure_precedes_tracking_and_output(
         components.graph.num_actions = 2
         return torch.zeros(1)
 
-    monkeypatch.setattr(worker, "build_policy", lambda *args: policy)
+    monkeypatch.setattr(worker, "build_evaluation_policy", lambda *args, **kwargs: policy)
 
     def evaluate(**kwargs: Any) -> Any:
         kwargs["policy"](None)

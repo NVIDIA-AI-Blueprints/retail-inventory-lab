@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Execute one immutable assistant-managed dynamic-policy run claim."""
+"""Execute one immutable assistant-managed evaluation run claim."""
 
 from __future__ import annotations
 
@@ -23,6 +23,7 @@ import torch  # noqa: E402
 
 from inventory_lab.config import (  # noqa: E402
     DynamicSSPolicyConfig,
+    LocalPythonPolicyConfig,
     MLflowConfig,
     MLflowTrackingConfig,
     TensorBoardConfig,
@@ -35,7 +36,7 @@ from inventory_lab.config import (  # noqa: E402
 from inventory_lab.distributed import init_resolved_runtime  # noqa: E402
 from inventory_lab.evaluation import run_scenario_evaluation, save_results  # noqa: E402
 from inventory_lab.evaluation.manifest import ExecutionIdentity  # noqa: E402
-from inventory_lab.policies import build_policy  # noqa: E402
+from inventory_lab.policies import build_evaluation_policy  # noqa: E402
 from inventory_lab.tracking import create_tracker  # noqa: E402
 
 _DRIVER_RESULT_KEYS = frozenset({"policy_input_provider", "action_metric_mask", "metadata"})
@@ -272,8 +273,11 @@ def _validate_completed_result_identity(result: Any, *, scenario_digest: str) ->
 def _execute(service: Any, experiment_id: str, run_id: str) -> dict[str, Any] | None:
     # Loading verifies the snapshot and every digest-bound input before simulator allocation.
     run_spec = service.load_run_spec(experiment_id, run_id=run_id)
-    if run_spec.mode != "evaluate" or not isinstance(run_spec.policy, DynamicSSPolicyConfig):
-        raise ValueError("this treatment worker supports dynamic-policy evaluation claims only")
+    if run_spec.mode != "evaluate" or run_spec.policy.kind not in {
+        "dynamic_ss_policy",
+        "local_python_policy",
+    }:
+        raise ValueError("this worker supports dynamic and local-Python evaluation claims only")
     resolved_runtime = resolve_launcher_runtime(run_spec.runtime)
     dist_info = init_resolved_runtime(resolved_runtime)
     workspace = _workspace_path(service, experiment_id)
@@ -307,7 +311,29 @@ def _execute(service: Any, experiment_id: str, run_id: str) -> dict[str, Any] | 
             execution_components,
         )
 
-    policy = build_policy(run_spec.policy, execution_components.graph)
+    if isinstance(run_spec.policy, DynamicSSPolicyConfig):
+        policy_config: DynamicSSPolicyConfig | LocalPythonPolicyConfig = run_spec.policy
+        policy_components = execution_components
+        policy_root: Path | None = None
+    else:
+        policy_config = LocalPythonPolicyConfig(
+            source_path=run_spec.policy.source.path,
+            parameters=run_spec.policy.parameters,
+            asset_paths={name: reference.path for name, reference in run_spec.policy.assets.items()},
+        )
+        policy_components = load_scenario_components(
+            run_spec.scenario,
+            device=resolved_runtime.device,
+            workspace_root=workspace,
+        )
+        policy_root = workspace
+    policy = build_evaluation_policy(
+        policy_config,
+        policy_components.graph,
+        scenario_digest=run_spec.scenario_digest,
+        device=resolved_runtime.device,
+        policy_root=policy_root,
+    )
     result = run_scenario_evaluation(
         scenario_components=execution_components,
         policy=policy,

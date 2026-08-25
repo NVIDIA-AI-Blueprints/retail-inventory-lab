@@ -233,6 +233,25 @@ trusted implementation. Only the implementation-neutral construction and
 action boundaries are prescribed; policies still cannot replace transition,
 feasibility, cost, reward, or KPI semantics owned by the simulator.
 
+Assistant-managed schema-version-1 evaluation RunSpecs select the same
+construction contract with `policy.kind: local_python_policy`. The managed
+policy has exactly `source`, `parameters`, and `assets`: `source` and each
+named asset are existing `FileReference` objects whose safe workspace-relative
+paths remain below `runs/` and whose SHA-256 digests participate in canonical
+RunSpec identity. Asset names and all source/asset paths are unique. Local
+Python policies are rejected from training RunSpecs.
+
+`ExperimentService` verifies the source and every asset at draft write, claim,
+claimed-snapshot load, and worker load. Only after verification does the worker
+convert those references to `LocalPythonPolicyConfig`, using the experiment
+workspace as the explicit policy root. It loads separate scenario component
+sets for execution, local-policy construction, and optional decision-context
+treatment. Completed execution identity is validated before nonzero ranks
+return and before rank-zero tracking or output activation. Produced files stay
+inside the claimed RunSpec artifact route and are registered with the existing
+schema-version-1 receipt; managed execution adds no source copying, training,
+dependency installation, taxonomy, registry, or sandbox.
+
 Native MLP policy bundles use schema version 4 only. They persist the exact
 observation and action model dumps, actor and graph construction contracts, and
 the learned observation-transform state. Schema version 3 and observation

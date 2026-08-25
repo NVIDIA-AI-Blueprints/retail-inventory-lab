@@ -161,6 +161,96 @@ def test_treatment_parameters_and_driver_affect_identity() -> None:
     assert run_spec_digest(validate_run_spec(first)) != run_spec_digest(validate_run_spec(second))
 
 
+def test_local_python_policy_is_evaluation_only_and_all_fields_affect_identity() -> None:
+    value = _spec()
+    value["policy"] = {
+        "kind": "local_python_policy",
+        "source": {"path": "runs/inputs/policy.py", "digest": "1" * 64},
+        "parameters": {"nested": {"thresholds": [1.0, 2.0]}},
+        "assets": {
+            "selection": {"path": "runs/inputs/selection.json", "digest": "2" * 64},
+        },
+    }
+    parsed = validate_run_spec(value)
+    baseline_digest = run_spec_digest(parsed)
+
+    for mutate in (
+        lambda policy: policy["source"].update(digest="3" * 64),
+        lambda policy: policy["parameters"].update(extra=True),
+        lambda policy: policy["assets"]["selection"].update(digest="4" * 64),
+    ):
+        changed = deepcopy(value)
+        mutate(changed["policy"])
+        assert run_spec_digest(validate_run_spec(changed)) != baseline_digest
+
+    train = deepcopy(value)
+    train.pop("evaluation_protocol")
+    train["mode"] = "train"
+    train["training_protocol"] = {
+        "algorithm": "ppo",
+        "optimizer": {"name": "adam", "lr": 0.001},
+        "training": {
+            "total_steps": 100,
+            "rollout_length": 10,
+            "minibatch_size": 4,
+            "update_epochs": 2,
+            "gamma": 0.99,
+            "gae_lambda": 0.95,
+            "clip_ratio": 0.2,
+            "value_loss_coef": 0.5,
+            "entropy_coef": 0.01,
+        },
+    }
+    with pytest.raises(ValidationError, match="local_python_policy"):
+        validate_run_spec(train)
+
+
+@pytest.mark.parametrize(
+    "policy",
+    [
+        {
+            "kind": "local_python_policy",
+            "source": {"path": "policy.py", "digest": "1" * 64},
+            "parameters": {},
+            "assets": {},
+        },
+        {
+            "kind": "local_python_policy",
+            "source": {"path": "runs/inputs/policy.txt", "digest": "1" * 64},
+            "parameters": {},
+            "assets": {},
+        },
+        {
+            "kind": "local_python_policy",
+            "source": {"path": "runs/inputs/policy.py", "digest": "1" * 64},
+            "parameters": {},
+            "assets": {
+                "unsafe/name": {"path": "runs/inputs/asset.json", "digest": "2" * 64},
+            },
+        },
+        {
+            "kind": "local_python_policy",
+            "source": {"path": "runs/inputs/policy.py", "digest": "1" * 64},
+            "parameters": {},
+            "assets": {
+                "same": {"path": "runs/inputs/policy.py", "digest": "1" * 64},
+            },
+        },
+        {
+            "kind": "local_python_policy",
+            "source": {"path": "runs/inputs/policy.py", "digest": "1" * 64},
+            "parameters": {"bad": float("inf")},
+            "assets": {},
+        },
+    ],
+)
+def test_local_python_policy_rejects_unsafe_or_noncanonical_inputs(policy: dict[str, object]) -> None:
+    value = _spec()
+    value["policy"] = policy
+    with pytest.raises(ValidationError):
+        validate_run_spec(value)
+
+
 def test_mode_protocol_and_distributed_constraints_fail_during_validation() -> None:
     value = _spec()
     value["runtime"] = {"device": "cpu", "num_envs": 2, "world_size": 2}

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import hashlib
 from pathlib import Path
 
 import pytest
@@ -162,6 +163,108 @@ def _claim_baseline_run(service: ExperimentService, experiment: Experiment) -> s
         artifact_paths=[f"runs/{run_id}/results.json"],
     )
     return run_id
+
+
+def _local_policy_spec(experiment_id: str) -> dict[str, object]:
+    source = b"def build_policy(context, parameters, assets):\n    return lambda state: None\n"
+    asset = b'{"destination_node":"warehouse_0","sku_id":1001}\n'
+    return {
+        "schema_version": 1,
+        "mode": "evaluate",
+        "metadata": {"experiment_id": experiment_id},
+        "base_seed": 7,
+        "horizon": 2,
+        "scenario": {"id": "baseline"},
+        "scenario_digest": load_scenario("baseline").digest,
+        "policy": {
+            "kind": "local_python_policy",
+            "source": {
+                "path": "runs/inputs/policy.py",
+                "digest": hashlib.sha256(source).hexdigest(),
+            },
+            "parameters": {"nested": {"thresholds": [1.0, 2.0]}},
+            "assets": {
+                "selection": {
+                    "path": "runs/inputs/selection.json",
+                    "digest": hashlib.sha256(asset).hexdigest(),
+                }
+            },
+        },
+        "runtime": {"device": "cpu", "num_envs": 1},
+        "tracking": {"backends": []},
+        "treatment": {"kind": "none"},
+        "artifacts": {"run_output_dir": "runs/r1/output"},
+        "evaluation_protocol": {
+            "num_episodes": 2,
+            "episode_seeds": [101, 102],
+            "measurement_steps": 2,
+            "metrics": ["total_cost"],
+        },
+    }
+
+
+def _write_local_policy_inputs(experiment: Experiment) -> tuple[Path, Path]:
+    assert experiment.workspace_path is not None
+    inputs = experiment.workspace_path / "runs" / "inputs"
+    inputs.mkdir()
+    source = inputs / "policy.py"
+    asset = inputs / "selection.json"
+    source.write_bytes(b"def build_policy(context, parameters, assets):\n    return lambda state: None\n")
+    asset.write_bytes(b'{"destination_node":"warehouse_0","sku_id":1001}\n')
+    return source, asset
+
+
+@pytest.mark.parametrize("changed_input", ["source", "asset"])
+def test_local_policy_input_change_after_draft_blocks_claim(tmp_path: Path, changed_input: str) -> None:
+    service = _service(tmp_path)
+    experiment = service.create(name="Local policy", slug="local-policy")
+    assert experiment.plan_md_path is not None and experiment.workspace_path is not None
+    experiment.plan_md_path.write_text("# Approved plan\n", encoding="utf-8")
+    source, asset = _write_local_policy_inputs(experiment)
+    service.write_run_spec(experiment.id, _local_policy_spec(experiment.id))
+
+    (source if changed_input == "source" else asset).write_bytes(b"changed\n")
+
+    with pytest.raises(ValueError, match="digest mismatch"):
+        service.claim_run(experiment.id, "r1")
+    assert not (experiment.workspace_path / "runs" / "r1").exists()
+
+
+@pytest.mark.parametrize("changed_input", ["source", "asset"])
+def test_local_policy_input_change_after_claim_blocks_snapshot_load(tmp_path: Path, changed_input: str) -> None:
+    service = _service(tmp_path)
+    experiment = service.create(name="Local policy", slug="local-policy")
+    assert experiment.plan_md_path is not None
+    experiment.plan_md_path.write_text("# Approved plan\n", encoding="utf-8")
+    source, asset = _write_local_policy_inputs(experiment)
+    service.write_run_spec(experiment.id, _local_policy_spec(experiment.id))
+    service.claim_run(experiment.id, "r1")
+
+    (source if changed_input == "source" else asset).write_bytes(b"changed\n")
+
+    with pytest.raises(ValueError, match="digest mismatch"):
+        service.load_run_spec(experiment.id, run_id="r1")
+
+
+@pytest.mark.parametrize("invalid_kind", ["missing", "directory", "symlink"])
+def test_local_policy_inputs_fail_closed_at_draft_write(tmp_path: Path, invalid_kind: str) -> None:
+    service = _service(tmp_path)
+    experiment = service.create(name="Local policy", slug="local-policy")
+    source, asset = _write_local_policy_inputs(experiment)
+    if invalid_kind == "missing":
+        source.unlink()
+    elif invalid_kind == "directory":
+        asset.unlink()
+        asset.mkdir()
+    else:
+        outside = tmp_path / "outside.py"
+        outside.write_bytes(source.read_bytes())
+        source.unlink()
+        source.symlink_to(outside)
+
+    with pytest.raises(ValueError):
+        service.write_run_spec(experiment.id, _local_policy_spec(experiment.id))
+    assert experiment.run_spec_path is not None and not experiment.run_spec_path.exists()
 
 
 def test_service_enforces_experiment_lifecycle(tmp_path: Path) -> None:

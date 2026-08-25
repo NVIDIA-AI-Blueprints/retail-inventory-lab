@@ -38,6 +38,7 @@ from .run_receipt import ProducedArtifact, RunReceipt, canonical_run_receipt_byt
 from .run_spec import (
     DecisionContextTreatment,
     EvaluateRunSpec,
+    LocalPythonRunPolicy,
     SerializedMLPRunPolicy,
     TrainRunSpec,
     canonical_run_spec_bytes,
@@ -413,6 +414,10 @@ class ExperimentService(AssistantService):
             raise ValueError("RunSpec scenario_digest does not match the selected scenario bundle")
         if isinstance(run_spec.policy, SerializedMLPRunPolicy):
             _verify_file_digest(workspace, run_spec.policy.bundle_path, run_spec.policy.bundle_digest)
+        if isinstance(run_spec.policy, LocalPythonRunPolicy):
+            _verify_file_digest(workspace, run_spec.policy.source.path, run_spec.policy.source.digest)
+            for reference in run_spec.policy.assets.values():
+                _verify_file_digest(workspace, reference.path, reference.digest)
         if isinstance(run_spec, TrainRunSpec) and run_spec.resume_checkpoint is not None:
             _verify_file_digest(workspace, run_spec.resume_checkpoint.path, run_spec.resume_checkpoint.digest)
         if isinstance(run_spec.treatment, DecisionContextTreatment):

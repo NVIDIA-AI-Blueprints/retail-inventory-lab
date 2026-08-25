@@ -23,6 +23,8 @@ from inventory_lab.config import (
 
 _SHA256_RE = re.compile(r"^[0-9a-f]{64}$")
 _SAFE_ID_RE = re.compile(r"^[a-zA-Z0-9][a-zA-Z0-9._-]*$")
+
+
 def _safe_relative_path(value: str, *, field_name: str) -> str:
     if not value or "\\" in value:
         raise ValueError(f"{field_name} must be a non-empty POSIX-relative path")
@@ -44,6 +46,7 @@ class RunMetadata(BaseModel):
     model_config = ConfigDict(extra="forbid", frozen=True)
 
     experiment_id: str = Field(min_length=1)
+
 
 class FileReference(BaseModel):
     """Workspace-relative, digest-bound input file."""
@@ -114,8 +117,41 @@ class SerializedMLPRunPolicy(SerializedMLPPolicyConfig):  # type: ignore[misc]
         return _sha256(value, field_name="bundle_digest")
 
 
+class LocalPythonRunPolicy(BaseModel):
+    """Digest-bound trusted local Python policy for managed evaluation."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    kind: Literal["local_python_policy"] = "local_python_policy"
+    source: FileReference
+    parameters: dict[str, JsonValue] = Field(default_factory=dict)
+    assets: dict[str, FileReference] = Field(default_factory=dict)
+
+    @field_validator("source")
+    @classmethod
+    def source_is_python(cls, value: FileReference) -> FileReference:
+        if PurePosixPath(value.path).suffix != ".py":
+            raise ValueError("source.path must name a .py source file")
+        return value
+
+    @field_validator("assets")
+    @classmethod
+    def asset_names_are_safe(cls, value: dict[str, FileReference]) -> dict[str, FileReference]:
+        for name in value:
+            if not _SAFE_ID_RE.fullmatch(name):
+                raise ValueError("asset names must be safe identifiers")
+        return value
+
+    @model_validator(mode="after")
+    def input_paths_are_unique(self) -> LocalPythonRunPolicy:
+        paths = [self.source.path, *(reference.path for reference in self.assets.values())]
+        if len(paths) != len(set(paths)):
+            raise ValueError("local policy source and asset paths must be unique")
+        return self
+
+
 RunPolicy: TypeAlias = Annotated[
-    DynamicSSPolicyConfig | FreshMLPPolicyConfig | SerializedMLPRunPolicy,
+    DynamicSSPolicyConfig | FreshMLPPolicyConfig | SerializedMLPRunPolicy | LocalPythonRunPolicy,
     Field(discriminator="kind"),
 ]
 
@@ -189,7 +225,10 @@ class EvaluateRunSpec(_RunSpecCommon):
     """Managed evaluation intent."""
 
     mode: Literal["evaluate"] = "evaluate"
-    policy: Annotated[DynamicSSPolicyConfig | SerializedMLPRunPolicy, Field(discriminator="kind")]
+    policy: Annotated[
+        DynamicSSPolicyConfig | SerializedMLPRunPolicy | LocalPythonRunPolicy,
+        Field(discriminator="kind"),
+    ]
     evaluation_protocol: EvaluationProtocol
 
     @model_validator(mode="after")
@@ -250,6 +289,7 @@ __all__ = [
     "DecisionContextTreatment",
     "EvaluateRunSpec",
     "FileReference",
+    "LocalPythonRunPolicy",
     "NoTreatment",
     "RunMetadata",
     "RunSpec",

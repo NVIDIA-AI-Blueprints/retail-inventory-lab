@@ -19,7 +19,10 @@ remote execution system.
    rewards, and KPIs in the selected Inventory Lab scenario.
 5. Put policy, runtime, protocols, tracking, treatment, and artifact routing in
    the RunSpec.
-6. Use `treatment.kind: none` when no decision-context treatment is needed.
+6. For managed trusted-local evaluation, bind the one `.py` source and every
+   named asset as workspace-relative `runs/` file references with exact
+   SHA-256 digests. Keep local policies out of training RunSpecs.
+7. Use `treatment.kind: none` when no decision-context treatment is needed.
    Otherwise bind the reviewed local driver and every consumed treatment file
    by SHA-256 in the RunSpec.
 
@@ -41,15 +44,19 @@ PYTHONDONTWRITEBYTECODE=1 uv run --directory agent python \
 ```
 
 The worker accepts only those two identities. It loads the frozen snapshot
-through `ExperimentService`, revalidates bound inputs before simulator
-allocation, and retains the first loaded scenario components exclusively for
-policy construction, simulation, charged costs, metadata, and receipts. For a
-decision-context treatment, it loads a second distinct component set from the
-same frozen scenario reference, workspace root, and resolved device and passes
-only that set to the driver. It validates the driver's metric mask against the
-execution graph and device, executes the selected dynamic-policy evaluation,
-validates the produced files, and exclusively creates and registers
-`receipt.json`. A run without treatment performs only the execution load.
+through `ExperimentService` and revalidates the scenario plus every bound
+source, asset, bundle, checkpoint, and treatment driver before simulator
+allocation. Dynamic evaluation uses the execution graph. Trusted-local
+evaluation loads a distinct policy-side component set, converts the verified
+references to the fixed `LocalPythonPolicyConfig` contract, and resolves them
+from the experiment workspace. A decision-context treatment receives another
+distinct component set from the same frozen scenario reference and resolved
+device. Thus execution, local-policy, and treatment objects are pairwise
+separate when all are present. The worker validates any treatment metric mask
+against the execution graph and device, executes evaluation, validates the
+completed execution identity, returns on nonzero ranks, and only then activates
+rank-zero tracking, persists output, enumerates artifacts, and exclusively
+registers schema-1 `receipt.json`.
 
 Preserve failed outputs and use a new run ID for another attempt. Do not edit a
 claimed snapshot or receipt.
@@ -66,11 +73,16 @@ whose claim and artifact digests still validate.
 
 ## Boundary
 
-The worker trusts reviewed local code and assistant-owned local state. Separate
-component loads prevent a treatment driver from mutating the objects used for
-simulation or charged costs, but do not constrain arbitrary side effects by
-trusted local Python code. The worker rejects invalid paths and symlinks at
-validation boundaries, but provides no authentication, untrusted-code sandbox,
-remote provider, plugin registry, scheduler, automatic retry,
-filesystem/registry transaction, distributed control plane, or GPU
+The worker trusts reviewed local policy and treatment code plus assistant-owned
+local state. Policy construction is fixed to
+`build_policy(context, parameters, assets)`: parameters are detached canonical
+JSON, assets are an immutable exact-name mapping, and the source is loaded
+without dependency installation or entrypoint discovery. Local policy code is
+evaluation-only and returns requested actions through Inventory Lab's strict
+validated action boundary; simulator feasibility, costs, rewards, and KPIs
+remain simulator-owned. Separate component loads prevent local policy or
+treatment construction from mutating execution objects, but do not constrain
+other side effects by trusted code. The worker provides no authentication,
+untrusted-code sandbox, remote provider, plugin registry, scheduler, automatic
+retry, filesystem/registry transaction, distributed control plane, or GPU
 qualification.
