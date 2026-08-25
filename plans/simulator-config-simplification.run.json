@@ -204,7 +204,7 @@
       ]
     },
     {
-      "checkpoint_commit": null,
+      "checkpoint_commit": "6d88141259af0ac8bf09d82c5677377958f11c22",
       "heading": "Phase 3 - Make lost-sales selectors unit explicit",
       "implementation": {
         "completion": "COMPLETE",
