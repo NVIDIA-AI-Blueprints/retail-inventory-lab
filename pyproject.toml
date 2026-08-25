@@ -25,3 +25,15 @@ select = [
 
 [tool.ruff.lint.isort]
 known-first-party = ["inventory_lab", "inventory_agent"]
+
+[tool.mypy]
+python_version = "3.11"
+strict = true
+warn_return_any = true
+warn_unused_configs = true
+disallow_untyped_defs = true
+files = ["src/*.py", "src/agent/*.py", "src/agent/backends/*.py", "src/cli/*.py", "src/frontends/*.py", "src/services/*.py", "src/services/api/*.py", "src/services/experiments/*.py", "src/services/inbox/*.py", "src/services/subagents/*.py", "src/services/subagents/backends/*.py"]
+mypy_path = "."
+
+[tool.pyright]
+reportImplicitStringConcatenation = "none"
