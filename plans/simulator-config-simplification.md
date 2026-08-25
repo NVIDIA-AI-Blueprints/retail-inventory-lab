@@ -2,9 +2,9 @@
 
 ## Execution State
 
-**Current Phase:** Phase 2 - Author stochastic lead-time support
+**Current Phase:** Phase 3 - Make lost-sales selectors unit explicit
 **Status:** pending
-**Next Phase:** Phase 3 - Make lost-sales selectors unit explicit
+**Next Phase:** Phase 4 - Materialize and hash execution truth
 **Final Review:** pending
 **Approval Gate:** Explicit invocation of $implement-plan with this plan path
 
@@ -275,7 +275,7 @@ git diff --check
 **Goal:** Every stochastic lead-time process has explicit support and baseline
 uses the deliberate `[1, 11]` model.
 
-**Status:** pending
+**Status:** complete
 
 **Depends on:** Phase 1 - Centralize executable numeric validation
 

@@ -120,8 +120,8 @@ class TestLMax:
         assert fixed_module.L_max == 5
 
     def test_stochastic_lmax(self, stochastic_module):
-        """L_max for stochastic config: max mean = 5 (E-2 override)."""
-        assert stochastic_module.L_max == 5
+        """Stochastic support is explicitly authored as [1, 11]."""
+        assert stochastic_module.L_max == 11
 
     def test_compute_lmax_helper(self, fixed_config):
         """_compute_lmax helper returns correct value."""
@@ -357,6 +357,27 @@ class TestStochasticValues:
             assert abs(actual - expected_std) < 1e-5, (
                 f"Edge {edge_id}: expected sigma={expected_std}, got {actual}"
             )
+
+    def test_baseline_authored_support_allows_e2_samples_above_five(
+        self,
+        stochastic_config,
+        baseline_network_dir,
+    ):
+        baseline_graph = compile_graph(baseline_network_dir, device="cpu")
+        stochastic_module = LeadTimeModule(
+            stochastic_config,
+            baseline_graph,
+            device="cpu",
+        )
+        generator = torch.Generator(device="cpu").manual_seed(42)
+        actual = stochastic_module.sample(4096, generator=generator)
+        e2_idx = baseline_graph.edge_id_to_idx["E-2"]
+
+        assert stochastic_module.clamp_min == 1
+        assert stochastic_module.clamp_max == stochastic_module.L_max == 11
+        assert (actual[:, e2_idx, :] > 5).any()
+        assert actual.min() >= 1
+        assert actual.max() <= 11
 
     def test_sku_broadcast_uniform_mu(self, stochastic_module, baseline_scenario_dims):
         """All SKUs on an edge share the same mu (uniform broadcast)."""
@@ -624,7 +645,7 @@ class TestReproducibility:
 
         assert torch.allclose(out1.float(), out2.float())
 
-    def test_default_scope_preserves_exact_legacy_seeded_output(
+    def test_default_scope_has_exact_seeded_output_with_authored_support(
         self,
         stochastic_config,
         baseline_graph,
@@ -637,7 +658,7 @@ class TestReproducibility:
         expected = torch.tensor(
             [
                 [2, 3, 4, 2, 3, 3, 2, 2, 4, 2],
-                [3, 4, 5, 5, 5, 5, 3, 5, 5, 5],
+                [3, 4, 6, 7, 5, 7, 3, 5, 8, 5],
                 [2, 2, 3, 2, 2, 2, 1, 2, 1, 2],
                 [3, 3, 4, 4, 4, 5, 4, 4, 4, 4],
                 [1, 1, 1, 1, 1, 1, 1, 1, 1, 1],
@@ -659,15 +680,15 @@ class TestReproducibility:
             family="normal",
             bucket_semantics="discrete_arrival_buckets",
             integer_projection="round",
+            clamp_max=3,
             edge_groups={
                 "INBOUND": {"mean": precise_mean, "std": 1.0},
                 "DELIVERY": {"mean": 1.5, "std": 1.0},
                 "TRANSFER": {"mean": 1.0, "std": 1.0},
             },
         )
-        assert {"sampling_scope", "clamp_min", "clamp_max"}.isdisjoint(
-            config.model_fields_set
-        )
+        assert {"sampling_scope", "clamp_min"}.isdisjoint(config.model_fields_set)
+        assert "clamp_max" in config.model_fields_set
         assert config.edge_groups["INBOUND"].mean == precise_mean
 
         module = LeadTimeModule(config, baseline_graph, device="cpu")
@@ -777,6 +798,7 @@ class TestIntegerProjection:
             family="normal",
             bucket_semantics="discrete_arrival_buckets",
             integer_projection="floor",
+            clamp_max=4,
             edge_groups={
                 "INBOUND": {"mean": 2.6, "std": 0.01},
                 "DELIVERY": {"mean": 2.6, "std": 0.01},
@@ -798,6 +820,7 @@ class TestIntegerProjection:
             family="normal",
             bucket_semantics="discrete_arrival_buckets",
             integer_projection="ceil",
+            clamp_max=4,
             edge_groups={
                 "INBOUND": {"mean": 2.1, "std": 0.01},
                 "DELIVERY": {"mean": 2.1, "std": 0.01},

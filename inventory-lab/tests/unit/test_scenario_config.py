@@ -165,6 +165,25 @@ def test_positive_lead_time_mean_must_survive_float32_narrowing(model) -> None:
         model.model_validate({"mean": 1e-100, "std": 0.0})
 
 
+def test_stochastic_lead_time_requires_authored_maximum_before_graph_compilation(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    bundle = tmp_path / "scenario"
+    shutil.copytree(SCENARIO_ROOT / "baseline", bundle)
+    lead_time_path = bundle / "lead_time.yaml"
+    raw = yaml.safe_load(lead_time_path.read_text())
+    raw["clamp_max"] = None
+    lead_time_path.write_text(yaml.safe_dump(raw, sort_keys=False), encoding="utf-8")
+
+    def fail_if_called(*args: object, **kwargs: object) -> None:
+        pytest.fail("graph compilation must not run without stochastic support")
+
+    monkeypatch.setattr("inventory_lab.config.scenario.compile_graph", fail_if_called)
+
+    with pytest.raises(ValidationError, match="explicit clamp_max"):
+        load_scenario_components(ScenarioReference(path="scenario"), workspace_root=tmp_path)
+
+
 @pytest.mark.parametrize("child_name", ["demand", "lead_time", "objective"])
 def test_nonexecutable_scenario_numbers_reject_before_graph_compilation(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, child_name: str

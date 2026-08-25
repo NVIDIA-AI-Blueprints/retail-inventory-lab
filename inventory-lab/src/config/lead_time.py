@@ -121,6 +121,8 @@ class ActualLeadTimeConfig(BaseModel):
         if self.mode == "stochastic":
             if self.family != "normal":
                 raise ValueError("mode='stochastic' requires family='normal'")
+            if self.clamp_max is None:
+                raise ValueError("mode='stochastic' requires an explicit clamp_max")
             for group_name, group in self.edge_groups.items():
                 if group.std is None:
                     raise ValueError(

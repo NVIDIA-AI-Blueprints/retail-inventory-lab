@@ -157,10 +157,16 @@ period $t$:
 
 $$
 \tilde{L}_{e,k,t} \sim \text{Normal}\bigl(\mu^L_{e,k},\; \sigma^L_{e,k}\bigr), \qquad
-L_{e,k,t} = \max\!\bigl(1,\; \lfloor \tilde{L}_{e,k,t} \rceil\bigr) \tag{L}
+L_{e,k,t} = \operatorname{clip}_{[L_{\min},L_{\max}]}
+\!\left(\Pi(\tilde{L}_{e,k,t})\right) \tag{L}
 $$
 
-clamped to $\{1, \ldots, L_{\max}\}$. The lead time is realized at order placement: once an
+where $\Pi$ is the configured floor, round, or ceiling projection. Stochastic
+models author the inclusive integer support $[L_{\min},L_{\max}]$ explicitly;
+projection occurs before clipping. The baseline authors $[1,11]$, with
+$11=\lceil 5 + 4(1.5)\rceil$, and therefore uses 11 pipeline buckets rather
+than the former mean-derived depth of 5. This is a model and state-shape change,
+not a performance claim. The lead time is realized at order placement: once an
 order enters the pipeline, its arrival time is deterministic. Per-edge-SKU parameters
 $(\mu^L_{e,k}, \sigma^L_{e,k})$ default to edge-level values with optional SKU-specific
 overrides (matching the compiled graph's attribute resolution rule). As with demand, the

@@ -159,12 +159,49 @@
     {
       "checkpoint_commit": null,
       "heading": "Phase 2 - Author stochastic lead-time support",
-      "implementation": null,
-      "phase_base": null,
-      "review_cycles": [],
-      "status": "pending",
-      "validation": [],
-      "write_surface_exceptions": []
+      "implementation": {
+        "completion": "COMPLETE",
+        "result": "Required explicit stochastic clamp_max, retained fixed-mode derived depth, authored baseline support [1,11] with seeded sampling coverage, preserved TS1 bytes at [1,95], updated only the baseline RunSpec digest, and documented the trajectory/state-shape consequence."
+      },
+      "phase_base": "1666425e7bdafdc961291c85b4622679d44475c0",
+      "review_cycles": [
+        {
+          "cycle": 1,
+          "repair": null,
+          "verdict": "CLEAR"
+        }
+      ],
+      "status": "complete",
+      "validation": [
+        {
+          "command": "uv run --directory inventory-lab python -m pytest tests/unit/test_lead_time.py tests/unit/test_scenario_config.py tests/unit/test_scenario_catalog.py tests/unit/test_selected_scenario_parity.py -q -p no:cacheprovider",
+          "exit_code": 0,
+          "result": "137 passed."
+        },
+        {
+          "command": "uv run --package inventory-lab-assistant python -m pytest agent -q -k reference_run_specs -p no:cacheprovider",
+          "exit_code": 0,
+          "result": "2 passed, 298 deselected."
+        },
+        {
+          "command": "uv run --directory inventory-lab python -m ruff check src/config/lead_time.py src/sim/lead_time.py tests/unit/test_lead_time.py tests/unit/test_scenario_config.py",
+          "exit_code": 0,
+          "result": "All checks passed."
+        },
+        {
+          "command": "uv run --directory inventory-lab python scripts/run_mypy.py",
+          "exit_code": 0,
+          "result": "No issues in 58 source files and 1 additional source file."
+        },
+        {
+          "command": "git diff --check",
+          "exit_code": 0,
+          "result": "No whitespace errors."
+        }
+      ],
+      "write_surface_exceptions": [
+        "inventory-lab/tests/unit/test_selected_scenario_parity.py — exact Phase 2 validation target owned stale Phase 0 identities and the Phase 2 baseline digest/L_max assertions"
+      ]
     },
     {
       "checkpoint_commit": null,

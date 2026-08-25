@@ -75,6 +75,23 @@ simulator's float32 execution dtype; the configured quantity limits total
 realized outbound production from each supplier in a period without
 introducing supplier stock depletion.
 
+### Actual lead-time support
+
+Stochastic actual-lead-time models must author a non-null `clamp_max`.
+Together with the effective `clamp_min` (1 when omitted), it defines the
+inclusive realizable support and the pipeline depth. A normal draw is first
+transformed by the configured `integer_projection`, then clipped to that
+authored support. The baseline scenario deliberately authors `[1, 11]`, where
+11 is `ceil(5 + 4 * 1.5)` from the largest configured mean and standard
+deviation. This changes baseline trajectories and expands its pipeline depth
+from 5 to 11; it is a modeling and storage consequence, not a performance
+claim. TS1 remains authored as `[1, 95]`.
+
+Fixed actual-lead-time models may leave `clamp_max` null. In that case pipeline
+depth is the larger of the effective lower clamp and the configured projection
+of the maximum resolved mean. Fixed lead times are projected and clipped to
+that derived support.
+
 ## Caller-owned models
 
 - `RuntimeConfig` owns device, global environment batch, and world size.
