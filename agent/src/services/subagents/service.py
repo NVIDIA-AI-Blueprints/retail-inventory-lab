@@ -99,6 +99,7 @@ class SubagentService(ApplicationService):
         self._activity_sequences: dict[str, int] = {}
         self._pending_activity_by_run: dict[str, dict[int, SubagentActivity]] = {}
         self._activity_flush_handles: dict[str, asyncio.TimerHandle] = {}
+        self._published_job_end_run_ids: set[str] = set()
         for subagent_name, backend in self._backends.items():
             backend.set_workspace_root(resolved_workspace_root)
             backend.set_activity_sink(partial(self._record_activity, subagent_name))
@@ -408,15 +409,21 @@ class SubagentService(ApplicationService):
         if job.thread_id is not None and job.status not in TERMINAL_SUBAGENT_JOB_STATUSES:
             self._active_runs_by_thread[(job.subagent, job.thread_id)] = run_id
         if job.status in TERMINAL_SUBAGENT_JOB_STATUSES:
-            if (
-                job.status in {SubagentJobStatus.DONE, SubagentJobStatus.FAIL}
-                and (
-                    isinstance(update, JobFinished)
-                    or (isinstance(update, BackendObserved) and update.status is SubagentJobStatus.FAIL)
-                )
-                and self._event_bus is not None
+            # Preserve a result that races behind a terminal backend observation.
+            if isinstance(update, JobFinished):
+                now = utc_now()
+                job.response = job.response or update.response
+                job.response_path = job.response_path or update.response_path
+                job.updated_at = now
+                job.finished_at = job.finished_at or now
+                self._registry.save(job)
+
+            # A terminal record found through reconciliation may not have emitted
+            # its event in this service process, so publish it through the guard.
+            if isinstance(update, JobFinished) or (
+                isinstance(update, BackendObserved) and update.status in TERMINAL_SUBAGENT_JOB_STATUSES
             ):
-                JobEnd(job_event_payload(job)).publish(self._event_bus)
+                self._publish_job_end(job)
             return job
 
         if isinstance(update, SubmissionStarted):
@@ -439,8 +446,7 @@ class SubagentService(ApplicationService):
             if job.thread_id is not None:
                 self._active_runs_by_thread.pop((job.subagent, job.thread_id), None)
             self._flush_activity(run_id)
-            if self._event_bus is not None:
-                JobEnd(job_event_payload(job)).publish(self._event_bus)
+            self._publish_job_end(job)
             _LOGGER.info("Subagent job %s finished with status %s.", run_id, job.status.value)
             return job
 
@@ -484,7 +490,7 @@ class SubagentService(ApplicationService):
             job.response = update.response
             if update.status in TERMINAL_SUBAGENT_JOB_STATUSES:
                 job.finished_at = now
-            publish_end = update.status is SubagentJobStatus.FAIL
+            publish_end = update.status in TERMINAL_SUBAGENT_JOB_STATUSES
 
         job.updated_at = now
         self._registry.save(job)
@@ -502,8 +508,15 @@ class SubagentService(ApplicationService):
             if publish_start:
                 JobStart(job_event_payload(job)).publish(self._event_bus)
             if publish_end:
-                JobEnd(job_event_payload(job)).publish(self._event_bus)
+                self._publish_job_end(job)
         return job
+
+    def _publish_job_end(self, job: SubagentJob) -> None:
+        """Publish one terminal event per job for this service process."""
+        if self._event_bus is None or job.run_id in self._published_job_end_run_ids:
+            return
+        self._published_job_end_run_ids.add(job.run_id)
+        JobEnd(job_event_payload(job)).publish(self._event_bus)
 
     def _record_activity(
         self,

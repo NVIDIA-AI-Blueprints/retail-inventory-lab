@@ -86,6 +86,11 @@ class SubagentJobRunner:
             # Persist the unsafe-to-redispatch boundary before calling the backend.
             _ = self._update_lifecycle(run_id, SubmissionStarted())
             prompt_task = asyncio.create_task(backend.prompt(thread_id, prompt))
+
+            # Let the prompt establish its active-turn state before polling the
+            # backend, so a prior turn cannot win the first observation.
+            await asyncio.sleep(0)
+
             # Capture backend status and durable IDs while the prompt is running.
             while not prompt_task.done():
                 await self._refresh_job_status(run_id, backend, thread_id)
@@ -128,7 +133,11 @@ class SubagentJobRunner:
             return
 
         # Cancellation or another reconciler may have already ended this job.
-        if self._get_job(run_id).status in TERMINAL_SUBAGENT_JOB_STATUSES:
+        # Still consume a completed task so its response can enrich missing
+        # terminal data without producing another end event.
+        terminal = self._get_job(run_id).status in TERMINAL_SUBAGENT_JOB_STATUSES
+        completed_task = isinstance(result, asyncio.Future) and result.done()
+        if terminal and not completed_task:
             if isinstance(result, Coroutine):
                 result.close()
             return

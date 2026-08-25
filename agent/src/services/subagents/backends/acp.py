@@ -425,13 +425,16 @@ class ACPSubagentBackend:
 
     async def resume(self, thread_id: str) -> str:
         """Resume an ACP session and return its thread ID."""
-        if thread_id in self._known_threads:
-            return thread_id
-        conn = await self._ensure_connected()
-        await conn.load_session(cwd=str(self._workspace_root), session_id=thread_id)
-        await self._configure_session_mode(conn, thread_id)
-        await self._configure_model(conn, thread_id)
-        self._known_threads.add(thread_id)
+        if thread_id not in self._known_threads:
+            conn = await self._ensure_connected()
+            await conn.load_session(cwd=str(self._workspace_root), session_id=thread_id)
+            await self._configure_session_mode(conn, thread_id)
+            await self._configure_model(conn, thread_id)
+            self._known_threads.add(thread_id)
+
+        # A loaded ACP session preserves conversation context, not the prior
+        # turn's terminal result. The next prompt owns a fresh result lifecycle.
+        self._results.pop(thread_id, None)
         return thread_id
 
     async def prompt(self, thread_id: str, message: str) -> SubagentTurnResult:

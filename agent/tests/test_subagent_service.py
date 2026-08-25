@@ -6,6 +6,7 @@ import asyncio
 import logging
 from collections.abc import Callable
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
@@ -14,6 +15,7 @@ from inventory_agent.config import ACPSubagentConfig, AIQSubagentConfig, Subagen
 from inventory_agent.services.eventbus import AssistantEvent, EventBus
 from inventory_agent.services.registry import Registry
 from inventory_agent.services.subagents import (
+    ACPSubagentBackend,
     SubagentActivityKind,
     SubagentActivitySink,
     SubagentActivityUpdate,
@@ -28,7 +30,7 @@ from inventory_agent.services.subagents import (
 )
 from inventory_agent.services.subagents.backends import SubagentReconciliation, SubagentReconciliationAction
 from inventory_agent.services.subagents.events import JobEnd, Stop
-from inventory_agent.services.subagents.runner import BackendObserved
+from inventory_agent.services.subagents.runner import BackendObserved, JobFinished, SubmissionStarted
 
 
 def test_subagent_stop_event_topic() -> None:
@@ -180,6 +182,22 @@ class _StoppableBackend(_RunningStatusBackend):
     async def stop(self, thread_id: str) -> None:
         """Record stopped thread ids."""
         self.stopped_threads.append(thread_id)
+
+
+class _BackendObservedCancellationBackend(_RunningStatusBackend):
+    """Report cancellation before returning the prompt's own result."""
+
+    async def prompt(self, thread_id: str, message: str) -> SubagentTurnResult:
+        """Return a cancellation result after the test releases the prompt."""
+        self.prompts.append((thread_id, message))
+        self.prompt_started.set()
+        await self.finish_prompt.wait()
+        return SubagentTurnResult(thread_id=thread_id, state="cancelled", output="late cancellation result")
+
+    async def job_status(self, thread_id: str) -> SubagentJobStatus:
+        """Expose terminal backend state before the prompt task completes."""
+        self.status_checked.set()
+        return SubagentJobStatus.CANCELLED
 
 
 class _CapacityBackend(_FakeBackend):
@@ -1002,6 +1020,146 @@ def test_subagent_service_dispatch_keeps_job_pending_until_result(tmp_path: Path
 
     assert asyncio.run(run_dispatch()) is SubagentJobStatus.DONE
     assert observed_statuses == [SubagentJobStatus.PENDING]
+
+
+def test_resumed_acp_job_does_not_inherit_previous_cancelled_result(tmp_path: Path) -> None:
+    """A new ACP turn cannot be terminalized by the previous turn's cached result."""
+
+    class BlockingConnection:
+        """Hold the resumed prompt open so its persisted running state is observable."""
+
+        def __init__(self) -> None:
+            self.prompt_started = asyncio.Event()
+            self.release_prompt = asyncio.Event()
+
+        async def prompt(self, **kwargs: object) -> object:
+            """Block one prompt until the test has inspected its Arena job."""
+            self.prompt_started.set()
+            await self.release_prompt.wait()
+            return SimpleNamespace(stop_reason="end_turn")
+
+    async def run_test() -> None:
+        thread_id = "cancelled-thread"
+        backend = ACPSubagentBackend(
+            name="developer",
+            config=ACPSubagentConfig(type="acp", command="codex-acp"),
+            description="Developer agent",
+        )
+        connection = BlockingConnection()
+        backend._conn = connection  # type: ignore[assignment]
+        backend._known_threads.add(thread_id)
+        backend._results[thread_id] = SubagentTurnResult(
+            thread_id=thread_id,
+            state="cancelled",
+            output="previous turn cancelled",
+        )
+        service = SubagentService(
+            backends={"developer": backend},
+            registry=_registry(tmp_path / "jobs"),
+        )
+
+        job = await service.dispatch(
+            "developer",
+            "continue implementation",
+            thread_id=thread_id,
+            launch_metadata={"experiment_id": "experiment-1"},
+        )
+        await connection.prompt_started.wait()
+        try:
+            assert service.get_job(job.run_id).status is SubagentJobStatus.RUNNING
+        finally:
+            connection.release_prompt.set()
+            await asyncio.sleep(0)
+            await service.close()
+
+    asyncio.run(run_test())
+
+
+@pytest.mark.parametrize("status", [SubagentJobStatus.CANCELLED, SubagentJobStatus.INTERRUPTED])
+def test_backend_observed_terminal_job_publishes_one_job_end(
+    tmp_path: Path,
+    status: SubagentJobStatus,
+) -> None:
+    """Every backend-observed terminal job emits one end event despite a late result."""
+
+    async def run_test() -> None:
+        event_bus = EventBus()
+        events: list[AssistantEvent] = []
+        event_bus.listen(JobEnd.topic, events.append)
+        registry = _registry(tmp_path / status.value.lower())
+        job = _save_job(
+            registry,
+            thread_id="thread-1",
+            launch_metadata={"experiment_id": "experiment-1"},
+        )
+        service = SubagentService(
+            backends={"developer": _FakeBackend()},
+            registry=registry,
+            event_bus=event_bus,
+        )
+
+        _ = service._update_lifecycle(job.run_id, SubmissionStarted())
+        _ = service._update_lifecycle(job.run_id, BackendObserved(status=status))
+        await wait_for_callbacks(event_bus)
+
+        assert len(events) == 1
+        assert events[0].payload["run_id"] == job.run_id
+        assert events[0].payload["status"] == status.value
+
+        # A prompt completion racing behind the observation may enrich the job,
+        # but must not publish another terminal event.
+        result_state = "cancelled" if status is SubagentJobStatus.CANCELLED else "failed"
+        _ = service._update_lifecycle(
+            job.run_id,
+            JobFinished(
+                result=SubagentTurnResult(thread_id="thread-1", state=result_state, output="late result"),
+                response="late result",
+            ),
+        )
+        await wait_for_callbacks(event_bus)
+
+        assert len(events) == 1
+        assert service.get_job(job.run_id).response == "late result"
+
+    asyncio.run(run_test())
+
+
+def test_runner_preserves_result_after_backend_observed_cancellation(tmp_path: Path) -> None:
+    """A completed prompt enriches its terminal job without duplicating JobEnd."""
+
+    async def run_test() -> None:
+        event_bus = EventBus()
+        events: list[AssistantEvent] = []
+        event_bus.listen(JobEnd.topic, events.append)
+        backend = _BackendObservedCancellationBackend()
+        service = SubagentService(
+            backends={"developer": backend},
+            registry=_registry(tmp_path / "jobs"),
+            event_bus=event_bus,
+        )
+
+        job = await service.dispatch(
+            "developer",
+            "continue implementation",
+            launch_metadata={"experiment_id": "experiment-1"},
+        )
+        await backend.status_checked.wait()
+        await _wait_for_job(service, job.run_id, terminal_statuses={SubagentJobStatus.CANCELLED})
+        backend.finish_prompt.set()
+
+        for _ in range(100):
+            if service.get_job(job.run_id).response == "late cancellation result":
+                break
+            await asyncio.sleep(0.01)
+        await wait_for_callbacks(event_bus)
+
+        finished = service.get_job(job.run_id)
+        assert finished.status is SubagentJobStatus.CANCELLED
+        assert finished.response == "late cancellation result"
+        assert len(events) == 1
+        await service.close()
+
+    asyncio.run(run_test())
 
 
 def test_subagent_service_dispatch_watches_remote_start(tmp_path: Path) -> None:
