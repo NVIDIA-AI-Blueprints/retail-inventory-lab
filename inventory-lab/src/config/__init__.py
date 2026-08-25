@@ -24,6 +24,7 @@ from .policy import (
     ActionConfig,
     DynamicSSPolicyConfig,
     FreshMLPPolicyConfig,
+    LocalPythonPolicyConfig,
     ObservationConstructionConfig,
     SerializedMLPPolicyConfig,
 )
@@ -72,6 +73,7 @@ __all__ = [
     "FreshMLPPolicyConfig",
     "InitialStateConfig",
     "LoadedScenario",
+    "LocalPythonPolicyConfig",
     "MLflowConfig",
     "MLflowTrackingConfig",
     "ObjectiveConfig",

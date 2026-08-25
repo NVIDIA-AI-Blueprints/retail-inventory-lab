@@ -69,12 +69,64 @@
     {
       "checkpoint_commit": null,
       "heading": "Phase 0 - Add the local policy construction contract",
-      "implementation": null,
-      "phase_base": null,
-      "review_cycles": [],
-      "status": "pending",
-      "validation": [],
-      "write_surface_exceptions": []
+      "implementation": {
+        "completion": "COMPLETE",
+        "result": "Added strict local-policy config, loader, build context, immutable construction inputs, validated action wrapper, shared evaluation builder, public exports, focused tests, and documentation."
+      },
+      "phase_base": "b19290d13756d699c60dff54583039821d26ca60",
+      "review_cycles": [
+        {
+          "cycle": 1,
+          "findings": [
+            "R001 MEDIUM: mutable policy-side graph could redefine expected action width after local code executed."
+          ],
+          "repair": "Captured expected action count before loading or invoking local code and added factory-time and policy-time mutation regressions.",
+          "verdict": "FINDINGS"
+        },
+        {
+          "cycle": 2,
+          "findings": [
+            "R002 MEDIUM: mutable state inventory could redefine expected batch size after local policy execution."
+          ],
+          "repair": "Captured the complete expected action shape before invoking local policy code and added a state-batch mutation regression.",
+          "verdict": "FINDINGS"
+        },
+        {
+          "cycle": 3,
+          "findings": [],
+          "repair": null,
+          "verdict": "CLEAR"
+        }
+      ],
+      "status": "complete",
+      "validation": [
+        {
+          "command": "uv run --directory inventory-lab python -m pytest tests/unit/test_local_python_policy.py tests/unit/test_dynamic_ss_policy.py -q -p no:cacheprovider",
+          "exit_code": 0,
+          "result": "69 passed in 1.37s after two repair cycles."
+        },
+        {
+          "command": "uv run --directory inventory-lab python -m ruff check src/config/policy.py src/policies/factory.py src/policies/local_python.py tests/unit/test_local_python_policy.py",
+          "exit_code": 0,
+          "result": "All checks passed."
+        },
+        {
+          "command": "uv run --directory inventory-lab python scripts/run_mypy.py",
+          "exit_code": 0,
+          "result": "No issues in 58 core source files and 1 example source file."
+        },
+        {
+          "command": "git diff --check",
+          "exit_code": 0,
+          "result": "No whitespace errors."
+        }
+      ],
+      "write_surface_exceptions": [
+        {
+          "path": "inventory-lab/src/sim/__init__.py",
+          "reason": "Owning-package re-export required by the Phase 0 public Policy protocol contract."
+        }
+      ]
     },
     {
       "checkpoint_commit": null,

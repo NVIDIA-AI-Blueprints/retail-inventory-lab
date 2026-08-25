@@ -9,7 +9,7 @@ from inventory_lab.sim.lead_time import LeadTimeModule
 from inventory_lab.sim.policy_inputs import PolicyInputProvider, PolicyInputs
 from inventory_lab.sim.randomness import derive_named_stream_seed, make_named_generator
 from inventory_lab.sim.rationing import proportional_rationing
-from inventory_lab.sim.rollout import RolloutResult, run_rollout
+from inventory_lab.sim.rollout import Policy, RolloutResult, run_rollout
 from inventory_lab.sim.state import SimState
 from inventory_lab.sim.transition import step
 
@@ -19,6 +19,7 @@ __all__ = [
     "DemandSampler",
     "ForecastMoments",
     "LeadTimeModule",
+    "Policy",
     "PolicyInputProvider",
     "PolicyInputs",
     "RolloutResult",

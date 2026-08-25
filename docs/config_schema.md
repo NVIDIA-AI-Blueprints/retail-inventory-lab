@@ -121,9 +121,9 @@ that derived support.
 ## Caller-owned models
 
 - `RuntimeConfig` owns device, global environment batch, and world size.
-- `DynamicSSPolicyConfig`, `FreshMLPPolicyConfig`, and
-  `SerializedMLPPolicyConfig` select policy construction without redefining
-  simulator truth.
+- `DynamicSSPolicyConfig`, `LocalPythonPolicyConfig`, `FreshMLPPolicyConfig`,
+  and `SerializedMLPPolicyConfig` select policy construction without
+  redefining simulator truth.
 - `EvaluationProtocol` owns explicit per-episode seeds, measurement windows,
   and metrics.
 - `TrainingProtocol` owns PPO optimization and update settings.
@@ -167,6 +167,45 @@ requires a positive `time_scale_steps`; only the observation time feature uses
 that scale, so it is independent of the runtime evaluation horizon. Action
 decoding rejects non-finite raw neural outputs on device before applying its
 configured non-negativity transform, scale, and optional integer projection.
+
+### Trusted local Python policies
+
+`LocalPythonPolicyConfig` selects one trusted local `.py` source file through
+the fixed `kind: local_python_policy` contract. It contains only
+`source_path`, canonical finite-JSON `parameters`, and an `asset_paths` mapping
+from safe unique names to unique files. Source and asset paths must be safe,
+non-empty POSIX-relative paths. The standalone caller supplies the policy
+config file's parent directory as the policy root; assistant-managed callers
+supply the experiment workspace and separately bind every input by SHA-256.
+The shared builder never infers a root.
+
+Resolution rejects absolute paths, backslashes, `.` paths, `..` traversal,
+symlinks, directories, missing files, duplicate asset paths, and anything that
+resolves outside the supplied root. The source is loaded directly with
+`importlib.util.spec_from_file_location`; Inventory Lab neither changes
+`sys.path`, installs dependencies, nor discovers entrypoints, packages, or
+assets. Local policy code is trusted and otherwise unrestricted.
+
+The source must define a callable top-level factory with the exact signature
+`build_policy(context, parameters, assets)` and return a callable policy.
+`context` is a frozen `PolicyBuildContext` containing an independently loaded
+policy-side `CompiledGraph`, the selected scenario digest, and resolved
+`torch.device`. `parameters` is a detached canonical-JSON round-trip copy, and
+`assets` is an immutable mapping of declared names to resolved `Path` values.
+
+At decision time the returned callable receives the current `SimState`,
+including its atomic `state.policy_inputs`, and returns final canonical
+requested quantities as an exact `torch.Tensor`. `ValidatedPolicy` requires
+`torch.float32`, shape `(state.inventory.shape[0], graph.num_actions)`, the
+simulator device, finite values, and nonnegative quantities before every
+transition. It performs no conversion, transfer, decoding, clipping, rounding,
+or feasibility projection. Neural-policy `ObservationConstructionConfig`,
+`ActionConfig`, and `decode_actions()` are not part of this local contract.
+
+The simulator remains the sole owner of physical state, actual demand and lead
+times, transition order, feasibility, charged costs, rewards, and KPIs. A
+local policy only requests actions; mutable policy code receives policy-side
+scenario components loaded independently from execution-owned components.
 
 Native MLP policy bundles use schema version 4 only. They persist the exact
 observation and action model dumps, actor and graph construction contracts, and
