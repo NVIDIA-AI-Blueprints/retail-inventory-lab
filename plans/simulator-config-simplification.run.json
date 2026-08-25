@@ -1,0 +1,175 @@
+{
+  "baseline": {
+    "commands": [
+      {
+        "command": "uv lock --check",
+        "exit_code": 0,
+        "result": "Resolved 240 packages with the checked lockfile."
+      },
+      {
+        "command": "uv run --directory inventory-lab python -m ruff check src tests examples scripts",
+        "exit_code": 0,
+        "result": "All checks passed."
+      },
+      {
+        "command": "uv run --directory inventory-lab python scripts/run_mypy.py",
+        "exit_code": 0,
+        "result": "No issues in 57 source files and 1 additional source file."
+      },
+      {
+        "command": "uv run --directory inventory-lab python -m pytest -m \"not gpu and not slow\" -q -p no:cacheprovider",
+        "exit_code": 0,
+        "result": "727 passed, 16 deselected, with 4 TorchRL deprecation warnings in 79.06s."
+      },
+      {
+        "command": "uv run --package inventory-lab-assistant python -m ruff check agent",
+        "exit_code": 0,
+        "result": "All checks passed."
+      },
+      {
+        "command": "uv run --directory agent python -m mypy --config-file pyproject.toml",
+        "exit_code": 0,
+        "result": "No issues in 52 source files."
+      },
+      {
+        "command": "uv run --package inventory-lab-assistant python -m pytest agent -q -p no:cacheprovider",
+        "exit_code": 0,
+        "result": "300 passed in 66.49s."
+      },
+      {
+        "command": "git diff --check",
+        "exit_code": 0,
+        "result": "No whitespace errors."
+      }
+    ],
+    "status": "passed",
+    "validated_commit": "26492fbf5a7bae37e66af03649af6e654c425820"
+  },
+  "branch": "implement-plan-simulator-config-simplification",
+  "deferred_gpu": {
+    "commands": [],
+    "eligible_source_commit": null,
+    "hardware": null,
+    "result_commit": null,
+    "runtime": null,
+    "section_present": true,
+    "status": "not_eligible",
+    "validated_at_utc": null,
+    "validation_base": null
+  },
+  "final_review": {
+    "repair_commits": [],
+    "review_cycles": [],
+    "status": "pending",
+    "validated_commit": null,
+    "validation": [],
+    "verdict": null
+  },
+  "phases": [
+    {
+      "checkpoint_commit": null,
+      "heading": "Phase 0 - Enforce the minimal compiled-graph contract",
+      "implementation": null,
+      "phase_base": null,
+      "review_cycles": [],
+      "status": "pending",
+      "validation": [],
+      "write_surface_exceptions": []
+    },
+    {
+      "checkpoint_commit": null,
+      "heading": "Phase 1 - Centralize executable numeric validation",
+      "implementation": null,
+      "phase_base": null,
+      "review_cycles": [],
+      "status": "pending",
+      "validation": [],
+      "write_surface_exceptions": []
+    },
+    {
+      "checkpoint_commit": null,
+      "heading": "Phase 2 - Author stochastic lead-time support",
+      "implementation": null,
+      "phase_base": null,
+      "review_cycles": [],
+      "status": "pending",
+      "validation": [],
+      "write_surface_exceptions": []
+    },
+    {
+      "checkpoint_commit": null,
+      "heading": "Phase 3 - Make lost-sales selectors unit explicit",
+      "implementation": null,
+      "phase_base": null,
+      "review_cycles": [],
+      "status": "pending",
+      "validation": [],
+      "write_surface_exceptions": []
+    },
+    {
+      "checkpoint_commit": null,
+      "heading": "Phase 4 - Materialize and hash execution truth",
+      "implementation": null,
+      "phase_base": null,
+      "review_cycles": [],
+      "status": "pending",
+      "validation": [],
+      "write_surface_exceptions": []
+    },
+    {
+      "checkpoint_commit": null,
+      "heading": "Phase 5 - Persist and verify execution identity",
+      "implementation": null,
+      "phase_base": null,
+      "review_cycles": [],
+      "status": "pending",
+      "validation": [],
+      "write_surface_exceptions": []
+    },
+    {
+      "checkpoint_commit": null,
+      "heading": "Phase 6 - Consolidate policy construction config",
+      "implementation": null,
+      "phase_base": null,
+      "review_cycles": [],
+      "status": "pending",
+      "validation": [],
+      "write_surface_exceptions": []
+    },
+    {
+      "checkpoint_commit": null,
+      "heading": "Phase 7 - Make trajectory artifacts truthful",
+      "implementation": null,
+      "phase_base": null,
+      "review_cycles": [],
+      "status": "pending",
+      "validation": [],
+      "write_surface_exceptions": []
+    },
+    {
+      "checkpoint_commit": null,
+      "heading": "Phase 8 - Remove full-state KPI subsetting",
+      "implementation": null,
+      "phase_base": null,
+      "review_cycles": [],
+      "status": "pending",
+      "validation": [],
+      "write_surface_exceptions": []
+    },
+    {
+      "checkpoint_commit": null,
+      "heading": "Phase 9 - Remove speculative network configuration",
+      "implementation": null,
+      "phase_base": null,
+      "review_cycles": [],
+      "status": "pending",
+      "validation": [],
+      "write_surface_exceptions": []
+    }
+  ],
+  "plan": "plans/simulator-config-simplification.md",
+  "repository_root": "/private/tmp/retail-inventory-lab-simulator-config-simplification",
+  "run_base": "26492fbf5a7bae37e66af03649af6e654c425820",
+  "schema_version": 2,
+  "worktree": "/private/tmp/retail-inventory-lab-simulator-config-simplification"
+}
