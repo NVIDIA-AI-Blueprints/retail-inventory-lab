@@ -293,7 +293,7 @@
       ]
     },
     {
-      "checkpoint_commit": null,
+      "checkpoint_commit": "7612321f9323c39023907b8861b1c5ff61323d6b",
       "heading": "Phase 5 - Persist and verify execution identity",
       "implementation": {
         "completion": "COMPLETE",
@@ -346,8 +346,8 @@
         }
       ],
       "write_surface_exceptions": [
-        "inventory-lab/tests/smoke/test_dynamic_ss_run_spec.py — migrated the clean-cutover manifest call and asserted the execution identity artifact",
-        "agent/src/skills/experiment-workflow/scripts/run_treatment.py — moved managed tracker activation behind completed execution-identity validation"
+        "inventory-lab/tests/smoke/test_dynamic_ss_run_spec.py \u2014 migrated the clean-cutover manifest call and asserted the execution identity artifact",
+        "agent/src/skills/experiment-workflow/scripts/run_treatment.py \u2014 moved managed tracker activation behind completed execution-identity validation"
       ]
     },
     {
