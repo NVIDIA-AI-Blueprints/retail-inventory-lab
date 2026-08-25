@@ -10,9 +10,9 @@ extraction from the synchronized rollout hot path.
 
 ## Execution State
 
-**Current Phase:** Phase 1 - Correct stockout event reporting
+**Current Phase:** Phase 2 - Reject unsupported finite supplier inventory
 **Status:** pending
-**Next Phase:** Phase 2 - Reject unsupported finite supplier inventory
+**Next Phase:** Phase 3 - Remove per-period rollout terminal synchronization
 **Final Review:** pending
 **Approval Gate:** Explicit invocation of $implement-plan with this plan path
 
@@ -184,7 +184,7 @@ git diff --check
 **Goal:** Every persisted and summarized `stockout_events` value is the actual
 per-episode stockout node/SKU-day count.
 
-**Status:** pending
+**Status:** complete
 
 **Depends on:** Phase 0 - Align the dynamic policy contract
 

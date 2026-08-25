@@ -84,11 +84,41 @@
     {
       "checkpoint_commit": null,
       "heading": "Phase 1 - Correct stockout event reporting",
-      "implementation": null,
-      "phase_base": null,
-      "review_cycles": [],
-      "status": "pending",
-      "validation": [],
+      "implementation": {
+        "completion": "COMPLETE",
+        "result": "Corrected stockout_events to alias the measured stockout node/SKU-day count, aligned documentation, stabilized empty and non-empty episode artifact schemas, and added conversion, aggregation, and Parquet regressions."
+      },
+      "phase_base": "64c6cc1230adbcaf535d3e7d7d6d6b291d49f0a7",
+      "review_cycles": [
+        {
+          "cycle": 1,
+          "repair": null,
+          "verdict": "CLEAR"
+        }
+      ],
+      "status": "complete",
+      "validation": [
+        {
+          "command": "uv run --directory inventory-lab python -m pytest tests/unit/test_kpi.py tests/regression/test_evaluation.py tests/regression/test_tracking.py -q -p no:cacheprovider",
+          "exit_code": 0,
+          "result": "80 passed, 1 skipped in 2.42s."
+        },
+        {
+          "command": "uv run --directory inventory-lab python -m ruff check src/evaluation/monte_carlo.py src/evaluation/reporting.py tests/regression/test_evaluation.py tests/regression/test_tracking.py",
+          "exit_code": 0,
+          "result": "All checks passed."
+        },
+        {
+          "command": "uv run --directory inventory-lab python scripts/run_mypy.py",
+          "exit_code": 0,
+          "result": "No issues in 57 source files and 1 additional source file."
+        },
+        {
+          "command": "git diff --check",
+          "exit_code": 0,
+          "result": "No whitespace errors."
+        }
+      ],
       "write_surface_exceptions": []
     },
     {

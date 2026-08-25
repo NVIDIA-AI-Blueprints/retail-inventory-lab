@@ -102,6 +102,7 @@ def save_results(
                 "shipping_cost",
                 "fill_rate",
                 "service_level",
+                "stockout_node_sku_days",
                 "stockout_events",
                 "inventory_turns",
             ]

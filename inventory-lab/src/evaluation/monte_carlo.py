@@ -52,6 +52,7 @@ class MonteCarloResult:
         Each dict has keys including ``episode_id``, ``master_seed``, and
         ``rollout_seed``,
         ``total_cost``, per-component costs, ``fill_rate``, ``service_level``,
+        ``stockout_node_sku_days``, its ``stockout_events`` count alias,
         ``inventory_turns`` and measured-window
         daily, inventory, pipeline, and ordering comparison metrics.
     node_sku_records : list[dict[str, Any]]
@@ -668,7 +669,7 @@ def _kpi_dict_to_flat_record(
         "seed": float(master_seed),
         "master_seed": float(master_seed),
         **values,
-        "stockout_events": 1.0 - values["service_level"],
+        "stockout_events": values["stockout_node_sku_days"],
     }
 
 

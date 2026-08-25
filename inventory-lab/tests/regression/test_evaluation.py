@@ -16,6 +16,7 @@ from inventory_lab.evaluation.monte_carlo import (
     EpisodeSpec,
     _aggregate_summary,
     _bounded_episode_plan,
+    _kpi_dict_to_flat_record,
     _merge_distributed_record_payloads,
     _shard_episode_plan,
 )
@@ -91,6 +92,34 @@ def test_aggregation_includes_quantiles_and_tail_metrics() -> None:
     assert summary["total_cost"]["q0.5"] == pytest.approx(49.5)
     assert summary["var_95"]["value"] == pytest.approx(94.0)
     assert summary["cvar_95"]["value"] == pytest.approx(96.5)
+
+
+def test_stockout_count_conversion_and_aggregation_preserve_event_units() -> None:
+    record = _kpi_dict_to_flat_record(
+        {
+            "service_level": torch.tensor([0.75]),
+            "stockout_node_sku_days": torch.tensor([6.0]),
+        },
+        episode_id=3,
+        master_seed=17,
+    )
+
+    assert record["stockout_node_sku_days"] == 6
+    assert record["stockout_events"] == 6
+    assert record["stockout_events"] != 1 - record["service_level"]
+
+    protocol = EvaluationProtocol(
+        num_episodes=2,
+        episode_seeds=[17, 18],
+        metrics=["stockout_events", "service_level"],
+    )
+    summary = _aggregate_summary(
+        [record, {**record, "stockout_node_sku_days": 2.0, "stockout_events": 2.0}],
+        protocol,
+    )
+
+    assert summary["stockout_events"]["mean"] == 4
+    assert summary["service_level"]["mean"] == pytest.approx(0.75)
 
 
 def test_round_robin_sharding_and_merge_are_deterministic() -> None:

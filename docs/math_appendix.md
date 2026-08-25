@@ -415,6 +415,33 @@ V^{\star}(s) = \min_{\mathbf{a} \in \mathcal{A}(s)}
 \mid S_t = s,\, \mathbf{a}_t = \mathbf{a}\bigr] \Bigr\}
 $$
 
+### Evaluation stockout semantics
+
+Over the measured window, a stockout event is one retailer/SKU/period cell
+with positive lost sales. The persisted descriptive count and its supported
+evaluation alias are identical:
+
+$$
+\text{stockout\_events}
+= \text{stockout\_node\_sku\_days}
+= \sum_{t \in \mathcal{T}_{\mathrm{measured}}}
+  \sum_{n \in \mathcal{N}^{\mathrm{ret}}}
+  \sum_{k \in \mathcal{K}}
+  \mathbb{1}\!\left[\text{lost}_{n,k,t} > 0\right].
+$$
+
+Service level remains a normalized metric with different units:
+
+$$
+\text{service\_level}
+= 1 - \frac{\text{stockout\_events}}
+{T_{\mathrm{measured}}\,|\mathcal{N}^{\mathrm{ret}}|\,|\mathcal{K}|}.
+$$
+
+The denominator contains every compiled retailer/SKU cell in every measured
+period, including cells with no positive demand or lost sales. Consequently,
+service level is bounded in $[0,1]$ and is not itself a stockout count.
+
 ---
 
 ## A.9 Tensor Shapes for Batched GPU Implementation

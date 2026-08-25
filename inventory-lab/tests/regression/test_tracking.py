@@ -633,6 +633,52 @@ class TestArtifactPropagation:
         assert (run_dir / "summary.json") in artifact_paths
         assert (run_dir / "manifest.json") in artifact_paths
 
+    def test_nonempty_episodes_parquet_preserves_both_stockout_counts(
+        self, tmp_path: Path
+    ) -> None:
+        import pandas as pd
+
+        from inventory_lab.evaluation.reporting import save_results
+
+        result = _run_scenario_monte_carlo()
+        result.episode_records[0]["stockout_node_sku_days"] = 6.0
+        result.episode_records[0]["stockout_events"] = 6.0
+        result.episode_records[0]["service_level"] = 0.75
+
+        run_dir = save_results(result, output_dir=tmp_path)
+        assert run_dir is not None
+        episodes = pd.read_parquet(run_dir / "episodes.parquet")
+
+        assert "stockout_node_sku_days" in episodes.columns
+        assert "stockout_events" in episodes.columns
+        assert episodes.loc[0, "stockout_node_sku_days"] == 6
+        assert episodes.loc[0, "stockout_events"] == 6
+        assert episodes.loc[0, "stockout_events"] != 1 - episodes.loc[0, "service_level"]
+
+    def test_empty_episodes_parquet_exposes_both_stockout_count_columns(
+        self, tmp_path: Path
+    ) -> None:
+        import pandas as pd
+
+        from inventory_lab.evaluation.monte_carlo import MonteCarloResult
+        from inventory_lab.evaluation.reporting import save_results
+
+        result = MonteCarloResult(
+            summary={},
+            episode_records=[],
+            node_sku_records=[],
+            rollout_results=[],
+            wall_clock_seconds=0.0,
+        )
+
+        run_dir = save_results(result, output_dir=tmp_path)
+        assert run_dir is not None
+        episodes = pd.read_parquet(run_dir / "episodes.parquet")
+
+        assert episodes.empty
+        assert "stockout_node_sku_days" in episodes.columns
+        assert "stockout_events" in episodes.columns
+
 
 class TestReportingLogToTensorboard:
     def test_log_to_tensorboard_creates_events(self, tmp_path: Path) -> None:
