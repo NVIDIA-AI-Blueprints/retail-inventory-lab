@@ -15,6 +15,10 @@ from .models import TERMINAL_SUBAGENT_JOB_STATUSES, SubagentJob, SubagentJobStat
 
 _JOB_STATUS_POLL_INTERVAL_SECONDS = 1.0
 _RESPONSE_SLUG_LENGTH = 64
+_DEVELOPER_PROMPT_TEMPLATE = """You are a developer agent working for Inventory Agent.
+Your persisted Arena job ID is {job_id}.
+
+{task}"""
 _LOGGER = logging.getLogger(__name__)
 
 
@@ -67,15 +71,20 @@ class SubagentJobRunner:
         """Run a subagent prompt and keep the persisted job status updated."""
         # Capacity covers the backend submission and the entire active turn.
         async with self._capacity:
+            # Developer tasks are generated internally, so attach their durable role context before dispatch.
+            job = self._get_job(run_id)
+            if job.subagent == "developer":
+                prompt = _DEVELOPER_PROMPT_TEMPLATE.format(job_id=job.run_id, task=prompt)
+
             # Persist the unsafe-to-redispatch boundary before calling the backend.
-            self._update_lifecycle(run_id, SubmissionStarted())
+            _ = self._update_lifecycle(run_id, SubmissionStarted())
             prompt_task = asyncio.create_task(backend.prompt(thread_id, prompt))
             # Capture backend status and durable IDs while the prompt is running.
             while not prompt_task.done():
                 await self._refresh_job_status(run_id, backend, thread_id)
                 if prompt_task.done():
                     break
-                await asyncio.wait({prompt_task}, timeout=_JOB_STATUS_POLL_INTERVAL_SECONDS)
+                _ = await asyncio.wait({prompt_task}, timeout=_JOB_STATUS_POLL_INTERVAL_SECONDS)
             await self.watch_job(run_id, backend, prompt_task, acquire_capacity=False)
 
     async def _refresh_job_status(self, run_id: str, backend: SubagentBackend, thread_id: str) -> None:
@@ -86,7 +95,7 @@ class SubagentJobRunner:
         except Exception:
             _LOGGER.debug("Unable to refresh status for subagent job %s.", run_id, exc_info=True)
             return
-        self._update_lifecycle(
+        _ = self._update_lifecycle(
             run_id,
             BackendObserved(
                 thread_id=thread_id,
@@ -121,7 +130,7 @@ class SubagentJobRunner:
             turn_result = await result
         except Exception as exc:
             _LOGGER.exception("Backend execution failed for subagent job %s.", run_id)
-            self._update_lifecycle(
+            _ = self._update_lifecycle(
                 run_id,
                 BackendObserved(status=SubagentJobStatus.FAIL, response=str(exc)),
             )
@@ -153,7 +162,7 @@ class SubagentJobRunner:
                 result = f"Subagent result saved to {response_path}."
             except OSError:
                 _LOGGER.warning("Unable to cache response for subagent job %s.", run_id, exc_info=True)
-        self._update_lifecycle(
+        _ = self._update_lifecycle(
             run_id,
             JobFinished(result=turn_result, response=result, response_path=response_path),
         )

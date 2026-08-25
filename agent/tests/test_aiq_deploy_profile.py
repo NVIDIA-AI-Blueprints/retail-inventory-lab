@@ -14,10 +14,12 @@ _CLI_REFERENCE_PATH = (
     _REPOSITORY_ROOT
     / "agent"
     / "src"
+    / "project_template"
+    / ".agents"
     / "skills"
     / "operate-inventory-agent"
     / "references"
-    / "cli-and-operations.md"
+    / "aiq-backend.md"
 )
 
 

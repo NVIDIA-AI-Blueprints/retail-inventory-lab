@@ -41,7 +41,7 @@ dev = [
 ]
 
 [project.scripts]
-inventory-agent = "inventory_agent.cli:main"
+inventory-agent = "inventory_agent.cli:entrypoint"
 
 [tool.uv.sources]
 inventory-lab = { workspace = true }
@@ -67,12 +67,12 @@ inventory_agent = "src"
 [tool.setuptools.package-data]
 inventory_agent = [
     "aiq/*",
+    "project_template/AGENTS.md",
     "project_template/.agents/skills/**/*",
     "project_template/.gitignore",
     "project_template/.vscode/*.json",
     "project_template/*/.gitkeep",
     "services/api/static/*",
-    "skills/**/*",
 ]
 
 [tool.mypy]

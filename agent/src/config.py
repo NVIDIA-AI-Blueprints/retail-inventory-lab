@@ -5,7 +5,6 @@ from __future__ import annotations
 import os
 import re
 from hashlib import sha256
-from importlib.resources import as_file, files
 from pathlib import Path
 from typing import Annotated, Any, ClassVar, Literal, Self, TypeAlias, cast
 
@@ -598,14 +597,3 @@ def load_config(path: Path | None = None) -> AssistantConfig:
 def get_config() -> AssistantConfig:
     """Return the cached runtime configuration, loading it when necessary."""
     return _CONFIG if _CONFIG is not None else load_config()
-
-
-# Find Bundled Assets
-def _bundled_skills_dir() -> Path:
-    """Return the filesystem path to bundled agent skills."""
-    skills = files("inventory_agent").joinpath("skills")
-    with as_file(skills) as path:
-        return path
-
-
-BUNDLED_SKILLS = _bundled_skills_dir()

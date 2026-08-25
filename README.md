@@ -33,11 +33,11 @@ inventory-agent edit secrets
 inventory-agent doctor
 ```
 
-Create your workspace.
+Create or initialize your workspace.
 
 ```bash
 cd ~/Documents # or wherever you like to work
-inventory-agent project init MY-NEW-PROJECT
+inventory-agent project init codex MY-NEW-PROJECT
 cd MY-NEW-PROJECT
 ```
 

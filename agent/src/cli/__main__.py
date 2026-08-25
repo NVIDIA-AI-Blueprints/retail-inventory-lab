@@ -1,5 +1,5 @@
 """Run the Inventory Agent CLI as a module."""
 
-from . import main
+from . import entrypoint
 
-main()
+entrypoint()

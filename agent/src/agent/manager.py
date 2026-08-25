@@ -26,7 +26,6 @@ from ..config import (
     AGENT_ROOT,
     AGENT_ROOT_ENV_VAR,
     AGENTS_MD,
-    BUNDLED_SKILLS,
     REPO_ROOT,
     SKILLS,
     APIConfig,
@@ -91,7 +90,6 @@ def build_manager_backend(root_dir: Path, sandbox_config: SandboxConfig) -> Comp
     access = create_disk_access_rules(
         workspace=root_dir,
         agent_root=AGENT_ROOT,
-        installed_skills=BUNDLED_SKILLS,
         sandbox_state=sandbox_state,
         sandbox_config=sandbox_config,
     )
@@ -150,7 +148,7 @@ def build_agent_graph(
     backend = build_manager_backend(REPO_ROOT, runtime_config.agent.sandbox)
 
     # include necessary skills
-    skill_sources = [str(BUNDLED_SKILLS), str(SKILLS)]
+    skill_sources = [str(SKILLS)]
     workspace_skills = REPO_ROOT / ".agents" / "skills"
     if workspace_skills.is_dir():
         skill_sources.append(str(workspace_skills))

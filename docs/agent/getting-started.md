@@ -48,29 +48,46 @@ If the assistant is not installed, run:
 curl -LsSf https://raw.githubusercontent.com/NVIDIA-AI-Blueprints/retail-inventory-lab/refs/heads/main/install.sh | bash
 ```
 
-Create a new project in an empty directory or a directory containing only
-`.git`:
+Create a new project or add Inventory Agent to an existing repository:
 
 ```bash
-inventory-agent project init /path/to/project
+inventory-agent project init codex /path/to/project
 ```
 
-The path defaults to `.`. The command requires uv and creates a standalone,
-non-package Python project with a local `.venv`, `pyproject.toml`, and `uv.lock`.
+The first argument selects the coding-agent MCP configuration. Supported values
+are `codex`, `claude-code`, `dcode`, `opencode`, `zed`, `cursor`, `gemini-cli`,
+and `vscode-copilot`. The path defaults to `.`. The command requires uv and
+creates a standalone, non-package Python project with a local `.venv`,
+`pyproject.toml`, and `uv.lock`.
 It installs `inventory-lab` from the canonical remote Git repository without
 installing the generated project, parent workspace members, or local folders.
 Run project Python commands through `uv run` and keep shared dependencies in
 the generated `pyproject.toml`. New projects include the
-`inventory-policy-development` and `run-slurm-cluster` developer skills under
-`.agents/skills/`.
+`inventory-agent-manager`, `inventory-policy-development`, `operate-inventory-agent`,
+`run-slurm-cluster`, and `sequential-decision-analytics` skills under
+`.agents/skills/`. The manager contract and its Arena lifecycle reference live
+in `inventory-agent-manager`; the generated `AGENTS.md` defaults unspecified
+sessions to that manager skill while keeping the detailed contract out of
+always-loaded guidance.
+
+Initialization is additive and idempotent. It preserves existing files, merges
+missing entries into valid JSON client configuration, appends a missing Arena
+server to Codex TOML, and skips `uv init` when `pyproject.toml` already exists.
+It still runs `uv add` to ensure the remote `inventory-lab` dependency is
+present. An existing `.gitignore` is left unchanged; when absent, the packaged
+default is created. An existing `AGENTS.md` is also left unchanged; when absent,
+the packaged shared project guidance is created. Existing conflicting values are
+preserved.
 
 Without an existing `.git`, the command creates the project folders and VS Code
-configuration, initializes a `main` branch, and stages the generated files. It
-creates the first commit when Git user name and email are configured; otherwise,
-it warns and leaves the files staged without changing Git configuration. The
+configuration and initializes a `main` branch. For a new or empty directory, it
+stages the generated files and creates the first commit when Git user name and
+email are configured; otherwise, it warns and leaves the files staged without
+changing Git configuration. The
 warning includes project-scoped commands for setting the missing values and
-creating the commit. With an existing `.git`, it creates the uv project and
-other project files but runs no Git commands. Open the new project in VS Code
+creating the commit. In a populated directory without `.git`, it preserves and
+leaves all files unstaged for review. With an existing `.git`, it merges the
+project files but runs no Git commands. Open the project in VS Code
 and install the recommended
 [ACP Client](https://marketplace.visualstudio.com/items?itemName=formulahendry.acp-client)
 extension when VS Code prompts.
@@ -229,7 +246,7 @@ inventory-agent status --json
 | `inventory-agent edit config` | Create, edit, and validate the active YAML configuration. |
 | `inventory-agent edit memory` | Create or edit persistent user-profile instructions in `AGENTS.md`. |
 | `inventory-agent edit secrets` | Create, edit, and validate the active dotenv file. |
-| `inventory-agent project init [PATH]` | Create a standalone uv project, install Inventory Lab from Git, initialize Git when needed, and commit when identity is configured. |
+| `inventory-agent project init AGENT_TYPE [PATH]` | Idempotently initialize or update a project with the selected agent's Arena MCP configuration and Inventory Lab dependency. |
 | `inventory-agent project status [--json]` | Print a static experiment kanban snapshot. |
 | `inventory-agent doctor [--json]` | Check configuration, paths, secrets, permissions, and subagents. |
 | `inventory-agent status [--json]` | Inspect the running API and show Dashboard and log locations. |

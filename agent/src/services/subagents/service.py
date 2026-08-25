@@ -276,7 +276,7 @@ class SubagentService(AssistantService):
         if self._event_bus is not None:
             JobScheduled(job_event_payload(job)).publish(self._event_bus)
 
-        self._task_manager.schedule(job.run_id, self._runner.run_job(job.run_id, backend, active_thread_id, task))
+        self._task_manager.schedule(job.run_id, self._runner.run_job(job.run_id, backend, active_thread_id, job.prompt))
         _LOGGER.info(
             "Scheduled subagent job %s for %s on thread %s.",
             job.run_id,

@@ -43,14 +43,12 @@ class DiskAccessRules:
 def create_disk_access_rules(
     workspace: str | Path,
     agent_root: str | Path,
-    installed_skills: str | Path,
     sandbox_state: str | Path,
     sandbox_config: SandboxConfig,
 ) -> DiskAccessRules:
     """Create the manager's complete platform-specific disk access rules."""
     workspace_path = Path(workspace).expanduser().resolve()
     agent_root_path = Path(agent_root).expanduser().resolve()
-    installed_skills_path = Path(installed_skills).expanduser().resolve()
     sandbox_state_path = Path(sandbox_state).expanduser().resolve()
     git_config = _user_git_config()
     user_config = _user_config_dir()
@@ -65,10 +63,9 @@ def create_disk_access_rules(
         )
     )
 
-    # Read only the exact uv base Python, harness profile, installed skills, and OS runtime.
+    # Read only the exact uv base Python, harness profile, and OS runtime.
     read_only_candidates = (
         agent_root_path,
-        installed_skills_path,
         *((git_config,) if git_config is not None else ()),
         _workspace_base_python(workspace_path),
         *_platform_runtime_roots(),

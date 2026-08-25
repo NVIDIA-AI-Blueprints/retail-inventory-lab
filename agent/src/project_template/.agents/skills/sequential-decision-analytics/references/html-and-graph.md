@@ -3,6 +3,22 @@
 Use this reference when maintaining the compiled JSONL graph or generated static
 HTML browser for the sequential decision analytics corpus.
 
+## Editing Rules
+
+Use flat relationship properties with Obsidian wikilinks for typed graph edges:
+
+```yaml
+---
+part_of:
+  - "[[index|Sequential Decision Analytics Index]]"
+related_to:
+  - "[[model-elements/state-variable|State Variable]]"
+---
+```
+
+Do not add nested `relationships:` lists. Local Markdown body links compile as
+weaker `body_link` graph edges.
+
 ## Source And Output Paths
 
 The compiler and renderer resolve these resources relative to their own files:
@@ -58,3 +74,18 @@ use the generated index and article pages as the fallback navigation surface.
 Generated HTML pages are useful as a public human-browsing artifact. They are
 not the preferred context source for an LLM agent; for research work, load the
 Markdown corpus and compiled JSONL graph instead.
+
+## User Browsing and Obsidian
+
+When the user wants to browse the knowledgebase or asks for a visual view,
+generate the HTML first, then offer the generated `index.html` and `graph.html`
+paths described above.
+
+When the user asks to use Obsidian, do not create a root `.obsidian` folder to
+redirect the vault. Obsidian does not support remapping a vault root that way.
+Make or reuse a repository-root `knowledgebase` symlink to this skill's resolved
+corpus directory. For the normal project installation, use:
+
+```bash
+ln -s .agents/skills/sequential-decision-analytics/references/sequential-decision-analytics knowledgebase
+```

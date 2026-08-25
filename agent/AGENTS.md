@@ -47,8 +47,9 @@ services, registries, and external subagents:
 
 The assistant is designed to be self-evolving. It may capture reusable lessons
 from completed experiments, failures, tool usage, and user feedback as durable
-skills under `src/skills/`. Treat persistent skills as reusable agent knowledge
-that can be created, refined, and reused across future tasks.
+skills under the repository's `.agents/skills/`. Treat persistent skills as
+reusable agent knowledge that can be created, refined, and reused across future
+tasks.
 
 For the detailed target architecture, read
 `../docs/agent/architecture.md`.
@@ -77,9 +78,8 @@ delegation to AIQ servers behind that durable service boundary.
   status.
 - `src/frontends/`: ACP, TUI, and one-shot entry points.
 - `src/helpers.py`: small general-purpose helpers shared across components.
-- `src/skills/`: durable assistant skills and skill assets.
-- `src/project_template/`: static project scaffold, including developer skills
-  copied into new projects.
+- `src/project_template/`: static project scaffold, including writable project
+  skills copied into new projects.
 - `tests/`: focused assistant unit tests.
 
 Most application logic should live in an agent decision loop or in the

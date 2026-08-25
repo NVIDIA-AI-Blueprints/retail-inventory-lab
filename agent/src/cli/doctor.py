@@ -188,7 +188,6 @@ def _build_doctor_report() -> DoctorReport:
             "subagents": str(config.SUBAGENT_STORE),
         },
         skill_sources=[
-            str(config.BUNDLED_SKILLS),
             str(config.SKILLS),
             str(config.REPO_ROOT / ".agents" / "skills"),
         ],

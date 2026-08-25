@@ -8,30 +8,16 @@ description: Developer guidance for implementing, reviewing, training, and evalu
 Develop policy candidates without duplicating simulator semantics or experiment
 orchestration.
 
-## Project Environment
-
-- Use the existing project environment managed by `uv`; do not create or
-  activate a separate environment for an experiment.
-- Run Python commands through `uv run`.
-- Add shared dependencies to the project-level `pyproject.toml` with `uv add`
-  rather than installing them ad hoc or creating experiment-specific dependency
-  files.
-
 ## Ownership Boundary
 
 - Inventory Lab owns topology, state transitions, demand, lead times, costs,
   rewards, constraints, and KPIs.
 - Policy code owns the mapping from observations to valid actions.
 - The training framework owns collection, losses, optimization, and checkpoints.
-- The manager collaborates with the user on the experiment plan and dispatches
-  the single appropriate initial worker job.
-- The judge evaluates persisted worker results and selects subsequent actions.
-- The experiment and subagent services own records, parentage, status
-  transitions, delegation, reports, and artifact registration.
 - The developer owns policy implementation, technical investigation,
   validation, and artifact production.
-- Do not manage experiment lifecycle state or recreate its workflow in policy
-  code, documentation, or ad hoc status files.
+- Arena owns experiment and worker lifecycle state. Do not recreate that state
+  in policy code, documentation, or ad hoc status files.
 
 ## Workflow
 

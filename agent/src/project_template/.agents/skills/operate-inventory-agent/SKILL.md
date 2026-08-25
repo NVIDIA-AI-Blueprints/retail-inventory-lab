@@ -1,6 +1,6 @@
 ---
 name: operate-inventory-agent
-description: Configure, inspect, troubleshoot, and operate the Inventory Agent harness. Use for questions about ~/.inventory-agent, config.yaml, .env, logs, user-versus-project state, project initialization, AGENTS.md and skill precedence, the inventory-agent CLI, sessions, ACP Client installation or configuration, VS Code setup or port forwarding, dashboard access or health, or scheduling one-shot runs with external cron or systemd utilities.
+description: Configure, inspect, troubleshoot, and operate the Inventory Agent harness. Use for ~/.inventory-agent, configuration, secrets, logs, project initialization, instruction or skill precedence, CLI sessions, editor integration, Dashboard health, and external scheduling. Do not use for experiment planning, delegation, lifecycle, worker status, or judge recovery; use inventory-agent-manager instead.
 ---
 
 # Operate Inventory Agent
@@ -20,9 +20,12 @@ boundaries.
    process environment. The default root is `~/.inventory-agent`.
 4. Read `references/configuration-and-scope.md` before changing configuration,
    persistent guidance, skills, secrets, or state paths.
-5. Read `references/cli-and-operations.md` before initializing a project,
-   configuring VS Code, running the CLI, inspecting logs or health, managing
-   sessions, or creating an external schedule.
+5. Read only the reference needed for the requested operation:
+   - `references/cli-and-projects.md` for commands, sessions, project setup,
+     VS Code, or another ACP client;
+   - `references/aiq-backend.md` for local researcher setup or lifecycle;
+   - `references/dashboard-and-logs.md` for health, Dashboard access, or logs;
+   - `references/external-scheduling.md` for cron or systemd automation.
 6. Use `inventory-agent --help` and subcommand help as the live source
    of truth when installed behavior differs from this skill.
 
@@ -34,8 +37,8 @@ boundaries.
 - Never edit `checkpoints.db`, `experiments/cache.db`, or
   `subagents/cache.db` directly. Use session commands and the experiment or
   subagent tools that own those records.
-- Never modify skills inside the installed package or `agent/src/skills` during
-  runtime. Package upgrades can replace them.
+- Never modify installed Inventory Agent package files during runtime. Package
+  upgrades can replace them.
 - Put project-specific instructions in the repository `AGENTS.md` and reusable
   project workflows in `.agents/skills/`.
 - Put genuinely cross-project instructions in `$AGENT_ROOT/AGENTS.md` and
@@ -43,10 +46,3 @@ boundaries.
 - Treat logs and chat history as potentially sensitive even though application
   logging intentionally excludes prompts, responses, secrets, and payload
   bodies.
-
-## Scheduling Boundary
-
-Inventory Agent has no built-in cron or scheduler. For unattended work,
-configure an external scheduler such as `crontab`, a systemd timer, Kubernetes
-CronJob, or an equivalent platform service to run
-`inventory-agent exec`. Do not invent an internal scheduling command.

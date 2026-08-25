@@ -86,94 +86,44 @@ def test_build_agent_graph_wires_deep_agent(monkeypatch: pytest.MonkeyPatch) -> 
     assert captured["name"] == "inventory_agent"
     assert captured["system_prompt"].startswith("# Inventory Agent Manager")
     normalized_system_prompt = " ".join(str(captured["system_prompt"]).split())
-    assert "primary purpose is to help the user design and run experiments" in normalized_system_prompt
-    assert "inside the Inventory Lab inventory simulator" in normalized_system_prompt
-    assert "https://github.com/NVIDIA-AI-Blueprints/retail-inventory-lab" in captured["system_prompt"]
-    for resource_path in (
-        "inventory-lab/configs",
-        "docs/lab",
-        "inventory-lab/examples",
-    ):
-        assert (
-            f"https://github.com/NVIDIA-AI-Blueprints/retail-inventory-lab/tree/main/{resource_path}"
-            in captured["system_prompt"]
-        )
-    assert "torch-native, Gymnasium-compatible simulator" in normalized_system_prompt
-    assert "train learned models, use NVIDIA cuOpt" in normalized_system_prompt
-    assert "build heuristic controllers" in normalized_system_prompt
-    assert "produces a requested shipment quantity for every eligible edge/SKU action" in normalized_system_prompt
-    assert "Prefer PyTorch, TorchRL, and Gymnasium" in normalized_system_prompt
-    assert "Warren B. Powell's Sequential Decision Analytics framework" in normalized_system_prompt
-    assert "policy function approximations (PFA)" in normalized_system_prompt
-    assert "cost function approximations (CFA)" in normalized_system_prompt
-    assert "value function approximations (VFA)" in normalized_system_prompt
-    assert "direct lookahead policies (LA)" in normalized_system_prompt
-    assert "reinforcement learning is one possible method, not the default" in normalized_system_prompt
-    assert "Python environment managed by `uv`" in normalized_system_prompt
-    assert "`inventory-lab` preinstalled" in normalized_system_prompt
-    assert "do not create or activate another environment" in normalized_system_prompt
-    assert "## Sandboxed Environment" in captured["system_prompt"]
-    assert "platform sandbox with network access" in normalized_system_prompt
-    assert "current project workspace, including its `.venv`, is read/write" in normalized_system_prompt
-    assert "user's `~/.config` is read/write" in normalized_system_prompt
+    assert "Help the user design and run policy experiments in Inventory Lab" in normalized_system_prompt
+    assert "Follow the repository's `AGENTS.md`" in normalized_system_prompt
+    assert "already a `uv` environment with `inventory-lab` installed" in normalized_system_prompt
+    assert "## Sandbox" in captured["system_prompt"]
+    assert "network-enabled platform sandbox" in normalized_system_prompt
+    assert "project and its `.venv` are read/write" in normalized_system_prompt
+    assert "`~/.config` is read/write" in normalized_system_prompt
     assert "`~/.gitconfig`" in captured["system_prompt"]
-    assert "private `HOME`, temporary files, uv cache, and large tool results" in normalized_system_prompt
     assert "Other host paths and sibling projects are inaccessible" in normalized_system_prompt
-    assert "identical absolute paths inside and outside the sandbox" in normalized_system_prompt
     assert "cd <PROJECT_DIR>; inventory-agent sandbox" in captured["system_prompt"]
-    assert "especially to authenticate the agent to a service" in normalized_system_prompt
-    assert "never ask them to send secret values through chat" in normalized_system_prompt
+    assert "Never ask the user to send secret values through chat" in normalized_system_prompt
     for responsibility in ("Plan", "Start", "Observe", "Recover"):
         assert f"**{responsibility}:**" in captured["system_prompt"]
-    assert "The workflow and ownership rules below are authoritative" in normalized_system_prompt
-    assert "Dispatch exactly one initial job" in normalized_system_prompt
-    assert "Return control to the user immediately without waiting or polling" in normalized_system_prompt
-    assert "After each worker job completes, the judge evaluates its persisted result" in normalized_system_prompt
-    assert "Owning services apply that action" in normalized_system_prompt
-    assert "dispatching research or development, completing the experiment, or blocking work" in (
+    assert "judge and owning services advance the pipeline" in normalized_system_prompt
+    assert "Return control immediately and never poll" in normalized_system_prompt
+    assert "repository, filesystem, shell, and diagnostic capabilities for direct user requests" in (
         normalized_system_prompt
     )
-    assert "repeat this cycle without manager involvement" in normalized_system_prompt
-    assert "Resume blocked work only after its cause is resolved" in normalized_system_prompt
-    assert "```mermaid" in captured["system_prompt"]
-    assert "judge -- Select next action --> pipeline" in captured["system_prompt"]
-    assert "pipeline -- More research --> researcher" in captured["system_prompt"]
-    assert "pipeline -- More development --> developer" in captured["system_prompt"]
-    assert "pipeline -- Intervention needed --> blocked" in captured["system_prompt"]
-    assert "full repository, filesystem, shell, and diagnostic capabilities" in normalized_system_prompt
-    assert "when the user asks for direct assistance" in normalized_system_prompt
     assert "silently take over work owned by an experiment worker or the judge" in normalized_system_prompt
-    assert "failed or non-substantive output" in normalized_system_prompt
-    assert "Never call a configured research assistant directly" in normalized_system_prompt
-    assert "bypass the experiment service" in normalized_system_prompt
-    assert "Treat every research assistant as isolated" in normalized_system_prompt
-    assert "AI-Q" not in captured["system_prompt"]
-    assert "AIQ" not in captured["system_prompt"]
-    assert "every research prompt must be self-contained" in normalized_system_prompt
-    assert "never refer to file paths" in normalized_system_prompt
+    assert "Research assistants are isolated from the project" in normalized_system_prompt
+    assert "prompts must be self-contained" in normalized_system_prompt
     assert "Research depth: <shallow or deep>" in normalized_system_prompt
     assert "Research these topics:" in normalized_system_prompt
     assert "Write a report covering:" in normalized_system_prompt
     assert "Include these sections:" in normalized_system_prompt
-    assert "Do not add a preamble" in normalized_system_prompt
-    assert "access or tool instructions" in normalized_system_prompt
-    assert "Never edit experiment or subagent SQLite state directly" in captured["system_prompt"]
-    assert "## Workspace Structure" in captured["system_prompt"]
-    assert "`configs/`: project-owned experiment and policy configuration" in normalized_system_prompt
-    assert "`src/`: experiment implementations" in normalized_system_prompt
-    assert "`reports/`: shared research reports" in normalized_system_prompt
-    assert "`plans/`: experiment plans" in normalized_system_prompt
-    assert "`runs/`: generated experiment results" in normalized_system_prompt
-    assert "`AGENTS.md`: durable project instructions" in normalized_system_prompt
-    assert "`.agents/skills/`: reusable project-specific skills" in normalized_system_prompt
+    assert "Do not add a preamble, methodology, caveats, assumptions, or tool instructions" in normalized_system_prompt
+    assert "Research assistants use internet tools only and must use them" in normalized_system_prompt
+    assert "`~/.inventory-agent/.env`" in captured["system_prompt"]
+    assert "Never edit experiment or subagent SQLite state directly" in normalized_system_prompt
+    assert "Maintained Inventory Lab resources" not in captured["system_prompt"]
+    assert "Warren B. Powell" not in captured["system_prompt"]
+    assert "```mermaid" not in captured["system_prompt"]
+    assert "## Workspace Structure" not in captured["system_prompt"]
     assert "## Judge Inbox Recovery" in captured["system_prompt"]
     assert "list_blocked_judge_items" in captured["system_prompt"]
     assert "resume_judge_item" in captured["system_prompt"]
     assert captured_backend["root_dir"] == manager.REPO_ROOT
-    assert captured["skills"] == [
-        str(manager.BUNDLED_SKILLS),
-        str(manager.SKILLS),
-    ]
+    assert captured["skills"] == [str(manager.SKILLS)]
     assert captured["system_prompt"] == manager.build_manager_system_prompt(runtime_config.subagents)
 
 
@@ -204,7 +154,7 @@ def test_build_agent_graph_uses_configured_repo_without_adding_requested_cwd_to_
     assert manager.build_agent_graph(checkpointer, cwd=requested_cwd) is graph
     assert captured_backend["root_dir"] == repo_root
     assert captured["system_prompt"] == manager.build_manager_system_prompt(manager.config.get_config().subagents)
-    assert captured["skills"] == [str(manager.BUNDLED_SKILLS), str(manager.SKILLS)]
+    assert captured["skills"] == [str(manager.SKILLS)]
 
 
 def test_build_agent_graph_includes_existing_workspace_skills(
@@ -223,7 +173,7 @@ def test_build_agent_graph_includes_existing_workspace_skills(
 
     manager.build_agent_graph(object(), cwd=tmp_path)
 
-    assert captured["skills"] == [str(manager.BUNDLED_SKILLS), str(manager.SKILLS), str(workspace_skills)]
+    assert captured["skills"] == [str(manager.SKILLS), str(workspace_skills)]
 
 
 def test_build_agent_graph_uses_existing_memory_files(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:

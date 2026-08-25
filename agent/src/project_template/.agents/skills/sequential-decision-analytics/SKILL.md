@@ -1,6 +1,6 @@
 ---
 name: sequential-decision-analytics
-description: Use when researching academic concepts for Inventory Lab, especially sequential decision analytics, supply chain replenishment, inventory control, uncertainty, policy classes, reinforcement learning, approximate dynamic programming, stochastic search, and related modeling frameworks in the bundled Markdown decision-policy graph.
+description: Research and navigate academic concepts in the bundled sequential-decision Markdown graph. Use for model formulation, uncertainty, inventory-control concepts, policy classes, reinforcement learning, approximate dynamic programming, stochastic search, and related method discovery. Do not use for implementing, training, validating, or evaluating policy candidates; use inventory-policy-development instead.
 ---
 
 # Sequential Decision Analytics
@@ -99,53 +99,10 @@ For corpus answers:
 4. Convert promising concepts into policy hypotheses, implementation sketches,
    expected failure modes, and small simulation tests.
 
-## Editing Rules
+## Knowledgebase Maintenance
 
-Use flat relationship properties with Obsidian wikilinks for typed graph edges:
-
-```yaml
----
-part_of:
-  - "[[index|Sequential Decision Analytics Index]]"
-related_to:
-  - "[[model-elements/state-variable|State Variable]]"
----
-```
-
-Do not add nested `relationships:` lists. Local Markdown body links compile as
-weaker `body_link` graph edges.
-
-After Markdown relationship or body-link changes, refresh the graph:
-
-```bash
-python3 /resolved/path/to/sequential-decision-analytics/scripts/compile_decision_graph.py
-```
-
-When asked to maintain, regenerate, publish, or debug generated HTML, read
-`references/html-and-graph.md`; then render HTML after compiling:
-
-```bash
-python3 /resolved/path/to/sequential-decision-analytics/scripts/render_decision_graph_html.py
-```
-
-## User Browsing
-
-When a user asks what data is inside this skill, wants to browse the
-knowledgebase, or asks for a visual view, generate the HTML first, then offer:
-
-- `references/sequential-decision-analytics-html/index.html` for article
-  browsing.
-- `references/sequential-decision-analytics-html/graph.html` for the
-  interactive graph view.
-
-When a user asks to use Obsidian, do not create a root `.obsidian` folder to
-redirect the vault. Obsidian does not support remapping a vault root that way.
-Make or reuse a repo-root `knowledgebase` symlink to this skill's resolved
-corpus directory instead. For the normal project skill import, use:
-
-```bash
-ln -s .agents/skills/sequential-decision-analytics/references/sequential-decision-analytics knowledgebase
-```
+Read `references/html-and-graph.md` only when asked to edit the corpus, refresh
+the graph or HTML, expose a human-browsable view, or configure Obsidian access.
 
 This corpus is a starting knowledgebase, not a substitute for current literature
 search. If the user asks for novel or latest methods, combine this skill with
