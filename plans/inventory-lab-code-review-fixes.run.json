@@ -47,7 +47,7 @@
   },
   "phases": [
     {
-      "checkpoint_commit": null,
+      "checkpoint_commit": "4e5f3f27e8320843195f15038e44b3f7738481c1",
       "heading": "Phase 0 - Align the dynamic policy contract",
       "implementation": {
         "completion": "COMPLETE",
