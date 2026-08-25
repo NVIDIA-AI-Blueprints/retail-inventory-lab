@@ -197,7 +197,7 @@
       ]
     },
     {
-      "checkpoint_commit": null,
+      "checkpoint_commit": "0548295888ae00940c926b4b1bc0dab100eb2bf2",
       "heading": "Phase 2 - Add managed local policy evaluation",
       "implementation": {
         "completion": "COMPLETE",
