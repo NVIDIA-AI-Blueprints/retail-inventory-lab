@@ -7,7 +7,7 @@ from pathlib import Path
 import pytest
 import yaml
 
-from inventory_lab.config import ScenarioReference, load_scenario
+from inventory_lab.config import ScenarioReference, load_scenario, load_scenario_components
 from inventory_lab.config.scenario import ScenarioCatalog
 
 PACKAGE_ROOT = Path(__file__).resolve().parents[2] / "src" / "scenarios"
@@ -20,6 +20,28 @@ def test_cutover_catalog_contains_exactly_baseline_and_ts1() -> None:
     assert set(catalog.scenarios) == {"baseline", "ts1"}
     assert load_scenario("baseline").digest == load_scenario("baseline").digest
     assert load_scenario("ts1").digest == load_scenario("ts1").digest
+
+
+@pytest.mark.parametrize(
+    ("scenario_id", "compiled_graph_id"),
+    [("baseline", "06aa1e76c9bec6aa"), ("ts1", "ts1_compiled_00000001")],
+)
+def test_public_loader_compiles_packaged_graph_csvs(
+    scenario_id: str, compiled_graph_id: str
+) -> None:
+    loaded = load_scenario(scenario_id)
+    graph_dir = loaded.bundle_root / loaded.config.compiled_graph
+    assert {path.name for path in graph_dir.iterdir()} == {
+        "compiled_graphs.csv",
+        "compiled_nodes.csv",
+        "compiled_edges.csv",
+        "compiled_edge_skus.csv",
+        "compiled_capacity_constraints.csv",
+        "compiled_capacity_constraint_members.csv",
+    }
+    assert load_scenario_components(scenario_id, device="cpu").graph.compiled_graph_id == (
+        compiled_graph_id
+    )
 
 
 def test_catalog_rejects_duplicate_bundle_paths() -> None:

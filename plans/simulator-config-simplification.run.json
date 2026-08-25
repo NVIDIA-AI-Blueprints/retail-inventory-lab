@@ -506,12 +506,59 @@
     {
       "checkpoint_commit": null,
       "heading": "Phase 9 - Remove speculative network configuration",
-      "implementation": null,
-      "phase_base": null,
-      "review_cycles": [],
-      "status": "pending",
-      "validation": [],
-      "write_surface_exceptions": []
+      "implementation": {
+        "completion": "COMPLETE",
+        "result": "Deleted the speculative network configuration module and exports, removed stale YAML-topology promises, proved baseline and TS1 package through scenario bundles and the exact six compiled CSVs, and reconciled architecture documentation around one topology source of truth."
+      },
+      "phase_base": "fd4ecf61bfd3bfb8543223dabf0cde779e41049e",
+      "review_cycles": [
+        {
+          "cycle": 1,
+          "repair": "REPAIRED R001 by replacing one stale YAML topology-ordering promise in the simulator testing guide and extending the existing focused obsolete-reference regression.",
+          "verdict": "FINDINGS"
+        },
+        {
+          "cycle": 2,
+          "repair": null,
+          "verdict": "CLEAR"
+        }
+      ],
+      "status": "complete",
+      "validation": [
+        {
+          "command": "uv run --directory inventory-lab python -m pytest tests/unit/test_config.py tests/unit/test_scenario_catalog.py tests/unit/test_graph_compiler.py -q -p no:cacheprovider",
+          "exit_code": 0,
+          "result": "148 passed after repair cycle 1."
+        },
+        {
+          "command": "uv run --package inventory-lab-assistant python -m pytest agent -q -k \"inventory_lab_dependency or reference_run_specs\" -p no:cacheprovider",
+          "exit_code": 0,
+          "result": "3 passed, 303 deselected after repair cycle 1."
+        },
+        {
+          "command": "uv run --directory inventory-lab python -c \"from inventory_lab.config import load_scenario; print(load_scenario('baseline').reference.id)\"",
+          "exit_code": 0,
+          "result": "Printed baseline."
+        },
+        {
+          "command": "uv run --directory inventory-lab python -m ruff check src tests examples scripts",
+          "exit_code": 0,
+          "result": "All checks passed after repair cycle 1."
+        },
+        {
+          "command": "uv run --directory inventory-lab python scripts/run_mypy.py",
+          "exit_code": 0,
+          "result": "No issues in 57 source files and 1 additional source file after repair cycle 1."
+        },
+        {
+          "command": "git diff --check",
+          "exit_code": 0,
+          "result": "No whitespace errors after repair cycle 1."
+        }
+      ],
+      "write_surface_exceptions": [
+        "inventory-lab/tests/README.md — corrected one stale YAML topology-ordering promise in the owning simulator testing guide"
+      ]
     }
   ],
   "plan": "plans/simulator-config-simplification.md",

@@ -7,6 +7,11 @@ runtime scale, policy selection, training or evaluation protocols, tracking,
 and output routing. There is no legacy composite run document, loader, alias,
 converter, or migration tool.
 
+Scenario bundles are the sole simulator-configuration source, and the exact six
+compiled-graph CSV tables declared by a bundle are the sole topology source.
+There is no separate network model, YAML topology workflow, compatibility
+alias, or fallback loader.
+
 The executable schemas live in `inventory-lab/src/config/`. Standalone example
 inputs live under `inventory-lab/examples/configs/`; they are caller-owned
 policy, evaluation, training, and tracking documents, not simulator defaults or

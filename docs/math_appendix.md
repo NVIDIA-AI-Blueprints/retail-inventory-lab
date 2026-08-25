@@ -13,6 +13,10 @@ each definition maps back to one of the five MDP elements.
 Define the supply-chain network as a directed graph $\mathcal{G} = (\mathcal{N}, \mathcal{E})$
 over a set of SKUs $\mathcal{K}$.
 
+The executable graph is defined only by the exact six compiled-graph CSV tables
+inside a validated scenario bundle. No separate network configuration or YAML
+topology schema participates in simulator construction.
+
 **Nodes.** $\mathcal{N}$ is partitioned by role:
 
 $$

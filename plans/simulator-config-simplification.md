@@ -3,7 +3,7 @@
 ## Execution State
 
 **Current Phase:** Phase 9 - Remove speculative network configuration
-**Status:** pending
+**Status:** complete
 **Next Phase:** none
 **Final Review:** pending
 **Approval Gate:** Explicit invocation of $implement-plan with this plan path
@@ -840,7 +840,7 @@ git diff --check
 
 **Goal:** Public topology truth is only scenario bundles and compiled graphs.
 
-**Status:** pending
+**Status:** complete
 
 **Depends on:** Phase 0 - Enforce the minimal compiled-graph contract
 
@@ -857,7 +857,6 @@ git diff --check
 
 **Required reads:**
 
-- `inventory-lab/src/config/network.py`
 - `inventory-lab/src/config/__init__.py`
 - `inventory-lab/src/config/scenario.py`
 - `inventory-lab/src/graph/compiler.py`
@@ -898,11 +897,11 @@ git diff --check
 
 **Acceptance checks:**
 
-- [ ] Old module and public imports fail.
-- [ ] No supported source/docs promise the removed types or YAML workflow.
-- [ ] Baseline and TS1 load only through bundles and exact CSV contract.
-- [ ] Public import, package-resource, example, and assistant checks pass.
-- [ ] Final docs state one topology/config source of truth.
+- [x] Old module and public imports fail.
+- [x] No supported source/docs promise the removed types or YAML workflow.
+- [x] Baseline and TS1 load only through bundles and exact CSV contract.
+- [x] Public import, package-resource, example, and assistant checks pass.
+- [x] Final docs state one topology/config source of truth.
 
 **Review focus:**
 
