@@ -67,7 +67,7 @@
   },
   "phases": [
     {
-      "checkpoint_commit": null,
+      "checkpoint_commit": "06c44d5438ce3c8be65ecb14c6844efc3e190721",
       "heading": "Phase 0 - Enforce the minimal compiled-graph contract",
       "implementation": {
         "completion": "COMPLETE",
