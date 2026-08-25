@@ -4,9 +4,8 @@ Defines deterministic or stochastic pipeline delays on edges.
 Maps to the exogenous information (W) element of the MDP — specifically,
 the delay between when a shipment is dispatched and when it arrives.
 
-The lead-time YAML is the authoritative source for all lead-time parameters
-at simulation runtime. Compiled graph CSVs carry lead_time_days as reference
-metadata only.
+Scenario lead-time configuration is the sole source of lead-time parameters
+at simulation runtime; compiled graph CSVs do not carry lead times.
 """
 
 from __future__ import annotations

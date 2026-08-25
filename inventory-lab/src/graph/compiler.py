@@ -668,8 +668,8 @@ def _build_capacity_pools(
     per-bucket daily capacities and bucket day boundaries so that the
     rationing module can enforce time-varying capacity constraints.
 
-    Capacity constraint members with ``member_type=NODE`` are ignored
-    (only ``LANE`` members are processed).
+    Capacity membership supports only ``member_type=LANE``; all other member
+    types are rejected during preallocation validation before pool construction.
     """
     if not constraints_rows:
         # No capacity constraints: all edges unconstrained

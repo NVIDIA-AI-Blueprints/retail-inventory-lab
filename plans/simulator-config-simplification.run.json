@@ -64,6 +64,11 @@
         "cycle": 1,
         "repair": "REPAIRED R001 by deleting one redundant pre-cutover CostModule overflow test and R002 by adding the required time_scale_steps to one shared assistant claim-test RunSpec fixture.",
         "verdict": "FINDINGS"
+      },
+      {
+        "cycle": 2,
+        "repair": "REPAIRED R001 by correcting two stale Phase 0 implementation descriptions for lead-time ownership and fail-closed LANE-only capacity membership.",
+        "verdict": "FINDINGS"
       }
     ],
     "status": "in_progress",
