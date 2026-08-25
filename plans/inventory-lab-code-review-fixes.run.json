@@ -169,11 +169,41 @@
     {
       "checkpoint_commit": null,
       "heading": "Phase 3 - Remove per-period rollout terminal synchronization",
-      "implementation": null,
-      "phase_base": null,
-      "review_cycles": [],
-      "status": "pending",
-      "validation": [],
+      "implementation": {
+        "completion": "COMPLETE",
+        "result": "Reworked standalone rollout into synchronized fixed-horizon cycles without per-period terminal-index extraction, preserved replay, warmup, trajectory, and partial-final-cycle semantics, and added exact transition-count plus deferred CUDA-profiler regression coverage."
+      },
+      "phase_base": "744284ff2834f4e2590d79cbb99327e8ccc902d2",
+      "review_cycles": [
+        {
+          "cycle": 1,
+          "repair": null,
+          "verdict": "CLEAR"
+        }
+      ],
+      "status": "complete",
+      "validation": [
+        {
+          "command": "uv run --directory inventory-lab python -m pytest tests/unit/test_rollout_randomness.py tests/unit/test_warmup_metrics.py tests/performance/test_rollout.py tests/performance/test_ts1_structure.py -m \"not gpu and not slow\" -q -p no:cacheprovider",
+          "exit_code": 0,
+          "result": "70 passed, 7 deselected in 1.84s."
+        },
+        {
+          "command": "uv run --directory inventory-lab python -m ruff check src/sim/rollout.py tests/unit/test_rollout_randomness.py tests/unit/test_warmup_metrics.py tests/performance/test_rollout.py tests/performance/test_ts1_structure.py",
+          "exit_code": 0,
+          "result": "All checks passed."
+        },
+        {
+          "command": "uv run --directory inventory-lab python scripts/run_mypy.py",
+          "exit_code": 0,
+          "result": "No issues in 57 source files and 1 additional source file."
+        },
+        {
+          "command": "git diff --check",
+          "exit_code": 0,
+          "result": "No whitespace errors."
+        }
+      ],
       "write_surface_exceptions": []
     }
   ],

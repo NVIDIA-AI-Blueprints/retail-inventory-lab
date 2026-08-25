@@ -305,7 +305,9 @@ operator is decomposed into (T4a)–(T4c) so that lost sales are tracked as a na
 
 **Step 9. Compute costs.** See A.6.
 
-**Step 10. Advance time.** Set $t \leftarrow t + 1$. The episode terminates when $t > T$.
+**Step 10. Advance time.** Set $t \leftarrow t + 1$. A horizon-$T$ episode
+executes exactly $T$ transitions and terminates when the post-transition time
+reaches $t \geq T$.
 
 ---
 

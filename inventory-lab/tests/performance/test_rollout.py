@@ -58,7 +58,7 @@ def _assert_profile_range_has_no_sync_or_d2h(
     events: Iterable[FunctionEvent],
     range_name: str,
 ) -> None:
-    """Reject CUDA synchronization and device-to-host copies in one range."""
+    """Reject synchronization, D2H copies, and dynamic indices in one range."""
     all_events = list(events)
     selected_indices: set[int] = set()
     selected_ids: set[int] = set()
@@ -95,6 +95,7 @@ def _assert_profile_range_has_no_sync_or_d2h(
         "cudamemcpydtoh",
         "memcpy dtoh",
         "memcpy d2h",
+        "aten::nonzero",
     )
     offenders = [
         all_events[index].name
@@ -142,6 +143,14 @@ def test_profile_range_attributes_linked_d2h_device_event() -> None:
     with pytest.raises(AssertionError, match="Memcpy DtoH"):
         _assert_profile_range_has_no_sync_or_d2h(
             [profile_range, runtime_copy, device_copy],
+            range_name,
+        )
+
+    dynamic_index = _function_event(4, "aten::nonzero")
+    dynamic_index.set_cpu_parent(profile_range)
+    with pytest.raises(AssertionError, match="aten::nonzero"):
+        _assert_profile_range_has_no_sync_or_d2h(
+            [profile_range, dynamic_index],
             range_name,
         )
 
@@ -236,6 +245,45 @@ class TestSmoke:
         assert result.num_episodes == 12
         assert len(result.episode_kpis) == 12
         assert len(result.episode_seeds) == 12
+
+    @pytest.mark.parametrize("horizon", [1, 4])
+    def test_fixed_horizon_executes_exact_transition_count(
+        self,
+        graph,
+        cost_module,
+        demand_sampler,
+        lead_time_module,
+        horizon,
+    ):
+        """Terminal KPI collection follows exactly T policy/transition calls."""
+        policy_calls = 0
+
+        def counting_policy(state: SimState) -> torch.Tensor:
+            nonlocal policy_calls
+            policy_calls += 1
+            return torch.zeros(
+                state.inventory.shape[0],
+                graph.num_actions,
+                device=state.inventory.device,
+            )
+
+        result = run_rollout(
+            num_envs=3,
+            episode_horizon=horizon,
+            device=str(_dev(graph)),
+            graph=graph,
+            policy=counting_policy,
+            cost_module=cost_module,
+            demand_sampler=demand_sampler,
+            lead_time_module=lead_time_module,
+            num_episodes=3,
+            seeds=[11, 12, 13],
+        )
+
+        assert policy_calls == horizon
+        assert [
+            kpis["measured_step_count"].item() for kpis in result.episode_kpis
+        ] == [horizon, horizon, horizon]
 
 
 # ---------------------------------------------------------------------------
@@ -770,6 +818,65 @@ def test_warmed_configured_resolver_default_path_has_no_cuda_sync_or_d2h(
             lead_time_module,
             cost_module,
         )
+    _assert_profile_range_has_no_sync_or_d2h(profiler.events(), range_name)
+
+
+@pytest.mark.gpu
+@pytest.mark.performance
+def test_warmed_synchronized_rollout_cycle_has_no_cuda_sync_d2h_or_nonzero(
+    gpu_device,
+) -> None:
+    """Profile one product cycle before boundary result materialization."""
+    graph = compile_graph(BASELINE_CSV_DIR, device=gpu_device)
+    lead_time_module = LeadTimeModule(
+        ActualLeadTimeConfig.model_validate(
+            yaml.safe_load((CONFIGS_DIR / "lead_times" / "fixed.yaml").read_text())
+        ),
+        graph,
+        gpu_device,
+    )
+    demand_sampler = DemandSampler(
+        ActualDemandConfig.model_validate(
+            yaml.safe_load((CONFIGS_DIR / "demand" / "normal_iid.yaml").read_text())
+        ),
+        graph,
+        gpu_device,
+    )
+    cost_module = CostModule(
+        ObjectiveConfig.model_validate(
+            yaml.safe_load((CONFIGS_DIR / "costs" / "baseline_costs.yaml").read_text())
+        ),
+        graph,
+        gpu_device,
+    )
+    policy = DynamicSSPolicy(graph)
+    kwargs = {
+        "num_envs": 32,
+        "episode_horizon": 8,
+        "device": gpu_device,
+        "graph": graph,
+        "policy": policy,
+        "cost_module": cost_module,
+        "demand_sampler": demand_sampler,
+        "lead_time_module": lead_time_module,
+        "num_episodes": 32,
+        "seeds": list(range(32)),
+    }
+
+    # Establish kernels and allocator state before profiling the product range.
+    run_rollout(**kwargs)
+    torch.cuda.synchronize()
+
+    range_name = "inventory_lab.rollout.synchronized_cycle"
+    with torch.profiler.profile(
+        activities=[
+            torch.profiler.ProfilerActivity.CPU,
+            torch.profiler.ProfilerActivity.CUDA,
+        ]
+    ) as profiler:
+        result = run_rollout(**kwargs)
+
+    assert result.num_episodes == 32
     _assert_profile_range_has_no_sync_or_d2h(profiler.events(), range_name)
 
 

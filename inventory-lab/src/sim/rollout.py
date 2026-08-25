@@ -1,8 +1,8 @@
 """Rollout runner: orchestrates full episodes on GPU.
 
-Executes reset → step loop → KPI collection for batched parallel environments.
-Supports masked auto-reset (when an env finishes, collect its KPIs and reset it)
-to collect an arbitrary number of episodes from a fixed batch of environments.
+Executes synchronized reset → fixed-horizon cycle → KPI collection for
+batched parallel environments. Direct calls can collect multiple cycles from a
+fixed batch allocation.
 
 All hot-path operations stay on-device. No .cpu() calls during the step loop.
 """
@@ -195,6 +195,8 @@ def run_rollout(
 
     if B < 1:
         raise ValueError(f"num_envs must be positive, got {B}")
+    if T < 1:
+        raise ValueError(f"episode_horizon must be positive, got {T}")
     if num_episodes < 1:
         raise ValueError(f"num_episodes must be positive, got {num_episodes}")
 
@@ -312,15 +314,16 @@ def run_rollout(
     collected_batch_rows: list[Tensor] = []
     collected_batch_cycles: list[Tensor] = []
 
-    # Track per-env step index for trajectory recording
-    env_step = torch.zeros(B, dtype=torch.long, device=dev)
-    env_cycle = torch.zeros(B, dtype=torch.long, device=dev)
     batch_idx = torch.arange(B, device=dev)  # constant index vector
+    cycle_reset_mask = torch.ones(B, dtype=torch.bool, device=dev)
 
     # Pre-allocated buffer for inbound action aggregation (trajectory recording)
     inbound_buffer: Tensor | None = None
     if store_trajectories:
         inbound_buffer = torch.zeros(B, N, K, dtype=torch.float32, device=dev)
+        inbound_edge_dst = graph.edge_dst.view(1, E_edges, 1).expand(B, E_edges, K)
+    else:
+        inbound_edge_dst = None
 
     # Pre-allocate seeds on GPU to avoid per-reset CPU→GPU transfers
     all_seeds_t = torch.tensor(episode_seeds, dtype=torch.long, device=dev)
@@ -330,200 +333,161 @@ def run_rollout(
     # ---------------------------------------------------------------
     wall_start = time.perf_counter()
 
+    cycle = 0
     while episodes_collected < num_episodes:
-        # --- Forecast and policy action ---
-        resolve_policy_inputs(
-            state,
-            graph,
-            demand_sampler,
-            lead_time_module,
-            cost_module,
-            policy_input_provider,
-        )
-        actions = policy(state)  # (B, F)
-
-        # --- Record trajectory (pre-step: actions only) ---
-        # Unconditional masked indexing: avoids .any() host-device sync.
-        # When valid is all-False, vi/vt are empty and assignments are no-ops.
-        if store_trajectories:
-            valid = env_step < T
-            vi = batch_idx[valid]
-            vt = env_step[valid]
-            traj_actions[vi, vt] = actions[valid]  # type: ignore[index]
-
-        # --- Batched sampling for lead-times and demand ---
-        # Reuse step_buffers' noise scratch tensors to avoid per-step allocator
-        # churn for the (B, E, K) and (B, N_ret, K) standard-normal draws.
-        # In fixed-lead-time mode the sampler ignores `out` and returns the
-        # cached (E, K) tensor.
-        lt_out = step_buffers.lead_time_noise if lead_time_module._config.mode != "fixed" else None
-        lt_batch = lead_time_module.sample(
-            B,
-            generator=actual_lead_time_gen,
-            out=lt_out,
-        )
-        demand_batch = demand_sampler.sample(
-            B,
-            generator=demand_gen,
-            out=step_buffers.demand_noise,
-        )
-
-        # --- Transition step ---
-        step_result = step(
-            state=state,
-            actions=actions,
-            graph=graph,
-            demand_sampler=demand_sampler,
-            lead_time_module=lead_time_module,
-            episode_length=T,
-            cost_module=cost_module,
-            demand_override=demand_batch,
-            lead_time_override=lt_batch,
-            compute_detailed_costs=store_trajectories,
-            buffers=step_buffers,
-            action_metric_mask=resolved_action_metric_mask,
-        )
-
-        # Unpack: when detailed costs are requested, step returns a tuple.
-        detailed_costs: Tensor | None
-        _reward: Tensor
-        if store_trajectories and isinstance(step_result, tuple):
-            _reward, detailed_costs = step_result
-        else:
-            assert isinstance(step_result, Tensor)
-            _reward = step_result
-            detailed_costs = None
-
-        # --- Record post-step trajectory data (all same-period quantities) ---
-        # Unconditional masked indexing: avoids .any() host-device sync.
-        if store_trajectories:
-            valid = env_step < T
-            vi = batch_idx[valid]
-            vt = env_step[valid]
-            traj_inv[vi, vt] = state.inventory[valid]  # type: ignore[index]
-            traj_inv_aa[vi, vt] = state.inventory_after_arrivals[valid]  # type: ignore[index]
-            traj_demand[vi, vt] = state.demand[valid]  # type: ignore[index]
-            traj_lost[vi, vt] = state.lost_sales[valid]  # type: ignore[index]
-            traj_costs[vi, vt] = state.costs[valid]  # type: ignore[index]
-
-            # Sampled lead times: (B, E, K) stochastic or (E, K) fixed
-            if lt_batch.dim() == 2:
-                # Fixed mode: broadcast (E, K) to all valid envs
-                traj_lead_times[vi, vt] = lt_batch.float().unsqueeze(0).expand(vi.shape[0], -1, -1)  # type: ignore[index]
-            else:
-                traj_lead_times[vi, vt] = lt_batch[valid].float()  # type: ignore[index]
-
-            # Per-node x SKU cost breakdown (already computed by step)
-            if detailed_costs is not None:
-                traj_costs_nk[vi, vt] = detailed_costs[valid]  # type: ignore[index]
-
-            # Inbound realized shipments per (node, SKU)
-            a_bar_valid = state.realized_shipments[valid]  # (V, E, K)
-            V = a_bar_valid.shape[0]
-            if V > 0:
-                edge_dst_exp = graph.edge_dst.view(1, E_edges, 1).expand(V, E_edges, K)
-                inbound = inbound_buffer[:V]  # type: ignore[index]
-                inbound.zero_()
-                inbound.scatter_add_(1, edge_dst_exp, a_bar_valid)
-                traj_actions_nk[vi, vt] = inbound  # type: ignore[index]
-
-        env_step += 1
-
-        # The transition that reaches ``warmup_steps`` evolves physical state
-        # normally, then its metrics are discarded exactly once. Measurement
-        # begins with the following transition.
-        if warmup_steps > 0:
-            state.reset_metrics(env_step == warmup_steps)
-
-        # --- Check for done environments and collect KPIs ---
-        # Single torch.where replaces .any() + torch.where() to cut one
-        # host-device sync per step.  .numel() reads cached shape (no sync).
-        # Snapshot terminal rows before reset mutates ``state.done`` in place.
-        # The independent mask owns the entire reset lifecycle below: physical
-        # state, initial inventory, step counters, and trajectory buffers.
-        done_mask = state.done.clone()  # (B,) bool
-        done_indices_all = torch.where(done_mask)[0]
-        n_done_all = done_indices_all.numel()
-
-        if n_done_all > 0:
-            # Limit to the number of episodes we still need.
-            remaining = num_episodes - episodes_collected
-            done_indices = done_indices_all[:remaining]
-            n_done = done_indices.numel()
-
-            # Compute KPIs for done envs we still need (on-device).
-            # Clone values so that state.reset() doesn't zero them.
-            if n_done > 0:
-                batch_kpis = _compute_batch_env_kpis(
+        # The named product range covers exactly one synchronized fixed-horizon
+        # cycle and closes before rollout-boundary result materialization.
+        with torch.profiler.record_function("inventory_lab.rollout.synchronized_cycle"):
+            for period in range(T):
+                # --- Forecast and policy action ---
+                resolve_policy_inputs(
                     state,
-                    done_indices,
                     graph,
-                    action_metric_count,
+                    demand_sampler,
+                    lead_time_module,
+                    cost_module,
+                    policy_input_provider,
                 )
-                # Accumulate batch KPIs and seeds on-device.
-                # Per-episode splitting is deferred to after the loop.
-                collected_batch_kpis.append(batch_kpis)
-                collected_seed_batches.append(env_seed[done_indices].clone())
-                collected_batch_rows.append(done_indices.clone())
-                collected_batch_cycles.append(env_cycle[done_indices].clone())
-                episodes_collected += n_done
+                actions = policy(state)  # (B, F)
 
-                # Collect trajectories: batch-slice all done envs at once.
+                # --- Record trajectory (pre-step: actions only) ---
                 if store_trajectories:
-                    collected_traj_inv.append(
-                        traj_inv[done_indices].clone()  # type: ignore[index]
-                    )
-                    collected_traj_inv_aa.append(
-                        traj_inv_aa[done_indices].clone()  # type: ignore[index]
-                    )
-                    collected_traj_demand.append(
-                        traj_demand[done_indices].clone()  # type: ignore[index]
-                    )
-                    collected_traj_lost.append(
-                        traj_lost[done_indices].clone()  # type: ignore[index]
-                    )
-                    collected_traj_costs.append(
-                        traj_costs[done_indices].clone()  # type: ignore[index]
-                    )
-                    collected_traj_actions.append(
-                        traj_actions[done_indices].clone()  # type: ignore[index]
-                    )
-                    collected_traj_costs_nk.append(
-                        traj_costs_nk[done_indices].clone()  # type: ignore[index]
-                    )
-                    collected_traj_actions_nk.append(
-                        traj_actions_nk[done_indices].clone()  # type: ignore[index]
-                    )
-                    collected_traj_lead_times.append(
-                        traj_lead_times[done_indices].clone()  # type: ignore[index]
-                    )
+                    traj_actions[:, period] = actions  # type: ignore[index]
 
-            # --- Masked reset for ALL done envs ---
-            # Reuse done_indices_all to avoid a second torch.where sync.
-            n_assign = min(n_done_all, num_episodes - seed_cursor)
+                # --- Batched sampling for lead-times and demand ---
+                # Reuse step_buffers' noise scratch tensors to avoid per-step
+                # allocator churn. Fixed lead times use the cached (E, K)
+                # tensor and ignore ``out``.
+                lt_out = (
+                    step_buffers.lead_time_noise
+                    if lead_time_module._config.mode != "fixed"
+                    else None
+                )
+                lt_batch = lead_time_module.sample(
+                    B,
+                    generator=actual_lead_time_gen,
+                    out=lt_out,
+                )
+                demand_batch = demand_sampler.sample(
+                    B,
+                    generator=demand_gen,
+                    out=step_buffers.demand_noise,
+                )
+
+                # --- Transition step ---
+                step_result = step(
+                    state=state,
+                    actions=actions,
+                    graph=graph,
+                    demand_sampler=demand_sampler,
+                    lead_time_module=lead_time_module,
+                    episode_length=T,
+                    cost_module=cost_module,
+                    demand_override=demand_batch,
+                    lead_time_override=lt_batch,
+                    compute_detailed_costs=store_trajectories,
+                    buffers=step_buffers,
+                    action_metric_mask=resolved_action_metric_mask,
+                )
+
+                # Unpack: when detailed costs are requested, step returns a tuple.
+                detailed_costs: Tensor | None
+                _reward: Tensor
+                if store_trajectories and isinstance(step_result, tuple):
+                    _reward, detailed_costs = step_result
+                else:
+                    assert isinstance(step_result, Tensor)
+                    _reward = step_result
+                    detailed_costs = None
+
+                # --- Record post-step trajectory data (same-period quantities) ---
+                if store_trajectories:
+                    assert inbound_buffer is not None
+                    assert inbound_edge_dst is not None
+                    traj_inv[:, period] = state.inventory  # type: ignore[index]
+                    traj_inv_aa[:, period] = state.inventory_after_arrivals  # type: ignore[index]
+                    traj_demand[:, period] = state.demand  # type: ignore[index]
+                    traj_lost[:, period] = state.lost_sales  # type: ignore[index]
+                    traj_costs[:, period] = state.costs  # type: ignore[index]
+
+                    if lt_batch.dim() == 2:
+                        traj_lead_times[:, period] = lt_batch.float().unsqueeze(0).expand(  # type: ignore[index]
+                            B, -1, -1
+                        )
+                    else:
+                        traj_lead_times[:, period] = lt_batch.float()  # type: ignore[index]
+
+                    if detailed_costs is not None:
+                        traj_costs_nk[:, period] = detailed_costs  # type: ignore[index]
+
+                    inbound_buffer.zero_()
+                    inbound_buffer.scatter_add_(
+                        1,
+                        inbound_edge_dst,
+                        state.realized_shipments,
+                    )
+                    traj_actions_nk[:, period] = inbound_buffer  # type: ignore[index]
+
+                # The transition that reaches ``warmup_steps`` evolves physical
+                # state normally, then its metrics are discarded exactly once.
+                # Measurement begins with the following transition.
+                if warmup_steps > 0 and period + 1 == warmup_steps:
+                    state.reset_metrics()
+
+            # Every row has now completed exactly T transitions. Select the
+            # required prefix with the static batch index vector; surplus rows
+            # in a partial final cycle are intentionally omitted only here.
+            remaining = num_episodes - episodes_collected
+            n_collect = min(B, remaining)
+            cycle_indices = batch_idx[:n_collect]
+            batch_kpis = _compute_batch_env_kpis(
+                state,
+                cycle_indices,
+                graph,
+                action_metric_count,
+            )
+            collected_batch_kpis.append(batch_kpis)
+            collected_seed_batches.append(env_seed[cycle_indices].clone())
+            collected_batch_rows.append(cycle_indices.clone())
+            collected_batch_cycles.append(
+                torch.full((n_collect,), cycle, dtype=torch.long, device=dev)
+            )
+            episodes_collected += n_collect
+
+            if store_trajectories:
+                collected_traj_inv.append(traj_inv[:n_collect].clone())  # type: ignore[index]
+                collected_traj_inv_aa.append(traj_inv_aa[:n_collect].clone())  # type: ignore[index]
+                collected_traj_demand.append(traj_demand[:n_collect].clone())  # type: ignore[index]
+                collected_traj_lost.append(traj_lost[:n_collect].clone())  # type: ignore[index]
+                collected_traj_costs.append(traj_costs[:n_collect].clone())  # type: ignore[index]
+                collected_traj_actions.append(traj_actions[:n_collect].clone())  # type: ignore[index]
+                collected_traj_costs_nk.append(traj_costs_nk[:n_collect].clone())  # type: ignore[index]
+                collected_traj_actions_nk.append(traj_actions_nk[:n_collect].clone())  # type: ignore[index]
+                collected_traj_lead_times.append(traj_lead_times[:n_collect].clone())  # type: ignore[index]
+
+            # Keep reset and seed placement at the synchronized cycle boundary.
+            n_assign = min(B, num_episodes - seed_cursor)
             if n_assign > 0:
-                new_seeds = all_seeds_t[seed_cursor : seed_cursor + n_assign]
-                env_seed[done_indices_all[:n_assign]] = new_seeds
-
+                env_seed[:n_assign] = all_seeds_t[
+                    seed_cursor : seed_cursor + n_assign
+                ]
                 seed_cursor += n_assign
 
-            state.reset(done_mask)
-            env_cycle[done_mask] += 1
+            state.reset(cycle_reset_mask)
             if initial_inventory_fn is not None:
-                initial_inventory_fn(state, done_mask)
+                initial_inventory_fn(state, cycle_reset_mask)
 
-            # Reset trajectory buffers and step counters for reset envs
-            env_step[done_mask] = 0
             if store_trajectories:
-                traj_inv[done_mask] = 0.0  # type: ignore[index]
-                traj_inv_aa[done_mask] = 0.0  # type: ignore[index]
-                traj_demand[done_mask] = 0.0  # type: ignore[index]
-                traj_lost[done_mask] = 0.0  # type: ignore[index]
-                traj_costs[done_mask] = 0.0  # type: ignore[index]
-                traj_actions[done_mask] = 0.0  # type: ignore[index]
-                traj_costs_nk[done_mask] = 0.0  # type: ignore[index]
-                traj_actions_nk[done_mask] = 0.0  # type: ignore[index]
-                traj_lead_times[done_mask] = 0.0  # type: ignore[index]
+                traj_inv.zero_()  # type: ignore[union-attr]
+                traj_inv_aa.zero_()  # type: ignore[union-attr]
+                traj_demand.zero_()  # type: ignore[union-attr]
+                traj_lost.zero_()  # type: ignore[union-attr]
+                traj_costs.zero_()  # type: ignore[union-attr]
+                traj_actions.zero_()  # type: ignore[union-attr]
+                traj_costs_nk.zero_()  # type: ignore[union-attr]
+                traj_actions_nk.zero_()  # type: ignore[union-attr]
+                traj_lead_times.zero_()  # type: ignore[union-attr]
+            cycle += 1
 
     wall_end = time.perf_counter()
 
