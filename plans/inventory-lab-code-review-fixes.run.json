@@ -167,7 +167,7 @@
       "write_surface_exceptions": []
     },
     {
-      "checkpoint_commit": null,
+      "checkpoint_commit": "5c80be405dfe7c57e65621f1433af3542e6cc202",
       "heading": "Phase 3 - Remove per-period rollout terminal synchronization",
       "implementation": {
         "completion": "COMPLETE",
