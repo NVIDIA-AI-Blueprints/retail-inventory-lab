@@ -171,10 +171,10 @@ projection occurs before clipping. The baseline authors $[1,11]$, with
 $11=\lceil 5 + 4(1.5)\rceil$, and therefore uses 11 pipeline buckets rather
 than the former mean-derived depth of 5. This is a model and state-shape change,
 not a performance claim. The lead time is realized at order placement: once an
-order enters the pipeline, its arrival time is deterministic. Per-edge-SKU parameters
-$(\mu^L_{e,k}, \sigma^L_{e,k})$ default to edge-level values with optional SKU-specific
-overrides (matching the compiled graph's attribute resolution rule). As with demand, the
-normal family is replaceable.
+order enters the pipeline, its arrival time is deterministic. Lead-time parameters resolve
+from lane-type defaults with optional per-edge overrides. Each edge's resolved moments are
+replicated across its eligible SKUs; SKU-specific lead-time overrides are unsupported. As
+with demand, the normal family is replaceable.
 
 ---
 
