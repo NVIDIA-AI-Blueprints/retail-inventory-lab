@@ -3,9 +3,10 @@
 from __future__ import annotations
 
 import math
+import struct
 from typing import Literal
 
-from pydantic import BaseModel, ConfigDict, field_validator, model_validator
+from pydantic import BaseModel, ConfigDict, StrictBool, field_validator, model_validator
 
 
 class SupplierModelConfig(BaseModel):
@@ -14,17 +15,43 @@ class SupplierModelConfig(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     mode: Literal["uncapacitated", "capacitated"]
-    infinite_stock: bool
+    infinite_stock: StrictBool
     capacity_per_period: float | None = None
 
     @model_validator(mode="after")
     def validate_capacity(self) -> SupplierModelConfig:
+        if self.infinite_stock is not True:
+            raise ValueError("infinite_stock must be the strict Boolean value true")
+        if self.mode == "uncapacitated":
+            if self.capacity_per_period is not None:
+                raise ValueError(
+                    "capacity_per_period must be null when mode='uncapacitated'"
+                )
+            return self
+
         if self.mode == "capacitated":
             if self.capacity_per_period is None:
                 raise ValueError("capacity_per_period is required when mode='capacitated'")
-            if self.capacity_per_period <= 0:
+            if not math.isfinite(self.capacity_per_period) or self.capacity_per_period <= 0:
                 raise ValueError(
-                    f"capacity_per_period must be positive, got {self.capacity_per_period}"
+                    "capacity_per_period must be finite and positive, "
+                    f"got {self.capacity_per_period}"
+                )
+            try:
+                executable_capacity = struct.unpack(
+                    "!f", struct.pack("!f", self.capacity_per_period)
+                )[0]
+            except OverflowError as exc:
+                raise ValueError(
+                    "capacity_per_period must remain finite and positive when "
+                    "represented as float32, "
+                    f"got {self.capacity_per_period}"
+                ) from exc
+            if not math.isfinite(executable_capacity) or executable_capacity <= 0:
+                raise ValueError(
+                    "capacity_per_period must remain finite and positive when "
+                    "represented as float32, "
+                    f"got {self.capacity_per_period}"
                 )
         return self
 

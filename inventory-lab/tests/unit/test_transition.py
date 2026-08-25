@@ -23,6 +23,7 @@ Acceptance criteria:
 
 from __future__ import annotations
 
+import shutil
 from pathlib import Path
 
 import pytest
@@ -31,6 +32,7 @@ import yaml
 
 from inventory_lab.config.demand import ActualDemandConfig
 from inventory_lab.config.lead_time import ActualLeadTimeConfig
+from inventory_lab.config.scenario import ScenarioReference, load_scenario_components
 from inventory_lab.graph.compiler import compile_graph
 from inventory_lab.sim import transition as transition_module
 from inventory_lab.sim.costs import CostParameters
@@ -393,6 +395,50 @@ class TestInventoryDeduction:
 
         sup_inv_after = st.inventory[:, supplier_idxs, :]
         torch.testing.assert_close(sup_inv_after, sup_inv_before)
+
+    def test_capacitated_supplier_ignores_on_hand_but_limits_outbound(
+        self, tmp_path: Path
+    ) -> None:
+        """Configured production capacity, not sentinel on-hand, limits supply."""
+        bundle = tmp_path / "scenario"
+        shutil.copytree(
+            Path(__file__).resolve().parents[2] / "src" / "scenarios" / "baseline",
+            bundle,
+        )
+        (bundle / "supplier.yaml").write_text(
+            "mode: capacitated\n"
+            "infinite_stock: true\n"
+            "capacity_per_period: 150.0\n",
+            encoding="utf-8",
+        )
+        components = load_scenario_components(
+            ScenarioReference(path="scenario"), workspace_root=tmp_path
+        )
+        graph = components.graph
+        state = _fresh_state(graph, components.lead_time_module, B=2)
+        supplier_idxs = torch.where(graph.supplier_mask)[0]
+        assert supplier_idxs.numel() == 1
+        state.inventory[0, supplier_idxs, :] = 0.0
+        state.inventory[1, supplier_idxs, :] = 1e9
+        supplier_inventory_before = state.inventory[:, supplier_idxs, :].clone()
+
+        actions = torch.full((2, graph.num_actions), 20.0, device=_dev(graph))
+        step(
+            state,
+            actions,
+            graph,
+            components.demand_sampler,
+            components.lead_time_module,
+            episode_length=100,
+        )
+
+        supplier_edges = graph.supplier_mask[graph.edge_src]
+        outbound = state.realized_shipments[:, supplier_edges, :].sum(dim=(1, 2))
+        torch.testing.assert_close(outbound, torch.full_like(outbound, 150.0))
+        torch.testing.assert_close(outbound[0], outbound[1])
+        torch.testing.assert_close(
+            state.inventory[:, supplier_idxs, :], supplier_inventory_before
+        )
 
 
 # ---------------------------------------------------------------------------

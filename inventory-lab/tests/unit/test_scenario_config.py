@@ -10,7 +10,7 @@ import pytest
 import yaml
 from pydantic import ValidationError
 
-from inventory_lab.config import ScenarioConfig, ScenarioReference
+from inventory_lab.config import ScenarioConfig, ScenarioReference, SupplierModelConfig
 from inventory_lab.config.scenario import (
     load_scenario,
     load_scenario_components,
@@ -18,6 +18,130 @@ from inventory_lab.config.scenario import (
 )
 
 SCENARIO_ROOT = Path(__file__).resolve().parents[2] / "src" / "scenarios"
+
+
+@pytest.mark.parametrize(
+    "supplier",
+    [
+        pytest.param(
+            {
+                "mode": "uncapacitated",
+                "infinite_stock": True,
+                "capacity_per_period": None,
+            },
+            id="uncapacitated",
+        ),
+        pytest.param(
+            {
+                "mode": "capacitated",
+                "infinite_stock": True,
+                "capacity_per_period": 25.0,
+            },
+            id="capacitated",
+        ),
+    ],
+)
+def test_supported_supplier_models_are_accepted(supplier: dict[str, object]) -> None:
+    config = SupplierModelConfig.model_validate(supplier)
+    assert config.infinite_stock is True
+
+
+@pytest.mark.parametrize(
+    "value",
+    [
+        pytest.param(False, id="false"),
+        pytest.param(0, id="integer-zero"),
+        pytest.param(1, id="integer-one"),
+        pytest.param("true", id="string-true"),
+        pytest.param("false", id="string-false"),
+    ],
+)
+@pytest.mark.parametrize("mode", ["uncapacitated", "capacitated"])
+def test_supplier_infinite_stock_requires_strict_true(mode: str, value: object) -> None:
+    capacity = None if mode == "uncapacitated" else 25.0
+    with pytest.raises(ValidationError, match="infinite_stock"):
+        SupplierModelConfig.model_validate(
+            {
+                "mode": mode,
+                "infinite_stock": value,
+                "capacity_per_period": capacity,
+            }
+        )
+
+
+def test_uncapacitated_supplier_rejects_authored_capacity() -> None:
+    with pytest.raises(ValidationError, match="must be null"):
+        SupplierModelConfig.model_validate(
+            {
+                "mode": "uncapacitated",
+                "infinite_stock": True,
+                "capacity_per_period": 25.0,
+            }
+        )
+
+
+@pytest.mark.parametrize(
+    "capacity",
+    [
+        pytest.param(None, id="missing"),
+        pytest.param(0.0, id="zero"),
+        pytest.param(-1.0, id="negative"),
+        pytest.param(float("nan"), id="nan"),
+        pytest.param(float("inf"), id="positive-infinity"),
+        pytest.param(float("-inf"), id="negative-infinity"),
+        pytest.param(1e100, id="float32-overflow"),
+        pytest.param(1e-100, id="float32-underflow-to-zero"),
+    ],
+)
+def test_capacitated_supplier_requires_finite_positive_capacity(
+    capacity: float | None,
+) -> None:
+    with pytest.raises(ValidationError, match="capacity_per_period"):
+        SupplierModelConfig.model_validate(
+            {
+                "mode": "capacitated",
+                "infinite_stock": True,
+                "capacity_per_period": capacity,
+            }
+        )
+
+
+@pytest.mark.parametrize(
+    "capacity",
+    [
+        pytest.param(1e100, id="float32-overflow"),
+        pytest.param(1e-100, id="float32-underflow-to-zero"),
+    ],
+)
+def test_nonexecutable_supplier_capacity_rejects_before_graph_compilation(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capacity: float
+) -> None:
+    bundle = tmp_path / "scenario"
+    shutil.copytree(SCENARIO_ROOT / "baseline", bundle)
+    (bundle / "supplier.yaml").write_text(
+        "mode: capacitated\n"
+        "infinite_stock: true\n"
+        f"capacity_per_period: {capacity}\n",
+        encoding="utf-8",
+    )
+
+    def fail_if_called(*args: object, **kwargs: object) -> None:
+        pytest.fail("graph compilation must not run for an invalid supplier capacity")
+
+    monkeypatch.setattr("inventory_lab.config.scenario.compile_graph", fail_if_called)
+
+    with pytest.raises(ValidationError, match="float32"):
+        load_scenario_components(
+            ScenarioReference(path="scenario"), workspace_root=tmp_path
+        )
+
+
+@pytest.mark.parametrize("scenario_id", ["baseline", "ts1"])
+def test_packaged_supplier_models_validate(scenario_id: str) -> None:
+    supplier = load_scenario(scenario_id).supplier
+    assert supplier.mode == "uncapacitated"
+    assert supplier.infinite_stock is True
+    assert supplier.capacity_per_period is None
 
 
 def test_scenario_schema_version_is_required_and_independent() -> None:

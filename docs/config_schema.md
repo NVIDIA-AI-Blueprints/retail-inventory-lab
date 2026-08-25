@@ -30,6 +30,21 @@ NUL, raw bytes, NUL. Symlinks, missing files, duplicate references, paths
 outside the bundle, and incomplete or unrecognized compiled-graph CSV sets are
 rejected. Undeclared documentation does not affect identity.
 
+### Supplier model
+
+The supplier model represents an external production source, not a finite
+on-hand inventory balance. The required `infinite_stock` field accepts only the
+strict Boolean value `true`; finite supplier inventory is not supported.
+Supplier-sourced shipments are neither rationed by nor deducted from the
+supplier inventory sentinel.
+
+`mode: uncapacitated` requires `capacity_per_period: null` and imposes no
+outbound production limit. `mode: capacitated` requires a
+`capacity_per_period` that remains finite and strictly positive in the
+simulator's float32 execution dtype; the configured quantity limits total
+realized outbound production from each supplier in a period without
+introducing supplier stock depletion.
+
 ## Caller-owned models
 
 - `RuntimeConfig` owns device, global environment batch, and world size.

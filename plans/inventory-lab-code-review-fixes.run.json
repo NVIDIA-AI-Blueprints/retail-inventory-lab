@@ -124,11 +124,46 @@
     {
       "checkpoint_commit": null,
       "heading": "Phase 2 - Reject unsupported finite supplier inventory",
-      "implementation": null,
-      "phase_base": null,
-      "review_cycles": [],
-      "status": "pending",
-      "validation": [],
+      "implementation": {
+        "completion": "COMPLETE",
+        "result": "Made supplier configuration fail closed on non-strict infinite-stock values, invalid mode/capacity combinations, non-finite values, and capacities not representable as finite positive float32; documented and tested external-source capacity semantics without changing packaged scenario YAML."
+      },
+      "phase_base": "69bbb9624e2a8ef571209493bb8e652d7f8b533a",
+      "review_cycles": [
+        {
+          "cycle": 1,
+          "repair": "REPAIRED R001 by validating the executable float32 capacity representation and adding direct plus pre-graph-allocation overflow/underflow regressions.",
+          "verdict": "FINDINGS"
+        },
+        {
+          "cycle": 2,
+          "repair": null,
+          "verdict": "CLEAR"
+        }
+      ],
+      "status": "complete",
+      "validation": [
+        {
+          "command": "uv run --directory inventory-lab python -m pytest tests/unit/test_scenario_config.py tests/unit/test_transition.py -q -p no:cacheprovider",
+          "exit_code": 0,
+          "result": "82 passed, 2 skipped in 2.32s after repair cycle 1."
+        },
+        {
+          "command": "uv run --directory inventory-lab python -m ruff check src/config/simulator.py tests/unit/test_scenario_config.py tests/unit/test_transition.py",
+          "exit_code": 0,
+          "result": "All checks passed after repair cycle 1."
+        },
+        {
+          "command": "uv run --directory inventory-lab python scripts/run_mypy.py",
+          "exit_code": 0,
+          "result": "No issues in 57 source files and 1 additional source file after repair cycle 1."
+        },
+        {
+          "command": "git diff --check",
+          "exit_code": 0,
+          "result": "No whitespace errors after repair cycle 1."
+        }
+      ],
       "write_surface_exceptions": []
     },
     {

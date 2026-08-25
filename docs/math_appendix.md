@@ -201,13 +201,14 @@ $$
 where $Y_{n,k,t} \geq 0$ is the exogenous production quantity at supplier $n$, subject to
 supply capacity (see A.7).
 
-> **Implementation note (current scope).** The simulator currently treats supplier nodes
-> as having infinite stock (uncapacitated production): $Y_{n,k,t}$ is not added to
-> on-hand inventory because supplier inventory is never decremented in Step 5
-> (`graph.supplier_mask` zeros the deduction). When supplier capacity or finite
-> production is introduced, populate $Y$ via a `supplier_production_y(state, graph, ...)`
-> term, remove the supplier-deduction skip, and update this appendix plus the
-> simulator tests.
+> **Implementation note (current scope).** The simulator treats supplier nodes as
+> external production sources rather than finite on-hand stock balances. Supplier
+> inventory uses an initialization sentinel but never constrains or decreases with
+> outbound shipments (`graph.supplier_mask` bypasses on-hand rationing and zeros the
+> Step-5 deduction). In `uncapacitated` mode, outbound production has no supplier-level
+> limit. In `capacitated` mode, a finite, strictly positive per-period capacity limits
+> total realized outbound production without introducing supplier stock depletion.
+> Finite supplier inventory, replenishment, and stock deduction are not supported.
 
 **Step 3. Controller action.** The action passed to the transition was chosen
 from the pre-Step-1 policy observation $O_t$ in equation (OBS). Although this
@@ -373,6 +374,11 @@ $$
 $$
 
 The uncapacitated supplier is the special case $C^{\text{sup}}_{n,t} = \infty$.
+In capacitated mode, $C^{\text{sup}}_{n,t}$ remains finite and strictly positive
+in the simulator's float32 execution dtype and acts as an outbound-production
+limit. In both modes, the supplier remains an external source: the bound does
+not represent an on-hand stock balance, and realized outbound shipments do not
+deplete supplier inventory.
 
 **Edge shipment bounds.** Each shipment is either zero or within the per-edge band:
 
