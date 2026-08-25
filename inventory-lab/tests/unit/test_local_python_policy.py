@@ -2,10 +2,11 @@
 
 from __future__ import annotations
 
+import hashlib
 import sys
 from dataclasses import FrozenInstanceError
 from pathlib import Path
-from types import MappingProxyType
+from types import MappingProxyType, ModuleType
 from typing import Any
 
 import pytest
@@ -163,6 +164,90 @@ def build_policy(context, parameters, assets):
     actions = policy(state)
     assert actions.shape == (2, components.graph.num_actions)
     assert torch.equal(actions, torch.full_like(actions, 5.5))
+
+
+def test_module_is_registered_for_dataclass_with_postponed_annotations(
+    tmp_path: Path, components
+) -> None:
+    source_path = tmp_path / "policy.py"
+    source_path.write_text(
+        """
+from __future__ import annotations
+
+from dataclasses import dataclass
+
+import torch
+
+
+@dataclass
+class ConstantPolicy:
+    quantity: float
+    num_actions: int
+
+    def __call__(self, state):
+        return torch.full(
+            (state.inventory.shape[0], self.num_actions),
+            self.quantity,
+            dtype=torch.float32,
+            device=state.inventory.device,
+        )
+
+
+def build_policy(context, parameters, assets):
+    return ConstantPolicy(float(parameters["quantity"]), context.graph.num_actions)
+""".lstrip(),
+        encoding="utf-8",
+    )
+
+    policy = build_evaluation_policy(
+        _config(asset_paths={}),
+        components.graph,
+        scenario_digest="digest",
+        device="cpu",
+        policy_root=tmp_path,
+    )
+    module_name = type(policy.policy).__module__
+
+    try:
+        assert sys.modules[module_name].ConstantPolicy is type(policy.policy)
+    finally:
+        sys.modules.pop(module_name, None)
+
+
+@pytest.mark.parametrize("prior_module_exists", [False, True])
+def test_failed_module_execution_cleans_up_sys_modules(
+    tmp_path: Path, components, prior_module_exists: bool
+) -> None:
+    source_path = tmp_path / "policy.py"
+    source_path.write_text(
+        "assert __name__ in __import__('sys').modules\n"
+        "raise RuntimeError('module execution failed')\n",
+        encoding="utf-8",
+    )
+    module_name = (
+        "_inventory_lab_local_policy_"
+        + hashlib.sha256(str(source_path).encode("utf-8")).hexdigest()
+    )
+    prior_module = ModuleType(module_name)
+    if prior_module_exists:
+        sys.modules[module_name] = prior_module
+
+    try:
+        with pytest.raises(RuntimeError, match="module execution failed"):
+            build_evaluation_policy(
+                _config(asset_paths={}),
+                components.graph,
+                scenario_digest="digest",
+                device="cpu",
+                policy_root=tmp_path,
+            )
+        if prior_module_exists:
+            assert sys.modules[module_name] is prior_module
+        else:
+            assert module_name not in sys.modules
+    finally:
+        if prior_module_exists:
+            sys.modules.pop(module_name, None)
 
 
 def test_context_and_resolved_assets_are_frozen(components) -> None:

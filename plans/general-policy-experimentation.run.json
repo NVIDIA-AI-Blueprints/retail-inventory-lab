@@ -59,10 +59,70 @@
   },
   "final_review": {
     "repair_commits": [],
-    "review_cycles": [],
-    "status": "pending",
+    "review_cycles": [
+      {
+        "cycle": 1,
+        "findings": [
+          "R001 MEDIUM: dynamic module execution omitted sys.modules registration, breaking standard postponed-annotation dataclasses."
+        ],
+        "repair": "Registered local policy modules before execution, retained successful modules, restored or removed failed registrations, and added success and cleanup regressions.",
+        "verdict": "FINDINGS"
+      }
+    ],
+    "status": "in_progress",
     "validated_commit": null,
-    "validation": [],
+    "validation": [
+      {
+        "command": "uv lock --check",
+        "exit_code": 0,
+        "result": "Resolved 240 packages; lock is current."
+      },
+      {
+        "command": "uv run --directory inventory-lab python -m ruff check src tests examples scripts",
+        "exit_code": 0,
+        "result": "All checks passed."
+      },
+      {
+        "command": "uv run --directory inventory-lab python scripts/run_mypy.py",
+        "exit_code": 0,
+        "result": "No issues in 58 core source files and 1 example source file."
+      },
+      {
+        "command": "uv run --directory inventory-lab python -m pytest -m \"not gpu and not slow\" -q -p no:cacheprovider",
+        "exit_code": 0,
+        "result": "966 passed, 17 deselected, 4 warnings in 31.09s."
+      },
+      {
+        "command": "uv run --package inventory-lab-assistant python -m ruff check agent",
+        "exit_code": 0,
+        "result": "All checks passed."
+      },
+      {
+        "command": "uv run --directory agent python -m mypy --config-file pyproject.toml",
+        "exit_code": 0,
+        "result": "No issues in 52 source files."
+      },
+      {
+        "command": "uv run --package inventory-lab-assistant python -m pytest agent -q -p no:cacheprovider",
+        "exit_code": 0,
+        "result": "321 passed in 55.91s."
+      },
+      {
+        "command": "! rg -n \"policy_classes|policy_class\" inventory-lab/src inventory-lab/examples docs/config_schema.md",
+        "exit_code": 0,
+        "result": "No matches."
+      },
+      {
+        "command": "! rg -n \"policy_classes|policy_class\" agent -g 'run_spec.py' -g 'run_treatment.py'",
+        "exit_code": 0,
+        "result": "No matches."
+      },
+      {
+        "command": "git diff --check",
+        "exit_code": 0,
+        "result": "No whitespace errors."
+      }
+    ],
     "verdict": null
   },
   "phases": [

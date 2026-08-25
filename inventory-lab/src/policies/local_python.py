@@ -5,6 +5,7 @@ from __future__ import annotations
 import hashlib
 import importlib.util
 import json
+import sys
 from collections.abc import Mapping
 from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
@@ -136,7 +137,17 @@ def _load_factory(source_path: Path) -> Any:
     if spec is None or spec.loader is None:
         raise ImportError(f"cannot load local policy source: {source_path}")
     module = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(module)
+    missing_module = object()
+    previous_module = sys.modules.get(spec.name, missing_module)
+    sys.modules[spec.name] = module
+    try:
+        spec.loader.exec_module(module)
+    except BaseException:
+        if previous_module is not missing_module:
+            sys.modules[spec.name] = cast(Any, previous_module)
+        else:
+            sys.modules.pop(spec.name, None)
+        raise
     try:
         factory = module.build_policy
     except AttributeError as exc:
