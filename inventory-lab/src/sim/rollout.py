@@ -84,7 +84,8 @@ class RolloutResult:
         - ``costs``:               (num_episodes, T, 5)
         - ``actions``:             (num_episodes, T, |F|)
         - ``costs_by_node_sku``:   (num_episodes, T, N, K, 5)
-        - ``actions_by_node_sku``: (num_episodes, T, N, K)
+        - ``realized_inbound_shipments_by_node_sku``:
+          (num_episodes, T, N, K)
         - ``lead_times``:          (num_episodes, T, E, K)
         All on CPU. ``None`` when trajectory storage is disabled.
     metadata : dict[str, Any]
@@ -279,7 +280,7 @@ def run_rollout(
     traj_costs: Tensor | None = None
     traj_actions: Tensor | None = None
     traj_costs_nk: Tensor | None = None
-    traj_actions_nk: Tensor | None = None
+    traj_realized_inbound: Tensor | None = None
     traj_lead_times: Tensor | None = None
 
     E_edges = graph.num_edges
@@ -292,7 +293,7 @@ def run_rollout(
         traj_costs = torch.zeros(B, T, 5, dtype=torch.float32, device=dev)
         traj_actions = torch.zeros(B, T, F, dtype=torch.float32, device=dev)
         traj_costs_nk = torch.zeros(B, T, N, K, 5, dtype=torch.float32, device=dev)
-        traj_actions_nk = torch.zeros(B, T, N, K, dtype=torch.float32, device=dev)
+        traj_realized_inbound = torch.zeros(B, T, N, K, dtype=torch.float32, device=dev)
         traj_lead_times = torch.zeros(B, T, E_edges, K, dtype=torch.float32, device=dev)
 
     # ---------------------------------------------------------------
@@ -311,7 +312,7 @@ def run_rollout(
     collected_traj_costs: list[Tensor] = []
     collected_traj_actions: list[Tensor] = []
     collected_traj_costs_nk: list[Tensor] = []
-    collected_traj_actions_nk: list[Tensor] = []
+    collected_traj_realized_inbound: list[Tensor] = []
     collected_traj_lead_times: list[Tensor] = []
     collected_batch_rows: list[Tensor] = []
     collected_batch_cycles: list[Tensor] = []
@@ -428,7 +429,7 @@ def run_rollout(
                         inbound_edge_dst,
                         state.realized_shipments,
                     )
-                    traj_actions_nk[:, period] = inbound_buffer  # type: ignore[index]
+                    traj_realized_inbound[:, period] = inbound_buffer  # type: ignore[index]
 
                 # The transition that reaches ``warmup_steps`` evolves physical
                 # state normally, then its metrics are discarded exactly once.
@@ -464,7 +465,9 @@ def run_rollout(
                 collected_traj_costs.append(traj_costs[:n_collect].clone())  # type: ignore[index]
                 collected_traj_actions.append(traj_actions[:n_collect].clone())  # type: ignore[index]
                 collected_traj_costs_nk.append(traj_costs_nk[:n_collect].clone())  # type: ignore[index]
-                collected_traj_actions_nk.append(traj_actions_nk[:n_collect].clone())  # type: ignore[index]
+                collected_traj_realized_inbound.append(
+                    traj_realized_inbound[:n_collect].clone()  # type: ignore[index]
+                )
                 collected_traj_lead_times.append(traj_lead_times[:n_collect].clone())  # type: ignore[index]
 
             # Keep reset and seed placement at the synchronized cycle boundary.
@@ -485,7 +488,7 @@ def run_rollout(
                 traj_costs.zero_()  # type: ignore[union-attr]
                 traj_actions.zero_()  # type: ignore[union-attr]
                 traj_costs_nk.zero_()  # type: ignore[union-attr]
-                traj_actions_nk.zero_()  # type: ignore[union-attr]
+                traj_realized_inbound.zero_()  # type: ignore[union-attr]
                 traj_lead_times.zero_()  # type: ignore[union-attr]
             cycle += 1
 
@@ -523,7 +526,9 @@ def run_rollout(
             "costs": torch.cat(collected_traj_costs, dim=0)[:num_episodes].cpu(),
             "actions": torch.cat(collected_traj_actions, dim=0)[:num_episodes].cpu(),
             "costs_by_node_sku": torch.cat(collected_traj_costs_nk, dim=0)[:num_episodes].cpu(),
-            "actions_by_node_sku": torch.cat(collected_traj_actions_nk, dim=0)[:num_episodes].cpu(),
+            "realized_inbound_shipments_by_node_sku": (
+                torch.cat(collected_traj_realized_inbound, dim=0)[:num_episodes].cpu()
+            ),
             "lead_times": torch.cat(collected_traj_lead_times, dim=0)[:num_episodes].cpu(),
         }
     metadata: dict[str, Any] = {

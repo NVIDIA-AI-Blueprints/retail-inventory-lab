@@ -580,7 +580,7 @@ class TestCreateTracker:
 # ---------------------------------------------------------------------------
 
 
-def _run_scenario_monte_carlo():
+def _run_scenario_monte_carlo(*, store_trajectories: bool = False):
     from inventory_lab.config import EvaluationProtocol, RuntimeConfig, load_scenario_components
     from inventory_lab.evaluation import run_scenario_evaluation
     from inventory_lab.policies import DynamicSSPolicy
@@ -596,6 +596,7 @@ def _run_scenario_monte_carlo():
             metrics=["total_cost", "fill_rate"],
         ),
         horizon=2,
+        store_trajectories=store_trajectories,
     )
 
 
@@ -610,6 +611,85 @@ class TestArtifactPropagation:
         summary_path = run_dir / "summary.json"
         assert summary_path.exists()
         assert summary_path in [c[1][0] for c in spy.calls if c[0] == "log_artifact"]
+        assert not (run_dir / "trajectories").exists()
+
+    def test_saved_trajectory_schema_exactly_describes_reloadable_tensors(
+        self, tmp_path: Path
+    ) -> None:
+        import torch
+
+        from inventory_lab.evaluation.reporting import save_results
+
+        result = _run_scenario_monte_carlo(store_trajectories=True)
+        run_dir = save_results(result, output_dir=tmp_path)
+        assert run_dir is not None
+        trajectory_dir = run_dir / "trajectories"
+        schema = json.loads((trajectory_dir / "schema.json").read_text())
+        expected = {
+            "inventory": (
+                ["episode", "period", "node", "sku"],
+                "inventory_units",
+                "end_of_period",
+            ),
+            "inventory_after_arrivals": (
+                ["episode", "period", "node", "sku"],
+                "inventory_units",
+                "post_arrivals_pre_feasibility",
+            ),
+            "demand": (
+                ["episode", "period", "retailer_node", "sku"],
+                "inventory_units",
+                "demand_realization",
+            ),
+            "lost_sales": (
+                ["episode", "period", "retailer_node", "sku"],
+                "inventory_units",
+                "post_fulfillment",
+            ),
+            "costs": (
+                ["episode", "period", "cost_component"],
+                "currency_units",
+                "post_cost_accounting",
+            ),
+            "actions": (
+                ["episode", "period", "action"],
+                "inventory_units",
+                "pre_feasibility_request",
+            ),
+            "costs_by_node_sku": (
+                ["episode", "period", "node", "sku", "cost_component"],
+                "currency_units",
+                "post_cost_accounting",
+            ),
+            "realized_inbound_shipments_by_node_sku": (
+                ["episode", "period", "node", "sku"],
+                "inventory_units",
+                "post_feasibility_destination_aggregation",
+            ),
+            "lead_times": (
+                ["episode", "period", "edge", "sku"],
+                "periods",
+                "pre_pipeline_insertion_realization",
+            ),
+        }
+
+        assert schema["schema_version"] == 2
+        entries = {entry["name"]: entry for entry in schema["tensors"]}
+        assert set(entries) == set(expected)
+        for name, (dimensions, units, transition_stage) in expected.items():
+            tensor = torch.load(trajectory_dir / f"{name}.pt", weights_only=True)
+            assert entries[name] == {
+                "name": name,
+                "storage_dtype": str(tensor.dtype).removeprefix("torch."),
+                "shape": list(tensor.shape),
+                "dimensions": dimensions,
+                "units": units,
+                "transition_stage": transition_stage,
+            }
+            assert tensor.dtype == torch.float32
+
+        obsolete_name = "actions_" + "by_node_sku"
+        assert not (trajectory_dir / f"{obsolete_name}.pt").exists()
 
     def test_save_results_logs_manifest_artifact(self, tmp_path: Path) -> None:
         from inventory_lab.config import EvaluationProtocol, RuntimeConfig, load_scenario_components

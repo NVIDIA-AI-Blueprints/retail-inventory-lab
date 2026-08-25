@@ -24,6 +24,58 @@ if TYPE_CHECKING:
 _log = logging.getLogger(__name__)
 
 
+_LOST_SALES_TRAJECTORY = "lost_" + "sales"
+
+
+_TRAJECTORY_TENSOR_CONTRACT = {
+    "inventory": (
+        ["episode", "period", "node", "sku"],
+        "inventory_units",
+        "end_of_period",
+    ),
+    "inventory_after_arrivals": (
+        ["episode", "period", "node", "sku"],
+        "inventory_units",
+        "post_arrivals_pre_feasibility",
+    ),
+    "demand": (
+        ["episode", "period", "retailer_node", "sku"],
+        "inventory_units",
+        "demand_realization",
+    ),
+    _LOST_SALES_TRAJECTORY: (
+        ["episode", "period", "retailer_node", "sku"],
+        "inventory_units",
+        "post_fulfillment",
+    ),
+    "costs": (
+        ["episode", "period", "cost_component"],
+        "currency_units",
+        "post_cost_accounting",
+    ),
+    "actions": (
+        ["episode", "period", "action"],
+        "inventory_units",
+        "pre_feasibility_request",
+    ),
+    "costs_by_node_sku": (
+        ["episode", "period", "node", "sku", "cost_component"],
+        "currency_units",
+        "post_cost_accounting",
+    ),
+    "realized_inbound_shipments_by_node_sku": (
+        ["episode", "period", "node", "sku"],
+        "inventory_units",
+        "post_feasibility_destination_aggregation",
+    ),
+    "lead_times": (
+        ["episode", "period", "edge", "sku"],
+        "periods",
+        "pre_pipeline_insertion_realization",
+    ),
+}
+
+
 def _validated_persistence_identity(result: Any, manifest: Any | None) -> dict[str, Any]:
     """Validate all identity copies before creating or writing an output path."""
     from inventory_lab.evaluation.manifest import ExecutionIdentity
@@ -194,13 +246,46 @@ def _save_trajectories(result: Any, run_dir: Path) -> None:
         if rr.trajectories is None:
             episode_offset += rr.num_episodes
             continue
+        if set(rr.trajectories) != set(_TRAJECTORY_TENSOR_CONTRACT):
+            raise ValueError(
+                "trajectory tensors do not match the schema-2 contract: "
+                f"expected {sorted(_TRAJECTORY_TENSOR_CONTRACT)}, "
+                f"got {sorted(rr.trajectories)}"
+            )
         for key, tensor in rr.trajectories.items():
+            dimensions, _units, _stage = _TRAJECTORY_TENSOR_CONTRACT[key]
+            if tensor.dtype != torch.float32 or tensor.ndim != len(dimensions):
+                raise ValueError(
+                    f"trajectory tensor {key!r} must have dtype float32 and "
+                    f"rank {len(dimensions)}, got {tensor.dtype} rank {tensor.ndim}"
+                )
             path = traj_dir / f"{key}.pt"
             if path.exists():
                 existing = torch.load(path, weights_only=True)
                 tensor = torch.cat([existing, tensor], dim=0)
             torch.save(tensor, path)
         episode_offset += rr.num_episodes
+
+    schema: dict[str, Any] = {"schema_version": 2, "tensors": []}
+    for name, (
+        dimensions,
+        units,
+        transition_stage,
+    ) in _TRAJECTORY_TENSOR_CONTRACT.items():
+        tensor = torch.load(traj_dir / f"{name}.pt", weights_only=True)
+        schema["tensors"].append(
+            {
+                "name": name,
+                "storage_dtype": str(tensor.dtype).removeprefix("torch."),
+                "shape": list(tensor.shape),
+                "dimensions": dimensions,
+                "units": units,
+                "transition_stage": transition_stage,
+            }
+        )
+    with (traj_dir / "schema.json").open("w") as f:
+        json.dump(schema, f, indent=2)
+        f.write("\n")
 
     _log.info("Saved trajectories to %s", traj_dir)
 

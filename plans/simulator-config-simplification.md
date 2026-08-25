@@ -2,9 +2,9 @@
 
 ## Execution State
 
-**Current Phase:** Phase 7 - Make trajectory artifacts truthful
+**Current Phase:** Phase 8 - Remove full-state KPI subsetting
 **Status:** pending
-**Next Phase:** Phase 8 - Remove full-state KPI subsetting
+**Next Phase:** Phase 9 - Remove speculative network configuration
 **Final Review:** pending
 **Approval Gate:** Explicit invocation of $implement-plan with this plan path
 
@@ -705,7 +705,7 @@ git diff --check
 **Goal:** Schema 2 distinguishes requested actions from realized receipts with
 exact reloadable metadata.
 
-**Status:** pending
+**Status:** complete
 
 **Depends on:** none
 
@@ -757,10 +757,10 @@ git diff --check
 
 **Acceptance checks:**
 
-- [ ] Constrained probe records exact request and smaller realized receipt.
-- [ ] Saved trajectories contain schema 2 and no old field/file.
-- [ ] Reload validates dtype, shape, dimensions, units, and stage.
-- [ ] Trajectory-disabled allocation/behavior is unchanged.
+- [x] Constrained probe records exact request and smaller realized receipt.
+- [x] Saved trajectories contain schema 2 and no old field/file.
+- [x] Reload validates dtype, shape, dimensions, units, and stage.
+- [x] Trajectory-disabled allocation/behavior is unchanged.
 
 **Review focus:**
 

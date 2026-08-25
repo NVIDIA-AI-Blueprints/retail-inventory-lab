@@ -133,6 +133,28 @@ the physical quantity KPI `total_lost_units`; `lost_sales_cost` aggregates the
 currency-valued penalty KPI of the same name. There is no ambiguous selector
 that chooses between quantity and cost.
 
+Optional saved trajectories use schema version 2. The `actions` tensor is the
+pre-feasibility request over eligible edge/SKU action identities with shape
+`(episode, period, action)`. The
+`realized_inbound_shipments_by_node_sku` tensor is the post-feasibility
+destination aggregation with shape `(episode, period, node, sku)`, so a
+capacity or inventory constraint can make its quantity smaller than the
+request. `trajectories/schema.json` records each persisted tensor's name,
+storage dtype, concrete shape, dimension names, units, and transition stage.
+The complete tensor contract is:
+
+| Tensor | Dimensions | Units | Transition stage |
+| --- | --- | --- | --- |
+| `inventory` | episode, period, node, sku | inventory units | end of period |
+| `inventory_after_arrivals` | episode, period, node, sku | inventory units | post arrivals, pre feasibility |
+| `demand` | episode, period, retailer node, sku | inventory units | demand realization |
+| `lost_sales` | episode, period, retailer node, sku | inventory units | post fulfillment |
+| `costs` | episode, period, cost component | currency units | post cost accounting |
+| `actions` | episode, period, action | inventory units | pre-feasibility request |
+| `costs_by_node_sku` | episode, period, node, sku, cost component | currency units | post cost accounting |
+| `realized_inbound_shipments_by_node_sku` | episode, period, node, sku | inventory units | post-feasibility destination aggregation |
+| `lead_times` | episode, period, edge, sku | periods | pre-pipeline-insertion realization |
+
 Neural policy construction uses the frozen `ObservationConstructionConfig`
 and `ActionConfig` value objects directly across environment construction,
 training, inference, and serialization. `ObservationConstructionConfig`
