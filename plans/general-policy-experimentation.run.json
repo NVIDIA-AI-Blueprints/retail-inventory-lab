@@ -67,7 +67,7 @@
   },
   "phases": [
     {
-      "checkpoint_commit": null,
+      "checkpoint_commit": "142d2866d6248d83e602a40dedad4e289b29ac82",
       "heading": "Phase 0 - Add the local policy construction contract",
       "implementation": {
         "completion": "COMPLETE",
