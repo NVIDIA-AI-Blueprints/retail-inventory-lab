@@ -424,7 +424,7 @@
       ]
     },
     {
-      "checkpoint_commit": null,
+      "checkpoint_commit": "d23eb213c507d6bb0a72fe609957689b1d73aa64",
       "heading": "Phase 7 - Make trajectory artifacts truthful",
       "implementation": {
         "completion": "COMPLETE",
