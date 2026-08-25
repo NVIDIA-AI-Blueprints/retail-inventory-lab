@@ -20,6 +20,7 @@ from inventory_agent.services.subagents import (
     SubagentDisabledError,
     SubagentJob,
     SubagentJobStatus,
+    SubagentPermissionOption,
     SubagentService,
     SubagentStatus,
     SubagentThreadBusyError,
@@ -27,6 +28,7 @@ from inventory_agent.services.subagents import (
 )
 from inventory_agent.services.subagents.backends import SubagentReconciliation, SubagentReconciliationAction
 from inventory_agent.services.subagents.events import JobEnd, Stop
+from inventory_agent.services.subagents.runner import BackendObserved
 
 
 def test_subagent_stop_event_topic() -> None:
@@ -51,6 +53,7 @@ class _FakeBackend:
         self.resumed_threads: list[str] = []
         self.workspace_roots: list[Path] = []
         self.activity_sink: SubagentActivitySink | None = None
+        self.permission_resolution: tuple[str, str, str] | None = None
 
     async def new(self) -> str:
         """Return a stable fake thread id."""
@@ -108,6 +111,10 @@ class _FakeBackend:
 
     async def stop(self, thread_id: str) -> None:
         """Accept stop requests."""
+
+    async def resolve_permission(self, thread_id: str, permission_id: str, option_id: str) -> None:
+        """Record a fake permission resolution."""
+        self.permission_resolution = (thread_id, permission_id, option_id)
 
     async def close(self) -> None:
         """Mark the fake backend closed."""
@@ -261,7 +268,7 @@ class _RecoverableAIQBackend(_RecoverableBackend):
         assert job.remote_job_id is not None
         self.restore_active_job(job.thread_id, job.remote_job_id)
         status = await self.remote_job_status(job.remote_job_id)
-        if status in {SubagentJobStatus.PENDING, SubagentJobStatus.RUNNING}:
+        if status in {SubagentJobStatus.PENDING, SubagentJobStatus.RUNNING, SubagentJobStatus.WAITING}:
             return SubagentReconciliation(
                 SubagentReconciliationAction.MONITOR,
                 "remote job is active",
@@ -387,9 +394,41 @@ def test_subagent_service_buffers_and_publishes_job_scoped_activity(tmp_path: Pa
 
         job = await service.dispatch("developer", "implement the plan")
         await backend.prompt_started.wait()
+        backend.emit_activity(
+            SubagentActivityUpdate(
+                SubagentActivityKind.PERMISSION,
+                "Install dependency",
+                tool_call_id="permission-tool",
+                tool_status="pending",
+                permission_id="permission-1",
+                permission_options=(
+                    SubagentPermissionOption(option_id="once", name="Allow once", kind="allow_once"),
+                ),
+            )
+        )
+        permission_activity = service.list_job_activity(job.run_id)[-1]
+        assert permission_activity.permission_id == "permission-1"
+        assert permission_activity.permission_options[0].name == "Allow once"
+        assert service.list_pending_permissions(job.run_id) == [permission_activity]
+        assert service.get_job(job.run_id).status is SubagentJobStatus.WAITING
+        _ = service._update_lifecycle(job.run_id, BackendObserved(status=SubagentJobStatus.RUNNING))
+        assert service.get_job(job.run_id).status is SubagentJobStatus.WAITING
+        await service.resolve_permission(job.run_id, "permission-1", "once")
+        assert backend.permission_resolution == ("thread-1", "permission-1", "once")
+        backend.emit_activity(
+            SubagentActivityUpdate(
+                SubagentActivityKind.PERMISSION,
+                "Install dependency",
+                tool_call_id="permission-tool",
+                tool_status="allow_once",
+                permission_id="permission-1",
+            )
+        )
+        assert service.list_pending_permissions(job.run_id) == []
+        assert service.get_job(job.run_id).status is SubagentJobStatus.RUNNING
         backend.emit_activity(SubagentActivityUpdate(SubagentActivityKind.ASSISTANT, "First "))
         backend.emit_activity(SubagentActivityUpdate(SubagentActivityKind.ASSISTANT, "response"))
-        assert service.list_job_activity(job.run_id)[0].message == "First response"
+        assert service.list_job_activity(job.run_id)[2].message == "First response"
         for index in range(105):
             backend.emit_activity(
                 SubagentActivityUpdate(SubagentActivityKind.TOOL, f"tool-{index}", tool_status="completed")
@@ -407,7 +446,7 @@ def test_subagent_service_buffers_and_publishes_job_scoped_activity(tmp_path: Pa
         event_activity = events[0].payload["activity"]
         assert isinstance(event_activity, list)
         assert event_activity[0]["message"] == "tool-5"
-        assert event_activity[0]["sequence"] == 7
+        assert event_activity[0]["sequence"] == 9
         assert event_activity[-1]["message"] == "tool-104"
 
         backend.emit_activity(

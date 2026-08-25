@@ -185,16 +185,12 @@ def test_codex_subagent_config_provides_acp_defaults() -> None:
 
     assert config.type == "codex"
     assert config.command == "npx"
-    assert config.args == [
-        "@zed-industries/codex-acp@0.16.0",
-        "--config",
-        'approvals_reviewer="auto_review"',
-    ]
+    assert config.args == ["@zed-industries/codex-acp@0.16.0"]
     assert config.env == ["OPENAI_API_KEY"]
     assert config.model == "gpt-5.4"
     assert config.model_config_id == "model"
     assert config.session_mode == "auto"
-    assert config.permission_policy == "deny"
+    assert config.permission_policy == "ask"
     assert config.resumable is True
 
 
@@ -209,7 +205,7 @@ def test_claude_code_subagent_config_provides_acp_defaults() -> None:
     assert config.model == "claude-opus-4-6"
     assert config.model_config_id == "model"
     assert config.session_mode == "auto"
-    assert config.permission_policy == "deny"
+    assert config.permission_policy == "ask"
     assert config.resumable is True
 
 

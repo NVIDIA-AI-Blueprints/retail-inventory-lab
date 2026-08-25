@@ -23,8 +23,9 @@ services, registries, and external subagents:
   MCP.
 - `ArenaApplication` owns workflow services, judge automation, the API,
   Dashboard, event bus, and judge checkpointer.
-- The API service owns the FastAPI/Uvicorn server, read-only Dashboard,
-  experiment query endpoints, health checks, and application event stream.
+- The API service owns the FastAPI/Uvicorn server, Dashboard, experiment query
+  endpoints, subagent permission decisions, health checks, and application
+  event stream.
 - The manager agent loop is implemented with DeepAgents. It interacts with the
   user, writes and updates experiment plans, starts the first experiment job,
   explains persisted state, and helps recover blocked work.

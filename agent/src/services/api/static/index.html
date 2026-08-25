@@ -302,6 +302,11 @@
         background: #76b900;
         animation: activity-led-pulse 2s ease-in-out infinite;
       }
+      .activity-led.activity-led--approval {
+        border-color: #d97706;
+        background: #f59e0b;
+        animation: activity-led-approval-flash 1s ease-in-out infinite;
+      }
       .activity-led.activity-led--judging {
         border-color: #2563eb;
         background: #3b82f6;
@@ -316,8 +321,13 @@
         0%, 100% { box-shadow: 0 0 0 0 rgb(118 185 0 / 0.08), 0 0 4px rgb(118 185 0 / 0.3); }
         50% { box-shadow: 0 0 0 4px rgb(118 185 0 / 0.12), 0 0 7px rgb(118 185 0 / 0.48); }
       }
+      @keyframes activity-led-approval-flash {
+        0%, 100% { background: #f59e0b; box-shadow: 0 0 3px rgb(245 158 11 / 0.35); }
+        50% { background: #fde047; box-shadow: 0 0 0 4px rgb(250 204 21 / 0.2), 0 0 8px rgb(250 204 21 / 0.65); }
+      }
       @media (prefers-reduced-motion: reduce) {
         .activity-led.activity-led--active { animation: none; box-shadow: 0 0 5px rgb(118 185 0 / 0.4); }
+        .activity-led.activity-led--approval { animation: none; box-shadow: 0 0 5px rgb(245 158 11 / 0.5); }
         #kanban-board > section { transition: none; }
       }
       #kanban-board button[data-experiment-id] > span:last-child {

@@ -9,6 +9,7 @@ from contextlib import AbstractAsyncContextManager
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Literal
+from uuid import uuid4
 
 from acp import PROTOCOL_VERSION, text_block
 from acp.exceptions import RequestError
@@ -39,11 +40,12 @@ from acp.schema import (
 
 from .... import config as assistant_config
 from ....config import ACPBackendConfig
-from ..models import SubagentActivityKind, SubagentJob, SubagentJobStatus
+from ..models import SubagentActivityKind, SubagentJob, SubagentJobStatus, SubagentPermissionOption
 from .acp_process import spawn_isolated_agent_process
 from .protocol import (
     SubagentActivitySink,
     SubagentActivityUpdate,
+    SubagentPermissionError,
     SubagentReconciliation,
     SubagentReconciliationAction,
     SubagentStatus,
@@ -58,15 +60,25 @@ _MAX_STDERR_CHARS = 16_000
 _LOGGER = logging.getLogger(__name__)
 
 
+@dataclass(slots=True)
+class _PendingPermission:
+    """Runtime state for one ACP permission request awaiting a user choice."""
+
+    session_id: str
+    options: dict[str, PermissionOption]
+    resolution: asyncio.Future[str]
+
+
 class _ACPBackendClient:
     """Client callbacks used by command-launched ACP subagents."""
 
-    def __init__(self, permission_policy: Literal["allow_once", "deny"]) -> None:
+    def __init__(self, permission_policy: Literal["ask", "allow_once", "deny"]) -> None:
         self._permission_policy = permission_policy
         self._session_output: dict[str, list[str]] = {}
         self._session_activity: dict[str, list[str]] = {}
         self._sessions_with_progress: set[str] = set()
         self._activity_sink: SubagentActivitySink | None = None
+        self._pending_permissions: dict[str, _PendingPermission] = {}
 
     def on_connect(self, conn: object) -> None:
         """Accept the ACP connection callback."""
@@ -107,8 +119,11 @@ class _ACPBackendClient:
         options: list[PermissionOption],
         **kwargs: object,
     ) -> RequestPermissionResponse:
-        """Apply the configured headless ACP permission policy."""
+        """Apply a static policy or wait for a Dashboard permission choice."""
         del kwargs
+        if self._permission_policy == "ask":
+            return await self._request_user_permission(session_id, tool_call, options)
+
         selected = next(
             (option for option in options if self._permission_policy == "allow_once" and option.kind == "allow_once"),
             None,
@@ -136,6 +151,69 @@ class _ACPBackendClient:
             tool_status="denied",
         )
         return RequestPermissionResponse(outcome=DeniedOutcome(outcome="cancelled"))
+
+    async def _request_user_permission(
+        self,
+        session_id: str,
+        tool_call: ToolCallUpdate,
+        options: list[PermissionOption],
+    ) -> RequestPermissionResponse:
+        """Publish an ACP request and wait until the user resolves it."""
+        permission_id = f"permission-{uuid4()}"
+        resolution = asyncio.get_running_loop().create_future()
+        pending = _PendingPermission(
+            session_id=session_id,
+            options={option.option_id: option for option in options},
+            resolution=resolution,
+        )
+        self._pending_permissions[permission_id] = pending
+        label = _tool_call_label(tool_call)
+        self._session_activity.setdefault(session_id, []).append(f"{label}: permission pending")
+        self._emit(
+            session_id,
+            SubagentActivityKind.PERMISSION,
+            label,
+            tool_call_id=tool_call.tool_call_id,
+            tool_status="pending",
+            permission_id=permission_id,
+            permission_options=tuple(
+                SubagentPermissionOption(option_id=option.option_id, name=option.name, kind=option.kind)
+                for option in options
+            ),
+        )
+
+        try:
+            option_id = await resolution
+        finally:
+            self._pending_permissions.pop(permission_id, None)
+        selected = pending.options[option_id]
+        self._session_activity.setdefault(session_id, []).append(f"{label}: {selected.name}")
+        self._emit(
+            session_id,
+            SubagentActivityKind.PERMISSION,
+            label,
+            tool_call_id=tool_call.tool_call_id,
+            tool_status=selected.kind,
+            permission_id=permission_id,
+        )
+        return RequestPermissionResponse(outcome=AllowedOutcome(outcome="selected", option_id=option_id))
+
+    def resolve_permission(self, session_id: str, permission_id: str, option_id: str) -> None:
+        """Resolve one request after validating its session and offered option."""
+        pending = self._pending_permissions.get(permission_id)
+        if pending is None or pending.session_id != session_id:
+            raise SubagentPermissionError("Permission request is no longer pending.")
+        if option_id not in pending.options:
+            raise SubagentPermissionError("Permission option was not offered for this request.")
+        if pending.resolution.done():
+            raise SubagentPermissionError("Permission request is already resolved.")
+        pending.resolution.set_result(option_id)
+
+    def cancel_permissions(self, session_id: str | None = None) -> None:
+        """Cancel pending requests when their ACP session is stopped."""
+        for pending in self._pending_permissions.values():
+            if session_id is None or pending.session_id == session_id:
+                pending.resolution.cancel()
 
     async def write_text_file(
         self,
@@ -251,6 +329,8 @@ class _ACPBackendClient:
         *,
         tool_call_id: str | None = None,
         tool_status: str | None = None,
+        permission_id: str | None = None,
+        permission_options: tuple[SubagentPermissionOption, ...] = (),
     ) -> None:
         """Emit one non-empty normalized activity update."""
         if self._activity_sink is None or not message.strip():
@@ -262,6 +342,8 @@ class _ACPBackendClient:
                 message=message,
                 tool_call_id=tool_call_id,
                 tool_status=tool_status,
+                permission_id=permission_id,
+                permission_options=permission_options,
             ),
         )
 
@@ -441,6 +523,7 @@ class ACPSubagentBackend:
 
     async def stop(self, thread_id: str) -> None:
         """Interrupt a running ACP turn."""
+        self._client.cancel_permissions(thread_id)
         conn = await self._ensure_connected()
         await conn.cancel(session_id=thread_id)
         self._active_threads.discard(thread_id)
@@ -452,6 +535,7 @@ class ACPSubagentBackend:
 
     async def close(self) -> None:
         """Close the ACP subprocess when one is running."""
+        self._client.cancel_permissions()
         if self._process_context is None:
             return
         await self._process_context.__aexit__(None, None, None)
@@ -492,6 +576,10 @@ class ACPSubagentBackend:
     def set_activity_sink(self, sink: SubagentActivitySink | None) -> None:
         """Set the callback for live ACP activity."""
         self._client.set_activity_sink(sink)
+
+    async def resolve_permission(self, thread_id: str, permission_id: str, option_id: str) -> None:
+        """Forward a user choice to the pending ACP client request."""
+        self._client.resolve_permission(thread_id, permission_id, option_id)
 
     async def _ensure_connected(self) -> ClientSideConnection:
         """Start the ACP subprocess and initialize its connection when needed."""

@@ -85,7 +85,10 @@ class ExperimentOperations:
         payload = {
             "experiment": {
                 **experiment.model_dump(mode="json"),
-                "is_running": any(job.status in {SubagentJobStatus.PENDING, SubagentJobStatus.RUNNING} for job in jobs),
+                "is_running": any(
+                    job.status in {SubagentJobStatus.PENDING, SubagentJobStatus.RUNNING, SubagentJobStatus.WAITING}
+                    for job in jobs
+                ),
             },
             "researcher_jobs": [job.model_dump(mode="json") for job in jobs if job.experiment_role == "researcher"],
             "developer_jobs": [job.model_dump(mode="json") for job in jobs if job.experiment_role == "developer"],

@@ -28,6 +28,7 @@ from inventory_agent.services.subagents import (
     SubagentActivityKind,
     SubagentJob,
     SubagentJobStatus,
+    SubagentPermissionOption,
 )
 from inventory_agent.services.subagents.models import EXPERIMENT_JOB_ROLE_METADATA_KEY
 
@@ -38,12 +39,17 @@ class _FakeSubagentService:
     def __init__(self) -> None:
         self.jobs: dict[str, SubagentJob] = {}
         self.activity: dict[str, list[SubagentActivity]] = {}
+        self.permission_resolution: tuple[str, str, str] | None = None
 
     def list_jobs(self, **filters: object) -> list[SubagentJob]:
         """Return jobs matching launch metadata."""
         jobs = list(self.jobs.values())
         if filters.get("alive_only") is True:
-            jobs = [job for job in jobs if job.status in {SubagentJobStatus.PENDING, SubagentJobStatus.RUNNING}]
+            jobs = [
+                job
+                for job in jobs
+                if job.status in {SubagentJobStatus.PENDING, SubagentJobStatus.RUNNING, SubagentJobStatus.WAITING}
+            ]
         launch_metadata = filters.get("launch_metadata")
         if not isinstance(launch_metadata, dict):
             return jobs
@@ -60,6 +66,22 @@ class _FakeSubagentService:
     def list_job_activity(self, run_id: str) -> list[SubagentActivity]:
         """Return captured live activity for one job."""
         return self.activity.get(run_id, [])
+
+    def list_pending_permissions(self, run_id: str | None = None) -> list[SubagentActivity]:
+        """Return pending permission activity, optionally for one job."""
+        run_ids = (run_id,) if run_id is not None else tuple(self.activity)
+        return [
+            item
+            for current_run_id in run_ids
+            for item in self.activity.get(current_run_id, [])
+            if item.permission_id is not None and item.tool_status == "pending"
+        ]
+
+    async def resolve_permission(self, run_id: str, permission_id: str, option_id: str) -> None:
+        """Record a user permission choice."""
+        if run_id not in self.jobs:
+            raise KeyError(run_id)
+        self.permission_resolution = (run_id, permission_id, option_id)
 
 
 class _FakeJudgeInbox:
@@ -201,6 +223,10 @@ def test_api_serves_dashboard_experiment_queries_and_checks(tmp_path: Path, monk
         activity = client.get(f"/api/experiments/{experiment_id}").json()
         job_id = activity["developer_jobs"][0]["run_id"]
         job_detail = client.get(f"/api/subagent-jobs/{job_id}")
+        permission_resolution = client.post(
+            f"/api/subagent-jobs/{job_id}/permissions/permission-1",
+            json={"option_id": "allow-once"},
+        )
         mcp_initialize = client.post(
             "/mcp",
             headers={
@@ -247,17 +273,22 @@ def test_api_serves_dashboard_experiment_queries_and_checks(tmp_path: Path, monk
         assert 'done: TONE_CLASSES.neutral' in dashboard_script.text
         assert 'failed: TONE_CLASSES.danger' in dashboard_script.text
         assert '["FAIL", "CANCELLED", "INTERRUPTED"]' in dashboard_script.text
+        assert 'status === "WAITING"' in dashboard_script.text
         assert 'connectionDot.className = "h-2 w-2 rounded-full bg-red-500"' in dashboard_script.text
         assert 'fetchJson("/api/' not in dashboard_script.text
         assert "renderLeaderboard" in dashboard_script.text
         assert "activity-led--active" in dashboard_script.text
         assert ".activity-led.activity-led--active" in dashboard.text
+        assert ".activity-led.activity-led--approval" in dashboard.text
+        assert "@keyframes activity-led-approval-flash" in dashboard.text
         assert ".activity-led.activity-led--judging" in dashboard.text
         assert ".activity-led.activity-led--blocked" in dashboard.text
         assert "background: #3b82f6" in dashboard.text
         assert "No active work" in dashboard_script.text
         assert "Judge evaluating" in dashboard_script.text
         assert "Judge action blocked" in dashboard_script.text
+        assert "User approval required" in dashboard_script.text
+        assert 'item.kind === "permission"' in dashboard_script.text
         assert "showJudgeBlockedToast" in dashboard_script.text
         assert (
             'eventSource.addEventListener("experiments.judge-blocked", showJudgeBlockedToast)'
@@ -306,6 +337,7 @@ def test_api_serves_dashboard_experiment_queries_and_checks(tmp_path: Path, monk
         assert experiments.json()[0]["is_running"] is False
         assert experiments.json()[0]["is_judging"] is False
         assert experiments.json()[0]["is_blocked"] is False
+        assert experiments.json()[0]["is_awaiting_approval"] is False
         assert experiments.json()[0]["kpis"] == {
             "mean_total_cost": 123.45,
             "mean_fill_rate_percentage": 98.2,
@@ -327,6 +359,13 @@ def test_api_serves_dashboard_experiment_queries_and_checks(tmp_path: Path, monk
         assert job_detail.json()["job"]["prompt"] == "Implement the baseline policy."
         assert job_detail.json()["job"]["response"] == "Created the policy and validated it."
         assert job_detail.json()["judge"]["decision"]["rationale"] == "The completed job needs no further action."
+        assert permission_resolution.json() == {
+            "permission_id": "permission-1",
+            "option_id": "allow-once",
+        }
+        assert service._subagents.permission_resolution == (job_id, "permission-1", "allow-once")
+        assert "data-permission-option-id" in dashboard_script.text
+        assert "/permissions/${encodeURIComponent(permissionId)}" in dashboard_script.text
         assert client.get("/api/subagent-jobs/missing").status_code == 404
         assert client.get("/api/experiments/missing").status_code == 404
         assert client.get("/health").json() == {"status": "healthy"}
@@ -334,6 +373,37 @@ def test_api_serves_dashboard_experiment_queries_and_checks(tmp_path: Path, monk
         assert "/mcp" in mounts
         assert mcp_initialize.status_code == 200
         assert '"name":"Inventory Agent Tools"' in mcp_initialize.text
+
+
+def test_api_marks_experiments_awaiting_subagent_approval(tmp_path: Path, monkeypatch) -> None:
+    """Experiment summaries identify jobs paused for a user permission choice."""
+    service, _ = _api_service(tmp_path, monkeypatch)
+    subagents = service._subagents
+    job = next(iter(subagents.jobs.values()))  # type: ignore[attr-defined]
+    job.status = SubagentJobStatus.RUNNING
+    job.thread_id = "thread-1"
+    subagents.activity[job.run_id] = [  # type: ignore[attr-defined]
+        SubagentActivity(
+            run_id=job.run_id,
+            thread_id=job.thread_id,
+            sequence=1,
+            kind=SubagentActivityKind.PERMISSION,
+            message="Install dependency",
+            tool_call_id="tool-1",
+            tool_status="pending",
+            permission_id="permission-1",
+            permission_options=[
+                SubagentPermissionOption(option_id="allow-once", name="Allow once", kind="allow_once")
+            ],
+        )
+    ]
+
+    with TestClient(service.app) as client:
+        experiments = client.get("/api/experiments").json()
+        activity = client.get(f"/api/experiments/{job.launch_metadata['experiment_id']}").json()
+
+    assert experiments[0]["is_awaiting_approval"] is True
+    assert activity["experiment"]["is_awaiting_approval"] is True
 
 
 def test_api_reports_blocked_judge_apply_state(tmp_path: Path, monkeypatch) -> None:

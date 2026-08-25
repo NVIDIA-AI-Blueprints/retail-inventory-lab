@@ -136,13 +136,14 @@ function statusPill(status) {
 function jobStatusTone(status) {
   if (status === "DONE") return ACTIVITY_TONE_CLASSES.done;
   if (["FAIL", "CANCELLED", "INTERRUPTED"].includes(status)) return ACTIVITY_TONE_CLASSES.failed;
+  if (status === "WAITING") return TONE_CLASSES.warning;
   if (status === "RUNNING" || status === "PENDING") return ACTIVITY_TONE_CLASSES.running;
   return ACTIVITY_TONE_CLASSES.done;
 }
 
 function activityStatusTone(status) {
   if (status === "pending" || status === "in_progress") return ACTIVITY_TONE_CLASSES.running;
-  if (status === "failed" || status === "denied") return ACTIVITY_TONE_CLASSES.failed;
+  if (["failed", "denied", "reject_once", "reject_always"].includes(status)) return ACTIVITY_TONE_CLASSES.failed;
   return ACTIVITY_TONE_CLASSES.done;
 }
 
@@ -192,6 +193,18 @@ function renderActivityItem(item) {
   const status = item.tool_status
     ? `<span class="rounded px-1.5 py-0.5 font-mono text-[10px] ${activityStatusTone(item.tool_status)}">${escapeHtml(item.tool_status)}</span>`
     : "";
+  const permissionActions = item.kind === "permission" && item.tool_status === "pending"
+    ? `<div class="mt-3 flex flex-wrap gap-2" role="group" aria-label="Permission choices">
+        ${(item.permission_options ?? []).map((option) => {
+          const reject = option.kind.startsWith("reject");
+          const classes = reject
+            ? "border-red-300 text-red-700 hover:bg-red-50 dark:border-red-500/40 dark:text-red-300 dark:hover:bg-red-500/10"
+            : "border-nvidia/50 text-nvidia-dark hover:bg-nvidia/10 dark:text-nvidia";
+          return `<button type="button" data-permission-id="${escapeHtml(item.permission_id)}" data-permission-option-id="${escapeHtml(option.option_id)}" class="rounded-md border px-3 py-1.5 text-xs font-semibold disabled:cursor-wait disabled:opacity-50 ${classes}">${escapeHtml(option.name)}</button>`;
+        }).join("")}
+      </div>
+      <p data-permission-feedback="${escapeHtml(item.permission_id)}" class="mt-2 text-xs text-slate-500 dark:text-slate-400" aria-live="polite"></p>`
+    : "";
   return `
     <li data-activity-sequence="${escapeHtml(item.sequence)}" class="relative border-l border-slate-200 pb-4 pl-4 last:pb-0 dark:border-white/10">
       <span class="absolute -left-1 top-1 h-2 w-2 rounded-full bg-nvidia"></span>
@@ -201,11 +214,12 @@ function renderActivityItem(item) {
         <time class="text-[10px] text-slate-400">${escapeHtml(new Date(item.created_at).toLocaleTimeString())}</time>
       </div>
       <p class="mt-1 whitespace-pre-wrap break-words text-xs leading-5 text-slate-700 dark:text-slate-200">${escapeHtml(item.message)}</p>
+      ${permissionActions}
     </li>`;
 }
 
 function renderJobActivity(activity, jobStatus) {
-  const live = jobStatus === "PENDING" || jobStatus === "RUNNING";
+  const live = ["PENDING", "RUNNING", "WAITING"].includes(jobStatus);
   const content = activity.length
     ? `<ol id="job-activity-list">${activity.map(renderActivityItem).join("")}</ol>`
     : `<p class="rounded-lg border border-dashed border-slate-300 p-4 text-sm text-slate-500 dark:border-white/15 dark:text-slate-400">${live ? "Waiting for live activity…" : "No live activity was captured for this job."}</p>`;
@@ -235,6 +249,7 @@ function metricMarkup(experiment) {
 
 function experimentActivity(experiment) {
   if (experiment.is_blocked) return { className: "activity-led--blocked", label: "Judge action blocked" };
+  if (experiment.is_awaiting_approval) return { className: "activity-led--approval", label: "User approval required" };
   if (experiment.is_running) return { className: "activity-led--active", label: "Active subagent" };
   if (experiment.is_judging) return { className: "activity-led--judging", label: "Judge evaluating" };
   return { className: "", label: "No active work" };
@@ -978,10 +993,49 @@ detailContent.addEventListener("click", (event) => {
   if (jobTarget) showJobDetail(jobTarget.dataset.jobRunId);
 });
 
-async function fetchJson(url) {
-  const response = await fetch(url);
-  if (!response.ok) throw new Error(`Request failed: ${response.status}`);
+jobContent.addEventListener("click", (event) => {
+  const permissionTarget = event.target.closest("[data-permission-option-id]");
+  if (permissionTarget) resolvePermission(permissionTarget);
+});
+
+async function fetchJson(url, options = undefined) {
+  const response = await fetch(url, options);
+  if (!response.ok) {
+    const body = await response.json().catch(() => ({}));
+    throw new Error(body.detail ?? `Request failed: ${response.status}`);
+  }
   return response.json();
+}
+
+async function resolvePermission(button) {
+  const permissionId = button.dataset.permissionId;
+  const optionId = button.dataset.permissionOptionId;
+  const selector = `[data-permission-id="${CSS.escape(permissionId)}"]`;
+  const buttons = [...jobContent.querySelectorAll(selector)];
+  const feedback = jobContent.querySelector(`[data-permission-feedback="${CSS.escape(permissionId)}"]`);
+  for (const choice of buttons) choice.disabled = true;
+  if (feedback) feedback.textContent = "Sending decision…";
+  try {
+    await fetchJson(
+      appUrl(`api/subagent-jobs/${encodeURIComponent(state.selectedJobId)}/permissions/${encodeURIComponent(permissionId)}`),
+      {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ option_id: optionId }),
+      },
+    );
+    const selected = state.selectedJobActivity
+      .flatMap((item) => item.permission_options ?? [])
+      .find((option) => option.option_id === optionId);
+    state.selectedJobActivity = state.selectedJobActivity.map((item) => item.permission_id === permissionId
+      ? { ...item, tool_status: selected?.kind ?? "resolved", permission_options: [] }
+      : item);
+    const content = document.querySelector("#job-activity-content");
+    if (content) content.innerHTML = `<ol id="job-activity-list">${state.selectedJobActivity.map(renderActivityItem).join("")}</ol>`;
+  } catch (requestError) {
+    for (const choice of buttons) choice.disabled = false;
+    if (feedback) feedback.textContent = requestError.message;
+  }
 }
 
 async function refresh() {
@@ -1061,6 +1115,7 @@ function showSubagentActivity(event) {
   } catch {
     return;
   }
+  if (payload?.activity?.some((item) => item.kind === "permission")) scheduleRefresh();
   if (!payload || payload.run_id !== state.selectedJobId || !jobDialog.open) return;
 
   state.selectedJobActivity = mergeJobActivity(state.selectedJobActivity, payload.activity ?? []);

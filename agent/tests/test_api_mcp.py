@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import json
-from unittest.mock import MagicMock
+from unittest.mock import AsyncMock, MagicMock
 
 from fastmcp import Client
 
@@ -26,6 +26,8 @@ _EXPECTED_TOOLS = {
     "get_subagent_status",
     "get_subagent_job",
     "list_subagent_jobs",
+    "list_pending_subagent_permissions",
+    "resolve_subagent_permission",
     "stop_subagent",
     "list_blocked_judge_items",
     "resume_judge_item",
@@ -38,6 +40,7 @@ def _services() -> tuple[MagicMock, MagicMock, MagicMock]:
     subagents = MagicMock()
     subagents.list_jobs.return_value = []
     subagents.list_subagents.return_value = []
+    subagents.resolve_permission = AsyncMock()
     judge_inbox = MagicMock()
     judge_inbox.list_blocked.return_value = []
     return experiments, subagents, judge_inbox
@@ -60,6 +63,8 @@ def test_mcp_lists_stable_tool_surface_and_tags() -> None:
         }
         assert tags["list_experiments"] == {"query"}
         assert tags["create_experiment"] == {"mutation"}
+        assert tags["list_pending_subagent_permissions"] == {"query"}
+        assert tags["resolve_subagent_permission"] == {"mutation"}
         dispatch = next(item for item in tools if item.name == "dispatch_experiment_development")
         assert set(dispatch.inputSchema["properties"]) == {
             "experiment_id",
@@ -125,5 +130,42 @@ def test_mcp_exposes_judge_recovery_through_arena() -> None:
         assert json.loads(resumed.data) == {"event_id": "event-1", "status": "blocked"}
         judge_inbox.list_blocked.assert_called_once_with("experiment-1")
         judge_inbox.resume.assert_called_once_with("event-1")
+
+    asyncio.run(call_tools())
+
+
+def test_mcp_exposes_subagent_permission_decisions_through_arena() -> None:
+    """MCP lists pending choices and submits the user's selected option."""
+    experiments, subagents, judge_inbox = _services()
+    permission = MagicMock()
+    permission.model_dump.return_value = {
+        "run_id": "run-1",
+        "permission_id": "permission-1",
+        "tool_status": "pending",
+        "permission_options": [{"option_id": "allow-once", "name": "Allow once", "kind": "allow_once"}],
+    }
+    subagents.list_pending_permissions.return_value = [permission]
+
+    async def call_tools() -> None:
+        async with Client(build_mcp_server(experiments, subagents, judge_inbox)) as client:
+            listed = await client.call_tool("list_pending_subagent_permissions", {"run_id": "run-1"})
+            resolved = await client.call_tool(
+                "resolve_subagent_permission",
+                {
+                    "run_id": "run-1",
+                    "permission_id": "permission-1",
+                    "option_id": "allow-once",
+                },
+            )
+
+        assert json.loads(listed.data) == [permission.model_dump.return_value]
+        assert json.loads(resolved.data) == {
+            "resolved": True,
+            "run_id": "run-1",
+            "permission_id": "permission-1",
+            "option_id": "allow-once",
+        }
+        subagents.list_pending_permissions.assert_called_once_with("run-1")
+        subagents.resolve_permission.assert_awaited_once_with("run-1", "permission-1", "allow-once")
 
     asyncio.run(call_tools())

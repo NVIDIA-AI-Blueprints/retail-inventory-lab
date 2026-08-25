@@ -167,6 +167,49 @@ def test_acp_backend_deny_policy_rejects_permission() -> None:
     assert backend._client.activity("session-1") == ("Use tool: permission denied",)
 
 
+def test_acp_backend_waits_for_user_permission_choice() -> None:
+    """Interactive ACP requests emit their choices and wait for a resolution."""
+
+    async def scenario() -> None:
+        backend = ACPSubagentBackend(
+            name="developer",
+            config=CodexSubagentConfig(),
+            description="Developer agent",
+        )
+        activity: list[tuple[str, SubagentActivityUpdate]] = []
+        backend.set_activity_sink(lambda thread_id, update: activity.append((thread_id, update)))
+        options = [
+            PermissionOption(option_id="once", name="Allow once", kind="allow_once"),
+            PermissionOption(option_id="reject", name="Reject", kind="reject_once"),
+        ]
+
+        request = asyncio.create_task(
+            backend._client.request_permission(
+                "session-1",
+                ToolCallUpdate(tool_call_id="tool-1", title="Install dependency"),
+                options,
+            )
+        )
+        await asyncio.sleep(0)
+        pending = activity[-1][1]
+
+        assert request.done() is False
+        assert pending.tool_status == "pending"
+        assert pending.permission_id is not None
+        assert [option.option_id for option in pending.permission_options] == ["once", "reject"]
+
+        await backend.resolve_permission("session-1", pending.permission_id, "once")
+        response = await request
+
+        assert response.outcome.outcome == "selected"
+        assert response.outcome.option_id == "once"  # type: ignore[union-attr]
+        assert activity[-1][1].tool_status == "allow_once"
+        with pytest.raises(RuntimeError, match="no longer pending"):
+            await backend.resolve_permission("session-1", pending.permission_id, "once")
+
+    asyncio.run(scenario())
+
+
 def test_acp_tool_activity_uses_kind_and_location_without_a_title() -> None:
     """Untitled ACP updates use safe descriptive labels instead of call IDs."""
     backend = ACPSubagentBackend(
@@ -374,11 +417,7 @@ def test_build_subagent_backend_creates_codex_acp_backend() -> None:
     assert backend.type == "acp"
     assert backend.resumable is True
     assert backend.command == "npx"
-    assert backend.args == (
-        "@zed-industries/codex-acp@0.16.0",
-        "--config",
-        'approvals_reviewer="auto_review"',
-    )
+    assert backend.args == ("@zed-industries/codex-acp@0.16.0",)
     assert backend.model == "gpt-5.4"
 
 

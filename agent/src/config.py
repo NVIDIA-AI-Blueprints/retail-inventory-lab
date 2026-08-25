@@ -189,9 +189,9 @@ class ACPBaseSubagentConfig(SubagentConfigBase):
         min_length=1,
         description="Agent-advertised ACP session mode selected for each session when configured.",
     )
-    permission_policy: Literal["allow_once", "deny"] = Field(
+    permission_policy: Literal["ask", "allow_once", "deny"] = Field(
         default="allow_once",
-        description="Headless response to ACP permission requests from the subagent.",
+        description="Response policy for ACP permission requests from the subagent.",
     )
 
 
@@ -246,11 +246,7 @@ class CodexSubagentConfig(OpinionatedSubagentConfigMixin, ACPBaseSubagentConfig)
         description="Command used to launch the Codex ACP adapter.",
     )
     args: list[str] = Field(
-        default_factory=lambda: [
-            "@zed-industries/codex-acp@0.16.0",
-            "--config",
-            'approvals_reviewer="auto_review"',
-        ],
+        default_factory=lambda: ["@zed-industries/codex-acp@0.16.0"],
         description="Command arguments for the Codex ACP adapter.",
     )
     env: list[str] = Field(
@@ -267,9 +263,9 @@ class CodexSubagentConfig(OpinionatedSubagentConfigMixin, ACPBaseSubagentConfig)
         min_length=1,
         description="Fixed Codex ACP session mode.",
     )
-    permission_policy: Literal["allow_once", "deny"] = Field(
-        default="deny",
-        description="Headless response to ACP permission requests from Codex.",
+    permission_policy: Literal["ask", "allow_once", "deny"] = Field(
+        default="ask",
+        description="Route Codex ACP permission requests to the Dashboard.",
     )
 
 
@@ -304,9 +300,9 @@ class ClaudeCodeSubagentConfig(OpinionatedSubagentConfigMixin, ACPBaseSubagentCo
         min_length=1,
         description="Fixed Claude Agent ACP session mode.",
     )
-    permission_policy: Literal["allow_once", "deny"] = Field(
-        default="deny",
-        description="Headless response to ACP permission requests from Claude Code.",
+    permission_policy: Literal["ask", "allow_once", "deny"] = Field(
+        default="ask",
+        description="Route Claude Code ACP permission requests to the Dashboard.",
     )
 
 

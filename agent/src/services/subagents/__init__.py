@@ -8,6 +8,7 @@ from .backends import (
     SubagentBackend,
     SubagentNotConnectedError,
     SubagentOperationNotSupported,
+    SubagentPermissionError,
     SubagentReconciliation,
     SubagentReconciliationAction,
     SubagentStatus,
@@ -16,7 +17,13 @@ from .backends import (
     build_subagent_backends,
 )
 from .middleware import SubagentReadToolsMiddleware
-from .models import SubagentActivity, SubagentActivityKind, SubagentJob, SubagentJobStatus
+from .models import (
+    SubagentActivity,
+    SubagentActivityKind,
+    SubagentJob,
+    SubagentJobStatus,
+    SubagentPermissionOption,
+)
 from .reconciler import SubagentServiceReconciler
 from .runner import SubagentJobRunner
 from .service import SubagentDisabledError, SubagentService, SubagentThreadBusyError
@@ -35,6 +42,8 @@ __all__ = [
     "SubagentJobStatus",
     "SubagentNotConnectedError",
     "SubagentOperationNotSupported",
+    "SubagentPermissionError",
+    "SubagentPermissionOption",
     "SubagentReadToolsMiddleware",
     "SubagentReconciliation",
     "SubagentReconciliationAction",

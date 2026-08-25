@@ -19,6 +19,7 @@ class ExperimentSummary(Experiment):
     is_running: bool = False
     is_judging: bool = False
     is_blocked: bool = False
+    is_awaiting_approval: bool = False
 
 
 class ExperimentActivity(BaseModel):
@@ -38,3 +39,16 @@ class SubagentJobDetail(BaseModel):
     job: SubagentJob
     judge: JudgeInboxItem | None = None
     activity: list[SubagentActivity] = Field(default_factory=list)
+
+
+class SubagentPermissionDecision(BaseModel):
+    """User-selected option for one pending ACP permission request."""
+
+    option_id: str = Field(min_length=1)
+
+
+class SubagentPermissionResolution(BaseModel):
+    """Acknowledgement that a permission choice reached the subagent backend."""
+
+    permission_id: str = Field(min_length=1)
+    option_id: str = Field(min_length=1)

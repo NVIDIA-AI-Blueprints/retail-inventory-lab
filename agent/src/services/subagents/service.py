@@ -16,6 +16,7 @@ from ..registry import Registry
 from .backends import (
     SubagentActivityUpdate,
     SubagentBackend,
+    SubagentPermissionError,
     SubagentStatus,
     build_subagent_backends,
 )
@@ -32,6 +33,7 @@ from .reconciler import SubagentServiceReconciler
 from .runner import (
     BackendObserved,
     JobFinished,
+    PermissionStateChanged,
     SubagentJobRunner,
     SubagentLifecycleUpdate,
     SubmissionStarted,
@@ -233,6 +235,42 @@ class SubagentService(AssistantService):
         self.get_job(run_id)
         return list(self._activity_by_run.get(run_id, ()))
 
+    def list_pending_permissions(self, run_id: str | None = None) -> list[SubagentActivity]:
+        """Return the latest unresolved permission requests, optionally for one job."""
+        run_ids: tuple[str, ...]
+        if run_id is not None:
+            self.get_job(run_id)
+            run_ids = (run_id,)
+        else:
+            run_ids = tuple(self._activity_by_run)
+
+        # A later activity entry with the same permission ID records its resolution.
+        latest_by_permission: dict[str, SubagentActivity] = {}
+        for current_run_id in run_ids:
+            for activity in self._activity_by_run.get(current_run_id, ()):
+                if activity.permission_id is not None:
+                    latest_by_permission[activity.permission_id] = activity
+        return sorted(
+            (
+                activity
+                for activity in latest_by_permission.values()
+                if activity.tool_status == "pending" and activity.permission_options
+            ),
+            key=lambda activity: activity.created_at,
+        )
+
+    async def resolve_permission(self, run_id: str, permission_id: str, option_id: str) -> None:
+        """Send a user's permission choice to the backend running the job."""
+        job = self.get_job(run_id)
+        if job.status not in {
+            SubagentJobStatus.PENDING,
+            SubagentJobStatus.RUNNING,
+            SubagentJobStatus.WAITING,
+        } or job.thread_id is None:
+            raise SubagentPermissionError("Subagent job is not awaiting a permission decision.")
+        backend = self._get_backend(job.subagent)
+        await backend.resolve_permission(job.thread_id, permission_id, option_id)
+
     async def dispatch(
         self,
         subagent_name: str,
@@ -406,6 +444,27 @@ class SubagentService(AssistantService):
             _LOGGER.info("Subagent job %s finished with status %s.", run_id, job.status.value)
             return job
 
+        if isinstance(update, PermissionStateChanged):
+            previous_status = job.status
+            if update.waiting and job.status in {SubagentJobStatus.PENDING, SubagentJobStatus.RUNNING}:
+                job.status = SubagentJobStatus.WAITING
+            elif not update.waiting and job.status is SubagentJobStatus.WAITING:
+                job.status = SubagentJobStatus.RUNNING
+            now = utc_now()
+            job.started_at = job.started_at or now
+            job.updated_at = now
+            self._registry.save(job)
+            if previous_status is SubagentJobStatus.PENDING and self._event_bus is not None:
+                JobStart(job_event_payload(job)).publish(self._event_bus)
+            if job.status is not previous_status:
+                _LOGGER.info(
+                    "Subagent job %s transitioned from %s to %s.",
+                    run_id,
+                    previous_status.value,
+                    job.status.value,
+                )
+            return job
+
         if update.thread_id is not None:
             job.thread_id = update.thread_id
         if update.remote_job_id is not None:
@@ -472,6 +531,9 @@ class SubagentService(AssistantService):
         message = update.message if update.kind is SubagentActivityKind.ASSISTANT else update.message.strip()
         message = _bounded_activity_message(message)
         activity = self._append_activity(run_id, thread_id, update, message)
+        if update.kind is SubagentActivityKind.PERMISSION:
+            waiting = update.tool_status == "pending" or bool(self.list_pending_permissions(run_id))
+            _ = self._update_lifecycle(run_id, PermissionStateChanged(waiting=waiting))
         pending = self._pending_activity_by_run.setdefault(run_id, {})
         pending[activity.sequence] = activity
         while len(pending) > _MAX_ACTIVITY_ITEMS:
@@ -524,6 +586,8 @@ class SubagentService(AssistantService):
             message=message,
             tool_call_id=update.tool_call_id,
             tool_status=update.tool_status,
+            permission_id=update.permission_id,
+            permission_options=list(update.permission_options),
         )
         items.append(activity)
         return activity

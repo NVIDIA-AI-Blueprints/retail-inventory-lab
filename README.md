@@ -215,7 +215,9 @@ automated research-and-development pipeline. Work with it from the terminal or
 an ACP-capable IDE such as VS Code to explore ideas, inspect existing work,
 define experiment plans, start a pipeline, review evidence, and recover blocked
 work. The Dashboard provides the project board, results leaderboard, current
-activity, and other experiment metrics.
+activity, other experiment metrics, and approval controls when a subagent asks
+permission to run a tool. A flashing yellow activity light marks experiments
+waiting for that user decision.
 
 Arena runs separately from the manager and owns experiment state, subagent
 lifecycle, judge automation, the API, Dashboard, and MCP tools. The manager

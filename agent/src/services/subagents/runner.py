@@ -46,7 +46,14 @@ class JobFinished:
     response_path: str | None = None
 
 
-SubagentLifecycleUpdate: TypeAlias = SubmissionStarted | BackendObserved | JobFinished
+@dataclass(frozen=True, slots=True)
+class PermissionStateChanged:
+    """Record whether a running job is waiting for a user permission choice."""
+
+    waiting: bool
+
+
+SubagentLifecycleUpdate: TypeAlias = SubmissionStarted | BackendObserved | JobFinished | PermissionStateChanged
 GetSubagentJob: TypeAlias = Callable[[str], SubagentJob]
 UpdateSubagentLifecycle: TypeAlias = Callable[[str, SubagentLifecycleUpdate], SubagentJob]
 

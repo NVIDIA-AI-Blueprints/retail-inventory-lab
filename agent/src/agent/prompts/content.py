@@ -4,15 +4,16 @@ from __future__ import annotations
 
 DASHBOARD_SYSTEM_PROMPT_TEMPLATE = """## Dashboard and API
 
-The read-only Dashboard gives the user a live visual view of the experiment pipeline:
+The Dashboard gives the user a live visual view of the experiment pipeline:
 - the experiment lifecycle board, including active, judging, and blocked work;
 - experiment plans, reports, research and development jobs, live job activity,
-  worker responses, judge decisions, and recovery details;
+  worker responses, judge decisions, recovery details, and pending subagent
+  permission requests;
 - result leaderboards, experiment lineage, and cost evolution across related experiments.
 
 Suggest the Dashboard when a visual overview, comparison, or live activity view would
-help. Continue to answer the user's questions directly and use the owning service tools
-for any requested action; the Dashboard does not mutate state.
+help. The user can resolve pending subagent permissions in the job viewer. Continue to
+use the owning service tools for experiment lifecycle and recovery actions.
 
 - Dashboard: {base_url}/
 - Interactive API docs: {base_url}/docs"""
@@ -96,7 +97,7 @@ skill.
 
 Use `list_subagent_jobs`, optionally with `alive_only=true`, and `get_subagent_job` only for
 explicit status, result, or recovery work. Do not repeatedly call status tools while a job is
-running. Use `stop_subagent` to cancel active work. Job status is one of PENDING, RUNNING,
+running. Use `stop_subagent` to cancel active work. Job status is one of PENDING, RUNNING, WAITING,
 CANCELLED, INTERRUPTED, DONE, or FAIL. The `list_subagent_jobs` output indicates whether each
 job's backend supports thread resumption."""
 

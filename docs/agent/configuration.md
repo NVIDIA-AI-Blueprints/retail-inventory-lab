@@ -78,12 +78,14 @@ subagents:
 - A custom ACP subagent requires `type: acp` and `command`. Optional fields are
   `args: []`, `env: []`, `model: null`, `model_config_id: model`, `session_mode: null`, and
   `resumable: true`. `permission_policy` defaults to `allow_once`; set it to
-  `deny` to reject every headless ACP permission request.
+  `ask` to route requests to the Dashboard or `deny` to reject every request.
 - A `codex` or `claude-code` subagent may set `type`, optional `model`, and
   optional `permission_policy`. Their command, arguments, environment, model
   option ID, `auto` session mode, and resumability are fixed by the assistant.
-  Both presets deny headless ACP permission requests by default. The Codex
-  preset enables its automatic approval reviewer.
+  Both presets default to `ask`: a running tool request pauses until the user
+  selects one of the ACP adapter's choices in the Dashboard subagent-job dialog.
+  The job reports `WAITING` while that choice is pending, then returns to
+  `RUNNING` after the permission is resolved.
 
 To enable [AIQ](https://build.nvidia.com/nvidia/aiq) research, replace the
 disabled researcher with:
@@ -122,12 +124,15 @@ Use `--yes` only for deliberate noninteractive cleanup.
 
 ## MCP Tool Access
 
-The Streamable HTTP endpoint at `http://127.0.0.1:8080/mcp` exposes 17
+The Streamable HTTP endpoint at `http://127.0.0.1:8080/mcp` exposes 19
 experiment, subagent, and blocked-judge-recovery operations used by the
 manager. The manager derives this endpoint from `api.host` and `api.port`,
 discovers its LangChain tools over MCP, and does not register duplicate
 in-process workflow tools. Arena must already be running before `acp` or `exec`
 constructs the manager.
+Pending ACP permissions can be inspected with
+`list_pending_subagent_permissions`; after the user chooses one of the returned
+options, submit its exact option ID with `resolve_subagent_permission`.
 Wildcard bind hosts resolve to `127.0.0.1` for this local client connection.
 Judge-only finalization is not exposed. Manager recovery is limited to listing
 blocked judge items and resuming one after its cause is resolved. The endpoint

@@ -13,6 +13,19 @@ from ...helpers import utc_now
 
 EXPERIMENT_JOB_ROLE_METADATA_KEY = "experiment_job_role"
 ExperimentJobRole: TypeAlias = Literal["researcher", "developer"]
+SubagentPermissionOptionKind: TypeAlias = Literal[
+    "allow_once", "allow_always", "reject_once", "reject_always"
+]
+
+
+class SubagentPermissionOption(BaseModel):
+    """One user-selectable response to a subagent permission request."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    option_id: str = Field(min_length=1)
+    name: str = Field(min_length=1)
+    kind: SubagentPermissionOptionKind
 
 
 class SubagentJobStatus(StrEnum):
@@ -20,6 +33,7 @@ class SubagentJobStatus(StrEnum):
 
     PENDING = "PENDING"
     RUNNING = "RUNNING"
+    WAITING = "WAITING"
     INTERRUPTED = "INTERRUPTED"
     CANCELLED = "CANCELLED"
     DONE = "DONE"
@@ -86,4 +100,6 @@ class SubagentActivity(BaseModel):
     message: str = Field(min_length=1)
     tool_call_id: str | None = Field(default=None, min_length=1)
     tool_status: str | None = Field(default=None, min_length=1)
+    permission_id: str | None = Field(default=None, min_length=1)
+    permission_options: list[SubagentPermissionOption] = Field(default_factory=list)
     created_at: datetime = Field(default_factory=utc_now)
