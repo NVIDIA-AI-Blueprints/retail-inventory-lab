@@ -228,7 +228,7 @@ class TestGraphDimensions:
         assert graph.num_skus == 40
 
     def test_num_actions(self, graph):
-        assert graph.num_actions == 375
+        assert graph.num_actions == 378
 
     def test_num_retailers(self, graph):
         assert graph.retailer_mask.sum().item() == 12
@@ -375,7 +375,78 @@ class TestSKUEligibility:
             )
 
     def test_total_eligible_pairs(self, graph):
-        assert graph.num_actions == 375
+        assert graph.num_actions == 378
+
+    def test_every_action_lies_on_a_supplier_to_demand_path(self, graph):
+        """Every TS1 action must be both supply-reachable and demand-useful."""
+        configured_demand = load_scenario_components("ts1", device="cpu").demand_sampler
+        action_pairs = set(
+            zip(
+                graph.action_edge.detach().cpu().tolist(),
+                graph.action_sku.detach().cpu().tolist(),
+                strict=True,
+            )
+        )
+        edge_src = graph.edge_src.detach().cpu().tolist()
+        edge_dst = graph.edge_dst.detach().cpu().tolist()
+        retailer_indices = graph.retailer_indices.detach().cpu().tolist()
+
+        supply_reachable = {
+            (node_idx, sku_idx)
+            for node_idx in graph.supplier_mask.detach()
+            .cpu()
+            .nonzero(as_tuple=False)
+            .flatten()
+            .tolist()
+            for sku_idx in range(graph.num_skus)
+        }
+        changed = True
+        while changed:
+            changed = False
+            for edge_idx, sku_idx in action_pairs:
+                source = edge_src[edge_idx]
+                destination = edge_dst[edge_idx]
+                if (source, sku_idx) in supply_reachable and (
+                    destination,
+                    sku_idx,
+                ) not in supply_reachable:
+                    supply_reachable.add((destination, sku_idx))
+                    changed = True
+
+        demand_useful = {
+            (retailer_indices[retailer_idx], sku_idx)
+            for retailer_idx, sku_idx in (configured_demand.mu > 0).nonzero(
+                as_tuple=False
+            ).tolist()
+        }
+        changed = True
+        while changed:
+            changed = False
+            for edge_idx, sku_idx in action_pairs:
+                source = edge_src[edge_idx]
+                destination = edge_dst[edge_idx]
+                if (destination, sku_idx) in demand_useful and (
+                    source,
+                    sku_idx,
+                ) not in demand_useful:
+                    demand_useful.add((source, sku_idx))
+                    changed = True
+
+        edge_idx_to_id = {idx: edge_id for edge_id, idx in graph.edge_id_to_idx.items()}
+        sku_idx_to_id = {idx: sku_id for sku_id, idx in graph.sku_id_to_idx.items()}
+        impossible = []
+        dead_ends = []
+        for edge_idx, sku_idx in sorted(action_pairs):
+            source = edge_src[edge_idx]
+            destination = edge_dst[edge_idx]
+            action_id = (edge_idx_to_id[edge_idx], sku_idx_to_id[sku_idx])
+            if (source, sku_idx) not in supply_reachable:
+                impossible.append(action_id)
+            if (destination, sku_idx) not in demand_useful:
+                dead_ends.append(action_id)
+
+        assert impossible == []
+        assert dead_ends == []
 
 
 # ---------------------------------------------------------------------------

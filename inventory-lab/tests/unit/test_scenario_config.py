@@ -230,7 +230,7 @@ def test_packaged_supplier_models_validate(scenario_id: str) -> None:
         ),
         (
             "ts1",
-            "e5b496d11eeddc2c5e22c9c0c23b38f713f9efd43a656b1869e09b199fd862b0",
+            "7fb5fe168f74b80b92ed89c10c4e7e30aa94a5178509c7c6dad41b439f4468cf",
         ),
     ],
 )
@@ -264,7 +264,7 @@ def test_packaged_execution_tensors_remain_unchanged(scenario_id: str, expected_
         ),
         (
             "ts1",
-            "ec783d2dee0f57b09eeb87c9b12f53636751ae6ffb31d27ee11169fd94471edc",
+            "579cc5eeb05e1edfcdcc287fc73db8c1f549d4da3911f4240e7dc83bbd86b0c4",
         ),
     ],
 )

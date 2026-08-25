@@ -175,6 +175,9 @@ target_nodes:
       1019:
         mean: 21.0
         std: 6.4
+      1020:
+        mean: 22.5
+        std: 4.0
   retailer_4:
     per_sku:
       1001:
@@ -348,6 +351,9 @@ target_nodes:
       1029:
         mean: 16.0
         std: 6.4
+      1030:
+        mean: 17.5
+        std: 4.0
   retailer_8:
     per_sku:
       1001:
@@ -521,3 +527,6 @@ target_nodes:
       1039:
         mean: 21.5
         std: 6.4
+      1040:
+        mean: 23.0
+        std: 4.0

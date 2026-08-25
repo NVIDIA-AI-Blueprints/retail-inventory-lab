@@ -110,7 +110,7 @@ def ts1_scenario_dims() -> dict[str, int]:
         "N": 18,
         "E": 25,
         "K": 40,
-        "F": 375,
+        "F": 378,
         "N_ret": 12,
         "L_max": 5,
     }

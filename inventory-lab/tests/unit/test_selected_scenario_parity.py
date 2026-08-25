@@ -37,7 +37,7 @@ def test_baseline_identity_graph_and_key_semantics() -> None:
 def test_ts1_identity_graph_and_key_semantics() -> None:
     components = load_scenario_components("ts1", device="cpu")
     assert components.scenario.digest == (
-        "5ae9f9717af0885f900e94b1c7f0ba4430e7f63832bf4318e63a6352235a155d"
+        "8fcc1fa78e21a980061ab0b28ca2ab58deed4d7cf307e6beccca663af6cd57bd"
     )
     graph = components.graph
     assert graph.compiled_graph_id == "ts1_compiled_00000001"
@@ -45,7 +45,7 @@ def test_ts1_identity_graph_and_key_semantics() -> None:
         18,
         25,
         40,
-        375,
+        378,
     )
     assert components.demand_sampler.mu[0, 0].item() == 20.0
     assert components.lead_time_module.L_max == 95
