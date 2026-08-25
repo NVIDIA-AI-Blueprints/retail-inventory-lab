@@ -129,7 +129,7 @@
       ]
     },
     {
-      "checkpoint_commit": null,
+      "checkpoint_commit": "ac820b30c0113cf2241d79a9937bb3d745ab09ba",
       "heading": "Phase 1 - Add standalone local policy evaluation",
       "implementation": {
         "completion": "COMPLETE",
