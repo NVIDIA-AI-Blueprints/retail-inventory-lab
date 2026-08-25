@@ -6,7 +6,12 @@ import sys
 
 import pytest
 
-from inventory_agent.cli import entrypoint
+from inventory_agent.cli import entrypoint, main
+
+
+def test_legacy_main_entrypoint_remains_available() -> None:
+    """Previously generated console-script wrappers can still import main."""
+    assert main is entrypoint
 
 
 def test_entrypoint_rejects_missing_project_agent_type_before_runtime_import(
