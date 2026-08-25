@@ -464,7 +464,7 @@
       "write_surface_exceptions": []
     },
     {
-      "checkpoint_commit": null,
+      "checkpoint_commit": "2caa222403e67741a7df556b4e8ee8bbd9a9e459",
       "heading": "Phase 8 - Remove full-state KPI subsetting",
       "implementation": {
         "completion": "COMPLETE",
