@@ -2,9 +2,9 @@
 
 ## Execution State
 
-**Current Phase:** Phase 1 - Centralize executable numeric validation
+**Current Phase:** Phase 2 - Author stochastic lead-time support
 **Status:** pending
-**Next Phase:** Phase 2 - Author stochastic lead-time support
+**Next Phase:** Phase 3 - Make lost-sales selectors unit explicit
 **Final Review:** pending
 **Approval Gate:** Explicit invocation of $implement-plan with this plan path
 
@@ -198,7 +198,7 @@ git diff --check
 **Goal:** Demand, cost, lead-time, and supplier models share one float32
 execution boundary and fail before component allocation.
 
-**Status:** pending
+**Status:** complete
 
 **Depends on:** none
 

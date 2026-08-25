@@ -119,11 +119,41 @@
     {
       "checkpoint_commit": null,
       "heading": "Phase 1 - Centralize executable numeric validation",
-      "implementation": null,
-      "phase_base": null,
-      "review_cycles": [],
-      "status": "pending",
-      "validation": [],
+      "implementation": {
+        "completion": "COMPLETE",
+        "result": "Added one shared finite-float32 config boundary across demand, objective, lead-time, and supplier models; retained graph-derived simulator checks; proved invalid values fail before allocation and valid packaged execution tensors remain unchanged."
+      },
+      "phase_base": "370ee5f95d2439539e277d339a3246913fb3e5cc",
+      "review_cycles": [
+        {
+          "cycle": 1,
+          "repair": null,
+          "verdict": "CLEAR"
+        }
+      ],
+      "status": "complete",
+      "validation": [
+        {
+          "command": "uv run --directory inventory-lab python -m pytest tests/unit/test_demand.py tests/unit/test_costs.py tests/unit/test_lead_time.py tests/unit/test_scenario_config.py -q -p no:cacheprovider",
+          "exit_code": 0,
+          "result": "231 passed, 1 GPU-only test skipped."
+        },
+        {
+          "command": "uv run --directory inventory-lab python -m ruff check src/config/_numeric.py src/config/demand.py src/config/cost.py src/config/lead_time.py src/config/simulator.py src/sim/costs.py tests/unit/test_demand.py tests/unit/test_costs.py tests/unit/test_scenario_config.py",
+          "exit_code": 0,
+          "result": "All checks passed."
+        },
+        {
+          "command": "uv run --directory inventory-lab python scripts/run_mypy.py",
+          "exit_code": 0,
+          "result": "No issues in 58 source files and 1 additional source file."
+        },
+        {
+          "command": "git diff --check",
+          "exit_code": 0,
+          "result": "No whitespace errors."
+        }
+      ],
       "write_surface_exceptions": []
     },
     {

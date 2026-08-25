@@ -3,10 +3,11 @@
 from __future__ import annotations
 
 import math
-import struct
 from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, StrictBool, field_validator, model_validator
+
+from inventory_lab.config._numeric import validate_finite_float32
 
 
 class SupplierModelConfig(BaseModel):
@@ -32,25 +33,14 @@ class SupplierModelConfig(BaseModel):
         if self.mode == "capacitated":
             if self.capacity_per_period is None:
                 raise ValueError("capacity_per_period is required when mode='capacitated'")
-            if not math.isfinite(self.capacity_per_period) or self.capacity_per_period <= 0:
+            validate_finite_float32(
+                self.capacity_per_period,
+                "capacity_per_period",
+                must_remain_positive=True,
+            )
+            if self.capacity_per_period <= 0:
                 raise ValueError(
-                    "capacity_per_period must be finite and positive, "
-                    f"got {self.capacity_per_period}"
-                )
-            try:
-                executable_capacity = struct.unpack(
-                    "!f", struct.pack("!f", self.capacity_per_period)
-                )[0]
-            except OverflowError as exc:
-                raise ValueError(
-                    "capacity_per_period must remain finite and positive when "
-                    "represented as float32, "
-                    f"got {self.capacity_per_period}"
-                ) from exc
-            if not math.isfinite(executable_capacity) or executable_capacity <= 0:
-                raise ValueError(
-                    "capacity_per_period must remain finite and positive when "
-                    "represented as float32, "
+                    "capacity_per_period must be positive, "
                     f"got {self.capacity_per_period}"
                 )
         return self
