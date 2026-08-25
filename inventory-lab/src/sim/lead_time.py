@@ -13,9 +13,10 @@ Resolution order for each edge e:
     2. Edge-level override from edge_overrides (partial: only provided fields
        override; the rest inherit from the group default).
 
-An explicit ``clamp_max`` is the pipeline depth ``L_max``. When it is null,
-the legacy projected-maximum-mean rule remains in effect, bounded below by the
-effective ``clamp_min`` so the complete configured support is representable.
+An explicit ``clamp_max`` is the pipeline depth ``L_max``. Stochastic models
+must author that support. Fixed models may leave it null, in which case the
+projected maximum configured mean determines the depth, bounded below by the
+effective ``clamp_min``.
 
 MDP element: exogenous information (W) -- pipeline delay process.
 """
@@ -42,12 +43,12 @@ def _project(values: Tensor, projection: str) -> Tensor:
 
 
 def _compute_lmax(config: ActualLeadTimeConfig) -> int:
-    """Resolve pipeline depth from explicit support or the legacy rule.
+    """Resolve pipeline depth from explicit support or fixed-mode means.
 
     An explicit upper clamp is authoritative. Otherwise, ``L_max`` is the
     greater of the effective lower clamp and projected maximum mean across all
-    edge groups and edge overrides. This preserves the legacy rule whenever
-    the lower clamp does not exceed the projected maximum mean.
+    edge groups and edge overrides. Stochastic configs always take the
+    explicit-support branch because validation requires ``clamp_max``.
 
     The configured ``integer_projection`` is applied to the maximum mean
     so that L_max is consistent with the projected lead-time values.
@@ -55,6 +56,8 @@ def _compute_lmax(config: ActualLeadTimeConfig) -> int:
     """
     if config.clamp_max is not None:
         return config.clamp_max
+    if config.mode != "fixed":
+        raise ValueError("stochastic lead-time support requires an explicit clamp_max")
 
     import math
 

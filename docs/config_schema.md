@@ -7,6 +7,11 @@ runtime scale, policy selection, training or evaluation protocols, tracking,
 and output routing. There is no legacy composite run document, loader, alias,
 converter, or migration tool.
 
+Scenario bundles are the sole simulator-configuration source, and the exact six
+compiled-graph CSV tables declared by a bundle are the sole topology source.
+There is no separate network model, YAML topology workflow, compatibility
+alias, or fallback loader.
+
 The executable schemas live in `inventory-lab/src/config/`. Standalone example
 inputs live under `inventory-lab/examples/configs/`; they are caller-owned
 policy, evaluation, training, and tracking documents, not simulator defaults or
@@ -30,6 +35,57 @@ NUL, raw bytes, NUL. Symlinks, missing files, duplicate references, paths
 outside the bundle, and incomplete or unrecognized compiled-graph CSV sets are
 rejected. Undeclared documentation does not affect identity.
 
+Resolved execution identity is a separate SHA-256 schema-1 digest over the
+materialized `ScenarioComponents`. Each named field is framed by an unsigned
+eight-byte big-endian name length, its UTF-8 name, an unsigned eight-byte
+big-endian payload length, and its payload. Scalars use compact canonical JSON;
+integer-keyed maps use sorted `[key,value]` entries. Tensors encode canonical
+dtype name, rank, signed eight-byte big-endian dimensions, byte length, and
+contiguous CPU C-order bytes. The ordered fields cover source scenario identity,
+compiled graph metadata and all runtime tensors, charged cost tensors, resolved
+demand and lead-time processes, and the float32 initial-inventory template.
+Device and Python object identity, policy, treatment, runtime, protocol,
+tracking, and output routing are excluded.
+
+Successful evaluation hashes the resolved components immediately before the
+first rollout group and again after the final group. A mismatch fails the run
+before result persistence. The completed schema-1 identity contains exactly
+`schema_version`, `algorithm`, `source_scenario_digest`, and
+`execution_digest`; it is persisted identically in result metadata,
+`summary.json`, `manifest.json`, and the standalone
+`execution_identity.json`. Persistence validates all available copies before
+creating the output run directory.
+
+### Compiled graph CSVs
+
+A compiled graph directory contains exactly six semantic CSV inputs. Their
+headers are exact and ordered; missing, extra, reordered, or duplicate columns
+are invalid:
+
+- `compiled_graphs.csv`: `compiled_graph_id,graph_name`
+- `compiled_nodes.csv`: `compiled_graph_id,node_id,node_type`
+- `compiled_edges.csv`: `compiled_graph_id,edge_id,lane_id,from_node_id,to_node_id,lane_type,cost_per_unit,cost_per_shipment,min_ship_qty,max_ship_qty,priority_rank`
+- `compiled_edge_skus.csv`: `compiled_graph_id,edge_id,sku_id,cost_per_unit`
+- `compiled_capacity_constraints.csv`: `compiled_graph_id,capacity_constraint_id,capacity_pool_id,bucket_start_ts,bucket_end_ts,capacity_value`
+- `compiled_capacity_constraint_members.csv`: `compiled_graph_id,capacity_constraint_id,member_type,member_id,coefficient`
+
+The metadata table contains one row, and one nonblank `compiled_graph_id`
+appears in every row of every table. Edge/SKU row presence is the complete
+eligibility declaration. An edge must have at least one such row. Per-SKU lead
+times, status flags, and shipment bounds are unsupported; edge bounds apply to
+all eligible SKUs. A blank edge `max_ship_qty` alone means positive infinity.
+All other executable numbers are finite in float32. Costs and bounds are
+nonnegative, priority ranks are positive integers, and minimum shipment
+quantity cannot exceed maximum shipment quantity.
+
+Capacity constraints use positive capacity values and a common, gap-free
+bucket calendar across pools. Every bucket in a pool repeats the same nonempty
+set of `LANE` members with identical positive coefficients. `NODE` and other
+member types, time-varying membership, and assigning one lane to multiple pools
+are invalid. The compiler validates the complete schema and all identities,
+relations, numeric bounds, calendars, and memberships before allocating graph
+tensors.
+
 ### Supplier model
 
 The supplier model represents an external production source, not a finite
@@ -44,6 +100,23 @@ outbound production limit. `mode: capacitated` requires a
 simulator's float32 execution dtype; the configured quantity limits total
 realized outbound production from each supplier in a period without
 introducing supplier stock depletion.
+
+### Actual lead-time support
+
+Stochastic actual-lead-time models must author a non-null `clamp_max`.
+Together with the effective `clamp_min` (1 when omitted), it defines the
+inclusive realizable support and the pipeline depth. A normal draw is first
+transformed by the configured `integer_projection`, then clipped to that
+authored support. The baseline scenario deliberately authors `[1, 11]`, where
+11 is `ceil(5 + 4 * 1.5)` from the largest configured mean and standard
+deviation. This changes baseline trajectories and expands its pipeline depth
+from 5 to 11; it is a modeling and storage consequence, not a performance
+claim. TS1 remains authored as `[1, 95]`.
+
+Fixed actual-lead-time models may leave `clamp_max` null. In that case pipeline
+depth is the larger of the effective lower clamp and the configured projection
+of the maximum resolved mean. Fixed lead times are projected and clipped to
+that derived support.
 
 ## Caller-owned models
 
@@ -60,9 +133,57 @@ Standalone scripts accept these concerns as separate inputs. Assistant-managed
 runs compose the same public models inside an agent-owned schema-version-1
 RunSpec. Inventory Lab does not import or parse RunSpecs.
 
+Evaluation metric selectors are unit explicit. `lost_sales_units` aggregates
+the physical quantity KPI `total_lost_units`; `lost_sales_cost` aggregates the
+currency-valued penalty KPI of the same name. There is no ambiguous selector
+that chooses between quantity and cost.
+
+Optional saved trajectories use schema version 2. The `actions` tensor is the
+pre-feasibility request over eligible edge/SKU action identities with shape
+`(episode, period, action)`. The
+`realized_inbound_shipments_by_node_sku` tensor is the post-feasibility
+destination aggregation with shape `(episode, period, node, sku)`, so a
+capacity or inventory constraint can make its quantity smaller than the
+request. `trajectories/schema.json` records each persisted tensor's name,
+storage dtype, concrete shape, dimension names, units, and transition stage.
+The complete tensor contract is:
+
+| Tensor | Dimensions | Units | Transition stage |
+| --- | --- | --- | --- |
+| `inventory` | episode, period, node, sku | inventory units | end of period |
+| `inventory_after_arrivals` | episode, period, node, sku | inventory units | post arrivals, pre feasibility |
+| `demand` | episode, period, retailer node, sku | inventory units | demand realization |
+| `lost_sales` | episode, period, retailer node, sku | inventory units | post fulfillment |
+| `costs` | episode, period, cost component | currency units | post cost accounting |
+| `actions` | episode, period, action | inventory units | pre-feasibility request |
+| `costs_by_node_sku` | episode, period, node, sku, cost component | currency units | post cost accounting |
+| `realized_inbound_shipments_by_node_sku` | episode, period, node, sku | inventory units | post-feasibility destination aggregation |
+| `lead_times` | episode, period, edge, sku | periods | pre-pipeline-insertion realization |
+
+Neural policy construction uses the frozen `ObservationConstructionConfig`
+and `ActionConfig` value objects directly across environment construction,
+training, inference, and serialization. `ObservationConstructionConfig`
+requires a positive `time_scale_steps`; only the observation time feature uses
+that scale, so it is independent of the runtime evaluation horizon. Action
+decoding rejects non-finite raw neural outputs on device before applying its
+configured non-negativity transform, scale, and optional integer projection.
+
+Native MLP policy bundles use schema version 4 only. They persist the exact
+observation and action model dumps, actor and graph construction contracts, and
+the learned observation-transform state. Schema version 3 and observation
+contracts that export an episode length are rejected rather than migrated.
+
 ## Validation rules
 
 All schemas forbid extra fields and validate before simulation allocation.
+Executable demand moments, lead-time moments, objective coefficients, and
+capacitated-supplier quantities must be finite when narrowed to the simulator's
+float32 dtype. Strictly positive fields must remain positive after narrowing;
+nonnegative fields may narrow to zero. Authored precision is retained in the
+validated model, while allocated execution tensors use float32. Cost sums that
+combine validated graph and objective values are checked again at component
+construction because two individually representable values can overflow when
+added.
 Scenario values own topology, actual stochastic processes, constraints,
 feasibility, charged costs, rewards, and KPIs. Policy forecasts may influence
 decisions but cannot replace actual demand, actual lead times, or charged costs.

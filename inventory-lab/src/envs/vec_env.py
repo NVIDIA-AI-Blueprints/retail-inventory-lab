@@ -23,8 +23,9 @@ import numpy as np
 import torch
 from torch import Tensor
 
-from inventory_lab.envs.actions import NonNegativityMethod, decode_actions
-from inventory_lab.envs.observations import ObservationConfig, build_obs, compute_obs_dim
+from inventory_lab.config.policy import ActionConfig, ObservationConstructionConfig
+from inventory_lab.envs.actions import decode_actions
+from inventory_lab.envs.observations import build_obs, compute_obs_dim
 from inventory_lab.graph.types import CompiledGraph
 from inventory_lab.sim.buffers import StepBuffers
 from inventory_lab.sim.costs import CostModule
@@ -36,15 +37,9 @@ from inventory_lab.sim.state import SimState
 from inventory_lab.sim.transition import step as sim_step
 
 
-def obs_dim(graph: CompiledGraph, obs_config: ObservationConfig | None = None) -> int:
-    """Compute the flat observation dimension.
-
-    Thin wrapper around :func:`observations.compute_obs_dim` for backwards
-    compatibility.
-    """
-    if obs_config is None:
-        obs_config = ObservationConfig()
-    return compute_obs_dim(graph, obs_config)
+def obs_dim(graph: CompiledGraph, config: ObservationConstructionConfig) -> int:
+    """Compute the flat observation dimension for a policy contract."""
+    return compute_obs_dim(graph, config)
 
 
 # ---------------------------------------------------------------------------
@@ -91,12 +86,10 @@ class InventoryVecEnv(gym.vector.VectorEnv[Tensor, Tensor | np.ndarray, Tensor])
         lead_time_module: LeadTimeModule,
         device: str = "cpu",
         seed: int | None = None,
-        obs_config: ObservationConfig | None = None,
+        observation_config: ObservationConstructionConfig,
+        action_config: ActionConfig,
         policy_input_provider: PolicyInputProvider | None = None,
-        action_method: NonNegativityMethod = NonNegativityMethod.SOFTPLUS,
-        action_scale: float = 30.0,
-        action_round_to_int: bool = True,
-        initial_inventory_fn: Any | None = None,
+        initial_inventory_template: Tensor | None = None,
     ) -> None:
         super().__init__()
 
@@ -108,14 +101,12 @@ class InventoryVecEnv(gym.vector.VectorEnv[Tensor, Tensor | np.ndarray, Tensor])
         self._lead_time_module = lead_time_module
         self._device = torch.device(device)
         self._L_max = lead_time_module.L_max
-        self._initial_inventory_fn = initial_inventory_fn
+        self._initial_inventory_template = initial_inventory_template
         self._policy_input_provider = policy_input_provider
 
         # Observation / action config
-        self._obs_config = obs_config or ObservationConfig(episode_length=episode_length)
-        self._action_method = action_method
-        self._action_scale = action_scale
-        self._action_round_to_int = action_round_to_int
+        self._observation_config = observation_config
+        self._action_config = action_config
 
         # RNG
         self._generator = torch.Generator(device=self._device)
@@ -123,7 +114,7 @@ class InventoryVecEnv(gym.vector.VectorEnv[Tensor, Tensor | np.ndarray, Tensor])
             self._generator.manual_seed(seed)
 
         # Spaces
-        od = compute_obs_dim(graph, self._obs_config)
+        od = compute_obs_dim(graph, self._observation_config)
         F = graph.num_actions
         self.observation_space = gym.spaces.Box(
             low=-np.inf,
@@ -185,24 +176,16 @@ class InventoryVecEnv(gym.vector.VectorEnv[Tensor, Tensor | np.ndarray, Tensor])
         return self._device
 
     @property
-    def obs_config(self) -> ObservationConfig:
-        return self._obs_config
+    def observation_config(self) -> ObservationConstructionConfig:
+        return self._observation_config
 
     @property
     def policy_input_provider(self) -> PolicyInputProvider | None:
         return self._policy_input_provider
 
     @property
-    def action_method(self) -> NonNegativityMethod:
-        return self._action_method
-
-    @property
-    def action_scale(self) -> float:
-        return self._action_scale
-
-    @property
-    def action_round_to_int(self) -> bool:
-        return self._action_round_to_int
+    def action_config(self) -> ActionConfig:
+        return self._action_config
 
     @property
     def state(self) -> SimState:
@@ -240,7 +223,13 @@ class InventoryVecEnv(gym.vector.VectorEnv[Tensor, Tensor | np.ndarray, Tensor])
             self._generator.manual_seed(seed)
 
         if self._state is None:
-            self._state = SimState.zeros(self._num_envs, self._graph, self._L_max, self._device)
+            self._state = SimState.zeros(
+                self._num_envs,
+                self._graph,
+                self._L_max,
+                self._device,
+                initial_inventory_template=self._initial_inventory_template,
+            )
             self._buffers = StepBuffers.create(self._num_envs, self._graph, self._L_max, self._device)
             self._pipe_buffer = torch.zeros(
                 self._num_envs,
@@ -254,8 +243,6 @@ class InventoryVecEnv(gym.vector.VectorEnv[Tensor, Tensor | np.ndarray, Tensor])
                 dtype=torch.bool,
                 device=self._device,
             )
-            if self._initial_inventory_fn is not None:
-                self._initial_inventory_fn(self._state, None)
         else:
             # Reset all environments
             all_mask = torch.ones(self._num_envs, dtype=torch.bool, device=self._device)
@@ -274,7 +261,7 @@ class InventoryVecEnv(gym.vector.VectorEnv[Tensor, Tensor | np.ndarray, Tensor])
         obs = build_obs(
             self._state,
             self._graph,
-            self._obs_config,
+            self._observation_config,
             pipe_buffer=self._pipe_buffer,
         )
         info = self._build_info()
@@ -319,9 +306,7 @@ class InventoryVecEnv(gym.vector.VectorEnv[Tensor, Tensor | np.ndarray, Tensor])
         action = decode_actions(
             action,
             self._graph,
-            method=self._action_method,
-            scale=self._action_scale,
-            round_to_int=self._action_round_to_int,
+            self._action_config,
         )
 
         # --- Simulator transition (all semantics live here) ---
@@ -357,7 +342,7 @@ class InventoryVecEnv(gym.vector.VectorEnv[Tensor, Tensor | np.ndarray, Tensor])
         final_obs = build_obs(
             self._state,
             self._graph,
-            self._obs_config,
+            self._observation_config,
             pipe_buffer=self._pipe_buffer,
         )
         info["final_obs"] = final_obs.clone()
@@ -378,7 +363,7 @@ class InventoryVecEnv(gym.vector.VectorEnv[Tensor, Tensor | np.ndarray, Tensor])
             obs = build_obs(
                 self._state,
                 self._graph,
-                self._obs_config,
+                self._observation_config,
                 pipe_buffer=self._pipe_buffer,
             )
             self._steps_since_reset = 0
@@ -396,7 +381,7 @@ class InventoryVecEnv(gym.vector.VectorEnv[Tensor, Tensor | np.ndarray, Tensor])
             obs = build_obs(
                 self._state,
                 self._graph,
-                self._obs_config,
+                self._observation_config,
                 pipe_buffer=self._pipe_buffer,
             )
         return obs, reward, terminated, truncated, info

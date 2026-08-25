@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import os
+import shutil
 import subprocess
 import sys
 import zipfile
@@ -23,11 +24,21 @@ def _run(command: list[str], *, cwd: Path, env: dict[str, str] | None = None) ->
 def test_built_wheels_expose_versioned_one_way_dependency_and_installed_apis(tmp_path: Path) -> None:
     """One isolated base-wheel install proves dependency direction and RunSpec imports."""
     repository = Path(__file__).resolve().parents[2]
+    build_repository = tmp_path / "source"
+    build_repository.mkdir()
+    shutil.copy2(repository / "pyproject.toml", build_repository / "pyproject.toml")
+    for project in ("inventory-lab", "agent"):
+        source_project = repository / project
+        build_project = build_repository / project
+        build_project.mkdir()
+        shutil.copy2(source_project / "pyproject.toml", build_project / "pyproject.toml")
+        shutil.copy2(source_project / "README.md", build_project / "README.md")
+        shutil.copytree(source_project / "src", build_project / "src")
     wheels = tmp_path / "wheels"
     wheels.mkdir()
     _run(
         ["uv", "build", "--wheel", "--package", "inventory-lab", "--out-dir", str(wheels)],
-        cwd=repository,
+        cwd=build_repository,
     )
     _run(
         [
@@ -39,7 +50,7 @@ def test_built_wheels_expose_versioned_one_way_dependency_and_installed_apis(tmp
             "--out-dir",
             str(wheels),
         ],
-        cwd=repository,
+        cwd=build_repository,
     )
     inventory_wheel = next(wheels.glob("inventory_lab-0.2.0-*.whl"))
     assistant_wheel = next(wheels.glob("inventory_lab_assistant-0.2.0-*.whl"))
@@ -57,12 +68,19 @@ from importlib.metadata import version
 from pathlib import Path
 import inventory_lab
 import inventory_lab_assistant
-from inventory_lab.config import load_scenario
+from importlib.util import find_spec
+from inventory_lab.config import load_scenario, load_scenario_components
 from inventory_lab_assistant.experiments import validate_run_spec
 assert version('inventory-lab') == '0.2.0'
 assert version('inventory-lab-assistant') == '0.2.0'
 assert inventory_lab.__version__ == '0.2.0'
 scenario = load_scenario('baseline')
+ts1 = load_scenario('ts1')
+assert load_scenario_components('baseline', device='cpu').graph.compiled_graph_id == '06aa1e76c9bec6aa'
+assert load_scenario_components('ts1', device='cpu').graph.compiled_graph_id == 'ts1_compiled_00000001'
+assert find_spec('inventory_lab.config.network') is None
+for name in ('NetworkConfig', 'NodeConfig', 'EdgeConfig'):
+    assert not hasattr(__import__('inventory_lab.config', fromlist=[name]), name)
 spec = validate_run_spec({
  'schema_version': 1, 'mode': 'evaluate',
  'metadata': {'experiment_id': 'wheel-test'},
@@ -74,6 +92,7 @@ spec = validate_run_spec({
  'evaluation_protocol': {'num_episodes': 1, 'episode_seeds': [1], 'measurement_steps': 2, 'metrics': ['total_cost']},
 })
 assert spec.mode == 'evaluate'
+assert ts1.digest
 for module in (inventory_lab, inventory_lab_assistant):
     path = Path(module.__file__).resolve()
     assert path.is_relative_to(Path(__import__('sys').prefix).resolve())

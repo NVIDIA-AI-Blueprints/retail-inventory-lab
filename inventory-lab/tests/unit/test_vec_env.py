@@ -26,7 +26,7 @@ import inventory_lab.envs.vec_env as vec_env_module
 from inventory_lab.config.cost import ObjectiveConfig
 from inventory_lab.config.demand import ActualDemandConfig
 from inventory_lab.config.lead_time import ActualLeadTimeConfig
-from inventory_lab.envs.actions import NonNegativityMethod
+from inventory_lab.config.policy import ActionConfig, ObservationConstructionConfig
 from inventory_lab.envs.vec_env import InventoryVecEnv, obs_dim
 from inventory_lab.graph.compiler import compile_graph
 from inventory_lab.policies import DynamicSSPolicy
@@ -36,9 +36,7 @@ from inventory_lab.sim.forecast import ForecastMoments
 from inventory_lab.sim.lead_time import LeadTimeModule
 from inventory_lab.sim.policy_inputs import PolicyInputs
 
-BASELINE_CSV_DIR = (
-    Path(__file__).resolve().parents[2] / "src" / "scenarios" / "baseline" / "graph"
-)
+BASELINE_CSV_DIR = Path(__file__).resolve().parents[2] / "src" / "scenarios" / "baseline" / "graph"
 CONFIGS_DIR = Path(__file__).resolve().parents[2] / "tests" / "fixtures" / "configs"
 
 # ---------------------------------------------------------------------------
@@ -96,6 +94,8 @@ def cost_module(graph):
 
 B = 8
 T = 10
+OBSERVATION_CONFIG = ObservationConstructionConfig(time_scale_steps=T)
+ACTION_CONFIG = ActionConfig()
 
 
 @pytest.fixture
@@ -107,6 +107,8 @@ def env(graph, cost_module, demand_sampler, lead_time_module):
         cost_module=cost_module,
         demand_sampler=demand_sampler,
         lead_time_module=lead_time_module,
+        observation_config=OBSERVATION_CONFIG,
+        action_config=ACTION_CONFIG,
         device=str(_dev(graph)),
         seed=42,
     )
@@ -121,6 +123,8 @@ def one_step_env(graph, cost_module, demand_sampler, lead_time_module):
         cost_module=cost_module,
         demand_sampler=demand_sampler,
         lead_time_module=lead_time_module,
+        observation_config=OBSERVATION_CONFIG,
+        action_config=ACTION_CONFIG,
         device=str(_dev(graph)),
         seed=42,
     )
@@ -154,8 +158,7 @@ class RecordingPolicyInputProvider:
                 sigma=self.demand_sampler.sigma.unsqueeze(0).expand(demand_shape),
             ),
             lead_time_forecast=ForecastMoments(
-                mu=self.lead_time_module.mu_e.unsqueeze(0).expand(lead_shape)
-                + offset,
+                mu=self.lead_time_module.mu_e.unsqueeze(0).expand(lead_shape) + offset,
                 sigma=self.lead_time_module.sigma_e.unsqueeze(0).expand(lead_shape),
             ),
             costs=CostParameters(
@@ -171,11 +174,7 @@ class RecordingPolicyInputProvider:
 
 
 def _policy_input_suffix_start(graph) -> int:
-    return (
-        2 * graph.num_nodes * graph.num_skus
-        + int(graph.retailer_mask.sum().item()) * graph.num_skus
-        + 1
-    )
+    return 2 * graph.num_nodes * graph.num_skus + int(graph.retailer_mask.sum().item()) * graph.num_skus + 1
 
 
 # ---------------------------------------------------------------------------
@@ -187,7 +186,7 @@ class TestSpaces:
     """Observation and action spaces have correct shapes and dtypes."""
 
     def test_observation_space_shape(self, env, graph):
-        od = obs_dim(graph)
+        od = obs_dim(graph, OBSERVATION_CONFIG)
         assert env.observation_space.shape == (B, od)
 
     def test_observation_space_dtype(self, env):
@@ -221,7 +220,7 @@ class TestReset:
 
     def test_reset_obs_shape(self, env, graph):
         obs, _info = env.reset()
-        od = obs_dim(graph)
+        od = obs_dim(graph, OBSERVATION_CONFIG)
         assert obs.shape == (B, od)
 
     def test_reset_obs_dtype(self, env):
@@ -241,11 +240,7 @@ class TestReset:
         """After reset, the physical-state prefix is zero."""
         obs, _ = env.reset()
         graph = env.graph
-        physical_dim = (
-            2 * graph.num_nodes * graph.num_skus
-            + int(graph.retailer_mask.sum().item()) * graph.num_skus
-            + 1
-        )
+        physical_dim = 2 * graph.num_nodes * graph.num_skus + int(graph.retailer_mask.sum().item()) * graph.num_skus + 1
         assert (obs[:, :physical_dim] == 0.0).all()
 
     def test_reset_with_seed(self, env):
@@ -274,7 +269,7 @@ class TestStep:
         F = graph.num_actions
         action = torch.zeros(B, F, device=_dev(graph))
         obs, _, _, _, _ = env.step(action)
-        od = obs_dim(graph)
+        od = obs_dim(graph, OBSERVATION_CONFIG)
         assert obs.shape == (B, od)
 
     def test_step_reward_shape(self, env, graph):
@@ -358,11 +353,7 @@ class TestEpisodeLifecycle:
             action = torch.zeros(B, F, device=dev)
             obs, _reward, _terminated, _truncated, _info = env.step(action)
 
-        physical_dim = (
-            2 * graph.num_nodes * graph.num_skus
-            + int(graph.retailer_mask.sum().item()) * graph.num_skus
-            + 1
-        )
+        physical_dim = 2 * graph.num_nodes * graph.num_skus + int(graph.retailer_mask.sum().item()) * graph.num_skus + 1
         assert (obs[:, :physical_dim] == 0.0).all()
 
     def test_final_obs_in_info(self, env, graph):
@@ -377,7 +368,7 @@ class TestEpisodeLifecycle:
 
         assert "final_obs" in info
         assert "done_mask" in info
-        od = obs_dim(graph)
+        od = obs_dim(graph, OBSERVATION_CONFIG)
         assert info["final_obs"].shape == (B, od)
         assert info["final_obs"].device == dev
         assert torch.equal(info["done_mask"], _terminated)
@@ -391,9 +382,7 @@ class TestEpisodeLifecycle:
         assert terminated.all()
         assert torch.equal(info["_final_obs"], terminated)
 
-    def test_gym_vector_wrapper_can_transform_same_step_final_obs(
-        self, one_step_env, graph
-    ):
+    def test_gym_vector_wrapper_can_transform_same_step_final_obs(self, one_step_env, graph):
         class AddOneObservation(gym.vector.VectorWrapper):
             def reset(
                 self,
@@ -409,9 +398,7 @@ class TestEpisodeLifecycle:
                 obs = obs + 1.0
                 final_obs = info["final_obs"]
                 final_mask = info["_final_obs"]
-                info["final_obs"] = torch.where(
-                    final_mask.unsqueeze(1), final_obs + 1.0, final_obs
-                )
+                info["final_obs"] = torch.where(final_mask.unsqueeze(1), final_obs + 1.0, final_obs)
                 return obs, reward, terminated, truncated, info
 
         wrapped = AddOneObservation(one_step_env)
@@ -421,11 +408,7 @@ class TestEpisodeLifecycle:
         obs, _, terminated, _, info = wrapped.step(action)
 
         assert terminated.all()
-        physical_dim = (
-            2 * graph.num_nodes * graph.num_skus
-            + int(graph.retailer_mask.sum().item()) * graph.num_skus
-            + 1
-        )
+        physical_dim = 2 * graph.num_nodes * graph.num_skus + int(graph.retailer_mask.sum().item()) * graph.num_skus + 1
         assert (obs[:, :physical_dim] == 1.0).all()
         assert torch.equal(info["_final_obs"], terminated)
         assert (info["final_obs"] >= 1.0).all()
@@ -441,7 +424,7 @@ class TestEpisodeLifecycle:
         assert "done_mask" not in info
         assert "kpis" not in info
         assert not terminated.any()
-        assert info["final_obs"].shape == (B, obs_dim(graph))
+        assert info["final_obs"].shape == (B, obs_dim(graph, OBSERVATION_CONFIG))
 
         for _ in range(T - 1):
             action = torch.zeros(B, F, device=dev)
@@ -513,7 +496,7 @@ class TestEpisodeLifecycle:
         for _ in range(int(T * 2.5)):
             action = torch.zeros(B, F, device=dev)
             obs, _reward, _terminated, _truncated, _info = env.step(action)
-            assert obs.shape == (B, obs_dim(graph))
+            assert obs.shape == (B, obs_dim(graph, OBSERVATION_CONFIG))
             assert not obs.isnan().any()
 
     def test_provider_timing_and_cost_identity(
@@ -537,9 +520,8 @@ class TestEpisodeLifecycle:
             demand_sampler=demand_sampler,
             lead_time_module=lead_time_module,
             policy_input_provider=provider,
-            action_method=NonNegativityMethod.CLAMP,
-            action_scale=1.0,
-            action_round_to_int=False,
+            observation_config=ObservationConstructionConfig(time_scale_steps=90),
+            action_config=ActionConfig(method="clamp", scale=1.0, round_to_int=False),
             device=str(_dev(graph)),
             seed=42,
         )
@@ -594,14 +576,14 @@ class TestEpisodeLifecycle:
             demand_sampler=demand_sampler,
             lead_time_module=lead_time_module,
             policy_input_provider=provider,
+            observation_config=OBSERVATION_CONFIG,
+            action_config=ACTION_CONFIG,
             device=str(_dev(graph)),
             seed=42,
         )
         try:
             env.reset()
-            obs, _reward, terminated, _truncated, info = env.step(
-                torch.zeros(B, graph.num_actions, device=_dev(graph))
-            )
+            obs, _reward, terminated, _truncated, info = env.step(torch.zeros(B, graph.num_actions, device=_dev(graph)))
 
             assert terminated.all()
             assert provider.calls == [0, 0]
@@ -639,9 +621,7 @@ class TestWrapperThinness:
     def test_num_envs_property(self, env):
         assert env.num_envs == B
 
-    def test_close_uses_vector_env_lifecycle_and_is_idempotent(
-        self, env, monkeypatch
-    ):
+    def test_close_uses_vector_env_lifecycle_and_is_idempotent(self, env, monkeypatch):
         env.reset(seed=42)
         cleanup_calls = 0
         original_close_extras = env.close_extras
@@ -701,6 +681,8 @@ class TestGPUSmoke:
             cost_module=cost_mod,
             demand_sampler=dm_sampler,
             lead_time_module=lt_mod,
+            observation_config=ObservationConstructionConfig(time_scale_steps=30),
+            action_config=ACTION_CONFIG,
             device=dev,
             seed=42,
         )

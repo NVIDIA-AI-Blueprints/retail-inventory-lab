@@ -10,6 +10,8 @@ from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, field_validator, model_validator
 
+from inventory_lab.config._numeric import validate_finite_float32
+
 
 class DemandSkuParams(BaseModel):
     """Per-SKU demand distribution parameters."""
@@ -22,6 +24,7 @@ class DemandSkuParams(BaseModel):
     @field_validator("mean")
     @classmethod
     def mean_must_be_positive(cls, v: float) -> float:
+        v = validate_finite_float32(v, "mean", must_remain_positive=True)
         if v <= 0:
             raise ValueError(f"mean must be positive, got {v}")
         return v
@@ -29,6 +32,7 @@ class DemandSkuParams(BaseModel):
     @field_validator("std")
     @classmethod
     def std_must_be_nonnegative(cls, v: float) -> float:
+        v = validate_finite_float32(v, "std")
         if v < 0:
             raise ValueError(f"std must be non-negative, got {v}")
         return v
@@ -46,15 +50,19 @@ class TargetNodeDemandParams(BaseModel):
     @field_validator("mean")
     @classmethod
     def mean_must_be_positive(cls, v: float | None) -> float | None:
-        if v is not None and v <= 0:
-            raise ValueError(f"mean must be positive, got {v}")
+        if v is not None:
+            v = validate_finite_float32(v, "mean", must_remain_positive=True)
+            if v <= 0:
+                raise ValueError(f"mean must be positive, got {v}")
         return v
 
     @field_validator("std")
     @classmethod
     def std_must_be_nonnegative(cls, v: float | None) -> float | None:
-        if v is not None and v < 0:
-            raise ValueError(f"std must be non-negative, got {v}")
+        if v is not None:
+            v = validate_finite_float32(v, "std")
+            if v < 0:
+                raise ValueError(f"std must be non-negative, got {v}")
         return v
 
     @model_validator(mode="after")

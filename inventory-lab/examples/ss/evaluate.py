@@ -81,7 +81,8 @@ def main() -> None:
             result,
             output_dir=args.output_dir,
             manifest=build_scenario_manifest(
-                scenario=components.scenario,
+                scenario_components=components,
+                execution_identity=result.metadata["execution_identity"],
                 runtime=runtime,
                 evaluation_protocol=protocol,
                 base_seed=args.base_seed,

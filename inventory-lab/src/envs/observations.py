@@ -21,11 +21,10 @@ Design rules (from skills/inventory-policy-development/references/policy-design.
 
 from __future__ import annotations
 
-from dataclasses import dataclass
-
 import torch
 from torch import Tensor
 
+from inventory_lab.config.policy import ObservationConstructionConfig
 from inventory_lab.graph.types import CompiledGraph
 from inventory_lab.sim.state import INFINITE_SUPPLIER_INVENTORY, SimState
 
@@ -42,35 +41,7 @@ POLICY_INPUT_FEATURE_ORDER = (
 )
 
 
-@dataclass(frozen=True)
-class ObservationConfig:
-    """Configuration for observation construction.
-
-    Parameters
-    ----------
-    inventory_scale:
-        Divisor for on-hand inventory normalisation. 1.0 = no scaling.
-    pipeline_scale:
-        Divisor for pipeline inventory normalisation. 1.0 = no scaling.
-    lost_sales_scale:
-        Divisor for lost-sales normalisation. 1.0 = no scaling.
-    episode_length:
-        Episode length T for time normalisation (time / T).
-        If None, raw time_step is used (no normalisation).
-    mask_infinite_supplier_inventory:
-        If True, replace the simulator's infinite-supplier stock sentinel with
-        zero in observations. The sentinel preserves simulator semantics but is
-        not a useful neural-network feature.
-    """
-
-    inventory_scale: float = 1.0
-    pipeline_scale: float = 1.0
-    lost_sales_scale: float = 1.0
-    episode_length: int | None = None
-    mask_infinite_supplier_inventory: bool = True
-
-
-def compute_obs_dim(graph: CompiledGraph, config: ObservationConfig) -> int:
+def compute_obs_dim(graph: CompiledGraph, config: ObservationConstructionConfig) -> int:
     """Compute the flat observation dimension.
 
     Parameters
@@ -89,12 +60,7 @@ def compute_obs_dim(graph: CompiledGraph, config: ObservationConfig) -> int:
     K = graph.num_skus
     N_ret = int(graph.retailer_mask.sum().item())
     policy_input_dim = (
-        2 * N_ret * K
-        + 2 * graph.num_edges
-        + N * K
-        + N_ret * K
-        + graph.num_edges
-        + 2 * graph.num_edges * K
+        2 * N_ret * K + 2 * graph.num_edges + N * K + N_ret * K + graph.num_edges + 2 * graph.num_edges * K
     )
     return N * K + N * K + N_ret * K + 1 + policy_input_dim
 
@@ -102,7 +68,7 @@ def compute_obs_dim(graph: CompiledGraph, config: ObservationConfig) -> int:
 def build_obs(
     state: SimState,
     graph: CompiledGraph,
-    config: ObservationConfig,
+    config: ObservationConstructionConfig,
     *,
     pipe_buffer: Tensor | None = None,
 ) -> Tensor:
@@ -162,10 +128,7 @@ def build_obs(
         lost = lost / config.lost_sales_scale
 
     # --- Normalised time index: (B,) -> (B, 1) ---
-    if config.episode_length is not None and config.episode_length > 0:
-        time_feat = (state.time_step.float() / config.episode_length).unsqueeze(-1)  # (B, 1)
-    else:
-        time_feat = state.time_step.float().unsqueeze(-1)  # (B, 1)
+    time_feat = (state.time_step.float() / config.time_scale_steps).unsqueeze(-1)
 
     parts = [inv, pipe_flat, lost, time_feat]
 
@@ -192,7 +155,6 @@ def build_obs(
 
 __all__ = [
     "POLICY_INPUT_FEATURE_ORDER",
-    "ObservationConfig",
     "build_obs",
     "compute_obs_dim",
 ]

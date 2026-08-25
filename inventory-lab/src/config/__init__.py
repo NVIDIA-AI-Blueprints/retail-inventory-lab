@@ -7,6 +7,7 @@ simulation starts.
 Scenario models own simulator truth; callers compose runtime, policy, and
 protocol models separately.
 """
+
 from .cost import ObjectiveConfig, ShippingCostConfig, VariableOrderCostConfig
 from .demand import (
     ActualDemandConfig,
@@ -19,8 +20,8 @@ from .lead_time import (
     EdgeGroupParams,
     EdgeOverrideParams,
 )
-from .network import EdgeConfig, NetworkConfig, NodeConfig
 from .policy import (
+    ActionConfig,
     DynamicSSPolicyConfig,
     FreshMLPPolicyConfig,
     ObservationConstructionConfig,
@@ -28,6 +29,8 @@ from .policy import (
 )
 from .runtime import ResolvedRuntime, RuntimeConfig, resolve_launcher_runtime
 from .scenario import (
+    SCENARIO_COMPONENTS_DIGEST_ALGORITHM,
+    SCENARIO_COMPONENTS_DIGEST_SCHEMA_VERSION,
     LoadedScenario,
     ScenarioCatalog,
     ScenarioComponents,
@@ -36,6 +39,7 @@ from .scenario import (
     load_scenario,
     load_scenario_components,
     scenario_bundle_digest,
+    scenario_components_digest,
 )
 from .simulator import InitialStateConfig, SupplierModelConfig
 from .tracking import (
@@ -47,7 +51,6 @@ from .tracking import (
     TrackingProtocol,
 )
 from .training import (
-    ActionConfig,
     OptimizerConfig,
     PolicyArchConfig,
     PPOTrainingParams,
@@ -55,13 +58,14 @@ from .training import (
 )
 
 __all__ = [
+    "SCENARIO_COMPONENTS_DIGEST_ALGORITHM",
+    "SCENARIO_COMPONENTS_DIGEST_SCHEMA_VERSION",
     "ActionConfig",
     "ActualDemandConfig",
     "ActualLeadTimeConfig",
     "AggregationConfig",
     "DemandSkuParams",
     "DynamicSSPolicyConfig",
-    "EdgeConfig",
     "EdgeGroupParams",
     "EdgeOverrideParams",
     "EvaluationProtocol",
@@ -70,8 +74,6 @@ __all__ = [
     "LoadedScenario",
     "MLflowConfig",
     "MLflowTrackingConfig",
-    "NetworkConfig",
-    "NodeConfig",
     "ObjectiveConfig",
     "ObservationConstructionConfig",
     "OptimizerConfig",
@@ -97,4 +99,5 @@ __all__ = [
     "load_scenario_components",
     "resolve_launcher_runtime",
     "scenario_bundle_digest",
+    "scenario_components_digest",
 ]

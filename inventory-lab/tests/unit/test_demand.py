@@ -14,8 +14,13 @@ from __future__ import annotations
 
 import pytest
 import torch
+from pydantic import ValidationError
 
-from inventory_lab.config.demand import ActualDemandConfig
+from inventory_lab.config.demand import (
+    ActualDemandConfig,
+    DemandSkuParams,
+    TargetNodeDemandParams,
+)
 from inventory_lab.graph.compiler import compile_graph
 from inventory_lab.sim.demand import DemandSampler
 
@@ -239,6 +244,47 @@ class TestStatistics:
 
 
 class TestValidation:
+    @pytest.mark.parametrize("model", [DemandSkuParams, TargetNodeDemandParams])
+    @pytest.mark.parametrize(
+        "field_name",
+        ["mean", "std"],
+    )
+    @pytest.mark.parametrize(
+        "value",
+        [float("nan"), float("inf"), float("-inf"), 1e100],
+    )
+    def test_demand_moments_reject_nonexecutable_float32_values(
+        self,
+        model,
+        field_name,
+        value,
+    ):
+        values = {"mean": 10.0, "std": 2.0}
+        values[field_name] = value
+
+        with pytest.raises(ValidationError, match="finite float32"):
+            model.model_validate(values)
+
+    @pytest.mark.parametrize("model", [DemandSkuParams, TargetNodeDemandParams])
+    def test_positive_demand_mean_must_survive_float32_narrowing(self, model):
+        with pytest.raises(ValidationError, match="remain positive"):
+            model.model_validate({"mean": 1e-100, "std": 0.0})
+
+    def test_graph_derived_empty_slots_keep_zero_mean_and_sigma(self, baseline_graph, device):
+        config = ActualDemandConfig.model_validate(
+            {
+                "family": "normal",
+                "nonnegative_projection": "clamp_zero",
+                "integer_projection": "round",
+                "target_nodes": {"retailer_0": {"per_sku": {1001: {"mean": 10.0, "std": 2.0}}}},
+            }
+        )
+
+        resolved = DemandSampler(config, baseline_graph, device=device)
+
+        assert (resolved.mu == 0).any()
+        assert (resolved.sigma[resolved.mu == 0] == 0).all()
+
     def test_unknown_node_raises(self, demand_config, baseline_graph, device):
         """ActualDemandConfig referencing a non-existent node name should raise ValueError."""
         from inventory_lab.config.demand import ActualDemandConfig, TargetNodeDemandParams

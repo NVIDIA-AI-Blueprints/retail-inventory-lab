@@ -64,14 +64,8 @@ def _deterministic_components():
 
 def _run_deterministic_window(**window: int) -> RolloutResult:
     graph, demand_sampler, lead_time_module, cost_module = _deterministic_components()
-
-    def initial_inventory(state: SimState, mask: torch.Tensor | None) -> None:
-        if mask is not None:
-            return
-        template = torch.zeros(graph.num_nodes, graph.num_skus)
-        template[graph.retailer_mask] = 5.0
-        state._initial_inventory = template
-        state.inventory.copy_(template.unsqueeze(0).expand_as(state.inventory))
+    initial_inventory_template = torch.zeros(graph.num_nodes, graph.num_skus)
+    initial_inventory_template[graph.retailer_mask] = 5.0
 
     return run_rollout(
         num_envs=1,
@@ -85,7 +79,7 @@ def _run_deterministic_window(**window: int) -> RolloutResult:
         num_episodes=1,
         seeds=[17],
         store_trajectories=True,
-        initial_inventory_fn=initial_inventory,
+        initial_inventory_template=initial_inventory_template,
         **window,
     )
 
@@ -161,20 +155,8 @@ def test_two_warmup_steps_preserve_state_and_measure_exact_three_step_window() -
 
 def test_warmup_lifecycle_resets_reused_env_slots_and_trajectories() -> None:
     graph, demand_sampler, lead_time_module, cost_module = _deterministic_components()
-    reset_masks: list[torch.Tensor] = []
-
-    def initial_inventory(state: SimState, mask: torch.Tensor | None) -> None:
-        template = torch.zeros(graph.num_nodes, graph.num_skus)
-        template[graph.retailer_mask] = 5.0
-        if mask is None:
-            state._initial_inventory = template
-            state.inventory.copy_(template.unsqueeze(0).expand_as(state.inventory))
-            return
-
-        reset_masks.append(mask.clone())
-        reset_template = template.clone()
-        reset_template[graph.retailer_mask] = 7.0
-        state.inventory[mask] = reset_template
+    initial_inventory_template = torch.zeros(graph.num_nodes, graph.num_skus)
+    initial_inventory_template[graph.retailer_mask] = 5.0
 
     result = run_rollout(
         num_envs=2,
@@ -188,22 +170,19 @@ def test_warmup_lifecycle_resets_reused_env_slots_and_trajectories() -> None:
         num_episodes=3,
         seeds=[17, 18, 19],
         store_trajectories=True,
-        initial_inventory_fn=initial_inventory,
+        initial_inventory_template=initial_inventory_template,
         warmup_steps=2,
         measurement_steps=3,
     )
 
     assert [kpis["measured_step_count"].item() for kpis in result.episode_kpis] == [3, 3, 3]
     assert [kpis["total_cost"].item() for kpis in result.episode_kpis] == pytest.approx(
-        [60.0, 60.0, 180.0]
+        [60.0, 60.0, 60.0]
     )
     assert [kpis["average_on_hand_units"].item() for kpis in result.episode_kpis] == (
-        pytest.approx([20.0, 20.0, 60.0])
+        pytest.approx([20.0, 20.0, 20.0])
     )
     assert all(kpis["fill_rate"].item() == pytest.approx(1.0) for kpis in result.episode_kpis)
-    assert reset_masks
-    assert reset_masks[0].tolist() == [True, True]
-
     assert result.trajectories is not None
     retailer_inventory = result.trajectories["inventory"][:, :, graph.retailer_mask, 0]
     torch.testing.assert_close(
@@ -211,10 +190,7 @@ def test_warmup_lifecycle_resets_reused_env_slots_and_trajectories() -> None:
         torch.tensor([[[4.0, 4.0], [3.0, 3.0], [2.0, 2.0], [1.0, 1.0], [0.0, 0.0]]]
         ).expand(2, -1, -1),
     )
-    torch.testing.assert_close(
-        retailer_inventory[2],
-        torch.tensor([[6.0, 6.0], [5.0, 5.0], [4.0, 4.0], [3.0, 3.0], [2.0, 2.0]]),
-    )
+    torch.testing.assert_close(retailer_inventory[2], retailer_inventory[0])
 
 
 def test_zero_warmup_matches_omitted_legacy_full_horizon() -> None:

@@ -28,6 +28,7 @@ from inventory_lab.graph.compiler import compile_graph
 from inventory_lab.policies import DynamicSSPolicy
 from inventory_lab.sim.costs import CostModule
 from inventory_lab.sim.demand import DemandSampler
+from inventory_lab.sim.kpi import compute_episode_kpis
 from inventory_lab.sim.lead_time import LeadTimeModule
 from inventory_lab.sim.policy_inputs import resolve_policy_inputs
 from inventory_lab.sim.rollout import RolloutResult, run_rollout
@@ -153,6 +154,34 @@ def test_profile_range_attributes_linked_d2h_device_event() -> None:
             [profile_range, dynamic_index],
             range_name,
         )
+
+
+def test_partial_kpi_profile_reads_no_physical_or_policy_state(graph) -> None:
+    """Profile partial KPI extraction with non-accumulator state inaccessible."""
+    state = SimState.zeros(4, graph, 5, _dev(graph))
+    state.measured_step_count.fill_(3)
+    inaccessible = object()
+    for name in (
+        "inventory",
+        "pipeline",
+        "time_step",
+        "done",
+        "lost_sales",
+        "demand",
+        "costs",
+        "realized_shipments",
+        "inventory_after_arrivals",
+        "policy_inputs",
+    ):
+        setattr(state, name, inaccessible)
+
+    with torch.profiler.profile(
+        activities=[torch.profiler.ProfilerActivity.CPU]
+    ) as profiler:
+        kpis = compute_episode_kpis(state, graph, row_count=2)
+
+    assert kpis["total_cost"].shape == (2,)
+    assert any(event.name == "aten::slice" for event in profiler.events())
 
 
 # ---------------------------------------------------------------------------
@@ -455,13 +484,30 @@ class TestTrajectory:
         assert result.trajectories is not None
         traj = result.trajectories
 
+        assert set(traj) == {
+            "inventory",
+            "inventory_after_arrivals",
+            "demand",
+            "lost_sales",
+            "costs",
+            "actions",
+            "costs_by_node_sku",
+            "realized_inbound_shipments_by_node_sku",
+            "lead_times",
+        }
+
         assert traj["inventory"].shape == (num_ep, T, N, K)
         assert traj["demand"].shape == (num_ep, T, N_ret, K)
         assert traj["lost_sales"].shape == (num_ep, T, N_ret, K)
         assert traj["costs"].shape == (num_ep, T, 5)
         assert traj["actions"].shape == (num_ep, T, F)
         assert traj["costs_by_node_sku"].shape == (num_ep, T, N, K, 5)
-        assert traj["actions_by_node_sku"].shape == (num_ep, T, N, K)
+        assert traj["realized_inbound_shipments_by_node_sku"].shape == (
+            num_ep,
+            T,
+            N,
+            K,
+        )
 
         E = graph.num_edges
         assert traj["lead_times"].shape == (num_ep, T, E, K)
@@ -513,10 +559,10 @@ class TestTrajectory:
         summed = nk_costs.sum(dim=(2, 3))  # (B, T, 5)
         torch.testing.assert_close(summed, global_costs, atol=1e-4, rtol=1e-5)
 
-    def test_trajectory_actions_nk_nonneg(
+    def test_trajectory_realized_inbound_shipments_nonnegative(
         self, graph, policy, cost_module, demand_sampler, lead_time_module
     ):
-        """Inbound replenishment per (node, SKU) must be non-negative."""
+        """Realized inbound shipments per (node, SKU) must be non-negative."""
         T = 5
         num_ep = 4
         result = run_rollout(
@@ -534,7 +580,54 @@ class TestTrajectory:
         )
         traj = result.trajectories
         assert traj is not None
-        assert (traj["actions_by_node_sku"] >= -1e-6).all()
+        assert (traj["realized_inbound_shipments_by_node_sku"] >= -1e-6).all()
+
+    def test_requested_action_exceeds_constrained_realized_inbound_shipment(
+        self, graph, cost_module, demand_sampler, lead_time_module
+    ):
+        action_index = next(
+            index
+            for index, edge_index in enumerate(graph.action_edge.cpu().tolist())
+            if not bool(
+                graph.supplier_mask[graph.edge_src[edge_index]].detach().cpu().item()
+            )
+        )
+        edge_index = int(graph.action_edge[action_index].detach().cpu().item())
+        sku_index = int(graph.action_sku[action_index].detach().cpu().item())
+        destination_index = int(graph.edge_dst[edge_index].detach().cpu().item())
+
+        def constrained_policy(state):
+            actions = torch.zeros(
+                state.inventory.shape[0],
+                graph.num_actions,
+                dtype=torch.float32,
+                device=state.inventory.device,
+            )
+            actions[:, action_index] = 10.0
+            return actions
+
+        result = run_rollout(
+            num_envs=1,
+            episode_horizon=1,
+            device=str(_dev(graph)),
+            graph=graph,
+            policy=constrained_policy,
+            cost_module=cost_module,
+            demand_sampler=demand_sampler,
+            lead_time_module=lead_time_module,
+            num_episodes=1,
+            seeds=[0],
+            store_trajectories=True,
+        )
+
+        assert result.trajectories is not None
+        requested = result.trajectories["actions"][0, 0, action_index]
+        realized = result.trajectories["realized_inbound_shipments_by_node_sku"][
+            0, 0, destination_index, sku_index
+        ]
+        assert requested == 10.0
+        assert realized == 0.0
+        assert realized < requested
 
     def test_trajectory_with_auto_reset(
         self, graph, policy, cost_module, demand_sampler, lead_time_module

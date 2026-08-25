@@ -2,19 +2,30 @@
 
 from __future__ import annotations
 
+import hashlib
 import os
+import re
 import shutil
+from dataclasses import replace
 from pathlib import Path
 
 import pytest
+import torch
 import yaml
 from pydantic import ValidationError
 
-from inventory_lab.config import ScenarioConfig, ScenarioReference, SupplierModelConfig
+from inventory_lab.config import (
+    EdgeGroupParams,
+    EdgeOverrideParams,
+    ScenarioConfig,
+    ScenarioReference,
+    SupplierModelConfig,
+)
 from inventory_lab.config.scenario import (
     load_scenario,
     load_scenario_components,
     scenario_bundle_digest,
+    scenario_components_digest,
 )
 
 SCENARIO_ROOT = Path(__file__).resolve().parents[2] / "src" / "scenarios"
@@ -136,12 +147,181 @@ def test_nonexecutable_supplier_capacity_rejects_before_graph_compilation(
         )
 
 
+@pytest.mark.parametrize("model", [EdgeGroupParams, EdgeOverrideParams])
+@pytest.mark.parametrize("field_name", ["mean", "std"])
+@pytest.mark.parametrize(
+    "value",
+    [float("nan"), float("inf"), float("-inf"), 1e100],
+)
+def test_lead_time_moments_reject_nonexecutable_float32_values(
+    model, field_name: str, value: float
+) -> None:
+    raw = {"mean": 3.0, "std": 1.0}
+    raw[field_name] = value
+
+    with pytest.raises(ValidationError, match="finite float32"):
+        model.model_validate(raw)
+
+
+@pytest.mark.parametrize("model", [EdgeGroupParams, EdgeOverrideParams])
+def test_positive_lead_time_mean_must_survive_float32_narrowing(model) -> None:
+    with pytest.raises(ValidationError, match="remain positive"):
+        model.model_validate({"mean": 1e-100, "std": 0.0})
+
+
+def test_stochastic_lead_time_requires_authored_maximum_before_graph_compilation(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    bundle = tmp_path / "scenario"
+    shutil.copytree(SCENARIO_ROOT / "baseline", bundle)
+    lead_time_path = bundle / "lead_time.yaml"
+    raw = yaml.safe_load(lead_time_path.read_text())
+    raw["clamp_max"] = None
+    lead_time_path.write_text(yaml.safe_dump(raw, sort_keys=False), encoding="utf-8")
+
+    def fail_if_called(*args: object, **kwargs: object) -> None:
+        pytest.fail("graph compilation must not run without stochastic support")
+
+    monkeypatch.setattr("inventory_lab.config.scenario.compile_graph", fail_if_called)
+
+    with pytest.raises(ValidationError, match="explicit clamp_max"):
+        load_scenario_components(ScenarioReference(path="scenario"), workspace_root=tmp_path)
+
+
+@pytest.mark.parametrize("child_name", ["demand", "lead_time", "objective"])
+def test_nonexecutable_scenario_numbers_reject_before_graph_compilation(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, child_name: str
+) -> None:
+    bundle = tmp_path / "scenario"
+    shutil.copytree(SCENARIO_ROOT / "baseline", bundle)
+    child_path = bundle / f"{child_name}.yaml"
+    raw = yaml.safe_load(child_path.read_text())
+    if child_name == "demand":
+        raw["target_nodes"]["retailer_0"]["per_sku"][1001]["mean"] = 1e100
+    elif child_name == "lead_time":
+        raw["edge_groups"]["INBOUND"]["mean"] = 1e100
+    else:
+        raw["holding_cost"]["warehouse_0"] = 1e100
+    child_path.write_text(yaml.safe_dump(raw, sort_keys=False), encoding="utf-8")
+
+    def fail_if_called(*args: object, **kwargs: object) -> None:
+        pytest.fail("graph compilation must not run for invalid scenario numbers")
+
+    monkeypatch.setattr("inventory_lab.config.scenario.compile_graph", fail_if_called)
+
+    with pytest.raises(ValidationError, match="finite float32"):
+        load_scenario_components(ScenarioReference(path="scenario"), workspace_root=tmp_path)
+
+
 @pytest.mark.parametrize("scenario_id", ["baseline", "ts1"])
 def test_packaged_supplier_models_validate(scenario_id: str) -> None:
     supplier = load_scenario(scenario_id).supplier
     assert supplier.mode == "uncapacitated"
     assert supplier.infinite_stock is True
     assert supplier.capacity_per_period is None
+
+
+@pytest.mark.parametrize(
+    ("scenario_id", "expected_digest"),
+    [
+        (
+            "baseline",
+            "b7fd53b0e7760e7cea39b19bb703be5573ff11a8738df9a6c4e1a0613d359e70",
+        ),
+        (
+            "ts1",
+            "e5b496d11eeddc2c5e22c9c0c23b38f713f9efd43a656b1869e09b199fd862b0",
+        ),
+    ],
+)
+def test_packaged_execution_tensors_remain_unchanged(scenario_id: str, expected_digest: str) -> None:
+    components = load_scenario_components(scenario_id)
+    tensors = (
+        components.demand_sampler.mu,
+        components.demand_sampler.sigma,
+        components.lead_time_module.mu_e,
+        components.lead_time_module.sigma_e,
+        components.cost_module.holding_costs,
+        components.cost_module.lost_sales_penalties,
+        components.cost_module.fixed_costs_per_edge,
+        components.cost_module.variable_costs,
+        components.cost_module.shipping_costs,
+        components.graph.supplier_out_cap,
+    )
+    actual_digest = hashlib.sha256(
+        b"".join(tensor.detach().cpu().contiguous().numpy().tobytes() for tensor in tensors)
+    ).hexdigest()
+
+    assert actual_digest == expected_digest
+
+
+@pytest.mark.parametrize(
+    ("scenario_id", "expected_digest"),
+    [
+        (
+            "baseline",
+            "79d8ab8fa2b2736ef8ad5aa95ca0aa588607475fd8b57416e5ac1ede71b82d9c",
+        ),
+        (
+            "ts1",
+            "ec783d2dee0f57b09eeb87c9b12f53636751ae6ffb31d27ee11169fd94471edc",
+        ),
+    ],
+)
+def test_execution_digest_is_repeatable_lowercase_sha256(
+    scenario_id: str, expected_digest: str
+) -> None:
+    first = load_scenario_components(scenario_id, device="cpu")
+    second = load_scenario_components(scenario_id, device="cpu")
+
+    first_digest = scenario_components_digest(first)
+    assert first_digest == scenario_components_digest(second)
+    assert first_digest == expected_digest
+    assert re.fullmatch(r"[0-9a-f]{64}", first_digest)
+
+
+def test_execution_digest_excludes_device_and_object_identity() -> None:
+    components = load_scenario_components("baseline", device="cpu")
+    expected = scenario_components_digest(components)
+
+    components.graph.device = torch.device("meta")
+    assert scenario_components_digest(replace(components, device="cuda:99")) == expected
+
+
+@pytest.mark.parametrize(
+    "category",
+    [
+        "graph_metadata",
+        "graph_mapping",
+        "graph_tensor",
+        "actual_cost",
+        "demand",
+        "lead_time",
+        "initial_state",
+    ],
+)
+def test_execution_digest_changes_for_every_semantic_category(category: str) -> None:
+    components = load_scenario_components("baseline", device="cpu")
+    source_digest = components.scenario.digest
+    initial_digest = scenario_components_digest(components)
+
+    if category == "graph_metadata":
+        components.graph.graph_name += "-mutated"
+    elif category == "graph_mapping":
+        components.graph.node_idx_to_name[0] += "-mutated"
+    elif category == "graph_tensor":
+        components.graph.edge_priority[0] += 1
+    elif category == "actual_cost":
+        components.cost_module.actual_parameters.holding[0, 0] += 1
+    elif category == "demand":
+        components.demand_sampler.mu[0, 0] += 1
+    elif category == "lead_time":
+        components.lead_time_module.mu_e[0] += 1
+    else:
+        components.initial_inventory_template[1, 0] += 1
+
+    assert components.scenario.digest == source_digest
+    assert scenario_components_digest(components) != initial_digest
 
 
 def test_scenario_schema_version_is_required_and_independent() -> None:

@@ -725,3 +725,90 @@ does not prove the stronger DynamicSS formula preconditions, so invalid
 configured policy/scenario combinations can silently alter actions. Until a
 user-authorized fourth repair establishes that invariant once and a fresh review
 returns `CLEAR`, Phase 1 cannot be checkpointed and no later phase may begin.
+
+## 2026-08-25T20:07:39Z — Phase 6 - Consolidate policy construction config
+
+- Branch: `implement-plan-simulator-config-simplification`
+- HEAD: `c0ff7283a611f889287906f8e5ad0042c703d7fe`
+- Phase base: `c0ff7283a611f889287906f8e5ad0042c703d7fe`
+- Classification: `REVIEW`
+- Status: blocked after the maximum three repair cycles; partial Phase 6 work is uncommitted.
+
+### Implementation report
+
+The phase implementation completed the intended clean cutover: required strict
+positive `ObservationConstructionConfig.time_scale_steps`; frozen authoritative
+observation and action models; direct model propagation through envs, factories,
+adapters, examples, YAML, and RunSpecs; removal of `ObservationConfig`,
+`NonNegativityMethod`, loose action scalars, and policy-owned episode length;
+`torch._assert_async` finite-action checks; and schema-4-only native MLP bundle
+serialization with exact config and learned transform state. CUDA-only checks
+remain deferred as allowed by the plan.
+
+### Review and repair history
+
+1. R001 MEDIUM: schema-4 bundles accepted transform state contradicting the
+   observation model. Repair required or forbade normalization/clip state from
+   the model, enforced exact symmetric clip bounds, validated constructed
+   bundles, and added missing/extra/mismatch and numeric-equivalence tests.
+2. R002 MEDIUM: the authoritative time scale coercively accepted booleans,
+   floats, and strings. Repair used a strict positive integer field and added
+   direct-model, YAML, RunSpec, and bundle rejection tests.
+3. R003 MEDIUM: `transform_torchrl_training_env()` retained independent loose
+   normalization and clip parameters. Repair removed those parameters and
+   derived transforms solely from the environment's frozen observation model.
+4. R004 MEDIUM: schema-4 graph loading retained missing-field synthesis and did
+   not reconcile policy-input feature dimension. Repair enforced exact graph
+   and feature fields, removed retailer-index fallback synthesis, validated
+   feature dimension, and validated public context loading before allocation.
+5. R005 MEDIUM: schema-4 validation accepted unknown top-level/model fields,
+   action-dimension mismatch, and malformed graph encodings after coercion.
+   Repair enforced exact schema fields and model dimensions plus raw graph
+   dtype, domain, shape, length, and range checks before actor/environment
+   allocation.
+6. R006 MEDIUM, unresolved: `_validate_graph_contract()` still does not
+   validate the five persisted mapping fields. An empty `node_id_to_idx`
+   passes standalone bundle validation. List/tuple graph encodings are also
+   converted to tensors before their declared length and index range are
+   rejected. The final reviewer requires structural and semantic validation of
+   every mapping (complete contiguous ranges, uniqueness, cardinality, inverse
+   node-name agreement) and raw sequence length/range validation before tensor
+   construction or copying.
+
+### Changed files and scope
+
+The full uncommitted diff contains 27 modified files with 1,098 insertions and
+744 deletions. Product changes are confined to the Phase 6 policy config,
+environment, adapter, MLP example/bundle, maintained config, RunSpec, tests, and
+documentation surfaces, plus coordinator plan/ledger state.
+
+Authorized write-surface exceptions:
+
+- `inventory-lab/tests/unit/test_runtime_config.py` — direct authoritative
+  policy-config migration and frozen/strict validation coverage.
+- `agent/tests/test_run_spec.py` — maintained inline fresh-MLP RunSpec scale
+  migration and strict managed validation coverage.
+
+No files are staged. No partial Phase 6 commit was created.
+
+### Validation evidence
+
+- `uv run --directory inventory-lab python -m pytest tests/unit/test_actions.py tests/unit/test_observations.py tests/unit/test_vec_env.py tests/unit/test_env_factory.py tests/unit/test_torchrl_env.py tests/unit/test_torchrl_native_mlp_model.py -q -p no:cacheprovider` — exit 0; 129 passed, 4 CUDA-only skipped, 4 existing TorchRL deprecation warnings.
+- `uv run --package inventory-lab-assistant python -m pytest agent -q -k "reference_run_specs or run_spec" -p no:cacheprovider` — exit 0; 27 passed, 279 deselected.
+- Exact Phase 6 Ruff command — exit 0; all checks passed.
+- `uv run --directory inventory-lab python scripts/run_mypy.py` — exit 0; 58 package files and 1 example target passed.
+- `git diff --check` — exit 0.
+- Repair-focused schema-4 bundle tests — exit 0; 17 passed.
+
+### Recovery attempted and required decision
+
+Three fresh repair agents addressed R001 through R005, and every repair was
+followed by the exact phase validation and a fresh whole-diff review. R006
+remains after the third permitted repair cycle.
+
+To resume, the user must explicitly authorize another Phase 6 repair cycle.
+That repair should stay within `inventory-lab/examples/mlp/policy/bundle.py`
+and `inventory-lab/tests/unit/test_torchrl_native_mlp_model.py`, validate all
+mapping semantics, and prove malformed raw sequences fail before tensor
+conversion. After repair, rerun every exact Phase 6 command and launch another
+fresh whole-diff review before checkpointing.

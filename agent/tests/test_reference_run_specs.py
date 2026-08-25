@@ -35,6 +35,7 @@ def test_reference_run_specs_match_selected_source_workflows() -> None:
         "world_size": 1,
     }
     assert isinstance(baseline.policy, FreshMLPPolicyConfig)
+    assert baseline.policy.observation.time_scale_steps == baseline.horizon == 90
     assert baseline.post_training_evaluation_protocol is not None
     assert baseline.post_training_evaluation_protocol.warmup_steps == 0
     assert baseline.post_training_evaluation_protocol.measurement_steps == 90
@@ -69,6 +70,8 @@ def test_references_pin_explicit_episode_seeds_and_no_treatment() -> None:
         assert reference.base_seed == 42
         assert protocol.num_episodes == 1_000
         assert len(protocol.episode_seeds) == len(set(protocol.episode_seeds)) == 1_000
+        assert "lost_sales_units" in protocol.metrics
+        assert "lost_sales_cost" not in protocol.metrics
 
     assert protocols[0].episode_seeds == protocols[1].episode_seeds
     assert protocols[0].episode_seeds[:3] == [398764591, 1478610112, 1537364731]

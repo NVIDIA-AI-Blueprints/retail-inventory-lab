@@ -4,6 +4,7 @@ architecture:
   hidden_sizes: [8]
   activation: relu
 observation:
+  time_scale_steps: 2
   inventory_scale: 1.0
   pipeline_scale: 1.0
   lost_sales_scale: 1.0

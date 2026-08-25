@@ -41,7 +41,7 @@ Tensor shapes:
 from __future__ import annotations
 
 from dataclasses import dataclass
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING
 
 import torch
 from torch import Tensor
@@ -59,35 +59,26 @@ if TYPE_CHECKING:
 INFINITE_SUPPLIER_INVENTORY = 1e9
 
 
-def build_scenario_initial_inventory_fn(
+def build_scenario_initial_inventory_template(
     initial_inventory: dict[str, float | dict[int, float]],
     supplier: SupplierModelConfig,
     graph: CompiledGraph,
-    device: str,
-) -> Any | None:
-    """Build scenario initialization directly from scenario-owned values."""
-    if not initial_inventory and not supplier.infinite_stock:
-        return None
-
-    def _set_initial_inventory(state: SimState, mask: torch.Tensor | None = None) -> None:
-        if mask is not None:
-            return
-        values = torch.zeros(
-            graph.num_nodes, graph.num_skus, dtype=torch.float32, device=device
-        )
-        for node_name, node_value in initial_inventory.items():
-            node_index = graph.node_name_to_idx[node_name]
-            if isinstance(node_value, dict):
-                for sku_id, quantity in node_value.items():
-                    values[node_index, graph.sku_id_to_idx[int(sku_id)]] = float(quantity)
-            else:
-                values[node_index, :] = float(node_value)
-        if supplier.infinite_stock:
-            values[graph.supplier_mask] = INFINITE_SUPPLIER_INVENTORY
-        state._initial_inventory = values
-        state.inventory[:] = values.unsqueeze(0).expand(state.inventory.shape[0], -1, -1)
-
-    return _set_initial_inventory
+    device: torch.device | str,
+) -> Tensor:
+    """Materialize scenario-owned initial inventory as one float32 tensor."""
+    values = torch.zeros(
+        graph.num_nodes, graph.num_skus, dtype=torch.float32, device=device
+    )
+    for node_name, node_value in initial_inventory.items():
+        node_index = graph.node_name_to_idx[node_name]
+        if isinstance(node_value, dict):
+            for sku_id, quantity in node_value.items():
+                values[node_index, graph.sku_id_to_idx[int(sku_id)]] = float(quantity)
+        else:
+            values[node_index, :] = float(node_value)
+    if supplier.infinite_stock:
+        values[graph.supplier_mask] = INFINITE_SUPPLIER_INVENTORY
+    return values
 
 
 @dataclass
@@ -191,62 +182,6 @@ class SimState:
     _initial_inventory: Tensor | None = None
 
     # -----------------------------------------------------------------------
-    # Subset extraction
-    # -----------------------------------------------------------------------
-
-    def subset(self, indices: Tensor) -> SimState:
-        """Return a new SimState containing only the environments at *indices*.
-
-        Parameters
-        ----------
-        indices:
-            1-D int64 tensor of environment indices to extract.
-        """
-        subset_policy_inputs = (
-            None
-            if self.policy_inputs is None
-            else _subset_policy_inputs(self.policy_inputs, indices)
-        )
-        origin = (
-            self._policy_inputs_origin
-            if self.policy_inputs is self._policy_inputs_origin_snapshot
-            else None
-        )
-        return SimState(
-            inventory=self.inventory[indices],
-            pipeline=self.pipeline[indices],
-            time_step=self.time_step[indices],
-            done=self.done[indices],
-            lost_sales=self.lost_sales[indices],
-            demand=self.demand[indices],
-            costs=self.costs[indices],
-            realized_shipments=self.realized_shipments[indices],
-            cumulative_cost=self.cumulative_cost[indices],
-            cumulative_costs_by_component=self.cumulative_costs_by_component[indices],
-            cumulative_lost_sales=self.cumulative_lost_sales[indices],
-            cumulative_demand=self.cumulative_demand[indices],
-            stockout_steps=self.stockout_steps[indices],
-            cumulative_inventory=self.cumulative_inventory[indices],
-            measured_step_count=self.measured_step_count[indices],
-            cumulative_on_hand_units=self.cumulative_on_hand_units[indices],
-            cumulative_pipeline_units=self.cumulative_pipeline_units[indices],
-            cumulative_requested_quantity=self.cumulative_requested_quantity[indices],
-            cumulative_accepted_quantity=self.cumulative_accepted_quantity[indices],
-            positive_requested_action_lines=self.positive_requested_action_lines[indices],
-            positive_accepted_action_lines=self.positive_accepted_action_lines[indices],
-            constraint_binding_action_lines=self.constraint_binding_action_lines[indices],
-            inventory_after_arrivals=self.inventory_after_arrivals[indices],
-            policy_inputs=subset_policy_inputs,
-            _policy_inputs_origin=origin,
-            _policy_inputs_origin_snapshot=(
-                subset_policy_inputs if origin is not None else None
-            ),
-            _policy_inputs_configured_source=(
-                self._policy_inputs_configured_source if origin is not None else None
-            ),
-        )
-
-    # -----------------------------------------------------------------------
     # Factory
     # -----------------------------------------------------------------------
 
@@ -257,6 +192,7 @@ class SimState:
         graph: CompiledGraph,
         L_max: int,
         device: torch.device | str,
+        initial_inventory_template: Tensor | None = None,
     ) -> SimState:
         """Create a zero-initialised SimState on *device*.
 
@@ -271,6 +207,9 @@ class SimState:
             not by the graph compiler.
         device:
             PyTorch device string or object (e.g. ``"cpu"``, ``"cuda:0"``).
+        initial_inventory_template:
+            Optional scenario-owned ``(N, K)`` float32 tensor copied into every
+            environment row at construction and each physical reset.
         """
         if batch_size <= 0:
             raise ValueError(f"batch_size must be positive, got {batch_size}")
@@ -284,6 +223,24 @@ class SimState:
         K = graph.num_skus
         N_ret = int(graph.retailer_mask.sum().item())
 
+        if initial_inventory_template is not None:
+            expected_shape = (N, K)
+            if initial_inventory_template.shape != expected_shape:
+                raise ValueError(
+                    "initial_inventory_template must have shape "
+                    f"{expected_shape}, got {tuple(initial_inventory_template.shape)}"
+                )
+            if initial_inventory_template.dtype != torch.float32:
+                raise ValueError(
+                    "initial_inventory_template must have dtype float32, got "
+                    f"{initial_inventory_template.dtype}"
+                )
+            if initial_inventory_template.device != dev:
+                raise ValueError(
+                    "initial_inventory_template must be on the simulator device "
+                    f"{dev}, got {initial_inventory_template.device}"
+                )
+
         def _f(*shape: int) -> Tensor:
             return torch.zeros(list(shape), dtype=torch.float32, device=dev)
 
@@ -293,8 +250,12 @@ class SimState:
         def _b(*shape: int) -> Tensor:
             return torch.zeros(list(shape), dtype=torch.bool, device=dev)
 
+        inventory = _f(B, N, K)
+        if initial_inventory_template is not None:
+            inventory.copy_(initial_inventory_template.unsqueeze(0).expand(B, -1, -1))
+
         return cls(
-            inventory=_f(B, N, K),
+            inventory=inventory,
             pipeline=_f(B, E, K, L_max),
             time_step=_i(B),
             done=_b(B),
@@ -318,6 +279,7 @@ class SimState:
             constraint_binding_action_lines=_i(B),
             inventory_after_arrivals=_f(B, N, K),
             policy_inputs=None,
+            _initial_inventory=initial_inventory_template,
         )
 
     # -----------------------------------------------------------------------
@@ -403,21 +365,3 @@ class SimState:
         self._policy_inputs_origin = None
         self._policy_inputs_origin_snapshot = None
         self._policy_inputs_configured_source = None
-
-
-def _subset_policy_inputs(inputs: PolicyInputs, indices: Tensor) -> PolicyInputs:
-    """Slice batched forecasts while retaining the shared costs object."""
-    from inventory_lab.sim.forecast import ForecastMoments
-    from inventory_lab.sim.policy_inputs import PolicyInputs
-
-    return PolicyInputs(
-        demand_forecast=ForecastMoments(
-            mu=inputs.demand_forecast.mu[indices],
-            sigma=inputs.demand_forecast.sigma[indices],
-        ),
-        lead_time_forecast=ForecastMoments(
-            mu=inputs.lead_time_forecast.mu[indices],
-            sigma=inputs.lead_time_forecast.sigma[indices],
-        ),
-        costs=inputs.costs,
-    )

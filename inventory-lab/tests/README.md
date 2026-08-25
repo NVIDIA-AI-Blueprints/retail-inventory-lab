@@ -87,7 +87,7 @@ Unit tests validate isolated components with small, explicit inputs.
 #### Graph compiler
 
 - network with 1 supplier, 1 warehouse, 3 retailers compiles to expected indices
-- arbitrary node ordering in YAML still produces stable indexed mapping
+- arbitrary row ordering in `compiled_nodes.csv` still produces stable indexed mapping
 - invalid edge endpoint raises schema/compiler error
 
 #### Pipeline mechanics

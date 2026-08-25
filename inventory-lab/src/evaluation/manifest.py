@@ -15,7 +15,9 @@ from __future__ import annotations
 import json
 import logging
 import platform
+import re
 import subprocess
+from collections.abc import Mapping
 from dataclasses import asdict, dataclass, field
 from datetime import UTC, datetime
 from pathlib import Path
@@ -23,9 +25,75 @@ from typing import Any
 
 from inventory_lab.config.evaluation import EvaluationProtocol
 from inventory_lab.config.runtime import RuntimeConfig
-from inventory_lab.config.scenario import LoadedScenario
+from inventory_lab.config.scenario import ScenarioComponents, scenario_components_digest
 
 _log = logging.getLogger(__name__)
+
+EXECUTION_IDENTITY_SCHEMA_VERSION = 1
+EXECUTION_IDENTITY_ALGORITHM = "sha256"
+_SHA256_RE = re.compile(r"^[0-9a-f]{64}$")
+
+
+@dataclass(frozen=True)
+class ExecutionIdentity:
+    """Strict identity shared by one evaluation and all of its artifacts."""
+
+    schema_version: int
+    algorithm: str
+    source_scenario_digest: str
+    execution_digest: str
+
+    def __post_init__(self) -> None:
+        if self.schema_version != EXECUTION_IDENTITY_SCHEMA_VERSION:
+            raise ValueError(
+                "execution identity schema_version must be "
+                f"{EXECUTION_IDENTITY_SCHEMA_VERSION}"
+            )
+        if self.algorithm != EXECUTION_IDENTITY_ALGORITHM:
+            raise ValueError(
+                f"execution identity algorithm must be {EXECUTION_IDENTITY_ALGORITHM!r}"
+            )
+        for name in ("source_scenario_digest", "execution_digest"):
+            if not _SHA256_RE.fullmatch(getattr(self, name)):
+                raise ValueError(f"execution identity {name} must be lowercase SHA-256")
+
+    def to_dict(self) -> dict[str, Any]:
+        """Return the exact schema-1 JSON object."""
+        return asdict(self)
+
+    @classmethod
+    def from_mapping(cls, value: Mapping[str, Any]) -> ExecutionIdentity:
+        """Validate and construct an identity without accepting extra fields."""
+        expected = {
+            "schema_version",
+            "algorithm",
+            "source_scenario_digest",
+            "execution_digest",
+        }
+        if set(value) != expected:
+            raise ValueError(f"execution identity must contain exactly {sorted(expected)!r}")
+        if not isinstance(value["schema_version"], int) or isinstance(
+            value["schema_version"], bool
+        ):
+            raise ValueError("execution identity schema_version must be an integer")
+        if not all(
+            isinstance(value[name], str)
+            for name in ("algorithm", "source_scenario_digest", "execution_digest")
+        ):
+            raise ValueError("execution identity digest and algorithm values must be strings")
+        return cls(**dict(value))
+
+
+def completed_execution_identity(
+    *, source_scenario_digest: str, execution_digest: str
+) -> ExecutionIdentity:
+    """Build the schema-1 identity for a successfully verified evaluation."""
+    return ExecutionIdentity(
+        schema_version=EXECUTION_IDENTITY_SCHEMA_VERSION,
+        algorithm=EXECUTION_IDENTITY_ALGORITHM,
+        source_scenario_digest=source_scenario_digest,
+        execution_digest=execution_digest,
+    )
 
 
 @dataclass
@@ -75,6 +143,7 @@ class ExperimentManifest:
     experiment_name: str
     run_type: str
     config_snapshot: dict[str, Any]
+    execution_identity: ExecutionIdentity
     git_sha: str = "unknown"
     git_dirty: bool = False
     seeds: list[int] = field(default_factory=list)
@@ -149,6 +218,9 @@ class ExperimentManifest:
             path = path / "manifest.json"
         with path.open() as f:
             data = json.load(f)
+        data["execution_identity"] = ExecutionIdentity.from_mapping(
+            data["execution_identity"]
+        )
         return cls(**data)
 
 
@@ -221,7 +293,8 @@ def _extract_tracker_metadata(tracker: Any) -> dict[str, str | None]:
 
 def build_scenario_manifest(
     *,
-    scenario: LoadedScenario,
+    scenario_components: ScenarioComponents,
+    execution_identity: Mapping[str, Any] | ExecutionIdentity,
     runtime: RuntimeConfig,
     evaluation_protocol: EvaluationProtocol,
     base_seed: int,
@@ -239,10 +312,21 @@ def build_scenario_manifest(
         "mlflow_experiment_name": None,
         "tensorboard_log_dir": None,
     }
+    identity = (
+        execution_identity
+        if isinstance(execution_identity, ExecutionIdentity)
+        else ExecutionIdentity.from_mapping(execution_identity)
+    )
+    scenario = scenario_components.scenario
+    if identity.source_scenario_digest != scenario.digest:
+        raise ValueError("execution identity source digest does not match scenario components")
+    if identity.execution_digest != scenario_components_digest(scenario_components):
+        raise ValueError("execution identity digest does not match scenario components")
     name = scenario.reference.id or Path(scenario.reference.path or "scenario").name
     return ExperimentManifest(
         experiment_name=name,
         run_type="evaluate",
+        execution_identity=identity,
         config_snapshot={
             "scenario": {
                 "reference": scenario.reference.model_dump(mode="json", exclude_none=True),
@@ -266,6 +350,10 @@ def build_scenario_manifest(
 
 
 __all__ = [
+    "EXECUTION_IDENTITY_ALGORITHM",
+    "EXECUTION_IDENTITY_SCHEMA_VERSION",
+    "ExecutionIdentity",
     "ExperimentManifest",
     "build_scenario_manifest",
+    "completed_execution_identity",
 ]

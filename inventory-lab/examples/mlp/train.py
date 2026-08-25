@@ -41,7 +41,6 @@ from inventory_lab.distributed import (
     init_resolved_runtime,
 )
 from inventory_lab.envs import (
-    ObservationConfig,
     make_scenario_torchrl_env,
     transform_torchrl_training_env,
 )
@@ -103,37 +102,24 @@ def train_scenario(
         raise ValueError("scenario components do not match resolved runtime device")
 
     training = training_protocol.training
-    local_minibatch_size = training_protocol.local_minibatch_size(
-        world_size=resolved.world_size
-    )
+    local_minibatch_size = training_protocol.local_minibatch_size(world_size=resolved.world_size)
     seed = base_seed + resolved.rank * SEED_STRIDE
     torch.manual_seed(seed)
     if output_dir is not None and resolved.is_rank_zero:
         Path(output_dir).mkdir(parents=True, exist_ok=True)
 
-    observation = ObservationConfig(
-        inventory_scale=float(policy.observation.inventory_scale),
-        pipeline_scale=float(policy.observation.pipeline_scale),
-        lost_sales_scale=float(policy.observation.lost_sales_scale),
-        episode_length=horizon,
-        mask_infinite_supplier_inventory=(
-            policy.observation.mask_infinite_supplier_inventory
-        ),
-    )
     base_env = make_scenario_torchrl_env(
         scenario=scenario_components,
         runtime=resolved.runtime,
         resolved_runtime=resolved,
         horizon=horizon,
         base_seed=seed,
-        observation=observation,
+        observation=policy.observation,
         action_decoder=policy.action_decoder,
     )
     env = transform_torchrl_training_env(
         base_env,
         training=training,
-        normalize_observations=policy.observation.normalize,
-        observation_clip=policy.observation.clip,
     )
     device = torch.device(resolved.device)
     actor_critic = make_actor_critic(
@@ -145,19 +131,12 @@ def train_scenario(
         log_std_min=policy.log_std_min,
         log_std_max=policy.log_std_max,
     )
-    training_actor_critic = (
-        wrap_ddp(actor_critic, device=device) if dist_info.is_distributed else actor_critic
-    )
+    training_actor_critic = wrap_ddp(actor_critic, device=device) if dist_info.is_distributed else actor_critic
     trainable_params = list(training_actor_critic.parameters())
     log_std_params = [
-        parameter
-        for name, parameter in training_actor_critic.named_parameters()
-        if name.endswith("log_std")
+        parameter for name, parameter in training_actor_critic.named_parameters() if name.endswith("log_std")
     ]
-    updates = math.ceil(
-        training.total_steps
-        / (resolved.runtime.num_envs * training.rollout_length)
-    )
+    updates = math.ceil(training.total_steps / (resolved.runtime.num_envs * training.rollout_length))
     local_frames_per_batch = resolved.local_num_envs * training.rollout_length
     local_total_frames = updates * local_frames_per_batch
     logger = create_torchrl_logger(
@@ -201,9 +180,7 @@ def train_scenario(
         save_trainer_file=None,
         num_epochs=training.update_epochs,
     )
-    minibatches = PPOReplayBufferSampler(
-        minibatch_size=local_minibatch_size, device=device, stepper=stepper
-    )
+    minibatches = PPOReplayBufferSampler(minibatch_size=local_minibatch_size, device=device, stepper=stepper)
     metrics = PPOTrainerMetrics(
         dist_info=dist_info,
         log_every_updates=training_protocol.log_every_updates or 1,
@@ -211,29 +188,18 @@ def train_scenario(
         stepper=stepper,
         logger=logger,
     )
-    checkpoint_path = (
-        Path(output_dir) / TRAINER_CHECKPOINT_NAME
-        if output_dir is not None
-        else None
-    )
-    bundle_path = (
-        Path(output_dir) / POLICY_BUNDLE_NAME
-        if output_dir is not None and resolved.is_rank_zero
-        else None
-    )
+    checkpoint_path = Path(output_dir) / TRAINER_CHECKPOINT_NAME if output_dir is not None else None
+    bundle_path = Path(output_dir) / POLICY_BUNDLE_NAME if output_dir is not None and resolved.is_rank_zero else None
     bundle_context = PolicyBundleContext(
         graph=base_env.graph,
-        obs_config=observation,
-        action_method=base_env.vec_env.action_method,
-        action_scale=float(base_env.vec_env.action_scale),
-        action_round_to_int=bool(base_env.vec_env.action_round_to_int),
+        observation_config=policy.observation,
+        action_config=policy.action_decoder,
         obs_dim=base_env.observation_dim,
         action_dim=base_env.num_actions,
         hidden_sizes=tuple(policy.architecture.hidden_sizes),
         activation=policy.architecture.activation,
         log_std_min=policy.log_std_min,
         log_std_max=policy.log_std_max,
-        observation_clip=policy.observation.clip,
     )
     checkpoint_saver = (
         TrainerCheckpointSaver(
@@ -244,11 +210,7 @@ def train_scenario(
             dist_info=dist_info,
             write_checkpoint=resolved.is_rank_zero,
             on_checkpoint_saved=(
-                _make_policy_bundle_exporter(
-                    bundle_path, context=bundle_context
-                )
-                if bundle_path is not None
-                else None
+                _make_policy_bundle_exporter(bundle_path, context=bundle_context) if bundle_path is not None else None
             ),
         )
         if checkpoint_path is not None
@@ -310,17 +272,9 @@ def train(config: TrainConfig) -> None:
     )
     dist_info = None if config.validate_only else init_resolved_runtime(resolved)
     policy = _load_model(config.policy_config, FreshMLPPolicyConfig)
-    evaluation_protocol = _load_model(
-        config.post_training_evaluation_protocol, EvaluationProtocol
-    )
-    evaluation_protocol.validate_for_execution(
-        horizon=config.horizon, world_size=runtime.world_size
-    )
-    tracking = (
-        None
-        if config.tracking_config is None
-        else _load_model(config.tracking_config, TrackingProtocol)
-    )
+    evaluation_protocol = _load_model(config.post_training_evaluation_protocol, EvaluationProtocol)
+    evaluation_protocol.validate_for_execution(horizon=config.horizon, world_size=runtime.world_size)
+    tracking = None if config.tracking_config is None else _load_model(config.tracking_config, TrackingProtocol)
     components = load_scenario_components(config.scenario, device=resolved.device)
     if config.validate_only:
         return
@@ -355,9 +309,7 @@ def train(config: TrainConfig) -> None:
 
 
 def build_parser() -> argparse.ArgumentParser:
-    parser = argparse.ArgumentParser(
-        description="Train an MLP using explicit Inventory Lab inputs."
-    )
+    parser = argparse.ArgumentParser(description="Train an MLP using explicit Inventory Lab inputs.")
     parser.add_argument("--scenario", required=True)
     parser.add_argument("--policy-config", required=True)
     parser.add_argument("--device", required=True)
@@ -402,9 +354,7 @@ def _make_policy_bundle_exporter(
 
 
 def _policy_bundle_update_path(bundle_path: Path, update: int) -> Path:
-    return bundle_path.with_name(
-        f"{bundle_path.stem}_update_{update:06d}{bundle_path.suffix}"
-    )
+    return bundle_path.with_name(f"{bundle_path.stem}_update_{update:06d}{bundle_path.suffix}")
 
 
 if __name__ == "__main__":

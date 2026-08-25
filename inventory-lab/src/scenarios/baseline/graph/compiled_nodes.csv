@@ -1,6 +1,6 @@
-compiled_graph_id,node_id,node_type,region_id,active_from_ts,active_to_ts
-06aa1e76c9bec6aa,1,SUPPLIER,10,2024-01-01,
-06aa1e76c9bec6aa,2,WAREHOUSE,10,2024-01-01,
-06aa1e76c9bec6aa,3,WAREHOUSE,20,2024-01-01,
-06aa1e76c9bec6aa,4,RETAILER,10,2024-01-01,
-06aa1e76c9bec6aa,5,RETAILER,20,2024-01-01,
+compiled_graph_id,node_id,node_type
+06aa1e76c9bec6aa,1,SUPPLIER
+06aa1e76c9bec6aa,2,WAREHOUSE
+06aa1e76c9bec6aa,3,WAREHOUSE
+06aa1e76c9bec6aa,4,RETAILER
+06aa1e76c9bec6aa,5,RETAILER

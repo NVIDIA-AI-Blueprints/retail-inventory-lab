@@ -186,7 +186,7 @@ def test_train_mode_composes_fresh_policy_protocol_and_optional_resume_identity(
     value["policy"] = {
         "kind": "fresh_mlp",
         "architecture": {"family": "mlp", "hidden_sizes": [32], "activation": "relu"},
-        "observation": {},
+        "observation": {"time_scale_steps": 10},
         "action_decoder": {"method": "softplus", "scale": 10.0, "round_to_int": True},
     }
     value["training_protocol"] = {
@@ -205,8 +205,42 @@ def test_train_mode_composes_fresh_policy_protocol_and_optional_resume_identity(
         },
     }
     fresh = validate_run_spec(value)
+    assert fresh.policy.observation.time_scale_steps == 10
     value["resume_checkpoint"] = {"path": "runs/prior/checkpoint.pt", "digest": "a" * 64}
     resumed = validate_run_spec(value)
 
     assert fresh.mode == "train"
     assert run_spec_digest(fresh) != run_spec_digest(resumed)
+
+
+@pytest.mark.parametrize("time_scale_steps", [True, 1.0, "1", 0, -1])
+def test_fresh_policy_run_spec_requires_strict_positive_time_scale(
+    time_scale_steps: object,
+) -> None:
+    value = _spec()
+    value.pop("evaluation_protocol")
+    value["mode"] = "train"
+    value["policy"] = {
+        "kind": "fresh_mlp",
+        "architecture": {"family": "mlp", "hidden_sizes": [32], "activation": "relu"},
+        "observation": {"time_scale_steps": time_scale_steps},
+        "action_decoder": {"method": "softplus", "scale": 10.0, "round_to_int": True},
+    }
+    value["training_protocol"] = {
+        "algorithm": "ppo",
+        "optimizer": {"name": "adam", "lr": 0.001},
+        "training": {
+            "total_steps": 100,
+            "rollout_length": 10,
+            "minibatch_size": 4,
+            "update_epochs": 2,
+            "gamma": 0.99,
+            "gae_lambda": 0.95,
+            "clip_ratio": 0.2,
+            "value_loss_coef": 0.5,
+            "entropy_coef": 0.01,
+        },
+    }
+
+    with pytest.raises(ValidationError, match="time_scale_steps"):
+        validate_run_spec(value)

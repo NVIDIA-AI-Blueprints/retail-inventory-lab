@@ -84,7 +84,8 @@ class RolloutResult:
         - ``costs``:               (num_episodes, T, 5)
         - ``actions``:             (num_episodes, T, |F|)
         - ``costs_by_node_sku``:   (num_episodes, T, N, K, 5)
-        - ``actions_by_node_sku``: (num_episodes, T, N, K)
+        - ``realized_inbound_shipments_by_node_sku``:
+          (num_episodes, T, N, K)
         - ``lead_times``:          (num_episodes, T, E, K)
         All on CPU. ``None`` when trajectory storage is disabled.
     metadata : dict[str, Any]
@@ -118,7 +119,7 @@ def run_rollout(
     num_episodes: int,
     seeds: list[int] | None = None,
     store_trajectories: bool = False,
-    initial_inventory_fn: Any | None = None,
+    initial_inventory_template: Tensor | None = None,
     warmup_steps: int = 0,
     measurement_steps: int | None = None,
     action_metric_mask: Tensor | None = None,
@@ -155,12 +156,10 @@ def run_rollout(
     store_trajectories:
         When ``True``, pre-allocate and fill per-step trajectory tensors
         on-device, then transfer to CPU at the end.
-    initial_inventory_fn:
-        Optional callable ``(SimState, Tensor | None) -> None`` that sets
-        initial inventory on the state after reset.  The second argument
-        is a boolean mask of shape ``(B,)`` indicating which envs were
-        reset (``None`` on the initial call, meaning all envs).
-        If ``None``, inventory starts at zero.
+    initial_inventory_template:
+        Optional scenario-owned ``(N, K)`` float32 tensor used for initial
+        construction and every physical reset. If ``None``, inventory starts
+        at zero.
     warmup_steps:
         Number of initial transitions excluded from all episode metrics.
         Physical inventory, pipeline, time, done flags, and per-step values
@@ -260,10 +259,14 @@ def run_rollout(
     # State initialization
     # ---------------------------------------------------------------
     L_max = lead_time_module.L_max
-    state = SimState.zeros(B, graph, L_max, dev)
+    state = SimState.zeros(
+        B,
+        graph,
+        L_max,
+        dev,
+        initial_inventory_template=initial_inventory_template,
+    )
     step_buffers = StepBuffers.create(B, graph, L_max, dev)
-    if initial_inventory_fn is not None:
-        initial_inventory_fn(state, None)
 
     # ---------------------------------------------------------------
     # Trajectory storage (on-device during rollout)
@@ -277,7 +280,7 @@ def run_rollout(
     traj_costs: Tensor | None = None
     traj_actions: Tensor | None = None
     traj_costs_nk: Tensor | None = None
-    traj_actions_nk: Tensor | None = None
+    traj_realized_inbound: Tensor | None = None
     traj_lead_times: Tensor | None = None
 
     E_edges = graph.num_edges
@@ -290,7 +293,7 @@ def run_rollout(
         traj_costs = torch.zeros(B, T, 5, dtype=torch.float32, device=dev)
         traj_actions = torch.zeros(B, T, F, dtype=torch.float32, device=dev)
         traj_costs_nk = torch.zeros(B, T, N, K, 5, dtype=torch.float32, device=dev)
-        traj_actions_nk = torch.zeros(B, T, N, K, dtype=torch.float32, device=dev)
+        traj_realized_inbound = torch.zeros(B, T, N, K, dtype=torch.float32, device=dev)
         traj_lead_times = torch.zeros(B, T, E_edges, K, dtype=torch.float32, device=dev)
 
     # ---------------------------------------------------------------
@@ -309,7 +312,7 @@ def run_rollout(
     collected_traj_costs: list[Tensor] = []
     collected_traj_actions: list[Tensor] = []
     collected_traj_costs_nk: list[Tensor] = []
-    collected_traj_actions_nk: list[Tensor] = []
+    collected_traj_realized_inbound: list[Tensor] = []
     collected_traj_lead_times: list[Tensor] = []
     collected_batch_rows: list[Tensor] = []
     collected_batch_cycles: list[Tensor] = []
@@ -426,7 +429,7 @@ def run_rollout(
                         inbound_edge_dst,
                         state.realized_shipments,
                     )
-                    traj_actions_nk[:, period] = inbound_buffer  # type: ignore[index]
+                    traj_realized_inbound[:, period] = inbound_buffer  # type: ignore[index]
 
                 # The transition that reaches ``warmup_steps`` evolves physical
                 # state normally, then its metrics are discarded exactly once.
@@ -440,11 +443,11 @@ def run_rollout(
             remaining = num_episodes - episodes_collected
             n_collect = min(B, remaining)
             cycle_indices = batch_idx[:n_collect]
-            batch_kpis = _compute_batch_env_kpis(
+            batch_kpis = compute_episode_kpis(
                 state,
-                cycle_indices,
                 graph,
-                action_metric_count,
+                action_metric_count=action_metric_count,
+                row_count=n_collect,
             )
             collected_batch_kpis.append(batch_kpis)
             collected_seed_batches.append(env_seed[cycle_indices].clone())
@@ -462,7 +465,9 @@ def run_rollout(
                 collected_traj_costs.append(traj_costs[:n_collect].clone())  # type: ignore[index]
                 collected_traj_actions.append(traj_actions[:n_collect].clone())  # type: ignore[index]
                 collected_traj_costs_nk.append(traj_costs_nk[:n_collect].clone())  # type: ignore[index]
-                collected_traj_actions_nk.append(traj_actions_nk[:n_collect].clone())  # type: ignore[index]
+                collected_traj_realized_inbound.append(
+                    traj_realized_inbound[:n_collect].clone()  # type: ignore[index]
+                )
                 collected_traj_lead_times.append(traj_lead_times[:n_collect].clone())  # type: ignore[index]
 
             # Keep reset and seed placement at the synchronized cycle boundary.
@@ -474,8 +479,6 @@ def run_rollout(
                 seed_cursor += n_assign
 
             state.reset(cycle_reset_mask)
-            if initial_inventory_fn is not None:
-                initial_inventory_fn(state, cycle_reset_mask)
 
             if store_trajectories:
                 traj_inv.zero_()  # type: ignore[union-attr]
@@ -485,7 +488,7 @@ def run_rollout(
                 traj_costs.zero_()  # type: ignore[union-attr]
                 traj_actions.zero_()  # type: ignore[union-attr]
                 traj_costs_nk.zero_()  # type: ignore[union-attr]
-                traj_actions_nk.zero_()  # type: ignore[union-attr]
+                traj_realized_inbound.zero_()  # type: ignore[union-attr]
                 traj_lead_times.zero_()  # type: ignore[union-attr]
             cycle += 1
 
@@ -523,7 +526,9 @@ def run_rollout(
             "costs": torch.cat(collected_traj_costs, dim=0)[:num_episodes].cpu(),
             "actions": torch.cat(collected_traj_actions, dim=0)[:num_episodes].cpu(),
             "costs_by_node_sku": torch.cat(collected_traj_costs_nk, dim=0)[:num_episodes].cpu(),
-            "actions_by_node_sku": torch.cat(collected_traj_actions_nk, dim=0)[:num_episodes].cpu(),
+            "realized_inbound_shipments_by_node_sku": (
+                torch.cat(collected_traj_realized_inbound, dim=0)[:num_episodes].cpu()
+            ),
             "lead_times": torch.cat(collected_traj_lead_times, dim=0)[:num_episodes].cpu(),
         }
     metadata: dict[str, Any] = {
@@ -563,30 +568,6 @@ def run_rollout(
         wall_clock_seconds=wall_end - wall_start,
         trajectories=trajectories,
         metadata=metadata,
-    )
-
-
-def _compute_batch_env_kpis(
-    state: SimState,
-    indices: Tensor,
-    graph: CompiledGraph,
-    action_metric_count: Tensor,
-) -> dict[str, Tensor]:
-    """Extract KPIs for a subset of environments from the batched state.
-
-    Creates a temporary SimState view over the selected *indices* and calls
-    :func:`compute_episode_kpis`.  All tensors stay on-device.
-
-    Parameters
-    ----------
-    indices:
-        1-D int64 tensor of environment indices to extract.
-    """
-    sub = state.subset(indices)
-    return compute_episode_kpis(
-        sub,
-        graph,
-        action_metric_count=action_metric_count,
     )
 
 

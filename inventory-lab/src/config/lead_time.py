@@ -4,33 +4,17 @@ Defines deterministic or stochastic pipeline delays on edges.
 Maps to the exogenous information (W) element of the MDP — specifically,
 the delay between when a shipment is dispatched and when it arrives.
 
-The lead-time YAML is the authoritative source for all lead-time parameters
-at simulation runtime. Compiled graph CSVs carry lead_time_days as reference
-metadata only.
+Scenario lead-time configuration is the sole source of lead-time parameters
+at simulation runtime; compiled graph CSVs do not carry lead times.
 """
 
 from __future__ import annotations
 
-import math
-import struct
 from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, field_validator, model_validator
 
-
-def _validate_finite_float32(value: float, field_name: str) -> float:
-    """Validate simulator representability without changing config precision."""
-    if not math.isfinite(value):
-        raise ValueError(f"{field_name} must be a finite float32 value, got {value}")
-    try:
-        narrowed = float(struct.unpack("f", struct.pack("f", value))[0])
-    except OverflowError as exc:
-        raise ValueError(
-            f"{field_name} must be a finite float32 value, got {value}"
-        ) from exc
-    if not math.isfinite(narrowed) or (value != 0.0 and narrowed == 0.0):
-        raise ValueError(f"{field_name} must be a finite float32 value, got {value}")
-    return value
+from inventory_lab.config._numeric import validate_finite_float32
 
 
 class EdgeGroupParams(BaseModel):
@@ -47,7 +31,7 @@ class EdgeGroupParams(BaseModel):
     @field_validator("mean")
     @classmethod
     def mean_must_be_positive(cls, v: float) -> float:
-        v = _validate_finite_float32(v, "mean")
+        v = validate_finite_float32(v, "mean", must_remain_positive=True)
         if v <= 0:
             raise ValueError(f"mean must be positive, got {v}")
         return v
@@ -56,7 +40,7 @@ class EdgeGroupParams(BaseModel):
     @classmethod
     def std_must_be_nonnegative(cls, v: float | None) -> float | None:
         if v is not None:
-            v = _validate_finite_float32(v, "std")
+            v = validate_finite_float32(v, "std")
             if v < 0:
                 raise ValueError(f"std must be non-negative, got {v}")
         return v
@@ -78,7 +62,7 @@ class EdgeOverrideParams(BaseModel):
     @classmethod
     def mean_positive_if_set(cls, v: float | None) -> float | None:
         if v is not None:
-            v = _validate_finite_float32(v, "mean")
+            v = validate_finite_float32(v, "mean", must_remain_positive=True)
             if v <= 0:
                 raise ValueError(f"mean must be positive, got {v}")
         return v
@@ -87,7 +71,7 @@ class EdgeOverrideParams(BaseModel):
     @classmethod
     def std_nonneg_if_set(cls, v: float | None) -> float | None:
         if v is not None:
-            v = _validate_finite_float32(v, "std")
+            v = validate_finite_float32(v, "std")
             if v < 0:
                 raise ValueError(f"std must be non-negative, got {v}")
         return v
@@ -136,6 +120,8 @@ class ActualLeadTimeConfig(BaseModel):
         if self.mode == "stochastic":
             if self.family != "normal":
                 raise ValueError("mode='stochastic' requires family='normal'")
+            if self.clamp_max is None:
+                raise ValueError("mode='stochastic' requires an explicit clamp_max")
             for group_name, group in self.edge_groups.items():
                 if group.std is None:
                     raise ValueError(

@@ -21,34 +21,17 @@ Design rules (from skills/inventory-policy-development/references/policy-design.
 
 from __future__ import annotations
 
-from enum import StrEnum
-
 import torch
 from torch import Tensor
 
+from inventory_lab.config.policy import ActionConfig
 from inventory_lab.graph.types import CompiledGraph
-
-
-class NonNegativityMethod(StrEnum):
-    """Method for enforcing non-negative action values."""
-
-    CLAMP = "clamp"
-    """Hard clamp at zero: max(0, x)."""
-
-    SOFTPLUS = "softplus"
-    """Smooth approximation: log(1 + exp(x)). Preserves gradients near zero."""
-
-    RELU = "relu"
-    """Equivalent to clamp but via torch.relu (fused kernel)."""
 
 
 def decode_actions(
     raw_actions: Tensor,
     graph: CompiledGraph,
-    *,
-    method: NonNegativityMethod = NonNegativityMethod.SOFTPLUS,
-    scale: float = 1.0,
-    round_to_int: bool = False,
+    config: ActionConfig,
 ) -> Tensor:
     """Decode raw NN outputs into non-negative simulator actions.
 
@@ -59,13 +42,9 @@ def decode_actions(
     graph:
         Compiled graph (used for validation only; action_edge/action_sku
         define the mapping but are consumed by the transition kernel).
-    method:
-        Non-negativity enforcement method.
-    scale:
-        Multiplicative scaling applied after non-negativity enforcement.
-        Useful for controlling action magnitude range. Default 1.0.
-    round_to_int:
-        If True, round actions to the nearest integer after non-negativity
+    config:
+        Validated decoding contract. If ``round_to_int`` is true, actions are
+        rounded to the nearest integer after non-negativity
         enforcement and scaling.  Replenishment quantities are inherently
         integral; this mirrors the integer projection applied to demand
         (equation D) and lead times (equation L).  The result stays float32.
@@ -83,23 +62,27 @@ def decode_actions(
     F = graph.num_actions
     if raw_actions.ndim != 2 or raw_actions.shape[1] != F:
         raise ValueError(f"Expected raw_actions shape (B, {F}), got {tuple(raw_actions.shape)}")
+    torch._assert_async(
+        torch.isfinite(raw_actions).all(),
+        "raw_actions must contain only finite values",
+    )
 
-    if method == NonNegativityMethod.CLAMP:
+    if config.method == "clamp":
         actions = raw_actions.clamp(min=0.0)
-    elif method == NonNegativityMethod.SOFTPLUS:
+    elif config.method == "softplus":
         actions = torch.nn.functional.softplus(raw_actions)
-    elif method == NonNegativityMethod.RELU:
+    elif config.method == "relu":
         actions = torch.relu(raw_actions)
     else:
-        raise ValueError(f"Unknown non-negativity method: {method}")
+        raise AssertionError(f"unreachable action method: {config.method}")
 
-    if scale != 1.0:
-        actions = actions * scale
+    if config.scale != 1.0:
+        actions = actions * config.scale
 
-    if round_to_int:
+    if config.round_to_int:
         actions = actions.round()
 
     return actions
 
 
-__all__ = ["NonNegativityMethod", "decode_actions"]
+__all__ = ["decode_actions"]

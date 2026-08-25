@@ -2,6 +2,9 @@
 
 from __future__ import annotations
 
+import re
+from pathlib import Path
+
 import pytest
 import torch
 
@@ -10,6 +13,7 @@ from inventory_lab.config import (
     EvaluationProtocol,
     RuntimeConfig,
     load_scenario_components,
+    scenario_components_digest,
 )
 from inventory_lab.evaluation import run_scenario_evaluation
 from inventory_lab.evaluation.monte_carlo import (
@@ -61,6 +65,56 @@ def test_direct_scenario_evaluation_is_reproducible_and_self_describing() -> Non
     ]
     assert first.metadata["scenario_reference"] == {"id": "baseline"}
     assert first.metadata["scenario_digest"] == components.scenario.digest
+    assert first.metadata["execution_identity"] == {
+        "schema_version": 1,
+        "algorithm": "sha256",
+        "source_scenario_digest": components.scenario.digest,
+        "execution_digest": scenario_components_digest(components),
+    }
+
+
+def test_pre_run_component_mutation_is_bound_into_execution_identity() -> None:
+    components = load_scenario_components("baseline", device="cpu")
+    original_digest = scenario_components_digest(components)
+    components.initial_inventory_template.add_(1.0)
+
+    result = run_scenario_evaluation(
+        scenario_components=components,
+        policy=lambda state: torch.zeros(
+            state.inventory.shape[0], components.graph.num_actions
+        ),
+        runtime=RuntimeConfig(device="cpu", num_envs=2),
+        evaluation_protocol=_protocol(),
+        horizon=2,
+        include_node_sku_records=False,
+    )
+
+    assert result.metadata["execution_identity"]["execution_digest"] != original_digest
+    assert result.metadata["execution_identity"][
+        "execution_digest"
+    ] == scenario_components_digest(components)
+
+
+def test_policy_triggered_component_mutation_fails_evaluation() -> None:
+    components = load_scenario_components("baseline", device="cpu")
+    mutated = False
+
+    def mutating_policy(state):
+        nonlocal mutated
+        if not mutated:
+            components.initial_inventory_template.add_(1.0)
+            mutated = True
+        return torch.zeros(state.inventory.shape[0], components.graph.num_actions)
+
+    with pytest.raises(RuntimeError, match="mutated during evaluation"):
+        run_scenario_evaluation(
+            scenario_components=components,
+            policy=mutating_policy,
+            runtime=RuntimeConfig(device="cpu", num_envs=2),
+            evaluation_protocol=_protocol(),
+            horizon=2,
+            include_node_sku_records=False,
+        )
 
 
 def test_scenario_evaluation_rejects_invalid_measurement_window_before_rollout() -> None:
@@ -120,6 +174,60 @@ def test_stockout_count_conversion_and_aggregation_preserve_event_units() -> Non
 
     assert summary["stockout_events"]["mean"] == 4
     assert summary["service_level"]["mean"] == pytest.approx(0.75)
+
+
+def test_lost_sales_aggregation_keeps_units_and_penalty_cost_distinct() -> None:
+    protocol = EvaluationProtocol(
+        num_episodes=2,
+        episode_seeds=[17, 18],
+        metrics=["lost_sales_units", "lost_sales_cost"],
+    )
+    records = [
+        {"total_lost_units": 2.0, "lost_sales_cost": 40.0},
+        {"total_lost_units": 6.0, "lost_sales_cost": 80.0},
+    ]
+
+    summary = _aggregate_summary(records, protocol)
+
+    assert summary["lost_sales_units"]["mean"] == 4.0
+    assert summary["lost_sales_cost"]["mean"] == 60.0
+
+
+def test_ambiguous_lost_sales_selector_is_rejected() -> None:
+    with pytest.raises(ValueError, match="Unknown metric"):
+        EvaluationProtocol(
+            num_episodes=1,
+            episode_seeds=[17],
+            metrics=["lost_" + "sales"],
+        )
+
+
+def test_maintained_sources_and_protocols_drop_ambiguous_lost_sales_token() -> None:
+    repository_root = Path(__file__).resolve().parents[3]
+    checked_paths = [
+        repository_root / "inventory-lab/src/config/evaluation.py",
+        repository_root / "inventory-lab/src/evaluation/monte_carlo.py",
+        repository_root / "inventory-lab/src/evaluation/reporting.py",
+        *sorted(
+            (repository_root / "inventory-lab/examples/configs/evaluation").glob(
+                "**/*.yaml"
+            )
+        ),
+        *sorted(
+            (repository_root / "agent/src/reference_run_specs").glob("*.json")
+        ),
+    ]
+    ambiguous_selector = re.compile(
+        r"(?<![A-Za-z0-9_])lost_" + r"sales(?![A-Za-z0-9_])"
+    )
+
+    offenders = [
+        str(path.relative_to(repository_root))
+        for path in checked_paths
+        if ambiguous_selector.search(path.read_text(encoding="utf-8"))
+    ]
+
+    assert offenders == []
 
 
 def test_round_robin_sharding_and_merge_are_deterministic() -> None:

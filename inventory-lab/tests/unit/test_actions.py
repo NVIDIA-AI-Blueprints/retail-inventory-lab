@@ -18,12 +18,11 @@ from pathlib import Path
 import pytest
 import torch
 
-from inventory_lab.envs.actions import NonNegativityMethod, decode_actions
+from inventory_lab.config import ActionConfig
+from inventory_lab.envs.actions import decode_actions
 from inventory_lab.graph.compiler import compile_graph
 
-BASELINE_CSV_DIR = (
-    Path(__file__).resolve().parents[2] / "src" / "scenarios" / "baseline" / "graph"
-)
+BASELINE_CSV_DIR = Path(__file__).resolve().parents[2] / "src" / "scenarios" / "baseline" / "graph"
 
 B = 8
 
@@ -44,6 +43,15 @@ def _dev(graph) -> torch.device:
     return graph.node_types.device
 
 
+def _config(
+    *,
+    method: str = "softplus",
+    scale: float = 1.0,
+    round_to_int: bool = False,
+) -> ActionConfig:
+    return ActionConfig.model_validate({"method": method, "scale": scale, "round_to_int": round_to_int})
+
+
 # ---------------------------------------------------------------------------
 # Fixtures
 # ---------------------------------------------------------------------------
@@ -62,29 +70,29 @@ def graph(request):
 class TestNonNegativity:
     """All methods produce non-negative outputs."""
 
-    @pytest.mark.parametrize("method", list(NonNegativityMethod))
+    @pytest.mark.parametrize("method", ["clamp", "softplus", "relu"])
     def test_nonnegative_from_negative_input(self, graph, method):
         dev = _dev(graph)
         F = graph.num_actions
         raw = torch.randn(B, F, device=dev) * 10.0 - 5.0  # mix of positive/negative
-        result = decode_actions(raw, graph, method=method)
+        result = decode_actions(raw, graph, _config(method=method))
         assert (result >= 0.0).all()
 
-    @pytest.mark.parametrize("method", list(NonNegativityMethod))
+    @pytest.mark.parametrize("method", ["clamp", "softplus", "relu"])
     def test_nonnegative_from_all_negative(self, graph, method):
         dev = _dev(graph)
         F = graph.num_actions
         raw = -torch.abs(torch.randn(B, F, device=dev)) - 1.0  # all negative
-        result = decode_actions(raw, graph, method=method)
+        result = decode_actions(raw, graph, _config(method=method))
         assert (result >= 0.0).all()
 
-    @pytest.mark.parametrize("method", list(NonNegativityMethod))
+    @pytest.mark.parametrize("method", ["clamp", "softplus", "relu"])
     def test_positive_input_preserved(self, graph, method):
         """Positive inputs produce positive outputs (not zeroed)."""
         dev = _dev(graph)
         F = graph.num_actions
         raw = torch.ones(B, F, device=dev) * 5.0
-        result = decode_actions(raw, graph, method=method)
+        result = decode_actions(raw, graph, _config(method=method))
         assert (result > 0.0).all()
 
 
@@ -102,7 +110,7 @@ class TestClamp:
         full_raw[0, 1] = 0.0
         full_raw[0, 2] = 3.0
 
-        result = decode_actions(full_raw, graph, method=NonNegativityMethod.CLAMP)
+        result = decode_actions(full_raw, graph, _config(method="clamp"))
         assert result[0, 0] == 0.0
         assert result[0, 1] == 0.0
         assert result[0, 2] == 3.0
@@ -114,17 +122,15 @@ class TestSoftplus:
         dev = _dev(graph)
         F = graph.num_actions
         raw = torch.zeros(1, F, device=dev)
-        result = decode_actions(raw, graph, method=NonNegativityMethod.SOFTPLUS)
-        torch.testing.assert_close(
-            result[0, 0], torch.tensor(0.6931471805599453, device=dev), atol=1e-4, rtol=0
-        )
+        result = decode_actions(raw, graph, _config(method="softplus"))
+        torch.testing.assert_close(result[0, 0], torch.tensor(0.6931471805599453, device=dev), atol=1e-4, rtol=0)
 
     def test_softplus_gradient_flows(self, graph):
         """Softplus preserves gradients (important for RL training)."""
         dev = _dev(graph)
         F = graph.num_actions
         raw = torch.randn(1, F, device=dev, requires_grad=True)
-        result = decode_actions(raw, graph, method=NonNegativityMethod.SOFTPLUS)
+        result = decode_actions(raw, graph, _config(method="softplus"))
         loss = result.sum()
         loss.backward()
         assert raw.grad is not None
@@ -143,7 +149,7 @@ class TestRelu:
         full_raw[0, 1] = 0.0
         full_raw[0, 2] = 5.0
 
-        result = decode_actions(full_raw, graph, method=NonNegativityMethod.RELU)
+        result = decode_actions(full_raw, graph, _config(method="relu"))
         assert result[0, 0] == 0.0
         assert result[0, 1] == 0.0
         assert result[0, 2] == 5.0
@@ -159,14 +165,14 @@ class TestScale:
         dev = _dev(graph)
         F = graph.num_actions
         raw = torch.ones(B, F, device=dev) * 2.0
-        result = decode_actions(raw, graph, method=NonNegativityMethod.CLAMP, scale=10.0)
+        result = decode_actions(raw, graph, _config(method="clamp", scale=10.0))
         torch.testing.assert_close(result, torch.full((B, F), 20.0, device=dev))
 
     def test_scale_default_is_identity(self, graph):
         dev = _dev(graph)
         F = graph.num_actions
         raw = torch.ones(B, F, device=dev) * 3.0
-        result = decode_actions(raw, graph, method=NonNegativityMethod.CLAMP, scale=1.0)
+        result = decode_actions(raw, graph, _config(method="clamp", scale=1.0))
         torch.testing.assert_close(result, raw)
 
 
@@ -178,20 +184,20 @@ class TestScale:
 class TestRoundToInt:
     """round_to_int projects actions to nearest integer (float32)."""
 
-    @pytest.mark.parametrize("method", list(NonNegativityMethod))
+    @pytest.mark.parametrize("method", ["clamp", "softplus", "relu"])
     def test_round_produces_integers(self, graph, method):
         dev = _dev(graph)
         F = graph.num_actions
         raw = torch.randn(B, F, device=dev) * 5.0
-        result = decode_actions(raw, graph, method=method, round_to_int=True)
+        result = decode_actions(raw, graph, _config(method=method, round_to_int=True))
         torch.testing.assert_close(result, result.round())
 
-    @pytest.mark.parametrize("method", list(NonNegativityMethod))
+    @pytest.mark.parametrize("method", ["clamp", "softplus", "relu"])
     def test_round_preserves_nonnegativity(self, graph, method):
         dev = _dev(graph)
         F = graph.num_actions
         raw = torch.randn(B, F, device=dev) * 10.0 - 5.0
-        result = decode_actions(raw, graph, method=method, round_to_int=True)
+        result = decode_actions(raw, graph, _config(method=method, round_to_int=True))
         assert (result >= 0.0).all()
 
     def test_round_with_scale(self, graph):
@@ -201,9 +207,7 @@ class TestRoundToInt:
         result = decode_actions(
             raw,
             graph,
-            method=NonNegativityMethod.CLAMP,
-            scale=2.0,
-            round_to_int=True,
+            _config(method="clamp", scale=2.0, round_to_int=True),
         )
         torch.testing.assert_close(result, torch.full((B, F), 3.0, device=dev))
 
@@ -212,14 +216,14 @@ class TestRoundToInt:
         dev = _dev(graph)
         F = graph.num_actions
         raw = torch.ones(1, F, device=dev) * 2.7
-        result = decode_actions(raw, graph, method=NonNegativityMethod.CLAMP, round_to_int=False)
+        result = decode_actions(raw, graph, _config(method="clamp", round_to_int=False))
         torch.testing.assert_close(result[0, 0], torch.tensor(2.7, device=dev))
 
     def test_round_dtype_stays_float32(self, graph):
         dev = _dev(graph)
         F = graph.num_actions
         raw = torch.randn(B, F, device=dev)
-        result = decode_actions(raw, graph, round_to_int=True)
+        result = decode_actions(raw, graph, _config(round_to_int=True))
         assert result.dtype == torch.float32
 
     def test_round_exact_values(self, graph):
@@ -230,7 +234,7 @@ class TestRoundToInt:
         raw[0, 0] = 0.4
         raw[0, 1] = 2.6
         raw[0, 2] = 3.0
-        result = decode_actions(raw, graph, method=NonNegativityMethod.CLAMP, round_to_int=True)
+        result = decode_actions(raw, graph, _config(method="clamp", round_to_int=True))
         assert result[0, 0] == 0.0
         assert result[0, 1] == 3.0
         assert result[0, 2] == 3.0
@@ -246,21 +250,21 @@ class TestShapeAndDtype:
         dev = _dev(graph)
         F = graph.num_actions
         raw = torch.randn(B, F, device=dev)
-        result = decode_actions(raw, graph)
+        result = decode_actions(raw, graph, _config())
         assert result.shape == (B, F)
 
     def test_output_dtype(self, graph):
         dev = _dev(graph)
         F = graph.num_actions
         raw = torch.randn(B, F, device=dev)
-        result = decode_actions(raw, graph)
+        result = decode_actions(raw, graph, _config())
         assert result.dtype == torch.float32
 
     def test_output_device(self, graph):
         dev = _dev(graph)
         F = graph.num_actions
         raw = torch.randn(B, F, device=dev)
-        result = decode_actions(raw, graph)
+        result = decode_actions(raw, graph, _config())
         assert result.device == dev
 
 
@@ -274,13 +278,30 @@ class TestValidation:
         dev = _dev(graph)
         raw = torch.randn(B, graph.num_actions + 1, device=dev)
         with pytest.raises(ValueError, match="Expected raw_actions shape"):
-            decode_actions(raw, graph)
+            decode_actions(raw, graph, _config())
 
     def test_1d_input_raises(self, graph):
         dev = _dev(graph)
         raw = torch.randn(graph.num_actions, device=dev)
         with pytest.raises(ValueError, match="Expected raw_actions shape"):
-            decode_actions(raw, graph)
+            decode_actions(raw, graph, _config())
+
+    @pytest.mark.parametrize("invalid", [float("nan"), float("inf"), float("-inf")])
+    def test_nonfinite_raw_actions_fail_closed(self, graph, invalid):
+        raw = torch.zeros(B, graph.num_actions, device=_dev(graph))
+        raw[0, 0] = invalid
+
+        with pytest.raises(RuntimeError, match="finite"):
+            decode_actions(raw, graph, _config())
+
+    def test_finite_assertion_uses_the_async_primitive_on_cpu(self, graph):
+        raw = torch.zeros(B, graph.num_actions, device=_dev(graph))
+
+        with torch.profiler.profile(activities=[torch.profiler.ProfilerActivity.CPU]) as profile:
+            decode_actions(raw, graph, _config())
+
+        keys = {event.key for event in profile.key_averages()}
+        assert "aten::_assert_async" in keys
 
 
 # ---------------------------------------------------------------------------
@@ -299,9 +320,7 @@ class TestSoftplusScale30:
         result = decode_actions(
             raw,
             graph,
-            method=NonNegativityMethod.SOFTPLUS,
-            scale=30.0,
-            round_to_int=True,
+            _config(method="softplus", scale=30.0, round_to_int=True),
         )
         assert (result == 21.0).all()
 
@@ -316,9 +335,7 @@ class TestSoftplusScale30:
             result = decode_actions(
                 raw,
                 graph,
-                method=NonNegativityMethod.SOFTPLUS,
-                scale=30.0,
-                round_to_int=True,
+                _config(method="softplus", scale=30.0, round_to_int=True),
             )
             torch.testing.assert_close(
                 result[0, 0],
@@ -333,9 +350,7 @@ class TestSoftplusScale30:
         result = decode_actions(
             raw,
             graph,
-            method=NonNegativityMethod.SOFTPLUS,
-            scale=30.0,
-            round_to_int=True,
+            _config(method="softplus", scale=30.0, round_to_int=True),
         )
         assert (result <= 1.0).all()
         assert (result >= 0.0).all()
@@ -348,9 +363,7 @@ class TestSoftplusScale30:
         result = decode_actions(
             raw,
             graph,
-            method=NonNegativityMethod.SOFTPLUS,
-            scale=30.0,
-            round_to_int=False,
+            _config(method="softplus", scale=30.0, round_to_int=False),
         )
         result.sum().backward()
         assert raw.grad is not None
@@ -368,6 +381,21 @@ class TestGPUSmoke:
         graph = compile_graph(BASELINE_CSV_DIR, device=gpu_device)
         F = graph.num_actions
         raw = torch.randn(B, F, device=gpu_device)
-        result = decode_actions(raw, graph, method=NonNegativityMethod.SOFTPLUS)
+        result = decode_actions(raw, graph, _config(method="softplus"))
         assert result.device.type == "cuda"
         assert (result >= 0.0).all()
+
+    def test_finite_assertion_does_not_read_a_cuda_scalar(self, gpu_device):
+        graph = compile_graph(BASELINE_CSV_DIR, device=gpu_device)
+        raw = torch.zeros(B, graph.num_actions, device=gpu_device)
+
+        with torch.profiler.profile(
+            activities=[
+                torch.profiler.ProfilerActivity.CPU,
+                torch.profiler.ProfilerActivity.CUDA,
+            ]
+        ) as profile:
+            decode_actions(raw, graph, _config())
+        torch.cuda.synchronize()
+
+        assert "aten::_local_scalar_dense" not in {event.key for event in profile.key_averages()}

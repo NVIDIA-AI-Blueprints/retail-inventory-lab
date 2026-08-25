@@ -2,10 +2,10 @@
 
 ## Execution State
 
-**Current Phase:** Phase 0 - Enforce the minimal compiled-graph contract
-**Status:** pending
-**Next Phase:** Phase 1 - Centralize executable numeric validation
-**Final Review:** pending
+**Current Phase:** Phase 9 - Remove speculative network configuration
+**Status:** complete
+**Next Phase:** none
+**Final Review:** complete
 **Approval Gate:** Explicit invocation of $implement-plan with this plan path
 
 ## Goal
@@ -68,10 +68,9 @@ architectural dependency.
 - Runtime horizon controls termination only. Policy time normalization uses
   required positive `ObservationConstructionConfig.time_scale_steps`, which
   is persisted and need not equal an evaluation horizon.
-- Frozen `ObservationConstructionConfig` and `ActionConfig` are the
-  authoritative value objects for maintained neural-policy observation
-  construction and raw-action decoding. Native MLP bundle schema 4 is the only
-  supported MLP bundle version; schema 3 is rejected.
+- Frozen `ObservationConstructionConfig` and `ActionConfig` are the only
+  policy-construction value objects. Native MLP bundle schema 4 is the only
+  supported version; schema 3 is rejected.
 - Raw neural actions use
   `torch._assert_async(torch.isfinite(raw_actions).all(), ...)` before
   transformation. The pinned PyTorch exposes this device-resident primitive;
@@ -86,6 +85,8 @@ architectural dependency.
   `inventory-lab/build/`, or local workspace artifacts.
 - CPU validation and fresh review define completion. CUDA is deferred and
   cannot be inferred from CPU results.
+- Per explicit user direction on 2026-08-25, allow at most five repair cycles
+  per phase before applying the blocker procedure.
 
 ## Baseline Validation Commands
 
@@ -107,7 +108,7 @@ git diff --check
 **Goal:** Packaged and workspace graphs compile only from the exact consumed
 CSV schema and reject malformed or ignored truth before tensor allocation.
 
-**Status:** pending
+**Status:** complete
 
 **Depends on:** none
 
@@ -199,7 +200,7 @@ git diff --check
 **Goal:** Demand, cost, lead-time, and supplier models share one float32
 execution boundary and fail before component allocation.
 
-**Status:** pending
+**Status:** complete
 
 **Depends on:** none
 
@@ -276,7 +277,7 @@ git diff --check
 **Goal:** Every stochastic lead-time process has explicit support and baseline
 uses the deliberate `[1, 11]` model.
 
-**Status:** pending
+**Status:** complete
 
 **Depends on:** Phase 1 - Centralize executable numeric validation
 
@@ -350,7 +351,7 @@ git diff --check
 
 **Goal:** Evaluation distinguishes lost units from penalty cost.
 
-**Status:** pending
+**Status:** complete
 
 **Depends on:** none
 
@@ -371,7 +372,6 @@ git diff --check
 - `inventory-lab/src/evaluation/monte_carlo.py`
 - `inventory-lab/src/evaluation/reporting.py`
 - `inventory-lab/tests/regression/test_evaluation.py`
-- `inventory-lab/tests/fixtures/evaluation_quick.yaml`
 - `agent/src/reference_run_specs/baseline_mlp_train.json`
 - `agent/src/reference_run_specs/ts1_dynamic_ss_evaluate.json`
 
@@ -422,7 +422,7 @@ git diff --check
 **Goal:** `ScenarioComponents` contains explicit resolved tensors, including
 initial inventory, and produces a complete device-independent digest.
 
-**Status:** pending
+**Status:** complete
 
 **Depends on:** Phase 0 - Enforce the minimal compiled-graph contract; Phase 1 - Centralize executable numeric validation; Phase 2 - Author stochastic lead-time support
 
@@ -518,7 +518,7 @@ git diff --check
 **Goal:** Successful evaluation verifies components before/after rollout and
 persists one identity across all outputs.
 
-**Status:** pending
+**Status:** complete
 
 **Depends on:** Phase 4 - Materialize and hash execution truth
 
@@ -582,10 +582,10 @@ git diff --check
 
 **Acceptance checks:**
 
-- [ ] During-run mutation fails before success or output.
-- [ ] Identity JSON reloads and exactly matches result, summary, and manifest.
-- [ ] Managed receipts bind it and remain schema 1.
-- [ ] No digest work occurs inside the synchronized cycle.
+- [x] During-run mutation fails before success or output.
+- [x] Identity JSON reloads and exactly matches result, summary, and manifest.
+- [x] Managed receipts bind it and remain schema 1.
+- [x] No digest work occurs inside the synchronized cycle.
 
 **Review focus:**
 
@@ -593,10 +593,10 @@ git diff --check
 
 ## Phase 6 - Consolidate policy construction config
 
-**Goal:** All maintained neural observation/action paths use one self-contained
-validated policy contract with explicit time scaling.
+**Goal:** All observation/action paths use one self-contained validated policy
+contract with explicit time scaling.
 
-**Status:** pending
+**Status:** complete
 
 **Depends on:** none
 
@@ -604,8 +604,8 @@ validated policy contract with explicit time scaling.
 
 - Add required positive `time_scale_steps` to frozen
   `ObservationConstructionConfig`; use it only for the time feature.
-- Use that model throughout maintained neural builders, factories, envs,
-  adapters, examples, and policy contexts.
+- Use that model throughout builders, factories, envs, adapters, examples, and
+  policy contexts.
 - Freeze `ActionConfig`; pass it directly to `decode_actions()` and envs;
   delete loose scalars and `NonNegativityMethod`.
 - Assert raw-action finiteness using the exact primitive above.
@@ -619,9 +619,6 @@ validated policy contract with explicit time scaling.
 
 - Feature order/dimension, normalization algorithm, finite action mathematics,
   feasibility, architecture, or schema-3 loading.
-- General local-policy construction and evaluation, whose implementations may
-  consume public state, graph, and decision-time inputs directly and must
-  return canonical simulator actions.
 
 **Required reads:**
 
@@ -691,12 +688,12 @@ git diff --check
 
 **Acceptance checks:**
 
-- [ ] Invalid scales fail before allocation and `time_scale_steps` is required.
-- [ ] Scale 90 evaluated at horizon 365 still emits `time_step / 90`.
-- [ ] Non-finite actions fail closed without action-path host sync.
-- [ ] Finite feature order/dimension and action results are unchanged.
-- [ ] Schema 4 reloads exact configs/transform; schema 3 fails.
-- [ ] No runtime `ObservationConfig`, `NonNegativityMethod`, or policy
+- [x] Invalid scales fail before allocation and `time_scale_steps` is required.
+- [x] Scale 90 evaluated at horizon 365 still emits `time_step / 90`.
+- [x] Non-finite actions fail closed without action-path host sync.
+- [x] Finite feature order/dimension and action results are unchanged.
+- [x] Schema 4 reloads exact configs/transform; schema 3 fails.
+- [x] No runtime `ObservationConfig`, `NonNegativityMethod`, or policy
       `episode_length` remains.
 
 **Review focus:**
@@ -708,7 +705,7 @@ git diff --check
 **Goal:** Schema 2 distinguishes requested actions from realized receipts with
 exact reloadable metadata.
 
-**Status:** pending
+**Status:** complete
 
 **Depends on:** none
 
@@ -760,10 +757,10 @@ git diff --check
 
 **Acceptance checks:**
 
-- [ ] Constrained probe records exact request and smaller realized receipt.
-- [ ] Saved trajectories contain schema 2 and no old field/file.
-- [ ] Reload validates dtype, shape, dimensions, units, and stage.
-- [ ] Trajectory-disabled allocation/behavior is unchanged.
+- [x] Constrained probe records exact request and smaller realized receipt.
+- [x] Saved trajectories contain schema 2 and no old field/file.
+- [x] Reload validates dtype, shape, dimensions, units, and stage.
+- [x] Trajectory-disabled allocation/behavior is unchanged.
 
 **Review focus:**
 
@@ -774,7 +771,7 @@ git diff --check
 **Goal:** Partial final-cycle KPI extraction selects accumulator prefixes and
 constructs no temporary `SimState`.
 
-**Status:** pending
+**Status:** complete
 
 **Depends on:** none
 
@@ -830,10 +827,10 @@ git diff --check
 
 **Acceptance checks:**
 
-- [ ] Full/partial deterministic outputs are bitwise equal, including VaR/CVaR.
-- [ ] No state/policy-input subset API or production call remains.
-- [ ] Partial extraction reads only KPI accumulators.
-- [ ] Replay and partial-cycle tests retain meaning and pass.
+- [x] Full/partial deterministic outputs are bitwise equal, including VaR/CVaR.
+- [x] No state/policy-input subset API or production call remains.
+- [x] Partial extraction reads only KPI accumulators.
+- [x] Replay and partial-cycle tests retain meaning and pass.
 
 **Review focus:**
 
@@ -843,7 +840,7 @@ git diff --check
 
 **Goal:** Public topology truth is only scenario bundles and compiled graphs.
 
-**Status:** pending
+**Status:** complete
 
 **Depends on:** Phase 0 - Enforce the minimal compiled-graph contract
 
@@ -860,7 +857,6 @@ git diff --check
 
 **Required reads:**
 
-- `inventory-lab/src/config/network.py`
 - `inventory-lab/src/config/__init__.py`
 - `inventory-lab/src/config/scenario.py`
 - `inventory-lab/src/graph/compiler.py`
@@ -901,11 +897,11 @@ git diff --check
 
 **Acceptance checks:**
 
-- [ ] Old module and public imports fail.
-- [ ] No supported source/docs promise the removed types or YAML workflow.
-- [ ] Baseline and TS1 load only through bundles and exact CSV contract.
-- [ ] Public import, package-resource, example, and assistant checks pass.
-- [ ] Final docs state one topology/config source of truth.
+- [x] Old module and public imports fail.
+- [x] No supported source/docs promise the removed types or YAML workflow.
+- [x] Baseline and TS1 load only through bundles and exact CSV contract.
+- [x] Public import, package-resource, example, and assistant checks pass.
+- [x] Final docs state one topology/config source of truth.
 
 **Review focus:**
 

@@ -9,7 +9,12 @@ import pytest
 import torch
 import yaml
 
-from inventory_lab.config import ActualDemandConfig, ActualLeadTimeConfig, ObjectiveConfig
+from inventory_lab.config import (
+    ActualDemandConfig,
+    ActualLeadTimeConfig,
+    ObjectiveConfig,
+    load_scenario_components,
+)
 from inventory_lab.graph import compile_graph
 from inventory_lab.sim import ForecastMoments, PolicyInputs, SimState
 from inventory_lab.sim.costs import CostModule
@@ -166,3 +171,29 @@ def test_omitted_provider_is_reproducible_with_named_metadata() -> None:
     assert first.trajectories is not None and second.trajectories is not None
     for key, value in first.trajectories.items():
         torch.testing.assert_close(value, second.trajectories[key])
+
+
+def test_materialized_initial_inventory_preserves_multicycle_cpu_replay() -> None:
+    components = load_scenario_components("baseline", device="cpu")
+    kwargs = {
+        "num_envs": 2,
+        "episode_horizon": 2,
+        "device": "cpu",
+        "graph": components.graph,
+        "policy": lambda state: torch.zeros(
+            state.inventory.shape[0], components.graph.num_actions
+        ),
+        "cost_module": components.cost_module,
+        "demand_sampler": components.demand_sampler,
+        "lead_time_module": components.lead_time_module,
+        "num_episodes": 3,
+        "seeds": [123, 124, 125],
+        "store_trajectories": True,
+        "initial_inventory_template": components.initial_inventory_template,
+    }
+
+    first = run_rollout(**kwargs)
+    second = run_rollout(**kwargs)
+    assert first.trajectories is not None and second.trajectories is not None
+    for key, value in first.trajectories.items():
+        assert torch.equal(value, second.trajectories[key])

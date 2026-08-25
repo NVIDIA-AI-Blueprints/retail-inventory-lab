@@ -1,0 +1,635 @@
+{
+  "baseline": {
+    "commands": [
+      {
+        "command": "uv lock --check",
+        "exit_code": 0,
+        "result": "Resolved 240 packages with the checked lockfile."
+      },
+      {
+        "command": "uv run --directory inventory-lab python -m ruff check src tests examples scripts",
+        "exit_code": 0,
+        "result": "All checks passed."
+      },
+      {
+        "command": "uv run --directory inventory-lab python scripts/run_mypy.py",
+        "exit_code": 0,
+        "result": "No issues in 57 source files and 1 additional source file."
+      },
+      {
+        "command": "uv run --directory inventory-lab python -m pytest -m \"not gpu and not slow\" -q -p no:cacheprovider",
+        "exit_code": 0,
+        "result": "727 passed, 16 deselected, with 4 TorchRL deprecation warnings in 79.06s."
+      },
+      {
+        "command": "uv run --package inventory-lab-assistant python -m ruff check agent",
+        "exit_code": 0,
+        "result": "All checks passed."
+      },
+      {
+        "command": "uv run --directory agent python -m mypy --config-file pyproject.toml",
+        "exit_code": 0,
+        "result": "No issues in 52 source files."
+      },
+      {
+        "command": "uv run --package inventory-lab-assistant python -m pytest agent -q -p no:cacheprovider",
+        "exit_code": 0,
+        "result": "300 passed in 66.49s."
+      },
+      {
+        "command": "git diff --check",
+        "exit_code": 0,
+        "result": "No whitespace errors."
+      }
+    ],
+    "status": "passed",
+    "validated_commit": "26492fbf5a7bae37e66af03649af6e654c425820"
+  },
+  "branch": "implement-plan-simulator-config-simplification",
+  "deferred_gpu": {
+    "commands": [],
+    "eligible_source_commit": "71e0902ed968d37175ae36506859838fbe9d8a14",
+    "hardware": null,
+    "result_commit": null,
+    "runtime": null,
+    "section_present": true,
+    "status": "eligible",
+    "validated_at_utc": null,
+    "validation_base": null
+  },
+  "final_review": {
+    "repair_commits": [
+      "4add268873232f4f2d3e6745014a434859f02782",
+      "d86bb903cb31d4a0e0f8800e6aa2b8af479f9a6e",
+      "71e0902ed968d37175ae36506859838fbe9d8a14"
+    ],
+    "review_cycles": [
+      {
+        "cycle": 1,
+        "repair": "REPAIRED R001 by deleting one redundant pre-cutover CostModule overflow test and R002 by adding the required time_scale_steps to one shared assistant claim-test RunSpec fixture.",
+        "verdict": "FINDINGS"
+      },
+      {
+        "cycle": 2,
+        "repair": "REPAIRED R001 by correcting two stale Phase 0 implementation descriptions for lead-time ownership and fail-closed LANE-only capacity membership.",
+        "verdict": "FINDINGS"
+      },
+      {
+        "cycle": 3,
+        "repair": "REPAIRED R001 by correcting one stale appendix claim about SKU-specific lead-time overrides and R002 by reconciling the Phase 6 implementation summary with its five repairs and final CLEAR review.",
+        "verdict": "FINDINGS"
+      },
+      {
+        "cycle": 4,
+        "repair": null,
+        "verdict": "CLEAR"
+      }
+    ],
+    "status": "complete",
+    "validated_commit": "71e0902ed968d37175ae36506859838fbe9d8a14",
+    "validation": [
+      {
+        "command": "uv lock --check",
+        "exit_code": 0,
+        "result": "Resolved 240 packages with the checked lockfile."
+      },
+      {
+        "command": "uv run --directory inventory-lab python -m ruff check src tests examples scripts",
+        "exit_code": 0,
+        "result": "All checks passed."
+      },
+      {
+        "command": "uv run --directory inventory-lab python scripts/run_mypy.py",
+        "exit_code": 0,
+        "result": "No issues in 57 source files and 1 additional source file."
+      },
+      {
+        "command": "uv run --directory inventory-lab python -m pytest -v -p no:cacheprovider",
+        "exit_code": 0,
+        "result": "904 passed, 17 skipped, with 4 TorchRL deprecation warnings."
+      },
+      {
+        "command": "uv run --package inventory-lab-assistant python -m ruff check agent",
+        "exit_code": 0,
+        "result": "All checks passed."
+      },
+      {
+        "command": "uv run --directory agent python -m mypy --config-file pyproject.toml",
+        "exit_code": 0,
+        "result": "No issues in 52 source files."
+      },
+      {
+        "command": "uv run --package inventory-lab-assistant python -m pytest agent -v -p no:cacheprovider",
+        "exit_code": 0,
+        "result": "306 passed."
+      },
+      {
+        "command": "git diff --check",
+        "exit_code": 0,
+        "result": "No whitespace errors."
+      }
+    ],
+    "verdict": "CLEAR"
+  },
+  "phases": [
+    {
+      "checkpoint_commit": "06c44d5438ce3c8be65ecb14c6844efc3e190721",
+      "heading": "Phase 0 - Enforce the minimal compiled-graph contract",
+      "implementation": {
+        "completion": "COMPLETE",
+        "result": "Enforced the exact six-file compiled-graph schema and fail-before-allocation relational, numeric, calendar, and time-invariant lane-membership validation; migrated baseline and TS1 graph CSVs without changing executed tensor fingerprints; updated only scenario digests in the two assistant reference RunSpecs."
+      },
+      "phase_base": "6880f9517835e349d6d9990ac6d67991f380a55b",
+      "review_cycles": [
+        {
+          "cycle": 1,
+          "repair": "REPAIRED R001 by range-checking priority_rank against signed int64 before allocation and adding a zero-tensor-allocation overflow regression.",
+          "verdict": "FINDINGS"
+        },
+        {
+          "cycle": 2,
+          "repair": null,
+          "verdict": "CLEAR"
+        }
+      ],
+      "status": "complete",
+      "validation": [
+        {
+          "command": "uv run --directory inventory-lab python -m pytest tests/unit/test_graph_compiler.py tests/property/test_invariants.py tests/performance/test_ts1_structure.py -m \"not gpu and not slow\" -q -p no:cacheprovider",
+          "exit_code": 0,
+          "result": "162 passed, 6 deselected after repair cycle 1."
+        },
+        {
+          "command": "uv run --package inventory-lab-assistant python -m pytest agent -q -k reference_run_specs -p no:cacheprovider",
+          "exit_code": 0,
+          "result": "2 passed, 298 deselected after repair cycle 1."
+        },
+        {
+          "command": "uv run --directory inventory-lab python -m ruff check src/graph/compiler.py tests/unit/test_graph_compiler.py tests/property/test_invariants.py tests/performance/test_ts1_structure.py",
+          "exit_code": 0,
+          "result": "All checks passed after repair cycle 1."
+        },
+        {
+          "command": "uv run --directory inventory-lab python scripts/run_mypy.py",
+          "exit_code": 0,
+          "result": "No issues in 57 source files and 1 additional source file after repair cycle 1."
+        },
+        {
+          "command": "git diff --check",
+          "exit_code": 0,
+          "result": "No whitespace errors after repair cycle 1."
+        }
+      ],
+      "write_surface_exceptions": []
+    },
+    {
+      "checkpoint_commit": "063f42d40e48311794347693b9733eeede4e4b8b",
+      "heading": "Phase 1 - Centralize executable numeric validation",
+      "implementation": {
+        "completion": "COMPLETE",
+        "result": "Added one shared finite-float32 config boundary across demand, objective, lead-time, and supplier models; retained graph-derived simulator checks; proved invalid values fail before allocation and valid packaged execution tensors remain unchanged."
+      },
+      "phase_base": "370ee5f95d2439539e277d339a3246913fb3e5cc",
+      "review_cycles": [
+        {
+          "cycle": 1,
+          "repair": null,
+          "verdict": "CLEAR"
+        }
+      ],
+      "status": "complete",
+      "validation": [
+        {
+          "command": "uv run --directory inventory-lab python -m pytest tests/unit/test_demand.py tests/unit/test_costs.py tests/unit/test_lead_time.py tests/unit/test_scenario_config.py -q -p no:cacheprovider",
+          "exit_code": 0,
+          "result": "231 passed, 1 GPU-only test skipped."
+        },
+        {
+          "command": "uv run --directory inventory-lab python -m ruff check src/config/_numeric.py src/config/demand.py src/config/cost.py src/config/lead_time.py src/config/simulator.py src/sim/costs.py tests/unit/test_demand.py tests/unit/test_costs.py tests/unit/test_scenario_config.py",
+          "exit_code": 0,
+          "result": "All checks passed."
+        },
+        {
+          "command": "uv run --directory inventory-lab python scripts/run_mypy.py",
+          "exit_code": 0,
+          "result": "No issues in 58 source files and 1 additional source file."
+        },
+        {
+          "command": "git diff --check",
+          "exit_code": 0,
+          "result": "No whitespace errors."
+        }
+      ],
+      "write_surface_exceptions": []
+    },
+    {
+      "checkpoint_commit": "b95b09c5403c42de86f2ec9dae533edf2be6e1ee",
+      "heading": "Phase 2 - Author stochastic lead-time support",
+      "implementation": {
+        "completion": "COMPLETE",
+        "result": "Required explicit stochastic clamp_max, retained fixed-mode derived depth, authored baseline support [1,11] with seeded sampling coverage, preserved TS1 bytes at [1,95], updated only the baseline RunSpec digest, and documented the trajectory/state-shape consequence."
+      },
+      "phase_base": "1666425e7bdafdc961291c85b4622679d44475c0",
+      "review_cycles": [
+        {
+          "cycle": 1,
+          "repair": null,
+          "verdict": "CLEAR"
+        }
+      ],
+      "status": "complete",
+      "validation": [
+        {
+          "command": "uv run --directory inventory-lab python -m pytest tests/unit/test_lead_time.py tests/unit/test_scenario_config.py tests/unit/test_scenario_catalog.py tests/unit/test_selected_scenario_parity.py -q -p no:cacheprovider",
+          "exit_code": 0,
+          "result": "137 passed."
+        },
+        {
+          "command": "uv run --package inventory-lab-assistant python -m pytest agent -q -k reference_run_specs -p no:cacheprovider",
+          "exit_code": 0,
+          "result": "2 passed, 298 deselected."
+        },
+        {
+          "command": "uv run --directory inventory-lab python -m ruff check src/config/lead_time.py src/sim/lead_time.py tests/unit/test_lead_time.py tests/unit/test_scenario_config.py",
+          "exit_code": 0,
+          "result": "All checks passed."
+        },
+        {
+          "command": "uv run --directory inventory-lab python scripts/run_mypy.py",
+          "exit_code": 0,
+          "result": "No issues in 58 source files and 1 additional source file."
+        },
+        {
+          "command": "git diff --check",
+          "exit_code": 0,
+          "result": "No whitespace errors."
+        }
+      ],
+      "write_surface_exceptions": [
+        "inventory-lab/tests/unit/test_selected_scenario_parity.py \u2014 exact Phase 2 validation target owned stale Phase 0 identities and the Phase 2 baseline digest/L_max assertions"
+      ]
+    },
+    {
+      "checkpoint_commit": "6d88141259af0ac8bf09d82c5677377958f11c22",
+      "heading": "Phase 3 - Make lost-sales selectors unit explicit",
+      "implementation": {
+        "completion": "COMPLETE",
+        "result": "Replaced the ambiguous lost-sales selector with unit-explicit physical-quantity and penalty-cost selectors, migrated both RunSpecs to units, deleted the obsolete fixture, stabilized empty artifact columns, and added clean-cutover and unequal-unit regressions."
+      },
+      "phase_base": "8698f04efb26603b39b211db118d241b3edea590",
+      "review_cycles": [
+        {
+          "cycle": 1,
+          "repair": null,
+          "verdict": "CLEAR"
+        }
+      ],
+      "status": "complete",
+      "validation": [
+        {
+          "command": "uv run --directory inventory-lab python -m pytest tests/regression/test_evaluation.py tests/regression/test_tracking.py tests/unit/test_config.py -q -p no:cacheprovider",
+          "exit_code": 0,
+          "result": "68 passed."
+        },
+        {
+          "command": "uv run --package inventory-lab-assistant python -m pytest agent -q -k \"reference_run_specs or run_spec\" -p no:cacheprovider",
+          "exit_code": 0,
+          "result": "22 passed, 278 deselected."
+        },
+        {
+          "command": "uv run --directory inventory-lab python -m ruff check src/config/evaluation.py src/evaluation/monte_carlo.py src/evaluation/reporting.py tests/regression/test_evaluation.py tests/regression/test_tracking.py",
+          "exit_code": 0,
+          "result": "All checks passed."
+        },
+        {
+          "command": "uv run --directory inventory-lab python scripts/run_mypy.py",
+          "exit_code": 0,
+          "result": "No issues in 58 source files and 1 additional source file."
+        },
+        {
+          "command": "git diff --check",
+          "exit_code": 0,
+          "result": "No whitespace errors."
+        }
+      ],
+      "write_surface_exceptions": []
+    },
+    {
+      "checkpoint_commit": "39d4666c460fa302c2e5d76d0fb4eefcb6d342c0",
+      "heading": "Phase 4 - Materialize and hash execution truth",
+      "implementation": {
+        "completion": "COMPLETE",
+        "result": "Replaced callable initialization with a materialized float32 template, migrated construction/reset callers, exposed actual charged-cost tensors, and added a canonical device-independent SHA-256 schema-1 digest over the complete resolved execution contract."
+      },
+      "phase_base": "070f5a963806df7fd58888b6a7e28aba40dd41aa",
+      "review_cycles": [
+        {
+          "cycle": 1,
+          "repair": null,
+          "verdict": "CLEAR"
+        }
+      ],
+      "status": "complete",
+      "validation": [
+        {
+          "command": "uv run --directory inventory-lab python -m pytest tests/unit/test_scenario_config.py tests/unit/test_sim_state.py tests/unit/test_env_factory.py tests/unit/test_rollout_randomness.py -q -p no:cacheprovider",
+          "exit_code": 0,
+          "result": "140 passed."
+        },
+        {
+          "command": "uv run --directory inventory-lab python -m ruff check src/config/scenario.py src/config/__init__.py src/sim/state.py src/sim/costs.py src/sim/rollout.py src/envs/factory.py src/envs/vec_env.py tests/unit/test_scenario_config.py tests/unit/test_sim_state.py tests/unit/test_env_factory.py tests/unit/test_rollout_randomness.py",
+          "exit_code": 0,
+          "result": "All checks passed."
+        },
+        {
+          "command": "uv run --directory inventory-lab python scripts/run_mypy.py",
+          "exit_code": 0,
+          "result": "No issues in 58 source files and 1 additional source file."
+        },
+        {
+          "command": "git diff --check",
+          "exit_code": 0,
+          "result": "No whitespace errors."
+        }
+      ],
+      "write_surface_exceptions": [
+        "inventory-lab/src/evaluation/monte_carlo.py \u2014 migrated the owning evaluation caller from the removed initialization callable to the template API",
+        "inventory-lab/tests/unit/test_selected_scenario_parity.py \u2014 migrated direct scenario initialization assertions to the template API",
+        "inventory-lab/tests/unit/test_warmup_metrics.py \u2014 migrated lifecycle coverage from per-cycle callback mutation to immutable template reapplication"
+      ]
+    },
+    {
+      "checkpoint_commit": "7612321f9323c39023907b8861b1c5ff61323d6b",
+      "heading": "Phase 5 - Persist and verify execution identity",
+      "implementation": {
+        "completion": "COMPLETE",
+        "result": "Verified resolved execution components immediately before and after rollout, enforced distributed digest agreement, persisted one strict schema-1 identity across result metadata and all output artifacts, validated consistency before output creation, and bound the identity artifact into unchanged schema-1 managed receipts."
+      },
+      "phase_base": "d91d3060b0bc1be93532c9bc6716dbbd3da6ecdd",
+      "review_cycles": [
+        {
+          "cycle": 1,
+          "repair": "REPAIRED R001 by moving managed tracker construction and start behind successful evaluation and strict completed-result identity validation, with a regression proving mutation failure creates no tracker, output root, or receipt.",
+          "verdict": "FINDINGS"
+        },
+        {
+          "cycle": 2,
+          "repair": null,
+          "verdict": "CLEAR"
+        }
+      ],
+      "status": "complete",
+      "validation": [
+        {
+          "command": "uv run --directory inventory-lab python -m pytest tests/unit/test_manifest.py tests/regression/test_evaluation.py tests/regression/test_tracking.py -q -p no:cacheprovider",
+          "exit_code": 0,
+          "result": "59 passed after repair cycle 1."
+        },
+        {
+          "command": "uv run --package inventory-lab-assistant python -m pytest agent -q -k \"experiment_treatment_worker or run_receipt\" -p no:cacheprovider",
+          "exit_code": 0,
+          "result": "18 passed, 283 deselected after repair cycle 1."
+        },
+        {
+          "command": "uv run --directory inventory-lab python -m ruff check src/evaluation/monte_carlo.py src/evaluation/manifest.py src/evaluation/reporting.py examples/ss/evaluate.py examples/mlp/evaluate.py tests/unit/test_manifest.py tests/regression/test_evaluation.py tests/regression/test_tracking.py",
+          "exit_code": 0,
+          "result": "All checks passed after repair cycle 1."
+        },
+        {
+          "command": "uv run --directory inventory-lab python scripts/run_mypy.py",
+          "exit_code": 0,
+          "result": "No issues in 58 source files and 1 additional source file after repair cycle 1."
+        },
+        {
+          "command": "uv run --directory agent python -m mypy --config-file pyproject.toml",
+          "exit_code": 0,
+          "result": "No issues in 52 source files after repair cycle 1."
+        },
+        {
+          "command": "git diff --check",
+          "exit_code": 0,
+          "result": "No whitespace errors after repair cycle 1."
+        }
+      ],
+      "write_surface_exceptions": [
+        "inventory-lab/tests/smoke/test_dynamic_ss_run_spec.py \u2014 migrated the clean-cutover manifest call and asserted the execution identity artifact",
+        "agent/src/skills/experiment-workflow/scripts/run_treatment.py \u2014 moved managed tracker activation behind completed execution-identity validation"
+      ]
+    },
+    {
+      "checkpoint_commit": "648a29ff59e3343ce8d874c5f14d5a9da37c84b8",
+      "heading": "Phase 6 - Consolidate policy construction config",
+      "implementation": {
+        "completion": "COMPLETE",
+        "result": "Implemented the clean policy-config cutover, frozen authoritative observation/action models, explicit time scaling, async finite-action assertion, schema-4-only bundle persistence, and removal of obsolete runtime types; five scoped repairs completed and the final fresh phase review returned CLEAR."
+      },
+      "phase_base": "c0ff7283a611f889287906f8e5ad0042c703d7fe",
+      "review_cycles": [
+        {
+          "cycle": 1,
+          "repair": "REPAIRED R001 and R002 by reconciling bundle transform state with the observation model and enforcing a strict positive integer time scale across direct, YAML, RunSpec, and bundle paths.",
+          "verdict": "FINDINGS"
+        },
+        {
+          "cycle": 2,
+          "repair": "REPAIRED R003 and R004 by deriving TorchRL transforms solely from the environment policy model and enforcing exact schema-4 graph and feature fields without fallback synthesis.",
+          "verdict": "FINDINGS"
+        },
+        {
+          "cycle": 3,
+          "repair": "REPAIRED R005 by enforcing exact top-level/model fields, model dimensions, and raw graph tensor dtype, shape, domain, length, and range checks before actor or environment allocation.",
+          "verdict": "FINDINGS"
+        },
+        {
+          "cycle": 4,
+          "repair": "REPAIRED R006 by validating all five persisted graph mappings structurally and semantically and rejecting malformed raw graph sequences before tensor construction or copying.",
+          "verdict": "FINDINGS"
+        },
+        {
+          "cycle": 5,
+          "repair": "REPAIRED the remaining R006 Boolean/integral-float index alias by adding direct local mapping type guards and focused standalone/scenario regressions.",
+          "verdict": "FINDINGS"
+        },
+        {
+          "cycle": 6,
+          "repair": null,
+          "verdict": "CLEAR"
+        }
+      ],
+      "status": "complete",
+      "validation": [
+        {
+          "command": "uv run --directory inventory-lab python -m pytest tests/unit/test_actions.py tests/unit/test_observations.py tests/unit/test_vec_env.py tests/unit/test_env_factory.py tests/unit/test_torchrl_env.py tests/unit/test_torchrl_native_mlp_model.py -q -p no:cacheprovider",
+          "exit_code": 0,
+          "result": "131 passed, 4 CUDA-only tests skipped, and 4 existing TorchRL deprecation warnings after repair cycle 5."
+        },
+        {
+          "command": "uv run --package inventory-lab-assistant python -m pytest agent -q -k \"reference_run_specs or run_spec\" -p no:cacheprovider",
+          "exit_code": 0,
+          "result": "27 passed, 279 deselected after repair cycle 5."
+        },
+        {
+          "command": "uv run --directory inventory-lab python -m ruff check src/config/policy.py src/config/training.py src/config/__init__.py src/envs src/training/policy_adapters.py examples/mlp tests/unit/test_actions.py tests/unit/test_observations.py tests/unit/test_vec_env.py tests/unit/test_env_factory.py tests/unit/test_torchrl_env.py tests/unit/test_torchrl_native_mlp_model.py",
+          "exit_code": 0,
+          "result": "All checks passed after repair cycle 5."
+        },
+        {
+          "command": "uv run --directory inventory-lab python scripts/run_mypy.py",
+          "exit_code": 0,
+          "result": "No issues in 58 source files and 1 additional source file after repair cycle 5."
+        },
+        {
+          "command": "git diff --check",
+          "exit_code": 0,
+          "result": "No whitespace errors after repair cycle 5."
+        }
+      ],
+      "write_surface_exceptions": [
+        "inventory-lab/tests/unit/test_runtime_config.py \u2014 migrated direct authoritative policy-config coverage",
+        "agent/tests/test_run_spec.py \u2014 migrated the maintained inline fresh-MLP RunSpec and strict time-scale coverage"
+      ]
+    },
+    {
+      "checkpoint_commit": "d23eb213c507d6bb0a72fe609957689b1d73aa64",
+      "heading": "Phase 7 - Make trajectory artifacts truthful",
+      "implementation": {
+        "completion": "COMPLETE",
+        "result": "Kept actions as pre-feasibility requests, renamed post-feasibility destination aggregation to realized_inbound_shipments_by_node_sku, persisted exact schema-2 trajectory metadata for all tensors, and proved request/realization divergence plus unchanged trajectory-off behavior."
+      },
+      "phase_base": "e542a049515d94c136f46a32e14986f1a08a217c",
+      "review_cycles": [
+        {
+          "cycle": 1,
+          "repair": null,
+          "verdict": "CLEAR"
+        }
+      ],
+      "status": "complete",
+      "validation": [
+        {
+          "command": "uv run --directory inventory-lab python -m pytest tests/performance/test_rollout.py tests/regression/test_evaluation.py tests/regression/test_tracking.py -m \"not gpu and not slow\" -q -p no:cacheprovider",
+          "exit_code": 0,
+          "result": "85 passed, 3 deselected."
+        },
+        {
+          "command": "uv run --directory inventory-lab python -m ruff check src/sim/rollout.py src/evaluation/reporting.py tests/performance/test_rollout.py tests/regression/test_evaluation.py tests/regression/test_tracking.py",
+          "exit_code": 0,
+          "result": "All checks passed."
+        },
+        {
+          "command": "uv run --directory inventory-lab python scripts/run_mypy.py",
+          "exit_code": 0,
+          "result": "No issues in 58 source files and 1 additional source file."
+        },
+        {
+          "command": "git diff --check",
+          "exit_code": 0,
+          "result": "No whitespace errors."
+        }
+      ],
+      "write_surface_exceptions": []
+    },
+    {
+      "checkpoint_commit": "2caa222403e67741a7df556b4e8ee8bbd9a9e459",
+      "heading": "Phase 8 - Remove full-state KPI subsetting",
+      "implementation": {
+        "completion": "COMPLETE",
+        "result": "Added strict accumulator-prefix KPI extraction, computed VaR/CVaR only over selected rows, removed temporary SimState and policy-input subsetting, and preserved bitwise full/partial KPI, replay, warmup, and partial-cycle behavior."
+      },
+      "phase_base": "a9d7d604323c8b008c4d1df258ec440eda216ec1",
+      "review_cycles": [
+        {
+          "cycle": 1,
+          "repair": null,
+          "verdict": "CLEAR"
+        }
+      ],
+      "status": "complete",
+      "validation": [
+        {
+          "command": "uv run --directory inventory-lab python -m pytest tests/unit/test_sim_state.py tests/unit/test_kpi.py tests/unit/test_rollout_randomness.py tests/performance/test_rollout.py -m \"not gpu and not slow\" -q -p no:cacheprovider",
+          "exit_code": 0,
+          "result": "117 passed, 4 deselected."
+        },
+        {
+          "command": "uv run --directory inventory-lab python -m ruff check src/sim/state.py src/sim/kpi.py src/sim/rollout.py tests/unit/test_sim_state.py tests/unit/test_kpi.py tests/unit/test_rollout_randomness.py tests/performance/test_rollout.py",
+          "exit_code": 0,
+          "result": "All checks passed."
+        },
+        {
+          "command": "uv run --directory inventory-lab python scripts/run_mypy.py",
+          "exit_code": 0,
+          "result": "No issues in 58 source files and 1 additional source file."
+        },
+        {
+          "command": "git diff --check",
+          "exit_code": 0,
+          "result": "No whitespace errors."
+        }
+      ],
+      "write_surface_exceptions": []
+    },
+    {
+      "checkpoint_commit": "edd5ce26eebf1087e4b94d2b14fb588192a526b3",
+      "heading": "Phase 9 - Remove speculative network configuration",
+      "implementation": {
+        "completion": "COMPLETE",
+        "result": "Deleted the speculative network configuration module and exports, removed stale YAML-topology promises, proved baseline and TS1 package through scenario bundles and the exact six compiled CSVs, and reconciled architecture documentation around one topology source of truth."
+      },
+      "phase_base": "fd4ecf61bfd3bfb8543223dabf0cde779e41049e",
+      "review_cycles": [
+        {
+          "cycle": 1,
+          "repair": "REPAIRED R001 by replacing one stale YAML topology-ordering promise in the simulator testing guide and extending the existing focused obsolete-reference regression.",
+          "verdict": "FINDINGS"
+        },
+        {
+          "cycle": 2,
+          "repair": null,
+          "verdict": "CLEAR"
+        }
+      ],
+      "status": "complete",
+      "validation": [
+        {
+          "command": "uv run --directory inventory-lab python -m pytest tests/unit/test_config.py tests/unit/test_scenario_catalog.py tests/unit/test_graph_compiler.py -q -p no:cacheprovider",
+          "exit_code": 0,
+          "result": "148 passed after repair cycle 1."
+        },
+        {
+          "command": "uv run --package inventory-lab-assistant python -m pytest agent -q -k \"inventory_lab_dependency or reference_run_specs\" -p no:cacheprovider",
+          "exit_code": 0,
+          "result": "3 passed, 303 deselected after repair cycle 1."
+        },
+        {
+          "command": "uv run --directory inventory-lab python -c \"from inventory_lab.config import load_scenario; print(load_scenario('baseline').reference.id)\"",
+          "exit_code": 0,
+          "result": "Printed baseline."
+        },
+        {
+          "command": "uv run --directory inventory-lab python -m ruff check src tests examples scripts",
+          "exit_code": 0,
+          "result": "All checks passed after repair cycle 1."
+        },
+        {
+          "command": "uv run --directory inventory-lab python scripts/run_mypy.py",
+          "exit_code": 0,
+          "result": "No issues in 57 source files and 1 additional source file after repair cycle 1."
+        },
+        {
+          "command": "git diff --check",
+          "exit_code": 0,
+          "result": "No whitespace errors after repair cycle 1."
+        }
+      ],
+      "write_surface_exceptions": [
+        "inventory-lab/tests/README.md \u2014 corrected one stale YAML topology-ordering promise in the owning simulator testing guide"
+      ]
+    }
+  ],
+  "plan": "plans/simulator-config-simplification.md",
+  "repository_root": "/private/tmp/retail-inventory-lab-simulator-config-simplification",
+  "run_base": "26492fbf5a7bae37e66af03649af6e654c425820",
+  "schema_version": 2,
+  "worktree": "/private/tmp/retail-inventory-lab-simulator-config-simplification"
+}

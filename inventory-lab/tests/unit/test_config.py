@@ -2,6 +2,10 @@
 
 from __future__ import annotations
 
+import importlib
+import importlib.util
+from pathlib import Path
+
 import pytest
 from pydantic import ValidationError
 
@@ -50,6 +54,53 @@ def test_legacy_top_level_experiment_shape_is_strictly_rejected() -> None:
 def test_legacy_section_models_are_not_public(name: str) -> None:
     assert name not in config.__all__
     assert not hasattr(config, name)
+
+
+@pytest.mark.parametrize("name", ["NetworkConfig", "NodeConfig", "EdgeConfig"])
+def test_removed_network_models_are_not_public(name: str) -> None:
+    assert name not in config.__all__
+    assert not hasattr(config, name)
+
+
+def test_removed_network_module_cannot_be_imported() -> None:
+    assert importlib.util.find_spec("inventory_lab.config.network") is None
+    with pytest.raises(ModuleNotFoundError, match=r"inventory_lab\.config\.network"):
+        importlib.import_module("inventory_lab.config.network")
+
+
+def test_supported_sources_do_not_reference_removed_network_authoring_api() -> None:
+    repository = Path(__file__).resolve().parents[3]
+    roots = (
+        repository / "inventory-lab" / "src",
+        repository / "inventory-lab" / "examples",
+        repository / "inventory-lab" / "README.md",
+        repository / "inventory-lab" / "tests" / "README.md",
+        repository / "docs",
+        repository / "agent" / "src",
+    )
+    obsolete_tokens = (
+        "NetworkConfig",
+        "NodeConfig",
+        "EdgeConfig",
+        "inventory_lab.config.network",
+        "from .network import",
+        "arbitrary node ordering in YAML",
+    )
+    supported_suffixes = {".py", ".md", ".yaml", ".yml"}
+    paths = []
+    for root in roots:
+        paths.extend(
+            [root]
+            if root.is_file()
+            else [path for path in root.rglob("*") if path.suffix in supported_suffixes]
+        )
+    matches = {
+        path.relative_to(repository).as_posix(): token
+        for path in paths
+        for token in obsolete_tokens
+        if token in path.read_text(encoding="utf-8")
+    }
+    assert matches == {}
 
 
 def test_scenario_objective_rejects_removed_accounting_field() -> None:

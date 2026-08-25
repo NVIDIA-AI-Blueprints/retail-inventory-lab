@@ -18,11 +18,13 @@ Cost formula (A.6):
 
 from __future__ import annotations
 
+from dataclasses import replace
 from pathlib import Path
 
 import pytest
 import torch
 import yaml
+from pydantic import ValidationError
 
 from inventory_lab.config.cost import ObjectiveConfig
 from inventory_lab.graph.compiler import compile_graph
@@ -139,6 +141,81 @@ class TestCostParameterTensors:
         k_e3 = cost_module.fixed_costs_per_edge[e3_idx].item()
         edge_compiled = graph.edge_fixed_costs[e3_idx].item()
         assert k_e3 >= edge_compiled, f"Total fixed cost {k_e3} should be >= compiled edge cost {edge_compiled}"
+
+    @pytest.mark.parametrize(
+        "field_name",
+        [
+            "holding_cost",
+            "lost_sales_penalty",
+            "fixed_order_cost",
+            "variable_order_cost",
+            "shipping_cost",
+        ],
+    )
+    @pytest.mark.parametrize(
+        "value",
+        [float("nan"), float("inf"), float("-inf"), 1e100],
+    )
+    def test_objective_scalars_reject_nonexecutable_float32_values(self, cost_config, field_name, value):
+        raw = cost_config.model_dump()
+        if field_name in {
+            "holding_cost",
+            "lost_sales_penalty",
+            "fixed_order_cost",
+        }:
+            first_key = next(iter(raw[field_name]))
+            raw[field_name][first_key] = value
+        else:
+            raw[field_name]["default_per_unit"] = value
+
+        with pytest.raises(ValidationError, match="finite float32"):
+            ObjectiveConfig.model_validate(raw)
+
+    @pytest.mark.parametrize(
+        "field_name",
+        [
+            "holding_cost",
+            "lost_sales_penalty",
+            "fixed_order_cost",
+            "variable_order_cost",
+            "shipping_cost",
+        ],
+    )
+    def test_objective_scalars_preserve_nonnegative_sign_rule(self, cost_config, field_name):
+        raw = cost_config.model_dump()
+        if field_name in {
+            "holding_cost",
+            "lost_sales_penalty",
+            "fixed_order_cost",
+        }:
+            first_key = next(iter(raw[field_name]))
+            raw[field_name][first_key] = -1.0
+        else:
+            raw[field_name]["default_per_unit"] = -1.0
+
+        with pytest.raises(ValidationError, match="non-negative"):
+            ObjectiveConfig.model_validate(raw)
+
+    @pytest.mark.parametrize("field_name", ["fixed_order_cost", "shipping_cost"])
+    def test_graph_config_sum_overflow_is_rejected(self, cost_config, graph, field_name):
+        raw = cost_config.model_dump()
+        float32_max = float.fromhex("0x1.fffffep127")
+        if field_name == "fixed_order_cost":
+            raw[field_name]["retailer_0"] = float32_max
+            combined_graph = replace(
+                graph,
+                edge_fixed_costs=torch.full_like(graph.edge_fixed_costs, float32_max),
+            )
+        else:
+            raw[field_name]["default_per_unit"] = float32_max
+            combined_graph = replace(
+                graph,
+                edge_costs=torch.full_like(graph.edge_costs, float32_max),
+            )
+        config = ObjectiveConfig.model_validate(raw)
+
+        with pytest.raises(ValueError, match="configured costs"):
+            CostModule(config, combined_graph, device=str(_dev(graph)))
 
 
 # ---------------------------------------------------------------------------

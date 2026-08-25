@@ -1,5 +1,5 @@
-compiled_graph_id,capacity_constraint_id,capacity_pool_id,bucket_start_ts,bucket_end_ts,capacity_value,unit_of_measure
-ts1_compiled_00000001,CAP-1-2025-01-01T00:00:00,1,2025-01-01,2025-04-01,1000000000.0,UNITS
-ts1_compiled_00000001,CAP-1-2025-04-01T00:00:00,1,2025-04-01,2025-07-01,1000000000.0,UNITS
-ts1_compiled_00000001,CAP-1-2025-07-01T00:00:00,1,2025-07-01,2025-10-01,1000000000.0,UNITS
-ts1_compiled_00000001,CAP-1-2025-10-01T00:00:00,1,2025-10-01,2026-01-01,1000000000.0,UNITS
+compiled_graph_id,capacity_constraint_id,capacity_pool_id,bucket_start_ts,bucket_end_ts,capacity_value
+ts1_compiled_00000001,CAP-1-2025-01-01T00:00:00,1,2025-01-01,2025-04-01,1000000000.0
+ts1_compiled_00000001,CAP-1-2025-04-01T00:00:00,1,2025-04-01,2025-07-01,1000000000.0
+ts1_compiled_00000001,CAP-1-2025-07-01T00:00:00,1,2025-07-01,2025-10-01,1000000000.0
+ts1_compiled_00000001,CAP-1-2025-10-01T00:00:00,1,2025-10-01,2026-01-01,1000000000.0

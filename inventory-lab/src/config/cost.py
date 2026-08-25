@@ -9,7 +9,16 @@ from __future__ import annotations
 
 from typing import Literal
 
-from pydantic import BaseModel, ConfigDict, field_validator, model_validator
+from pydantic import BaseModel, ConfigDict, ValidationInfo, field_validator
+
+from inventory_lab.config._numeric import validate_finite_float32
+
+
+def _validate_nonnegative_cost(value: float, field_name: str) -> float:
+    value = validate_finite_float32(value, field_name)
+    if value < 0:
+        raise ValueError(f"{field_name} must be non-negative, got {value}")
+    return value
 
 
 class VariableOrderCostConfig(BaseModel):
@@ -22,9 +31,7 @@ class VariableOrderCostConfig(BaseModel):
     @field_validator("default_per_unit")
     @classmethod
     def must_be_nonneg(cls, v: float) -> float:
-        if v < 0:
-            raise ValueError(f"default_per_unit must be non-negative, got {v}")
-        return v
+        return _validate_nonnegative_cost(v, "default_per_unit")
 
 
 class ShippingCostConfig(BaseModel):
@@ -37,9 +44,7 @@ class ShippingCostConfig(BaseModel):
     @field_validator("default_per_unit")
     @classmethod
     def must_be_nonneg(cls, v: float) -> float:
-        if v < 0:
-            raise ValueError(f"default_per_unit must be non-negative, got {v}")
-        return v
+        return _validate_nonnegative_cost(v, "default_per_unit")
 
 
 class ObjectiveConfig(BaseModel):
@@ -54,20 +59,14 @@ class ObjectiveConfig(BaseModel):
     variable_order_cost: VariableOrderCostConfig
     shipping_cost: ShippingCostConfig
 
-    @model_validator(mode="after")
-    def validate_costs(self) -> ObjectiveConfig:
-        groups = (
-            ("holding_cost", self.holding_cost),
-            ("lost_sales_penalty", self.lost_sales_penalty),
-            ("fixed_order_cost", self.fixed_order_cost),
-        )
-        for field_name, values in groups:
-            for node_id, value in values.items():
-                if value < 0:
-                    raise ValueError(
-                        f"{field_name} for node '{node_id}' must be non-negative, got {value}"
-                    )
-        return self
+    @field_validator("holding_cost", "lost_sales_penalty", "fixed_order_cost")
+    @classmethod
+    def cost_maps_must_be_executable(cls, values: dict[str, float], info: ValidationInfo) -> dict[str, float]:
+        field_name = info.field_name
+        assert field_name is not None
+        for node_id, value in values.items():
+            _validate_nonnegative_cost(value, f"{field_name} for node '{node_id}'")
+        return values
 
 
 __all__ = [

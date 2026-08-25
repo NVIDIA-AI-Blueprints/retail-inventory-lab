@@ -5,6 +5,16 @@ adapters, and Monte Carlo evaluation.
 
 See the repository-level `../README.md` for full documentation.
 
+## Scenario topology
+
+Scenario bundles are the sole public simulator-configuration source. Each
+bundle references one compiled graph directory containing the exact six CSV
+tables accepted by `inventory_lab.graph.compile_graph`; those CSVs are the sole
+topology source. Use `inventory_lab.config.load_scenario()` to validate a
+bundle or `load_scenario_components()` to resolve its compiled graph and other
+simulator-owned components. Inventory Lab provides no separate network model or
+YAML topology-authoring API.
+
 ## Policy-facing POMDP
 
 The simulator keeps the physical Markov state, including the full

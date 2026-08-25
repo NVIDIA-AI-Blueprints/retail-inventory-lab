@@ -34,6 +34,7 @@ from inventory_lab.config import (  # noqa: E402
 )
 from inventory_lab.distributed import init_resolved_runtime  # noqa: E402
 from inventory_lab.evaluation import run_scenario_evaluation, save_results  # noqa: E402
+from inventory_lab.evaluation.manifest import ExecutionIdentity  # noqa: E402
 from inventory_lab.policies import build_policy  # noqa: E402
 from inventory_lab.tracking import create_tracker  # noqa: E402
 
@@ -251,6 +252,23 @@ def _frozen_tracking_environment() -> Any:
         os.environ.update(saved)
 
 
+def _validate_completed_result_identity(result: Any, *, scenario_digest: str) -> None:
+    """Validate a completed evaluation identity before activating output backends."""
+    metadata = getattr(result, "metadata", None)
+    if not isinstance(metadata, Mapping):
+        raise ValueError("evaluation result metadata must be a mapping")
+    raw_identity = metadata.get("execution_identity")
+    if not isinstance(raw_identity, Mapping):
+        raise ValueError("evaluation result metadata must contain execution_identity")
+    identity = ExecutionIdentity.from_mapping(raw_identity)
+    if getattr(result, "execution_identity", None) != identity:
+        raise ValueError("evaluation result execution identity does not match metadata")
+    if metadata.get("scenario_digest") != scenario_digest:
+        raise ValueError("evaluation result scenario digest does not match the claimed RunSpec")
+    if identity.source_scenario_digest != scenario_digest:
+        raise ValueError("execution identity source digest does not match the claimed RunSpec")
+
+
 def _execute(service: Any, experiment_id: str, run_id: str) -> dict[str, Any] | None:
     # Loading verifies the snapshot and every digest-bound input before simulator allocation.
     run_spec = service.load_run_spec(experiment_id, run_id=run_id)
@@ -290,40 +308,37 @@ def _execute(service: Any, experiment_id: str, run_id: str) -> dict[str, Any] | 
         )
 
     policy = build_policy(run_spec.policy, execution_components.graph)
-    tracker = None
-    if dist_info.rank == 0:
-        with _frozen_tracking_environment():
-            tracker = create_tracker(tracking_config)
-        tracker.start_run(
-            run_name=run_id,
-            params={
-                "experiment_id": experiment_id,
-                "run_id": run_id,
-                "scenario_digest": run_spec.scenario_digest,
-            },
-        )
-    try:
-        result = run_scenario_evaluation(
-            scenario_components=execution_components,
-            policy=policy,
-            runtime=run_spec.runtime,
-            resolved_runtime=resolved_runtime,
-            evaluation_protocol=run_spec.evaluation_protocol,
-            horizon=run_spec.horizon,
-            dist_info=dist_info,
-            policy_input_provider=treatment["policy_input_provider"],
-            action_metric_mask=treatment["action_metric_mask"],
-        )
-        if tracker is not None:
-            tracker.log_summary(result.summary)
-            run_dir = save_results(result, output_dir=output_root, tracker=tracker)
-        else:
-            run_dir = None
-    finally:
-        if tracker is not None:
-            tracker.end_run()
+    result = run_scenario_evaluation(
+        scenario_components=execution_components,
+        policy=policy,
+        runtime=run_spec.runtime,
+        resolved_runtime=resolved_runtime,
+        evaluation_protocol=run_spec.evaluation_protocol,
+        horizon=run_spec.horizon,
+        dist_info=dist_info,
+        policy_input_provider=treatment["policy_input_provider"],
+        action_metric_mask=treatment["action_metric_mask"],
+    )
+    _validate_completed_result_identity(result, scenario_digest=run_spec.scenario_digest)
+
     if dist_info.rank != 0:
         return None
+
+    with _frozen_tracking_environment():
+        tracker = create_tracker(tracking_config)
+    tracker.start_run(
+        run_name=run_id,
+        params={
+            "experiment_id": experiment_id,
+            "run_id": run_id,
+            "scenario_digest": run_spec.scenario_digest,
+        },
+    )
+    try:
+        tracker.log_summary(result.summary)
+        run_dir = save_results(result, output_dir=output_root, tracker=tracker)
+    finally:
+        tracker.end_run()
     if run_dir is None:
         raise RuntimeError("Inventory Lab did not persist evaluation outputs")
     claim_snapshot = workspace / "runs" / run_id / "run-spec.json"

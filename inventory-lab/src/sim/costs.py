@@ -148,11 +148,11 @@ class CostModule:
         # ------------------------------------------------------------------
         c_s = graph.edge_costs.clone().to(self._device) + config.shipping_cost.default_per_unit
         c_s = c_s * graph.edge_sku_mask.float()
+        # These sums cross the graph/config boundary, so validate their
+        # combined float32 results after allocation. Config-only values were
+        # already validated by ObjectiveConfig.
         for name, value in (
-            ("holding", h),
-            ("lost_sales_penalty", p),
             ("fixed_order", k_e),
-            ("variable_order", c_v),
             ("shipping", c_s),
         ):
             if not bool(torch.isfinite(value).all()):
@@ -189,6 +189,11 @@ class CostModule:
     def default_parameters(self) -> CostParameters:
         """Configured policy-visible cost forecast."""
         return self._default_parameters
+
+    @property
+    def actual_parameters(self) -> CostParameters:
+        """Resolved scenario-owned tensors used to charge simulator costs."""
+        return self._actual_parameters
 
     @property
     def holding_costs(self) -> Tensor:
