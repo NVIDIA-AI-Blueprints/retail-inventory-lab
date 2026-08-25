@@ -351,7 +351,7 @@
       ]
     },
     {
-      "checkpoint_commit": null,
+      "checkpoint_commit": "648a29ff59e3343ce8d874c5f14d5a9da37c84b8",
       "heading": "Phase 6 - Consolidate policy construction config",
       "implementation": {
         "completion": "COMPLETE",
@@ -419,8 +419,8 @@
         }
       ],
       "write_surface_exceptions": [
-        "inventory-lab/tests/unit/test_runtime_config.py — migrated direct authoritative policy-config coverage",
-        "agent/tests/test_run_spec.py — migrated the maintained inline fresh-MLP RunSpec and strict time-scale coverage"
+        "inventory-lab/tests/unit/test_runtime_config.py \u2014 migrated direct authoritative policy-config coverage",
+        "agent/tests/test_run_spec.py \u2014 migrated the maintained inline fresh-MLP RunSpec and strict time-scale coverage"
       ]
     },
     {
