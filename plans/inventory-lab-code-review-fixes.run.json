@@ -9,90 +9,12 @@
       {
         "command": "uv run --directory inventory-lab python scripts/run_mypy.py",
         "exit_code": 0,
-        "result": "No issues in 57 source files or the additional checked source file."
-      },
-      {
-        "command": "uv run --directory inventory-lab python -m pytest -q -p no:cacheprovider",
-        "exit_code": 0,
-        "result": "669 passed, 12 skipped, 4 warnings in 53.02s."
-      },
-      {
-        "command": "uv run --directory agent python -m ruff check src tests",
-        "exit_code": 0,
-        "result": "All checks passed."
-      },
-      {
-        "command": "uv run --directory agent python -m mypy src",
-        "exit_code": 0,
-        "result": "No issues in 54 source files."
-      },
-      {
-        "command": "uv run --directory agent python -m pytest -q -p no:cacheprovider",
-        "exit_code": 0,
-        "result": "299 passed in 64.53s."
-      }
-    ],
-    "status": "passed",
-    "validated_commit": "14c821e268d70ab863500cb14d15ffe93f3cc32b"
-  },
-  "branch": "min-sim-changes",
-  "deferred_gpu": {
-    "commands": [],
-    "eligible_source_commit": "7a2bf65018e3aed611f4c60fb2a93105d8488a56",
-    "hardware": null,
-    "result_commit": null,
-    "runtime": null,
-    "section_present": true,
-    "status": "eligible",
-    "validated_at_utc": null,
-    "validation_base": null
-  },
-  "final_review": {
-    "repair_commits": [],
-    "review_cycles": [
-      {
-        "cycle": 1,
-        "repair": null,
-        "verdict": "CLEAR"
-      }
-    ],
-    "status": "complete",
-    "validated_commit": "7a2bf65018e3aed611f4c60fb2a93105d8488a56",
-    "validation": [
-      {
-        "command": "uv run --directory inventory-lab python -m ruff check src tests examples scripts",
-        "exit_code": 0,
-        "result": "All checks passed."
-      },
-      {
-        "command": "uv run --directory inventory-lab python scripts/run_mypy.py",
-        "exit_code": 0,
         "result": "No issues in 57 source files and 1 additional source file."
       },
       {
-        "command": "uv run --directory inventory-lab python -m pytest -q -p no:cacheprovider",
+        "command": "uv run --directory inventory-lab python -m pytest -m \"not gpu and not slow\" -q -p no:cacheprovider",
         "exit_code": 0,
-        "result": "695 passed, 15 skipped, with 4 pre-existing TorchRL deprecation warnings in 40.04s."
-      },
-      {
-        "command": "uv run --directory agent python -m ruff check src tests",
-        "exit_code": 0,
-        "result": "All checks passed."
-      },
-      {
-        "command": "uv run --directory agent python -m mypy src",
-        "exit_code": 0,
-        "result": "No issues in 54 source files."
-      },
-      {
-        "command": "uv run --directory agent python -m pytest -q -p no:cacheprovider",
-        "exit_code": 0,
-        "result": "300 passed in 53.22s."
-      },
-      {
-        "command": "bash -c 'rg -ni \"storage[_ -]?capacity|node_storage_cap|has_finite_storage_cap\" inventory-lab/src inventory-lab/tests inventory-lab/examples agent docs; code=$?; test \"$code\" -eq 1'",
-        "exit_code": 0,
-        "result": "Obsolete-symbol search produced no matches and rg returned status 1 as required."
+        "result": "695 passed, 15 deselected, with 4 pre-existing TorchRL deprecation warnings in 35.21s."
       },
       {
         "command": "git diff --check",
@@ -100,292 +22,74 @@
         "result": "No whitespace errors."
       }
     ],
-    "verdict": "CLEAR"
+    "status": "passed",
+    "validated_commit": "841a92e10b5b038a04a9cce4b21d836503ac0263"
+  },
+  "branch": "min-sim-changes",
+  "deferred_gpu": {
+    "commands": [],
+    "eligible_source_commit": null,
+    "hardware": null,
+    "result_commit": null,
+    "runtime": null,
+    "section_present": true,
+    "status": "not_eligible",
+    "validated_at_utc": null,
+    "validation_base": null
+  },
+  "final_review": {
+    "repair_commits": [],
+    "review_cycles": [],
+    "status": "pending",
+    "validated_commit": null,
+    "validation": [],
+    "verdict": null
   },
   "phases": [
     {
-      "checkpoint_commit": "5e4474982c2473a66e8b282ddbcd521e1848bded",
-      "heading": "Phase 0 - Restore GPU-first batched Monte Carlo execution",
-      "implementation": {
-        "completion": "COMPLETE",
-        "result": "Implemented version-4 fixed-topology rollout-group seeding, bounded device-local Monte Carlo groups, placement and rank-local batch metadata, replay and partial-group coverage, and the synchronized TS1 CUDA scaling benchmark within declared write surfaces."
-      },
-      "phase_base": "37bea238ee7f63cfdd3dd10aa5a2f8f4edb7370c",
-      "review_cycles": [
-        {
-          "cycle": 1,
-          "repair": "REPAIRED R001 by using the explicit gpu_device string for benchmark runtime construction so loaded components and resolved runtime agree.",
-          "verdict": "FINDINGS"
-        },
-        {
-          "cycle": 2,
-          "repair": null,
-          "verdict": "CLEAR"
-        }
-      ],
-      "status": "complete",
-      "validation": [
-        {
-          "command": "uv run --directory inventory-lab python -m pytest tests/unit/test_rollout_randomness.py tests/unit/test_forecast_monte_carlo_api.py tests/unit/test_warmup_metrics.py tests/regression/test_evaluation.py tests/regression/test_distributed.py tests/performance/test_rollout.py tests/performance/test_ts1_structure.py -m \"not gpu and not slow\" -q -p no:cacheprovider",
-          "exit_code": 0,
-          "result": "87 passed, 4 deselected in 2.11s after repair cycle 1."
-        },
-        {
-          "command": "uv run --directory inventory-lab python -m ruff check src/sim/randomness.py src/sim/rollout.py src/evaluation/monte_carlo.py tests/unit/test_rollout_randomness.py tests/unit/test_forecast_monte_carlo_api.py tests/unit/test_warmup_metrics.py tests/regression/test_evaluation.py tests/regression/test_distributed.py tests/performance/test_rollout.py tests/performance/test_ts1_structure.py",
-          "exit_code": 0,
-          "result": "All checks passed after repair cycle 1."
-        },
-        {
-          "command": "uv run --directory inventory-lab python scripts/run_mypy.py",
-          "exit_code": 0,
-          "result": "No issues in 57 source files or the additional checked source file after repair cycle 1."
-        },
-        {
-          "command": "git diff --check",
-          "exit_code": 0,
-          "result": "No whitespace errors after repair cycle 1."
-        }
-      ],
+      "checkpoint_commit": null,
+      "heading": "Phase 0 - Align the dynamic policy contract",
+      "implementation": null,
+      "phase_base": null,
+      "review_cycles": [],
+      "status": "pending",
+      "validation": [],
       "write_surface_exceptions": []
     },
     {
-      "checkpoint_commit": "96f33d9a0bb91f8df3bb667f5bb3e1bf73f9f493",
-      "heading": "Phase 1 - Remove configured-path CUDA synchronization",
-      "implementation": {
-        "completion": "COMPLETE",
-        "result": "Implemented resolver-owned configured trust, complete external-provider validation, source-bound first-call DynamicSS compatibility validation with a synchronization-free warmed path, profiler correlation coverage, and one-time configured demand/cost construction validation."
-      },
-      "phase_base": "5f2acba1fe524f011d6f71d9abfe7c9b335ed93b",
-      "review_cycles": [
-        {
-          "cycle": 1,
-          "repair": "REPAIRED R001 by attributing parentless CUDA activities through linked correlation IDs and adding synthetic D2H regressions.",
-          "verdict": "FINDINGS"
-        },
-        {
-          "cycle": 2,
-          "repair": "BLOCKED R002 pending authority for two configured constructor owners; later resumed under explicit user approval.",
-          "verdict": "FINDINGS"
-        },
-        {
-          "cycle": 3,
-          "repair": "REPAIRED R002 with minimal one-time validation in the two user-approved configured constructor owners.",
-          "verdict": "FINDINGS"
-        },
-        {
-          "cycle": 4,
-          "repair": "REPAIRED R003 with a policy-local configured-source proof latch that preserves first-call DynamicSS compatibility checks and removes repeated warmed-path guards.",
-          "verdict": "CLEAR"
-        }
-      ],
-      "status": "complete",
-      "validation": [
-        {
-          "command": "uv run --directory inventory-lab python -m pytest tests/unit/test_policy_inputs.py tests/unit/test_rollout_forecast.py tests/unit/test_dynamic_ss_policy.py tests/performance/test_rollout.py tests/performance/test_ts1_structure.py -m \"not gpu and not slow\" -q -p no:cacheprovider",
-          "exit_code": 0,
-          "result": "93 passed, 6 deselected in 2.39s after repair cycle 4."
-        },
-        {
-          "command": "uv run --directory inventory-lab python -m ruff check src/sim/policy_inputs.py src/sim/state.py src/policies/dynamic_ss.py tests/unit/test_policy_inputs.py tests/unit/test_rollout_forecast.py tests/unit/test_dynamic_ss_policy.py tests/performance/test_rollout.py tests/performance/test_ts1_structure.py",
-          "exit_code": 0,
-          "result": "All checks passed after repair cycle 4."
-        },
-        {
-          "command": "uv run --directory inventory-lab python -m ruff check src/sim/demand.py src/sim/costs.py tests/unit/test_policy_inputs.py",
-          "exit_code": 0,
-          "result": "Approved owning-boundary exceptions passed focused Ruff validation."
-        },
-        {
-          "command": "uv run --directory inventory-lab python -m pytest tests/unit/test_demand.py tests/unit/test_costs.py -q -p no:cacheprovider",
-          "exit_code": 0,
-          "result": "60 passed, 1 skipped."
-        },
-        {
-          "command": "uv run --directory inventory-lab python scripts/run_mypy.py",
-          "exit_code": 0,
-          "result": "No issues in 57 source files or the additional checked source file after an environment-only uv cache retry."
-        },
-        {
-          "command": "git diff --check",
-          "exit_code": 0,
-          "result": "No whitespace errors after repair cycle 4."
-        }
-      ],
-      "write_surface_exceptions": [
-        {
-          "path": "inventory-lab/src/sim/demand.py",
-          "reason": "User-approved owning constructor for one-time configured demand validation."
-        },
-        {
-          "path": "inventory-lab/src/sim/costs.py",
-          "reason": "User-approved owning constructor for one-time configured cost validation, including graph-derived values."
-        }
-      ]
-    },
-    {
-      "checkpoint_commit": "1fc8df3b2998b60a377e9df8b08757360dcc2dcb",
-      "heading": "Phase 2 - Formalize the policy-facing POMDP contract",
-      "implementation": {
-        "completion": "COMPLETE",
-        "result": "Documented the hidden physical Markov state and policy-facing POMDP without changing observation behavior, corrected policy information timing and charged-cost ownership wording, and added focused observation-aliasing coverage for unequal next arrivals."
-      },
-      "phase_base": "36e04e39aeaf7e38d4c5ea69f0c94b4ad2df9588",
-      "review_cycles": [
-        {
-          "cycle": 1,
-          "repair": "REPAIRED R001 with a documentation-only indexing correction that defines the pre-Step-1 observation from the completed prior state, prior lost-sales output, and current decision snapshot.",
-          "verdict": "FINDINGS"
-        },
-        {
-          "cycle": 2,
-          "repair": null,
-          "verdict": "CLEAR"
-        }
-      ],
-      "status": "complete",
-      "validation": [
-        {
-          "command": "uv run --directory inventory-lab python -m pytest tests/unit/test_observations.py -q -p no:cacheprovider",
-          "exit_code": 0,
-          "result": "30 passed, 1 skipped after repair cycle 1."
-        },
-        {
-          "command": "uv run --directory inventory-lab python -m ruff check tests/unit/test_observations.py",
-          "exit_code": 0,
-          "result": "All checks passed after repair cycle 1."
-        },
-        {
-          "command": "git diff --check",
-          "exit_code": 0,
-          "result": "No whitespace errors after repair cycle 1."
-        }
-      ],
+      "checkpoint_commit": null,
+      "heading": "Phase 1 - Correct stockout event reporting",
+      "implementation": null,
+      "phase_base": null,
+      "review_cycles": [],
+      "status": "pending",
+      "validation": [],
       "write_surface_exceptions": []
     },
     {
-      "checkpoint_commit": "515007b300dd38f12dea629c9b09e1c883621288",
-      "heading": "Phase 3 - Remove unsupported storage-capacity semantics",
-      "implementation": {
-        "completion": "COMPLETE",
-        "result": "Removed unsupported storage-capacity semantics from the public network model, compiled graph, compiler, rationing path, documentation, and property tests; renumbered the four supported constraints consistently without changing their behavior or adding overflow semantics."
-      },
-      "phase_base": "05fb032b98db94dd2ce5f0792e552430a02143e3",
-      "review_cycles": [
-        {
-          "cycle": 1,
-          "repair": null,
-          "verdict": "CLEAR"
-        }
-      ],
-      "status": "complete",
-      "validation": [
-        {
-          "command": "uv run --directory inventory-lab python -m pytest tests/unit/test_graph_compiler.py tests/unit/test_config.py tests/property/test_invariants.py -q -p no:cacheprovider",
-          "exit_code": 0,
-          "result": "98 passed, 2 skipped."
-        },
-        {
-          "command": "uv run --directory inventory-lab python -m ruff check src/config/network.py src/graph src/sim/rationing.py tests/property/test_invariants.py",
-          "exit_code": 0,
-          "result": "All checks passed."
-        },
-        {
-          "command": "bash -c 'rg -ni \"storage[_ -]?capacity|node_storage_cap|has_finite_storage_cap\" inventory-lab/src inventory-lab/tests inventory-lab/examples agent docs; code=$?; test \"$code\" -eq 1'",
-          "exit_code": 0,
-          "result": "Obsolete-symbol search produced no matches and rg returned status 1 as required."
-        },
-        {
-          "command": "git diff --check",
-          "exit_code": 0,
-          "result": "No whitespace errors."
-        }
-      ],
+      "checkpoint_commit": null,
+      "heading": "Phase 2 - Reject unsupported finite supplier inventory",
+      "implementation": null,
+      "phase_base": null,
+      "review_cycles": [],
+      "status": "pending",
+      "validation": [],
       "write_surface_exceptions": []
     },
     {
-      "checkpoint_commit": "29a6b6f09764a48c581785da44dbac7ef587d29a",
-      "heading": "Phase 4 - Remove the inert action-mask observation surface",
-      "implementation": {
-        "completion": "COMPLETE",
-        "result": "Removed the inert all-ones action-mask observation field, dimensions, buffer, concatenation, maintained YAML and RunSpec data, and bundle serialization; preserved action indices and decoding, and cut native MLP bundles cleanly to schema version 3 with version 2 rejected."
-      },
-      "phase_base": "278e2ded93b42465bd303d377e94d1f5bb3c4ada",
-      "review_cycles": [
-        {
-          "cycle": 1,
-          "repair": null,
-          "verdict": "CLEAR"
-        }
-      ],
-      "status": "complete",
-      "validation": [
-        {
-          "command": "uv run --directory inventory-lab python -m pytest tests/unit/test_config.py tests/unit/test_observations.py tests/unit/test_vec_env.py tests/unit/test_torchrl_native_mlp_model.py -q -p no:cacheprovider",
-          "exit_code": 0,
-          "result": "86 passed, 2 skipped, with 4 pre-existing TorchRL deprecation warnings."
-        },
-        {
-          "command": "uv run --directory inventory-lab python -m ruff check src/config/policy.py src/envs examples/mlp tests/unit/test_config.py tests/unit/test_observations.py tests/unit/test_vec_env.py tests/unit/test_torchrl_native_mlp_model.py",
-          "exit_code": 0,
-          "result": "All checks passed."
-        },
-        {
-          "command": "uv run --directory agent python -m pytest -q -p no:cacheprovider -k reference_run_specs",
-          "exit_code": 0,
-          "result": "2 passed, 297 deselected."
-        },
-        {
-          "command": "git diff --check",
-          "exit_code": 0,
-          "result": "No whitespace errors."
-        }
-      ],
-      "write_surface_exceptions": []
-    },
-    {
-      "checkpoint_commit": "b468262cb537c675d9c89d8d25533302f979a2e9",
-      "heading": "Phase 5 - Isolate decision-context treatment components",
-      "implementation": {
-        "completion": "COMPLETE",
-        "result": "Retained the first scenario-component load exclusively for execution and added one isolated second load only for decision-context driver construction; validated returned masks against execution components and documented the trusted-local object-isolation boundary without claiming sandboxing."
-      },
-      "phase_base": "040fb6b9a026216d88006108ec9ffaf62fc2f08b",
-      "review_cycles": [
-        {
-          "cycle": 1,
-          "repair": null,
-          "verdict": "CLEAR"
-        }
-      ],
-      "status": "complete",
-      "validation": [
-        {
-          "command": "uv run --directory agent python -m pytest -q -p no:cacheprovider -k treatment_worker",
-          "exit_code": 0,
-          "result": "12 passed, 288 deselected."
-        },
-        {
-          "command": "uv run --directory agent python -m ruff check src tests",
-          "exit_code": 0,
-          "result": "All checks passed."
-        },
-        {
-          "command": "uv run --directory agent python -m mypy src",
-          "exit_code": 0,
-          "result": "No issues in 54 source files."
-        },
-        {
-          "command": "git diff --check",
-          "exit_code": 0,
-          "result": "No whitespace errors."
-        }
-      ],
+      "checkpoint_commit": null,
+      "heading": "Phase 3 - Remove per-period rollout terminal synchronization",
+      "implementation": null,
+      "phase_base": null,
+      "review_cycles": [],
+      "status": "pending",
+      "validation": [],
       "write_surface_exceptions": []
     }
   ],
   "plan": "plans/inventory-lab-code-review-fixes.md",
   "repository_root": "/Users/jcoupe/Documents/git/retail-inventory-lab",
-  "run_base": "14c821e268d70ab863500cb14d15ffe93f3cc32b",
+  "run_base": "841a92e10b5b038a04a9cce4b21d836503ac0263",
   "schema_version": 2,
   "worktree": "/Users/jcoupe/Documents/git/retail-inventory-lab"
 }
