@@ -12,6 +12,7 @@ Covers:
 
 from __future__ import annotations
 
+import json
 from pathlib import Path
 from typing import Any
 from unittest.mock import MagicMock
@@ -611,13 +612,15 @@ class TestArtifactPropagation:
         assert summary_path in [c[1][0] for c in spy.calls if c[0] == "log_artifact"]
 
     def test_save_results_logs_manifest_artifact(self, tmp_path: Path) -> None:
-        from inventory_lab.config import EvaluationProtocol, RuntimeConfig, load_scenario
+        from inventory_lab.config import EvaluationProtocol, RuntimeConfig, load_scenario_components
         from inventory_lab.evaluation.manifest import build_scenario_manifest
         from inventory_lab.evaluation.reporting import save_results
 
         result = _run_scenario_monte_carlo()
+        components = load_scenario_components("baseline", device="cpu")
         manifest = build_scenario_manifest(
-            scenario=load_scenario("baseline"),
+            scenario_components=components,
+            execution_identity=result.metadata["execution_identity"],
             runtime=RuntimeConfig(device="cpu", num_envs=2),
             evaluation_protocol=EvaluationProtocol(
                 num_episodes=2, episode_seeds=[42, 43], metrics=["total_cost"]
@@ -631,7 +634,31 @@ class TestArtifactPropagation:
         assert run_dir is not None
         artifact_paths = [c[1][0] for c in spy.calls if c[0] == "log_artifact"]
         assert (run_dir / "summary.json") in artifact_paths
+        assert (run_dir / "execution_identity.json") in artifact_paths
         assert (run_dir / "manifest.json") in artifact_paths
+
+        identity = json.loads((run_dir / "execution_identity.json").read_text())
+        summary = json.loads((run_dir / "summary.json").read_text())
+        saved_manifest = json.loads((run_dir / "manifest.json").read_text())
+        assert identity == result.metadata["execution_identity"]
+        assert identity == summary["execution_identity"]
+        assert identity == saved_manifest["execution_identity"]
+
+    def test_save_results_rejects_identity_mismatch_before_first_write(
+        self, tmp_path: Path
+    ) -> None:
+        from inventory_lab.evaluation.reporting import save_results
+
+        result = _run_scenario_monte_carlo()
+        result.metadata["execution_identity"] = {
+            **result.metadata["execution_identity"],
+            "execution_digest": "0" * 64,
+        }
+
+        with pytest.raises(ValueError, match="does not match result metadata"):
+            save_results(result, output_dir=tmp_path)
+
+        assert list(tmp_path.iterdir()) == []
 
     def test_nonempty_episodes_parquet_preserves_both_stockout_counts(
         self, tmp_path: Path
@@ -660,6 +687,7 @@ class TestArtifactPropagation:
     ) -> None:
         import pandas as pd
 
+        from inventory_lab.evaluation.manifest import ExecutionIdentity
         from inventory_lab.evaluation.monte_carlo import MonteCarloResult
         from inventory_lab.evaluation.reporting import save_results
 
@@ -669,6 +697,21 @@ class TestArtifactPropagation:
             node_sku_records=[],
             rollout_results=[],
             wall_clock_seconds=0.0,
+            execution_identity=ExecutionIdentity(
+                schema_version=1,
+                algorithm="sha256",
+                source_scenario_digest="a" * 64,
+                execution_digest="b" * 64,
+            ),
+            metadata={
+                "scenario_digest": "a" * 64,
+                "execution_identity": {
+                    "schema_version": 1,
+                    "algorithm": "sha256",
+                    "source_scenario_digest": "a" * 64,
+                    "execution_digest": "b" * 64,
+                },
+            },
         )
 
         run_dir = save_results(result, output_dir=tmp_path)

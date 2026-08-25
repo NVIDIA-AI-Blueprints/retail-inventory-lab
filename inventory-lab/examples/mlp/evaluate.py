@@ -94,7 +94,8 @@ def evaluate_serialized_policy(
             result,
             output_dir=output_dir,
             manifest=build_scenario_manifest(
-                scenario=scenario_components.scenario,
+                scenario_components=scenario_components,
+                execution_identity=result.metadata["execution_identity"],
                 runtime=runtime,
                 evaluation_protocol=evaluation_protocol,
                 base_seed=base_seed,

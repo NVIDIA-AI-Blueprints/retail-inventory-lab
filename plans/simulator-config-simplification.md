@@ -2,9 +2,9 @@
 
 ## Execution State
 
-**Current Phase:** Phase 5 - Persist and verify execution identity
+**Current Phase:** Phase 6 - Consolidate policy construction config
 **Status:** pending
-**Next Phase:** Phase 6 - Consolidate policy construction config
+**Next Phase:** Phase 7 - Make trajectory artifacts truthful
 **Final Review:** pending
 **Approval Gate:** Explicit invocation of $implement-plan with this plan path
 
@@ -516,7 +516,7 @@ git diff --check
 **Goal:** Successful evaluation verifies components before/after rollout and
 persists one identity across all outputs.
 
-**Status:** pending
+**Status:** complete
 
 **Depends on:** Phase 4 - Materialize and hash execution truth
 
@@ -580,10 +580,10 @@ git diff --check
 
 **Acceptance checks:**
 
-- [ ] During-run mutation fails before success or output.
-- [ ] Identity JSON reloads and exactly matches result, summary, and manifest.
-- [ ] Managed receipts bind it and remain schema 1.
-- [ ] No digest work occurs inside the synchronized cycle.
+- [x] During-run mutation fails before success or output.
+- [x] Identity JSON reloads and exactly matches result, summary, and manifest.
+- [x] Managed receipts bind it and remain schema 1.
+- [x] No digest work occurs inside the synchronized cycle.
 
 **Review focus:**
 

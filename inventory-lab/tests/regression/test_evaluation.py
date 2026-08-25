@@ -13,6 +13,7 @@ from inventory_lab.config import (
     EvaluationProtocol,
     RuntimeConfig,
     load_scenario_components,
+    scenario_components_digest,
 )
 from inventory_lab.evaluation import run_scenario_evaluation
 from inventory_lab.evaluation.monte_carlo import (
@@ -64,6 +65,56 @@ def test_direct_scenario_evaluation_is_reproducible_and_self_describing() -> Non
     ]
     assert first.metadata["scenario_reference"] == {"id": "baseline"}
     assert first.metadata["scenario_digest"] == components.scenario.digest
+    assert first.metadata["execution_identity"] == {
+        "schema_version": 1,
+        "algorithm": "sha256",
+        "source_scenario_digest": components.scenario.digest,
+        "execution_digest": scenario_components_digest(components),
+    }
+
+
+def test_pre_run_component_mutation_is_bound_into_execution_identity() -> None:
+    components = load_scenario_components("baseline", device="cpu")
+    original_digest = scenario_components_digest(components)
+    components.initial_inventory_template.add_(1.0)
+
+    result = run_scenario_evaluation(
+        scenario_components=components,
+        policy=lambda state: torch.zeros(
+            state.inventory.shape[0], components.graph.num_actions
+        ),
+        runtime=RuntimeConfig(device="cpu", num_envs=2),
+        evaluation_protocol=_protocol(),
+        horizon=2,
+        include_node_sku_records=False,
+    )
+
+    assert result.metadata["execution_identity"]["execution_digest"] != original_digest
+    assert result.metadata["execution_identity"][
+        "execution_digest"
+    ] == scenario_components_digest(components)
+
+
+def test_policy_triggered_component_mutation_fails_evaluation() -> None:
+    components = load_scenario_components("baseline", device="cpu")
+    mutated = False
+
+    def mutating_policy(state):
+        nonlocal mutated
+        if not mutated:
+            components.initial_inventory_template.add_(1.0)
+            mutated = True
+        return torch.zeros(state.inventory.shape[0], components.graph.num_actions)
+
+    with pytest.raises(RuntimeError, match="mutated during evaluation"):
+        run_scenario_evaluation(
+            scenario_components=components,
+            policy=mutating_policy,
+            runtime=RuntimeConfig(device="cpu", num_envs=2),
+            evaluation_protocol=_protocol(),
+            horizon=2,
+            include_node_sku_records=False,
+        )
 
 
 def test_scenario_evaluation_rejects_invalid_measurement_window_before_rollout() -> None:

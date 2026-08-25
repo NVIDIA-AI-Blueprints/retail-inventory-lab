@@ -39,7 +39,8 @@ def test_dynamic_ss_standalone_inputs_execute_and_write_manifest(tmp_path: Path)
         result,
         output_dir=tmp_path,
         manifest=build_scenario_manifest(
-            scenario=components.scenario,
+            scenario_components=components,
+            execution_identity=result.metadata["execution_identity"],
             runtime=runtime,
             evaluation_protocol=protocol,
             base_seed=42,
@@ -48,3 +49,4 @@ def test_dynamic_ss_standalone_inputs_execute_and_write_manifest(tmp_path: Path)
     )
     assert output is not None
     assert (output / "manifest.json").is_file()
+    assert (output / "execution_identity.json").is_file()

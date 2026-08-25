@@ -24,8 +24,9 @@ from inventory_lab.config.runtime import (
     RuntimeConfig,
     resolve_launcher_runtime,
 )
-from inventory_lab.config.scenario import ScenarioComponents
+from inventory_lab.config.scenario import ScenarioComponents, scenario_components_digest
 from inventory_lab.distributed import DistInfo, all_gather_object
+from inventory_lab.evaluation.manifest import ExecutionIdentity, completed_execution_identity
 from inventory_lab.graph.types import CompiledGraph
 from inventory_lab.sim.policy_inputs import PolicyInputProvider
 from inventory_lab.sim.randomness import RANDOMNESS_CONTRACT_VERSION, RANDOMNESS_SCOPE
@@ -69,6 +70,7 @@ class MonteCarloResult:
     node_sku_records: list[dict[str, Any]]
     rollout_results: list[RolloutResult]
     wall_clock_seconds: float
+    execution_identity: ExecutionIdentity
     metadata: dict[str, Any] = field(default_factory=dict)
 
 
@@ -267,6 +269,10 @@ def run_monte_carlo_evaluation(
             len(local_plan),
         )
 
+    # Capture resolved execution truth immediately before rollout work. Digest
+    # computation deliberately remains outside run_rollout's synchronized cycle.
+    execution_digest_before = scenario_components_digest(scenario_components)
+
     # --- Run consecutive, bounded device-local rollout groups ---
     all_rollout_results: list[RolloutResult] = []
     all_episode_records: list[dict[str, Any]] = []
@@ -343,6 +349,28 @@ def run_monte_carlo_evaluation(
                 )
                 all_node_sku_records.extend(node_sku_recs)
 
+    execution_digest_after = scenario_components_digest(scenario_components)
+    identity_checks = [
+        {
+            "rank": dist.rank,
+            "before": execution_digest_before,
+            "after": execution_digest_after,
+        }
+    ]
+    if dist.is_distributed:
+        identity_checks = all_gather_object(identity_checks[0])
+    if any(
+        check is None
+        or check.get("before") != check.get("after")
+        or check.get("before") != execution_digest_before
+        for check in identity_checks
+    ):
+        raise RuntimeError("scenario components mutated during evaluation")
+    execution_identity = completed_execution_identity(
+        source_scenario_digest=scenario_components.scenario.digest,
+        execution_digest=execution_digest_after,
+    )
+
     wall_end = time.perf_counter()
     local_wall_clock = wall_end - wall_start
     rank_local_batch_sizes: list[dict[str, Any]] = [
@@ -403,6 +431,7 @@ def run_monte_carlo_evaluation(
         node_sku_records=all_node_sku_records[:],
         rollout_results=all_rollout_results,
         wall_clock_seconds=local_wall_clock,
+        execution_identity=execution_identity,
         metadata={
             "device": resolved_device,
             "num_seeds": len(seeds),
@@ -426,6 +455,7 @@ def run_monte_carlo_evaluation(
             "retailer_node_indices": graph.retailer_mask.nonzero(as_tuple=False).flatten().tolist(),
             "edge_labels_by_idx": _build_edge_labels(graph),
             **scenario_result_metadata,
+            "execution_identity": execution_identity.to_dict(),
             **_build_graph_view_metadata(graph, scenario_metadata_source),
         },
     )

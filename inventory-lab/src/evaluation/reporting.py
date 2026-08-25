@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import json
 import logging
+from collections.abc import Mapping
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
@@ -21,6 +22,23 @@ if TYPE_CHECKING:
     from inventory_lab.tracking.tracker import Tracker
 
 _log = logging.getLogger(__name__)
+
+
+def _validated_persistence_identity(result: Any, manifest: Any | None) -> dict[str, Any]:
+    """Validate all identity copies before creating or writing an output path."""
+    from inventory_lab.evaluation.manifest import ExecutionIdentity
+
+    raw_identity = result.metadata.get("execution_identity")
+    if not isinstance(raw_identity, Mapping):
+        raise ValueError("result metadata must contain an execution_identity mapping")
+    identity = ExecutionIdentity.from_mapping(raw_identity)
+    if result.execution_identity != identity:
+        raise ValueError("result execution identity does not match result metadata")
+    if result.metadata.get("scenario_digest") != identity.source_scenario_digest:
+        raise ValueError("result scenario digest does not match execution identity")
+    if manifest is not None and manifest.execution_identity != identity:
+        raise ValueError("manifest execution identity does not match result metadata")
+    return identity.to_dict()
 
 
 def save_results(
@@ -53,6 +71,7 @@ def save_results(
 
     import pandas as pd
 
+    execution_identity = _validated_persistence_identity(result, manifest)
     output_dir = Path(output_dir)
     exp_name = _result_name(result)
     timestamp = datetime.now(UTC).strftime("%Y%m%d_%H%M%S")
@@ -76,12 +95,21 @@ def save_results(
         "graph_edges": result.metadata.get("graph_edges", []),
         "retailer_demand": result.metadata.get("retailer_demand", []),
         "policy_evaluation": result.metadata.get("policy_evaluation", {}),
+        "execution_identity": execution_identity,
     }
     with open(summary_path, "w") as f:
         json.dump(summary_payload, f, indent=2, default=str)
     _log.info("Saved summary to %s", summary_path)
     if tracker is not None:
         tracker.log_artifact(summary_path)
+
+    identity_path = run_dir / "execution_identity.json"
+    with identity_path.open("w") as f:
+        json.dump(execution_identity, f, indent=2)
+        f.write("\n")
+    _log.info("Saved execution identity to %s", identity_path)
+    if tracker is not None:
+        tracker.log_artifact(identity_path)
 
     # --- episodes.parquet ---
     # Always write so downstream analysis can load a stable artifact shape.

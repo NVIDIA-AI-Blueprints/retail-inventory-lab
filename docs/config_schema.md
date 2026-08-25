@@ -42,6 +42,15 @@ demand and lead-time processes, and the float32 initial-inventory template.
 Device and Python object identity, policy, treatment, runtime, protocol,
 tracking, and output routing are excluded.
 
+Successful evaluation hashes the resolved components immediately before the
+first rollout group and again after the final group. A mismatch fails the run
+before result persistence. The completed schema-1 identity contains exactly
+`schema_version`, `algorithm`, `source_scenario_digest`, and
+`execution_digest`; it is persisted identically in result metadata,
+`summary.json`, `manifest.json`, and the standalone
+`execution_identity.json`. Persistence validates all available copies before
+creating the output run directory.
+
 ### Compiled graph CSVs
 
 A compiled graph directory contains exactly six semantic CSV inputs. Their
