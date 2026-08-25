@@ -157,7 +157,7 @@
       "write_surface_exceptions": []
     },
     {
-      "checkpoint_commit": null,
+      "checkpoint_commit": "b95b09c5403c42de86f2ec9dae533edf2be6e1ee",
       "heading": "Phase 2 - Author stochastic lead-time support",
       "implementation": {
         "completion": "COMPLETE",
@@ -200,7 +200,7 @@
         }
       ],
       "write_surface_exceptions": [
-        "inventory-lab/tests/unit/test_selected_scenario_parity.py — exact Phase 2 validation target owned stale Phase 0 identities and the Phase 2 baseline digest/L_max assertions"
+        "inventory-lab/tests/unit/test_selected_scenario_parity.py \u2014 exact Phase 2 validation target owned stale Phase 0 identities and the Phase 2 baseline digest/L_max assertions"
       ]
     },
     {
