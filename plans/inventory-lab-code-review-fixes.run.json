@@ -122,7 +122,7 @@
       "write_surface_exceptions": []
     },
     {
-      "checkpoint_commit": null,
+      "checkpoint_commit": "c5defa7bb74412d46365c6fc5bbf5fb6e4ee6188",
       "heading": "Phase 2 - Reject unsupported finite supplier inventory",
       "implementation": {
         "completion": "COMPLETE",
