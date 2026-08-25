@@ -83,9 +83,7 @@ class PPOTrainingParams(BaseModel):
     @classmethod
     def reward_clip_positive(cls, v: float | None) -> float | None:
         if v is not None and (not math.isfinite(v) or v <= 0):
-            raise ValueError(
-                f"reward_clip must be finite and positive when set, got {v}"
-            )
+            raise ValueError(f"reward_clip must be finite and positive when set, got {v}")
         return v
 
     @model_validator(mode="after")
@@ -98,9 +96,7 @@ class PPOTrainingParams(BaseModel):
     @classmethod
     def target_kl_positive(cls, v: float | None) -> float | None:
         if v is not None and (not math.isfinite(v) or v <= 0):
-            raise ValueError(
-                f"target_kl must be finite and positive when set, got {v}"
-            )
+            raise ValueError(f"target_kl must be finite and positive when set, got {v}")
         return v
 
     @field_validator("total_steps", "rollout_length", "minibatch_size", "update_epochs")
@@ -124,29 +120,11 @@ class PPOTrainingParams(BaseModel):
             raise ValueError(f"Value must be finite and positive, got {v}")
         return v
 
-
     @field_validator("value_loss_coef", "entropy_coef")
     @classmethod
     def coefficients_are_nonnegative_and_finite(cls, v: float) -> float:
         if not math.isfinite(v) or v < 0:
             raise ValueError(f"Coefficient must be finite and non-negative, got {v}")
-        return v
-
-
-class ActionConfig(BaseModel):
-    """Action decoding settings for the RL policy."""
-
-    model_config = ConfigDict(extra="forbid")
-
-    method: Literal["clamp", "softplus", "relu"] = "softplus"
-    scale: float = 30.0
-    round_to_int: bool = True
-
-    @field_validator("scale")
-    @classmethod
-    def scale_must_be_positive(cls, v: float) -> float:
-        if not math.isfinite(v) or v <= 0:
-            raise ValueError(f"scale must be finite and positive, got {v}")
         return v
 
 
@@ -178,7 +156,6 @@ class TrainingProtocol(BaseModel):
 
 
 __all__ = [
-    "ActionConfig",
     "OptimizerConfig",
     "PPOTrainingParams",
     "PolicyArchConfig",

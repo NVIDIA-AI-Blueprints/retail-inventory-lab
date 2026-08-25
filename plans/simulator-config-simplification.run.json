@@ -353,12 +353,75 @@
     {
       "checkpoint_commit": null,
       "heading": "Phase 6 - Consolidate policy construction config",
-      "implementation": null,
-      "phase_base": null,
-      "review_cycles": [],
-      "status": "pending",
-      "validation": [],
-      "write_surface_exceptions": []
+      "implementation": {
+        "completion": "COMPLETE",
+        "result": "Implemented the clean policy-config cutover, frozen authoritative observation/action models, explicit time scaling, async finite-action assertion, schema-4-only bundle persistence, and removal of obsolete runtime types; independent review remains blocked after three repair cycles on exact schema-4 mapping validation."
+      },
+      "phase_base": "c0ff7283a611f889287906f8e5ad0042c703d7fe",
+      "review_cycles": [
+        {
+          "cycle": 1,
+          "repair": "REPAIRED R001 and R002 by reconciling bundle transform state with the observation model and enforcing a strict positive integer time scale across direct, YAML, RunSpec, and bundle paths.",
+          "verdict": "FINDINGS"
+        },
+        {
+          "cycle": 2,
+          "repair": "REPAIRED R003 and R004 by deriving TorchRL transforms solely from the environment policy model and enforcing exact schema-4 graph and feature fields without fallback synthesis.",
+          "verdict": "FINDINGS"
+        },
+        {
+          "cycle": 3,
+          "repair": "REPAIRED R005 by enforcing exact top-level/model fields, model dimensions, and raw graph tensor dtype, shape, domain, length, and range checks before actor or environment allocation.",
+          "verdict": "FINDINGS"
+        },
+        {
+          "cycle": 4,
+          "repair": "REPAIRED R006 by validating all five persisted graph mappings structurally and semantically and rejecting malformed raw graph sequences before tensor construction or copying.",
+          "verdict": "FINDINGS"
+        },
+        {
+          "cycle": 5,
+          "repair": "REPAIRED the remaining R006 Boolean/integral-float index alias by adding direct local mapping type guards and focused standalone/scenario regressions.",
+          "verdict": "FINDINGS"
+        },
+        {
+          "cycle": 6,
+          "repair": null,
+          "verdict": "CLEAR"
+        }
+      ],
+      "status": "complete",
+      "validation": [
+        {
+          "command": "uv run --directory inventory-lab python -m pytest tests/unit/test_actions.py tests/unit/test_observations.py tests/unit/test_vec_env.py tests/unit/test_env_factory.py tests/unit/test_torchrl_env.py tests/unit/test_torchrl_native_mlp_model.py -q -p no:cacheprovider",
+          "exit_code": 0,
+          "result": "131 passed, 4 CUDA-only tests skipped, and 4 existing TorchRL deprecation warnings after repair cycle 5."
+        },
+        {
+          "command": "uv run --package inventory-lab-assistant python -m pytest agent -q -k \"reference_run_specs or run_spec\" -p no:cacheprovider",
+          "exit_code": 0,
+          "result": "27 passed, 279 deselected after repair cycle 5."
+        },
+        {
+          "command": "uv run --directory inventory-lab python -m ruff check src/config/policy.py src/config/training.py src/config/__init__.py src/envs src/training/policy_adapters.py examples/mlp tests/unit/test_actions.py tests/unit/test_observations.py tests/unit/test_vec_env.py tests/unit/test_env_factory.py tests/unit/test_torchrl_env.py tests/unit/test_torchrl_native_mlp_model.py",
+          "exit_code": 0,
+          "result": "All checks passed after repair cycle 5."
+        },
+        {
+          "command": "uv run --directory inventory-lab python scripts/run_mypy.py",
+          "exit_code": 0,
+          "result": "No issues in 58 source files and 1 additional source file after repair cycle 5."
+        },
+        {
+          "command": "git diff --check",
+          "exit_code": 0,
+          "result": "No whitespace errors after repair cycle 5."
+        }
+      ],
+      "write_surface_exceptions": [
+        "inventory-lab/tests/unit/test_runtime_config.py — migrated direct authoritative policy-config coverage",
+        "agent/tests/test_run_spec.py — migrated the maintained inline fresh-MLP RunSpec and strict time-scale coverage"
+      ]
     },
     {
       "checkpoint_commit": null,

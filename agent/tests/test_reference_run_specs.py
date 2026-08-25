@@ -35,6 +35,7 @@ def test_reference_run_specs_match_selected_source_workflows() -> None:
         "world_size": 1,
     }
     assert isinstance(baseline.policy, FreshMLPPolicyConfig)
+    assert baseline.policy.observation.time_scale_steps == baseline.horizon == 90
     assert baseline.post_training_evaluation_protocol is not None
     assert baseline.post_training_evaluation_protocol.warmup_steps == 0
     assert baseline.post_training_evaluation_protocol.measurement_steps == 90

@@ -19,6 +19,7 @@ from typing import Any, Self
 
 import torch
 
+from inventory_lab.config.policy import ObservationConstructionConfig
 from inventory_lab.envs.vec_env import InventoryVecEnv
 from inventory_lab.sim.policy_inputs import PolicyInputProvider
 
@@ -109,6 +110,11 @@ class InventoryTorchRLEnv(EnvBase):  # type: ignore[misc]
     @property
     def observation_dim(self) -> int:
         return self._vec.observation_dim
+
+    @property
+    def observation_config(self) -> ObservationConstructionConfig:
+        """Authoritative policy-owned observation construction contract."""
+        return self._vec.observation_config
 
     @property
     def policy_input_provider(self) -> PolicyInputProvider | None:

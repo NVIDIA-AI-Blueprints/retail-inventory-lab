@@ -133,6 +133,19 @@ the physical quantity KPI `total_lost_units`; `lost_sales_cost` aggregates the
 currency-valued penalty KPI of the same name. There is no ambiguous selector
 that chooses between quantity and cost.
 
+Neural policy construction uses the frozen `ObservationConstructionConfig`
+and `ActionConfig` value objects directly across environment construction,
+training, inference, and serialization. `ObservationConstructionConfig`
+requires a positive `time_scale_steps`; only the observation time feature uses
+that scale, so it is independent of the runtime evaluation horizon. Action
+decoding rejects non-finite raw neural outputs on device before applying its
+configured non-negativity transform, scale, and optional integer projection.
+
+Native MLP policy bundles use schema version 4 only. They persist the exact
+observation and action model dumps, actor and graph construction contracts, and
+the learned observation-transform state. Schema version 3 and observation
+contracts that export an episode length are rejected rather than migrated.
+
 ## Validation rules
 
 All schemas forbid extra fields and validate before simulation allocation.

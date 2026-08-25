@@ -5,16 +5,25 @@ from __future__ import annotations
 import pytest
 import torch
 
-from inventory_lab.config import RuntimeConfig
+from inventory_lab.config import ActionConfig, ObservationConstructionConfig, RuntimeConfig
 from inventory_lab.envs import make_scenario_torchrl_env, make_scenario_vec_env
 
+OBSERVATION = ObservationConstructionConfig(time_scale_steps=4)
+ACTION = ActionConfig()
 
-def _make_env(seed: int):
+
+def _make_env(
+    seed: int,
+    *,
+    observation: ObservationConstructionConfig = OBSERVATION,
+):
     return make_scenario_torchrl_env(
         scenario="baseline",
         runtime=RuntimeConfig(device="cpu", num_envs=2),
         horizon=4,
         base_seed=seed,
+        observation=observation,
+        action_decoder=ACTION,
     )
 
 
@@ -28,6 +37,8 @@ def test_from_vec_env_wraps_existing_vector_env() -> None:
         runtime=RuntimeConfig(device="cpu", num_envs=2),
         horizon=4,
         base_seed=7,
+        observation=OBSERVATION,
+        action_decoder=ACTION,
     )
     env = InventoryTorchRLEnv.from_vec_env(vec_env, seed=7)
 
@@ -73,7 +84,12 @@ def test_training_env_observation_clip_is_checkpointed() -> None:
     from inventory_lab.config.training import PPOTrainingParams
     from inventory_lab.envs import transform_torchrl_training_env
 
-    base_env = _make_env(13)
+    observation = ObservationConstructionConfig(
+        time_scale_steps=4,
+        normalize=True,
+        clip=0.25,
+    )
+    base_env = _make_env(13, observation=observation)
     env = transform_torchrl_training_env(
         base_env,
         training=PPOTrainingParams(
@@ -88,8 +104,6 @@ def test_training_env_observation_clip_is_checkpointed() -> None:
             entropy_coef=0.0,
             normalize_rewards=False,
         ),
-        normalize_observations=True,
-        observation_clip=0.25,
     )
 
     try:
@@ -142,6 +156,42 @@ def test_training_env_reward_clip_is_checkpointed() -> None:
         env.close()
 
 
+def test_training_env_rejects_obsolete_loose_observation_transform_arguments() -> None:
+    pytest.importorskip("torchrl")
+
+    from inventory_lab.config.training import PPOTrainingParams
+    from inventory_lab.envs import transform_torchrl_training_env
+
+    base_env = _make_env(18)
+    training = PPOTrainingParams(
+        total_steps=4,
+        rollout_length=2,
+        minibatch_size=2,
+        update_epochs=1,
+        gamma=0.99,
+        gae_lambda=0.95,
+        clip_ratio=0.2,
+        value_loss_coef=0.5,
+        entropy_coef=0.0,
+        normalize_rewards=False,
+    )
+    try:
+        with pytest.raises(TypeError, match="normalize_observations"):
+            transform_torchrl_training_env(
+                base_env,
+                training=training,
+                normalize_observations=True,  # type: ignore[call-arg]
+            )
+        with pytest.raises(TypeError, match="observation_clip"):
+            transform_torchrl_training_env(
+                base_env,
+                training=training,
+                observation_clip=0.25,  # type: ignore[call-arg]
+            )
+    finally:
+        base_env.close()
+
+
 def test_training_normalization_uses_cumulative_welford_stats() -> None:
     pytest.importorskip("torchrl")
 
@@ -152,7 +202,8 @@ def test_training_normalization_uses_cumulative_welford_stats() -> None:
         RunningMeanStdTransform,
     )
 
-    base_env = _make_env(19)
+    observation = ObservationConstructionConfig(time_scale_steps=4, normalize=True)
+    base_env = _make_env(19, observation=observation)
     env = transform_torchrl_training_env(
         base_env,
         training=PPOTrainingParams(
@@ -167,14 +218,11 @@ def test_training_normalization_uses_cumulative_welford_stats() -> None:
             entropy_coef=0.0,
             normalize_rewards=True,
         ),
-        normalize_observations=True,
     )
 
     try:
         normalizers = [
-            transform
-            for transform in env.transform.transforms
-            if isinstance(transform, RunningMeanStdTransform)
+            transform for transform in env.transform.transforms if isinstance(transform, RunningMeanStdTransform)
         ]
 
         assert len(normalizers) == 2

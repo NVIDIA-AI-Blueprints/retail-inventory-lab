@@ -6,6 +6,7 @@ import pytest
 from pydantic import ValidationError
 
 from inventory_lab.config import (
+    ActionConfig,
     EvaluationProtocol,
     FreshMLPPolicyConfig,
     ObservationConstructionConfig,
@@ -13,7 +14,6 @@ from inventory_lab.config import (
     TrainingProtocol,
 )
 from inventory_lab.config.training import (
-    ActionConfig,
     OptimizerConfig,
     PolicyArchConfig,
     PPOTrainingParams,
@@ -50,9 +50,7 @@ def test_runtime_uses_global_batch_and_derives_local_batch() -> None:
         ({"device": "cuda", "num_envs": 7, "world_size": 2}, "divisible"),
     ],
 )
-def test_runtime_rejects_invalid_distributed_shapes(
-    data: dict[str, object], message: str
-) -> None:
+def test_runtime_rejects_invalid_distributed_shapes(data: dict[str, object], message: str) -> None:
     with pytest.raises(ValidationError, match=message):
         RuntimeConfig.model_validate(data)
 
@@ -125,15 +123,11 @@ def test_training_protocol_rejects_policy_owned_fields(field: str) -> None:
         (1.0, -1.0),
     ],
 )
-def test_fresh_mlp_policy_rejects_invalid_log_std_bounds(
-    log_std_min: float | None, log_std_max: float | None
-) -> None:
+def test_fresh_mlp_policy_rejects_invalid_log_std_bounds(log_std_min: float | None, log_std_max: float | None) -> None:
     with pytest.raises(ValidationError, match="log_std"):
         FreshMLPPolicyConfig(
-            architecture=PolicyArchConfig(
-                family="mlp", hidden_sizes=[4], activation="tanh"
-            ),
-            observation=ObservationConstructionConfig(),
+            architecture=PolicyArchConfig(family="mlp", hidden_sizes=[4], activation="tanh"),
+            observation=ObservationConstructionConfig(time_scale_steps=90),
             action_decoder=ActionConfig(),
             log_std_min=log_std_min,
             log_std_max=log_std_max,
@@ -161,11 +155,27 @@ def test_episode_count_is_independent_of_environment_batch() -> None:
         ("clip", 0.0),
     ],
 )
-def test_observation_construction_rejects_invalid_effective_floats(
-    field: str, value: float
-) -> None:
+def test_observation_construction_rejects_invalid_effective_floats(field: str, value: float) -> None:
     with pytest.raises(ValidationError, match=field):
         ObservationConstructionConfig.model_validate({field: value})
+
+
+@pytest.mark.parametrize("value", [True, 1.0, "1", 0, -1])
+def test_observation_time_scale_requires_a_strict_positive_integer(value: object) -> None:
+    with pytest.raises(ValidationError, match="time_scale_steps"):
+        ObservationConstructionConfig.model_validate({"time_scale_steps": value})
+
+
+@pytest.mark.parametrize(
+    "config",
+    [
+        ObservationConstructionConfig(time_scale_steps=90),
+        ActionConfig(),
+    ],
+)
+def test_policy_construction_value_objects_are_frozen(config: object) -> None:
+    with pytest.raises(ValidationError, match="frozen"):
+        config.__setattr__("unexpected", True)
 
 
 @pytest.mark.parametrize(
@@ -197,9 +207,7 @@ def test_optimizer_rejects_invalid_effective_floats(field: str, value: float) ->
         ("target_kl", float("inf")),
     ],
 )
-def test_ppo_training_rejects_invalid_effective_floats(
-    field: str, value: float
-) -> None:
+def test_ppo_training_rejects_invalid_effective_floats(field: str, value: float) -> None:
     data = _training_protocol().training.model_dump()
     data[field] = value
     if field == "reward_clip":

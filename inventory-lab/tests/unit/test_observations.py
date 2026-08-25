@@ -16,13 +16,14 @@ from pathlib import Path
 import pytest
 import torch
 import yaml
+from pydantic import ValidationError
 
 from inventory_lab.config.cost import ObjectiveConfig
 from inventory_lab.config.demand import ActualDemandConfig
 from inventory_lab.config.lead_time import ActualLeadTimeConfig
+from inventory_lab.config.policy import ObservationConstructionConfig
 from inventory_lab.envs.observations import (
     POLICY_INPUT_FEATURE_ORDER,
-    ObservationConfig,
     build_obs,
     compute_obs_dim,
 )
@@ -35,9 +36,7 @@ from inventory_lab.sim.policy_inputs import PolicyInputs
 from inventory_lab.sim.state import INFINITE_SUPPLIER_INVENTORY, SimState
 from inventory_lab.sim.transition import step as sim_step
 
-BASELINE_CSV_DIR = (
-    Path(__file__).resolve().parents[2] / "src" / "scenarios" / "baseline" / "graph"
-)
+BASELINE_CSV_DIR = Path(__file__).resolve().parents[2] / "src" / "scenarios" / "baseline" / "graph"
 CONFIGS_DIR = Path(__file__).resolve().parents[2] / "tests" / "fixtures" / "configs"
 
 B = 8
@@ -60,6 +59,10 @@ def _dev(graph) -> torch.device:
     return graph.node_types.device
 
 
+def _observation_config(**overrides: object) -> ObservationConstructionConfig:
+    return ObservationConstructionConfig.model_validate({"time_scale_steps": 30, **overrides})
+
+
 # ---------------------------------------------------------------------------
 # Fixtures
 # ---------------------------------------------------------------------------
@@ -79,16 +82,16 @@ def state(graph):
 
 @pytest.fixture
 def default_config():
-    return ObservationConfig()
+    return _observation_config()
 
 
 @pytest.fixture
 def config_with_normalization():
-    return ObservationConfig(
+    return _observation_config(
         inventory_scale=100.0,
         pipeline_scale=50.0,
         lost_sales_scale=10.0,
-        episode_length=30,
+        time_scale_steps=30,
     )
 
 
@@ -109,29 +112,17 @@ def _constant_policy_inputs(
             sigma=torch.full((B, graph.num_edges), value, device=device),
         ),
         costs=CostParameters(
-            holding=torch.full(
-                (graph.num_nodes, graph.num_skus), value, device=device
-            ),
-            lost_sales_penalty=torch.full(
-                (N_ret, graph.num_skus), value, device=device
-            ),
+            holding=torch.full((graph.num_nodes, graph.num_skus), value, device=device),
+            lost_sales_penalty=torch.full((N_ret, graph.num_skus), value, device=device),
             fixed_order=torch.full((graph.num_edges,), value, device=device),
-            variable_order=torch.full(
-                (graph.num_edges, graph.num_skus), value, device=device
-            ),
-            shipping=torch.full(
-                (graph.num_edges, graph.num_skus), value, device=device
-            ),
+            variable_order=torch.full((graph.num_edges, graph.num_skus), value, device=device),
+            shipping=torch.full((graph.num_edges, graph.num_skus), value, device=device),
         ),
     )
 
 
 def _physical_obs_dim(graph) -> int:
-    return (
-        2 * graph.num_nodes * graph.num_skus
-        + int(graph.retailer_mask.sum().item()) * graph.num_skus
-        + 1
-    )
+    return 2 * graph.num_nodes * graph.num_skus + int(graph.retailer_mask.sum().item()) * graph.num_skus + 1
 
 
 # ---------------------------------------------------------------------------
@@ -146,6 +137,13 @@ class TestObsDim:
         """The baseline physical state plus mandatory policy inputs is 392."""
         dim = compute_obs_dim(graph, default_config)
         assert dim == 392
+
+    def test_time_scale_is_required_and_positive(self):
+        with pytest.raises(ValidationError, match="time_scale_steps"):
+            ObservationConstructionConfig.model_validate({})
+        for value in (0, -1):
+            with pytest.raises(ValidationError, match="time_scale_steps"):
+                ObservationConstructionConfig(time_scale_steps=value)
 
 
 # ---------------------------------------------------------------------------
@@ -168,6 +166,7 @@ class TestObsShape:
     def test_device(self, state, graph, default_config):
         obs = build_obs(state, graph, default_config)
         assert obs.device == _dev(graph)
+
 
 # ---------------------------------------------------------------------------
 # Tests: feature content
@@ -247,7 +246,7 @@ class TestFeatureContent:
 
     def test_time_feature_advances(self, state, graph):
         """Time feature reflects time_step value."""
-        config = ObservationConfig(episode_length=30)
+        config = _observation_config(time_scale_steps=30)
         N, K = graph.num_nodes, graph.num_skus
         N_ret = int(graph.retailer_mask.sum().item())
 
@@ -257,9 +256,7 @@ class TestFeatureContent:
         expected = torch.tensor(15.0 / 30.0, device=_dev(graph))
         torch.testing.assert_close(obs[0, time_idx], expected)
 
-    def test_policy_inputs_are_appended_in_fixed_row_major_order(
-        self, state, graph, default_config
-    ):
+    def test_policy_inputs_are_appended_in_fixed_row_major_order(self, state, graph, default_config):
         assert POLICY_INPUT_FEATURE_ORDER == (
             "demand_mu",
             "demand_sigma",
@@ -291,9 +288,7 @@ class TestFeatureContent:
         suffix = obs[:, _physical_obs_dim(graph) :]
         expected = torch.cat(
             [
-                tensor.reshape(B, -1)
-                if tensor.shape[0] == B and index < 4
-                else tensor.reshape(1, -1).expand(B, -1)
+                tensor.reshape(B, -1) if tensor.shape[0] == B and index < 4 else tensor.reshape(1, -1).expand(B, -1)
                 for index, tensor in enumerate(groups)
             ],
             dim=-1,
@@ -335,6 +330,7 @@ class TestActionIndicesTS1:
         eligibility = ts1_graph.edge_sku_mask[ts1_graph.action_edge, ts1_graph.action_sku]
         assert eligibility.all(), "action_edge / action_sku reference an ineligible (e, k) pair"
 
+
 @pytest.mark.parametrize(
     ("graph_dir", "expected_dim"),
     [
@@ -348,7 +344,7 @@ def test_policy_input_observation_dimensions_for_maintained_graphs(
 ) -> None:
     graph = compile_graph(graph_dir, device="cpu")
 
-    assert compute_obs_dim(graph, ObservationConfig()) == expected_dim
+    assert compute_obs_dim(graph, _observation_config()) == expected_dim
 
 
 # ---------------------------------------------------------------------------
@@ -384,7 +380,7 @@ class TestNormalization:
         supplier_idx = graph.supplier_mask.nonzero(as_tuple=False).flatten()[0].item()
         state.inventory[:] = 0.0
         state.inventory[:, supplier_idx, :] = INFINITE_SUPPLIER_INVENTORY
-        config = ObservationConfig(mask_infinite_supplier_inventory=False)
+        config = _observation_config(mask_infinite_supplier_inventory=False)
 
         obs = build_obs(state, graph, config)
         inv_block = obs[:, : N * K].reshape(B, N, K)
@@ -434,9 +430,7 @@ class TestNormalization:
 class TestNoLeakage:
     """Observation includes forecasts, but not realized simulator demand."""
 
-    def test_equal_pipeline_totals_can_have_unequal_next_arrivals(
-        self, state, graph, default_config
-    ):
+    def test_equal_pipeline_totals_can_have_unequal_next_arrivals(self, state, graph, default_config):
         """Realized arrival buckets remain hidden behind pipeline totals."""
         edge = 0
         sku = 0
@@ -528,7 +522,7 @@ class TestIntegration:
         cost_mod = CostModule(cost_config, graph, device=dev)
         state.policy_inputs = _constant_policy_inputs(state, graph, 0.0)
 
-        config = ObservationConfig(episode_length=30)
+        config = _observation_config(time_scale_steps=30)
         obs_before = build_obs(state, graph, config).clone()
 
         gen = torch.Generator(device=dev)
@@ -562,7 +556,7 @@ class TestGPUSmoke:
         graph = compile_graph(BASELINE_CSV_DIR, device=gpu_device)
         state = SimState.zeros(B, graph, L_MAX, gpu_device)
         state.policy_inputs = _constant_policy_inputs(state, graph, 0.0)
-        config = ObservationConfig()
+        config = _observation_config()
         obs = build_obs(state, graph, config)
         assert obs.device.type == "cuda"
         assert obs.shape == (B, compute_obs_dim(graph, config))

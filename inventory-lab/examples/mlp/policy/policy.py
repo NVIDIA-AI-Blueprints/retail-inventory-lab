@@ -11,8 +11,9 @@ from tensordict import TensorDict
 from torch import nn
 from torchrl.envs.utils import ExplorationType, set_exploration_type
 
-from inventory_lab.envs.actions import NonNegativityMethod, decode_actions
-from inventory_lab.envs.observations import ObservationConfig, build_obs
+from inventory_lab.config.policy import ActionConfig, ObservationConstructionConfig
+from inventory_lab.envs.actions import decode_actions
+from inventory_lab.envs.observations import build_obs
 from inventory_lab.training.normalization import normalize_and_clip_transform_from_state
 
 from .bundle import (
@@ -40,19 +41,15 @@ class NativeMLPPolicy:
         *,
         actor: nn.Module,
         graph: Any,
-        obs_config: ObservationConfig,
-        action_method: NonNegativityMethod,
-        action_scale: float,
-        action_round_to_int: bool,
+        observation_config: ObservationConstructionConfig,
+        action_config: ActionConfig,
         observation_transform: nn.Module | None,
         stochastic: bool = False,
     ) -> None:
         self.actor = actor
         self.graph = graph
-        self.obs_config = obs_config
-        self.action_method = action_method
-        self.action_scale = float(action_scale)
-        self.action_round_to_int = bool(action_round_to_int)
+        self.observation_config = observation_config
+        self.action_config = action_config
         self.observation_transform = observation_transform
         self.exploration = ExplorationType.RANDOM if stochastic else ExplorationType.MEAN
 
@@ -105,10 +102,8 @@ class NativeMLPPolicy:
         return cls(
             actor=actor,
             graph=context.graph,
-            obs_config=context.obs_config,
-            action_method=context.action_method,
-            action_scale=context.action_scale,
-            action_round_to_int=context.action_round_to_int,
+            observation_config=context.observation_config,
+            action_config=context.action_config,
             observation_transform=normalize_and_clip_transform_from_state(
                 bundle.get("observation_transform"),
                 in_key="observation",
@@ -124,7 +119,7 @@ class NativeMLPPolicy:
 
     def raw_action(self, state: Any) -> torch.Tensor:
         """Return raw actor outputs before non-negativity/scale/round decoding."""
-        obs = build_obs(state, self.graph, self.obs_config)
+        obs = build_obs(state, self.graph, self.observation_config)
         tensordict = TensorDict(
             {"observation": obs},
             batch_size=[obs.shape[0]],
@@ -141,9 +136,7 @@ class NativeMLPPolicy:
         return decode_actions(
             self.raw_action(state),
             self.graph,
-            method=self.action_method,
-            scale=self.action_scale,
-            round_to_int=self.action_round_to_int,
+            self.action_config,
         )
 
 

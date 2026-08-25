@@ -2,9 +2,9 @@
 
 ## Execution State
 
-**Current Phase:** Phase 6 - Consolidate policy construction config
+**Current Phase:** Phase 7 - Make trajectory artifacts truthful
 **Status:** pending
-**Next Phase:** Phase 7 - Make trajectory artifacts truthful
+**Next Phase:** Phase 8 - Remove full-state KPI subsetting
 **Final Review:** pending
 **Approval Gate:** Explicit invocation of $implement-plan with this plan path
 
@@ -85,6 +85,8 @@ architectural dependency.
   `inventory-lab/build/`, or local workspace artifacts.
 - CPU validation and fresh review define completion. CUDA is deferred and
   cannot be inferred from CPU results.
+- Per explicit user direction on 2026-08-25, allow at most five repair cycles
+  per phase before applying the blocker procedure.
 
 ## Baseline Validation Commands
 
@@ -594,7 +596,7 @@ git diff --check
 **Goal:** All observation/action paths use one self-contained validated policy
 contract with explicit time scaling.
 
-**Status:** pending
+**Status:** complete
 
 **Depends on:** none
 
@@ -686,12 +688,12 @@ git diff --check
 
 **Acceptance checks:**
 
-- [ ] Invalid scales fail before allocation and `time_scale_steps` is required.
-- [ ] Scale 90 evaluated at horizon 365 still emits `time_step / 90`.
-- [ ] Non-finite actions fail closed without action-path host sync.
-- [ ] Finite feature order/dimension and action results are unchanged.
-- [ ] Schema 4 reloads exact configs/transform; schema 3 fails.
-- [ ] No runtime `ObservationConfig`, `NonNegativityMethod`, or policy
+- [x] Invalid scales fail before allocation and `time_scale_steps` is required.
+- [x] Scale 90 evaluated at horizon 365 still emits `time_step / 90`.
+- [x] Non-finite actions fail closed without action-path host sync.
+- [x] Finite feature order/dimension and action results are unchanged.
+- [x] Schema 4 reloads exact configs/transform; schema 3 fails.
+- [x] No runtime `ObservationConfig`, `NonNegativityMethod`, or policy
       `episode_length` remains.
 
 **Review focus:**
