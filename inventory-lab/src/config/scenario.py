@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import hashlib
+import json
 import os
 import re
 from dataclasses import dataclass
@@ -28,7 +29,7 @@ from inventory_lab.graph.types import LANE_TYPE_MAP, CompiledGraph
 from inventory_lab.sim.costs import CostModule
 from inventory_lab.sim.demand import DemandSampler
 from inventory_lab.sim.lead_time import LeadTimeModule
-from inventory_lab.sim.state import build_scenario_initial_inventory_fn
+from inventory_lab.sim.state import build_scenario_initial_inventory_template
 
 if TYPE_CHECKING:
     pass
@@ -44,6 +45,8 @@ GRAPH_INPUT_FILENAMES = frozenset(
         "compiled_capacity_constraint_members.csv",
     }
 )
+SCENARIO_COMPONENTS_DIGEST_SCHEMA_VERSION = 1
+SCENARIO_COMPONENTS_DIGEST_ALGORITHM = "sha256"
 
 
 def _validate_relative_path(value: str, *, field_name: str) -> str:
@@ -183,8 +186,160 @@ class ScenarioComponents:
     cost_module: CostModule
     demand_sampler: DemandSampler
     lead_time_module: LeadTimeModule
-    initial_inventory_fn: Any | None
+    initial_inventory_template: torch.Tensor
     device: str
+
+
+def _canonical_json_payload(value: Any, *, map_value: bool = False) -> bytes:
+    if map_value:
+        value = [[key, item] for key, item in sorted(value.items())]
+    return json.dumps(
+        value,
+        allow_nan=False,
+        ensure_ascii=False,
+        separators=(",", ":"),
+        sort_keys=True,
+    ).encode("utf-8")
+
+
+def _canonical_tensor_payload(value: torch.Tensor) -> bytes:
+    dtype_names = {
+        torch.bool: "bool",
+        torch.float32: "float32",
+        torch.int64: "int64",
+    }
+    try:
+        dtype_name = dtype_names[value.dtype]
+    except KeyError as exc:
+        raise TypeError(f"unsupported execution-identity tensor dtype: {value.dtype}") from exc
+    dtype_bytes = dtype_name.encode("utf-8")
+    cpu_value = value.detach().to(device="cpu").contiguous()
+    raw = cpu_value.numpy().tobytes(order="C")
+    parts = [
+        len(dtype_bytes).to_bytes(8, byteorder="big", signed=False),
+        dtype_bytes,
+        value.ndim.to_bytes(8, byteorder="big", signed=False),
+    ]
+    parts.extend(
+        dimension.to_bytes(8, byteorder="big", signed=True)
+        for dimension in value.shape
+    )
+    parts.extend(
+        [
+            len(raw).to_bytes(8, byteorder="big", signed=False),
+            raw,
+        ]
+    )
+    return b"".join(parts)
+
+
+def _update_digest_field(digest: Any, name: str, payload: bytes) -> None:
+    name_bytes = name.encode("utf-8")
+    digest.update(len(name_bytes).to_bytes(8, byteorder="big", signed=False))
+    digest.update(name_bytes)
+    digest.update(len(payload).to_bytes(8, byteorder="big", signed=False))
+    digest.update(payload)
+
+
+def scenario_components_digest(components: ScenarioComponents) -> str:
+    """Return the canonical device-independent identity of resolved execution truth."""
+    digest = hashlib.sha256()
+
+    def scalar(name: str, value: Any) -> None:
+        _update_digest_field(digest, name, _canonical_json_payload(value))
+
+    def mapping(name: str, value: dict[Any, Any]) -> None:
+        _update_digest_field(
+            digest,
+            name,
+            _canonical_json_payload(value, map_value=True),
+        )
+
+    def tensor(name: str, value: torch.Tensor) -> None:
+        _update_digest_field(digest, name, _canonical_tensor_payload(value))
+
+    graph = components.graph
+    capacity = graph.capacity_pools
+    actual_costs = components.cost_module.actual_parameters
+    demand = components.scenario.demand
+    lead_time = components.scenario.lead_time
+    lead_time_module = components.lead_time_module
+
+    scalar("schema_version", SCENARIO_COMPONENTS_DIGEST_SCHEMA_VERSION)
+    scalar("source_scenario_digest", components.scenario.digest)
+
+    scalar("graph.compiled_graph_id", graph.compiled_graph_id)
+    scalar("graph.graph_name", graph.graph_name)
+    scalar("graph.num_nodes", graph.num_nodes)
+    scalar("graph.num_edges", graph.num_edges)
+    scalar("graph.num_skus", graph.num_skus)
+    scalar("graph.num_actions", graph.num_actions)
+    mapping("graph.node_id_to_idx", graph.node_id_to_idx)
+    mapping("graph.edge_id_to_idx", graph.edge_id_to_idx)
+    mapping("graph.sku_id_to_idx", graph.sku_id_to_idx)
+    mapping("graph.node_idx_to_name", graph.node_idx_to_name)
+    mapping("graph.node_name_to_idx", graph.node_name_to_idx)
+    scalar("graph.has_finite_supplier_cap", graph.has_finite_supplier_cap)
+    scalar("graph.capacity_pools.cycle_length", capacity.cycle_length)
+
+    tensor("graph.node_types", graph.node_types)
+    tensor("graph.retailer_mask", graph.retailer_mask)
+    tensor("graph.supplier_mask", graph.supplier_mask)
+    tensor("graph.edge_src", graph.edge_src)
+    tensor("graph.edge_dst", graph.edge_dst)
+    tensor("graph.lane_types", graph.lane_types)
+    tensor("graph.edge_priority", graph.edge_priority)
+    tensor("graph.edge_sku_mask", graph.edge_sku_mask)
+    tensor("graph.edge_sku_mask_f32", graph.edge_sku_mask_f32)
+    tensor("graph.action_edge", graph.action_edge)
+    tensor("graph.action_sku", graph.action_sku)
+    tensor("graph.inbound_edges", graph.inbound_edges)
+    tensor("graph.outbound_edges", graph.outbound_edges)
+    tensor("graph.edge_costs", graph.edge_costs)
+    tensor("graph.edge_fixed_costs", graph.edge_fixed_costs)
+    tensor("graph.edge_ship_bounds", graph.edge_ship_bounds)
+    tensor("graph.capacity_pools.edge_pool_idx", capacity.edge_pool_idx)
+    tensor("graph.capacity_pools.pool_daily_cap", capacity.pool_daily_cap)
+    tensor(
+        "graph.capacity_pools.pool_bucket_daily_caps",
+        capacity.pool_bucket_daily_caps,
+    )
+    tensor(
+        "graph.capacity_pools.bucket_day_boundaries",
+        capacity.bucket_day_boundaries,
+    )
+    tensor("graph.capacity_pools.pool_edge_coeff", capacity.pool_edge_coeff)
+    tensor("graph.supplier_out_cap", graph.supplier_out_cap)
+    tensor("graph.retailer_indices", graph.retailer_indices)
+
+    tensor("cost.actual.holding", actual_costs.holding)
+    tensor("cost.actual.lost_sales_penalty", actual_costs.lost_sales_penalty)
+    tensor("cost.actual.fixed_order", actual_costs.fixed_order)
+    tensor("cost.actual.variable_order", actual_costs.variable_order)
+    tensor("cost.actual.shipping", actual_costs.shipping)
+
+    scalar("demand.family", demand.family)
+    scalar("demand.nonnegative_projection", demand.nonnegative_projection)
+    scalar("demand.integer_projection", demand.integer_projection)
+    tensor("demand.mu", components.demand_sampler.mu)
+    tensor("demand.sigma", components.demand_sampler.sigma)
+
+    scalar("lead_time.mode", lead_time.mode)
+    scalar("lead_time.family", lead_time.family)
+    scalar("lead_time.sampling_scope", lead_time.sampling_scope)
+    scalar("lead_time.bucket_semantics", lead_time.bucket_semantics)
+    scalar("lead_time.integer_projection", lead_time.integer_projection)
+    scalar("lead_time.clamp_min", lead_time_module.clamp_min)
+    scalar("lead_time.clamp_max", lead_time_module.clamp_max)
+    scalar("lead_time.L_max", lead_time_module.L_max)
+    tensor("lead_time.mu_e", lead_time_module.mu_e)
+    tensor("lead_time.sigma_e", lead_time_module.sigma_e)
+    tensor("lead_time.mu_ek", lead_time_module.mu_ek)
+    tensor("lead_time.sigma_ek", lead_time_module.sigma_ek)
+    tensor("lead_time.lead_times_ek", lead_time_module.lead_times_ek)
+
+    tensor("initial_inventory_template", components.initial_inventory_template)
+    return digest.hexdigest()
 
 
 class _UniqueKeyLoader(yaml.SafeLoader):
@@ -490,7 +645,7 @@ def load_scenario_components(
         cost_module=CostModule(scenario.objective, graph, device=device),
         demand_sampler=DemandSampler(scenario.demand, graph, device=device),
         lead_time_module=LeadTimeModule(scenario.lead_time, graph, device=device),
-        initial_inventory_fn=build_scenario_initial_inventory_fn(
+        initial_inventory_template=build_scenario_initial_inventory_template(
             scenario.initial_state.inventory, scenario.supplier, graph, device
         ),
         device=device,
@@ -499,6 +654,8 @@ def load_scenario_components(
 
 __all__ = [
     "GRAPH_INPUT_FILENAMES",
+    "SCENARIO_COMPONENTS_DIGEST_ALGORITHM",
+    "SCENARIO_COMPONENTS_DIGEST_SCHEMA_VERSION",
     "LoadedScenario",
     "ScenarioCatalog",
     "ScenarioComponents",
@@ -508,5 +665,6 @@ __all__ = [
     "load_scenario_components",
     "resolve_scenario_bundle",
     "scenario_bundle_digest",
+    "scenario_components_digest",
     "validate_scenario_consistency",
 ]

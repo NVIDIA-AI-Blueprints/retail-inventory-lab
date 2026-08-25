@@ -191,6 +191,11 @@ class CostModule:
         return self._default_parameters
 
     @property
+    def actual_parameters(self) -> CostParameters:
+        """Resolved scenario-owned tensors used to charge simulator costs."""
+        return self._actual_parameters
+
+    @property
     def holding_costs(self) -> Tensor:
         """(N, K) float32 holding cost per node per SKU."""
         return self.default_parameters.holding

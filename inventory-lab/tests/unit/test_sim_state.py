@@ -17,7 +17,7 @@ import torch
 from inventory_lab.config.simulator import SupplierModelConfig
 from inventory_lab.graph import compile_graph
 from inventory_lab.sim import CostParameters, ForecastMoments, PolicyInputs, SimState
-from inventory_lab.sim.state import build_scenario_initial_inventory_fn
+from inventory_lab.sim.state import build_scenario_initial_inventory_template
 
 BASELINE_CSV_DIR = Path(__file__).resolve().parents[2] / "src" / "scenarios" / "baseline" / "graph"
 BASELINE_L_MAX = 5  # determined by lead-time config; max lead time = 5 (E-2)
@@ -421,8 +421,7 @@ class TestFactoryValidation:
 def test_scenario_initial_inventory_supports_per_node_and_per_sku(
     baseline_graph_cpu,
 ):
-    state = SimState.zeros(2, baseline_graph_cpu, BASELINE_L_MAX, "cpu")
-    initialize = build_scenario_initial_inventory_fn(
+    template = build_scenario_initial_inventory_template(
         {
             "warehouse_0": {1001: 12.0, 1002: 7.0},
             "retailer_0": 3.0,
@@ -431,9 +430,13 @@ def test_scenario_initial_inventory_supports_per_node_and_per_sku(
         baseline_graph_cpu,
         "cpu",
     )
-
-    assert initialize is not None
-    initialize(state)
+    state = SimState.zeros(
+        2,
+        baseline_graph_cpu,
+        BASELINE_L_MAX,
+        "cpu",
+        initial_inventory_template=template,
+    )
     warehouse = baseline_graph_cpu.node_name_to_idx["warehouse_0"]
     retailer = baseline_graph_cpu.node_name_to_idx["retailer_0"]
     sku_1001 = baseline_graph_cpu.sku_id_to_idx[1001]
@@ -442,3 +445,47 @@ def test_scenario_initial_inventory_supports_per_node_and_per_sku(
     assert state.inventory[:, warehouse, sku_1002].tolist() == [7.0, 7.0]
     assert torch.all(state.inventory[:, retailer] == 3.0)
     assert torch.all(state.inventory[:, baseline_graph_cpu.supplier_mask] == 1e9)
+
+
+def test_initial_inventory_template_is_reapplied_only_to_masked_rows(
+    baseline_graph_cpu,
+) -> None:
+    template = torch.arange(
+        baseline_graph_cpu.num_nodes * baseline_graph_cpu.num_skus,
+        dtype=torch.float32,
+    ).reshape(baseline_graph_cpu.num_nodes, baseline_graph_cpu.num_skus)
+    state = SimState.zeros(
+        3,
+        baseline_graph_cpu,
+        BASELINE_L_MAX,
+        "cpu",
+        initial_inventory_template=template,
+    )
+    expected_initial = template.unsqueeze(0).expand(3, -1, -1)
+    assert torch.equal(state.inventory, expected_initial)
+
+    state.inventory.add_(100.0)
+    mask = torch.tensor([True, False, True])
+    state.reset(mask)
+    assert torch.equal(state.inventory[mask], expected_initial[mask])
+    assert torch.equal(state.inventory[~mask], expected_initial[~mask] + 100.0)
+
+
+@pytest.mark.parametrize(
+    ("template", "message"),
+    [
+        (torch.zeros(1, 1), "shape"),
+        (torch.zeros(5, 10, dtype=torch.float64), "dtype float32"),
+    ],
+)
+def test_initial_inventory_template_validation(
+    baseline_graph_cpu, template: torch.Tensor, message: str
+) -> None:
+    with pytest.raises(ValueError, match=message):
+        SimState.zeros(
+            2,
+            baseline_graph_cpu,
+            BASELINE_L_MAX,
+            "cpu",
+            initial_inventory_template=template,
+        )

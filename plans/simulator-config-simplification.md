@@ -2,9 +2,9 @@
 
 ## Execution State
 
-**Current Phase:** Phase 4 - Materialize and hash execution truth
+**Current Phase:** Phase 5 - Persist and verify execution identity
 **Status:** pending
-**Next Phase:** Phase 5 - Persist and verify execution identity
+**Next Phase:** Phase 6 - Consolidate policy construction config
 **Final Review:** pending
 **Approval Gate:** Explicit invocation of $implement-plan with this plan path
 
@@ -420,7 +420,7 @@ git diff --check
 **Goal:** `ScenarioComponents` contains explicit resolved tensors, including
 initial inventory, and produces a complete device-independent digest.
 
-**Status:** pending
+**Status:** complete
 
 **Depends on:** Phase 0 - Enforce the minimal compiled-graph contract; Phase 1 - Centralize executable numeric validation; Phase 2 - Author stochastic lead-time support
 

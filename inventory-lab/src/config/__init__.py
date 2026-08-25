@@ -28,6 +28,8 @@ from .policy import (
 )
 from .runtime import ResolvedRuntime, RuntimeConfig, resolve_launcher_runtime
 from .scenario import (
+    SCENARIO_COMPONENTS_DIGEST_ALGORITHM,
+    SCENARIO_COMPONENTS_DIGEST_SCHEMA_VERSION,
     LoadedScenario,
     ScenarioCatalog,
     ScenarioComponents,
@@ -36,6 +38,7 @@ from .scenario import (
     load_scenario,
     load_scenario_components,
     scenario_bundle_digest,
+    scenario_components_digest,
 )
 from .simulator import InitialStateConfig, SupplierModelConfig
 from .tracking import (
@@ -55,6 +58,8 @@ from .training import (
 )
 
 __all__ = [
+    "SCENARIO_COMPONENTS_DIGEST_ALGORITHM",
+    "SCENARIO_COMPONENTS_DIGEST_SCHEMA_VERSION",
     "ActionConfig",
     "ActualDemandConfig",
     "ActualLeadTimeConfig",
@@ -97,4 +102,5 @@ __all__ = [
     "load_scenario_components",
     "resolve_launcher_runtime",
     "scenario_bundle_digest",
+    "scenario_components_digest",
 ]

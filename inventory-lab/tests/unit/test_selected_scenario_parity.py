@@ -24,9 +24,13 @@ def test_baseline_identity_graph_and_key_semantics() -> None:
     assert components.demand_sampler.mu[0, 0].item() == 30.0
     assert components.lead_time_module.L_max == 11
     assert components.cost_module.lost_sales_penalties.max().item() == 50.0
-    state = SimState.zeros(1, graph, components.lead_time_module.L_max, "cpu")
-    assert components.initial_inventory_fn is not None
-    components.initial_inventory_fn(state)
+    state = SimState.zeros(
+        1,
+        graph,
+        components.lead_time_module.L_max,
+        "cpu",
+        initial_inventory_template=components.initial_inventory_template,
+    )
     assert torch.all(state.inventory[:, graph.supplier_mask] == INFINITE_SUPPLIER_INVENTORY)
 
 

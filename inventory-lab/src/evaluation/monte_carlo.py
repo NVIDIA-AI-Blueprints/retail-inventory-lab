@@ -185,7 +185,7 @@ def run_monte_carlo_evaluation(
     cost_module = scenario_components.cost_module
     demand_sampler = scenario_components.demand_sampler
     lead_time_module = scenario_components.lead_time_module
-    initial_inv_fn = scenario_components.initial_inventory_fn
+    initial_inventory_template = scenario_components.initial_inventory_template
     eval_cfg = evaluation_protocol
     episode_horizon = horizon
     global_num_envs = runtime.num_envs
@@ -300,7 +300,7 @@ def run_monte_carlo_evaluation(
             num_episodes=episodes_in_group,
             seeds=ep_seeds,
             store_trajectories=store_trajectories,
-            initial_inventory_fn=initial_inv_fn,
+            initial_inventory_template=initial_inventory_template,
             warmup_steps=resolved_warmup_steps,
             measurement_steps=resolved_measurement_steps,
             action_metric_mask=action_metric_mask,

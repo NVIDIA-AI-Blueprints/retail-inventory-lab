@@ -96,7 +96,7 @@ class InventoryVecEnv(gym.vector.VectorEnv[Tensor, Tensor | np.ndarray, Tensor])
         action_method: NonNegativityMethod = NonNegativityMethod.SOFTPLUS,
         action_scale: float = 30.0,
         action_round_to_int: bool = True,
-        initial_inventory_fn: Any | None = None,
+        initial_inventory_template: Tensor | None = None,
     ) -> None:
         super().__init__()
 
@@ -108,7 +108,7 @@ class InventoryVecEnv(gym.vector.VectorEnv[Tensor, Tensor | np.ndarray, Tensor])
         self._lead_time_module = lead_time_module
         self._device = torch.device(device)
         self._L_max = lead_time_module.L_max
-        self._initial_inventory_fn = initial_inventory_fn
+        self._initial_inventory_template = initial_inventory_template
         self._policy_input_provider = policy_input_provider
 
         # Observation / action config
@@ -240,7 +240,13 @@ class InventoryVecEnv(gym.vector.VectorEnv[Tensor, Tensor | np.ndarray, Tensor])
             self._generator.manual_seed(seed)
 
         if self._state is None:
-            self._state = SimState.zeros(self._num_envs, self._graph, self._L_max, self._device)
+            self._state = SimState.zeros(
+                self._num_envs,
+                self._graph,
+                self._L_max,
+                self._device,
+                initial_inventory_template=self._initial_inventory_template,
+            )
             self._buffers = StepBuffers.create(self._num_envs, self._graph, self._L_max, self._device)
             self._pipe_buffer = torch.zeros(
                 self._num_envs,
@@ -254,8 +260,6 @@ class InventoryVecEnv(gym.vector.VectorEnv[Tensor, Tensor | np.ndarray, Tensor])
                 dtype=torch.bool,
                 device=self._device,
             )
-            if self._initial_inventory_fn is not None:
-                self._initial_inventory_fn(self._state, None)
         else:
             # Reset all environments
             all_mask = torch.ones(self._num_envs, dtype=torch.bool, device=self._device)

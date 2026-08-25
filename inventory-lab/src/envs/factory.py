@@ -73,7 +73,7 @@ def make_scenario_vec_env(
         action_method=NonNegativityMethod(method),
         action_scale=scale,
         action_round_to_int=round_to_int,
-        initial_inventory_fn=components.initial_inventory_fn,
+        initial_inventory_template=components.initial_inventory_template,
     )
 
 

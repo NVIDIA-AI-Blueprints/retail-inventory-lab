@@ -118,7 +118,7 @@ def run_rollout(
     num_episodes: int,
     seeds: list[int] | None = None,
     store_trajectories: bool = False,
-    initial_inventory_fn: Any | None = None,
+    initial_inventory_template: Tensor | None = None,
     warmup_steps: int = 0,
     measurement_steps: int | None = None,
     action_metric_mask: Tensor | None = None,
@@ -155,12 +155,10 @@ def run_rollout(
     store_trajectories:
         When ``True``, pre-allocate and fill per-step trajectory tensors
         on-device, then transfer to CPU at the end.
-    initial_inventory_fn:
-        Optional callable ``(SimState, Tensor | None) -> None`` that sets
-        initial inventory on the state after reset.  The second argument
-        is a boolean mask of shape ``(B,)`` indicating which envs were
-        reset (``None`` on the initial call, meaning all envs).
-        If ``None``, inventory starts at zero.
+    initial_inventory_template:
+        Optional scenario-owned ``(N, K)`` float32 tensor used for initial
+        construction and every physical reset. If ``None``, inventory starts
+        at zero.
     warmup_steps:
         Number of initial transitions excluded from all episode metrics.
         Physical inventory, pipeline, time, done flags, and per-step values
@@ -260,10 +258,14 @@ def run_rollout(
     # State initialization
     # ---------------------------------------------------------------
     L_max = lead_time_module.L_max
-    state = SimState.zeros(B, graph, L_max, dev)
+    state = SimState.zeros(
+        B,
+        graph,
+        L_max,
+        dev,
+        initial_inventory_template=initial_inventory_template,
+    )
     step_buffers = StepBuffers.create(B, graph, L_max, dev)
-    if initial_inventory_fn is not None:
-        initial_inventory_fn(state, None)
 
     # ---------------------------------------------------------------
     # Trajectory storage (on-device during rollout)
@@ -474,8 +476,6 @@ def run_rollout(
                 seed_cursor += n_assign
 
             state.reset(cycle_reset_mask)
-            if initial_inventory_fn is not None:
-                initial_inventory_fn(state, cycle_reset_mask)
 
             if store_trajectories:
                 traj_inv.zero_()  # type: ignore[union-attr]

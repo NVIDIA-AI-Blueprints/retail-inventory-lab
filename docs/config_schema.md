@@ -30,6 +30,18 @@ NUL, raw bytes, NUL. Symlinks, missing files, duplicate references, paths
 outside the bundle, and incomplete or unrecognized compiled-graph CSV sets are
 rejected. Undeclared documentation does not affect identity.
 
+Resolved execution identity is a separate SHA-256 schema-1 digest over the
+materialized `ScenarioComponents`. Each named field is framed by an unsigned
+eight-byte big-endian name length, its UTF-8 name, an unsigned eight-byte
+big-endian payload length, and its payload. Scalars use compact canonical JSON;
+integer-keyed maps use sorted `[key,value]` entries. Tensors encode canonical
+dtype name, rank, signed eight-byte big-endian dimensions, byte length, and
+contiguous CPU C-order bytes. The ordered fields cover source scenario identity,
+compiled graph metadata and all runtime tensors, charged cost tensors, resolved
+demand and lead-time processes, and the float32 initial-inventory template.
+Device and Python object identity, policy, treatment, runtime, protocol,
+tracking, and output routing are excluded.
+
 ### Compiled graph CSVs
 
 A compiled graph directory contains exactly six semantic CSV inputs. Their

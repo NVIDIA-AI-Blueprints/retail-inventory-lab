@@ -4,10 +4,13 @@ from __future__ import annotations
 
 import hashlib
 import os
+import re
 import shutil
+from dataclasses import replace
 from pathlib import Path
 
 import pytest
+import torch
 import yaml
 from pydantic import ValidationError
 
@@ -22,6 +25,7 @@ from inventory_lab.config.scenario import (
     load_scenario,
     load_scenario_components,
     scenario_bundle_digest,
+    scenario_components_digest,
 )
 
 SCENARIO_ROOT = Path(__file__).resolve().parents[2] / "src" / "scenarios"
@@ -249,6 +253,75 @@ def test_packaged_execution_tensors_remain_unchanged(scenario_id: str, expected_
     ).hexdigest()
 
     assert actual_digest == expected_digest
+
+
+@pytest.mark.parametrize(
+    ("scenario_id", "expected_digest"),
+    [
+        (
+            "baseline",
+            "79d8ab8fa2b2736ef8ad5aa95ca0aa588607475fd8b57416e5ac1ede71b82d9c",
+        ),
+        (
+            "ts1",
+            "ec783d2dee0f57b09eeb87c9b12f53636751ae6ffb31d27ee11169fd94471edc",
+        ),
+    ],
+)
+def test_execution_digest_is_repeatable_lowercase_sha256(
+    scenario_id: str, expected_digest: str
+) -> None:
+    first = load_scenario_components(scenario_id, device="cpu")
+    second = load_scenario_components(scenario_id, device="cpu")
+
+    first_digest = scenario_components_digest(first)
+    assert first_digest == scenario_components_digest(second)
+    assert first_digest == expected_digest
+    assert re.fullmatch(r"[0-9a-f]{64}", first_digest)
+
+
+def test_execution_digest_excludes_device_and_object_identity() -> None:
+    components = load_scenario_components("baseline", device="cpu")
+    expected = scenario_components_digest(components)
+
+    components.graph.device = torch.device("meta")
+    assert scenario_components_digest(replace(components, device="cuda:99")) == expected
+
+
+@pytest.mark.parametrize(
+    "category",
+    [
+        "graph_metadata",
+        "graph_mapping",
+        "graph_tensor",
+        "actual_cost",
+        "demand",
+        "lead_time",
+        "initial_state",
+    ],
+)
+def test_execution_digest_changes_for_every_semantic_category(category: str) -> None:
+    components = load_scenario_components("baseline", device="cpu")
+    source_digest = components.scenario.digest
+    initial_digest = scenario_components_digest(components)
+
+    if category == "graph_metadata":
+        components.graph.graph_name += "-mutated"
+    elif category == "graph_mapping":
+        components.graph.node_idx_to_name[0] += "-mutated"
+    elif category == "graph_tensor":
+        components.graph.edge_priority[0] += 1
+    elif category == "actual_cost":
+        components.cost_module.actual_parameters.holding[0, 0] += 1
+    elif category == "demand":
+        components.demand_sampler.mu[0, 0] += 1
+    elif category == "lead_time":
+        components.lead_time_module.mu_e[0] += 1
+    else:
+        components.initial_inventory_template[1, 0] += 1
+
+    assert components.scenario.digest == source_digest
+    assert scenario_components_digest(components) != initial_digest
 
 
 def test_scenario_schema_version_is_required_and_independent() -> None:
