@@ -504,7 +504,7 @@
       "write_surface_exceptions": []
     },
     {
-      "checkpoint_commit": null,
+      "checkpoint_commit": "edd5ce26eebf1087e4b94d2b14fb588192a526b3",
       "heading": "Phase 9 - Remove speculative network configuration",
       "implementation": {
         "completion": "COMPLETE",
@@ -557,7 +557,7 @@
         }
       ],
       "write_surface_exceptions": [
-        "inventory-lab/tests/README.md — corrected one stale YAML topology-ordering promise in the owning simulator testing guide"
+        "inventory-lab/tests/README.md \u2014 corrected one stale YAML topology-ordering promise in the owning simulator testing guide"
       ]
     }
   ],
