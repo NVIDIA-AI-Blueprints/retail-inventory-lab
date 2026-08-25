@@ -249,7 +249,7 @@
       "write_surface_exceptions": []
     },
     {
-      "checkpoint_commit": null,
+      "checkpoint_commit": "39d4666c460fa302c2e5d76d0fb4eefcb6d342c0",
       "heading": "Phase 4 - Materialize and hash execution truth",
       "implementation": {
         "completion": "COMPLETE",
@@ -287,9 +287,9 @@
         }
       ],
       "write_surface_exceptions": [
-        "inventory-lab/src/evaluation/monte_carlo.py — migrated the owning evaluation caller from the removed initialization callable to the template API",
-        "inventory-lab/tests/unit/test_selected_scenario_parity.py — migrated direct scenario initialization assertions to the template API",
-        "inventory-lab/tests/unit/test_warmup_metrics.py — migrated lifecycle coverage from per-cycle callback mutation to immutable template reapplication"
+        "inventory-lab/src/evaluation/monte_carlo.py \u2014 migrated the owning evaluation caller from the removed initialization callable to the template API",
+        "inventory-lab/tests/unit/test_selected_scenario_parity.py \u2014 migrated direct scenario initialization assertions to the template API",
+        "inventory-lab/tests/unit/test_warmup_metrics.py \u2014 migrated lifecycle coverage from per-cycle callback mutation to immutable template reapplication"
       ]
     },
     {
