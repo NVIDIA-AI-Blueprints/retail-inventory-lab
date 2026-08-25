@@ -9,10 +9,13 @@ Acceptance criteria:
 from __future__ import annotations
 
 import csv
+import math
+import shutil
 import tempfile
 from pathlib import Path
 
 import pytest
+import torch
 
 from inventory_lab.graph import (
     LANE_TYPE_DELIVERY,
@@ -24,6 +27,7 @@ from inventory_lab.graph import (
     CompiledGraph,
     compile_graph,
 )
+from inventory_lab.graph.compiler import CSV_HEADERS
 
 # ---------------------------------------------------------------------------
 # Fixtures
@@ -32,6 +36,26 @@ from inventory_lab.graph import (
 BASELINE_CSV_DIR = (
     Path(__file__).resolve().parents[2] / "src" / "scenarios" / "baseline" / "graph"
 )
+TS1_CSV_DIR = Path(__file__).resolve().parents[2] / "src" / "scenarios" / "ts1" / "graph"
+
+
+def _copy_baseline_graph(tmp_path: Path) -> Path:
+    graph_dir = tmp_path / "graph"
+    graph_dir.parent.mkdir(parents=True, exist_ok=True)
+    shutil.copytree(BASELINE_CSV_DIR, graph_dir)
+    return graph_dir
+
+
+def _read_rows(graph_dir: Path, filename: str) -> list[dict[str, str]]:
+    with (graph_dir / filename).open(newline="", encoding="utf-8") as fh:
+        return [dict(row) for row in csv.DictReader(fh)]
+
+
+def _write_rows(graph_dir: Path, filename: str, rows: list[dict[str, str]]) -> None:
+    with (graph_dir / filename).open("w", newline="", encoding="utf-8") as fh:
+        writer = csv.DictWriter(fh, fieldnames=CSV_HEADERS[filename])
+        writer.writeheader()
+        writer.writerows(rows)
 
 
 @pytest.fixture(scope="module")
@@ -469,15 +493,11 @@ class TestErrorCases:
                     "from_node_id": "999",  # does not exist
                     "to_node_id": "2",
                     "lane_type": "INBOUND",
-                    "transport_mode": "TRUCK",
-                    "lead_time_days": "3.0",
                     "cost_per_unit": "1.5",
                     "cost_per_shipment": "100.0",
                     "min_ship_qty": "10.0",
                     "max_ship_qty": "1000.0",
                     "priority_rank": "1",
-                    "active_from_ts": "2024-01-01",
-                    "active_to_ts": "",
                 }
             ]
             self._write_csv(tmp / "compiled_edges.csv", bad_edges)
@@ -508,15 +528,11 @@ class TestErrorCases:
                     "from_node_id": "1",
                     "to_node_id": "888",  # does not exist
                     "lane_type": "INBOUND",
-                    "transport_mode": "TRUCK",
-                    "lead_time_days": "3.0",
                     "cost_per_unit": "1.5",
                     "cost_per_shipment": "100.0",
                     "min_ship_qty": "10.0",
                     "max_ship_qty": "1000.0",
                     "priority_rank": "1",
-                    "active_from_ts": "2024-01-01",
-                    "active_to_ts": "",
                 }
             ]
             self._write_csv(tmp / "compiled_edges.csv", bad_edges)
@@ -552,15 +568,11 @@ class TestErrorCases:
                     "from_node_id": "1",
                     "to_node_id": "2",
                     "lane_type": "INBOUND",
-                    "transport_mode": "TRUCK",
-                    "lead_time_days": "3.0",
                     "cost_per_unit": "1.5",
                     "cost_per_shipment": "100.0",
                     "min_ship_qty": "10.0",
                     "max_ship_qty": "1000.0",
                     "priority_rank": "1",
-                    "active_from_ts": "2024-01-01",
-                    "active_to_ts": "",
                 },
                 {
                     "compiled_graph_id": "06aa1e76c9bec6aa",
@@ -569,15 +581,11 @@ class TestErrorCases:
                     "from_node_id": "1",
                     "to_node_id": "3",
                     "lane_type": "INBOUND",
-                    "transport_mode": "TRUCK",
-                    "lead_time_days": "2.0",
                     "cost_per_unit": "1.0",
                     "cost_per_shipment": "80.0",
                     "min_ship_qty": "5.0",
                     "max_ship_qty": "500.0",
                     "priority_rank": "2",
-                    "active_from_ts": "2024-01-01",
-                    "active_to_ts": "",
                 },
             ]
             self._write_csv(tmp / "compiled_edges.csv", bad_edges)
@@ -641,6 +649,261 @@ class TestCapacityPools:
         caps = baseline_graph.capacity_pools
         assert caps.cycle_length == int(caps.bucket_day_boundaries[-1].item())
         assert isinstance(caps.cycle_length, int)
+
+
+class TestStrictCompiledGraphContract:
+    def test_packaged_csv_headers_are_exact_and_ordered(self):
+        for graph_dir in (BASELINE_CSV_DIR, TS1_CSV_DIR):
+            for filename, expected in CSV_HEADERS.items():
+                with (graph_dir / filename).open(newline="", encoding="utf-8") as fh:
+                    assert tuple(next(csv.reader(fh))) == expected
+
+    @pytest.mark.parametrize("mutation", ["missing", "extra", "reordered", "duplicate"])
+    def test_nonexact_headers_fail(self, tmp_path, mutation):
+        graph_dir = _copy_baseline_graph(tmp_path)
+        path = graph_dir / "compiled_edges.csv"
+        lines = path.read_text(encoding="utf-8").splitlines()
+        headers = lines[0].split(",")
+        if mutation == "missing":
+            headers.pop()
+        elif mutation == "extra":
+            headers.append("ignored_truth")
+        elif mutation == "reordered":
+            headers[0], headers[1] = headers[1], headers[0]
+        else:
+            headers[-1] = headers[0]
+        path.write_text("\n".join([",".join(headers), *lines[1:]]) + "\n", encoding="utf-8")
+        with pytest.raises(ValueError, match="headers must be exactly"):
+            compile_graph(graph_dir)
+
+    @pytest.mark.parametrize("rows", [[], [{"compiled_graph_id": "", "graph_name": "x"}]])
+    def test_metadata_must_be_exactly_one_row_with_nonblank_id(self, tmp_path, rows):
+        graph_dir = _copy_baseline_graph(tmp_path)
+        _write_rows(graph_dir, "compiled_graphs.csv", rows)
+        with pytest.raises(ValueError, match=r"exactly one metadata row|must be nonblank"):
+            compile_graph(graph_dir)
+
+    def test_graph_id_must_match_across_every_row(self, tmp_path):
+        graph_dir = _copy_baseline_graph(tmp_path)
+        rows = _read_rows(graph_dir, "compiled_nodes.csv")
+        rows[0]["compiled_graph_id"] = "other"
+        _write_rows(graph_dir, "compiled_nodes.csv", rows)
+        with pytest.raises(ValueError, match="compiled_graph_id must be"):
+            compile_graph(graph_dir)
+
+    @pytest.mark.parametrize(
+        ("filename", "duplicate_field", "match"),
+        [
+            ("compiled_nodes.csv", "node_id", "Duplicate node_id"),
+            ("compiled_edges.csv", "edge_id", "Duplicate edge_id"),
+            ("compiled_edges.csv", "lane_id", "Duplicate lane_id"),
+            ("compiled_edge_skus.csv", None, "Duplicate edge/SKU identity"),
+            ("compiled_capacity_constraints.csv", "capacity_constraint_id", "Duplicate capacity"),
+            ("compiled_capacity_constraint_members.csv", None, "Duplicate capacity member"),
+        ],
+    )
+    def test_duplicate_identities_fail(self, tmp_path, filename, duplicate_field, match):
+        graph_dir = _copy_baseline_graph(tmp_path)
+        rows = _read_rows(graph_dir, filename)
+        if duplicate_field is None:
+            rows.append(dict(rows[0]))
+        else:
+            rows[1][duplicate_field] = rows[0][duplicate_field]
+        _write_rows(graph_dir, filename, rows)
+        with pytest.raises(ValueError, match=match):
+            compile_graph(graph_dir)
+
+    @pytest.mark.parametrize(
+        ("filename", "field", "value", "match"),
+        [
+            ("compiled_edge_skus.csv", "edge_id", "UNKNOWN", "unknown edge_id"),
+            (
+                "compiled_capacity_constraint_members.csv",
+                "capacity_constraint_id",
+                "UNKNOWN",
+                "unknown constraint_id",
+            ),
+            ("compiled_capacity_constraint_members.csv", "member_id", "999", "unknown lane_id"),
+        ],
+    )
+    def test_unknown_relations_fail(self, tmp_path, filename, field, value, match):
+        graph_dir = _copy_baseline_graph(tmp_path)
+        rows = _read_rows(graph_dir, filename)
+        rows[0][field] = value
+        _write_rows(graph_dir, filename, rows)
+        with pytest.raises(ValueError, match=match):
+            compile_graph(graph_dir)
+
+    def test_every_edge_requires_an_eligible_sku(self, tmp_path):
+        graph_dir = _copy_baseline_graph(tmp_path)
+        rows = [
+            row
+            for row in _read_rows(graph_dir, "compiled_edge_skus.csv")
+            if row["edge_id"] != "E-7"
+        ]
+        _write_rows(graph_dir, "compiled_edge_skus.csv", rows)
+        with pytest.raises(ValueError, match=r"Every edge requires an eligible SKU.*E-7"):
+            compile_graph(graph_dir)
+
+    @pytest.mark.parametrize("value", ["", "0", "-1", "1.5"])
+    def test_priority_rank_must_be_a_positive_integer(self, tmp_path, value):
+        graph_dir = _copy_baseline_graph(tmp_path)
+        rows = _read_rows(graph_dir, "compiled_edges.csv")
+        rows[0]["priority_rank"] = value
+        _write_rows(graph_dir, "compiled_edges.csv", rows)
+        with pytest.raises(ValueError, match="priority_rank must be a positive integer"):
+            compile_graph(graph_dir)
+
+    def test_priority_rank_must_fit_int64_before_tensor_allocation(self, tmp_path, monkeypatch):
+        graph_dir = _copy_baseline_graph(tmp_path)
+        rows = _read_rows(graph_dir, "compiled_edges.csv")
+        rows[0]["priority_rank"] = str(2**63)
+        _write_rows(graph_dir, "compiled_edges.csv", rows)
+        original_tensor = torch.tensor
+        tensor_calls = 0
+
+        def observed_tensor(*args, **kwargs):
+            nonlocal tensor_calls
+            tensor_calls += 1
+            return original_tensor(*args, **kwargs)
+
+        monkeypatch.setattr(torch, "tensor", observed_tensor)
+        with pytest.raises(ValueError, match=r"edge E-1 priority_rank must fit torch.int64"):
+            compile_graph(graph_dir)
+        assert tensor_calls == 0
+
+    @pytest.mark.parametrize("field", ["cost_per_unit", "cost_per_shipment", "min_ship_qty"])
+    @pytest.mark.parametrize("value", ["", "nan", "inf", "3.5e38"])
+    def test_required_edge_numbers_must_be_finite_float32(self, tmp_path, field, value):
+        graph_dir = _copy_baseline_graph(tmp_path)
+        rows = _read_rows(graph_dir, "compiled_edges.csv")
+        rows[0][field] = value
+        _write_rows(graph_dir, "compiled_edges.csv", rows)
+        with pytest.raises(ValueError, match=r"must be (nonblank|a finite float32)"):
+            compile_graph(graph_dir)
+
+    def test_blank_maximum_is_infinity_but_explicit_infinity_is_invalid(self, tmp_path):
+        graph_dir = _copy_baseline_graph(tmp_path)
+        rows = _read_rows(graph_dir, "compiled_edges.csv")
+        rows[0]["max_ship_qty"] = ""
+        _write_rows(graph_dir, "compiled_edges.csv", rows)
+        assert math.isinf(compile_graph(graph_dir).edge_ship_bounds[0, 1].item())
+        rows[0]["max_ship_qty"] = "inf"
+        _write_rows(graph_dir, "compiled_edges.csv", rows)
+        with pytest.raises(ValueError, match="finite float32"):
+            compile_graph(graph_dir)
+
+    @pytest.mark.parametrize(
+        ("field", "value", "match"),
+        [
+            ("cost_per_unit", "-0.1", "must be nonnegative"),
+            ("min_ship_qty", "1001", "exceeds max_ship_qty"),
+        ],
+    )
+    def test_negative_numbers_and_inverted_bounds_fail(self, tmp_path, field, value, match):
+        graph_dir = _copy_baseline_graph(tmp_path)
+        rows = _read_rows(graph_dir, "compiled_edges.csv")
+        rows[0][field] = value
+        _write_rows(graph_dir, "compiled_edges.csv", rows)
+        with pytest.raises(ValueError, match=match):
+            compile_graph(graph_dir)
+
+    @pytest.mark.parametrize("value", ["0", "-1", "nan", "3.5e38"])
+    def test_capacity_must_be_positive_finite_float32(self, tmp_path, value):
+        graph_dir = _copy_baseline_graph(tmp_path)
+        rows = _read_rows(graph_dir, "compiled_capacity_constraints.csv")
+        rows[0]["capacity_value"] = value
+        _write_rows(graph_dir, "compiled_capacity_constraints.csv", rows)
+        with pytest.raises(ValueError, match="capacity_value"):
+            compile_graph(graph_dir)
+
+    def test_calendars_must_be_gap_free_and_common(self, tmp_path):
+        graph_dir = _copy_baseline_graph(tmp_path)
+        rows = _read_rows(graph_dir, "compiled_capacity_constraints.csv")
+        rows[1]["bucket_start_ts"] = "2025-04-02"
+        _write_rows(graph_dir, "compiled_capacity_constraints.csv", rows)
+        with pytest.raises(ValueError, match="not gap-free"):
+            compile_graph(graph_dir)
+
+        graph_dir = _copy_baseline_graph(tmp_path / "second")
+        constraints = _read_rows(graph_dir, "compiled_capacity_constraints.csv")
+        members = _read_rows(graph_dir, "compiled_capacity_constraint_members.csv")
+        for row in list(constraints):
+            copy = dict(row)
+            copy["capacity_constraint_id"] = f"P2-{row['capacity_constraint_id']}"
+            copy["capacity_pool_id"] = "2"
+            constraints.append(copy)
+        constraints[-1]["bucket_end_ts"] = "2026-01-02"
+        for row in list(members):
+            copy = dict(row)
+            copy["capacity_constraint_id"] = f"P2-{row['capacity_constraint_id']}"
+            members.append(copy)
+        _write_rows(graph_dir, "compiled_capacity_constraints.csv", constraints)
+        _write_rows(graph_dir, "compiled_capacity_constraint_members.csv", members)
+        with pytest.raises(ValueError, match="common bucket calendar"):
+            compile_graph(graph_dir)
+
+    def test_member_type_and_coefficient_are_strict(self, tmp_path):
+        graph_dir = _copy_baseline_graph(tmp_path)
+        rows = _read_rows(graph_dir, "compiled_capacity_constraint_members.csv")
+        rows[0]["member_type"] = "NODE"
+        _write_rows(graph_dir, "compiled_capacity_constraint_members.csv", rows)
+        with pytest.raises(ValueError, match="unsupported member_type"):
+            compile_graph(graph_dir)
+
+        graph_dir = _copy_baseline_graph(tmp_path / "coefficient")
+        rows = _read_rows(graph_dir, "compiled_capacity_constraint_members.csv")
+        rows[0]["coefficient"] = "0"
+        _write_rows(graph_dir, "compiled_capacity_constraint_members.csv", rows)
+        with pytest.raises(ValueError, match="coefficient must be positive"):
+            compile_graph(graph_dir)
+
+    def test_time_invariant_membership_error_names_pool_constraint_lane_and_values(self, tmp_path):
+        graph_dir = _copy_baseline_graph(tmp_path)
+        rows = _read_rows(graph_dir, "compiled_capacity_constraint_members.csv")
+        target = next(row for row in rows if "2025-04-01" in row["capacity_constraint_id"])
+        target["coefficient"] = "2.0"
+        _write_rows(graph_dir, "compiled_capacity_constraint_members.csv", rows)
+        with pytest.raises(
+            ValueError,
+            match=r"pool 1 constraint 'CAP-1-2025-04-01T00:00:00' lane 3 .*expected 1.0, got 2.0",
+        ):
+            compile_graph(graph_dir)
+
+    def test_time_invariant_member_set_error_names_missing_lane(self, tmp_path):
+        graph_dir = _copy_baseline_graph(tmp_path)
+        rows = _read_rows(graph_dir, "compiled_capacity_constraint_members.csv")
+        rows = [
+            row
+            for row in rows
+            if not (
+                "2025-04-01" in row["capacity_constraint_id"] and row["member_id"] == "3"
+            )
+        ]
+        _write_rows(graph_dir, "compiled_capacity_constraint_members.csv", rows)
+        with pytest.raises(
+            ValueError,
+            match=r"pool 1 constraint 'CAP-1-2025-04-01T00:00:00' lane 3 .*got None",
+        ):
+            compile_graph(graph_dir)
+
+    def test_lane_cannot_belong_to_multiple_pools(self, tmp_path):
+        graph_dir = _copy_baseline_graph(tmp_path)
+        constraints = _read_rows(graph_dir, "compiled_capacity_constraints.csv")
+        members = _read_rows(graph_dir, "compiled_capacity_constraint_members.csv")
+        for row in list(constraints):
+            copy = dict(row)
+            copy["capacity_constraint_id"] = f"P2-{row['capacity_constraint_id']}"
+            copy["capacity_pool_id"] = "2"
+            constraints.append(copy)
+        for row in list(members):
+            copy = dict(row)
+            copy["capacity_constraint_id"] = f"P2-{row['capacity_constraint_id']}"
+            members.append(copy)
+        _write_rows(graph_dir, "compiled_capacity_constraints.csv", constraints)
+        _write_rows(graph_dir, "compiled_capacity_constraint_members.csv", members)
+        with pytest.raises(ValueError, match="Lane 3 belongs to multiple capacity pools"):
+            compile_graph(graph_dir)
 
 
 # ---------------------------------------------------------------------------

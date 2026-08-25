@@ -2,9 +2,9 @@
 
 ## Execution State
 
-**Current Phase:** Phase 0 - Enforce the minimal compiled-graph contract
+**Current Phase:** Phase 1 - Centralize executable numeric validation
 **Status:** pending
-**Next Phase:** Phase 1 - Centralize executable numeric validation
+**Next Phase:** Phase 2 - Author stochastic lead-time support
 **Final Review:** pending
 **Approval Gate:** Explicit invocation of $implement-plan with this plan path
 
@@ -106,7 +106,7 @@ git diff --check
 **Goal:** Packaged and workspace graphs compile only from the exact consumed
 CSV schema and reject malformed or ignored truth before tensor allocation.
 
-**Status:** pending
+**Status:** complete
 
 **Depends on:** none
 

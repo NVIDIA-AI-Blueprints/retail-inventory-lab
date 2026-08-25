@@ -69,11 +69,51 @@
     {
       "checkpoint_commit": null,
       "heading": "Phase 0 - Enforce the minimal compiled-graph contract",
-      "implementation": null,
-      "phase_base": null,
-      "review_cycles": [],
-      "status": "pending",
-      "validation": [],
+      "implementation": {
+        "completion": "COMPLETE",
+        "result": "Enforced the exact six-file compiled-graph schema and fail-before-allocation relational, numeric, calendar, and time-invariant lane-membership validation; migrated baseline and TS1 graph CSVs without changing executed tensor fingerprints; updated only scenario digests in the two assistant reference RunSpecs."
+      },
+      "phase_base": "6880f9517835e349d6d9990ac6d67991f380a55b",
+      "review_cycles": [
+        {
+          "cycle": 1,
+          "repair": "REPAIRED R001 by range-checking priority_rank against signed int64 before allocation and adding a zero-tensor-allocation overflow regression.",
+          "verdict": "FINDINGS"
+        },
+        {
+          "cycle": 2,
+          "repair": null,
+          "verdict": "CLEAR"
+        }
+      ],
+      "status": "complete",
+      "validation": [
+        {
+          "command": "uv run --directory inventory-lab python -m pytest tests/unit/test_graph_compiler.py tests/property/test_invariants.py tests/performance/test_ts1_structure.py -m \"not gpu and not slow\" -q -p no:cacheprovider",
+          "exit_code": 0,
+          "result": "162 passed, 6 deselected after repair cycle 1."
+        },
+        {
+          "command": "uv run --package inventory-lab-assistant python -m pytest agent -q -k reference_run_specs -p no:cacheprovider",
+          "exit_code": 0,
+          "result": "2 passed, 298 deselected after repair cycle 1."
+        },
+        {
+          "command": "uv run --directory inventory-lab python -m ruff check src/graph/compiler.py tests/unit/test_graph_compiler.py tests/property/test_invariants.py tests/performance/test_ts1_structure.py",
+          "exit_code": 0,
+          "result": "All checks passed after repair cycle 1."
+        },
+        {
+          "command": "uv run --directory inventory-lab python scripts/run_mypy.py",
+          "exit_code": 0,
+          "result": "No issues in 57 source files and 1 additional source file after repair cycle 1."
+        },
+        {
+          "command": "git diff --check",
+          "exit_code": 0,
+          "result": "No whitespace errors after repair cycle 1."
+        }
+      ],
       "write_surface_exceptions": []
     },
     {

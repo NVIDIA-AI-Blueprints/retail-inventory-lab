@@ -30,6 +30,36 @@ NUL, raw bytes, NUL. Symlinks, missing files, duplicate references, paths
 outside the bundle, and incomplete or unrecognized compiled-graph CSV sets are
 rejected. Undeclared documentation does not affect identity.
 
+### Compiled graph CSVs
+
+A compiled graph directory contains exactly six semantic CSV inputs. Their
+headers are exact and ordered; missing, extra, reordered, or duplicate columns
+are invalid:
+
+- `compiled_graphs.csv`: `compiled_graph_id,graph_name`
+- `compiled_nodes.csv`: `compiled_graph_id,node_id,node_type`
+- `compiled_edges.csv`: `compiled_graph_id,edge_id,lane_id,from_node_id,to_node_id,lane_type,cost_per_unit,cost_per_shipment,min_ship_qty,max_ship_qty,priority_rank`
+- `compiled_edge_skus.csv`: `compiled_graph_id,edge_id,sku_id,cost_per_unit`
+- `compiled_capacity_constraints.csv`: `compiled_graph_id,capacity_constraint_id,capacity_pool_id,bucket_start_ts,bucket_end_ts,capacity_value`
+- `compiled_capacity_constraint_members.csv`: `compiled_graph_id,capacity_constraint_id,member_type,member_id,coefficient`
+
+The metadata table contains one row, and one nonblank `compiled_graph_id`
+appears in every row of every table. Edge/SKU row presence is the complete
+eligibility declaration. An edge must have at least one such row. Per-SKU lead
+times, status flags, and shipment bounds are unsupported; edge bounds apply to
+all eligible SKUs. A blank edge `max_ship_qty` alone means positive infinity.
+All other executable numbers are finite in float32. Costs and bounds are
+nonnegative, priority ranks are positive integers, and minimum shipment
+quantity cannot exceed maximum shipment quantity.
+
+Capacity constraints use positive capacity values and a common, gap-free
+bucket calendar across pools. Every bucket in a pool repeats the same nonempty
+set of `LANE` members with identical positive coefficients. `NODE` and other
+member types, time-varying membership, and assigning one lane to multiple pools
+are invalid. The compiler validates the complete schema and all identities,
+relations, numeric bounds, calendars, and memberships before allocating graph
+tensors.
+
 ### Supplier model
 
 The supplier model represents an external production source, not a finite
