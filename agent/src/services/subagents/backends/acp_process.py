@@ -1,9 +1,8 @@
 """Isolated subprocess lifecycle for ACP-backed subagents.
 
-The built-in TUI, Inventory Agent ACP server, and developer ACP subprocess can
-otherwise share one terminal foreground process group. In that layout, a user
-pressing Ctrl+C to cancel only the active manager turn also sends SIGINT to the
-developer and any commands it launched.
+An Arena process and its developer ACP subprocess can otherwise share one
+terminal foreground process group. In that layout, an operator interrupt also
+reaches the developer and any commands it launched.
 
 The upstream ACP process helper does not currently expose
 ``start_new_session`` through its subprocess transport. This module owns only

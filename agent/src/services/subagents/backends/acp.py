@@ -38,7 +38,7 @@ from acp.schema import (
     WriteTextFileResponse,
 )
 
-from .... import config as assistant_config
+from .... import config as inventory_config
 from ....config import ACPBackendConfig
 from ..models import SubagentActivityKind, SubagentJob, SubagentJobStatus, SubagentPermissionOption
 from .acp_process import spawn_isolated_agent_process
@@ -55,7 +55,7 @@ from .protocol import (
 if TYPE_CHECKING:
     from acp.client import ClientSideConnection
 
-_ESSENTIAL_ENV_VARS = ("PATH", "HOME", "SHELL", "USER", "TMPDIR", assistant_config.AGENT_ROOT_ENV_VAR)
+_ESSENTIAL_ENV_VARS = ("PATH", "HOME", "SHELL", "USER", "TMPDIR", inventory_config.AGENT_ROOT_ENV_VAR)
 _MAX_STDERR_CHARS = 16_000
 _LOGGER = logging.getLogger(__name__)
 

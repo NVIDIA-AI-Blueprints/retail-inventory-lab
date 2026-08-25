@@ -15,8 +15,8 @@ and shared responsibility model.
 
 ## Inventory Agent
 
-- [Inventory Agent documentation](agent/README.md) - installation, CLI usage, VS Code,
-  configuration, architecture, experiment lifecycle, ACPx, and scheduling.
+- [Inventory Agent documentation](agent/README.md) - installation, Arena CLI,
+  manager MCP setup, configuration, architecture, and experiment lifecycle.
 
 ## Policy Discovery
 

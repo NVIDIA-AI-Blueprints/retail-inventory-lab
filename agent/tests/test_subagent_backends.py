@@ -296,7 +296,7 @@ def test_acp_tool_activity_captures_start_before_partial_updates() -> None:
 
 
 def test_acp_process_starts_in_isolated_session(monkeypatch: pytest.MonkeyPatch) -> None:
-    """ACP subprocesses do not share the TUI's terminal process group."""
+    """ACP subprocesses do not share Arena's terminal process group."""
     subprocess_calls: list[tuple[tuple[object, ...], dict[str, object]]] = []
 
     class FakeProcess:

@@ -20,16 +20,12 @@ from .. import config
 _ERROR_HEADER_START = "# --- inventory-agent validation errors ---"
 _ERROR_HEADER_END = "# --- end validation errors ---"
 _DEFAULT_CONFIG = """\
-model:
-  url: https://openrouter.ai/api/v1
-  name: nvidia/nemotron-3-ultra-550b-a55b:free
-  api_key_var: OPENROUTER_API_KEY
-  temperature: 0
-judge_model: null
-agent:
-  sandbox:
-    read_only_mounts: []
-    read_write_mounts: []
+judge:
+  model:
+    url: https://openrouter.ai/api/v1
+    name: nvidia/nemotron-3-ultra-550b-a55b:free
+    api_key_var: OPENROUTER_API_KEY
+    temperature: 0
 api:
   host: 127.0.0.1
   port: 8080
@@ -63,19 +59,14 @@ OPENROUTER_API_KEY=
 
 {_AIQ_ENV_BLOCK}TAVILY_API_KEY=
 """
-_DEFAULT_MEMORY = """\
-# Inventory Agent Memory
-"""
-
-
 @click.group("edit")
 def edit_group() -> None:
-    """Edit assistant configuration, memory, and secrets."""
+    """Edit Inventory Agent configuration and secrets."""
 
 
 @edit_group.command("config")
 def config_command() -> None:
-    """Edit and validate the active assistant configuration."""
+    """Edit and validate the active Inventory Agent configuration."""
     _create_default(config.CONFIG_FILE, _DEFAULT_CONFIG)
 
     _edit_validated_file(
@@ -88,7 +79,7 @@ def config_command() -> None:
 
 @edit_group.command("secrets")
 def edit_secrets_command() -> None:
-    """Open the active assistant environment file in the configured editor."""
+    """Open the active Inventory Agent environment file in the configured editor."""
     _create_default(config.ENV_FILE, _DEFAULT_ENV)
     _edit_validated_file(
         config.ENV_FILE,
@@ -97,14 +88,6 @@ def edit_secrets_command() -> None:
         success_message=f"Updated secrets: {config.ENV_FILE}",
         prepare=_with_aiq_env_block,
     )
-
-
-@edit_group.command("memory")
-def edit_memory_command() -> None:
-    """Open the user-profile AGENTS.md memory file in the configured editor."""
-    _create_default(config.AGENTS_MD, _DEFAULT_MEMORY)
-    _run_editor(config.AGENTS_MD)
-    click.echo(f"Updated memory: {config.AGENTS_MD}")
 
 
 def _edit_validated_file(
@@ -201,9 +184,9 @@ def _error_header(errors: list[str]) -> str:
 
 
 def _config_errors(draft_path: Path) -> list[str]:
-    """Return YAML and assistant-schema errors for a configuration draft."""
+    """Return YAML and schema errors for a configuration draft."""
     try:
-        config.AssistantConfig.from_yaml_file(draft_path)
+        config.InventoryAgentConfig.from_yaml_file(draft_path)
     except (OSError, ValueError) as exc:
         return [str(exc)]
     return []

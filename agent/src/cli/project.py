@@ -143,7 +143,7 @@ def project_init(agent_type: str, path: Path) -> None:
         f"Next steps:\n\n"
         f"  cd {shlex.quote(str(project_root))}\n"
         "  uv run python    # Run project Python\n"
-        "  inventory-agent  # Start CLI chat\n"
+        "  inventory-agent arena start  # Start Arena\n"
         "  code .           # Open in VS Code"
     )
 
@@ -178,10 +178,9 @@ def project_clear(yes: bool) -> None:
 
     if not yes:
         click.confirm(
-            "Permanently delete this project's chat sessions and history, experiments, "
-            "subagent jobs, and judge state? Repository files and global Inventory Agent "
-            "configuration, memory, and skills are preserved. Stop running Inventory Agent "
-            "processes for this project before continuing.",
+            "Permanently delete this project's experiments, subagent jobs, and judge state? "
+            "Repository files and shared Inventory Agent configuration, secrets, and logs are preserved. "
+            "Stop running Inventory Agent processes for this project before continuing.",
             abort=True,
         )
 
@@ -282,7 +281,6 @@ def _experiments_for_status(
 def _create_project_files(project_root: Path, agent_type: str) -> None:
     """Merge the packaged project skeleton into a project."""
     _copy_template_tree(_PROJECT_TEMPLATE, project_root)
-    _merge_vscode_configuration(project_root)
     _write_mcp_config(project_root, agent_type)
 
 
@@ -342,25 +340,6 @@ def _merge_codex_mcp_config(target: Path) -> None:
         separator = "\n\n"
     merged = f'{content}{separator}[mcp_servers.arena]\nurl = "{_ARENA_MCP_URL}"\n'
     _write_text_if_changed(target, merged)
-
-
-def _merge_vscode_configuration(project_root: Path) -> None:
-    """Add Inventory Agent recommendations without replacing VS Code settings."""
-    _merge_json_file(
-        project_root / ".vscode" / "extensions.json",
-        {"recommendations": ["formulahendry.acp-client"]},
-    )
-    _merge_json_file(
-        project_root / ".vscode" / "settings.json",
-        {
-            "acp.agents": {
-                "Inventory Lab": {
-                    "command": "inventory-agent",
-                    "args": ["acp"],
-                }
-            }
-        },
-    )
 
 
 def _merge_json_file(target: Path, additions: dict[str, object]) -> None:

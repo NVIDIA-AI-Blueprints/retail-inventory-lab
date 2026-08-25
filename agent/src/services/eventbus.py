@@ -173,8 +173,8 @@ class EventBus:
             )
 
 
-class AssistantService(ABC):
-    """Base class for assistant services with startup and shutdown hooks."""
+class ApplicationService(ABC):
+    """Base class for application services with startup and shutdown hooks."""
 
     service_name: ClassVar[str]
     event_sub_topic_glob: ClassVar[str | None] = None

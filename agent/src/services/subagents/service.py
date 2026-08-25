@@ -11,7 +11,7 @@ from pathlib import Path
 
 from ...config import REPO_ROOT, SUBAGENT_STORE, SubagentsConfig
 from ...helpers import utc_now
-from ..eventbus import AssistantService, EventBus
+from ..eventbus import ApplicationService, EventBus
 from ..registry import Registry
 from .backends import (
     SubagentActivityUpdate,
@@ -70,7 +70,7 @@ class SubagentDisabledError(RuntimeError):
         super().__init__(message)
 
 
-class SubagentService(AssistantService):
+class SubagentService(ApplicationService):
     """Manage configured subagents and their persisted job records."""
 
     service_name = "subagents"

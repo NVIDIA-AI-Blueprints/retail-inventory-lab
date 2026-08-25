@@ -959,7 +959,7 @@ def test_subagent_service_publishes_when_remote_job_was_finalized_elsewhere(tmp_
 
         class ExternallyFinalizedBackend(_RecoverableAIQBackend):
             async def remote_job_result(self, thread_id: str, remote_job_id: str) -> SubagentTurnResult:
-                """Simulate another assistant process winning the registry write race."""
+                """Simulate another Arena process winning the registry write race."""
                 job.status = SubagentJobStatus.DONE
                 job.response = "external result"
                 registry.save(job)

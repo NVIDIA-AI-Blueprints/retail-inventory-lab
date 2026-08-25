@@ -4,8 +4,6 @@ from __future__ import annotations
 
 import asyncio
 import logging
-import os
-import signal
 from collections.abc import Coroutine
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, TypeVar
@@ -14,13 +12,12 @@ import click
 from dotenv import load_dotenv
 
 from .. import config
-from ..logging import LoggingRole, configure_logging, shutdown_logging
+from ..logging import configure_logging, shutdown_logging
 
 if TYPE_CHECKING:
     from ..core import Application
 
 _T = TypeVar("_T")
-_ApplicationT = TypeVar("_ApplicationT", bound="Application")
 _LOGGER = logging.getLogger(__name__)
 
 
@@ -41,40 +38,29 @@ class CliContext:
             _LOGGER.exception("CLI command failed.")
             raise click.ClickException(f"inventory-agent error: {exc}") from exc
 
-    def prepare_runtime(
-        self,
-        ctx: click.Context,
-        *,
-        role: LoggingRole = "assistant",
-    ) -> config.AssistantConfig:
+    def prepare_runtime(self, ctx: click.Context) -> config.InventoryAgentConfig:
         """Load runtime configuration and logging for runtime commands."""
         load_dotenv(config.ENV_FILE)
         try:
             runtime_config = config.load_config()
         except (FileNotFoundError, ValueError) as exc:
-            raise click.ClickException(f"unable to load assistant configuration: {exc}") from exc
+            raise click.ClickException(f"unable to load Inventory Agent configuration: {exc}") from exc
         if not self._logging_configured:
-            configure_logging(runtime_config.logging, role=role)
+            configure_logging(runtime_config.logging)
             self._logging_configured = True
             ctx.find_root().call_on_close(shutdown_logging)
-        if os.environ.get(config.IGNORE_SIGINT_ENV_VAR):
-            signal.signal(signal.SIGINT, signal.SIG_IGN)
         return runtime_config
 
-    def application(
-        self,
-        ctx: click.Context,
-        application_type: type[_ApplicationT],
-    ) -> _ApplicationT:
-        """Bootstrap the requested application only when required."""
+    def application(self, ctx: click.Context) -> Application:
+        """Bootstrap the application only when required."""
         if self._application is not None:
-            if not isinstance(self._application, application_type):
-                raise RuntimeError(
-                    f"{type(self._application).__name__} is already active; cannot start {application_type.__name__}."
-                )
             return self._application
+
+        # Import the composition root only when an operational command needs it.
+        from ..core import Application
+
         self.prepare_runtime(ctx)
-        application = self.run(application_type.bootstrap())
+        application = self.run(Application.bootstrap())
         self._application = application
         ctx.find_root().call_on_close(lambda: asyncio.run(application.close()))
         return application

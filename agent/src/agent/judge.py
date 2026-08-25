@@ -13,9 +13,9 @@ from deepagents import (
 )
 from deepagents.backends import CompositeBackend
 from deepagents.backends.filesystem import FilesystemBackend
+from deepagents.backends.protocol import EditResult, FileUploadResponse, WriteResult
 from langchain.agents.middleware.types import AgentState, InputAgentState, OutputAgentState
 from langchain.agents.structured_output import ProviderStrategy
-from langgraph.checkpoint.sqlite.aio import AsyncSqliteSaver
 from langgraph.graph.state import CompiledStateGraph
 from pydantic import AfterValidator, BaseModel, ConfigDict, Field
 
@@ -24,7 +24,6 @@ from ..services.experiments import ExperimentService
 from ..services.experiments.middleware import create_experiment_read_middleware
 from ..services.experiments.models import ExperimentKPIs, ExperimentStatus
 from ..services.subagents import SubagentService
-from .backends import ReadOnlyFilesystemBackend
 from .middleware import JudgeToolBoundaryMiddleware, create_core_middleware
 from .model import build_chat_model
 from .prompts import build_judge_system_prompt
@@ -111,8 +110,29 @@ class JudgeDecision(JudgeResponse):
 JudgeGraph = CompiledStateGraph[AgentState[JudgeResponse], None, InputAgentState, OutputAgentState[JudgeResponse]]
 
 
+class ReadOnlyFilesystemBackend(FilesystemBackend):
+    """Filesystem backend that permits reads and searches while denying writes."""
+
+    def write(self, file_path: str, content: str) -> WriteResult:
+        """Deny writes to a read-only filesystem route."""
+        return WriteResult(error="permission_denied", path=file_path)
+
+    def edit(
+        self,
+        file_path: str,
+        old_string: str,
+        new_string: str,
+        replace_all: bool = False,
+    ) -> EditResult:
+        """Deny edits to a read-only filesystem route."""
+        return EditResult(error="permission_denied", path=file_path, occurrences=None)
+
+    def upload_files(self, files: list[tuple[str, bytes]]) -> list[FileUploadResponse]:
+        """Deny uploads to a read-only filesystem route."""
+        return [FileUploadResponse(path=file_path, error="permission_denied") for file_path, _content in files]
+
+
 def build_judge_graph(
-    checkpointer: AsyncSqliteSaver,
     cwd: str | Path | None = None,
     experiment_service: ExperimentService | None = None,
     subagent_service: SubagentService | None = None,
@@ -132,7 +152,7 @@ def build_judge_graph(
     runtime_config = config.get_config()
 
     # load model and judge's read-only file system backend
-    model_config = runtime_config.judge_model or runtime_config.model
+    model_config = runtime_config.judge.model
     model = build_chat_model(model_config)
     project_root = config.REPO_ROOT.resolve()
     plans_root = project_root / "plans"
@@ -146,7 +166,7 @@ def build_judge_graph(
     )
 
     # mutate the judge with read-only middleware
-    middleware = create_core_middleware(project_root, model_config, runtime_config.agent)
+    middleware = create_core_middleware(project_root, model_config, runtime_config.judge)
     if experiment_service is not None and subagent_service is not None:
         middleware.extend(
             create_experiment_read_middleware(
@@ -169,6 +189,5 @@ def build_judge_graph(
         ),
         subagents=[],
         response_format=ProviderStrategy(JudgeResponse),
-        checkpointer=checkpointer,
         name="inventory_judge",
     )

@@ -1,4 +1,4 @@
-"""Manager-agent middleware for dynamic context and model reliability."""
+"""Judge middleware for dynamic context and model reliability."""
 
 from __future__ import annotations
 
@@ -16,7 +16,7 @@ from langchain.agents.middleware import (
 from langchain_core.messages import AIMessage
 from langchain_core.tools import BaseTool
 
-from ..config import AgentConfig, ModelConfig
+from ..config import JudgeConfig, ModelConfig
 from ..helpers import prepend_system_text
 
 _RUNTIME_CONTEXT_SYSTEM_PROMPT_TEMPLATE = """Current date and time: {current}.
@@ -28,13 +28,13 @@ _JUDGE_ALLOWED_TOOLS = frozenset({"read_file"})
 def create_core_middleware(
     workspace_root: Path,
     model_config: ModelConfig,
-    agent_config: AgentConfig,
+    judge_config: JudgeConfig,
 ) -> list[AgentMiddleware[Any, Any, Any]]:
-    """Create middleware shared by every manager graph."""
+    """Create middleware shared by judge graphs."""
     return [
         DateTimeMiddleware(workspace_root),
         EmptyModelResponseRetryMiddleware(max_retries=model_config.empty_response_retries),
-        ToolCallLimitMiddleware(run_limit=agent_config.tool_call_limit),
+        ToolCallLimitMiddleware(run_limit=judge_config.tool_call_limit),
     ]
 
 

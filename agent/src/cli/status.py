@@ -16,7 +16,7 @@ _HTTP_TIMEOUT_SECONDS = 2.0
 
 @dataclass(frozen=True)
 class EndpointStatus:
-    """One assistant API endpoint result."""
+    """One Arena API endpoint result."""
 
     url: str
     reachable: bool
@@ -27,7 +27,7 @@ class EndpointStatus:
 
 @dataclass(frozen=True)
 class StatusReport:
-    """Read-only status for an existing assistant API process."""
+    """Read-only status for an existing Arena API process."""
 
     dashboard_url: str
     health: EndpointStatus
@@ -52,11 +52,11 @@ class StatusReport:
 @click.command("status")
 @click.option("--json", "json_output", is_flag=True, help="Emit machine-readable JSON.")
 def status_command(json_output: bool) -> None:
-    """Inspect an existing assistant API without starting services."""
+    """Inspect the running API without starting services."""
     try:
         report = _build_status_report()
     except (FileNotFoundError, ValueError) as exc:
-        raise click.ClickException(f"unable to load assistant configuration: {exc}") from exc
+        raise click.ClickException(f"unable to load Inventory Agent configuration: {exc}") from exc
     if json_output:
         click.echo(json.dumps(report.to_dict(), sort_keys=True))
     else:
@@ -69,8 +69,8 @@ def status_command(json_output: bool) -> None:
 
 
 def _build_status_report() -> StatusReport:
-    """Query health and readiness without starting assistant services."""
-    runtime_config = config.AssistantConfig.from_yaml_file(config.CONFIG_FILE)
+    """Query health and readiness without starting services."""
+    runtime_config = config.InventoryAgentConfig.from_yaml_file(config.CONFIG_FILE)
     host = runtime_config.api.host
     browser_host = "127.0.0.1" if host in {"0.0.0.0", "::", "[::]"} else host
     if ":" in browser_host and not browser_host.startswith("["):

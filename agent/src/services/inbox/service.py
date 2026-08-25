@@ -22,7 +22,7 @@ from ...agent.judge import (
 )
 from ...config import JUDGE_INBOX_STORE
 from ...helpers import file_read_no_fail, nested_get, utc_now
-from ..eventbus import AssistantEvent, AssistantService, EventBus
+from ..eventbus import ApplicationService, AssistantEvent, EventBus
 from ..experiments import ExperimentActionRejectedError, ExperimentService
 from ..experiments.models import ExperimentKPIs
 from ..registry import Registry
@@ -38,7 +38,7 @@ class _MixedDispatchDecisionError(ExperimentActionRejectedError):
     """Raised before applying a decision that mixes worker roles."""
 
 
-class JudgeInboxService(AssistantService):
+class JudgeInboxService(ApplicationService):
     """Judge completed experiment jobs and durably apply their decisions."""
 
     service_name = "judge-inbox"

@@ -8,37 +8,32 @@ from pathlib import Path
 import pytest
 from pydantic import ValidationError
 
-from inventory_agent import config as assistant_config
+from inventory_agent import config as inventory_config
 from inventory_agent.config import (
     ACPSubagentConfig,
-    AgentConfig,
     AIQSubagentConfig,
     APIConfig,
-    AssistantConfig,
-    AssistantConfigError,
     ClaudeCodeSubagentConfig,
     CodexSubagentConfig,
     DisabledSubagentConfig,
+    InventoryAgentConfig,
+    InventoryAgentConfigError,
+    JudgeConfig,
     LoggingConfig,
     ModelConfig,
-    SandboxConfig,
     SubagentsConfig,
-    SummarizationConfig,
 )
 
 
 def test_repository_state_defaults_to_user_project_root() -> None:
     """Repository-specific state stays in the user's keyed project directory."""
-    expected_root = assistant_config.AGENT_ROOT / "projects" / assistant_config.REPO_KEY
+    expected_root = inventory_config.AGENT_ROOT / "projects" / inventory_config.REPO_KEY
 
-    assert expected_root == assistant_config.PROJECT_STATE_ROOT
-    assert expected_root / "checkpoints.db" == assistant_config.CHECKPOINTS_DB
-    assert expected_root / "judge_checkpoints.db" == assistant_config.JUDGE_CHECKPOINTS_DB
-    assert expected_root / "chat_history" == assistant_config.CHAT_HISTORY
-    assert expected_root / "experiments" == assistant_config.EXPERIMENT_STORE
-    assert expected_root / "judge_inbox" == assistant_config.JUDGE_INBOX_STORE
-    assert expected_root / "subagents" == assistant_config.SUBAGENT_STORE
-    assert assistant_config.LOG_DIR == assistant_config.AGENT_ROOT / "logs"
+    assert expected_root == inventory_config.PROJECT_STATE_ROOT
+    assert expected_root / "experiments" == inventory_config.EXPERIMENT_STORE
+    assert expected_root / "judge_inbox" == inventory_config.JUDGE_INBOX_STORE
+    assert expected_root / "subagents" == inventory_config.SUBAGENT_STORE
+    assert inventory_config.LOG_DIR == inventory_config.AGENT_ROOT / "logs"
 
 
 def test_get_path_exports_selected_path(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
@@ -46,7 +41,7 @@ def test_get_path_exports_selected_path(monkeypatch: pytest.MonkeyPatch, tmp_pat
     env_var = "TEST_AGENT_CONFIG_PATH"
     monkeypatch.delenv(env_var, raising=False)
 
-    default_path = assistant_config._get_path("config.yaml", env_var, root=tmp_path / "default")
+    default_path = inventory_config._get_path("config.yaml", env_var, root=tmp_path / "default")
 
     assert default_path == tmp_path / "default" / "config.yaml"
     assert os.environ[env_var] == str(default_path)
@@ -54,7 +49,7 @@ def test_get_path_exports_selected_path(monkeypatch: pytest.MonkeyPatch, tmp_pat
     override_path = tmp_path / "override" / "assistant.yaml"
     monkeypatch.setenv(env_var, str(override_path))
 
-    selected_path = assistant_config._get_path("ignored.yaml", env_var, root=tmp_path / "ignored")
+    selected_path = inventory_config._get_path("ignored.yaml", env_var, root=tmp_path / "ignored")
 
     assert selected_path == override_path
     assert os.environ[env_var] == str(override_path)
@@ -68,7 +63,7 @@ def test_find_repo_root_uses_nearest_git_directory(tmp_path: Path) -> None:
     nested.mkdir(parents=True)
     (repo_root / ".git").touch()
 
-    assert assistant_config._find_repo_root(nested) == repo_root
+    assert inventory_config._find_repo_root(nested) == repo_root
 
 
 def test_repo_key_is_readable_and_path_specific(tmp_path: Path) -> None:
@@ -76,9 +71,9 @@ def test_repo_key_is_readable_and_path_specific(tmp_path: Path) -> None:
     first = tmp_path / "Inventory Lab"
     second = tmp_path / "other" / "Inventory Lab"
 
-    assert assistant_config._repo_key(first).startswith("Inventory-Lab-")
-    assert assistant_config._repo_key(first) == assistant_config._repo_key(first)
-    assert assistant_config._repo_key(first) != assistant_config._repo_key(second)
+    assert inventory_config._repo_key(first).startswith("Inventory-Lab-")
+    assert inventory_config._repo_key(first) == inventory_config._repo_key(first)
+    assert inventory_config._repo_key(first) != inventory_config._repo_key(second)
 
 
 def test_api_config_uses_local_defaults() -> None:
@@ -162,7 +157,7 @@ def test_subagents_config_defaults_researcher_to_disabled() -> None:
 
 
 def test_subagents_config_accepts_custom_disabled_research_guidance() -> None:
-    """A disabled researcher can provide manager-facing continuation guidance."""
+    """A disabled researcher can provide workflow continuation guidance."""
     config = SubagentsConfig.model_validate(
         {
             "developer": {"type": "codex"},
@@ -254,15 +249,15 @@ def test_opinionated_subagent_config_rejects_default_overrides(
         config_type(**override)
 
 
-def test_assistant_config_parses_codex_subagent_type(tmp_path: Path) -> None:
-    """Assistant configuration recognizes the built-in Codex discriminator."""
+def test_inventory_agent_config_parses_codex_subagent_type(tmp_path: Path) -> None:
+    """Inventory Agent configuration recognizes the built-in Codex discriminator."""
     path = tmp_path / "config.yaml"
     path.write_text(
         """
-model:
-  url: http://localhost:11434/v1
-  name: test-model
-agent: {}
+judge:
+  model:
+    url: http://localhost:11434/v1
+    name: test-model
 subagents:
   researcher:
     type: aiq
@@ -274,21 +269,21 @@ subagents:
         encoding="utf-8",
     )
 
-    config = AssistantConfig.from_yaml_file(path)
+    config = InventoryAgentConfig.from_yaml_file(path)
 
     assert isinstance(config.subagents.developer, CodexSubagentConfig)
     assert config.subagents.developer.model == "gpt-5.4"
 
 
-def test_assistant_config_parses_claude_code_subagent_type(tmp_path: Path) -> None:
-    """Assistant configuration recognizes the built-in Claude Code discriminator."""
+def test_inventory_agent_config_parses_claude_code_subagent_type(tmp_path: Path) -> None:
+    """Inventory Agent configuration recognizes the built-in Claude Code discriminator."""
     path = tmp_path / "config.yaml"
     path.write_text(
         """
-model:
-  url: http://localhost:11434/v1
-  name: test-model
-agent: {}
+judge:
+  model:
+    url: http://localhost:11434/v1
+    name: test-model
 subagents:
   researcher:
     type: aiq
@@ -300,77 +295,32 @@ subagents:
         encoding="utf-8",
     )
 
-    config = AssistantConfig.from_yaml_file(path)
+    config = InventoryAgentConfig.from_yaml_file(path)
 
     assert isinstance(config.subagents.developer, ClaudeCodeSubagentConfig)
     assert config.subagents.developer.model == "claude-opus-4-6"
 
 
-def test_assistant_config_defaults_tool_call_limit() -> None:
-    """AgentConfig defaults manager middleware settings."""
-    config = AgentConfig()
+def test_judge_config_defaults_runtime_limits() -> None:
+    """JudgeConfig defaults its decision limits."""
+    config = JudgeConfig(model=ModelConfig(url="http://localhost:11434/v1", name="judge-model"))
 
     assert config.tool_call_limit == 100
-    assert config.judge_max_concurrent == 4
-    assert config.sandbox == SandboxConfig()
-    assert config.sandbox.read_only_mounts == []
-    assert config.sandbox.read_write_mounts == []
-    assert config.summarization.model is None
-    assert config.summarization.trigger_tokens == 750_000
-    assert config.summarization.keep_messages == 15
+    assert config.max_concurrent == 4
 
 
-def test_agent_config_parses_additional_sandbox_mounts(
-    tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    """AgentConfig accepts additional read-only and read/write sandbox directories."""
-    read_only = tmp_path / "reference"
-    read_write = tmp_path / "artifacts"
-    read_only.mkdir()
-    read_write.mkdir()
-    monkeypatch.setenv("HOME", str(tmp_path))
-
-    config = AgentConfig.model_validate(
-        {
-            "sandbox": {
-                "read_only_mounts": ["~/reference"],
-                "read_write_mounts": [str(read_write)],
-            }
-        }
-    )
-
-    assert config.sandbox.read_only_mounts == [read_only]
-    assert config.sandbox.read_write_mounts == [read_write]
-
-
-@pytest.mark.parametrize("invalid_kind", ["missing", "file"])
-def test_agent_config_rejects_invalid_sandbox_mounts(tmp_path: Path, invalid_kind: str) -> None:
-    """Sandbox mounts must exist and identify directories."""
-    invalid_path = tmp_path / invalid_kind
-    if invalid_kind == "file":
-        invalid_path.write_text("not a directory", encoding="utf-8")
-
-    with pytest.raises(ValidationError, match="read_only_mounts"):
-        SandboxConfig(read_only_mounts=[invalid_path])
-
-
-def test_assistant_config_defaults_and_parses_judge_model(tmp_path: Path) -> None:
-    """Judge model configuration is optional and accepts full model settings."""
-    base = AssistantConfig.from_yaml_file(assistant_config.CONFIG_FILE)
-    assert base.judge_model is None
-
+def test_inventory_agent_config_parses_judge_settings(tmp_path: Path) -> None:
+    """Inventory Agent configuration accepts explicit judge settings."""
     path = tmp_path / "config.yaml"
     path.write_text(
         """
-model:
-  url: http://manager.example/v1
-  name: manager-model
-judge_model:
-  url: http://judge.example/v1
-  name: judge-model
-  temperature: 0.2
-agent: {}
+judge:
+  model:
+    url: http://judge.example/v1
+    name: judge-model
+    temperature: 0.2
+  tool_call_limit: 20
+  max_concurrent: 2
 subagents:
   developer:
     type: acp
@@ -379,45 +329,39 @@ subagents:
         encoding="utf-8",
     )
 
-    parsed = AssistantConfig.from_yaml_file(path)
+    parsed = InventoryAgentConfig.from_yaml_file(path)
 
-    assert parsed.judge_model is not None
-    assert parsed.judge_model.name == "judge-model"
-    assert parsed.judge_model.temperature == 0.2
+    assert parsed.judge.model.name == "judge-model"
+    assert parsed.judge.model.temperature == 0.2
+    assert parsed.judge.tool_call_limit == 20
+    assert parsed.judge.max_concurrent == 2
 
 
-def test_agent_config_rejects_thread_tool_call_limits() -> None:
-    """AgentConfig accepts only a per-run tool-call limit."""
+def test_judge_config_rejects_thread_tool_call_limits() -> None:
+    """JudgeConfig accepts only one per-decision tool-call limit."""
     with pytest.raises(ValidationError, match="tool_call_limit"):
-        AgentConfig.model_validate({"tool_call_limit": {"run": 100, "thread": 100}})
+        JudgeConfig.model_validate(
+            {
+                "model": {"url": "http://localhost:11434/v1", "name": "judge-model"},
+                "tool_call_limit": {"run": 100, "thread": 100},
+            }
+        )
 
 
-def test_summarization_config_accepts_model_override() -> None:
-    """SummarizationConfig can use a dedicated model."""
-    config = SummarizationConfig(
-        model=ModelConfig(url="http://localhost:11434/v1", name="summary-model"),
-        trigger_tokens=20_000,
-        keep_messages=10,
-    )
-
-    assert config.model is not None
-    assert config.model.name == "summary-model"
-    assert config.trigger_tokens == 20_000
-    assert config.keep_messages == 10
-
-
-def test_assistant_config_requires_subagents() -> None:
-    """AssistantConfig requires the subagent section and developer backend."""
+def test_inventory_agent_config_requires_subagents() -> None:
+    """InventoryAgentConfig requires the subagent section and developer backend."""
     with pytest.raises(ValidationError, match="subagents"):
-        AssistantConfig(model=ModelConfig(url="http://localhost:11434/v1", name="test-model"))
+        InventoryAgentConfig(
+            judge=JudgeConfig(model=ModelConfig(url="http://localhost:11434/v1", name="judge-model"))
+        )
 
 
 def test_subagents_config_validates_max_concurrent() -> None:
     """SubagentsConfig requires at least one active subagent slot."""
     with pytest.raises(ValidationError, match="max_concurrent"):
-        AssistantConfig.model_validate(
+        InventoryAgentConfig.model_validate(
             {
-                "model": {"url": "http://localhost:11434/v1", "name": "test-model"},
+                "judge": {"model": {"url": "http://localhost:11434/v1", "name": "judge-model"}},
                 "subagents": {
                     "max_concurrent": 0,
                     "researcher": {"type": "aiq", "url": "localhost:8000"},
@@ -430,9 +374,9 @@ def test_subagents_config_validates_max_concurrent() -> None:
 def test_subagent_config_requires_backend_fields() -> None:
     """Subagent specs require the field needed by their backend type."""
     with pytest.raises(ValidationError, match="url"):
-        AssistantConfig.model_validate(
+        InventoryAgentConfig.model_validate(
             {
-                "model": {"url": "http://localhost:11434/v1", "name": "test-model"},
+                "judge": {"model": {"url": "http://localhost:11434/v1", "name": "judge-model"}},
                 "subagents": {
                     "researcher": {"type": "aiq"},
                     "developer": {"type": "acp", "command": "npx"},
@@ -441,9 +385,9 @@ def test_subagent_config_requires_backend_fields() -> None:
         )
 
     with pytest.raises(ValidationError, match="command"):
-        AssistantConfig.model_validate(
+        InventoryAgentConfig.model_validate(
             {
-                "model": {"url": "http://localhost:11434/v1", "name": "test-model"},
+                "judge": {"model": {"url": "http://localhost:11434/v1", "name": "judge-model"}},
                 "subagents": {
                     "researcher": {"type": "aiq", "url": "localhost:8000"},
                     "developer": {"type": "acp"},
@@ -452,34 +396,34 @@ def test_subagent_config_requires_backend_fields() -> None:
         )
 
 
-def test_assistant_config_requires_existing_yaml(tmp_path: Path) -> None:
-    """AssistantConfig raises when the YAML file does not exist."""
+def test_inventory_agent_config_requires_existing_yaml(tmp_path: Path) -> None:
+    """InventoryAgentConfig raises when the YAML file does not exist."""
     with pytest.raises(FileNotFoundError):
-        AssistantConfig.from_yaml_file(tmp_path / "missing.yaml")
+        InventoryAgentConfig.from_yaml_file(tmp_path / "missing.yaml")
 
 
-def test_assistant_config_reports_malformed_yaml_with_path(tmp_path: Path) -> None:
-    """AssistantConfig identifies malformed YAML and its source file."""
+def test_inventory_agent_config_reports_malformed_yaml_with_path(tmp_path: Path) -> None:
+    """InventoryAgentConfig identifies malformed YAML and its source file."""
     path = tmp_path / "config.yaml"
     path.write_text("model: [\n", encoding="utf-8")
 
-    with pytest.raises(AssistantConfigError, match=f"Invalid YAML in assistant config file {path}"):
-        AssistantConfig.from_yaml_file(path)
+    with pytest.raises(InventoryAgentConfigError, match=f"Invalid YAML in Inventory Agent config file {path}"):
+        InventoryAgentConfig.from_yaml_file(path)
 
 
-def test_assistant_config_reports_schema_errors_with_path(tmp_path: Path) -> None:
-    """AssistantConfig identifies schema failures and their source file."""
+def test_inventory_agent_config_reports_schema_errors_with_path(tmp_path: Path) -> None:
+    """InventoryAgentConfig identifies schema failures and their source file."""
     path = tmp_path / "config.yaml"
     path.write_text("model: {}\n", encoding="utf-8")
 
-    with pytest.raises(AssistantConfigError, match=f"Invalid assistant config file {path}"):
-        AssistantConfig.from_yaml_file(path)
+    with pytest.raises(InventoryAgentConfigError, match=f"Invalid Inventory Agent config file {path}"):
+        InventoryAgentConfig.from_yaml_file(path)
 
 
-def test_assistant_config_reports_read_errors_with_path(tmp_path: Path) -> None:
-    """AssistantConfig identifies files that cannot be read."""
+def test_inventory_agent_config_reports_read_errors_with_path(tmp_path: Path) -> None:
+    """InventoryAgentConfig identifies files that cannot be read."""
     path = tmp_path / "config.yaml"
     path.mkdir()
 
-    with pytest.raises(AssistantConfigError, match=f"Unable to read assistant config file {path}"):
-        AssistantConfig.from_yaml_file(path)
+    with pytest.raises(InventoryAgentConfigError, match=f"Unable to read Inventory Agent config file {path}"):
+        InventoryAgentConfig.from_yaml_file(path)

@@ -1,19 +1,15 @@
 # inventory-agent
 
-ACP-backed Inventory Agent for inventory-lab.
+Arena service for inventory-lab experiments.
 
-Inventory Agent runs as two cooperating applications:
+Inventory Agent owns experiment and subagent services, judge automation, the
+Dashboard, API, and workflow MCP tools. An external manager connects through
+the repository-installed Arena MCP configuration.
 
-- **Arena** owns experiment and subagent services, judge automation, the
-  Dashboard, API, and workflow MCP tools.
-- **Assistant** owns the conversational manager agent and its TUI, ACP, and
-  one-shot frontends.
-
-Start both from an initialized project:
+Start Arena from an initialized project:
 
 ```bash
 inventory-agent arena start
-inventory-agent
 ```
 
 Arena serves the Dashboard and API at `http://127.0.0.1:8080` by default and
@@ -25,7 +21,6 @@ Configure and inspect an installed Inventory Agent with:
 
 ```bash
 inventory-agent edit config
-inventory-agent edit memory
 inventory-agent edit secrets
 inventory-agent doctor
 inventory-agent status

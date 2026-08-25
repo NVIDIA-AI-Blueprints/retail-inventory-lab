@@ -32,7 +32,7 @@ strict = true
 warn_return_any = true
 warn_unused_configs = true
 disallow_untyped_defs = true
-files = ["src/*.py", "src/agent/*.py", "src/agent/backends/*.py", "src/cli/*.py", "src/frontends/*.py", "src/services/*.py", "src/services/api/*.py", "src/services/experiments/*.py", "src/services/inbox/*.py", "src/services/subagents/*.py", "src/services/subagents/backends/*.py"]
+files = ["src/*.py", "src/agent/*.py", "src/cli/*.py", "src/services/*.py", "src/services/api/*.py", "src/services/experiments/*.py", "src/services/inbox/*.py", "src/services/subagents/*.py", "src/services/subagents/backends/*.py"]
 mypy_path = "."
 
 [tool.pyright]

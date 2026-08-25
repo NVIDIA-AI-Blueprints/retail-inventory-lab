@@ -1,4 +1,4 @@
-"""FastAPI service exposing assistant state and application events."""
+"""FastAPI service exposing Arena state and application events."""
 
 from __future__ import annotations
 
@@ -16,7 +16,7 @@ from fastapi.staticfiles import StaticFiles
 
 from ...config import APIConfig
 from ...helpers import file_read_no_fail
-from ..eventbus import AssistantEvent, AssistantService, EventBus
+from ..eventbus import ApplicationService, AssistantEvent, EventBus
 from ..experiments import ExperimentNotFoundError, ExperimentService, ExperimentStatusDetail
 from ..experiments.service import EXPERIMENT_ID_METADATA_KEY
 from ..inbox import JudgeInboxService
@@ -46,7 +46,7 @@ class _EmbeddedUvicornServer(uvicorn.Server):
         yield
 
 
-class APIService(AssistantService):
+class APIService(ApplicationService):
     """Serve the dashboard, experiment queries, and event stream."""
 
     service_name = "api"

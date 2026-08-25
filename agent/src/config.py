@@ -12,35 +12,25 @@ import yaml
 from pydantic import (
     BaseModel,
     ConfigDict,
-    DirectoryPath,
     Field,
     SecretStr,
     ValidationError,
-    field_validator,
     model_validator,
 )
 
-AGENTS_MD_DEFAULT = "AGENTS.md"
-AGENTS_MD_ENV_VAR = "AGENT_AGENTS_MD"
 AGENT_ROOT_DEFAULT = "~/.inventory-agent"
 AGENT_ROOT_ENV_VAR = "AGENT_ROOT"
 ARENA_PID_DEFAULT = "arena.pid"
-CHECKPOINTS_DB_DEFAULT = "checkpoints.db"
-JUDGE_CHECKPOINTS_DB_DEFAULT = "judge_checkpoints.db"
-CHAT_HISTORY_DEFAULT = "chat_history"
 CONFIG_FILE_DEFAULT = "config.yaml"
 CONFIG_FILE_ENV_VAR = "AGENT_CONFIG"
 ENV_FILE_DEFAULT = ".env"
 ENV_FILE_ENV_VAR = "AGENT_ENV_FILE"
 EXPERIMENT_STORE_DEFAULT = "experiments"
 EXPERIMENT_STORE_ENV_VAR = "AGENT_EXPERIMENT_STORE"
-IGNORE_SIGINT_ENV_VAR = "AGENT_IGNORE_SIGINT"
 LOG_DIR_DEFAULT = "logs"
 LOG_DIR_ENV_VAR = "AGENT_LOGS"
 JUDGE_INBOX_STORE_DEFAULT = "judge_inbox"
 JUDGE_INBOX_STORE_ENV_VAR = "AGENT_JUDGE_INBOX_STORE"
-SKILLS_DEFAULT = "skills"
-SKILLS_ENV_VAR = "AGENT_SKILLS"
 SUBAGENT_STORE_DEFAULT = "subagents"
 SUBAGENT_STORE_ENV_VAR = "AGENT_SUBAGENT_STORE"
 
@@ -53,8 +43,8 @@ RESEARCHER_SUBAGENT_DESCRIPTION = (
 )
 
 
-class AssistantConfigError(ValueError):
-    """Raised when an assistant configuration file cannot be loaded or validated."""
+class InventoryAgentConfigError(ValueError):
+    """Raised when Inventory Agent configuration cannot be loaded or validated."""
 
 
 class ModelConfig(BaseModel):
@@ -118,7 +108,7 @@ class SubagentConfigBase(BaseModel):
 
     response_cache: Path | None = Field(
         default=None,
-        description="Directory where completed responses are cached; relative paths use the assistant workspace.",
+        description="Directory where completed responses are cached; relative paths use the project workspace.",
     )
 
 
@@ -153,7 +143,7 @@ class DisabledSubagentConfig(BaseModel):
     message: str = Field(
         default="Research is disabled; continue without this step.",
         min_length=1,
-        description="Manager-facing guidance returned when research is requested.",
+        description="Workflow guidance returned when research is requested.",
     )
 
 
@@ -324,7 +314,7 @@ ResearcherSubagentConfig: TypeAlias = Annotated[
 
 
 class SubagentsConfig(BaseModel):
-    """Configuration for managed assistant subagents."""
+    """Configuration for Arena-managed subagents."""
 
     model_config = ConfigDict(extra="forbid")
 
@@ -336,12 +326,12 @@ class SubagentsConfig(BaseModel):
     developer_description: str = Field(
         default=DEVELOPER_SUBAGENT_DESCRIPTION,
         min_length=1,
-        description="Description shown to the manager agent for the developer subagent.",
+        description="Description exposed for the developer subagent.",
     )
     researcher_description: str = Field(
         default=RESEARCHER_SUBAGENT_DESCRIPTION,
         min_length=1,
-        description="Description shown to the manager agent for the researcher subagent.",
+        description="Description exposed for the researcher subagent.",
     )
 
     developer: SubagentConfig = Field(
@@ -367,74 +357,30 @@ class SubagentsConfig(BaseModel):
         return descriptions
 
     def disabled_subagents(self) -> dict[str, str]:
-        """Return intentionally disabled role names and manager guidance."""
+        """Return intentionally disabled role names and workflow guidance."""
         if isinstance(self.researcher, DisabledSubagentConfig):
             return {"researcher": self.researcher.message}
         return {}
 
 
-class SummarizationConfig(BaseModel):
-    """Conversation summarization settings for the manager agent loop."""
+class JudgeConfig(BaseModel):
+    """Configuration for the internal experiment judge."""
 
     model_config = ConfigDict(extra="forbid")
 
-    model: ModelConfig | None = Field(
-        default=None,
-        description="Optional model settings for summarization. Defaults to the main assistant model.",
+    model: ModelConfig = Field(
+        description="OpenAI-compatible model used for judge decisions.",
     )
-    trigger_tokens: int = Field(
-        default=750_000,
-        ge=1,
-        description="Approximate token count that triggers conversation summarization.",
-    )
-    keep_messages: int = Field(
-        default=15,
-        ge=1,
-        description="Number of recent messages to keep after summarization.",
-    )
-
-
-class SandboxConfig(BaseModel):
-    """Additional host paths mounted into the manager sandbox."""
-
-    model_config = ConfigDict(extra="forbid")
-
-    read_only_mounts: list[DirectoryPath] = Field(
-        default_factory=list,
-        description="Additional host directories available read-only inside the manager sandbox.",
-    )
-    read_write_mounts: list[DirectoryPath] = Field(
-        default_factory=list,
-        description="Additional host directories available read/write inside the manager sandbox.",
-    )
-
-    @field_validator("read_only_mounts", "read_write_mounts", mode="before")
-    @classmethod
-    def _expand_mount_paths(cls, mounts: object) -> object:
-        """Expand user-home prefixes before validating mount directories."""
-        if not isinstance(mounts, (list, tuple)):
-            return mounts
-        return [Path(mount).expanduser() if isinstance(mount, (str, Path)) else mount for mount in mounts]
-
-
-class AgentConfig(BaseModel):
-    """Configuration for the manager agent loop."""
-
-    model_config = ConfigDict(extra="forbid")
-
     tool_call_limit: int = Field(
         default=100,
         ge=1,
-        description="Maximum tool calls allowed for one manager agent run.",
+        description="Maximum tool calls allowed for one judge decision.",
     )
-    judge_max_concurrent: int = Field(
+    max_concurrent: int = Field(
         default=4,
         ge=1,
         description="Maximum number of judge decisions that may run concurrently across experiments.",
     )
-
-    sandbox: SandboxConfig = Field(default_factory=SandboxConfig)
-    summarization: SummarizationConfig = Field(default_factory=SummarizationConfig)
 
 
 class APIConfig(BaseModel):
@@ -472,46 +418,41 @@ class LoggingConfig(BaseModel):
     )
 
 
-class AssistantConfig(BaseModel):
-    """Top-level assistant configuration."""
+class InventoryAgentConfig(BaseModel):
+    """Top-level Inventory Agent configuration."""
 
     model_config = ConfigDict(extra="forbid")
 
-    model: ModelConfig
-    judge_model: ModelConfig | None = Field(
-        default=None,
-        description="Optional judge model settings. Defaults to the main assistant model.",
-    )
-    agent: AgentConfig
+    judge: JudgeConfig
     api: APIConfig = Field(default_factory=APIConfig)
     logging: LoggingConfig = Field(default_factory=LoggingConfig)
     subagents: SubagentsConfig
 
     @classmethod
-    def from_yaml_file(cls, path: Path) -> AssistantConfig:
-        """Load values from a yaml file."""
+    def from_yaml_file(cls, path: Path) -> InventoryAgentConfig:
+        """Load values from a YAML file."""
         path = path.expanduser()
         if not path.exists():
-            raise FileNotFoundError(f"Assistant config file does not exist: {path}")
+            raise FileNotFoundError(f"Inventory Agent config file does not exist: {path}")
 
         try:
             with path.open(encoding="utf-8") as file:
                 data: Any = yaml.safe_load(file)
         except OSError as exc:
-            raise AssistantConfigError(f"Unable to read assistant config file {path}: {exc}") from exc
+            raise InventoryAgentConfigError(f"Unable to read Inventory Agent config file {path}: {exc}") from exc
         except yaml.YAMLError as exc:
-            raise AssistantConfigError(f"Invalid YAML in assistant config file {path}: {exc}") from exc
+            raise InventoryAgentConfigError(f"Invalid YAML in Inventory Agent config file {path}: {exc}") from exc
         if data is None:
             data = {}
         if not isinstance(data, dict):
-            raise AssistantConfigError(f"Assistant config must be a YAML mapping: {path}")
+            raise InventoryAgentConfigError(f"Inventory Agent config must be a YAML mapping: {path}")
         try:
             return cls.model_validate(data)
         except ValidationError as exc:
-            raise AssistantConfigError(f"Invalid assistant config file {path}:\n{exc}") from exc
+            raise InventoryAgentConfigError(f"Invalid Inventory Agent config file {path}:\n{exc}") from exc
 
 
-# Determine the global assistant root and repository-specific state root
+# Determine the global application root and repository-specific state root
 AGENT_ROOT = Path(os.environ.get(AGENT_ROOT_ENV_VAR, AGENT_ROOT_DEFAULT)).expanduser()
 AGENT_ROOT.mkdir(mode=0o700, parents=True, exist_ok=True)
 
@@ -563,13 +504,8 @@ def _get_path(
     return path
 
 
-AGENTS_MD = _get_path(AGENTS_MD_DEFAULT, AGENTS_MD_ENV_VAR, kind="file")
 ENV_FILE = _get_path(ENV_FILE_DEFAULT, ENV_FILE_ENV_VAR, kind="file")
 CONFIG_FILE = _get_path(CONFIG_FILE_DEFAULT, CONFIG_FILE_ENV_VAR, kind="file")
-CHECKPOINTS_DB = PROJECT_STATE_ROOT / CHECKPOINTS_DB_DEFAULT
-JUDGE_CHECKPOINTS_DB = PROJECT_STATE_ROOT / JUDGE_CHECKPOINTS_DB_DEFAULT
-CHAT_HISTORY = PROJECT_STATE_ROOT / CHAT_HISTORY_DEFAULT
-SKILLS = _get_path(SKILLS_DEFAULT, SKILLS_ENV_VAR, kind="dir")
 SUBAGENT_STORE = _get_path(SUBAGENT_STORE_DEFAULT, SUBAGENT_STORE_ENV_VAR, kind="dir", root=PROJECT_STATE_ROOT)
 EXPERIMENT_STORE = _get_path(EXPERIMENT_STORE_DEFAULT, EXPERIMENT_STORE_ENV_VAR, kind="dir", root=PROJECT_STATE_ROOT)
 JUDGE_INBOX_STORE = _get_path(
@@ -580,16 +516,16 @@ JUDGE_INBOX_STORE = _get_path(
 )
 LOG_DIR = _get_path(LOG_DIR_DEFAULT, LOG_DIR_ENV_VAR, kind="dir")
 
-_CONFIG: AssistantConfig | None = None
+_CONFIG: InventoryAgentConfig | None = None
 
 
-def load_config(path: Path | None = None) -> AssistantConfig:
+def load_config(path: Path | None = None) -> InventoryAgentConfig:
     """Load and cache the runtime configuration on demand."""
     global _CONFIG
-    _CONFIG = AssistantConfig.from_yaml_file(CONFIG_FILE if path is None else path)
+    _CONFIG = InventoryAgentConfig.from_yaml_file(CONFIG_FILE if path is None else path)
     return _CONFIG
 
 
-def get_config() -> AssistantConfig:
+def get_config() -> InventoryAgentConfig:
     """Return the cached runtime configuration, loading it when necessary."""
     return _CONFIG if _CONFIG is not None else load_config()

@@ -6,10 +6,7 @@ import inspect
 import json
 from pathlib import Path
 
-import pytest
-
 from inventory_agent.agent import judge
-from inventory_agent.config import ModelConfig
 from inventory_agent.services.experiments.middleware import ExperimentReadToolsMiddleware
 from inventory_agent.services.subagents.middleware import SubagentReadToolsMiddleware
 
@@ -18,17 +15,14 @@ def test_build_judge_graph_accepts_owning_read_services() -> None:
     """The judge graph reads experiment and subagent services directly."""
     judge_parameters = list(inspect.signature(judge.build_judge_graph).parameters)
 
-    assert judge_parameters == ["checkpointer", "cwd", "experiment_service", "subagent_service"]
+    assert judge_parameters == ["cwd", "experiment_service", "subagent_service"]
 
 
-@pytest.mark.parametrize("override", [False, True])
-def test_build_judge_graph_uses_optional_judge_model(monkeypatch, override: bool) -> None:
-    """The judge inherits the main model unless its own model is configured."""
+def test_build_judge_graph_uses_configured_judge_model(monkeypatch) -> None:
+    """The judge uses its explicit model configuration."""
     runtime_config = judge.config.get_config()
-    judge_model = ModelConfig(url="http://judge.example/v1", name="judge-model") if override else None
-    runtime_config = runtime_config.model_copy(update={"judge_model": judge_model})
     captured: dict[str, object] = {}
-    built_models: list[ModelConfig] = []
+    built_models: list[object] = []
     registered_profiles: list[tuple[str, object]] = []
     graph = object()
 
@@ -41,7 +35,7 @@ def test_build_judge_graph_uses_optional_judge_model(monkeypatch, override: bool
         lambda key, profile: registered_profiles.append((key, profile)),
     )
 
-    result = judge.build_judge_graph(object())  # type: ignore[arg-type]
+    result = judge.build_judge_graph()
 
     assert result is graph
     assert registered_profiles[0][0] == "openai"
@@ -49,11 +43,11 @@ def test_build_judge_graph_uses_optional_judge_model(monkeypatch, override: bool
     assert isinstance(profile, judge.HarnessProfile)
     assert profile.excluded_middleware == frozenset({"TodoListMiddleware"})
     assert profile.general_purpose_subagent == judge.GeneralPurposeSubagentProfile(enabled=False)
-    assert built_models == [judge_model or runtime_config.model]
+    assert built_models == [runtime_config.judge.model]
     response_format = captured["response_format"]
     assert isinstance(response_format, judge.ProviderStrategy)
     assert response_format.schema is judge.JudgeResponse
-    assert captured["checkpointer"] is not None
+    assert "checkpointer" not in captured
     assert captured["name"] == "inventory_judge"
     assert captured["subagents"] == []
     assert str(captured["system_prompt"]).startswith("# Inventory Agent Experiment Judge")
@@ -131,7 +125,6 @@ def test_build_judge_graph_exposes_only_read_tools(monkeypatch) -> None:
     monkeypatch.setattr(judge, "create_deep_agent", lambda **kwargs: captured.update(kwargs) or object())
 
     judge.build_judge_graph(
-        object(),  # type: ignore[arg-type]
         experiment_service=object(),  # type: ignore[arg-type]
         subagent_service=object(),  # type: ignore[arg-type]
     )
@@ -161,7 +154,7 @@ def test_build_judge_graph_mounts_full_project_paths(monkeypatch, tmp_path: Path
     monkeypatch.setattr(judge, "build_chat_model", lambda model: object())
     monkeypatch.setattr(judge, "create_deep_agent", lambda **kwargs: captured.update(kwargs) or object())
 
-    judge.build_judge_graph(object())  # type: ignore[arg-type]
+    judge.build_judge_graph()
 
     backend = captured["backend"]
     assert backend.read(str(project_file)).file_data["content"] == "project\n"  # type: ignore[index]

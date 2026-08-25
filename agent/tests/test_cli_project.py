@@ -103,9 +103,6 @@ def test_project_init_creates_and_commits_project(tmp_path: Path) -> None:
         Path(".agents/skills/sequential-decision-analytics/scripts/compile_decision_graph.py"),
         Path(".agents/skills/sequential-decision-analytics/scripts/render_decision_graph_html.py"),
         Path(".codex/config.toml"),
-        Path(".vscode"),
-        Path(".vscode/extensions.json"),
-        Path(".vscode/settings.json"),
         Path("configs"),
         Path("configs/.gitkeep"),
         Path("plans"),
@@ -122,17 +119,7 @@ def test_project_init_creates_and_commits_project(tmp_path: Path) -> None:
         Path("uv.lock"),
         Path(".venv"),
     }
-    assert json.loads((project / ".vscode" / "extensions.json").read_text()) == {
-        "recommendations": ["formulahendry.acp-client"]
-    }
-    assert json.loads((project / ".vscode" / "settings.json").read_text()) == {
-        "acp.agents": {
-            "Inventory Lab": {
-                "command": "inventory-agent",
-                "args": ["acp"],
-            }
-        }
-    }
+    assert not (project / ".vscode").exists()
     assert (project / ".codex" / "config.toml").read_text(encoding="utf-8") == (
         '[mcp_servers.arena]\nurl = "http://127.0.0.1:8080/mcp"\n'
     )
@@ -193,7 +180,7 @@ def test_project_init_defaults_to_current_empty_directory() -> None:
 
         assert result.exit_code == 0, result.output
         assert (root / ".git").is_dir()
-        assert (root / ".vscode" / "settings.json").is_file()
+        assert (root / ".codex" / "config.toml").is_file()
 
 
 def test_project_init_preserves_populated_directory(tmp_path: Path, fake_uv: Path) -> None:
@@ -312,11 +299,11 @@ def test_project_init_adds_files_without_modifying_existing_git_repository(tmp_p
     result = CliRunner().invoke(main, ["project", "init", "codex", str(project)])
 
     assert result.exit_code == 0, result.output
-    assert (project / ".vscode" / "settings.json").is_file()
+    assert (project / ".codex" / "config.toml").is_file()
     assert (project / "pyproject.toml").is_file()
     assert (project / "uv.lock").is_file()
     status = _git(project, "status", "--porcelain")
-    assert "?? .vscode/" in status
+    assert "?? .codex/" in status
     assert "?? pyproject.toml" in status
     assert all(line.startswith("??") for line in status.splitlines())
 
@@ -375,8 +362,8 @@ def test_project_init_merges_existing_codex_configuration(tmp_path: Path) -> Non
     assert content.count("[mcp_servers.arena]") == 1
 
 
-def test_project_init_merges_existing_vscode_configuration(tmp_path: Path) -> None:
-    """VS Code initialization preserves existing settings, recommendations, and servers."""
+def test_project_init_merges_existing_vscode_mcp_configuration(tmp_path: Path) -> None:
+    """VS Code initialization preserves existing files and MCP servers."""
     project = tmp_path / "vscode-project"
     project.mkdir()
     subprocess.run(["git", "init", "--quiet"], cwd=project, check=True)
@@ -401,12 +388,9 @@ def test_project_init_merges_existing_vscode_configuration(tmp_path: Path) -> No
     extensions = json.loads((vscode / "extensions.json").read_text(encoding="utf-8"))
     settings = json.loads((vscode / "settings.json").read_text(encoding="utf-8"))
     mcp = json.loads((vscode / "mcp.json").read_text(encoding="utf-8"))
-    assert extensions["recommendations"] == ["existing.extension", "formulahendry.acp-client"]
+    assert extensions["recommendations"] == ["existing.extension"]
     assert settings["editor.fontSize"] == 14
-    assert settings["acp.agents"]["Inventory Lab"] == {
-        "command": "inventory-agent",
-        "args": ["acp"],
-    }
+    assert "acp.agents" not in settings
     assert mcp["servers"]["other"]["url"] == "http://example.test/mcp"
     assert mcp["servers"]["arena"] == {
         "type": "http",
@@ -557,21 +541,18 @@ def test_project_clear_removes_only_current_project_state(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """Project clear deletes scoped agent state without touching repository or global files."""
+    """Project clear deletes scoped Arena state without touching repository or shared files."""
     repository = tmp_path / "repository"
     repository.mkdir()
     repository_marker = repository / "keep.txt"
     repository_marker.write_text("keep", encoding="utf-8")
     agent_root = tmp_path / "agent-root"
-    global_marker = agent_root / "AGENTS.md"
-    global_marker.parent.mkdir()
-    global_marker.write_text("global memory", encoding="utf-8")
+    shared_marker = agent_root / "keep.txt"
+    shared_marker.parent.mkdir()
+    shared_marker.write_text("shared state", encoding="utf-8")
     project_state = agent_root / "projects" / "repository-key"
     project_state.mkdir(parents=True)
     for relative_path in (
-        Path("checkpoints.db"),
-        Path("judge_checkpoints.db"),
-        Path("chat_history"),
         Path("experiments/cache.db"),
         Path("subagents/cache.db"),
         Path("judge_inbox/cache.db"),
@@ -588,7 +569,7 @@ def test_project_clear_removes_only_current_project_state(
     assert result.exit_code == 0, result.output
     assert not project_state.exists()
     assert repository_marker.read_text(encoding="utf-8") == "keep"
-    assert global_marker.read_text(encoding="utf-8") == "global memory"
+    assert shared_marker.read_text(encoding="utf-8") == "shared state"
     assert f"Cleared Inventory Agent project state for {repository}" in result.output
     assert f"Removed {project_state}" in result.output
 
@@ -601,7 +582,8 @@ def test_project_clear_requires_confirmation(
     agent_root = tmp_path / "agent-root"
     project_state = agent_root / "projects" / "repository-key"
     project_state.mkdir(parents=True)
-    marker = project_state / "checkpoints.db"
+    marker = project_state / "experiments" / "cache.db"
+    marker.parent.mkdir()
     marker.write_text("state", encoding="utf-8")
     monkeypatch.setattr(project_cli.config, "AGENT_ROOT", agent_root)
     monkeypatch.setattr(project_cli.config, "PROJECT_STATE_ROOT", project_state)

@@ -10,7 +10,7 @@ import pytest
 
 from eventbus_test_utils import wait_for_callbacks
 from inventory_agent.helpers import nested_get
-from inventory_agent.services.eventbus import AssistantEvent, AssistantService, EventBus, EventDomains
+from inventory_agent.services.eventbus import ApplicationService, AssistantEvent, EventBus, EventDomains
 
 
 class _ExperimentNew(AssistantEvent):
@@ -33,7 +33,7 @@ class _CoreShutdown(AssistantEvent):
     topic = "core.shutdown"
 
 
-class _TestService(AssistantService):
+class _TestService(ApplicationService):
     """Minimal service used to validate shared lifecycle behavior."""
 
     service_name = "test"
@@ -45,7 +45,7 @@ class _TestService(AssistantService):
 
 
 def test_service_close_publishes_standard_stop_event() -> None:
-    """AssistantService publishes its standard stop event after closing."""
+    """ApplicationService publishes its standard stop event after closing."""
 
     async def run() -> None:
         event_bus = EventBus()
