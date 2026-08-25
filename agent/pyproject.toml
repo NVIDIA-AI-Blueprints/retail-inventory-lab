@@ -25,6 +25,7 @@ dependencies = [
     "pydantic>=2",
     "pyyaml>=6",
     "rich>=13",
+    "typing-extensions>=4.4",
     "uvicorn==0.46.0",
     "concurrent-log-handler==0.9.29",
     "fastmcp==3.4.4",
@@ -41,7 +42,7 @@ dev = [
 ]
 
 [project.scripts]
-inventory-agent = "inventory_agent.cli:entrypoint"
+inventory-agent = "inventory_agent.cli:main"
 
 [tool.uv.sources]
 inventory-lab = { workspace = true }
@@ -83,3 +84,6 @@ warn_unused_configs = true
 disallow_untyped_defs = true
 files = ["src/*.py", "src/agent/*.py", "src/agent/backends/*.py", "src/cli/*.py", "src/frontends/*.py", "src/services/*.py", "src/services/api/*.py", "src/services/experiments/*.py", "src/services/inbox/*.py", "src/services/subagents/*.py", "src/services/subagents/backends/*.py"]
 mypy_path = "."
+
+[tool.pyright]
+reportImplicitStringConcatenation = "none"

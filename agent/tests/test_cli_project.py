@@ -508,7 +508,7 @@ def test_project_status_prints_static_ascii_kanban(
             status=ExperimentStatus.DEVELOP,
         )
     )
-    monkeypatch.setattr(project_cli.ExperimentService, "from_config", lambda: service)
+    monkeypatch.setattr(ExperimentService, "from_config", lambda: service)
 
     result = CliRunner().invoke(main, ["project", "status"])
 
@@ -540,7 +540,7 @@ def test_project_status_json_preserves_columns_and_orders_recent_first(
         ),
     ):
         registry.save(experiment)
-    monkeypatch.setattr(project_cli.ExperimentService, "from_config", lambda: service)
+    monkeypatch.setattr(ExperimentService, "from_config", lambda: service)
 
     result = CliRunner().invoke(main, ["project", "status", "--json"])
 

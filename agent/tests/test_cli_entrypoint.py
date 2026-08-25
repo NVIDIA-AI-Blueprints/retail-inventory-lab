@@ -2,29 +2,14 @@
 
 from __future__ import annotations
 
-import sys
+from click.testing import CliRunner
 
-import pytest
-
-from inventory_agent.cli import entrypoint, main
+from inventory_agent.cli import main
 
 
-def test_legacy_main_entrypoint_remains_available() -> None:
-    """Previously generated console-script wrappers can still import main."""
-    assert main is entrypoint
+def test_click_rejects_missing_project_agent_type() -> None:
+    """Click rejects incomplete project initialization before its callback."""
+    result = CliRunner().invoke(main, ["project", "init"])
 
-
-def test_entrypoint_rejects_missing_project_agent_type_before_runtime_import(
-    monkeypatch: pytest.MonkeyPatch,
-    capsys: pytest.CaptureFixture[str],
-) -> None:
-    """An incomplete project-init command exits without importing the runtime."""
-    monkeypatch.setattr(sys, "argv", ["inventory-agent", "project", "init"])
-    monkeypatch.delitem(sys.modules, "inventory_agent.cli.runtime", raising=False)
-
-    with pytest.raises(SystemExit) as error:
-        entrypoint()
-
-    assert error.value.code == 2
-    assert "Missing argument 'AGENT_TYPE'" in capsys.readouterr().err
-    assert "inventory_agent.cli.runtime" not in sys.modules
+    assert result.exit_code == 2
+    assert "Missing argument 'AGENT_TYPE'" in result.output

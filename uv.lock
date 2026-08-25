@@ -1591,6 +1591,7 @@ dependencies = [
     { name = "python-dotenv" },
     { name = "pyyaml" },
     { name = "rich" },
+    { name = "typing-extensions" },
     { name = "uvicorn" },
 ]
 
@@ -1627,6 +1628,7 @@ requires-dist = [
     { name = "rich", specifier = ">=13" },
     { name = "ruff", marker = "extra == 'dev'", specifier = ">=0.4" },
     { name = "types-pyyaml", marker = "extra == 'dev'", specifier = ">=6" },
+    { name = "typing-extensions", specifier = ">=4.4" },
     { name = "uvicorn", specifier = "==0.46.0" },
 ]
 provides-extras = ["dev"]

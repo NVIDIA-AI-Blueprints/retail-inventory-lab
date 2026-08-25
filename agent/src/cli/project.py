@@ -10,6 +10,7 @@ import tomllib
 from importlib.resources import files
 from importlib.resources.abc import Traversable
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 import click
 from rich import box
@@ -17,8 +18,9 @@ from rich.console import Console, Group
 from rich.table import Table
 
 from .. import config
-from ..services.experiments.models import Experiment, ExperimentStatusDetail
-from ..services.experiments.service import ExperimentService
+
+if TYPE_CHECKING:
+    from ..services.experiments.models import Experiment, ExperimentStatusDetail
 
 _INITIAL_COMMIT_MESSAGE = "Initialize Inventory Agent project"
 _INVENTORY_LAB_REQUIREMENT = (
@@ -151,6 +153,8 @@ def project_init(agent_type: str, path: Path) -> None:
 def project_status(json_output: bool) -> None:
     """Print a snapshot of the project experiment board."""
     # Read persisted state directly without starting application services.
+    from ..services.experiments.service import ExperimentService
+
     service = ExperimentService.from_config()
     statuses = service.list_statuses()
     experiments = service.list_all()

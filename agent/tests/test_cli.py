@@ -19,6 +19,7 @@ from inventory_agent.cli import runtime as cli
 from inventory_agent.cli.doctor import DoctorReport, OperatorCheck
 from inventory_agent.cli.status import EndpointStatus, StatusReport
 from inventory_agent.core import ArenaApplication, AssistantApplication
+from inventory_agent.frontends import tui
 
 
 class _FakeApplication:
@@ -142,7 +143,7 @@ def test_default_command_starts_chat_without_application(monkeypatch: pytest.Mon
     async def fake_run_chat(thread_id: str | None = None) -> None:
         calls.append(thread_id)
 
-    monkeypatch.setattr(cli, "run_chat", fake_run_chat)
+    monkeypatch.setattr(tui, "run_chat", fake_run_chat)
     result = CliRunner().invoke(cli.main, [])
 
     assert result.exit_code == 0, result.output
@@ -161,7 +162,7 @@ def test_main_configures_logging(monkeypatch: pytest.MonkeyPatch) -> None:
         "configure_logging",
         lambda logging_config, *, role: calls.append((logging_config, role)),
     )
-    monkeypatch.setattr(cli, "run_chat", fake_run_chat)
+    monkeypatch.setattr(tui, "run_chat", fake_run_chat)
     result = CliRunner().invoke(cli.main, [])
 
     assert result.exit_code == 0, result.output
@@ -177,7 +178,7 @@ def test_main_can_ignore_sigint_for_tui_child(monkeypatch: pytest.MonkeyPatch) -
         return None
 
     monkeypatch.setenv(config.IGNORE_SIGINT_ENV_VAR, "1")
-    monkeypatch.setattr(cli, "run_chat", fake_run_chat)
+    monkeypatch.setattr(tui, "run_chat", fake_run_chat)
     monkeypatch.setattr(context.signal, "signal", lambda number, handler: ignored_signals.append((number, handler)))
     result = CliRunner().invoke(cli.main, [])
 
