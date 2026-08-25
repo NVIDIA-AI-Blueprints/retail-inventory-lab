@@ -10,9 +10,9 @@ extraction from the synchronized rollout hot path.
 
 ## Execution State
 
-**Current Phase:** Phase 0 - Align the dynamic policy contract
+**Current Phase:** Phase 1 - Correct stockout event reporting
 **Status:** pending
-**Next Phase:** Phase 1 - Correct stockout event reporting
+**Next Phase:** Phase 2 - Reject unsupported finite supplier inventory
 **Final Review:** pending
 **Approval Gate:** Explicit invocation of $implement-plan with this plan path
 
@@ -101,7 +101,7 @@ git diff --check
 existing dynamic `(s, S)` heuristic without a policy-visible lead-time-variance
 contribution, with no policy implementation change.
 
-**Status:** pending
+**Status:** complete
 
 **Depends on:** none
 

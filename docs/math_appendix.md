@@ -572,16 +572,28 @@ $$
 $$
 \mu_{\mathrm{LD}}=\mu_d\mu_l,
 \qquad
-\sigma^2_{\mathrm{LD}}=
-\mu_l\sigma_d^2+\mu_d^2\sigma_l^2,
+\operatorname{variance}_{\mathrm{LD,proxy}}=
+\mu_l\sigma_d^2,
+\qquad
+\sigma_{\mathrm{LD,proxy}}=\sigma_d\sqrt{\mu_l},
 $$
 
 $$
 s=\left\lceil
-\mu_{\mathrm{LD}}+\Phi^{-1}(\alpha)\sqrt{\sigma^2_{\mathrm{LD}}}
+\mu_{\mathrm{LD}}+\Phi^{-1}(\alpha)\sigma_{\mathrm{LD,proxy}}
 \right\rceil,
 \qquad S=s+Q.
 $$
+
+The lead-time-demand variance above is deliberately a
+constant-mean-lead-time heuristic proxy, not the general variance of demand
+accumulated over a stochastic lead time. In particular, it omits a term
+proportional to $\sigma_l^2$. Lead-time forecast standard deviation $\sigma_l$
+remains observable in $X_t$ but is intentionally unused by this heuristic;
+changing only $\sigma_l$ does not change $q_0$, $\alpha$, $Q$, $s$, $S$, or the
+resulting action. This policy approximation is separate from the simulator's
+actual stochastic lead-time sampler, which continues to use the scenario's
+configured actual lead-time standard deviation when realizing pipeline delays.
 
 Inventory position is on-hand plus every inbound pipeline bucket. The policy
 requests $\max(S-\mathrm{IP},0)$ when $\mathrm{IP}\leq s$, and zero otherwise.

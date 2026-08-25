@@ -186,6 +186,28 @@ def test_documented_formula_matches_hand_computation(components) -> None:
     torch.testing.assert_close(order_up_to[:, line], expected_s + expected_q)
 
 
+def test_lead_time_sigma_does_not_change_reorder_levels_or_actions(components) -> None:
+    graph, _, _ = components
+    policy = DynamicSSPolicy(graph)
+    state = SimState.zeros(2, graph, L_max=2, device="cpu")
+    inputs = _controlled_inputs(graph, batch_size=2)
+    lead_time_sigma = inputs.lead_time_forecast.sigma.clone()
+    lead_time_sigma[0] = 0.0
+    lead_time_sigma[1] = 9.0
+    state.policy_inputs = PolicyInputs(
+        inputs.demand_forecast,
+        ForecastMoments(inputs.lead_time_forecast.mu, lead_time_sigma),
+        inputs.costs,
+    )
+
+    reorder_levels = policy.compute_reorder_levels(state)
+    actions = policy(state)
+
+    for level in reorder_levels:
+        torch.testing.assert_close(level[0], level[1], rtol=0.0, atol=0.0)
+    torch.testing.assert_close(actions[0], actions[1], rtol=0.0, atol=0.0)
+
+
 def test_warmed_configured_resolution_and_policy_avoid_scalar_extraction(
     components,
 ) -> None:
