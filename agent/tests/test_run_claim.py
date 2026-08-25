@@ -59,7 +59,7 @@ def _train_spec(experiment_id: str, *, run_id: str = "r1") -> dict[str, object]:
     value["policy"] = {
         "kind": "fresh_mlp",
         "architecture": {"family": "mlp", "hidden_sizes": [32], "activation": "relu"},
-        "observation": {},
+        "observation": {"time_scale_steps": 10},
         "action_decoder": {"method": "softplus", "scale": 10.0, "round_to_int": True},
     }
     value["training_protocol"] = {

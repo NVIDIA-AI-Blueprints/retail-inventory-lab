@@ -59,8 +59,14 @@
   },
   "final_review": {
     "repair_commits": [],
-    "review_cycles": [],
-    "status": "pending",
+    "review_cycles": [
+      {
+        "cycle": 1,
+        "repair": "REPAIRED R001 by deleting one redundant pre-cutover CostModule overflow test and R002 by adding the required time_scale_steps to one shared assistant claim-test RunSpec fixture.",
+        "verdict": "FINDINGS"
+      }
+    ],
+    "status": "in_progress",
     "validated_commit": null,
     "validation": [],
     "verdict": null

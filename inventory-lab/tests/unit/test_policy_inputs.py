@@ -130,15 +130,6 @@ def test_demand_sampler_rejects_negative_assembled_moments(components) -> None:
         DemandSampler(config, graph, "cpu")
 
 
-def test_cost_module_rejects_float32_overflow(components) -> None:
-    _, graph, _, _, _ = components
-    raw = _load(CONFIGS / "costs" / "baseline_costs.yaml")
-    raw["variable_order_cost"]["default_per_unit"] = 1e40
-
-    with pytest.raises(ValueError, match=r"costs\.variable_order.*finite float32"):
-        CostModule(ObjectiveConfig.model_validate(raw), graph, "cpu")
-
-
 @pytest.mark.parametrize(
     ("edge_cost", "message"),
     [(float("nan"), "finite float32"), (-1.0, "nonnegative")],
