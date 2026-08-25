@@ -28,22 +28,54 @@
   "branch": "min-sim-changes",
   "deferred_gpu": {
     "commands": [],
-    "eligible_source_commit": null,
+    "eligible_source_commit": "9a07c3118640403722cdda798dbe08cb8847cb91",
     "hardware": null,
     "result_commit": null,
     "runtime": null,
     "section_present": true,
-    "status": "not_eligible",
+    "status": "eligible",
     "validated_at_utc": null,
     "validation_base": null
   },
   "final_review": {
     "repair_commits": [],
-    "review_cycles": [],
-    "status": "pending",
-    "validated_commit": null,
-    "validation": [],
-    "verdict": null
+    "review_cycles": [
+      {
+        "cycle": 1,
+        "repair": null,
+        "verdict": "CLEAR"
+      }
+    ],
+    "status": "complete",
+    "validated_commit": "9a07c3118640403722cdda798dbe08cb8847cb91",
+    "validation": [
+      {
+        "command": "uv run --directory inventory-lab python -m ruff check src tests examples scripts",
+        "exit_code": 0,
+        "result": "All checks passed."
+      },
+      {
+        "command": "uv run --directory inventory-lab python scripts/run_mypy.py",
+        "exit_code": 0,
+        "result": "No issues in 57 source files and 1 additional source file."
+      },
+      {
+        "command": "uv run --directory inventory-lab python -m pytest -m \"not gpu and not slow\" -q -p no:cacheprovider",
+        "exit_code": 0,
+        "result": "727 passed, 16 deselected, with 4 pre-existing TorchRL deprecation warnings in 24.80s."
+      },
+      {
+        "command": "git diff --exit-code 480da4e48edc243f57b0cac800ee7249bb0b76a1 HEAD -- inventory-lab/src/policies/dynamic_ss.py",
+        "exit_code": 0,
+        "result": "No changes to the dynamic policy implementation."
+      },
+      {
+        "command": "git diff --check",
+        "exit_code": 0,
+        "result": "No whitespace errors."
+      }
+    ],
+    "verdict": "CLEAR"
   },
   "phases": [
     {
