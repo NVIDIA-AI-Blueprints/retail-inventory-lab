@@ -69,6 +69,8 @@ def test_references_pin_explicit_episode_seeds_and_no_treatment() -> None:
         assert reference.base_seed == 42
         assert protocol.num_episodes == 1_000
         assert len(protocol.episode_seeds) == len(set(protocol.episode_seeds)) == 1_000
+        assert "lost_sales_units" in protocol.metrics
+        assert "lost_sales_cost" not in protocol.metrics
 
     assert protocols[0].episode_seeds == protocols[1].episode_seeds
     assert protocols[0].episode_seeds[:3] == [398764591, 1478610112, 1537364731]

@@ -2,6 +2,9 @@
 
 from __future__ import annotations
 
+import re
+from pathlib import Path
+
 import pytest
 import torch
 
@@ -120,6 +123,60 @@ def test_stockout_count_conversion_and_aggregation_preserve_event_units() -> Non
 
     assert summary["stockout_events"]["mean"] == 4
     assert summary["service_level"]["mean"] == pytest.approx(0.75)
+
+
+def test_lost_sales_aggregation_keeps_units_and_penalty_cost_distinct() -> None:
+    protocol = EvaluationProtocol(
+        num_episodes=2,
+        episode_seeds=[17, 18],
+        metrics=["lost_sales_units", "lost_sales_cost"],
+    )
+    records = [
+        {"total_lost_units": 2.0, "lost_sales_cost": 40.0},
+        {"total_lost_units": 6.0, "lost_sales_cost": 80.0},
+    ]
+
+    summary = _aggregate_summary(records, protocol)
+
+    assert summary["lost_sales_units"]["mean"] == 4.0
+    assert summary["lost_sales_cost"]["mean"] == 60.0
+
+
+def test_ambiguous_lost_sales_selector_is_rejected() -> None:
+    with pytest.raises(ValueError, match="Unknown metric"):
+        EvaluationProtocol(
+            num_episodes=1,
+            episode_seeds=[17],
+            metrics=["lost_" + "sales"],
+        )
+
+
+def test_maintained_sources_and_protocols_drop_ambiguous_lost_sales_token() -> None:
+    repository_root = Path(__file__).resolve().parents[3]
+    checked_paths = [
+        repository_root / "inventory-lab/src/config/evaluation.py",
+        repository_root / "inventory-lab/src/evaluation/monte_carlo.py",
+        repository_root / "inventory-lab/src/evaluation/reporting.py",
+        *sorted(
+            (repository_root / "inventory-lab/examples/configs/evaluation").glob(
+                "**/*.yaml"
+            )
+        ),
+        *sorted(
+            (repository_root / "agent/src/reference_run_specs").glob("*.json")
+        ),
+    ]
+    ambiguous_selector = re.compile(
+        r"(?<![A-Za-z0-9_])lost_" + r"sales(?![A-Za-z0-9_])"
+    )
+
+    offenders = [
+        str(path.relative_to(repository_root))
+        for path in checked_paths
+        if ambiguous_selector.search(path.read_text(encoding="utf-8"))
+    ]
+
+    assert offenders == []
 
 
 def test_round_robin_sharding_and_merge_are_deterministic() -> None:

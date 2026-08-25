@@ -107,6 +107,11 @@ Standalone scripts accept these concerns as separate inputs. Assistant-managed
 runs compose the same public models inside an agent-owned schema-version-1
 RunSpec. Inventory Lab does not import or parse RunSpecs.
 
+Evaluation metric selectors are unit explicit. `lost_sales_units` aggregates
+the physical quantity KPI `total_lost_units`; `lost_sales_cost` aggregates the
+currency-valued penalty KPI of the same name. There is no ambiguous selector
+that chooses between quantity and cost.
+
 ## Validation rules
 
 All schemas forbid extra fields and validate before simulation allocation.

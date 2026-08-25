@@ -206,11 +206,46 @@
     {
       "checkpoint_commit": null,
       "heading": "Phase 3 - Make lost-sales selectors unit explicit",
-      "implementation": null,
-      "phase_base": null,
-      "review_cycles": [],
-      "status": "pending",
-      "validation": [],
+      "implementation": {
+        "completion": "COMPLETE",
+        "result": "Replaced the ambiguous lost-sales selector with unit-explicit physical-quantity and penalty-cost selectors, migrated both RunSpecs to units, deleted the obsolete fixture, stabilized empty artifact columns, and added clean-cutover and unequal-unit regressions."
+      },
+      "phase_base": "8698f04efb26603b39b211db118d241b3edea590",
+      "review_cycles": [
+        {
+          "cycle": 1,
+          "repair": null,
+          "verdict": "CLEAR"
+        }
+      ],
+      "status": "complete",
+      "validation": [
+        {
+          "command": "uv run --directory inventory-lab python -m pytest tests/regression/test_evaluation.py tests/regression/test_tracking.py tests/unit/test_config.py -q -p no:cacheprovider",
+          "exit_code": 0,
+          "result": "68 passed."
+        },
+        {
+          "command": "uv run --package inventory-lab-assistant python -m pytest agent -q -k \"reference_run_specs or run_spec\" -p no:cacheprovider",
+          "exit_code": 0,
+          "result": "22 passed, 278 deselected."
+        },
+        {
+          "command": "uv run --directory inventory-lab python -m ruff check src/config/evaluation.py src/evaluation/monte_carlo.py src/evaluation/reporting.py tests/regression/test_evaluation.py tests/regression/test_tracking.py",
+          "exit_code": 0,
+          "result": "All checks passed."
+        },
+        {
+          "command": "uv run --directory inventory-lab python scripts/run_mypy.py",
+          "exit_code": 0,
+          "result": "No issues in 58 source files and 1 additional source file."
+        },
+        {
+          "command": "git diff --check",
+          "exit_code": 0,
+          "result": "No whitespace errors."
+        }
+      ],
       "write_surface_exceptions": []
     },
     {

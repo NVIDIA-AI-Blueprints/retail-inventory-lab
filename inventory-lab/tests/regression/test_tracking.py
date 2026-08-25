@@ -676,6 +676,8 @@ class TestArtifactPropagation:
         episodes = pd.read_parquet(run_dir / "episodes.parquet")
 
         assert episodes.empty
+        assert "total_lost_units" in episodes.columns
+        assert "lost_sales_cost" in episodes.columns
         assert "stockout_node_sku_days" in episodes.columns
         assert "stockout_events" in episodes.columns
 

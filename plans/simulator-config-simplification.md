@@ -2,9 +2,9 @@
 
 ## Execution State
 
-**Current Phase:** Phase 3 - Make lost-sales selectors unit explicit
+**Current Phase:** Phase 4 - Materialize and hash execution truth
 **Status:** pending
-**Next Phase:** Phase 4 - Materialize and hash execution truth
+**Next Phase:** Phase 5 - Persist and verify execution identity
 **Final Review:** pending
 **Approval Gate:** Explicit invocation of $implement-plan with this plan path
 
@@ -349,7 +349,7 @@ git diff --check
 
 **Goal:** Evaluation distinguishes lost units from penalty cost.
 
-**Status:** pending
+**Status:** complete
 
 **Depends on:** none
 
@@ -370,7 +370,6 @@ git diff --check
 - `inventory-lab/src/evaluation/monte_carlo.py`
 - `inventory-lab/src/evaluation/reporting.py`
 - `inventory-lab/tests/regression/test_evaluation.py`
-- `inventory-lab/tests/fixtures/evaluation_quick.yaml`
 - `agent/src/reference_run_specs/baseline_mlp_train.json`
 - `agent/src/reference_run_specs/ts1_dynamic_ss_evaluate.json`
 

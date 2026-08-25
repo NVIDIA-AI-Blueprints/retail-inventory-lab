@@ -100,6 +100,7 @@ def save_results(
                 "fixed_cost",
                 "variable_cost",
                 "shipping_cost",
+                "total_lost_units",
                 "fill_rate",
                 "service_level",
                 "stockout_node_sku_days",
