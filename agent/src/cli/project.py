@@ -28,16 +28,17 @@ _INVENTORY_LAB_REQUIREMENT = (
     "git+https://github.com/NVIDIA-AI-Blueprints/retail-inventory-lab.git@main#subdirectory=inventory-lab"
 )
 _PROJECT_TEMPLATE = files("inventory_agent").joinpath("project_template")
-_AGENT_TYPES = (
-    "codex",
-    "claude-code",
-    "dcode",
-    "opencode",
-    "zed",
-    "cursor",
-    "gemini-cli",
-    "vscode-copilot",
-)
+_AGENT_LAUNCH_COMMANDS = {
+    "codex": "codex",
+    "claude-code": "claude",
+    "dcode": "dcode",
+    "opencode": "opencode",
+    "zed": "zed .",
+    "cursor": "cursor .",
+    "gemini-cli": "gemini",
+    "vscode-copilot": "code .",
+}
+_AGENT_TYPES = tuple(_AGENT_LAUNCH_COMMANDS)
 _ARENA_MCP_URL = "http://127.0.0.1:8080/mcp"
 
 
@@ -138,13 +139,14 @@ def project_init(agent_type: str, path: Path) -> None:
             "Review the initialized repository before committing.",
             err=True,
         )
+    # Direct the user into the configured project and selected manager client.
+    launch_command = _AGENT_LAUNCH_COMMANDS[agent_type]
     click.echo(
-        f"Initialized Inventory Agent project in {project_root}\n\n"
+        f"Configured Inventory Agent project in {project_root}\n\n"
         f"Next steps:\n\n"
         f"  cd {shlex.quote(str(project_root))}\n"
-        "  uv run python    # Run project Python\n"
         "  inventory-agent arena start  # Start Arena\n"
-        "  code .           # Open in VS Code"
+        f"  {launch_command}  # Launch the selected manager"
     )
 
 
@@ -213,8 +215,7 @@ def _kanban_payload(
             {
                 **status.model_dump(mode="json"),
                 "experiments": [
-                    experiment.model_dump(mode="json")
-                    for experiment in _experiments_for_status(experiments, status)
+                    experiment.model_dump(mode="json") for experiment in _experiments_for_status(experiments, status)
                 ],
             }
             for status in statuses
@@ -257,9 +258,7 @@ def _kanban_table_section(
     for row_index in range(row_count):
         table.add_row(
             *(
-                f"{column[row_index].name}\n{column[row_index].id}"
-                if row_index < len(column)
-                else ""
+                f"{column[row_index].name}\n{column[row_index].id}" if row_index < len(column) else ""
                 for column in grouped
             )
         )

@@ -145,12 +145,7 @@ def test_project_init_creates_and_commits_project(tmp_path: Path) -> None:
         project / ".agents" / "skills" / "inventory-policy-development" / "SKILL.md"
     ).read_text(encoding="utf-8")
     arena_lifecycle = (
-        project
-        / ".agents"
-        / "skills"
-        / "inventory-agent-manager"
-        / "references"
-        / "arena-lifecycle.md"
+        project / ".agents" / "skills" / "inventory-agent-manager" / "references" / "arena-lifecycle.md"
     ).read_text(encoding="utf-8")
     assert "dispatch_experiment_research" in arena_lifecycle
     assert "resume_judge_item" in arena_lifecycle
@@ -167,8 +162,11 @@ def test_project_init_creates_and_commits_project(tmp_path: Path) -> None:
     assert "build-system" not in project_data
     assert "tool" not in project_data
     assert "\n\nNext steps:\n\n" in result.output
+    assert f"Configured Inventory Agent project in {project}" in result.output
     assert f"cd {project}" in result.output
-    assert "uv run python" in result.output
+    assert "inventory-agent arena start" in result.output
+    assert "codex  # Launch the selected manager" in result.output
+    assert "uv run python" not in result.output
 
 
 def test_project_init_defaults_to_current_empty_directory() -> None:
@@ -425,10 +423,20 @@ def test_project_init_returns_only_the_missing_identity_command(tmp_path: Path) 
 
 
 @pytest.mark.parametrize(
-    ("agent_type", "config_path", "expected"),
+    ("agent_type", "config_path", "expected", "launch_command"),
     [
-        ("claude-code", ".mcp.json", {"mcpServers": {"arena": {"type": "http", "url": "http://127.0.0.1:8080/mcp"}}}),
-        ("dcode", ".mcp.json", {"mcpServers": {"arena": {"type": "http", "url": "http://127.0.0.1:8080/mcp"}}}),
+        (
+            "claude-code",
+            ".mcp.json",
+            {"mcpServers": {"arena": {"type": "http", "url": "http://127.0.0.1:8080/mcp"}}},
+            "claude",
+        ),
+        (
+            "dcode",
+            ".mcp.json",
+            {"mcpServers": {"arena": {"type": "http", "url": "http://127.0.0.1:8080/mcp"}}},
+            "dcode",
+        ),
         (
             "opencode",
             "opencode.json",
@@ -436,14 +444,31 @@ def test_project_init_returns_only_the_missing_identity_command(tmp_path: Path) 
                 "$schema": "https://opencode.ai/config.json",
                 "mcp": {"arena": {"type": "remote", "url": "http://127.0.0.1:8080/mcp", "enabled": True}},
             },
+            "opencode",
         ),
-        ("zed", ".zed/settings.json", {"context_servers": {"arena": {"url": "http://127.0.0.1:8080/mcp"}}}),
-        ("cursor", ".cursor/mcp.json", {"mcpServers": {"arena": {"url": "http://127.0.0.1:8080/mcp"}}}),
-        ("gemini-cli", ".gemini/settings.json", {"mcpServers": {"arena": {"httpUrl": "http://127.0.0.1:8080/mcp"}}}),
+        (
+            "zed",
+            ".zed/settings.json",
+            {"context_servers": {"arena": {"url": "http://127.0.0.1:8080/mcp"}}},
+            "zed .",
+        ),
+        (
+            "cursor",
+            ".cursor/mcp.json",
+            {"mcpServers": {"arena": {"url": "http://127.0.0.1:8080/mcp"}}},
+            "cursor .",
+        ),
+        (
+            "gemini-cli",
+            ".gemini/settings.json",
+            {"mcpServers": {"arena": {"httpUrl": "http://127.0.0.1:8080/mcp"}}},
+            "gemini",
+        ),
         (
             "vscode-copilot",
             ".vscode/mcp.json",
             {"servers": {"arena": {"type": "http", "url": "http://127.0.0.1:8080/mcp"}}},
+            "code .",
         ),
     ],
 )
@@ -452,6 +477,7 @@ def test_project_init_writes_selected_agent_mcp_config(
     agent_type: str,
     config_path: str,
     expected: dict[str, object],
+    launch_command: str,
 ) -> None:
     """Project initialization writes the selected client's native MCP shape."""
     project = tmp_path / agent_type
@@ -460,6 +486,7 @@ def test_project_init_writes_selected_agent_mcp_config(
 
     assert result.exit_code == 0, result.output
     assert json.loads((project / config_path).read_text(encoding="utf-8")) == expected
+    assert f"{launch_command}  # Launch the selected manager" in result.output
 
 
 def test_project_init_requires_supported_agent_type() -> None:
