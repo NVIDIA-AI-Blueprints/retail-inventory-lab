@@ -6,9 +6,11 @@ import json
 import shlex
 import shutil
 import subprocess
+import tomllib
 from importlib.resources import files
 from importlib.resources.abc import Traversable
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 import click
 from rich import box
@@ -16,8 +18,9 @@ from rich.console import Console, Group
 from rich.table import Table
 
 from .. import config
-from ..services.experiments.models import Experiment, ExperimentStatusDetail
-from ..services.experiments.service import ExperimentService
+
+if TYPE_CHECKING:
+    from ..services.experiments.models import Experiment, ExperimentStatusDetail
 
 _INITIAL_COMMIT_MESSAGE = "Initialize Inventory Agent project"
 _INVENTORY_LAB_REQUIREMENT = (
@@ -25,6 +28,18 @@ _INVENTORY_LAB_REQUIREMENT = (
     "git+https://github.com/NVIDIA-AI-Blueprints/retail-inventory-lab.git@main#subdirectory=inventory-lab"
 )
 _PROJECT_TEMPLATE = files("inventory_agent").joinpath("project_template")
+_AGENT_LAUNCH_COMMANDS = {
+    "codex": "codex",
+    "claude-code": "claude",
+    "dcode": "dcode",
+    "opencode": "opencode",
+    "zed": "zed .",
+    "cursor": "cursor .",
+    "gemini-cli": "gemini",
+    "vscode-copilot": "code .",
+}
+_AGENT_TYPES = tuple(_AGENT_LAUNCH_COMMANDS)
+_ARENA_MCP_URL = "http://127.0.0.1:8080/mcp"
 
 
 @click.group("project")
@@ -34,15 +49,24 @@ def project_group() -> None:
 
 @project_group.command("init")
 @click.argument(
+    "agent_type",
+    metavar="AGENT_TYPE",
+    type=click.Choice(_AGENT_TYPES, case_sensitive=False),
+)
+@click.argument(
     "path",
     default=".",
     type=click.Path(path_type=Path, file_okay=False, dir_okay=True),
 )
-def project_init(path: Path) -> None:
-    """Create a project in an empty directory or empty Git repository."""
+def project_init(agent_type: str, path: Path) -> None:
+    """Initialize or update an AGENT_TYPE project repository."""
     # Resolve required tools and repository state before creating any files.
     project_root = path.expanduser().resolve()
     existing_git_repository = (project_root / ".git").exists()
+    existing_entries = (
+        [entry for entry in project_root.iterdir() if entry.name != ".git"] if project_root.exists() else []
+    )
+    populated_without_git = bool(existing_entries) and not existing_git_repository
     git = shutil.which("git")
     uv = shutil.which("uv")
     if uv is None:
@@ -50,12 +74,8 @@ def project_init(path: Path) -> None:
     if not existing_git_repository and git is None:
         raise click.ClickException("git is required to initialize a project")
 
-    # Accept a new directory or an existing repository with an empty worktree.
-    if project_root.exists():
-        existing_entries = [entry for entry in project_root.iterdir() if entry.name != ".git"]
-        if existing_entries:
-            raise click.ClickException(f"project directory must be empty: {project_root}")
-    else:
+    # Preserve existing contents and create only a missing target directory.
+    if not project_root.exists():
         try:
             project_root.mkdir(parents=True)
         except OSError as exc:
@@ -65,20 +85,22 @@ def project_init(path: Path) -> None:
     git_identity_commands: list[str] = []
     if not existing_git_repository:
         assert git is not None
-        for command in (
-            _git_name_command(git, project_root),
-            _git_email_command(git, project_root),
-        ):
-            if command is not None:
-                git_identity_commands.append(command)
+        if not populated_without_git:
+            for command in (
+                _git_name_command(git, project_root),
+                _git_email_command(git, project_root),
+            ):
+                if command is not None:
+                    git_identity_commands.append(command)
         _run_git(git, project_root, "init", "--quiet", "--initial-branch=main")
 
-    # Initialize an independent non-package project before adding local content.
-    _run_uv(uv, project_root, "init", "--bare", "--no-workspace", "--vcs", "none", ".")
+    # Initialize an independent non-package project only when one is not present.
+    if not (project_root / "pyproject.toml").exists():
+        _run_uv(uv, project_root, "init", "--bare", "--no-workspace", "--vcs", "none", ".")
 
     # Ignore uv's environment before installation and materialize the skeleton.
     try:
-        _create_project_files(project_root)
+        _create_project_files(project_root, agent_type)
     except OSError as exc:
         raise click.ClickException(f"unable to create project files in {project_root}: {exc}") from exc
 
@@ -96,7 +118,7 @@ def project_init(path: Path) -> None:
     )
 
     # Stage new projects and commit only when Git has a complete identity.
-    if not existing_git_repository:
+    if not existing_git_repository and not populated_without_git:
         assert git is not None
         _run_git(git, project_root, "add", "--all")
         if git_identity_commands:
@@ -111,13 +133,20 @@ def project_init(path: Path) -> None:
             _run_git(
                 git, project_root, "-c", "commit.gpgsign=false", "commit", "--quiet", "-m", _INITIAL_COMMIT_MESSAGE
             )
+    elif populated_without_git:
+        click.echo(
+            "Existing files were preserved and were not staged or committed. "
+            "Review the initialized repository before committing.",
+            err=True,
+        )
+    # Direct the user into the configured project and selected manager client.
+    launch_command = _AGENT_LAUNCH_COMMANDS[agent_type]
     click.echo(
-        f"Initialized Inventory Agent project in {project_root}\n\n"
+        f"Configured Inventory Agent project in {project_root}\n\n"
         f"Next steps:\n\n"
         f"  cd {shlex.quote(str(project_root))}\n"
-        "  uv run python    # Run project Python\n"
-        "  inventory-agent  # Start CLI chat\n"
-        "  code .           # Open in VS Code"
+        "  inventory-agent arena start  # Start Arena\n"
+        f"  {launch_command}  # Launch the selected manager"
     )
 
 
@@ -126,6 +155,8 @@ def project_init(path: Path) -> None:
 def project_status(json_output: bool) -> None:
     """Print a snapshot of the project experiment board."""
     # Read persisted state directly without starting application services.
+    from ..services.experiments.service import ExperimentService
+
     service = ExperimentService.from_config()
     statuses = service.list_statuses()
     experiments = service.list_all()
@@ -149,10 +180,9 @@ def project_clear(yes: bool) -> None:
 
     if not yes:
         click.confirm(
-            "Permanently delete this project's chat sessions and history, experiments, "
-            "subagent jobs, and judge state? Repository files and global Inventory Agent "
-            "configuration, memory, and skills are preserved. Stop running Inventory Agent "
-            "processes for this project before continuing.",
+            "Permanently delete this project's experiments, subagent jobs, and judge state? "
+            "Repository files and shared Inventory Agent configuration, secrets, and logs are preserved. "
+            "Stop running Inventory Agent processes for this project before continuing.",
             abort=True,
         )
 
@@ -185,8 +215,7 @@ def _kanban_payload(
             {
                 **status.model_dump(mode="json"),
                 "experiments": [
-                    experiment.model_dump(mode="json")
-                    for experiment in _experiments_for_status(experiments, status)
+                    experiment.model_dump(mode="json") for experiment in _experiments_for_status(experiments, status)
                 ],
             }
             for status in statuses
@@ -229,9 +258,7 @@ def _kanban_table_section(
     for row_index in range(row_count):
         table.add_row(
             *(
-                f"{column[row_index].name}\n{column[row_index].id}"
-                if row_index < len(column)
-                else ""
+                f"{column[row_index].name}\n{column[row_index].id}" if row_index < len(column) else ""
                 for column in grouped
             )
         )
@@ -250,13 +277,118 @@ def _experiments_for_status(
     )
 
 
-def _create_project_files(project_root: Path) -> None:
-    """Copy the packaged project skeleton into a new project."""
+def _create_project_files(project_root: Path, agent_type: str) -> None:
+    """Merge the packaged project skeleton into a project."""
     _copy_template_tree(_PROJECT_TEMPLATE, project_root)
-    (project_root / "AGENTS.md").touch()
+    _write_mcp_config(project_root, agent_type)
+
+
+def _write_mcp_config(project_root: Path, agent_type: str) -> None:
+    """Merge the selected coding agent's repository-scoped Arena configuration."""
+    if agent_type == "codex":
+        _merge_codex_mcp_config(project_root / ".codex" / "config.toml")
+        return
+    elif agent_type in {"claude-code", "dcode"}:
+        relative_path = Path(".mcp.json")
+        config_data: dict[str, object] = {"mcpServers": {"arena": {"type": "http", "url": _ARENA_MCP_URL}}}
+    elif agent_type == "opencode":
+        relative_path = Path("opencode.json")
+        config_data = {
+            "$schema": "https://opencode.ai/config.json",
+            "mcp": {
+                "arena": {
+                    "type": "remote",
+                    "url": _ARENA_MCP_URL,
+                    "enabled": True,
+                }
+            },
+        }
+    elif agent_type == "zed":
+        relative_path = Path(".zed/settings.json")
+        config_data = {"context_servers": {"arena": {"url": _ARENA_MCP_URL}}}
+    elif agent_type == "cursor":
+        relative_path = Path(".cursor/mcp.json")
+        config_data = {"mcpServers": {"arena": {"url": _ARENA_MCP_URL}}}
+    elif agent_type == "gemini-cli":
+        relative_path = Path(".gemini/settings.json")
+        config_data = {"mcpServers": {"arena": {"httpUrl": _ARENA_MCP_URL}}}
+    else:
+        assert agent_type == "vscode-copilot"
+        relative_path = Path(".vscode/mcp.json")
+        config_data = {"servers": {"arena": {"type": "http", "url": _ARENA_MCP_URL}}}
+
+    _merge_json_file(project_root / relative_path, config_data)
+
+
+def _merge_codex_mcp_config(target: Path) -> None:
+    """Append Arena to Codex TOML without replacing existing configuration."""
+    content = target.read_text(encoding="utf-8") if target.exists() else ""
+    try:
+        config_data = tomllib.loads(content)
+    except tomllib.TOMLDecodeError as exc:
+        raise click.ClickException(f"unable to merge invalid TOML file {target}: {exc}") from exc
+    mcp_servers = config_data.get("mcp_servers", {})
+    if isinstance(mcp_servers, dict) and "arena" in mcp_servers:
+        return
+
+    if not content or content.endswith("\n\n"):
+        separator = ""
+    elif content.endswith("\n"):
+        separator = "\n"
+    else:
+        separator = "\n\n"
+    merged = f'{content}{separator}[mcp_servers.arena]\nurl = "{_ARENA_MCP_URL}"\n'
+    _write_text_if_changed(target, merged)
+
+
+def _merge_json_file(target: Path, additions: dict[str, object]) -> None:
+    """Recursively add missing JSON values while preserving existing values."""
+    if target.exists():
+        try:
+            config_data = json.loads(target.read_text(encoding="utf-8"))
+        except json.JSONDecodeError as exc:
+            raise click.ClickException(f"unable to merge invalid JSON file {target}: {exc}") from exc
+        if not isinstance(config_data, dict):
+            raise click.ClickException(f"unable to merge JSON file {target}: top-level value must be an object")
+    else:
+        config_data = {}
+
+    if _merge_missing_values(config_data, additions):
+        _write_text_if_changed(target, _json_mcp_config(config_data))
+
+
+def _merge_missing_values(existing: dict[str, object], additions: dict[str, object]) -> bool:
+    """Recursively add mappings and unique list items without replacing values."""
+    changed = False
+    for key, addition in additions.items():
+        current = existing.get(key)
+        if isinstance(current, dict) and isinstance(addition, dict):
+            changed = _merge_missing_values(current, addition) or changed
+        elif isinstance(current, list) and isinstance(addition, list):
+            missing_items = [item for item in addition if item not in current]
+            current.extend(missing_items)
+            changed = bool(missing_items) or changed
+        elif key not in existing:
+            existing[key] = addition
+            changed = True
+    return changed
+
+
+def _json_mcp_config(config_data: dict[str, object]) -> str:
+    """Serialize a client configuration in a stable human-readable form."""
+    return f"{json.dumps(config_data, indent=2)}\n"
+
+
+def _write_text_if_changed(target: Path, content: str) -> None:
+    """Write text only when its content changed."""
+    if target.exists() and target.read_text(encoding="utf-8") == content:
+        return
+    target.parent.mkdir(parents=True, exist_ok=True)
+    target.write_text(content, encoding="utf-8")
+
 
 def _copy_template_tree(source: Traversable, destination: Path) -> None:
-    """Copy package resources recursively while restoring executable scripts."""
+    """Copy missing package resources recursively without replacing files."""
     destination.mkdir(parents=True, exist_ok=True)
     for entry in source.iterdir():
         target = destination / entry.name
@@ -264,6 +396,8 @@ def _copy_template_tree(source: Traversable, destination: Path) -> None:
             _copy_template_tree(entry, target)
             continue
 
+        if target.exists():
+            continue
         target.write_bytes(entry.read_bytes())
         if target.suffix == ".sh":
             target.chmod(0o755)

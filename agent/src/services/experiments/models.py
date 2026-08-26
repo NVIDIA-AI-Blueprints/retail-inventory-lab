@@ -1,4 +1,4 @@
-"""Pydantic models for assistant-managed experiments."""
+"""Pydantic models for Arena-managed experiments."""
 
 from __future__ import annotations
 

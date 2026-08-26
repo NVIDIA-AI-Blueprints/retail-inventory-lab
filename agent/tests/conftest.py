@@ -11,10 +11,10 @@ _AGENT_TEST_ROOT = Path(tempfile.mkdtemp(prefix="inventory-agent-tests-"))
 _AGENT_CONFIG = _AGENT_TEST_ROOT / "config.yaml"
 _AGENT_CONFIG.write_text(
     """
-model:
-  url: http://localhost:11434/v1
-  name: test-model
-agent: {}
+judge:
+  model:
+    url: http://localhost:11434/v1
+    name: test-model
 subagents:
   researcher:
     type: aiq

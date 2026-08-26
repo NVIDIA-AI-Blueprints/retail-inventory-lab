@@ -8,7 +8,7 @@ from enum import StrEnum
 from pathlib import Path
 from typing import Literal, Protocol, TypeAlias
 
-from ..models import SubagentActivityKind, SubagentJob, SubagentJobStatus
+from ..models import SubagentActivityKind, SubagentJob, SubagentJobStatus, SubagentPermissionOption
 
 SubagentBackendType: TypeAlias = Literal["aiq", "acp", "disabled"]
 SubagentRunState: TypeAlias = Literal["idle", "running", "closed", "unavailable"]
@@ -23,6 +23,8 @@ class SubagentActivityUpdate:
     message: str
     tool_call_id: str | None = None
     tool_status: str | None = None
+    permission_id: str | None = None
+    permission_options: tuple[SubagentPermissionOption, ...] = field(default_factory=tuple)
 
 
 SubagentActivitySink: TypeAlias = Callable[[str, SubagentActivityUpdate], None]
@@ -30,6 +32,10 @@ SubagentActivitySink: TypeAlias = Callable[[str, SubagentActivityUpdate], None]
 
 class SubagentOperationNotSupported(RuntimeError):
     """Raised when a backend does not support a requested operation."""
+
+
+class SubagentPermissionError(RuntimeError):
+    """Raised when a pending permission request cannot be resolved."""
 
 
 class SubagentNotConnectedError(RuntimeError):
@@ -150,6 +156,10 @@ class SubagentBackend(Protocol):
 
     async def stop(self, thread_id: str) -> None:
         """Interrupt a running agent turn."""
+        ...
+
+    async def resolve_permission(self, thread_id: str, permission_id: str, option_id: str) -> None:
+        """Resolve one pending permission request for an active thread."""
         ...
 
     async def close(self) -> None:

@@ -49,10 +49,15 @@ Fix the first broken boundary and rerun the smallest applicable check.
 
 ## Monitoring
 
-Capture the job ID from `sbatch`. Use `squeue` for queued/running state and
-`sacct` for terminal state and exit codes. Read bounded output rather than
-streaming indefinitely. Stop monitoring after terminal state and one final log
-read.
+Capture the job ID from `sbatch` and check once immediately for initial state.
+Use `squeue` for queued/running state and `sacct` for terminal state and exit
+codes. Wait roughly 60–120 seconds between short-job checks, 2–5 minutes for
+normal jobs, and longer for full-scale jobs. Prefer bounded reads such as
+`tail -n 200`; avoid `watch`, tight loops, and persistent `tail -f`. Stop after
+terminal state and one final log read.
+
+Ask again before canceling jobs, deleting remote data, increasing the approved
+resource class, or launching a materially larger or costlier run.
 
 The queue guard in the helper is a conservative pre-submit check, not an atomic
 site quota. Concurrent submitters can race. Use site reservations, workflow

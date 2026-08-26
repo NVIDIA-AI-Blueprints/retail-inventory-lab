@@ -7,15 +7,14 @@ CLI, VS Code, the Dashboard, and optional
 
 ## Requirements
 
-- macOS, Linux with `bubblewrap`, or Windows with WSL2 and `bubblewrap`.
+- macOS, Linux, or Windows with WSL2.
 - `curl` and access to GitHub.
 - Docker Compose only if you want to enable
   [AIQ](https://build.nvidia.com/nvidia/aiq) research.
 
 The installer provides `uv` when it is not already available. You do not need
 to clone this repository or create a Python environment before installing.
-Inventory Agent uses macOS Seatbelt directly on macOS and bubblewrap on Linux
-and WSL2. Native Windows and WSL1 are not supported.
+Native Windows is not supported.
 
 ## Install From GitHub
 
@@ -40,7 +39,7 @@ Verify the command is available:
 inventory-agent --version
 ```
 
-## Use With VS Code and ACP Client
+## Initialize an External Manager
 
 If the assistant is not installed, run:
 
@@ -48,46 +47,50 @@ If the assistant is not installed, run:
 curl -LsSf https://raw.githubusercontent.com/NVIDIA-AI-Blueprints/retail-inventory-lab/refs/heads/main/install.sh | bash
 ```
 
-Create a new project in an empty directory or a directory containing only
-`.git`:
+Create a new project or add Inventory Agent to an existing repository:
 
 ```bash
-inventory-agent project init /path/to/project
+inventory-agent project init codex /path/to/project
 ```
 
-The path defaults to `.`. The command requires uv and creates a standalone,
-non-package Python project with a local `.venv`, `pyproject.toml`, and `uv.lock`.
+The first argument selects the coding-agent MCP configuration. Supported values
+are `codex`, `claude-code`, `dcode`, `opencode`, `zed`, `cursor`, `gemini-cli`,
+and `vscode-copilot`. The path defaults to `.`. The command requires uv and
+creates a standalone, non-package Python project with a local `.venv`,
+`pyproject.toml`, and `uv.lock`.
 It installs `inventory-lab` from the canonical remote Git repository without
 installing the generated project, parent workspace members, or local folders.
 Run project Python commands through `uv run` and keep shared dependencies in
 the generated `pyproject.toml`. New projects include the
-`inventory-policy-development` and `run-slurm-cluster` developer skills under
-`.agents/skills/`.
+`inventory-agent-manager`, `inventory-policy-development`, `operate-inventory-agent`,
+`run-slurm-cluster`, and `sequential-decision-analytics` skills under
+`.agents/skills/`. The manager contract and its Arena lifecycle reference live
+in `inventory-agent-manager`; the generated `AGENTS.md` defaults unspecified
+sessions to that manager skill while keeping the detailed contract out of
+always-loaded guidance.
 
-Without an existing `.git`, the command creates the project folders and VS Code
-configuration, initializes a `main` branch, and stages the generated files. It
-creates the first commit when Git user name and email are configured; otherwise,
-it warns and leaves the files staged without changing Git configuration. The
+Initialization is additive and idempotent. It preserves existing files, merges
+missing entries into valid JSON client configuration, appends a missing Arena
+server to Codex TOML, and skips `uv init` when `pyproject.toml` already exists.
+It still runs `uv add` to ensure the remote `inventory-lab` dependency is
+present. An existing `.gitignore` is left unchanged; when absent, the packaged
+default is created. An existing `AGENTS.md` is also left unchanged; when absent,
+the packaged shared project guidance is created. Existing conflicting values are
+preserved.
+
+Without an existing `.git`, the command creates the project folders and selected
+manager configuration and initializes a `main` branch. For a new or empty directory, it
+stages the generated files and creates the first commit when Git user name and
+email are configured; otherwise, it warns and leaves the files staged without
+changing Git configuration. The
 warning includes project-scoped commands for setting the missing values and
-creating the commit. With an existing `.git`, it creates the uv project and
-other project files but runs no Git commands. Open the new project in VS Code
-and install the recommended
-[ACP Client](https://marketplace.visualstudio.com/items?itemName=formulahendry.acp-client)
-extension when VS Code prompts.
+creating the commit. In a populated directory without `.git`, it preserves and
+leaves all files unstaged for review. With an existing `.git`, it merges the
+project files but runs no Git commands. Open the project with the selected
+external manager; the generated repository configuration points that manager
+at Arena's MCP endpoint.
 
-Do not place model credentials in `acp.agents.env`; the assistant loads its
-own private secret file. If ACP Client cannot find the command, run `command -v
-inventory-agent` in the integrated terminal and use that absolute path as
-`command` in `.vscode/settings.json`.
-
-Run **ACP: Connect to Agent**, select **Inventory Lab**, and use the repository
-root as the working directory. ACP Client launches
-`inventory-agent acp`; do not start a separate assistant process first.
-
-In a remote SSH, Dev Container, or Codespaces window, install and configure the
-assistant in the same remote environment where ACP Client launches commands.
-
-## Configure the Assistant
+## Configure Inventory Agent
 
 Create or edit the active configuration:
 
@@ -104,19 +107,10 @@ Create or edit its secret file:
 inventory-agent edit secrets
 ```
 
-Edit persistent user-profile memory and instructions:
-
-```bash
-inventory-agent edit memory
-```
-
 The configuration and secret commands create their default file when it does not exist. They use
 `$EDITOR`, default to `vim`, validate a private temporary draft, and replace the
 active file only after validation succeeds. Enter secret values in the editor,
 never in chat.
-
-The memory command creates `~/.inventory-agent/AGENTS.md` when missing and
-opens it directly with the same editor.
 
 The default files are:
 
@@ -129,7 +123,7 @@ The default files are:
 [configuration reference](configuration.md) for the complete schema, path
 rules, and environment variables.
 
-Check the installation without starting the assistant:
+Check the installation without starting services:
 
 ```bash
 inventory-agent doctor
@@ -141,30 +135,16 @@ The default output is designed for people. Automation should use:
 inventory-agent doctor --json
 ```
 
-## Start the Assistant
+## Start Arena
 
-From the repository the assistant should operate on, run:
-
-```bash
-inventory-agent
-```
-
-The terminal chat client starts the assistant, its local API, and the
-Dashboard. Stop it with `Ctrl-C`.
-
-Run one prompt without opening interactive chat:
+From the initialized repository, run:
 
 ```bash
-inventory-agent exec "Review the current inventory experiments."
+inventory-agent arena start
 ```
 
-Continue a specific saved conversation:
-
-```bash
-inventory-agent exec \
-  --thread-id THREAD_ID \
-  "Continue the inventory review."
-```
+Arena starts the API, Dashboard, MCP server, managed subagents, and internal
+judge. The external manager configured by `project init` connects through MCP.
 
 ## Enable [AIQ](https://build.nvidia.com/nvidia/aiq) Research
 
@@ -181,16 +161,12 @@ inventory-agent aiq install
 ```
 
 The command starts and validates the [AIQ](https://build.nvidia.com/nvidia/aiq)
-backend and PostgreSQL, then updates the active `AGENT_CONFIG`. Restart
-Inventory Agent afterward so research requests flow through the configured
-subagent manager.
+backend and PostgreSQL, then updates the active `AGENT_CONFIG`. Restart Arena
+afterward so research requests use the configured backend.
 
 Use `inventory-agent aiq status`, `start`, `restart`, `stop`, `uninstall`, and `logs` for routine
 operations. Advanced endpoint and role-specific key overrides are documented as
 comments in `~/.inventory-agent/.env`.
-
-Ask it to resume the installation. Restart the assistant again when it reports
-that the researcher configuration has been enabled.
 
 ## Open the Dashboard in VS Code
 
@@ -199,7 +175,7 @@ The default address is:
 
 [Open the Inventory Lab Dashboard](http://localhost:8080/)
 
-The assistant must be running. In a remote VS Code workspace, open the
+Arena must be running. In a remote VS Code workspace, open the
 **Ports** view and forward the configured remote port if VS Code does not do so
 automatically. Then choose **Open in Browser** or **Open in Preview** and use the
 forwarded address. Keep the forwarded port private. The Dashboard supports
@@ -216,55 +192,34 @@ inventory-agent status --json
 
 | Command | Purpose |
 | --- | --- |
-| `inventory-agent` | Start interactive terminal chat. |
-| `inventory-agent acp` | Start the ACP server for VS Code, acpx, or another ACP client. |
-| `inventory-agent arena run` | Start core services, judge automation, Dashboard, and MCP without a manager agent. |
+| `inventory-agent arena run` | Start services, judge automation, Dashboard, and MCP in the foreground. |
 | `inventory-agent arena start` | Start Arena as a detached process for the current project. |
 | `inventory-agent arena restart` | Stop and replace the project's detached Arena process, or start it when stopped. |
 | `inventory-agent arena stop` | Stop the project's detached Arena process. |
 | `inventory-agent arena status` | Show the Arena PID and launch directory. |
 | `inventory-agent arena logs` | Show recent Arena entries from `arena.log`. |
-| `inventory-agent exec PROMPT` | Run one prompt and exit. |
-| `inventory-agent sandbox` | Open an interactive shell inside the manager's Seatbelt or bubblewrap sandbox. |
 | `inventory-agent edit config` | Create, edit, and validate the active YAML configuration. |
-| `inventory-agent edit memory` | Create or edit persistent user-profile instructions in `AGENTS.md`. |
 | `inventory-agent edit secrets` | Create, edit, and validate the active dotenv file. |
-| `inventory-agent project init [PATH]` | Create a standalone uv project, install Inventory Lab from Git, initialize Git when needed, and commit when identity is configured. |
+| `inventory-agent project init AGENT_TYPE [PATH]` | Idempotently initialize or update a project with the selected agent's Arena MCP configuration and Inventory Lab dependency. |
 | `inventory-agent project status [--json]` | Print a static experiment kanban snapshot. |
 | `inventory-agent doctor [--json]` | Check configuration, paths, secrets, permissions, and subagents. |
 | `inventory-agent status [--json]` | Inspect the running API and show Dashboard and log locations. |
-| `inventory-agent session ls` | List saved conversations. |
-| `inventory-agent session open THREAD_ID` | Resume interactive chat for a saved conversation. |
-| `inventory-agent session rm THREAD_ID` | Delete a saved conversation. |
 
 Use `inventory-agent COMMAND --help` for command-specific options.
 
-## ACP Clients and VS Code Debugging
+## External Managers
 
-Start the ACP server directly with:
-
-```bash
-inventory-agent acp
-```
-
-An ACP-compatible editor or client should launch that command from the target
-repository. See the [acpx guide](acpx.md) for the checked-in acpx configuration
-and the distinction between ACP client sessions and assistant conversations.
-Clients that load a persisted assistant session receive its user and assistant
-message history before the session is ready for another prompt.
-Clients that support ACP session listing can discover persisted conversations
-from the current repository's project database.
+`inventory-agent project init` installs the Arena MCP configuration and shared
+skills for the selected manager. Start that manager normally from the initialized
+repository after Arena is running.
 
 For source development in VS Code, install the workspace and launch the module
 from the integrated terminal:
 
 ```bash
 uv sync --directory agent --extra dev
-uv run --directory agent python -m inventory_agent.cli
+uv run --directory agent python -m inventory_agent.cli --help
 ```
-
-Add `"args": ["acp"]` to a `debugpy` module launch configuration when debugging
-the ACP frontend.
 
 ## Update or Remove
 
@@ -288,8 +243,8 @@ state under `~/.inventory-agent`.
 
 - Run `inventory-agent doctor` first.
 - Run `inventory-agent status` when the Dashboard is unavailable.
-- Read `~/.inventory-agent/logs/assistant.log` for assistant lifecycle
+- Read `~/.inventory-agent/logs/arena.log` for application lifecycle
   failures and the API log files in the same directory for server failures.
-- Restart the assistant after changing secrets or subagent configuration.
+- Restart Arena after changing secrets or subagent configuration.
 - If the executable is missing, restart the shell and inspect `uv tool dir
   --bin`.

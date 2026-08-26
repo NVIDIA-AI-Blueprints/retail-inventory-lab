@@ -13,11 +13,11 @@ from inventory_agent.cli import aiq
 from inventory_agent.cli.runtime import main
 
 _VALID_CONFIG = """\
-model:
-  url: https://openrouter.ai/api/v1
-  name: test-model
-  api_key_var: OPENROUTER_API_KEY
-agent: {}
+judge:
+  model:
+    url: https://openrouter.ai/api/v1
+    name: test-model
+    api_key_var: OPENROUTER_API_KEY
 subagents:
   developer:
     type: codex

@@ -14,12 +14,11 @@ from pathlib import Path
 import click
 
 from .. import config
-from ..core import ArenaApplication
 from ..logging import application_log_path
 from .context import runtime_context
 
 _PID_FILE = config.ARENA_PID
-_LOG_FILE = application_log_path("arena")
+_LOG_FILE = application_log_path()
 _STOP_TIMEOUT_SECONDS = 10
 
 
@@ -41,15 +40,14 @@ def arena_group() -> None:
 def arena_run_command(ctx: click.Context) -> None:
     """Serve the Arena API and MCP tools in the foreground."""
     state = runtime_context(ctx)
-    state.prepare_runtime(ctx, role="arena")
-    state.run(state.application(ctx, ArenaApplication).serve())
+    state.run(state.application(ctx).serve())
 
 
 @arena_group.command("start")
 @click.pass_context
 def arena_start_command(ctx: click.Context) -> None:
     """Start Arena as a detached process."""
-    runtime_context(ctx).prepare_runtime(ctx, role="arena")
+    runtime_context(ctx).prepare_runtime(ctx)
     _start_arena()
 
 
@@ -57,7 +55,7 @@ def arena_start_command(ctx: click.Context) -> None:
 @click.pass_context
 def arena_restart_command(ctx: click.Context) -> None:
     """Restart Arena as a detached process."""
-    runtime_context(ctx).prepare_runtime(ctx, role="arena")
+    runtime_context(ctx).prepare_runtime(ctx)
     active = _active_process()
     if active is not None:
         _stop_arena(active)

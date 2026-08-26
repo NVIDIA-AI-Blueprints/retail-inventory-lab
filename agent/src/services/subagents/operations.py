@@ -5,6 +5,7 @@ from __future__ import annotations
 from pydantic import BaseModel, Field
 
 from ...helpers import tool_response_json
+from .backends import SubagentPermissionError
 from .service import SubagentService
 
 
@@ -65,6 +66,38 @@ class SubagentOperations:
             payload["resumable"] = resumable.get(job.subagent, False)
             jobs.append(payload)
         return tool_response_json(jobs)
+
+    async def list_pending_subagent_permissions(self, run_id: str | None = None) -> str:
+        """Return unresolved permission requests and their offered choices."""
+        try:
+            permissions = self._service.list_pending_permissions(run_id)
+        except KeyError:
+            return tool_response_json({"error": "Subagent job not found.", "run_id": run_id})
+        return tool_response_json([permission.model_dump(mode="json") for permission in permissions])
+
+    async def resolve_subagent_permission(self, run_id: str, permission_id: str, option_id: str) -> str:
+        """Submit the user's selected option for a pending permission request."""
+        try:
+            await self._service.resolve_permission(run_id, permission_id, option_id)
+        except KeyError:
+            return tool_response_json({"resolved": False, "error": "Subagent job not found.", "run_id": run_id})
+        except SubagentPermissionError as error:
+            return tool_response_json(
+                {
+                    "resolved": False,
+                    "error": str(error),
+                    "run_id": run_id,
+                    "permission_id": permission_id,
+                }
+            )
+        return tool_response_json(
+            {
+                "resolved": True,
+                "run_id": run_id,
+                "permission_id": permission_id,
+                "option_id": option_id,
+            }
+        )
 
     async def stop_subagent(
         self,

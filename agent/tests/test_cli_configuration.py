@@ -1,4 +1,4 @@
-"""Tests for validated assistant configuration editing."""
+"""Tests for validated Inventory Agent configuration editing."""
 
 from __future__ import annotations
 
@@ -13,11 +13,11 @@ from inventory_agent.cli import editors
 from inventory_agent.cli import runtime as cli
 
 _VALID_CONFIG = """\
-model:
-  url: https://openrouter.ai/api/v1
-  name: nvidia/nemotron-3-ultra-550b-a55b:free
-  api_key_var: OPENROUTER_API_KEY
-agent: {{}}
+judge:
+  model:
+    url: https://openrouter.ai/api/v1
+    name: nvidia/nemotron-3-ultra-550b-a55b:free
+    api_key_var: OPENROUTER_API_KEY
 api:
   port: {port}
 subagents:
@@ -60,7 +60,7 @@ def test_config_command_reopens_invalid_draft_and_atomically_saves(
     assert result.exit_code == 0, result.output
     assert len(drafts) == 2
     assert not drafts[0].exists()
-    assert config.AssistantConfig.from_yaml_file(config_path).api.port == 9090
+    assert config.InventoryAgentConfig.from_yaml_file(config_path).api.port == 9090
     assert editors._ERROR_HEADER_START not in config_path.read_text(encoding="utf-8")
     assert stat.S_IMODE(config_path.stat().st_mode) == 0o600
 
@@ -80,42 +80,17 @@ def test_config_command_creates_private_default(
     assert result.exit_code == 0, result.output
     assert drafts and "type: disabled" in drafts[0]
     assert "temperature: 0" in drafts[0]
-    assistant_config = config.AssistantConfig.from_yaml_file(config_path)
-    assert assistant_config.model.url == "https://openrouter.ai/api/v1"
-    assert assistant_config.subagents.disabled_subagents()
+    runtime_config = config.InventoryAgentConfig.from_yaml_file(config_path)
+    assert runtime_config.judge.model.url == "https://openrouter.ai/api/v1"
+    assert runtime_config.subagents.disabled_subagents()
     assert stat.S_IMODE(config_path.stat().st_mode) == 0o600
-
-
-def test_edit_memory_opens_user_profile_agents_file(
-    monkeypatch: pytest.MonkeyPatch,
-    tmp_path: Path,
-) -> None:
-    """Memory editing creates and opens the user-profile AGENTS.md directly."""
-    memory_path = tmp_path / "assistant" / "AGENTS.md"
-    monkeypatch.setattr(config, "AGENTS_MD", memory_path)
-    opened_paths: list[Path] = []
-
-    def fake_editor(path: Path) -> None:
-        opened_paths.append(path)
-        assert path.read_text(encoding="utf-8") == "# Inventory Agent Memory\n"
-        path.write_text("# Inventory Agent Memory\n\nPrefer concise answers.\n", encoding="utf-8")
-
-    monkeypatch.setattr(editors, "_run_editor", fake_editor)
-
-    result = CliRunner().invoke(cli.main, ["edit", "memory"])
-
-    assert result.exit_code == 0, result.output
-    assert opened_paths == [memory_path]
-    assert memory_path.read_text(encoding="utf-8").endswith("Prefer concise answers.\n")
-    assert stat.S_IMODE(memory_path.stat().st_mode) == 0o600
-    assert result.output == f"Updated memory: {memory_path}\n"
 
 
 def test_edit_secrets_creates_private_default(
     monkeypatch: pytest.MonkeyPatch,
     tmp_path: Path,
 ) -> None:
-    """Secret editing bootstraps assistant and AIQ placeholders when missing."""
+    """Secret editing bootstraps application and AIQ placeholders when missing."""
     env_path = tmp_path / "assistant" / ".env"
     monkeypatch.setattr(config, "ENV_FILE", env_path)
     drafts: list[str] = []

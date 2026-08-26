@@ -1,9 +1,0 @@
-{
-  "defaultAgent": "inventory-agent",
-  "agents": {
-    "inventory-agent": {
-      "command": "uv",
-      "args": ["run", "--directory", "agent", "inventory-agent", "acp"]
-    }
-  }
-}

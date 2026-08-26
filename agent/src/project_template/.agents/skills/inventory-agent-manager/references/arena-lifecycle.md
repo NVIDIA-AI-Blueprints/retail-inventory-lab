@@ -1,0 +1,86 @@
+# Arena Experiment Lifecycle
+
+Use Arena tool schemas and responses as the source of truth for identifiers,
+configured workers, disabled capabilities, status, resumability, and errors.
+Use `list_subagents` when worker availability matters. Never infer runtime state
+from this reference or edit persisted state directly.
+
+## States and Inspection
+
+Experiment statuses are:
+
+- `DRAFT`: planning and approval;
+- `RESEARCH`: evidence gathering;
+- `DEVELOP`: implementation or training;
+- `SUCCESS`: terminal success with a final report;
+- `FAIL`: terminal failure with a final report.
+
+Subagent job statuses are `PENDING`, `RUNNING`, `INTERRUPTED`, `CANCELLED`,
+`DONE`, and `FAIL`.
+
+- Use `list_experiments` to establish existing work and lineage.
+- Use `get_experiment` for one persisted experiment record.
+- Use `get_experiment_activity` when linked worker jobs or results matter.
+- Review relevant plans and reports before proposing related work.
+
+If any experiment exists, a new experiment must have an existing `parent_id`.
+Use `create_experiment` to create its DRAFT record and standard artifact paths.
+Use `update_experiment` only for editable metadata such as name or parent.
+
+## Delegation
+
+After the plan is approved, dispatch the one initial job required by the
+manager contract:
+
+- Use `dispatch_experiment_research` when evidence gaps remain.
+- Use `dispatch_experiment_development` when evidence is sufficient.
+
+Never dispatch research while development is active or development while
+research is active. Use Arena's experiment tools so every worker job remains
+linked to its experiment. Never call a worker backend directly.
+
+Researchers are isolated from project files and use internet tools. Every
+research prompt must be self-contained, contain no project paths, and use only
+this shape:
+
+```text
+Research depth: <shallow or deep>
+Research these topics:
+- <topic>
+Write a report covering:
+- <coverage item>
+Include these sections:
+- <section>
+```
+
+Do not add a preamble, methodology, caveats, assumptions, access instructions,
+or tool instructions.
+
+## Status and Recovery
+
+For an explicit status, result, or recovery request:
+
+- Use `list_subagent_jobs`, optionally with `alive_only=true`, for a job list.
+- Use `get_subagent_job` for one persisted job and its result.
+- Use `get_subagent_status` for a configured backend's runtime status.
+- Use `stop_subagent` only when the user asks to stop active work.
+- Use `continue_experiment_job` only for an `INTERRUPTED` linked job. Preserve
+  the experiment and worker continuity reported by Arena.
+
+Do not repeatedly query a running job.
+
+- Use `pause_experiment` only when the user asks. It stops active workers and
+  returns the experiment to DRAFT.
+- Use `cancel_experiment` only when the user asks. It stops active workers and
+  terminates the experiment as FAIL.
+- Use `list_blocked_judge_items` to inspect judge-requested blocks and judge
+  processing errors. A blocked item does not necessarily mean the whole
+  experiment failed.
+- Help the user identify the intervention required by a blocked item, but do
+  not perform that remediation unless requested.
+- Use `resume_judge_item` only after the reported cause is resolved. Error
+  blocks retry the interrupted boundary; judge-requested blocks return to the
+  judge for a fresh decision.
+
+The Dashboard is read-only. Suggest it for a useful visual overview, comparison,
+or activity view, but use Arena tools for mutations.

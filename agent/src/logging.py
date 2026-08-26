@@ -5,13 +5,10 @@ from __future__ import annotations
 import logging
 import logging.config
 from pathlib import Path
-from typing import Literal
 
 from .config import LOG_DIR, LoggingConfig
 
-LoggingRole = Literal["arena", "assistant"]
-_ARENA_LOG = LOG_DIR / "arena.log"
-_ASSISTANT_LOG = LOG_DIR / "assistant.log"
+_APPLICATION_LOG = LOG_DIR / "arena.log"
 _UVICORN_LOG = LOG_DIR / "api.log"
 _UVICORN_ERROR_LOG = LOG_DIR / "api.error.log"
 _UVICORN_ACCESS_LOG = LOG_DIR / "api.access.log"
@@ -24,15 +21,13 @@ _CONFIGURED_LOGGERS = (
 )
 
 
-def application_log_path(role: LoggingRole = "assistant") -> Path:
-    """Return the application log used by one process role."""
-    return _ARENA_LOG if role == "arena" else _ASSISTANT_LOG
+def application_log_path() -> Path:
+    """Return the application log path."""
+    return _APPLICATION_LOG
 
 
 def configure_logging(
     config: LoggingConfig | None = None,
-    *,
-    role: LoggingRole = "assistant",
 ) -> None:
     """Route application and Uvicorn logs to their configured files."""
     config = config or LoggingConfig()
@@ -57,10 +52,10 @@ def configure_logging(
                 },
             },
             "handlers": {
-                "assistant": {
+                "application": {
                     **handler_defaults,
                     "formatter": "default",
-                    "filename": str(application_log_path(role)),
+                    "filename": str(application_log_path()),
                 },
                 "uvicorn": {
                     **handler_defaults,
@@ -80,11 +75,11 @@ def configure_logging(
             },
             "loggers": {
                 "inventory_agent": {
-                    "handlers": ["assistant"],
+                    "handlers": ["application"],
                     "level": "INFO",
                     "propagate": False,
                 },
-                "py.warnings": {"handlers": ["assistant"], "level": "WARNING", "propagate": False},
+                "py.warnings": {"handlers": ["application"], "level": "WARNING", "propagate": False},
                 "uvicorn": {"handlers": ["uvicorn"], "level": "INFO", "propagate": False},
                 "uvicorn.error": {"handlers": ["uvicorn_error"], "level": "INFO", "propagate": False},
                 "uvicorn.access": {"handlers": ["uvicorn_access"], "level": "INFO", "propagate": False},

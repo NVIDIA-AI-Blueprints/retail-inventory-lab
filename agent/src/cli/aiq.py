@@ -48,7 +48,7 @@ def install_command() -> None:
     if missing:
         names = ", ".join(missing)
         raise click.ClickException(f"AIQ requires {names}; run inventory-agent edit secrets")
-    assistant_data = _load_assistant_data()
+    config_data = _load_config_data()
 
     # Install the application-owned profile and wait for both services.
     _materialize_assets()
@@ -57,7 +57,7 @@ def install_command() -> None:
 
     # Enable research only after the deployed backend reports healthy.
     port = _aiq_port(env)
-    _configure_researcher({"type": "aiq", "url": f"http://127.0.0.1:{port}"}, assistant_data)
+    _configure_researcher({"type": "aiq", "url": f"http://127.0.0.1:{port}"}, config_data)
     click.echo(f"AIQ is ready at http://127.0.0.1:{port}")
     click.echo("Restart Inventory Agent to enable research.")
 
@@ -101,7 +101,7 @@ def stop_command() -> None:
 def uninstall_command() -> None:
     """Remove the managed AIQ deployment and all persisted runtime data."""
     _require_docker_compose()
-    assistant_data = _load_assistant_data()
+    config_data = _load_config_data()
     click.confirm(
         "Delete the local AIQ deployment and all AIQ job and checkpoint data?",
         abort=True,
@@ -110,7 +110,7 @@ def uninstall_command() -> None:
     # Materialize the profile so cleanup still works after managed files were deleted.
     _materialize_assets()
     _run_compose("down", "--volumes", "--remove-orphans")
-    _configure_researcher({"type": "disabled"}, assistant_data)
+    _configure_researcher({"type": "disabled"}, config_data)
     try:
         shutil.rmtree(_AIQ_ROOT)
     except OSError as exc:
@@ -242,20 +242,20 @@ def _run_compose(*args: str) -> None:
         raise click.ClickException(f"docker compose {' '.join(args)} failed with exit status {result.returncode}")
 
 
-def _load_assistant_data() -> dict[str, object]:
-    """Load and validate assistant data before starting AIQ."""
+def _load_config_data() -> dict[str, object]:
+    """Load and validate configuration data before starting AIQ."""
     if not config.CONFIG_FILE.is_file():
-        raise click.ClickException("Assistant configuration is missing; run inventory-agent edit config")
+        raise click.ClickException("Inventory Agent configuration is missing; run inventory-agent edit config")
 
     # Validate the complete schema before any deployment side effects.
     try:
-        config.AssistantConfig.from_yaml_file(config.CONFIG_FILE)
+        config.InventoryAgentConfig.from_yaml_file(config.CONFIG_FILE)
         with config.CONFIG_FILE.open(encoding="utf-8") as file:
             raw: object = yaml.safe_load(file)
     except (OSError, ValueError, yaml.YAMLError) as exc:
-        raise click.ClickException(f"unable to load assistant configuration: {exc}") from exc
+        raise click.ClickException(f"unable to load Inventory Agent configuration: {exc}") from exc
     if not isinstance(raw, dict):
-        raise click.ClickException(f"Assistant configuration must be a YAML mapping: {config.CONFIG_FILE}")
+        raise click.ClickException(f"Inventory Agent configuration must be a YAML mapping: {config.CONFIG_FILE}")
     return cast(dict[str, object], raw)
 
 
@@ -264,9 +264,9 @@ def _configure_researcher(researcher: dict[str, str], data: dict[str, object]) -
     # Preserve user-selected fields while replacing only the researcher backend.
     subagents = data.get("subagents")
     if not isinstance(subagents, dict):
-        raise click.ClickException("Assistant configuration must define subagents")
+        raise click.ClickException("Inventory Agent configuration must define subagents")
     subagents["researcher"] = researcher
-    config.AssistantConfig.model_validate(data)
+    config.InventoryAgentConfig.model_validate(data)
 
     # Validate first, then atomically replace the active configuration.
     content = yaml.safe_dump(data, sort_keys=False)

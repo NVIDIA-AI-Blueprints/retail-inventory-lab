@@ -69,28 +69,28 @@ def test_start_detaches_arena_and_records_launch_directory(
     assert not log_file.exists()
 
 
-def test_run_selects_arena_logging_role(monkeypatch: pytest.MonkeyPatch) -> None:
-    """Arena run configures its role before constructing the application."""
-    roles: list[str] = []
+def test_run_serves_the_application(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Arena run serves the implicit application."""
+    applications = 0
 
     async def serve() -> None:
         return None
 
-    monkeypatch.setattr(
-        context.CliContext,
-        "prepare_runtime",
-        lambda _self, _ctx, *, role: roles.append(role),
-    )
+    def application(_self: object, _ctx: object) -> SimpleNamespace:
+        nonlocal applications
+        applications += 1
+        return SimpleNamespace(serve=serve)
+
     monkeypatch.setattr(
         context.CliContext,
         "application",
-        lambda _self, _ctx, _application_type: SimpleNamespace(serve=serve),
+        application,
     )
 
     result = CliRunner().invoke(arena.arena_group, ["run"])
 
     assert result.exit_code == 0, result.output
-    assert roles == ["arena"]
+    assert applications == 1
 
 
 def test_status_reports_pid_and_daemon_working_directory(

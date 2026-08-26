@@ -97,7 +97,7 @@ class _FakeSubagents:
             jobs = [
                 job
                 for job in jobs
-                if job.status in {SubagentJobStatus.PENDING, SubagentJobStatus.RUNNING}
+                if job.status in {SubagentJobStatus.PENDING, SubagentJobStatus.RUNNING, SubagentJobStatus.WAITING}
             ]
         if launch_metadata is None:
             return jobs
@@ -127,7 +127,7 @@ class _FakeSubagents:
             if (
                 job.subagent == subagent_name
                 and job.thread_id == thread_id
-                and job.status in {SubagentJobStatus.PENDING, SubagentJobStatus.RUNNING}
+                and job.status in {SubagentJobStatus.PENDING, SubagentJobStatus.RUNNING, SubagentJobStatus.WAITING}
             ):
                 job.status = SubagentJobStatus.CANCELLED
 

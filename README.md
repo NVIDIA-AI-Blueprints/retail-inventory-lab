@@ -6,7 +6,7 @@
 
 | Inventory Lab | Inventory Agent |
 | --- | --- |
-| `inventory-lab` is a Python package that gives AI agents a sandbox for discovering inventory-control algorithms. Agents bring or generate a supply-chain network, interact with a Gymnasium-style environment, train through TorchRL, and compare the policies they discover before anyone tries them in the real world. Inventory Lab provides the GPU-native simulator for multi-echelon, multi-SKU inventory control, plus the network-graph modeling and Monte Carlo evaluation utilities around it. | `inventory-agent` intelligently guides teams of specialist research and development agents through discovery—from exploring ideas and designing experiments to building and validating new inventory models. |
+| `inventory-lab` is a Python package that gives AI agents a sandbox for discovering inventory-control algorithms. Agents bring or generate a supply-chain network, interact with a Gymnasium-style environment, train through TorchRL, and compare the policies they discover before anyone tries them in the real world. Inventory Lab provides the GPU-native simulator for multi-echelon, multi-SKU inventory control, plus the network-graph modeling and Monte Carlo evaluation utilities around it. | `inventory-agent` provides Arena: experiment services, managed research and development workers, judge automation, a Dashboard, and MCP tools for an external manager. |
 | Learn more: [📓 Inventory Lab documentation](docs/lab/README.md) | Learn more: [📓 Inventory Agent documentation](docs/agent/README.md) |
 
 ## Quick Start
@@ -33,11 +33,11 @@ inventory-agent edit secrets
 inventory-agent doctor
 ```
 
-Create your workspace.
+Create or initialize your workspace.
 
 ```bash
 cd ~/Documents # or wherever you like to work
-inventory-agent project init MY-NEW-PROJECT
+inventory-agent project init codex MY-NEW-PROJECT
 cd MY-NEW-PROJECT
 ```
 
@@ -51,11 +51,8 @@ Start the Arena services for the project, then launch the manager agent.
 # Start the Dashboard, experiment services, judge automation, and MCP server
 inventory-agent arena start
 
-# Use the CLI chat
-inventory-agent
-
-# Or open the project in VS Code and install the recommended extension
-code .
+# Launch the selected external manager from this repository
+codex
 ```
 
 Continue setting up your laboratory with the optional
@@ -210,12 +207,14 @@ flowchart LR
     SubAgentService --> Researchers & Developers
 ```
 
-The manager agent is the conversational control point between you and the
-automated research-and-development pipeline. Work with it from the terminal or
-an ACP-capable IDE such as VS Code to explore ideas, inspect existing work,
+The external manager agent is the conversational control point between you and
+the automated research-and-development pipeline. Work with it from its CLI or
+editor integration to explore ideas, inspect existing work,
 define experiment plans, start a pipeline, review evidence, and recover blocked
 work. The Dashboard provides the project board, results leaderboard, current
-activity, and other experiment metrics.
+activity, other experiment metrics, and approval controls when a subagent asks
+permission to run a tool. A flashing yellow activity light marks experiments
+waiting for that user decision.
 
 Arena runs separately from the manager and owns experiment state, subagent
 lifecycle, judge automation, the API, Dashboard, and MCP tools. The manager

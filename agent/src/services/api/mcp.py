@@ -30,6 +30,9 @@ ThreadId = Annotated[
     Field(description="Existing resumable developer thread ID."),
 ]
 RunId = Annotated[str, Field(description="Persisted subagent run ID.")]
+OptionalRunId = Annotated[str | None, Field(description="Optional persisted subagent run ID filter.")]
+PermissionId = Annotated[str, Field(description="Pending ACP permission request ID.")]
+PermissionOptionId = Annotated[str, Field(description="Option ID offered by the pending permission request.")]
 SubagentName = Annotated[str, Field(description="Configured subagent name.")]
 EventId = Annotated[str, Field(description="Persisted judge inbox event ID.")]
 
@@ -147,6 +150,20 @@ def build_mcp_server(
     async def list_subagent_jobs(alive_only: bool = False) -> str:
         """Return persisted subagent jobs, optionally limited to alive jobs."""
         return await subagent_operations.list_subagent_jobs(alive_only)
+
+    @server.tool(tags={"query"})
+    async def list_pending_subagent_permissions(run_id: OptionalRunId = None) -> str:
+        """List unresolved subagent permissions and the choices offered to the user."""
+        return await subagent_operations.list_pending_subagent_permissions(run_id)
+
+    @server.tool(tags={"mutation"})
+    async def resolve_subagent_permission(
+        run_id: RunId,
+        permission_id: PermissionId,
+        option_id: PermissionOptionId,
+    ) -> str:
+        """Submit an option explicitly selected by the user for a pending permission."""
+        return await subagent_operations.resolve_subagent_permission(run_id, permission_id, option_id)
 
     @server.tool(tags={"mutation"})
     async def stop_subagent(

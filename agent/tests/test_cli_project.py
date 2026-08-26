@@ -56,14 +56,17 @@ if args[0] == "init":
     )
 elif args[0] == "add":
     requirement = args[-1]
-    (root / "pyproject.toml").write_text(
-        '[project]\\nname = "inventory-project"\\nversion = "0.1.0"\\n'
-        f'requires-python = ">=3.11"\\ndependencies = [{json.dumps(requirement)}]\\n',
-        encoding="utf-8",
-    )
+    project_file = root / "pyproject.toml"
+    project_content = project_file.read_text(encoding="utf-8")
+    if requirement not in project_content:
+        project_content = project_content.replace(
+            "dependencies = []",
+            f"dependencies = [{json.dumps(requirement)}]",
+        )
+        project_file.write_text(project_content, encoding="utf-8")
     (root / "uv.lock").write_text("version = 1\\n", encoding="utf-8")
     environment = root / ".venv"
-    environment.mkdir()
+    environment.mkdir(exist_ok=True)
     (environment / "installed-from-remote").touch()
 else:
     raise SystemExit(f"unexpected uv command: {args}")
@@ -83,19 +86,23 @@ def test_project_init_creates_and_commits_project(tmp_path: Path) -> None:
     subprocess.run(["git", "config", "--global", "user.email", "inventory-agent@example.com"], check=True)
     project = tmp_path / "inventory-project"
 
-    result = CliRunner().invoke(main, ["project", "init", str(project)])
+    result = CliRunner().invoke(main, ["project", "init", "codex", str(project)])
 
     assert result.exit_code == 0, result.output
     assert {path.relative_to(project) for path in project.rglob("*") if path.name != ".git"} >= {
         Path(".agents"),
         Path(".agents/skills"),
         Path(".agents/skills/inventory-policy-development/SKILL.md"),
+        Path(".agents/skills/inventory-agent-manager/SKILL.md"),
+        Path(".agents/skills/inventory-agent-manager/references/arena-lifecycle.md"),
+        Path(".agents/skills/operate-inventory-agent/SKILL.md"),
         Path(".agents/skills/run-slurm-cluster/SKILL.md"),
         Path(".agents/skills/run-slurm-cluster/scripts/submit_slurm_job.sh"),
         Path(".agents/skills/run-slurm-cluster/scripts/sync_to_cluster.sh"),
-        Path(".vscode"),
-        Path(".vscode/extensions.json"),
-        Path(".vscode/settings.json"),
+        Path(".agents/skills/sequential-decision-analytics/SKILL.md"),
+        Path(".agents/skills/sequential-decision-analytics/scripts/compile_decision_graph.py"),
+        Path(".agents/skills/sequential-decision-analytics/scripts/render_decision_graph_html.py"),
+        Path(".codex/config.toml"),
         Path("configs"),
         Path("configs/.gitkeep"),
         Path("plans"),
@@ -112,21 +119,36 @@ def test_project_init_creates_and_commits_project(tmp_path: Path) -> None:
         Path("uv.lock"),
         Path(".venv"),
     }
-    assert json.loads((project / ".vscode" / "extensions.json").read_text()) == {
-        "recommendations": ["formulahendry.acp-client"]
-    }
-    assert json.loads((project / ".vscode" / "settings.json").read_text()) == {
-        "acp.agents": {
-            "Inventory Lab": {
-                "command": "inventory-agent",
-                "args": ["acp"],
-            }
-        }
-    }
-    assert (project / "AGENTS.md").read_text(encoding="utf-8") == ""
-    assert "project-level `pyproject.toml`" in (
+    assert not (project / ".vscode").exists()
+    assert (project / ".codex" / "config.toml").read_text(encoding="utf-8") == (
+        '[mcp_servers.arena]\nurl = "http://127.0.0.1:8080/mcp"\n'
+    )
+    assert ".venv/" in (project / ".gitignore").read_text(encoding="utf-8")
+    agents_content = (project / "AGENTS.md").read_text(encoding="utf-8")
+    assert agents_content.startswith("# Inventory Agent Project")
+    assert "## Experiment Workflow" not in agents_content
+    assert "Dispatch exactly one initial job" not in agents_content
+    assert "Unless the current session is explicitly identified" in agents_content
+    assert ".agents/skills/inventory-agent-manager/SKILL.md" in agents_content
+    assert "## Policy and Evidence Standards" in agents_content
+    assert "## Project Layout" in agents_content
+    manager_skill = (project / ".agents" / "skills" / "inventory-agent-manager" / "SKILL.md").read_text(
+        encoding="utf-8"
+    )
+    assert "# Manager Role" in manager_skill
+    assert "## Dispatch Boundary" in manager_skill
+    assert "launch a generic subagent" in manager_skill
+    assert "## Fail-Closed Rule" in manager_skill
+    assert "If Arena is unavailable or cannot dispatch" in manager_skill
+    assert "Do not fall back" in manager_skill
+    assert "Arena owns experiment and worker lifecycle state" in (
         project / ".agents" / "skills" / "inventory-policy-development" / "SKILL.md"
     ).read_text(encoding="utf-8")
+    arena_lifecycle = (
+        project / ".agents" / "skills" / "inventory-agent-manager" / "references" / "arena-lifecycle.md"
+    ).read_text(encoding="utf-8")
+    assert "dispatch_experiment_research" in arena_lifecycle
+    assert "resume_judge_item" in arena_lifecycle
     assert os.access(
         project / ".agents" / "skills" / "run-slurm-cluster" / "scripts" / "submit_slurm_job.sh",
         os.X_OK,
@@ -140,35 +162,67 @@ def test_project_init_creates_and_commits_project(tmp_path: Path) -> None:
     assert "build-system" not in project_data
     assert "tool" not in project_data
     assert "\n\nNext steps:\n\n" in result.output
+    assert f"Configured Inventory Agent project in {project}" in result.output
     assert f"cd {project}" in result.output
-    assert "uv run python" in result.output
+    assert "inventory-agent arena start" in result.output
+    assert "codex  # Launch the selected manager" in result.output
+    assert "uv run python" not in result.output
 
 
 def test_project_init_defaults_to_current_empty_directory() -> None:
     """The default project path is the current directory."""
     runner = CliRunner()
     with runner.isolated_filesystem():
-        result = runner.invoke(main, ["project", "init"])
+        result = runner.invoke(main, ["project", "init", "codex"])
         root = Path.cwd()
 
         assert result.exit_code == 0, result.output
         assert (root / ".git").is_dir()
-        assert (root / ".vscode" / "settings.json").is_file()
+        assert (root / ".codex" / "config.toml").is_file()
 
 
-def test_project_init_rejects_nonempty_directory(tmp_path: Path) -> None:
-    """Project initialization never modifies a nonempty directory."""
+def test_project_init_preserves_populated_directory(tmp_path: Path, fake_uv: Path) -> None:
+    """Project initialization adds missing files without replacing existing content."""
     existing = tmp_path / "existing"
     existing.mkdir()
     marker = existing / "keep.txt"
     marker.write_text("keep", encoding="utf-8")
+    (existing / "pyproject.toml").write_text(
+        '[project]\nname = "existing-project"\nversion = "1.2.3"\n'
+        'requires-python = ">=3.11"\ndependencies = []\n\n'
+        '[tool.existing]\nvalue = "preserve"\n',
+        encoding="utf-8",
+    )
+    (existing / ".gitignore").write_text("custom-output/\n", encoding="utf-8")
+    (existing / "AGENTS.md").write_text("custom instructions\n", encoding="utf-8")
+    existing_skill = existing / ".agents" / "skills" / "inventory-policy-development" / "SKILL.md"
+    existing_skill.parent.mkdir(parents=True)
+    existing_skill.write_text("custom skill\n", encoding="utf-8")
 
-    result = CliRunner().invoke(main, ["project", "init", str(existing)])
+    result = CliRunner().invoke(main, ["project", "init", "codex", str(existing)])
 
-    assert result.exit_code == 1
-    assert "project directory must be empty" in result.output
+    assert result.exit_code == 0, result.output
     assert marker.read_text(encoding="utf-8") == "keep"
-    assert not (existing / ".git").exists()
+    assert (existing / "AGENTS.md").read_text(encoding="utf-8") == "custom instructions\n"
+    assert existing_skill.read_text(encoding="utf-8") == "custom skill\n"
+    assert (existing / ".git").is_dir()
+    assert (existing / ".gitignore").read_text(encoding="utf-8") == "custom-output/\n"
+    project_data = tomllib.loads((existing / "pyproject.toml").read_text(encoding="utf-8"))
+    assert project_data["project"]["name"] == "existing-project"
+    assert project_data["tool"]["existing"]["value"] == "preserve"
+    assert project_data["project"]["dependencies"] == [project_cli._INVENTORY_LAB_REQUIREMENT]
+    commands = [json.loads(line) for line in fake_uv.read_text(encoding="utf-8").splitlines()]
+    assert [command[0] for command in commands] == ["add"]
+    assert "were not staged or committed" in result.output
+    assert _git(existing, "status", "--porcelain")
+    head = subprocess.run(
+        ["git", "rev-parse", "--verify", "HEAD"],
+        cwd=existing,
+        capture_output=True,
+        check=False,
+        text=True,
+    )
+    assert head.returncode != 0
 
 
 def test_project_init_requires_uv_before_creating_target(
@@ -180,7 +234,7 @@ def test_project_init_requires_uv_before_creating_target(
     git = project_cli.shutil.which("git")
     monkeypatch.setattr(project_cli.shutil, "which", lambda name: git if name == "git" else None)
 
-    result = CliRunner().invoke(main, ["project", "init", str(project)])
+    result = CliRunner().invoke(main, ["project", "init", "codex", str(project)])
 
     assert result.exit_code == 1
     assert "uv is required" in result.output
@@ -191,7 +245,7 @@ def test_project_init_uses_standalone_remote_only_uv_commands(tmp_path: Path, fa
     """uv initialization cannot discover or install local workspace packages."""
     project = tmp_path / "uv-command-project"
 
-    result = CliRunner().invoke(main, ["project", "init", str(project)])
+    result = CliRunner().invoke(main, ["project", "init", "codex", str(project)])
 
     assert result.exit_code == 0, result.output
     commands = [json.loads(line) for line in fake_uv.read_text(encoding="utf-8").splitlines()]
@@ -220,7 +274,7 @@ def test_project_init_uv_failure_prevents_initial_commit(
     project = tmp_path / "failed-uv-project"
     monkeypatch.setenv("FAKE_UV_FAIL", "add")
 
-    result = CliRunner().invoke(main, ["project", "init", str(project)])
+    result = CliRunner().invoke(main, ["project", "init", "codex", str(project)])
 
     assert result.exit_code == 1
     assert "simulated uv add failure" in result.output
@@ -240,23 +294,113 @@ def test_project_init_adds_files_without_modifying_existing_git_repository(tmp_p
     project.mkdir()
     subprocess.run(["git", "init", "--quiet"], cwd=project, check=True)
 
-    result = CliRunner().invoke(main, ["project", "init", str(project)])
+    result = CliRunner().invoke(main, ["project", "init", "codex", str(project)])
 
     assert result.exit_code == 0, result.output
-    assert (project / ".vscode" / "settings.json").is_file()
+    assert (project / ".codex" / "config.toml").is_file()
     assert (project / "pyproject.toml").is_file()
     assert (project / "uv.lock").is_file()
     status = _git(project, "status", "--porcelain")
-    assert "?? .vscode/" in status
+    assert "?? .codex/" in status
     assert "?? pyproject.toml" in status
     assert all(line.startswith("??") for line in status.splitlines())
+
+
+def test_project_init_is_idempotent(tmp_path: Path, fake_uv: Path) -> None:
+    """Running initialization twice produces no second repository change or commit."""
+    subprocess.run(["git", "config", "--global", "user.name", "Inventory Agent Test"], check=True)
+    subprocess.run(["git", "config", "--global", "user.email", "inventory-agent@example.com"], check=True)
+    project = tmp_path / "repeatable-project"
+    runner = CliRunner()
+
+    first = runner.invoke(main, ["project", "init", "codex", str(project)])
+    first_files = {
+        path.relative_to(project): path.read_bytes()
+        for path in project.rglob("*")
+        if path.is_file() and ".git" not in path.relative_to(project).parts
+    }
+    second = runner.invoke(main, ["project", "init", "codex", str(project)])
+    second_files = {
+        path.relative_to(project): path.read_bytes()
+        for path in project.rglob("*")
+        if path.is_file() and ".git" not in path.relative_to(project).parts
+    }
+
+    assert first.exit_code == 0, first.output
+    assert second.exit_code == 0, second.output
+    assert second_files == first_files
+    assert _git(project, "status", "--porcelain") == ""
+    assert _git(project, "rev-list", "--count", "HEAD") == "1"
+    commands = [json.loads(line) for line in fake_uv.read_text(encoding="utf-8").splitlines()]
+    assert [command[0] for command in commands] == ["init", "add", "add"]
+
+
+def test_project_init_merges_existing_codex_configuration(tmp_path: Path) -> None:
+    """Codex initialization appends Arena without replacing other project settings."""
+    project = tmp_path / "codex-project"
+    project.mkdir()
+    subprocess.run(["git", "init", "--quiet"], cwd=project, check=True)
+    codex_config = project / ".codex" / "config.toml"
+    codex_config.parent.mkdir()
+    codex_config.write_text(
+        'model = "gpt-existing"\n\n[mcp_servers.other]\nurl = "http://example.test/mcp"\n',
+        encoding="utf-8",
+    )
+
+    first = CliRunner().invoke(main, ["project", "init", "codex", str(project)])
+    second = CliRunner().invoke(main, ["project", "init", "codex", str(project)])
+
+    assert first.exit_code == 0, first.output
+    assert second.exit_code == 0, second.output
+    content = codex_config.read_text(encoding="utf-8")
+    config_data = tomllib.loads(content)
+    assert config_data["model"] == "gpt-existing"
+    assert config_data["mcp_servers"]["other"]["url"] == "http://example.test/mcp"
+    assert config_data["mcp_servers"]["arena"]["url"] == "http://127.0.0.1:8080/mcp"
+    assert content.count("[mcp_servers.arena]") == 1
+
+
+def test_project_init_merges_existing_vscode_mcp_configuration(tmp_path: Path) -> None:
+    """VS Code initialization preserves existing files and MCP servers."""
+    project = tmp_path / "vscode-project"
+    project.mkdir()
+    subprocess.run(["git", "init", "--quiet"], cwd=project, check=True)
+    vscode = project / ".vscode"
+    vscode.mkdir()
+    (vscode / "extensions.json").write_text(
+        json.dumps({"recommendations": ["existing.extension"]}),
+        encoding="utf-8",
+    )
+    (vscode / "settings.json").write_text(
+        json.dumps({"editor.fontSize": 14}),
+        encoding="utf-8",
+    )
+    (vscode / "mcp.json").write_text(
+        json.dumps({"servers": {"other": {"url": "http://example.test/mcp"}}}),
+        encoding="utf-8",
+    )
+
+    result = CliRunner().invoke(main, ["project", "init", "vscode-copilot", str(project)])
+
+    assert result.exit_code == 0, result.output
+    extensions = json.loads((vscode / "extensions.json").read_text(encoding="utf-8"))
+    settings = json.loads((vscode / "settings.json").read_text(encoding="utf-8"))
+    mcp = json.loads((vscode / "mcp.json").read_text(encoding="utf-8"))
+    assert extensions["recommendations"] == ["existing.extension"]
+    assert settings["editor.fontSize"] == 14
+    assert "acp.agents" not in settings
+    assert mcp["servers"]["other"]["url"] == "http://example.test/mcp"
+    assert mcp["servers"]["arena"] == {
+        "type": "http",
+        "url": "http://127.0.0.1:8080/mcp",
+    }
 
 
 def test_project_init_skips_commit_when_git_identity_is_missing(tmp_path: Path) -> None:
     """Missing Git identity leaves generated files staged with a warning."""
     project = tmp_path / "uncommitted-project"
 
-    result = CliRunner().invoke(main, ["project", "init", str(project)])
+    result = CliRunner().invoke(main, ["project", "init", "codex", str(project)])
 
     assert result.exit_code == 0, result.output
     assert "initial commit skipped" in result.output
@@ -271,11 +415,88 @@ def test_project_init_returns_only_the_missing_identity_command(tmp_path: Path) 
     subprocess.run(["git", "config", "--global", "user.name", "Configured User"], check=True)
     project = tmp_path / "missing-email-project"
 
-    result = CliRunner().invoke(main, ["project", "init", str(project)])
+    result = CliRunner().invoke(main, ["project", "init", "codex", str(project)])
 
     assert result.exit_code == 0, result.output
     assert "config --local user.name" not in result.output
     assert f"git -C {project} config --local user.email you@example.com" in result.output
+
+
+@pytest.mark.parametrize(
+    ("agent_type", "config_path", "expected", "launch_command"),
+    [
+        (
+            "claude-code",
+            ".mcp.json",
+            {"mcpServers": {"arena": {"type": "http", "url": "http://127.0.0.1:8080/mcp"}}},
+            "claude",
+        ),
+        (
+            "dcode",
+            ".mcp.json",
+            {"mcpServers": {"arena": {"type": "http", "url": "http://127.0.0.1:8080/mcp"}}},
+            "dcode",
+        ),
+        (
+            "opencode",
+            "opencode.json",
+            {
+                "$schema": "https://opencode.ai/config.json",
+                "mcp": {"arena": {"type": "remote", "url": "http://127.0.0.1:8080/mcp", "enabled": True}},
+            },
+            "opencode",
+        ),
+        (
+            "zed",
+            ".zed/settings.json",
+            {"context_servers": {"arena": {"url": "http://127.0.0.1:8080/mcp"}}},
+            "zed .",
+        ),
+        (
+            "cursor",
+            ".cursor/mcp.json",
+            {"mcpServers": {"arena": {"url": "http://127.0.0.1:8080/mcp"}}},
+            "cursor .",
+        ),
+        (
+            "gemini-cli",
+            ".gemini/settings.json",
+            {"mcpServers": {"arena": {"httpUrl": "http://127.0.0.1:8080/mcp"}}},
+            "gemini",
+        ),
+        (
+            "vscode-copilot",
+            ".vscode/mcp.json",
+            {"servers": {"arena": {"type": "http", "url": "http://127.0.0.1:8080/mcp"}}},
+            "code .",
+        ),
+    ],
+)
+def test_project_init_writes_selected_agent_mcp_config(
+    tmp_path: Path,
+    agent_type: str,
+    config_path: str,
+    expected: dict[str, object],
+    launch_command: str,
+) -> None:
+    """Project initialization writes the selected client's native MCP shape."""
+    project = tmp_path / agent_type
+
+    result = CliRunner().invoke(main, ["project", "init", agent_type, str(project)])
+
+    assert result.exit_code == 0, result.output
+    assert json.loads((project / config_path).read_text(encoding="utf-8")) == expected
+    assert f"{launch_command}  # Launch the selected manager" in result.output
+
+
+def test_project_init_requires_supported_agent_type() -> None:
+    """Project initialization requires an explicit supported client selector."""
+    result = CliRunner().invoke(main, ["project", "init"])
+
+    assert result.exit_code == 2
+    assert "Missing argument" in result.output
+    assert "AGENT_TYPE" in result.output
+    assert "vscode-copilot" in result.output
 
 
 def test_project_status_prints_static_ascii_kanban(
@@ -298,7 +519,7 @@ def test_project_status_prints_static_ascii_kanban(
             status=ExperimentStatus.DEVELOP,
         )
     )
-    monkeypatch.setattr(project_cli.ExperimentService, "from_config", lambda: service)
+    monkeypatch.setattr(ExperimentService, "from_config", lambda: service)
 
     result = CliRunner().invoke(main, ["project", "status"])
 
@@ -330,7 +551,7 @@ def test_project_status_json_preserves_columns_and_orders_recent_first(
         ),
     ):
         registry.save(experiment)
-    monkeypatch.setattr(project_cli.ExperimentService, "from_config", lambda: service)
+    monkeypatch.setattr(ExperimentService, "from_config", lambda: service)
 
     result = CliRunner().invoke(main, ["project", "status", "--json"])
 
@@ -347,21 +568,18 @@ def test_project_clear_removes_only_current_project_state(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """Project clear deletes scoped agent state without touching repository or global files."""
+    """Project clear deletes scoped Arena state without touching repository or shared files."""
     repository = tmp_path / "repository"
     repository.mkdir()
     repository_marker = repository / "keep.txt"
     repository_marker.write_text("keep", encoding="utf-8")
     agent_root = tmp_path / "agent-root"
-    global_marker = agent_root / "AGENTS.md"
-    global_marker.parent.mkdir()
-    global_marker.write_text("global memory", encoding="utf-8")
+    shared_marker = agent_root / "keep.txt"
+    shared_marker.parent.mkdir()
+    shared_marker.write_text("shared state", encoding="utf-8")
     project_state = agent_root / "projects" / "repository-key"
     project_state.mkdir(parents=True)
     for relative_path in (
-        Path("checkpoints.db"),
-        Path("judge_checkpoints.db"),
-        Path("chat_history"),
         Path("experiments/cache.db"),
         Path("subagents/cache.db"),
         Path("judge_inbox/cache.db"),
@@ -378,7 +596,7 @@ def test_project_clear_removes_only_current_project_state(
     assert result.exit_code == 0, result.output
     assert not project_state.exists()
     assert repository_marker.read_text(encoding="utf-8") == "keep"
-    assert global_marker.read_text(encoding="utf-8") == "global memory"
+    assert shared_marker.read_text(encoding="utf-8") == "shared state"
     assert f"Cleared Inventory Agent project state for {repository}" in result.output
     assert f"Removed {project_state}" in result.output
 
@@ -391,7 +609,8 @@ def test_project_clear_requires_confirmation(
     agent_root = tmp_path / "agent-root"
     project_state = agent_root / "projects" / "repository-key"
     project_state.mkdir(parents=True)
-    marker = project_state / "checkpoints.db"
+    marker = project_state / "experiments" / "cache.db"
+    marker.parent.mkdir()
     marker.write_text("state", encoding="utf-8")
     monkeypatch.setattr(project_cli.config, "AGENT_ROOT", agent_root)
     monkeypatch.setattr(project_cli.config, "PROJECT_STATE_ROOT", project_state)

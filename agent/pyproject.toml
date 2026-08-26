@@ -5,7 +5,7 @@ build-backend = "setuptools.build_meta"
 [project]
 name = "inventory-agent"
 version = "0.1.0"
-description = "ACP-backed Inventory Agent for inventory-lab"
+description = "Arena service for inventory-lab experiments"
 readme = "README.md"
 requires-python = ">=3.11,<3.14"
 license = { text = "Proprietary" }
@@ -13,22 +13,18 @@ authors = [{ name = "Jeremy Coupe" }, { name = "Ryan Kraus" }]
 dependencies = [
     "deepagents==0.6.12",
     "langchain-openai==1.3.3",
-    "deepagents-acp==0.0.8",
     "diskcache==5.6.3",
     "fastapi==0.136.1",
     "agent-client-protocol==0.11.0",
     "click==8.4.2",
-    "langgraph-checkpoint-sqlite==3.1.0",
-    "aiosqlite==0.22.0",
     "python-dotenv==1.2.2",
-    "prompt-toolkit>=3.0.52",
     "pydantic>=2",
     "pyyaml>=6",
     "rich>=13",
+    "typing-extensions>=4.4",
     "uvicorn==0.46.0",
     "concurrent-log-handler==0.9.29",
     "fastmcp==3.4.4",
-    "langchain-mcp-adapters==0.3.0",
 ]
 
 [project.optional-dependencies]
@@ -50,9 +46,7 @@ inventory-lab = { workspace = true }
 packages = [
     "inventory_agent",
     "inventory_agent.agent",
-    "inventory_agent.agent.backends",
     "inventory_agent.cli",
-    "inventory_agent.frontends",
     "inventory_agent.services",
     "inventory_agent.services.api",
     "inventory_agent.services.experiments",
@@ -67,19 +61,12 @@ inventory_agent = "src"
 [tool.setuptools.package-data]
 inventory_agent = [
     "aiq/*",
+    "project_template/AGENTS.md",
     "project_template/.agents/skills/**/*",
     "project_template/.gitignore",
-    "project_template/.vscode/*.json",
     "project_template/*/.gitkeep",
     "services/api/static/*",
-    "skills/**/*",
 ]
 
-[tool.mypy]
-python_version = "3.11"
-strict = true
-warn_return_any = true
-warn_unused_configs = true
-disallow_untyped_defs = true
-files = ["src/*.py", "src/agent/*.py", "src/agent/backends/*.py", "src/cli/*.py", "src/frontends/*.py", "src/services/*.py", "src/services/api/*.py", "src/services/experiments/*.py", "src/services/inbox/*.py", "src/services/subagents/*.py", "src/services/subagents/backends/*.py"]
-mypy_path = "."
+[tool.setuptools.exclude-package-data]
+"*" = ["**/__pycache__/*", "**/*.pyc"]

@@ -55,7 +55,7 @@ paths. Job history remains authoritative in the subagent service:
 Creation accepts a human-readable name, a one-segment slug, and a parent
 experiment ID. The first experiment may omit its parent; every subsequent
 experiment must reference an existing parent. The service always creates
-artifacts under the repository root selected when the assistant process starts:
+artifacts under the repository root selected when Arena starts:
 
 ```text
 src_dir_path    = repo_root / "src" / slug

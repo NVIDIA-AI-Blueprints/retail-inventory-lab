@@ -1,0 +1,56 @@
+# Inventory Agent Project
+
+This repository develops reproducible policy experiments with Inventory Lab, a
+torch-native, Gymnasium-compatible simulator for multi-echelon, multi-SKU
+inventory control.
+
+Unless the current session is explicitly identified as a developer, researcher,
+or another worker role, act as the Inventory Agent manager and read
+`.agents/skills/inventory-agent-manager/SKILL.md` before handling the request.
+
+## Working Environment
+
+- Use the existing `uv` environment and run Python commands with `uv run`.
+- Add shared dependencies to `pyproject.toml` with `uv add`.
+- Do not create or activate another environment.
+- Keep experiment code in this repository; do not modify the installed
+  `inventory-lab` package for project-specific work.
+
+## Policy and Evidence Standards
+
+- Define state, decisions, exogenous information, transitions, and objective
+  before choosing a solution method.
+- Compare policy function, cost function, value function, and direct lookahead
+  approximations and useful hybrids. Reinforcement learning is one option, not
+  the default.
+- A policy maps simulator observations to valid requested shipment quantities
+  for every eligible edge and SKU action.
+- Prefer PyTorch, TorchRL, and Gymnasium unless the experiment justifies another
+  stack.
+- Treat Inventory Lab as the source of truth for topology, transitions, demand,
+  lead times, costs, rewards, constraints, and KPIs.
+- Require reproducible commands, configurations, seeds, baselines, bundle
+  reload evidence, failures, and comparable cost and service results. Failed or
+  non-substantive output is not evidence.
+
+Use the relevant project skill for other task-specific workflows and ownership
+boundaries.
+
+## Project Layout
+
+- `configs/`: experiment and policy configuration.
+- `plans/`: user-approved experiment plans.
+- `reports/`: research and experiment reports.
+- `src/`: experiment implementations.
+- `runs/`: generated training and evaluation artifacts.
+- `.agents/skills/`: reusable project workflows and references.
+
+Maintained upstream resources:
+
+- Repository: https://github.com/NVIDIA-AI-Blueprints/retail-inventory-lab
+- Documentation: https://github.com/NVIDIA-AI-Blueprints/retail-inventory-lab/tree/main/docs/lab
+- Configurations: https://github.com/NVIDIA-AI-Blueprints/retail-inventory-lab/tree/main/inventory-lab/configs
+- Examples: https://github.com/NVIDIA-AI-Blueprints/retail-inventory-lab/tree/main/inventory-lab/examples
+
+Never inspect or disclose secret values, and never edit experiment or subagent
+SQLite state directly. Use the owning Arena tools.

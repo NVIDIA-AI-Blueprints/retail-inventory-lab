@@ -1,22 +1,12 @@
 ---
 name: run-slurm-cluster
-description: Run development, validation, training, or evaluation work on an SSH-accessible Slurm cluster. Use for local-to-cluster rsync, scheduler resource probes, small-to-large job progression, GPU allocations, Enroot/Pyxis containers, job submission, and bounded monitoring. When used by Inventory Agent, cluster execution belongs to the developer subagent rather than the manager.
+description: Run developer-owned validation, training, or evaluation work on an SSH-accessible Slurm cluster. Use for local-to-cluster rsync, scheduler resource probes, small-to-large job progression, GPU allocations, Enroot/Pyxis containers, job submission, and bounded monitoring. Do not use from an Inventory Agent manager session.
 ---
 
 # Run Slurm Cluster
 
 Use a local edit → safe sync → allocation probe → minimal smoke → deliberate
 scale-up loop. Treat every cluster as site-specific.
-
-## Inventory Agent Boundary
-
-When the Inventory Agent manager triggers this skill, dispatch the work
-through the configured developer subagent and experiment tools. Put the cluster
-requirements, approved resource scope, validation ladder, and expected evidence
-in the developer task. The manager must not SSH, submit jobs, or poll Slurm
-directly.
-
-A developer agent executing the task may use this skill and its scripts.
 
 ## Resolve This Skill
 
@@ -119,16 +109,6 @@ only when the user explicitly approves disabling the guard.
 Raw `--slurm-flag`, `--prelude`, and `--command` values intentionally become
 shell or scheduler input. Inspect them before submission. Use `--no-submit` to
 write and inspect a generated script without queueing it.
-
-## Monitoring
-
-- Check once immediately to capture job ID and initial state.
-- Wait roughly 60–120 seconds between short-job checks, 2–5 minutes for normal
-  jobs, and longer for full-scale jobs.
-- Prefer `sacct` plus bounded reads such as `tail -n 200`; avoid `watch`, tight
-  loops, and persistent `tail -f` from an agent.
-- Ask again before canceling jobs, deleting remote data, increasing the approved
-  resource class, or launching a materially larger/costlier run.
 
 ## Evidence
 

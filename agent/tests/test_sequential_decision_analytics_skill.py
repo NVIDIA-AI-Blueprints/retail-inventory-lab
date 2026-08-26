@@ -1,4 +1,4 @@
-"""Tests for the bundled sequential decision analytics skill."""
+"""Tests for the project-template sequential decision analytics skill."""
 
 from __future__ import annotations
 
@@ -7,7 +7,14 @@ import subprocess
 import sys
 from pathlib import Path
 
-_SKILL_DIR = Path(__file__).parents[1] / "src" / "skills" / "sequential-decision-analytics"
+_SKILL_DIR = (
+    Path(__file__).parents[1]
+    / "src"
+    / "project_template"
+    / ".agents"
+    / "skills"
+    / "sequential-decision-analytics"
+)
 
 
 def test_graph_assets_regenerate_outside_skill_working_directory(tmp_path: Path) -> None:

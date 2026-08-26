@@ -25,6 +25,7 @@ from .aiq_client import (
 from .protocol import (
     SubagentActivitySink,
     SubagentOperationNotSupported,
+    SubagentPermissionError,
     SubagentReconciliation,
     SubagentReconciliationAction,
     SubagentStatus,
@@ -253,6 +254,11 @@ class AIQSubagentBackend:
     def set_activity_sink(self, sink: SubagentActivitySink | None) -> None:
         """Reserve the common activity callback for future AIQ streaming."""
         self._activity_sink = sink
+
+    async def resolve_permission(self, thread_id: str, permission_id: str, option_id: str) -> None:
+        """Reject permissions because AIQ does not use the ACP interaction."""
+        del thread_id, permission_id, option_id
+        raise SubagentPermissionError("AIQ subagents do not expose interactive permission requests")
 
     def set_workspace_root(self, workspace_root: Path) -> None:
         """Accept workspace root updates for backend protocol parity."""

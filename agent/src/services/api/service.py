@@ -1,4 +1,4 @@
-"""FastAPI service exposing assistant state and application events."""
+"""FastAPI service exposing Arena state and application events."""
 
 from __future__ import annotations
 
@@ -16,13 +16,20 @@ from fastapi.staticfiles import StaticFiles
 
 from ...config import APIConfig
 from ...helpers import file_read_no_fail
-from ..eventbus import AssistantEvent, AssistantService, EventBus
+from ..eventbus import ApplicationService, AssistantEvent, EventBus
 from ..experiments import ExperimentNotFoundError, ExperimentService, ExperimentStatusDetail
 from ..experiments.service import EXPERIMENT_ID_METADATA_KEY
 from ..inbox import JudgeInboxService
-from ..subagents import SubagentJobStatus, SubagentService
+from ..subagents import SubagentJobStatus, SubagentPermissionError, SubagentService
 from .mcp import build_mcp_server
-from .models import ExperimentActivity, ExperimentSummary, ServiceStatus, SubagentJobDetail
+from .models import (
+    ExperimentActivity,
+    ExperimentSummary,
+    ServiceStatus,
+    SubagentJobDetail,
+    SubagentPermissionDecision,
+    SubagentPermissionResolution,
+)
 
 _SSE_HEARTBEAT_SECONDS = 15.0
 _STATIC_DIR = Path(__file__).with_name("static")
@@ -39,7 +46,7 @@ class _EmbeddedUvicornServer(uvicorn.Server):
         yield
 
 
-class APIService(AssistantService):
+class APIService(ApplicationService):
     """Serve the dashboard, experiment queries, and event stream."""
 
     service_name = "api"
@@ -160,9 +167,19 @@ class APIService(AssistantService):
 
         @app.get("/api/experiments", response_model=list[ExperimentSummary])
         async def list_experiments() -> list[ExperimentSummary]:
+            active_jobs = self._subagents.list_jobs(alive_only=True)
             active_experiment_ids = {
                 experiment_id
-                for job in self._subagents.list_jobs(alive_only=True)
+                for job in active_jobs
+                if isinstance(experiment_id := job.launch_metadata.get(EXPERIMENT_ID_METADATA_KEY), str)
+            }
+            pending_permission_run_ids = {
+                permission.run_id for permission in self._subagents.list_pending_permissions()
+            }
+            awaiting_approval_experiment_ids = {
+                experiment_id
+                for job in active_jobs
+                if job.run_id in pending_permission_run_ids
                 if isinstance(experiment_id := job.launch_metadata.get(EXPERIMENT_ID_METADATA_KEY), str)
             }
             return [
@@ -171,6 +188,7 @@ class APIService(AssistantService):
                     is_running=experiment.id in active_experiment_ids,
                     is_judging=self._judge_inbox.is_judging(experiment.id),
                     is_blocked=self._judge_inbox.is_blocked(experiment.id),
+                    is_awaiting_approval=experiment.id in awaiting_approval_experiment_ids,
                 )
                 for experiment in self._experiments.list_all()
             ]
@@ -182,11 +200,18 @@ class APIService(AssistantService):
             except ExperimentNotFoundError:
                 raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Experiment not found.") from None
             jobs = self._subagents.list_jobs(launch_metadata={EXPERIMENT_ID_METADATA_KEY: experiment_id})
+            job_run_ids = {job.run_id for job in jobs}
             summary = ExperimentSummary(
                 **experiment.model_dump(),
-                is_running=any(job.status in {SubagentJobStatus.PENDING, SubagentJobStatus.RUNNING} for job in jobs),
+                is_running=any(
+                    job.status in {SubagentJobStatus.PENDING, SubagentJobStatus.RUNNING, SubagentJobStatus.WAITING}
+                    for job in jobs
+                ),
                 is_judging=self._judge_inbox.is_judging(experiment_id),
                 is_blocked=self._judge_inbox.is_blocked(experiment_id),
+                is_awaiting_approval=any(
+                    permission.run_id in job_run_ids for permission in self._subagents.list_pending_permissions()
+                ),
             )
             return ExperimentActivity(
                 experiment=summary,
@@ -208,6 +233,23 @@ class APIService(AssistantService):
                 judge=self._judge_inbox.get(run_id),
                 activity=self._subagents.list_job_activity(run_id),
             )
+
+        @app.post(
+            "/api/subagent-jobs/{run_id}/permissions/{permission_id}",
+            response_model=SubagentPermissionResolution,
+        )
+        async def resolve_subagent_permission(
+            run_id: str,
+            permission_id: str,
+            decision: SubagentPermissionDecision,
+        ) -> SubagentPermissionResolution:
+            try:
+                await self._subagents.resolve_permission(run_id, permission_id, decision.option_id)
+            except KeyError:
+                raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Subagent job not found.") from None
+            except SubagentPermissionError as exc:
+                raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=str(exc)) from None
+            return SubagentPermissionResolution(permission_id=permission_id, option_id=decision.option_id)
 
         @app.get("/health", response_model=ServiceStatus)
         async def health() -> ServiceStatus:

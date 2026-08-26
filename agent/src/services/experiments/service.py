@@ -1,4 +1,4 @@
-"""Experiment service for tracking assistant-run policy experiments."""
+"""Experiment service for tracking Arena policy experiments."""
 
 from __future__ import annotations
 
@@ -9,7 +9,7 @@ from typing import TYPE_CHECKING
 
 from ...config import EXPERIMENT_STORE, REPO_ROOT
 from ...helpers import file_read_no_fail, utc_now
-from ..eventbus import AssistantService, EventBus
+from ..eventbus import ApplicationService, EventBus
 from ..registry import Registry
 from ..subagents.models import EXPERIMENT_JOB_ROLE_METADATA_KEY, SubagentJob
 from .events import ExperimentCreated, ExperimentResultsChanged, ExperimentStatusChanged, ExperimentUpdated
@@ -72,7 +72,7 @@ class ExperimentParentRequiredError(ValueError):
         super().__init__("A parent experiment is required after the first experiment.")
 
 
-class ExperimentService(AssistantService):
+class ExperimentService(ApplicationService):
     """Manage experiment records and their persisted state."""
 
     service_name = "experiments"
