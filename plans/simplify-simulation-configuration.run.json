@@ -1,8 +1,79 @@
 {
   "baseline": {
-    "commands": [],
-    "status": "pending",
-    "validated_commit": "9f7548586a680f412ec7b32a31afd7b2a780affd"
+    "commands": [
+      {
+        "command": "git branch --show-current",
+        "exit_code": 0,
+        "result": "min-sim-changes"
+      },
+      {
+        "command": "git rev-parse HEAD",
+        "exit_code": 0,
+        "result": "89f33babd492544afbd47dc84b720697cdb67f29; Python 3.12.11; PyTorch 2.13.0; macOS-26.5.2-arm64-arm-64bit; CUDA unavailable with zero CUDA devices."
+      },
+      {
+        "command": "git status --short",
+        "exit_code": 0,
+        "result": "Clean worktree; protected dirty paths were resolved by the user-requested all-changes commit c52c208656f809e2518b2f815242260011ee878f."
+      },
+      {
+        "command": "git diff --cached --stat",
+        "exit_code": 0,
+        "result": "No staged changes."
+      },
+      {
+        "command": "uv lock --check",
+        "exit_code": 0,
+        "result": "Resolved 240 packages; lock is current."
+      },
+      {
+        "command": "uv run --directory inventory-lab python -m pytest --collect-only -q -p no:cacheprovider",
+        "exit_code": 0,
+        "result": "983 tests collected in 1.42s."
+      },
+      {
+        "command": "uv run --directory inventory-lab python -m ruff check --no-cache src tests examples scripts",
+        "exit_code": 0,
+        "result": "All checks passed after the separately requested pre-plan import-order repair committed as 89f33babd492544afbd47dc84b720697cdb67f29."
+      },
+      {
+        "command": "uv run --directory inventory-lab python scripts/run_mypy.py",
+        "exit_code": 0,
+        "result": "No issues in 58 source files and 1 example source file."
+      },
+      {
+        "command": "uv run --directory inventory-lab python -m pytest -m \"not gpu and not slow\" -q -p no:cacheprovider",
+        "exit_code": 0,
+        "result": "966 passed, 17 deselected, 4 warnings in 33.71s."
+      },
+      {
+        "command": "uv run --directory agent python -m pytest --collect-only -q -p no:cacheprovider",
+        "exit_code": 0,
+        "result": "321 tests collected in 2.61s."
+      },
+      {
+        "command": "uv run --directory agent python -m ruff check --no-cache src tests",
+        "exit_code": 0,
+        "result": "All checks passed."
+      },
+      {
+        "command": "uv run --directory agent python -m mypy --config-file pyproject.toml",
+        "exit_code": 0,
+        "result": "No issues in 52 source files."
+      },
+      {
+        "command": "uv run --directory agent python -m pytest -q -p no:cacheprovider",
+        "exit_code": 0,
+        "result": "321 passed in 69.90s."
+      },
+      {
+        "command": "git diff --check",
+        "exit_code": 0,
+        "result": "No whitespace errors."
+      }
+    ],
+    "status": "passed",
+    "validated_commit": "89f33babd492544afbd47dc84b720697cdb67f29"
   },
   "branch": "min-sim-changes",
   "deferred_gpu": {
@@ -88,7 +159,7 @@
   ],
   "plan": "plans/simplify-simulation-configuration.md",
   "repository_root": "/Users/jcoupe/Documents/git/retail-inventory-lab",
-  "run_base": "9f7548586a680f412ec7b32a31afd7b2a780affd",
+  "run_base": "89f33babd492544afbd47dc84b720697cdb67f29",
   "schema_version": 2,
   "worktree": "/Users/jcoupe/Documents/git/retail-inventory-lab"
 }
