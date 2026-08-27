@@ -2,7 +2,7 @@ name: inventory-lab-aiq
 
 services:
   aiq-agent:
-    image: ${AIQ_BACKEND_IMAGE:-nvcr.io/nvidia/blueprint/aiq-agent:2.1.0}
+    image: ${AIQ_BACKEND_IMAGE:-nvcr.io/nvidia/blueprint/aiq-agent:2.2.1}
     platform: linux/amd64
     environment:
       APP_ENV: production

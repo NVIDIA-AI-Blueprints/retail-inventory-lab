@@ -32,6 +32,10 @@ def _base_env(tmp_path: Path) -> tuple[Path, dict[str, str], Path]:
     )
     _write_executable(bin_dir / "git", "#!/usr/bin/env bash\nexit 0\n")
     _write_executable(bin_dir / "npx", "#!/usr/bin/env bash\nexit 0\n")
+    _write_executable(
+        bin_dir / "docker",
+        '#!/usr/bin/env bash\n[[ "$*" == "compose version" || "$*" == "info" ]]\n',
+    )
     return bin_dir, env, uv_calls
 
 
@@ -93,8 +97,8 @@ def test_installer_has_valid_bash_syntax() -> None:
     assert result.returncode == 0, result.stderr
 
 
-def test_installs_tool_and_warns_when_compose_is_unavailable(tmp_path: Path) -> None:
-    """Docker Compose is optional at install time but its AI-Q requirement is visible."""
+def test_fails_before_installation_when_compose_is_unavailable(tmp_path: Path) -> None:
+    """A Docker installation without Compose cannot support the default backends."""
     bin_dir, env, uv_calls = _base_env(tmp_path)
     _fake_uv(bin_dir / "uv")
     _write_executable(bin_dir / "docker", "#!/usr/bin/env bash\nexit 1\n")
@@ -107,10 +111,9 @@ def test_installs_tool_and_warns_when_compose_is_unavailable(tmp_path: Path) -> 
         text=True,
     )
 
-    assert result.returncode == 0, result.stderr
-    assert "tool install --force inventory-agent==1.2.3" in uv_calls.read_text(encoding="utf-8")
-    assert "WARNING: Docker Compose was not detected; it is required to enable AI-Q" in result.stderr
-    assert "next: inventory-agent edit config" in result.stdout
+    assert result.returncode != 0
+    assert "ERROR: Docker Compose v2 is required" in result.stderr
+    assert not uv_calls.exists()
 
 
 def test_defaults_to_the_github_agent_package(tmp_path: Path) -> None:
@@ -135,8 +138,52 @@ def test_defaults_to_the_github_agent_package(tmp_path: Path) -> None:
 
 
 def test_detects_docker_compose(tmp_path: Path) -> None:
-    """A working Docker Compose plugin suppresses the optional-dependency warning."""
+    """A configured Docker daemon and Compose plugin satisfy the prerequisite."""
     bin_dir, env, _uv_calls = _base_env(tmp_path)
+    _fake_uv(bin_dir / "uv")
+    _write_executable(
+        bin_dir / "docker",
+        """#!/usr/bin/env bash
+[[ "$*" == "compose version" || "$*" == "info" ]]
+""",
+    )
+
+    result = subprocess.run(
+        ["bash", str(_INSTALL_SCRIPT)],
+        capture_output=True,
+        check=False,
+        env=env,
+        text=True,
+    )
+
+    assert result.returncode == 0, result.stderr
+    assert "Docker and Compose detected" in result.stdout
+    assert "WARNING" not in result.stderr
+
+
+def test_fails_before_installation_when_docker_is_missing(tmp_path: Path) -> None:
+    """Docker must be installed separately before Inventory Agent."""
+    bin_dir, env, uv_calls = _base_env(tmp_path)
+    (bin_dir / "docker").unlink()
+    _fake_uv(bin_dir / "uv")
+    env["PATH"] = str(bin_dir)
+
+    result = subprocess.run(
+        ["/bin/bash", str(_INSTALL_SCRIPT)],
+        capture_output=True,
+        check=False,
+        env=env,
+        text=True,
+    )
+
+    assert result.returncode != 0
+    assert "ERROR: Docker is required; install and configure Docker first" in result.stderr
+    assert not uv_calls.exists()
+
+
+def test_fails_when_current_user_cannot_access_docker(tmp_path: Path) -> None:
+    """The installer does not alter permissions when Docker access fails."""
+    bin_dir, env, uv_calls = _base_env(tmp_path)
     _fake_uv(bin_dir / "uv")
     _write_executable(
         bin_dir / "docker",
@@ -153,9 +200,9 @@ def test_detects_docker_compose(tmp_path: Path) -> None:
         text=True,
     )
 
-    assert result.returncode == 0, result.stderr
-    assert "Docker Compose detected" in result.stdout
-    assert "WARNING" not in result.stderr
+    assert result.returncode != 0
+    assert "ERROR: Docker is not configured for the current user" in result.stderr
+    assert not uv_calls.exists()
 
 
 def test_installs_uv_when_it_is_missing(tmp_path: Path) -> None:

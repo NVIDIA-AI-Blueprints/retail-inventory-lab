@@ -16,6 +16,10 @@
 curl -LsSf https://raw.githubusercontent.com/NVIDIA-AI-Blueprints/retail-inventory-lab/refs/heads/main/install.sh | bash
 ```
 
+Docker with Compose v2 must already be installed, running, and accessible to
+the current user. The installer checks these prerequisites without changing
+the Docker installation or user permissions.
+
 > [!WARNING]
 > Until the repo is made public, you will have to manually download [install.sh](https://github.com/NVIDIA-AI-Blueprints/retail-inventory-lab/blob/main/install.sh) and run it.
 

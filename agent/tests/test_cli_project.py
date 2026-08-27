@@ -269,6 +269,7 @@ def test_project_init_uses_standalone_remote_only_uv_commands(tmp_path: Path, fa
 def test_project_init_uv_failure_prevents_initial_commit(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
+    capfd: pytest.CaptureFixture[str],
 ) -> None:
     """A failed dependency installation surfaces uv's error without committing."""
     project = tmp_path / "failed-uv-project"
@@ -277,7 +278,9 @@ def test_project_init_uv_failure_prevents_initial_commit(
     result = CliRunner().invoke(main, ["project", "init", "codex", str(project)])
 
     assert result.exit_code == 1
-    assert "simulated uv add failure" in result.output
+    assert "uv add" in result.output
+    assert "exit status 17" in result.output
+    assert "simulated uv add failure" in capfd.readouterr().err
     head = subprocess.run(
         ["git", "rev-parse", "--verify", "HEAD"],
         cwd=project,
@@ -286,6 +289,22 @@ def test_project_init_uv_failure_prevents_initial_commit(
         text=True,
     )
     assert head.returncode != 0
+
+
+def test_run_uv_streams_stdout_and_stderr(tmp_path: Path, capfd: pytest.CaptureFixture[str]) -> None:
+    """uv progress and diagnostics remain attached to the invoking terminal."""
+    uv = tmp_path / "uv"
+    uv.write_text(
+        "#!/usr/bin/env bash\nprintf 'uv stdout\\n'\nprintf 'uv stderr\\n' >&2\n",
+        encoding="utf-8",
+    )
+    uv.chmod(0o755)
+
+    project_cli._run_uv(str(uv), tmp_path, "sync")
+
+    captured = capfd.readouterr()
+    assert captured.out == "uv stdout\n"
+    assert captured.err == "uv stderr\n"
 
 
 def test_project_init_adds_files_without_modifying_existing_git_repository(tmp_path: Path) -> None:

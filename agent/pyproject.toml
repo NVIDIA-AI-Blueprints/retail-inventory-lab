@@ -46,6 +46,7 @@ inventory-lab = { workspace = true }
 packages = [
     "inventory_agent",
     "inventory_agent.agent",
+    "inventory_agent.agent.prompts",
     "inventory_agent.cli",
     "inventory_agent.services",
     "inventory_agent.services.api",
