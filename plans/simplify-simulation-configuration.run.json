@@ -97,7 +97,7 @@
   },
   "phases": [
     {
-      "checkpoint_commit": null,
+      "checkpoint_commit": "89b252ed4661236cde1a1037ec74285349c7aa82",
       "heading": "Phase 0 - Preserve exact executable seed identity",
       "implementation": {
         "completion": "COMPLETE",
