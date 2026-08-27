@@ -146,7 +146,7 @@
       "write_surface_exceptions": []
     },
     {
-      "checkpoint_commit": null,
+      "checkpoint_commit": "7152c5ceef68bdc68eb43a2f16bcdf85d1a6b697",
       "heading": "Phase 1 - Bind local-policy provenance to executed bytes",
       "implementation": {
         "completion": "COMPLETE",
