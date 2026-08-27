@@ -449,18 +449,15 @@ def _run_git(git: str, project_root: Path, *args: str) -> None:
 
 
 def _run_uv(uv: str, project_root: Path, *args: str) -> None:
-    """Run one uv command and surface concise initialization errors."""
-    # Keep command construction argument-based so project paths never reach a shell.
+    """Run one uv command with output attached to the current terminal."""
+    # Inherit the terminal streams so dependency resolution and installation remain visible.
     result = subprocess.run(
         [uv, *args],
         cwd=project_root,
-        capture_output=True,
         check=False,
-        text=True,
     )
     if result.returncode == 0:
         return
 
-    # Prefer uv's diagnostic and keep failures ahead of Git staging or commits.
-    detail = result.stderr.strip() or result.stdout.strip() or f"exit status {result.returncode}"
-    raise click.ClickException(f"uv {' '.join(args)} failed: {detail}")
+    # uv has already printed its diagnostic, so retain only the status in Click's error.
+    raise click.ClickException(f"uv {' '.join(args)} failed with exit status {result.returncode}")

@@ -53,7 +53,7 @@ def install_command() -> None:
     # Install the application-owned profile and wait for both services.
     _materialize_assets()
     _run_compose("pull")
-    _run_compose("up", "-d", "--wait", "--wait-timeout", str(_AIQ_WAIT_TIMEOUT_SECONDS))
+    _run_compose("up", "--wait", "--wait-timeout", str(_AIQ_WAIT_TIMEOUT_SECONDS))
 
     # Enable research only after the deployed backend reports healthy.
     port = _aiq_port(env)
