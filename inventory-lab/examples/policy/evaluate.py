@@ -3,8 +3,8 @@
 from __future__ import annotations
 
 import argparse
-import hashlib
-from pathlib import Path, PurePosixPath
+from collections.abc import Mapping
+from pathlib import Path
 from typing import Any, TypeVar
 
 import yaml
@@ -18,14 +18,14 @@ from inventory_lab.config import (
     resolve_launcher_runtime,
     scenario_components_digest,
 )
-from inventory_lab.distributed import init_resolved_runtime
+from inventory_lab.distributed import DistInfo, all_gather_object, init_resolved_runtime
 from inventory_lab.evaluation import (
     build_scenario_manifest,
     print_summary_table,
     run_scenario_evaluation,
     save_results,
 )
-from inventory_lab.policies import build_evaluation_policy
+from inventory_lab.policies import ValidatedPolicy, build_evaluation_policy
 
 ModelT = TypeVar("ModelT", bound=BaseModel)
 
@@ -35,24 +35,54 @@ def _load_model(path: Path, model: type[ModelT]) -> ModelT:
     return model.model_validate(value)
 
 
-def _sha256(path: Path) -> str:
-    return hashlib.sha256(path.read_bytes()).hexdigest()
-
-
-def _policy_manifest_metadata(
-    config: LocalPythonPolicyConfig,
-    policy_root: Path,
+def _collective_verified_policy_provenance(
+    policy: ValidatedPolicy,
+    *,
+    dist_info: DistInfo,
 ) -> dict[str, Any]:
-    source = policy_root.joinpath(*PurePosixPath(config.source_path).parts)
-    asset_sha256 = {
-        name: _sha256(policy_root.joinpath(*PurePosixPath(relative_path).parts))
-        for name, relative_path in sorted(config.asset_paths.items())
-    }
-    return {
-        "config": config.model_dump(mode="json"),
-        "source_sha256": _sha256(source),
-        "asset_sha256": asset_sha256,
-    }
+    """Require every rank to verify and agree on sanitized policy provenance."""
+    try:
+        local_status: dict[str, Any] = {
+            "rank": dist_info.rank,
+            "ok": True,
+            "metadata": policy.verified_provenance(),
+        }
+    except Exception as exc:
+        local_status = {
+            "rank": dist_info.rank,
+            "ok": False,
+            "error": f"{type(exc).__name__}: {exc}",
+        }
+
+    gathered = all_gather_object(local_status)
+    statuses_by_rank: dict[int, Mapping[str, Any]] = {}
+    for status in gathered:
+        if not isinstance(status, Mapping):
+            raise ValueError("local policy provenance collective returned invalid status")
+        rank = status.get("rank")
+        if type(rank) is not int or rank in statuses_by_rank:
+            raise ValueError("local policy provenance collective returned invalid ranks")
+        statuses_by_rank[rank] = status
+    if set(statuses_by_rank) != set(range(dist_info.world_size)):
+        raise ValueError("local policy provenance collective did not include every rank")
+
+    failures = [
+        f"rank {rank}: {status.get('error', 'unknown verification failure')}"
+        for rank, status in sorted(statuses_by_rank.items())
+        if status.get("ok") is not True
+    ]
+    if failures:
+        raise ValueError(
+            "local policy provenance verification failed across ranks: "
+            + "; ".join(failures)
+        )
+
+    reference = statuses_by_rank[0].get("metadata")
+    if not isinstance(reference, dict) or any(
+        status.get("metadata") != reference for status in statuses_by_rank.values()
+    ):
+        raise ValueError("local policy provenance differs across ranks")
+    return reference
 
 
 def evaluate_local_policy(
@@ -90,8 +120,10 @@ def evaluate_local_policy(
         device=resolved.device,
         policy_root=policy_root,
     )
-    local_policy_metadata = _policy_manifest_metadata(policy_config, policy_root)
+    if not isinstance(policy, ValidatedPolicy):
+        raise TypeError("local Python policy construction returned an invalid policy")
     if validate_only:
+        policy.verified_provenance()
         return None
 
     dist_info = init_resolved_runtime(resolved)
@@ -104,6 +136,10 @@ def evaluate_local_policy(
         horizon=horizon,
         dist_info=dist_info,
         store_trajectories=store_trajectories,
+    )
+    local_policy_metadata = _collective_verified_policy_provenance(
+        policy,
+        dist_info=dist_info,
     )
     if not resolved.is_rank_zero:
         return None

@@ -184,7 +184,10 @@ symlinks, directories, missing files, duplicate asset paths, and anything that
 resolves outside the supplied root. The source is loaded directly with
 `importlib.util.spec_from_file_location`; Inventory Lab neither changes
 `sys.path`, installs dependencies, nor discovers entrypoints, packages, or
-assets. Local policy code is trusted and otherwise unrestricted.
+assets. The builder reads the source once, hashes and compiles that same byte
+snapshot with the resolved filename, and registers the module before executing
+it so postponed annotations and dataclasses retain normal behavior. Local
+policy code is trusted and otherwise unrestricted.
 
 The source must define a callable top-level factory with the exact signature
 `build_policy(context, parameters, assets)` and return a callable policy.
@@ -224,9 +227,15 @@ writing output. Standalone source and asset paths resolve only relative to the
 policy config file's parent; there is no policy-root CLI override. Rank-zero
 results use the completed execution identity and the existing result artifact
 schemas. `manifest.extra.local_policy` contains the exact validated policy
-config, the source-file SHA-256, and a name-sorted mapping of asset SHA-256
-values, but never the absolute policy root. This policy identity is separate
-from the resolved simulator execution identity.
+config, the SHA-256 of the source bytes that were compiled and executed, and a
+name-sorted mapping of asset SHA-256 values, but never the absolute policy root.
+The builder hashes every resolved asset before invoking the factory, verifies
+source and asset bytes immediately after construction, and the standalone
+evaluator verifies them again on every rank after evaluation before any rank
+returns or rank zero prints or persists output. A mutation observed at either
+boundary fails closed. Trusted code that changes and restores identical bytes
+entirely between verification boundaries is excluded from this guarantee. This
+policy identity is separate from the resolved simulator execution identity.
 
 Local policy internals may use rules, models, solvers, search, or any other
 trusted implementation. Only the implementation-neutral construction and

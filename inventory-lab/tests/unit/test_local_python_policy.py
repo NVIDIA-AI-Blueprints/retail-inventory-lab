@@ -166,6 +166,89 @@ def build_policy(context, parameters, assets):
     assert torch.equal(actions, torch.full_like(actions, 5.5))
 
 
+@pytest.mark.parametrize("mutated_input", ["source", "asset"])
+def test_construction_input_mutation_fails_before_rollout(
+    tmp_path: Path,
+    components,
+    mutated_input: str,
+) -> None:
+    asset = tmp_path / "asset.txt"
+    asset.write_text("original asset", encoding="utf-8")
+    source = tmp_path / "policy.py"
+    mutation = (
+        "Path(__file__).write_text('changed source', encoding='utf-8')"
+        if mutated_input == "source"
+        else "assets['asset'].write_text('changed asset', encoding='utf-8')"
+    )
+    source.write_text(
+        f"""
+from pathlib import Path
+
+def build_policy(context, parameters, assets):
+    {mutation}
+    return lambda state: None
+""".lstrip(),
+        encoding="utf-8",
+    )
+
+    with pytest.raises(
+        ValueError,
+        match=(
+            "local policy source changed after construction"
+            if mutated_input == "source"
+            else "local policy asset 'asset' changed after construction"
+        ),
+    ):
+        build_evaluation_policy(
+            _config(asset_paths={"asset": "asset.txt"}),
+            components.graph,
+            scenario_digest="digest",
+            device="cpu",
+            policy_root=tmp_path,
+        )
+    module_name = (
+        "_inventory_lab_local_policy_"
+        + hashlib.sha256(str(source).encode("utf-8")).hexdigest()
+    )
+    assert module_name not in sys.modules
+
+
+def test_verified_provenance_is_sanitized_sorted_and_detached(
+    tmp_path: Path,
+    components,
+) -> None:
+    (tmp_path / "policy.py").write_text(
+        "def build_policy(context, parameters, assets):\n"
+        "    return lambda state: None\n",
+        encoding="utf-8",
+    )
+    (tmp_path / "first.txt").write_text("first", encoding="utf-8")
+    (tmp_path / "second.txt").write_text("second", encoding="utf-8")
+    config = _config(
+        parameters={"nested": {"value": 1}},
+        asset_paths={"second": "second.txt", "first": "first.txt"},
+    )
+    policy = build_evaluation_policy(
+        config,
+        components.graph,
+        scenario_digest="digest",
+        device="cpu",
+        policy_root=tmp_path,
+    )
+    assert isinstance(policy, ValidatedPolicy)
+
+    metadata = policy.verified_provenance()
+    metadata["config"]["parameters"]["nested"]["value"] = 99
+
+    reverified = policy.verified_provenance()
+    assert reverified["config"] == config.model_dump(mode="json")
+    assert list(reverified["asset_sha256"]) == ["first", "second"]
+    assert reverified["source_sha256"] == hashlib.sha256(
+        (tmp_path / "policy.py").read_bytes()
+    ).hexdigest()
+    assert str(tmp_path.resolve()) not in repr(reverified)
+
+
 def test_module_is_registered_for_dataclass_with_postponed_annotations(
     tmp_path: Path, components
 ) -> None:

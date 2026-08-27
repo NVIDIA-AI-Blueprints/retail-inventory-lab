@@ -15,7 +15,13 @@ import pytest
 import torch
 import yaml
 
-from inventory_lab.config import RuntimeConfig, ScenarioComponents, load_scenario_components
+from inventory_lab.config import (
+    ResolvedRuntime,
+    RuntimeConfig,
+    ScenarioComponents,
+    load_scenario_components,
+)
+from inventory_lab.distributed import DistInfo
 
 INVENTORY_LAB_ROOT = Path(__file__).resolve().parents[2]
 EXAMPLE_ROOT = INVENTORY_LAB_ROOT / "examples" / "policy"
@@ -92,6 +98,127 @@ def test_validate_only_constructs_policy_without_rollout_or_output(
     )
 
     assert output is None
+    assert not output_dir.exists()
+
+
+def test_asset_mutation_during_evaluation_fails_before_output(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    module = _load_example_module()
+    policy_root = tmp_path / "policy"
+    policy_root.mkdir()
+    for name in ("policy.yaml", "example_policy.py", "selection.json"):
+        (policy_root / name).write_bytes((EXAMPLE_ROOT / name).read_bytes())
+    asset = policy_root / "selection.json"
+    original_run = module.run_scenario_evaluation
+
+    def mutate_after_evaluation(**kwargs: object) -> object:
+        result = original_run(**kwargs)
+        asset.write_text('{"destination_node":"changed"}', encoding="utf-8")
+        return result
+
+    def fail_output(*_args: object, **_kwargs: object) -> None:
+        raise AssertionError("mutated policy inputs must fail before output")
+
+    monkeypatch.setattr(module, "run_scenario_evaluation", mutate_after_evaluation)
+    monkeypatch.setattr(module, "print_summary_table", fail_output)
+    monkeypatch.setattr(module, "save_results", fail_output)
+    output_dir = tmp_path / "must-not-exist"
+
+    with pytest.raises(
+        ValueError,
+        match="local policy asset 'selection' changed after construction",
+    ):
+        module.evaluate_local_policy(
+            scenario="baseline",
+            policy_config_path=policy_root / "policy.yaml",
+            runtime=RuntimeConfig(device="cpu", num_envs=2, world_size=1),
+            horizon=2,
+            base_seed=42,
+            evaluation_protocol_path=PROTOCOL,
+            output_dir=output_dir,
+            store_trajectories=True,
+        )
+
+    assert not output_dir.exists()
+
+
+@pytest.mark.parametrize("rank", [0, 1], ids=["rank-zero", "nonzero-rank"])
+@pytest.mark.parametrize(
+    "peer_issue",
+    ["digest-mismatch", "verification-failure"],
+)
+def test_distributed_peer_provenance_failure_blocks_every_rank_before_output(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    rank: int,
+    peer_issue: str,
+) -> None:
+    module = _load_example_module()
+    runtime = RuntimeConfig(device="cuda", num_envs=2, world_size=2)
+    resolved = ResolvedRuntime(
+        runtime=runtime,
+        rank=rank,
+        local_rank=rank,
+        device="cpu",
+        local_num_envs=1,
+        local_minibatch_size=None,
+    )
+    dist_info = DistInfo(
+        rank=rank,
+        world_size=2,
+        local_rank=rank,
+        is_distributed=True,
+    )
+    collective_calls: list[dict[str, object]] = []
+
+    def peer_status(local_status: dict[str, object]) -> list[dict[str, object]]:
+        collective_calls.append(local_status)
+        peer_rank = 1 - rank
+        if peer_issue == "verification-failure":
+            peer = {
+                "rank": peer_rank,
+                "ok": False,
+                "error": "ValueError: peer policy asset changed after construction",
+            }
+        else:
+            peer_metadata = json.loads(json.dumps(local_status["metadata"]))
+            peer_metadata["source_sha256"] = "0" * 64
+            peer = {"rank": peer_rank, "ok": True, "metadata": peer_metadata}
+        return [local_status, peer] if rank == 0 else [peer, local_status]
+
+    def fail_output(*_args: object, **_kwargs: object) -> None:
+        raise AssertionError("provenance disagreement must fail before output")
+
+    monkeypatch.setattr(module, "resolve_launcher_runtime", lambda _runtime: resolved)
+    monkeypatch.setattr(module, "init_resolved_runtime", lambda _resolved: dist_info)
+    monkeypatch.setattr(module, "all_gather_object", peer_status)
+    monkeypatch.setattr(module, "run_scenario_evaluation", lambda **_kwargs: object())
+    monkeypatch.setattr(module, "print_summary_table", fail_output)
+    monkeypatch.setattr(module, "save_results", fail_output)
+    output_dir = tmp_path / "must-not-exist"
+
+    expected_error = (
+        "verification failed across ranks"
+        if peer_issue == "verification-failure"
+        else "provenance differs across ranks"
+    )
+    with pytest.raises(ValueError, match=expected_error):
+        module.evaluate_local_policy(
+            scenario="baseline",
+            policy_config_path=EXAMPLE_ROOT / "policy.yaml",
+            runtime=runtime,
+            horizon=2,
+            base_seed=42,
+            evaluation_protocol_path=PROTOCOL,
+            output_dir=output_dir,
+            store_trajectories=True,
+        )
+
+    assert len(collective_calls) == 1
+    assert collective_calls[0]["rank"] == rank
+    assert collective_calls[0]["ok"] is True
     assert not output_dir.exists()
 
 

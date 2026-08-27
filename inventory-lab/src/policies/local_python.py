@@ -7,7 +7,7 @@ import importlib.util
 import json
 import sys
 from collections.abc import Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path, PurePosixPath
 from types import MappingProxyType
 from typing import Any, cast
@@ -41,12 +41,46 @@ class PolicyBuildContext:
 
 
 @dataclass(frozen=True)
+class _PolicyProvenanceSnapshot:
+    """Builder-owned paths and exact construction-input digests."""
+
+    config_json: str
+    source_path: Path
+    source_sha256: str
+    assets: tuple[tuple[str, Path, str], ...]
+
+    def verified_metadata(self) -> dict[str, Any]:
+        """Reverify live inputs and return path-sanitized manifest metadata."""
+        source_sha256 = _sha256(self.source_path.read_bytes())
+        if source_sha256 != self.source_sha256:
+            raise ValueError("local policy source changed after construction")
+        asset_sha256: dict[str, str] = {}
+        for name, path, expected_sha256 in self.assets:
+            actual_sha256 = _sha256(path.read_bytes())
+            if actual_sha256 != expected_sha256:
+                raise ValueError(
+                    f"local policy asset {name!r} changed after construction"
+                )
+            asset_sha256[name] = expected_sha256
+        return {
+            "config": json.loads(self.config_json),
+            "source_sha256": self.source_sha256,
+            "asset_sha256": asset_sha256,
+        }
+
+
+@dataclass(frozen=True)
 class ValidatedPolicy:
     """Validate a local policy's exact requested-action contract on every call."""
 
     policy: Policy
     expected_num_actions: int
     device: torch.device
+    _provenance: _PolicyProvenanceSnapshot | None = field(
+        default=None,
+        repr=False,
+        compare=False,
+    )
 
     def __post_init__(self) -> None:
         if not callable(self.policy):
@@ -96,6 +130,12 @@ class ValidatedPolicy:
         )
         return actions
 
+    def verified_provenance(self) -> dict[str, Any]:
+        """Reverify construction inputs and return sanitized digest metadata."""
+        if self._provenance is None:
+            raise RuntimeError("local policy has no builder-owned provenance snapshot")
+        return self._provenance.verified_metadata()
+
 
 def _resolve_regular_file(
     root: Path,
@@ -129,7 +169,23 @@ def _resolve_regular_file(
     return target_resolved
 
 
-def _load_factory(source_path: Path) -> Any:
+def _sha256(value: bytes) -> str:
+    return hashlib.sha256(value).hexdigest()
+
+
+def _restore_module(
+    module_name: str,
+    previous_module: Any,
+    *,
+    had_previous_module: bool,
+) -> None:
+    if had_previous_module:
+        sys.modules[module_name] = previous_module
+    else:
+        sys.modules.pop(module_name, None)
+
+
+def _load_factory(source_path: Path, source_bytes: bytes) -> tuple[Any, str, Any, bool]:
     module_suffix = hashlib.sha256(str(source_path).encode("utf-8")).hexdigest()
     spec = importlib.util.spec_from_file_location(
         f"_inventory_lab_local_policy_{module_suffix}", source_path
@@ -137,24 +193,36 @@ def _load_factory(source_path: Path) -> Any:
     if spec is None or spec.loader is None:
         raise ImportError(f"cannot load local policy source: {source_path}")
     module = importlib.util.module_from_spec(spec)
-    missing_module = object()
-    previous_module = sys.modules.get(spec.name, missing_module)
+    code = compile(source_bytes, str(source_path), "exec", dont_inherit=True)
+    had_previous_module = spec.name in sys.modules
+    previous_module = sys.modules.get(spec.name)
     sys.modules[spec.name] = module
     try:
-        spec.loader.exec_module(module)
+        exec(code, module.__dict__)
     except BaseException:
-        if previous_module is not missing_module:
-            sys.modules[spec.name] = cast(Any, previous_module)
-        else:
-            sys.modules.pop(spec.name, None)
+        _restore_module(
+            spec.name,
+            previous_module,
+            had_previous_module=had_previous_module,
+        )
         raise
     try:
         factory = module.build_policy
     except AttributeError as exc:
+        _restore_module(
+            spec.name,
+            previous_module,
+            had_previous_module=had_previous_module,
+        )
         raise ValueError("local policy source must define top-level build_policy") from exc
     if not callable(factory):
+        _restore_module(
+            spec.name,
+            previous_module,
+            had_previous_module=had_previous_module,
+        )
         raise TypeError("local policy build_policy entrypoint must be callable")
-    return factory
+    return factory, spec.name, previous_module, had_previous_module
 
 
 def build_local_python_policy(
@@ -180,6 +248,22 @@ def build_local_python_policy(
         )
         for name, relative_path in config.asset_paths.items()
     }
+    source_bytes = source_path.read_bytes()
+    provenance = _PolicyProvenanceSnapshot(
+        config_json=json.dumps(
+            config.model_dump(mode="json"),
+            allow_nan=False,
+            ensure_ascii=False,
+            separators=(",", ":"),
+            sort_keys=True,
+        ),
+        source_path=source_path,
+        source_sha256=_sha256(source_bytes),
+        assets=tuple(
+            (name, path, _sha256(path.read_bytes()))
+            for name, path in sorted(resolved_assets.items())
+        ),
+    )
     assets: Mapping[str, Path] = MappingProxyType(resolved_assets)
     parameters = cast(
         dict[str, Any],
@@ -193,15 +277,28 @@ def build_local_python_policy(
             )
         ),
     )
-    factory = _load_factory(source_path)
-    policy = factory(context, parameters, assets)
-    if not callable(policy):
-        raise TypeError("local policy build_policy entrypoint must return a callable")
-    return ValidatedPolicy(
-        policy=policy,
-        expected_num_actions=expected_num_actions,
-        device=context.device,
+    factory, module_name, previous_module, had_previous_module = _load_factory(
+        source_path, source_bytes
     )
+    try:
+        policy = factory(context, parameters, assets)
+        if not callable(policy):
+            raise TypeError("local policy build_policy entrypoint must return a callable")
+        validated = ValidatedPolicy(
+            policy=policy,
+            expected_num_actions=expected_num_actions,
+            device=context.device,
+            _provenance=provenance,
+        )
+        validated.verified_provenance()
+    except BaseException:
+        _restore_module(
+            module_name,
+            previous_module,
+            had_previous_module=had_previous_module,
+        )
+        raise
+    return validated
 
 
 __all__ = [
