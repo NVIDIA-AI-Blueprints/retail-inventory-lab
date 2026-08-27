@@ -50,6 +50,25 @@ def _assert_episode_seed_identity(episodes: pd.DataFrame) -> None:
     ]
 
 
+def test_legacy_exact_float_seed_artifact_remains_consumer_readable(
+    tmp_path: Path,
+) -> None:
+    legacy = pd.DataFrame(
+        {
+            "episode_id": [0.0, 1.0],
+            "master_seed": [101.0, 102.0],
+            "rollout_seed": [101.0, 102.0],
+        }
+    )
+    path = tmp_path / "legacy-episodes.parquet"
+    legacy.to_parquet(path, index=False)
+
+    reloaded = pd.read_parquet(path)
+
+    assert all(reloaded[column].dtype.kind == "f" for column in reloaded.columns)
+    _assert_episode_seed_identity(reloaded)
+
+
 def test_validate_only_constructs_policy_without_rollout_or_output(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -206,6 +225,10 @@ def test_two_episode_cpu_run_reloads_complete_local_policy_evidence(
     assert torch.equal(actions[:, :, selected_action], torch.full((2, 2, 1), 25.0))
     assert torch.equal(actions[:, :, ~selected_action], torch.zeros_like(actions[:, :, ~selected_action]))
     _assert_episode_seed_identity(episodes)
+    assert all(
+        episodes[column].dtype.kind in {"i", "u"}
+        for column in ("episode_id", "master_seed", "rollout_seed")
+    )
     assert all(math.isfinite(float(value)) for value in episodes["total_cost"])
     assert all(math.isfinite(float(value)) for value in episodes["fill_rate"])
     assert manifest["config_snapshot"]["scenario"]["digest"] == components.scenario.digest

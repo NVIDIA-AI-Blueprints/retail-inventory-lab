@@ -26,6 +26,16 @@ _log = logging.getLogger(__name__)
 
 _LOST_SALES_TRAJECTORY = "lost_" + "sales"
 
+_EPISODE_SIGNED_INTEGER_IDENTITY_COLUMNS = (
+    "episode_id",
+    "seed",
+    "master_seed",
+    "rollout_seed",
+    "rollout_group_seed",
+    "demand_seed",
+    "actual_lead_time_seed",
+)
+
 
 _TRAJECTORY_TENSOR_CONTRACT = {
     "inventory": (
@@ -174,6 +184,9 @@ def save_results(
                 "seed",
                 "master_seed",
                 "rollout_seed",
+                "rollout_group_seed",
+                "demand_seed",
+                "actual_lead_time_seed",
                 "total_cost",
                 "holding_cost",
                 "lost_sales_cost",
@@ -188,6 +201,9 @@ def save_results(
                 "inventory_turns",
             ]
         )
+    for column in _EPISODE_SIGNED_INTEGER_IDENTITY_COLUMNS:
+        if column in episodes_df.columns:
+            episodes_df[column] = episodes_df[column].astype("int64")
     episodes_path = run_dir / "episodes.parquet"
     episodes_df.to_parquet(episodes_path, index=False)
     _log.info("Saved %d episode records to %s", len(episodes_df), episodes_path)

@@ -7,7 +7,17 @@ Evaluation config must preserve reproducibility through explicit seeds.
 
 from __future__ import annotations
 
-from pydantic import BaseModel, ConfigDict, Field, PositiveInt, field_validator, model_validator
+from typing import Any
+
+from pydantic import (
+    BaseModel,
+    ConfigDict,
+    Field,
+    PositiveInt,
+    TypeAdapter,
+    field_validator,
+    model_validator,
+)
 
 SUPPORTED_METRICS = frozenset(
     {
@@ -23,6 +33,9 @@ SUPPORTED_METRICS = frozenset(
         "cvar_95",
     }
 )
+
+_MAX_EPISODE_SEED = 2**63 - 1
+_EPISODE_SEED_LIST_ADAPTER = TypeAdapter(list[Any])
 
 
 class AggregationConfig(BaseModel):
@@ -55,12 +68,20 @@ class EvaluationProtocol(BaseModel):
     metrics: list[str] = Field(min_length=1)
     aggregation: AggregationConfig = Field(default_factory=AggregationConfig)
 
-    @field_validator("episode_seeds")
+    @field_validator("episode_seeds", mode="before")
     @classmethod
-    def episode_seeds_are_unique(cls, value: list[int]) -> list[int]:
-        if len(value) != len(set(value)):
+    def episode_seeds_are_strict_signed_int64_labels(cls, value: Any) -> list[Any]:
+        seeds = _EPISODE_SEED_LIST_ADAPTER.validate_python(value)
+        if any(type(seed) is not int for seed in seeds):
+            raise ValueError("episode_seeds must contain only strict integers")
+        if any(seed < 0 or seed > _MAX_EPISODE_SEED for seed in seeds):
+            raise ValueError(
+                "episode_seeds must be in the signed 64-bit label domain "
+                f"[0, {_MAX_EPISODE_SEED}]"
+            )
+        if len(seeds) != len(set(seeds)):
             raise ValueError("episode_seeds must not contain duplicates")
-        return value
+        return seeds
 
     @field_validator("warmup_steps")
     @classmethod

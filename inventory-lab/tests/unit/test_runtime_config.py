@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import pytest
+import torch
 from pydantic import ValidationError
 
 from inventory_lab.config import (
@@ -68,6 +69,90 @@ def test_evaluation_protocol_validates_window_and_nonempty_rank_shards() -> None
         protocol.validate_for_execution(horizon=9, world_size=3)
     with pytest.raises(ValueError, match="at least world_size"):
         protocol.validate_for_execution(horizon=10, world_size=4)
+
+
+def test_evaluation_protocol_accepts_signed_int64_seed_boundaries() -> None:
+    seeds = [0, 2**63 - 1]
+    protocol = EvaluationProtocol(
+        num_episodes=len(seeds),
+        episode_seeds=seeds,
+        metrics=["total_cost"],
+    )
+
+    seed_tensor = torch.tensor(protocol.episode_seeds, dtype=torch.long)
+
+    assert seed_tensor.dtype == torch.long
+    assert seed_tensor.tolist() == seeds
+
+
+def test_evaluation_protocol_accepts_generator_with_signed_int64_seed_boundaries() -> None:
+    seeds = [0, 2**63 - 1]
+    protocol = EvaluationProtocol(
+        num_episodes=len(seeds),
+        episode_seeds=(seed for seed in seeds),
+        metrics=["total_cost"],
+    )
+
+    seed_tensor = torch.tensor(protocol.episode_seeds, dtype=torch.long)
+
+    assert seed_tensor.dtype == torch.long
+    assert seed_tensor.tolist() == seeds
+
+
+@pytest.mark.parametrize(
+    "seed",
+    [True, 1.0, "1", -1, 2**63],
+    ids=[
+        "boolean",
+        "integral-float",
+        "numeric-string",
+        "negative",
+        "above-signed-int64",
+    ],
+)
+def test_evaluation_protocol_rejects_invalid_generator_seed_identities(
+    seed: object,
+) -> None:
+    with pytest.raises(ValidationError, match="episode_seeds"):
+        EvaluationProtocol.model_validate(
+            {
+                "num_episodes": 1,
+                "episode_seeds": (item for item in [seed]),
+                "metrics": ["total_cost"],
+            }
+        )
+
+
+@pytest.mark.parametrize(
+    "episode_seeds",
+    [
+        [2**63],
+        [-1],
+        [True],
+        [1.0],
+        ["1"],
+        [1, 1],
+    ],
+    ids=[
+        "above-signed-int64",
+        "negative",
+        "boolean",
+        "integral-float",
+        "numeric-string",
+        "duplicate",
+    ],
+)
+def test_evaluation_protocol_rejects_invalid_seed_identities(
+    episode_seeds: list[object],
+) -> None:
+    with pytest.raises(ValidationError, match="episode_seeds"):
+        EvaluationProtocol.model_validate(
+            {
+                "num_episodes": len(episode_seeds),
+                "episode_seeds": episode_seeds,
+                "metrics": ["total_cost"],
+            }
+        )
 
 
 def test_zero_warmup_requires_the_maintained_full_horizon_window() -> None:

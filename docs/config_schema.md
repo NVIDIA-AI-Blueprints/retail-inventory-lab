@@ -274,6 +274,12 @@ decisions but cannot replace actual demand, actual lead times, or charged costs.
 Evaluation uses one explicit seed per episode; runtime rank facts are derived
 from launcher state rather than persisted in scenario or run intent.
 
+Episode seed labels are strict, unique Python integers in the nonnegative
+signed-64-bit domain `0 <= seed <= 2**63 - 1`. Boolean values, floats (including
+integral floats), strings, negative values, duplicates, and values at or above
+`2**63` fail `EvaluationProtocol` validation before rollout tensor
+construction.
+
 ## Evaluation randomness and batching
 
 Randomness contract version 4 has scope `fixed_execution_topology`. Each rank
@@ -305,6 +311,16 @@ rank counts, device classes, runtimes, or stochastic-policy configurations.
 Direct multi-cycle rollouts keep their originally allocated batch size. In a
 partial final cycle, surplus rows may consume random draws but do not create
 episode records; this consumption is part of fixed-topology replay.
+
+New `episodes.parquet` artifacts intentionally store `episode_id`, `seed`,
+`master_seed`, `rollout_seed`, `rollout_group_seed`, `demand_seed`, and
+`actual_lead_time_seed` as signed integer columns. This is a public physical
+dtype correction from earlier float identity columns, not a schema-preserving
+change. Maintained readers can normalize legacy float identity columns when
+their values were exactly representable, but historical float artifacts cannot
+recover distinctions already rounded above `2**53`; they are not migrated or
+rewritten. This storage correction does not change version-4 derivation or
+replay scope.
 
 Version 0.2.0 deliberately rejects the removed top-level experiment shape.
 Consumers must select a scenario and pass the relevant caller-owned models

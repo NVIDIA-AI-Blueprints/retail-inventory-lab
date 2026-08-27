@@ -2,9 +2,9 @@
 
 ## Execution State
 
-**Current Phase:** Phase 0 - Preserve exact executable seed identity
+**Current Phase:** Phase 1 - Bind local-policy provenance to executed bytes
 **Status:** pending
-**Next Phase:** Phase 1 - Bind local-policy provenance to executed bytes
+**Next Phase:** Phase 2 - Reject unallocatable initial inventory
 **Final Review:** pending
 **Approval Gate:** Explicit invocation of $implement-plan with this plan path
 
@@ -121,7 +121,7 @@ plan paths also block.
 all persisted seed and episode identity fields retain exact signed-integer
 values.
 
-**Status:** pending
+**Status:** complete
 
 **Depends on:** none
 

@@ -249,7 +249,7 @@ def test_round_robin_sharding_and_merge_are_deterministic() -> None:
     payloads = [
         {
             "episode_records": [
-                {"episode_id": float(spec.episode_id)} for spec in reversed(shard)
+                {"episode_id": spec.episode_id} for spec in reversed(shard)
             ],
             "node_sku_records": [
                 {"episode_id": spec.episode_id} for spec in reversed(shard)
@@ -315,7 +315,7 @@ def test_non_divisible_evaluation_uses_one_smaller_group_without_extra_rows() ->
     assert result.metadata["rollout_batch_sizes"] == [4, 4, 2]
     assert [rollout.num_episodes for rollout in result.rollout_results] == [4, 4, 2]
     assert [record["episode_id"] for record in result.episode_records] == [
-        float(index) for index in range(10)
+        index for index in range(10)
     ]
     assert [record["rollout_batch_size"] for record in result.episode_records] == [
         4,

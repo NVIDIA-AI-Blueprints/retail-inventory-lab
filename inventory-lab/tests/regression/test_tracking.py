@@ -580,19 +580,24 @@ class TestCreateTracker:
 # ---------------------------------------------------------------------------
 
 
-def _run_scenario_monte_carlo(*, store_trajectories: bool = False):
+def _run_scenario_monte_carlo(
+    *,
+    store_trajectories: bool = False,
+    episode_seeds: list[int] | None = None,
+):
     from inventory_lab.config import EvaluationProtocol, RuntimeConfig, load_scenario_components
     from inventory_lab.evaluation import run_scenario_evaluation
     from inventory_lab.policies import DynamicSSPolicy
 
     components = load_scenario_components("baseline", device="cpu")
+    resolved_seeds = episode_seeds or [42, 43]
     return run_scenario_evaluation(
         scenario_components=components,
         policy=DynamicSSPolicy(components.graph),
-        runtime=RuntimeConfig(device="cpu", num_envs=2),
+        runtime=RuntimeConfig(device="cpu", num_envs=len(resolved_seeds)),
         evaluation_protocol=EvaluationProtocol(
-            num_episodes=2,
-            episode_seeds=[42, 43],
+            num_episodes=len(resolved_seeds),
+            episode_seeds=resolved_seeds,
             metrics=["total_cost", "fill_rate"],
         ),
         horizon=2,
@@ -762,6 +767,38 @@ class TestArtifactPropagation:
         assert episodes.loc[0, "stockout_events"] == 6
         assert episodes.loc[0, "stockout_events"] != 1 - episodes.loc[0, "service_level"]
 
+    def test_episodes_parquet_preserves_exact_signed_integer_identities(
+        self, tmp_path: Path
+    ) -> None:
+        import pandas as pd
+
+        from inventory_lab.evaluation.reporting import save_results
+
+        seeds = [2**53 + 1, 2**53 + 2, 2**63 - 1]
+        result = _run_scenario_monte_carlo(episode_seeds=seeds)
+
+        run_dir = save_results(result, output_dir=tmp_path)
+        assert run_dir is not None
+        episodes = pd.read_parquet(run_dir / "episodes.parquet")
+
+        identity_columns = [
+            "episode_id",
+            "seed",
+            "master_seed",
+            "rollout_seed",
+            "rollout_group_seed",
+            "demand_seed",
+            "actual_lead_time_seed",
+        ]
+        assert all(
+            pd.api.types.is_integer_dtype(episodes[column].dtype)
+            for column in identity_columns
+        )
+        assert episodes["seed"].tolist() == seeds
+        assert episodes["master_seed"].tolist() == seeds
+        assert episodes["rollout_seed"].tolist() == seeds
+        assert len(set(episodes["rollout_seed"])) == len(seeds)
+
     def test_empty_episodes_parquet_exposes_both_stockout_count_columns(
         self, tmp_path: Path
     ) -> None:
@@ -803,6 +840,16 @@ class TestArtifactPropagation:
         assert "lost_sales_cost" in episodes.columns
         assert "stockout_node_sku_days" in episodes.columns
         assert "stockout_events" in episodes.columns
+        for column in (
+            "episode_id",
+            "seed",
+            "master_seed",
+            "rollout_seed",
+            "rollout_group_seed",
+            "demand_seed",
+            "actual_lead_time_seed",
+        ):
+            assert pd.api.types.is_integer_dtype(episodes[column].dtype)
 
 
 class TestReportingLogToTensorboard:

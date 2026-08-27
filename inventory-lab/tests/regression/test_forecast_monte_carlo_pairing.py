@@ -53,7 +53,7 @@ def test_treatments_share_actual_random_streams_but_change_actions() -> None:
         )
 
     short, long = run(1.0), run(8.0)
-    assert [row["rollout_seed"] for row in short.episode_records] == [123.0, 456.0]
+    assert [row["rollout_seed"] for row in short.episode_records] == [123, 456]
     for left, right in zip(short.rollout_results, long.rollout_results, strict=True):
         assert left.trajectories is not None and right.trajectories is not None
         torch.testing.assert_close(left.trajectories["demand"], right.trajectories["demand"])

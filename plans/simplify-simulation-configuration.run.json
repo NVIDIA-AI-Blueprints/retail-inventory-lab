@@ -99,11 +99,50 @@
     {
       "checkpoint_commit": null,
       "heading": "Phase 0 - Preserve exact executable seed identity",
-      "implementation": null,
-      "phase_base": null,
-      "review_cycles": [],
-      "status": "pending",
-      "validation": [],
+      "implementation": {
+        "completion": "COMPLETE",
+        "result": "Enforced strict nonnegative signed-int64 episode seed labels across list and generator inputs, preserved integer identities through Monte Carlo records and signed-int64 Parquet output, added exact-boundary and legacy-reader regressions, and documented the public dtype correction."
+      },
+      "phase_base": "8d64d888f3e5ad78fad03e5e6a7f09d10904b2ac",
+      "review_cycles": [
+        {
+          "cycle": 1,
+          "findings": [
+            "R001 MEDIUM: generator inputs bypassed Sequence-gated strict item validation and allowed Pydantic coercion of forbidden seed-label types."
+          ],
+          "repair": "Materialized every Pydantic-supported list input before exact Python-int, signed-int64-domain, and uniqueness checks; added generator boundary and rejection regressions.",
+          "verdict": "FINDINGS"
+        },
+        {
+          "cycle": 2,
+          "findings": [],
+          "repair": null,
+          "verdict": "CLEAR"
+        }
+      ],
+      "status": "complete",
+      "validation": [
+        {
+          "command": "uv run --directory inventory-lab python -m pytest tests/unit/test_runtime_config.py tests/unit/test_rollout_randomness.py tests/regression/test_evaluation.py tests/regression/test_forecast_monte_carlo_pairing.py tests/regression/test_tracking.py tests/smoke/test_local_python_policy_run.py -q -p no:cacheprovider",
+          "exit_code": 0,
+          "result": "134 passed in 3.14s after one repair cycle."
+        },
+        {
+          "command": "uv run --directory inventory-lab python -m ruff check --no-cache src/config/evaluation.py src/evaluation/monte_carlo.py src/evaluation/reporting.py tests/unit/test_runtime_config.py tests/regression/test_evaluation.py tests/regression/test_forecast_monte_carlo_pairing.py tests/regression/test_tracking.py tests/smoke/test_local_python_policy_run.py",
+          "exit_code": 0,
+          "result": "All checks passed."
+        },
+        {
+          "command": "uv run --directory inventory-lab python scripts/run_mypy.py",
+          "exit_code": 0,
+          "result": "No issues in 58 source files and 1 example source file."
+        },
+        {
+          "command": "git diff --check",
+          "exit_code": 0,
+          "result": "No whitespace errors."
+        }
+      ],
       "write_surface_exceptions": []
     },
     {
