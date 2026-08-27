@@ -166,9 +166,10 @@ def test_fails_before_installation_when_docker_is_missing(tmp_path: Path) -> Non
     bin_dir, env, uv_calls = _base_env(tmp_path)
     (bin_dir / "docker").unlink()
     _fake_uv(bin_dir / "uv")
+    env["PATH"] = str(bin_dir)
 
     result = subprocess.run(
-        ["bash", str(_INSTALL_SCRIPT)],
+        ["/bin/bash", str(_INSTALL_SCRIPT)],
         capture_output=True,
         check=False,
         env=env,
