@@ -838,6 +838,7 @@ function judgeState(judge) {
 
 function renderBlockedJudgeItems(items) {
   if (!items.length) return "";
+  const blockedItem = items[0];
   const kindLabels = {
     judge_requested: "Judge requested human attention",
     judge_error: "Judge execution failed",
@@ -846,11 +847,17 @@ function renderBlockedJudgeItems(items) {
   };
   return `
     <section class="mt-5 rounded-xl border border-red-200 bg-red-50 p-4 dark:border-red-500/25 dark:bg-red-500/10">
-      <div class="flex items-start gap-3">
-        <span class="mt-1 h-3 w-3 shrink-0 rounded-full bg-red-500 shadow-[0_0_7px_rgb(239_68_68/0.55)]" aria-hidden="true"></span>
-        <div>
-          <h2 class="font-semibold text-red-800 dark:text-red-300">Experiment blocked</h2>
-          <p class="mt-1 text-sm text-red-700 dark:text-red-300/80">Progress is paused. Resolve the underlying issue, then rerun the judge.</p>
+      <div class="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
+        <div class="flex items-start gap-3">
+          <span class="mt-1 h-3 w-3 shrink-0 rounded-full bg-red-500 shadow-[0_0_7px_rgb(239_68_68/0.55)]" aria-hidden="true"></span>
+          <div>
+            <h2 class="font-semibold text-red-800 dark:text-red-300">Experiment blocked</h2>
+            <p class="mt-1 text-sm text-red-700 dark:text-red-300/80">Progress is paused. Resolve the underlying issue, then rerun the judge.</p>
+          </div>
+        </div>
+        <div class="shrink-0 sm:text-right">
+          <wa-button type="button" variant="danger" size="small" data-resume-judge-event-id="${escapeHtml(blockedItem.event_id)}">Rerun judge</wa-button>
+          <p class="mt-1 min-h-4 text-xs text-red-700 dark:text-red-300" data-resume-judge-feedback role="status" aria-live="polite"></p>
         </div>
       </div>
       <div class="mt-4 space-y-3">${items.map((item) => {
@@ -866,11 +873,7 @@ function renderBlockedJudgeItems(items) {
               ${block.error_type ? `<div><dt class="font-medium text-slate-400">Error</dt><dd class="mt-0.5 font-mono">${escapeHtml(block.error_type)}</dd></div>` : ""}
               ${block.action_index !== null ? `<div><dt class="font-medium text-slate-400">Action index</dt><dd class="mt-0.5 font-mono">${escapeHtml(block.action_index)}</dd></div>` : ""}
             </dl>
-            <div class="mt-3 flex flex-wrap items-center gap-3">
-              <wa-button type="button" variant="danger" size="small" data-resume-judge-event-id="${escapeHtml(item.event_id)}">Rerun judge</wa-button>
-              <button type="button" data-job-run-id="${escapeHtml(item.event_id)}" class="text-xs font-semibold text-red-700 underline underline-offset-2 hover:text-red-900 dark:text-red-300 dark:hover:text-red-200">View affected job · ${escapeHtml(item.event_id)}</button>
-            </div>
-            <p class="mt-2 min-h-4 text-xs text-red-700 dark:text-red-300" data-resume-judge-feedback role="status" aria-live="polite"></p>
+            <button type="button" data-job-run-id="${escapeHtml(item.event_id)}" class="mt-3 text-xs font-semibold text-red-700 underline underline-offset-2 hover:text-red-900 dark:text-red-300 dark:hover:text-red-200">View affected job · ${escapeHtml(item.event_id)}</button>
           </article>`;
       }).join("")}</div>
     </section>`;
