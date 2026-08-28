@@ -133,6 +133,49 @@ The assertion disposition map and release evidence live in
 
 ## GPU benchmark and bounded trajectory contracts
 
+### CPU/GPU acceleration benchmark
+
+The standalone benchmark compares the existing public `run_rollout` call on
+CPU and one CUDA device. It preloads the scenario and dynamic `(s, S)` policy,
+then uses the same host wall-clock timer for both. The harness explicitly
+synchronizes CUDA at the timing boundaries; synchronization and result
+materialization inside `run_rollout` remain part of the measured workload.
+
+Run the TS1 comparison from the repository root:
+
+```bash
+uv run --directory inventory-lab python scripts/benchmark_cpu_gpu.py \
+  --scenario ts1 --cuda-device cuda:0 \
+  --batch-sizes 1 8 32 128 512 \
+  --horizon 365 --cycles-per-sample 3 \
+  --warmups 2 --repeats 10 \
+  --cpu-threads 4 \
+  --output artifacts/benchmarks/ts1-cpu-gpu.json
+```
+
+The timed scope includes fresh rollout state and buffers, fixed-horizon
+simulation, KPI calculation, and result materialization. It excludes imports,
+scenario loading, policy construction, tracking, trajectory storage, and
+output writes. Each device is warmed immediately before its contiguous sample
+block, and the first device alternates by batch size. Increase
+`--cycles-per-sample` until both median samples are at least 0.5 seconds;
+do not use a speedup with either sample marked short as a headline result. Use
+`--cpu-only` for a local smoke run without CUDA.
+
+The JSON report contains raw timings, median throughput, CPU-median divided by
+CUDA-median speedup, the exact device order, runtime and scenario metadata, and
+maximum PyTorch allocated/reserved memory peaks. The same seeds and execution
+shape are used on both devices, but CPU and CUDA random generators do not
+promise bitwise-identical trajectories. Allocator peaks describe absolute
+PyTorch footprint, not total process VRAM, memory bandwidth, or whether the
+algorithm is compute-bound. Reserved memory can depend on earlier batches in
+the same process.
+
+Do not substitute `RolloutResult.wall_clock_seconds` for the synchronized
+external measurement, and do not assert a hardware-specific speedup in CI.
+Profiler runs are separate diagnostics and must not supply headline benchmark
+timings.
+
 The maintained GPU benchmark CLI and its measurement boundaries are documented
 in [GPU simulator performance](../../docs/gpu_simulator_performance.md).
 `test_gpu_benchmark_*` in `regression/test_gpu_improvement_contracts.py` protects fixed-work scaling,
