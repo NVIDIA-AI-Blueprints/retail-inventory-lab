@@ -89,6 +89,7 @@ class _FakeJudgeInbox:
 
     def __init__(self, items: list[JudgeInboxItem]) -> None:
         self.items = {item.event_id: item for item in items}
+        self.resumed_event_ids: list[str] = []
 
     def get(self, event_id: str) -> JudgeInboxItem | None:
         """Return one judge item when present."""
@@ -111,6 +112,15 @@ class _FakeJudgeInbox:
             for item in self.items.values()
             if item.block is not None and (experiment_id is None or item.experiment_id == experiment_id)
         ]
+
+    def resume(self, event_id: str) -> JudgeInboxItem:
+        """Clear a block and record the resumed judge item."""
+        item = self.items[event_id]
+        if item.block is None:
+            raise ValueError(f"Judge inbox item {event_id!r} is not blocked.")
+        item.block = None
+        self.resumed_event_ids.append(event_id)
+        return item
 
 
 class _TestEvent(AssistantEvent):
@@ -299,6 +309,9 @@ def test_api_serves_dashboard_experiment_queries_and_checks(tmp_path: Path, monk
         assert "judge-blocked-toast__open" in dashboard_script.text
         assert "showExperimentDetail(experimentId)" in dashboard_script.text
         assert "renderBlockedJudgeItems" in dashboard_script.text
+        assert "data-resume-judge-event-id" in dashboard_script.text
+        assert "Rerun judge" in dashboard_script.text
+        assert "api/judge-inbox/${encodeURIComponent(eventId)}/resume" in dashboard_script.text
         assert "View affected job" in dashboard_script.text
         assert "activity-led--blocked" in dashboard.text
         assert "blocked-halo" in dashboard.text
@@ -428,6 +441,26 @@ def test_api_reports_blocked_judge_apply_state(tmp_path: Path, monkeypatch) -> N
     assert activity["experiment"]["is_blocked"] is True
     assert activity["blocked_judge_items"][0]["event_id"] == item.event_id
     assert activity["blocked_judge_items"][0]["block"]["message"] == "registry unavailable"
+
+
+def test_api_resumes_blocked_judge_item(tmp_path: Path, monkeypatch) -> None:
+    """The Dashboard API clears a judge block and requeues its inbox item."""
+    service, _ = _api_service(tmp_path, monkeypatch)
+    judge_inbox = service._judge_inbox
+    item = next(iter(judge_inbox.items.values()))  # type: ignore[attr-defined]
+    item.consumed_at = None
+    item.block = JudgeBlock(kind="judge_error", message="structured output was empty")
+
+    with TestClient(service.app) as client:
+        response = client.post(f"/api/judge-inbox/{item.event_id}/resume")
+        duplicate = client.post(f"/api/judge-inbox/{item.event_id}/resume")
+        missing = client.post("/api/judge-inbox/missing/resume")
+
+    assert response.status_code == 200
+    assert response.json()["block"] is None
+    assert judge_inbox.resumed_event_ids == [item.event_id]  # type: ignore[attr-defined]
+    assert duplicate.status_code == 409
+    assert missing.status_code == 404
 
 
 def test_api_lifecycle_controls_readiness_and_server(tmp_path: Path, monkeypatch) -> None:

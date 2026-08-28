@@ -151,6 +151,10 @@ the durable judge rationale, proposed actions, action-application progress, and
 the completion event given to the judge. The same joined view is available from
 `GET /api/subagent-jobs/{run_id}`.
 
+When judge processing blocks an experiment, the experiment drawer shows the
+failure and a **Rerun judge** button. Resolve the underlying cause first; the
+button clears the durable block and requeues the experiment with the judge.
+
 The judge evaluates every completed experiment-linked subagent job. Judging is
 runtime activity, not a persisted experiment status. The judge reviews the
 plan, research reports, implementation results, and evaluation evidence with

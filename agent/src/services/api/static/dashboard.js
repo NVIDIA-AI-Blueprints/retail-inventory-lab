@@ -850,7 +850,7 @@ function renderBlockedJudgeItems(items) {
         <span class="mt-1 h-3 w-3 shrink-0 rounded-full bg-red-500 shadow-[0_0_7px_rgb(239_68_68/0.55)]" aria-hidden="true"></span>
         <div>
           <h2 class="font-semibold text-red-800 dark:text-red-300">Experiment blocked</h2>
-          <p class="mt-1 text-sm text-red-700 dark:text-red-300/80">Progress is paused until this issue is resolved and the manager resumes the judge item.</p>
+          <p class="mt-1 text-sm text-red-700 dark:text-red-300/80">Progress is paused. Resolve the underlying issue, then rerun the judge.</p>
         </div>
       </div>
       <div class="mt-4 space-y-3">${items.map((item) => {
@@ -866,7 +866,11 @@ function renderBlockedJudgeItems(items) {
               ${block.error_type ? `<div><dt class="font-medium text-slate-400">Error</dt><dd class="mt-0.5 font-mono">${escapeHtml(block.error_type)}</dd></div>` : ""}
               ${block.action_index !== null ? `<div><dt class="font-medium text-slate-400">Action index</dt><dd class="mt-0.5 font-mono">${escapeHtml(block.action_index)}</dd></div>` : ""}
             </dl>
-            <button type="button" data-job-run-id="${escapeHtml(item.event_id)}" class="mt-3 text-xs font-semibold text-red-700 underline underline-offset-2 hover:text-red-900 dark:text-red-300 dark:hover:text-red-200">View affected job · ${escapeHtml(item.event_id)}</button>
+            <div class="mt-3 flex flex-wrap items-center gap-3">
+              <wa-button type="button" variant="danger" size="small" data-resume-judge-event-id="${escapeHtml(item.event_id)}">Rerun judge</wa-button>
+              <button type="button" data-job-run-id="${escapeHtml(item.event_id)}" class="text-xs font-semibold text-red-700 underline underline-offset-2 hover:text-red-900 dark:text-red-300 dark:hover:text-red-200">View affected job · ${escapeHtml(item.event_id)}</button>
+            </div>
+            <p class="mt-2 min-h-4 text-xs text-red-700 dark:text-red-300" data-resume-judge-feedback role="status" aria-live="polite"></p>
           </article>`;
       }).join("")}</div>
     </section>`;
@@ -984,6 +988,11 @@ async function showExperimentDetail(experimentId) {
 }
 
 detailContent.addEventListener("click", (event) => {
+  const resumeTarget = event.target.closest("[data-resume-judge-event-id]");
+  if (resumeTarget) {
+    resumeJudgeItem(resumeTarget);
+    return;
+  }
   const artifactTarget = event.target.closest("[data-artifact-kind]");
   if (artifactTarget) {
     showArtifact(artifactTarget.dataset.artifactKind);
@@ -1005,6 +1014,24 @@ async function fetchJson(url, options = undefined) {
     throw new Error(body.detail ?? `Request failed: ${response.status}`);
   }
   return response.json();
+}
+
+async function resumeJudgeItem(button) {
+  const eventId = button.dataset.resumeJudgeEventId;
+  const feedback = button.closest("article")?.querySelector("[data-resume-judge-feedback]");
+  button.disabled = true;
+  button.setAttribute("loading", "");
+  if (feedback) feedback.textContent = "Requeueing…";
+  try {
+    await fetchJson(appUrl(`api/judge-inbox/${encodeURIComponent(eventId)}/resume`), { method: "POST" });
+    if (feedback) feedback.textContent = "Requeued.";
+    await refresh();
+  } catch (requestError) {
+    button.disabled = false;
+    if (feedback) feedback.textContent = requestError.message;
+  } finally {
+    button.removeAttribute("loading");
+  }
 }
 
 async function resolvePermission(button) {

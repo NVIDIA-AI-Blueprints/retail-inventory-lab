@@ -19,7 +19,7 @@ from ...helpers import file_read_no_fail
 from ..eventbus import ApplicationService, AssistantEvent, EventBus
 from ..experiments import ExperimentNotFoundError, ExperimentService, ExperimentStatusDetail
 from ..experiments.service import EXPERIMENT_ID_METADATA_KEY
-from ..inbox import JudgeInboxService
+from ..inbox import JudgeInboxItem, JudgeInboxService
 from ..subagents import SubagentJobStatus, SubagentPermissionError, SubagentService
 from .mcp import build_mcp_server
 from .models import (
@@ -233,6 +233,19 @@ class APIService(ApplicationService):
                 judge=self._judge_inbox.get(run_id),
                 activity=self._subagents.list_job_activity(run_id),
             )
+
+        @app.post("/api/judge-inbox/{event_id}/resume", response_model=JudgeInboxItem)
+        async def resume_judge_item(event_id: str) -> JudgeInboxItem:
+            """Clear a durable judge block and requeue its experiment."""
+            try:
+                return self._judge_inbox.resume(event_id)
+            except KeyError:
+                raise HTTPException(
+                    status_code=status.HTTP_404_NOT_FOUND,
+                    detail="Judge inbox item not found.",
+                ) from None
+            except ValueError as exc:
+                raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=str(exc)) from None
 
         @app.post(
             "/api/subagent-jobs/{run_id}/permissions/{permission_id}",
