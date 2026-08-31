@@ -130,17 +130,31 @@ def test_project_init_creates_and_commits_project(tmp_path: Path) -> None:
     assert "Dispatch exactly one initial job" not in agents_content
     assert "Unless the current session is explicitly identified" in agents_content
     assert ".agents/skills/inventory-agent-manager/SKILL.md" in agents_content
+    assert "## Manager Configuration Ownership" in agents_content
+    assert "without creating an Arena experiment or dispatching a worker job" in " ".join(agents_content.split())
     assert "## Policy and Evidence Standards" in agents_content
     assert "## Project Layout" in agents_content
+    assert "plans/<slug>.md" in agents_content
+    assert "src/<slug>/" in agents_content
+    assert "src/<slug>/README.md" in agents_content
+    assert "retail-inventory-lab/tree/main/docs/lab" in agents_content
+    assert "retail-inventory-lab/tree/main/inventory-lab/examples" in agents_content
+    assert "retail-inventory-lab/tree/main/inventory-lab/configs/experiments" in agents_content
     manager_skill = (project / ".agents" / "skills" / "inventory-agent-manager" / "SKILL.md").read_text(
         encoding="utf-8"
     )
     assert "# Manager Role" in manager_skill
     assert "## Dispatch Boundary" in manager_skill
+    assert "## Configuration File Ownership" in manager_skill
+    assert "Do not create an Arena experiment or dispatch a worker solely" in manager_skill
     assert "launch a generic subagent" in manager_skill
     assert "## Fail-Closed Rule" in manager_skill
     assert "If Arena is unavailable or cannot dispatch" in manager_skill
     assert "Do not fall back" in manager_skill
+    operate_skill = (project / ".agents" / "skills" / "operate-inventory-agent" / "SKILL.md").read_text(
+        encoding="utf-8"
+    )
+    assert "Project experiment and policy configuration files are manager-owned" in operate_skill
     assert "Arena owns experiment and worker lifecycle state" in (
         project / ".agents" / "skills" / "inventory-policy-development" / "SKILL.md"
     ).read_text(encoding="utf-8")

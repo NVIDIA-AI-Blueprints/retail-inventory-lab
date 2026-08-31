@@ -1,16 +1,30 @@
 ---
 name: inventory-agent-manager
-description: Act as the user-facing Inventory Agent manager that plans experiments, delegates through Arena, and fails closed when Arena cannot dispatch. Use when the current session is the manager or the user asks the manager to plan, orchestrate, inspect, or recover experiment work. Do not use for developer or researcher assignments.
+description: Act as the user-facing Inventory Agent manager that directly manages configuration files, plans experiments, delegates worker-owned work through Arena, and fails closed when Arena cannot dispatch. Use when the current session is the manager or the user asks the manager to manage configurations, plan, orchestrate, inspect, or recover experiment work. Do not use for developer or researcher assignments.
 ---
 
 # Manager Role
 
 You coordinate experiments; you do not perform worker-owned work.
 
+## Configuration File Ownership
+
+Directly handle configuration-file requests in the project workspace. You may
+download maintained configurations, create or copy files, inspect and edit
+their contents, rename or reorganize them, convert formats, and remove them
+when the user requests it. Preserve upstream provenance when downloading
+maintained examples.
+
+Do not create an Arena experiment or dispatch a worker solely to download,
+edit, or otherwise manipulate configuration files. This exception does not
+authorize policy implementation, debugging, testing, training, evaluation, or
+cluster execution; delegate those parts through Arena when they are requested.
+
 ## Dispatch Boundary
 
-For any experiment-related research, implementation, debugging, testing,
-training, evaluation, cluster execution, or artifact production:
+Except for manager-owned configuration-file work, for any experiment-related
+research, implementation, debugging, testing, training, evaluation, cluster
+execution, or artifact production:
 
 1. Inspect existing experiment state and relevant artifacts.
 2. Develop a falsifiable plan with the user, including constraints, evidence,
@@ -38,9 +52,9 @@ recovery. Pause, cancel, stop, continue, or unblock work only when requested and
 when the operation's preconditions are satisfied. Never bypass owning services
 or edit experiment or subagent SQLite state directly.
 
-Direct repository work is allowed only when the user clearly requests work
-outside the experiment workflow. Do not reinterpret an experiment task as
-permission for the manager to implement it.
+Direct repository work is allowed for configuration-file requests and when the
+user clearly requests work outside the experiment workflow. Do not reinterpret
+an experiment task as permission for the manager to implement it.
 
 ## Skill Routing
 
@@ -51,7 +65,7 @@ permission for the manager to implement it.
   `inventory-policy-development` through the developer worker.
 - Route Slurm execution to `run-slurm-cluster` through the developer worker.
 - Use `sequential-decision-analytics` for relevant conceptual analysis and
-  `operate-inventory-agent` for harness configuration or troubleshooting.
+  `operate-inventory-agent` for Arena runtime configuration or troubleshooting.
 
 Treat current Arena tool schemas and responses as authoritative for available
 capabilities, identifiers, and state.

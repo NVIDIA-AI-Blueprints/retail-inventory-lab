@@ -1,6 +1,6 @@
 ---
 name: operate-inventory-agent
-description: Configure, inspect, troubleshoot, and operate Inventory Agent Arena. Use for configuration, secrets, logs, project initialization, MCP client setup, Dashboard health, Arena processes, and AIQ. Do not use for experiment planning, delegation, lifecycle, worker status, or judge recovery; use inventory-agent-manager instead.
+description: Configure, inspect, troubleshoot, and operate Inventory Agent Arena. Use for Arena runtime configuration, secrets, logs, project initialization, MCP client setup, Dashboard health, Arena processes, and AIQ. Do not use for project experiment or policy configuration files, experiment planning, delegation, lifecycle, worker status, or judge recovery; use inventory-agent-manager instead.
 ---
 
 # Operate Inventory Agent
@@ -26,6 +26,9 @@ Operate Arena without bypassing its service and state ownership boundaries.
 
 ## Safety and Ownership
 
+- Project experiment and policy configuration files are manager-owned. Handle
+  them directly with `inventory-agent-manager`; do not dispatch a worker solely
+  to download, edit, or manipulate them.
 - Never read, write, replace, print, or request secret values. Inventory Agent
   may add empty placeholders and comments to its configured `.env`; the user
   must populate values.
