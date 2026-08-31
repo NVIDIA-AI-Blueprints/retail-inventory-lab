@@ -24,12 +24,13 @@ def test_judge_prompt_includes_worker_capabilities_and_paths(tmp_path: Path) -> 
     assert "Do not dispatch a disabled role" in prompt
     assert str(tmp_path) in prompt
     assert str(requested_cwd) in prompt
-    assert "return plan changes as structured `update_plan` actions" in prompt
-    assert "Repeated failures should result in blocking the experiment" in " ".join(prompt.split())
+    normalized_prompt = " ".join(prompt.split())
+    assert "You may edit project files" in normalized_prompt
+    assert "Repeated failures should result in blocking the experiment" in normalized_prompt
     assert "Every action object uses an `action` discriminator, never `type`" in prompt
-    assert '{"rationale": "...", "actions": [...]}' in prompt
-    assert "Never return an action object directly" in " ".join(prompt.split())
+    assert '{"rationale": "...", "action": {...}}' in prompt
+    assert "Never return an action object directly" in normalized_prompt
     assert '"action": "finalize"' in prompt
     assert '"cvar_95_total_cost"' in prompt
-    assert "make at most one `read_file` call" in " ".join(prompt.split())
+    assert "make at most one filesystem tool call" in normalized_prompt
     assert "## Experiment Management" not in prompt

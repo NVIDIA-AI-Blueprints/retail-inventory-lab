@@ -15,7 +15,7 @@ from starlette.responses import StreamingResponse
 from starlette.routing import Mount
 
 from eventbus_test_utils import wait_for_callbacks
-from inventory_agent.agent.judge import JudgeDecision
+from inventory_agent.agent.judge import DispatchDevelopmentAction, JudgeDecision
 from inventory_agent.config import APIConfig
 from inventory_agent.services.api.events import Stop
 from inventory_agent.services.api.service import APIService, _EmbeddedUvicornServer
@@ -211,7 +211,11 @@ def _api_service(tmp_path: Path, monkeypatch) -> tuple[APIService, EventBus]:
         decision=JudgeDecision(
             completion_run_id=job.run_id,
             experiment_id=experiment.id,
-            rationale="The completed job needs no further action.",
+            rationale="The completed job needs another development pass.",
+            action=DispatchDevelopmentAction(
+                action="dispatch_development",
+                prompt="Continue the experiment.",
+            ),
         ),
         applied_action_count=0,
     )
@@ -389,7 +393,10 @@ def test_api_serves_dashboard_experiment_queries_and_checks(tmp_path: Path, monk
         assert job_detail.status_code == 200
         assert job_detail.json()["job"]["prompt"] == "Implement the baseline policy."
         assert job_detail.json()["job"]["response"] == "Created the policy and validated it."
-        assert job_detail.json()["judge"]["decision"]["rationale"] == "The completed job needs no further action."
+        assert (
+            job_detail.json()["judge"]["decision"]["rationale"]
+            == "The completed job needs another development pass."
+        )
         assert permission_resolution.json() == {
             "permission_id": "permission-1",
             "option_id": "allow-once",
@@ -397,6 +404,8 @@ def test_api_serves_dashboard_experiment_queries_and_checks(tmp_path: Path, monk
         assert service._subagents.permission_resolution == (job_id, "permission-1", "allow-once")
         assert "data-permission-option-id" in dashboard_script.text
         assert "/permissions/${encodeURIComponent(permissionId)}" in dashboard_script.text
+        assert "Array.isArray(judge?.decision?.actions)" in dashboard_script.text
+        assert "judge?.decision?.action" in dashboard_script.text
         assert client.get("/api/subagent-jobs/missing").status_code == 404
         assert client.get("/api/experiments/missing").status_code == 404
         assert client.get("/health").json() == {"status": "healthy"}

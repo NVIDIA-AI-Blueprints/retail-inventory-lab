@@ -11,10 +11,8 @@ from eventbus_test_utils import wait_for_callbacks
 from inventory_agent.agent.judge import (
     BlockAction,
     DispatchDevelopmentAction,
-    DispatchResearchAction,
     FinalizeAction,
     JudgeDecision,
-    UpdatePlanAction,
 )
 from inventory_agent.services.eventbus import EventBus
 from inventory_agent.services.experiments import ExperimentActionRejectedError
@@ -29,10 +27,18 @@ class _FakeExperiments:
     """Record programmatically applied judge actions."""
 
     def __init__(self) -> None:
-        self.plan_updates: list[tuple[str, str]] = []
+        self.development_dispatches: list[tuple[str, str, str | None, str]] = []
 
-    def update_plan(self, experiment_id: str, markdown: str) -> None:
-        self.plan_updates.append((experiment_id, markdown))
+    async def dispatch_developer(
+        self,
+        experiment_id: str,
+        prompt: str,
+        *,
+        thread_id: str | None,
+        action_id: str,
+    ) -> None:
+        """Record a requested developer dispatch."""
+        self.development_dispatches.append((experiment_id, prompt, thread_id, action_id))
 
     def get(self, experiment_id: str) -> Experiment:
         """Return the persisted experiment context used by the judge prompt."""
@@ -59,7 +65,7 @@ def _decision(event_id: str, experiment_id: str) -> JudgeDecision:
         completion_run_id=event_id,
         experiment_id=experiment_id,
         rationale="The completed step is ready for evaluation.",
-        actions=[UpdatePlanAction(action="update_plan", markdown="# Reviewed plan")],
+        action=DispatchDevelopmentAction(action="dispatch_development", prompt="Continue the evaluation."),
     )
 
 
@@ -69,7 +75,7 @@ def _block_decision(event_id: str, experiment_id: str) -> JudgeDecision:
         completion_run_id=event_id,
         experiment_id=experiment_id,
         rationale="The backend cannot make progress without intervention.",
-        actions=[BlockAction(action="block", message="Restore the researcher backend connection.")],
+        action=BlockAction(action="block", message="Restore the researcher backend connection."),
     )
 
 
@@ -211,9 +217,9 @@ def test_judge_inbox_serializes_fifo_and_applies_decisions(tmp_path: Path, monke
                 },
             },
         ]
-        assert experiments.plan_updates == [
-            ("experiment-1", "# Reviewed plan"),
-            ("experiment-1", "# Reviewed plan"),
+        assert experiments.development_dispatches == [
+            ("experiment-1", "Continue the evaluation.", None, "judge:run-1:0:0"),
+            ("experiment-1", "Continue the evaluation.", None, "judge:run-2:0:0"),
         ]
         assert service.get("run-1") is not None
         assert service.get("missing") is None
@@ -315,8 +321,15 @@ def test_judge_inbox_blocks_failed_apply_until_manually_resumed(tmp_path: Path) 
         first_bus = EventBus()
 
         class FailingExperiments(_FakeExperiments):
-            def update_plan(self, experiment_id: str, markdown: str) -> None:
-                del experiment_id, markdown
+            async def dispatch_developer(
+                self,
+                experiment_id: str,
+                prompt: str,
+                *,
+                thread_id: str | None,
+                action_id: str,
+            ) -> None:
+                del experiment_id, prompt, thread_id, action_id
                 raise RuntimeError("temporary persistence failure")
 
         first_service = JudgeInboxService.from_config(
@@ -353,11 +366,13 @@ def test_judge_inbox_blocks_failed_apply_until_manually_resumed(tmp_path: Path) 
         await second_service.start()
         await _wait_for_inbox(second_service)
 
-        assert experiments.plan_updates == []
+        assert experiments.development_dispatches == []
         second_service.resume("run-1")
         await _wait_for_inbox(second_service)
 
-        assert experiments.plan_updates == [("experiment-1", "# Reviewed plan")]
+        assert experiments.development_dispatches == [
+            ("experiment-1", "Continue the evaluation.", None, "judge:run-1:0:0")
+        ]
         assert second_service.list_pending() == []
         assert second_service.is_blocked("experiment-1") is False
         await second_service.close()
@@ -373,25 +388,21 @@ def test_judge_inbox_requeues_rejected_decision_for_correction(tmp_path: Path) -
             completion_run_id="run-1",
             experiment_id="experiment-1",
             rationale="The experiment succeeded.",
-            actions=[
-                FinalizeAction(
-                    action="finalize",
-                    status=ExperimentStatus.SUCCESS,
-                    report_markdown="# Success",
-                )
-            ],
+            action=FinalizeAction(
+                action="finalize",
+                status=ExperimentStatus.SUCCESS,
+                report_markdown="# Success",
+            ),
         )
         corrected = JudgeDecision(
             completion_run_id="run-1",
             experiment_id="experiment-1",
             rationale="The missing KPI evidence requires a failed result.",
-            actions=[
-                FinalizeAction(
-                    action="finalize",
-                    status=ExperimentStatus.FAIL,
-                    report_markdown="# Evaluation incomplete",
-                )
-            ],
+            action=FinalizeAction(
+                action="finalize",
+                status=ExperimentStatus.FAIL,
+                report_markdown="# Evaluation incomplete",
+            ),
         )
 
         class CorrectingGraph(_FakeJudgeGraph):
@@ -462,20 +473,18 @@ def test_judge_inbox_maps_nested_finalization_kpis(tmp_path: Path) -> None:
             completion_run_id="run-1",
             experiment_id="experiment-1",
             rationale="The evaluation passed.",
-            actions=[
-                FinalizeAction(
-                    action="finalize",
-                    status=ExperimentStatus.SUCCESS,
-                    report_markdown="# Success",
-                    kpis=ExperimentKPIs(
-                        mean_total_cost=100.0,
-                        mean_fill_rate_percentage=98.0,
-                        mean_service_level_percentage=97.0,
-                        total_cost_std=5.0,
-                        cvar_95_total_cost=110.0,
-                    ),
-                )
-            ],
+            action=FinalizeAction(
+                action="finalize",
+                status=ExperimentStatus.SUCCESS,
+                report_markdown="# Success",
+                kpis=ExperimentKPIs(
+                    mean_total_cost=100.0,
+                    mean_fill_rate_percentage=98.0,
+                    mean_service_level_percentage=97.0,
+                    total_cost_std=5.0,
+                    cvar_95_total_cost=110.0,
+                ),
+            ),
         )
 
         class FinalizingGraph(_FakeJudgeGraph):
@@ -530,71 +539,6 @@ def test_judge_inbox_maps_nested_finalization_kpis(tmp_path: Path) -> None:
     asyncio.run(scenario())
 
 
-def test_judge_inbox_rejects_mixed_dispatch_decision_before_applying_actions(tmp_path: Path) -> None:
-    """A mixed-role decision returns intact to the judge without partial effects."""
-
-    async def scenario() -> None:
-        invalid = JudgeDecision(
-            completion_run_id="run-1",
-            experiment_id="experiment-1",
-            rationale="Research and development should proceed together.",
-            actions=[
-                UpdatePlanAction(action="update_plan", markdown="# Revised plan"),
-                DispatchResearchAction(action="dispatch_research", prompt="Research the policy."),
-                DispatchDevelopmentAction(action="dispatch_development", prompt="Develop the policy."),
-            ],
-        )
-        corrected = _decision("run-1", "experiment-1")
-
-        class CorrectingGraph(_FakeJudgeGraph):
-            def __init__(self) -> None:
-                super().__init__()
-                self.prompts: list[str] = []
-
-            async def ainvoke(self, inputs: object, config: dict[str, object]) -> dict[str, object]:
-                messages = cast(dict[str, list[dict[str, str]]], inputs)["messages"]
-                self.prompts.append(messages[0]["content"])
-                configurable = cast(dict[str, str], config["configurable"])
-                self.thread_ids.append(configurable["thread_id"])
-                decision = invalid if len(self.thread_ids) == 1 else corrected
-                return {"structured_response": _structured_response(decision)}
-
-        class RecordingExperiments(_FakeExperiments):
-            def __init__(self) -> None:
-                super().__init__()
-                self.plan_updates: list[str] = []
-
-            def update_plan(self, experiment_id: str, markdown: str) -> None:
-                del experiment_id
-                self.plan_updates.append(markdown)
-
-        graph = CorrectingGraph()
-        experiments = RecordingExperiments()
-        service = JudgeInboxService.from_config(
-            graph=graph,  # type: ignore[arg-type]
-            experiments=experiments,  # type: ignore[arg-type]
-            event_bus=EventBus(),
-            max_concurrent=1,
-            registry_path=tmp_path / "inbox",
-        )
-
-        await service.handle_events(_job_end("run-1"))
-        await _wait_for_inbox(service)
-
-        item = service.get("run-1")
-        assert item is not None
-        assert item.consumed_at is not None
-        assert item.correction_attempts == 1
-        assert item.decision == corrected
-        assert experiments.plan_updates == ["# Reviewed plan"]
-        assert "before any actions were applied" in graph.prompts[1]
-        assert '"dispatch_research"' in graph.prompts[1]
-        assert '"dispatch_development"' in graph.prompts[1]
-        await service.close()
-
-    asyncio.run(scenario())
-
-
 def test_judge_inbox_blocks_after_repeated_rejected_corrections(tmp_path: Path) -> None:
     """Repeated invalid corrections eventually become durable blocked work."""
 
@@ -610,13 +554,11 @@ def test_judge_inbox_blocks_after_repeated_rejected_corrections(tmp_path: Path) 
                     completion_run_id=event_id,
                     experiment_id=experiment_id,
                     rationale="The incomplete evidence is sufficient for success.",
-                    actions=[
-                        FinalizeAction(
-                            action="finalize",
-                            status=ExperimentStatus.SUCCESS,
-                            report_markdown="# Success",
-                        )
-                    ],
+                    action=FinalizeAction(
+                        action="finalize",
+                        status=ExperimentStatus.SUCCESS,
+                        report_markdown="# Success",
+                    ),
                 )
                 return {"structured_response": _structured_response(decision)}
 

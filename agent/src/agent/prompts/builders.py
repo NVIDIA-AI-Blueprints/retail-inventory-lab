@@ -15,17 +15,14 @@ def build_judge_system_prompt(
 ) -> str:
     """Render the judge contract, runtime paths, and worker capabilities."""
     project_root = project_root.resolve()
-    plans_root = project_root / "plans"
     sections = [
         JUDGE_SYSTEM_PROMPT.rstrip(),
         JUDGE_SUBAGENT_SYSTEM_PROMPT_TEMPLATE.format(
             subagent_lines=_subagent_lines(subagents),
         ),
         (
-            f"The project filesystem is mounted at {str(project_root)!r}. Use full absolute\n"
-            f"paths when reading project files. The backend permits writes only within\n"
-            f"{str(plans_root)!r}, but return plan changes as structured `update_plan` actions\n"
-            "rather than editing files directly."
+            f"The project filesystem is rooted at {str(project_root)!r}. Use full absolute\n"
+            "paths when reading or editing project files."
         ),
     ]
     if requested_cwd is not None:

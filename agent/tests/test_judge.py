@@ -60,7 +60,7 @@ def test_build_judge_graph_uses_configured_judge_model(monkeypatch) -> None:
     assert "not your responsibility to judge code quality" in normalized_system_prompt
     assert "Repeated failures should result in blocking the experiment" in normalized_system_prompt
     assert "Return only the structured decision requested by the response schema" in normalized_system_prompt
-    assert "Each decision may dispatch research or development, never both" in normalized_system_prompt
+    assert "Every decision must select exactly one action" in normalized_system_prompt
     assert "Every follow-up research prompt must be self-contained" in normalized_system_prompt
     assert "never refer to file paths" in normalized_system_prompt
     assert "Treat every configured research assistant as isolated" in normalized_system_prompt
@@ -73,8 +73,8 @@ def test_build_judge_graph_uses_configured_judge_model(monkeypatch) -> None:
     assert "access or tool instructions" in normalized_system_prompt
     assert "reuse the completed developer job's `thread_id`" in normalized_system_prompt
     assert "new developer thread only when the work is genuinely independent" in normalized_system_prompt
-    assert "cannot run shell commands or edit project files or durable state directly" in normalized_system_prompt
-    assert "return plan changes as structured `update_plan` actions" in normalized_system_prompt
+    assert "You may edit project files" in normalized_system_prompt
+    assert "cannot run shell commands or mutate durable service state directly" in normalized_system_prompt
 
 
 def test_judge_decision_accepts_manual_block_action() -> None:
@@ -84,24 +84,20 @@ def test_judge_decision_accepts_manual_block_action() -> None:
             "completion_run_id": "run-1",
             "experiment_id": "experiment-1",
             "rationale": "The configured backend is unavailable.",
-            "actions": [{"action": "block", "message": "Restore the backend and resume this job."}],
+            "action": {"action": "block", "message": "Restore the backend and resume this job."},
         }
     )
 
-    assert isinstance(decision.actions[0], judge.BlockAction)
-    assert decision.actions[0].message == "Restore the backend and resume this job."
+    assert isinstance(decision.action, judge.BlockAction)
+    assert decision.action.message == "Restore the backend and resume this job."
 
 
 def test_judge_decision_schema_contains_only_pipeline_actions() -> None:
     """The judge schema stays shallow enough for OpenAI-compatible models."""
     schema = json.dumps(judge.JudgeResponse.model_json_schema(), separators=(",", ":"))
 
-    assert judge.JudgeDecision(
-        completion_run_id="run-1",
-        experiment_id="experiment-1",
-        rationale="No mutation is needed.",
-    ).actions == []
-    assert '"update_plan"' in schema
+    assert '"action"' in schema
+    assert '"update_plan"' not in schema
     assert '"dispatch_research"' in schema
     assert '"dispatch_development"' in schema
     assert '"finalize"' in schema
@@ -143,9 +139,7 @@ def test_build_judge_graph_exposes_only_read_tools(monkeypatch) -> None:
 
 
 def test_build_judge_graph_mounts_full_project_paths(monkeypatch, tmp_path: Path) -> None:
-    """Absolute persisted paths resolve with writes limited to plans."""
-    plans_root = tmp_path / "plans"
-    plans_root.mkdir()
+    """Absolute persisted paths resolve through the writable project backend."""
     project_file = tmp_path / "README.md"
     project_file.write_text("project\n")
     captured: dict[str, object] = {}
@@ -157,8 +151,15 @@ def test_build_judge_graph_mounts_full_project_paths(monkeypatch, tmp_path: Path
 
     backend = captured["backend"]
     assert backend.read(str(project_file)).file_data["content"] == "project\n"  # type: ignore[index]
-    assert backend.write(str(tmp_path / "blocked.md"), "blocked").error == "permission_denied"  # type: ignore[attr-defined]
-    plan_file = plans_root / "experiment.md"
-    assert backend.write(str(plan_file), "plan\n").error is None  # type: ignore[attr-defined]
-    assert plan_file.read_text() == "plan\n"
+    output_file = tmp_path / "output.md"
+    assert backend.write(str(output_file), "output\n").error is None  # type: ignore[attr-defined]
+    assert output_file.read_text() == "output\n"
+    assert backend.virtual_mode is False  # type: ignore[attr-defined]
     assert str(tmp_path) in str(captured["system_prompt"])
+
+
+def test_read_only_filesystem_backend_still_denies_writes(tmp_path: Path) -> None:
+    """The retained read-only backend remains available for restricted mounts."""
+    backend = judge.ReadOnlyFilesystemBackend(root_dir=tmp_path, virtual_mode=False)
+
+    assert backend.write(str(tmp_path / "blocked.md"), "blocked").error == "permission_denied"

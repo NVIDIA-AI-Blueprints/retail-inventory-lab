@@ -11,7 +11,6 @@ from deepagents import (
     create_deep_agent,
     register_harness_profile,
 )
-from deepagents.backends import CompositeBackend
 from deepagents.backends.filesystem import FilesystemBackend
 from deepagents.backends.protocol import EditResult, FileUploadResponse, WriteResult
 from langchain.agents.middleware.types import AgentState, InputAgentState, OutputAgentState
@@ -43,13 +42,6 @@ class _JudgeOutputModel(BaseModel):
     """Require judge responses to match the declared schema exactly."""
 
     model_config = ConfigDict(extra="forbid")
-
-
-class UpdatePlanAction(_JudgeOutputModel):
-    """Replace the experiment plan with reviewed Markdown."""
-
-    action: Literal["update_plan"]
-    markdown: _NonEmptyString
 
 
 class DispatchResearchAction(_JudgeOutputModel):
@@ -84,8 +76,7 @@ class BlockAction(_JudgeOutputModel):
 
 
 JudgeAction: TypeAlias = Annotated[
-    UpdatePlanAction
-    | DispatchResearchAction
+    DispatchResearchAction
     | DispatchDevelopmentAction
     | FinalizeAction
     | BlockAction,
@@ -94,10 +85,10 @@ JudgeAction: TypeAlias = Annotated[
 
 
 class JudgeResponse(_JudgeOutputModel):
-    """Model-selected actions for one completed subagent job."""
+    """Model-selected action for one completed subagent job."""
 
     rationale: _NonEmptyString
-    actions: list[JudgeAction] = Field(default_factory=list)
+    action: JudgeAction
 
 
 class JudgeDecision(JudgeResponse):
@@ -151,21 +142,13 @@ def build_judge_graph(
     # load configuration
     runtime_config = config.get_config()
 
-    # load model and judge's read-only file system backend
+    # Load the model and writable project filesystem backend.
     model_config = runtime_config.judge.model
     model = build_chat_model(model_config)
     project_root = config.REPO_ROOT.resolve()
-    plans_root = project_root / "plans"
-    read_only_backend = ReadOnlyFilesystemBackend(root_dir=project_root, virtual_mode=True)
-    backend = CompositeBackend(
-        default=read_only_backend,
-        routes={
-            f"{project_root}/": read_only_backend,
-            f"{plans_root}/": FilesystemBackend(root_dir=plans_root, virtual_mode=True),
-        },
-    )
+    backend = FilesystemBackend(root_dir=project_root, virtual_mode=False)
 
-    # mutate the judge with read-only middleware
+    # Add read-only service tools while filesystem tools remain writable.
     middleware = create_core_middleware(project_root, model_config, runtime_config.judge)
     if experiment_service is not None and subagent_service is not None:
         middleware.extend(

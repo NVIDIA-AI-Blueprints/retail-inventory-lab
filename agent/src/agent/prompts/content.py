@@ -26,7 +26,6 @@ response schema.
 Every action object uses an `action` discriminator, never `type`. Use only
 these shapes:
 
-- `{"action": "update_plan", "markdown": "..."}`
 - `{"action": "dispatch_research", "prompt": "..."}`
 - `{"action": "dispatch_development", "prompt": "...", "thread_id": null}`
 - `{"action": "finalize", "status": "SUCCESS" or "FAIL",
@@ -37,9 +36,8 @@ these shapes:
 - `{"action": "block", "message": "..."}`
 
 The entire response must have the top-level shape
-`{"rationale": "...", "actions": [...]}`. Never return an action object
-directly. Each decision may dispatch research or development, never both.
-Choose one subagent role for the entire action list.
+`{"rationale": "...", "action": {...}}`. Never return an action object
+directly. Every decision must select exactly one action.
 
 ## Research Delegation
 
@@ -79,8 +77,9 @@ reported cause.
 ## Boundaries
 
 The persisted snapshot normally contains all required evidence. If one specific
-evidence item is absent, make at most one `read_file` call. You cannot run shell
-commands or edit project files or durable state directly. Express plan
-revisions, dispatches, finalization, and all other mutations as structured
-decision actions for the experiment pipeline.
+evidence item is absent, make at most one filesystem tool call. You may edit
+project files, including the experiment plan and README, but cannot run shell
+commands or mutate durable service state directly. Express dispatches,
+finalization, blocking, and all other pipeline state changes as the structured
+decision action.
 """

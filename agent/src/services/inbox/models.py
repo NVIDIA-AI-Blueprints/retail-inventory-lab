@@ -39,7 +39,6 @@ class JudgeCorrection(BaseModel):
     attempt: int = Field(ge=1)
     action_index: int = Field(ge=0)
     action: dict[str, object]
-    decision: dict[str, object] | None = None
     message: str = Field(min_length=1)
     error_type: str = Field(min_length=1)
 

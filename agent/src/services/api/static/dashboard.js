@@ -902,6 +902,11 @@ async function showJobDetail(runId, { preserveScroll = false } = {}) {
     state.selectedJobActivity = activity;
     state.selectedJobStatus = job.status;
     const judgeStatus = judgeState(judge);
+    const judgeActions = Array.isArray(judge?.decision?.actions)
+      ? judge.decision.actions
+      : judge?.decision?.action
+        ? [judge.decision.action]
+        : [];
     jobDialog.label = `${job.subagent} job`;
     jobContent.innerHTML = `
       <article class="space-y-7 pb-2">
@@ -942,9 +947,9 @@ async function showJobDetail(runId, { preserveScroll = false } = {}) {
             <p class="mt-3 text-xs font-medium uppercase tracking-wide text-slate-400">Rationale</p>
             ${detailBlock(judge.decision.rationale)}
             <p class="mt-4 text-xs font-medium uppercase tracking-wide text-slate-400">Actions</p>
-            ${jsonDetailBlock(judge.decision.actions)}
+            ${jsonDetailBlock(judgeActions)}
             <dl class="mt-4 grid gap-3 text-sm sm:grid-cols-3">
-              <div><dt class="text-xs text-slate-400">Applied actions</dt><dd class="mt-1">${escapeHtml(judge.applied_action_count)} / ${escapeHtml(judge.decision.actions.length)}</dd></div>
+              <div><dt class="text-xs text-slate-400">Applied actions</dt><dd class="mt-1">${escapeHtml(judge.applied_action_count)} / ${escapeHtml(judgeActions.length)}</dd></div>
               <div><dt class="text-xs text-slate-400">Queued</dt><dd class="mt-1">${escapeHtml(formatDate(judge.queued_at))}</dd></div>
               <div><dt class="text-xs text-slate-400">Consumed</dt><dd class="mt-1">${judge.consumed_at ? escapeHtml(formatDate(judge.consumed_at)) : "—"}</dd></div>
             </dl>
