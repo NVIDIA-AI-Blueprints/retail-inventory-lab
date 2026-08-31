@@ -349,6 +349,8 @@ def test_api_serves_dashboard_experiment_queries_and_checks(tmp_path: Path, monk
         assert ".subagent-job-card {" in dashboard.text
         assert "height: auto !important;" in dashboard.text
         assert "showJobDetail" in dashboard_script.text
+        assert "JSON.stringify(normalizedDetail) === JSON.stringify(previousDetail)" in dashboard_script.text
+        assert "showJobDetail(state.selectedJobId, { preserveScroll: true })" in dashboard_script.text
         assert 'detailDrawer.shadowRoot?.querySelector(\'[part="body"]\')' in dashboard_script.text
         assert "JSON.stringify(activity) === JSON.stringify(previousActivity)" in dashboard_script.text
         assert "showExperimentDetail(state.selectedExperimentId, { preserveScroll: true })" in dashboard_script.text

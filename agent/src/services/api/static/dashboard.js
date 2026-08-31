@@ -57,6 +57,7 @@ const state = {
   selectedExperimentId: null,
   selectedActivity: null,
   selectedJobId: null,
+  selectedJobDetail: null,
   selectedJobActivity: [],
   selectedJobStatus: null,
   collapsedStatuses: new Set(),
@@ -880,16 +881,25 @@ function renderBlockedJudgeItems(items) {
     </section>`;
 }
 
-async function showJobDetail(runId) {
+async function showJobDetail(runId, { preserveScroll = false } = {}) {
+  const refreshInPlace = preserveScroll && jobDialog.open && state.selectedJobId === runId;
+  const previousDetail = state.selectedJobDetail;
   state.selectedJobId = runId;
   await customElements.whenDefined("wa-dialog");
-  jobDialog.label = "Subagent job details";
-  jobContent.innerHTML = '<div class="grid min-h-72 place-items-center text-sm text-slate-400">Loading job…</div>';
-  jobDialog.open = true;
+  if (!refreshInPlace) {
+    state.selectedJobDetail = null;
+    jobDialog.label = "Subagent job details";
+    jobContent.innerHTML = '<div class="grid min-h-72 place-items-center text-sm text-slate-400">Loading job…</div>';
+    jobDialog.open = true;
+  }
   try {
     const detail = await fetchJson(appUrl(`api/subagent-jobs/${encodeURIComponent(runId)}`));
-    const { job, judge, activity } = detail;
-    state.selectedJobActivity = mergeJobActivity([], activity ?? []);
+    const normalizedDetail = { ...detail, activity: mergeJobActivity([], detail.activity ?? []) };
+    if (refreshInPlace && JSON.stringify(normalizedDetail) === JSON.stringify(previousDetail)) return;
+    const scrollTop = refreshInPlace ? jobContent.scrollTop : 0;
+    const { job, judge, activity } = normalizedDetail;
+    state.selectedJobDetail = normalizedDetail;
+    state.selectedJobActivity = activity;
     state.selectedJobStatus = job.status;
     const judgeStatus = judgeState(judge);
     jobDialog.label = `${job.subagent} job`;
@@ -947,7 +957,9 @@ async function showJobDetail(runId) {
             </details>` : '<p class="mt-3 rounded-lg border border-dashed border-slate-300 p-4 text-sm text-slate-500 dark:border-white/15 dark:text-slate-400">No judge decision has been recorded for this job.</p>'}
         </section>
       </article>`;
+    if (refreshInPlace) jobContent.scrollTop = scrollTop;
   } catch (requestError) {
+    if (refreshInPlace) throw requestError;
     jobContent.innerHTML = `<p class="rounded-lg bg-red-50 p-4 text-sm text-red-700 dark:bg-red-500/10 dark:text-red-300">${escapeHtml(requestError.message)}</p>`;
   }
 }
@@ -1105,6 +1117,7 @@ async function resolvePermission(button) {
     state.selectedJobActivity = state.selectedJobActivity.map((item) => item.permission_id === permissionId
       ? { ...item, tool_status: selected?.kind ?? "resolved", permission_options: [] }
       : item);
+    if (state.selectedJobDetail) state.selectedJobDetail = { ...state.selectedJobDetail, activity: state.selectedJobActivity };
     const content = document.querySelector("#job-activity-content");
     if (content) content.innerHTML = `<ol id="job-activity-list">${state.selectedJobActivity.map(renderActivityItem).join("")}</ol>`;
   } catch (requestError) {
@@ -1129,7 +1142,7 @@ async function refresh() {
       await showExperimentDetail(state.selectedExperimentId, { preserveScroll: true });
     }
     if (state.selectedJobId && jobDialog.open) {
-      await showJobDetail(state.selectedJobId);
+      await showJobDetail(state.selectedJobId, { preserveScroll: true });
     }
   } catch (requestError) {
     error.textContent = requestError instanceof Error ? requestError.message : "Unable to load experiments.";
@@ -1194,6 +1207,7 @@ function showSubagentActivity(event) {
   if (!payload || payload.run_id !== state.selectedJobId || !jobDialog.open) return;
 
   state.selectedJobActivity = mergeJobActivity(state.selectedJobActivity, payload.activity ?? []);
+  if (state.selectedJobDetail) state.selectedJobDetail = { ...state.selectedJobDetail, activity: state.selectedJobActivity };
 
   const content = document.querySelector("#job-activity-content");
   if (!content) return;
