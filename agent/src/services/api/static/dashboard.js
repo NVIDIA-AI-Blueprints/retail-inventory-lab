@@ -952,13 +952,18 @@ async function showJobDetail(runId) {
   }
 }
 
-async function showExperimentDetail(experimentId) {
+async function showExperimentDetail(experimentId, { preserveScroll = false } = {}) {
+  const refreshInPlace = preserveScroll && detailDrawer.open && state.selectedExperimentId === experimentId;
   state.selectedExperimentId = experimentId;
-  state.selectedActivity = null;
   await customElements.whenDefined("wa-drawer");
-  detailContent.innerHTML = '<div class="grid min-h-72 place-items-center text-sm text-slate-400">Loading experiment…</div>';
-  detailDrawer.label = "Experiment details";
-  detailDrawer.open = true;
+  const scrollContainer = refreshInPlace ? detailDrawer.shadowRoot?.querySelector('[part="body"]') : null;
+  const scrollTop = scrollContainer?.scrollTop ?? 0;
+  if (!refreshInPlace) {
+    state.selectedActivity = null;
+    detailContent.innerHTML = '<div class="grid min-h-72 place-items-center text-sm text-slate-400">Loading experiment…</div>';
+    detailDrawer.label = "Experiment details";
+    detailDrawer.open = true;
+  }
   try {
     const activity = await fetchJson(appUrl(`api/experiments/${encodeURIComponent(experimentId)}`));
     state.selectedActivity = activity;
@@ -986,7 +991,9 @@ async function showExperimentDetail(experimentId) {
         ${renderJobs("Research jobs", activity.researcher_jobs)}
         ${renderJobs("Development jobs", activity.developer_jobs)}
       </article>`;
+    if (scrollContainer) scrollContainer.scrollTop = scrollTop;
   } catch (requestError) {
+    if (refreshInPlace) throw requestError;
     detailContent.innerHTML = `<p class="rounded-lg bg-red-50 p-4 text-sm text-red-700 dark:bg-red-500/10 dark:text-red-300">${escapeHtml(requestError.message)}</p>`;
   }
 }
@@ -1082,7 +1089,7 @@ async function refresh() {
     renderCurrentView();
     refreshStatus.textContent = `${experiments.length} experiment${experiments.length === 1 ? "" : "s"} · Updated ${new Date().toLocaleTimeString()}`;
     if (state.selectedExperimentId && detailDrawer.open) {
-      await showExperimentDetail(state.selectedExperimentId);
+      await showExperimentDetail(state.selectedExperimentId, { preserveScroll: true });
     }
     if (state.selectedJobId && jobDialog.open) {
       await showJobDetail(state.selectedJobId);
