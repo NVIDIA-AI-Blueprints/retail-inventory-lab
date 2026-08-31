@@ -25,7 +25,7 @@ def test_judge_prompt_includes_worker_capabilities_and_paths(tmp_path: Path) -> 
     assert str(tmp_path) in prompt
     assert str(requested_cwd) in prompt
     assert "return plan changes as structured `update_plan` actions" in prompt
-    assert "Return an empty action list when no mutation or intervention is needed" in " ".join(prompt.split())
+    assert "Repeated failures should result in blocking the experiment" in " ".join(prompt.split())
     assert "Every action object uses an `action` discriminator, never `type`" in prompt
     assert '{"rationale": "...", "actions": [...]}' in prompt
     assert "Never return an action object directly" in " ".join(prompt.split())
