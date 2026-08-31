@@ -954,6 +954,7 @@ async function showJobDetail(runId) {
 
 async function showExperimentDetail(experimentId, { preserveScroll = false } = {}) {
   const refreshInPlace = preserveScroll && detailDrawer.open && state.selectedExperimentId === experimentId;
+  const previousActivity = state.selectedActivity;
   state.selectedExperimentId = experimentId;
   await customElements.whenDefined("wa-drawer");
   const scrollContainer = refreshInPlace ? detailDrawer.shadowRoot?.querySelector('[part="body"]') : null;
@@ -966,6 +967,7 @@ async function showExperimentDetail(experimentId, { preserveScroll = false } = {
   }
   try {
     const activity = await fetchJson(appUrl(`api/experiments/${encodeURIComponent(experimentId)}`));
+    if (refreshInPlace && JSON.stringify(activity) === JSON.stringify(previousActivity)) return;
     state.selectedActivity = activity;
     const experiment = activity.experiment;
     const status = state.statuses.find((item) => item.status === experiment.status);

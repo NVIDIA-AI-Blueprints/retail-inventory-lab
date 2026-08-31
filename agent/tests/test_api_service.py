@@ -350,6 +350,7 @@ def test_api_serves_dashboard_experiment_queries_and_checks(tmp_path: Path, monk
         assert "height: auto !important;" in dashboard.text
         assert "showJobDetail" in dashboard_script.text
         assert 'detailDrawer.shadowRoot?.querySelector(\'[part="body"]\')' in dashboard_script.text
+        assert "JSON.stringify(activity) === JSON.stringify(previousActivity)" in dashboard_script.text
         assert "showExperimentDetail(state.selectedExperimentId, { preserveScroll: true })" in dashboard_script.text
         assert 'document.querySelector("#artifact-detail")' in dashboard_script.text
         assert '<wa-dialog id="artifact-detail"' in dashboard.text
