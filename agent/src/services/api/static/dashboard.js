@@ -236,6 +236,11 @@ function renderJobActivity(activity, jobStatus) {
     </section>`;
 }
 
+function scrollJobActivityToBottom() {
+  const content = document.querySelector("#job-activity-content");
+  if (content) content.scrollTop = content.scrollHeight;
+}
+
 function metricMarkup(experiment) {
   const metrics = [];
   if (experiment.kpis.mean_total_cost !== null) {
@@ -963,6 +968,7 @@ async function showJobDetail(runId, { preserveScroll = false } = {}) {
         </section>
       </article>`;
     if (refreshInPlace) jobContent.scrollTop = scrollTop;
+    scrollJobActivityToBottom();
   } catch (requestError) {
     if (refreshInPlace) throw requestError;
     jobContent.innerHTML = `<p class="rounded-lg bg-red-50 p-4 text-sm text-red-700 dark:bg-red-500/10 dark:text-red-300">${escapeHtml(requestError.message)}</p>`;
@@ -1125,6 +1131,7 @@ async function resolvePermission(button) {
     if (state.selectedJobDetail) state.selectedJobDetail = { ...state.selectedJobDetail, activity: state.selectedJobActivity };
     const content = document.querySelector("#job-activity-content");
     if (content) content.innerHTML = `<ol id="job-activity-list">${state.selectedJobActivity.map(renderActivityItem).join("")}</ol>`;
+    scrollJobActivityToBottom();
   } catch (requestError) {
     for (const choice of buttons) choice.disabled = false;
     if (feedback) feedback.textContent = requestError.message;
@@ -1217,7 +1224,7 @@ function showSubagentActivity(event) {
   const content = document.querySelector("#job-activity-content");
   if (!content) return;
   content.innerHTML = `<ol id="job-activity-list">${state.selectedJobActivity.map(renderActivityItem).join("")}</ol>`;
-  content.scrollTop = content.scrollHeight;
+  scrollJobActivityToBottom();
 }
 
 function connectEventStream() {
