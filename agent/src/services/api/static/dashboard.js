@@ -814,10 +814,11 @@ async function showArtifact(kind) {
 
 function renderJobs(title, jobs) {
   if (!jobs.length) return "";
+  const newestFirst = [...jobs].sort((left, right) => new Date(right.created_at) - new Date(left.created_at));
   return `
     <section class="mt-7">
       <h3 class="mb-3 text-sm font-semibold">${escapeHtml(title)}</h3>
-      <div class="space-y-2">${jobs.map((job) => `
+      <div class="space-y-2">${newestFirst.map((job) => `
         <button type="button" data-job-run-id="${escapeHtml(job.run_id)}" class="subagent-job-card group w-full flex-col items-stretch rounded-lg border border-slate-200 p-3 text-left transition hover:border-nvidia/70 hover:bg-slate-50 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-nvidia dark:border-white/10 dark:hover:border-nvidia/70 dark:hover:bg-white/[0.04]" aria-label="View details for ${escapeHtml(job.subagent)} job ${escapeHtml(job.run_id)}">
           <div class="flex min-w-0 items-center gap-2">
             <span class="min-w-0 flex-1 truncate text-left font-mono text-[11px] leading-4 text-slate-400">${escapeHtml(job.run_id)}</span>
