@@ -155,6 +155,10 @@ When judge processing blocks an experiment, the experiment drawer shows the
 failure and a **Rerun judge** button. Resolve the underlying cause first; the
 button clears the durable block and requeues the experiment with the judge.
 
+For a nonterminal experiment, **Stop experiment** in the experiment drawer
+cancels every active linked subagent and moves the experiment to `FAIL` after
+confirmation.
+
 The judge evaluates every completed experiment-linked subagent job. Judging is
 runtime activity, not a persisted experiment status. The judge reviews the
 plan, research reports, implementation results, and evaluation evidence with

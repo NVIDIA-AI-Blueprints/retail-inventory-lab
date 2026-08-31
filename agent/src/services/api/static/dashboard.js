@@ -969,10 +969,17 @@ async function showExperimentDetail(experimentId, { preserveScroll = false } = {
     state.selectedActivity = activity;
     const experiment = activity.experiment;
     const status = state.statuses.find((item) => item.status === experiment.status);
+    const canStop = !["SUCCESS", "FAIL"].includes(experiment.status);
     detailDrawer.label = experiment.name;
     detailContent.innerHTML = `
       <article class="pb-8">
-        <div class="flex flex-wrap items-center gap-2">${status ? statusPill(status) : ""}${experiment.is_blocked ? '<span class="inline-flex items-center gap-1.5 text-xs font-medium text-red-600 dark:text-red-400"><span class="h-2 w-2 rounded-full bg-red-500"></span>Blocked</span>' : experiment.is_running ? '<span class="inline-flex items-center gap-1.5 text-xs font-medium text-nvidia-dark dark:text-nvidia"><span class="h-2 w-2 animate-pulse rounded-full bg-nvidia"></span>Running</span>' : experiment.is_judging ? '<span class="inline-flex items-center gap-1.5 text-xs font-medium text-blue-600 dark:text-blue-400"><span class="h-2 w-2 rounded-full bg-blue-500"></span>Judging</span>' : ""}</div>
+        <div class="flex flex-wrap items-start justify-between gap-3">
+          <div class="flex flex-wrap items-center gap-2">${status ? statusPill(status) : ""}${experiment.is_blocked ? '<span class="inline-flex items-center gap-1.5 text-xs font-medium text-red-600 dark:text-red-400"><span class="h-2 w-2 rounded-full bg-red-500"></span>Blocked</span>' : experiment.is_running ? '<span class="inline-flex items-center gap-1.5 text-xs font-medium text-nvidia-dark dark:text-nvidia"><span class="h-2 w-2 animate-pulse rounded-full bg-nvidia"></span>Running</span>' : experiment.is_judging ? '<span class="inline-flex items-center gap-1.5 text-xs font-medium text-blue-600 dark:text-blue-400"><span class="h-2 w-2 rounded-full bg-blue-500"></span>Judging</span>' : ""}</div>
+          ${canStop ? `<div class="shrink-0 text-right">
+            <wa-button type="button" variant="danger" size="small" data-stop-experiment-id="${escapeHtml(experiment.id)}">Stop experiment</wa-button>
+            <p class="mt-1 min-h-4 text-xs text-red-600 dark:text-red-400" data-stop-experiment-feedback role="status" aria-live="polite"></p>
+          </div>` : ""}
+        </div>
         <p class="mt-3 font-mono text-xs text-slate-400">${escapeHtml(experiment.id)}</p>
         ${renderBlockedJudgeItems(activity.blocked_judge_items ?? [])}
         <div class="mt-5 grid grid-cols-2 gap-3">
@@ -999,6 +1006,11 @@ async function showExperimentDetail(experimentId, { preserveScroll = false } = {
 }
 
 detailContent.addEventListener("click", (event) => {
+  const stopTarget = event.target.closest("[data-stop-experiment-id]");
+  if (stopTarget) {
+    stopExperiment(stopTarget);
+    return;
+  }
   const resumeTarget = event.target.closest("[data-resume-judge-event-id]");
   if (resumeTarget) {
     resumeJudgeItem(resumeTarget);
@@ -1036,6 +1048,29 @@ async function resumeJudgeItem(button) {
   try {
     await fetchJson(appUrl(`api/judge-inbox/${encodeURIComponent(eventId)}/resume`), { method: "POST" });
     if (feedback) feedback.textContent = "Requeued.";
+    await refresh();
+  } catch (requestError) {
+    button.disabled = false;
+    if (feedback) feedback.textContent = requestError.message;
+  } finally {
+    button.removeAttribute("loading");
+  }
+}
+
+async function stopExperiment(button) {
+  const experimentId = button.dataset.stopExperimentId;
+  const confirmed = window.confirm(
+    "Stop this experiment? All active subagent jobs will be cancelled and the experiment will move to Failed.",
+  );
+  if (!confirmed) return;
+
+  const feedback = button.parentElement?.querySelector("[data-stop-experiment-feedback]");
+  button.disabled = true;
+  button.setAttribute("loading", "");
+  if (feedback) feedback.textContent = "Stopping…";
+  try {
+    await fetchJson(appUrl(`api/experiments/${encodeURIComponent(experimentId)}/cancel`), { method: "POST" });
+    if (feedback) feedback.textContent = "Stopped.";
     await refresh();
   } catch (requestError) {
     button.disabled = false;

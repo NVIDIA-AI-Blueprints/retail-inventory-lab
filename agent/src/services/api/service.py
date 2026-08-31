@@ -17,7 +17,7 @@ from fastapi.staticfiles import StaticFiles
 from ...config import APIConfig
 from ...helpers import file_read_no_fail
 from ..eventbus import ApplicationService, AssistantEvent, EventBus
-from ..experiments import ExperimentNotFoundError, ExperimentService, ExperimentStatusDetail
+from ..experiments import Experiment, ExperimentNotFoundError, ExperimentService, ExperimentStatusDetail
 from ..experiments.service import EXPERIMENT_ID_METADATA_KEY
 from ..inbox import JudgeInboxItem, JudgeInboxService
 from ..subagents import SubagentJobStatus, SubagentPermissionError, SubagentService
@@ -221,6 +221,16 @@ class APIService(ApplicationService):
                 plan_markdown=file_read_no_fail(experiment.plan_md_path),
                 report_markdown=file_read_no_fail(experiment.report_md_path),
             )
+
+        @app.post("/api/experiments/{experiment_id}/cancel", response_model=Experiment)
+        async def cancel_experiment(experiment_id: str) -> Experiment:
+            """Stop active linked subagents and finalize an experiment as failed."""
+            try:
+                return await self._experiments.cancel(experiment_id)
+            except ExperimentNotFoundError:
+                raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Experiment not found.") from None
+            except ValueError as exc:
+                raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=str(exc)) from None
 
         @app.get("/api/subagent-jobs/{run_id}", response_model=SubagentJobDetail)
         async def get_subagent_job(run_id: str) -> SubagentJobDetail:

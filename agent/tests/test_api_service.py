@@ -40,6 +40,7 @@ class _FakeSubagentService:
         self.jobs: dict[str, SubagentJob] = {}
         self.activity: dict[str, list[SubagentActivity]] = {}
         self.permission_resolution: tuple[str, str, str] | None = None
+        self.stopped_threads: list[tuple[str, str]] = []
 
     def list_jobs(self, **filters: object) -> list[SubagentJob]:
         """Return jobs matching launch metadata."""
@@ -82,6 +83,13 @@ class _FakeSubagentService:
         if run_id not in self.jobs:
             raise KeyError(run_id)
         self.permission_resolution = (run_id, permission_id, option_id)
+
+    async def stop_thread(self, subagent_name: str, thread_id: str) -> None:
+        """Cancel active jobs on a linked subagent thread."""
+        self.stopped_threads.append((subagent_name, thread_id))
+        for job in self.jobs.values():
+            if job.subagent == subagent_name and job.thread_id == thread_id:
+                job.status = SubagentJobStatus.CANCELLED
 
 
 class _FakeJudgeInbox:
@@ -309,6 +317,9 @@ def test_api_serves_dashboard_experiment_queries_and_checks(tmp_path: Path, monk
         assert "judge-blocked-toast__open" in dashboard_script.text
         assert "showExperimentDetail(experimentId)" in dashboard_script.text
         assert "renderBlockedJudgeItems" in dashboard_script.text
+        assert "data-stop-experiment-id" in dashboard_script.text
+        assert "Stop experiment" in dashboard_script.text
+        assert "api/experiments/${encodeURIComponent(experimentId)}/cancel" in dashboard_script.text
         assert "data-resume-judge-event-id" in dashboard_script.text
         assert "Rerun judge" in dashboard_script.text
         assert "sm:justify-between" in dashboard_script.text
@@ -421,6 +432,39 @@ def test_api_marks_experiments_awaiting_subagent_approval(tmp_path: Path, monkey
 
     assert experiments[0]["is_awaiting_approval"] is True
     assert activity["experiment"]["is_awaiting_approval"] is True
+
+
+def test_api_cancels_experiment_and_active_subagents(tmp_path: Path, monkeypatch) -> None:
+    """The Dashboard API stops linked work and moves an experiment to failed."""
+    service, _ = _api_service(tmp_path, monkeypatch)
+    experiment = service._experiments.list_all()[0]
+    experiment.status = ExperimentStatus.DEVELOP
+    service._experiments._registry.save(experiment)
+    subagents = service._subagents
+    job = SubagentJob(
+        subagent="developer",
+        thread_id="active-thread",
+        status=SubagentJobStatus.RUNNING,
+        prompt="Continue development.",
+        launch_metadata={
+            "experiment_id": experiment.id,
+            EXPERIMENT_JOB_ROLE_METADATA_KEY: "developer",
+        },
+    )
+    subagents.jobs[job.run_id] = job  # type: ignore[attr-defined]
+
+    with TestClient(service.app) as client:
+        response = client.post(f"/api/experiments/{experiment.id}/cancel")
+        activity = client.get(f"/api/experiments/{experiment.id}").json()
+        missing = client.post("/api/experiments/missing/cancel")
+
+    assert response.status_code == 200
+    assert response.json()["status"] == "FAIL"
+    assert activity["experiment"]["status"] == "FAIL"
+    assert activity["experiment"]["is_running"] is False
+    assert job.status is SubagentJobStatus.CANCELLED
+    assert subagents.stopped_threads == [("developer", "active-thread")]  # type: ignore[attr-defined]
+    assert missing.status_code == 404
 
 
 def test_api_reports_blocked_judge_apply_state(tmp_path: Path, monkeypatch) -> None:
