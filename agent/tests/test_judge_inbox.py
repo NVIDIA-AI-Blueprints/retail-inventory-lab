@@ -17,7 +17,7 @@ from inventory_agent.agent.judge import (
 from inventory_agent.services.eventbus import EventBus
 from inventory_agent.services.experiments import ExperimentActionRejectedError
 from inventory_agent.services.experiments.models import Experiment, ExperimentKPIs, ExperimentStatus
-from inventory_agent.services.inbox import JudgeInboxItem, JudgeInboxService
+from inventory_agent.services.inbox import JudgeBlock, JudgeInboxItem, JudgeInboxService
 from inventory_agent.services.inbox import service as inbox
 from inventory_agent.services.inbox.events import JudgeApplyBlocked
 from inventory_agent.services.subagents.events import JobEnd
@@ -45,18 +45,23 @@ class _FakeExperiments:
         return Experiment(id=experiment_id, name="Test experiment")
 
 
-def _job_end(run_id: str, experiment_id: str = "experiment-1") -> JobEnd:
+def _job_end(
+    run_id: str,
+    experiment_id: str = "experiment-1",
+    thread_id: str | None = None,
+) -> JobEnd:
     """Build one experiment-linked terminal subagent event."""
-    return JobEnd(
-        {
-            "run_id": run_id,
-            "subagent": "developer",
-            "status": "DONE",
-            "launch_metadata": {
-                "experiment_id": experiment_id,
-            },
-        }
-    )
+    payload: dict[str, object] = {
+        "run_id": run_id,
+        "subagent": "developer",
+        "status": "DONE",
+        "launch_metadata": {
+            "experiment_id": experiment_id,
+        },
+    }
+    if thread_id is not None:
+        payload["thread_id"] = thread_id
+    return JobEnd(payload)
 
 
 def _decision(event_id: str, experiment_id: str) -> JudgeDecision:
@@ -132,6 +137,44 @@ async def _wait_for_inbox(service: JudgeInboxService) -> None:
     """Wait until every scheduled experiment consumer finishes."""
     while service._experiment_tasks:
         await asyncio.gather(*tuple(service._experiment_tasks.values()), return_exceptions=True)
+
+
+def test_judge_inbox_clears_blocks_by_thread_or_experiment(tmp_path: Path) -> None:
+    """Successful recovery and finalization consume stale judge blocks."""
+    service = JudgeInboxService.from_config(
+        graph=_FakeJudgeGraph(),  # type: ignore[arg-type]
+        experiments=_FakeExperiments(),  # type: ignore[arg-type]
+        event_bus=EventBus(),
+        max_concurrent=1,
+        registry_path=tmp_path / "inbox",
+    )
+    for sequence, (event_id, experiment_id, thread_id) in enumerate(
+        [
+            ("run-1", "experiment-1", "thread-1"),
+            ("run-2", "experiment-1", "thread-2"),
+            ("run-3", "experiment-2", "thread-1"),
+        ],
+        start=1,
+    ):
+        service._registry.save(
+            JudgeInboxItem(
+                event_id=event_id,
+                experiment_id=experiment_id,
+                sequence=sequence,
+                payload={"thread_id": thread_id},
+                block=JudgeBlock(kind="judge_error", message="Temporary backend failure."),
+            )
+        )
+
+    assert service.clear_blocked_for_thread("thread-1") == 2
+    assert [item.event_id for item in service.list_blocked()] == ["run-2"]
+    cleared = service.get("run-1")
+    assert cleared is not None
+    assert cleared.block is None
+    assert cleared.consumed_at is not None
+
+    assert service.clear_blocked_for_experiment("experiment-1") == 1
+    assert service.list_blocked() == []
 
 
 def test_judge_inbox_task_map_reports_judging_state(tmp_path: Path, monkeypatch) -> None:

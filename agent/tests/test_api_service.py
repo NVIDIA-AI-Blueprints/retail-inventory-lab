@@ -98,6 +98,7 @@ class _FakeJudgeInbox:
     def __init__(self, items: list[JudgeInboxItem]) -> None:
         self.items = {item.event_id: item for item in items}
         self.resumed_event_ids: list[str] = []
+        self.cleared_experiment_ids: list[str] = []
 
     def get(self, event_id: str) -> JudgeInboxItem | None:
         """Return one judge item when present."""
@@ -129,6 +130,14 @@ class _FakeJudgeInbox:
         item.block = None
         self.resumed_event_ids.append(event_id)
         return item
+
+    def clear_blocked_for_experiment(self, experiment_id: str) -> int:
+        """Consume every blocked item for a terminal experiment."""
+        blocked = self.list_blocked(experiment_id)
+        for item in blocked:
+            item.block = None
+        self.cleared_experiment_ids.append(experiment_id)
+        return len(blocked)
 
 
 class _TestEvent(AssistantEvent):
@@ -454,6 +463,9 @@ def test_api_cancels_experiment_and_active_subagents(tmp_path: Path, monkeypatch
     experiment = service._experiments.list_all()[0]
     experiment.status = ExperimentStatus.DEVELOP
     service._experiments._registry.save(experiment)
+    judge_inbox = service._judge_inbox
+    judge_item = next(iter(judge_inbox.items.values()))  # type: ignore[attr-defined]
+    judge_item.block = JudgeBlock(kind="judge_error", message="Temporary judge failure.")
     subagents = service._subagents
     job = SubagentJob(
         subagent="developer",
@@ -478,6 +490,8 @@ def test_api_cancels_experiment_and_active_subagents(tmp_path: Path, monkeypatch
     assert activity["experiment"]["is_running"] is False
     assert job.status is SubagentJobStatus.CANCELLED
     assert subagents.stopped_threads == [("developer", "active-thread")]  # type: ignore[attr-defined]
+    assert judge_inbox.cleared_experiment_ids == [experiment.id]  # type: ignore[attr-defined]
+    assert judge_item.block is None
     assert missing.status_code == 404
 
 

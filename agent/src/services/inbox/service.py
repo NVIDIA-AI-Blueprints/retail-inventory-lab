@@ -138,6 +138,15 @@ class JudgeInboxService(ApplicationService):
         """Return whether an experiment has a blocked judge action."""
         return bool(self.list_blocked(experiment_id))
 
+    def clear_blocked_for_thread(self, thread_id: str) -> int:
+        """Consume blocked judge items associated with one resumed worker thread."""
+        items = [item for item in self.list_blocked() if item.payload.get("thread_id") == thread_id]
+        return self._clear_blocked(items)
+
+    def clear_blocked_for_experiment(self, experiment_id: str) -> int:
+        """Consume every blocked judge item for a terminal experiment."""
+        return self._clear_blocked(self.list_blocked(experiment_id))
+
     def resume(self, event_id: str) -> JudgeInboxItem:
         """Clear one block and resume its experiment queue."""
         item = self._registry.get(event_id)
@@ -158,9 +167,7 @@ class JudgeInboxService(ApplicationService):
         item.block = None
         self._registry.save(item)
         if self._event_bus is not None:
-            JudgeApplyResumed({"event_id": item.event_id, "experiment_id": item.experiment_id}).publish(
-                self._event_bus
-            )
+            JudgeApplyResumed({"event_id": item.event_id, "experiment_id": item.experiment_id}).publish(self._event_bus)
         self._schedule_experiment(item.experiment_id)
         return item
 
@@ -354,6 +361,8 @@ class JudgeInboxService(ApplicationService):
                 thread_id=action.thread_id,
                 action_id=action_id,
             )
+            if action.thread_id is not None:
+                self.clear_blocked_for_thread(action.thread_id)
         elif isinstance(action, FinalizeAction):
             self._experiments.finalize(
                 item.experiment_id,
@@ -361,6 +370,7 @@ class JudgeInboxService(ApplicationService):
                 report_markdown=action.report_markdown,
                 kpis=action.kpis or ExperimentKPIs(),
             )
+            self.clear_blocked_for_experiment(item.experiment_id)
         elif isinstance(action, BlockAction):
             item.applied_action_count = 1
             self._block_item(
@@ -376,6 +386,15 @@ class JudgeInboxService(ApplicationService):
 
         item.applied_action_count = 1
         self._registry.save(item)
+
+    def _clear_blocked(self, items: list[JudgeInboxItem]) -> int:
+        """Clear and consume selected blocks without resuming their judge work."""
+        cleared_at = utc_now()
+        for item in items:
+            item.block = None
+            item.consumed_at = cleared_at
+            self._registry.save(item)
+        return len(items)
 
     def _block_item(
         self,

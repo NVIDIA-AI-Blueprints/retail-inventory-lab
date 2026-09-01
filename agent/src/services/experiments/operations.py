@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from typing import TYPE_CHECKING
+
 from pydantic import BaseModel, Field
 
 from ...helpers import file_read_no_fail, tool_response_json
@@ -22,6 +24,9 @@ from .service import (
     InvalidExperimentTransitionError,
 )
 
+if TYPE_CHECKING:
+    from ..inbox import JudgeInboxService
+
 _DISPATCH_RECEIPT_TEMPLATE = (
     "{label} is running asynchronously and linked to the experiment. Return control to the user "
     "without waiting or polling. The judge will evaluate the completed job, and owning services "
@@ -38,9 +43,15 @@ class ExperimentIdArgs(BaseModel):
 class ExperimentOperations:
     """Expose experiment behavior without binding it to one tool transport."""
 
-    def __init__(self, experiments: ExperimentService, subagents: SubagentService) -> None:
+    def __init__(
+        self,
+        experiments: ExperimentService,
+        subagents: SubagentService,
+        judge_inbox: JudgeInboxService | None = None,
+    ) -> None:
         self._experiments = experiments
         self._subagents = subagents
+        self._judge_inbox = judge_inbox
 
     async def list_experiments(self) -> str:
         """List all tracked experiments."""
@@ -163,6 +174,8 @@ class ExperimentOperations:
                 experiment_id=experiment_id,
                 action="cancel",
             )
+        if self._judge_inbox is not None:
+            self._judge_inbox.clear_blocked_for_experiment(experiment_id)
         return tool_response_json(experiment.model_dump(mode="json"))
 
     async def finalize_experiment(
@@ -184,6 +197,8 @@ class ExperimentOperations:
             return _finalization_error_response(exc, experiment_id=experiment_id)
         except ExperimentNotFoundError as exc:
             return _not_found_response(exc.experiment_id)
+        if self._judge_inbox is not None:
+            self._judge_inbox.clear_blocked_for_experiment(experiment_id)
         return tool_response_json(experiment.model_dump(mode="json"))
 
     async def dispatch_experiment_research(
@@ -241,6 +256,8 @@ class ExperimentOperations:
             return _disabled_stage_response("development", exc.message)
         except ExperimentNotFoundError as exc:
             return _not_found_response(exc.experiment_id)
+        if thread_id is not None and self._judge_inbox is not None:
+            self._judge_inbox.clear_blocked_for_thread(thread_id)
         return _dispatch_response(
             self._experiments,
             experiment_id,

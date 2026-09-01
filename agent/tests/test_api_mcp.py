@@ -8,7 +8,9 @@ from unittest.mock import AsyncMock, MagicMock
 
 from fastmcp import Client
 
+from inventory_agent.cli import project as project_cli
 from inventory_agent.services.api.mcp import build_mcp_server
+from inventory_agent.services.experiments.models import ExperimentKPIs, ExperimentStatus
 from inventory_agent.services.experiments.operations import ExperimentOperations
 
 _EXPECTED_TOOLS = {
@@ -46,8 +48,8 @@ def _services() -> tuple[MagicMock, MagicMock, MagicMock]:
     return experiments, subagents, judge_inbox
 
 
-def test_mcp_lists_stable_tool_surface_and_tags() -> None:
-    """FastMCP publishes the manager tools with query and mutation tags."""
+def test_mcp_lists_stable_tool_surface_tags_and_annotations() -> None:
+    """FastMCP publishes stable tools with matching tags and read-only hints."""
     experiments, subagents, judge_inbox = _services()
 
     async def inspect_tools() -> None:
@@ -65,6 +67,15 @@ def test_mcp_lists_stable_tool_surface_and_tags() -> None:
         assert tags["create_experiment"] == {"mutation"}
         assert tags["list_pending_subagent_permissions"] == {"query"}
         assert tags["resolve_subagent_permission"] == {"mutation"}
+        for item in tools:
+            assert item.annotations is not None
+            assert item.annotations.readOnlyHint == (tags[item.name] == {"query"})
+        assert set(project_cli._READ_ONLY_ARENA_TOOLS) == {
+            item.name for item in tools if item.annotations and item.annotations.readOnlyHint
+        }
+        assert set(project_cli._MUTATING_ARENA_TOOLS) == {
+            item.name for item in tools if item.annotations and not item.annotations.readOnlyHint
+        }
         dispatch = next(item for item in tools if item.name == "dispatch_experiment_development")
         assert set(dispatch.inputSchema["properties"]) == {
             "experiment_id",
@@ -105,6 +116,39 @@ def test_mcp_preserves_corrective_domain_results() -> None:
         assert json.loads(result.data)["created"] is False
 
     asyncio.run(call_tool())
+
+
+def test_experiment_operations_clear_recovered_and_terminal_judge_blocks() -> None:
+    """Successful redispatch and terminal transitions remove stale judge blocks."""
+    experiments, subagents, judge_inbox = _services()
+    experiment = MagicMock()
+    experiment.model_dump.return_value = {"id": "experiment-1"}
+    job = MagicMock()
+    job.model_dump.return_value = {"run_id": "run-2", "thread_id": "thread-1"}
+    experiments.get.return_value = experiment
+    experiments.dispatch_developer = AsyncMock(return_value=job)
+    experiments.cancel = AsyncMock(return_value=experiment)
+    experiments.finalize.return_value = experiment
+    operations = ExperimentOperations(experiments, subagents, judge_inbox)
+
+    async def apply_operations() -> None:
+        await operations.dispatch_experiment_development(
+            "experiment-1",
+            "Retry the work.",
+            thread_id="thread-1",
+        )
+        await operations.cancel_experiment("experiment-1")
+        await operations.finalize_experiment(
+            "experiment-1",
+            ExperimentStatus.SUCCESS,
+            "# Success",
+            ExperimentKPIs(),
+        )
+
+    asyncio.run(apply_operations())
+
+    judge_inbox.clear_blocked_for_thread.assert_called_once_with("thread-1")
+    assert judge_inbox.clear_blocked_for_experiment.call_count == 2
 
 
 def test_mcp_exposes_judge_recovery_through_arena() -> None:

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import re
 import shlex
 import shutil
 import subprocess
@@ -40,6 +41,29 @@ _AGENT_LAUNCH_COMMANDS = {
 }
 _AGENT_TYPES = tuple(_AGENT_LAUNCH_COMMANDS)
 _ARENA_MCP_URL = "http://127.0.0.1:8080/mcp"
+_READ_ONLY_ARENA_TOOLS = (
+    "list_experiments",
+    "get_experiment",
+    "get_experiment_activity",
+    "list_subagents",
+    "get_subagent_status",
+    "get_subagent_job",
+    "list_subagent_jobs",
+    "list_pending_subagent_permissions",
+    "list_blocked_judge_items",
+)
+_MUTATING_ARENA_TOOLS = (
+    "create_experiment",
+    "update_experiment",
+    "pause_experiment",
+    "cancel_experiment",
+    "dispatch_experiment_research",
+    "dispatch_experiment_development",
+    "continue_experiment_job",
+    "resolve_subagent_permission",
+    "stop_subagent",
+    "resume_judge_item",
+)
 
 
 @click.group("project")
@@ -285,12 +309,25 @@ def _create_project_files(project_root: Path, agent_type: str) -> None:
 
 def _write_mcp_config(project_root: Path, agent_type: str) -> None:
     """Merge the selected coding agent's repository-scoped Arena configuration."""
+    permission_path: Path | None
+    permission_data: dict[str, object] | None
     if agent_type == "codex":
         _merge_codex_mcp_config(project_root / ".codex" / "config.toml")
         return
-    elif agent_type in {"claude-code", "dcode"}:
+    elif agent_type == "claude-code":
         relative_path = Path(".mcp.json")
         config_data: dict[str, object] = {"mcpServers": {"arena": {"type": "http", "url": _ARENA_MCP_URL}}}
+        permission_path = Path(".claude/settings.json")
+        permission_data = {
+            "permissions": {
+                "allow": [f"mcp__arena__{tool_name}" for tool_name in _READ_ONLY_ARENA_TOOLS],
+            }
+        }
+    elif agent_type == "dcode":
+        relative_path = Path(".mcp.json")
+        config_data = {"mcpServers": {"arena": {"type": "http", "url": _ARENA_MCP_URL}}}
+        permission_path = None
+        permission_data = None
     elif agent_type == "opencode":
         relative_path = Path("opencode.json")
         config_data = {
@@ -302,22 +339,54 @@ def _write_mcp_config(project_root: Path, agent_type: str) -> None:
                     "enabled": True,
                 }
             },
+            "permissions": [
+                *(
+                    {"action": f"arena_{tool_name}", "resource": "*", "effect": "allow"}
+                    for tool_name in _READ_ONLY_ARENA_TOOLS
+                ),
+                *(
+                    {"action": f"arena_{tool_name}", "resource": "*", "effect": "ask"}
+                    for tool_name in _MUTATING_ARENA_TOOLS
+                ),
+            ],
         }
+        permission_path = None
+        permission_data = None
     elif agent_type == "zed":
         relative_path = Path(".zed/settings.json")
-        config_data = {"context_servers": {"arena": {"url": _ARENA_MCP_URL}}}
+        config_data = {
+            "context_servers": {"arena": {"url": _ARENA_MCP_URL}},
+            "agent": {
+                "tool_permissions": {
+                    "tools": {
+                        **{f"mcp:arena:{tool_name}": {"default": "allow"} for tool_name in _READ_ONLY_ARENA_TOOLS},
+                        **{f"mcp:arena:{tool_name}": {"default": "confirm"} for tool_name in _MUTATING_ARENA_TOOLS},
+                    }
+                }
+            },
+        }
+        permission_path = None
+        permission_data = None
     elif agent_type == "cursor":
         relative_path = Path(".cursor/mcp.json")
         config_data = {"mcpServers": {"arena": {"url": _ARENA_MCP_URL}}}
+        permission_path = Path(".cursor/permissions.json")
+        permission_data = {"mcpAllowlist": [f"arena:{tool_name}" for tool_name in _READ_ONLY_ARENA_TOOLS]}
     elif agent_type == "gemini-cli":
         relative_path = Path(".gemini/settings.json")
         config_data = {"mcpServers": {"arena": {"httpUrl": _ARENA_MCP_URL}}}
+        permission_path = None
+        permission_data = None
     else:
         assert agent_type == "vscode-copilot"
         relative_path = Path(".vscode/mcp.json")
         config_data = {"servers": {"arena": {"type": "http", "url": _ARENA_MCP_URL}}}
+        permission_path = None
+        permission_data = None
 
     _merge_json_file(project_root / relative_path, config_data)
+    if permission_path is not None and permission_data is not None:
+        _merge_json_file(project_root / permission_path, permission_data)
 
 
 def _merge_codex_mcp_config(target: Path) -> None:
@@ -328,7 +397,20 @@ def _merge_codex_mcp_config(target: Path) -> None:
     except tomllib.TOMLDecodeError as exc:
         raise click.ClickException(f"unable to merge invalid TOML file {target}: {exc}") from exc
     mcp_servers = config_data.get("mcp_servers", {})
-    if isinstance(mcp_servers, dict) and "arena" in mcp_servers:
+    arena_config = mcp_servers.get("arena") if isinstance(mcp_servers, dict) else None
+    if isinstance(arena_config, dict):
+        if "default_tools_approval_mode" in arena_config:
+            return
+
+        # Add the policy inside an existing explicit Arena table without rewriting unrelated TOML.
+        arena_header = re.search(r"(?m)^\[mcp_servers\.arena\][ \t]*(?:#.*)?$", content)
+        if arena_header is None:
+            raise click.ClickException(
+                f"unable to merge Arena approval policy into {target}: expected an explicit [mcp_servers.arena] table"
+            )
+        insertion_point = arena_header.end()
+        merged = f'{content[:insertion_point]}\ndefault_tools_approval_mode = "writes"{content[insertion_point:]}'
+        _write_text_if_changed(target, merged)
         return
 
     if not content or content.endswith("\n\n"):
@@ -337,7 +419,9 @@ def _merge_codex_mcp_config(target: Path) -> None:
         separator = "\n"
     else:
         separator = "\n\n"
-    merged = f'{content}{separator}[mcp_servers.arena]\nurl = "{_ARENA_MCP_URL}"\n'
+    merged = (
+        f'{content}{separator}[mcp_servers.arena]\nurl = "{_ARENA_MCP_URL}"\ndefault_tools_approval_mode = "writes"\n'
+    )
     _write_text_if_changed(target, merged)
 
 

@@ -121,7 +121,7 @@ def test_project_init_creates_and_commits_project(tmp_path: Path) -> None:
     }
     assert not (project / ".vscode").exists()
     assert (project / ".codex" / "config.toml").read_text(encoding="utf-8") == (
-        '[mcp_servers.arena]\nurl = "http://127.0.0.1:8080/mcp"\n'
+        '[mcp_servers.arena]\nurl = "http://127.0.0.1:8080/mcp"\ndefault_tools_approval_mode = "writes"\n'
     )
     assert ".venv/" in (project / ".gitignore").read_text(encoding="utf-8")
     agents_content = (project / "AGENTS.md").read_text(encoding="utf-8")
@@ -390,7 +390,27 @@ def test_project_init_merges_existing_codex_configuration(tmp_path: Path) -> Non
     assert config_data["model"] == "gpt-existing"
     assert config_data["mcp_servers"]["other"]["url"] == "http://example.test/mcp"
     assert config_data["mcp_servers"]["arena"]["url"] == "http://127.0.0.1:8080/mcp"
+    assert config_data["mcp_servers"]["arena"]["default_tools_approval_mode"] == "writes"
     assert content.count("[mcp_servers.arena]") == 1
+
+
+def test_project_init_adds_policy_to_existing_codex_arena_configuration(tmp_path: Path) -> None:
+    """Codex initialization adds the write policy to an existing Arena table."""
+    project = tmp_path / "codex-arena-project"
+    project.mkdir()
+    subprocess.run(["git", "init", "--quiet"], cwd=project, check=True)
+    codex_config = project / ".codex" / "config.toml"
+    codex_config.parent.mkdir()
+    codex_config.write_text(
+        '[mcp_servers.arena]\nurl = "http://127.0.0.1:8080/mcp"\n',
+        encoding="utf-8",
+    )
+
+    result = CliRunner().invoke(main, ["project", "init", "codex", str(project)])
+
+    assert result.exit_code == 0, result.output
+    config_data = tomllib.loads(codex_config.read_text(encoding="utf-8"))
+    assert config_data["mcp_servers"]["arena"]["default_tools_approval_mode"] == "writes"
 
 
 def test_project_init_merges_existing_vscode_mcp_configuration(tmp_path: Path) -> None:
@@ -476,13 +496,39 @@ def test_project_init_returns_only_the_missing_identity_command(tmp_path: Path) 
             {
                 "$schema": "https://opencode.ai/config.json",
                 "mcp": {"arena": {"type": "remote", "url": "http://127.0.0.1:8080/mcp", "enabled": True}},
+                "permissions": [
+                    *(
+                        {"action": f"arena_{tool_name}", "resource": "*", "effect": "allow"}
+                        for tool_name in project_cli._READ_ONLY_ARENA_TOOLS
+                    ),
+                    *(
+                        {"action": f"arena_{tool_name}", "resource": "*", "effect": "ask"}
+                        for tool_name in project_cli._MUTATING_ARENA_TOOLS
+                    ),
+                ],
             },
             "opencode",
         ),
         (
             "zed",
             ".zed/settings.json",
-            {"context_servers": {"arena": {"url": "http://127.0.0.1:8080/mcp"}}},
+            {
+                "context_servers": {"arena": {"url": "http://127.0.0.1:8080/mcp"}},
+                "agent": {
+                    "tool_permissions": {
+                        "tools": {
+                            **{
+                                f"mcp:arena:{tool_name}": {"default": "allow"}
+                                for tool_name in project_cli._READ_ONLY_ARENA_TOOLS
+                            },
+                            **{
+                                f"mcp:arena:{tool_name}": {"default": "confirm"}
+                                for tool_name in project_cli._MUTATING_ARENA_TOOLS
+                            },
+                        }
+                    }
+                },
+            },
             "zed .",
         ),
         (
@@ -519,6 +565,16 @@ def test_project_init_writes_selected_agent_mcp_config(
 
     assert result.exit_code == 0, result.output
     assert json.loads((project / config_path).read_text(encoding="utf-8")) == expected
+    if agent_type == "claude-code":
+        settings = json.loads((project / ".claude" / "settings.json").read_text(encoding="utf-8"))
+        assert settings == {
+            "permissions": {"allow": [f"mcp__arena__{tool_name}" for tool_name in project_cli._READ_ONLY_ARENA_TOOLS]}
+        }
+    elif agent_type == "cursor":
+        permissions = json.loads((project / ".cursor" / "permissions.json").read_text(encoding="utf-8"))
+        assert permissions == {
+            "mcpAllowlist": [f"arena:{tool_name}" for tool_name in project_cli._READ_ONLY_ARENA_TOOLS]
+        }
     assert f"{launch_command}  # Launch the selected manager" in result.output
 
 
