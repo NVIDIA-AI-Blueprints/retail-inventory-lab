@@ -1,6 +1,13 @@
 """Experiment service package for Inventory Agent."""
 
-from .events import ExperimentCreated, ExperimentResultsChanged, ExperimentStatusChanged, ExperimentUpdated, Stop
+from .events import (
+    ExperimentCreated,
+    ExperimentDeleted,
+    ExperimentResultsChanged,
+    ExperimentStatusChanged,
+    ExperimentUpdated,
+    Stop,
+)
 from .models import (
     Experiment,
     ExperimentKPIs,
@@ -19,6 +26,7 @@ __all__ = [
     "Experiment",
     "ExperimentActionRejectedError",
     "ExperimentCreated",
+    "ExperimentDeleted",
     "ExperimentKPIs",
     "ExperimentNotFoundError",
     "ExperimentParentRequiredError",

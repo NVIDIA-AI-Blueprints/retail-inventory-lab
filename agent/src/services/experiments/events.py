@@ -32,6 +32,18 @@ class ExperimentUpdated(AssistantEvent):
         return f"Experiment updated{_id_fragment(experiment_id)}."
 
 
+class ExperimentDeleted(AssistantEvent):
+    """An experiment record was removed without deleting its artifacts."""
+
+    topic = f"{_EVENT_DOMAIN}.deleted"
+
+    @property
+    def description(self) -> str:
+        """Return a display description for this event."""
+        experiment_id = self.text_value("id")
+        return f"Experiment deleted{_id_fragment(experiment_id)}."
+
+
 class ExperimentStatusChanged(AssistantEvent):
     """An experiment lifecycle status changed."""
 

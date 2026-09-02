@@ -35,6 +35,13 @@ class Registry(Generic[RecordT]):
         """Persist a record."""
         self._records[self._key(record)] = record.model_dump(mode="json")
 
+    def delete(self, record_id: str) -> bool:
+        """Delete one record and report whether it existed."""
+        if record_id not in self._records:
+            return False
+        del self._records[record_id]
+        return True
+
     def list_all(self) -> list[RecordT]:
         """Return every validated record in stable key order."""
         records = [

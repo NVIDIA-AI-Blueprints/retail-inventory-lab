@@ -20,6 +20,8 @@ _EXPECTED_TOOLS = {
     "create_experiment",
     "update_experiment",
     "pause_experiment",
+    "restart_experiment",
+    "delete_experiment",
     "cancel_experiment",
     "dispatch_experiment_research",
     "dispatch_experiment_development",
@@ -122,11 +124,14 @@ def test_experiment_operations_clear_recovered_and_terminal_judge_blocks() -> No
     """Successful redispatch and terminal transitions remove stale judge blocks."""
     experiments, subagents, judge_inbox = _services()
     experiment = MagicMock()
+    experiment.id = "experiment-1"
     experiment.model_dump.return_value = {"id": "experiment-1"}
     job = MagicMock()
     job.model_dump.return_value = {"run_id": "run-2", "thread_id": "thread-1"}
     experiments.get.return_value = experiment
     experiments.dispatch_developer = AsyncMock(return_value=job)
+    experiments.restart = AsyncMock(return_value=experiment)
+    experiments.delete.return_value = experiment
     experiments.cancel = AsyncMock(return_value=experiment)
     experiments.finalize.return_value = experiment
     operations = ExperimentOperations(experiments, subagents, judge_inbox)
@@ -138,6 +143,8 @@ def test_experiment_operations_clear_recovered_and_terminal_judge_blocks() -> No
             thread_id="thread-1",
         )
         await operations.cancel_experiment("experiment-1")
+        await operations.restart_experiment("experiment-1")
+        await operations.delete_experiment("experiment-1")
         await operations.finalize_experiment(
             "experiment-1",
             ExperimentStatus.SUCCESS,
@@ -147,7 +154,7 @@ def test_experiment_operations_clear_recovered_and_terminal_judge_blocks() -> No
     asyncio.run(apply_operations())
 
     judge_inbox.clear_blocked_for_thread.assert_called_once_with("thread-1")
-    assert judge_inbox.clear_blocked_for_experiment.call_count == 2
+    assert judge_inbox.clear_blocked_for_experiment.call_count == 4
 
 
 def test_mcp_exposes_judge_recovery_through_arena() -> None:

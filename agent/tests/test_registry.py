@@ -23,6 +23,9 @@ def test_registry_round_trips_experiments_and_reopens_store(tmp_path: Path) -> N
     assert reopened.get(first.id) == first
     assert reopened.get("missing") is None
     assert reopened.list_all() == [first, second]
+    assert reopened.delete(first.id) is True
+    assert reopened.delete(first.id) is False
+    assert reopened.list_all() == [second]
 
 
 def test_registry_uses_configured_subagent_job_key(tmp_path: Path) -> None:

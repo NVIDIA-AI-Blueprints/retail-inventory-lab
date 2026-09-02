@@ -94,6 +94,16 @@ def build_mcp_server(
         return await experiment_operations.pause_experiment(experiment_id)
 
     @server.tool(tags={"mutation"}, annotations=_MUTATION_ANNOTATIONS)
+    async def restart_experiment(experiment_id: ExperimentId) -> str:
+        """Reset a terminal experiment to draft and clear its KPIs."""
+        return await experiment_operations.restart_experiment(experiment_id)
+
+    @server.tool(tags={"mutation"}, annotations=_MUTATION_ANNOTATIONS)
+    async def delete_experiment(experiment_id: ExperimentId) -> str:
+        """Remove an idle experiment record while preserving its files."""
+        return await experiment_operations.delete_experiment(experiment_id)
+
+    @server.tool(tags={"mutation"}, annotations=_MUTATION_ANNOTATIONS)
     async def cancel_experiment(experiment_id: ExperimentId) -> str:
         """Stop active experiment work and finish the experiment as failed."""
         return await experiment_operations.cancel_experiment(experiment_id)

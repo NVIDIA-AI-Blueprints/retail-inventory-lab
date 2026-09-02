@@ -12,7 +12,13 @@ from ...helpers import file_read_no_fail, utc_now
 from ..eventbus import ApplicationService, EventBus
 from ..registry import Registry
 from ..subagents.models import EXPERIMENT_JOB_ROLE_METADATA_KEY, SubagentJob
-from .events import ExperimentCreated, ExperimentResultsChanged, ExperimentStatusChanged, ExperimentUpdated
+from .events import (
+    ExperimentCreated,
+    ExperimentDeleted,
+    ExperimentResultsChanged,
+    ExperimentStatusChanged,
+    ExperimentUpdated,
+)
 from .models import (
     Experiment,
     ExperimentKPIs,
@@ -175,6 +181,24 @@ class ExperimentService(ApplicationService):
         experiment = self._registry.get(experiment_id)
         if experiment is None:
             raise ExperimentNotFoundError(experiment_id)
+        return experiment
+
+    def delete(self, experiment_id: str) -> Experiment:
+        """Remove an idle experiment record while preserving all artifacts."""
+        experiment = self.get(experiment_id)
+        active_jobs = self._require_subagents().list_jobs(
+            alive_only=True,
+            launch_metadata={EXPERIMENT_ID_METADATA_KEY: experiment_id},
+        )
+        if active_jobs:
+            run_ids = ", ".join(sorted(job.run_id for job in active_jobs))
+            raise ExperimentActionRejectedError(
+                f"Cannot delete experiment {experiment_id} while jobs are active: {run_ids}."
+            )
+        if not self._registry.delete(experiment_id):
+            raise ExperimentNotFoundError(experiment_id)
+        self._publish(ExperimentDeleted(experiment.to_dict()))
+        _LOGGER.info("Deleted experiment record %s without removing artifacts.", experiment_id)
         return experiment
 
     def list_all(self) -> list[Experiment]:
@@ -341,6 +365,42 @@ class ExperimentService(ApplicationService):
         await self._stop_active_jobs(experiment_id)
         return self.set_status(experiment_id, ExperimentStatus.DRAFT)
 
+    async def restart(self, experiment_id: str) -> Experiment:
+        """Reset a terminal experiment to draft while preserving its artifacts."""
+        current = self.get(experiment_id)
+        if current.status not in TERMINAL_EXPERIMENT_STATUSES:
+            raise ExperimentActionRejectedError("Only a SUCCESS or FAIL experiment can be restarted.")
+
+        # Stop stale linked work before reopening the experiment lifecycle.
+        await self._stop_active_jobs(experiment_id)
+
+        # Finalization removes the active plan, so restore its standard draft path.
+        plan_md_path = current.plan_md_path
+        if plan_md_path is None:
+            if current.src_dir_path is None:
+                raise ExperimentActionRejectedError("Experiment has no source path for restoring its plan.")
+            plan_md_path = self._repo_root / "plans" / f"{current.src_dir_path.name}.md"
+            plan_md_path.parent.mkdir(parents=True, exist_ok=True)
+            plan_md_path.touch(exist_ok=True)
+
+        previous_status = current.status
+        restarted = Experiment.model_validate(
+            {
+                **current.model_dump(),
+                "status": ExperimentStatus.DRAFT,
+                "plan_md_path": plan_md_path,
+                "kpis": ExperimentKPIs(),
+                "updated_at": utc_now(),
+            }
+        )
+        self._registry.save(restarted)
+        self._publish(ExperimentResultsChanged(restarted.to_dict()))
+        payload = restarted.to_dict()
+        payload["previous_status"] = previous_status.value
+        self._publish(ExperimentStatusChanged(payload))
+        _LOGGER.info("Restarted experiment %s from %s.", restarted.id, previous_status.value)
+        return restarted
+
     async def cancel(self, experiment_id: str) -> Experiment:
         """Stop active experiment work and finish the experiment as failed."""
         current = self.get(experiment_id)
@@ -428,7 +488,11 @@ class ExperimentService(ApplicationService):
 
     def _publish(
         self,
-        event: ExperimentCreated | ExperimentUpdated | ExperimentStatusChanged | ExperimentResultsChanged,
+        event: ExperimentCreated
+        | ExperimentDeleted
+        | ExperimentUpdated
+        | ExperimentStatusChanged
+        | ExperimentResultsChanged,
     ) -> None:
         """Publish an experiment event when the service has an event bus."""
         if self._event_bus is not None:

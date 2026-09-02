@@ -269,6 +269,84 @@ def test_pause_stops_active_jobs_and_returns_experiment_to_draft(tmp_path: Path)
     asyncio.run(run_test())
 
 
+def test_restart_returns_terminal_experiment_to_clean_draft(tmp_path: Path) -> None:
+    """Restarting clears KPIs and restores the plan while preserving artifacts."""
+
+    async def run_test() -> None:
+        service = _service(tmp_path, subagents=_FakeSubagents())
+        experiment = service.create(name="Policy search", slug="policy-search")
+        assert experiment.report_md_path is not None
+        experiment.report_md_path.write_text("# Successful evaluation\n", encoding="utf-8")
+        finalized = service.finalize(
+            experiment.id,
+            status=ExperimentStatus.SUCCESS,
+            kpis=ExperimentKPIs(
+                mean_total_cost=1234.5,
+                mean_fill_rate_percentage=98.7,
+                mean_service_level_percentage=97.2,
+                total_cost_std=45.6,
+                cvar_95_total_cost=1400.0,
+            ),
+        )
+        assert finalized.plan_md_path is None
+
+        restarted = await service.restart(experiment.id)
+
+        assert restarted.status is ExperimentStatus.DRAFT
+        assert restarted.kpis == ExperimentKPIs()
+        assert restarted.plan_md_path == tmp_path / "plans" / "policy-search.md"
+        assert restarted.plan_md_path.exists()
+        assert restarted.report_md_path == experiment.report_md_path
+        assert restarted.report_md_path.read_text(encoding="utf-8") == "# Successful evaluation\n"
+
+    asyncio.run(run_test())
+
+
+def test_restart_rejects_nonterminal_experiment(tmp_path: Path) -> None:
+    """Restarting is reserved for completed experiments."""
+    service = _service(tmp_path, subagents=_FakeSubagents())
+    experiment = service.create(name="Policy search", slug="policy-search")
+
+    with pytest.raises(ExperimentActionRejectedError, match="Only a SUCCESS or FAIL"):
+        asyncio.run(service.restart(experiment.id))
+
+
+def test_delete_removes_only_idle_experiment_record(tmp_path: Path) -> None:
+    """Deleting an experiment preserves its filesystem artifacts."""
+    service = _service(tmp_path, subagents=_FakeSubagents())
+    experiment = service.create(name="Discarded draft", slug="discarded-draft")
+    artifact_paths = (
+        experiment.plan_md_path,
+        experiment.src_dir_path,
+        experiment.run_dir_path,
+        experiment.report_md_path,
+    )
+
+    deleted = service.delete(experiment.id)
+
+    assert deleted == experiment
+    with pytest.raises(ExperimentNotFoundError):
+        service.get(experiment.id)
+    assert all(path is not None and path.exists() for path in artifact_paths)
+
+
+def test_delete_rejects_experiment_with_active_jobs(tmp_path: Path) -> None:
+    """Deleting cannot orphan an active experiment job."""
+
+    async def run_test() -> None:
+        subagents = _FakeSubagents()
+        service = _service(tmp_path, subagents=subagents)
+        experiment = service.create(name="Active experiment", slug="active-experiment")
+        job = await service.dispatch_developer(experiment.id, "Develop the policy.")
+
+        with pytest.raises(ExperimentActionRejectedError, match=job.run_id):
+            service.delete(experiment.id)
+
+        assert service.get(experiment.id).id == experiment.id
+
+    asyncio.run(run_test())
+
+
 def test_cancel_stops_active_jobs_and_finishes_experiment_as_failed(tmp_path: Path) -> None:
     """Cancellation stops linked work and records a terminal failure report."""
 

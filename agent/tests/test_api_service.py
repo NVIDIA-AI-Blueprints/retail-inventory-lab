@@ -334,6 +334,12 @@ def test_api_serves_dashboard_experiment_queries_and_checks(tmp_path: Path, monk
         assert "data-stop-experiment-id" in dashboard_script.text
         assert "Stop experiment" in dashboard_script.text
         assert "api/experiments/${encodeURIComponent(experimentId)}/cancel" in dashboard_script.text
+        assert "data-restart-experiment-id" in dashboard_script.text
+        assert "Restart experiment" in dashboard_script.text
+        assert "api/experiments/${encodeURIComponent(experimentId)}/restart" in dashboard_script.text
+        assert "data-delete-experiment-id" in dashboard_script.text
+        assert "Delete experiment" in dashboard_script.text
+        assert 'method: "DELETE"' in dashboard_script.text
         assert "data-resume-judge-event-id" in dashboard_script.text
         assert "Rerun judge" in dashboard_script.text
         assert "sm:justify-between" in dashboard_script.text
@@ -493,6 +499,47 @@ def test_api_cancels_experiment_and_active_subagents(tmp_path: Path, monkeypatch
     assert subagents.stopped_threads == [("developer", "active-thread")]  # type: ignore[attr-defined]
     assert judge_inbox.cleared_experiment_ids == [experiment.id]  # type: ignore[attr-defined]
     assert judge_item.block is None
+    assert missing.status_code == 404
+
+
+def test_api_restarts_terminal_experiment(tmp_path: Path, monkeypatch) -> None:
+    """The Dashboard API resets a completed experiment to a clean draft."""
+    service, _ = _api_service(tmp_path, monkeypatch)
+    experiment = service._experiments.list_all()[0]
+    assert experiment.status is ExperimentStatus.SUCCESS
+    assert experiment.kpis.mean_total_cost is not None
+
+    with TestClient(service.app) as client:
+        response = client.post(f"/api/experiments/{experiment.id}/restart")
+        activity = client.get(f"/api/experiments/{experiment.id}").json()
+        missing = client.post("/api/experiments/missing/restart")
+
+    assert response.status_code == 200
+    assert response.json()["status"] == "DRAFT"
+    assert all(value is None for value in response.json()["kpis"].values())
+    assert activity["experiment"]["status"] == "DRAFT"
+    assert missing.status_code == 404
+
+
+def test_api_deletes_experiment_record_without_artifacts(tmp_path: Path, monkeypatch) -> None:
+    """The Dashboard API removes only the selected idle experiment record."""
+    service, _ = _api_service(tmp_path, monkeypatch)
+    experiment = service._experiments.list_all()[0]
+    artifact_paths = (experiment.src_dir_path, experiment.run_dir_path, experiment.report_md_path)
+
+    with TestClient(service.app) as client:
+        response = client.delete(f"/api/experiments/{experiment.id}")
+        experiments = client.get("/api/experiments").json()
+        missing = client.delete("/api/experiments/missing")
+
+    assert response.status_code == 200
+    assert response.json() == {
+        "deleted": True,
+        "experiment_id": experiment.id,
+        "artifacts_preserved": True,
+    }
+    assert experiments == []
+    assert all(path is not None and path.exists() for path in artifact_paths)
     assert missing.status_code == 404
 
 

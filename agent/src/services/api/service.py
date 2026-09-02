@@ -234,6 +234,34 @@ class APIService(ApplicationService):
             self._judge_inbox.clear_blocked_for_experiment(experiment_id)
             return experiment
 
+        @app.post("/api/experiments/{experiment_id}/restart", response_model=Experiment)
+        async def restart_experiment(experiment_id: str) -> Experiment:
+            """Reset a terminal experiment to draft and clear its KPIs."""
+            try:
+                experiment = await self._experiments.restart(experiment_id)
+            except ExperimentNotFoundError:
+                raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Experiment not found.") from None
+            except ValueError as exc:
+                raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=str(exc)) from None
+            self._judge_inbox.clear_blocked_for_experiment(experiment_id)
+            return experiment
+
+        @app.delete("/api/experiments/{experiment_id}")
+        async def delete_experiment(experiment_id: str) -> dict[str, object]:
+            """Remove an idle experiment record while preserving its artifacts."""
+            try:
+                experiment = self._experiments.delete(experiment_id)
+            except ExperimentNotFoundError:
+                raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Experiment not found.") from None
+            except ValueError as exc:
+                raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=str(exc)) from None
+            self._judge_inbox.clear_blocked_for_experiment(experiment_id)
+            return {
+                "deleted": True,
+                "experiment_id": experiment.id,
+                "artifacts_preserved": True,
+            }
+
         @app.get("/api/subagent-jobs/{run_id}", response_model=SubagentJobDetail)
         async def get_subagent_job(run_id: str) -> SubagentJobDetail:
             try:

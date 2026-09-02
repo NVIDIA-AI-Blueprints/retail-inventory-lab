@@ -39,6 +39,7 @@ const ROUTE_VIEWS = {
 
 const REFRESH_EVENTS = [
   "experiments.created",
+  "experiments.deleted",
   "experiments.updated",
   "experiments.status-changed",
   "experiments.results-changed",
@@ -995,14 +996,20 @@ async function showExperimentDetail(experimentId, { preserveScroll = false } = {
     const experiment = activity.experiment;
     const status = state.statuses.find((item) => item.status === experiment.status);
     const canStop = !["SUCCESS", "FAIL"].includes(experiment.status);
+    const canRestart = ["SUCCESS", "FAIL"].includes(experiment.status);
+    const canDelete = !experiment.is_running && !experiment.is_judging;
     detailDrawer.label = experiment.name;
     detailContent.innerHTML = `
       <article class="pb-8">
         <div class="flex flex-wrap items-start justify-between gap-3">
           <div class="flex flex-wrap items-center gap-2">${status ? statusPill(status) : ""}${experiment.is_blocked ? '<span class="inline-flex items-center gap-1.5 text-xs font-medium text-red-600 dark:text-red-400"><span class="h-2 w-2 rounded-full bg-red-500"></span>Blocked</span>' : experiment.is_running ? '<span class="inline-flex items-center gap-1.5 text-xs font-medium text-nvidia-dark dark:text-nvidia"><span class="h-2 w-2 animate-pulse rounded-full bg-nvidia"></span>Running</span>' : experiment.is_judging ? '<span class="inline-flex items-center gap-1.5 text-xs font-medium text-blue-600 dark:text-blue-400"><span class="h-2 w-2 rounded-full bg-blue-500"></span>Judging</span>' : ""}</div>
-          ${canStop ? `<div class="shrink-0 text-right">
-            <wa-button type="button" variant="danger" size="small" data-stop-experiment-id="${escapeHtml(experiment.id)}">Stop experiment</wa-button>
-            <p class="mt-1 min-h-4 text-xs text-red-600 dark:text-red-400" data-stop-experiment-feedback role="status" aria-live="polite"></p>
+          ${(canStop || canRestart || canDelete) ? `<div class="shrink-0 text-right">
+            <div class="flex flex-wrap justify-end gap-2">
+              ${canStop ? `<wa-button type="button" variant="danger" size="small" data-stop-experiment-id="${escapeHtml(experiment.id)}">Stop experiment</wa-button>` : ""}
+              ${canRestart ? `<wa-button type="button" variant="brand" size="small" data-restart-experiment-id="${escapeHtml(experiment.id)}">Restart experiment</wa-button>` : ""}
+              ${canDelete ? `<wa-button type="button" variant="danger" appearance="outlined" size="small" data-delete-experiment-id="${escapeHtml(experiment.id)}">Delete experiment</wa-button>` : ""}
+            </div>
+            <p class="mt-1 min-h-4 text-xs text-red-600 dark:text-red-400" data-experiment-action-feedback role="status" aria-live="polite"></p>
           </div>` : ""}
         </div>
         <p class="mt-3 font-mono text-xs text-slate-400">${escapeHtml(experiment.id)}</p>
@@ -1031,6 +1038,16 @@ async function showExperimentDetail(experimentId, { preserveScroll = false } = {
 }
 
 detailContent.addEventListener("click", (event) => {
+  const restartTarget = event.target.closest("[data-restart-experiment-id]");
+  if (restartTarget) {
+    restartExperiment(restartTarget);
+    return;
+  }
+  const deleteTarget = event.target.closest("[data-delete-experiment-id]");
+  if (deleteTarget) {
+    deleteExperiment(deleteTarget);
+    return;
+  }
   const stopTarget = event.target.closest("[data-stop-experiment-id]");
   if (stopTarget) {
     stopExperiment(stopTarget);
@@ -1089,13 +1106,61 @@ async function stopExperiment(button) {
   );
   if (!confirmed) return;
 
-  const feedback = button.parentElement?.querySelector("[data-stop-experiment-feedback]");
+  const feedback = button.closest(".shrink-0")?.querySelector("[data-experiment-action-feedback]");
   button.disabled = true;
   button.setAttribute("loading", "");
   if (feedback) feedback.textContent = "Stopping…";
   try {
     await fetchJson(appUrl(`api/experiments/${encodeURIComponent(experimentId)}/cancel`), { method: "POST" });
     if (feedback) feedback.textContent = "Stopped.";
+    await refresh();
+  } catch (requestError) {
+    button.disabled = false;
+    if (feedback) feedback.textContent = requestError.message;
+  } finally {
+    button.removeAttribute("loading");
+  }
+}
+
+async function restartExperiment(button) {
+  const experimentId = button.dataset.restartExperimentId;
+  const confirmed = window.confirm(
+    "Restart this experiment? It will move to Draft and its recorded KPIs will be cleared. Associated files will be kept.",
+  );
+  if (!confirmed) return;
+
+  const feedback = button.closest(".shrink-0")?.querySelector("[data-experiment-action-feedback]");
+  button.disabled = true;
+  button.setAttribute("loading", "");
+  if (feedback) feedback.textContent = "Restarting…";
+  try {
+    await fetchJson(appUrl(`api/experiments/${encodeURIComponent(experimentId)}/restart`), { method: "POST" });
+    if (feedback) feedback.textContent = "Restarted.";
+    await refresh();
+  } catch (requestError) {
+    button.disabled = false;
+    if (feedback) feedback.textContent = requestError.message;
+  } finally {
+    button.removeAttribute("loading");
+  }
+}
+
+async function deleteExperiment(button) {
+  const experimentId = button.dataset.deleteExperimentId;
+  const confirmed = window.confirm(
+    "Delete this experiment from Arena? Associated files and job history will be kept.",
+  );
+  if (!confirmed) return;
+
+  const feedback = button.closest(".shrink-0")?.querySelector("[data-experiment-action-feedback]");
+  button.disabled = true;
+  button.setAttribute("loading", "");
+  if (feedback) feedback.textContent = "Deleting…";
+  try {
+    await fetchJson(appUrl(`api/experiments/${encodeURIComponent(experimentId)}`), { method: "DELETE" });
+    state.selectedExperimentId = null;
+    state.selectedActivity = null;
+    detailDrawer.open = false;
     await refresh();
   } catch (requestError) {
     button.disabled = false;

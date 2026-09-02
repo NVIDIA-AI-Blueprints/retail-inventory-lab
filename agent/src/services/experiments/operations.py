@@ -162,6 +162,44 @@ class ExperimentOperations:
             )
         return tool_response_json(experiment.model_dump(mode="json"))
 
+    async def restart_experiment(self, experiment_id: str) -> str:
+        """Reset a terminal experiment to draft and clear its KPIs."""
+        try:
+            experiment = await self._experiments.restart(experiment_id)
+        except ExperimentNotFoundError as exc:
+            return _not_found_response(exc.experiment_id)
+        except ValueError as exc:
+            return _lifecycle_action_error_response(
+                exc,
+                experiment_id=experiment_id,
+                action="restart",
+            )
+        if self._judge_inbox is not None:
+            self._judge_inbox.clear_blocked_for_experiment(experiment_id)
+        return tool_response_json(experiment.model_dump(mode="json"))
+
+    async def delete_experiment(self, experiment_id: str) -> str:
+        """Remove an experiment record while preserving associated artifacts."""
+        try:
+            experiment = self._experiments.delete(experiment_id)
+        except ExperimentNotFoundError as exc:
+            return _not_found_response(exc.experiment_id)
+        except ValueError as exc:
+            return _lifecycle_action_error_response(
+                exc,
+                experiment_id=experiment_id,
+                action="delete",
+            )
+        if self._judge_inbox is not None:
+            self._judge_inbox.clear_blocked_for_experiment(experiment_id)
+        return tool_response_json(
+            {
+                "deleted": True,
+                "experiment_id": experiment.id,
+                "artifacts_preserved": True,
+            }
+        )
+
     async def cancel_experiment(self, experiment_id: str) -> str:
         """Stop active experiment work and finish the experiment as failed."""
         try:

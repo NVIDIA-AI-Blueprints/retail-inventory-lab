@@ -169,6 +169,8 @@ def test_project_init_creates_and_commits_project(tmp_path: Path) -> None:
         project / ".agents" / "skills" / "inventory-agent-manager" / "references" / "arena-lifecycle.md"
     ).read_text(encoding="utf-8")
     assert "dispatch_experiment_research" in arena_lifecycle
+    assert "restart_experiment" in arena_lifecycle
+    assert "delete_experiment" in arena_lifecycle
     assert "resume_judge_item" in arena_lifecycle
     assert os.access(
         project / ".agents" / "skills" / "run-slurm-cluster" / "scripts" / "submit_slurm_job.sh",
