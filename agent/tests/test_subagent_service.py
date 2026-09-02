@@ -419,9 +419,7 @@ def test_subagent_service_buffers_and_publishes_job_scoped_activity(tmp_path: Pa
                 tool_call_id="permission-tool",
                 tool_status="pending",
                 permission_id="permission-1",
-                permission_options=(
-                    SubagentPermissionOption(option_id="once", name="Allow once", kind="allow_once"),
-                ),
+                permission_options=(SubagentPermissionOption(option_id="once", name="Allow once", kind="allow_once"),),
             )
         )
         permission_activity = service.list_job_activity(job.run_id)[-1]
@@ -467,9 +465,7 @@ def test_subagent_service_buffers_and_publishes_job_scoped_activity(tmp_path: Pa
         assert event_activity[0]["sequence"] == 9
         assert event_activity[-1]["message"] == "tool-104"
 
-        backend.emit_activity(
-            SubagentActivityUpdate(SubagentActivityKind.TOOL, "final-tool", tool_status="completed")
-        )
+        backend.emit_activity(SubagentActivityUpdate(SubagentActivityKind.TOOL, "final-tool", tool_status="completed"))
         backend.finish_prompt.set()
         await _wait_for_job(service, job.run_id)
         await wait_for_callbacks(event_bus)
@@ -645,7 +641,7 @@ def test_subagent_service_caches_configured_response(tmp_path: Path) -> None:
         workspace = tmp_path / "workspace"
         workspace.mkdir()
         backend = _FakeBackend()
-        backend.response_cache = Path("research")
+        backend.response_cache = Path("responses")
         service = SubagentService(
             backends={"developer": backend},
             registry=_registry(tmp_path / "jobs"),
@@ -658,7 +654,7 @@ def test_subagent_service_caches_configured_response(tmp_path: Path) -> None:
 
         assert finished_job.status is SubagentJobStatus.DONE
         assert finished_job.response_path is not None
-        assert finished_job.response_path.startswith("research/cool-report-cactus-juice-research")
+        assert finished_job.response_path.startswith("responses/cool-report-cactus-juice-research")
         assert (workspace / finished_job.response_path).read_text(encoding="utf-8") == "done"
         assert finished_job.response == f"Subagent result saved to {finished_job.response_path}."
 
@@ -666,10 +662,10 @@ def test_subagent_service_caches_configured_response(tmp_path: Path) -> None:
 
 
 def test_research_report_uses_shared_directory_and_h1_slug(tmp_path: Path) -> None:
-    """AIQ research is saved in the shared reports directory using its H1 title."""
+    """AIQ research is saved in the shared research directory using its H1 title."""
 
     class ResearchBackend(_AIQFakeBackend):
-        response_cache = Path("reports")
+        response_cache = Path("research")
 
         async def prompt(self, thread_id: str, message: str) -> SubagentTurnResult:
             return SubagentTurnResult(
@@ -692,7 +688,7 @@ def test_research_report_uses_shared_directory_and_h1_slug(tmp_path: Path) -> No
         finished_job = service.get_job(job.run_id)
 
         assert finished_job.response_path is not None
-        assert finished_job.response_path.startswith("reports/inventory-policy-findings-")
+        assert finished_job.response_path.startswith("research/inventory-policy-findings-")
         assert (workspace / finished_job.response_path).read_text(encoding="utf-8") == (
             "# Inventory Policy Findings\n\nShared research result."
         )
@@ -722,6 +718,7 @@ def test_subagent_service_publishes_lifecycle_events(tmp_path: Path) -> None:
         assert [event.topic for event in events] == ["subagents.job-scheduled", "subagents.job-end"]
         assert [event.payload["run_id"] for event in events] == [job.run_id, job.run_id]
         assert [event.payload["launch_metadata"] for event in events] == [launch_metadata, launch_metadata]
+        assert events[-1].payload["response"] == "done"
 
     asyncio.run(run_dispatch())
 

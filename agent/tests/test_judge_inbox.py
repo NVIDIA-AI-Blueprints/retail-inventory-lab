@@ -20,6 +20,7 @@ from inventory_agent.services.experiments.models import Experiment, ExperimentKP
 from inventory_agent.services.inbox import JudgeBlock, JudgeInboxItem, JudgeInboxService
 from inventory_agent.services.inbox import service as inbox
 from inventory_agent.services.inbox.events import JudgeApplyBlocked
+from inventory_agent.services.subagents import SubagentJob
 from inventory_agent.services.subagents.events import JobEnd
 
 
@@ -45,16 +46,31 @@ class _FakeExperiments:
         return Experiment(id=experiment_id, name="Test experiment")
 
 
+class _FakeSubagents:
+    """Return persisted completed-job chat logs to the judge inbox."""
+
+    def get_job(self, run_id: str) -> SubagentJob:
+        """Return a persisted job with a multi-message response."""
+        return SubagentJob(
+            subagent="developer",
+            run_id=run_id,
+            prompt="Implement the experiment.",
+            response="First message.\n\nSecond message.",
+        )
+
+
 def _job_end(
     run_id: str,
     experiment_id: str = "experiment-1",
     thread_id: str | None = None,
+    response: str | None = None,
 ) -> JobEnd:
     """Build one experiment-linked terminal subagent event."""
     payload: dict[str, object] = {
         "run_id": run_id,
         "subagent": "developer",
         "status": "DONE",
+        "response": response,
         "launch_metadata": {
             "experiment_id": experiment_id,
         },
@@ -228,6 +244,7 @@ def test_judge_inbox_serializes_fifo_and_applies_decisions(tmp_path: Path, monke
         service = JudgeInboxService.from_config(
             graph=graph,  # type: ignore[arg-type]
             experiments=experiments,  # type: ignore[arg-type]
+            subagents=_FakeSubagents(),  # type: ignore[arg-type]
             event_bus=event_bus,
             max_concurrent=2,
             registry_path=tmp_path / "inbox",
@@ -264,6 +281,14 @@ def test_judge_inbox_serializes_fifo_and_applies_decisions(tmp_path: Path, monke
             ("experiment-1", "Continue the evaluation.", None, "judge:run-1:0:0"),
             ("experiment-1", "Continue the evaluation.", None, "judge:run-2:0:0"),
         ]
+        first_input = cast(dict[str, list[dict[str, str]]], graph.inputs[0])
+        judge_prompt = first_input["messages"][0]["content"]
+        assert '"plan_markdown"' not in judge_prompt
+        assert '"report_markdown"' not in judge_prompt
+        assert '"plan_md_path"' in judge_prompt
+        assert '"report_md_path"' in judge_prompt
+        assert "completed_job.response" in judge_prompt
+        assert '"response": "First message.\\n\\nSecond message."' in judge_prompt
         assert service.get("run-1") is not None
         assert service.get("missing") is None
         assert service.list_pending() == []

@@ -50,6 +50,7 @@ class Application:
         judge_inbox_service = JudgeInboxService.from_config(
             graph=judge_graph,
             experiments=experiment_service,
+            subagents=subagent_service,
             event_bus=event_bus,
             max_concurrent=runtime_config.judge.max_concurrent,
         )

@@ -76,10 +76,9 @@ reported cause.
 
 ## Boundaries
 
-The persisted snapshot normally contains all required evidence. If one specific
-evidence item is absent, make at most one filesystem tool call. You may edit
-project files, including the experiment plan and README, but cannot run shell
-commands or mutate durable service state directly. Express dispatches,
-finalization, blocking, and all other pipeline state changes as the structured
-decision action.
+The persisted snapshot contains service state and paths to experiment
+artifacts. Read project files when their evidence is needed. You may edit project
+files, including the experiment plan and README, but cannot run shell commands
+or mutate durable service state directly. Express dispatches, finalization,
+blocking, and all other pipeline state changes as the structured decision action.
 """

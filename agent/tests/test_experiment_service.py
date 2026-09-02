@@ -680,6 +680,10 @@ def test_development_dispatch_can_skip_research(tmp_path: Path) -> None:
         assert service.get(experiment.id).status is ExperimentStatus.DEVELOP
         assert [job for job in jobs if job.experiment_role == "researcher"] == []
         assert [job for job in jobs if job.experiment_role == "developer"] == [development]
+        assert development.prompt == (
+            "Implement the completed plan.\n\n"
+            f"Write the full Inventory Lab experiment report to {experiment.report_md_path}."
+        )
 
     asyncio.run(run_test())
 
@@ -699,6 +703,25 @@ def test_continuing_experiment_job_appends_role_history(tmp_path: Path) -> None:
         assert [job for job in jobs if job.experiment_role == "researcher"] == [original, continued]
         assert continued.parent_run_id == original.run_id
         assert continued.launch_metadata[EXPERIMENT_ID_METADATA_KEY] == experiment.id
+
+    asyncio.run(run_test())
+
+
+def test_continuing_developer_job_retains_report_destination(tmp_path: Path) -> None:
+    """A developer continuation receives the experiment-owned report path."""
+
+    async def run_test() -> None:
+        subagents = _FakeSubagents()
+        service = _service(tmp_path, subagents=subagents)
+        experiment = service.create(name="Policy search", slug="policy-search")
+        original = await service.dispatch_developer(experiment.id, "Implement the policy.")
+        original.status = SubagentJobStatus.INTERRUPTED
+
+        continued = await service.continue_job(experiment.id, original.run_id, "Finish the evaluation.")
+
+        assert continued.prompt == (
+            f"Finish the evaluation.\n\nWrite the full Inventory Lab experiment report to {experiment.report_md_path}."
+        )
 
     asyncio.run(run_test())
 

@@ -75,6 +75,7 @@ class _ACPBackendClient:
     def __init__(self, permission_policy: Literal["ask", "allow_once", "deny"]) -> None:
         self._permission_policy = permission_policy
         self._session_output: dict[str, list[str]] = {}
+        self._session_output_message_ids: dict[str, str] = {}
         self._session_activity: dict[str, list[str]] = {}
         self._sessions_with_progress: set[str] = set()
         self._activity_sink: SubagentActivitySink | None = None
@@ -88,7 +89,18 @@ class _ACPBackendClient:
         if isinstance(update, AgentMessageChunk):
             text = _content_text(update.content)
             if text:
-                self._session_output.setdefault(session_id, []).append(text)
+                output = self._session_output.setdefault(session_id, [])
+                previous_message_id = self._session_output_message_ids.get(session_id)
+                if (
+                    output
+                    and update.message_id is not None
+                    and previous_message_id is not None
+                    and update.message_id != previous_message_id
+                ):
+                    output.append("\n\n")
+                output.append(text)
+                if update.message_id is not None:
+                    self._session_output_message_ids[session_id] = update.message_id
                 self._emit(session_id, SubagentActivityKind.ASSISTANT, text)
             return
         if isinstance(update, AgentThoughtChunk):
@@ -307,6 +319,7 @@ class _ACPBackendClient:
     def clear_output(self, session_id: str) -> None:
         """Clear captured output for one session."""
         self._session_output[session_id] = []
+        self._session_output_message_ids.pop(session_id, None)
         self._sessions_with_progress.discard(session_id)
 
     def output_text(self, session_id: str) -> str:

@@ -27,6 +27,7 @@ EXPERIMENT_ID_METADATA_KEY = "experiment_id"
 JUDGE_ACTION_ID_METADATA_KEY = "judge_action_id"
 _RESEARCHER_ROLE = "researcher"
 _DEVELOPER_ROLE = "developer"
+_DEVELOPER_REPORT_PROMPT = "Write the full Inventory Lab experiment report to {report_path}."
 _CANCELLATION_REPORT = """# Experiment cancelled
 
 The experiment was cancelled by the user before completion."""
@@ -384,12 +385,12 @@ class ExperimentService(ApplicationService):
         """Dispatch development and link the new job to its experiment."""
         lock = self._dispatch_locks.setdefault(experiment_id, asyncio.Lock())
         async with lock:
-            self.get(experiment_id)
+            experiment = self.get(experiment_id)
             self._ensure_no_active_opposite_role(experiment_id, _DEVELOPER_ROLE)
             job = await self._dispatch(
                 _DEVELOPER_ROLE,
                 experiment_id,
-                prompt,
+                self._developer_prompt(experiment, prompt),
                 thread_id=thread_id,
                 action_id=action_id,
             )
@@ -403,7 +404,7 @@ class ExperimentService(ApplicationService):
         prompt: str,
     ) -> SubagentJob:
         """Continue an interrupted experiment job and retain its role in job history."""
-        self.get(experiment_id)
+        experiment = self.get(experiment_id)
         subagents = self._require_subagents()
         try:
             original = subagents.get_job(run_id)
@@ -411,8 +412,17 @@ class ExperimentService(ApplicationService):
             raise ValueError(f"Subagent job {run_id} is not linked to experiment {experiment_id}.") from exc
         if original.launch_metadata.get(EXPERIMENT_ID_METADATA_KEY) != experiment_id:
             raise ValueError(f"Subagent job {run_id} is not linked to experiment {experiment_id}.")
-        _ = original.experiment_role
+        role = original.experiment_role
+        if role == _DEVELOPER_ROLE:
+            prompt = self._developer_prompt(experiment, prompt)
         return await subagents.continue_interrupted_job(run_id, prompt)
+
+    def _developer_prompt(self, experiment: Experiment, prompt: str) -> str:
+        """Attach the experiment-owned report destination to developer work."""
+        if experiment.report_md_path is None:
+            raise ExperimentActionRejectedError(f"Experiment {experiment.id} has no report path.")
+        report_instruction = _DEVELOPER_REPORT_PROMPT.format(report_path=experiment.report_md_path)
+        return f"{prompt}\n\n{report_instruction}"
 
     def _publish(
         self,
@@ -453,11 +463,7 @@ class ExperimentService(ApplicationService):
             alive_only=True,
             launch_metadata={EXPERIMENT_ID_METADATA_KEY: experiment_id},
         )
-        threads = {
-            (job.subagent, job.thread_id)
-            for job in active_jobs
-            if job.thread_id is not None
-        }
+        threads = {(job.subagent, job.thread_id) for job in active_jobs if job.thread_id is not None}
         for subagent_name, thread_id in sorted(threads):
             await subagents.stop_thread(subagent_name, thread_id)
 

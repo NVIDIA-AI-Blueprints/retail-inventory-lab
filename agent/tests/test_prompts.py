@@ -32,5 +32,5 @@ def test_judge_prompt_includes_worker_capabilities_and_paths(tmp_path: Path) -> 
     assert "Never return an action object directly" in normalized_prompt
     assert '"action": "finalize"' in prompt
     assert '"cvar_95_total_cost"' in prompt
-    assert "make at most one filesystem tool call" in normalized_prompt
+    assert "Read project files when their evidence is needed" in normalized_prompt
     assert "## Experiment Management" not in prompt

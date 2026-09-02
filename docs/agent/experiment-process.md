@@ -67,7 +67,7 @@ report_md_path  = src_dir_path / "README.md"
 The slug must be unique. Creation fails before writing anything if any of these
 standard paths already exists.
 
-The project also uses `reports/` for shared researcher reports. Before drafting
+The project also uses `research/` for shared researcher reports. Before drafting
 a new experiment, the manager reviews relevant reports there and accounts for
 their evidence in the plan. Experiment-specific implementation and evaluation
 artifacts remain under the paths stored on the experiment record.
@@ -112,7 +112,7 @@ service creates its standard artifacts, then the user and manager agent work
 together to build the plan file. The plan records the goal, constraints,
 proposed approach, evaluation criteria, expected artifacts, and any open
 questions. The manager first inspects existing experiments and relevant reports
-in `reports/`. It keeps the experiment in `DRAFT` until the user explicitly or
+in `research/`. It keeps the experiment in `DRAFT` until the user explicitly or
 implicitly approves proceeding, then dispatches one researcher job or one
 developer job. A draft should not claim implementation or evaluation progress.
 
@@ -188,7 +188,7 @@ All workflow status changes remain available to internal pipeline services.
 reintroduced later without changing consumers. The manager has semantic pause
 and cancellation operations instead of a general status setter.
 
-Both evaluated terminal states, `SUCCESS` and `FAIL`, produce a final research
+Both evaluated terminal states, `SUCCESS` and `FAIL`, produce a final experiment
 report. The judge selects finalization and the judge inbox applies it through
 the experiment service. User cancellation records a short cancellation report
 and also finishes the experiment as `FAIL`.
@@ -206,7 +206,7 @@ implied. Later pipeline changes are applied from judge decisions.
 Experiment work must use the experiment tools so workflow rules and history
 remain consistent.
 
-Research assistants write shared findings under `reports/`; experiment plans
+Research assistants write shared findings under `research/`; experiment plans
 belong under `plans/`, implementation under `src/`, and generated evaluation
 artifacts under `runs/`.
 

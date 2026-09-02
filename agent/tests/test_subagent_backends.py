@@ -6,8 +6,16 @@ import asyncio
 from types import SimpleNamespace
 
 import pytest
+from acp import text_block
 from acp.exceptions import RequestError
-from acp.schema import PermissionOption, ToolCallLocation, ToolCallProgress, ToolCallStart, ToolCallUpdate
+from acp.schema import (
+    AgentMessageChunk,
+    PermissionOption,
+    ToolCallLocation,
+    ToolCallProgress,
+    ToolCallStart,
+    ToolCallUpdate,
+)
 
 import inventory_agent.services.subagents.backends.acp as acp_backend_module
 import inventory_agent.services.subagents.backends.acp_process as acp_process_module
@@ -165,6 +173,57 @@ def test_acp_backend_deny_policy_rejects_permission() -> None:
 
     assert response.outcome.outcome == "cancelled"
     assert backend._client.activity("session-1") == ("Use tool: permission denied",)
+
+
+def test_acp_backend_separates_distinct_assistant_messages() -> None:
+    """Persisted output separates messages without splitting streamed chunks."""
+    backend = ACPSubagentBackend(
+        name="developer",
+        config=ACPSubagentConfig(type="acp", command="agent"),
+        description="Developer agent",
+    )
+
+    async def capture_output() -> None:
+        for message_id, text in (
+            ("message-1", "First"),
+            ("message-1", " message"),
+            ("message-2", "Second message"),
+        ):
+            await backend._client.session_update(
+                "session-1",
+                AgentMessageChunk(
+                    session_update="agent_message_chunk",
+                    message_id=message_id,
+                    content=text_block(text),
+                ),
+            )
+
+    asyncio.run(capture_output())
+
+    assert backend._client.output_text("session-1") == "First message\n\nSecond message"
+
+
+def test_acp_backend_preserves_chunk_joining_without_message_ids() -> None:
+    """ACP agents that omit message IDs retain seamless chunk assembly."""
+    backend = ACPSubagentBackend(
+        name="developer",
+        config=ACPSubagentConfig(type="acp", command="agent"),
+        description="Developer agent",
+    )
+
+    async def capture_output() -> None:
+        for text in ("First", " message"):
+            await backend._client.session_update(
+                "session-1",
+                AgentMessageChunk(
+                    session_update="agent_message_chunk",
+                    content=text_block(text),
+                ),
+            )
+
+    asyncio.run(capture_output())
+
+    assert backend._client.output_text("session-1") == "First message"
 
 
 def test_acp_backend_waits_for_user_permission_choice() -> None:

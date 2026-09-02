@@ -82,6 +82,7 @@ htmlcov/
 # Local evaluation / experiment artifacts
 artifacts/
 research/
+!agent/src/project_template/research/
 
 # Compiled graphs (generated artifacts)
 compiled_graphs/

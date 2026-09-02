@@ -118,7 +118,7 @@ class AIQSubagentConfig(SubagentConfigBase):
     model_config = ConfigDict(extra="forbid")
 
     response_cache: Path | None = Field(
-        default=Path("reports"),
+        default=Path("research"),
         description="Shared project directory where completed AIQ research reports are stored.",
     )
 
@@ -304,11 +304,7 @@ SubagentConfig: TypeAlias = Annotated[
     Field(discriminator="type"),
 ]
 ResearcherSubagentConfig: TypeAlias = Annotated[
-    AIQSubagentConfig
-    | ACPSubagentConfig
-    | CodexSubagentConfig
-    | ClaudeCodeSubagentConfig
-    | DisabledSubagentConfig,
+    AIQSubagentConfig | ACPSubagentConfig | CodexSubagentConfig | ClaudeCodeSubagentConfig | DisabledSubagentConfig,
     Field(discriminator="type"),
 ]
 

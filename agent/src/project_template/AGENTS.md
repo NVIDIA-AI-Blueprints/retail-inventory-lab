@@ -51,7 +51,8 @@ boundaries.
 
 - `configs/`: experiment and policy configuration.
 - `plans/`: user-approved experiment plans.
-- `reports/`: research and experiment reports.
+- `research/`: shared research reports only; never write experiment
+  implementation or evaluation output here.
 - `src/`: experiment implementations.
 - `runs/`: generated training and evaluation artifacts.
 - `.agents/skills/`: reusable project workflows and references.

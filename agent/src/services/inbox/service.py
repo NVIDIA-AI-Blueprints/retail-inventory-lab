@@ -6,7 +6,7 @@ import asyncio
 import json
 import logging
 from pathlib import Path
-from typing import Any, cast
+from typing import TYPE_CHECKING, Any, cast
 
 from langsmith import tracing_context
 
@@ -20,7 +20,7 @@ from ...agent.judge import (
     JudgeResponse,
 )
 from ...config import JUDGE_INBOX_STORE
-from ...helpers import file_read_no_fail, nested_get, utc_now
+from ...helpers import nested_get, utc_now
 from ..eventbus import ApplicationService, AssistantEvent, EventBus
 from ..experiments import ExperimentActionRejectedError, ExperimentService
 from ..experiments.models import ExperimentKPIs
@@ -28,6 +28,9 @@ from ..registry import Registry
 from ..subagents.events import JobEnd
 from .events import JudgeApplyBlocked, JudgeApplyResumed
 from .models import JudgeBlock, JudgeBlockKind, JudgeCorrection, JudgeInboxItem
+
+if TYPE_CHECKING:
+    from ..subagents import SubagentService
 
 _LOGGER = logging.getLogger(__name__)
 _MAX_JUDGE_CORRECTION_ATTEMPTS = 3
@@ -45,6 +48,7 @@ class JudgeInboxService(ApplicationService):
         registry: Registry[JudgeInboxItem],
         graph: JudgeGraph,
         experiments: ExperimentService,
+        subagents: SubagentService | None,
         event_bus: EventBus,
         max_concurrent: int,
     ) -> None:
@@ -52,6 +56,7 @@ class JudgeInboxService(ApplicationService):
         self._registry = registry
         self._graph = graph
         self._experiments = experiments
+        self._subagents = subagents
         self._judge_slots = asyncio.Semaphore(max_concurrent)
         self._experiment_tasks: dict[str, asyncio.Task[None]] = {}
         self._stopping = False
@@ -62,6 +67,7 @@ class JudgeInboxService(ApplicationService):
         *,
         graph: JudgeGraph,
         experiments: ExperimentService,
+        subagents: SubagentService | None = None,
         event_bus: EventBus,
         max_concurrent: int,
         registry_path: Path | str | None = None,
@@ -75,6 +81,7 @@ class JudgeInboxService(ApplicationService):
             ),
             graph=graph,
             experiments=experiments,
+            subagents=subagents,
             event_bus=event_bus,
             max_concurrent=max_concurrent,
         )
@@ -284,11 +291,15 @@ class JudgeInboxService(ApplicationService):
         """Evaluate one completion in an isolated, event-specific judge thread."""
         thread_id = f"judge:{item.experiment_id}:{item.event_id}:{item.decision_revision}"
         experiment = self._experiments.get(item.experiment_id)
+        completed_job = dict(item.payload)
+        if self._subagents is not None:
+            try:
+                completed_job["response"] = self._subagents.get_job(item.event_id).response
+            except KeyError:
+                _LOGGER.warning("Completed subagent job %s is missing from its registry.", item.event_id)
         snapshot = {
             "experiment": experiment.model_dump(mode="json"),
-            "plan_markdown": file_read_no_fail(experiment.plan_md_path),
-            "report_markdown": file_read_no_fail(experiment.report_md_path),
-            "completed_job": item.payload,
+            "completed_job": completed_job,
         }
         if item.correction is not None:
             prompt = (
@@ -310,8 +321,8 @@ class JudgeInboxService(ApplicationService):
         else:
             prompt = "Evaluate the persisted experiment snapshot and return the next experiment decision."
         prompt += (
-            "\n\nThe snapshot contains the normal evidence required for this decision. Do not call tools unless a "
-            "specific required evidence item is absent.\n\n"
+            "\n\nThe snapshot contains persisted service state, artifact paths, and the completed job's chat log "
+            "in `completed_job.response`. Read project files only when their evidence is needed for this decision.\n\n"
             f"{json.dumps(snapshot, sort_keys=True)}"
         )
         with tracing_context(

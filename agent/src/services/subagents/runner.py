@@ -195,6 +195,7 @@ def job_event_payload(job: SubagentJob) -> dict[str, object]:
         "parent_run_id": job.parent_run_id,
         "resolution_run_id": job.resolution_run_id,
         "remote_job_id": job.remote_job_id,
+        "response": job.response,
         "response_path": job.response_path,
     }
 

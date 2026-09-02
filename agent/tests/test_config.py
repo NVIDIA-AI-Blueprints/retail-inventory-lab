@@ -134,7 +134,7 @@ def test_subagents_config_defaults_max_concurrent() -> None:
         "AIQ-backed research agent for gathering external context and producing research reports."
     )
     assert isinstance(config.developer, ACPSubagentConfig)
-    assert config.researcher.response_cache == Path("reports")
+    assert config.researcher.response_cache == Path("research")
     assert config.developer.model is None
     assert config.developer.model_config_id == "model"
     assert config.developer.resumable is True
@@ -151,9 +151,7 @@ def test_subagents_config_defaults_researcher_to_disabled() -> None:
     assert isinstance(config.researcher, DisabledSubagentConfig)
     assert config.backend_configs() == {"developer": config.developer}
     assert config.backend_descriptions() == {"developer": config.developer_description}
-    assert config.disabled_subagents() == {
-        "researcher": "Research is disabled; continue without this step."
-    }
+    assert config.disabled_subagents() == {"researcher": "Research is disabled; continue without this step."}
 
 
 def test_subagents_config_accepts_custom_disabled_research_guidance() -> None:
@@ -351,9 +349,7 @@ def test_judge_config_rejects_thread_tool_call_limits() -> None:
 def test_inventory_agent_config_requires_subagents() -> None:
     """InventoryAgentConfig requires the subagent section and developer backend."""
     with pytest.raises(ValidationError, match="subagents"):
-        InventoryAgentConfig(
-            judge=JudgeConfig(model=ModelConfig(url="http://localhost:11434/v1", name="judge-model"))
-        )
+        InventoryAgentConfig(judge=JudgeConfig(model=ModelConfig(url="http://localhost:11434/v1", name="judge-model")))
 
 
 def test_subagents_config_validates_max_concurrent() -> None:

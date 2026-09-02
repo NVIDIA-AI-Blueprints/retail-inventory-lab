@@ -107,8 +107,8 @@ def test_project_init_creates_and_commits_project(tmp_path: Path) -> None:
         Path("configs/.gitkeep"),
         Path("plans"),
         Path("plans/.gitkeep"),
-        Path("reports"),
-        Path("reports/.gitkeep"),
+        Path("research"),
+        Path("research/.gitkeep"),
         Path("runs"),
         Path("runs/.gitkeep"),
         Path("src"),
@@ -120,6 +120,7 @@ def test_project_init_creates_and_commits_project(tmp_path: Path) -> None:
         Path(".venv"),
     }
     assert not (project / ".vscode").exists()
+    assert not (project / "reports").exists()
     assert (project / ".codex" / "config.toml").read_text(encoding="utf-8") == (
         '[mcp_servers.arena]\nurl = "http://127.0.0.1:8080/mcp"\ndefault_tools_approval_mode = "writes"\n'
     )
@@ -134,6 +135,8 @@ def test_project_init_creates_and_commits_project(tmp_path: Path) -> None:
     assert "without creating an Arena experiment or dispatching a worker job" in " ".join(agents_content.split())
     assert "## Policy and Evidence Standards" in agents_content
     assert "## Project Layout" in agents_content
+    assert "shared research reports only" in agents_content
+    assert "never write experiment implementation or evaluation output here" in " ".join(agents_content.split())
     assert "plans/<slug>.md" in agents_content
     assert "src/<slug>/" in agents_content
     assert "src/<slug>/README.md" in agents_content
@@ -155,9 +158,13 @@ def test_project_init_creates_and_commits_project(tmp_path: Path) -> None:
         encoding="utf-8"
     )
     assert "Project experiment and policy configuration files are manager-owned" in operate_skill
-    assert "Arena owns experiment and worker lifecycle state" in (
-        project / ".agents" / "skills" / "inventory-policy-development" / "SKILL.md"
-    ).read_text(encoding="utf-8")
+    developer_skill = (project / ".agents" / "skills" / "inventory-policy-development" / "SKILL.md").read_text(
+        encoding="utf-8"
+    )
+    normalized_developer_skill = " ".join(developer_skill.split())
+    assert "Arena owns experiment and worker lifecycle state" in developer_skill
+    assert "path supplied in the Arena developer prompt" in normalized_developer_skill
+    assert "Never write experiment output under" in normalized_developer_skill
     arena_lifecycle = (
         project / ".agents" / "skills" / "inventory-agent-manager" / "references" / "arena-lifecycle.md"
     ).read_text(encoding="utf-8")
