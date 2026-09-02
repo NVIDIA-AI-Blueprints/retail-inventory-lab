@@ -25,12 +25,19 @@ def test_judge_prompt_includes_worker_capabilities_and_paths(tmp_path: Path) -> 
     assert str(tmp_path) in prompt
     assert str(requested_cwd) in prompt
     normalized_prompt = " ".join(prompt.split())
-    assert "You may edit project files" in normalized_prompt
+    assert "use the `read_file` tool to read the experiment plan" in normalized_prompt
+    assert "resulting experiment report at `report_md_path`" in normalized_prompt
+    assert "Do not assess the quality of the code" in normalized_prompt
+    assert "Do not reject completed work because you would have done it differently" in normalized_prompt
+    assert "obtain every reported KPI value from the Inventory Lab experiment report" in normalized_prompt
+    assert "do not infer KPI values from the chat log" in normalized_prompt
+    assert "do not edit project files" in normalized_prompt
     assert "Repeated failures should result in blocking the experiment" in normalized_prompt
     assert "Every action object uses an `action` discriminator, never `type`" in prompt
     assert '{"rationale": "...", "action": {...}}' in prompt
     assert "Never return an action object directly" in normalized_prompt
     assert '"action": "finalize"' in prompt
+    assert '"report_markdown"' not in prompt
     assert '"cvar_95_total_cost"' in prompt
-    assert "Read project files when their evidence is needed" in normalized_prompt
+    assert "the pipeline uses that persisted file" in normalized_prompt
     assert "## Experiment Management" not in prompt

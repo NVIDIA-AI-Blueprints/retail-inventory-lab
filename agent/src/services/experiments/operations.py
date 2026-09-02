@@ -182,15 +182,13 @@ class ExperimentOperations:
         self,
         experiment_id: str,
         status: ExperimentStatus,
-        report_markdown: str,
         kpis: ExperimentKPIs,
     ) -> str:
-        """Write final results and finish an experiment."""
+        """Use the persisted report and finish an experiment."""
         try:
             experiment = self._experiments.finalize(
                 experiment_id,
                 status=status,
-                report_markdown=report_markdown,
                 kpis=kpis,
             )
         except ValueError as exc:

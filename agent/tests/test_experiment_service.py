@@ -178,14 +178,29 @@ def test_service_can_finalize_directly_from_draft(tmp_path: Path) -> None:
     """Finalization does not require an intermediate workflow status."""
     service = _service(tmp_path)
     experiment = service.create(name="Stopped draft", slug="stopped-draft")
+    assert experiment.report_md_path is not None
+    experiment.report_md_path.write_text(
+        "# Failure report\n\nThe experiment stopped during planning.\n",
+        encoding="utf-8",
+    )
 
     finalized = service.finalize(
         experiment.id,
         status=ExperimentStatus.FAIL,
-        report_markdown="# Failure report\n\nThe experiment stopped during planning.",
     )
 
     assert finalized.status is ExperimentStatus.FAIL
+
+
+def test_service_rejects_finalization_without_persisted_report(tmp_path: Path) -> None:
+    """Finalization requires the experiment report file to contain evidence."""
+    service = _service(tmp_path)
+    experiment = service.create(name="Empty report", slug="empty-report")
+
+    with pytest.raises(ExperimentActionRejectedError, match="report must not be empty"):
+        service.finalize(experiment.id, status=ExperimentStatus.FAIL)
+
+    assert service.get(experiment.id).status is ExperimentStatus.DRAFT
 
 
 def test_service_allows_research_to_be_skipped(tmp_path: Path) -> None:
@@ -543,21 +558,22 @@ def test_experiment_dispatch_reuses_judge_action(tmp_path: Path) -> None:
     asyncio.run(run_test())
 
 
-def test_service_finalizes_report_and_evaluation_results(tmp_path: Path) -> None:
-    """Finalization promotes KPIs, writes the report, removes the plan, and publishes events."""
+def test_service_finalizes_persisted_report_and_evaluation_results(tmp_path: Path) -> None:
+    """Finalization preserves the report, promotes KPIs, removes the plan, and publishes events."""
 
     async def run_test() -> None:
         event_bus = EventBus()
         service = _service(tmp_path, event_bus)
         experiment = service.create(name="Policy search", slug="policy-search")
         service.set_status(experiment.id, ExperimentStatus.DEVELOP)
+        assert experiment.report_md_path is not None
+        experiment.report_md_path.write_text("# Final report\n\nThe policy improved cost.\n", encoding="utf-8")
         result_event = event_bus.wait_for(ExperimentResultsChanged)
         status_event = event_bus.wait_for(ExperimentStatusChanged)
 
         updated = service.finalize(
             experiment.id,
             status=ExperimentStatus.SUCCESS,
-            report_markdown="# Final report\n\nThe policy improved cost.",
             kpis=ExperimentKPIs(
                 mean_total_cost=1234.5,
                 mean_fill_rate_percentage=98.7,
@@ -592,18 +608,18 @@ def test_service_finalization_is_idempotent_for_exact_replay(tmp_path: Path) -> 
     service = _service(tmp_path)
     experiment = service.create(name="Failed policy", slug="failed-policy")
     service.set_status(experiment.id, ExperimentStatus.DEVELOP)
+    assert experiment.report_md_path is not None
+    experiment.report_md_path.write_text("# Failure report\n", encoding="utf-8")
     kpis = ExperimentKPIs(mean_total_cost=1234.5)
 
     first = service.finalize(
         experiment.id,
         status=ExperimentStatus.FAIL,
-        report_markdown="# Failure report",
         kpis=kpis,
     )
     second = service.finalize(
         experiment.id,
         status=ExperimentStatus.FAIL,
-        report_markdown="  # Failure report  ",
         kpis=kpis,
     )
 
@@ -615,12 +631,13 @@ def test_successful_finalization_requires_all_kpis(tmp_path: Path) -> None:
     service = _service(tmp_path)
     experiment = service.create(name="Policy search", slug="policy-search")
     service.set_status(experiment.id, ExperimentStatus.DEVELOP)
+    assert experiment.report_md_path is not None
+    experiment.report_md_path.write_text("# Final report\n", encoding="utf-8")
 
     with pytest.raises(ExperimentActionRejectedError, match="mean_service_level_percentage"):
         service.finalize(
             experiment.id,
             status=ExperimentStatus.SUCCESS,
-            report_markdown="# Final report",
             kpis=ExperimentKPIs(
                 mean_total_cost=1234.5,
                 mean_fill_rate_percentage=98.7,
@@ -631,7 +648,7 @@ def test_successful_finalization_requires_all_kpis(tmp_path: Path) -> None:
 
     assert service.get(experiment.id).status is ExperimentStatus.DEVELOP
     assert experiment.plan_md_path is not None and experiment.plan_md_path.exists()
-    assert experiment.report_md_path is not None and experiment.report_md_path.read_text(encoding="utf-8") == ""
+    assert experiment.report_md_path.read_text(encoding="utf-8") == "# Final report\n"
 
 
 def test_failed_finalization_accepts_partial_kpis(tmp_path: Path) -> None:
@@ -639,11 +656,12 @@ def test_failed_finalization_accepts_partial_kpis(tmp_path: Path) -> None:
     service = _service(tmp_path)
     experiment = service.create(name="Failed policy", slug="failed-policy")
     service.set_status(experiment.id, ExperimentStatus.DEVELOP)
+    assert experiment.report_md_path is not None
+    experiment.report_md_path.write_text("# Failure report\n\nEvaluation stopped early.\n", encoding="utf-8")
 
     updated = service.finalize(
         experiment.id,
         status=ExperimentStatus.FAIL,
-        report_markdown="# Failure report\n\nEvaluation stopped early.",
         kpis=ExperimentKPIs(mean_total_cost=1234.5),
     )
 

@@ -60,11 +60,10 @@ class DispatchDevelopmentAction(_JudgeOutputModel):
 
 
 class FinalizeAction(_JudgeOutputModel):
-    """Finalize an experiment with its report and promoted KPIs."""
+    """Finalize an experiment using its persisted report and promoted KPIs."""
 
     action: Literal["finalize"]
     status: Literal[ExperimentStatus.SUCCESS, ExperimentStatus.FAIL]
-    report_markdown: _NonEmptyString
     kpis: ExperimentKPIs | None = None
 
 

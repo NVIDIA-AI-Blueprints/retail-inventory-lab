@@ -283,19 +283,23 @@ class ExperimentService(ApplicationService):
         experiment_id: str,
         *,
         status: ExperimentStatus,
-        report_markdown: str,
         kpis: ExperimentKPIs | None = None,
     ) -> Experiment:
-        """Write the report, promote evaluation KPIs, and finish an experiment."""
+        """Validate the persisted report, promote KPIs, and finish an experiment."""
         if status not in TERMINAL_EXPERIMENT_STATUSES:
             raise ExperimentActionRejectedError("Final experiment status must be SUCCESS or FAIL.")
         current = self.get(experiment_id)
         kpis = kpis or ExperimentKPIs()
-        report = report_markdown.strip()
-        if current.status in TERMINAL_EXPERIMENT_STATUSES:
-            persisted_report = file_read_no_fail(current.report_md_path)
-            if current.status is status and current.kpis == kpis and persisted_report == report:
-                return current
+        if current.report_md_path is None:
+            raise ExperimentActionRejectedError("Experiment has no report path.")
+        report = (file_read_no_fail(current.report_md_path) or "").strip()
+        if (
+            current.status in TERMINAL_EXPERIMENT_STATUSES
+            and current.status is status
+            and current.kpis == kpis
+            and report
+        ):
+            return current
         if status not in ALLOWED_TRANSITIONS[current.status]:
             raise InvalidExperimentTransitionError(experiment_id, current.status, status)
         if not report:
@@ -307,9 +311,6 @@ class ExperimentService(ApplicationService):
                 raise ExperimentActionRejectedError(
                     f"Successful experiments require all evaluation KPIs: {', '.join(missing_kpis)}"
                 )
-        if current.report_md_path is None:
-            raise ExperimentActionRejectedError("Experiment has no report path.")
-
         validated = Experiment.model_validate(
             {
                 **current.model_dump(),
@@ -319,7 +320,6 @@ class ExperimentService(ApplicationService):
                 "updated_at": utc_now(),
             }
         )
-        current.report_md_path.write_text(f"{report}\n", encoding="utf-8")
         if current.plan_md_path is not None:
             current.plan_md_path.unlink(missing_ok=True)
         self._registry.save(validated)
@@ -347,10 +347,12 @@ class ExperimentService(ApplicationService):
         await self._stop_active_jobs(experiment_id)
         if current.status is ExperimentStatus.FAIL:
             return current
+        if current.report_md_path is None:
+            raise ExperimentActionRejectedError("Experiment has no report path.")
+        current.report_md_path.write_text(f"{_CANCELLATION_REPORT}\n", encoding="utf-8")
         return self.finalize(
             experiment_id,
             status=ExperimentStatus.FAIL,
-            report_markdown=_CANCELLATION_REPORT,
         )
 
     async def dispatch_researcher(

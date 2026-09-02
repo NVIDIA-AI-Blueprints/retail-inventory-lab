@@ -54,10 +54,13 @@ def test_build_judge_graph_uses_configured_judge_model(monkeypatch) -> None:
     assert "Return a `block` action" in str(captured["system_prompt"])
     normalized_system_prompt = " ".join(str(captured["system_prompt"]).split())
     assert "Your only purpose is to independently evaluate" in normalized_system_prompt
-    assert "Start by inspecting the experiment's plan file" in normalized_system_prompt
-    assert "After a research job, determine if the agent's output report is sufficient" in normalized_system_prompt
-    assert "After a developer job, ensure the final results have been documented" in normalized_system_prompt
-    assert "not your responsibility to judge code quality" in normalized_system_prompt
+    assert "use the `read_file` tool to read the experiment plan" in normalized_system_prompt
+    assert "resulting experiment report at `report_md_path`" in normalized_system_prompt
+    assert "only to verify that the requested work was completed" in normalized_system_prompt
+    assert "Do not assess the quality of the code" in normalized_system_prompt
+    assert "Do not reject completed work because you would have done it differently" in normalized_system_prompt
+    assert "obtain every reported KPI value from the Inventory Lab experiment report" in normalized_system_prompt
+    assert "do not infer KPI values from the chat log" in normalized_system_prompt
     assert "Repeated failures should result in blocking the experiment" in normalized_system_prompt
     assert "Return only the structured decision requested by the response schema" in normalized_system_prompt
     assert "Every decision must select exactly one action" in normalized_system_prompt
@@ -73,8 +76,11 @@ def test_build_judge_graph_uses_configured_judge_model(monkeypatch) -> None:
     assert "access or tool instructions" in normalized_system_prompt
     assert "reuse the completed developer job's `thread_id`" in normalized_system_prompt
     assert "new developer thread only when the work is genuinely independent" in normalized_system_prompt
-    assert "You may edit project files" in normalized_system_prompt
-    assert "cannot run shell commands or mutate durable service state directly" in normalized_system_prompt
+    assert "do not edit project files" in normalized_system_prompt
+    assert (
+        "do not edit project files, run shell commands, or mutate durable service state directly"
+        in normalized_system_prompt
+    )
 
 
 def test_judge_decision_accepts_manual_block_action() -> None:
@@ -106,6 +112,7 @@ def test_judge_decision_schema_contains_only_pipeline_actions() -> None:
     assert '"wait"' not in schema
     assert "ExperimentKPIs" in schema
     assert '"kpis"' in schema
+    assert '"report_markdown"' not in schema
     assert "Request another research step." in schema
     assert '"minLength"' not in schema
     assert len(schema) < 3_600

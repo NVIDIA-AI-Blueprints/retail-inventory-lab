@@ -459,7 +459,6 @@ def test_judge_inbox_requeues_rejected_decision_for_correction(tmp_path: Path) -
             action=FinalizeAction(
                 action="finalize",
                 status=ExperimentStatus.SUCCESS,
-                report_markdown="# Success",
             ),
         )
         corrected = JudgeDecision(
@@ -469,7 +468,6 @@ def test_judge_inbox_requeues_rejected_decision_for_correction(tmp_path: Path) -
             action=FinalizeAction(
                 action="finalize",
                 status=ExperimentStatus.FAIL,
-                report_markdown="# Evaluation incomplete",
             ),
         )
 
@@ -496,10 +494,9 @@ def test_judge_inbox_requeues_rejected_decision_for_correction(tmp_path: Path) -
                 experiment_id: str,
                 *,
                 status: ExperimentStatus,
-                report_markdown: str,
                 kpis: ExperimentKPIs,
             ) -> None:
-                del experiment_id, report_markdown
+                del experiment_id
                 if status is ExperimentStatus.SUCCESS and kpis.mean_total_cost is None:
                     raise ExperimentActionRejectedError(
                         "Successful experiments require all evaluation KPIs: mean_total_cost"
@@ -544,7 +541,6 @@ def test_judge_inbox_maps_nested_finalization_kpis(tmp_path: Path) -> None:
             action=FinalizeAction(
                 action="finalize",
                 status=ExperimentStatus.SUCCESS,
-                report_markdown="# Success",
                 kpis=ExperimentKPIs(
                     mean_total_cost=100.0,
                     mean_fill_rate_percentage=98.0,
@@ -563,17 +559,16 @@ def test_judge_inbox_maps_nested_finalization_kpis(tmp_path: Path) -> None:
         class RecordingExperiments(_FakeExperiments):
             def __init__(self) -> None:
                 super().__init__()
-                self.finalizations: list[tuple[str, ExperimentStatus, str, ExperimentKPIs]] = []
+                self.finalizations: list[tuple[str, ExperimentStatus, ExperimentKPIs]] = []
 
             def finalize(
                 self,
                 experiment_id: str,
                 *,
                 status: ExperimentStatus,
-                report_markdown: str,
                 kpis: ExperimentKPIs,
             ) -> None:
-                self.finalizations.append((experiment_id, status, report_markdown, kpis))
+                self.finalizations.append((experiment_id, status, kpis))
 
         graph = FinalizingGraph()
         experiments = RecordingExperiments()
@@ -592,7 +587,6 @@ def test_judge_inbox_maps_nested_finalization_kpis(tmp_path: Path) -> None:
             (
                 "experiment-1",
                 ExperimentStatus.SUCCESS,
-                "# Success",
                 ExperimentKPIs(
                     mean_total_cost=100.0,
                     mean_fill_rate_percentage=98.0,
@@ -625,7 +619,6 @@ def test_judge_inbox_blocks_after_repeated_rejected_corrections(tmp_path: Path) 
                     action=FinalizeAction(
                         action="finalize",
                         status=ExperimentStatus.SUCCESS,
-                        report_markdown="# Success",
                     ),
                 )
                 return {"structured_response": _structured_response(decision)}

@@ -22,7 +22,7 @@ def build_judge_system_prompt(
         ),
         (
             f"The project filesystem is rooted at {str(project_root)!r}. Use full absolute\n"
-            "paths when reading or editing project files."
+            "paths when reading project files."
         ),
     ]
     if requested_cwd is not None:

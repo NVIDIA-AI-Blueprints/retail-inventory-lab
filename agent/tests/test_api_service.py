@@ -178,10 +178,11 @@ def _api_service(tmp_path: Path, monkeypatch) -> tuple[APIService, EventBus]:
     )
     experiment = experiments.create(name="Baseline", slug="baseline")
     experiments.set_status(experiment.id, ExperimentStatus.DEVELOP)
+    assert experiment.report_md_path is not None
+    experiment.report_md_path.write_text("# Baseline report\n", encoding="utf-8")
     experiments.finalize(
         experiment.id,
         status=ExperimentStatus.SUCCESS,
-        report_markdown="# Baseline report",
         kpis=ExperimentKPIs(
             mean_total_cost=123.45,
             mean_fill_rate_percentage=98.2,

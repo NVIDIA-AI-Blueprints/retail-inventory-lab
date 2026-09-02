@@ -141,7 +141,6 @@ def test_experiment_operations_clear_recovered_and_terminal_judge_blocks() -> No
         await operations.finalize_experiment(
             "experiment-1",
             ExperimentStatus.SUCCESS,
-            "# Success",
             ExperimentKPIs(),
         )
 

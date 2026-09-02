@@ -378,7 +378,6 @@ class JudgeInboxService(ApplicationService):
             self._experiments.finalize(
                 item.experiment_id,
                 status=action.status,
-                report_markdown=action.report_markdown,
                 kpis=action.kpis or ExperimentKPIs(),
             )
             self.clear_blocked_for_experiment(item.experiment_id)
