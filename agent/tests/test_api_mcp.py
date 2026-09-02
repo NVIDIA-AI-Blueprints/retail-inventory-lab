@@ -8,7 +8,7 @@ from unittest.mock import AsyncMock, MagicMock
 
 from fastmcp import Client
 
-from inventory_agent.cli import project as project_cli
+from inventory_agent.cli import project_setup
 from inventory_agent.services.api.mcp import build_mcp_server
 from inventory_agent.services.experiments.models import ExperimentKPIs, ExperimentStatus
 from inventory_agent.services.experiments.operations import ExperimentOperations
@@ -72,10 +72,10 @@ def test_mcp_lists_stable_tool_surface_tags_and_annotations() -> None:
         for item in tools:
             assert item.annotations is not None
             assert item.annotations.readOnlyHint == (tags[item.name] == {"query"})
-        assert set(project_cli._READ_ONLY_ARENA_TOOLS) == {
+        assert set(project_setup._READ_ONLY_ARENA_TOOLS) == {
             item.name for item in tools if item.annotations and item.annotations.readOnlyHint
         }
-        assert set(project_cli._MUTATING_ARENA_TOOLS) == {
+        assert set(project_setup._MUTATING_ARENA_TOOLS) == {
             item.name for item in tools if item.annotations and not item.annotations.readOnlyHint
         }
         dispatch = next(item for item in tools if item.name == "dispatch_experiment_development")

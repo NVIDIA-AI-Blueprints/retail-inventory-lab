@@ -12,4 +12,4 @@ def test_click_rejects_missing_project_agent_type() -> None:
     result = CliRunner().invoke(main, ["project", "init"])
 
     assert result.exit_code == 2
-    assert "Missing argument 'AGENT_TYPE'" in result.output
+    assert "AGENT_TYPE must be one of" in result.output

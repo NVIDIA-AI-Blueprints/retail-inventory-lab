@@ -50,10 +50,10 @@ curl -LsSf https://raw.githubusercontent.com/NVIDIA-AI-Blueprints/retail-invento
 Create a new project or add Inventory Agent to an existing repository:
 
 ```bash
-inventory-agent project init codex /path/to/project
+inventory-agent project init codex claude-code /path/to/project
 ```
 
-The first argument selects the coding-agent MCP configuration. Supported values
+Leading arguments select one or more coding-agent MCP configurations. Supported values
 are `codex`, `claude-code`, `dcode`, `opencode`, `zed`, `cursor`, `gemini-cli`,
 and `vscode-copilot`. The path defaults to `.`. The command requires uv and
 creates a standalone, non-package Python project with a local `.venv`,
@@ -200,7 +200,8 @@ inventory-agent status --json
 | `inventory-agent arena logs` | Show recent Arena entries from `arena.log`. |
 | `inventory-agent edit config` | Create, edit, and validate the active YAML configuration. |
 | `inventory-agent edit secrets` | Create, edit, and validate the active dotenv file. |
-| `inventory-agent project init AGENT_TYPE [PATH]` | Idempotently initialize or update a project with the selected agent's Arena MCP configuration and Inventory Lab dependency. |
+| `inventory-agent project init AGENT_TYPE... [PATH]` | Initialize a project with the selected agents' Arena MCP configurations and Inventory Lab dependency. |
+| `inventory-agent project update` | Reinstall bundled skills and `AGENTS.md`, then verify every detected harness MCP configuration. |
 | `inventory-agent project status [--json]` | Print a static experiment kanban snapshot. |
 | `inventory-agent doctor [--json]` | Check configuration, paths, secrets, permissions, and subagents. |
 | `inventory-agent status [--json]` | Inspect the running API and show Dashboard and log locations. |
@@ -209,9 +210,14 @@ Use `inventory-agent COMMAND --help` for command-specific options.
 
 ## External Managers
 
-`inventory-agent project init` installs the Arena MCP configuration and shared
-skills for the selected manager. Start that manager normally from the initialized
-repository after Arena is running.
+`inventory-agent project init` installs the Arena MCP configurations and shared
+skills for the selected managers. Start a configured manager normally from the
+initialized repository after Arena is running.
+
+Run `inventory-agent project update` from an existing project after upgrading
+the CLI. It replaces Inventory Agent's bundled skill directories and root
+`AGENTS.md`, preserves custom sibling skills, and verifies every supported
+harness configuration it detects.
 
 For source development in VS Code, install the workspace and launch the module
 from the integrated terminal:
