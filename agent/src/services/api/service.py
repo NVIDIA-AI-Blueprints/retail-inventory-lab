@@ -11,7 +11,7 @@ from pathlib import Path
 
 import uvicorn
 from fastapi import FastAPI, HTTPException, Request, Response, status
-from fastapi.responses import FileResponse, RedirectResponse, StreamingResponse
+from fastapi.responses import FileResponse, JSONResponse, RedirectResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 
 from ...config import APIConfig
@@ -20,7 +20,7 @@ from ..eventbus import ApplicationService, AssistantEvent, EventBus
 from ..experiments import Experiment, ExperimentNotFoundError, ExperimentService, ExperimentStatusDetail
 from ..experiments.service import EXPERIMENT_ID_METADATA_KEY
 from ..inbox import JudgeInboxItem, JudgeInboxService
-from ..subagents import SubagentJobStatus, SubagentPermissionError, SubagentService
+from ..subagents import SubagentJobStatus, SubagentNotConnectedError, SubagentPermissionError, SubagentService
 from .mcp import build_mcp_server
 from .models import (
     ExperimentActivity,
@@ -160,6 +160,14 @@ class APIService(ApplicationService):
             title="Inventory Agent API",
             lifespan=mcp_app.lifespan,
         )
+
+        @app.exception_handler(SubagentNotConnectedError)
+        async def subagent_not_connected(_request: Request, exc: SubagentNotConnectedError) -> JSONResponse:
+            """Expose actionable backend diagnostics to API callers."""
+            return JSONResponse(
+                status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+                content={"detail": str(exc)},
+            )
 
         @app.get("/api/experiment-statuses", response_model=list[ExperimentStatusDetail])
         async def list_experiment_statuses() -> list[ExperimentStatusDetail]:

@@ -11,6 +11,7 @@ from ..subagents import (
     SubagentDisabledError,
     SubagentJob,
     SubagentJobStatus,
+    SubagentNotConnectedError,
     SubagentService,
     SubagentThreadBusyError,
 )
@@ -261,6 +262,8 @@ class ExperimentOperations:
             )
         except SubagentDisabledError as exc:
             return _disabled_stage_response("research", exc.message)
+        except SubagentNotConnectedError as exc:
+            return _backend_unavailable_response(exc, stage="research")
         except ExperimentNotFoundError as exc:
             return _not_found_response(exc.experiment_id)
         return _dispatch_response(self._experiments, experiment_id, job, "Research")
@@ -290,6 +293,8 @@ class ExperimentOperations:
             )
         except SubagentDisabledError as exc:
             return _disabled_stage_response("development", exc.message)
+        except SubagentNotConnectedError as exc:
+            return _backend_unavailable_response(exc, stage="development")
         except ExperimentNotFoundError as exc:
             return _not_found_response(exc.experiment_id)
         if thread_id is not None and self._judge_inbox is not None:
@@ -318,6 +323,8 @@ class ExperimentOperations:
             return _thread_busy_response(exc)
         except SubagentDisabledError as exc:
             return _disabled_stage_response("research", exc.message)
+        except SubagentNotConnectedError as exc:
+            return _backend_unavailable_response(exc, stage="continuation")
         except ValueError as exc:
             return _continuation_error_response(
                 exc,
@@ -364,6 +371,20 @@ def _thread_busy_response(exc: SubagentThreadBusyError) -> str:
 
 def _disabled_stage_response(stage: str, message: str) -> str:
     return tool_response_json({"scheduled": False, "disabled": True, "stage": stage, "message": message})
+
+
+def _backend_unavailable_response(exc: SubagentNotConnectedError, *, stage: str) -> str:
+    return tool_response_json(
+        {
+            "scheduled": False,
+            "error": str(exc),
+            "stage": stage,
+            "suggested_action": (
+                "Check `inventory-agent arena logs`, correct the configured subagent command or environment, "
+                "restart Arena, and retry."
+            ),
+        }
+    )
 
 
 def _continuation_error_response(

@@ -198,15 +198,27 @@ class OpinionatedSubagentConfigMixin:
 
     @model_validator(mode="after")
     def _validate_opinionated_defaults(self) -> Self:
-        model_fields = cast(type[BaseModel], type(self)).model_fields
+        model = cast(BaseModel, self)
+        model_fields = type(model).model_fields
         overridden = [
             name
             for name in self._opinionated_fields
             if getattr(self, name) != model_fields[name].get_default(call_default_factory=True)
         ]
         if overridden:
+            # Render the effective preset as a valid custom ACP block so the error is actionable.
             fields = ", ".join(overridden)
-            raise ValueError(f"opinionated subagent settings cannot be overridden: {fields}")
+            effective_values = model.model_dump(exclude_none=True)
+            custom_config = {
+                "type": "acp",
+                **{name: value for name, value in effective_values.items() if name != "type"},
+            }
+            custom_yaml = yaml.safe_dump(custom_config, sort_keys=False).rstrip()
+            preset_type = effective_values["type"]
+            raise ValueError(
+                f"the {preset_type!r} subagent preset does not allow overriding: {fields}. "
+                f"To customize these settings, replace that subagent block with:\n\n{custom_yaml}"
+            )
         return self
 
 
@@ -236,7 +248,7 @@ class CodexSubagentConfig(OpinionatedSubagentConfigMixin, ACPBaseSubagentConfig)
         description="Command used to launch the Codex ACP adapter.",
     )
     args: list[str] = Field(
-        default_factory=lambda: ["@zed-industries/codex-acp@0.16.0"],
+        default_factory=lambda: ["-y", "@agentclientprotocol/codex-acp@latest"],
         description="Command arguments for the Codex ACP adapter.",
     )
     env: list[str] = Field(
@@ -273,7 +285,7 @@ class ClaudeCodeSubagentConfig(OpinionatedSubagentConfigMixin, ACPBaseSubagentCo
         description="Command used to launch the Claude Agent ACP adapter.",
     )
     args: list[str] = Field(
-        default_factory=lambda: ["@agentclientprotocol/claude-agent-acp"],
+        default_factory=lambda: ["-y", "@agentclientprotocol/claude-agent-acp@latest"],
         description="Command arguments for the Claude Agent ACP adapter.",
     )
     env: list[str] = Field(

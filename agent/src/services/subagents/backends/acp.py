@@ -45,6 +45,7 @@ from .acp_process import spawn_isolated_agent_process
 from .protocol import (
     SubagentActivitySink,
     SubagentActivityUpdate,
+    SubagentNotConnectedError,
     SubagentPermissionError,
     SubagentReconciliation,
     SubagentReconciliationAction,
@@ -601,6 +602,7 @@ class ACPSubagentBackend:
         """Start the ACP subprocess and initialize its connection when needed."""
         if self._conn is not None:
             return self._conn
+        self._stderr_chunks.clear()
         process_context = spawn_isolated_agent_process(
             self._client,
             self.command,
@@ -619,13 +621,16 @@ class ACPSubagentBackend:
                 client_info=Implementation(name=f"inventory-lab-{self.name}-subagent", version="0.1.0"),
             )
         except BaseException as exc:
-            _LOGGER.exception("Failed to initialize ACP backend %s.", self.name)
             try:
                 await self.close()
             except Exception as cleanup_exc:
                 _LOGGER.exception("Failed to clean up ACP backend %s after initialization failure.", self.name)
                 exc.add_note(f"ACP subprocess cleanup also failed: {cleanup_exc}")
-            raise
+            if isinstance(exc, asyncio.CancelledError):
+                raise
+            error = SubagentNotConnectedError(self._connection_error_message("initialization", exc))
+            _LOGGER.exception("Failed to initialize ACP backend %s: %s", self.name, error)
+            raise error from exc
         self._conn = conn
         _LOGGER.info("Connected ACP backend %s.", self.name)
         return conn
@@ -643,6 +648,15 @@ class ACPSubagentBackend:
         details = [f"ACP {operation} failed: {exc} (code {exc.code})"]
         if exc.data is not None:
             details.append(f"ACP error data: {exc.data!r}")
+        stderr = "".join(self._stderr_chunks).strip()
+        if stderr:
+            details.append(f"ACP subprocess stderr:\n{stderr}")
+        return "\n".join(details)
+
+    def _connection_error_message(self, operation: str, exc: BaseException) -> str:
+        """Return a connection failure with captured subprocess diagnostics."""
+        reason = str(exc).strip() or type(exc).__name__
+        details = [f"ACP {operation} failed for subagent {self.name}: {reason}"]
         stderr = "".join(self._stderr_chunks).strip()
         if stderr:
             details.append(f"ACP subprocess stderr:\n{stderr}")

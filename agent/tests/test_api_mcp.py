@@ -12,6 +12,7 @@ from inventory_agent.cli import project_setup
 from inventory_agent.services.api.mcp import build_mcp_server
 from inventory_agent.services.experiments.models import ExperimentKPIs, ExperimentStatus
 from inventory_agent.services.experiments.operations import ExperimentOperations
+from inventory_agent.services.subagents import SubagentNotConnectedError
 
 _EXPECTED_TOOLS = {
     "list_experiments",
@@ -116,6 +117,33 @@ def test_mcp_preserves_corrective_domain_results() -> None:
             )
         assert result.is_error is False
         assert json.loads(result.data)["created"] is False
+
+    asyncio.run(call_tool())
+
+
+def test_mcp_returns_actionable_subagent_startup_errors() -> None:
+    """ACP startup failures remain successful structured tool results."""
+    experiments, subagents, judge_inbox = _services()
+    experiments.dispatch_developer = AsyncMock(
+        side_effect=SubagentNotConnectedError(
+            "ACP initialization failed for subagent developer: Connection closed\n"
+            "ACP subprocess stderr:\nnpm error package not found"
+        )
+    )
+
+    async def call_tool() -> None:
+        async with Client(build_mcp_server(experiments, subagents, judge_inbox)) as client:
+            result = await client.call_tool(
+                "dispatch_experiment_development",
+                {"experiment_id": "experiment-1", "prompt": "Implement the plan."},
+            )
+        assert result.is_error is False
+        payload = json.loads(result.data)
+        assert payload["scheduled"] is False
+        assert payload["stage"] == "development"
+        assert "Connection closed" in payload["error"]
+        assert "npm error package not found" in payload["error"]
+        assert "inventory-agent arena logs" in payload["suggested_action"]
 
     asyncio.run(call_tool())
 

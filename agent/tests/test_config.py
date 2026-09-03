@@ -178,7 +178,7 @@ def test_codex_subagent_config_provides_acp_defaults() -> None:
 
     assert config.type == "codex"
     assert config.command == "npx"
-    assert config.args == ["@zed-industries/codex-acp@0.16.0"]
+    assert config.args == ["-y", "@agentclientprotocol/codex-acp@latest"]
     assert config.env == ["OPENAI_API_KEY"]
     assert config.model == "gpt-5.4"
     assert config.model_config_id == "model"
@@ -193,7 +193,7 @@ def test_claude_code_subagent_config_provides_acp_defaults() -> None:
 
     assert config.type == "claude-code"
     assert config.command == "npx"
-    assert config.args == ["@agentclientprotocol/claude-agent-acp"]
+    assert config.args == ["-y", "@agentclientprotocol/claude-agent-acp@latest"]
     assert config.env == ["ANTHROPIC_API_KEY"]
     assert config.model == "claude-opus-4-6"
     assert config.model_config_id == "model"
@@ -243,8 +243,28 @@ def test_opinionated_subagent_config_rejects_default_overrides(
     override: dict[str, str | list[str]],
 ) -> None:
     """Opinionated ACP presets reject overridden launch settings."""
-    with pytest.raises(ValidationError, match="opinionated subagent settings cannot be overridden"):
+    with pytest.raises(ValidationError, match="subagent preset does not allow overriding"):
         config_type(**override)
+
+
+def test_opinionated_subagent_config_error_recommends_equivalent_custom_acp_block() -> None:
+    """Preset override errors provide a copyable generic ACP configuration."""
+    with pytest.raises(ValidationError) as exc_info:
+        CodexSubagentConfig(
+            args=["@zed-industries/codex-acp@latest"],
+            model="gpt-5.6-terra",
+        )
+
+    message = str(exc_info.value)
+    assert "the 'codex' subagent preset does not allow overriding: args" in message
+    assert "replace that subagent block with:" in message
+    assert "type: acp" in message
+    assert "command: npx" in message
+    assert "- '@zed-industries/codex-acp@latest'" in message
+    assert "- OPENAI_API_KEY" in message
+    assert "model: gpt-5.6-terra" in message
+    assert "session_mode: auto" in message
+    assert "permission_policy: ask" in message
 
 
 def test_inventory_agent_config_parses_codex_subagent_type(tmp_path: Path) -> None:

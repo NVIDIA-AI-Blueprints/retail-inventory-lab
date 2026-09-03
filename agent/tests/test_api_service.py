@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 from pathlib import Path
+from unittest.mock import AsyncMock
 
 import httpx
 import pytest
@@ -28,6 +29,7 @@ from inventory_agent.services.subagents import (
     SubagentActivityKind,
     SubagentJob,
     SubagentJobStatus,
+    SubagentNotConnectedError,
     SubagentPermissionOption,
 )
 from inventory_agent.services.subagents.models import EXPERIMENT_JOB_ROLE_METADATA_KEY
@@ -500,6 +502,38 @@ def test_api_cancels_experiment_and_active_subagents(tmp_path: Path, monkeypatch
     assert judge_inbox.cleared_experiment_ids == [experiment.id]  # type: ignore[attr-defined]
     assert judge_item.block is None
     assert missing.status_code == 404
+
+
+def test_api_returns_subagent_connection_diagnostics(tmp_path: Path, monkeypatch) -> None:
+    """The HTTP API exposes backend connection failures as service-unavailable details."""
+    service, _ = _api_service(tmp_path, monkeypatch)
+    experiment = service._experiments.list_all()[0]
+    experiment.status = ExperimentStatus.DEVELOP
+    service._experiments._registry.save(experiment)
+    subagents = service._subagents
+    job = SubagentJob(
+        subagent="developer",
+        thread_id="active-thread",
+        status=SubagentJobStatus.RUNNING,
+        prompt="Continue development.",
+        launch_metadata={
+            "experiment_id": experiment.id,
+            EXPERIMENT_JOB_ROLE_METADATA_KEY: "developer",
+        },
+    )
+    subagents.jobs[job.run_id] = job  # type: ignore[attr-defined]
+    error = SubagentNotConnectedError(
+        "ACP initialization failed for subagent developer: Connection closed\n"
+        "ACP subprocess stderr:\nnpm error package not found"
+    )
+    subagents.stop_thread = AsyncMock(side_effect=error)  # type: ignore[method-assign]
+
+    with TestClient(service.app, raise_server_exceptions=False) as client:
+        response = client.post(f"/api/experiments/{experiment.id}/cancel")
+
+    assert response.status_code == 503
+    assert "Connection closed" in response.json()["detail"]
+    assert "npm error package not found" in response.json()["detail"]
 
 
 def test_api_restarts_terminal_experiment(tmp_path: Path, monkeypatch) -> None:

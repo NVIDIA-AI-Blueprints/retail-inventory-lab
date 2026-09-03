@@ -32,6 +32,7 @@ from inventory_agent.services.subagents import (
     SubagentActivityUpdate,
     SubagentJob,
     SubagentJobStatus,
+    SubagentNotConnectedError,
     SubagentOperationNotSupported,
     SubagentReconciliationAction,
     build_subagent_backend,
@@ -476,7 +477,7 @@ def test_build_subagent_backend_creates_codex_acp_backend() -> None:
     assert backend.type == "acp"
     assert backend.resumable is True
     assert backend.command == "npx"
-    assert backend.args == ("@zed-industries/codex-acp@0.16.0",)
+    assert backend.args == ("-y", "@agentclientprotocol/codex-acp@latest")
     assert backend.model == "gpt-5.4"
 
 
@@ -491,7 +492,7 @@ def test_build_subagent_backend_creates_claude_code_acp_backend() -> None:
     assert isinstance(backend, ACPSubagentBackend)
     assert backend.type == "acp"
     assert backend.command == "npx"
-    assert backend.args == ("@agentclientprotocol/claude-agent-acp",)
+    assert backend.args == ("-y", "@agentclientprotocol/claude-agent-acp@latest")
     assert backend.model == "claude-opus-4-6"
 
 
@@ -718,8 +719,17 @@ def test_acp_backend_closes_process_when_initialization_fails(monkeypatch: pytes
 
         exited = False
 
+        class Stderr:
+            """Return one adapter diagnostic before reaching EOF."""
+
+            chunks = iter((b"npm error package not found\n", b""))
+
+            async def read(self, size: int) -> bytes:
+                del size
+                return next(self.chunks)
+
         async def __aenter__(self) -> tuple[FailingConnection, object]:
-            return FailingConnection(), SimpleNamespace(stderr=None)
+            return FailingConnection(), SimpleNamespace(stderr=self.Stderr())
 
         async def __aexit__(self, *args: object) -> None:
             self.exited = True
@@ -732,9 +742,11 @@ def test_acp_backend_closes_process_when_initialization_fails(monkeypatch: pytes
         description="Developer agent",
     )
 
-    with pytest.raises(RuntimeError, match="initialization failed"):
+    with pytest.raises(SubagentNotConnectedError) as exc_info:
         asyncio.run(backend._ensure_connected())
 
+    assert "ACP initialization failed for subagent developer: initialization failed" in str(exc_info.value)
+    assert "ACP subprocess stderr:\nnpm error package not found" in str(exc_info.value)
     assert process_context.exited
     assert backend._process_context is None
     assert backend._conn is None
