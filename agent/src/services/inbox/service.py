@@ -26,6 +26,7 @@ from ..experiments import ExperimentActionRejectedError, ExperimentService
 from ..experiments.models import ExperimentKPIs
 from ..registry import Registry
 from ..subagents.events import JobEnd
+from ..subagents.service import SubagentDisabledError
 from .events import JudgeApplyBlocked, JudgeApplyResumed
 from .models import JudgeBlock, JudgeBlockKind, JudgeCorrection, JudgeInboxItem
 
@@ -221,7 +222,7 @@ class JudgeInboxService(ApplicationService):
                 await self._apply_action(item)
             except asyncio.CancelledError:
                 raise
-            except ExperimentActionRejectedError as error:
+            except (ExperimentActionRejectedError, SubagentDisabledError) as error:
                 if item.decision is None:
                     raise RuntimeError("Judge decision disappeared while applying its action.") from error
                 action_index = 0

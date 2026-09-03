@@ -853,6 +853,7 @@ function renderBlockedJudgeItems(items) {
     decision_rejected: "Judge correction repeatedly rejected",
     apply_error: "Judge decision could not be applied",
   };
+  const recoveryLabel = blockedItem.block?.kind === "apply_error" ? "Retry action" : "Rerun judge";
   return `
     <section class="mt-5 rounded-xl border border-red-200 bg-red-50 p-4 dark:border-red-500/25 dark:bg-red-500/10">
       <div class="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
@@ -864,7 +865,7 @@ function renderBlockedJudgeItems(items) {
           </div>
         </div>
         <div class="shrink-0 sm:text-right">
-          <wa-button type="button" variant="danger" size="small" data-resume-judge-event-id="${escapeHtml(blockedItem.event_id)}">Rerun judge</wa-button>
+          <wa-button type="button" variant="danger" size="small" data-resume-judge-event-id="${escapeHtml(blockedItem.event_id)}">${recoveryLabel}</wa-button>
           <p class="mt-1 min-h-4 text-xs text-red-700 dark:text-red-300" data-resume-judge-feedback role="status" aria-live="polite"></p>
         </div>
       </div>
@@ -1083,7 +1084,7 @@ async function fetchJson(url, options = undefined) {
 
 async function resumeJudgeItem(button) {
   const eventId = button.dataset.resumeJudgeEventId;
-  const feedback = button.closest("article")?.querySelector("[data-resume-judge-feedback]");
+  const feedback = button.parentElement?.querySelector("[data-resume-judge-feedback]");
   button.disabled = true;
   button.setAttribute("loading", "");
   if (feedback) feedback.textContent = "Requeueing…";

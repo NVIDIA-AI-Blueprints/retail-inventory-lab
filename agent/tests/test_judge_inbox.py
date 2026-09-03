@@ -11,6 +11,7 @@ from eventbus_test_utils import wait_for_callbacks
 from inventory_agent.agent.judge import (
     BlockAction,
     DispatchDevelopmentAction,
+    DispatchResearchAction,
     FinalizeAction,
     JudgeDecision,
 )
@@ -20,7 +21,7 @@ from inventory_agent.services.experiments.models import Experiment, ExperimentKP
 from inventory_agent.services.inbox import JudgeBlock, JudgeInboxItem, JudgeInboxService
 from inventory_agent.services.inbox import service as inbox
 from inventory_agent.services.inbox.events import JudgeApplyBlocked
-from inventory_agent.services.subagents import SubagentJob
+from inventory_agent.services.subagents import SubagentDisabledError, SubagentJob
 from inventory_agent.services.subagents.events import JobEnd
 
 
@@ -444,6 +445,69 @@ def test_judge_inbox_blocks_failed_apply_until_manually_resumed(tmp_path: Path) 
         assert second_service.list_pending() == []
         assert second_service.is_blocked("experiment-1") is False
         await second_service.close()
+
+    asyncio.run(scenario())
+
+
+def test_judge_inbox_corrects_dispatch_to_disabled_subagent(tmp_path: Path) -> None:
+    """A disabled subagent dispatch returns to the judge as a rejected decision."""
+
+    async def scenario() -> None:
+        class CorrectingGraph(_FakeJudgeGraph):
+            """Dispatch disabled research once, then select development."""
+
+            async def ainvoke(self, inputs: object, config: dict[str, object]) -> dict[str, object]:
+                self.inputs.append(inputs)
+                configurable = cast(dict[str, str], config["configurable"])
+                thread_id = configurable["thread_id"]
+                self.thread_ids.append(thread_id)
+                experiment_id, event_id = _judge_thread_context(thread_id)
+                if len(self.thread_ids) == 1:
+                    decision = JudgeDecision(
+                        completion_run_id=event_id,
+                        experiment_id=experiment_id,
+                        rationale="Research should run next.",
+                        action=DispatchResearchAction(action="dispatch_research", prompt="Research the policy."),
+                    )
+                else:
+                    decision = _decision(event_id, experiment_id)
+                return {"structured_response": _structured_response(decision)}
+
+        class DisabledResearchExperiments(_FakeExperiments):
+            """Reject research dispatches because the role is disabled."""
+
+            async def dispatch_researcher(
+                self,
+                experiment_id: str,
+                prompt: str,
+                *,
+                action_id: str,
+            ) -> None:
+                del experiment_id, prompt, action_id
+                raise SubagentDisabledError("researcher", "Research is disabled; continue without this step.")
+
+        graph = CorrectingGraph()
+        experiments = DisabledResearchExperiments()
+        service = JudgeInboxService.from_config(
+            graph=graph,  # type: ignore[arg-type]
+            experiments=experiments,  # type: ignore[arg-type]
+            event_bus=EventBus(),
+            max_concurrent=1,
+            registry_path=tmp_path / "inbox",
+        )
+
+        await service.handle_events(_job_end("run-1"))
+        await _wait_for_inbox(service)
+
+        item = service.get("run-1")
+        assert item is not None
+        assert item.block is None
+        assert item.consumed_at is not None
+        assert item.correction_attempts == 1
+        assert graph.thread_ids == ["judge:experiment-1:run-1:0", "judge:experiment-1:run-1:1"]
+        assert experiments.development_dispatches == [
+            ("experiment-1", "Continue the evaluation.", None, "judge:run-1:1:0")
+        ]
 
     asyncio.run(scenario())
 

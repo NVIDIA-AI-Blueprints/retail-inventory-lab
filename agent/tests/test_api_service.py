@@ -344,6 +344,8 @@ def test_api_serves_dashboard_experiment_queries_and_checks(tmp_path: Path, monk
         assert 'method: "DELETE"' in dashboard_script.text
         assert "data-resume-judge-event-id" in dashboard_script.text
         assert "Rerun judge" in dashboard_script.text
+        assert "Retry action" in dashboard_script.text
+        assert 'button.parentElement?.querySelector("[data-resume-judge-feedback]")' in dashboard_script.text
         assert "sm:justify-between" in dashboard_script.text
         assert "api/judge-inbox/${encodeURIComponent(eventId)}/resume" in dashboard_script.text
         assert "View affected job" in dashboard_script.text
