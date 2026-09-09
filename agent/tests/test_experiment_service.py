@@ -275,6 +275,8 @@ def test_restart_returns_terminal_experiment_to_clean_draft(tmp_path: Path) -> N
     async def run_test() -> None:
         service = _service(tmp_path, subagents=_FakeSubagents())
         experiment = service.create(name="Policy search", slug="policy-search")
+        assert experiment.plan_md_path is not None
+        experiment.plan_md_path.write_text("# Approved plan\n", encoding="utf-8")
         assert experiment.report_md_path is not None
         experiment.report_md_path.write_text("# Successful evaluation\n", encoding="utf-8")
         finalized = service.finalize(
@@ -288,7 +290,7 @@ def test_restart_returns_terminal_experiment_to_clean_draft(tmp_path: Path) -> N
                 cvar_95_total_cost=1400.0,
             ),
         )
-        assert finalized.plan_md_path is None
+        assert finalized.plan_md_path == experiment.plan_md_path
 
         restarted = await service.restart(experiment.id)
 
@@ -296,6 +298,7 @@ def test_restart_returns_terminal_experiment_to_clean_draft(tmp_path: Path) -> N
         assert restarted.kpis == ExperimentKPIs()
         assert restarted.plan_md_path == tmp_path / "plans" / "policy-search.md"
         assert restarted.plan_md_path.exists()
+        assert restarted.plan_md_path.read_text(encoding="utf-8") == "# Approved plan\n"
         assert restarted.report_md_path == experiment.report_md_path
         assert restarted.report_md_path.read_text(encoding="utf-8") == "# Successful evaluation\n"
 
@@ -361,7 +364,8 @@ def test_cancel_stops_active_jobs_and_finishes_experiment_as_failed(tmp_path: Pa
         assert cancelled.status is ExperimentStatus.FAIL
         assert subagents.stopped_threads == [("developer", job.thread_id)]
         assert job.status is SubagentJobStatus.CANCELLED
-        assert cancelled.plan_md_path is None
+        assert cancelled.plan_md_path == experiment.plan_md_path
+        assert cancelled.plan_md_path is not None and cancelled.plan_md_path.exists()
         assert cancelled.report_md_path is not None
         assert "cancelled by the user" in cancelled.report_md_path.read_text(encoding="utf-8")
 
@@ -637,13 +641,15 @@ def test_experiment_dispatch_reuses_judge_action(tmp_path: Path) -> None:
 
 
 def test_service_finalizes_persisted_report_and_evaluation_results(tmp_path: Path) -> None:
-    """Finalization preserves the report, promotes KPIs, removes the plan, and publishes events."""
+    """Finalization preserves artifacts, promotes KPIs, and publishes events."""
 
     async def run_test() -> None:
         event_bus = EventBus()
         service = _service(tmp_path, event_bus)
         experiment = service.create(name="Policy search", slug="policy-search")
         service.set_status(experiment.id, ExperimentStatus.DEVELOP)
+        assert experiment.plan_md_path is not None
+        experiment.plan_md_path.write_text("# Approved plan\n", encoding="utf-8")
         assert experiment.report_md_path is not None
         experiment.report_md_path.write_text("# Final report\n\nThe policy improved cost.\n", encoding="utf-8")
         result_event = event_bus.wait_for(ExperimentResultsChanged)
@@ -667,9 +673,8 @@ def test_service_finalizes_persisted_report_and_evaluation_results(tmp_path: Pat
         assert updated.kpis.mean_service_level_percentage == 97.2
         assert updated.kpis.total_cost_std == 45.6
         assert updated.kpis.cvar_95_total_cost == 1400.0
-        assert updated.plan_md_path is None
-        assert experiment.plan_md_path is not None
-        assert not experiment.plan_md_path.exists()
+        assert updated.plan_md_path == experiment.plan_md_path
+        assert updated.plan_md_path.read_text(encoding="utf-8") == "# Approved plan\n"
         assert experiment.report_md_path is not None
         assert experiment.report_md_path.read_text(encoding="utf-8") == "# Final report\n\nThe policy improved cost.\n"
         assert (await result_event).payload["id"] == experiment.id

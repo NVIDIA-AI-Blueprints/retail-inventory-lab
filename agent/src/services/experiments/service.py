@@ -340,12 +340,9 @@ class ExperimentService(ApplicationService):
                 **current.model_dump(),
                 "kpis": kpis,
                 "status": status,
-                "plan_md_path": None,
                 "updated_at": utc_now(),
             }
         )
-        if current.plan_md_path is not None:
-            current.plan_md_path.unlink(missing_ok=True)
         self._registry.save(validated)
         self._publish(ExperimentResultsChanged(validated.to_dict()))
         payload = validated.to_dict()
@@ -374,7 +371,7 @@ class ExperimentService(ApplicationService):
         # Stop stale linked work before reopening the experiment lifecycle.
         await self._stop_active_jobs(experiment_id)
 
-        # Finalization removes the active plan, so restore its standard draft path.
+        # Restore the standard path for legacy terminal records that discarded their plan reference.
         plan_md_path = current.plan_md_path
         if plan_md_path is None:
             if current.src_dir_path is None:
