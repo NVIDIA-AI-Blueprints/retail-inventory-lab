@@ -21,7 +21,7 @@ from inventory_agent.services.experiments.models import Experiment, ExperimentKP
 from inventory_agent.services.inbox import JudgeBlock, JudgeInboxItem, JudgeInboxService
 from inventory_agent.services.inbox import service as inbox
 from inventory_agent.services.inbox.events import JudgeApplyBlocked
-from inventory_agent.services.subagents import SubagentDisabledError, SubagentJob
+from inventory_agent.services.subagents import SubagentDisabledError
 from inventory_agent.services.subagents.events import JobEnd
 
 
@@ -45,19 +45,6 @@ class _FakeExperiments:
     def get(self, experiment_id: str) -> Experiment:
         """Return the persisted experiment context used by the judge prompt."""
         return Experiment(id=experiment_id, name="Test experiment")
-
-
-class _FakeSubagents:
-    """Return persisted completed-job chat logs to the judge inbox."""
-
-    def get_job(self, run_id: str) -> SubagentJob:
-        """Return a persisted job with a multi-message response."""
-        return SubagentJob(
-            subagent="developer",
-            run_id=run_id,
-            prompt="Implement the experiment.",
-            response="First message.\n\nSecond message.",
-        )
 
 
 def _job_end(
@@ -245,7 +232,6 @@ def test_judge_inbox_serializes_fifo_and_applies_decisions(tmp_path: Path, monke
         service = JudgeInboxService.from_config(
             graph=graph,  # type: ignore[arg-type]
             experiments=experiments,  # type: ignore[arg-type]
-            subagents=_FakeSubagents(),  # type: ignore[arg-type]
             event_bus=event_bus,
             max_concurrent=2,
             registry_path=tmp_path / "inbox",
@@ -288,10 +274,10 @@ def test_judge_inbox_serializes_fifo_and_applies_decisions(tmp_path: Path, monke
         assert '"report_markdown"' not in judge_prompt
         assert '"plan_md_path"' in judge_prompt
         assert '"report_md_path"' in judge_prompt
-        assert "completed_job.response" in judge_prompt
+        assert "completed_job.response" not in judge_prompt
         assert "experiment.plan_md_path" in judge_prompt
         assert "experiment.report_md_path" in judge_prompt
-        assert '"response": "First message.\\n\\nSecond message."' in judge_prompt
+        assert '"response"' not in judge_prompt
         assert service.get("run-1") is not None
         assert service.get("missing") is None
         assert service.list_pending() == []
