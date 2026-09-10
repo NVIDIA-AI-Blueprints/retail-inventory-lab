@@ -323,7 +323,8 @@ class JudgeInboxService(ApplicationService):
             prompt = "Evaluate the persisted experiment snapshot and return the next experiment decision."
         prompt += (
             "\n\nThe snapshot contains persisted service state, artifact paths, and the completed job's chat log "
-            "in `completed_job.response`. Read project files only when their evidence is needed for this decision.\n\n"
+            "in `completed_job.response`. Read the resulting lab report at `experiment.report_md_path` and "
+            "the initial plan at `experiment.plan_md_path` for the necessary context.\n\n"
             f"{json.dumps(snapshot, sort_keys=True)}"
         )
         with tracing_context(

@@ -289,6 +289,8 @@ def test_judge_inbox_serializes_fifo_and_applies_decisions(tmp_path: Path, monke
         assert '"plan_md_path"' in judge_prompt
         assert '"report_md_path"' in judge_prompt
         assert "completed_job.response" in judge_prompt
+        assert "experiment.plan_md_path" in judge_prompt
+        assert "experiment.report_md_path" in judge_prompt
         assert '"response": "First message.\\n\\nSecond message."' in judge_prompt
         assert service.get("run-1") is not None
         assert service.get("missing") is None
