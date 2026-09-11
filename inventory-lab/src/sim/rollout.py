@@ -16,6 +16,7 @@ from typing import Any, Protocol
 import torch
 from torch import Tensor
 
+from inventory_lab._device import resolve_execution_device
 from inventory_lab.graph.types import CompiledGraph
 from inventory_lab.sim._trajectory import TrajectoryRecorder, validate_trajectory_options
 from inventory_lab.sim.buffers import StepBuffers
@@ -199,7 +200,7 @@ def run_rollout(
     of version-4 fixed-topology replay.
     """
     selected_fields = validate_trajectory_options(store_trajectories, trajectory_fields, trajectory_chunk_size)
-    dev = torch.device(device)
+    dev = resolve_execution_device(device)
     B = num_envs
     T = episode_horizon
 

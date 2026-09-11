@@ -23,6 +23,7 @@ import numpy as np
 import torch
 from torch import Tensor
 
+from inventory_lab._device import resolve_execution_device
 from inventory_lab.config.policy import ActionConfig, ObservationConstructionConfig
 from inventory_lab.envs.actions import decode_actions
 from inventory_lab.envs.observations import build_obs, compute_obs_dim
@@ -99,7 +100,7 @@ class InventoryVecEnv(gym.vector.VectorEnv[Tensor, Tensor | np.ndarray, Tensor])
         self._cost_module = cost_module
         self._demand_sampler = demand_sampler
         self._lead_time_module = lead_time_module
-        self._device = torch.device(device)
+        self._device = resolve_execution_device(device)
         self._L_max = lead_time_module.L_max
         self._initial_inventory_template = initial_inventory_template
         self._policy_input_provider = policy_input_provider

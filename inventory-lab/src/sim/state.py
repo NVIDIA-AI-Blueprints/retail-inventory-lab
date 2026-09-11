@@ -46,6 +46,7 @@ from typing import TYPE_CHECKING
 import torch
 from torch import Tensor
 
+from inventory_lab._device import resolve_execution_device
 from inventory_lab.config.simulator import SupplierModelConfig
 from inventory_lab.graph.types import CompiledGraph
 
@@ -218,7 +219,7 @@ class SimState:
         if L_max <= 0:
             raise ValueError(f"L_max must be positive, got {L_max}")
 
-        dev = torch.device(device)
+        dev = resolve_execution_device(device)
         B = batch_size
         N = graph.num_nodes
         E = graph.num_edges

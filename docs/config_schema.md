@@ -121,6 +121,14 @@ that derived support.
 ## Caller-owned models
 
 - `RuntimeConfig` owns device, global environment batch, and world size.
+  Authored `device="cuda"` intent is retained by the pure launcher resolver.
+  Execution setup binds it to the current CUDA ordinal (or the explicit ordinal
+  selected by a distributed launcher); `cuda:<ordinal>` remains authoritative.
+  Graphs, scenario components, environments and policies retain that concrete
+  device even if the global current device later changes. Preloaded components
+  must match the requested physical device; validation never transfers tensors
+  to hide a mismatch. Equivalent aliases on one physical device preserve seeded
+  results and execution digests within the existing fixed-topology contract.
 - `DynamicSSPolicyConfig`, `LocalPythonPolicyConfig`, `FreshMLPPolicyConfig`,
   and `SerializedMLPPolicyConfig` select policy construction without
   redefining simulator truth.

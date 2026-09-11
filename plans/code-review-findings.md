@@ -10,9 +10,9 @@ document does not mark any implementation or validation complete.
 
 ## Execution State
 
-**Current Phase:** Phase 0 - Resolve concrete execution devices
+**Current Phase:** Phase 1 - Derive fixed support from resolved execution means
 **Status:** pending
-**Next Phase:** Phase 1 - Derive fixed support from resolved execution means
+**Next Phase:** Phase 2 - Reject unsafe decoded action quantities
 **Final Review:** pending
 **Approval Gate:** Explicit invocation of $implement-plan with plans/code-review-findings.md
 **Integration Target:** min-sim-changes
@@ -311,7 +311,7 @@ and a tiny allocation with `sandbox_permissions="require_escalated"`.
 **Goal:** Resolve ILCR-001 across simulator setup and direct consumers while
 preserving the physical device selected by runtime intent.
 
-**Status:** pending
+**Status:** complete
 
 **Depends on:** none
 
@@ -412,13 +412,13 @@ git diff --check
 
 **Acceptance checks:**
 
-- [ ] The original `device="cuda"` factory reset and one-step reproduction passes on real CUDA; explicit `cuda:0` and CPU behavior remain passing.
-- [ ] Same-device alias cases pass for scenario evaluation and direct rollout with initial templates and explicit action-metric masks, including preloaded components.
-- [ ] DynamicSS and trusted-local policy construction/calls accept matching resolved devices; mismatched devices remain rejected without transfers.
-- [ ] CPU tests verify current ordinal 1 resolution, explicit-ordinal preservation, pure launcher behavior and no CPU-path CUDA discovery; optional real two-device coverage is reported accurately.
-- [ ] Existing constructed objects stay bound to the originally resolved device rather than following later global device changes.
-- [ ] Physical-device-equivalent aliases preserve seeded results and scenario execution identity; authored runtime intent is retained.
-- [ ] All exact phase commands pass, required CUDA cases execute without skips, and warmed rollout profiler gates remain passing.
+- [x] The original `device="cuda"` factory reset and one-step reproduction passes on real CUDA; explicit `cuda:0` and CPU behavior remain passing.
+- [x] Same-device alias cases pass for scenario evaluation and direct rollout with initial templates and explicit action-metric masks, including preloaded components.
+- [x] DynamicSS and trusted-local policy construction/calls accept matching resolved devices; mismatched devices remain rejected without transfers.
+- [x] CPU tests verify current ordinal 1 resolution, explicit-ordinal preservation, pure launcher behavior and no CPU-path CUDA discovery; optional real two-device coverage is reported accurately.
+- [x] Existing constructed objects stay bound to the originally resolved device rather than following later global device changes.
+- [x] Physical-device-equivalent aliases preserve seeded results and scenario execution identity; authored runtime intent is retained.
+- [x] All exact phase commands pass, required CUDA cases execute without skips, and warmed rollout profiler gates remain passing.
 
 **Review focus:**
 

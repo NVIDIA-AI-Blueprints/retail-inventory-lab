@@ -24,6 +24,7 @@ from pathlib import Path
 
 import torch
 
+from inventory_lab._device import resolve_execution_device
 from inventory_lab.graph.types import (
     LANE_TYPE_MAP,
     NODE_TYPE_MAP,
@@ -98,7 +99,7 @@ def compile_graph(
         If the graph data is structurally invalid (unknown endpoints, etc.).
     """
     csv_dir = Path(csv_dir)
-    dev = torch.device(device)
+    dev = resolve_execution_device(device)
 
     tables = {
         filename: _read_csv(csv_dir / filename, headers)

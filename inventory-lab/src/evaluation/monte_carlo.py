@@ -17,6 +17,7 @@ from typing import Any
 import torch
 from torch import Tensor
 
+from inventory_lab._device import resolve_execution_device
 from inventory_lab.config.evaluation import EvaluationProtocol
 from inventory_lab.config.runtime import (
     ResolvedRuntime,
@@ -192,10 +193,14 @@ def run_monte_carlo_evaluation(
     evaluation_protocol.validate_for_execution(
         horizon=horizon, world_size=runtime.world_size
     )
-    if str(scenario_components.device) != resolved.device:
+    execution_device = resolve_execution_device(resolved.device)
+    if (
+        resolve_execution_device(scenario_components.device) != execution_device
+        or scenario_components.graph.device != execution_device
+    ):
         raise ValueError("scenario_components device does not match resolved runtime device")
     graph = scenario_components.graph
-    resolved_device = scenario_components.device
+    resolved_device = str(execution_device)
     cost_module = scenario_components.cost_module
     demand_sampler = scenario_components.demand_sampler
     lead_time_module = scenario_components.lead_time_module
