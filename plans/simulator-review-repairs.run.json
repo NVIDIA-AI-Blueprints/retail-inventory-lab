@@ -1,0 +1,140 @@
+{
+  "baseline": {
+    "commands": [
+      {
+        "command": "uv run --directory inventory-lab --extra dev --extra torchrl python -c \"import sys, inventory_lab, torch, torchrl; print(sys.version); print(inventory_lab.__file__); print(torch.__version__); print(torchrl.__version__)\"",
+        "exit_code": 0,
+        "result": "Python 3.12.3; PyTorch 2.13.0+cu130; TorchRL 0.12.0; inventory_lab import resolves in assigned worktree.",
+        "log": "/tmp/implement-plan-2bacfb9d6611409584731ae0cf12e295-yije77vs/baseline-0.log",
+        "working_directory": "/home/nvidia/wjcoupe/retail-inventory-lab-simulator-repairs-20260911"
+      },
+      {
+        "command": "CUDA_VISIBLE_DEVICES=\"\" uv run --directory inventory-lab --extra dev --extra torchrl python -m pytest -p no:cacheprovider tests/unit/test_sim_state.py tests/unit/test_buffers.py tests/unit/test_graph_compiler.py tests/unit/test_torchrl_env.py -m \"not gpu and not slow\"",
+        "exit_code": 0,
+        "result": "183 passed in 3.28s; CUDA hidden as required.",
+        "log": "/tmp/implement-plan-2bacfb9d6611409584731ae0cf12e295-yije77vs/baseline-1.log",
+        "working_directory": "/home/nvidia/wjcoupe/retail-inventory-lab-simulator-repairs-20260911"
+      },
+      {
+        "command": "git diff --check",
+        "exit_code": 0,
+        "result": "Whitespace check passed.",
+        "log": "/tmp/implement-plan-2bacfb9d6611409584731ae0cf12e295-yije77vs/baseline-2.log",
+        "working_directory": "/home/nvidia/wjcoupe/retail-inventory-lab-simulator-repairs-20260911"
+      }
+    ],
+    "status": "passed",
+    "validated_commit": "1e43af86d5a916d3ac3e484bc7e38d2d08ada023"
+  },
+  "branch": "codex/implement-simulator-review-repairs-20260911",
+  "deferred_gpu": {
+    "commands": [],
+    "eligible_source_commit": null,
+    "hardware": null,
+    "result_commit": null,
+    "runtime": null,
+    "section_present": false,
+    "status": "not_applicable",
+    "validated_at_utc": null,
+    "validation_base": null
+  },
+  "final_review": {
+    "repair_commits": [],
+    "review_cycles": [],
+    "status": "pending",
+    "validated_commit": null,
+    "validation": [],
+    "verdict": null
+  },
+  "phases": [
+    {
+      "checkpoint_commit": null,
+      "heading": "Phase 0 - Restore trustworthy GPU validation",
+      "implementation": null,
+      "phase_base": null,
+      "review_cycles": [],
+      "status": "pending",
+      "validation": [],
+      "write_surface_exceptions": []
+    },
+    {
+      "checkpoint_commit": null,
+      "heading": "Phase 1 - Correct and unify empirical CVaR",
+      "implementation": null,
+      "phase_base": null,
+      "review_cycles": [],
+      "status": "pending",
+      "validation": [],
+      "write_surface_exceptions": []
+    },
+    {
+      "checkpoint_commit": null,
+      "heading": "Phase 2 - Preserve integer episode identity",
+      "implementation": null,
+      "phase_base": null,
+      "review_cycles": [],
+      "status": "pending",
+      "validation": [],
+      "write_surface_exceptions": []
+    },
+    {
+      "checkpoint_commit": null,
+      "heading": "Phase 3 - Remove dynamic index extraction from the rollout cycle",
+      "implementation": null,
+      "phase_base": null,
+      "review_cycles": [],
+      "status": "pending",
+      "validation": [],
+      "write_surface_exceptions": []
+    },
+    {
+      "checkpoint_commit": null,
+      "heading": "Phase 4 - Close simulation and configuration coverage gaps",
+      "implementation": null,
+      "phase_base": null,
+      "review_cycles": [],
+      "status": "pending",
+      "validation": [],
+      "write_surface_exceptions": []
+    },
+    {
+      "checkpoint_commit": null,
+      "heading": "Phase 5 - Consolidate and organize the test suite",
+      "implementation": null,
+      "phase_base": null,
+      "review_cycles": [],
+      "status": "pending",
+      "validation": [],
+      "write_surface_exceptions": []
+    },
+    {
+      "checkpoint_commit": null,
+      "heading": "Phase 6 - Validate the combined changes for release",
+      "implementation": null,
+      "phase_base": null,
+      "review_cycles": [],
+      "status": "pending",
+      "validation": [],
+      "write_surface_exceptions": []
+    }
+  ],
+  "plan": "plans/simulator-review-repairs.md",
+  "repository_root": "/home/nvidia/wjcoupe/retail-inventory-lab-simulator-repairs-20260911",
+  "run_base": "1e43af86d5a916d3ac3e484bc7e38d2d08ada023",
+  "run_context": {
+    "blockers_path": "plans/simulator-review-repairs.blockers.md",
+    "integration_target": "codex/simulator-review-repair-plan",
+    "run_id": "2bacfb9d6611409584731ae0cf12e295",
+    "runtime_dir": "/tmp/implement-plan-2bacfb9d6611409584731ae0cf12e295-yije77vs",
+    "source_base": "f92577bf22c1d84925cb00e41cc165bfde690252"
+  },
+  "schema_version": 2,
+  "worktree": "/home/nvidia/wjcoupe/retail-inventory-lab-simulator-repairs-20260911",
+  "environment": {
+    "python": "3.12.3",
+    "torch": "2.13.0+cu130",
+    "torchrl": "0.12.0",
+    "UV_PROJECT_ENVIRONMENT": "/tmp/implement-plan-2bacfb9d6611409584731ae0cf12e295-yije77vs/venv",
+    "PLAN_RUN_DIR": "/tmp/implement-plan-2bacfb9d6611409584731ae0cf12e295-yije77vs"
+  }
+}
