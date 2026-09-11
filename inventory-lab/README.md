@@ -98,3 +98,9 @@ driver hashing, provider serialization, a provider registry, remote serving,
 scheduling, automatic retries, or GPU guarantees. See
 [`worker-contract.md`](../agent/src/skills/experiment-workflow/references/worker-contract.md)
 for exact schemas and pairing requirements.
+
+GPU execution and memory benchmarks are documented in
+[GPU simulator performance](../docs/gpu_simulator_performance.md). The maintained
+`scripts/benchmark_gpu_simulator.py` CLI provides `execution`, `pipeline`, and
+`trajectories` suites with cold/warmed timings, allocator peaks and separate
+profiler traces. Store benchmark output outside the repository.

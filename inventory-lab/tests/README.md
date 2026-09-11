@@ -380,3 +380,8 @@ Agents must report:
 - tests not run
 - known gaps
 - whether semantics, reproducibility, or throughput remain uncertain
+
+The maintained GPU benchmark CLI and its measurement boundaries are documented
+in [GPU simulator performance](../../docs/gpu_simulator_performance.md).
+`test_gpu_benchmark_*` in `performance/test_rollout.py` protects fixed-work scaling,
+summary statistics, explicit lead-time modes, multi-cycle reset and seeded replay.

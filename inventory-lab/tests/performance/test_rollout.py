@@ -1202,3 +1202,53 @@ class TestLargeScale:
         # Sanity: at least some cost > 0
         some_cost = result.episode_kpis[0]["total_cost"].item()
         assert some_cost > 0.0, "Expected positive costs for baseline scenario"
+
+
+def _gpu_benchmark_namespace():
+    import runpy
+    from pathlib import Path
+
+    return runpy.run_path(str(Path(__file__).parents[2] / "scripts" / "benchmark_gpu_simulator.py"))
+
+
+def test_gpu_benchmark_matrix_keeps_scaling_work_constant():
+    ns = _gpu_benchmark_namespace()
+    rows = ns["workloads"]("execution")
+    assert len(rows) == 16
+    for scenario in ("baseline", "ts1"):
+        fixed = [w for w in rows if w.scenario == scenario and not w.stochastic and w.horizon == 8]
+        assert [(w.batch, w.episodes) for w in fixed] == [(1, 32), (8, 32), (32, 32), (128, 512), (512, 512)]
+        assert {(w.horizon, w.stochastic) for w in rows if w.scenario == scenario and w.batch == 32} == {
+            (8, False), (64, False), (8, True), (64, True),
+        }
+    assert len(ns["workloads"]("pipeline")) == 9
+    assert len(ns["workloads"]("trajectories")) == 8
+
+
+def test_gpu_benchmark_summarizes_wall_time_and_full_spread():
+    ns = _gpu_benchmark_namespace()
+    samples = [{"wall_seconds": t, "device_seconds": t / 2,
+                "peak_allocated_bytes": 100, "peak_reserved_bytes": 200} for t in (1, 2, 3, 4, 5)]
+    result = ns["summarize"](samples, 300)
+    assert result["median_environment_steps_per_second"] == 100
+    assert result["relative_spread"] == 4 / 3
+    assert result["median_device_seconds"] == 1.5
+
+
+@pytest.mark.gpu
+def test_gpu_benchmark_resolves_modes_and_replays_cycles(gpu_device):
+    ns = _gpu_benchmark_namespace()
+    for stochastic in (False, True):
+        runner = ns["Runner"](ns["Workload"]("ts1", 2, 4, 2, stochastic))
+        assert runner.lt._config.mode == ("stochastic" if stochastic else "fixed")
+        for complete in (False, True):
+            runner.prepare()
+            runner.cycle(complete)
+            inventory = runner.state.inventory.clone()
+            pipeline = runner.state.pipeline.clone()
+            costs = runner.state.cumulative_cost.clone()
+            runner.prepare()
+            runner.cycle(complete)
+            torch.testing.assert_close(runner.state.inventory, inventory, rtol=0, atol=0)
+            torch.testing.assert_close(runner.state.pipeline, pipeline, rtol=0, atol=0)
+            torch.testing.assert_close(runner.state.cumulative_cost, costs, rtol=0, atol=0)
