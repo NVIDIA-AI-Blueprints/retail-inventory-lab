@@ -10,7 +10,7 @@ without the review's temporary files or earlier conversation.
 **Current Phase:** Phase 3 - Persist evaluated MLP policy provenance
 **Status:** complete
 **Next Phase:** none
-**Final Review:** pending
+**Final Review:** in_progress
 **Approval Gate:** Explicit invocation of $implement-plan with plans/code-review-fixes.md
 **Integration Target:** min-sim-changes
 

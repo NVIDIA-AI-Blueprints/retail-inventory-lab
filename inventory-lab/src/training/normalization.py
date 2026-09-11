@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from typing import Any, cast
 
 import torch
@@ -75,8 +75,10 @@ class RunningMeanStd(nn.Module):
         )
         self._ready = bool(self.initialized.item())
 
-    def _apply(self, fn: Any, recurse: bool = True) -> RunningMeanStd:
-        super()._apply(fn, recurse=recurse)
+    def _apply(self, fn: Callable[[Tensor], Tensor], recurse: bool = True) -> RunningMeanStd:
+        # PyTorch leaves this tensor-conversion lifecycle method untyped.
+        apply = cast(Callable[[Callable[[Tensor], Tensor], bool], nn.Module], super()._apply)
+        apply(fn, recurse)
         # Module moves preserve values, including the serialized readiness flag.
         # Reconstruct only at this setup boundary, never in a warmed call.
         self._ready = bool(self.initialized.item())
