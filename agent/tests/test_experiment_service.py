@@ -12,7 +12,6 @@ from pydantic import ValidationError
 from inventory_lab.config import load_scenario
 from inventory_lab_assistant.experiments import (
     Experiment,
-    ExperimentKPIs,
     ExperimentService,
     ExperimentStatus,
     InvalidExperimentTransitionError,
@@ -457,7 +456,7 @@ def test_dashboard_summaries_and_activity_include_live_state_and_documents(tmp_p
 
 
 def test_service_finalizes_report_and_evaluation_results(tmp_path: Path) -> None:
-    """Finalization promotes KPIs, writes the report, removes the plan, and publishes events."""
+    """Finalization promotes metrics, writes the report, preserves the plan, and publishes events."""
 
     async def run_test() -> None:
         event_bus = EventBus()
@@ -473,7 +472,7 @@ def test_service_finalizes_report_and_evaluation_results(tmp_path: Path) -> None
             experiment.id,
             status=ExperimentStatus.SUCCESS,
             report_markdown="# Final report\n\nThe policy improved cost.",
-            kpis=ExperimentKPIs(
+            metrics=dict(
                 mean_total_cost=1234.5,
                 mean_fill_rate_percentage=98.7,
                 mean_service_level_percentage=97.2,
@@ -484,27 +483,32 @@ def test_service_finalizes_report_and_evaluation_results(tmp_path: Path) -> None
         )
 
         assert updated.status is ExperimentStatus.SUCCESS
-        assert updated.kpis.mean_total_cost == 1234.5
-        assert updated.kpis.mean_fill_rate_percentage == 98.7
-        assert updated.kpis.mean_service_level_percentage == 97.2
-        assert updated.kpis.total_cost_std == 45.6
-        assert updated.kpis.cvar_95_total_cost == 1400.0
+        assert updated.metrics["mean_total_cost"] == 1234.5
+        assert updated.metrics["mean_fill_rate_percentage"] == 98.7
+        assert updated.metrics["mean_service_level_percentage"] == 97.2
+        assert updated.metrics["total_cost_std"] == 45.6
+        assert updated.metrics["cvar_95_total_cost"] == 1400.0
         assert updated.plan_md_path == experiment.plan_md_path
         assert experiment.plan_md_path is not None
         assert experiment.plan_md_path.exists()
         assert experiment.report_md_path is not None
         assert experiment.report_md_path == experiment.workspace_path / "reports" / "final-report.md"
         assert experiment.report_md_path.read_text(encoding="utf-8") == "# Final report\n\nThe policy improved cost.\n"
-        assert (await result_event).payload["id"] == experiment.id
+        results = await result_event
+        assert results.payload["id"] == experiment.id
+        assert results.payload["metrics"] == updated.metrics
+        assert "kpis" not in results.payload
         terminal_event = await status_event
         assert terminal_event.payload["status"] == "SUCCESS"
+        assert terminal_event.payload["metrics"] == updated.metrics
+        assert "kpis" not in terminal_event.payload
         assert terminal_event.payload["previous_status"] == "EVALUATE"
         assert service.get(experiment.id) == updated
 
     asyncio.run(run_test())
 
 
-def test_successful_finalization_requires_all_kpis(tmp_path: Path) -> None:
+def test_successful_finalization_requires_all_metrics(tmp_path: Path) -> None:
     """A successful report cannot be persisted without the complete KPI summary."""
     service = _service(tmp_path)
     experiment = service.create(name="Policy search", slug="policy-search")
@@ -517,7 +521,7 @@ def test_successful_finalization_requires_all_kpis(tmp_path: Path) -> None:
             experiment.id,
             status=ExperimentStatus.SUCCESS,
             report_markdown="# Final report",
-            kpis=ExperimentKPIs(
+            metrics=dict(
                 mean_total_cost=1234.5,
                 mean_fill_rate_percentage=98.7,
                 total_cost_std=45.6,
@@ -531,7 +535,7 @@ def test_successful_finalization_requires_all_kpis(tmp_path: Path) -> None:
     assert experiment.report_md_path is not None and not experiment.report_md_path.exists()
 
 
-def test_failed_finalization_accepts_partial_kpis(tmp_path: Path) -> None:
+def test_failed_finalization_accepts_partial_metrics(tmp_path: Path) -> None:
     """A failed experiment preserves available evaluation evidence without inventing KPIs."""
     service = _service(tmp_path)
     experiment = service.create(name="Failed policy", slug="failed-policy")
@@ -542,12 +546,12 @@ def test_failed_finalization_accepts_partial_kpis(tmp_path: Path) -> None:
         experiment.id,
         status=ExperimentStatus.FAIL,
         report_markdown="# Failure report\n\nEvaluation stopped early.",
-        kpis=ExperimentKPIs(mean_total_cost=1234.5),
+        metrics=dict(mean_total_cost=1234.5),
     )
 
     assert updated.status is ExperimentStatus.FAIL
-    assert updated.kpis.mean_total_cost == 1234.5
-    assert updated.kpis.mean_fill_rate_percentage is None
+    assert updated.metrics["mean_total_cost"] == 1234.5
+    assert "mean_fill_rate_percentage" not in updated.metrics
 
 
 def test_finalization_validates_kpi_ranges_before_writing_artifacts(tmp_path: Path) -> None:
@@ -557,8 +561,9 @@ def test_finalization_validates_kpi_ranges_before_writing_artifacts(tmp_path: Pa
     service.set_status(experiment.id, ExperimentStatus.DEVELOP)
     service.set_status(experiment.id, ExperimentStatus.EVALUATE)
 
-    with pytest.raises(ValidationError):
-        ExperimentKPIs(mean_fill_rate_percentage=101)
+    with pytest.raises(ValueError, match="mean_fill_rate_percentage"):
+        service.finalize(experiment.id, status=ExperimentStatus.FAIL,
+                         report_markdown="# Invalid", metrics={"mean_fill_rate_percentage": 101})
 
     assert service.get(experiment.id).status is ExperimentStatus.EVALUATE
     assert experiment.plan_md_path is not None and experiment.plan_md_path.exists()
@@ -685,3 +690,132 @@ def test_experiment_service_explicit_empty_catalog_does_not_use_defaults(tmp_pat
         registry_path=tmp_path / "registry", repo_root=tmp_path, workspace_root=tmp_path / "workspace",
     )
     assert service.list_metric_definitions() == []
+
+
+@pytest.mark.parametrize("value", [True, "1.2", None, float("nan"), float("inf"), -float("inf")])
+def test_metric_model_rejects_non_json_numbers(value: object) -> None:
+    with pytest.raises(ValidationError, match="finite JSON numbers"):
+        Experiment(name="Invalid", metrics={"reward": value})
+
+
+def test_metric_model_has_independent_mapping_and_no_legacy_contract() -> None:
+    import inventory_lab_assistant.experiments as exports
+
+    one, two = Experiment(name="One"), Experiment(name="Two")
+    one.metrics["reward"] = 0
+    assert two.metrics == {}
+    assert not hasattr(exports, "ExperimentKPIs")
+    with pytest.raises(ValidationError, match="Extra inputs"):
+        Experiment(name="Legacy", kpis={})
+
+
+@pytest.mark.parametrize("metrics", [
+    {"unknown": 1}, {"mean_total_cost": True}, {"mean_total_cost": "1"},
+    {"mean_total_cost": None}, {"mean_total_cost": float("nan")},
+    {"mean_total_cost": float("inf")}, {"mean_total_cost": -float("inf")},
+    {"mean_total_cost": -1}, {"mean_fill_rate_percentage": 101},
+])
+def test_invalid_metrics_preserve_all_observable_state(tmp_path: Path, monkeypatch, metrics) -> None:
+    service = _service(tmp_path)
+    experiment = service.create(name="Invalid", slug="invalid")
+    service.set_status(experiment.id, ExperimentStatus.DEVELOP)
+    service.set_status(experiment.id, ExperimentStatus.EVALUATE)
+    experiment.report_md_path.write_bytes(b"prior report")
+    before = service.get(experiment.id).model_dump()
+    events = []
+    monkeypatch.setattr(service, "_publish", events.append)
+    with pytest.raises(ValueError):
+        service.finalize(experiment.id, status=ExperimentStatus.FAIL, report_markdown="new", metrics=metrics)
+    assert service.get(experiment.id).model_dump() == before
+    assert experiment.report_md_path.read_bytes() == b"prior report"
+    assert events == []
+
+
+@pytest.mark.parametrize("patch", [None, {}, {"mean_total_cost": 0}])
+def test_finalization_merges_partial_values_and_preserves_omissions(tmp_path: Path, patch) -> None:
+    service = _service(tmp_path)
+    experiment = service.create(name="Merge", slug="merge")
+    service.set_status(experiment.id, ExperimentStatus.DEVELOP)
+    record = service.set_status(experiment.id, ExperimentStatus.EVALUATE)
+    record.metrics = {"mean_total_cost": 10, "mean_fill_rate_percentage": 100}
+    service._registry.save(record)
+    result = service.finalize(experiment.id, status=ExperimentStatus.FAIL, report_markdown="report", metrics=patch)
+    assert result.metrics == {"mean_total_cost": 0.0 if patch else 10.0, "mean_fill_rate_percentage": 100.0}
+    assert all(type(value) is float for value in result.metrics.values())
+    assert service.get(experiment.id).metrics == result.metrics
+    with pytest.raises(InvalidExperimentTransitionError):
+        service.finalize(experiment.id, status=ExperimentStatus.FAIL, report_markdown="again")
+
+
+def test_merged_existing_values_are_validated_against_catalog(tmp_path: Path) -> None:
+    service = _service(tmp_path)
+    experiment = service.create(name="Invalid merged", slug="merged")
+    service.set_status(experiment.id, ExperimentStatus.DEVELOP)
+    record = service.set_status(experiment.id, ExperimentStatus.EVALUATE)
+    record.metrics = {"mean_fill_rate_percentage": 101}
+    service._registry.save(record)
+    with pytest.raises(ValueError, match="mean_fill_rate_percentage"):
+        service.finalize(experiment.id, status=ExperimentStatus.FAIL, report_markdown="report",
+                         metrics={"mean_total_cost": 1})
+    assert service.get(experiment.id) == record
+    assert not record.report_md_path.exists()
+
+
+@pytest.mark.parametrize("prior_report", [None, b"prior report"])
+def test_registry_failure_rolls_back_report_and_keeps_detached_record(
+    tmp_path: Path, monkeypatch, prior_report
+) -> None:
+    service = _service(tmp_path)
+    experiment = service.create(name="Rollback", slug="rollback")
+    service.set_status(experiment.id, ExperimentStatus.DEVELOP)
+    record = service.set_status(experiment.id, ExperimentStatus.EVALUATE)
+    record.metrics = {"mean_total_cost": 10}
+    service._registry.save(record)
+    if prior_report is not None:
+        record.report_md_path.write_bytes(prior_report)
+    before = record.model_dump()
+    events = []
+    monkeypatch.setattr(service, "_publish", events.append)
+    monkeypatch.setattr(service, "get", lambda _: record)
+
+    def fail_save(replacement):
+        assert replacement is not record
+        assert replacement.metrics is not record.metrics
+        assert replacement.status is ExperimentStatus.FAIL
+        raise OSError("injected persistence failure")
+
+    monkeypatch.setattr(service._registry, "save", fail_save)
+    with pytest.raises(OSError, match="injected"):
+        service.finalize(record.id, status=ExperimentStatus.FAIL, report_markdown="new", metrics={"mean_total_cost": 0})
+    assert record.model_dump() == before
+    assert service._registry.get(record.id).model_dump() == before
+    assert (record.report_md_path.read_bytes() if record.report_md_path.exists() else None) == prior_report
+    assert events == []
+
+
+@pytest.mark.parametrize("empty", [False, True])
+def test_custom_and_empty_catalog_success_keeps_receipt_and_terminal_gates(tmp_path: Path, empty: bool) -> None:
+    from inventory_lab_assistant.experiment_metrics import MetricCatalog
+
+    catalog = MetricCatalog.model_validate({"metrics": [] if empty else [
+        {"key": "reward", "label": "Reward", "format": "number", "minimum": 0, "maximum": 10,
+         "direction": "maximize", "display_order": 0, "leaderboard_priority": 1},
+    ]})
+    service = ExperimentService(registry=_experiment_registry(tmp_path / "registry"),
+                                repo_root=tmp_path, workspace_root=tmp_path / "workspace", metric_catalog=catalog)
+    experiment = service.create(name="Custom", slug="custom")
+    service.set_status(experiment.id, ExperimentStatus.DEVELOP)
+    record = service.set_status(experiment.id, ExperimentStatus.EVALUATE)
+    record.metrics = {} if empty else {"reward": 10}
+    service._registry.save(record)
+    with pytest.raises(ValueError, match="claimed_run_id"):
+        service.finalize(record.id, status=ExperimentStatus.SUCCESS, report_markdown="report")
+    with pytest.raises(ValueError, match="registered run receipt"):
+        service.finalize(record.id, status=ExperimentStatus.SUCCESS, report_markdown="report", claimed_run_id="r1")
+    run_id = _claim_baseline_run(service, experiment)
+    result = service.finalize(
+        record.id, status=ExperimentStatus.SUCCESS, report_markdown="report", claimed_run_id=run_id
+    )
+    assert result.metrics == record.metrics
+    with pytest.raises(InvalidExperimentTransitionError):
+        service.finalize(record.id, status=ExperimentStatus.SUCCESS, report_markdown="again", claimed_run_id=run_id)

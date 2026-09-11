@@ -225,11 +225,59 @@
     {
       "checkpoint_commit": null,
       "heading": "Phase 2 - Replace the result contract across backend consumers",
-      "implementation": null,
-      "phase_base": null,
-      "review_cycles": [],
-      "status": "pending",
-      "validation": [],
+      "implementation": {
+        "completion": "COMPLETE",
+        "report": "Replaced fixed KPI model with strict finite flat metrics across service, tool, events, API, tests and docs. Complete merged catalog validation and detached persistence preserve lifecycle and rollback. 14 authorized files; no exceptions. Implementation exact gates passed, 104 tests."
+      },
+      "phase_base": "1d032160a18e3ea55cbbf2283c1bb16cc3669034",
+      "review_cycles": [
+        {
+          "acceptance": "PASS: flat model/export/registry/tool/event/API/OpenAPI contracts; strict pre-coercion values and complete merged bounds/key checks; omitted/empty/zero handling; default/custom/empty SUCCESS completeness and receipt/terminal gates; detached rollback absent/existing report with unchanged records/events; dynamic tool guidance and structured errors; all surfaces authorized. Unchanged manager prompt has no fixed result schema. Ending HEAD and fingerprint unchanged.",
+          "base": "1d032160a18e3ea55cbbf2283c1bb16cc3669034",
+          "cycle": "phase2-review1",
+          "findings": [],
+          "fingerprint": "fa463265249a670d6399ed8c1612fafa39f5130c99165110880ab734e226a821",
+          "pre_existing": [],
+          "risks": [
+            "Dashboard Phase3 and cross-layer Phase4 remain required."
+          ],
+          "run_id": "6934ed1358644d8899521bf86a41f9ff",
+          "target": "worktree",
+          "validation": "CURRENT: exact coordinator commands passed; ruff, mypy55, 104 tests292deselected9.69s, diffcheck. No redundant review tests.",
+          "verdict": "CLEAR"
+        }
+      ],
+      "status": "complete",
+      "validation": [
+        {
+          "command": "uv run --directory agent python -m ruff check src tests",
+          "exit_code": 0,
+          "log": "/tmp/implement-plan-6934ed1358644d8899521bf86a41f9ff-opa7na8s/phase2-0.log",
+          "result": "All checks passed!\n",
+          "working_directory": "/home/nvidia/wjcoupe/retail-inventory-lab-modular-kpis-20260911"
+        },
+        {
+          "command": "uv run --directory agent python -m mypy src",
+          "exit_code": 0,
+          "log": "/tmp/implement-plan-6934ed1358644d8899521bf86a41f9ff-opa7na8s/phase2-1.log",
+          "result": "Success: no issues found in 55 source files\n",
+          "working_directory": "/home/nvidia/wjcoupe/retail-inventory-lab-modular-kpis-20260911"
+        },
+        {
+          "command": "uv run --directory agent python -m pytest -k 'test_experiment_service or test_experiment_middleware or test_api_service or test_run_claim or test_run_receipt or test_experiment_workflow_skill' -q",
+          "exit_code": 0,
+          "log": "/tmp/implement-plan-6934ed1358644d8899521bf86a41f9ff-opa7na8s/phase2-2.log",
+          "result": "........................................................................ [ 69%]\n................................                                         [100%]\n104 passed, 292 deselected in 9.69s\n",
+          "working_directory": "/home/nvidia/wjcoupe/retail-inventory-lab-modular-kpis-20260911"
+        },
+        {
+          "command": "git diff --check",
+          "exit_code": 0,
+          "log": "/tmp/implement-plan-6934ed1358644d8899521bf86a41f9ff-opa7na8s/phase2-3.log",
+          "result": "Passed; no output.",
+          "working_directory": "/home/nvidia/wjcoupe/retail-inventory-lab-modular-kpis-20260911"
+        }
+      ],
       "write_surface_exceptions": []
     },
     {

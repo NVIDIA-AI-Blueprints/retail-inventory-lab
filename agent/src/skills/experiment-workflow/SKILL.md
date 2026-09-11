@@ -68,8 +68,13 @@ named demand and actual-lead-time streams. Separate measured results from
 interpretation and limitations.
 
 `finalize_experiment` may record `FAIL` without a receipt. `SUCCESS` requires
-all five promoted KPIs, the claimed run ID, and a matching registered receipt
-whose claim and artifact digests still validate.
+all configured promoted metrics in the flat `metrics` mapping, the claimed run ID,
+and a matching registered receipt
+whose claim and artifact digests still validate. Use the metric definitions in
+manager guidance for keys, inclusive bounds, and formats. Provide finite JSON
+numbers (percentage points for percentages); omitted or empty mappings preserve
+recorded values. FAIL permits partial metrics. An empty catalog still requires
+the SUCCESS receipt. Terminal finalization cannot be repeated.
 
 ## Boundary
 

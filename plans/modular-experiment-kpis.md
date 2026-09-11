@@ -9,9 +9,9 @@ changes assistant result recording and presentation, not simulator KPI semantics
 
 ## Execution State
 
-**Current Phase:** Phase 2 - Replace the result contract across backend consumers
+**Current Phase:** Phase 3 - Render metric-driven Dashboard views
 **Status:** pending
-**Next Phase:** Phase 3 - Render metric-driven Dashboard views
+**Next Phase:** Phase 4 - Verify cross-layer profiles and finish documentation
 **Final Review:** pending
 **Integration Target:** min-sim-changes
 **Approval Gate:** Explicit invocation of $implement-plan with this plan path
@@ -314,7 +314,7 @@ git diff --check
 
 **Goal:** Persist validated generic metric mappings and expose them through manager tools and the API.
 
-**Status:** pending
+**Status:** complete
 
 **Depends on:** Phase 1 - Configure the metric catalog
 

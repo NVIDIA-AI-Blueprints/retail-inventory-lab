@@ -23,8 +23,8 @@ flowchart LR
         goal_met{is goal met}
     end
 
-    DEVELOP --> goal_met -- yes --> finalize_success([finalize report<br />and KPIs]) --> SUCCESS
-    goal_met -- not likely --> finalize_fail([finalize report<br />and available KPIs]) --> FAIL
+    DEVELOP --> goal_met -- yes --> finalize_success([finalize report<br />and metrics]) --> SUCCESS
+    goal_met -- not likely --> finalize_fail([finalize report<br />and available metrics]) --> FAIL
     goal_met -- no, update plan --> DEVELOP
     goal_met -- no, more research needed --> RESEARCH
 ```
@@ -48,12 +48,14 @@ paths. Job history remains authoritative in the subagent service:
 - `run_spec_path`: mutable `run.yaml` draft for new records.
 - `run_claims`: immutable canonical snapshots keyed by run ID.
 - `run_receipts`: minimal completed-run receipts keyed by run ID.
-- `kpis`: promoted results from the authoritative evaluation:
-  - `mean_total_cost`
-  - `mean_fill_rate_percentage`
-  - `mean_service_level_percentage`
-  - `total_cost_std`
-  - `cvar_95_total_cost`
+- `metrics`: a flat mapping of configured metric keys to finite numbers, initially empty.
+  The default catalog includes `mean_total_cost`, `mean_fill_rate_percentage`,
+  `mean_service_level_percentage`, `total_cost_std`, and `cvar_95_total_cost`.
+  Catalog definitions come from `experiments.metric_catalog.metrics`, not the record.
+
+The old `kpis` field and `ExperimentKPIs` model are removed without a compatibility
+loader. Existing experiment stores require separate manual handling before use;
+this change does not migrate or delete them.
 
 Creation accepts a human-readable name, a one-segment slug, and an optional
 parent experiment ID. The service always creates artifacts under the repository
@@ -85,7 +87,7 @@ The manager uses only the experiment tools for experiment workflow and state:
   the complete mutable `run.yaml` draft.
 - `claim_experiment_run`: freeze one exclusive canonical
   `runs/<run-id>/run-spec.json` snapshot and capture the approved-plan digest.
-- `finalize_experiment`: write the workspace report, promote evaluation KPIs,
+- `finalize_experiment`: write the workspace report, promote configured metrics,
   preserve the repository plan path, and apply `SUCCESS` or `FAIL`; `SUCCESS`
   requires the immutable claimed run ID and its registered matching receipt.
 - `dispatch_experiment_research`: delegate `RESEARCH` to a researcher subagent,
@@ -142,9 +144,9 @@ of truth for behavior, metrics, and artifacts.
 
 Evaluation has four outcomes:
 
-- `yes`: finalize the experiment as `SUCCESS` with all five KPIs.
+- `yes`: finalize the experiment as `SUCCESS` with all configured metrics.
 - `not likely`: finalize the experiment as `FAIL`, preserving any available
-  KPIs.
+  metrics.
 - `no, update plan`: revise `plan.md` and return to `DEVELOP`.
 - `no, more research needed`: dispatch more researcher subagents and return to
   `RESEARCH`.
@@ -185,7 +187,7 @@ Inventory Lab version, and produced-file paths with SHA-256 digests.
 Both terminal states, `SUCCESS` and `FAIL`, produce a final research report.
 When the manager decides the experiment is done, it calls
 `finalize_experiment` with the report, terminal status, and authoritative
-evaluation KPIs. A successful call also supplies the immutable claimed run ID;
+evaluation `metrics` mapping. A successful call also supplies the immutable claimed run ID;
 failure finalization may omit it. `SUCCESS` also requires a registered receipt
 that still matches its claim, receipt file, and produced artifacts. The service writes the report inside the experiment workspace
 and preserves `plan.md` and its record path. The
@@ -209,3 +211,30 @@ Reports are written for both success and failure, and the plan file is preserved
 by `finalize_experiment`. A failed experiment is still complete when it records
 what was tried, why the goal is unlikely, and what evidence supports that
 conclusion.
+
+
+## Configured result validation
+
+Finalization merges supplied `metrics` keys over recorded values. Omitted or
+empty mappings preserve existing values; there is no deletion sentinel. The
+service validates the entire merged mapping against its configured catalog.
+Values must be finite JSON numbers; integers normalize to floats. Booleans,
+numeric strings, nulls, unknown keys, NaN, infinity, and values outside inclusive
+bounds are rejected before any report or record changes. Zero is a recorded value.
+Percentages are percentage points: 98.7 means 98.7%.
+
+SUCCESS requires every configured metric and the verified claimed-run receipt.
+FAIL permits partial or empty values and its existing optional claim rules still
+apply. An empty catalog removes metric completeness requirements but never the
+SUCCESS receipt requirement. SUCCESS and FAIL remain terminal and cannot be
+finalized again.
+
+The service validates a detached replacement record, atomically replaces the
+report, persists the record, then publishes the existing results-changed and
+status-changed events with `metrics`. A registry-write failure restores the prior
+report and leaves record state and emitted events unchanged.
+
+`GET /api/experiment-metrics` returns typed definitions in display order.
+Experiment list and detail responses expose the flat `metrics` mapping. Manager
+guidance uses the same service-owned definitions, including bounds, format,
+direction, and required keys; it does not hardcode the Inventory Lab defaults.

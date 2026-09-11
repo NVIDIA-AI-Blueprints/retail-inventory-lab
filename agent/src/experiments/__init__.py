@@ -5,7 +5,6 @@ from .middleware import ExperimentMiddleware
 from .models import (
     Experiment,
     ExperimentActivity,
-    ExperimentKPIs,
     ExperimentStatus,
     ExperimentStatusDetail,
     ExperimentSummary,
@@ -36,7 +35,6 @@ __all__ = [
     "Experiment",
     "ExperimentActivity",
     "ExperimentCreated",
-    "ExperimentKPIs",
     "ExperimentMiddleware",
     "ExperimentResultsChanged",
     "ExperimentService",

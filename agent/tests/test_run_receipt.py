@@ -11,7 +11,6 @@ from pydantic import ValidationError
 from inventory_lab.config import load_scenario
 from inventory_lab_assistant.experiments import (
     Experiment,
-    ExperimentKPIs,
     ExperimentService,
     ExperimentStatus,
     RunReceipt,
@@ -63,8 +62,8 @@ def _claimed(tmp_path: Path) -> tuple[ExperimentService, Experiment, Path]:
     return service, experiment, artifact
 
 
-def _kpis() -> ExperimentKPIs:
-    return ExperimentKPIs(
+def _metrics() -> dict[str, float]:
+    return dict(
         mean_total_cost=1,
         mean_fill_rate_percentage=100,
         mean_service_level_percentage=100,
@@ -127,7 +126,7 @@ def test_success_requires_matching_registered_receipt_and_current_outputs(tmp_pa
             experiment.id,
             status=ExperimentStatus.SUCCESS,
             report_markdown="# Report",
-            kpis=_kpis(),
+            metrics=_metrics(),
             claimed_run_id="r1",
         )
     service.register_run_receipt(
@@ -141,7 +140,7 @@ def test_success_requires_matching_registered_receipt_and_current_outputs(tmp_pa
             experiment.id,
             status=ExperimentStatus.SUCCESS,
             report_markdown="# Report",
-            kpis=_kpis(),
+            metrics=_metrics(),
             claimed_run_id="r1",
         )
 

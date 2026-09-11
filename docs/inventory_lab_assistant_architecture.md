@@ -212,7 +212,8 @@ to connected SSE clients without treating events as persisted state.
 The API service exposes:
 
 - `/`: static experiment Dashboard.
-- `/api/experiments`: current experiment records from `ExperimentService`.
+- `/api/experiment-metrics`: configured typed metric definitions in display order.
+- `/api/experiments`: current experiment records with flat `metrics` mappings from `ExperimentService`.
 - `/api/experiments/{experiment_id}`: one experiment with resolved subagent job activity.
 - `/health`: API process health.
 - `/ready`: dependency and HTTP-server readiness.
@@ -277,7 +278,12 @@ or API handles, and results.
 
 The experiment registry stores experiment-oriented state, including experiment
 identity, status, parentage, plan path, research jobs, developer job, source
-directory, run directory, and final report path.
+directory, run directory, final report path, and a flat numeric `metrics` mapping.
+The service owns catalog validation and result finalization; manager middleware
+and API consume its definitions. The catalog is fixed for the service lifetime
+and is not persisted per experiment. The previous `kpis`/`ExperimentKPIs` schema
+is removed without a compatibility loader; existing stores require separate
+manual handling.
 
 The assistant agent may read and write experiment state through the experiment
 service. It should not bypass the service boundary when registering
