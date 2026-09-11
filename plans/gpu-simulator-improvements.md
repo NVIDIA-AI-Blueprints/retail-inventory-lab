@@ -5,13 +5,14 @@
 **Current Phase:** Phase 4 - Bound GPU Trajectory Storage
 **Status:** complete
 **Next Phase:** none
-**Final Review:** pending
+**Final Review:** complete
 **Approval Gate:** Explicit invocation of $implement-plan with this plan path
 **Integration Target:** codex/gpu-simulator-improvement-plan
 
 Implementation resumed with explicit user direction on September 11, 2026.
-Phase 1 passed frozen-source validation and independent review. Measurements below describe the reviewed baseline, not
-validation of future changes.
+All four phases passed frozen-source validation and independent review.
+Repository-wide final validation passed and integration review returned CLEAR. The
+baseline measurements below remain historical evidence, not final performance claims.
 
 ## Goal and Scope
 
@@ -224,12 +225,12 @@ git diff --check
 
 **Acceptance checks:**
 
-- [ ] The previously failing full-cycle gate passes on CUDA, with no dynamic index
+- [x] The previously failing full-cycle gate passes on CUDA, with no dynamic index
   extraction, host waits, or device-to-host copies in its established range.
-- [ ] Inventory metrics match independent expected values, including supplier
+- [x] Inventory metrics match independent expected values, including supplier
   exclusion, partial result batches, and warm-up periods.
-- [ ] Graph, transition, KPI, and adapter tests for affected behavior pass.
-- [ ] The existing TS1 scaling gate remains passing; capture updated measurements
+- [x] Graph, transition, KPI, and adapter tests for affected behavior pass.
+- [x] The existing TS1 scaling gate remains passing; capture updated measurements
   without attributing all throughput differences to this change automatically.
 
 **Review focus:**
@@ -316,14 +317,14 @@ git diff --check
 
 **Acceptance checks:**
 
-- [ ] Report at least five timed repetitions after warm-up on the same GPU/runtime
+- [x] Report at least five timed repetitions after warm-up on the same GPU/runtime
   for before/after comparisons. Record variability and selected workloads.
-- [ ] Retain optimizations only when repeatable gains exceed observed measurement
+- [x] Retain optimizations only when repeatable gains exceed observed measurement
   variability and any memory/startup tradeoff is documented. Compilation is
   not a mandatory deliverable if it does not help.
-- [ ] Matched-input state, rewards, and KPI parity hold; fixed-topology stochastic
+- [x] Matched-input state, rewards, and KPI parity hold; fixed-topology stochastic
   replay and Phase 1 residency gates remain passing.
-- [ ] Document supported execution modes and any public runtime option introduced.
+- [x] Document supported execution modes and any public runtime option introduced.
 
 **Review focus:**
 
@@ -405,15 +406,15 @@ git diff --check
 
 **Acceptance checks:**
 
-- [ ] Compare against a small shift-based reference using explicit demand and
+- [x] Compare against a small shift-based reference using explicit demand and
   lead-time tensors for multiple wraps, `L_max=1`, maximum lead time, stochastic
   bucket assignments, overlapping arrivals, and full/partial resets.
-- [ ] Arrivals, pipeline totals, inventory, costs, observations, and KPIs agree
+- [x] Arrivals, pipeline totals, inventory, costs, observations, and KPIs agree
   within established float32 tolerances; untouched reset rows remain unchanged.
-- [ ] Demonstrate reduced redundant pipeline traffic without reintroducing CUDA
+- [x] Demonstrate reduced redundant pipeline traffic without reintroducing CUDA
   sync. Apply Phase 2 measurement thresholds before claiming a speedup; record
   rejection evidence for a ring prototype that cannot satisfy compatibility.
-- [ ] Update state/API and mathematical documentation if representation changes.
+- [x] Update state/API and mathematical documentation if representation changes.
 
 **Review focus:**
 
@@ -511,14 +512,14 @@ git diff --check
 
 **Acceptance checks:**
 
-- [ ] Selected fields match the existing recorder for matched inputs and policies;
+- [x] Selected fields match the existing recorder for matched inputs and policies;
   default recording preserves all current fields, shapes, dtypes, and ordering.
-- [ ] Validate partial final chunks/batches, warm-up, resets, multiple episode
+- [x] Validate partial final chunks/batches, warm-up, resets, multiple episode
   cycles, buffer lifetime, and transfer completion before CPU consumption.
-- [ ] For fixed batch and chunk sizes, GPU trajectory storage remains bounded as
+- [x] For fixed batch and chunk sizes, GPU trajectory storage remains bounded as
   horizon and collected episode count increase. Report peak total device memory
   separately so unrelated retained results are not hidden.
-- [ ] Trajectories-off performance and behavior remain intact. Document throughput
+- [x] Trajectories-off performance and behavior remain intact. Document throughput
   tradeoffs, host memory growth, and configuration/API changes.
 
 **Review focus:**
@@ -547,11 +548,72 @@ git diff --check
 
 ## Final Integration Report
 
-Report the source/run bases, phase checkpoints, isolated worktree and branch,
-validation evidence, and independent final review. Include before/after results
-for synchronization, execution, pipeline, and recording on matched workloads;
-distinguish measured wins from rejected prototypes. Include GPU/runtime identity,
-cold/warmed timing, memory accounting, compatibility decisions, and remaining
-limitations. This branch is ready for later authorized integration only after
-all gates pass; the integration target is not modified by this run. Randomness
-improvements and other runs' validation are not claimed here.
+All four phases and repository-wide integration review are complete. The isolated
+branch is ready for separately authorized integration. No push, pull request,
+merge, or change to the integration target was performed.
+
+- **Run ID:** `42d85b209aa4486c9ebb6dbe27bbda44`
+- **Worktree:** `/home/nvidia/wjcoupe/retail-inventory-lab-gpu-improvements-20260911`
+- **Ready branch:** `codex/implement-gpu-improvements-20260911`
+- **Integration target:** `codex/gpu-simulator-improvement-plan`
+- **Source base:** `f92577bf22c1d84925cb00e41cc165bfde690252`
+- **Run base:** `74d221f389f3a1a9abe78c3fe349faca76739249`
+- **Validated source commit:** `dc571da723ade69e1b7c0b81e31435d3c7b85dde`
+
+| Phase | Source checkpoint | Review cycles | Repair attempts |
+| --- | --- | ---: | ---: |
+| Phase 1 - Remove Rollout Synchronization | `aa07d9ca8fb475c1c5488eb9feffe31fae804af2` | 1 | 1 |
+| Phase 2 - Profile and Reduce Execution Overhead | `953cb9e6d102fc05938fccf1aeed2ee828007d99` | 1 | 0 |
+| Phase 3 - Reduce Pipeline Memory Traffic | `d416736092bdc9213f6f1ab79942799a9444ec23` | 1 | 0 |
+| Phase 4 - Bound GPU Trajectory Storage | `fb59c3b033720c88e59c307f254265199a400689` | 2 | 1 |
+
+Phase 1's resumed repair and Phase 4's one metadata repair are resolved. Historical
+failed gates and findings remain in the ledger/blocker history. Phases 2 and 3
+needed no repair cycles. Final review returned CLEAR with no repair commit.
+
+Final validation passed all nine exact commands: package Ruff, mypy (59 library
+files and one worker-boundary file), 1,018 CPU tests (26 planned deselections),
+24 GPU-marked tests (1,315 deselections), four focused CUDA scaling/residency
+checks, 16 execution workloads, nine pipeline workloads, 16 trajectory workloads,
+and diff checks. There were no skips. Four pre-existing TorchRL deprecation
+warnings appeared in the CPU suite. Every benchmark used five warmed samples
+and separate profiles. Slow, multi-GPU, live-service tests and the agent-owned
+treatment-worker regression are outside this plan's explicit final selection.
+
+Measurements used NVIDIA GB300 `GPU-ebb3bc08-a901-fe9e-affc-26f932657f5d`,
+Python 3.11.16, PyTorch 2.13.0+cu130, CUDA 13.0, and the shared GPU lock.
+GPU validation ran outside the sandbox; no deferred GPU gate is applicable.
+
+The original synchronized-cycle failure (nine nonzero operations with host
+synchronization/transfers) is resolved; baseline and TS1 residency gates pass.
+Dense pipeline storage preserves tensor references and reduces redundant logical
+zero stores by 87.5% at depth 8 and 96.875% at depth 32. Physical DRAM savings and
+a pipeline throughput improvement are not established. The compatible ring
+prototype was slower and rejected. Compiler prototypes remain documented
+follow-ups; production execution stays eager.
+
+Final TS1 batch-32, 128-episode, horizon-64 trajectory results:
+
+| Recording | Median ms | Relative spread | Peak allocated bytes | Peak reserved bytes | Device chunk bytes | CPU trajectory bytes |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Off | 687.03 | 0.90% | 66,880,512 | 100,663,296 | 0 | 0 |
+| Default all fields | 786.38 | 1.46% | 510,035,456 | 583,008,256 | 66,379,776 | 265,519,104 |
+| Chunk 4, all fields | 852.43 | 2.88% | 71,582,208 | 102,760,448 | 4,148,736 | 265,519,104 |
+| Chunk 4, inventory/actions | 802.31 | 3.88% | 67,903,488 | 100,663,296 | 562,176 | 35,979,264 |
+
+Full-field chunking reduces total peak allocated memory by approximately 86% in
+that workload with approximately 8% longer complete-call time. Device chunk and
+pinned staging each remain 4,148,736 bytes across the tested horizons/episode
+counts; selected inventory/actions each use 562,176 bytes. Complete CPU output
+and retained KPI results can still grow. Default fields, values, metadata and
+schema 2 remain compatible; selective schema 3 artifacts are validated before
+writes. Performance results are specific to the measured workload/runtime.
+
+The private simulator recorder helper is the recorded owning-contract write
+exception. No randomness changes are included. Separately developed randomness
+and simulator-repair branches require combined validation during later
+integration, even if Git reports no text conflicts.
+
+Durable commands, snapshots, reviews, repairs, and checkpoint hashes are in
+`plans/gpu-simulator-improvements.run.json`; raw logs/profiles/prototypes are in
+`/tmp/implement-plan-42d85b209aa4486c9ebb6dbe27bbda44-3hy9sc9m`.
