@@ -114,9 +114,17 @@ from 5 to 11; it is a modeling and storage consequence, not a performance
 claim. TS1 remains authored as `[1, 95]`.
 
 Fixed actual-lead-time models may leave `clamp_max` null. In that case pipeline
-depth is the larger of the effective lower clamp and the configured projection
-of the maximum resolved mean. Fixed lead times are projected and clipped to
-that derived support.
+depth is the larger of the effective lower clamp and the maximum projected
+float32 mean over actual graph edges, after applying per-edge overrides.
+Superseded defaults and known lane groups unused by the graph do not enlarge
+support. Fixed lead times use that same float32 floor/round/ceil projection,
+then clip to support; round uses ties to even. An authored mean of `1.49999999`
+therefore becomes float32 `1.5` and yields delay and implicit depth 2.
+Defaults of 1,000 overridden to 1 on every edge produce depth 1, reducing both
+pipeline state and pipeline scratch storage by 1,000 times. Explicit
+`clamp_max` remains authoritative. These corrections can change implicit fixed
+state shapes, delays and resolved execution digests; digest algorithms,
+packaged stochastic scenarios and persisted artifacts are unchanged.
 
 ## Caller-owned models
 

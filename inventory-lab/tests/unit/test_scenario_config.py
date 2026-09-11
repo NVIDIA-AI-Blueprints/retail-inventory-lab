@@ -543,3 +543,32 @@ def test_configured_numeric_costs_are_assembled_from_bundle(tmp_path):
     assert costs.fixed_order[edge].item() == pytest.approx(61.0)
     assert costs.variable_order[edge, sku].item() == pytest.approx(4.5)
     assert costs.shipping[edge, sku].item() == pytest.approx(3.35)
+
+
+@pytest.mark.parametrize("mean,override,expected_depth", [(1000.0, 1.0, 1), (1.49999999, None, 2)])
+def test_custom_fixed_support_propagates_to_state_and_scratch(tmp_path, mean, override, expected_depth):
+    from inventory_lab.sim.buffers import StepBuffers
+    from inventory_lab.sim.state import SimState
+
+    bundle = tmp_path / "scenario"
+    shutil.copytree(SCENARIO_ROOT / "baseline", bundle)
+    raw = yaml.safe_load((bundle / "lead_time.yaml").read_text())
+    raw.update(mode="fixed", family="deterministic", clamp_max=None, integer_projection="round")
+    raw["edge_groups"] = {name: {"mean": mean} for name in raw["edge_groups"]}
+    raw["edge_overrides"] = {} if override is None else {
+        f"E-{index}": {"mean": override} for index in range(1, 8)
+    }
+    (bundle / "lead_time.yaml").write_text(yaml.safe_dump(raw))
+    components = load_scenario_components(ScenarioReference(path="scenario"), workspace_root=tmp_path)
+    graph, module = components.graph, components.lead_time_module
+    state = SimState.zeros(2, graph, module.L_max, "cpu", components.initial_inventory_template)
+    scratch = StepBuffers.create(2, graph, module.L_max, "cpu")
+    assert module.L_max == expected_depth
+    assert (module.sample(2) == expected_depth).all()
+    for pipeline in (state.pipeline, scratch.new_pipeline):
+        assert pipeline.shape == (2, 7, 10, expected_depth)
+        assert pipeline.untyped_storage().nbytes() == 2 * 7 * 10 * expected_depth * 4
+    if override is not None:
+        # Compare storage arithmetic only; never allocate the old oversized state.
+        previous_bytes = 2 * 7 * 10 * 1000 * 4
+        assert previous_bytes == state.pipeline.untyped_storage().nbytes() * 1000

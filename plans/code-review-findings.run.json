@@ -341,11 +341,72 @@
     {
       "checkpoint_commit": null,
       "heading": "Phase 1 - Derive fixed support from resolved execution means",
-      "implementation": null,
-      "phase_base": null,
-      "review_cycles": [],
-      "status": "pending",
-      "validation": [],
+      "implementation": {
+        "completion": "COMPLETE",
+        "report": "# Phase 1 implementation report\n\nCOMPLETE \u2014 Phase 1 - Derive fixed support from resolved execution means.\n\nRun: 72757665c45e4d5ca817bebb16aa8c6b\nWorktree: /home/nvidia/wjcoupe/retail-inventory-lab-review-findings-20260911\nBranch: codex/implement-review-findings-20260911\nPhase base: fab2b2b6adf6fb6f46de1f1c0aac54f307cfd390\n\n## Change\n\nThe single private `_compute_lmax(config, resolved_means)` path derives implicit fixed support from resolved float32 edge means using `_project`, after overrides and narrowing. Explicit upper clamps return unchanged, and stochastic sampling code is untouched. One constructor-time scalar read is added; sampling and transition hot paths are unchanged.\n\nChanged files:\n- inventory-lab/src/sim/lead_time.py\n- inventory-lab/tests/unit/test_lead_time.py\n- inventory-lab/tests/unit/test_scenario_config.py\n- inventory-lab/tests/unit/test_transition.py\n- docs/config_schema.md\n- docs/math_appendix.md\n\n## Independent reproductions before product edits\n\nCommand (private environment bindings prescribed by plan):\n`CUDA_VISIBLE_DEVICES='' uv run --offline --no-sync --directory inventory-lab python -m pytest -p no:cacheprovider tests/unit/test_lead_time.py -k implicit_fixed_support_reproductions -m 'not gpu' -q`\n\nExpected pytest exit 1: 2 failed, 89 deselected. All-overridden assertion observed 1000 instead of 1. Float32 round-boundary assertion observed 1 instead of 2. Log: phase1-reproductions.log. Product source was still phase base when these failures were recorded. The shell wrapper printed the captured log after pytest, so its overall status was 0; pytest failure is explicit in the log.\n\n## Acceptance\n\nAll six Phase 1 acceptance checks satisfied:\n- All actual edge means override 1000 to 1: depth and delays equal 1 on CPU/CUDA; public custom-loader CPU test allocates state/scratch (2,7,10,1), each 560 bytes, versus calculated old 560000 bytes. No oversized allocation.\n- 1.49999999 produces depth/delay 2 on CPU/CUDA, and public-loader state/scratch shape reflects it.\n- Independent fixed expectations cover floor/ceil adjacent integer boundaries, ties-to-even round boundaries and neighboring narrowed values, unused TRANSFER group in TS1, partial mean/std overrides, and existing minimum-only support coverage.\n- Explicit clamp authority and no fixed generator consumption verified. Existing stochastic scopes, seeded draw snapshots, generator-state schedules, packaged execution/source digests and scenario identity expectations pass unchanged.\n- Buffered and unbuffered deterministic transitions place 8 units in the independently expected bucket, deliver exactly after 1 or 2 periods, preserve retained pipeline identity and conserve total 20 units on CPU/CUDA. Existing pipeline alias/reset/conservation tests pass.\n- Exact validation passes with zero skips, including warmed real CUDA rollout profiler gates.\n\n## Validation\n\nGPU compute-process query immediately before validation returned no competing compute processes. Mandatory NVIDIA GB300 GPU UUID GPU-ebb3bc08-a901-fe9e-affc-26f932657f5d was used through the plan's host-wide UUID lock outside the sandbox. Commands were run from the assigned worktree in the private Python 3.12 environment with all plan bindings via run_validation.py.\n\nCPU: 244 passed, 114 deselected. GPU: 119 passed, 135 deselected. Ruff passed; mypy passed (60 source files plus 1 worker file); diff whitespace check passed. No skipped tests.\n\n### Exact command\n\n```bash\nCUDA_VISIBLE_DEVICES=\"\" uv run --offline --no-sync --directory inventory-lab python -m pytest -p no:cacheprovider tests/unit/test_lead_time.py tests/unit/test_scenario_config.py tests/unit/test_selected_scenario_parity.py tests/unit/test_transition.py tests/unit/test_rollout_randomness.py tests/regression/test_gpu_improvement_contracts.py -m \"not gpu and not slow and not multi_gpu and not live\" -q\n```\n\nExit: 0\n\nLog: /tmp/implement-plan-72757665c45e4d5ca817bebb16aa8c6b-nuig3emi/phase1-agent-0.log\n\n### Exact command\n\n```bash\nflock /tmp/inventory-lab-gpu-GPU-ebb3bc08-a901-fe9e-affc-26f932657f5d.lock env CUDA_VISIBLE_DEVICES=GPU-ebb3bc08-a901-fe9e-affc-26f932657f5d uv run --offline --no-sync --directory inventory-lab python -m pytest -p no:cacheprovider tests/unit/test_lead_time.py tests/unit/test_transition.py tests/unit/test_selected_scenario_parity.py tests/regression/test_gpu_improvement_contracts.py tests/performance/test_rollout.py -m \"gpu and not slow and not multi_gpu and not live\" -q\n```\n\nExit: 0\n\nLog: /tmp/implement-plan-72757665c45e4d5ca817bebb16aa8c6b-nuig3emi/phase1-agent-1.log\n\n### Exact command\n\n```bash\nCUDA_VISIBLE_DEVICES=\"\" uv run --offline --no-sync --directory inventory-lab python -m ruff check src tests examples scripts\n```\n\nExit: 0\n\nLog: /tmp/implement-plan-72757665c45e4d5ca817bebb16aa8c6b-nuig3emi/phase1-agent-2.log\n\n### Exact command\n\n```bash\nCUDA_VISIBLE_DEVICES=\"\" uv run --offline --no-sync --directory inventory-lab python scripts/run_mypy.py\n```\n\nExit: 0\n\nLog: /tmp/implement-plan-72757665c45e4d5ca817bebb16aa8c6b-nuig3emi/phase1-agent-3.log\n\n### Exact command\n\n```bash\ngit diff --check\n```\n\nExit: 0\n\nLog: /tmp/implement-plan-72757665c45e4d5ca817bebb16aa8c6b-nuig3emi/phase1-agent-4.log\n\n## Exceptions and limitations\n\nNo owning-contract exceptions or extra write surfaces. No Git mutations, coordinator bookkeeping changes, or Phase 2 changes. No stochastic/digest/schema algorithm changes. Corrected implicit fixed shapes and edge-case delays intentionally change affected execution identities, documented in both contracts. Construction may synchronize to obtain scalar depth; no per-step synchronization was introduced. No throughput claim is made from storage arithmetic.\n\nImplementation is frozen after exact validation. Parent must run its own validation and independent review gate before committing.\n"
+      },
+      "phase_base": "fab2b2b6adf6fb6f46de1f1c0aac54f307cfd390",
+      "review_cycles": [
+        {
+          "base": "fab2b2b6adf6fb6f46de1f1c0aac54f307cfd390",
+          "branch": "codex/implement-review-findings-20260911",
+          "cycle_id": "phase1-review1",
+          "findings": [],
+          "report": "Review mode: phase\nScope: Phase 1 - Derive fixed support from resolved execution means\nStarting/ending HEAD fab2b2b6adf6fb6f46de1f1c0aac54f307cfd390 and assigned fingerprint unchanged; ancestry verified.\nAcceptance:\n- All-overridden defaults PASS: independent CPU/CUDA depth/delays1 for default1000; publicloader state/scratch560bytes each and old1000-fold arithmetic.\n- Float32 round boundary PASS: authored1.49999999 retained, module narrows and yields depth/delay2; loaderallocation/actualtransitions covered.\n- Projection/resolution PASS: expected-value floor/ceil boundaries, ties-to-even/adjacentvalues, partialmean/std overrides, unusedTRANSFER defaults, lowerclamp6. Resolvedfloat32means projected afteroverrides with fixedsamplingprimitive.\n- Explicit/stochastic PASS: explicitclamp returns directly; stochasticcode/scopes/namedstreams/digests unchanged; seededoutput,generatorstate,packagedtensor,identity/digest regressions pass.\n- Arrival/conservation PASS: buffered/unbufferedCPU/CUDA eightunits correctbucket,arrivalafter1/2periods,retainedpipelineidentity,total20; dirtyscratch and existingreset/alias/conservation.\n- Commands/hotpath PASS: fiveexactcommands current CPU244/114deselected0skips GPU119/135deselected0skips inclwarmedprofilers; onlynewscalarreadonce atconstruction.\n- Scope/bookkeeping PASS: sixexpectedproduct/test/docsfiles; plan/ledgerPhase1inprogress correctbase; nostaged/untrackedadds orprematurecompletion.\nValidation:\nphase1-validation.json CURRENT: allfiveexactcommands matchcontract/worktree/HEAD/fingerprint exit0. CPU244 GPU119 asabove, Ruff allpassed,mypy60+1,gitdiffcheck passed.\nImplementationreport/preproductreproductions CURRENT: two expectedfailures depth1000vs1 and1vs2.\nFinalidentity CURRENT unchangedhead/fingerprint.\nPre-existing observations: None relevant.\nUnverified risks: None material; finalintegration/subsequentphasepending.",
+          "run_id": "72757665c45e4d5ca817bebb16aa8c6b",
+          "target_fingerprint": "a5913db6b390d7736079e31a1618cc71939d8d0fbb2096ab2a977ac0a0449101",
+          "verdict": "CLEAR",
+          "worktree": "/home/nvidia/wjcoupe/retail-inventory-lab-review-findings-20260911"
+        }
+      ],
+      "status": "complete",
+      "validation": [
+        {
+          "command": "CUDA_VISIBLE_DEVICES=\"\" uv run --offline --no-sync --directory inventory-lab python -m pytest -p no:cacheprovider tests/unit/test_lead_time.py tests/unit/test_scenario_config.py tests/unit/test_selected_scenario_parity.py tests/unit/test_transition.py tests/unit/test_rollout_randomness.py tests/regression/test_gpu_improvement_contracts.py -m \"not gpu and not slow and not multi_gpu and not live\" -q",
+          "exit_code": 0,
+          "log": "/tmp/implement-plan-72757665c45e4d5ca817bebb16aa8c6b-nuig3emi/phase1-validation-0.log",
+          "result": "============================= test session starts ==============================\nplatform linux -- Python 3.12.3, pytest-9.0.3, pluggy-1.6.0\nrootdir: /home/nvidia/wjcoupe/retail-inventory-lab-review-findings-20260911/inventory-lab\nconfigfile: pyproject.toml\nplugins: hypothesis-6.152.4, anyio-4.13.0, cov-7.1.0, xdist-3.8.0\ncollected 358 items / 114 deselected / 244 selected\n\ntests/unit/test_lead_time.py ........................................... [ 17%]\n................                                                         [ 24%]\ntests/unit/test_scenario_config.py ..................................... [ 39%]\n...............................................................          [ 65%]\ntests/unit/test_selected_scenario_parity.py ..                           [ 65%]\ntests/unit/test_transition.py .......................................... [ 83%]\n...                                                                      [ 84%]\ntests/unit/test_rollout_randomness.py ..........                         [ 88%]\ntests/regression/test_gpu_improvement_contracts.py ..................... [ 97%]\n.......                                                                  [100%]\n\n===================== 244 passed, 114 deselected in 8.17s ======================",
+          "tested_head": "fab2b2b6adf6fb6f46de1f1c0aac54f307cfd390",
+          "tested_snapshot": "a5913db6b390d7736079e31a1618cc71939d8d0fbb2096ab2a977ac0a0449101",
+          "working_directory": "/home/nvidia/wjcoupe/retail-inventory-lab-review-findings-20260911"
+        },
+        {
+          "command": "flock /tmp/inventory-lab-gpu-GPU-ebb3bc08-a901-fe9e-affc-26f932657f5d.lock env CUDA_VISIBLE_DEVICES=GPU-ebb3bc08-a901-fe9e-affc-26f932657f5d uv run --offline --no-sync --directory inventory-lab python -m pytest -p no:cacheprovider tests/unit/test_lead_time.py tests/unit/test_transition.py tests/unit/test_selected_scenario_parity.py tests/regression/test_gpu_improvement_contracts.py tests/performance/test_rollout.py -m \"gpu and not slow and not multi_gpu and not live\" -q",
+          "exit_code": 0,
+          "log": "/tmp/implement-plan-72757665c45e4d5ca817bebb16aa8c6b-nuig3emi/phase1-validation-1.log",
+          "result": "============================= test session starts ==============================\nplatform linux -- Python 3.12.3, pytest-9.0.3, pluggy-1.6.0\nrootdir: /home/nvidia/wjcoupe/retail-inventory-lab-review-findings-20260911/inventory-lab\nconfigfile: pyproject.toml\nplugins: hypothesis-6.152.4, anyio-4.13.0, cov-7.1.0, xdist-3.8.0\ncollected 254 items / 135 deselected / 119 selected\n\ntests/unit/test_lead_time.py ........................................... [ 36%]\n...............                                                          [ 48%]\ntests/unit/test_transition.py .......................................... [ 84%]\n.....                                                                    [ 88%]\ntests/regression/test_gpu_improvement_contracts.py .........             [ 95%]\ntests/performance/test_rollout.py .....                                  [100%]\n\n===================== 119 passed, 135 deselected in 16.43s =====================",
+          "tested_head": "fab2b2b6adf6fb6f46de1f1c0aac54f307cfd390",
+          "tested_snapshot": "a5913db6b390d7736079e31a1618cc71939d8d0fbb2096ab2a977ac0a0449101",
+          "working_directory": "/home/nvidia/wjcoupe/retail-inventory-lab-review-findings-20260911"
+        },
+        {
+          "command": "CUDA_VISIBLE_DEVICES=\"\" uv run --offline --no-sync --directory inventory-lab python -m ruff check src tests examples scripts",
+          "exit_code": 0,
+          "log": "/tmp/implement-plan-72757665c45e4d5ca817bebb16aa8c6b-nuig3emi/phase1-validation-2.log",
+          "result": "All checks passed!",
+          "tested_head": "fab2b2b6adf6fb6f46de1f1c0aac54f307cfd390",
+          "tested_snapshot": "a5913db6b390d7736079e31a1618cc71939d8d0fbb2096ab2a977ac0a0449101",
+          "working_directory": "/home/nvidia/wjcoupe/retail-inventory-lab-review-findings-20260911"
+        },
+        {
+          "command": "CUDA_VISIBLE_DEVICES=\"\" uv run --offline --no-sync --directory inventory-lab python scripts/run_mypy.py",
+          "exit_code": 0,
+          "log": "/tmp/implement-plan-72757665c45e4d5ca817bebb16aa8c6b-nuig3emi/phase1-validation-3.log",
+          "result": "Success: no issues found in 60 source files\nSuccess: no issues found in 1 source file",
+          "tested_head": "fab2b2b6adf6fb6f46de1f1c0aac54f307cfd390",
+          "tested_snapshot": "a5913db6b390d7736079e31a1618cc71939d8d0fbb2096ab2a977ac0a0449101",
+          "working_directory": "/home/nvidia/wjcoupe/retail-inventory-lab-review-findings-20260911"
+        },
+        {
+          "command": "git diff --check",
+          "exit_code": 0,
+          "log": "/tmp/implement-plan-72757665c45e4d5ca817bebb16aa8c6b-nuig3emi/phase1-validation-4.log",
+          "result": "Passed without output",
+          "tested_head": "fab2b2b6adf6fb6f46de1f1c0aac54f307cfd390",
+          "tested_snapshot": "a5913db6b390d7736079e31a1618cc71939d8d0fbb2096ab2a977ac0a0449101",
+          "working_directory": "/home/nvidia/wjcoupe/retail-inventory-lab-review-findings-20260911"
+        }
+      ],
       "write_surface_exceptions": []
     },
     {

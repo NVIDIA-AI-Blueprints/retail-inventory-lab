@@ -183,6 +183,15 @@ from lane-type defaults with optional per-edge overrides. Each edge's resolved m
 replicated across its eligible SKUs; SKU-specific lead-time overrides are unsupported. As
 with demand, the normal family is replaceable.
 
+For fixed lead times without an explicit upper clamp, resolve defaults and
+overrides for actual edges, narrow means to float32, then define
+$L_{\max}=\max(L_{\min},\max_{e\in\mathcal E}\Pi(\mu^{L,32}_e))$.
+The same projection determines the fixed delay, including ties-to-even rounding.
+Unused groups and overridden defaults do not contribute. Thus `1.49999999`
+narrows to `1.5` and rounds to delay/depth 2. Explicit upper support and
+stochastic sampling are unchanged. Corrected implicit depths also determine
+the pipeline and its transition scratch shape.
+
 ---
 
 ## A.5 Transition Function

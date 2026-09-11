@@ -1171,3 +1171,40 @@ def test_pipeline_reference_aliases_and_resets(depth, buffered, device, monkeypa
         retained[0].add_(1)
         torch.testing.assert_close(observations[0], snapshot, rtol=0, atol=0)
         retained[0].copy_(saved_pipeline)
+
+
+@pytest.mark.parametrize("mean,override,delay", [(1000.0, 1.0, 1), (1.49999999, None, 2)])
+@pytest.mark.parametrize("buffered", [False, True])
+def test_corrected_implicit_fixed_arrival_timing(graph, zero_demand_sampler, mean, override, delay, buffered):
+    from inventory_lab.sim.buffers import StepBuffers
+
+    config = ActualLeadTimeConfig.model_validate(dict(
+        mode="fixed", family="deterministic", bucket_semantics="discrete_arrival_buckets",
+        integer_projection="round",
+        edge_groups={name: {"mean": mean} for name in ("INBOUND", "DELIVERY", "TRANSFER")},
+        edge_overrides={} if override is None else {edge: {"mean": override} for edge in graph.edge_id_to_idx},
+    ))
+    module = LeadTimeModule(config, graph, _dev(graph))
+    assert module.L_max == delay
+    state = _fresh_state(graph, module, B=2)
+    edge = graph.edge_id_to_idx["E-3"]
+    source, destination = int(graph.edge_src[edge]), int(graph.edge_dst[edge])
+    state.inventory[:, source, 0] = 20.0
+    actions = _zero_actions(2, graph)
+    actions[:, _find_action_idx(graph, "E-3", 0)] = 8.0
+    buffers = StepBuffers.create(2, graph, module.L_max, _dev(graph)) if buffered else None
+    if buffers is not None:
+        buffers.new_pipeline.fill_(float("nan"))
+    retained = state.pipeline
+    for period in range(delay + 1):
+        step(state, actions if period == 0 else _zero_actions(2, graph), graph,
+             zero_demand_sampler, module, episode_length=delay + 1,
+             demand_override=torch.zeros_like(state.demand), buffers=buffers)
+        expected_pipeline = torch.zeros_like(state.pipeline)
+        if period < delay:
+            expected_pipeline[:, edge, 0, delay - period - 1] = 8.0
+        torch.testing.assert_close(state.pipeline, expected_pipeline)
+        assert state.pipeline is retained
+        assert (state.inventory[:, source, 0] == 12.0).all()
+        assert (state.inventory[:, destination, 0] == (8.0 if period == delay else 0.0)).all()
+        assert (state.inventory.sum((1, 2)) + state.pipeline.sum((1, 2, 3)) == 20.0).all()

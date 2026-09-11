@@ -10,9 +10,9 @@ document does not mark any implementation or validation complete.
 
 ## Execution State
 
-**Current Phase:** Phase 1 - Derive fixed support from resolved execution means
+**Current Phase:** Phase 2 - Reject unsafe decoded action quantities
 **Status:** pending
-**Next Phase:** Phase 2 - Reject unsafe decoded action quantities
+**Next Phase:** none
 **Final Review:** pending
 **Approval Gate:** Explicit invocation of $implement-plan with plans/code-review-findings.md
 **Integration Target:** min-sim-changes
@@ -432,7 +432,7 @@ git diff --check
 **Goal:** Resolve ILCR-002 by making implicit fixed pipeline depth agree with
 actual resolved float32 lead-time projection.
 
-**Status:** pending
+**Status:** complete
 
 **Depends on:** Phase 0 - Resolve concrete execution devices
 
@@ -515,12 +515,12 @@ git diff --check
 
 **Acceptance checks:**
 
-- [ ] Group means 1,000 with all actual edges overridden to 1 produce implicit depth 1 and actual delays 1, with matching small state/scratch allocations.
-- [ ] Authored mean `1.49999999` narrows to float32 1.5 and gives delay/depth 2 with round projection and no upper clamp.
-- [ ] Independent floor, round and ceil boundary cases, partial overrides, unused groups and effective lower clamp all produce the specified depth and delays.
-- [ ] Explicit support, stochastic scopes/draws and packaged baseline/TS1 execution tensors remain unchanged.
-- [ ] Deterministic CPU/CUDA transitions insert shipments in the expected bucket and deliver them at the corrected period; pipeline alias/reset/conservation regressions pass.
-- [ ] All exact phase commands pass and required CUDA cases execute without skips; support resolution adds no per-step scalar extraction.
+- [x] Group means 1,000 with all actual edges overridden to 1 produce implicit depth 1 and actual delays 1, with matching small state/scratch allocations.
+- [x] Authored mean `1.49999999` narrows to float32 1.5 and gives delay/depth 2 with round projection and no upper clamp.
+- [x] Independent floor, round and ceil boundary cases, partial overrides, unused groups and effective lower clamp all produce the specified depth and delays.
+- [x] Explicit support, stochastic scopes/draws and packaged baseline/TS1 execution tensors remain unchanged.
+- [x] Deterministic CPU/CUDA transitions insert shipments in the expected bucket and deliver them at the corrected period; pipeline alias/reset/conservation regressions pass.
+- [x] All exact phase commands pass and required CUDA cases execute without skips; support resolution adds no per-step scalar extraction.
 
 **Review focus:**
 
