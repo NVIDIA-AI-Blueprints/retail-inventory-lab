@@ -12,6 +12,7 @@ from contextlib import nullcontext
 from dataclasses import asdict, dataclass
 from pathlib import Path
 from typing import Any
+from unittest.mock import patch
 
 import torch
 
@@ -20,6 +21,7 @@ from inventory_lab.config.lead_time import ActualLeadTimeConfig
 from inventory_lab.config.policy import ObservationConstructionConfig
 from inventory_lab.envs.observations import build_obs
 from inventory_lab.policies.dynamic_ss import DynamicSSPolicy
+from inventory_lab.sim import transition
 from inventory_lab.sim.buffers import StepBuffers
 from inventory_lab.sim.kpi import compute_episode_kpis
 from inventory_lab.sim.lead_time import LeadTimeModule
@@ -129,13 +131,35 @@ class Runner:
         self.actions = torch.ones(workload.batch, self.c.graph.num_actions, device="cuda:0")
         self.generator = torch.Generator(device="cuda:0")
         self.observer = build_obs
+        self.matched_demand: torch.Tensor | None = None
+        self.matched_lead_times: torch.Tensor | None = None
+
+    def prepare_matched_inputs(self) -> None:
+        """Allocate paired overrides outside timing, only for pipeline comparisons."""
+        workload = self.w
+        self.matched_demand = torch.arange(
+            self.state.demand.numel(), device="cuda:0", dtype=torch.float32
+        ).reshape_as(self.state.demand).remainder(7)
+        self.matched_lead_times = torch.arange(
+            workload.batch * self.c.graph.num_edges * self.c.graph.num_skus,
+            device="cuda:0",
+        ).reshape(workload.batch, self.c.graph.num_edges, self.c.graph.num_skus).remainder(self.lt.L_max) + 1
+
+    def reset_state(self) -> None:
+        self.state.reset(self.mask)
+        # step exposes demand_override as state.demand; reset clears that alias.
+        # Recreate the fixture values after each reset, before any timed step.
+        if self.matched_demand is not None:
+            self.matched_demand.copy_(torch.arange(
+                self.matched_demand.numel(), device="cuda:0", dtype=torch.float32
+            ).reshape_as(self.matched_demand).remainder(7))
 
     def prepare(self) -> None:
-        self.state.reset(self.mask)
+        self.reset_state()
         self.generator.manual_seed(42)
         resolve_policy_inputs(self.state, self.c.graph, self.c.demand_sampler, self.lt, self.c.cost_module)
 
-    def cycle(self, complete: bool, profile: bool = False) -> Any:
+    def cycle(self, complete: bool, profile: bool = False, matched_inputs: bool = False) -> Any:
         def scope(name: str) -> Any:
             return torch.profiler.record_function("benchmark." + name) if profile else nullcontext()
 
@@ -143,7 +167,7 @@ class Runner:
         for cycle in range(self.w.episodes // self.w.batch):
             if cycle:
                 with scope("reset"):
-                    self.state.reset(self.mask)
+                    self.reset_state()
                     resolve_policy_inputs(self.state, self.c.graph, self.c.demand_sampler, self.lt, self.c.cost_module)
             for _ in range(self.w.horizon):
                 actions = self.actions
@@ -164,6 +188,8 @@ class Runner:
                         self.c.cost_module,
                         generator=self.generator,
                         buffers=self.buffers,
+                        demand_override=self.matched_demand if matched_inputs else None,
+                        lead_time_override=self.matched_lead_times if matched_inputs else None,
                     )
                 if complete:
                     with scope("observation"):
@@ -215,6 +241,105 @@ def benchmark(w: Workload, repeats: int, suite: str) -> dict[str, Any]:
             runner.prepare()
             samples.append(measure(fn))
         result["modes"][mode] = {"cold": cold, **summarize(samples, w.episodes * w.horizon)}
+    return result
+
+
+def reference_advance_pipeline(
+    pipeline: torch.Tensor, shipments: torch.Tensor, bucket_idx: torch.Tensor, scratch: torch.Tensor
+) -> None:
+    """Previous dense buffered algorithm, solely a benchmark comparison oracle."""
+    scratch.zero_()
+    scratch[..., :-1].copy_(pipeline[..., 1:])
+    scratch.scatter_add_(3, bucket_idx, shipments.unsqueeze(-1))
+    scratch.clamp_(min=0.0)
+    pipeline.copy_(scratch)
+
+
+def benchmark_pipeline(w: Workload, repeats: int) -> dict[str, Any]:
+    """Compare dense algorithms on identical overrides, including whole cycles."""
+    result = benchmark(w, repeats, "pipeline")
+    previous = torch.are_deterministic_algorithms_enabled()
+    warn_only = torch.is_deterministic_algorithms_warn_only_enabled()
+    try:
+        # Identical kernels in both variants; avoids atomic reduction variability
+        # at request/acceptance diagnostic thresholds. Ordinary modes above keep
+        # the caller's setting and are not directly comparable to these timings.
+        torch.use_deterministic_algorithms(True)
+        return _paired_pipeline(w, repeats, result)
+    finally:
+        torch.use_deterministic_algorithms(previous, warn_only=warn_only)
+
+
+def _paired_pipeline(w: Workload, repeats: int, result: dict[str, Any]) -> dict[str, Any]:
+    runner = Runner(w)
+    runner.prepare_matched_inputs()
+    result["paired_deterministic_algorithms"] = True
+    implementations = {"whole_zero_reference": reference_advance_pipeline, "tail_zero": transition._advance_pipeline}
+    paired: dict[str, Any] = {}
+    for mode in ("simulator_only", "complete", "rollout"):
+        fn = (runner.rollout if mode == "rollout"
+              else lambda complete=mode == "complete": runner.cycle(complete, matched_inputs=True))
+        samples: dict[str, list[dict[str, float | int]]] = {name: [] for name in implementations}
+        cold = {}
+        snapshots = {}
+        for name, implementation in implementations.items():
+            with patch.object(transition, "_advance_pipeline", implementation):
+                runner.prepare()
+                cold[name] = measure(fn)
+                # Synthetic modes expose state for exact matched-input parity.
+                if mode != "rollout":
+                    snapshots[name] = {
+                        key: value.cpu().clone() for key, value in vars(runner.state).items()
+                        if isinstance(value, torch.Tensor)
+                    }
+        if mode != "rollout":
+            for key in snapshots["tail_zero"]:
+                torch.testing.assert_close(
+                    snapshots["tail_zero"][key], snapshots["whole_zero_reference"][key],
+                    rtol=1e-5 if snapshots["tail_zero"][key].is_floating_point() else 0,
+                    atol=1e-4 if snapshots["tail_zero"][key].is_floating_point() else 0
+                )
+        del snapshots
+        for repeat in range(repeats):
+            # Alternate order to limit drift bias; each variant resets identically.
+            for name in list(implementations)[::1 if repeat % 2 == 0 else -1]:
+                with patch.object(transition, "_advance_pipeline", implementations[name]):
+                    runner.prepare()
+                    samples[name].append(measure(fn))
+        paired[mode] = {
+            name: {"cold": cold[name], **summarize(values, w.episodes * w.horizon)} for name, values in samples.items()
+        }
+    result["paired_algorithms"] = paired
+    result["paired_input_contract"] = (
+        "synthetic modes: explicit arange%7 demand and arange%depth+1 lead-time tensors; "
+        "rollout: identical production episode seeds and fixed lead-time configuration"
+    )
+    pipeline, scratch = runner.state.pipeline, runner.buffers.new_pipeline
+    operations = {
+        "whole_zero": lambda: scratch.zero_(),
+        "tail_zero": lambda: scratch[..., -1].zero_(),
+        "shift_prefix": lambda: scratch[..., :-1].copy_(pipeline[..., 1:]),
+        "copy_back": lambda: pipeline.copy_(scratch),
+        "reduce_depth": lambda: pipeline.sum(dim=-1),
+    }
+    stages = {}
+    iterations = 64
+    for name, operation in operations.items():
+        def repeated(operation: Any = operation) -> Any:
+            output = None
+            for _ in range(iterations):
+                output = operation()
+            return output
+        measure(repeated)
+        stages[name] = {
+            "operations_per_sample": iterations, **summarize([measure(repeated) for _ in range(repeats)], iterations)
+        }
+    result["pipeline_operations"] = stages
+    result["zero_requested_bytes_per_step"] = {
+        "whole_zero_reference": pipeline.numel() * pipeline.element_size(),
+        "tail_zero": pipeline[..., -1].numel() * pipeline.element_size(),
+        "note": "logical stores only; strided tail clearing does not imply equal DRAM traffic savings",
+    }
     return result
 
 
@@ -277,7 +402,8 @@ def main() -> None:
     }
     for w in workloads(args.suite):
         try:
-            row = benchmark(w, args.repeats, args.suite)
+            row = (benchmark_pipeline(w, args.repeats) if args.suite == "pipeline"
+                   else benchmark(w, args.repeats, args.suite))
         except torch.cuda.OutOfMemoryError as exc:
             row = {"workload": asdict(w), "status": "out_of_memory", "error": str(exc)}
             torch.cuda.empty_cache()

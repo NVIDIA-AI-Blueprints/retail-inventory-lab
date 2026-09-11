@@ -50,8 +50,9 @@ CPU-linked kernel totals must not be summed together. Profiling is deliberately
 excluded from throughput samples. No per-step cloning or synchronizing timers
 are inserted; `complete` includes intentional result-boundary CPU transfers.
 
-Pipeline baselines cover TS1 batches 32/128/512 and depths 1/8/32, including the
-complete cycle and public rollout. Trajectory baselines compare enabled/disabled
+Pipeline measurements cover TS1 batches 32/128/512 and depths 1/8/32, including the
+complete cycle and public rollout. Paired algorithm and operation measurements
+are described below. Trajectory baselines compare enabled/disabled
 recording at batch 32, horizons 8/64 and episode counts 32/128. They currently
 measure total allocator peaks, not isolated trajectory allocations; subsequent
 memory work extends these comparisons. GPU result retention, CPU result memory,
@@ -96,3 +97,69 @@ contracts need qualification before choosing a future execution API. There is
 no public compiler option in this plan. Prototype allocator peaks include
 retained parity snapshots and compiler caches, so they do not isolate compiler
 memory overhead. Maintained eager benchmark memory figures remain separate.
+
+## Pipeline storage and Phase 3 measurements
+
+The public `SimState.pipeline` remains a mutable dense tensor in logical
+remaining-lead-time order. Steps now retain that tensor in both buffered and
+unbuffered execution; resets and direct writes through retained views remain
+valid. Buffered transition scratch is reused: its prefix is completely
+overwritten by the shift, and only its last bucket is cleared. At depth `L`,
+this reduces redundant zeroing from `4*B*E*K*L` to `4*B*E*K` requested bytes per
+step (87.5% fewer zero stores at depth 8; 96.875% at depth 32). These are logical
+store counts, not measured DRAM traffic: strided stores and cache-line behavior
+can limit actual bandwidth savings. Shift, insertion, clamp, reduction and
+copy-back costs remain. There is no demonstrated end-to-end speedup from this
+small change.
+
+The pipeline suite retains ordinary production measurements and adds
+`paired_algorithms`, `pipeline_operations`, and `zero_requested_bytes_per_step`.
+Paired synthetic modes use explicit nonzero demand and mixed bucket assignments;
+fixtures are restored after every reset because `state.demand` aliases its
+input override. Paired public rollouts use identical production episode seeds
+and fixed lead-time configuration. Each variant uses the same helper call and
+copy-back contract. Five samples alternate algorithm order. Cold calls and
+steady samples are separate; 64-operation microbenchmarks measure whole/tail
+zeroing, prefix shift, copy-back and depth reduction, including dispatch overhead.
+They are diagnostics, not complete-workload throughput.
+
+Paired comparisons alone enable PyTorch deterministic algorithms and restore the
+caller's previous setting in `finally`. Their JSON records that choice.
+Ordinary `modes` keep the caller's original setting and cannot be directly
+compared to deterministic timings. On this runtime, four identical whole-zero
+reference runs at TS1 batch 128, horizon 64, depth 8 showed existing atomic
+reduction variability: inventory differed by at most 0.000244 units and a
+request/acceptance gap count by one in some rows. This diagnostic motivated
+matching algorithm settings for comparisons; this phase does not change
+production determinism or randomness. Float parity uses `rtol=1e-5`,
+`atol=1e-4`, with exact integral state comparison in the paired benchmark.
+
+A runtime-only ring prototype imported every public logical bucket before each
+step (to preserve arbitrary direct writes), cleared the arrival bucket, advanced
+a device cursor, inserted shipments into physical slots, and materialized logical
+order back into the same public tensor. On the same GB300/Python/PyTorch runtime
+as Phase 2, five warmed complete-cycle samples with batch 128, horizon 64,
+explicit matched inputs and deterministic algorithms gave:
+
+| Depth | Whole-zero median ms / spread | Tail-zero median ms / spread | Ring median ms / spread | Extra ring bytes |
+| --- | ---: | ---: | ---: | ---: |
+| 1 | 258.389 / 1.62% | 259.145 / 0.85% | 272.224 / 0.35% | 512,000 |
+| 8 | 262.099 / 0.88% | 262.036 / 1.03% | 274.440 / 0.81% | 4,096,000 |
+| 32 | 262.290 / 1.37% | 262.428 / 2.25% | 275.684 / 3.37% | 16,384,000 |
+
+All state tensors passed matched parity. Ring storage was rejected: preserving
+public write-through required additional full-tensor import/export work and
+allocation, with worse complete-cycle medians. A getter returning a gathered copy
+would lose direct-write behavior and is not a compatible alternative. Ring
+allocation stayed live across prototype variants, so those allocator totals do
+not isolate algorithm memory; the table separately counts the extra ring tensor.
+Raw prototype results include cold samples and allocator peaks. Prototypes are
+not shipped in the benchmark or simulator.
+
+Unbuffered steps now also copy back instead of replacing the public pipeline.
+A separate TS1 batch-128, depth-32, eight-step matched deterministic comparison
+against the prior unbuffered implementation measured 38.324 ms before versus
+38.425 ms after (2.68% / 2.52% spread). The added copy reads and writes a
+16,384,000-byte tensor per step; the timing difference is below variability.
+Use the buffered path for reused scratch. Default production-mode performance
+and CUDA residency remain separate validation gates.

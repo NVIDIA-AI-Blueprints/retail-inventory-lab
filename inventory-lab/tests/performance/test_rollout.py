@@ -1252,3 +1252,60 @@ def test_gpu_benchmark_resolves_modes_and_replays_cycles(gpu_device):
             torch.testing.assert_close(runner.state.inventory, inventory, rtol=0, atol=0)
             torch.testing.assert_close(runner.state.pipeline, pipeline, rtol=0, atol=0)
             torch.testing.assert_close(runner.state.cumulative_cost, costs, rtol=0, atol=0)
+
+
+@pytest.mark.gpu
+def test_gpu_benchmark_pipeline_overrides_survive_repeated_multicycle_resets(gpu_device, monkeypatch):
+    ns = _gpu_benchmark_namespace()
+    from inventory_lab.sim import transition
+
+    runner = ns["Runner"](ns["Workload"]("baseline", 2, 4, 5, depth=3))
+    assert runner.matched_demand is None
+    assert runner.matched_lead_times is None
+    runner.prepare_matched_inputs()
+    expected_demand = runner.matched_demand.clone()
+    expected_lead_times = runner.matched_lead_times.clone()
+    snapshots = []
+    for implementation in (
+        transition._advance_pipeline, ns["reference_advance_pipeline"], transition._advance_pipeline
+    ):
+        runner.prepare()
+        torch.testing.assert_close(runner.matched_demand, expected_demand, rtol=0, atol=0)
+        with monkeypatch.context() as patcher:
+            patcher.setattr(transition, "_advance_pipeline", implementation)
+            runner.cycle(True, matched_inputs=True)
+        # Within-cycle reset must also restore the nonzero demand fixture.
+        torch.testing.assert_close(runner.state.demand, expected_demand, rtol=0, atol=0)
+        torch.testing.assert_close(runner.state.cumulative_demand, 5 * expected_demand, rtol=0, atol=0)
+        torch.testing.assert_close(runner.matched_lead_times, expected_lead_times, rtol=0, atol=0)
+        snapshots.append({key: value.clone() for key, value in vars(runner.state).items()
+                          if isinstance(value, torch.Tensor)})
+    torch.testing.assert_close(snapshots[0], snapshots[1], rtol=1e-5, atol=1e-4)
+    torch.testing.assert_close(snapshots[0], snapshots[2], rtol=1e-5, atol=1e-4)
+
+
+@pytest.mark.parametrize("initial", [False, True])
+def test_gpu_benchmark_pipeline_restores_determinism_on_failure(initial, monkeypatch):
+    ns = _gpu_benchmark_namespace()
+    scope = ns["benchmark_pipeline"].__globals__
+    original = torch.are_deterministic_algorithms_enabled()
+    original_warn = torch.is_deterministic_algorithms_warn_only_enabled()
+
+    def ordinary(*args):
+        assert torch.are_deterministic_algorithms_enabled() is initial
+        return {}
+
+    def paired(*args):
+        assert torch.are_deterministic_algorithms_enabled()
+        raise RuntimeError("paired measurement failed")
+
+    monkeypatch.setitem(scope, "benchmark", ordinary)
+    monkeypatch.setitem(scope, "_paired_pipeline", paired)
+    try:
+        torch.use_deterministic_algorithms(initial, warn_only=True)
+        with pytest.raises(RuntimeError, match="paired measurement failed"):
+            ns["benchmark_pipeline"](ns["Workload"]("baseline", 2, 2, 2, depth=3), 5)
+        assert torch.are_deterministic_algorithms_enabled() is initial
+        assert torch.is_deterministic_algorithms_warn_only_enabled()
+    finally:
+        torch.use_deterministic_algorithms(original, warn_only=original_warn)

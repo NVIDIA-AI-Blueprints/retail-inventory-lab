@@ -1046,3 +1046,99 @@ def test_on_hand_metric_excludes_supplier_stock(graph, lead_time_module, zero_de
              lead_time_module, episode_length=2)
     torch.testing.assert_close(state.cumulative_on_hand_units,
                                torch.full((2,), 20.0, device=_dev(graph)))
+
+
+@pytest.mark.parametrize("depth", [1, 3, 8])
+@pytest.mark.parametrize("buffered", [False, True])
+@pytest.mark.parametrize("device", ["cpu", pytest.param("cuda:0", marks=pytest.mark.gpu)])
+def test_pipeline_reference_aliases_and_resets(depth, buffered, device, monkeypatch):
+    """Logical buckets survive arbitrary writes, dirty scratch, arrivals and resets."""
+    if device.startswith("cuda") and not torch.cuda.is_available():
+        pytest.skip("CUDA required")
+    from inventory_lab.config.policy import ObservationConstructionConfig
+    from inventory_lab.envs.observations import build_obs
+    from inventory_lab.sim.buffers import StepBuffers
+    from inventory_lab.sim.kpi import compute_episode_kpis
+    from inventory_lab.sim.policy_inputs import resolve_policy_inputs
+
+    components = load_scenario_components("baseline", device=device)
+    graph = components.graph
+    states = [SimState.zeros(2, graph, depth, device, components.initial_inventory_template) for _ in range(2)]
+    buffers = [StepBuffers.create(2, graph, depth, device) if buffered else None for _ in states]
+    retained = [state.pipeline for state in states]
+    views = [tensor[..., 0] for tensor in retained]
+    initial = torch.arange(retained[0].numel(), dtype=torch.float32).reshape(retained[0].shape).remainder(5)
+    for tensor in retained:
+        tensor.copy_(initial)
+    obs_config = ObservationConstructionConfig(time_scale_steps=4 * depth + 5)
+    generator = torch.Generator().manual_seed(197)
+
+    def reference(pipeline, shipments, bucket_idx, scratch):
+        # Independent shift/insert oracle: no scratch, scatter or production helper.
+        old = pipeline.clone()
+        for slot in range(depth):
+            shifted = old[..., slot + 1] if slot + 1 < depth else torch.zeros_like(shipments)
+            pipeline[..., slot] = shifted + torch.where(bucket_idx[..., 0] == slot, shipments, 0.0)
+
+    for period in range(4 * depth + 5):
+        if period in (depth + 1, 3 * depth + 2):
+            mask = torch.tensor([True, period == 3 * depth + 2], device=device)
+            for state, tensor in zip(states, retained, strict=True):
+                untouched = {key: value[1].clone() for key, value in vars(state).items()
+                             if isinstance(value, torch.Tensor) and value.ndim and value.shape[0] == 2}
+                state.reset(mask)
+                assert state.pipeline is tensor
+                if period == depth + 1:
+                    for key, expected in untouched.items():
+                        torch.testing.assert_close(getattr(state, key)[1], expected, rtol=0, atol=0)
+        if period == 2 * depth + 1:
+            for state in states:
+                state.reset_metrics()
+        if period % 3 == 0:
+            # A caller holding a view can schedule additional next-period arrivals.
+            for view in views:
+                view.add_(2.0)
+        actions = torch.randint(1, 35, (2, graph.num_actions), generator=generator).float().to(device)
+        demand = torch.randint(0, 12, states[0].demand.shape, generator=generator).float().to(device)
+        lead_times = torch.randint(1, depth + 1, (2, graph.num_edges, graph.num_skus), generator=generator).to(device)
+        # Cover maximum lead time and a shared fixed assignment as well as varying rows.
+        if period % 4 == 0:
+            lead_times.fill_(depth)
+        if period % 5 == 0:
+            lead_times = lead_times[0]
+        old_pipeline = states[0].pipeline.clone()
+        old_inventory = states[0].inventory.clone()
+        arrival = torch.zeros_like(old_inventory)
+        for edge, dst in enumerate(graph.edge_dst.cpu().tolist()):
+            arrival[:, dst, :] += old_pipeline[:, edge, :, 0]
+        outputs = []
+        observations = []
+        for index, state in enumerate(states):
+            resolve_policy_inputs(
+                state, graph, components.demand_sampler, components.lead_time_module, components.cost_module
+            )
+            if buffers[index] is not None:
+                buffers[index].new_pipeline.fill_(float("nan"))
+            with monkeypatch.context() as patcher:
+                if index:
+                    patcher.setattr(transition_module, "_advance_pipeline", reference)
+                outputs.append(step(state, actions, graph, components.demand_sampler, components.lead_time_module,
+                                    4 * depth + 5, components.cost_module, demand_override=demand,
+                                    lead_time_override=lead_times, buffers=buffers[index], compute_detailed_costs=True))
+            assert state.pipeline is retained[index]
+            observations.append(build_obs(state, graph, obs_config))
+        torch.testing.assert_close(states[0].inventory_after_arrivals, old_inventory + arrival)
+        torch.testing.assert_close(states[0].pipeline.sum((1, 2, 3)),
+                                   old_pipeline[..., 1:].sum((1, 2, 3)) + states[0].realized_shipments.sum((1, 2)))
+        for key, actual in vars(states[0]).items():
+            if isinstance(actual, torch.Tensor):
+                torch.testing.assert_close(actual, getattr(states[1], key), atol=1e-4, rtol=1e-5)
+        torch.testing.assert_close(outputs[0], outputs[1])
+        torch.testing.assert_close(observations[0], observations[1])
+        torch.testing.assert_close(compute_episode_kpis(states[0], graph), compute_episode_kpis(states[1], graph))
+        # Independently retained observations must not alias the mutable pipeline.
+        snapshot = observations[0].clone()
+        saved_pipeline = retained[0].clone()
+        retained[0].add_(1)
+        torch.testing.assert_close(observations[0], snapshot, rtol=0, atol=0)
+        retained[0].copy_(saved_pipeline)

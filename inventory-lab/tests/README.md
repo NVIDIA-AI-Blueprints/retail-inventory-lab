@@ -385,3 +385,11 @@ The maintained GPU benchmark CLI and its measurement boundaries are documented
 in [GPU simulator performance](../../docs/gpu_simulator_performance.md).
 `test_gpu_benchmark_*` in `performance/test_rollout.py` protects fixed-work scaling,
 summary statistics, explicit lead-time modes, multi-cycle reset and seeded replay.
+
+`test_pipeline_reference_aliases_and_resets` compares the transition to an
+independent bucket-shift oracle on CPU/CUDA at depths 1/3/8. It covers dirty
+scratch, fixed and mixed explicit lead-time assignments, overlapping arrivals,
+multiple wraps, full/partial/metric resets, costs, observations, KPIs, and public
+pipeline writes/views in both buffered and unbuffered modes. Benchmark tests
+also protect nonzero override restoration across repeated and multi-cycle resets
+and restoration of the caller's deterministic-algorithm setting after failure.
