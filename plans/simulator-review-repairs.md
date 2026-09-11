@@ -105,6 +105,23 @@ constraint rules lacked independent expected-output assertions.
 
 ## Global Constraints
 
+### Run isolation
+
+This run uses branch `codex/implement-simulator-review-repairs-20260911` in
+`/home/nvidia/wjcoupe/retail-inventory-lab-simulator-repairs-20260911`, based on
+`f92577bf22c1d84925cb00e41cc165bfde690252`. Its integration target is
+`codex/simulator-review-repair-plan`; integration requires separate authorization.
+Run ID: `2bacfb9d6611409584731ae0cf12e295`.
+Set `PLAN_RUN_DIR=/tmp/implement-plan-2bacfb9d6611409584731ae0cf12e295-yije77vs`
+and `UV_PROJECT_ENVIRONMENT=$PLAN_RUN_DIR/venv` for every validation command.
+All former fixed `/tmp` coverage and disposable-environment paths now resolve
+under this runtime directory; test selections and acceptance criteria are unchanged.
+Never use or synchronize another worktree's environment. GPU workloads must
+hold a per-user host lock keyed by GPU UUID for their entire command lifetime,
+including children. Observe other GPU processes before timing; occupied or
+uncoordinated GPU resources require waiting, not a passing performance claim.
+
+
 All commands below run from the repository root; `--directory inventory-lab`
 changes the Python command's working directory to the package. Use a supported
 Python 3.11–3.13 runtime. Resolve dependencies through `uv`; record resolved
@@ -173,10 +190,10 @@ profiling and TS1 scaling; a successful exit containing only skips is a failure.
 
 ```bash
 uv run --directory inventory-lab --extra dev --extra torchrl python -c "import torch; assert torch.cuda.is_available(), 'CUDA required by this plan'; print(torch.__version__, torch.version.cuda, torch.cuda.get_device_name(0))"
-COVERAGE_FILE=/tmp/simulator-release.coverage uv run --directory inventory-lab --extra dev --extra torchrl python -m pytest -p no:cacheprovider --ignore=tests/regression/test_agent_treatment_worker.py -m "not gpu and not slow and not performance and not multi_gpu and not live" --durations=15 --cov=src/sim --cov=src/config --cov=src/graph --cov=src/envs --cov-branch --cov-report=json:/tmp/simulator-release-coverage.json
+COVERAGE_FILE=$PLAN_RUN_DIR/simulator-release.coverage uv run --directory inventory-lab --extra dev --extra torchrl python -m pytest -p no:cacheprovider --ignore=tests/regression/test_agent_treatment_worker.py -m "not gpu and not slow and not performance and not multi_gpu and not live" --durations=15 --cov=src/sim --cov=src/config --cov=src/graph --cov=src/envs --cov-branch --cov-report=json:$PLAN_RUN_DIR/simulator-release-coverage.json
 uv run --directory inventory-lab --extra dev --extra torchrl python -m pytest -p no:cacheprovider --ignore=tests/regression/test_agent_treatment_worker.py -m "gpu and not slow and not multi_gpu and not live"
-uv run --directory inventory-lab --extra dev --extra torchrl python scripts/check_release_dependencies.py --mode minimal --output-dir /tmp/simulator-release-minimal
-uv run --directory inventory-lab --extra dev --extra torchrl python scripts/check_release_dependencies.py --mode torchrl-bounds --output-dir /tmp/simulator-release-torchrl
+uv run --directory inventory-lab --extra dev --extra torchrl python scripts/check_release_dependencies.py --mode minimal --output-dir $PLAN_RUN_DIR/simulator-release-minimal
+uv run --directory inventory-lab --extra dev --extra torchrl python scripts/check_release_dependencies.py --mode torchrl-bounds --output-dir $PLAN_RUN_DIR/simulator-release-torchrl
 uv run --directory inventory-lab --extra dev --extra torchrl python -m ruff check src tests examples scripts
 uv run --directory inventory-lab --extra dev --extra torchrl python scripts/run_mypy.py
 git diff --check
@@ -282,8 +299,8 @@ uv run --directory inventory-lab --extra dev --extra torchrl python -c "import t
 uv run --directory inventory-lab --extra dev --extra torchrl python -m pytest -p no:cacheprovider tests/unit/test_actions.py tests/unit/test_transition.py tests/unit/test_costs.py tests/unit/test_env_factory.py tests/unit/test_torchrl_env.py -m "not slow and not multi_gpu"
 uv run --directory inventory-lab --extra dev --extra torchrl python -m pytest -p no:cacheprovider --ignore=tests/regression/test_agent_treatment_worker.py --collect-only -m "not gpu and not slow and not multi_gpu and not live"
 uv run --directory inventory-lab --extra dev --extra torchrl python -m pytest -p no:cacheprovider --ignore=tests/regression/test_agent_treatment_worker.py --collect-only -m "gpu and not slow and not multi_gpu and not live"
-uv run --directory inventory-lab --extra dev --extra torchrl python scripts/check_release_dependencies.py --mode minimal --output-dir /tmp/simulator-release-minimal
-uv run --directory inventory-lab --extra dev --extra torchrl python scripts/check_release_dependencies.py --mode torchrl-bounds --output-dir /tmp/simulator-release-torchrl
+uv run --directory inventory-lab --extra dev --extra torchrl python scripts/check_release_dependencies.py --mode minimal --output-dir $PLAN_RUN_DIR/simulator-release-minimal
+uv run --directory inventory-lab --extra dev --extra torchrl python scripts/check_release_dependencies.py --mode torchrl-bounds --output-dir $PLAN_RUN_DIR/simulator-release-torchrl
 git diff --check
 ```
 
@@ -572,8 +589,8 @@ git diff --check
 Capture pre-change coverage with the existing modules before adding assertions;
 keep its report separate from the post-change report. The diagnostic command is
 the validation command with the new rationing module omitted and output paths
-changed to `/tmp/simulator-phase4-before.coverage` and
-`/tmp/simulator-phase4-before-coverage.json`. The exact validation command below
+changed to `$PLAN_RUN_DIR/simulator-phase4-before.coverage` and
+`$PLAN_RUN_DIR/simulator-phase4-before-coverage.json`. The exact validation command below
 is the post-change gate. Record the comparison in the phase report. No new
 production defect is implicitly authorized by this phase.
 
@@ -618,7 +635,7 @@ production defect is implicitly authorized by this phase.
 **Validation commands:**
 
 ```bash
-COVERAGE_FILE=/tmp/simulator-phase4.coverage uv run --directory inventory-lab --extra dev --extra torchrl python -m pytest -p no:cacheprovider tests/unit/test_rationing.py tests/unit/test_transition.py tests/unit/test_graph_compiler.py tests/unit/test_scenario_config.py tests/unit/test_runtime_config.py tests/unit/test_config.py tests/unit/test_demand.py tests/unit/test_lead_time.py tests/property -m "not slow and not multi_gpu and not live" --cov=src/sim --cov=src/config --cov=src/graph --cov-branch --cov-report=json:/tmp/simulator-phase4-coverage.json
+COVERAGE_FILE=$PLAN_RUN_DIR/simulator-phase4.coverage uv run --directory inventory-lab --extra dev --extra torchrl python -m pytest -p no:cacheprovider tests/unit/test_rationing.py tests/unit/test_transition.py tests/unit/test_graph_compiler.py tests/unit/test_scenario_config.py tests/unit/test_runtime_config.py tests/unit/test_config.py tests/unit/test_demand.py tests/unit/test_lead_time.py tests/property -m "not slow and not multi_gpu and not live" --cov=src/sim --cov=src/config --cov=src/graph --cov-branch --cov-report=json:$PLAN_RUN_DIR/simulator-phase4-coverage.json
 git diff --check
 ```
 
@@ -786,10 +803,10 @@ already-covered subsets without a new failure or change.
 
 ```bash
 uv run --directory inventory-lab --extra dev --extra torchrl python -c "import torch; assert torch.cuda.is_available(), 'CUDA required by this plan'; print(torch.__version__, torch.version.cuda, torch.cuda.get_device_name(0))"
-COVERAGE_FILE=/tmp/simulator-release.coverage uv run --directory inventory-lab --extra dev --extra torchrl python -m pytest -p no:cacheprovider --ignore=tests/regression/test_agent_treatment_worker.py -m "not gpu and not slow and not performance and not multi_gpu and not live" --durations=15 --cov=src/sim --cov=src/config --cov=src/graph --cov=src/envs --cov-branch --cov-report=json:/tmp/simulator-release-coverage.json
+COVERAGE_FILE=$PLAN_RUN_DIR/simulator-release.coverage uv run --directory inventory-lab --extra dev --extra torchrl python -m pytest -p no:cacheprovider --ignore=tests/regression/test_agent_treatment_worker.py -m "not gpu and not slow and not performance and not multi_gpu and not live" --durations=15 --cov=src/sim --cov=src/config --cov=src/graph --cov=src/envs --cov-branch --cov-report=json:$PLAN_RUN_DIR/simulator-release-coverage.json
 uv run --directory inventory-lab --extra dev --extra torchrl python -m pytest -p no:cacheprovider --ignore=tests/regression/test_agent_treatment_worker.py -m "gpu and not slow and not multi_gpu and not live"
-uv run --directory inventory-lab --extra dev --extra torchrl python scripts/check_release_dependencies.py --mode minimal --output-dir /tmp/simulator-release-minimal
-uv run --directory inventory-lab --extra dev --extra torchrl python scripts/check_release_dependencies.py --mode torchrl-bounds --output-dir /tmp/simulator-release-torchrl
+uv run --directory inventory-lab --extra dev --extra torchrl python scripts/check_release_dependencies.py --mode minimal --output-dir $PLAN_RUN_DIR/simulator-release-minimal
+uv run --directory inventory-lab --extra dev --extra torchrl python scripts/check_release_dependencies.py --mode torchrl-bounds --output-dir $PLAN_RUN_DIR/simulator-release-torchrl
 uv run --directory inventory-lab --extra dev --extra torchrl python -m ruff check src tests examples scripts
 uv run --directory inventory-lab --extra dev --extra torchrl python scripts/run_mypy.py
 git diff --check
