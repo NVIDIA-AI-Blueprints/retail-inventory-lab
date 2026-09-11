@@ -100,7 +100,7 @@
   },
   "phases": [
     {
-      "checkpoint_commit": null,
+      "checkpoint_commit": "da228908bdbe78725480a09da47de5b304403f14",
       "heading": "Phase 0 - Preserve stochastic streams across TorchRL episodes",
       "implementation": {
         "completion": "COMPLETE",
