@@ -390,7 +390,7 @@
       "write_surface_exceptions": []
     },
     {
-      "checkpoint_commit": null,
+      "checkpoint_commit": "d416736092bdc9213f6f1ab79942799a9444ec23",
       "heading": "Phase 3 - Reduce Pipeline Memory Traffic",
       "implementation": {
         "completion": "COMPLETE",
