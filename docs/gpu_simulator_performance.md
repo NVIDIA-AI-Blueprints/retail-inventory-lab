@@ -52,11 +52,11 @@ are inserted; `complete` includes intentional result-boundary CPU transfers.
 
 Pipeline measurements cover TS1 batches 32/128/512 and depths 1/8/32, including the
 complete cycle and public rollout. Paired algorithm and operation measurements
-are described below. Trajectory baselines compare enabled/disabled
-recording at batch 32, horizons 8/64 and episode counts 32/128. They currently
-measure total allocator peaks, not isolated trajectory allocations; subsequent
-memory work extends these comparisons. GPU result retention, CPU result memory,
-and CUDA allocator reservation are different quantities.
+are described below. Trajectory measurements compare disabled, legacy, bounded,
+and selective recording at batch 32, horizons 8/64 and episode counts 32/128.
+They separately report total allocator peaks, logical trajectory tensor storage,
+pinned staging, and complete CPU result bytes. GPU result retention, CPU result
+memory, and CUDA allocator reservation are different quantities.
 
 ## Phase 2 measurements and compiler decision
 
@@ -163,3 +163,60 @@ against the prior unbuffered implementation measured 38.324 ms before versus
 16,384,000-byte tensor per step; the timing difference is below variability.
 Use the buffered path for reused scratch. Default production-mode performance
 and CUDA residency remain separate validation gates.
+
+## Bounded trajectory recording
+
+The optional `trajectory_chunk_size` path owns one device chunk, one same-sized
+pinned CPU staging chunk on CUDA, and complete pageable CPU result tensors.
+It submits D2H copies on the producer's current stream and explicitly waits at
+the recording boundary before reading staging or reusing either buffer. CPU
+recording copies directly into the result. This intentionally favors simple
+lifetimes over overlap; there is at most one in-flight chunk. The
+`inventory_lab.rollout.trajectory_record` and `.trajectory_export` profiler
+ranges identify recording and its intentional transfer/backpressure costs.
+Trajectories-off synchronized-cycle residency assertions are unchanged.
+
+Field selection avoids unselected storage, copies, realized-inbound aggregation,
+and lead-time recording. Detailed cost computation is retained even when its
+field is unselected because the aggregate-only cost path uses a different
+float32 reduction order; recording selections therefore preserve legacy costs
+and diagnostics. No random draws or stream contracts change.
+
+The trajectories benchmark compares storage off, legacy full storage, chunk 4
+with all fields, and chunk 4 with inventory/actions at batch 32, horizons 8/64,
+and episodes 32/128. Each measures cold plus five complete calls through CPU
+export. Total allocated/reserved peaks are measured independently of logical
+trajectory bytes. `trajectory_device_buffer_bytes` and pinned staging bytes
+are exact tensor capacities; `trajectory_logical_peak_bytes` additionally
+accounts for legacy retained device clones plus the largest single-field
+concatenation, also reported separately. Default rollout metadata remains unchanged;
+the benchmark derives legacy buffer capacity from the allocated batch size and
+returned field dimensions, including unused rows in a partial batch. Recorder
+metadata is emitted only when a new recording option is explicitly selected. These logical bytes exclude allocator rounding and transient
+simulator tensors, and are not a measured device peak. `host_result_bytes`
+reports complete returned trajectories. With fixed batch/chunk and fields,
+chunk capacity is independent of horizon/episode count; total peaks can still
+grow with retained KPI results. No end-to-end speedup is assumed.
+
+### Phase 4 development measurements
+
+On the same GB300/Python 3.11.16/PyTorch 2.13.0+cu130 runtime, five complete
+TS1 samples at batch 32, 128 episodes and horizon 64 gave the following medians.
+The maintained harness retains its runner fixture for all modes, so total peaks
+include that common state plus rollout state, diagnostics and retained KPIs.
+
+| Recording | Median ms | Peak GPU allocated bytes | Trajectory device capacity bytes | Complete CPU trajectory bytes |
+| --- | ---: | ---: | ---: | ---: |
+| Off | 649.64 | 66,880,512 | 0 | 0 |
+| Legacy all fields | 738.44 | 510,035,456 | 66,379,776 | 265,519,104 |
+| Chunk 4, all fields | 793.31 | 71,582,208 | 4,148,736 | 265,519,104 |
+| Chunk 4, inventory/actions | 735.31 | 67,903,488 | 562,176 | 35,979,264 |
+
+Across all four horizon/episode combinations, chunk-4 all-field device capacity
+and pinned staging each remained 4,148,736 bytes; inventory/actions each used
+562,176 bytes. Complete all-field CPU output grew from 8,297,472 to 265,519,104
+bytes. Legacy logical trajectory peak grew from 20,281,344 to 449,863,680 bytes
+(buffer, retained clones and largest final concatenation). At the largest case,
+all-field chunking reduced measured total peak allocation by about 86%, with
+about 7% longer median complete-call time. These are memory/throughput tradeoffs,
+not a GPU speedup claim; rerun the maintained benchmark on the target workload.

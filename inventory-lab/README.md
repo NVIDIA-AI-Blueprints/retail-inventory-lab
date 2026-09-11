@@ -104,3 +104,15 @@ GPU execution and memory benchmarks are documented in
 `scripts/benchmark_gpu_simulator.py` CLI provides `execution`, `pipeline`, and
 `trajectories` suites with cold/warmed timings, allocator peaks and separate
 profiler traces. Store benchmark output outside the repository.
+
+### Optional bounded trajectory recording
+
+`run_rollout`, `run_scenario_evaluation`, and `run_monte_carlo_evaluation` accept
+keyword-only `trajectory_fields: tuple[str, ...] | None = None` and
+`trajectory_chunk_size: int | None = None` with `store_trajectories=True`. For
+example, `trajectory_fields=("inventory", "actions"), trajectory_chunk_size=8`
+returns those fields in canonical order as complete CPU float32 tensors. A
+chunk uses one device buffer and one bounded pinned staging buffer; explicit
+completion at each boundary adds transfer/backpressure cost. Complete CPU
+results still grow with episodes and horizon. Defaults retain all nine fields
+and the legacy full-horizon device path. See [performance measurements](../docs/gpu_simulator_performance.md).

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import math
 import platform
 import statistics
 import subprocess
@@ -26,7 +27,7 @@ from inventory_lab.sim.buffers import StepBuffers
 from inventory_lab.sim.kpi import compute_episode_kpis
 from inventory_lab.sim.lead_time import LeadTimeModule
 from inventory_lab.sim.policy_inputs import resolve_policy_inputs
-from inventory_lab.sim.rollout import run_rollout
+from inventory_lab.sim.rollout import RolloutResult, run_rollout
 from inventory_lab.sim.state import SimState
 from inventory_lab.sim.transition import step
 
@@ -40,6 +41,8 @@ class Workload:
     stochastic: bool = False
     depth: int | None = None
     trajectories: bool = False
+    trajectory_chunk_size: int | None = None
+    trajectory_fields: tuple[str, ...] | None = None
 
 
 def workloads(suite: str) -> list[Workload]:
@@ -57,7 +60,10 @@ def workloads(suite: str) -> list[Workload]:
     if suite == "pipeline":
         return [Workload("ts1", b, b, 8, depth=d) for b in (32, 128, 512) for d in (1, 8, 32)]
     if suite == "trajectories":
-        return [Workload("ts1", 32, e, h, trajectories=t) for e in (32, 128) for h in (8, 64) for t in (False, True)]
+        return [Workload("ts1", 32, e, h, trajectories=t, trajectory_chunk_size=c, trajectory_fields=f)
+                for e in (32, 128) for h in (8, 64)
+                for t, c, f in ((False, None, None), (True, None, None),
+                                (True, 4, None), (True, 4, ("inventory", "actions")))]
     raise ValueError(f"Unknown suite: {suite}")
 
 
@@ -95,9 +101,43 @@ def measure(fn: Any) -> dict[str, float | int]:
         "peak_allocated_bytes": torch.cuda.max_memory_allocated(),
         "peak_reserved_bytes": torch.cuda.max_memory_reserved(),
     }
+    if isinstance(result, RolloutResult):
+        record.update(trajectory_accounting(result))
     # Keep outputs alive through event completion and memory accounting.
     del result
     return record
+
+
+def trajectory_accounting(result: RolloutResult) -> dict[str, int]:
+    """Logical CUDA capacities, independently of measured allocator peaks.
+
+    Default results preserve legacy metadata. Reconstruct their full-batch
+    buffer from returned field dimensions, even when fewer episodes than the
+    allocated batch are collected. Retained clones contain only collected rows.
+    """
+    tensors = result.trajectories or {}
+    host = sum(t.numel() * t.element_size() for t in tensors.values())
+    cuda = torch.device(result.metadata["device"]).type == "cuda"
+    chunked = result.metadata.get("trajectory_chunk_size") is not None
+    buffer = pinned = clones = concat = 0
+    if tensors and cuda:
+        if chunked:
+            buffer = int(result.metadata["trajectory_device_buffer_bytes"])
+            pinned = int(result.metadata["trajectory_pinned_staging_bytes"])
+        else:
+            buffer = int(result.metadata["num_envs"]) * sum(
+                math.prod(t.shape[1:]) * t.element_size() for t in tensors.values()
+            )
+            clones = host
+            concat = max(t.numel() * t.element_size() for t in tensors.values())
+    return {
+        "host_result_bytes": host,
+        "trajectory_device_buffer_bytes": buffer,
+        "trajectory_pinned_staging_bytes": pinned,
+        "trajectory_retained_clone_bytes": clones,
+        "trajectory_concatenation_bytes": concat,
+        "trajectory_logical_peak_bytes": buffer + clones + concat,
+    }
 
 
 class Runner:
@@ -216,6 +256,8 @@ class Runner:
             seeds=list(range(self.w.episodes)),
             initial_inventory_template=self.c.initial_inventory_template,
             store_trajectories=self.w.trajectories,
+            trajectory_chunk_size=self.w.trajectory_chunk_size,
+            trajectory_fields=self.w.trajectory_fields,
         )
 
 

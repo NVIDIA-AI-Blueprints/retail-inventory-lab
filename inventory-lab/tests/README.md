@@ -393,3 +393,10 @@ multiple wraps, full/partial/metric resets, costs, observations, KPIs, and publi
 pipeline writes/views in both buffered and unbuffered modes. Benchmark tests
 also protect nonzero override restoration across repeated and multi-cycle resets
 and restoration of the caller's deterministic-algorithm setting after failure.
+
+Bounded trajectory regressions in `tests/performance/test_rollout.py` compare
+chunk sizes 1, 3, and larger than the horizon against the legacy full recorder
+through partial batches, three reset cycles, warmup, and returned-buffer reuse.
+The same parameterized parity tests run on available CUDA and CPU devices.
+`test_evaluation.py` covers selective/full artifact round trips, invalid late
+groups before any write, and timestamp collisions.

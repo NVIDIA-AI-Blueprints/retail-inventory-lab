@@ -3,7 +3,7 @@
 ## Execution State
 
 **Current Phase:** Phase 4 - Bound GPU Trajectory Storage
-**Status:** pending
+**Status:** complete
 **Next Phase:** none
 **Final Review:** pending
 **Approval Gate:** Explicit invocation of $implement-plan with this plan path
@@ -423,7 +423,7 @@ git diff --check
 
 **Goal:** Provide optional bounded device trajectory recording with explicit field selection and compatible default output.
 
-**Status:** pending
+**Status:** complete
 
 **Depends on:** Phase 3 - Reduce Pipeline Memory Traffic
 
