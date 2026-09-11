@@ -9,9 +9,9 @@ changes assistant result recording and presentation, not simulator KPI semantics
 
 ## Execution State
 
-**Current Phase:** Phase 1 - Configure the metric catalog
+**Current Phase:** Phase 0 - Remove the packaging cache prerequisite
 **Status:** pending
-**Next Phase:** Phase 2 - Replace the result contract across backend consumers
+**Next Phase:** Phase 1 - Configure the metric catalog
 **Final Review:** pending
 **Integration Target:** min-sim-changes
 **Approval Gate:** Explicit invocation of $implement-plan with this plan path
@@ -189,13 +189,64 @@ node --test agent/*/dashboard_metrics.test.cjs
 git diff --check
 ```
 
+## Phase 0 - Remove the packaging cache prerequisite
+
+**Goal:** Run the wheel-install regression without requiring a previously populated dependency cache.
+
+**Status:** pending
+
+**Depends on:** none
+
+**Scope:**
+
+- User-authorized prerequisite repair: remove `--offline` from the isolated wheel installation in the existing packaging regression.
+- Explain that the test verifies built-wheel dependency direction and installed APIs, while allowing dependency resolution as its build steps already do.
+
+**Out of scope:**
+
+- No dependency pin changes, test skipping, wheel assertion removal, production source changes, or changes to another agent's worktree.
+
+**Required reads:**
+
+- `agent/tests/test_inventory_lab_dependency.py`
+- `agent/pyproject.toml`
+
+**Expected write surfaces:**
+
+- `agent/tests/test_inventory_lab_dependency.py`
+- `plans/modular-experiment-kpis.md`
+
+**Implementation order:**
+
+1. Remove the offline install restriction and add a concise explanation at the install boundary.
+2. Preserve fresh-environment construction, both built wheel inputs, package metadata, and installed API assertions.
+3. Run the exact validation commands below.
+
+**Validation commands:**
+
+```bash
+uv run --directory agent python -m ruff check src tests
+uv run --directory agent python -m pytest -k 'test_built_wheels_expose_versioned_one_way_dependency_and_installed_apis' -q
+git diff --check
+```
+
+**Acceptance checks:**
+
+- [ ] The install allows uncached declared dependencies to resolve from the configured index.
+- [ ] The test still installs both newly built wheels into a fresh environment and verifies package metadata and installed APIs.
+- [ ] The focused packaging regression and lint pass without removing assertions or substituting source imports.
+
+**Review focus:**
+
+- Preserve actual wheel installation and the one-way dependency/API contract; no cache warming requirement remains hidden in the test.
+
 ## Phase 1 - Configure the metric catalog
 
 **Goal:** Validate and inject one catalog without changing the existing result schema.
 
 **Status:** pending
 
-**Depends on:** none
+**Depends on:** Phase 0 - Remove the packaging cache prerequisite
 
 **Scope:**
 

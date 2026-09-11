@@ -1,0 +1,179 @@
+{
+  "baseline": {
+    "commands": [
+      {
+        "command": "node --version",
+        "exit_code": 0,
+        "log": "/tmp/implement-plan-6934ed1358644d8899521bf86a41f9ff-opa7na8s/baseline-resume-0.log",
+        "result": "v24.20.0\n",
+        "working_directory": "/home/nvidia/wjcoupe/retail-inventory-lab-modular-kpis-20260911"
+      },
+      {
+        "command": "uv run --directory agent python -m ruff check src tests",
+        "exit_code": 0,
+        "log": "/tmp/implement-plan-6934ed1358644d8899521bf86a41f9ff-opa7na8s/baseline-resume-1.log",
+        "result": "All checks passed!\n",
+        "working_directory": "/home/nvidia/wjcoupe/retail-inventory-lab-modular-kpis-20260911"
+      },
+      {
+        "command": "uv run --directory agent python -m mypy src",
+        "exit_code": 0,
+        "log": "/tmp/implement-plan-6934ed1358644d8899521bf86a41f9ff-opa7na8s/baseline-resume-2.log",
+        "result": "Success: no issues found in 54 source files\n",
+        "working_directory": "/home/nvidia/wjcoupe/retail-inventory-lab-modular-kpis-20260911"
+      },
+      {
+        "command": "uv run --directory agent python -m pytest -q",
+        "exit_code": 0,
+        "log": "/tmp/implement-plan-6934ed1358644d8899521bf86a41f9ff-opa7na8s/baseline-resume-3.log",
+        "result": "........................................................................ [ 22%]\n........................................................................ [ 44%]\n........................................................................ [ 67%]\n........................................................................ [ 89%]\n.................................                                        [100%]\n321 passed in 39.20s\n",
+        "working_directory": "/home/nvidia/wjcoupe/retail-inventory-lab-modular-kpis-20260911"
+      },
+      {
+        "command": "git diff --check",
+        "exit_code": 0,
+        "log": "/tmp/implement-plan-6934ed1358644d8899521bf86a41f9ff-opa7na8s/baseline-resume-4.log",
+        "result": "Passed; no output.",
+        "working_directory": "/home/nvidia/wjcoupe/retail-inventory-lab-modular-kpis-20260911"
+      }
+    ],
+    "status": "passed",
+    "validated_commit": "85031e076cf94825d0a7c984e77f075ff23f0825"
+  },
+  "baseline_history": [
+    {
+      "commands": [
+        {
+          "command": "node --version",
+          "exit_code": 0,
+          "log": "/tmp/implement-plan-6934ed1358644d8899521bf86a41f9ff-opa7na8s/baseline-0.log",
+          "result": "v24.20.0\n",
+          "working_directory": "/home/nvidia/wjcoupe/retail-inventory-lab-modular-kpis-20260911"
+        },
+        {
+          "command": "uv run --directory agent python -m ruff check src tests",
+          "exit_code": 0,
+          "log": "/tmp/implement-plan-6934ed1358644d8899521bf86a41f9ff-opa7na8s/baseline-1.log",
+          "result": "All checks passed!\n",
+          "working_directory": "/home/nvidia/wjcoupe/retail-inventory-lab-modular-kpis-20260911"
+        },
+        {
+          "command": "uv run --directory agent python -m mypy src",
+          "exit_code": 0,
+          "log": "/tmp/implement-plan-6934ed1358644d8899521bf86a41f9ff-opa7na8s/baseline-2.log",
+          "result": "Success: no issues found in 54 source files\n",
+          "working_directory": "/home/nvidia/wjcoupe/retail-inventory-lab-modular-kpis-20260911"
+        },
+        {
+          "command": "uv run --directory agent python -m pytest -q",
+          "exit_code": 1,
+          "log": "/tmp/implement-plan-6934ed1358644d8899521bf86a41f9ff-opa7na8s/baseline-3.log",
+          "result": "1 failed, 320 passed in 34.98s. Wheel-install regression failed during offline dependency resolution in its fresh environment; no product changes made.",
+          "working_directory": "/home/nvidia/wjcoupe/retail-inventory-lab-modular-kpis-20260911"
+        },
+        {
+          "command": "git diff --check",
+          "exit_code": 0,
+          "result": "Passed",
+          "working_directory": "/home/nvidia/wjcoupe/retail-inventory-lab-modular-kpis-20260911"
+        }
+      ],
+      "status": "failed",
+      "validated_commit": "85031e076cf94825d0a7c984e77f075ff23f0825"
+    }
+  ],
+  "baseline_recovery": "User authorized resolving offline dependency setup. Provisioned cache with disposable online installation; exact unchanged baseline then passed. User separately requested permanent test repair, added as Phase 0.",
+  "branch": "codex/implement-modular-kpis-20260911",
+  "deferred_gpu": {
+    "commands": [],
+    "eligible_source_commit": null,
+    "hardware": null,
+    "result_commit": null,
+    "runtime": null,
+    "section_present": false,
+    "status": "not_applicable",
+    "validated_at_utc": null,
+    "validation_base": null
+  },
+  "environment": {
+    "PLAN_RUN_DIR": "/tmp/implement-plan-6934ed1358644d8899521bf86a41f9ff-opa7na8s",
+    "UV_NO_SYNC": "1",
+    "UV_PROJECT_ENVIRONMENT": "/tmp/implement-plan-6934ed1358644d8899521bf86a41f9ff-opa7na8s/venv",
+    "integration_target": "min-sim-changes",
+    "node": "24.20.0",
+    "python": "3.12.3",
+    "setup": "uv sync --directory agent --extra dev --python /home/nvidia/wjcoupe/sim-dev/.venv/bin/python"
+  },
+  "final_review": {
+    "repair_commits": [],
+    "review_cycles": [],
+    "status": "pending",
+    "validated_commit": null,
+    "validation": [],
+    "verdict": null
+  },
+  "phases": [
+    {
+      "checkpoint_commit": null,
+      "heading": "Phase 0 - Remove the packaging cache prerequisite",
+      "implementation": null,
+      "phase_base": null,
+      "review_cycles": [],
+      "status": "pending",
+      "validation": [],
+      "write_surface_exceptions": []
+    },
+    {
+      "checkpoint_commit": null,
+      "heading": "Phase 1 - Configure the metric catalog",
+      "implementation": null,
+      "phase_base": null,
+      "review_cycles": [],
+      "status": "pending",
+      "validation": [],
+      "write_surface_exceptions": []
+    },
+    {
+      "checkpoint_commit": null,
+      "heading": "Phase 2 - Replace the result contract across backend consumers",
+      "implementation": null,
+      "phase_base": null,
+      "review_cycles": [],
+      "status": "pending",
+      "validation": [],
+      "write_surface_exceptions": []
+    },
+    {
+      "checkpoint_commit": null,
+      "heading": "Phase 3 - Render metric-driven Dashboard views",
+      "implementation": null,
+      "phase_base": null,
+      "review_cycles": [],
+      "status": "pending",
+      "validation": [],
+      "write_surface_exceptions": []
+    },
+    {
+      "checkpoint_commit": null,
+      "heading": "Phase 4 - Verify cross-layer profiles and finish documentation",
+      "implementation": null,
+      "phase_base": null,
+      "review_cycles": [],
+      "status": "pending",
+      "validation": [],
+      "write_surface_exceptions": []
+    }
+  ],
+  "plan": "plans/modular-experiment-kpis.md",
+  "repository_root": "/home/nvidia/wjcoupe/retail-inventory-lab-modular-kpis-20260911",
+  "run_base": "85031e076cf94825d0a7c984e77f075ff23f0825",
+  "run_context": {
+    "blockers_path": "plans/modular-experiment-kpis.blockers.md",
+    "integration_target": "min-sim-changes",
+    "run_id": "6934ed1358644d8899521bf86a41f9ff",
+    "runtime_dir": "/tmp/implement-plan-6934ed1358644d8899521bf86a41f9ff-opa7na8s",
+    "source_base": "8a975c00eec97a717cc44cbca8298c7b10e7ebe4"
+  },
+  "schema_version": 2,
+  "worktree": "/home/nvidia/wjcoupe/retail-inventory-lab-modular-kpis-20260911"
+}
