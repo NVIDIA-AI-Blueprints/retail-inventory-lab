@@ -289,14 +289,27 @@ class TestValidation:
         with pytest.raises(RuntimeError, match="finite"):
             decode_actions(raw, graph, _config())
 
-    def test_finite_assertion_uses_the_async_primitive_on_cpu(self, graph):
-        raw = torch.zeros(B, graph.num_actions, device=_dev(graph))
+    def test_finite_assertion_uses_the_async_primitive(self, graph):
+        from tests.profiler_helpers import assert_profile_range_has_no_sync_or_d2h
 
-        with torch.profiler.profile(activities=[torch.profiler.ProfilerActivity.CPU]) as profile:
+        raw = torch.zeros(B, graph.num_actions, device=_dev(graph))
+        decode_actions(raw, graph, _config())
+        activities = [torch.profiler.ProfilerActivity.CPU]
+        # A CPU-only first session can prevent later CUDA capture in Kineto.
+        # Include CUDA even for the CPU parameter when running a mixed suite.
+        if torch.cuda.is_available():
+            activities.append(torch.profiler.ProfilerActivity.CUDA)
+            torch.cuda.synchronize()
+
+        range_name = "action_finite_assertion"
+        with torch.profiler.profile(activities=activities) as profile, torch.profiler.record_function(range_name):
             decode_actions(raw, graph, _config())
 
         keys = {event.key for event in profile.key_averages()}
         assert "aten::_assert_async" in keys
+        assert_profile_range_has_no_sync_or_d2h(
+            profile.events(), range_name, require_cuda_activity=raw.is_cuda,
+        )
 
 
 # ---------------------------------------------------------------------------
