@@ -1011,6 +1011,7 @@ def test_stochastic_serialized_policy_actions_are_seeded_by_base_seed_and_rank(
             return torch.rand(4)
 
     monkeypatch.setattr(evaluate_module, "load_checkpoint", lambda value: {})
+    monkeypatch.setattr(evaluate_module, "policy_bundle_digest", lambda value: "0" * 64)
     monkeypatch.setattr(
         evaluate_module,
         "validate_policy_bundle_for_scenario",
@@ -1046,3 +1047,102 @@ def test_stochastic_serialized_policy_actions_are_seeded_by_base_seed_and_rank(
 
     assert all(torch.equal(left, right) for left, right in zip(first, repeated, strict=True))
     assert any(not torch.equal(left, right) for left, right in zip(first, changed, strict=True))
+
+
+def test_bundle_digest_known_framing_bytes(monkeypatch):
+    import hashlib
+
+    module = _load_bundle_module()
+    # Explicit byte oracle, including integer versus string keys, sequence
+    # normalization, Unicode JSON, and little-endian scalar tensor storage.
+    tiny = {"x": torch.tensor(1.0), 1: (True, None, "é")}
+    scalar_int = b"i\x00\x00\x00\x00\x00\x00\x00\x011"
+    sequence = (
+        b"q\x00\x00\x00\x00\x00\x00\x00\x27"
+        b"b\x00\x00\x00\x00\x00\x00\x00\x04true"
+        b"n\x00\x00\x00\x00\x00\x00\x00\x04null"
+        b"s\x00\x00\x00\x00\x00\x00\x00\x04\"\xc3\xa9\""
+    )
+    tensor = (
+        b"t\x00\x00\x00\x00\x00\x00\x00\x28"
+        b"s\x00\x00\x00\x00\x00\x00\x00\x09\"float32\""
+        b"q\x00\x00\x00\x00\x00\x00\x00\x00"
+        b"r\x00\x00\x00\x00\x00\x00\x00\x04\x00\x00\x80\x3f"
+    )
+    expected = (
+        b"m\x00\x00\x00\x00\x00\x00\x00\x77" + scalar_int + sequence
+        + b"s\x00\x00\x00\x00\x00\x00\x00\x03\"x\"" + tensor
+    )
+    assert module._canonical_bundle_value(tiny) == expected
+    # Isolate the digest envelope from schema validation; real bundles and
+    # rejection at the public boundary are covered separately below.
+    validated = []
+    monkeypatch.setattr(module, "validate_policy_bundle", validated.append)
+    assert module.policy_bundle_digest(tiny) == hashlib.sha256(
+        b"inventory-lab/mlp-bundle\0" + scalar_int + expected
+    ).hexdigest()
+    assert validated == [tiny]
+
+
+def test_bundle_digest_equivalent_content(valid_execution_bundle, tmp_path):
+    module, _, bundle = valid_execution_bundle
+    bundle["actor_state_dict"] = {"weight": torch.arange(6.0).reshape(2, 3)}
+    original = module.policy_bundle_digest(bundle)
+
+    def equivalent(value):
+        if isinstance(value, dict):
+            return {key: equivalent(item) for key, item in reversed(list(value.items()))}
+        if isinstance(value, (list, tuple)):
+            return tuple(equivalent(item) for item in value)
+        if isinstance(value, torch.Tensor):
+            if value.ndim == 2:
+                result = value.T.contiguous().T
+                assert not result.is_contiguous()
+                return result
+            return value.clone()
+        return value
+
+    reordered = equivalent(bundle)
+    assert module.policy_bundle_digest(reordered) == original
+    path = module.save_policy_bundle(reordered, tmp_path / "elsewhere.pt")
+    assert module.policy_bundle_digest(module.load_checkpoint(path)) == original
+
+
+@pytest.mark.parametrize("section", ["weights", "normalization", "clip", "action", "model", "observation", "graph"])
+def test_bundle_digest_covers_semantic_content(valid_execution_bundle, section):
+    module, _, bundle = valid_execution_bundle
+    original = module.policy_bundle_digest(bundle)
+    if section == "weights":
+        bundle["actor_state_dict"]["weight"] = torch.ones(1)
+    elif section == "normalization":
+        bundle["observation_transform"]["running_mean_std"]["mean"].add_(1)
+    elif section == "clip":
+        bundle["observation_config"]["clip"] = 3.0
+        bundle["observation_transform"]["clip"] = {"low": -3.0, "high": 3.0}
+    elif section == "action":
+        bundle["action_config"]["scale"] = 2.0
+    elif section == "model":
+        bundle["model_config"]["activation"] = "tanh"
+    elif section == "observation":
+        bundle["observation_config"]["time_scale_steps"] += 1
+    else:
+        bundle["graph_contract"]["compiled_graph_id"] += "-changed"
+    assert module.policy_bundle_digest(bundle) != original
+
+
+@pytest.mark.parametrize("value", [object(), {1, 2}, float("nan"), float("inf"), {("tuple",): 1}])
+def test_bundle_digest_rejects_unsupported_values(valid_execution_bundle, value):
+    module, _, bundle = valid_execution_bundle
+    bundle["actor_state_dict"]["unsupported"] = value
+    with pytest.raises((TypeError, ValueError)):
+        module.policy_bundle_digest(bundle)
+
+
+def test_bundle_digest_scalar_types_tensor_shapes_and_empty_storage():
+    module = _load_bundle_module()
+    values = [None, True, 1, 1.0, "1", [], {}, torch.tensor(1.0), torch.tensor([1.0]),
+              torch.empty(0), torch.empty(0, 2), torch.empty(0, dtype=torch.float64)]
+    encodings = [module._canonical_bundle_value(value) for value in values]
+    assert len(set(encodings)) == len(values)
+    assert module._canonical_bundle_value([1, 2]) != module._canonical_bundle_value([2, 1])
+    assert module._canonical_bundle_value({1: "a"}) != module._canonical_bundle_value({"1": "a"})

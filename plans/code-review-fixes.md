@@ -8,7 +8,7 @@ without the review's temporary files or earlier conversation.
 ## Execution State
 
 **Current Phase:** Phase 3 - Persist evaluated MLP policy provenance
-**Status:** pending
+**Status:** complete
 **Next Phase:** none
 **Final Review:** pending
 **Approval Gate:** Explicit invocation of $implement-plan with plans/code-review-fixes.md
@@ -403,7 +403,7 @@ git diff --check
 
 **Goal:** Resolve ILCR-004 with durable identity for the evaluated bundle and its exploration configuration.
 
-**Status:** pending
+**Status:** complete
 
 **Depends on:** Phase 2 - Remove normalization synchronization from hot paths
 
@@ -497,13 +497,13 @@ git diff --check
 
 **Acceptance checks:**
 
-- [ ] Real saved MLP manifests contain the exact versioned policy metadata with bundle digest, exploration Boolean and integer seed-rule inputs.
-- [ ] Distinct semantic bundle content has distinct identity; equivalent file/mapping content and mapping reorderings have identical identity.
-- [ ] Digest framing has an independent known-byte oracle; no object/path/serialization-container identity substitutes for semantic content.
-- [ ] Deterministic/stochastic evaluations of the same bundle retain the same bundle digest but different exploration metadata; existing seed behavior is unchanged.
-- [ ] Metadata binds the validated bundle actually evaluated; invalid bundles fail before allocation/persistence, and nonzero ranks do not write artifacts.
-- [ ] Old manifest loading and schema-4 bundle round trips pass; scenario execution identity remains policy-independent.
-- [ ] All exact phase commands pass, followed by the required final validation and fresh repository-wide CLEAR review.
+- [x] Real saved MLP manifests contain the exact versioned policy metadata with bundle digest, exploration Boolean and integer seed-rule inputs.
+- [x] Distinct semantic bundle content has distinct identity; equivalent file/mapping content and mapping reorderings have identical identity.
+- [x] Digest framing has an independent known-byte oracle; no object/path/serialization-container identity substitutes for semantic content.
+- [x] Deterministic/stochastic evaluations of the same bundle retain the same bundle digest but different exploration metadata; existing seed behavior is unchanged.
+- [x] Metadata binds the validated bundle actually evaluated; invalid bundles fail before allocation/persistence, and nonzero ranks do not write artifacts.
+- [x] Old manifest loading and schema-4 bundle round trips pass; scenario execution identity remains policy-independent.
+- [x] All exact phase commands pass, followed by the required final validation and fresh repository-wide CLEAR review.
 
 **Review focus:**
 

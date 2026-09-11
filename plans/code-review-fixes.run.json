@@ -337,11 +337,79 @@
     {
       "checkpoint_commit": null,
       "heading": "Phase 3 - Persist evaluated MLP policy provenance",
-      "implementation": null,
-      "phase_base": null,
-      "review_cycles": [],
-      "status": "pending",
-      "validation": [],
+      "implementation": {
+        "completion": "COMPLETE",
+        "report": "# Phase 3 implementation \u2014 COMPLETE\n\nRun: c2be7da3c86d46bd965ceb7d62ec74cc\nWorktree: /home/nvidia/wjcoupe/retail-inventory-lab-code-review-fixes-20260911\nBranch: codex/implement-code-review-fixes-20260911\nStarting HEAD: c401b89a6f218e5b3d8b0ef0bc0da925b97a65db\n\nImplemented exactly the six Phase 3 product write surfaces:\n- inventory-lab/examples/mlp/evaluate.py\n- inventory-lab/examples/mlp/policy/bundle.py\n- inventory-lab/tests/unit/test_torchrl_native_mlp_model.py\n- inventory-lab/tests/regression/test_mlp_evaluation_provenance.py (new)\n- inventory-lab/examples/README.md\n- docs/config_schema.md\n\nNo Git mutations, coordinator-artifact edits, other phase changes or write-surface exceptions. Coordinator plan/ledger modifications visible in status were preserved.\n\n## Behavior and acceptance evidence\n\nThe evaluation caller validates/loads its input, computes an example-owned versioned SHA-256 over that exact loaded mapping before policy allocation, and passes the same mapping into construction. Existing stochastic manual seeding remains after construction and consumes no additional random numbers. Rank-zero existing manifest.extra support persists exactly nine required fields. Both the standalone and unchanged post-training caller use this function.\n\nEncoding hashes all validated bundle fields, distinguishes scalar types with finite canonical JSON, sorts complete typed/framed scalar mapping-key encodings, normalizes list/tuple while preserving order, and frames every value with a one-byte type plus unsigned eight-byte big-endian payload length. Tensor content includes canonical dtype, shape and detached resolved-view contiguous CPU little-endian bytes, including scalar and empty tensors. Unsupported types/layouts reject before policy or environment allocation/persistence. Full encoding and domain/version prefix are documented. Big-endian tensor hosts explicitly reject rather than silently produce another digest.\n\nTests reuse maintained valid bundle fixture and actor builder. Real one-step baseline evaluations persist manifests for two distinct valid weight bundles in both exploration modes, via both mapping and file inputs. Assertions verify exact metadata, lowercase digest, integer seeds at 2**53+1 and 2**63-1, same bundle digest across modes, distinct digest across bundles, and unchanged source/resolved scenario identity. Real file-replacement regression proves one load, same mapping object passed to construction, and identity belongs to loaded content rather than later file bytes.\n\nUnit coverage verifies reordered nested mappings, list/tuple normalization, clones and equal noncontiguous weights plus save/load round trips; semantic changes in weights, normalization, clip settings, action, observation, model and graph content change identity. Explicit hard-coded expected framing bytes independently check typed-key order, UTF-8 scalar JSON, sequence framing, scalar float32 tensor bytes, domain/version framing and SHA-256. Only schema validation is mocked in this tiny encoding-envelope oracle; valid-bundle hashing and schema rejection are covered independently. Scalar-type, shape, dtype, empty storage, order, unsupported object/container/nonfinite scalar tests cover framing ambiguity and rejection.\n\nInvalid encoded content is rejected before actor/rollout/persistence; existing invalid-schema-before-allocation tests still pass. Nonzero-rank IO test uses boundary doubles and verifies no manifest construction, printing, save or output directory. Existing base-seed/rank replay test remains intact with an additional digest boundary double matching its already mocked load/validation boundary. Existing schema-4 round trip passes. Real saved manifest payloads stripped of new metadata, including omitted extra, load successfully and preserve unrelated old extra values.\n\n## Required failure on old product\n\nAdded the real persisted evaluation test first, without product edits. It evaluated one episode and failed exactly at:\n`assert \"policy_evaluation\" in payload[\"extra\"]`\n`AssertionError: assert 'policy_evaluation' in {}`\n\nCommand (with runtime bindings below):\n`CUDA_VISIBLE_DEVICES=\"\" uv run --frozen --directory inventory-lab --extra dev --extra torchrl python -m pytest -p no:cacheprovider tests/regression/test_mlp_evaluation_provenance.py -q`\n\nResult: 1 failed in 6.17s. Log: phase3-old-regression.log.\nAn initial sandboxed file-write attempt reported read-only filesystem; authorized sibling-worktree escalation succeeded. No blocked permission or scope exception remains.\n\n## Exact Phase 3 validation\n\nAll diagnostics/validation used the private Python 3.11 environment with:\n```\nexport PLAN_RUN_DIR=/tmp/implement-plan-c2be7da3c86d46bd965ceb7d62ec74cc-a9h8u5pr\nexport UV_PROJECT_ENVIRONMENT=\"$PLAN_RUN_DIR/venv\" UV_CACHE_DIR=\"$PLAN_RUN_DIR/uv-cache\" PYTHONDONTWRITEBYTECODE=1 HYPOTHESIS_STORAGE_DIRECTORY=\"$PLAN_RUN_DIR/hypothesis\"\n```\n\n1. `CUDA_VISIBLE_DEVICES=\"\" uv run --frozen --directory inventory-lab --extra dev --extra torchrl python -m pytest -p no:cacheprovider tests/unit/test_torchrl_native_mlp_model.py tests/regression/test_mlp_evaluation_provenance.py tests/regression/test_evaluation.py -m \"not gpu\" -q`\n   PASS: 188 passed, 16 deselected, zero skips, four existing TorchRL deprecation warnings, 8.47s. Log: phase3-tests.log.\n2. `CUDA_VISIBLE_DEVICES=\"\" uv run --frozen --directory inventory-lab --extra dev --extra torchrl python -m ruff check examples/mlp/evaluate.py examples/mlp/policy/bundle.py tests/unit/test_torchrl_native_mlp_model.py tests/regression/test_mlp_evaluation_provenance.py`\n   PASS: All checks passed. Log: phase3-ruff.log. Initial import/__all__ ordering warnings were fixed by Ruff before exact rerun.\n3. `CUDA_VISIBLE_DEVICES=\"\" uv run --frozen --directory inventory-lab --extra dev --extra torchrl python examples/mlp/evaluate.py --help`\n   PASS: existing CLI help, including exploration flags. Log: phase3-help.log.\n4. `git diff --check`\n   PASS: no output. Log: phase3-diff-check.log.\n\nLogs are under the runtime directory above. No Phase 3 GPU/NCCL runtime gate is prescribed; this phase's exact tests intentionally hide CUDA and deselect GPU cases. Device independence follows detached contiguous CPU encoding; no separate CUDA digest comparison was claimed. Final repository-wide validation and independent reviews remain coordinator work, not completed by this report.\n"
+      },
+      "phase_base": "c401b89a6f218e5b3d8b0ef0bc0da925b97a65db",
+      "review_cycles": [
+        {
+          "acceptance_evidence": [
+            "Real saved/reloaded one-step manifests verify all nine fields, Boolean exploration, lowercase SHA256 and integer seeds 2**53+1/2**63-1.",
+            "Complete validated recursive bundle encoding; nested reorder/listtuple/clone/noncontiguous/file equality plus weights/normalization/clip/action/model/observation/graph changes tested.",
+            "Explicit expected-byte oracle covers typed keys, sequences, UTF8JSON, scalar tensor shape/dtype/storage, domain/version. Unsupported content rejects without repr fallback.",
+            "Actual args persisted, stochastic seeding remains after construction; no RNG operations in hashing. Existing stochastic replay passes.",
+            "Same loaded mapping hashed before construction and passed to constructor; file replacement test proves snapshot identity rather than reread.",
+            "Invalid schema/unencodable content fail before allocation/persistence; nonzero-rank forbids manifest/print/save.",
+            "Schema4 roundtrips, old omitted/unrelated extra and identical scenario identity across distinct policies/modes pass.",
+            "Post-training train.py delegates updated function; CLI signatures unchanged. All product surfaces authorized; coordinator state accurate."
+          ],
+          "base": "c401b89a6f218e5b3d8b0ef0bc0da925b97a65db",
+          "branch": "codex/implement-code-review-fixes-20260911",
+          "cycle_id": "phase3-review0",
+          "findings": [],
+          "head": "c401b89a6f218e5b3d8b0ef0bc0da925b97a65db",
+          "pre_existing_observations": [],
+          "run_id": "c2be7da3c86d46bd965ceb7d62ec74cc",
+          "target_fingerprint": "99ebe5b1ffa6fa819f065e31d7a63fb68e449cfd10e0685029d03392436f781f",
+          "unverified_risks": [
+            "No CUDA digest-equivalence runtime claim; CPU gate per plan, device independence inspected through detached contiguous CPU conversion.",
+            "Final whole-plan checks/review pending."
+          ],
+          "validation_assessment": "All four exact phase3-coordinator-validation.json entries current at root/HEAD/fingerprint, exit0; 188CPU passed/16 deselected/zero skips, Ruff/help/diff passed. Old real saved-manifest failure verified. Start/end snapshots identical, base ancestry and tracked/staged/untracked inspected. No additional reviewer tests needed. Final gates remain subsequent.",
+          "verdict": "CLEAR",
+          "worktree": "/home/nvidia/wjcoupe/retail-inventory-lab-code-review-fixes-20260911"
+        }
+      ],
+      "status": "complete",
+      "validation": [
+        {
+          "command": "CUDA_VISIBLE_DEVICES=\"\" uv run --frozen --directory inventory-lab --extra dev --extra torchrl python -m pytest -p no:cacheprovider tests/unit/test_torchrl_native_mlp_model.py tests/regression/test_mlp_evaluation_provenance.py tests/regression/test_evaluation.py -m \"not gpu\" -q",
+          "exit_code": 0,
+          "log": "/tmp/implement-plan-c2be7da3c86d46bd965ceb7d62ec74cc-a9h8u5pr/phase3-coordinator-0.log",
+          "result": "Uninstalled 1 package in 0.46ms\nInstalled 1 package in 23ms\n============================= test session starts ==============================\nplatform linux -- Python 3.11.16, pytest-9.0.3, pluggy-1.6.0\nrootdir: /home/nvidia/wjcoupe/retail-inventory-lab-code-review-fixes-20260911/inventory-lab\nconfigfile: pyproject.toml\nplugins: hypothesis-6.152.4, anyio-4.13.0, cov-7.1.0, xdist-3.8.0\ncollected 204 items / 16 deselected / 188 selected\n\ntests/unit/test_torchrl_native_mlp_model.py ............................ [ 14%]\n........................................................................ [ 53%]\n.......................................                                  [ 73%]\ntests/regression/test_mlp_evaluation_provenance.py .......               [ 77%]\ntests/regression/test_evaluation.py .................................... [ 96%]\n......                                                                   [100%]\n\n=============================== warnings summary ===============================\ntests/unit/test_torchrl_native_mlp_model.py::test_policy_yaml_requires_strict_positive_time_scale[True]\n  <frozen abc>:106: DeprecationWarning: Creating VanillaWeightUpdater which inherits from WeightUpdaterBase is deprecated. Please use WeightSyncScheme from torchrl.weight_update.weight_sync_schemes instead. This will be removed in a future version.\n\ntests/unit/test_torchrl_native_mlp_model.py::test_policy_yaml_requires_strict_positive_time_scale[True]\n  <frozen abc>:106: DeprecationWarning: Creating MultiProcessedWeightUpdater which inherits from WeightUpdaterBase is deprecated. Please use WeightSyncScheme from torchrl.weight_update.weight_sync_schemes instead. This will be removed in a future version.\n\ntests/unit/test_torchrl_native_mlp_model.py::test_policy_yaml_requires_strict_positive_time_scale[True]\n  <frozen abc>:106: DeprecationWarning: Creating RemoteModuleWeightUpdater which inherits from WeightUpdaterBase is deprecated. Please use WeightSyncScheme from torchrl.weight_update.weight_sync_schemes instead. This will be removed in a future version.\n\ntests/unit/test_torchrl_native_mlp_model.py::test_policy_yaml_requires_strict_positive_time_scale[True]\n  <frozen abc>:106: DeprecationWarning: Creating RayWeightUpdater which inherits from WeightUpdaterBase is deprecated. Please use WeightSyncScheme from torchrl.weight_update.weight_sync_schemes instead. This will be removed in a future version.\n\n-- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html\n================ 188 passed, 16 deselected, 4 warnings in 8.43s ================\n",
+          "tested_head": "c401b89a6f218e5b3d8b0ef0bc0da925b97a65db",
+          "tested_snapshot": "99ebe5b1ffa6fa819f065e31d7a63fb68e449cfd10e0685029d03392436f781f",
+          "working_directory": "/home/nvidia/wjcoupe/retail-inventory-lab-code-review-fixes-20260911"
+        },
+        {
+          "command": "CUDA_VISIBLE_DEVICES=\"\" uv run --frozen --directory inventory-lab --extra dev --extra torchrl python -m ruff check examples/mlp/evaluate.py examples/mlp/policy/bundle.py tests/unit/test_torchrl_native_mlp_model.py tests/regression/test_mlp_evaluation_provenance.py",
+          "exit_code": 0,
+          "log": "/tmp/implement-plan-c2be7da3c86d46bd965ceb7d62ec74cc-a9h8u5pr/phase3-coordinator-1.log",
+          "result": "Uninstalled 1 package in 0.46ms\nInstalled 1 package in 20ms\nAll checks passed!\n",
+          "tested_head": "c401b89a6f218e5b3d8b0ef0bc0da925b97a65db",
+          "tested_snapshot": "99ebe5b1ffa6fa819f065e31d7a63fb68e449cfd10e0685029d03392436f781f",
+          "working_directory": "/home/nvidia/wjcoupe/retail-inventory-lab-code-review-fixes-20260911"
+        },
+        {
+          "command": "CUDA_VISIBLE_DEVICES=\"\" uv run --frozen --directory inventory-lab --extra dev --extra torchrl python examples/mlp/evaluate.py --help",
+          "exit_code": 0,
+          "log": "/tmp/implement-plan-c2be7da3c86d46bd965ceb7d62ec74cc-a9h8u5pr/phase3-coordinator-2.log",
+          "result": "Uninstalled 1 package in 0.40ms\nInstalled 1 package in 4ms\nusage: evaluate.py [-h] --scenario SCENARIO --checkpoint CHECKPOINT --device\n                   DEVICE --num-envs NUM_ENVS --world-size WORLD_SIZE\n                   --horizon HORIZON --base-seed BASE_SEED\n                   --evaluation-protocol EVALUATION_PROTOCOL --output-dir\n                   OUTPUT_DIR [--trajectories]\n                   [--stochastic | --deterministic] [--validate-only]\n\nEvaluate an MLP bundle using explicit Inventory Lab inputs.\n\noptions:\n  -h, --help            show this help message and exit\n  --scenario SCENARIO\n  --checkpoint CHECKPOINT\n  --device DEVICE\n  --num-envs NUM_ENVS\n  --world-size WORLD_SIZE\n  --horizon HORIZON\n  --base-seed BASE_SEED\n  --evaluation-protocol EVALUATION_PROTOCOL\n  --output-dir OUTPUT_DIR\n  --trajectories\n  --stochastic\n  --deterministic\n  --validate-only\n",
+          "tested_head": "c401b89a6f218e5b3d8b0ef0bc0da925b97a65db",
+          "tested_snapshot": "99ebe5b1ffa6fa819f065e31d7a63fb68e449cfd10e0685029d03392436f781f",
+          "working_directory": "/home/nvidia/wjcoupe/retail-inventory-lab-code-review-fixes-20260911"
+        },
+        {
+          "command": "git diff --check",
+          "exit_code": 0,
+          "log": "/tmp/implement-plan-c2be7da3c86d46bd965ceb7d62ec74cc-a9h8u5pr/phase3-coordinator-3.log",
+          "result": "Passed without output",
+          "tested_head": "c401b89a6f218e5b3d8b0ef0bc0da925b97a65db",
+          "tested_snapshot": "99ebe5b1ffa6fa819f065e31d7a63fb68e449cfd10e0685029d03392436f781f",
+          "working_directory": "/home/nvidia/wjcoupe/retail-inventory-lab-code-review-fixes-20260911"
+        }
+      ],
       "write_surface_exceptions": []
     }
   ],
