@@ -292,6 +292,16 @@ calls `run_rollout()` with allocated `num_envs`, active `num_episodes`, and grou
 size all equal, so a non-divisible final group is allocated at its smaller
 active size.
 
+Flat evaluation records preserve `episode_id`, `seed`, `master_seed`, and
+`rollout_seed` as Python integers, stored as signed int64 columns in
+`episodes.parquet`. Metric columns remain floating point. Manifest JSON retains
+integer protocol seeds and base seeds; readers must preserve integer precision
+rather than cast identifiers through floating point. This corrects the previous
+loss of adjacent seed identities above `2**53`, through the existing supported
+signed-int64 seed range. Historical artifacts are not rewritten; rounded seed
+values cannot be recovered from their floating-point records alone. The
+randomness contract version and trajectory schema version are unchanged.
+
 Each group retains the ordered explicit episode seeds as immutable identities.
 Its 63-bit seed is derived by SHA-256 over UTF-8 compact canonical JSON with
 exactly these fields:

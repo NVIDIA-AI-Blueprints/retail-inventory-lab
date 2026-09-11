@@ -2,9 +2,9 @@
 
 ## Execution State
 
-**Current Phase:** Phase 2 - Preserve integer episode identity
+**Current Phase:** Phase 3 - Remove dynamic index extraction from the rollout cycle
 **Status:** pending
-**Next Phase:** Phase 3 - Remove dynamic index extraction from the rollout cycle
+**Next Phase:** Phase 4 - Close simulation and configuration coverage gaps
 **Final Review:** pending
 **Approval Gate:** Explicit invocation of $implement-plan with this plan path
 
@@ -425,7 +425,7 @@ particularly the discrete-distribution definition and minimization formula.
 
 **Goal:** Preserve exact integer episode identifiers through evaluation and persisted records.
 
-**Status:** pending
+**Status:** complete
 
 **Depends on:** Phase 0, Phase 1
 

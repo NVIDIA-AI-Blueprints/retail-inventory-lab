@@ -2,10 +2,12 @@
 
 from __future__ import annotations
 
+import json
 import re
 from fractions import Fraction
 from pathlib import Path
 
+import pandas as pd
 import pytest
 import torch
 
@@ -17,6 +19,7 @@ from inventory_lab.config import (
     scenario_components_digest,
 )
 from inventory_lab.evaluation import run_scenario_evaluation
+from inventory_lab.evaluation.manifest import ExperimentManifest, build_scenario_manifest
 from inventory_lab.evaluation.monte_carlo import (
     EpisodeSpec,
     _aggregate_summary,
@@ -25,6 +28,7 @@ from inventory_lab.evaluation.monte_carlo import (
     _merge_distributed_record_payloads,
     _shard_episode_plan,
 )
+from inventory_lab.evaluation.reporting import save_results
 from inventory_lab.sim.kpi import _var_cvar
 
 
@@ -387,3 +391,55 @@ def test_non_divisible_evaluation_uses_one_smaller_group_without_extra_rows() ->
         2,
     ]
     assert [record["batch_row"] for record in result.episode_records[-2:]] == [0, 1]
+
+
+@pytest.mark.parametrize("seeds", [[2**53, 2**53 + 1], [2**63 - 2, 2**63 - 1]])
+def test_large_episode_identity_survives_evaluation_and_artifacts(tmp_path, seeds):
+    components = load_scenario_components("baseline", device="cpu")
+    runtime = RuntimeConfig(device="cpu", num_envs=2)
+    protocol = EvaluationProtocol(
+        num_episodes=2, episode_seeds=seeds, metrics=["total_cost"]
+    )
+    result = run_scenario_evaluation(
+        scenario_components=components,
+        policy=lambda state: torch.zeros(
+            state.inventory.shape[0], components.graph.num_actions
+        ),
+        runtime=runtime,
+        evaluation_protocol=protocol,
+        horizon=2,
+    )
+    assert result.rollout_results[0].episode_seeds == seeds
+    for key, expected in {
+        "episode_id": [0, 1], "seed": seeds,
+        "master_seed": seeds, "rollout_seed": seeds,
+    }.items():
+        actual = [record[key] for record in result.episode_records]
+        assert actual == expected
+        assert all(type(value) is int for value in actual)
+    assert all(type(record["total_cost"]) is float for record in result.episode_records)
+
+    manifest = build_scenario_manifest(
+        scenario_components=components,
+        execution_identity=result.execution_identity,
+        runtime=runtime,
+        evaluation_protocol=protocol,
+        base_seed=seeds[0],
+        horizon=2,
+    )
+    run_dir = save_results(result, tmp_path, manifest)
+    episodes = pd.read_parquet(run_dir / "episodes.parquet")
+    for key, expected in {
+        "episode_id": [0, 1], "seed": seeds,
+        "master_seed": seeds, "rollout_seed": seeds,
+    }.items():
+        assert str(episodes[key].dtype) == "int64"
+        assert episodes[key].tolist() == expected
+    assert episodes.groupby("seed").size().to_dict() == dict.fromkeys(seeds, 1)
+    loaded = ExperimentManifest.load(run_dir / "manifest.json")
+    assert loaded.seeds == seeds
+    assert loaded.config_snapshot["evaluation_protocol"]["episode_seeds"] == seeds
+    payload = json.loads((run_dir / "manifest.json").read_text())
+    assert payload["seeds"] == seeds
+    assert all(type(seed) is int for seed in payload["seeds"])
+    assert json.loads((run_dir / "summary.json").read_text())["metrics"] == result.summary

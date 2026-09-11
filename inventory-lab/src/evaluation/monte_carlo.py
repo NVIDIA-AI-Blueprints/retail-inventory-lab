@@ -51,7 +51,7 @@ class MonteCarloResult:
     episode_records : list[dict[str, Any]]
         Per-episode flat dicts (one per completed episode across all seeds).
         Each dict has keys including ``episode_id``, ``master_seed``, and
-        ``rollout_seed``,
+        ``rollout_seed`` as integers; metric values are floats. Metrics include
         ``total_cost``, per-component costs, ``fill_rate``, ``service_level``,
         ``stockout_node_sku_days``, its ``stockout_events`` count alias,
         ``inventory_turns`` and measured-window
@@ -323,7 +323,7 @@ def run_monte_carlo_evaluation(
                 episode_id=spec.episode_id,
                 master_seed=spec.master_seed,
             )
-            rec["rollout_seed"] = float(spec.rollout_seed)
+            rec["rollout_seed"] = spec.rollout_seed
             stream_seeds = result.metadata["random_stream_seeds"]
             rec.update(
                 {
@@ -676,8 +676,8 @@ def _kpi_dict_to_flat_record(
     kpis: dict[str, Tensor],
     episode_id: int,
     master_seed: int,
-) -> dict[str, float]:
-    """Convert a per-episode KPI dict (Tensors) to a flat dict of floats.
+) -> dict[str, int | float]:
+    """Convert KPIs to scalar metrics while retaining integer episode identity.
 
     Batches the per-KPI ``.cpu()`` transfers into a single host copy to keep
     GPU sync overhead at one boundary per episode rather than O(num KPIs).
@@ -695,9 +695,9 @@ def _kpi_dict_to_flat_record(
     stacked = torch.stack(scalars).cpu().tolist()
     values = dict(zip(present_keys, stacked, strict=True))
     return {
-        "episode_id": float(episode_id),
-        "seed": float(master_seed),
-        "master_seed": float(master_seed),
+        "episode_id": episode_id,
+        "seed": master_seed,
+        "master_seed": master_seed,
         **values,
         "stockout_events": values["stockout_node_sku_days"],
     }
@@ -735,7 +735,7 @@ def episode_records_from_kpi_batch_row(
     episode_id: int,
     master_seed: int,
     graph: CompiledGraph,
-) -> tuple[dict[str, float], list[dict[str, Any]]]:
+) -> tuple[dict[str, int | float], list[dict[str, Any]]]:
     """Convert one row of batched terminal KPIs into flat + node-SKU records.
 
     Used by neural-policy evaluation paths where
