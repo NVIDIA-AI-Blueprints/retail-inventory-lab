@@ -448,11 +448,241 @@
     {
       "checkpoint_commit": null,
       "heading": "Phase 4 - Verify cross-layer profiles and finish documentation",
-      "implementation": null,
-      "phase_base": null,
-      "review_cycles": [],
-      "status": "pending",
-      "validation": [],
+      "implementation": {
+        "acceptance": [
+          "Default profile records all five default values, including zero and both inclusive percentage endpoints exercised by existing bounds tests; integration records 98.7 and 100 percentages and zero costs. A new service reloads all normalized float mappings and registered receipts. Node consumes actual API definitions and checks minimum bounds, percentage maximum/format, cost primary, primary tie resolved by fill-rate secondary.",
+          "Custom profile has reward maximize primary, latency minimize secondary, observations display-only. Three real tool SUCCESS calls flow through service/registry/events/list/detail API. Node ranks reward then latency despite conflicting observations and display order, checks units and maximize evolution.",
+          "Empty profile uses explicit empty catalog, rejects SUCCESS before real receipt registration, then persists SUCCESS with empty metrics and definitions. Node verifies no eligibility, no markup, no plot winner and explicit no-primary state.",
+          "Each fixture creates an approved plan and valid Inventory Lab baseline RunSpec, claims its local run, writes a local artifact and registers its actual hashed receipt. No claim/receipt verifier is patched; no GPU/evaluator execution is required for this assistant-only contract.",
+          "Integration writes actual API definitions and experiment JSON to pytest tmp_path and invokes the existing Node suite with METRIC_API_FIXTURE. The conditionally registered serialized API test uses the production metrics.js helpers; it is exercised in focused and full pytest, while standalone Node runs remain self-contained.",
+          "Docs replace stale interim fixed-persistence wording, give a three-metric custom catalog, explain final flat mapping and manual existing-store handling, add canonical evolution/status routes, document Node integration prerequisite and identify deferred domain seams.",
+          "Audit found fixed metric keys only in shared default factory, default documentation, and legitimate simulator/policy skill content. Remaining source cost-evolution references are the two allowed route alias mappings. No old kpis/ExperimentKPIs source consumer remains."
+        ],
+        "branch": "codex/implement-modular-kpis-20260911",
+        "completion": "COMPLETE",
+        "files": [
+          "agent/tests/test_metric_integration.py",
+          "agent/tests/dashboard_metrics.test.cjs",
+          "agent/README.md",
+          "docs/assistant_configuration.md",
+          "docs/inventory_lab_assistant_architecture.md"
+        ],
+        "fingerprint": "56def4735d985295c400d08b34d6566107ac8ecbec7f28c7e6f7e083fe3ec132",
+        "notes": "No Git, plan, ledger, blocker, ownership or other worktree changes. Plan/ledger dirt visible in snapshot belongs to coordinator.",
+        "owning_contract_findings": [],
+        "phase": "Phase 4 - Verify cross-layer profiles and finish documentation",
+        "phase_base": "8ec8af3e4f0b21bdc435611f2011959ddb1152d4",
+        "risks": [
+          "No production changes were needed. Deferred domain skills, manager prompt, artifact layout, branding and runtime identity remain unchanged. Node.js 18+ is required by cross-layer tests and documented; no additional dependency was added."
+        ],
+        "validation": [
+          {
+            "command": "uv run --directory agent python -m ruff check src tests",
+            "exit_code": 0,
+            "log": "/tmp/implement-plan-6934ed1358644d8899521bf86a41f9ff-opa7na8s/phase4-implementation-0.log",
+            "result": "All checks passed!\n",
+            "tested_snapshot": {
+              "branch": "codex/implement-modular-kpis-20260911",
+              "fingerprint": "56def4735d985295c400d08b34d6566107ac8ecbec7f28c7e6f7e083fe3ec132",
+              "head": "8ec8af3e4f0b21bdc435611f2011959ddb1152d4",
+              "worktree": "/home/nvidia/wjcoupe/retail-inventory-lab-modular-kpis-20260911"
+            },
+            "working_directory": "/home/nvidia/wjcoupe/retail-inventory-lab-modular-kpis-20260911"
+          },
+          {
+            "command": "uv run --directory agent python -m mypy src",
+            "exit_code": 0,
+            "log": "/tmp/implement-plan-6934ed1358644d8899521bf86a41f9ff-opa7na8s/phase4-implementation-1.log",
+            "result": "Success: no issues found in 55 source files\n",
+            "tested_snapshot": {
+              "branch": "codex/implement-modular-kpis-20260911",
+              "fingerprint": "56def4735d985295c400d08b34d6566107ac8ecbec7f28c7e6f7e083fe3ec132",
+              "head": "8ec8af3e4f0b21bdc435611f2011959ddb1152d4",
+              "worktree": "/home/nvidia/wjcoupe/retail-inventory-lab-modular-kpis-20260911"
+            },
+            "working_directory": "/home/nvidia/wjcoupe/retail-inventory-lab-modular-kpis-20260911"
+          },
+          {
+            "command": "uv run --directory agent python -m pytest -k 'test_metric_integration' -q",
+            "exit_code": 0,
+            "log": "/tmp/implement-plan-6934ed1358644d8899521bf86a41f9ff-opa7na8s/phase4-implementation-2.log",
+            "result": "...                                                                      [100%]\n3 passed, 396 deselected in 6.52s\n",
+            "tested_snapshot": {
+              "branch": "codex/implement-modular-kpis-20260911",
+              "fingerprint": "56def4735d985295c400d08b34d6566107ac8ecbec7f28c7e6f7e083fe3ec132",
+              "head": "8ec8af3e4f0b21bdc435611f2011959ddb1152d4",
+              "worktree": "/home/nvidia/wjcoupe/retail-inventory-lab-modular-kpis-20260911"
+            },
+            "working_directory": "/home/nvidia/wjcoupe/retail-inventory-lab-modular-kpis-20260911"
+          },
+          {
+            "command": "node --check agent/*/api/static/dashboard.js",
+            "exit_code": 0,
+            "log": "/tmp/implement-plan-6934ed1358644d8899521bf86a41f9ff-opa7na8s/phase4-implementation-3.log",
+            "result": "Passed; no output.",
+            "tested_snapshot": {
+              "branch": "codex/implement-modular-kpis-20260911",
+              "fingerprint": "56def4735d985295c400d08b34d6566107ac8ecbec7f28c7e6f7e083fe3ec132",
+              "head": "8ec8af3e4f0b21bdc435611f2011959ddb1152d4",
+              "worktree": "/home/nvidia/wjcoupe/retail-inventory-lab-modular-kpis-20260911"
+            },
+            "working_directory": "/home/nvidia/wjcoupe/retail-inventory-lab-modular-kpis-20260911"
+          },
+          {
+            "command": "node --test agent/*/dashboard_metrics.test.cjs",
+            "exit_code": 0,
+            "log": "/tmp/implement-plan-6934ed1358644d8899521bf86a41f9ff-opa7na8s/phase4-implementation-4.log",
+            "result": "\u2714 formatting preserves percentage points, zero, units and missing values (10.603938ms)\n\u2714 ranking follows priorities and directions with deterministic ties and missing last when reversed (0.404129ms)\n\u2714 plot preparation keeps generations, omits missing endpoints and selects maximize/minimize winners (0.973155ms)\n\u2714 actual renderers use catalog metadata, stable winner, generic details and shared SSE reload (11.208292ms)\n\u2714 catalog load failure retains consistent state and surfaces existing refresh error (1.381637ms)\n\u2714 evolution renderer uses prepared plot data, escaped metadata and accessible point labels (2.103271ms)\n\u2139 tests 6\n\u2139 suites 0\n\u2139 pass 6\n\u2139 fail 0\n\u2139 cancelled 0\n\u2139 skipped 0\n\u2139 todo 0\n\u2139 duration_ms 60.972386\n",
+            "tested_snapshot": {
+              "branch": "codex/implement-modular-kpis-20260911",
+              "fingerprint": "56def4735d985295c400d08b34d6566107ac8ecbec7f28c7e6f7e083fe3ec132",
+              "head": "8ec8af3e4f0b21bdc435611f2011959ddb1152d4",
+              "worktree": "/home/nvidia/wjcoupe/retail-inventory-lab-modular-kpis-20260911"
+            },
+            "working_directory": "/home/nvidia/wjcoupe/retail-inventory-lab-modular-kpis-20260911"
+          },
+          {
+            "command": "uv run --directory agent python -m pytest -q",
+            "exit_code": 0,
+            "log": "/tmp/implement-plan-6934ed1358644d8899521bf86a41f9ff-opa7na8s/phase4-implementation-5.log",
+            "result": "........................................................................ [ 18%]\n........................................................................ [ 36%]\n........................................................................ [ 54%]\n........................................................................ [ 72%]\n........................................................................ [ 90%]\n.......................................                                  [100%]\n399 passed in 41.33s\n",
+            "tested_snapshot": {
+              "branch": "codex/implement-modular-kpis-20260911",
+              "fingerprint": "56def4735d985295c400d08b34d6566107ac8ecbec7f28c7e6f7e083fe3ec132",
+              "head": "8ec8af3e4f0b21bdc435611f2011959ddb1152d4",
+              "worktree": "/home/nvidia/wjcoupe/retail-inventory-lab-modular-kpis-20260911"
+            },
+            "working_directory": "/home/nvidia/wjcoupe/retail-inventory-lab-modular-kpis-20260911"
+          },
+          {
+            "command": "git diff --check",
+            "exit_code": 0,
+            "log": "/tmp/implement-plan-6934ed1358644d8899521bf86a41f9ff-opa7na8s/phase4-implementation-6.log",
+            "result": "Passed; no output.",
+            "tested_snapshot": {
+              "branch": "codex/implement-modular-kpis-20260911",
+              "fingerprint": "56def4735d985295c400d08b34d6566107ac8ecbec7f28c7e6f7e083fe3ec132",
+              "head": "8ec8af3e4f0b21bdc435611f2011959ddb1152d4",
+              "worktree": "/home/nvidia/wjcoupe/retail-inventory-lab-modular-kpis-20260911"
+            },
+            "working_directory": "/home/nvidia/wjcoupe/retail-inventory-lab-modular-kpis-20260911"
+          }
+        ],
+        "worktree": "/home/nvidia/wjcoupe/retail-inventory-lab-modular-kpis-20260911",
+        "write_surface_exceptions": []
+      },
+      "phase_base": "8ec8af3e4f0b21bdc435611f2011959ddb1152d4",
+      "review_cycles": [
+        {
+          "acceptance": "PASS: default five values across tool/persistence/events/API/JS ranking/bounds/percentage; custom reward maximize latency minimize displayonly priority/display independence; empty SUCCESS rejects absent receipt and succeeds real receipt with unranked JS; valid RunSpecs actual claims/artifacts/receipt methods and terminal rejection; actual API JSON Node input; docs reconciled fields/lifecycle/routes/formats/schema break; all five test/docs files authorized, no product edits.",
+          "base": "8ec8af3e4f0b21bdc435611f2011959ddb1152d4",
+          "cycle": "phase4-review1",
+          "findings": [],
+          "fingerprint": "56def4735d985295c400d08b34d6566107ac8ecbec7f28c7e6f7e083fe3ec132",
+          "pre_existing": [],
+          "risks": [
+            "Local evidence registration/transport verified; simulator execution GPU/live services excluded by plan."
+          ],
+          "run_id": "6934ed1358644d8899521bf86a41f9ff",
+          "target": "worktree",
+          "validation": "CURRENT: all7exactcommands assignedworktree verified snapshot; ruff,mypy55,3integration396deselected including API Node perprofile,nodecheck,6Node0skipped,399fullpytest40.91s,diffcheck. Ending HEAD/fingerprint unchanged. No redundant tests.",
+          "verdict": "CLEAR"
+        }
+      ],
+      "status": "complete",
+      "validation": [
+        {
+          "command": "uv run --directory agent python -m ruff check src tests",
+          "exit_code": 0,
+          "log": "/tmp/implement-plan-6934ed1358644d8899521bf86a41f9ff-opa7na8s/phase4-0.log",
+          "result": "All checks passed!\n",
+          "tested_snapshot": {
+            "branch": "codex/implement-modular-kpis-20260911",
+            "fingerprint": "56def4735d985295c400d08b34d6566107ac8ecbec7f28c7e6f7e083fe3ec132",
+            "head": "8ec8af3e4f0b21bdc435611f2011959ddb1152d4",
+            "worktree": "/home/nvidia/wjcoupe/retail-inventory-lab-modular-kpis-20260911"
+          },
+          "working_directory": "/home/nvidia/wjcoupe/retail-inventory-lab-modular-kpis-20260911"
+        },
+        {
+          "command": "uv run --directory agent python -m mypy src",
+          "exit_code": 0,
+          "log": "/tmp/implement-plan-6934ed1358644d8899521bf86a41f9ff-opa7na8s/phase4-1.log",
+          "result": "Success: no issues found in 55 source files\n",
+          "tested_snapshot": {
+            "branch": "codex/implement-modular-kpis-20260911",
+            "fingerprint": "56def4735d985295c400d08b34d6566107ac8ecbec7f28c7e6f7e083fe3ec132",
+            "head": "8ec8af3e4f0b21bdc435611f2011959ddb1152d4",
+            "worktree": "/home/nvidia/wjcoupe/retail-inventory-lab-modular-kpis-20260911"
+          },
+          "working_directory": "/home/nvidia/wjcoupe/retail-inventory-lab-modular-kpis-20260911"
+        },
+        {
+          "command": "uv run --directory agent python -m pytest -k 'test_metric_integration' -q",
+          "exit_code": 0,
+          "log": "/tmp/implement-plan-6934ed1358644d8899521bf86a41f9ff-opa7na8s/phase4-2.log",
+          "result": "...                                                                      [100%]\n3 passed, 396 deselected in 6.50s\n",
+          "tested_snapshot": {
+            "branch": "codex/implement-modular-kpis-20260911",
+            "fingerprint": "56def4735d985295c400d08b34d6566107ac8ecbec7f28c7e6f7e083fe3ec132",
+            "head": "8ec8af3e4f0b21bdc435611f2011959ddb1152d4",
+            "worktree": "/home/nvidia/wjcoupe/retail-inventory-lab-modular-kpis-20260911"
+          },
+          "working_directory": "/home/nvidia/wjcoupe/retail-inventory-lab-modular-kpis-20260911"
+        },
+        {
+          "command": "node --check agent/*/api/static/dashboard.js",
+          "exit_code": 0,
+          "log": "/tmp/implement-plan-6934ed1358644d8899521bf86a41f9ff-opa7na8s/phase4-3.log",
+          "result": "Passed; no output.",
+          "tested_snapshot": {
+            "branch": "codex/implement-modular-kpis-20260911",
+            "fingerprint": "56def4735d985295c400d08b34d6566107ac8ecbec7f28c7e6f7e083fe3ec132",
+            "head": "8ec8af3e4f0b21bdc435611f2011959ddb1152d4",
+            "worktree": "/home/nvidia/wjcoupe/retail-inventory-lab-modular-kpis-20260911"
+          },
+          "working_directory": "/home/nvidia/wjcoupe/retail-inventory-lab-modular-kpis-20260911"
+        },
+        {
+          "command": "node --test agent/*/dashboard_metrics.test.cjs",
+          "exit_code": 0,
+          "log": "/tmp/implement-plan-6934ed1358644d8899521bf86a41f9ff-opa7na8s/phase4-4.log",
+          "result": "\u2714 formatting preserves percentage points, zero, units and missing values (10.644674ms)\n\u2714 ranking follows priorities and directions with deterministic ties and missing last when reversed (0.40717ms)\n\u2714 plot preparation keeps generations, omits missing endpoints and selects maximize/minimize winners (0.984195ms)\n\u2714 actual renderers use catalog metadata, stable winner, generic details and shared SSE reload (11.3721ms)\n\u2714 catalog load failure retains consistent state and surfaces existing refresh error (1.441253ms)\n\u2714 evolution renderer uses prepared plot data, escaped metadata and accessible point labels (2.143559ms)\n\u2139 tests 6\n\u2139 suites 0\n\u2139 pass 6\n\u2139 fail 0\n\u2139 cancelled 0\n\u2139 skipped 0\n\u2139 todo 0\n\u2139 duration_ms 60.502176\n",
+          "tested_snapshot": {
+            "branch": "codex/implement-modular-kpis-20260911",
+            "fingerprint": "56def4735d985295c400d08b34d6566107ac8ecbec7f28c7e6f7e083fe3ec132",
+            "head": "8ec8af3e4f0b21bdc435611f2011959ddb1152d4",
+            "worktree": "/home/nvidia/wjcoupe/retail-inventory-lab-modular-kpis-20260911"
+          },
+          "working_directory": "/home/nvidia/wjcoupe/retail-inventory-lab-modular-kpis-20260911"
+        },
+        {
+          "command": "uv run --directory agent python -m pytest -q",
+          "exit_code": 0,
+          "log": "/tmp/implement-plan-6934ed1358644d8899521bf86a41f9ff-opa7na8s/phase4-5.log",
+          "result": "........................................................................ [ 18%]\n........................................................................ [ 36%]\n........................................................................ [ 54%]\n........................................................................ [ 72%]\n........................................................................ [ 90%]\n.......................................                                  [100%]\n399 passed in 40.91s\n",
+          "tested_snapshot": {
+            "branch": "codex/implement-modular-kpis-20260911",
+            "fingerprint": "56def4735d985295c400d08b34d6566107ac8ecbec7f28c7e6f7e083fe3ec132",
+            "head": "8ec8af3e4f0b21bdc435611f2011959ddb1152d4",
+            "worktree": "/home/nvidia/wjcoupe/retail-inventory-lab-modular-kpis-20260911"
+          },
+          "working_directory": "/home/nvidia/wjcoupe/retail-inventory-lab-modular-kpis-20260911"
+        },
+        {
+          "command": "git diff --check",
+          "exit_code": 0,
+          "log": "/tmp/implement-plan-6934ed1358644d8899521bf86a41f9ff-opa7na8s/phase4-6.log",
+          "result": "Passed; no output.",
+          "tested_snapshot": {
+            "branch": "codex/implement-modular-kpis-20260911",
+            "fingerprint": "56def4735d985295c400d08b34d6566107ac8ecbec7f28c7e6f7e083fe3ec132",
+            "head": "8ec8af3e4f0b21bdc435611f2011959ddb1152d4",
+            "worktree": "/home/nvidia/wjcoupe/retail-inventory-lab-modular-kpis-20260911"
+          },
+          "working_directory": "/home/nvidia/wjcoupe/retail-inventory-lab-modular-kpis-20260911"
+        }
+      ],
       "write_surface_exceptions": []
     }
   ],

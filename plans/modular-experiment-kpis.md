@@ -10,7 +10,7 @@ changes assistant result recording and presentation, not simulator KPI semantics
 ## Execution State
 
 **Current Phase:** Phase 4 - Verify cross-layer profiles and finish documentation
-**Status:** pending
+**Status:** complete
 **Next Phase:** none
 **Final Review:** pending
 **Integration Target:** min-sim-changes
@@ -471,7 +471,7 @@ git diff --check
 
 **Goal:** Prove both the default Inventory Lab profile and a non-inventory profile work across the completed implementation.
 
-**Status:** pending
+**Status:** complete
 
 **Depends on:** Phase 3 - Render metric-driven Dashboard views
 

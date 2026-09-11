@@ -212,6 +212,8 @@ to connected SSE clients without treating events as persisted state.
 The API service exposes:
 
 - `/`: static experiment Dashboard.
+- `/metric-evolution`: configured primary metric by lineage generation; `/cost-evolution` is a legacy alias.
+- `/api/experiment-statuses`: lifecycle presentation metadata.
 - `/api/experiment-metrics`: configured typed metric definitions in display order.
 - `/api/experiments`: current experiment records with flat `metrics` mappings from `ExperimentService`.
 - `/api/experiments/{experiment_id}`: one experiment with resolved subagent job activity.
@@ -295,3 +297,12 @@ Use **Inventory Lab Assistant** for the overall system and user-facing product.
 Use **manager agent** for the central agent loop that coordinates experiment
 work. Use **developer subagent** or **coding agent developer** for external
 ACP-compatible coding agents.
+
+## Remaining domain boundaries
+
+Configurable result metrics do not make the whole assistant domain-neutral.
+Bundled policy-development and analytics skills, the Inventory Lab manager
+prompt, experiment artifact paths, product branding, and runtime identity remain
+Inventory Lab specific. Generalizing those boundaries requires separate work;
+metric configuration does not change simulator KPI semantics, managed RunSpecs,
+or evaluation outputs.

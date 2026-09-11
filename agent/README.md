@@ -39,3 +39,18 @@ Run the dependency-free Dashboard behavior tests with Node.js 18 or later:
 ```bash
 node --test agent/tests/dashboard_metrics.test.cjs
 ```
+
+The full Python suite also exercises default, custom, and empty catalogs through
+manager finalization, local claim/receipt verification, persistence reload,
+and API responses. It passes those response payloads directly to the production
+Dashboard helpers, so Node.js 18 or later is required for these integration tests:
+
+```bash
+uv run --directory agent python -m pytest -k test_metric_integration -q
+```
+
+Promoted results use a flat `metrics` mapping. SUCCESS requires every configured
+metric and a verified run receipt; an empty catalog still requires the receipt.
+The former `kpis` schema has no automatic compatibility loader. Handle existing
+stores separately before upgrading; see the configuration and experiment-process
+documentation for the schema break and catalog lifecycle.

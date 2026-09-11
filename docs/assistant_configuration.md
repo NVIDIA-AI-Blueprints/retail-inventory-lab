@@ -154,7 +154,7 @@ All defaults have minimum 0 and no unit. The percentage metrics have maximum
 metrics; it never restores defaults. Configuration is fixed for the service
 lifetime. Bootstrap and standalone workers load the same active configuration.
 
-For example, a custom catalog can describe a reward and a display-only latency:
+For example, rank by reward, break ties by latency, and display observations:
 
 ```yaml
 experiments:
@@ -172,8 +172,15 @@ experiments:
         unit: ms
         format: number
         minimum: 0
-        direction: none
+        direction: minimize
         display_order: 0
+        leaderboard_priority: 2
+      - key: observations
+        label: Observations
+        format: number
+        minimum: 0
+        direction: none
+        display_order: 2
 ```
 
 Every definition requires `key`, `label`, `format`, `direction`, and
@@ -195,6 +202,14 @@ numbers use locale grouping and an optional unit suffix, with no implicit
 currency. Missing values display as an em dash; zero is a recorded value.
 
 This catalog configures assistant result metadata only. It does not change
-Inventory Lab simulator KPIs, evaluation protocols, or RunSpecs. The initial
-catalog-wiring checkpoint preserves existing fixed KPI persistence and
-finalization until the result-contract implementation is complete.
+Inventory Lab simulator KPIs, evaluation protocols, or RunSpecs. Promoted results
+are stored as the flat `Experiment.metrics` mapping and exposed by manager
+tools, events, and experiment API responses. SUCCESS requires every configured
+metric plus its verified claimed-run receipt, including when the catalog is
+empty; FAIL permits partial or empty results.
+
+The former `kpis` field and `ExperimentKPIs` model have no compatibility loader.
+Existing experiment stores require separate manual handling before using this
+version; changing the catalog does not migrate stored records. Keep one catalog
+for the service lifetime, and do not mix profiles in an existing store. Catalog
+identity and evaluation context are not recorded on each experiment.

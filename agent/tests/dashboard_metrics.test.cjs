@@ -132,3 +132,43 @@ test('evolution renderer uses prepared plot data, escaped metadata and accessibl
   assert.match(app.elements.get('#lineage-content').innerHTML,/No primary metric configured/);
   assert.ok(!app.elements.get('#lineage-content').innerHTML.includes('🏆'));
 });
+
+// Python's cross-layer fixtures invoke this case with actual API response JSON.
+// Ordinary Node runs remain self-contained; no generated fixture is committed.
+if (process.env.METRIC_API_FIXTURE) test('serialized API profile drives production formatting, ranking and plot helpers', () => {
+  const {profile, definitions: catalog, experiments, ids} = JSON.parse(fs.readFileSync(process.env.METRIC_API_FIXTURE, 'utf8'));
+  assert.equal(experiments.length, ids.length);
+  const ordered = [...experiments].sort((a, b) => m.compareRank(a, b, catalog));
+  const nodes = ids.map((id, index) => ({data: experiments.find(item => item.id === id), depth: index + 1}));
+  const plot = m.preparePlot(nodes, nodes.slice(1).map((target, index) => ({source: nodes[index], target})), catalog);
+  if (profile === 'empty') {
+    assert.deepEqual(catalog, []);
+    assert.deepEqual(experiments[0].metrics, {});
+    assert.equal(m.eligible(experiments[0], catalog), false);
+    assert.equal(m.metricMarkup(experiments[0], catalog), '');
+    assert.equal(plot.winner, null);
+    assert.equal(plot.emptyTitle, 'No primary metric configured');
+    return;
+  }
+  assert.deepEqual(ordered.map(item => item.id), [ids[2], ids[1], ids[0]]);
+  assert.equal(m.primaryDefinition(catalog).direction, profile === 'custom' ? 'maximize' : 'minimize');
+  assert.equal(plot.points.length, 3);
+  assert.equal(plot.links.length, 2);
+  assert.ok(plot.winner.data.metrics[m.primaryDefinition(catalog).key] === (profile === 'custom' ? 10 : 0));
+  assert.ok(experiments.every(item => m.eligible(item, catalog)));
+  const markup = m.metricMarkup(nodes[2].data, catalog);
+  for (const definition of catalog) assert.ok(markup.includes(`data-metric-key="${definition.key}"`));
+  if (profile === 'custom') {
+    assert.deepEqual(m.orderedDefinitions(catalog).map(item => item.key), ['latency', 'reward', 'observations']);
+    assert.equal(m.formatMetric(nodes[2].data.metrics.reward, m.primaryDefinition(catalog), 'en-US'), '10 points');
+    assert.equal(m.rankedDefinitions(catalog).length, 2);
+    assert.equal(plot.accessibleName, 'Reward (points) by experiment generation. Higher is better.');
+  } else {
+    assert.equal(catalog.length, 5);
+    assert.equal(m.primaryDefinition(catalog).key, 'mean_total_cost');
+    assert.ok(catalog.every(item => item.minimum === 0));
+    const fill = catalog.find(item => item.key === 'mean_fill_rate_percentage');
+    assert.equal(fill.maximum, 100);
+    assert.equal(m.formatMetric(nodes[1].data.metrics[fill.key], fill, 'en-US'), '98.7%');
+  }
+});
