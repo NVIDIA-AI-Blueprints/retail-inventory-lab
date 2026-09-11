@@ -262,7 +262,7 @@ class CodexSubagentConfig(OpinionatedSubagentConfigMixin, ACPBaseSubagentConfig)
         description="ACP session configuration option ID used to select the Codex model.",
     )
     session_mode: str | None = Field(
-        default="auto",
+        default="agent",
         min_length=1,
         description="Fixed Codex ACP session mode.",
     )
