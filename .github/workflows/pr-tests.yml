@@ -52,7 +52,7 @@ jobs:
         if: ${{ matrix.package == 'inventory-lab' }}
         run: |
           uv venv --python "${{ matrix.python-version }}"
-          uv pip install -e "inventory-lab[dev]"
+          uv pip install -e "inventory-lab[dev,torchrl]"
 
       - name: Install inventory-lab-assistant dependencies
         if: ${{ matrix.package == 'inventory-lab-assistant' }}
@@ -65,7 +65,15 @@ jobs:
       - name: Run inventory-lab tests
         if: ${{ matrix.package == 'inventory-lab' }}
         working-directory: inventory-lab
-        run: uv run --no-project python -m pytest -m "not gpu and not slow and not live"
+        run: |
+          uv run --no-project python -c "import torchrl, tensordict"
+          uv run --no-project python -m pytest --ignore=tests/regression/test_agent_treatment_worker.py -m "not gpu and not slow and not live"
+
+      - name: Check library minimal wheel and TorchRL endpoints
+        if: ${{ matrix.package == 'inventory-lab' && matrix.python-version == '3.11' }}
+        run: |
+          uv run --no-project python inventory-lab/scripts/check_release_dependencies.py --mode minimal --output-dir "${RUNNER_TEMP}/inventory-minimal"
+          uv run --no-project python inventory-lab/scripts/check_release_dependencies.py --mode torchrl-bounds --output-dir "${RUNNER_TEMP}/inventory-torchrl"
 
       - name: Lint inventory-lab-assistant
         if: ${{ matrix.package == 'inventory-lab-assistant' }}

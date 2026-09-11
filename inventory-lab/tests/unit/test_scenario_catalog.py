@@ -9,6 +9,7 @@ import yaml
 
 from inventory_lab.config import ScenarioReference, load_scenario, load_scenario_components
 from inventory_lab.config.scenario import ScenarioCatalog
+from tests.scenario_cases import SCENARIO_CASES
 
 PACKAGE_ROOT = Path(__file__).resolve().parents[2] / "src" / "scenarios"
 
@@ -24,11 +25,9 @@ def test_cutover_catalog_contains_exactly_baseline_and_ts1() -> None:
 
 @pytest.mark.parametrize(
     ("scenario_id", "compiled_graph_id"),
-    [("baseline", "06aa1e76c9bec6aa"), ("ts1", "ts1_compiled_00000001")],
+    [(case[0], case[1]) for case in SCENARIO_CASES],
 )
-def test_public_loader_compiles_packaged_graph_csvs(
-    scenario_id: str, compiled_graph_id: str
-) -> None:
+def test_public_loader_compiles_packaged_graph_csvs(scenario_id: str, compiled_graph_id: str) -> None:
     loaded = load_scenario(scenario_id)
     graph_dir = loaded.bundle_root / loaded.config.compiled_graph
     assert {path.name for path in graph_dir.iterdir()} == {
@@ -39,24 +38,18 @@ def test_public_loader_compiles_packaged_graph_csvs(
         "compiled_capacity_constraints.csv",
         "compiled_capacity_constraint_members.csv",
     }
-    assert load_scenario_components(scenario_id, device="cpu").graph.compiled_graph_id == (
-        compiled_graph_id
-    )
+    assert load_scenario_components(scenario_id, device="cpu").graph.compiled_graph_id == (compiled_graph_id)
 
 
 def test_catalog_rejects_duplicate_bundle_paths() -> None:
     with pytest.raises(ValueError, match="unique"):
-        ScenarioCatalog.model_validate(
-            {"schema_version": 1, "scenarios": {"one": "bundle", "two": "bundle"}}
-        )
+        ScenarioCatalog.model_validate({"schema_version": 1, "scenarios": {"one": "bundle", "two": "bundle"}})
 
 
 @pytest.mark.parametrize("path", [".", "bundle/", "./bundle", "bundle//child"])
 def test_catalog_rejects_noncanonical_bundle_paths(path: str) -> None:
     with pytest.raises(ValueError, match="safe POSIX-relative path"):
-        ScenarioCatalog.model_validate(
-            {"schema_version": 1, "scenarios": {"one": path}}
-        )
+        ScenarioCatalog.model_validate({"schema_version": 1, "scenarios": {"one": path}})
 
 
 def test_catalog_rejects_distinct_spellings_of_the_same_bundle() -> None:

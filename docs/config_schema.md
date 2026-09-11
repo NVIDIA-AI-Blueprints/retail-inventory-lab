@@ -138,6 +138,15 @@ the physical quantity KPI `total_lost_units`; `lost_sales_cost` aggregates the
 currency-valued penalty KPI of the same name. There is no ambiguous selector
 that chooses between quantity and cost.
 
+Tail metric selectors `var_95` and `cvar_95` use the equally weighted
+`total_cost` distribution across episode records. VaR retains the nearest-rank
+95th percentile. CVaR averages exactly the upper 5% probability mass, including
+fractional weight at the boundary; it is not the mean of all costs at or above
+VaR. See the empirical tail-risk formula in [the mathematical appendix](math_appendix.md).
+Historical `cvar_95` results may change under the corrected weighting; existing
+saved artifacts remain untouched. Ordinary configured summary quantiles retain
+their existing interpolation convention.
+
 Optional saved trajectories use schema version 2. The `actions` tensor is the
 pre-feasibility request over eligible edge/SKU action identities with shape
 `(episode, period, action)`. The
@@ -282,6 +291,16 @@ local episodes into consecutive groups bounded by `local_num_envs`. Monte Carlo
 calls `run_rollout()` with allocated `num_envs`, active `num_episodes`, and group
 size all equal, so a non-divisible final group is allocated at its smaller
 active size.
+
+Flat evaluation records preserve `episode_id`, `seed`, `master_seed`, and
+`rollout_seed` as Python integers, stored as signed int64 columns in
+`episodes.parquet`. Metric columns remain floating point. Manifest JSON retains
+integer protocol seeds and base seeds; readers must preserve integer precision
+rather than cast identifiers through floating point. This corrects the previous
+loss of adjacent seed identities above `2**53`, through the existing supported
+signed-int64 seed range. Historical artifacts are not rewritten; rounded seed
+values cannot be recovered from their floating-point records alone. The
+randomness contract version and trajectory schema version are unchanged.
 
 Each group retains the ordered explicit episode seeds as immutable identities.
 Its 63-bit seed is derived by SHA-256 over UTF-8 compact canonical JSON with

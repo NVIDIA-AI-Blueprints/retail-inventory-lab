@@ -130,9 +130,7 @@ def test_nonexecutable_supplier_capacity_rejects_before_graph_compilation(
     bundle = tmp_path / "scenario"
     shutil.copytree(SCENARIO_ROOT / "baseline", bundle)
     (bundle / "supplier.yaml").write_text(
-        "mode: capacitated\n"
-        "infinite_stock: true\n"
-        f"capacity_per_period: {capacity}\n",
+        f"mode: capacitated\ninfinite_stock: true\ncapacity_per_period: {capacity}\n",
         encoding="utf-8",
     )
 
@@ -142,9 +140,7 @@ def test_nonexecutable_supplier_capacity_rejects_before_graph_compilation(
     monkeypatch.setattr("inventory_lab.config.scenario.compile_graph", fail_if_called)
 
     with pytest.raises(ValidationError, match="float32"):
-        load_scenario_components(
-            ScenarioReference(path="scenario"), workspace_root=tmp_path
-        )
+        load_scenario_components(ScenarioReference(path="scenario"), workspace_root=tmp_path)
 
 
 @pytest.mark.parametrize("model", [EdgeGroupParams, EdgeOverrideParams])
@@ -153,9 +149,7 @@ def test_nonexecutable_supplier_capacity_rejects_before_graph_compilation(
     "value",
     [float("nan"), float("inf"), float("-inf"), 1e100],
 )
-def test_lead_time_moments_reject_nonexecutable_float32_values(
-    model, field_name: str, value: float
-) -> None:
+def test_lead_time_moments_reject_nonexecutable_float32_values(model, field_name: str, value: float) -> None:
     raw = {"mean": 3.0, "std": 1.0}
     raw[field_name] = value
 
@@ -268,9 +262,7 @@ def test_packaged_execution_tensors_remain_unchanged(scenario_id: str, expected_
         ),
     ],
 )
-def test_execution_digest_is_repeatable_lowercase_sha256(
-    scenario_id: str, expected_digest: str
-) -> None:
+def test_execution_digest_is_repeatable_lowercase_sha256(scenario_id: str, expected_digest: str) -> None:
     first = load_scenario_components(scenario_id, device="cpu")
     second = load_scenario_components(scenario_id, device="cpu")
 
@@ -406,12 +398,8 @@ def test_digest_cannot_use_a_caller_supplied_manifest(tmp_path: Path) -> None:
     bundle = tmp_path / "scenario"
     shutil.copytree(SCENARIO_ROOT / "baseline", bundle)
     manifest = yaml.safe_load((bundle / "scenario.yaml").read_text())
-    (bundle / "alternate-demand.yaml").write_bytes(
-        (bundle / "demand.yaml").read_bytes() + b"\n"
-    )
-    alternate = ScenarioConfig.model_validate(
-        {**manifest, "demand": "alternate-demand.yaml"}
-    )
+    (bundle / "alternate-demand.yaml").write_bytes((bundle / "demand.yaml").read_bytes() + b"\n")
+    alternate = ScenarioConfig.model_validate({**manifest, "demand": "alternate-demand.yaml"})
 
     with pytest.raises(TypeError, match="unexpected keyword argument 'config'"):
         scenario_bundle_digest(bundle, config=alternate)  # type: ignore[call-arg]
@@ -477,6 +465,81 @@ def test_noncanonical_lead_time_groups_fail_before_component_construction(
     lead_time_path.write_text(yaml.safe_dump(raw, sort_keys=False), encoding="utf-8")
 
     with pytest.raises(ValidationError, match="canonical lane_type spelling"):
-        load_scenario_components(
-            ScenarioReference(path="scenario"), workspace_root=tmp_path
-        )
+        load_scenario_components(ScenarioReference(path="scenario"), workspace_root=tmp_path)
+
+
+@pytest.mark.parametrize(
+    ("child", "path", "value", "diagnostic"),
+    [
+        ("demand", ("target_nodes", "warehouse_0"), {"mean": 5.0, "std": 1.0}, "not in graph retailer nodes"),
+        ("demand", ("target_nodes", "retailer_0", "per_sku", 9999), {"mean": 5.0, "std": 1.0}, "unknown sku_id"),
+        (
+            "demand",
+            ("target_nodes", "retailer_0", "per_sku", 1010),
+            {"mean": 5.0, "std": 1.0},
+            "no inbound supply path",
+        ),
+        ("demand", ("target_nodes", "retailer_0"), {"mean": 5.0, "std": 1.0}, "scalar values for a partial assortment"),
+        ("initial_state", ("inventory", "missing_node"), 4.0, "not in graph nodes"),
+        ("initial_state", ("inventory", "retailer_0"), {9999: 4.0}, "unknown sku_id"),
+        ("initial_state", ("inventory", "retailer_0"), {1010: 4.0}, "no inbound supply path"),
+        ("initial_state", ("inventory", "retailer_0"), 4.0, "scalar for a partial assortment"),
+        ("objective", ("holding_cost", "missing_node"), 4.0, "Objective holding_cost node"),
+        ("objective", ("lost_sales_penalty", "missing_node"), 4.0, "Objective lost_sales_penalty node"),
+        ("objective", ("fixed_order_cost", "missing_node"), 4.0, "Objective fixed_order_cost node"),
+        ("lead_time", ("edge_overrides", "MISSING"), {"mean": 2.0}, "not in graph edges"),
+        ("lead_time", ("edge_groups", "MISSING"), {"mean": 2.0, "std": 1.0}, "not a known lane_type"),
+        ("lead_time", ("edge_groups", "TRANSFER"), None, "has no lead-time edge_group"),
+    ],
+)
+def test_public_loader_rejects_single_consistency_error_before_assembly(
+    tmp_path, monkeypatch, child, path, value, diagnostic
+):
+    bundle = tmp_path / "scenario"
+    shutil.copytree(SCENARIO_ROOT / "baseline", bundle)
+    child_path = bundle / f"{child}.yaml"
+    raw = yaml.safe_load(child_path.read_text())
+    cursor = raw
+    for key in path[:-1]:
+        cursor = cursor[key]
+    if value is None:
+        del cursor[path[-1]]
+    else:
+        cursor[path[-1]] = value
+    child_path.write_text(yaml.safe_dump(raw))
+
+    def must_not_assemble(*args, **kwargs):
+        pytest.fail("consistency rejection must precede all component assembly")
+
+    for component in ("CostModule", "DemandSampler", "LeadTimeModule", "build_scenario_initial_inventory_template"):
+        monkeypatch.setattr(f"inventory_lab.config.scenario.{component}", must_not_assemble)
+    with pytest.raises(ValueError, match=diagnostic) as error:
+        load_scenario_components(ScenarioReference(path="scenario"), workspace_root=tmp_path)
+    # A valid baseline with one mutation must produce exactly the intended error.
+    assert str(error.value).count("\n- ") == 1
+
+
+def test_configured_numeric_costs_are_assembled_from_bundle(tmp_path):
+    bundle = tmp_path / "scenario"
+    shutil.copytree(SCENARIO_ROOT / "baseline", bundle)
+    objective = yaml.safe_load((bundle / "objective.yaml").read_text())
+    objective.update(
+        holding_cost={"warehouse_0": 2.25, "retailer_0": 3.5},
+        lost_sales_penalty={"retailer_0": 17.0, "retailer_1": 29.0},
+        fixed_order_cost={"retailer_0": 11.0},
+        variable_order_cost={"default_per_unit": 4.5},
+        shipping_cost={"default_per_unit": 2.75},
+    )
+    (bundle / "objective.yaml").write_text(yaml.safe_dump(objective))
+    components = load_scenario_components(ScenarioReference(path="scenario"), workspace_root=tmp_path)
+    graph = components.graph
+    costs = components.cost_module.actual_parameters
+    torch.testing.assert_close(costs.holding[graph.node_name_to_idx["warehouse_0"]], torch.full((10,), 2.25))
+    torch.testing.assert_close(costs.holding[graph.node_name_to_idx["retailer_0"]], torch.full((10,), 3.5))
+    torch.testing.assert_close(costs.lost_sales_penalty, torch.tensor([[17.0] * 10, [29.0] * 10]))
+    # E-3 has physical setup 50 plus retailer_0 business setup 11;
+    # transport SKU override 0.6 plus authored shipping addition 2.75.
+    edge, sku = graph.edge_id_to_idx["E-3"], graph.sku_id_to_idx[1001]
+    assert costs.fixed_order[edge].item() == pytest.approx(61.0)
+    assert costs.variable_order[edge, sku].item() == pytest.approx(4.5)
+    assert costs.shipping[edge, sku].item() == pytest.approx(3.35)

@@ -78,9 +78,7 @@ def compute_episode_kpis(
     if not isinstance(row_count, int) or isinstance(row_count, bool):
         raise ValueError(f"row_count must be an integer or None, got {row_count!r}")
     if not 1 <= row_count <= batch_size:
-        raise ValueError(
-            f"row_count must satisfy 1 <= row_count <= {batch_size}, got {row_count}"
-        )
+        raise ValueError(f"row_count must satisfy 1 <= row_count <= {batch_size}, got {row_count}")
 
     rows = slice(0, row_count)
     dev = state.cumulative_cost.device
@@ -89,7 +87,6 @@ def compute_episode_kpis(
     cumulative_lost_sales = state.cumulative_lost_sales[rows]
     measured_step_count = state.measured_step_count[rows]
     stockout_steps = state.stockout_steps[rows]
-    cumulative_inventory = state.cumulative_inventory[rows]
     cumulative_on_hand_units = state.cumulative_on_hand_units[rows]
     cumulative_pipeline_units = state.cumulative_pipeline_units[rows]
     cumulative_requested_quantity = state.cumulative_requested_quantity[rows]
@@ -143,15 +140,9 @@ def compute_episode_kpis(
     # ------------------------------------------------------------------
     # Inventory turns
     # ------------------------------------------------------------------
-    # Require cumulative_inventory (B, N, K) tracked in transition.
-    T_scalar = measured_steps.unsqueeze(1).unsqueeze(2).clamp(min=1.0)
-    avg_inventory = cumulative_inventory / T_scalar  # (B, N, K)
-
-    # Exclude supplier nodes whose infinite stock would dominate the denominator.
-    # Preserve fixed shapes on CUDA; fill also excludes infinite supplier stock.
-    avg_total_inv = avg_inventory.masked_fill(
-        graph.supplier_mask.view(1, graph.num_nodes, 1), 0.0,
-    ).sum(dim=(1, 2))
+    # The scalar accumulator sums non-supplier end-of-step inventory over
+    # exactly the measured window, including after warmup metric resets.
+    avg_total_inv = cumulative_on_hand_units / measured_steps.clamp(min=1.0)
     total_demand_units = cumulative_demand.sum(dim=(1, 2))
     inventory_turns = torch.where(
         avg_total_inv > 0,
@@ -251,17 +242,19 @@ def _var_cvar(costs: Tensor, quantile: float = 0.95) -> tuple[Tensor, Tensor]:
     Parameters
     ----------
     costs:
-        Shape ``(B,)`` float32.  Each element is the total episode cost
+        Shape ``(B,)`` floating point.  Each element is the total episode cost
         for one environment.
     quantile:
-        Confidence level (e.g. 0.95 for 95th percentile).
+        Confidence level in ``(0, 1)`` (e.g. 0.95 for 95th percentile).
 
     Returns
     -------
     var : Tensor (scalar)
         Value-at-Risk at *quantile*.
     cvar : Tensor (scalar)
-        Conditional VaR (expected shortfall): mean of costs >= VaR.
+        Expected shortfall over exactly the upper ``1 - quantile`` probability
+        mass, including fractional mass at the boundary. This differs from
+        the conditional mean of all costs >= VaR for discrete samples.
     """
     if costs.numel() == 0:
         zero = torch.tensor(0.0, device=costs.device)
@@ -271,7 +264,9 @@ def _var_cvar(costs: Tensor, quantile: float = 0.95) -> tuple[Tensor, Tensor]:
     # Standard percentile: ceil(q * B) - 1, clamped to valid range.
     idx = min(math.ceil(quantile * costs.numel()) - 1, costs.numel() - 1)
     var = sorted_costs[idx]
-    cvar = sorted_costs[idx:].mean()
+    # The excess-loss expression weights the boundary atom fractionally,
+    # without boolean selection or device-to-host branching.
+    cvar = var + (costs - var).clamp(min=0).mean() / (1.0 - quantile)
     return var, cvar
 
 

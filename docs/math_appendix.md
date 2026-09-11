@@ -440,6 +440,32 @@ V^{\star}(s) = \min_{\mathbf{a} \in \mathcal{A}(s)}
 \mid S_t = s,\, \mathbf{a}_t = \mathbf{a}\bigr] \Bigr\}
 $$
 
+### Empirical tail risk
+
+For equally weighted episode costs $x_1,\ldots,x_B$, sorted in ascending
+order, the nearest-rank empirical VaR is $v=x_{(\lceil\alpha B\rceil)}$.
+For $0<\alpha<1$, expected shortfall (CVaR) is
+
+$$
+\mathrm{CVaR}_\alpha
+= v + \frac{1}{B(1-\alpha)}\sum_{i=1}^{B}\max(x_i-v,0).
+$$
+
+This averages exactly the upper $1-\alpha$ probability mass, taking only
+the required fraction of the boundary atom. It is generally different from
+the conditional mean of every sample greater than or equal to VaR in a
+discrete distribution, including when samples tie at VaR.
+
+At $\alpha=0.95$, 19 zeros and one cost of 1,000 yield CVaR 1,000;
+costs 0–19 yield 19; costs 0–99 yield 97. For costs 0–29, the upper
+1.5 samples give $(29+0.5\cdot28)/1.5=86/3$. A constant distribution,
+including a single sample, has VaR and CVaR equal to that constant.
+Simulator batch KPIs and evaluation summaries use the same simulator-owned
+calculation. Evaluation weights all episode records equally, rather than
+averaging batch CVaRs. Historical `cvar_95` values from the former inclusive
+tail slice can differ; saved artifacts are not rewritten. The nearest-rank
+VaR convention and ordinary summary quantiles are unchanged.
+
 ### Evaluation stockout semantics
 
 Over the measured window, a stockout event is one retailer/SKU/period cell

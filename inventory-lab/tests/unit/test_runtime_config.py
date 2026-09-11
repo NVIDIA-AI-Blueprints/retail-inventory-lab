@@ -12,6 +12,7 @@ from inventory_lab.config import (
     ObservationConstructionConfig,
     RuntimeConfig,
     TrainingProtocol,
+    resolve_launcher_runtime,
 )
 from inventory_lab.config.training import (
     OptimizerConfig,
@@ -229,3 +230,102 @@ def test_ppo_training_allows_zero_for_bounded_and_nonnegative_coefficients() -> 
     params = PPOTrainingParams.model_validate(data)
     assert params.gamma == params.gae_lambda == 0.0
     assert params.value_loss_coef == params.entropy_coef == 0.0
+
+
+@pytest.mark.parametrize(
+    ("updates", "message"),
+    [
+        ({"episode_seeds": [1, 1]}, "episode_seeds must not contain duplicates"),
+        ({"episode_seeds": [1]}, "exactly one seed"),
+        ({"metrics": ["total_cost", "total_cost"]}, "metrics must not contain duplicates"),
+        ({"warmup_steps": -1}, "warmup_steps must be non-negative"),
+        ({"measurement_steps": 0}, "greater than 0"),
+        ({"aggregation": {"compute_quantiles": [-0.1]}}, "Quantile values"),
+        ({"aggregation": {"compute_quantiles": [1.1]}}, "Quantile values"),
+        ({"aggregation": {"compute_quantiles": [float("nan")]}}, "Quantile values"),
+    ],
+)
+def test_evaluation_protocol_rejects_single_invalid_field(updates, message):
+    raw = {"num_episodes": 2, "episode_seeds": [1, 2], "metrics": ["total_cost"]}
+    raw.update(updates)
+    with pytest.raises(ValidationError, match=message):
+        EvaluationProtocol.model_validate(raw)
+
+
+@pytest.mark.parametrize(
+    ("horizon", "world_size", "warmup", "message"),
+    [
+        (0, 1, 0, "horizon must be positive"),
+        (10, 0, 0, "world_size must be positive"),
+        (10, 1, 10, "warmup_steps must be less"),
+    ],
+)
+def test_evaluation_execution_window_boundaries(horizon, world_size, warmup, message):
+    protocol = EvaluationProtocol(num_episodes=2, episode_seeds=[1, 2], metrics=["total_cost"], warmup_steps=warmup)
+    with pytest.raises(ValueError, match=message):
+        protocol.validate_for_execution(horizon=horizon, world_size=world_size)
+
+
+@pytest.mark.parametrize(
+    ("updates", "message"),
+    [
+        ({"RANK": ""}, "requires launcher variables"),
+        ({"LOCAL_RANK": ""}, "requires launcher variables"),
+        ({"WORLD_SIZE": ""}, "requires launcher variables"),
+        ({"RANK": "one"}, "must be integers"),
+        ({"LOCAL_RANK": "1.0"}, "must be integers"),
+        ({"WORLD_SIZE": "two"}, "must be integers"),
+        ({"WORLD_SIZE": "4"}, "does not match"),
+        ({"RANK": "-1"}, "RANK must be"),
+        ({"RANK": "2"}, "RANK must be"),
+        ({"LOCAL_RANK": "-1"}, "LOCAL_RANK must be"),
+        ({"LOCAL_RANK": "2"}, "LOCAL_RANK must be"),
+    ],
+)
+def test_launcher_rejects_malformed_or_conflicting_distributed_variables(updates, message):
+    environment = {"RANK": "1", "LOCAL_RANK": "0", "WORLD_SIZE": "2"}
+    environment.update(updates)
+    with pytest.raises(ValueError, match=message):
+        resolve_launcher_runtime(
+            RuntimeConfig(device="cuda", num_envs=8, world_size=2), launcher_environment=environment
+        )
+
+
+@pytest.mark.parametrize("name", ["RANK", "LOCAL_RANK", "WORLD_SIZE"])
+def test_single_process_launcher_rejects_conflicts(name):
+    with pytest.raises(ValueError, match=f"{name}=.*conflicts"):
+        resolve_launcher_runtime(RuntimeConfig(device="cpu", num_envs=8), launcher_environment={name: "2"})
+
+
+@pytest.mark.parametrize(
+    ("minibatch", "message"), [(0, "must be positive"), (-1, "must be positive"), (7, "divisible")]
+)
+def test_launcher_rejects_invalid_global_minibatch(minibatch, message):
+    with pytest.raises(ValueError, match=message):
+        resolve_launcher_runtime(
+            RuntimeConfig(device="cuda", num_envs=8, world_size=2),
+            launcher_environment={"RANK": "1", "LOCAL_RANK": "0", "WORLD_SIZE": "2"},
+            global_minibatch_size=minibatch,
+        )
+
+
+@pytest.mark.parametrize(
+    ("world_size", "environment", "device", "expected_device", "local_batch", "local_minibatch"),
+    [
+        (1, {}, "cpu", "cpu", 24, 12),
+        (4, {"RANK": "3", "LOCAL_RANK": "1", "WORLD_SIZE": "4"}, "cuda", "cuda:1", 6, 3),
+    ],
+)
+def test_launcher_derives_local_batches_and_device(
+    world_size, environment, device, expected_device, local_batch, local_minibatch
+):
+    resolved = resolve_launcher_runtime(
+        RuntimeConfig(device=device, num_envs=24, world_size=world_size),
+        launcher_environment=environment,
+        global_minibatch_size=12,
+    )
+    assert resolved.local_num_envs == local_batch
+    assert resolved.local_minibatch_size == local_minibatch
+    assert resolved.device == expected_device
+    assert resolved.rank == int(environment.get("RANK", "0"))
+    assert resolved.local_rank == int(environment.get("LOCAL_RANK", "0"))

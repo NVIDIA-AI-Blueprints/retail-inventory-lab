@@ -34,9 +34,6 @@ EXAMPLE_BUNDLE = (
     / "policy"
     / "bundle.py"
 )
-EXPERIMENT_FIXTURE = (
-    Path(__file__).resolve().parents[1] / "fixtures" / "experiment_trainable_tiny.yaml"
-)
 
 
 def _load_ppo_module() -> object:

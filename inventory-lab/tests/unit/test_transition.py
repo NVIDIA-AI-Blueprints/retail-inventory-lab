@@ -53,21 +53,14 @@ pytestmark = pytest.mark.filterwarnings("ignore:transition\\.step\\(\\) called w
 # ---------------------------------------------------------------------------
 
 
-def _available_devices():
-    devices = ["cpu"]
-    if torch.cuda.is_available():
-        devices.append("cuda:0")
-    return devices
-
-
 # ---------------------------------------------------------------------------
 # Fixtures
 # ---------------------------------------------------------------------------
 
 
-@pytest.fixture(params=_available_devices(), scope="module")
-def graph(request):
-    return compile_graph(BASELINE_CSV_DIR, device=request.param)
+@pytest.fixture(scope="module")
+def graph(device):
+    return compile_graph(BASELINE_CSV_DIR, device=device)
 
 
 @pytest.fixture(scope="module")
@@ -396,9 +389,7 @@ class TestInventoryDeduction:
         sup_inv_after = st.inventory[:, supplier_idxs, :]
         torch.testing.assert_close(sup_inv_after, sup_inv_before)
 
-    def test_capacitated_supplier_ignores_on_hand_but_limits_outbound(
-        self, tmp_path: Path
-    ) -> None:
+    def test_capacitated_supplier_ignores_on_hand_but_limits_outbound(self, tmp_path: Path) -> None:
         """Configured production capacity, not sentinel on-hand, limits supply."""
         bundle = tmp_path / "scenario"
         shutil.copytree(
@@ -406,14 +397,10 @@ class TestInventoryDeduction:
             bundle,
         )
         (bundle / "supplier.yaml").write_text(
-            "mode: capacitated\n"
-            "infinite_stock: true\n"
-            "capacity_per_period: 150.0\n",
+            "mode: capacitated\ninfinite_stock: true\ncapacity_per_period: 150.0\n",
             encoding="utf-8",
         )
-        components = load_scenario_components(
-            ScenarioReference(path="scenario"), workspace_root=tmp_path
-        )
+        components = load_scenario_components(ScenarioReference(path="scenario"), workspace_root=tmp_path)
         graph = components.graph
         state = _fresh_state(graph, components.lead_time_module, B=2)
         supplier_idxs = torch.where(graph.supplier_mask)[0]
@@ -436,9 +423,7 @@ class TestInventoryDeduction:
         outbound = state.realized_shipments[:, supplier_edges, :].sum(dim=(1, 2))
         torch.testing.assert_close(outbound, torch.full_like(outbound, 150.0))
         torch.testing.assert_close(outbound[0], outbound[1])
-        torch.testing.assert_close(
-            state.inventory[:, supplier_idxs, :], supplier_inventory_before
-        )
+        torch.testing.assert_close(state.inventory[:, supplier_idxs, :], supplier_inventory_before)
 
 
 # ---------------------------------------------------------------------------
@@ -788,19 +773,18 @@ class TestRationing:
         st = _fresh_state(graph, lead_time_module, B=B, inventory_value=0.0)
         st.inventory[:, src_idx, 0] = 10.0
 
-        # Request 8 on E-3 and 8 on E-4 (total = 16 > 10).
+        # Request 8 on E-3 and 12 on E-4 (total = 20 > 10).
         a3 = _find_action_idx(graph, "E-3", sku_idx=0)
         a4 = _find_action_idx(graph, "E-4", sku_idx=0)
         actions = _zero_actions(B, graph)
         actions[:, a3] = 8.0
-        actions[:, a4] = 8.0
+        actions[:, a4] = 12.0
 
         step(st, actions, graph, zero_demand_sampler, lead_time_module, episode_length=100)
 
-        # Source inventory must not go below zero (guaranteed by rationing).
-        assert (st.inventory[:, src_idx, 0] >= -1e-5).all(), (
-            f"Source inventory went negative: {st.inventory[:, src_idx, 0]}"
-        )
+        torch.testing.assert_close(st.realized_shipments[:, e3_idx, 0], torch.full((B,), 4.0, device=_dev(graph)))
+        torch.testing.assert_close(st.realized_shipments[:, e4_idx, 0], torch.full((B,), 6.0, device=_dev(graph)))
+        torch.testing.assert_close(st.inventory[:, src_idx, 0], torch.zeros(B, device=_dev(graph)))
 
 
 # ---------------------------------------------------------------------------
@@ -988,50 +972,95 @@ class TestGPUTransition:
         assert str(reward.device).startswith("cuda")
 
     def test_cpu_gpu_parity(self, gpu_device):
-        """Explicit matched demand, lead times and shipments agree across devices."""
-        B = 8
-
+        """Matched nonzero realizations obey independent transition/cost arithmetic."""
         results = {}
         for dev in ("cpu", gpu_device):
-            graph = compile_graph(BASELINE_CSV_DIR, device=dev)
-            with open(CONFIGS_DIR / "lead_times" / "fixed.yaml") as f:
-                lt_cfg = ActualLeadTimeConfig.model_validate(yaml.safe_load(f))
-            lt_mod = LeadTimeModule(lt_cfg, graph, device=dev)
-            demand_cfg = ActualDemandConfig.model_validate(
-                {
-                    "family": "normal",
-                    "nonnegative_projection": "clamp_zero",
-                    "integer_projection": "round",
-                    "target_nodes": {
-                        "retailer_0": {"mean": 0.1, "std": 0.0},
-                        "retailer_1": {"mean": 0.1, "std": 0.0},
-                    },
-                }
+            components = load_scenario_components("baseline", device=dev)
+            graph = components.graph
+            st = _fresh_state(graph, components.lead_time_module, B=2)
+            warehouse = graph.node_id_to_idx[3]
+            retailer = graph.node_id_to_idx[5]
+            edge = graph.edge_id_to_idx["E-5"]
+            st.inventory[:, warehouse, 0] = 20.0
+            st.inventory[:, retailer, 0] = 3.0
+            actions = _zero_actions(2, graph)
+            actions[:, _find_action_idx(graph, "E-5", 0)] = 8.0
+            demand = torch.zeros_like(st.demand)
+            demand[:, 1, 0] = 5.0
+            lead_times = torch.full((2, graph.num_edges, graph.num_skus), 2, dtype=torch.int64, device=dev)
+            reward = step(
+                st,
+                actions,
+                graph,
+                components.demand_sampler,
+                components.lead_time_module,
+                episode_length=20,
+                cost_module=components.cost_module,
+                demand_override=demand,
+                lead_time_override=lead_times,
             )
-            ds = DemandSampler(demand_cfg, graph, device=dev)
-            st = _fresh_state(graph, lt_mod, B=B)
-            st.inventory[:] = 50.0
+            expected_inventory = torch.zeros_like(st.inventory)
+            expected_inventory[:, warehouse, 0] = 12.0
+            expected_pipeline = torch.zeros_like(st.pipeline)
+            expected_pipeline[:, edge, 0, 1] = 8.0
+            expected_lost = torch.zeros_like(st.lost_sales)
+            expected_lost[:, 1, 0] = 2.0
+            torch.testing.assert_close(st.inventory, expected_inventory)
+            torch.testing.assert_close(st.pipeline, expected_pipeline)
+            torch.testing.assert_close(st.lost_sales, expected_lost)
+            torch.testing.assert_close(st.costs, torch.tensor([[6.0, 100.0, 80.0, 8.0, 8.0]], device=dev).expand(2, -1))
+            torch.testing.assert_close(reward, torch.full((2,), -202.0, device=dev))
+            results[dev] = [value.cpu() for value in (st.inventory, st.pipeline, st.lost_sales, st.costs, reward)]
+        for cpu, cuda in zip(results["cpu"], results[gpu_device], strict=True):
+            torch.testing.assert_close(cpu, cuda)
 
-            for _ in range(5):
-                step(
-                    st,
-                    torch.full((B, graph.num_actions), 2.0, device=dev),
-                    graph,
-                    ds,
-                    lt_mod,
-                    episode_length=20,
-                    demand_override=torch.full((B, graph.retailer_indices.numel(), graph.num_skus), 3.0, device=dev),
-                    lead_time_override=torch.ones(graph.num_edges, graph.num_skus, dtype=torch.long, device=dev),
-                )
-            results[dev] = {
-                name: getattr(st, name).cpu() for name in (
-                    "inventory", "pipeline", "demand", "lost_sales", "realized_shipments",
-                    "cumulative_inventory", "cumulative_on_hand_units",
-                )
+
+@pytest.mark.gpu
+def test_cpu_gpu_repeated_transition_parity(gpu_device):
+    """Explicit matched demand, lead times and shipments agree across devices."""
+    B = 8
+
+    results = {}
+    for dev in ("cpu", gpu_device):
+        graph = compile_graph(BASELINE_CSV_DIR, device=dev)
+        with open(CONFIGS_DIR / "lead_times" / "fixed.yaml") as f:
+            lt_cfg = ActualLeadTimeConfig.model_validate(yaml.safe_load(f))
+        lt_mod = LeadTimeModule(lt_cfg, graph, device=dev)
+        demand_cfg = ActualDemandConfig.model_validate(
+            {
+                "family": "normal",
+                "nonnegative_projection": "clamp_zero",
+                "integer_projection": "round",
+                "target_nodes": {
+                    "retailer_0": {"mean": 0.1, "std": 0.0},
+                    "retailer_1": {"mean": 0.1, "std": 0.0},
+                },
             }
+        )
+        ds = DemandSampler(demand_cfg, graph, device=dev)
+        st = _fresh_state(graph, lt_mod, B=B)
+        st.inventory[:] = 50.0
 
-        for name in results["cpu"]:
-            torch.testing.assert_close(results["cpu"][name], results[gpu_device][name], atol=1e-4, rtol=1e-5)
+        for _ in range(5):
+            step(
+                st,
+                torch.full((B, graph.num_actions), 2.0, device=dev),
+                graph,
+                ds,
+                lt_mod,
+                episode_length=20,
+                demand_override=torch.full((B, graph.retailer_indices.numel(), graph.num_skus), 3.0, device=dev),
+                lead_time_override=torch.ones(graph.num_edges, graph.num_skus, dtype=torch.long, device=dev),
+            )
+        results[dev] = {
+            name: getattr(st, name).cpu() for name in (
+                "inventory", "pipeline", "demand", "lost_sales", "realized_shipments",
+                "cumulative_inventory", "cumulative_on_hand_units",
+            )
+        }
+
+    for name in results["cpu"]:
+        torch.testing.assert_close(results["cpu"][name], results[gpu_device][name], atol=1e-4, rtol=1e-5)
 
 
 @pytest.mark.parametrize("supplier_value", [1e9, float("inf")])

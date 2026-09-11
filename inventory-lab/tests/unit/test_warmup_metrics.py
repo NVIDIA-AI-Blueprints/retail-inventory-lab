@@ -48,12 +48,8 @@ def _deterministic_components():
             "retailer_1": {"mean": 1.0, "std": 0.0},
         },
     )
-    lead_time_config = ActualLeadTimeConfig.model_validate(
-        _load_yaml(CONFIGS_DIR / "lead_times" / "fixed.yaml")
-    )
-    cost_config = ObjectiveConfig.model_validate(
-        _load_yaml(CONFIGS_DIR / "costs" / "baseline_costs.yaml")
-    )
+    lead_time_config = ActualLeadTimeConfig.model_validate(_load_yaml(CONFIGS_DIR / "lead_times" / "fixed.yaml"))
+    cost_config = ObjectiveConfig.model_validate(_load_yaml(CONFIGS_DIR / "costs" / "baseline_costs.yaml"))
     return (
         graph,
         DemandSampler(demand_config, graph, device="cpu"),
@@ -189,8 +185,7 @@ def test_warmup_lifecycle_resets_reused_env_slots_and_trajectories() -> None:
     retailer_inventory = result.trajectories["inventory"][:, :, graph.retailer_mask, 0]
     torch.testing.assert_close(
         retailer_inventory[:2],
-        torch.tensor([[[4.0, 4.0], [3.0, 3.0], [2.0, 2.0], [1.0, 1.0], [0.0, 0.0]]]
-        ).expand(2, -1, -1),
+        torch.tensor([[[4.0, 4.0], [3.0, 3.0], [2.0, 2.0], [1.0, 1.0], [0.0, 0.0]]]).expand(2, -1, -1),
     )
     torch.testing.assert_close(retailer_inventory[2], retailer_inventory[0])
 
@@ -238,6 +233,7 @@ def test_measured_denominators_and_ordering_metrics_are_hand_computed() -> None:
     assert kpis["average_daily_total_cost"].item() == pytest.approx(24.0)
     assert kpis["average_daily_holding_cost"].item() == pytest.approx(10.0)
     assert kpis["average_on_hand_units"].item() == pytest.approx(30.0)
+    assert kpis["inventory_turns"].item() == pytest.approx(100.0 / 30.0)
     assert kpis["average_pipeline_units"].item() == pytest.approx(20.0)
     assert kpis["requested_order_frequency"].item() == pytest.approx(4.0 / 6.0)
     assert kpis["average_accepted_order_size"].item() == pytest.approx(10.0)
@@ -251,6 +247,7 @@ def test_measured_denominators_and_ordering_metrics_are_hand_computed() -> None:
         graph,
         action_metric_count=torch.tensor(0),
     )
+    assert zeros["inventory_turns"].item() == 0.0
     assert zeros["requested_order_frequency"].item() == 0.0
     assert zeros["average_accepted_order_size"].item() == 0.0
     assert zeros["constraint_binding_frequency"].item() == 0.0

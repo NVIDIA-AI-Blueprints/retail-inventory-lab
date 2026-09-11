@@ -2,13 +2,14 @@
 
 ## Execution State
 
-**Current Phase:** Phase 0 - Restore trustworthy GPU validation
-**Status:** pending
-**Next Phase:** Phase 1 - Correct and unify empirical CVaR
-**Final Review:** pending
+**Current Phase:** Phase 6 - Validate the combined changes for release
+**Status:** complete
+**Next Phase:** none
+**Final Review:** complete
 **Approval Gate:** Explicit invocation of $implement-plan with this plan path
 
-Implementation has not started. This conversion does not record validation passes.
+Execution progress and validated checkpoints are recorded below and in the
+sibling run ledger. Historical review evidence remains separate from run validation.
 
 - Review baseline: `min-sim-changes` at
   `8a975c00eec97a717cc44cbca8298c7b10e7ebe4`.
@@ -105,6 +106,37 @@ constraint rules lacked independent expected-output assertions.
 
 ## Global Constraints
 
+### User-approved repair policy
+
+The user explicitly authorized resolving the Phase 1 blocker and continuing
+with up to five repair attempts per phase before blocking. This overrides the
+implement-plan skill's immediate stop for repairable validation/review failures
+and its three-cycle limit for this run. Repair routine formatting within approved
+files without asking again. Record each repair attempt and its evidence; use fresh
+repair agents for review findings, rerun exact validations, and require independent
+CLEAR review before checkpointing. Do not weaken acceptance criteria or extend
+product semantics beyond this plan. An unavailable external capability or an
+unspecified design decision still requires a genuine blocker rather than five
+identical retries. Preserve all existing blocker history.
+
+
+### Run isolation
+
+This run uses branch `codex/implement-simulator-review-repairs-20260911` in
+`/home/nvidia/wjcoupe/retail-inventory-lab-simulator-repairs-20260911`, based on
+`f92577bf22c1d84925cb00e41cc165bfde690252`. Its integration target is
+`codex/simulator-review-repair-plan`; integration requires separate authorization.
+Run ID: `2bacfb9d6611409584731ae0cf12e295`.
+Set `PLAN_RUN_DIR=/tmp/implement-plan-2bacfb9d6611409584731ae0cf12e295-yije77vs`
+and `UV_PROJECT_ENVIRONMENT=$PLAN_RUN_DIR/venv` for every validation command.
+All former fixed `/tmp` coverage and disposable-environment paths now resolve
+under this runtime directory; test selections and acceptance criteria are unchanged.
+Never use or synchronize another worktree's environment. GPU workloads must
+hold a per-user host lock keyed by GPU UUID for their entire command lifetime,
+including children. Observe other GPU processes before timing; occupied or
+uncoordinated GPU resources require waiting, not a passing performance claim.
+
+
 All commands below run from the repository root; `--directory inventory-lab`
 changes the Python command's working directory to the package. Use a supported
 Python 3.11–3.13 runtime. Resolve dependencies through `uv`; record resolved
@@ -173,10 +205,10 @@ profiling and TS1 scaling; a successful exit containing only skips is a failure.
 
 ```bash
 uv run --directory inventory-lab --extra dev --extra torchrl python -c "import torch; assert torch.cuda.is_available(), 'CUDA required by this plan'; print(torch.__version__, torch.version.cuda, torch.cuda.get_device_name(0))"
-COVERAGE_FILE=/tmp/simulator-release.coverage uv run --directory inventory-lab --extra dev --extra torchrl python -m pytest -p no:cacheprovider --ignore=tests/regression/test_agent_treatment_worker.py -m "not gpu and not slow and not performance and not multi_gpu and not live" --durations=15 --cov=src/sim --cov=src/config --cov=src/graph --cov=src/envs --cov-branch --cov-report=json:/tmp/simulator-release-coverage.json
+COVERAGE_FILE=$PLAN_RUN_DIR/simulator-release.coverage uv run --directory inventory-lab --extra dev --extra torchrl python -m pytest -p no:cacheprovider --ignore=tests/regression/test_agent_treatment_worker.py -m "not gpu and not slow and not performance and not multi_gpu and not live" --durations=15 --cov=src/sim --cov=src/config --cov=src/graph --cov=src/envs --cov-branch --cov-report=json:$PLAN_RUN_DIR/simulator-release-coverage.json
 uv run --directory inventory-lab --extra dev --extra torchrl python -m pytest -p no:cacheprovider --ignore=tests/regression/test_agent_treatment_worker.py -m "gpu and not slow and not multi_gpu and not live"
-uv run --directory inventory-lab --extra dev --extra torchrl python scripts/check_release_dependencies.py --mode minimal --output-dir /tmp/simulator-release-minimal
-uv run --directory inventory-lab --extra dev --extra torchrl python scripts/check_release_dependencies.py --mode torchrl-bounds --output-dir /tmp/simulator-release-torchrl
+uv run --directory inventory-lab --extra dev --extra torchrl python scripts/check_release_dependencies.py --mode minimal --output-dir $PLAN_RUN_DIR/simulator-release-minimal
+uv run --directory inventory-lab --extra dev --extra torchrl python scripts/check_release_dependencies.py --mode torchrl-bounds --output-dir $PLAN_RUN_DIR/simulator-release-torchrl
 uv run --directory inventory-lab --extra dev --extra torchrl python -m ruff check src tests examples scripts
 uv run --directory inventory-lab --extra dev --extra torchrl python scripts/run_mypy.py
 git diff --check
@@ -184,9 +216,14 @@ git diff --check
 
 ## Phase 0 - Restore trustworthy GPU validation
 
+User-approved resume: fix the pre-existing import-order error in
+`inventory-lab/examples/mlp/evaluate.py` as a Phase 0 write-surface exception,
+then rerun validation and independent review. Approval: user replied "yes"
+to the coordinator's explicit repair-and-resume question.
+
 **Goal:** Repair test API calls, isolate invalid CUDA inputs, and make device and dependency coverage explicit.
 
-**Status:** pending
+**Status:** complete
 
 **Depends on:** none
 
@@ -282,8 +319,8 @@ uv run --directory inventory-lab --extra dev --extra torchrl python -c "import t
 uv run --directory inventory-lab --extra dev --extra torchrl python -m pytest -p no:cacheprovider tests/unit/test_actions.py tests/unit/test_transition.py tests/unit/test_costs.py tests/unit/test_env_factory.py tests/unit/test_torchrl_env.py -m "not slow and not multi_gpu"
 uv run --directory inventory-lab --extra dev --extra torchrl python -m pytest -p no:cacheprovider --ignore=tests/regression/test_agent_treatment_worker.py --collect-only -m "not gpu and not slow and not multi_gpu and not live"
 uv run --directory inventory-lab --extra dev --extra torchrl python -m pytest -p no:cacheprovider --ignore=tests/regression/test_agent_treatment_worker.py --collect-only -m "gpu and not slow and not multi_gpu and not live"
-uv run --directory inventory-lab --extra dev --extra torchrl python scripts/check_release_dependencies.py --mode minimal --output-dir /tmp/simulator-release-minimal
-uv run --directory inventory-lab --extra dev --extra torchrl python scripts/check_release_dependencies.py --mode torchrl-bounds --output-dir /tmp/simulator-release-torchrl
+uv run --directory inventory-lab --extra dev --extra torchrl python scripts/check_release_dependencies.py --mode minimal --output-dir $PLAN_RUN_DIR/simulator-release-minimal
+uv run --directory inventory-lab --extra dev --extra torchrl python scripts/check_release_dependencies.py --mode torchrl-bounds --output-dir $PLAN_RUN_DIR/simulator-release-torchrl
 git diff --check
 ```
 
@@ -311,7 +348,7 @@ git diff --check
 
 **Goal:** Compute the same correctly weighted empirical CVaR in simulation and evaluation.
 
-**Status:** pending
+**Status:** complete
 
 **Depends on:** Phase 0
 
@@ -389,7 +426,7 @@ particularly the discrete-distribution definition and minimization formula.
 
 **Goal:** Preserve exact integer episode identifiers through evaluation and persisted records.
 
-**Status:** pending
+**Status:** complete
 
 **Depends on:** Phase 0, Phase 1
 
@@ -454,7 +491,7 @@ git diff --check
 
 **Goal:** Eliminate dynamic GPU index extraction inside the protected rollout cycle.
 
-**Status:** pending
+**Status:** complete
 
 **Depends on:** Phase 0, Phase 1, Phase 2
 
@@ -534,7 +571,7 @@ git diff --check
 
 **Goal:** Add discriminating arithmetic and public-validation assertions for the identified gaps.
 
-**Status:** pending
+**Status:** complete
 
 **Depends on:** Phase 0, Phase 1, Phase 2, Phase 3
 
@@ -572,8 +609,8 @@ git diff --check
 Capture pre-change coverage with the existing modules before adding assertions;
 keep its report separate from the post-change report. The diagnostic command is
 the validation command with the new rationing module omitted and output paths
-changed to `/tmp/simulator-phase4-before.coverage` and
-`/tmp/simulator-phase4-before-coverage.json`. The exact validation command below
+changed to `$PLAN_RUN_DIR/simulator-phase4-before.coverage` and
+`$PLAN_RUN_DIR/simulator-phase4-before-coverage.json`. The exact validation command below
 is the post-change gate. Record the comparison in the phase report. No new
 production defect is implicitly authorized by this phase.
 
@@ -618,7 +655,7 @@ production defect is implicitly authorized by this phase.
 **Validation commands:**
 
 ```bash
-COVERAGE_FILE=/tmp/simulator-phase4.coverage uv run --directory inventory-lab --extra dev --extra torchrl python -m pytest -p no:cacheprovider tests/unit/test_rationing.py tests/unit/test_transition.py tests/unit/test_graph_compiler.py tests/unit/test_scenario_config.py tests/unit/test_runtime_config.py tests/unit/test_config.py tests/unit/test_demand.py tests/unit/test_lead_time.py tests/property -m "not slow and not multi_gpu and not live" --cov=src/sim --cov=src/config --cov=src/graph --cov-branch --cov-report=json:/tmp/simulator-phase4-coverage.json
+COVERAGE_FILE=$PLAN_RUN_DIR/simulator-phase4.coverage uv run --directory inventory-lab --extra dev --extra torchrl python -m pytest -p no:cacheprovider tests/unit/test_rationing.py tests/unit/test_transition.py tests/unit/test_graph_compiler.py tests/unit/test_scenario_config.py tests/unit/test_runtime_config.py tests/unit/test_config.py tests/unit/test_demand.py tests/unit/test_lead_time.py tests/property -m "not slow and not multi_gpu and not live" --cov=src/sim --cov=src/config --cov=src/graph --cov-branch --cov-report=json:$PLAN_RUN_DIR/simulator-phase4-coverage.json
 git diff --check
 ```
 
@@ -646,7 +683,7 @@ git diff --check
 
 **Goal:** Remove confirmed duplication while preserving every distinct behavioral guarantee.
 
-**Status:** pending
+**Status:** complete
 
 **Depends on:** Phase 0, Phase 1, Phase 2, Phase 3, Phase 4
 
@@ -738,7 +775,7 @@ git diff --check
 
 **Goal:** Record combined release evidence for all original findings and test dispositions.
 
-**Status:** pending
+**Status:** complete
 
 **Depends on:** Phase 0, Phase 1, Phase 2, Phase 3, Phase 4, Phase 5
 
@@ -786,10 +823,10 @@ already-covered subsets without a new failure or change.
 
 ```bash
 uv run --directory inventory-lab --extra dev --extra torchrl python -c "import torch; assert torch.cuda.is_available(), 'CUDA required by this plan'; print(torch.__version__, torch.version.cuda, torch.cuda.get_device_name(0))"
-COVERAGE_FILE=/tmp/simulator-release.coverage uv run --directory inventory-lab --extra dev --extra torchrl python -m pytest -p no:cacheprovider --ignore=tests/regression/test_agent_treatment_worker.py -m "not gpu and not slow and not performance and not multi_gpu and not live" --durations=15 --cov=src/sim --cov=src/config --cov=src/graph --cov=src/envs --cov-branch --cov-report=json:/tmp/simulator-release-coverage.json
+COVERAGE_FILE=$PLAN_RUN_DIR/simulator-release.coverage uv run --directory inventory-lab --extra dev --extra torchrl python -m pytest -p no:cacheprovider --ignore=tests/regression/test_agent_treatment_worker.py -m "not gpu and not slow and not performance and not multi_gpu and not live" --durations=15 --cov=src/sim --cov=src/config --cov=src/graph --cov=src/envs --cov-branch --cov-report=json:$PLAN_RUN_DIR/simulator-release-coverage.json
 uv run --directory inventory-lab --extra dev --extra torchrl python -m pytest -p no:cacheprovider --ignore=tests/regression/test_agent_treatment_worker.py -m "gpu and not slow and not multi_gpu and not live"
-uv run --directory inventory-lab --extra dev --extra torchrl python scripts/check_release_dependencies.py --mode minimal --output-dir /tmp/simulator-release-minimal
-uv run --directory inventory-lab --extra dev --extra torchrl python scripts/check_release_dependencies.py --mode torchrl-bounds --output-dir /tmp/simulator-release-torchrl
+uv run --directory inventory-lab --extra dev --extra torchrl python scripts/check_release_dependencies.py --mode minimal --output-dir $PLAN_RUN_DIR/simulator-release-minimal
+uv run --directory inventory-lab --extra dev --extra torchrl python scripts/check_release_dependencies.py --mode torchrl-bounds --output-dir $PLAN_RUN_DIR/simulator-release-torchrl
 uv run --directory inventory-lab --extra dev --extra torchrl python -m ruff check src tests examples scripts
 uv run --directory inventory-lab --extra dev --extra torchrl python scripts/run_mypy.py
 git diff --check
