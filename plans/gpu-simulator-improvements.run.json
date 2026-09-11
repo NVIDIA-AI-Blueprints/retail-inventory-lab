@@ -573,7 +573,7 @@
           ]
         }
       ],
-      "checkpoint_commit": null,
+      "checkpoint_commit": "fb59c3b033720c88e59c307f254265199a400689",
       "heading": "Phase 4 - Bound GPU Trajectory Storage",
       "implementation": {
         "completion": "COMPLETE",
