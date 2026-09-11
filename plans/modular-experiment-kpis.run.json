@@ -281,7 +281,7 @@
       "write_surface_exceptions": []
     },
     {
-      "checkpoint_commit": null,
+      "checkpoint_commit": "cb1b638718696cc687d8cd29ff298a2cb70c36b1",
       "heading": "Phase 3 - Render metric-driven Dashboard views",
       "implementation": {
         "acceptance": [
