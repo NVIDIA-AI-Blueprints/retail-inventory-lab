@@ -339,7 +339,7 @@
       "write_surface_exceptions": []
     },
     {
-      "checkpoint_commit": null,
+      "checkpoint_commit": "77941f3550c7243afac1a2e3998ac75c1cfbcf2e",
       "heading": "Phase 1 - Derive fixed support from resolved execution means",
       "implementation": {
         "completion": "COMPLETE",
