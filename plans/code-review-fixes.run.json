@@ -258,7 +258,7 @@
       "write_surface_exceptions": []
     },
     {
-      "checkpoint_commit": null,
+      "checkpoint_commit": "9a705e1dd5f7443dcea16ceca74cfba89e41a566",
       "heading": "Phase 2 - Remove normalization synchronization from hot paths",
       "implementation": {
         "completion": "COMPLETE",
