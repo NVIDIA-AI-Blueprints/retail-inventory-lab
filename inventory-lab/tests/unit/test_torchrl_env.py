@@ -349,3 +349,109 @@ def test_running_mean_std_transform_matches_welford_update() -> None:
         transformed["observation"],
         (observation - expected_mean) / (expected_var.sqrt() + transform.eps),
     )
+
+
+@pytest.mark.parametrize("reseed", ["set_seed", "tensordict"])
+def test_reset_rollout_preserves_stream_until_explicit_reseed(reseed: str) -> None:
+    """This self-contained lifecycle test also runs against installed endpoints."""
+    pytest.importorskip("torchrl")
+    from tensordict import TensorDict
+
+    env = make_scenario_torchrl_env(
+        scenario="baseline",
+        runtime=RuntimeConfig(device="cpu", num_envs=2),
+        horizon=4,
+        base_seed=7,
+        observation=OBSERVATION,
+        action_decoder=ActionConfig(method="clamp", scale=1.0, round_to_int=False),
+        include_kpis=True,
+    )
+
+    def zero_action(td):
+        return td.set("action", torch.zeros(2, env.num_actions))
+
+    def sequence():
+        return env.rollout(12, policy=zero_action, break_when_any_done=False)["next"]
+
+    try:
+        initial = env.reset()["observation"].clone()
+        first = sequence()
+        demand = first["kpi_cumulative_demand_by_node_sku"][:, 3::4]
+        assert (demand[:, 1:] != demand[:, :-1]).flatten(2).any(-1).all()
+        continued = sequence()
+        assert not torch.equal(
+            first["kpi_cumulative_demand_by_node_sku"],
+            continued["kpi_cumulative_demand_by_node_sku"],
+        )
+        if reseed == "set_seed":
+            env.set_seed(7)
+        else:
+            env.reset(TensorDict({"seed": torch.full((2,), 7)}, batch_size=[2]))
+        reset = env.reset()
+        torch.testing.assert_close(reset["observation"], initial, rtol=0, atol=0)
+        assert not reset["kpi_done"].any()
+        replay = sequence()
+        for key in first.keys():  # noqa: SIM118 - TensorDict iterates rows.
+            torch.testing.assert_close(first[key], replay[key], rtol=0, atol=0)
+    finally:
+        env.close()
+
+
+@pytest.mark.parametrize(
+    "seed_source", ["constructor", "inherited", "inherited_consumed", "set_seed", "set_seed_none", "tensordict"]
+)
+def test_adapter_initial_seed_and_explicit_override(seed_source: str) -> None:
+    pytest.importorskip("torchrl")
+    from tensordict import TensorDict
+
+    from inventory_lab.envs.torchrl_env import InventoryTorchRLEnv
+
+    kwargs = dict(
+        scenario="baseline",
+        runtime=RuntimeConfig(device="cpu", num_envs=2),
+        horizon=4,
+        observation=OBSERVATION,
+        action_decoder=ActionConfig(method="clamp", scale=1.0, round_to_int=False),
+    )
+    inherited = seed_source in {"inherited", "inherited_consumed", "set_seed_none"}
+    vec = make_scenario_vec_env(base_seed=11 if inherited else 7, **kwargs)
+    # An already-used vector also exercises overriding a noninitial stream.
+    if seed_source != "inherited":
+        vec.reset()
+        for _ in range(4):
+            vec.step(torch.zeros(2, vec.num_actions))
+    env = InventoryTorchRLEnv.from_vec_env(
+        vec,
+        seed=(
+            None if seed_source in {"inherited", "inherited_consumed"}
+            else (11 if seed_source == "constructor" else 7)
+        ),
+        include_kpis=True,
+    )
+    reference = make_scenario_torchrl_env(base_seed=11, include_kpis=True, **kwargs)
+
+    def zero_action(td):
+        return td.set("action", torch.zeros(2, env.num_actions))
+
+    try:
+        # Override before the first reset: the constructor seed must not later
+        # overwrite an explicit request. No seed must preserve the vector RNG.
+        if seed_source in {"inherited_consumed", "set_seed_none"}:
+            reference.rollout(4, policy=zero_action)
+        if seed_source == "set_seed":
+            env.set_seed(11)
+        elif seed_source == "set_seed_none":
+            env.set_seed(None)
+        elif seed_source == "tensordict":
+            env.reset(TensorDict({"seed": torch.full((2,), 11)}, batch_size=[2]))
+        actual = env.rollout(12, policy=zero_action, break_when_any_done=False)
+        expected = reference.rollout(12, policy=zero_action, break_when_any_done=False)
+        torch.testing.assert_close(
+            actual["next", "kpi_cumulative_demand_by_node_sku"],
+            expected["next", "kpi_cumulative_demand_by_node_sku"],
+            rtol=0,
+            atol=0,
+        )
+    finally:
+        env.close()
+        reference.close()

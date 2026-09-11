@@ -85,7 +85,7 @@ class InventoryTorchRLEnv(EnvBase):  # type: ignore[misc]
         """Wrap a vector environment using TorchRL's normal initialization lifecycle."""
         self._vec = vec_env
         self._batch_size = torch.Size([vec_env.num_envs])
-        self._last_seed = seed
+        self._pending_seed = seed
         self._include_kpis = include_kpis
         self._num_retailers = int(vec_env.graph.retailer_mask.sum().item())
         self._num_skus = vec_env.graph.num_skus
@@ -172,12 +172,13 @@ class InventoryTorchRLEnv(EnvBase):  # type: ignore[misc]
         )
 
     def _reset(self, tensordict: TensorDictBase | None = None) -> TensorDict:
-        seed = self._last_seed
+        # Apply the constructor seed once; episode resets continue the stream.
+        seed = self._pending_seed
         if tensordict is not None and "seed" in tensordict:
             seed = int(tensordict["seed"].reshape(-1)[0].item())
-            self._last_seed = seed
 
         obs, _info = self._vec.reset(seed=seed)
+        self._pending_seed = None
         false = torch.zeros((*self.batch_size, 1), dtype=torch.bool, device=self.device)
         data = TensorDict(
             {
@@ -258,9 +259,9 @@ class InventoryTorchRLEnv(EnvBase):  # type: ignore[misc]
         return fields
 
     def _set_seed(self, seed: int | None) -> int | None:
-        self._last_seed = seed
         if seed is not None:
             self._vec.reset(seed=seed)
+        self._pending_seed = None
         return seed
 
     def close(self, *args: Any, **kwargs: Any) -> None:

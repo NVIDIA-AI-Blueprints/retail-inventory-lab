@@ -283,6 +283,25 @@ decisions but cannot replace actual demand, actual lead times, or charged costs.
 Evaluation uses one explicit seed per episode; runtime rank facts are derived
 from launcher state rather than persisted in scenario or run intent.
 
+## TorchRL episode randomness
+
+TorchRL environments apply their constructor seed on the first reset.
+Ordinary `reset()` calls and Collector episode boundaries reset physical and
+KPI state while continuing the simulator generator from its current position.
+An explicit `set_seed(seed)` or reset TensorDict containing `"seed"` restarts
+the stream; later ordinary resets do not reapply that seed. A TensorDict seed
+uses its first scalar value for the shared batched generator, as before.
+Wrapping an existing vector environment without a seed preserves its current
+stream. `set_seed(None)` also preserves that stream and cancels any unapplied
+constructor seed.
+
+Fresh runs with the same seed, actions, batch/rank topology, device and pinned
+runtime reproduce the complete multi-episode sequence. This corrects the former
+replay of the first episode's demand on every TorchRL reset and intentionally
+changes subsequent training trajectories. It does not guarantee replay across
+devices, batch sizes, ranks, runtime versions or arbitrary policy RNG setups.
+The Monte Carlo version-4 named-stream contract below is separate and unchanged.
+
 ## Evaluation randomness and batching
 
 Randomness contract version 4 has scope `fixed_execution_topology`. Each rank

@@ -7,9 +7,9 @@ without the review's temporary files or earlier conversation.
 
 ## Execution State
 
-**Current Phase:** Phase 0 - Preserve stochastic streams across TorchRL episodes
+**Current Phase:** Phase 1 - Compute stable normalization moments
 **Status:** pending
-**Next Phase:** Phase 1 - Compute stable normalization moments
+**Next Phase:** Phase 2 - Remove normalization synchronization from hot paths
 **Final Review:** pending
 **Approval Gate:** Explicit invocation of $implement-plan with plans/code-review-fixes.md
 **Integration Target:** min-sim-changes
@@ -154,7 +154,7 @@ git diff --check
 
 **Goal:** Resolve ILCR-001 with continuing episode draws and reproducible explicit reseeding.
 
-**Status:** pending
+**Status:** complete
 
 **Depends on:** none
 
@@ -221,11 +221,11 @@ git diff --check
 
 **Acceptance checks:**
 
-- [ ] Three collector episodes per row no longer replay identical demand paths on CPU or CUDA.
-- [ ] Fresh same-seed runs reproduce complete multi-episode sequences on each device; explicit reseeding restarts that sequence.
-- [ ] Horizon/done cadence, terminal KPIs, autoreset observations and direct vector environment semantics remain covered and passing.
-- [ ] An adapter lifecycle regression is included in the existing TorchRL endpoint test file; required CPU/CUDA cases execute without skips.
-- [ ] No changes touch Monte Carlo generators, scenario models or physical transition semantics.
+- [x] Three collector episodes per row no longer replay identical demand paths on CPU or CUDA.
+- [x] Fresh same-seed runs reproduce complete multi-episode sequences on each device; explicit reseeding restarts that sequence.
+- [x] Horizon/done cadence, terminal KPIs, autoreset observations and direct vector environment semantics remain covered and passing.
+- [x] An adapter lifecycle regression is included in the existing TorchRL endpoint test file; required CPU/CUDA cases execute without skips.
+- [x] No changes touch Monte Carlo generators, scenario models or physical transition semantics.
 
 **Review focus:**
 
