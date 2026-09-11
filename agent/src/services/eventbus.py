@@ -191,11 +191,16 @@ class ApplicationService(ABC):
             return
         _LOGGER.info("Starting service %s.", self.service_name)
         await self.reconcile()
+        await self.start_all()
         self._started = True
         _LOGGER.info("Service %s started.", self.service_name)
 
     async def reconcile(self) -> None:
         """Reconcile the service's persisted state, or do nothing by default."""
+        return None
+
+    async def start_all(self) -> None:
+        """Start service-owned work before reporting the service as started."""
         return None
 
     @final

@@ -77,6 +77,29 @@ def _service(tmp_path: Path, graph: _FakeJudgeGraph, event_bus: EventBus | None 
     return service
 
 
+def test_judge_inbox_ignores_legacy_structured_decision_fields() -> None:
+    """Legacy structured-output state validates but is omitted when resaved."""
+    item = JudgeInboxItem.model_validate(
+        {
+            "event_id": "run-1",
+            "experiment_id": "experiment-1",
+            "sequence": 1,
+            "payload": {},
+            "decision": {"rationale": "complete", "action": {"action": "finish"}},
+            "applied_action_count": 1,
+            "correction_attempts": 0,
+            "correction": None,
+        }
+    )
+
+    persisted = item.model_dump(mode="json")
+
+    assert "decision" not in persisted
+    assert "applied_action_count" not in persisted
+    assert "correction_attempts" not in persisted
+    assert "correction" not in persisted
+
+
 async def _wait_for_inbox(service: JudgeInboxService) -> None:
     """Wait until every scheduled experiment consumer finishes."""
     while service._experiment_tasks:

@@ -96,11 +96,8 @@ class APIService(ApplicationService):
         )
 
     @override
-    async def start(self) -> None:
+    async def start_all(self) -> None:
         """Start the API service and wait until Uvicorn accepts requests."""
-        if self._started:
-            return
-        await super().start()
         server_config = uvicorn.Config(
             self.app,
             host=self._config.host,
@@ -117,7 +114,6 @@ class APIService(ApplicationService):
                 await asyncio.sleep(0.01)
         except BaseException:
             _LOGGER.exception("API service failed to start on %s:%s.", self._config.host, self._config.port)
-            self._started: bool = False
             self._server = None
             self._server_task = None
             raise

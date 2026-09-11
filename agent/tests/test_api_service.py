@@ -644,6 +644,7 @@ def test_api_translates_uvicorn_bind_failure(tmp_path: Path, monkeypatch) -> Non
 
     with pytest.raises(RuntimeError, match=r"could not bind to 127\.0\.0\.1:8080.*already be in use"):
         asyncio.run(service.start())
+    assert service._started is False
 
 
 def test_embedded_uvicorn_does_not_capture_process_signals(monkeypatch) -> None:

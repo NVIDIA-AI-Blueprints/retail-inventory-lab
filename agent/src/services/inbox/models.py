@@ -32,7 +32,11 @@ class JudgeInboxItem(BaseModel):
     experiment_id: str = Field(min_length=1)
     sequence: int = Field(ge=1)
     payload: dict[str, object]
+    decision: dict[str, object] | None = Field(default=None, exclude=True)
     decision_revision: int = Field(default=0, ge=0)
+    applied_action_count: int = Field(default=0, ge=0, exclude=True)
+    correction_attempts: int = Field(default=0, ge=0, exclude=True)
+    correction: dict[str, object] | None = Field(default=None, exclude=True)
     block: JudgeBlock | None = None
     queued_at: datetime = Field(default_factory=lambda: datetime.now(UTC))
     consumed_at: datetime | None = None
