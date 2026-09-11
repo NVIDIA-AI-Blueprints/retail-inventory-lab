@@ -1,9 +1,7 @@
-"""Benchmark the public simulator rollout on CPU and one CUDA device.
+"""Benchmark the full public evaluation path on CPU and one CUDA device.
 
-The harness preloads scenarios and policies, then times ``run_rollout`` with a
-host wall clock. Its explicit CUDA synchronization is limited to the timing
-boundaries; synchronization and result materialization inside ``run_rollout``
-remain part of the measured workload.
+Each timed sample loads the scenario, builds the policy and public configuration
+models, runs ``run_scenario_evaluation``, and materializes its public KPI output.
 """
 
 from __future__ import annotations
@@ -22,16 +20,29 @@ from typing import Any
 import torch
 
 from inventory_lab.config import (
+    EvaluationProtocol,
+    RuntimeConfig,
     ScenarioComponents,
     load_scenario_components,
-    scenario_components_digest,
 )
+from inventory_lab.evaluation import MonteCarloResult, run_scenario_evaluation
 from inventory_lab.policies import DynamicSSPolicy
-from inventory_lab.sim.rollout import RolloutResult, run_rollout
 
-SCHEMA_VERSION = 1
+SCHEMA_VERSION = 2
 MIN_SAMPLE_SECONDS = 0.5
 REPO_ROOT = Path(__file__).resolve().parents[2]
+BENCHMARK_METRICS = [
+    "total_cost",
+    "holding_cost",
+    "fill_rate",
+    "lost_sales_units",
+    "lost_sales_cost",
+    "stockout_events",
+    "service_level",
+    "inventory_turns",
+    "var_95",
+    "cvar_95",
+]
 
 
 def _positive_int(value: str) -> int:
@@ -42,7 +53,9 @@ def _positive_int(value: str) -> int:
 
 
 def _parse_args() -> argparse.Namespace:
-    parser = argparse.ArgumentParser(description="Compare matched CPU and CUDA simulator rollouts.")
+    parser = argparse.ArgumentParser(
+        description="Compare matched CPU and CUDA public evaluation workflows."
+    )
     parser.add_argument("--scenario", default="ts1")
     parser.add_argument("--cuda-device", default="cuda:0")
     parser.add_argument(
@@ -50,13 +63,18 @@ def _parse_args() -> argparse.Namespace:
         action="store_true",
         help="Run only the CPU side, primarily for smoke testing without CUDA.",
     )
-    parser.add_argument("--batch-sizes", nargs="+", type=_positive_int, default=[1, 8, 32, 128, 512])
+    parser.add_argument(
+        "--batch-sizes",
+        nargs="+",
+        type=_positive_int,
+        default=[1, 8, 32, 128, 512],
+    )
     parser.add_argument("--horizon", type=_positive_int, default=365)
     parser.add_argument(
         "--cycles-per-sample",
         type=_positive_int,
         default=3,
-        help="Complete rollout cycles per environment in each timed sample.",
+        help="Complete evaluation cycles per environment in each timed sample.",
     )
     parser.add_argument("--warmups", type=_positive_int, default=2)
     parser.add_argument("--repeats", type=_positive_int, default=10)
@@ -82,7 +100,10 @@ def _resolve_cuda_device(raw_device: str) -> torch.device:
         raise RuntimeError("CUDA is unavailable; use --cpu-only for a CPU smoke run")
     index = torch.cuda.current_device() if device.index is None else device.index
     if index < 0 or index >= torch.cuda.device_count():
-        raise ValueError(f"CUDA device index {index} is unavailable; detected {torch.cuda.device_count()} device(s)")
+        raise ValueError(
+            f"CUDA device index {index} is unavailable; "
+            f"detected {torch.cuda.device_count()} device(s)"
+        )
     return torch.device("cuda", index)
 
 
@@ -92,38 +113,58 @@ def _synchronize(device: torch.device) -> None:
 
 
 def _run_once(
-    components: ScenarioComponents,
-    policy: DynamicSSPolicy,
+    scenario: str,
+    device: torch.device,
     args: argparse.Namespace,
     batch_size: int,
     seeds: list[int],
-) -> RolloutResult:
-    return run_rollout(
-        num_envs=batch_size,
-        episode_horizon=args.horizon,
-        device=components.device,
-        graph=components.graph,
-        policy=policy,
-        cost_module=components.cost_module,
-        demand_sampler=components.demand_sampler,
-        lead_time_module=components.lead_time_module,
-        num_episodes=len(seeds),
-        seeds=seeds,
+) -> tuple[MonteCarloResult, ScenarioComponents]:
+    """Build and execute one complete public evaluation workflow."""
+    device_name = str(device)
+    components = load_scenario_components(scenario, device=device_name)
+    result = run_scenario_evaluation(
+        scenario_components=components,
+        policy=DynamicSSPolicy(components.graph),
+        runtime=RuntimeConfig(device=device_name, num_envs=batch_size, world_size=1),
+        evaluation_protocol=EvaluationProtocol(
+            num_episodes=len(seeds),
+            episode_seeds=seeds,
+            metrics=BENCHMARK_METRICS,
+        ),
+        horizon=args.horizon,
         store_trajectories=False,
-        initial_inventory_template=components.initial_inventory_template,
+        retain_rollout_results=False,
+        include_node_sku_records=True,
     )
+    return result, components
 
 
-def _validate_result(result: RolloutResult, args: argparse.Namespace, seeds: list[int]) -> None:
-    if result.num_episodes != len(seeds) or result.horizon != args.horizon:
-        raise RuntimeError(
-            "rollout returned an incomplete workload: "
-            f"episodes={result.num_episodes}/{len(seeds)}, horizon={result.horizon}/{args.horizon}"
-        )
-    if result.episode_seeds != seeds:
-        raise RuntimeError("rollout returned different episode seed identities")
-    if result.trajectories is not None:
-        raise RuntimeError("benchmark rollout unexpectedly retained trajectories")
+def _validate_result(result: MonteCarloResult, args: argparse.Namespace, seeds: list[int]) -> None:
+    if len(result.episode_records) != len(seeds):
+        raise RuntimeError("evaluation returned an incomplete episode result")
+    if [int(record["rollout_seed"]) for record in result.episode_records] != seeds:
+        raise RuntimeError("evaluation returned different episode seed identities")
+    if not result.node_sku_records or not result.summary:
+        raise RuntimeError("evaluation did not materialize all public KPI results")
+    if result.rollout_results:
+        raise RuntimeError("benchmark unexpectedly retained internal rollout results")
+    if result.metadata.get("episode_horizon") != args.horizon:
+        raise RuntimeError("evaluation returned a different horizon")
+
+
+def _scenario_metadata(
+    result: MonteCarloResult,
+    components: ScenarioComponents,
+) -> dict[str, Any]:
+    return {
+        "name": components.scenario.reference.id,
+        "digest": components.scenario.digest,
+        "components_digest": result.execution_identity.execution_digest,
+        "num_nodes": components.graph.num_nodes,
+        "num_edges": components.graph.num_edges,
+        "num_skus": components.graph.num_skus,
+        "num_actions": components.graph.num_actions,
+    }
 
 
 def _median_speedup(cpu_elapsed: list[float], cuda_elapsed: list[float]) -> float:
@@ -131,61 +172,68 @@ def _median_speedup(cpu_elapsed: list[float], cuda_elapsed: list[float]) -> floa
     return statistics.median(cpu_elapsed) / statistics.median(cuda_elapsed)
 
 
-def _measure_device(
-    components: ScenarioComponents,
-    policy: DynamicSSPolicy,
+def _warm_device(
+    scenario: str,
+    device: torch.device,
     args: argparse.Namespace,
     batch_size: int,
     seeds: list[int],
 ) -> dict[str, Any]:
-    device = torch.device(components.device)
     print(f"Warming {device}: batch={batch_size}, runs={args.warmups}", file=sys.stderr)
+    metadata: dict[str, Any] | None = None
     for _ in range(args.warmups):
-        result = _run_once(components, policy, args, batch_size, seeds)
+        result, components = _run_once(scenario, device, args, batch_size, seeds)
         _synchronize(device)
         _validate_result(result, args, seeds)
-        del result
+        metadata = _scenario_metadata(result, components)
+        del result, components
+    if metadata is None:
+        raise RuntimeError("benchmark did not execute a warmup")
+    return metadata
 
-    elapsed: list[float] = []
-    peak_allocated: list[int] = []
-    peak_reserved: list[int] = []
-    for repeat in range(args.repeats):
-        _synchronize(device)
-        if device.type == "cuda":
-            torch.cuda.reset_peak_memory_stats(device)
-        started_ns = time.perf_counter_ns()
-        result = _run_once(components, policy, args, batch_size, seeds)
-        _synchronize(device)
-        sample = (time.perf_counter_ns() - started_ns) / 1_000_000_000.0
-        _validate_result(result, args, seeds)
 
-        elapsed.append(sample)
-        if device.type == "cuda":
-            peak_allocated.append(torch.cuda.max_memory_allocated(device))
-            peak_reserved.append(torch.cuda.max_memory_reserved(device))
-        del result
-        print(
-            f"Measured {device}: batch={batch_size}, sample={repeat + 1}/{args.repeats}, elapsed={sample:.6f}s",
-            file=sys.stderr,
-        )
+def _measure_sample(
+    scenario: str,
+    device: torch.device,
+    args: argparse.Namespace,
+    batch_size: int,
+    seeds: list[int],
+) -> tuple[float, dict[str, Any]]:
+    _synchronize(device)
+    started_ns = time.perf_counter_ns()
+    result, components = _run_once(scenario, device, args, batch_size, seeds)
+    _synchronize(device)
+    elapsed = (time.perf_counter_ns() - started_ns) / 1_000_000_000.0
+    _validate_result(result, args, seeds)
+    metadata = _scenario_metadata(result, components)
+    del result, components
+    return elapsed, metadata
 
+
+def _summarize_measurements(
+    device: torch.device,
+    args: argparse.Namespace,
+    batch_size: int,
+    seeds: list[int],
+    elapsed: list[float],
+) -> dict[str, Any]:
     median_elapsed = statistics.median(elapsed)
-    summary: dict[str, Any] = {
-        "elapsed_seconds": elapsed,
-        "median_elapsed_seconds": median_elapsed,
-        "median_environment_steps_per_second": len(seeds) * args.horizon / median_elapsed,
-        "short_sample": median_elapsed < MIN_SAMPLE_SECONDS,
-    }
-    if summary["short_sample"]:
+    short_sample = median_elapsed < MIN_SAMPLE_SECONDS
+    if short_sample:
         print(
             f"Warning: median {device} sample at batch={batch_size} is below "
-            f"{MIN_SAMPLE_SECONDS:.1f}s; increase --cycles-per-sample for a headline result.",
+            f"{MIN_SAMPLE_SECONDS:.1f}s; increase --cycles-per-sample for a "
+            "headline result.",
             file=sys.stderr,
         )
-    if peak_allocated:
-        summary["peak_allocated_bytes"] = max(peak_allocated)
-        summary["peak_reserved_bytes"] = max(peak_reserved)
-    return summary
+    return {
+        "elapsed_seconds": elapsed,
+        "median_elapsed_seconds": median_elapsed,
+        "median_environment_steps_per_second": (
+            len(seeds) * args.horizon / median_elapsed
+        ),
+        "short_sample": short_sample,
+    }
 
 
 def _git_metadata() -> dict[str, Any]:
@@ -259,78 +307,98 @@ def _benchmark(args: argparse.Namespace) -> dict[str, Any]:
         raise ValueError("batch sizes must be unique")
     batch_sizes = sorted(args.batch_sizes)
     cuda_device = None if args.cpu_only else _resolve_cuda_device(args.cuda_device)
-
     torch.set_num_threads(args.cpu_threads)
     available_cpus = _available_cpu_count()
     if available_cpus is not None and args.cpu_threads > available_cpus:
         print(
-            f"Warning: --cpu-threads={args.cpu_threads} exceeds the {available_cpus} CPUs available to this process.",
+            f"Warning: --cpu-threads={args.cpu_threads} exceeds the "
+            f"{available_cpus} CPUs available to this process.",
             file=sys.stderr,
         )
 
     devices = [torch.device("cpu")]
     if cuda_device is not None:
         devices.append(cuda_device)
-    components: dict[str, ScenarioComponents] = {}
-    policies: dict[str, DynamicSSPolicy] = {}
-    for device in devices:
-        name = str(device)
-        print(f"Loading scenario {args.scenario!r} on {name}", file=sys.stderr)
-        components[name] = load_scenario_components(args.scenario, device=name)
-        policies[name] = DynamicSSPolicy(components[name].graph)
 
-    component_digests = {scenario_components_digest(item) for item in components.values()}
-    if len(component_digests) != 1:
-        raise RuntimeError("CPU and CUDA resolved different scenario components")
+    scenario_metadata: dict[str, Any] | None = None
+
+    def record_scenario(metadata: dict[str, Any]) -> None:
+        nonlocal scenario_metadata
+        if scenario_metadata is None:
+            scenario_metadata = metadata
+        elif metadata != scenario_metadata:
+            raise RuntimeError("CPU and CUDA resolved different scenarios")
 
     batches: list[dict[str, Any]] = []
     for batch_index, batch_size in enumerate(batch_sizes):
-        episodes = batch_size * args.cycles_per_sample
-        seeds = list(range(episodes))
-        device_order = devices if batch_index % 2 == 0 else list(reversed(devices))
-        measurements: dict[str, dict[str, Any]] = {}
-        for device in device_order:
-            name = str(device)
-            measurements[name] = _measure_device(
-                components[name],
-                policies[name],
+        seeds = list(range(batch_size * args.cycles_per_sample))
+        initial_order = devices if batch_index % 2 == 0 else list(reversed(devices))
+
+        for device in initial_order:
+            record_scenario(
+                _warm_device(args.scenario, device, args, batch_size, seeds)
+            )
+
+        elapsed_by_device: dict[str, list[float]] = {
+            str(device): [] for device in devices
+        }
+        repeat_orders: list[list[str]] = []
+        for repeat in range(args.repeats):
+            order = initial_order if repeat % 2 == 0 else list(reversed(initial_order))
+            repeat_orders.append([str(device) for device in order])
+            for device in order:
+                elapsed, metadata = _measure_sample(
+                    args.scenario, device, args, batch_size, seeds
+                )
+                record_scenario(metadata)
+                elapsed_by_device[str(device)].append(elapsed)
+                print(
+                    f"Measured {device}: batch={batch_size}, "
+                    f"sample={repeat + 1}/{args.repeats}, elapsed={elapsed:.6f}s",
+                    file=sys.stderr,
+                )
+
+        cpu = _summarize_measurements(
+            torch.device("cpu"), args, batch_size, seeds, elapsed_by_device["cpu"]
+        )
+        cuda = None
+        speedup = None
+        if cuda_device is not None:
+            cuda = _summarize_measurements(
+                cuda_device,
                 args,
                 batch_size,
                 seeds,
+                elapsed_by_device[str(cuda_device)],
             )
-
-        cpu = measurements["cpu"]
-        cuda = measurements.get(str(cuda_device)) if cuda_device is not None else None
-        speedup = None
-        if cuda is not None:
-            speedup = _median_speedup(cpu["elapsed_seconds"], cuda["elapsed_seconds"])
+            speedup = _median_speedup(
+                cpu["elapsed_seconds"], cuda["elapsed_seconds"]
+            )
         batches.append(
             {
                 "batch_size": batch_size,
-                "episodes_per_sample": episodes,
-                "environment_steps_per_sample": episodes * args.horizon,
-                "measurement_order": [str(device) for device in device_order],
+                "episodes_per_sample": len(seeds),
+                "environment_steps_per_sample": len(seeds) * args.horizon,
+                "warmup_order": [str(device) for device in initial_order],
+                "repeat_measurement_orders": repeat_orders,
                 "cpu": cpu,
                 "cuda": cuda,
                 "median_cuda_speedup_vs_cpu": speedup,
+                "headline_eligible": (
+                    cuda is not None
+                    and not cpu["short_sample"]
+                    and not cuda["short_sample"]
+                ),
             }
         )
 
-    cpu_components = components["cpu"]
+    if scenario_metadata is None:
+        raise RuntimeError("benchmark did not execute any samples")
     return {
         "schema_version": SCHEMA_VERSION,
-        "scope": "preloaded_public_run_rollout",
+        "scope": "warm_cache_full_public_scenario_evaluation",
         "git": _git_metadata(),
-        "scenario": {
-            "name": args.scenario,
-            "digest": cpu_components.scenario.digest,
-            "components_digest": next(iter(component_digests)),
-            "num_nodes": cpu_components.graph.num_nodes,
-            "num_edges": cpu_components.graph.num_edges,
-            "num_skus": cpu_components.graph.num_skus,
-            "num_actions": cpu_components.graph.num_actions,
-            "max_lead_time": cpu_components.lead_time_module.L_max,
-        },
+        "scenario": scenario_metadata,
         "workload": {
             "policy": "dynamic_ss",
             "horizon": args.horizon,
@@ -339,10 +407,34 @@ def _benchmark(args: argparse.Namespace) -> dict[str, Any]:
             "repeats": args.repeats,
             "seed_start": 0,
             "store_trajectories": False,
+            "retain_rollout_results": False,
+            "include_node_sku_records": True,
         },
         "runtime": _runtime_metadata(cuda_device),
         "batches": batches,
     }
+
+
+def _print_gpu_speedup(report: dict[str, Any]) -> None:
+    compared = [batch for batch in report["batches"] if batch["cuda"] is not None]
+    if not compared:
+        print("GPU speedup over CPU: not measured (--cpu-only)", file=sys.stderr)
+        return
+
+    eligible = [batch for batch in compared if batch["headline_eligible"]]
+    if not eligible:
+        print(
+            "No headline GPU speedup: every comparison has a short median sample.",
+            file=sys.stderr,
+        )
+        return
+
+    final = eligible[-1]
+    print(
+        "Final GPU speedup over CPU at batch "
+        f"{final['batch_size']}: {final['median_cuda_speedup_vs_cpu']:.3f}x",
+        file=sys.stderr,
+    )
 
 
 def main() -> int:
@@ -358,6 +450,7 @@ def main() -> int:
         args.output.parent.mkdir(parents=True, exist_ok=True)
         args.output.write_text(f"{encoded}\n", encoding="utf-8")
     print(encoded)
+    _print_gpu_speedup(report)
     return 0
 
 

@@ -135,11 +135,11 @@ The assertion disposition map and release evidence live in
 
 ### CPU/GPU acceleration benchmark
 
-The standalone benchmark compares the existing public `run_rollout` call on
-CPU and one CUDA device. It preloads the scenario and dynamic `(s, S)` policy,
-then uses the same host wall-clock timer for both. The harness explicitly
-synchronizes CUDA at the timing boundaries; synchronization and result
-materialization inside `run_rollout` remain part of the measured workload.
+The standalone benchmark compares the warm-cache, full public
+`run_scenario_evaluation` workflow on CPU and one CUDA device. Each timed sample
+loads the scenario, builds the dynamic `(s, S)` policy and public runtime and
+evaluation models, runs the evaluation, and materializes episode, node/SKU, and
+summary KPI records. CUDA is synchronized immediately before and after timing.
 
 Run the TS1 comparison from the repository root:
 
@@ -153,28 +153,21 @@ uv run --directory inventory-lab python scripts/benchmark_cpu_gpu.py \
   --output artifacts/benchmarks/ts1-cpu-gpu.json
 ```
 
-The timed scope includes fresh rollout state and buffers, fixed-horizon
-simulation, KPI calculation, and result materialization. It excludes imports,
-scenario loading, policy construction, tracking, trajectory storage, and
-output writes. Each device is warmed immediately before its contiguous sample
-block, and the first device alternates by batch size. Increase
-`--cycles-per-sample` until both median samples are at least 0.5 seconds;
-do not use a speedup with either sample marked short as a headline result. Use
-`--cpu-only` for a local smoke run without CUDA.
+Warmups run the same full workflow before measurement, so imports, initial CUDA
+context setup, JSON encoding, and output writes are outside the timed scope.
+CPU and CUDA receive the same seeds. Their timed samples are interleaved by
+repeat, alternating which device runs first to reduce ordering bias.
 
-The JSON report contains raw timings, median throughput, CPU-median divided by
-CUDA-median speedup, the exact device order, runtime and scenario metadata, and
-maximum PyTorch allocated/reserved memory peaks. The same seeds and execution
-shape are used on both devices, but CPU and CUDA random generators do not
-promise bitwise-identical trajectories. Allocator peaks describe absolute
-PyTorch footprint, not total process VRAM, memory bandwidth, or whether the
-algorithm is compute-bound. Reserved memory can depend on earlier batches in
-the same process.
+The JSON contains raw timings, median throughput, per-batch CPU-median divided
+by CUDA-median speedup, the exact repeat order, and basic scenario/runtime
+metadata. Increase `--cycles-per-sample` until both medians are at least 0.5
+seconds; shorter comparisons are marked informational and are not headline
+eligible. The final qualified GPU-over-CPU result is also printed to stderr.
+Use `--cpu-only` for a local smoke run without CUDA.
 
-Do not substitute `RolloutResult.wall_clock_seconds` for the synchronized
-external measurement, and do not assert a hardware-specific speedup in CI.
-Profiler runs are separate diagnostics and must not supply headline benchmark
-timings.
+Do not substitute `MonteCarloResult.wall_clock_seconds` for the synchronized
+external measurement because it excludes setup. Do not assert a
+hardware-specific speedup in CI.
 
 The maintained GPU benchmark CLI and its measurement boundaries are documented
 in [GPU simulator performance](../../docs/gpu_simulator_performance.md).
