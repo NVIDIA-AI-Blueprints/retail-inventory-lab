@@ -129,9 +129,13 @@ class TestLMax:
 
     def test_lmax_from_config_not_graph(self, fixed_config, baseline_graph, device):
         """L_max is derived from config, so it is independent of compiled graph."""
-        module = LeadTimeModule(fixed_config, baseline_graph, device=device)
-        # The compiled graph spec also says L_max=5, but the source is the config.
-        assert module.L_max == 5
+        raw = fixed_config.model_dump()
+        raw["edge_overrides"]["E-2"]["mean"] = 9.0
+        changed = ActualLeadTimeConfig.model_validate(raw)
+        module = LeadTimeModule(changed, baseline_graph, device=device)
+        assert LeadTimeModule(fixed_config, baseline_graph, device=device).L_max == 5
+        assert module.L_max == 9
+        assert (module.sample(2)[baseline_graph.edge_id_to_idx["E-2"], :] == 9).all()
 
     def test_explicit_support_sets_pipeline_depth(self, ts1_edge_day_module):
         assert ts1_edge_day_module.clamp_min == 1
@@ -207,9 +211,7 @@ class TestShapes:
         out = fixed_module.sample(small_batch_size)
         assert out.shape == (E, K)
 
-    def test_stochastic_sample_shape(
-        self, stochastic_module, baseline_scenario_dims, small_batch_size
-    ):
+    def test_stochastic_sample_shape(self, stochastic_module, baseline_scenario_dims, small_batch_size):
         """Stochastic mode returns (B, E, K)."""
         B = small_batch_size
         E = baseline_scenario_dims["E"]
@@ -278,18 +280,14 @@ class TestFixedValues:
         ):
             e_idx = baseline_graph.edge_id_to_idx[edge_id]
             actual = lt[e_idx, 0].item()
-            assert actual == expected, (
-                f"Edge {edge_id} (idx {e_idx}): expected lead_time={expected}, got {actual}"
-            )
+            assert actual == expected, f"Edge {edge_id} (idx {e_idx}): expected lead_time={expected}, got {actual}"
 
     def test_sku_broadcast_uniform(self, fixed_module, baseline_scenario_dims):
         """All SKUs on an edge share the same lead time (uniform broadcast)."""
         lt = fixed_module.lead_times_ek  # (E, K)
         for e in range(baseline_scenario_dims["E"]):
             unique_vals = lt[e].unique()
-            assert unique_vals.numel() == 1, (
-                f"Edge {e} has non-uniform lead times across SKUs: {lt[e].tolist()}"
-            )
+            assert unique_vals.numel() == 1, f"Edge {e} has non-uniform lead times across SKUs: {lt[e].tolist()}"
 
     def test_int64_dtype(self, fixed_module):
         assert fixed_module.lead_times_ek.dtype == torch.int64
@@ -304,9 +302,7 @@ class TestFixedValues:
         ):
             e_idx = baseline_graph.edge_id_to_idx[edge_id]
             actual = mu[e_idx, 0].item()
-            assert abs(actual - expected_mean) < 1e-5, (
-                f"Edge {edge_id}: expected mu={expected_mean}, got {actual}"
-            )
+            assert abs(actual - expected_mean) < 1e-5, f"Edge {edge_id}: expected mu={expected_mean}, got {actual}"
 
     def test_fixed_sigma_zero(self, fixed_module):
         """Fixed mode has no std in config -> sigma_ek should be zero."""
@@ -341,9 +337,7 @@ class TestStochasticValues:
         ):
             e_idx = baseline_graph.edge_id_to_idx[edge_id]
             actual = mu[e_idx, 0].item()
-            assert abs(actual - expected_mean) < 1e-5, (
-                f"Edge {edge_id}: expected mu={expected_mean}, got {actual}"
-            )
+            assert abs(actual - expected_mean) < 1e-5, f"Edge {edge_id}: expected mu={expected_mean}, got {actual}"
 
     def test_sigma_values(self, stochastic_module, baseline_graph):
         sigma = stochastic_module.sigma_ek  # (E, K)
@@ -354,9 +348,7 @@ class TestStochasticValues:
         ):
             e_idx = baseline_graph.edge_id_to_idx[edge_id]
             actual = sigma[e_idx, 0].item()
-            assert abs(actual - expected_std) < 1e-5, (
-                f"Edge {edge_id}: expected sigma={expected_std}, got {actual}"
-            )
+            assert abs(actual - expected_std) < 1e-5, f"Edge {edge_id}: expected sigma={expected_std}, got {actual}"
 
     def test_baseline_authored_support_allows_e2_samples_above_five(
         self,

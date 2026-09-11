@@ -17,7 +17,7 @@ from pathlib import Path
 import pytest
 import torch
 import yaml
-from hypothesis import HealthCheck, given, settings
+from hypothesis import HealthCheck, given, note, settings
 from hypothesis import strategies as st
 
 from inventory_lab.config.cost import ObjectiveConfig
@@ -32,14 +32,10 @@ from inventory_lab.sim.policy_inputs import PolicyInputs
 from inventory_lab.sim.state import SimState
 from inventory_lab.sim.transition import step
 
-BASELINE_CSV_DIR = (
-    Path(__file__).resolve().parents[2] / "src" / "scenarios" / "baseline" / "graph"
-)
+BASELINE_CSV_DIR = Path(__file__).resolve().parents[2] / "src" / "scenarios" / "baseline" / "graph"
 CONFIGS_DIR = Path(__file__).resolve().parents[2] / "tests" / "fixtures" / "configs"
 
-pytestmark = pytest.mark.filterwarnings(
-    "ignore:transition\\.step\\(\\) called without a CostModule.*:RuntimeWarning"
-)
+pytestmark = pytest.mark.filterwarnings("ignore:transition\\.step\\(\\) called without a CostModule.*:RuntimeWarning")
 
 
 def _dev(graph) -> torch.device:
@@ -67,16 +63,10 @@ def _publish_zero_policy_inputs(
         costs
         or CostParameters(
             holding=torch.zeros(graph.num_nodes, graph.num_skus, device=device),
-            lost_sales_penalty=torch.zeros(
-                num_retailers, graph.num_skus, device=device
-            ),
+            lost_sales_penalty=torch.zeros(num_retailers, graph.num_skus, device=device),
             fixed_order=torch.zeros(graph.num_edges, device=device),
-            variable_order=torch.zeros(
-                graph.num_edges, graph.num_skus, device=device
-            ),
-            shipping=torch.zeros(
-                graph.num_edges, graph.num_skus, device=device
-            ),
+            variable_order=torch.zeros(graph.num_edges, graph.num_skus, device=device),
+            shipping=torch.zeros(graph.num_edges, graph.num_skus, device=device),
         ),
     )
 
@@ -172,9 +162,11 @@ class TestInventoryNonnegativityHypothesis:
 
         gen = torch.Generator(device=device)
         gen.manual_seed(seed)
+        action_gen = torch.Generator(device=device).manual_seed(seed ^ 0xA571)
+        note(f"process_seed={seed}, action_seed={seed ^ 0xA571}, initial_inventory={inv_level}")
 
         for _ in range(steps):
-            actions = torch.rand(B, graph.num_actions, device=device) * scale
+            actions = torch.rand(B, graph.num_actions, device=device, generator=action_gen) * scale
             step(
                 st_state,
                 actions,
@@ -229,9 +221,11 @@ class TestCostFinitenessHypothesis:
 
         gen = torch.Generator(device=device)
         gen.manual_seed(seed)
+        action_gen = torch.Generator(device=device).manual_seed(seed ^ 0xA571)
+        note(f"process_seed={seed}, action_seed={seed ^ 0xA571}, initial_inventory={inv_level}")
 
         for _ in range(steps):
-            actions = torch.rand(B, graph.num_actions, device=device) * scale
+            actions = torch.rand(B, graph.num_actions, device=device, generator=action_gen) * scale
             step(
                 st_state,
                 actions,
@@ -242,7 +236,5 @@ class TestCostFinitenessHypothesis:
                 generator=gen,
                 cost_module=cost_module,
             )
-            assert st_state.costs.isfinite().all(), (
-                f"Non-finite costs: {st_state.costs[~st_state.costs.isfinite()]}"
-            )
+            assert st_state.costs.isfinite().all(), f"Non-finite costs: {st_state.costs[~st_state.costs.isfinite()]}"
             assert st_state.cumulative_cost.isfinite().all(), "Non-finite cumulative cost"

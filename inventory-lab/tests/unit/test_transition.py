@@ -389,9 +389,7 @@ class TestInventoryDeduction:
         sup_inv_after = st.inventory[:, supplier_idxs, :]
         torch.testing.assert_close(sup_inv_after, sup_inv_before)
 
-    def test_capacitated_supplier_ignores_on_hand_but_limits_outbound(
-        self, tmp_path: Path
-    ) -> None:
+    def test_capacitated_supplier_ignores_on_hand_but_limits_outbound(self, tmp_path: Path) -> None:
         """Configured production capacity, not sentinel on-hand, limits supply."""
         bundle = tmp_path / "scenario"
         shutil.copytree(
@@ -399,14 +397,10 @@ class TestInventoryDeduction:
             bundle,
         )
         (bundle / "supplier.yaml").write_text(
-            "mode: capacitated\n"
-            "infinite_stock: true\n"
-            "capacity_per_period: 150.0\n",
+            "mode: capacitated\ninfinite_stock: true\ncapacity_per_period: 150.0\n",
             encoding="utf-8",
         )
-        components = load_scenario_components(
-            ScenarioReference(path="scenario"), workspace_root=tmp_path
-        )
+        components = load_scenario_components(ScenarioReference(path="scenario"), workspace_root=tmp_path)
         graph = components.graph
         state = _fresh_state(graph, components.lead_time_module, B=2)
         supplier_idxs = torch.where(graph.supplier_mask)[0]
@@ -429,9 +423,7 @@ class TestInventoryDeduction:
         outbound = state.realized_shipments[:, supplier_edges, :].sum(dim=(1, 2))
         torch.testing.assert_close(outbound, torch.full_like(outbound, 150.0))
         torch.testing.assert_close(outbound[0], outbound[1])
-        torch.testing.assert_close(
-            state.inventory[:, supplier_idxs, :], supplier_inventory_before
-        )
+        torch.testing.assert_close(state.inventory[:, supplier_idxs, :], supplier_inventory_before)
 
 
 # ---------------------------------------------------------------------------
@@ -781,19 +773,18 @@ class TestRationing:
         st = _fresh_state(graph, lead_time_module, B=B, inventory_value=0.0)
         st.inventory[:, src_idx, 0] = 10.0
 
-        # Request 8 on E-3 and 8 on E-4 (total = 16 > 10).
+        # Request 8 on E-3 and 12 on E-4 (total = 20 > 10).
         a3 = _find_action_idx(graph, "E-3", sku_idx=0)
         a4 = _find_action_idx(graph, "E-4", sku_idx=0)
         actions = _zero_actions(B, graph)
         actions[:, a3] = 8.0
-        actions[:, a4] = 8.0
+        actions[:, a4] = 12.0
 
         step(st, actions, graph, zero_demand_sampler, lead_time_module, episode_length=100)
 
-        # Source inventory must not go below zero (guaranteed by rationing).
-        assert (st.inventory[:, src_idx, 0] >= -1e-5).all(), (
-            f"Source inventory went negative: {st.inventory[:, src_idx, 0]}"
-        )
+        torch.testing.assert_close(st.realized_shipments[:, e3_idx, 0], torch.full((B,), 4.0, device=_dev(graph)))
+        torch.testing.assert_close(st.realized_shipments[:, e4_idx, 0], torch.full((B,), 6.0, device=_dev(graph)))
+        torch.testing.assert_close(st.inventory[:, src_idx, 0], torch.zeros(B, device=_dev(graph)))
 
 
 # ---------------------------------------------------------------------------
@@ -998,9 +989,15 @@ class TestGPUTransition:
             demand[:, 1, 0] = 5.0
             lead_times = torch.full((2, graph.num_edges, graph.num_skus), 2, dtype=torch.int64, device=dev)
             reward = step(
-                st, actions, graph, components.demand_sampler, components.lead_time_module,
-                episode_length=20, cost_module=components.cost_module,
-                demand_override=demand, lead_time_override=lead_times,
+                st,
+                actions,
+                graph,
+                components.demand_sampler,
+                components.lead_time_module,
+                episode_length=20,
+                cost_module=components.cost_module,
+                demand_override=demand,
+                lead_time_override=lead_times,
             )
             expected_inventory = torch.zeros_like(st.inventory)
             expected_inventory[:, warehouse, 0] = 12.0
@@ -1011,8 +1008,8 @@ class TestGPUTransition:
             torch.testing.assert_close(st.inventory, expected_inventory)
             torch.testing.assert_close(st.pipeline, expected_pipeline)
             torch.testing.assert_close(st.lost_sales, expected_lost)
-            torch.testing.assert_close(st.costs, torch.tensor([[6., 100., 80., 8., 8.]], device=dev).expand(2, -1))
-            torch.testing.assert_close(reward, torch.full((2,), -202., device=dev))
+            torch.testing.assert_close(st.costs, torch.tensor([[6.0, 100.0, 80.0, 8.0, 8.0]], device=dev).expand(2, -1))
+            torch.testing.assert_close(reward, torch.full((2,), -202.0, device=dev))
             results[dev] = [value.cpu() for value in (st.inventory, st.pipeline, st.lost_sales, st.costs, reward)]
         for cpu, cuda in zip(results["cpu"], results[gpu_device], strict=True):
             torch.testing.assert_close(cpu, cuda)

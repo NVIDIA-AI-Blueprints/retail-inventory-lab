@@ -33,9 +33,7 @@ from inventory_lab.graph.compiler import CSV_HEADERS
 # Fixtures
 # ---------------------------------------------------------------------------
 
-BASELINE_CSV_DIR = (
-    Path(__file__).resolve().parents[2] / "src" / "scenarios" / "baseline" / "graph"
-)
+BASELINE_CSV_DIR = Path(__file__).resolve().parents[2] / "src" / "scenarios" / "baseline" / "graph"
 TS1_CSV_DIR = Path(__file__).resolve().parents[2] / "src" / "scenarios" / "ts1" / "graph"
 
 
@@ -280,9 +278,7 @@ class TestActionMap:
             )
         )
         E, K = baseline_graph.edge_sku_mask.shape
-        pairs_from_mask = {
-            (e, k) for e in range(E) for k in range(K) if baseline_graph.edge_sku_mask[e, k].item()
-        }
+        pairs_from_mask = {(e, k) for e in range(E) for k in range(K) if baseline_graph.edge_sku_mask[e, k].item()}
         assert pairs_from_map == pairs_from_mask
 
     def test_action_map_sorted_by_edge_then_sku(self, baseline_graph):
@@ -401,6 +397,20 @@ class TestStableOrdering:
                 rows.append(dict(row))
         return rows
 
+    def _assert_same_execution_graph(self, graph):
+        original = compile_graph(BASELINE_CSV_DIR, device="cpu")
+        for name in ("node_id_to_idx", "node_idx_to_name", "node_name_to_idx", "edge_id_to_idx", "sku_id_to_idx"):
+            assert getattr(graph, name) == getattr(original, name), name
+        for name, expected in vars(original).items():
+            if isinstance(expected, torch.Tensor):
+                torch.testing.assert_close(getattr(graph, name), expected, msg=name)
+        for name, expected in vars(original.capacity_pools).items():
+            actual = getattr(graph.capacity_pools, name)
+            if isinstance(expected, torch.Tensor):
+                torch.testing.assert_close(actual, expected, msg=name)
+            else:
+                assert actual == expected, name
+
     def test_shuffled_nodes_same_mapping(self):
         """Nodes in reversed order in CSV must produce the same tensor indices."""
         import shutil
@@ -427,9 +437,10 @@ class TestStableOrdering:
         # The mapping must still be sorted by node_id
         expected = {1: 0, 2: 1, 3: 2, 4: 3, 5: 4}
         assert g.node_id_to_idx == expected
+        self._assert_same_execution_graph(g)
 
     def test_shuffled_edges_consistent_action_map(self):
-        """Shuffled edge CSV must produce same (edge,sku) eligible pairs total."""
+        """Shuffled edges preserve mappings, action slots, costs, and capacity tensors."""
         import shutil
 
         with tempfile.TemporaryDirectory() as tmpdir:
@@ -450,8 +461,7 @@ class TestStableOrdering:
 
             g = compile_graph(tmp, device="cpu")
 
-        assert g.num_edges == 7
-        assert g.num_actions == 37
+        self._assert_same_execution_graph(g)
 
 
 # ---------------------------------------------------------------------------
@@ -736,11 +746,7 @@ class TestStrictCompiledGraphContract:
 
     def test_every_edge_requires_an_eligible_sku(self, tmp_path):
         graph_dir = _copy_baseline_graph(tmp_path)
-        rows = [
-            row
-            for row in _read_rows(graph_dir, "compiled_edge_skus.csv")
-            if row["edge_id"] != "E-7"
-        ]
+        rows = [row for row in _read_rows(graph_dir, "compiled_edge_skus.csv") if row["edge_id"] != "E-7"]
         _write_rows(graph_dir, "compiled_edge_skus.csv", rows)
         with pytest.raises(ValueError, match=r"Every edge requires an eligible SKU.*E-7"):
             compile_graph(graph_dir)
@@ -873,13 +879,7 @@ class TestStrictCompiledGraphContract:
     def test_time_invariant_member_set_error_names_missing_lane(self, tmp_path):
         graph_dir = _copy_baseline_graph(tmp_path)
         rows = _read_rows(graph_dir, "compiled_capacity_constraint_members.csv")
-        rows = [
-            row
-            for row in rows
-            if not (
-                "2025-04-01" in row["capacity_constraint_id"] and row["member_id"] == "3"
-            )
-        ]
+        rows = [row for row in rows if not ("2025-04-01" in row["capacity_constraint_id"] and row["member_id"] == "3")]
         _write_rows(graph_dir, "compiled_capacity_constraint_members.csv", rows)
         with pytest.raises(
             ValueError,
