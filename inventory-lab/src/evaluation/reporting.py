@@ -124,11 +124,20 @@ def save_results(
     import pandas as pd
 
     execution_identity = _validated_persistence_identity(result, manifest)
+    _validate_trajectories(result)
     output_dir = Path(output_dir)
     exp_name = _result_name(result)
     timestamp = datetime.now(UTC).strftime("%Y%m%d_%H%M%S")
-    run_dir = output_dir / exp_name / timestamp
-    run_dir.mkdir(parents=True, exist_ok=True)
+    parent = output_dir / exp_name
+    parent.mkdir(parents=True, exist_ok=True)
+    suffix = 0
+    while True:
+        run_dir = parent / (timestamp if suffix == 0 else f"{timestamp}_{suffix}")
+        try:
+            run_dir.mkdir()
+            break
+        except FileExistsError:
+            suffix += 1
 
     # --- summary.json ---
     summary_path = run_dir / "summary.json"
@@ -225,68 +234,76 @@ def save_results(
     return Path(run_dir)
 
 
-def _save_trajectories(result: Any, run_dir: Path) -> None:
-    """Save per-episode trajectories if available."""
+def _validate_trajectories(result: Any) -> tuple[str, ...]:
+    """Validate every group and dimension before any persistence side effect."""
     import torch
 
-    has_traj = False
+    from inventory_lab.sim._trajectory import TRAJECTORY_FIELDS
+
+    selected: tuple[str, ...] | None = None
+    sizes: dict[str, int] = {"cost_component": 5}
+    metadata_dimensions = {
+        "node": "node_labels_by_idx", "sku": "sku_ids_by_idx",
+        "retailer_node": "retailer_node_indices", "edge": "edge_labels_by_idx",
+    }
+    for dimension, key in metadata_dimensions.items():
+        labels = result.metadata.get(key)
+        if labels:
+            sizes[dimension] = len(labels)
+    absent = False
     for rr in result.rollout_results:
-        if rr.trajectories is not None:
-            has_traj = True
-            break
+        tensors = rr.trajectories
+        if tensors is None:
+            absent = True
+            continue
+        if not tensors or any(name not in TRAJECTORY_FIELDS for name in tensors):
+            raise ValueError("trajectory tensors contain empty or unknown field selection")
+        fields = tuple(name for name in TRAJECTORY_FIELDS if name in tensors)
+        if selected is not None and fields != selected:
+            raise ValueError("trajectory field selections must be identical across rollout groups")
+        selected = fields
+        for name in fields:
+            tensor = tensors[name]
+            dimensions = _TRAJECTORY_TENSOR_CONTRACT[name][0]
+            if (not isinstance(tensor, torch.Tensor) or tensor.dtype != torch.float32
+                    or tensor.ndim != len(dimensions) or tensor.device.type != "cpu"):
+                raise ValueError(f"trajectory tensor {name!r} must be CPU float32 with rank {len(dimensions)}")
+            if tuple(tensor.shape[:2]) != (rr.num_episodes, rr.horizon):
+                raise ValueError(f"trajectory tensor {name!r} episode/period shape mismatch")
+            for dimension, size in zip(dimensions[1:], tensor.shape[1:], strict=True):
+                if dimension in sizes and sizes[dimension] != size:
+                    raise ValueError(f"trajectory tensor {name!r} inconsistent {dimension} shape")
+                sizes[dimension] = size
+    if selected is not None and absent:
+        raise ValueError("trajectory field selections must be identical across rollout groups")
+    return selected or ()
 
-    if not has_traj:
+
+def _save_trajectories(result: Any, run_dir: Path) -> None:
+    """Save validated fields in canonical order, with backward compatible schema 2."""
+    import torch
+
+    fields = _validate_trajectories(result)
+    if not fields:
         return
-
     traj_dir = run_dir / "trajectories"
     traj_dir.mkdir(exist_ok=True)
-
-    episode_offset = 0
-    for rr in result.rollout_results:
-        if rr.trajectories is None:
-            episode_offset += rr.num_episodes
-            continue
-        if set(rr.trajectories) != set(_TRAJECTORY_TENSOR_CONTRACT):
-            raise ValueError(
-                "trajectory tensors do not match the schema-2 contract: "
-                f"expected {sorted(_TRAJECTORY_TENSOR_CONTRACT)}, "
-                f"got {sorted(rr.trajectories)}"
-            )
-        for key, tensor in rr.trajectories.items():
-            dimensions, _units, _stage = _TRAJECTORY_TENSOR_CONTRACT[key]
-            if tensor.dtype != torch.float32 or tensor.ndim != len(dimensions):
-                raise ValueError(
-                    f"trajectory tensor {key!r} must have dtype float32 and "
-                    f"rank {len(dimensions)}, got {tensor.dtype} rank {tensor.ndim}"
-                )
-            path = traj_dir / f"{key}.pt"
-            if path.exists():
-                existing = torch.load(path, weights_only=True)
-                tensor = torch.cat([existing, tensor], dim=0)
-            torch.save(tensor, path)
-        episode_offset += rr.num_episodes
-
-    schema: dict[str, Any] = {"schema_version": 2, "tensors": []}
-    for name, (
-        dimensions,
-        units,
-        transition_stage,
-    ) in _TRAJECTORY_TENSOR_CONTRACT.items():
-        tensor = torch.load(traj_dir / f"{name}.pt", weights_only=True)
-        schema["tensors"].append(
-            {
-                "name": name,
-                "storage_dtype": str(tensor.dtype).removeprefix("torch."),
-                "shape": list(tensor.shape),
-                "dimensions": dimensions,
-                "units": units,
-                "transition_stage": transition_stage,
-            }
-        )
+    selective = len(fields) != len(_TRAJECTORY_TENSOR_CONTRACT)
+    schema: dict[str, Any] = {"schema_version": 3 if selective else 2, "tensors": []}
+    if selective:
+        schema["selected_fields"] = list(fields)
+    for name in fields:
+        tensor = torch.cat([rr.trajectories[name] for rr in result.rollout_results])
+        torch.save(tensor, traj_dir / f"{name}.pt")
+        dimensions, units, transition_stage = _TRAJECTORY_TENSOR_CONTRACT[name]
+        schema["tensors"].append({
+            "name": name, "storage_dtype": str(tensor.dtype).removeprefix("torch."),
+            "shape": list(tensor.shape), "dimensions": dimensions,
+            "units": units, "transition_stage": transition_stage,
+        })
     with (traj_dir / "schema.json").open("w") as f:
         json.dump(schema, f, indent=2)
         f.write("\n")
-
     _log.info("Saved trajectories to %s", traj_dir)
 
 

@@ -78,6 +78,13 @@ This generalizes the paper's pipeline vectors $\mathbf{Q}^w_{t}$ and $\mathbf{Q}
 equation (2) from per-echelon fixed-length vectors to a 3-D tensor indexed by
 (edge, SKU, remaining time).
 
+The public `SimState.pipeline` tensor stores this logical remaining-time order
+in dense storage. Transitions and full/partial resets retain its identity, so
+in-place writes through a retained tensor or view affect subsequent arrivals.
+Step 6 uses separate scratch for the overlapping shift: overwrite its prefix,
+clear only the last bucket, insert shipments, and copy back. No circular cursor
+or alternate physical order is exposed. This implementation leaves (T8) unchanged.
+
 **Inventory position** (derived, not stored separately):
 
 $$

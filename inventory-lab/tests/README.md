@@ -242,7 +242,7 @@ peak allocated CUDA bytes. The test requires monotonic median throughput and at
 least 1.25x speedup at batch size 32. It is marked `gpu` and `performance`, and
 skips when CUDA is unavailable rather than treating CPU execution as evidence.
 
-The synchronized-rollout CUDA profiler regression warms the baseline workload,
+The synchronized-rollout CUDA profiler regression warms baseline and TS1 workloads,
 then profiles the named fixed-horizon product-cycle range before result
 materialization. It rejects CUDA synchronization, device-to-host copies, and
 `aten::nonzero` dynamic-index extraction inside that range. The test skips when
@@ -380,3 +380,23 @@ Agents must report:
 - tests not run
 - known gaps
 - whether semantics, reproducibility, or throughput remain uncertain
+
+The maintained GPU benchmark CLI and its measurement boundaries are documented
+in [GPU simulator performance](../../docs/gpu_simulator_performance.md).
+`test_gpu_benchmark_*` in `performance/test_rollout.py` protects fixed-work scaling,
+summary statistics, explicit lead-time modes, multi-cycle reset and seeded replay.
+
+`test_pipeline_reference_aliases_and_resets` compares the transition to an
+independent bucket-shift oracle on CPU/CUDA at depths 1/3/8. It covers dirty
+scratch, fixed and mixed explicit lead-time assignments, overlapping arrivals,
+multiple wraps, full/partial/metric resets, costs, observations, KPIs, and public
+pipeline writes/views in both buffered and unbuffered modes. Benchmark tests
+also protect nonzero override restoration across repeated and multi-cycle resets
+and restoration of the caller's deterministic-algorithm setting after failure.
+
+Bounded trajectory regressions in `tests/performance/test_rollout.py` compare
+chunk sizes 1, 3, and larger than the horizon against the legacy full recorder
+through partial batches, three reset cycles, warmup, and returned-buffer reuse.
+The same parameterized parity tests run on available CUDA and CPU devices.
+`test_evaluation.py` covers selective/full artifact round trips, invalid late
+groups before any write, and timestamp collisions.

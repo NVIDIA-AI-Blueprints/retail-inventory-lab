@@ -24,6 +24,7 @@ from inventory_lab.evaluation.monte_carlo import (
     _merge_distributed_record_payloads,
     _shard_episode_plan,
 )
+from inventory_lab.sim._trajectory import TRAJECTORY_FIELDS
 
 
 def _protocol(*, warmup: int = 0, measured: int | None = None) -> EvaluationProtocol:
@@ -330,3 +331,96 @@ def test_non_divisible_evaluation_uses_one_smaller_group_without_extra_rows() ->
         2,
     ]
     assert [record["batch_row"] for record in result.episode_records[-2:]] == [0, 1]
+
+
+@pytest.mark.parametrize("fields,version", [(None, 2), (TRAJECTORY_FIELDS, 2), (("actions", "inventory"), 3)])
+def test_trajectory_selection_evaluation_artifact_roundtrip(tmp_path, fields, version):
+    import json
+
+    from inventory_lab.evaluation.reporting import save_results
+
+    components = load_scenario_components("baseline", device="cpu")
+    result = run_scenario_evaluation(
+        scenario_components=components,
+        policy=lambda state: torch.ones(state.inventory.shape[0], components.graph.num_actions),
+        runtime=RuntimeConfig(device="cpu", num_envs=2),
+        evaluation_protocol=EvaluationProtocol(num_episodes=5, episode_seeds=list(range(5)), metrics=["total_cost"]),
+        horizon=5, store_trajectories=True, trajectory_fields=fields, trajectory_chunk_size=3,
+    )
+    output = save_results(result, tmp_path)
+    schema = json.loads((output / "trajectories/schema.json").read_text())
+    expected = tuple(result.rollout_results[0].trajectories)
+    assert schema["schema_version"] == version
+    assert tuple(t["name"] for t in schema["tensors"]) == expected
+    if version == 3:
+        assert tuple(schema["selected_fields"]) == expected == ("inventory", "actions")
+    else:
+        assert "selected_fields" not in schema
+    for name in expected:
+        tensor = torch.load(output / "trajectories" / f"{name}.pt", weights_only=True)
+        torch.testing.assert_close(tensor, torch.cat([rr.trajectories[name] for rr in result.rollout_results]))
+
+
+@pytest.mark.parametrize("corruption", ["unknown", "missing", "shape", "dtype", "absent"])
+def test_invalid_late_trajectory_group_writes_nothing(tmp_path, corruption):
+    from inventory_lab.evaluation.reporting import save_results
+
+    components = load_scenario_components("baseline", device="cpu")
+    result = run_scenario_evaluation(
+        scenario_components=components,
+        policy=lambda state: torch.ones(state.inventory.shape[0], components.graph.num_actions),
+        runtime=RuntimeConfig(device="cpu", num_envs=1), evaluation_protocol=_protocol(),
+        horizon=2, store_trajectories=True, trajectory_chunk_size=1,
+    )
+    last = result.rollout_results[-1]
+    if corruption == "unknown":
+        last.trajectories["bad"] = torch.zeros(1)
+    elif corruption == "missing":
+        del last.trajectories["actions"]
+    elif corruption == "shape":
+        last.trajectories["inventory"] = last.trajectories["inventory"][:, :1]
+    elif corruption == "dtype":
+        last.trajectories["inventory"] = last.trajectories["inventory"].double()
+    else:
+        last.trajectories = None
+    with pytest.raises(ValueError, match="trajectory"):
+        save_results(result, tmp_path / "uncreated")
+    assert not (tmp_path / "uncreated").exists()
+
+
+@pytest.mark.parametrize("entrypoint", ["scenario", "monte_carlo"])
+def test_evaluation_rejects_recording_options_when_disabled(entrypoint):
+    from inventory_lab.evaluation.monte_carlo import run_monte_carlo_evaluation
+
+    components = load_scenario_components("baseline", device="cpu")
+    function = run_scenario_evaluation if entrypoint == "scenario" else run_monte_carlo_evaluation
+    with pytest.raises(ValueError, match="trajectory options"):
+        function(scenario_components=components, policy=None, runtime=RuntimeConfig(device="cpu", num_envs=1),
+                 evaluation_protocol=_protocol(), horizon=2, trajectory_chunk_size=1)
+
+
+def test_full_and_selective_saves_with_same_timestamp_are_isolated(tmp_path, monkeypatch):
+    from datetime import UTC, datetime
+
+    from inventory_lab.evaluation import reporting
+
+    class FixedDatetime:
+        @staticmethod
+        def now(tz):
+            return datetime(2026, 1, 1, tzinfo=UTC)
+
+    monkeypatch.setattr(reporting, "datetime", FixedDatetime)
+    components = load_scenario_components("baseline", device="cpu")
+    result = run_scenario_evaluation(
+        scenario_components=components,
+        policy=lambda state: torch.ones(state.inventory.shape[0], components.graph.num_actions),
+        runtime=RuntimeConfig(device="cpu", num_envs=2), evaluation_protocol=_protocol(),
+        horizon=2, store_trajectories=True,
+    )
+    full = reporting.save_results(result, tmp_path)
+    for rr in result.rollout_results:
+        rr.trajectories = {"inventory": rr.trajectories["inventory"]}
+    selective = reporting.save_results(result, tmp_path)
+    assert full != selective
+    assert len(list((full / "trajectories").glob("*.pt"))) == 9
+    assert [p.name for p in (selective / "trajectories").glob("*.pt")] == ["inventory.pt"]

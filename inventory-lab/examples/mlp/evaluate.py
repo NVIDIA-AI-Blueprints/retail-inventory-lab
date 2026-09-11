@@ -8,7 +8,6 @@ from typing import Any, TypeVar
 
 import torch
 import yaml
-from policy import NativeMLPPolicy
 from policy.bundle import load_checkpoint, validate_policy_bundle_for_scenario
 from pydantic import BaseModel
 
@@ -28,6 +27,7 @@ from inventory_lab.evaluation import (
     run_scenario_evaluation,
     save_results,
 )
+from policy import NativeMLPPolicy
 
 ModelT = TypeVar("ModelT", bound=BaseModel)
 

@@ -310,6 +310,28 @@ Version 0.2.0 deliberately rejects the removed top-level experiment shape.
 Consumers must select a scenario and pass the relevant caller-owned models
 directly; backward compatibility is not provided.
 
+### Optional trajectory selection and bounded recording
+
+The Python rollout and both evaluation entry points accept keyword-only
+`trajectory_fields: tuple[str, ...] | None = None` and
+`trajectory_chunk_size: int | None = None`. These are runtime API options, not
+scenario configuration or CLI flags. Options require `store_trajectories=True`.
+Selections must be nonempty tuples of unique names from the nine-field table
+above; output follows that table's logical order. Chunk lengths must be positive
+integers (Boolean values are rejected). None preserves the current defaults.
+
+Full selections, including explicit all-field selections, retain schema 2.
+Selective artifacts use schema 3 with `selected_fields` in canonical order and
+only selected `.pt` tensors and tensor descriptors. All groups must contain the
+same selection with consistent CPU float32 shapes. Validation precedes any
+persistence writes. Saving within the same second chooses an unused suffixed
+run directory (`timestamp_1`, etc.) so previous artifacts remain isolated.
+Distributed trajectory restrictions remain in force.
+
+Chunking bounds trajectory device storage and pinned staging; the complete
+returned CPU tensors still scale with horizon and episode count. It does not
+bound retained KPI results or the complete evaluation's host memory.
+
 ## Assistant experiment metric definitions
 
 The assistant separately owns `experiments.metric_catalog.metrics` in its

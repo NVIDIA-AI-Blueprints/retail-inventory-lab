@@ -28,6 +28,7 @@ from inventory_lab.config.scenario import ScenarioComponents, scenario_component
 from inventory_lab.distributed import DistInfo, all_gather_object
 from inventory_lab.evaluation.manifest import ExecutionIdentity, completed_execution_identity
 from inventory_lab.graph.types import CompiledGraph
+from inventory_lab.sim._trajectory import validate_trajectory_options
 from inventory_lab.sim.policy_inputs import PolicyInputProvider
 from inventory_lab.sim.randomness import RANDOMNESS_CONTRACT_VERSION, RANDOMNESS_SCOPE
 from inventory_lab.sim.rollout import RolloutResult, run_rollout
@@ -98,6 +99,8 @@ def run_scenario_evaluation(
     horizon: int,
     dist_info: DistInfo | None = None,
     store_trajectories: bool = False,
+    trajectory_fields: tuple[str, ...] | None = None,
+    trajectory_chunk_size: int | None = None,
     retain_rollout_results: bool = True,
     include_node_sku_records: bool = True,
     policy_input_provider: PolicyInputProvider | None = None,
@@ -107,6 +110,8 @@ def run_scenario_evaluation(
     return run_monte_carlo_evaluation(
         policy=policy,
         store_trajectories=store_trajectories,
+        trajectory_fields=trajectory_fields,
+        trajectory_chunk_size=trajectory_chunk_size,
         dist_info=dist_info,
         retain_rollout_results=retain_rollout_results,
         include_node_sku_records=include_node_sku_records,
@@ -129,6 +134,8 @@ def run_monte_carlo_evaluation(
     horizon: int,
     resolved_runtime: ResolvedRuntime | None = None,
     store_trajectories: bool = False,
+    trajectory_fields: tuple[str, ...] | None = None,
+    trajectory_chunk_size: int | None = None,
     dist_info: DistInfo | None = None,
     retain_rollout_results: bool = True,
     include_node_sku_records: bool = True,
@@ -143,6 +150,10 @@ def run_monte_carlo_evaluation(
         A callable satisfying ``Policy(SimState) -> Tensor``.
     store_trajectories:
         Whether to store per-step trajectory snapshots in rollout results.
+    trajectory_fields:
+        Optional unique trajectory fields, in canonical output order.
+    trajectory_chunk_size:
+        Optional positive bounded recording chunk length; CPU output remains complete.
     dist_info:
         Distributed runtime metadata. When ``world_size > 1``, episodes are
         sharded across ranks and rank 0 aggregates gathered records.
@@ -172,6 +183,7 @@ def run_monte_carlo_evaluation(
     :func:`~inventory_lab.evaluation.reporting.save_results` on the
     returned :class:`MonteCarloResult`.
     """
+    validate_trajectory_options(store_trajectories, trajectory_fields, trajectory_chunk_size)
     wall_start = time.perf_counter()
 
     resolved = resolved_runtime or resolve_launcher_runtime(runtime)
@@ -306,6 +318,8 @@ def run_monte_carlo_evaluation(
             num_episodes=episodes_in_group,
             seeds=ep_seeds,
             store_trajectories=store_trajectories,
+            trajectory_fields=trajectory_fields,
+            trajectory_chunk_size=trajectory_chunk_size,
             initial_inventory_template=initial_inventory_template,
             warmup_steps=resolved_warmup_steps,
             measurement_steps=resolved_measurement_steps,
