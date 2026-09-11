@@ -54,52 +54,21 @@ def sampler(demand_config, baseline_graph, device):
 # ---------------------------------------------------------------------------
 
 
-class TestShapes:
-    def test_mu_shape(self, sampler, baseline_scenario_dims):
-        N_ret = baseline_scenario_dims["N_ret"]
-        K = baseline_scenario_dims["K"]
-        assert sampler.mu.shape == (N_ret, K)
-
-    def test_sigma_shape(self, sampler, baseline_scenario_dims):
-        N_ret = baseline_scenario_dims["N_ret"]
-        K = baseline_scenario_dims["K"]
-        assert sampler.sigma.shape == (N_ret, K)
-
-    def test_sample_shape(self, sampler, baseline_scenario_dims, small_batch_size):
-        N_ret = baseline_scenario_dims["N_ret"]
-        K = baseline_scenario_dims["K"]
-        B = small_batch_size
-        out = sampler.sample(B)
-        assert out.shape == (B, N_ret, K)
-
-    def test_sample_batch_1(self, sampler, baseline_scenario_dims):
-        N_ret = baseline_scenario_dims["N_ret"]
-        K = baseline_scenario_dims["K"]
-        out = sampler.sample(1)
-        assert out.shape == (1, N_ret, K)
-
-    def test_sample_large_batch(self, sampler, baseline_scenario_dims):
-        N_ret = baseline_scenario_dims["N_ret"]
-        K = baseline_scenario_dims["K"]
-        out = sampler.sample(256)
-        assert out.shape == (256, N_ret, K)
+@pytest.mark.parametrize("batch", [1, 4, 256])
+def test_demand_tensor_contract(sampler, baseline_scenario_dims, device, batch):
+    shape = (baseline_scenario_dims["N_ret"], baseline_scenario_dims["K"])
+    for tensor in (sampler.mu, sampler.sigma):
+        assert tensor.shape == shape
+        assert tensor.device == torch.device(device)
+    sample = sampler.sample(batch)
+    assert sample.shape == (batch, *shape)
+    assert sample.dtype == torch.float32
+    assert sample.device == torch.device(device)
 
 
 # ---------------------------------------------------------------------------
 # Device tests
 # ---------------------------------------------------------------------------
-
-
-class TestDevice:
-    def test_mu_on_device(self, sampler, device):
-        assert sampler.mu.device == torch.device(device)
-
-    def test_sigma_on_device(self, sampler, device):
-        assert sampler.sigma.device == torch.device(device)
-
-    def test_sample_on_device(self, sampler, device, small_batch_size):
-        out = sampler.sample(small_batch_size)
-        assert out.device == torch.device(device)
 
 
 # ---------------------------------------------------------------------------
@@ -117,10 +86,6 @@ class TestInvariants:
         """Demand values must be integer (x == round(x))."""
         out = sampler.sample(small_batch_size)
         assert torch.allclose(out, out.round())
-
-    def test_dtype_float32(self, sampler, small_batch_size):
-        out = sampler.sample(small_batch_size)
-        assert out.dtype == torch.float32
 
     def test_nonnegative_large_batch(self, sampler):
         """Property holds over a large batch to stress-test tail clamping."""

@@ -144,21 +144,12 @@ class TestObsDim:
 # ---------------------------------------------------------------------------
 
 
-class TestObsShape:
-    """build_obs returns correct shape, dtype, device."""
-
-    def test_shape(self, state, graph, default_config):
-        obs = build_obs(state, graph, default_config)
-        expected_dim = compute_obs_dim(graph, default_config)
-        assert obs.shape == (B, expected_dim)
-
-    def test_dtype(self, state, graph, default_config):
-        obs = build_obs(state, graph, default_config)
-        assert obs.dtype == torch.float32
-
-    def test_device(self, state, graph, default_config):
-        obs = build_obs(state, graph, default_config)
-        assert obs.device == _dev(graph)
+def test_zero_observation_tensor_contract(state, graph, default_config):
+    obs = build_obs(state, graph, default_config)
+    assert obs.shape == (B, compute_obs_dim(graph, default_config))
+    assert obs.dtype == torch.float32
+    assert obs.device == _dev(graph)
+    assert (obs == 0.0).all()
 
 
 # ---------------------------------------------------------------------------
@@ -168,11 +159,6 @@ class TestObsShape:
 
 class TestFeatureContent:
     """Individual feature groups have correct values."""
-
-    def test_zero_state_gives_zero_obs(self, state, graph, default_config):
-        """Zero-initialised state produces all-zero observation."""
-        obs = build_obs(state, graph, default_config)
-        assert (obs == 0.0).all()
 
     def test_inventory_features(self, state, graph, default_config):
         """Inventory features reflect on-hand inventory."""

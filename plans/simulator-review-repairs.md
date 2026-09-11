@@ -2,13 +2,14 @@
 
 ## Execution State
 
-**Current Phase:** Phase 5 - Consolidate and organize the test suite
+**Current Phase:** Phase 6 - Validate the combined changes for release
 **Status:** pending
-**Next Phase:** Phase 6 - Validate the combined changes for release
+**Next Phase:** none
 **Final Review:** pending
 **Approval Gate:** Explicit invocation of $implement-plan with this plan path
 
-Implementation has not started. This conversion does not record validation passes.
+Execution progress and validated checkpoints are recorded below and in the
+sibling run ledger. Historical review evidence remains separate from run validation.
 
 - Review baseline: `min-sim-changes` at
   `8a975c00eec97a717cc44cbca8298c7b10e7ebe4`.
@@ -682,7 +683,7 @@ git diff --check
 
 **Goal:** Remove confirmed duplication while preserving every distinct behavioral guarantee.
 
-**Status:** pending
+**Status:** complete
 
 **Depends on:** Phase 0, Phase 1, Phase 2, Phase 3, Phase 4
 

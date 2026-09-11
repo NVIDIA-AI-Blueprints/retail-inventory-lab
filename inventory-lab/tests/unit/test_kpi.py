@@ -2,9 +2,8 @@
 
 Acceptance criteria:
 - fill_rate, service_level correct on hand-computed scenarios.
-- inventory_turns is cost-independent and working_capital_proxy is absent,
-  non-zero with it.
-- VaR / CVaR match expected quantile formulas.
+- inventory_turns uses measured inventory, independent of cost fixtures.
+- VaR / CVaR match the exact empirical tail-mass formula.
 - All expected dict keys present.
 """
 
@@ -105,20 +104,6 @@ def _make_state(B: int, graph, L_max: int = 5) -> SimState:
 
 
 class TestAllKeysPresent:
-    def test_all_keys_without_cost_module(self, graph):
-        B = 2
-        state = _make_state(B, graph)
-        state.time_step[:] = 10
-        kpis = compute_episode_kpis(state, graph)
-        assert set(kpis.keys()) >= EXPECTED_KEYS, f"Missing keys: {EXPECTED_KEYS - set(kpis.keys())}"
-
-    def test_all_keys_with_cost_module(self, graph, cost_module):
-        B = 2
-        state = _make_state(B, graph)
-        state.time_step[:] = 10
-        kpis = compute_episode_kpis(state, graph)
-        assert set(kpis.keys()) >= EXPECTED_KEYS
-
     def test_output_shapes(self, graph):
         B = 8
         N_ret = int(graph.retailer_mask.sum().item())
@@ -127,6 +112,7 @@ class TestAllKeysPresent:
         state.time_step[:] = 20
         kpis = compute_episode_kpis(state, graph)
 
+        assert set(kpis) >= EXPECTED_KEYS
         assert kpis["fill_rate"].shape == (B,)
         assert kpis["fill_rate_by_node_sku"].shape == (B, N_ret, K)
         assert kpis["service_level"].shape == (B,)
@@ -443,7 +429,7 @@ class TestInventoryTurns:
         kpis = compute_episode_kpis(state, graph)
         assert "working_capital_proxy" not in kpis
 
-    def test_inventory_turns_nonzero_without_cost_module(self, graph):
+    def test_inventory_turns_nonzero(self, graph):
         """Non-zero demand and inventory give positive cost-independent turns."""
         B = 4
         state = _make_state(B, graph)
@@ -759,3 +745,26 @@ class TestGPUKpis:
 
         expected_fill = 0.8  # 1 - 20/100
         assert (kpis["fill_rate"] - expected_fill).abs().max().item() < 1e-4
+
+
+def test_partial_kpis_read_only_accumulators(graph):
+    state = _make_state(4, graph)
+    state.measured_step_count.fill_(3)
+    state.cumulative_cost[:] = torch.tensor([3.0, 6.0, 999.0, 999.0], device=_dev(graph))
+    inaccessible = object()
+    for name in (
+        "inventory",
+        "pipeline",
+        "time_step",
+        "done",
+        "lost_sales",
+        "demand",
+        "costs",
+        "realized_shipments",
+        "inventory_after_arrivals",
+        "policy_inputs",
+    ):
+        setattr(state, name, inaccessible)
+    kpis = compute_episode_kpis(state, graph, row_count=2)
+    torch.testing.assert_close(kpis["total_cost"], torch.tensor([3.0, 6.0], device=_dev(graph)))
+    torch.testing.assert_close(kpis["average_daily_total_cost"], torch.tensor([1.0, 2.0], device=_dev(graph)))

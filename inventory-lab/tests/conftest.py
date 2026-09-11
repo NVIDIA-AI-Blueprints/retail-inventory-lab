@@ -16,9 +16,8 @@ BASELINE_NETWORK_DIR = REPO_ROOT / "src" / "scenarios" / "baseline" / "graph"
 TS1_NETWORK_DIR = REPO_ROOT / "src" / "scenarios" / "ts1" / "graph"
 
 
-@pytest.fixture
-def repo_root() -> Path:
-    return REPO_ROOT
+
+
 
 
 @pytest.fixture
@@ -31,9 +30,6 @@ def baseline_network_dir() -> Path:
     return BASELINE_NETWORK_DIR
 
 
-@pytest.fixture
-def deterministic_seed() -> int:
-    return 42
 
 
 @pytest.fixture(scope="module", params=["cpu", pytest.param("cuda:0", marks=pytest.mark.gpu)])
@@ -90,6 +86,7 @@ def baseline_scenario_dims() -> dict[str, int]:
         "N_ret": 2,
         "L_max": 5,
     }
+
 
 @pytest.fixture
 def ts1_network_dir() -> Path:

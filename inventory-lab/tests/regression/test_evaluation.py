@@ -274,9 +274,6 @@ def test_maintained_sources_and_protocols_drop_ambiguous_lost_sales_token() -> N
                 "**/*.yaml"
             )
         ),
-        *sorted(
-            (repository_root / "agent/src/reference_run_specs").glob("*.json")
-        ),
     ]
     ambiguous_selector = re.compile(
         r"(?<![A-Za-z0-9_])lost_" + r"sales(?![A-Za-z0-9_])"

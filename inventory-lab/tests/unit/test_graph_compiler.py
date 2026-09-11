@@ -28,6 +28,7 @@ from inventory_lab.graph import (
     compile_graph,
 )
 from inventory_lab.graph.compiler import CSV_HEADERS
+from tests.scenario_cases import SCENARIO_CASES
 
 # ---------------------------------------------------------------------------
 # Fixtures
@@ -67,48 +68,26 @@ def baseline_graph() -> CompiledGraph:
 # ---------------------------------------------------------------------------
 
 
-class TestBaselineDimensions:
-    def test_num_nodes(self, baseline_graph):
-        assert baseline_graph.num_nodes == 5
-
-    def test_num_edges(self, baseline_graph):
-        assert baseline_graph.num_edges == 7
-
-    def test_num_skus(self, baseline_graph):
-        assert baseline_graph.num_skus == 10
-
-    def test_num_actions(self, baseline_graph):
-        assert baseline_graph.num_actions == 37
-
-    def test_node_types_shape(self, baseline_graph):
-        assert baseline_graph.node_types.shape == (5,)
-
-    def test_edge_src_shape(self, baseline_graph):
-        assert baseline_graph.edge_src.shape == (7,)
-
-    def test_edge_dst_shape(self, baseline_graph):
-        assert baseline_graph.edge_dst.shape == (7,)
-
-    def test_edge_sku_mask_shape(self, baseline_graph):
-        assert baseline_graph.edge_sku_mask.shape == (7, 10)
-
-    def test_action_edge_shape(self, baseline_graph):
-        assert baseline_graph.action_edge.shape == (37,)
-
-    def test_action_sku_shape(self, baseline_graph):
-        assert baseline_graph.action_sku.shape == (37,)
-
-    def test_edge_costs_shape(self, baseline_graph):
-        assert baseline_graph.edge_costs.shape == (7, 10)
-
-    def test_edge_ship_bounds_shape(self, baseline_graph):
-        assert baseline_graph.edge_ship_bounds.shape == (7, 2)
-
-    def test_retailer_mask_shape(self, baseline_graph):
-        assert baseline_graph.retailer_mask.shape == (5,)
-
-    def test_supplier_mask_shape(self, baseline_graph):
-        assert baseline_graph.supplier_mask.shape == (5,)
+@pytest.mark.parametrize("case", SCENARIO_CASES, ids=lambda case: case[0])
+def test_packaged_graph_tensor_contract(case, device):
+    scenario, _, (n, e, k, f), r, *_ = case
+    graph = compile_graph(BASELINE_CSV_DIR.parent.parent / scenario / "graph", device=device)
+    assert (graph.num_nodes, graph.num_edges, graph.num_skus, graph.num_actions) == (n, e, k, f)
+    shapes = {
+        "node_types": (n,),
+        "edge_src": (e,),
+        "edge_dst": (e,),
+        "edge_sku_mask": (e, k),
+        "action_edge": (f,),
+        "action_sku": (f,),
+        "edge_costs": (e, k),
+        "edge_ship_bounds": (e, 2),
+        "retailer_mask": (n,),
+        "supplier_mask": (n,),
+    }
+    for name, shape in shapes.items():
+        assert getattr(graph, name).shape == shape, name
+    assert graph.retailer_mask.sum() == r
 
 
 # ---------------------------------------------------------------------------
@@ -470,138 +449,18 @@ class TestStableOrdering:
 
 
 class TestErrorCases:
-    def _write_csv(self, path: Path, rows: list[dict]) -> None:
-        if not rows:
-            path.write_text("")
-            return
-        with path.open("w", newline="", encoding="utf-8") as fh:
-            writer = csv.DictWriter(fh, fieldnames=list(rows[0].keys()))
-            writer.writeheader()
-            writer.writerows(rows)
-
-    def test_invalid_from_node_raises(self):
-        """Edge pointing to a non-existent from_node_id must raise ValueError."""
-        import shutil
-
-        with tempfile.TemporaryDirectory() as tmpdir:
-            tmp = Path(tmpdir)
-            for fname in [
-                "compiled_graphs.csv",
-                "compiled_nodes.csv",
-                "compiled_edge_skus.csv",
-                "compiled_capacity_constraints.csv",
-                "compiled_capacity_constraint_members.csv",
-            ]:
-                shutil.copy(BASELINE_CSV_DIR / fname, tmp / fname)
-
-            # Write edges with a bad from_node_id
-            bad_edges = [
-                {
-                    "compiled_graph_id": "06aa1e76c9bec6aa",
-                    "edge_id": "E-1",
-                    "lane_id": "1",
-                    "from_node_id": "999",  # does not exist
-                    "to_node_id": "2",
-                    "lane_type": "INBOUND",
-                    "cost_per_unit": "1.5",
-                    "cost_per_shipment": "100.0",
-                    "min_ship_qty": "10.0",
-                    "max_ship_qty": "1000.0",
-                    "priority_rank": "1",
-                }
-            ]
-            self._write_csv(tmp / "compiled_edges.csv", bad_edges)
-
-            with pytest.raises(ValueError, match="from_node_id=999"):
-                compile_graph(tmp, device="cpu")
-
-    def test_invalid_to_node_raises(self):
-        """Edge pointing to a non-existent to_node_id must raise ValueError."""
-        import shutil
-
-        with tempfile.TemporaryDirectory() as tmpdir:
-            tmp = Path(tmpdir)
-            for fname in [
-                "compiled_graphs.csv",
-                "compiled_nodes.csv",
-                "compiled_edge_skus.csv",
-                "compiled_capacity_constraints.csv",
-                "compiled_capacity_constraint_members.csv",
-            ]:
-                shutil.copy(BASELINE_CSV_DIR / fname, tmp / fname)
-
-            bad_edges = [
-                {
-                    "compiled_graph_id": "06aa1e76c9bec6aa",
-                    "edge_id": "E-1",
-                    "lane_id": "1",
-                    "from_node_id": "1",
-                    "to_node_id": "888",  # does not exist
-                    "lane_type": "INBOUND",
-                    "cost_per_unit": "1.5",
-                    "cost_per_shipment": "100.0",
-                    "min_ship_qty": "10.0",
-                    "max_ship_qty": "1000.0",
-                    "priority_rank": "1",
-                }
-            ]
-            self._write_csv(tmp / "compiled_edges.csv", bad_edges)
-
-            with pytest.raises(ValueError, match="to_node_id=888"):
-                compile_graph(tmp, device="cpu")
+    @pytest.mark.parametrize("field", ["from_node_id", "to_node_id"])
+    def test_invalid_endpoint_raises(self, tmp_path, field):
+        directory = _copy_baseline_graph(tmp_path)
+        rows = _read_rows(directory, "compiled_edges.csv")
+        rows[0][field] = "999"
+        _write_rows(directory, "compiled_edges.csv", rows)
+        with pytest.raises(ValueError, match=field + "=999"):
+            compile_graph(directory, device="cpu")
 
     def test_missing_csv_raises(self):
         with tempfile.TemporaryDirectory() as tmpdir, pytest.raises(FileNotFoundError):
             compile_graph(tmpdir, device="cpu")
-
-    def test_duplicate_lane_id_raises(self):
-        """Duplicate lane_id in compiled_edges.csv must raise ValueError."""
-        import shutil
-
-        with tempfile.TemporaryDirectory() as tmpdir:
-            tmp = Path(tmpdir)
-            for fname in [
-                "compiled_graphs.csv",
-                "compiled_nodes.csv",
-                "compiled_edge_skus.csv",
-                "compiled_capacity_constraints.csv",
-                "compiled_capacity_constraint_members.csv",
-            ]:
-                shutil.copy(BASELINE_CSV_DIR / fname, tmp / fname)
-
-            # Two edges with same lane_id
-            bad_edges = [
-                {
-                    "compiled_graph_id": "06aa1e76c9bec6aa",
-                    "edge_id": "E-1",
-                    "lane_id": "1",
-                    "from_node_id": "1",
-                    "to_node_id": "2",
-                    "lane_type": "INBOUND",
-                    "cost_per_unit": "1.5",
-                    "cost_per_shipment": "100.0",
-                    "min_ship_qty": "10.0",
-                    "max_ship_qty": "1000.0",
-                    "priority_rank": "1",
-                },
-                {
-                    "compiled_graph_id": "06aa1e76c9bec6aa",
-                    "edge_id": "E-2",
-                    "lane_id": "1",  # duplicate
-                    "from_node_id": "1",
-                    "to_node_id": "3",
-                    "lane_type": "INBOUND",
-                    "cost_per_unit": "1.0",
-                    "cost_per_shipment": "80.0",
-                    "min_ship_qty": "5.0",
-                    "max_ship_qty": "500.0",
-                    "priority_rank": "2",
-                },
-            ]
-            self._write_csv(tmp / "compiled_edges.csv", bad_edges)
-
-            with pytest.raises(ValueError, match="Duplicate lane_id=1"):
-                compile_graph(tmp, device="cpu")
 
 
 # ---------------------------------------------------------------------------

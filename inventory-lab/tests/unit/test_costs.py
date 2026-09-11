@@ -217,14 +217,6 @@ class TestCostParameterTensors:
 
 
 class TestHoldingCost:
-    def test_zero_inventory_zero_holding(self, cost_module, graph):
-        B = 2
-        inventory = torch.zeros(B, graph.num_nodes, graph.num_skus, device=_dev(graph))
-        lost = torch.zeros(B, 2, graph.num_skus, device=_dev(graph))
-        a_bar = torch.zeros(B, graph.num_edges, graph.num_skus, device=_dev(graph))
-        costs = cost_module.compute(inventory, lost, a_bar, cost_module.default_parameters)
-        assert costs[:, COL_HOLDING].sum().item() == 0.0
-
     def test_holding_cost_hand_computed(self, cost_module, graph):
         """Holding cost: h[n,k] * I[n,k] summed over all n, k.
 
@@ -266,14 +258,6 @@ class TestHoldingCost:
 
 
 class TestLostSalesPenalty:
-    def test_zero_lost_zero_penalty(self, cost_module, graph):
-        B = 2
-        inventory = torch.zeros(B, graph.num_nodes, graph.num_skus, device=_dev(graph))
-        lost = torch.zeros(B, 2, graph.num_skus, device=_dev(graph))
-        a_bar = torch.zeros(B, graph.num_edges, graph.num_skus, device=_dev(graph))
-        costs = cost_module.compute(inventory, lost, a_bar, cost_module.default_parameters)
-        assert costs[:, COL_LOST].sum().item() == 0.0
-
     def test_lost_sales_hand_computed(self, cost_module, graph):
         """Lost-sales penalty: p[n,k] * lost[n,k] summed over retailers and SKUs.
 
@@ -314,14 +298,6 @@ class TestLostSalesPenalty:
 
 
 class TestFixedOrderingCost:
-    def test_zero_shipments_zero_fixed(self, cost_module, graph):
-        B = 2
-        inventory = torch.zeros(B, graph.num_nodes, graph.num_skus, device=_dev(graph))
-        lost = torch.zeros(B, 2, graph.num_skus, device=_dev(graph))
-        a_bar = torch.zeros(B, graph.num_edges, graph.num_skus, device=_dev(graph))
-        costs = cost_module.compute(inventory, lost, a_bar, cost_module.default_parameters)
-        assert costs[:, COL_FIXED].sum().item() == 0.0
-
     def test_fixed_cost_one_edge_activation(self, cost_module, graph):
         """Activating E-3 charges K_e3 = edge_fixed(50) + config_ret0(50) = 100."""
         B = 1
@@ -381,14 +357,6 @@ class TestFixedOrderingCost:
 
 
 class TestVariableOrderingCost:
-    def test_zero_shipments_zero_variable(self, cost_module, graph):
-        B = 2
-        inventory = torch.zeros(B, graph.num_nodes, graph.num_skus, device=_dev(graph))
-        lost = torch.zeros(B, 2, graph.num_skus, device=_dev(graph))
-        a_bar = torch.zeros(B, graph.num_edges, graph.num_skus, device=_dev(graph))
-        costs = cost_module.compute(inventory, lost, a_bar, cost_module.default_parameters)
-        assert costs[:, COL_VAR].sum().item() == 0.0
-
     def test_variable_cost_hand_computed(self, cost_module, graph):
         """Variable cost = c_v * shipped = 1.0 * Q for each eligible unit.
 
@@ -431,14 +399,6 @@ class TestVariableOrderingCost:
 
 
 class TestShippingCost:
-    def test_zero_shipments_zero_shipping(self, cost_module, graph):
-        B = 2
-        inventory = torch.zeros(B, graph.num_nodes, graph.num_skus, device=_dev(graph))
-        lost = torch.zeros(B, 2, graph.num_skus, device=_dev(graph))
-        a_bar = torch.zeros(B, graph.num_edges, graph.num_skus, device=_dev(graph))
-        costs = cost_module.compute(inventory, lost, a_bar, cost_module.default_parameters)
-        assert costs[:, COL_SHIP].sum().item() == 0.0
-
     def test_shipping_cost_hand_computed(self, cost_module, graph):
         """Shipping cost = (graph.edge_costs + config.default_per_unit) * Q.
 
@@ -481,20 +441,6 @@ class TestFullDecompositionAndReward:
         a_bar = torch.rand(B, graph.num_edges, graph.num_skus, device=_dev(graph)).abs() * graph.edge_sku_mask.float()
         costs = cost_module.compute(inventory, lost, a_bar, cost_module.default_parameters)
         assert (costs >= -1e-6).all(), f"Negative cost component: {costs.min().item()}"
-
-    def test_reward_equals_negative_total_cost(self, cost_module, graph):
-        """Reward = -total_cost (sum of all 5 components)."""
-        B = 4
-        inventory = torch.ones(B, graph.num_nodes, graph.num_skus, device=_dev(graph)) * 5.0
-        lost = torch.ones(B, 2, graph.num_skus, device=_dev(graph)) * 2.0
-        a_bar = torch.ones(B, graph.num_edges, graph.num_skus, device=_dev(graph)) * graph.edge_sku_mask.float()
-
-        costs = cost_module.compute(inventory, lost, a_bar, cost_module.default_parameters)
-        total_cost = costs.sum(dim=1)
-        reward = -total_cost
-
-        assert (reward <= 0).all(), "Reward should be non-positive"
-        torch.testing.assert_close(reward, -total_cost)
 
     def test_hand_computed_full_scenario(self, cost_module, graph):
         """Full scenario check for B=1 with specific inputs.
@@ -877,3 +823,16 @@ class TestGPUCosts:
         )
 
         torch.testing.assert_close(costs_gpu.cpu(), costs_cpu, atol=1e-4, rtol=1e-5)
+
+
+def test_zero_inputs_have_zero_cost_components(graph, cost_module):
+    batch = 4
+    device = _dev(graph)
+    costs = cost_module.compute(
+        torch.zeros(batch, graph.num_nodes, graph.num_skus, device=device),
+        torch.zeros(batch, int(graph.retailer_mask.sum()), graph.num_skus, device=device),
+        torch.zeros(batch, graph.num_edges, graph.num_skus, device=device),
+        cost_module.default_parameters,
+    )
+    assert costs.shape == (batch, 5)
+    torch.testing.assert_close(costs, torch.zeros_like(costs))

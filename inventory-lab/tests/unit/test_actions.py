@@ -240,27 +240,13 @@ class TestRoundToInt:
 # ---------------------------------------------------------------------------
 
 
-class TestShapeAndDtype:
-    def test_output_shape(self, graph):
-        dev = _dev(graph)
-        F = graph.num_actions
-        raw = torch.randn(B, F, device=dev)
-        result = decode_actions(raw, graph, _config())
-        assert result.shape == (B, F)
-
-    def test_output_dtype(self, graph):
-        dev = _dev(graph)
-        F = graph.num_actions
-        raw = torch.randn(B, F, device=dev)
-        result = decode_actions(raw, graph, _config())
-        assert result.dtype == torch.float32
-
-    def test_output_device(self, graph):
-        dev = _dev(graph)
-        F = graph.num_actions
-        raw = torch.randn(B, F, device=dev)
-        result = decode_actions(raw, graph, _config())
-        assert result.device == dev
+@pytest.mark.parametrize("method", ["clamp", "relu", "softplus"])
+def test_decoded_action_tensor_contract(graph, method):
+    raw = torch.ones(B, graph.num_actions, device=_dev(graph))
+    result = decode_actions(raw, graph, _config(method=method))
+    assert result.shape == raw.shape
+    assert result.dtype == torch.float32
+    assert result.device == _dev(graph)
 
 
 # ---------------------------------------------------------------------------

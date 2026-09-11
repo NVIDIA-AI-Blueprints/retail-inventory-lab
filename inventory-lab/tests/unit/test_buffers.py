@@ -25,9 +25,7 @@ from inventory_lab.sim.policy_inputs import PolicyInputs
 from inventory_lab.sim.state import SimState
 from inventory_lab.sim.transition import step
 
-BASELINE_CSV_DIR = (
-    Path(__file__).resolve().parents[2] / "src" / "scenarios" / "baseline" / "graph"
-)
+BASELINE_CSV_DIR = Path(__file__).resolve().parents[2] / "src" / "scenarios" / "baseline" / "graph"
 CONFIGS_DIR = Path(__file__).resolve().parents[2] / "tests" / "fixtures" / "configs"
 
 
@@ -85,79 +83,26 @@ def real_demand_sampler(graph):
 # ---------------------------------------------------------------------------
 
 
-class TestStepBuffersCreate:
-    @pytest.mark.parametrize("B", [1, 4, 16])
-    def test_shapes(self, graph, lead_time_module, B):
-        """All buffer tensors have the expected shapes."""
-        L_max = lead_time_module.L_max
-        dev = graph.node_types.device
-        bufs = StepBuffers.create(B, graph, L_max, dev)
-
-        N = graph.num_nodes
-        E = graph.num_edges
-        K = graph.num_skus
-        num_pools = graph.capacity_pools.pool_daily_cap.shape[0]
-
-        assert bufs.arrivals.shape == (B, N, K)
-        assert bufs.deductions.shape == (B, N, K)
-        assert bufs.new_pipeline.shape == (B, E, K, L_max)
-        assert bufs.a_ek.shape == (B, E, K)
-        assert bufs.total_out.shape == (B, N, K)
-        assert bufs.pool_consumption.shape == (B, num_pools)
-
-    def test_dtypes(self, graph, lead_time_module):
-        """All buffer tensors are float32."""
-        B = 4
-        L_max = lead_time_module.L_max
-        dev = graph.node_types.device
-        bufs = StepBuffers.create(B, graph, L_max, dev)
-
-        for name in (
-            "arrivals",
-            "deductions",
-            "new_pipeline",
-            "a_ek",
-            "total_out",
-            "pool_consumption",
-        ):
-            t = getattr(bufs, name)
-            assert t.dtype == torch.float32, f"{name} has dtype {t.dtype}"
-
-    def test_device_placement(self, graph, lead_time_module):
-        """All buffer tensors are on the same device as the graph."""
-        B = 4
-        L_max = lead_time_module.L_max
-        dev = graph.node_types.device
-        bufs = StepBuffers.create(B, graph, L_max, dev)
-
-        for name in (
-            "arrivals",
-            "deductions",
-            "new_pipeline",
-            "a_ek",
-            "total_out",
-            "pool_consumption",
-        ):
-            t = getattr(bufs, name)
-            assert t.device == dev, f"{name} on {t.device}, expected {dev}"
-
-    def test_initial_values_zero(self, graph, lead_time_module):
-        """All buffer tensors are initialised to zero."""
-        B = 4
-        L_max = lead_time_module.L_max
-        dev = graph.node_types.device
-        bufs = StepBuffers.create(B, graph, L_max, dev)
-
-        for name in (
-            "arrivals",
-            "deductions",
-            "new_pipeline",
-            "a_ek",
-            "total_out",
-            "pool_consumption",
-        ):
-            t = getattr(bufs, name)
-            assert t.sum().item() == 0.0, f"{name} is not zero"
+@pytest.mark.parametrize("batch", [1, 4, 16])
+def test_step_buffers_tensor_contract(graph, lead_time_module, batch):
+    device = graph.node_types.device
+    depth = lead_time_module.L_max
+    buffers = StepBuffers.create(batch, graph, depth, device)
+    n, e, k = graph.num_nodes, graph.num_edges, graph.num_skus
+    shapes = {
+        "arrivals": (batch, n, k),
+        "deductions": (batch, n, k),
+        "new_pipeline": (batch, e, k, depth),
+        "a_ek": (batch, e, k),
+        "total_out": (batch, n, k),
+        "pool_consumption": (batch, graph.capacity_pools.pool_daily_cap.shape[0]),
+    }
+    for name, shape in shapes.items():
+        tensor = getattr(buffers, name)
+        assert tensor.shape == shape, name
+        assert tensor.dtype == torch.float32, name
+        assert tensor.device == device, name
+        assert torch.count_nonzero(tensor) == 0, name
 
 
 # ---------------------------------------------------------------------------
@@ -168,9 +113,7 @@ class TestStepBuffersCreate:
 class TestBufferEquivalence:
     """step() with pre-allocated buffers must produce identical results."""
 
-    def _run_trajectory(
-        self, graph, lead_time_module, demand_sampler, seed, num_steps, use_buffers
-    ):
+    def _run_trajectory(self, graph, lead_time_module, demand_sampler, seed, num_steps, use_buffers):
         B = 8
         dev = graph.node_types.device
         L_max = lead_time_module.L_max

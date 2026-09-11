@@ -26,14 +26,13 @@ import yaml
 from inventory_lab.config.demand import ActualDemandConfig
 from inventory_lab.config.lead_time import ActualLeadTimeConfig
 from inventory_lab.graph.compiler import compile_graph
-from inventory_lab.sim.costs import CostParameters
 from inventory_lab.sim.demand import DemandSampler
-from inventory_lab.sim.forecast import ForecastMoments
 from inventory_lab.sim.lead_time import LeadTimeModule
-from inventory_lab.sim.policy_inputs import PolicyInputs
 from inventory_lab.sim.rationing import proportional_rationing
 from inventory_lab.sim.state import SimState
 from inventory_lab.sim.transition import step
+from tests.property.rollout_helpers import publish_zero_policy_inputs as _publish_zero_policy_inputs
+from tests.property.rollout_helpers import small_rollout
 
 BASELINE_CSV_DIR = Path(__file__).resolve().parents[2] / "src" / "scenarios" / "baseline" / "graph"
 CONFIGS_DIR = Path(__file__).resolve().parents[2] / "tests" / "fixtures" / "configs"
@@ -47,30 +46,6 @@ pytestmark = pytest.mark.filterwarnings("ignore:transition\\.step\\(\\) called w
 
 def _dev(graph) -> torch.device:
     return graph.node_types.device
-
-
-def _publish_zero_policy_inputs(state: SimState, graph) -> None:
-    """Publish an explicit zero-cost snapshot for transition-only invariants."""
-    batch_size = state.inventory.shape[0]
-    num_retailers = int(graph.retailer_mask.sum().item())
-    device = state.inventory.device
-    state.policy_inputs = PolicyInputs(
-        ForecastMoments(
-            torch.zeros(batch_size, num_retailers, graph.num_skus, device=device),
-            torch.zeros(batch_size, num_retailers, graph.num_skus, device=device),
-        ),
-        ForecastMoments(
-            torch.ones(batch_size, graph.num_edges, device=device),
-            torch.zeros(batch_size, graph.num_edges, device=device),
-        ),
-        CostParameters(
-            torch.zeros(graph.num_nodes, graph.num_skus, device=device),
-            torch.zeros(num_retailers, graph.num_skus, device=device),
-            torch.zeros(graph.num_edges, device=device),
-            torch.zeros(graph.num_edges, graph.num_skus, device=device),
-            torch.zeros(graph.num_edges, graph.num_skus, device=device),
-        ),
-    )
 
 
 # ---------------------------------------------------------------------------
@@ -139,26 +114,17 @@ class TestInventoryNonnegativity:
         B=16,
         initial_inventory=100.0,
     ):
-        L_max = lead_time_module.L_max
-        device = str(_dev(graph))
-        st = SimState.zeros(B, graph, L_max, device=device)
-        _publish_zero_policy_inputs(st, graph)
-        st.inventory[:] = initial_inventory
-        gen = torch.Generator(device=device)
-        gen.manual_seed(seed)
-        action_gen = torch.Generator(device=gen.device).manual_seed((seed) ^ 0xA571)
-        for _ in range(steps):
-            actions = _random_actions(B, graph.num_actions, graph, action_gen)
-            step(
-                st,
-                actions,
-                graph,
-                demand_sampler,
-                lead_time_module,
-                episode_length=steps + 1,
-                generator=gen,
-            )
-            assert (st.inventory >= -1e-4).all(), f"Inventory went negative: min={st.inventory.min().item():.6f}"
+        for state in small_rollout(
+            graph,
+            lead_time_module,
+            demand_sampler,
+            batch=B,
+            seed=seed,
+            steps=steps,
+            inventory=initial_inventory,
+            horizon=steps + 1,
+        ):
+            assert (state.inventory >= -1e-4).all(), f"Negative inventory: {state.inventory.min()}"
 
     def test_inventory_nonneg_with_real_demand(self, graph, lead_time_module, real_demand_sampler):
         """Inventory stays >= 0 over 20 steps with real demand and random actions."""
