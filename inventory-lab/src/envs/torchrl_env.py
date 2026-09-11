@@ -52,6 +52,9 @@ class InventoryTorchRLEnv(EnvBase):  # type: ignore[misc]
       shape ``(B, 1)``
     - ``"kpi_*"``: terminal-step KPI tensors for Monte Carlo evaluation.
       ``"kpi_done"`` marks which rows contain valid KPI values.
+
+    ``raw_reward`` and optional KPI fields are declared in ``observation_spec``
+    and start at zero on reset. KPI fields are present only with ``include_kpis=True``.
     """
 
     @classmethod
@@ -64,23 +67,22 @@ class InventoryTorchRLEnv(EnvBase):  # type: ignore[misc]
         run_type_checks: bool = False,
     ) -> Self:
         """Wrap an existing ``InventoryVecEnv`` in the TorchRL adapter."""
-        env = cls.__new__(cls)
-        env._init_from_vec_env(
+        return cls(
             vec_env,
             seed=seed,
             include_kpis=include_kpis,
             run_type_checks=run_type_checks,
         )
-        return env
 
-    def _init_from_vec_env(
+    def __init__(
         self,
         vec_env: InventoryVecEnv,
         *,
-        seed: int | None,
-        include_kpis: bool,
-        run_type_checks: bool,
+        seed: int | None = None,
+        include_kpis: bool = False,
+        run_type_checks: bool = False,
     ) -> None:
+        """Wrap a vector environment using TorchRL's normal initialization lifecycle."""
         self._vec = vec_env
         self._batch_size = torch.Size([vec_env.num_envs])
         self._last_seed = seed
@@ -141,9 +143,14 @@ class InventoryTorchRLEnv(EnvBase):  # type: ignore[misc]
                 dtype=torch.float32,
                 device=device,
             ),
+            raw_reward=Unbounded(shape=scalar_shape, dtype=torch.float32, device=device),
             shape=self.batch_size,
             device=device,
         )
+        if self._include_kpis:
+            for key, value in self._build_kpi_fields({}).items():
+                spec_type = Binary if value.dtype == torch.bool else Unbounded
+                self.observation_spec[key] = spec_type(shape=value.shape, dtype=value.dtype, device=device)
         # InventoryVecEnv accepts raw continuous actions and decodes them
         # internally, so the TorchRL action spec is intentionally unbounded.
         self.action_spec = Unbounded(
@@ -172,9 +179,10 @@ class InventoryTorchRLEnv(EnvBase):  # type: ignore[misc]
 
         obs, _info = self._vec.reset(seed=seed)
         false = torch.zeros((*self.batch_size, 1), dtype=torch.bool, device=self.device)
-        return TensorDict(
+        data = TensorDict(
             {
                 "observation": obs,
+                "raw_reward": torch.zeros((*self.batch_size, 1), dtype=torch.float32, device=self.device),
                 "done": false,
                 "terminated": false.clone(),
                 "truncated": false.clone(),
@@ -182,6 +190,9 @@ class InventoryTorchRLEnv(EnvBase):  # type: ignore[misc]
             batch_size=self.batch_size,
             device=self.device,
         )
+        if self._include_kpis:
+            data.update(self._build_kpi_fields({}))
+        return data
 
     def _step(self, tensordict: TensorDictBase) -> TensorDict:
         action = tensordict["action"]

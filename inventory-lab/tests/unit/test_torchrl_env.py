@@ -12,6 +12,60 @@ OBSERVATION = ObservationConstructionConfig(time_scale_steps=4)
 ACTION = ActionConfig()
 
 
+@pytest.mark.parametrize("scenario", ["baseline", "ts1"])
+@pytest.mark.parametrize("include_kpis", [False, True])
+def test_specs_and_rollout_across_episode_boundaries(scenario: str, include_kpis: bool) -> None:
+    pytest.importorskip("torchrl")
+
+    from torchrl.envs.utils import check_env_specs
+
+    env = make_scenario_torchrl_env(
+        scenario=scenario,
+        runtime=RuntimeConfig(device="cpu", num_envs=2),
+        horizon=4,
+        base_seed=7,
+        observation=OBSERVATION,
+        action_decoder=ACTION,
+        include_kpis=include_kpis,
+        run_type_checks=True,
+    )
+    try:
+        check_env_specs(env)
+        reset = env.reset()
+        assert env.observation_spec.is_in(reset)
+        assert reset["raw_reward"].shape == (2, 1)
+        assert reset["raw_reward"].dtype == torch.float32
+        assert not reset["raw_reward"].any()
+        kpi_keys = {key for key in reset.keys() if key.startswith("kpi_")}  # noqa: SIM118 - TensorDict iterates rows.
+        assert bool(kpi_keys) == include_kpis
+        for key in kpi_keys:
+            assert not reset[key].any()
+
+        rollout = env.rollout(8, break_when_any_done=False, return_contiguous=True)
+        assert rollout.batch_size == torch.Size([2, 8])
+        expected_done = torch.zeros(2, 8, 1, dtype=torch.bool)
+        expected_done[:, 3::4] = True
+        torch.testing.assert_close(rollout["next", "done"], expected_done)
+        torch.testing.assert_close(rollout["next", "raw_reward"], rollout["next", "reward"])
+        assert set(rollout["next"].keys()) == set(reset.keys()) | {"reward"}
+        if include_kpis:
+            torch.testing.assert_close(rollout["next", "kpi_done"], expected_done)
+            assert rollout["next", "kpi_cost_by_component"].shape == (2, 8, 5)
+            assert rollout["next", "kpi_fill_rate_by_node_sku"].shape == (
+                2,
+                8,
+                int(env.graph.retailer_mask.sum()),
+                env.graph.num_skus,
+            )
+            assert (rollout["next", "kpi_total_cost"][:, 3::4] > 0).all()
+
+        reset = env.reset()
+        for key in {"raw_reward"} | kpi_keys:
+            assert not reset[key].any()
+    finally:
+        env.close()
+
+
 def _make_env(
     seed: int,
     *,
