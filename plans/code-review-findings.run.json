@@ -268,7 +268,7 @@
   },
   "phases": [
     {
-      "checkpoint_commit": null,
+      "checkpoint_commit": "c85d447ff15e82dcb144fe06a204eb579ef937a9",
       "heading": "Phase 0 - Resolve concrete execution devices",
       "implementation": {
         "completion": "COMPLETE",
