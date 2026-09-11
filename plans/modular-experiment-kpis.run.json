@@ -165,7 +165,7 @@
       "write_surface_exceptions": []
     },
     {
-      "checkpoint_commit": null,
+      "checkpoint_commit": "550a7672d6032fb215042cbad8b0ddddc4518910",
       "heading": "Phase 1 - Configure the metric catalog",
       "implementation": {
         "completion": "COMPLETE",
