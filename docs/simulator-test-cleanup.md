@@ -229,12 +229,161 @@ run or all-skipped CUDA selection is insufficient.
 
 ## Release evidence
 
-Phase 5 focused contract checks: 293 passed; organization/property/serialized
-checks: 302 passed; final vector/PPO subset: 27 passed. All were CPU marker
-selections in the isolated run environment, with no skips. The first exact Phase 5 combined snapshot passed 1076 CPU and 360 CUDA cases
-without skips. A final self-audit then preserved CUDA parametrization for the
-consolidated graph dimension table and removed the remaining agent-source scan
-input; final snapshot counts are recorded in the run report. Phase 6 will append
-final source identity, versions, combined coverage, actual GPU timing and
-compatibility endpoint evidence; this section does not claim those pending gates
-have passed.
+Phase 5 focused contract checks passed 293 cases, organization/property/serialized
+checks passed 302, and the final vector/PPO subset passed 27. The final Phase 5
+combined selections passed 1076 CPU and 362 CUDA cases with zero skips. The
+following Phase 6 evidence validates that combined package source again with
+coverage, fresh dependency environments, and actual CUDA execution.
+
+### Tested identity and environment
+
+The release commands ran on branch `codex/implement-simulator-review-repairs-20260911`
+in `/home/nvidia/wjcoupe/retail-inventory-lab-simulator-repairs-20260911`, at Phase 6
+base `d4c3fdf36c65ad1bc9f85df0af34ec21aa0a7e8b`. The package source tree was
+`b12ca0e110e3e2aa587f93066a44994b5c61d802` and test tree was
+`166c33859fa17e83b41be5541b5afef661059d0d`. Initial complete worktree fingerprint
+was `7b926d3c56aa6f88880ff8214ad04750191caf3e5abaabf926a98eccf4c778dd`
+(including coordinator plan bookkeeping). These commands preceded this evidence
+append; Phase 6 changes documentation only. The coordinator records validation
+of the final documentation snapshot and independent reviews in the run ledger.
+This evidence does not itself mark final integration review complete.
+
+`inventory_lab` imported from the assigned worktree's
+`inventory-lab/src/__init__.py`, with Python 3.12.3, PyTorch 2.13.0+cu130,
+CUDA runtime 13.0, TorchRL 0.12.0, TensorDict 0.12.2, pytest 9.0.3,
+coverage 7.13.5 and Hypothesis 6.152.4. Actual CUDA hardware was NVIDIA GB300,
+UUID `GPU-ebb3bc08-a901-fe9e-affc-26f932657f5d`. Compute-process inspection found
+no existing workload before the release gates or the additional timing capture.
+GPU-capable commands and children held the shared UUID-specific `flock` for their
+complete lifetime. No other worktree environment was used.
+
+### Commands and outcomes
+
+Run from the worktree root with:
+
+```bash
+export PLAN_RUN_DIR=/tmp/implement-plan-2bacfb9d6611409584731ae0cf12e295-yije77vs
+export UV_PROJECT_ENVIRONMENT=$PLAN_RUN_DIR/venv
+export CUDA_VISIBLE_DEVICES=GPU-ebb3bc08-a901-fe9e-affc-26f932657f5d
+```
+
+Each command below ran under
+`flock /tmp/inventory-lab-gpu-GPU-ebb3bc08-a901-fe9e-affc-26f932657f5d.lock`.
+All eight exited zero. Logs and coverage remain outside the repository under
+`PLAN_RUN_DIR`; `phase6-implementation-validation.json` records exact commands,
+logs, tested fingerprint, exit codes and elapsed time.
+
+```bash
+uv run --directory inventory-lab --extra dev --extra torchrl python -c "import torch; assert torch.cuda.is_available(), 'CUDA required by this plan'; print(torch.__version__, torch.version.cuda, torch.cuda.get_device_name(0))"
+COVERAGE_FILE=$PLAN_RUN_DIR/simulator-release.coverage uv run --directory inventory-lab --extra dev --extra torchrl python -m pytest -p no:cacheprovider --ignore=tests/regression/test_agent_treatment_worker.py -m "not gpu and not slow and not performance and not multi_gpu and not live" --durations=15 --cov=src/sim --cov=src/config --cov=src/graph --cov=src/envs --cov-branch --cov-report=json:$PLAN_RUN_DIR/simulator-release-coverage.json
+uv run --directory inventory-lab --extra dev --extra torchrl python -m pytest -p no:cacheprovider --ignore=tests/regression/test_agent_treatment_worker.py -m "gpu and not slow and not multi_gpu and not live"
+uv run --directory inventory-lab --extra dev --extra torchrl python scripts/check_release_dependencies.py --mode minimal --output-dir $PLAN_RUN_DIR/simulator-release-minimal
+uv run --directory inventory-lab --extra dev --extra torchrl python scripts/check_release_dependencies.py --mode torchrl-bounds --output-dir $PLAN_RUN_DIR/simulator-release-torchrl
+uv run --directory inventory-lab --extra dev --extra torchrl python -m ruff check src tests examples scripts
+uv run --directory inventory-lab --extra dev --extra torchrl python scripts/run_mypy.py
+git diff --check
+```
+
+| Gate | Executed result |
+| --- | --- |
+| CUDA availability | Actual GB300 detected; PyTorch/CUDA versions printed |
+| CPU library selection with branch coverage | 1076 passed, 364 deselected, zero skipped; 31.63 seconds; four upstream TorchRL deprecation warnings |
+| CUDA library selection | 362 passed, 1078 deselected, zero skipped; 63.69 seconds; includes invalid-action subprocesses, nonzero CPU/CUDA parity and bounded performance gates |
+| Installed-wheel scenario regression | Passed within CPU selection, loading both packaged scenarios independently of editable imports |
+| Minimal wheel | Fresh Python 3.11.16 / PyTorch 2.14.0+cpu environment; TorchRL absent; imports, vector reset/step and actionable missing-extra error all passed |
+| TorchRL lower endpoint | Fresh Python 3.11.16 / PyTorch 2.14.0+cpu / TorchRL 0.8.1 / TensorDict 0.8.3; 12 passed, zero skipped/deselected |
+| TorchRL upper endpoint | Fresh Python 3.11.16 / PyTorch 2.14.0+cpu / TorchRL 0.12.0 / TensorDict 0.12.4; 12 passed, zero skipped/deselected |
+| Ruff / mypy / whitespace | Passed; mypy checked 58 source files and one additional source file |
+
+Fresh checker directories were `simulator-release-minimal/minimal-3pn_zze8` and
+`simulator-release-torchrl/torchrl-bounds-dx0upfr3` under `PLAN_RUN_DIR`.
+Their version probes assert installed imports are beneath each disposable
+interpreter prefix (`lib/python3.11/site-packages/inventory_lab/__init__.py`).
+Both endpoint XML reports include all four baseline/TS1 and KPI boundary cases.
+These are CPU compatibility checks, separate from the actual CUDA suite.
+
+### Original finding and test-review dispositions
+
+Every regression below passed in the combined selections or fresh dependency
+gates above. Test paths are relative to `inventory-lab/tests`.
+
+| ID | Completed repair/disposition and retained evidence |
+| --- | --- |
+| R001 | Simulator `_var_cvar` consumes exactly the upper 5% empirical mass, including fractional boundary atoms; evaluation delegates. `unit/test_kpi.py::TestVarCvar` tail cases and evaluation tests cover the 19-zero/1000 outlier, ties, constants, singleton, fractional 21/30 cases, CPU/CUDA and float32/64. VaR and empty behavior are preserved; corrected CVaR can change reported values. |
+| R002 | Fixed-shape supplier reduction, measured on-hand accumulator denominator and cached retailer indices replace dynamic selection. Warmed rollout and configured-resolver profiler gates reject linked synchronization/D2H/nonzero; trajectory false and true both execute. |
+| R003 | Episode IDs and seed provenance remain Python integers through evaluation, Parquet records and manifest JSON. `regression/test_evaluation.py::test_large_episode_identity_survives_evaluation_and_artifacts` covers adjacent values at 2**53 and near signed-int64 maximum; metric values remain floats and RNG/version-4 topology is unchanged. |
+| R004 | GPU transition/cost tests pass explicit current policy and cost inputs. Nonzero parity asserts inventory 12/0, pipeline 8, lost sales 2, charged components [6,100,80,8,8], and reward -202. |
+| R005 | Invalid CUDA action cases use bounded fresh interpreters and validate expected assertion diagnostics plus completion sentinel. All later CUDA cases pass in the same combined suite; production asynchronous validation is unchanged. |
+| T001 | Library CI installs dev plus TorchRL and checks its import. Fresh no-extra wheel and both supported TorchRL endpoint gates pass without skips; GPU execution remains an external release gate. |
+| T002 | Shared device fixture collects explicit CPU and GPU-marked CUDA cases; consolidated graph/device contracts retain CUDA parameters. The two complementary marker selections execute 1076/362 cases with no skips. |
+| T003 | `unit/test_rationing.py` independently checks unequal allocations, zero/ample rows, min/max cancellation, weighted pools, bucket boundaries/wraparound and buffered/unbuffered behavior. Transition tests assert realized proportions and inventory balance. |
+| T004 | Scenario, runtime, config, demand and lead-time parameter tables reject single invalid causes; public loader consistency tests reject before assembly. Numeric cost assembly and configured pipeline depths have separate expected values. |
+| T005 | Actual adapter reward/nonzero parity and independent fulfillment balance replace self-comparisons. Shuffled CSV tests compare stable mappings/action indices/tensors; fixture depths are explicit and distinct from packaged scenarios. |
+| T006 | Hypothesis action/initial state draws are reconstructible; process generators are separate. Demand tests assert floor/round/ceil and seeded mean/dispersion; property conservation and boundary cases retain independent oracles. |
+| T007 | The before/after ID map above preserves each distinct guarantee across consolidation. Dead legacy fixtures and duplicated setup are removed; serialized invalid-bundle cases fail independently against fresh valid fixtures. |
+| T008 | Functional rollout/TS1 checks moved into regression discovery; one transitive profiler helper owns CUDA attribution. Whole-rollout CPU allowance and incidental partial-KPI slice assertion are removed; inaccessible-state/exact-output assertions remain. |
+
+### Coverage and remaining assertion gaps
+
+Coverage comes from the CPU process only, excluding subprocess execution and the
+separate CUDA/compatibility processes. It measures execution, not oracle quality.
+The baseline in the plan used a different test inventory, so these counts do not
+claim a matched-workload improvement or complete branch coverage.
+
+| Area | Covered lines | Covered branches |
+| --- | --- | --- |
+| Simulator | 1027 / 1050 (97.81%) | 243 / 270 (90.00%) |
+| Configuration | 1005 / 1040 (96.63%) | 272 / 310 (87.74%) |
+| Graph | 452 / 492 (91.87%) | 151 / 180 (83.89%) |
+| Environment adapters | 357 / 367 (97.28%) | 66 / 76 (86.84%) |
+
+Meaningful remaining gaps include the graph compiler's empty-capacity-table
+construction and some low-level malformed node/lane/CSV cases, direct TorchRL
+reset with a supplied TensorDict seed, malformed catalog variants, and direct
+rollout invalid-size/device guards. Several public preallocation validators make
+later defensive compiler guards redundant for validated inputs. These paths are
+not claimed covered merely because related public rejections pass. Missing-extra
+behavior runs in a disposable subprocess and therefore is absent from this CPU
+coverage report despite its explicit passing probe. No production changes were
+introduced to force coverage. Slow 4096x365 baseline and 1024x90 TS1 stress,
+multi-GPU/distributed hardware and live-service behavior are excluded; the
+agent-owned treatment worker is out of scope. This is a bounded library release
+selection, not an unrestricted repository suite or a new GPU CI deployment.
+
+
+### Bounded GPU event and scaling capture
+
+A runtime-only pytest observation plugin captured profiler events and passing
+stdout from unchanged `tests/performance` (5 passed, 2 slow cases deselected,
+zero skipped, 49.35 seconds). This supplementary run supplies event counts and
+timing omitted by passing-test capture; the unmodified combined GPU gate remains
+the release gate. No instrumentation was committed and no protected range,
+workload, warmup or threshold changed.
+
+| Protected range | Linked CUDA activities | Dynamic nonzero |
+| --- | --- | --- |
+| Default configured resolver (views only) | 0 | 0 |
+| Warmed rollout, trajectory false | 1644 | 0 |
+| Warmed rollout, trajectory true | 1814 | 0 |
+| TS1 configured resolver | 64 | 0 |
+
+All scoped synchronization and D2H assertions passed. The view-only default
+resolver legitimately contains no device kernel; the other ranges require linked
+CUDA activity, preventing a vacuous profiler pass.
+
+TS1 used 32 episodes, horizon 64, seeds 0–31, trajectories and retained rollout
+results disabled, one untimed warmup and five CUDA-event measurements per batch.
+Median environment steps/second and maximum allocated CUDA bytes were:
+
+| Batch | Median environment steps/s | Peak allocated bytes | Ratio to batch 1 |
+| --- | --- | --- | --- |
+| 1 | 314.78 | 1,361,408 | 1.00 |
+| 8 | 2407.55 | 9,905,152 | 7.65 |
+| 32 | 8727.09 | 38,893,056 | 27.72 |
+
+Throughput was monotonic and batch 32 exceeded the unchanged 1.25x threshold.
+These are batch-scaling results on this GPU/runtime, not before/after speedups or
+portable latency guarantees. Raw events, attribution summary, measurements and
+process inspection remain in `phase6-profiler-events.jsonl`,
+`phase6-profiler-summary.json`, `phase6-scaling-output.txt`,
+`phase6-diagnostic-gpu-processes.log` and `phase6-diagnostic.log` in `PLAN_RUN_DIR`.
