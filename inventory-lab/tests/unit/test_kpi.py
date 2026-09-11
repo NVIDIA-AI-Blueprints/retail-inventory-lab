@@ -738,3 +738,16 @@ class TestGPUKpis:
 
         expected_fill = 0.8  # 1 - 20/100
         assert (kpis["fill_rate"] - expected_fill).abs().max().item() < 1e-4
+
+
+@pytest.mark.parametrize("supplier_value", [1e9, float("inf")])
+def test_partial_inventory_turns_match_measured_window_arithmetic(graph, supplier_value):
+    state = _make_state(3, graph)
+    state.time_step[:] = 7  # Includes warm-up; the denominator must use 2.
+    state.measured_step_count[:] = 2
+    state.cumulative_inventory[:, graph.supplier_mask, :] = supplier_value
+    warehouse = graph.node_name_to_idx["warehouse_0"]
+    state.cumulative_inventory[:, warehouse, 0] = torch.tensor([8.0, 12.0, 900.0], device=_dev(graph))
+    state.cumulative_demand[:, 0, 0] = torch.tensor([20.0, 12.0, 900.0], device=_dev(graph))
+    result = compute_episode_kpis(state, graph, row_count=2)
+    torch.testing.assert_close(result["inventory_turns"], torch.tensor([5.0, 2.0], device=_dev(graph)))

@@ -242,7 +242,7 @@ peak allocated CUDA bytes. The test requires monotonic median throughput and at
 least 1.25x speedup at batch size 32. It is marked `gpu` and `performance`, and
 skips when CUDA is unavailable rather than treating CPU execution as evidence.
 
-The synchronized-rollout CUDA profiler regression warms the baseline workload,
+The synchronized-rollout CUDA profiler regression warms baseline and TS1 workloads,
 then profiles the named fixed-horizon product-cycle range before result
 materialization. It rejects CUDA synchronization, device-to-host copies, and
 `aten::nonzero` dynamic-index extraction inside that range. The test skips when

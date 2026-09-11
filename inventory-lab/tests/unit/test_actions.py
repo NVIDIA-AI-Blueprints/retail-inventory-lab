@@ -13,6 +13,8 @@ Covers:
 
 from __future__ import annotations
 
+import subprocess
+import sys
 from pathlib import Path
 
 import pytest
@@ -288,6 +290,35 @@ class TestValidation:
 
     @pytest.mark.parametrize("invalid", [float("nan"), float("inf"), float("-inf")])
     def test_nonfinite_raw_actions_fail_closed(self, graph, invalid):
+        if _dev(graph).type == "cuda":
+            # Device assertions poison a CUDA context. Keep the failure and the
+            # completion synchronization inside a fresh interpreter per input.
+            script = """
+import sys
+import torch
+from inventory_lab.config import ActionConfig
+from inventory_lab.envs.actions import decode_actions
+from inventory_lab.graph.compiler import compile_graph
+graph = compile_graph(sys.argv[1], device="cuda:0")
+raw = torch.zeros(8, graph.num_actions, device="cuda:0")
+raw[0, 0] = float(sys.argv[2])
+try:
+    decode_actions(raw, graph, ActionConfig(method="softplus"))
+    torch.cuda.synchronize()
+except RuntimeError as error:
+    if "device-side assert" not in str(error) and "finite" not in str(error):
+        raise
+    print("EXPECTED_NONFINITE_REJECTION")
+    sys.exit(0)
+raise AssertionError("nonfinite CUDA action was accepted")
+"""
+            child = subprocess.run(
+                [sys.executable, "-c", script, str(BASELINE_CSV_DIR), str(invalid)],
+                capture_output=True, text=True, timeout=60,
+            )
+            assert child.returncode == 0, child.stdout + child.stderr
+            assert "EXPECTED_NONFINITE_REJECTION" in child.stdout
+            return
         raw = torch.zeros(B, graph.num_actions, device=_dev(graph))
         raw[0, 0] = invalid
 

@@ -143,6 +143,7 @@ def test_two_warmup_steps_preserve_state_and_measure_exact_three_step_window() -
     assert kpis["service_level"].item() == pytest.approx(1.0)
     assert kpis["total_lost_units"].item() == pytest.approx(0.0)
     assert kpis["average_on_hand_units"].item() == pytest.approx(20.0)
+    assert kpis["inventory_turns"].item() == pytest.approx(3.0)
     assert kpis["average_pipeline_units"].item() == pytest.approx(0.0)
     assert kpis["requested_order_frequency"].item() == pytest.approx(0.0)
     assert kpis["average_accepted_order_size"].item() == pytest.approx(0.0)
@@ -182,6 +183,7 @@ def test_warmup_lifecycle_resets_reused_env_slots_and_trajectories() -> None:
     assert [kpis["average_on_hand_units"].item() for kpis in result.episode_kpis] == (
         pytest.approx([20.0, 20.0, 20.0])
     )
+    assert all(kpis["inventory_turns"].item() == pytest.approx(3.0) for kpis in result.episode_kpis)
     assert all(kpis["fill_rate"].item() == pytest.approx(1.0) for kpis in result.episode_kpis)
     assert result.trajectories is not None
     retailer_inventory = result.trajectories["inventory"][:, :, graph.retailer_mask, 0]

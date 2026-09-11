@@ -965,7 +965,7 @@ class TestGPUTransition:
         )
         ds = DemandSampler(demand_cfg, graph, device=gpu_device)
         B = 4
-        st = SimState.zeros(B, graph, lt_mod.L_max, device=gpu_device)
+        st = _fresh_state(graph, lt_mod, B=B)
         st.inventory[:] = 100.0
 
         gen = torch.Generator(device=gpu_device)
@@ -988,7 +988,7 @@ class TestGPUTransition:
         assert str(reward.device).startswith("cuda")
 
     def test_cpu_gpu_parity(self, gpu_device):
-        """Same seed and actions produce numerically close results on CPU and GPU."""
+        """Explicit matched demand, lead times and shipments agree across devices."""
         B = 8
 
         results = {}
@@ -1009,18 +1009,40 @@ class TestGPUTransition:
                 }
             )
             ds = DemandSampler(demand_cfg, graph, device=dev)
-            st = SimState.zeros(B, graph, lt_mod.L_max, device=dev)
+            st = _fresh_state(graph, lt_mod, B=B)
             st.inventory[:] = 50.0
 
             for _ in range(5):
                 step(
                     st,
-                    torch.zeros(B, graph.num_actions, device=dev),
+                    torch.full((B, graph.num_actions), 2.0, device=dev),
                     graph,
                     ds,
                     lt_mod,
                     episode_length=20,
+                    demand_override=torch.full((B, graph.retailer_indices.numel(), graph.num_skus), 3.0, device=dev),
+                    lead_time_override=torch.ones(graph.num_edges, graph.num_skus, dtype=torch.long, device=dev),
                 )
-            results[dev] = st.inventory.cpu()
+            results[dev] = {
+                name: getattr(st, name).cpu() for name in (
+                    "inventory", "pipeline", "demand", "lost_sales", "realized_shipments",
+                    "cumulative_inventory", "cumulative_on_hand_units",
+                )
+            }
 
-        torch.testing.assert_close(results["cpu"], results[gpu_device], atol=1e-4, rtol=1e-5)
+        for name in results["cpu"]:
+            torch.testing.assert_close(results["cpu"][name], results[gpu_device][name], atol=1e-4, rtol=1e-5)
+
+
+@pytest.mark.parametrize("supplier_value", [1e9, float("inf")])
+def test_on_hand_metric_excludes_supplier_stock(graph, lead_time_module, zero_demand_sampler, supplier_value):
+    state = _fresh_state(graph, lead_time_module, B=2)
+    state.inventory[:, graph.supplier_mask, :] = supplier_value
+    # Warehouse 0 SKU 0 and retailer 0 SKU 0 are independently countable.
+    state.inventory[:, graph.node_name_to_idx["warehouse_0"], 0] = 7.0
+    state.inventory[:, graph.node_name_to_idx["retailer_0"], 0] = 3.0
+    for _ in range(2):
+        step(state, _zero_actions(2, graph), graph, zero_demand_sampler,
+             lead_time_module, episode_length=2)
+    torch.testing.assert_close(state.cumulative_on_hand_units,
+                               torch.full((2,), 20.0, device=_dev(graph)))

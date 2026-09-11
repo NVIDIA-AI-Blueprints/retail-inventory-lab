@@ -877,8 +877,11 @@ class TestGPUCosts:
         lost_cpu[:, 0, :] = 3.0
         abar_cpu = torch.zeros(B, graph_cpu.num_edges, graph_cpu.num_skus)
         abar_cpu[:, e3_idx, 0] = 10.0
-        costs_cpu = cm_cpu.compute(inv_cpu, lost_cpu, abar_cpu, cm_cpu.default_parameters)
+        costs_cpu = cm_cpu.compute(inv_cpu, lost_cpu, abar_cpu, cm_cpu.actual_parameters)
 
-        costs_gpu = cm_gpu.compute(inv_cpu.to(gpu_device), lost_cpu.to(gpu_device), abar_cpu.to(gpu_device))
+        costs_gpu = cm_gpu.compute(
+            inv_cpu.to(gpu_device), lost_cpu.to(gpu_device), abar_cpu.to(gpu_device),
+            cm_gpu.actual_parameters,
+        )
 
         torch.testing.assert_close(costs_gpu.cpu(), costs_cpu, atol=1e-4, rtol=1e-5)

@@ -2,15 +2,16 @@
 
 ## Execution State
 
-**Current Phase:** Phase 1 - Remove Rollout Synchronization
+**Current Phase:** Phase 2 - Profile and Reduce Execution Overhead
 **Status:** pending
-**Next Phase:** Phase 2 - Profile and Reduce Execution Overhead
+**Next Phase:** Phase 3 - Reduce Pipeline Memory Traffic
 **Final Review:** pending
 **Approval Gate:** Explicit invocation of $implement-plan with this plan path
 **Integration Target:** codex/gpu-simulator-improvement-plan
 
-Implementation has not started. Measurements below describe the reviewed
-baseline, not validation of future changes.
+Implementation resumed with explicit user direction on September 11, 2026.
+Phase 1 passed frozen-source validation and independent review. Measurements below describe the reviewed baseline, not
+validation of future changes.
 
 ## Goal and Scope
 
@@ -92,6 +93,15 @@ compilation or a circular pipeline has been demonstrated.
 
 ## Global Constraints
 
+- User-authorized repair policy (September 11, 2026): resolve the existing
+  blocker and allow up to five repair attempts per phase before blocking on
+  repairable implementation, validation, or review failures. This overrides
+  the skill's immediate-stop and three-cycle defaults for phase failures.
+  Keep every attempt's evidence; use a fresh repair agent after failed gates.
+  Do not edit source during validation or review. A stable passing validation
+  and independent CLEAR review remain mandatory before a phase checkpoint.
+  Missing authority or irreversible scope changes still require user direction.
+
 - Preserve arrival timing, feasibility/rationing order, actual cost charging,
   warm-up accounting, KPI definitions, policy-input timing, and terminal data.
 - Keep step and policy execution on-device. Never weaken profiler assertions,
@@ -144,7 +154,7 @@ git diff --check
 
 **Goal:** Remove dynamic index extraction and host waits from complete CUDA rollouts with trustworthy affected GPU tests.
 
-**Status:** pending
+**Status:** complete
 
 **Depends on:** none
 

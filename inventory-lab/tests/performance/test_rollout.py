@@ -21,6 +21,7 @@ import torch
 import yaml
 from torch.autograd.profiler_util import FunctionEvent
 
+from inventory_lab.config import load_scenario_components
 from inventory_lab.config.cost import ObjectiveConfig
 from inventory_lab.config.demand import ActualDemandConfig
 from inventory_lab.config.lead_time import ActualLeadTimeConfig
@@ -916,8 +917,9 @@ def test_warmed_configured_resolver_default_path_has_no_cuda_sync_or_d2h(
 
 @pytest.mark.gpu
 @pytest.mark.performance
+@pytest.mark.parametrize("scenario", ["baseline", "ts1"])
 def test_warmed_synchronized_rollout_cycle_has_no_cuda_sync_d2h_or_nonzero(
-    gpu_device,
+    gpu_device, scenario,
 ) -> None:
     """Profile one product cycle before boundary result materialization."""
     graph = compile_graph(BASELINE_CSV_DIR, device=gpu_device)
@@ -942,6 +944,12 @@ def test_warmed_synchronized_rollout_cycle_has_no_cuda_sync_d2h_or_nonzero(
         graph,
         gpu_device,
     )
+    if scenario == "ts1":
+        components = load_scenario_components("ts1", device=gpu_device)
+        graph = components.graph
+        lead_time_module = components.lead_time_module
+        demand_sampler = components.demand_sampler
+        cost_module = components.cost_module
     policy = DynamicSSPolicy(graph)
     kwargs = {
         "num_envs": 32,

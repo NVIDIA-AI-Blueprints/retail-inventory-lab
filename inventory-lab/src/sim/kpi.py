@@ -148,8 +148,10 @@ def compute_episode_kpis(
     avg_inventory = cumulative_inventory / T_scalar  # (B, N, K)
 
     # Exclude supplier nodes whose infinite stock would dominate the denominator.
-    non_supplier = ~graph.supplier_mask  # (N,)
-    avg_total_inv = avg_inventory[:, non_supplier, :].sum(dim=(1, 2))
+    # Preserve fixed shapes on CUDA; fill also excludes infinite supplier stock.
+    avg_total_inv = avg_inventory.masked_fill(
+        graph.supplier_mask.view(1, graph.num_nodes, 1), 0.0,
+    ).sum(dim=(1, 2))
     total_demand_units = cumulative_demand.sum(dim=(1, 2))
     inventory_turns = torch.where(
         avg_total_inv > 0,

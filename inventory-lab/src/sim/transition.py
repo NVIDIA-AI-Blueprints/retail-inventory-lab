@@ -326,7 +326,11 @@ def step(
     state.stockout_steps += (state.lost_sales > 0).long()
     state.cumulative_inventory += state.inventory
     state.measured_step_count += 1
-    state.cumulative_on_hand_units += state.inventory[:, ~graph.supplier_mask, :].sum(dim=(1, 2))
+    # Fixed-shape masking avoids CUDA nonzero/index-size synchronization.
+    # Fill rather than multiply so infinite supplier stock cannot produce NaN.
+    state.cumulative_on_hand_units += state.inventory.masked_fill(
+        graph.supplier_mask.view(1, N, 1), 0.0,
+    ).sum(dim=(1, 2))
     state.cumulative_pipeline_units += state.pipeline.sum(dim=(1, 2, 3))
 
     # ------------------------------------------------------------------
