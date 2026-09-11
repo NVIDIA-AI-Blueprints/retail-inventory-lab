@@ -178,7 +178,7 @@
       "write_surface_exceptions": []
     },
     {
-      "checkpoint_commit": null,
+      "checkpoint_commit": "c5411d737b7511f7c4736c4344d23a907df9abb9",
       "heading": "Phase 1 - Compute stable normalization moments",
       "implementation": {
         "completion": "COMPLETE",
