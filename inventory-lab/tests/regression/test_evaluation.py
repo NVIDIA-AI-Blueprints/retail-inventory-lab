@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import re
+from fractions import Fraction
 from pathlib import Path
 
 import pytest
@@ -24,6 +25,7 @@ from inventory_lab.evaluation.monte_carlo import (
     _merge_distributed_record_payloads,
     _shard_episode_plan,
 )
+from inventory_lab.sim.kpi import _var_cvar
 
 
 def _protocol(*, warmup: int = 0, measured: int | None = None) -> EvaluationProtocol:
@@ -143,9 +145,64 @@ def test_aggregation_includes_quantiles_and_tail_metrics() -> None:
     summary = _aggregate_summary(records, protocol)
 
     assert summary["total_cost"]["mean"] == pytest.approx(49.5)
+    assert summary["total_cost"]["std"] == pytest.approx((100 * 101 / 12) ** 0.5)
     assert summary["total_cost"]["q0.5"] == pytest.approx(49.5)
     assert summary["var_95"]["value"] == pytest.approx(94.0)
-    assert summary["cvar_95"]["value"] == pytest.approx(96.5)
+    assert summary["cvar_95"]["value"] == pytest.approx(97.0)
+
+
+@pytest.mark.parametrize("dtype", [torch.float32, torch.float64])
+@pytest.mark.parametrize(
+    "costs, expected_var",
+    [
+        ([0] * 19 + [1000], 0),
+        (list(range(20)), 18),
+        (list(range(100)), 94),
+        ([0] * 18 + [10, 10, 40], 10),
+        ([7] * 30, 7),
+        ([42.5], 42.5),
+        (list(range(21)), 19),
+        (list(range(30)), 28),
+    ],
+    ids=["outlier", "twenty", "hundred", "ties", "constant", "single", "21", "30"],
+)
+def test_tail_metrics_match_probability_mass_oracle(device, dtype, costs, expected_var):
+    # Independent oracle: consume upper atoms until exactly 1/20 of the
+    # empirical probability mass is filled, using exact rational weights.
+    remaining = Fraction(1, 20)
+    atom_mass = Fraction(1, len(costs))
+    weighted_cost = Fraction(0)
+    for cost in sorted(costs, reverse=True):
+        take = min(atom_mass, remaining)
+        weighted_cost += Fraction(cost) * take
+        remaining -= take
+        if remaining == 0:
+            break
+    expected_cvar = float(weighted_cost * 20)
+
+    # Reverse input to ensure the result does not rely on pre-sorted samples.
+    tensor = torch.tensor(costs[::-1], dtype=dtype, device=device)
+    var, cvar = _var_cvar(tensor)
+    for value in (var, cvar):
+        assert value.shape == torch.Size([])
+        assert value.dtype == dtype
+        assert value.device == tensor.device
+    assert var.item() == pytest.approx(expected_var)
+    assert cvar.item() == pytest.approx(expected_cvar)
+
+    protocol = EvaluationProtocol(
+        num_episodes=len(costs),
+        episode_seeds=list(range(len(costs))),
+        metrics=["var_95", "cvar_95"],
+    )
+    summary = _aggregate_summary([{"total_cost": cost} for cost in costs], protocol)
+    assert summary["var_95"]["value"] == pytest.approx(expected_var)
+    assert summary["cvar_95"]["value"] == pytest.approx(expected_cvar)
+    assert summary["cvar_95"]["value"] == pytest.approx(cvar.item())
+
+
+def test_empty_aggregation_preserves_empty_summary():
+    assert _aggregate_summary([], _protocol()) == {}
 
 
 def test_stockout_count_conversion_and_aggregation_preserve_event_units() -> None:

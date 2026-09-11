@@ -10,7 +10,6 @@ MDP element: objective function (evaluation/reporting side).
 from __future__ import annotations
 
 import logging
-import math
 import time
 from dataclasses import dataclass, field
 from typing import Any
@@ -28,6 +27,7 @@ from inventory_lab.config.scenario import ScenarioComponents, scenario_component
 from inventory_lab.distributed import DistInfo, all_gather_object
 from inventory_lab.evaluation.manifest import ExecutionIdentity, completed_execution_identity
 from inventory_lab.graph.types import CompiledGraph
+from inventory_lab.sim.kpi import _var_cvar
 from inventory_lab.sim.policy_inputs import PolicyInputProvider
 from inventory_lab.sim.randomness import RANDOMNESS_CONTRACT_VERSION, RANDOMNESS_SCOPE
 from inventory_lab.sim.rollout import RolloutResult, run_rollout
@@ -848,23 +848,9 @@ def _aggregate_summary(
     for metric in eval_cfg.metrics:
         stats: dict[str, float] = {}
 
-        if metric == "var_95" and total_costs is not None:
-            sorted_costs, _ = torch.sort(total_costs)
-            idx = min(
-                math.ceil(0.95 * total_costs.numel()) - 1,
-                total_costs.numel() - 1,
-            )
-            stats["value"] = float(sorted_costs[idx].item())
-            summary[metric] = stats
-            continue
-
-        if metric == "cvar_95" and total_costs is not None:
-            sorted_costs, _ = torch.sort(total_costs)
-            idx = min(
-                math.ceil(0.95 * total_costs.numel()) - 1,
-                total_costs.numel() - 1,
-            )
-            stats["value"] = float(sorted_costs[idx:].mean().item())
+        if metric in _BATCH_LEVEL_KPI_KEYS and total_costs is not None:
+            var, cvar = _var_cvar(total_costs, quantile=0.95)
+            stats["value"] = float((var if metric == "var_95" else cvar).item())
             summary[metric] = stats
             continue
 

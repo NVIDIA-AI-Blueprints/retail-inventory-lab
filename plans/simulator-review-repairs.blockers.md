@@ -132,3 +132,35 @@ Log: `/tmp/implement-plan-2bacfb9d6611409584731ae0cf12e295-yije77vs/phase0-08-ru
 
 Independent review has not started; coordinator has not rerun phase gates. Package type checks/full tests and later phase gates are not claimed passed. Passing gate evidence is implementation-agent evidence, not a completed checkpoint. The failure is an unchanged import block; no production repair has been performed. All implementation agents/commands are stopped. Plan, ledger, blocker, and partial phase work remain uncommitted. Reservation/worktree are retained for resume; coordinator claim is released after recording this evidence.
 
+
+## 2026-09-11T01:29:26.973879+00:00 — Phase 1 - Correct and unify empirical CVaR
+
+Classification: VALIDATION
+Run: 2bacfb9d6611409584731ae0cf12e295
+Worktree: /home/nvidia/wjcoupe/retail-inventory-lab-simulator-repairs-20260911
+Branch: codex/implement-simulator-review-repairs-20260911
+HEAD and phase base: 06688b7611797607649ea6cbce862d21385d5a4f
+Stopped fingerprint: d0804a5ce13bed56be141cfe84821c541b5290cc8a223adae9c0e15fc7d592ba
+
+### Blocker and required direction
+
+The implementation introduced one extra blank line before the simulator import in tests/regression/test_evaluation.py:28. Required package Ruff exited 1 with I001. This is within the phase's write surface. No repair attempted after the agent declared BLOCKED. Explicit direction to repair this import formatting and resume is required by the skill blocker rule. Exact phase tests passed 124 cases including CPU/CUDA; no phase checkpoint or independent review exists yet.
+
+### Full implementation report
+
+# Phase 1 implementation: BLOCKED
+
+Ruff I001 requires removing the blank line before `from inventory_lab.sim.kpi import _var_cvar` in tests/regression/test_evaluation.py:28. Stopped all edits on gate failure. No Git changes or coordinator-file edits performed.
+
+Exact phase tests: 124 passed, 0 failed/skipped in 2.99s on CPU/CUDA. Git diff check passed. Package Ruff failed (exit 1); mypy not run.
+
+Full changes, acceptance evidence, commands, logs and snapshot are in phase1-implementation-report.json. Independent review and checkpoint remain pending.
+
+
+### Full diff inspection
+
+Six product/documentation files changed: simulator KPI helper, evaluation aggregation, two test modules, mathematical appendix and configuration schema. Shared excess-loss CVaR calculation replaces the inclusive tail mean; evaluation reuses it. Tests use independent rational atom weights and preserve VaR/non-tail expectations; documentation explains historical-result differences. No phase 2+ changes or write-surface exceptions. Coordinator inspected full tracked diff and untracked inventory; full evidence is /tmp/implement-plan-2bacfb9d6611409584731ae0cf12e295-yije77vs/phase1-blocked-full-diff.txt.
+
+### Validation and recovery
+
+All exact and additional commands, exit codes, results, and log paths are retained in the report above and ledger. Exact pytest: 124 passed, no skips, 2.99s. git diff --check: exit 0. Package Ruff: exit 1 I001. Mypy not started. No diagnostic, review, or repair agents ran for this phase. All run-owned agents/commands stopped. No recovery was attempted after the blocker. Phase 0 checkpoint af4645a remains complete; Phase 1 partial work and blocked bookkeeping remain uncommitted. Later phases and final review remain pending. Reservation/worktree are retained; coordinator claim released after recording evidence.

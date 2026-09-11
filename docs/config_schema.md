@@ -138,6 +138,15 @@ the physical quantity KPI `total_lost_units`; `lost_sales_cost` aggregates the
 currency-valued penalty KPI of the same name. There is no ambiguous selector
 that chooses between quantity and cost.
 
+Tail metric selectors `var_95` and `cvar_95` use the equally weighted
+`total_cost` distribution across episode records. VaR retains the nearest-rank
+95th percentile. CVaR averages exactly the upper 5% probability mass, including
+fractional weight at the boundary; it is not the mean of all costs at or above
+VaR. See the empirical tail-risk formula in [the mathematical appendix](math_appendix.md).
+Historical `cvar_95` results may change under the corrected weighting; existing
+saved artifacts remain untouched. Ordinary configured summary quantiles retain
+their existing interpolation convention.
+
 Optional saved trajectories use schema version 2. The `actions` tensor is the
 pre-feasibility request over eligible edge/SKU action identities with shape
 `(episode, period, action)`. The

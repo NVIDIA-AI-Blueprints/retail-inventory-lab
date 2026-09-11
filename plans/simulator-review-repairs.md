@@ -2,9 +2,9 @@
 
 ## Execution State
 
-**Current Phase:** Phase 1 - Correct and unify empirical CVaR
+**Current Phase:** Phase 2 - Preserve integer episode identity
 **Status:** pending
-**Next Phase:** Phase 2 - Preserve integer episode identity
+**Next Phase:** Phase 3 - Remove dynamic index extraction from the rollout cycle
 **Final Review:** pending
 **Approval Gate:** Explicit invocation of $implement-plan with this plan path
 
@@ -104,6 +104,20 @@ constraint rules lacked independent expected-output assertions.
 - `plans/simulator-review-repairs.md`
 
 ## Global Constraints
+
+### User-approved repair policy
+
+The user explicitly authorized resolving the Phase 1 blocker and continuing
+with up to five repair attempts per phase before blocking. This overrides the
+implement-plan skill's immediate stop for repairable validation/review failures
+and its three-cycle limit for this run. Repair routine formatting within approved
+files without asking again. Record each repair attempt and its evidence; use fresh
+repair agents for review findings, rerun exact validations, and require independent
+CLEAR review before checkpointing. Do not weaken acceptance criteria or extend
+product semantics beyond this plan. An unavailable external capability or an
+unspecified design decision still requires a genuine blocker rather than five
+identical retries. Preserve all existing blocker history.
+
 
 ### Run isolation
 
@@ -333,7 +347,7 @@ git diff --check
 
 **Goal:** Compute the same correctly weighted empirical CVaR in simulation and evaluation.
 
-**Status:** pending
+**Status:** complete
 
 **Depends on:** Phase 0
 

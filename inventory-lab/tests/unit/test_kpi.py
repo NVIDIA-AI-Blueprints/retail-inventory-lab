@@ -19,7 +19,7 @@ import yaml
 from inventory_lab.config.cost import ObjectiveConfig
 from inventory_lab.graph.compiler import compile_graph
 from inventory_lab.sim.costs import CostModule
-from inventory_lab.sim.kpi import compute_episode_kpis
+from inventory_lab.sim.kpi import _var_cvar, compute_episode_kpis
 from inventory_lab.sim.state import SimState
 
 BASELINE_CSV_DIR = Path(__file__).resolve().parents[2] / "src" / "scenarios" / "baseline" / "graph"
@@ -496,6 +496,30 @@ class TestInventoryTurns:
 
 @pytest.mark.regression
 class TestVarCvar:
+    @pytest.mark.parametrize(
+        "costs, expected_var, expected_cvar",
+        [
+            ([0.0] * 19 + [1000.0], 0.0, 1000.0),
+            (list(range(20)), 18.0, 19.0),
+            (list(range(30)), 28.0, 86.0 / 3.0),
+        ],
+        ids=["outlier", "integer-tail", "fractional-tail"],
+    )
+    def test_episode_tail_metrics(self, graph, costs, expected_var, expected_cvar):
+        state = _make_state(len(costs), graph)
+        state.cumulative_cost.copy_(torch.tensor(costs, device=_dev(graph)))
+        kpis = compute_episode_kpis(state, graph)
+        assert kpis["var_95"].item() == pytest.approx(expected_var)
+        assert kpis["cvar_95"].item() == pytest.approx(expected_cvar)
+
+    def test_empty_cost_vector_preserves_zero_scalars(self, device):
+        var, cvar = _var_cvar(torch.empty(0, device=device))
+        for value in (var, cvar):
+            assert value.shape == torch.Size([])
+            assert value.device == torch.device(device)
+            assert value.dtype == torch.float32
+            assert value.item() == 0.0
+
     def test_single_env_var_equals_cost(self, graph):
         """With B=1, VaR and CVaR equal the single episode cost."""
         B = 1
@@ -523,7 +547,7 @@ class TestVarCvar:
         """VaR_95 is the 95th-percentile episode cost.
 
         With B=100 costs [0..99], index = ceil(0.95*100)-1 = 94, value = 94.
-        CVaR = mean of costs[94:] = (94+95+96+97+98+99)/6 = 96.5.
+        CVaR uses exactly five samples: (95+96+97+98+99)/5 = 97.
         """
         B = 100
         device = _dev(graph)
@@ -533,7 +557,7 @@ class TestVarCvar:
 
         kpis = compute_episode_kpis(state, graph)
         assert abs(kpis["var_95"].item() - 94.0) < 1e-4
-        assert abs(kpis["cvar_95"].item() - 96.5) < 1e-4
+        assert abs(kpis["cvar_95"].item() - 97.0) < 1e-4
 
     def test_cvar_geq_var(self, graph):
         """CVaR >= VaR by definition."""

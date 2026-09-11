@@ -249,17 +249,19 @@ def _var_cvar(costs: Tensor, quantile: float = 0.95) -> tuple[Tensor, Tensor]:
     Parameters
     ----------
     costs:
-        Shape ``(B,)`` float32.  Each element is the total episode cost
+        Shape ``(B,)`` floating point.  Each element is the total episode cost
         for one environment.
     quantile:
-        Confidence level (e.g. 0.95 for 95th percentile).
+        Confidence level in ``(0, 1)`` (e.g. 0.95 for 95th percentile).
 
     Returns
     -------
     var : Tensor (scalar)
         Value-at-Risk at *quantile*.
     cvar : Tensor (scalar)
-        Conditional VaR (expected shortfall): mean of costs >= VaR.
+        Expected shortfall over exactly the upper ``1 - quantile`` probability
+        mass, including fractional mass at the boundary. This differs from
+        the conditional mean of all costs >= VaR for discrete samples.
     """
     if costs.numel() == 0:
         zero = torch.tensor(0.0, device=costs.device)
@@ -269,7 +271,9 @@ def _var_cvar(costs: Tensor, quantile: float = 0.95) -> tuple[Tensor, Tensor]:
     # Standard percentile: ceil(q * B) - 1, clamped to valid range.
     idx = min(math.ceil(quantile * costs.numel()) - 1, costs.numel() - 1)
     var = sorted_costs[idx]
-    cvar = sorted_costs[idx:].mean()
+    # The excess-loss expression weights the boundary atom fractionally,
+    # without boolean selection or device-to-host branching.
+    cvar = var + (costs - var).clamp(min=0).mean() / (1.0 - quantile)
     return var, cvar
 
 
