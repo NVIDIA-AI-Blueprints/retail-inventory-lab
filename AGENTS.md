@@ -32,6 +32,7 @@ assistant, examples, or environment adapters.
   dependencies.
 - Add or update focused tests when changing behavior.
 - Use `uv` for local development commands.
+- If CUDA is unavailable inside the sandbox, retry GPU discovery and a tiny allocation with `sandbox_permissions="require_escalated"` before concluding GPUs are unavailable.
 - Do not edit generated benchmark outputs, local experiment artifacts, caches,
   or large result files unless the task explicitly asks for that.
 - Update documentation when a public command, config shape, example workflow,
