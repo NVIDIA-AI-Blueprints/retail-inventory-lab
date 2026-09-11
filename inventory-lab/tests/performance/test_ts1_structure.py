@@ -12,13 +12,11 @@ from __future__ import annotations
 
 import json
 import statistics
-from collections.abc import Iterable
 from pathlib import Path
 
 import pytest
 import torch
 import yaml
-from torch.autograd.profiler_util import FunctionEvent
 
 from inventory_lab.config import EvaluationProtocol, RuntimeConfig, load_scenario_components
 from inventory_lab.config.cost import ObjectiveConfig
@@ -40,6 +38,7 @@ from inventory_lab.sim.lead_time import LeadTimeModule
 from inventory_lab.sim.policy_inputs import resolve_policy_inputs
 from inventory_lab.sim.rollout import RolloutResult, run_rollout
 from inventory_lab.sim.state import SimState
+from tests.profiler_helpers import assert_profile_range_has_no_sync_or_d2h
 
 # NOTE: Smoke marker is applied per-class below rather than module-wide so the
 # heavy ``TestTS1LargeScale`` performance/slow test is not auto-promoted into
@@ -57,98 +56,6 @@ CONFIGS_DIR = Path(__file__).resolve().parents[2] / "tests" / "fixtures" / "conf
 
 def _dev(graph) -> torch.device:
     return graph.node_types.device
-
-
-def _assert_profile_range_has_no_sync_or_d2h(
-    events: Iterable[FunctionEvent],
-    range_name: str,
-) -> None:
-    """Reject CUDA synchronization and device-to-host copies in one range."""
-    all_events = list(events)
-    selected_indices: set[int] = set()
-    selected_ids: set[int] = set()
-    for index, event in enumerate(all_events):
-        current = event
-        while current is not None:
-            if current.name == range_name:
-                selected_indices.add(index)
-                selected_ids.add(event.id)
-                break
-            current = current.cpu_parent
-
-    assert selected_indices, f"profile range {range_name!r} was not recorded"
-    # CUDA activities have no cpu_parent; Kineto links them to CPU events by
-    # correlation ID instead.
-    changed = True
-    while changed:
-        changed = False
-        for index, event in enumerate(all_events):
-            if index in selected_indices:
-                continue
-            if (
-                event.linked_correlation_id > 0
-                and event.linked_correlation_id in selected_ids
-            ):
-                selected_indices.add(index)
-                selected_ids.add(event.id)
-                changed = True
-
-    forbidden = (
-        "cudadevicesynchronize",
-        "cudastreamsynchronize",
-        "cudaeventsynchronize",
-        "cudamemcpydtoh",
-        "memcpy dtoh",
-        "memcpy d2h",
-    )
-    offenders = [
-        all_events[index].name
-        for index in sorted(selected_indices)
-        if any(token in all_events[index].name.lower() for token in forbidden)
-    ]
-    assert not offenders, f"{range_name} contains forbidden CUDA events: {offenders}"
-
-
-def _function_event(
-    event_id: int,
-    name: str,
-    *,
-    device_type: torch.autograd.DeviceType = torch.autograd.DeviceType.CPU,
-    linked_correlation_id: int = 0,
-) -> FunctionEvent:
-    return FunctionEvent(
-        id=event_id,
-        name=name,
-        thread=1,
-        start_us=float(event_id),
-        end_us=float(event_id + 1),
-        use_device="cuda",
-        device_type=device_type,
-        linked_correlation_id=linked_correlation_id,
-    )
-
-
-def test_profile_range_attributes_linked_d2h_device_event() -> None:
-    range_name = "configured_hot_path"
-    profile_range = _function_event(1, range_name)
-    runtime_copy = _function_event(2, "cudaMemcpyAsync")
-    runtime_copy.set_cpu_parent(profile_range)
-    _assert_profile_range_has_no_sync_or_d2h(
-        [profile_range, runtime_copy],
-        range_name,
-    )
-
-    device_copy = _function_event(
-        3,
-        "Memcpy DtoH",
-        device_type=torch.autograd.DeviceType.CUDA,
-        linked_correlation_id=runtime_copy.id,
-    )
-    with pytest.raises(AssertionError, match="Memcpy DtoH"):
-        _assert_profile_range_has_no_sync_or_d2h(
-            [profile_range, runtime_copy, device_copy],
-            range_name,
-        )
 
 
 # ---------------------------------------------------------------------------
@@ -354,9 +261,7 @@ class TestSKUEligibility:
             idx = graph.edge_id_to_idx[eid]
             for sku_id in range(1001, 1011):
                 sku_idx = graph.sku_id_to_idx[sku_id]
-                assert graph.edge_sku_mask[idx, sku_idx].item(), (
-                    f"Core SKU {sku_id} should be eligible on {eid}"
-                )
+                assert graph.edge_sku_mask[idx, sku_idx].item(), f"Core SKU {sku_id} should be eligible on {eid}"
 
     def test_regional_skus_follow_region_rules(self, graph):
         """Region A SKUs should not appear on wh1->dc1 (E-5) since dc1 doesn't stock them."""
@@ -386,11 +291,7 @@ class TestSKUEligibility:
 
         supply_reachable = {
             (node_idx, sku_idx)
-            for node_idx in graph.supplier_mask.detach()
-            .cpu()
-            .nonzero(as_tuple=False)
-            .flatten()
-            .tolist()
+            for node_idx in graph.supplier_mask.detach().cpu().nonzero(as_tuple=False).flatten().tolist()
             for sku_idx in range(graph.num_skus)
         }
         changed = True
@@ -408,9 +309,7 @@ class TestSKUEligibility:
 
         demand_useful = {
             (retailer_indices[retailer_idx], sku_idx)
-            for retailer_idx, sku_idx in (configured_demand.mu > 0).nonzero(
-                as_tuple=False
-            ).tolist()
+            for retailer_idx, sku_idx in (configured_demand.mu > 0).nonzero(as_tuple=False).tolist()
         }
         changed = True
         while changed:
@@ -471,9 +370,7 @@ class TestConfigLoading:
 class TestRolloutSmoke:
     """Verify batched rollout completes on the scaled network."""
 
-    def test_small_rollout_completes(
-        self, graph, policy, cost_module, demand_sampler, lead_time_module
-    ):
+    def test_small_rollout_completes(self, graph, policy, cost_module, demand_sampler, lead_time_module):
         """32-env rollout of 10-step episodes completes on ts1."""
         result = run_rollout(
             num_envs=32,
@@ -542,9 +439,7 @@ class TestRolloutSmoke:
             )
 
     @pytest.mark.regression
-    def test_ts1_rollout_reproducible(
-        self, graph, policy, cost_module, demand_sampler, lead_time_module
-    ):
+    def test_ts1_rollout_reproducible(self, graph, policy, cost_module, demand_sampler, lead_time_module):
         """Same-seed TS1 rollouts produce identical KPIs (regression lock)."""
         kwargs = dict(
             num_envs=4,
@@ -681,7 +576,7 @@ def test_warmed_configured_resolver_dynamic_ss_has_no_cuda_sync_or_d2h(
             components.cost_module,
         )
         policy(state)
-    _assert_profile_range_has_no_sync_or_d2h(profiler.events(), range_name)
+    assert_profile_range_has_no_sync_or_d2h(profiler.events(), range_name, require_cuda_activity=True)
 
 
 @pytest.mark.gpu
@@ -741,8 +636,7 @@ class TestTS1MonteCarloScaling:
         baseline = float(measurements[1]["median_environment_steps_per_second"])
         for batch_size in (1, 8, 32):
             measurements[batch_size]["speedup_vs_batch_1"] = (
-                float(measurements[batch_size]["median_environment_steps_per_second"])
-                / baseline
+                float(measurements[batch_size]["median_environment_steps_per_second"]) / baseline
             )
 
         assert float(measurements[8]["median_environment_steps_per_second"]) >= baseline
@@ -761,28 +655,20 @@ class TestTS1LargeScale:
 
     def test_large_rollout(self, gpu_device):
         graph = compile_graph(TS1_NETWORK_DIR, device=gpu_device)
-        DynamicSSPolicyConfig.model_validate(
-            yaml.safe_load((CONFIGS_DIR / "policies" / "ss_policy_ts1.yaml").open())
-        )
+        DynamicSSPolicyConfig.model_validate(yaml.safe_load((CONFIGS_DIR / "policies" / "ss_policy_ts1.yaml").open()))
         policy = DynamicSSPolicy(graph)
         lt_mod = LeadTimeModule(
-            ActualLeadTimeConfig.model_validate(
-                yaml.safe_load((CONFIGS_DIR / "lead_times" / "fixed_ts1.yaml").open())
-            ),
+            ActualLeadTimeConfig.model_validate(yaml.safe_load((CONFIGS_DIR / "lead_times" / "fixed_ts1.yaml").open())),
             graph,
             device=gpu_device,
         )
         dm_mod = DemandSampler(
-            ActualDemandConfig.model_validate(
-                yaml.safe_load((CONFIGS_DIR / "demand" / "normal_iid_ts1.yaml").open())
-            ),
+            ActualDemandConfig.model_validate(yaml.safe_load((CONFIGS_DIR / "demand" / "normal_iid_ts1.yaml").open())),
             graph,
             device=gpu_device,
         )
         c_mod = CostModule(
-            ObjectiveConfig.model_validate(
-                yaml.safe_load((CONFIGS_DIR / "costs" / "ts1_costs.yaml").open())
-            ),
+            ObjectiveConfig.model_validate(yaml.safe_load((CONFIGS_DIR / "costs" / "ts1_costs.yaml").open())),
             graph,
             device=gpu_device,
         )

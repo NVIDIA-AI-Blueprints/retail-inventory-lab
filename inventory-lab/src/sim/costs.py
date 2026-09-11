@@ -156,13 +156,9 @@ class CostModule:
             ("shipping", c_s),
         ):
             if not bool(torch.isfinite(value).all()):
-                raise ValueError(
-                    f"configured costs.{name} must contain only finite float32 values"
-                )
+                raise ValueError(f"configured costs.{name} must contain only finite float32 values")
             if not bool((value >= 0).all()):
-                raise ValueError(
-                    f"configured costs.{name} must contain only nonnegative values"
-                )
+                raise ValueError(f"configured costs.{name} must contain only nonnegative values")
         self._actual_parameters = CostParameters(
             holding=h,
             lost_sales_penalty=p,
@@ -327,7 +323,7 @@ class CostModule:
         a_bar_ek:
             Realized shipments, shape ``(B, E, K)`` float32.
         graph:
-            Compiled graph (provides ``edge_dst``, ``retailer_mask``).
+            Compiled graph (provides ``edge_dst``, ``retailer_indices``).
 
         Returns
         -------
@@ -345,7 +341,7 @@ class CostModule:
         result[:, :, :, COL_HOLDING] = inventory * parameters.holding.unsqueeze(0)
 
         # Col 1 — lost-sales penalty: scatter retailer costs to full node dim
-        retailer_idxs = torch.where(graph.retailer_mask)[0]  # (N_ret,)
+        retailer_idxs = graph.retailer_indices  # (N_ret,)
         result[:, retailer_idxs, :, COL_LOST] = lost_sales * parameters.lost_sales_penalty.unsqueeze(0)
 
         # Shared edge-dst expansion for scatter_add_

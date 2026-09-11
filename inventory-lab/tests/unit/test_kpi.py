@@ -165,16 +165,12 @@ class TestRowCount:
 
         for offset, name in enumerate(accumulator_names, start=1):
             tensor = getattr(full_state, name)
-            values = torch.arange(
-                tensor.numel(), dtype=tensor.dtype, device=tensor.device
-            ).reshape(tensor.shape)
+            values = torch.arange(tensor.numel(), dtype=tensor.dtype, device=tensor.device).reshape(tensor.shape)
             tensor.copy_(values.remainder(7).add(offset))
             getattr(prefix_state, name).copy_(tensor[:2])
 
         # Make the surplus rows obvious tail-risk outliers.
-        full_state.cumulative_cost[:] = torch.tensor(
-            [2.0, 9.0, 1000.0, 2000.0], device=_dev(graph)
-        )
+        full_state.cumulative_cost[:] = torch.tensor([2.0, 9.0, 1000.0, 2000.0], device=_dev(graph))
         prefix_state.cumulative_cost.copy_(full_state.cumulative_cost[:2])
 
         expected = compute_episode_kpis(prefix_state, graph)
@@ -441,6 +437,7 @@ class TestInventoryTurns:
         state = _make_state(B, graph)
         state.measured_step_count[:] = 10
         state.cumulative_inventory[:] = 100.0
+        state.cumulative_on_hand_units[:] = state.cumulative_inventory[:, ~graph.supplier_mask, :].sum(dim=(1, 2))
         state.cumulative_demand[:] = 50.0
 
         kpis = compute_episode_kpis(state, graph)
@@ -452,6 +449,7 @@ class TestInventoryTurns:
         state = _make_state(B, graph)
         state.measured_step_count[:] = 10
         state.cumulative_inventory[:] = 50.0
+        state.cumulative_on_hand_units[:] = state.cumulative_inventory[:, ~graph.supplier_mask, :].sum(dim=(1, 2))
         state.cumulative_demand[:] = 200.0
 
         kpis = compute_episode_kpis(state, graph)
@@ -463,11 +461,17 @@ class TestInventoryTurns:
         state_low = _make_state(B, graph)
         state_low.measured_step_count[:] = 10
         state_low.cumulative_inventory[:] = 50.0
+        state_low.cumulative_on_hand_units[:] = state_low.cumulative_inventory[:, ~graph.supplier_mask, :].sum(
+            dim=(1, 2)
+        )
         state_low.cumulative_demand[:] = 100.0
 
         state_high = _make_state(B, graph)
         state_high.measured_step_count[:] = 10
         state_high.cumulative_inventory[:] = 50.0
+        state_high.cumulative_on_hand_units[:] = state_high.cumulative_inventory[:, ~graph.supplier_mask, :].sum(
+            dim=(1, 2)
+        )
         state_high.cumulative_demand[:] = 200.0
 
         kpis_low = compute_episode_kpis(state_low, graph)

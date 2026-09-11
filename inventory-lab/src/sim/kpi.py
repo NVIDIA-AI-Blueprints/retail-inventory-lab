@@ -78,9 +78,7 @@ def compute_episode_kpis(
     if not isinstance(row_count, int) or isinstance(row_count, bool):
         raise ValueError(f"row_count must be an integer or None, got {row_count!r}")
     if not 1 <= row_count <= batch_size:
-        raise ValueError(
-            f"row_count must satisfy 1 <= row_count <= {batch_size}, got {row_count}"
-        )
+        raise ValueError(f"row_count must satisfy 1 <= row_count <= {batch_size}, got {row_count}")
 
     rows = slice(0, row_count)
     dev = state.cumulative_cost.device
@@ -89,7 +87,6 @@ def compute_episode_kpis(
     cumulative_lost_sales = state.cumulative_lost_sales[rows]
     measured_step_count = state.measured_step_count[rows]
     stockout_steps = state.stockout_steps[rows]
-    cumulative_inventory = state.cumulative_inventory[rows]
     cumulative_on_hand_units = state.cumulative_on_hand_units[rows]
     cumulative_pipeline_units = state.cumulative_pipeline_units[rows]
     cumulative_requested_quantity = state.cumulative_requested_quantity[rows]
@@ -143,13 +140,9 @@ def compute_episode_kpis(
     # ------------------------------------------------------------------
     # Inventory turns
     # ------------------------------------------------------------------
-    # Require cumulative_inventory (B, N, K) tracked in transition.
-    T_scalar = measured_steps.unsqueeze(1).unsqueeze(2).clamp(min=1.0)
-    avg_inventory = cumulative_inventory / T_scalar  # (B, N, K)
-
-    # Exclude supplier nodes whose infinite stock would dominate the denominator.
-    non_supplier = ~graph.supplier_mask  # (N,)
-    avg_total_inv = avg_inventory[:, non_supplier, :].sum(dim=(1, 2))
+    # The scalar accumulator sums non-supplier end-of-step inventory over
+    # exactly the measured window, including after warmup metric resets.
+    avg_total_inv = cumulative_on_hand_units / measured_steps.clamp(min=1.0)
     total_demand_units = cumulative_demand.sum(dim=(1, 2))
     inventory_turns = torch.where(
         avg_total_inv > 0,

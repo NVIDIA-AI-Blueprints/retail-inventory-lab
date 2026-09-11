@@ -7,14 +7,14 @@ Covers:
 - Trajectory on: tensors have shapes (num_episodes, T, N, K) etc. and are on CPU
 - Trajectory off: trajectory fields are None
 - Large-scale smoke (@pytest.mark.slow): 4096-env, 365-step episodes on GPU
-- No .cpu() in hot path: verified via monkeypatch
+- No synchronization, D2H copies, or dynamic indices in the protected CUDA cycle
 """
 
 from __future__ import annotations
 
-from collections.abc import Iterable
+import subprocess
+import sys
 from pathlib import Path
-from unittest.mock import patch
 
 import pytest
 import torch
@@ -33,10 +33,9 @@ from inventory_lab.sim.lead_time import LeadTimeModule
 from inventory_lab.sim.policy_inputs import resolve_policy_inputs
 from inventory_lab.sim.rollout import RolloutResult, run_rollout
 from inventory_lab.sim.state import SimState
+from tests.profiler_helpers import assert_profile_range_has_no_sync_or_d2h
 
-BASELINE_CSV_DIR = (
-    Path(__file__).resolve().parents[2] / "src" / "scenarios" / "baseline" / "graph"
-)
+BASELINE_CSV_DIR = Path(__file__).resolve().parents[2] / "src" / "scenarios" / "baseline" / "graph"
 CONFIGS_DIR = Path(__file__).resolve().parents[2] / "tests" / "fixtures" / "configs"
 
 # ---------------------------------------------------------------------------
@@ -46,57 +45,6 @@ CONFIGS_DIR = Path(__file__).resolve().parents[2] / "tests" / "fixtures" / "conf
 
 def _dev(graph) -> torch.device:
     return graph.node_types.device
-
-
-def _assert_profile_range_has_no_sync_or_d2h(
-    events: Iterable[FunctionEvent],
-    range_name: str,
-) -> None:
-    """Reject synchronization, D2H copies, and dynamic indices in one range."""
-    all_events = list(events)
-    selected_indices: set[int] = set()
-    selected_ids: set[int] = set()
-    for index, event in enumerate(all_events):
-        current = event
-        while current is not None:
-            if current.name == range_name:
-                selected_indices.add(index)
-                selected_ids.add(event.id)
-                break
-            current = current.cpu_parent
-
-    assert selected_indices, f"profile range {range_name!r} was not recorded"
-    # CUDA activities have no cpu_parent; Kineto links them to CPU events by
-    # correlation ID instead.
-    changed = True
-    while changed:
-        changed = False
-        for index, event in enumerate(all_events):
-            if index in selected_indices:
-                continue
-            if (
-                event.linked_correlation_id > 0
-                and event.linked_correlation_id in selected_ids
-            ):
-                selected_indices.add(index)
-                selected_ids.add(event.id)
-                changed = True
-
-    forbidden = (
-        "cudadevicesynchronize",
-        "cudastreamsynchronize",
-        "cudaeventsynchronize",
-        "cudamemcpydtoh",
-        "memcpy dtoh",
-        "memcpy d2h",
-        "aten::nonzero",
-    )
-    offenders = [
-        all_events[index].name
-        for index in sorted(selected_indices)
-        if any(token in all_events[index].name.lower() for token in forbidden)
-    ]
-    assert not offenders, f"{range_name} contains forbidden CUDA events: {offenders}"
 
 
 def _function_event(
@@ -123,7 +71,7 @@ def test_profile_range_attributes_linked_d2h_device_event() -> None:
     profile_range = _function_event(1, range_name)
     runtime_copy = _function_event(2, "cudaMemcpyAsync")
     runtime_copy.set_cpu_parent(profile_range)
-    _assert_profile_range_has_no_sync_or_d2h(
+    assert_profile_range_has_no_sync_or_d2h(
         [profile_range, runtime_copy],
         range_name,
     )
@@ -135,7 +83,7 @@ def test_profile_range_attributes_linked_d2h_device_event() -> None:
         linked_correlation_id=runtime_copy.id,
     )
     with pytest.raises(AssertionError, match="Memcpy DtoH"):
-        _assert_profile_range_has_no_sync_or_d2h(
+        assert_profile_range_has_no_sync_or_d2h(
             [profile_range, runtime_copy, device_copy],
             range_name,
         )
@@ -143,13 +91,31 @@ def test_profile_range_attributes_linked_d2h_device_event() -> None:
     dynamic_index = _function_event(4, "aten::nonzero")
     dynamic_index.set_cpu_parent(profile_range)
     with pytest.raises(AssertionError, match="aten::nonzero"):
-        _assert_profile_range_has_no_sync_or_d2h(
+        assert_profile_range_has_no_sync_or_d2h(
             [profile_range, dynamic_index],
             range_name,
         )
 
 
 def test_partial_kpi_profile_reads_no_physical_or_policy_state(graph) -> None:
+    # A CPU-only Kineto session can prevent later CUDA activity capture in the
+    # same process. Keep this diagnostic isolated from the protected GPU gates.
+    subprocess.run(
+        [
+            sys.executable,
+            "-c",
+            "from tests.performance.test_rollout import "
+            "_profile_partial_kpis, compile_graph, BASELINE_CSV_DIR; "
+            f"_profile_partial_kpis(compile_graph(BASELINE_CSV_DIR, device={str(_dev(graph))!r}))",
+        ],
+        check=True,
+        capture_output=True,
+        text=True,
+        timeout=60,
+    )
+
+
+def _profile_partial_kpis(graph) -> None:
     """Profile partial KPI extraction with non-accumulator state inaccessible."""
     state = SimState.zeros(4, graph, 5, _dev(graph))
     state.measured_step_count.fill_(3)
@@ -168,9 +134,7 @@ def test_partial_kpi_profile_reads_no_physical_or_policy_state(graph) -> None:
     ):
         setattr(state, name, inaccessible)
 
-    with torch.profiler.profile(
-        activities=[torch.profiler.ProfilerActivity.CPU]
-    ) as profiler:
+    with torch.profiler.profile(activities=[torch.profiler.ProfilerActivity.CPU]) as profiler:
         kpis = compute_episode_kpis(state, graph, row_count=2)
 
     assert kpis["total_cost"].shape == (2,)
@@ -227,9 +191,7 @@ def policy(graph) -> DynamicSSPolicy:
 class TestSmoke:
     """Basic rollout completes without error."""
 
-    def test_small_rollout_completes(
-        self, graph, policy, cost_module, demand_sampler, lead_time_module
-    ):
+    def test_small_rollout_completes(self, graph, policy, cost_module, demand_sampler, lead_time_module):
         """64-env rollout of 10-step episodes completes."""
         result = run_rollout(
             num_envs=64,
@@ -248,9 +210,7 @@ class TestSmoke:
         assert result.horizon == 10
         assert result.wall_clock_seconds > 0.0
 
-    def test_fewer_envs_than_episodes(
-        self, graph, policy, cost_module, demand_sampler, lead_time_module
-    ):
+    def test_fewer_envs_than_episodes(self, graph, policy, cost_module, demand_sampler, lead_time_module):
         """Collects more episodes than batch size via auto-reset."""
         result = run_rollout(
             num_envs=4,
@@ -303,9 +263,7 @@ class TestSmoke:
         )
 
         assert policy_calls == horizon
-        assert [
-            kpis["measured_step_count"].item() for kpis in result.episode_kpis
-        ] == [horizon, horizon, horizon]
+        assert [kpis["measured_step_count"].item() for kpis in result.episode_kpis] == [horizon, horizon, horizon]
 
 
 # ---------------------------------------------------------------------------
@@ -398,9 +356,7 @@ class TestKPIShapes:
             assert "var_95" not in kpi
             assert "cvar_95" not in kpi
 
-    def test_kpi_values_sensible(
-        self, graph, policy, cost_module, demand_sampler, lead_time_module
-    ):
+    def test_kpi_values_sensible(self, graph, policy, cost_module, demand_sampler, lead_time_module):
         """Fill rate in [0,1], costs are non-negative."""
         result = run_rollout(
             num_envs=8,
@@ -433,9 +389,7 @@ class TestKPIShapes:
 class TestTrajectory:
     """Trajectory storage on and off."""
 
-    def test_trajectory_off_returns_none(
-        self, graph, policy, cost_module, demand_sampler, lead_time_module
-    ):
+    def test_trajectory_off_returns_none(self, graph, policy, cost_module, demand_sampler, lead_time_module):
         result = run_rollout(
             num_envs=4,
             episode_horizon=5,
@@ -451,9 +405,7 @@ class TestTrajectory:
         )
         assert result.trajectories is None
 
-    def test_trajectory_on_shapes(
-        self, graph, policy, cost_module, demand_sampler, lead_time_module
-    ):
+    def test_trajectory_on_shapes(self, graph, policy, cost_module, demand_sampler, lead_time_module):
         N = graph.num_nodes
         K = graph.num_skus
         N_ret = int(graph.retailer_mask.sum().item())
@@ -522,13 +474,9 @@ class TestTrajectory:
         )
         assert result.trajectories is not None
         for key, tensor in result.trajectories.items():
-            assert tensor.device == torch.device("cpu"), (
-                f"Trajectory '{key}' not on CPU: {tensor.device}"
-            )
+            assert tensor.device == torch.device("cpu"), f"Trajectory '{key}' not on CPU: {tensor.device}"
 
-    def test_trajectory_costs_nk_sums_match_global(
-        self, graph, policy, cost_module, demand_sampler, lead_time_module
-    ):
+    def test_trajectory_costs_nk_sums_match_global(self, graph, policy, cost_module, demand_sampler, lead_time_module):
         """Summing costs_by_node_sku over (N, K) must recover global costs."""
         T = 5
         num_ep = 4
@@ -581,9 +529,7 @@ class TestTrajectory:
         action_index = next(
             index
             for index, edge_index in enumerate(graph.action_edge.cpu().tolist())
-            if not bool(
-                graph.supplier_mask[graph.edge_src[edge_index]].detach().cpu().item()
-            )
+            if not bool(graph.supplier_mask[graph.edge_src[edge_index]].detach().cpu().item())
         )
         edge_index = int(graph.action_edge[action_index].detach().cpu().item())
         sku_index = int(graph.action_sku[action_index].detach().cpu().item())
@@ -615,16 +561,12 @@ class TestTrajectory:
 
         assert result.trajectories is not None
         requested = result.trajectories["actions"][0, 0, action_index]
-        realized = result.trajectories["realized_inbound_shipments_by_node_sku"][
-            0, 0, destination_index, sku_index
-        ]
+        realized = result.trajectories["realized_inbound_shipments_by_node_sku"][0, 0, destination_index, sku_index]
         assert requested == 10.0
         assert realized == 0.0
         assert realized < requested
 
-    def test_trajectory_with_auto_reset(
-        self, graph, policy, cost_module, demand_sampler, lead_time_module
-    ):
+    def test_trajectory_with_auto_reset(self, graph, policy, cost_module, demand_sampler, lead_time_module):
         """Trajectory storage works when episodes > num_envs (auto-reset)."""
         T = 5
         num_ep = 8
@@ -689,15 +631,11 @@ class TestTrajectory:
             lost_ret = lost[:, :, r_dim, :]  # (num_ep, T, K)
 
             # 1. Nonnegativity
-            assert (inv_ret >= -1e-5).all(), (
-                f"Retailer {r_node}: end-of-period inventory must be >= 0"
-            )
+            assert (inv_ret >= -1e-5).all(), f"Retailer {r_node}: end-of-period inventory must be >= 0"
             assert (lost_ret >= -1e-5).all(), f"Retailer {r_node}: lost_sales must be >= 0"
 
             # 2. Lost sales bounded by demand
-            assert (lost_ret <= demand_ret + 1e-5).all(), (
-                f"Retailer {r_node}: lost_sales must be <= demand"
-            )
+            assert (lost_ret <= demand_ret + 1e-5).all(), f"Retailer {r_node}: lost_sales must be <= demand"
 
             # 3. Complementary slackness: inv * lost ≈ 0
             product = inv_ret * lost_ret
@@ -706,9 +644,7 @@ class TestTrajectory:
                 f"inventory and lost_sales are both positive simultaneously"
             )
 
-    def test_trajectory_lead_times_valid(
-        self, graph, policy, cost_module, demand_sampler, lead_time_module
-    ):
+    def test_trajectory_lead_times_valid(self, graph, policy, cost_module, demand_sampler, lead_time_module):
         """Lead-time trajectories are on CPU, within [1, L_max], and positive."""
         T = 10
         num_ep = 4
@@ -763,9 +699,7 @@ class TestMetadata:
         assert result.metadata["num_envs"] == 4
         assert "device" in result.metadata
 
-    def test_episode_seeds_match(
-        self, graph, policy, cost_module, demand_sampler, lead_time_module
-    ):
+    def test_episode_seeds_match(self, graph, policy, cost_module, demand_sampler, lead_time_module):
         seeds = [10, 20, 30, 40]
         result = run_rollout(
             num_envs=4,
@@ -782,72 +716,6 @@ class TestMetadata:
         assert result.episode_seeds == seeds
 
 
-# ---------------------------------------------------------------------------
-# No .cpu() in hot path
-# ---------------------------------------------------------------------------
-
-
-class TestNoCpuInHotPath:
-    """Verify no .cpu() calls occur during the step loop."""
-
-    def test_no_cpu_call_during_rollout(
-        self, graph, policy, cost_module, demand_sampler, lead_time_module
-    ):
-        """Patch Tensor.cpu to detect calls during rollout."""
-        cpu_calls: list[str] = []
-        original_cpu = torch.Tensor.cpu
-
-        def _tracking_cpu(self, *args, **kwargs):
-            # Collect a note but still allow the call
-            cpu_calls.append("cpu_called")
-            return original_cpu(self, *args, **kwargs)
-
-        # Only patch during the actual rollout, not during setup
-        dev = str(_dev(graph))
-        # Run once to warm up
-        run_rollout(
-            num_envs=4,
-            episode_horizon=5,
-            device=dev,
-            graph=graph,
-            policy=policy,
-            cost_module=cost_module,
-            demand_sampler=demand_sampler,
-            lead_time_module=lead_time_module,
-            num_episodes=4,
-            seeds=list(range(4)),
-            store_trajectories=False,
-        )
-
-        # Now run with tracking.  The .cpu() at the end for trajectory
-        # transfer is acceptable; we test with store_trajectories=False
-        # so the ONLY .cpu() calls would be from the hot path.
-        cpu_calls.clear()
-        with patch.object(torch.Tensor, "cpu", _tracking_cpu):
-            run_rollout(
-                num_envs=4,
-                episode_horizon=5,
-                device=dev,
-                graph=graph,
-                policy=policy,
-                cost_module=cost_module,
-                demand_sampler=demand_sampler,
-                lead_time_module=lead_time_module,
-                num_episodes=4,
-                seeds=list(range(4)),
-                store_trajectories=False,
-            )
-
-        # Three .cpu() calls are acceptable at the rollout boundary: episode
-        # seed labels plus named-stream batch-row and batch-cycle provenance.
-        # Zero hot-path calls remain.
-        assert len(cpu_calls) <= 3, (
-            f"Tensor.cpu() was called {len(cpu_calls)} time(s) during "
-            f"rollout with store_trajectories=False (expected at most 3 "
-            f"post-loop provenance transfers)"
-        )
-
-
 @pytest.mark.gpu
 @pytest.mark.performance
 def test_warmed_configured_resolver_default_path_has_no_cuda_sync_or_d2h(
@@ -856,23 +724,17 @@ def test_warmed_configured_resolver_default_path_has_no_cuda_sync_or_d2h(
     """Profile the resolver-only path used by default/MLP policy callers."""
     graph = compile_graph(BASELINE_CSV_DIR, device=gpu_device)
     lead_time_module = LeadTimeModule(
-        ActualLeadTimeConfig.model_validate(
-            yaml.safe_load((CONFIGS_DIR / "lead_times" / "fixed.yaml").read_text())
-        ),
+        ActualLeadTimeConfig.model_validate(yaml.safe_load((CONFIGS_DIR / "lead_times" / "fixed.yaml").read_text())),
         graph,
         gpu_device,
     )
     demand_sampler = DemandSampler(
-        ActualDemandConfig.model_validate(
-            yaml.safe_load((CONFIGS_DIR / "demand" / "normal_iid.yaml").read_text())
-        ),
+        ActualDemandConfig.model_validate(yaml.safe_load((CONFIGS_DIR / "demand" / "normal_iid.yaml").read_text())),
         graph,
         gpu_device,
     )
     cost_module = CostModule(
-        ObjectiveConfig.model_validate(
-            yaml.safe_load((CONFIGS_DIR / "costs" / "baseline_costs.yaml").read_text())
-        ),
+        ObjectiveConfig.model_validate(yaml.safe_load((CONFIGS_DIR / "costs" / "baseline_costs.yaml").read_text())),
         graph,
         gpu_device,
     )
@@ -904,34 +766,30 @@ def test_warmed_configured_resolver_default_path_has_no_cuda_sync_or_d2h(
             lead_time_module,
             cost_module,
         )
-    _assert_profile_range_has_no_sync_or_d2h(profiler.events(), range_name)
+    assert_profile_range_has_no_sync_or_d2h(profiler.events(), range_name)
 
 
 @pytest.mark.gpu
 @pytest.mark.performance
+@pytest.mark.parametrize("store_trajectories", [False, True])
 def test_warmed_synchronized_rollout_cycle_has_no_cuda_sync_d2h_or_nonzero(
     gpu_device,
+    store_trajectories,
 ) -> None:
     """Profile one product cycle before boundary result materialization."""
     graph = compile_graph(BASELINE_CSV_DIR, device=gpu_device)
     lead_time_module = LeadTimeModule(
-        ActualLeadTimeConfig.model_validate(
-            yaml.safe_load((CONFIGS_DIR / "lead_times" / "fixed.yaml").read_text())
-        ),
+        ActualLeadTimeConfig.model_validate(yaml.safe_load((CONFIGS_DIR / "lead_times" / "fixed.yaml").read_text())),
         graph,
         gpu_device,
     )
     demand_sampler = DemandSampler(
-        ActualDemandConfig.model_validate(
-            yaml.safe_load((CONFIGS_DIR / "demand" / "normal_iid.yaml").read_text())
-        ),
+        ActualDemandConfig.model_validate(yaml.safe_load((CONFIGS_DIR / "demand" / "normal_iid.yaml").read_text())),
         graph,
         gpu_device,
     )
     cost_module = CostModule(
-        ObjectiveConfig.model_validate(
-            yaml.safe_load((CONFIGS_DIR / "costs" / "baseline_costs.yaml").read_text())
-        ),
+        ObjectiveConfig.model_validate(yaml.safe_load((CONFIGS_DIR / "costs" / "baseline_costs.yaml").read_text())),
         graph,
         gpu_device,
     )
@@ -939,6 +797,7 @@ def test_warmed_synchronized_rollout_cycle_has_no_cuda_sync_d2h_or_nonzero(
     kwargs = {
         "num_envs": 32,
         "episode_horizon": 8,
+        "store_trajectories": store_trajectories,
         "device": gpu_device,
         "graph": graph,
         "policy": policy,
@@ -963,7 +822,7 @@ def test_warmed_synchronized_rollout_cycle_has_no_cuda_sync_d2h_or_nonzero(
         result = run_rollout(**kwargs)
 
     assert result.num_episodes == 32
-    _assert_profile_range_has_no_sync_or_d2h(profiler.events(), range_name)
+    assert_profile_range_has_no_sync_or_d2h(profiler.events(), range_name, require_cuda_activity=True)
 
 
 # ---------------------------------------------------------------------------
@@ -974,9 +833,7 @@ def test_warmed_synchronized_rollout_cycle_has_no_cuda_sync_d2h_or_nonzero(
 class TestSeedValidation:
     """Seed list length validation."""
 
-    def test_insufficient_seeds_raises(
-        self, graph, policy, cost_module, demand_sampler, lead_time_module
-    ):
+    def test_insufficient_seeds_raises(self, graph, policy, cost_module, demand_sampler, lead_time_module):
         with pytest.raises(ValueError, match="seeds list length"):
             run_rollout(
                 num_envs=4,
@@ -1008,9 +865,7 @@ class TestSeedValidation:
                 seeds=[1, 2, 3],
             )
 
-    def test_full_rollout_reproducibility(
-        self, graph, policy, cost_module, demand_sampler, lead_time_module
-    ):
+    def test_full_rollout_reproducibility(self, graph, policy, cost_module, demand_sampler, lead_time_module):
         """Same seed list + same num_envs = identical results across runs.
 
         With batched sampling, per-episode isolation across different seed
@@ -1041,9 +896,7 @@ class TestSeedValidation:
                     r2.episode_kpis[i][key],
                 )
 
-    def test_different_seeds_different_results(
-        self, graph, policy, cost_module, demand_sampler, lead_time_module
-    ):
+    def test_different_seeds_different_results(self, graph, policy, cost_module, demand_sampler, lead_time_module):
         """Different seed lists produce different episode outcomes."""
         dev = str(_dev(graph))
         base_kwargs = dict(
@@ -1111,9 +964,7 @@ class TestSeedValidation:
 class TestBatchedSampling:
     """Verify the hot loop uses batched sampling, not per-env iteration."""
 
-    def test_batched_demand_shape(
-        self, graph, policy, cost_module, demand_sampler, lead_time_module
-    ):
+    def test_batched_demand_shape(self, graph, policy, cost_module, demand_sampler, lead_time_module):
         """Batched demand sampling returns (B, N_ret, K) in one call."""
         B = 16
         gen = torch.Generator(device=_dev(graph))
