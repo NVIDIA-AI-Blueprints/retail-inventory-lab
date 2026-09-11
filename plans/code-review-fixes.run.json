@@ -335,7 +335,7 @@
       "write_surface_exceptions": []
     },
     {
-      "checkpoint_commit": null,
+      "checkpoint_commit": "1078bfc52b3f96176c6b33bb3384a73cc0ccbdd9",
       "heading": "Phase 3 - Persist evaluated MLP policy provenance",
       "implementation": {
         "completion": "COMPLETE",
