@@ -309,3 +309,13 @@ episode records; this consumption is part of fixed-topology replay.
 Version 0.2.0 deliberately rejects the removed top-level experiment shape.
 Consumers must select a scenario and pass the relevant caller-owned models
 directly; backward compatibility is not provided.
+
+## Assistant experiment metric definitions
+
+The assistant separately owns `experiments.metric_catalog.metrics` in its
+configuration. It is an ordered list of strict numeric definitions, with one
+priority-1 primary metric for nonempty catalogs. Omission uses the five
+Inventory Lab defaults; an explicit empty list stays empty. This catalog is
+independent of simulator KPI semantics and evaluation protocol metric selectors.
+See [Assistant configuration](assistant_configuration.md#experiment-metric-catalog)
+for the full fields, validation rules, defaults, and percentage-point units.

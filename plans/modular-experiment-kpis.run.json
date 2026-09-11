@@ -167,11 +167,59 @@
     {
       "checkpoint_commit": null,
       "heading": "Phase 1 - Configure the metric catalog",
-      "implementation": null,
-      "phase_base": null,
-      "review_cycles": [],
-      "status": "pending",
-      "validation": [],
+      "implementation": {
+        "completion": "COMPLETE",
+        "report": "Pure metric models/default factory, experiments config, bootstrap and active-worker injection, defensive sorted definitions, focused model/config/core/service tests, and configuration docs implemented. Existing result schema unchanged. All exact gates passed; no exceptions."
+      },
+      "phase_base": "33ca67a7e7baf2b7dd648faf5546ec00fcae7125",
+      "review_cycles": [
+        {
+          "acceptance": "All PASS: exact five defaults/bounds/priorities/percentage points; strict and cross-field validation, YAML omission/empty/custom/invalid; bootstrap and noarg worker use active config; deep copies protect input/output mutations; existing result schema and finalization regressions unchanged; all expected write surfaces respected.",
+          "base": "33ca67a7e7baf2b7dd648faf5546ec00fcae7125",
+          "cycle": "phase1-review1",
+          "findings": [],
+          "fingerprint": "a59579ff067e3b7ce03549dbaf4dd34bebcdb61ab069a09cf3010a2d252cf827",
+          "pre_existing": [],
+          "risks": [
+            "Value validation, persistence, transport and Dashboard intentionally deferred to later phases."
+          ],
+          "run_id": "6934ed1358644d8899521bf86a41f9ff",
+          "target": "worktree",
+          "validation": "Exact commands CURRENT: lint exit0, mypy55files exit0, focusedpytest111passed251deselected7.04seconds exit0, diffcheck exit0. Ending HEAD/fingerprint unchanged. Reviewer snapshot retry used assigned runtime cache after read-only default-cache permissions; no tests repeated or source modified.",
+          "verdict": "CLEAR"
+        }
+      ],
+      "status": "complete",
+      "validation": [
+        {
+          "command": "uv run --directory agent python -m ruff check src tests",
+          "exit_code": 0,
+          "log": "/tmp/implement-plan-6934ed1358644d8899521bf86a41f9ff-opa7na8s/phase1-0.log",
+          "result": "All checks passed!\n",
+          "working_directory": "/home/nvidia/wjcoupe/retail-inventory-lab-modular-kpis-20260911"
+        },
+        {
+          "command": "uv run --directory agent python -m mypy src",
+          "exit_code": 0,
+          "log": "/tmp/implement-plan-6934ed1358644d8899521bf86a41f9ff-opa7na8s/phase1-1.log",
+          "result": "Success: no issues found in 55 source files\n",
+          "working_directory": "/home/nvidia/wjcoupe/retail-inventory-lab-modular-kpis-20260911"
+        },
+        {
+          "command": "uv run --directory agent python -m pytest -k 'test_metric_catalog or test_config or test_core or test_experiment_service' -q",
+          "exit_code": 0,
+          "log": "/tmp/implement-plan-6934ed1358644d8899521bf86a41f9ff-opa7na8s/phase1-2.log",
+          "result": "........................................................................ [ 64%]\n.......................................                                  [100%]\n111 passed, 251 deselected in 7.04s\n",
+          "working_directory": "/home/nvidia/wjcoupe/retail-inventory-lab-modular-kpis-20260911"
+        },
+        {
+          "command": "git diff --check",
+          "exit_code": 0,
+          "log": "/tmp/implement-plan-6934ed1358644d8899521bf86a41f9ff-opa7na8s/phase1-3.log",
+          "result": "Passed; no output.",
+          "working_directory": "/home/nvidia/wjcoupe/retail-inventory-lab-modular-kpis-20260911"
+        }
+      ],
       "write_surface_exceptions": []
     },
     {

@@ -644,3 +644,44 @@ def test_service_uses_default_reconcile_and_closes(tmp_path: Path) -> None:
         assert (await stop_future).topic == "experiments.stop"
 
     asyncio.run(run_test())
+
+
+@pytest.mark.parametrize("explicit", [True, False])
+def test_experiment_service_uses_configured_catalog(tmp_path: Path, monkeypatch, explicit: bool) -> None:
+    from inventory_lab_assistant import config
+
+    runtime_config = config.get_config().model_copy(deep=True)
+    runtime_config.experiments = config.ExperimentConfig.model_validate({"metric_catalog": {"metrics": [
+        {"key": "reward", "label": "Reward", "format": "number", "direction": "maximize",
+         "display_order": 2, "leaderboard_priority": 1, "maximum": 10},
+        {"key": "latency", "label": "Latency", "format": "number", "direction": "none", "display_order": 0},
+    ]}})
+    monkeypatch.setattr(config, "get_config", lambda: runtime_config)
+    if explicit:
+        service = ExperimentService.from_config(
+            runtime_config.experiments, registry_path=tmp_path / "registry", repo_root=tmp_path,
+            workspace_root=tmp_path / "workspace",
+        )
+    else:
+        from inventory_lab_assistant.experiments import service as service_module
+
+        monkeypatch.setattr(service_module, "EXPERIMENT_STORE", tmp_path / "registry")
+        service = ExperimentService.from_config()
+    definitions = service.list_metric_definitions()
+    assert [m.key for m in definitions] == ["latency", "reward"]
+    definitions[1].maximum = 999
+    definitions.clear()
+    runtime_config.experiments.metric_catalog.metrics[0].maximum = 888
+    runtime_config.experiments.metric_catalog.metrics.clear()
+    assert service.list_metric_definitions()[1].maximum == 10
+
+
+def test_experiment_service_explicit_empty_catalog_does_not_use_defaults(tmp_path: Path) -> None:
+    from inventory_lab_assistant.config import ExperimentConfig
+    from inventory_lab_assistant.experiment_metrics import MetricCatalog
+
+    service = ExperimentService.from_config(
+        ExperimentConfig(metric_catalog=MetricCatalog(metrics=[])),
+        registry_path=tmp_path / "registry", repo_root=tmp_path, workspace_root=tmp_path / "workspace",
+    )
+    assert service.list_metric_definitions() == []

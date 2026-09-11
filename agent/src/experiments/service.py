@@ -19,7 +19,9 @@ from yaml.nodes import MappingNode
 from inventory_lab import __version__ as inventory_lab_version
 from inventory_lab.config import load_scenario
 
-from ..config import EXPERIMENT_STORE, EXPERIMENT_WORKSPACE_ROOT, REPO_ROOT, repository_state_root
+from .. import config as assistant_config
+from ..config import EXPERIMENT_STORE, EXPERIMENT_WORKSPACE_ROOT, REPO_ROOT, ExperimentConfig, repository_state_root
+from ..experiment_metrics import MetricCatalog, MetricDefinition
 from ..subagents.models import SubagentJob
 from ..utilities.eventbus import AssistantService, EventBus
 from ..utilities.registry import Registry
@@ -120,12 +122,14 @@ class ExperimentService(AssistantService):
         self,
         *,
         registry: Registry[Experiment],
+        metric_catalog: MetricCatalog | None = None,
         repo_root: Path = REPO_ROOT,
         workspace_root: Path | None = None,
         subagents: SubagentService | None = None,
         event_bus: EventBus | None = None,
     ) -> None:
         super().__init__(event_bus=event_bus)
+        self._metric_catalog = (MetricCatalog() if metric_catalog is None else metric_catalog).model_copy(deep=True)
         self._registry = registry
         self._repo_root = repo_root.expanduser().resolve()
         configured_workspace_root = (
@@ -141,6 +145,7 @@ class ExperimentService(AssistantService):
     @classmethod
     def from_config(
         cls,
+        config: ExperimentConfig | None = None,
         *,
         registry_path: Path | str | None = None,
         repo_root: Path = REPO_ROOT,
@@ -148,13 +153,15 @@ class ExperimentService(AssistantService):
         subagents: SubagentService | None = None,
         event_bus: EventBus | None = None,
     ) -> ExperimentService:
-        """Build a service from default experiment configuration."""
+        """Build from explicit settings or the active configuration used by workers."""
+        settings = assistant_config.get_config().experiments if config is None else config
         return cls(
             registry=Registry(
                 EXPERIMENT_STORE if registry_path is None else registry_path,
                 record_type=Experiment,
                 key=lambda experiment: experiment.id,
             ),
+            metric_catalog=settings.metric_catalog,
             repo_root=repo_root,
             workspace_root=workspace_root,
             subagents=subagents,
@@ -449,6 +456,13 @@ class ExperimentService(AssistantService):
     def list_all(self) -> list[Experiment]:
         """Return all experiments."""
         return self._registry.list_all()
+
+    def list_metric_definitions(self) -> list[MetricDefinition]:
+        """Return detached metric definitions in configured display order."""
+        return [
+            metric.model_copy(deep=True)
+            for metric in sorted(self._metric_catalog.metrics, key=lambda metric: metric.display_order)
+        ]
 
     def list_statuses(self) -> list[ExperimentStatusDetail]:
         """Return ordered lifecycle status metadata."""

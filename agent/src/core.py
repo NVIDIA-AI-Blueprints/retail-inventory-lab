@@ -45,7 +45,9 @@ class Application:
         runtime_config = config.get_config()
         event_bus = EventBus()
         subagent_service = SubagentService.from_config(runtime_config.subagents, event_bus=event_bus)
-        experiment_service = ExperimentService.from_config(subagents=subagent_service, event_bus=event_bus)
+        experiment_service = ExperimentService.from_config(
+            runtime_config.experiments, subagents=subagent_service, event_bus=event_bus
+        )
         api_service = APIService.from_config(runtime_config.api, experiments=experiment_service, event_bus=event_bus)
         checkpointer = await build_checkpointer()
         application = cls(

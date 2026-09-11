@@ -9,9 +9,9 @@ changes assistant result recording and presentation, not simulator KPI semantics
 
 ## Execution State
 
-**Current Phase:** Phase 1 - Configure the metric catalog
+**Current Phase:** Phase 2 - Replace the result contract across backend consumers
 **Status:** pending
-**Next Phase:** Phase 2 - Replace the result contract across backend consumers
+**Next Phase:** Phase 3 - Render metric-driven Dashboard views
 **Final Review:** pending
 **Integration Target:** min-sim-changes
 **Approval Gate:** Explicit invocation of $implement-plan with this plan path
@@ -244,7 +244,7 @@ git diff --check
 
 **Goal:** Validate and inject one catalog without changing the existing result schema.
 
-**Status:** pending
+**Status:** complete
 
 **Depends on:** Phase 0 - Remove the packaging cache prerequisite
 
