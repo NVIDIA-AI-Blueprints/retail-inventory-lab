@@ -329,3 +329,22 @@ def test_launcher_derives_local_batches_and_device(
     assert resolved.device == expected_device
     assert resolved.rank == int(environment.get("RANK", "0"))
     assert resolved.local_rank == int(environment.get("LOCAL_RANK", "0"))
+
+
+@pytest.mark.parametrize("scale", [1e100, 1e-100, 0.0, -1.0, float("nan"), float("inf"), float("-inf")])
+def test_action_scale_rejects_unsafe_float32_values(scale):
+    with pytest.raises(ValidationError, match="scale"):
+        ActionConfig(scale=scale)
+
+
+@pytest.mark.parametrize("scale", [2.0**-149, 3.4028234663852886e38, 1.0000000001])
+def test_action_scale_preserves_authored_positive_precision(scale):
+    config = ActionConfig(scale=scale)
+    assert config.scale == scale
+    assert ActionConfig.model_validate_json(config.model_dump_json()) == config
+    policy = FreshMLPPolicyConfig(
+        architecture=PolicyArchConfig(family="mlp", hidden_sizes=[8], activation="relu"),
+        observation=ObservationConstructionConfig(time_scale_steps=2),
+        action_decoder=config,
+    )
+    assert FreshMLPPolicyConfig.model_validate_json(policy.model_dump_json()).action_decoder == config

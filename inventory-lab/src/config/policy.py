@@ -18,6 +18,7 @@ from pydantic import (
     model_validator,
 )
 
+from ._numeric import validate_finite_float32
 from .training import PolicyArchConfig
 
 _SAFE_ASSET_NAME = re.compile(r"^[a-zA-Z0-9][a-zA-Z0-9._-]*$")
@@ -141,7 +142,7 @@ class ActionConfig(BaseModel):
     def scale_must_be_positive(cls, value: float) -> float:
         if not math.isfinite(value) or value <= 0:
             raise ValueError(f"scale must be finite and positive, got {value}")
-        return value
+        return validate_finite_float32(value, "scale", must_remain_positive=True)
 
 
 class FreshMLPPolicyConfig(BaseModel):

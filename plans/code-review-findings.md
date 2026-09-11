@@ -3,15 +3,15 @@
 Reviewed September 11, 2026 on `min-sim-changes` at
 `fac2b98999b415f501778851e15a54f3dffa3331`. Scope: simulator and configuration
 contracts, graph/scenario assembly, and targeted environment/evaluation callers.
-The IDs below belong to this review. All three findings remain open. Execute
-the three phases below sequentially using `implement-plan`; preparation of this
-document does not mark any implementation or validation complete.
+The IDs below belong to this review. All three findings have been repaired in
+the completed phases below. Original review evidence is retained; the separate
+Final Review status records repository-wide integration qualification.
 
 
 ## Execution State
 
 **Current Phase:** Phase 2 - Reject unsafe decoded action quantities
-**Status:** pending
+**Status:** complete
 **Next Phase:** none
 **Final Review:** pending
 **Approval Gate:** Explicit invocation of $implement-plan with plans/code-review-findings.md
@@ -534,7 +534,7 @@ git diff --check
 **Goal:** Resolve ILCR-003 by rejecting unsafe scale configuration and
 nonfinite decoded quantities before they reach simulator transitions.
 
-**Status:** pending
+**Status:** complete
 
 **Depends on:** Phase 1 - Derive fixed support from resolved execution means
 
@@ -619,12 +619,12 @@ git diff --check
 
 **Acceptance checks:**
 
-- [ ] `ActionConfig(scale=1e100)` and scales that underflow to zero reject during validation; representable positive scales retain authored precision.
-- [ ] Finite raw inputs that overflow after decoding/scaling reject rather than returning infinities or NaNs, for clamp/relu/softplus and either rounding setting.
-- [ ] Invalid decoded actions leave CPU environment physical state, clocks and KPI accumulators unchanged.
-- [ ] CUDA overflow assertions surface in bounded fresh subprocesses with explicit expected-error checks; subsequent parent-process valid GPU execution passes.
-- [ ] Safe action values, shape, dtype, device and valid serialization round trips remain unchanged.
-- [ ] All exact phase commands pass, required CUDA cases execute without skips and the warmed environment/rollout profiler gates show no added host synchronization or D2H.
+- [x] `ActionConfig(scale=1e100)` and scales that underflow to zero reject during validation; representable positive scales retain authored precision.
+- [x] Finite raw inputs that overflow after decoding/scaling reject rather than returning infinities or NaNs, for clamp/relu/softplus and either rounding setting.
+- [x] Invalid decoded actions leave CPU environment physical state, clocks and KPI accumulators unchanged.
+- [x] CUDA overflow assertions surface in bounded fresh subprocesses with explicit expected-error checks; subsequent parent-process valid GPU execution passes.
+- [x] Safe action values, shape, dtype, device and valid serialization round trips remain unchanged.
+- [x] All exact phase commands pass, required CUDA cases execute without skips and the warmed environment/rollout profiler gates show no added host synchronization or D2H.
 
 **Review focus:**
 

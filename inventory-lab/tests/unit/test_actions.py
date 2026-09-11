@@ -409,6 +409,66 @@ class TestGPUSmoke:
         assert "aten::_local_scalar_dense" not in {event.key for event in profile.key_averages()}
 
 
+@pytest.mark.parametrize("method", ["clamp", "relu", "softplus"])
+@pytest.mark.parametrize("round_to_int", [False, True])
+def test_finite_input_decode_overflow_rejected(graph, method, round_to_int):
+    if _dev(graph).type == "cuda":
+        child = subprocess.run(
+            [sys.executable, str(Path(__file__).resolve()), "--overflow-cuda-action", method, str(int(round_to_int))],
+            cwd=Path(__file__).resolve().parents[2], capture_output=True,
+            text=True, timeout=90, check=False,
+        )
+        output = child.stdout + child.stderr
+        assert child.returncode == 0, output
+        assert "EXPECTED_DECODED_CUDA_REJECTION" in child.stdout, output
+        assert "decoded actions must contain only finite values" in output, output
+        # Only the child context is poisoned; valid execution remains possible here.
+        result = decode_actions(torch.ones(1, graph.num_actions, device=_dev(graph)), graph, _config())
+        torch.cuda.synchronize()
+        assert torch.isfinite(result).all()
+    else:
+        raw = torch.full((1, graph.num_actions), torch.finfo(torch.float32).max)
+        with pytest.raises(RuntimeError, match="decoded actions must contain only finite values"):
+            decode_actions(raw, graph, _config(method=method, scale=2.0, round_to_int=round_to_int))
+
+
+@pytest.mark.parametrize("method", ["clamp", "relu", "softplus"])
+@pytest.mark.parametrize("round_to_int", [False, True])
+def test_safe_decode_arithmetic(graph, method, round_to_int):
+    import math
+
+    raw = torch.zeros(1, graph.num_actions, device=_dev(graph))
+    raw[0, :3] = torch.tensor([-1.0, 0.0, 1.0], device=_dev(graph))
+    # Independent scalar oracle for nonnegativity, scale, and ties-to-even rounding.
+    values = [math.log1p(math.exp(x)) if method == "softplus" else max(x, 0.0) for x in [-1.0, 0.0, 1.0]]
+    values = [x * 2.5 for x in values]
+    if round_to_int:
+        values = [float(round(x)) for x in values]
+    result = decode_actions(raw, graph, _config(method=method, scale=2.5, round_to_int=round_to_int))
+    torch.testing.assert_close(result[0, :3], torch.tensor(values, device=_dev(graph)))
+    assert result.shape == raw.shape
+    assert result.dtype == raw.dtype == torch.float32
+    assert result.device == raw.device
+
+
+def _overflow_cuda_action_child(method: str, round_to_int: bool) -> None:
+    assert torch.cuda.is_available(), "CUDA child must not fall back to CPU"
+    graph = compile_graph(BASELINE_CSV_DIR, device="cuda:0")
+    raw = torch.full((1, graph.num_actions), torch.finfo(torch.float32).max, device="cuda:0")
+    config = _config(method=method, scale=2.0, round_to_int=round_to_int)
+    torch.cuda.synchronize()
+    try:
+        decode_actions(raw, graph, config)
+        torch.cuda.synchronize()
+    except RuntimeError as exc:
+        assert (
+            "device-side assert" in str(exc) or "decoded actions must contain only finite values" in str(exc)
+        ), str(exc)
+        print("EXPECTED_DECODED_CUDA_REJECTION", flush=True)
+    else:
+        raise AssertionError("decoded CUDA overflow was accepted")
+
+
 def _invalid_cuda_action_child(invalid: float) -> None:
     """Execute only one invalid input in a fresh interpreter/CUDA context."""
     assert torch.cuda.is_available(), "CUDA child must not fall back to CPU"
@@ -427,5 +487,8 @@ def _invalid_cuda_action_child(invalid: float) -> None:
 
 
 if __name__ == "__main__":
-    assert len(sys.argv) == 3 and sys.argv[1] == "--invalid-cuda-action"
-    _invalid_cuda_action_child(float(sys.argv[2]))
+    if len(sys.argv) == 4 and sys.argv[1] == "--overflow-cuda-action":
+        _overflow_cuda_action_child(sys.argv[2], bool(int(sys.argv[3])))
+    else:
+        assert len(sys.argv) == 3 and sys.argv[1] == "--invalid-cuda-action"
+        _invalid_cuda_action_child(float(sys.argv[2]))

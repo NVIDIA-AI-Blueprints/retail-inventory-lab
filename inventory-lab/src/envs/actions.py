@@ -58,6 +58,9 @@ def decode_actions(
     ------
     ValueError
         If raw_actions has wrong shape.
+    RuntimeError
+        If raw or decoded actions contain nonfinite values. CUDA assertions
+        are asynchronous and surface at a subsequent synchronization.
     """
     F = graph.num_actions
     if raw_actions.ndim != 2 or raw_actions.shape[1] != F:
@@ -82,6 +85,10 @@ def decode_actions(
     if config.round_to_int:
         actions = actions.round()
 
+    torch._assert_async(
+        torch.isfinite(actions).all(),
+        "decoded actions must contain only finite values",
+    )
     return actions
 
 

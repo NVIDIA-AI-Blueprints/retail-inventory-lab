@@ -192,6 +192,14 @@ requires a positive `time_scale_steps`; only the observation time feature uses
 that scale, so it is independent of the runtime evaluation horizon. Action
 decoding rejects non-finite raw neural outputs on device before applying its
 configured non-negativity transform, scale, and optional integer projection.
+The action scale must remain finite and strictly positive in float32; the
+configuration retains its authored precision. Decoded quantities must also be
+finite after transformation, scaling, and rounding, since finite raw outputs
+and a representable scale can still overflow when multiplied. Invalid decoded
+quantities raise before any CPU environment state, time, or KPI mutation.
+CUDA checks use device-local asynchronous assertions: failure surfaces at a
+subsequent synchronization and the failed CUDA context is not recoverable.
+Valid decoding arithmetic is unchanged; quantities are not silently saturated.
 
 ### Trusted local Python policies
 

@@ -635,3 +635,41 @@ class TestGPUSmoke:
             assert reward.device.type == "cuda"
 
         assert terminated.all()
+
+
+@pytest.mark.parametrize("method", ["clamp", "relu", "softplus"])
+@pytest.mark.parametrize("round_to_int", [False, True])
+def test_public_cpu_decoded_overflow_preserves_state(method, round_to_int):
+    from dataclasses import fields
+
+    from inventory_lab.config import RuntimeConfig
+    from inventory_lab.envs import make_scenario_vec_env
+
+    env = make_scenario_vec_env(
+        scenario="baseline", runtime=RuntimeConfig(device="cpu", num_envs=1),
+        horizon=3, base_seed=7, observation=ObservationConstructionConfig(time_scale_steps=3),
+        action_decoder=ActionConfig.model_validate({"method": method, "scale": 2.0, "round_to_int": round_to_int}),
+    )
+    try:
+        env.reset()
+        env.step(torch.ones(1, env.num_actions))
+        # Snapshot every physical, clock, diagnostic and KPI tensor after a real
+        # transition, so rejection cannot accidentally reset accumulated values.
+        before = {
+            field.name: value.clone() for field in fields(env.state)
+            if isinstance(value := getattr(env.state, field.name), torch.Tensor)
+        }
+        clock = env._steps_since_reset
+        rng = env._generator.get_state().clone()
+        policy_inputs = env.state.policy_inputs
+        with pytest.raises(RuntimeError, match="decoded actions must contain only finite values"):
+            env.step(torch.full((1, env.num_actions), torch.finfo(torch.float32).max))
+        for name, value in before.items():
+            torch.testing.assert_close(getattr(env.state, name), value, rtol=0, atol=0)
+        assert env._steps_since_reset == clock
+        assert env.state.policy_inputs is policy_inputs
+        torch.testing.assert_close(env._generator.get_state(), rng, rtol=0, atol=0)
+        _, reward, _, _, _ = env.step(torch.ones(1, env.num_actions))
+        assert torch.isfinite(reward).all()
+    finally:
+        env.close()

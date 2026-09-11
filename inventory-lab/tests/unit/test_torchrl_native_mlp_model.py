@@ -457,7 +457,7 @@ def test_bundle_missing_execution_field(valid_execution_bundle, section, field, 
         module.validate_policy_bundle(bundle)
 
 
-@pytest.mark.parametrize("scale", [0.0, float("inf"), float("nan")])
+@pytest.mark.parametrize("scale", [0.0, float("inf"), float("nan"), 1e100, 1e-100])
 def test_bundle_invalid_action_scale(valid_execution_bundle, scale):
     module, _, bundle = valid_execution_bundle
     bundle["action_config"]["scale"] = scale
