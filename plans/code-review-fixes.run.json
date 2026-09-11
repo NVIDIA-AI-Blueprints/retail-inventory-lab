@@ -1,0 +1,155 @@
+{
+  "baseline": {
+    "commands": [
+      {
+        "command": "uv sync --frozen --directory inventory-lab --python 3.11 --extra dev --extra torchrl",
+        "exit_code": 0,
+        "log": "/tmp/implement-plan-c2be7da3c86d46bd965ceb7d62ec74cc-a9h8u5pr/baseline-0.log",
+        "result": "u13\n Downloaded nvidia-cusolver\n Downloaded torch\n Downloaded nvidia-cudnn-cu13\n Downloaded nvidia-cublas\nPrepared 148 packages in 5m 55s\nInstalled 148 packages in 173ms\n + absl-py==2.4.0\n + aiohappyeyeballs==2.6.1\n + aiohttp==3.13.5\n + aiosignal==1.4.0\n + alembic==1.18.4\n + annotated-doc==0.0.4\n + annotated-types==0.7.0\n + antlr4-python3-runtime==4.9.3\n + anyio==4.13.0\n + attrs==26.1.0\n + blinker==1.9.0\n + cachetools==7.0.6\n + certifi==2026.4.22\n + cffi==2.0.0\n + charset-normalizer==3.4.7\n + click==8.4.2\n + cloudpickle==3.1.2\n + contourpy==1.3.3\n + coverage==7.13.5\n + cryptography==46.0.7\n + cuda-bindings==13.3.1\n + cuda-pathfinder==1.5.6\n + cuda-toolkit==13.0.3.0\n + cycler==0.12.1\n + databricks-sdk==0.105.0\n + docker==7.1.0\n + execnet==2.1.2\n + farama-notifications==0.0.6\n + fastapi==0.136.1\n + filelock==3.29.0\n + flask==3.1.3\n + flask-cors==6.0.2\n + fonttools==4.62.1\n + frozenlist==1.8.0\n + fsspec==2026.3.0\n + gitdb==4.0.12\n + gitpython==3.1.49\n + google-auth==2.49.2\n + graphene==3.4.3\n + graphql-core==3.2.8\n + graphql-relay==3.2.0\n + greenlet==3.5.0\n + grpcio==1.80.0\n + gunicorn==25.3.0\n + gymnasium==1.3.0\n + h11==0.16.0\n + huey==2.6.0\n + hypothesis==6.152.4\n + idna==3.13\n + importlib-metadata==8.7.1\n + iniconfig==2.3.0\n + inventory-lab==0.2.0 (from file:///home/nvidia/wjcoupe/retail-inventory-lab-code-review-fixes-20260911/inventory-lab)\n + itsdangerous==2.2.0\n + jinja2==3.1.6\n + joblib==1.5.3\n + kiwisolver==1.5.0\n + librt==0.9.0\n + mako==1.3.12\n + markdown==3.10.2\n + markdown-it-py==4.0.0\n + markupsafe==3.0.3\n + matplotlib==3.10.9\n + mdurl==0.1.2\n + mlflow==3.11.1\n + mlflow-skinny==3.11.1\n + mlflow-tracing==3.11.1\n + mpmath==1.3.0\n + multidict==6.7.1\n + mypy==1.20.2\n + mypy-extensions==1.1.0\n + networkx==3.6.1\n + numpy==2.4.4\n + nvidia-cublas==13.1.1.3\n + nvidia-cuda-cupti==13.0.85\n + nvidia-cuda-nvrtc==13.0.88\n + nvidia-cuda-runtime==13.0.96\n + nvidia-cudnn-cu13==9.20.0.48\n + nvidia-cufft==12.0.0.61\n + nvidia-cufile==1.15.1.6\n + nvidia-curand==10.4.0.35\n + nvidia-cusolver==12.0.4.66\n + nvidia-cusparse==12.6.3.3\n + nvidia-cusparselt-cu13==0.8.1\n + nvidia-nccl-cu13==2.29.7\n + nvidia-nvjitlink==13.3.33\n + nvidia-nvshmem-cu13==3.4.5\n + nvidia-nvtx==13.0.85\n + omegaconf==2.3.0\n + opentelemetry-api==1.41.1\n + opentelemetry-proto==1.41.1\n + opentelemetry-sdk==1.41.1\n + opentelemetry-semantic-conventions==0.62b1\n + orjson==3.11.8\n + packaging==26.2\n + pandas==2.3.3\n + pathspec==1.1.1\n + pillow==12.2.0\n + pluggy==1.6.0\n + prettytable==3.17.0\n + propcache==0.4.1\n + protobuf==6.33.6\n + pyarrow==23.0.1\n + pyasn1==0.6.3\n + pyasn1-modules==0.4.2\n + pycparser==3.0\n + pydantic==2.13.3\n + pydantic-core==2.46.3\n + pygments==2.20.0\n + pyparsing==3.3.2\n + pytest==9.0.3\n + pytest-cov==7.1.0\n + pytest-xdist==3.8.0\n + python-dateutil==2.9.0.post0\n + python-dotenv==1.2.2\n + pytz==2026.1.post1\n + pyvers==0.2.2\n + pyyaml==6.0.3\n + requests==2.33.1\n + rich==14.3.4\n + ruff==0.15.12\n + scikit-learn==1.8.0\n + scipy==1.17.1\n + setuptools==83.0.0\n + six==1.17.0\n + skops==0.14.0\n + smmap==5.0.3\n + sortedcontainers==2.4.0\n + sqlalchemy==2.0.49\n + sqlparse==0.5.5\n + starlette==0.52.1\n + sympy==1.14.0\n + tensorboard==2.20.0\n + tensorboard-data-server==0.7.2\n + tensordict==0.12.2\n + threadpoolctl==3.6.0\n + torch==2.13.0\n + torchrl==0.12.0\n + triton==3.7.1\n + types-pyyaml==6.0.12.20260408\n + typing-extensions==4.15.0\n + typing-inspection==0.4.2\n + tzdata==2026.2\n + urllib3==2.6.3\n + uvicorn==0.46.0\n + wcwidth==0.6.0\n + werkzeug==3.1.8\n + yarl==1.23.0\n + zipp==3.23.1\n",
+        "tested_snapshot": "beb0ca8677c2ea57327d1754f5ad870a86d846a9",
+        "working_directory": "/home/nvidia/wjcoupe/retail-inventory-lab-code-review-fixes-20260911"
+      },
+      {
+        "command": "CUDA_VISIBLE_DEVICES=\"\" uv run --frozen --directory inventory-lab --extra dev --extra torchrl python -c 'from pathlib import Path; import sys, torch, torchrl, inventory_lab; assert Path(inventory_lab.__file__).resolve() == Path(\"src/__init__.py\").resolve(); print(sys.version, torch.__version__, torchrl.__version__, inventory_lab.__file__)'",
+        "exit_code": 0,
+        "log": "/tmp/implement-plan-c2be7da3c86d46bd965ceb7d62ec74cc-a9h8u5pr/baseline-1.log",
+        "result": "Uninstalled 1 package in 0.40ms\nInstalled 1 package in 5ms\n3.11.16 (main, Aug 25 2026, 14:00:19) [Clang 22.1.3 ] 2.13.0+cu130 0.12.0 /home/nvidia/wjcoupe/retail-inventory-lab-code-review-fixes-20260911/inventory-lab/src/__init__.py\n",
+        "tested_snapshot": "beb0ca8677c2ea57327d1754f5ad870a86d846a9",
+        "working_directory": "/home/nvidia/wjcoupe/retail-inventory-lab-code-review-fixes-20260911"
+      },
+      {
+        "command": "CUDA_VISIBLE_DEVICES=\"\" uv run --frozen --directory inventory-lab --extra dev --extra torchrl python -m ruff check src tests examples scripts",
+        "exit_code": 0,
+        "log": "/tmp/implement-plan-c2be7da3c86d46bd965ceb7d62ec74cc-a9h8u5pr/baseline-2.log",
+        "result": "Uninstalled 1 package in 0.47ms\nInstalled 1 package in 5ms\nAll checks passed!\n",
+        "tested_snapshot": "beb0ca8677c2ea57327d1754f5ad870a86d846a9",
+        "working_directory": "/home/nvidia/wjcoupe/retail-inventory-lab-code-review-fixes-20260911"
+      },
+      {
+        "command": "CUDA_VISIBLE_DEVICES=\"\" uv run --frozen --directory inventory-lab --extra dev --extra torchrl python scripts/run_mypy.py",
+        "exit_code": 0,
+        "log": "/tmp/implement-plan-c2be7da3c86d46bd965ceb7d62ec74cc-a9h8u5pr/baseline-3.log",
+        "result": "Uninstalled 1 package in 0.41ms\nInstalled 1 package in 5ms\nSuccess: no issues found in 59 source files\nSuccess: no issues found in 1 source file\n",
+        "tested_snapshot": "beb0ca8677c2ea57327d1754f5ad870a86d846a9",
+        "working_directory": "/home/nvidia/wjcoupe/retail-inventory-lab-code-review-fixes-20260911"
+      },
+      {
+        "command": "CUDA_VISIBLE_DEVICES=\"\" uv run --frozen --directory inventory-lab --extra dev --extra torchrl python -m pytest -p no:cacheprovider tests/unit/test_torchrl_env.py tests/unit/test_torchrl_native_mlp_model.py tests/unit/test_torchrl_native_mlp_ppo.py tests/regression/test_evaluation.py -m \"not gpu and not slow and not multi_gpu and not live\" -q",
+        "exit_code": 0,
+        "log": "/tmp/implement-plan-c2be7da3c86d46bd965ceb7d62ec74cc-a9h8u5pr/baseline-4.log",
+        "result": "Uninstalled 1 package in 0.41ms\nInstalled 1 package in 7ms\n============================= test session starts ==============================\nplatform linux -- Python 3.11.16, pytest-9.0.3, pluggy-1.6.0\nrootdir: /home/nvidia/wjcoupe/retail-inventory-lab-code-review-fixes-20260911/inventory-lab\nconfigfile: pyproject.toml\nplugins: hypothesis-6.152.4, anyio-4.13.0, cov-7.1.0, xdist-3.8.0\ncollected 199 items / 16 deselected / 183 selected\n\ntests/unit/test_torchrl_env.py ............                              [  6%]\ntests/unit/test_torchrl_native_mlp_model.py ............................ [ 21%]\n........................................................................ [ 61%]\n........................                                                 [ 74%]\ntests/unit/test_torchrl_native_mlp_ppo.py .....                          [ 77%]\ntests/regression/test_evaluation.py .................................... [ 96%]\n......                                                                   [100%]\n\n=============================== warnings summary ===============================\ntests/unit/test_torchrl_native_mlp_model.py::test_policy_yaml_requires_strict_positive_time_scale[True]\n  <frozen abc>:106: DeprecationWarning: Creating VanillaWeightUpdater which inherits from WeightUpdaterBase is deprecated. Please use WeightSyncScheme from torchrl.weight_update.weight_sync_schemes instead. This will be removed in a future version.\n\ntests/unit/test_torchrl_native_mlp_model.py::test_policy_yaml_requires_strict_positive_time_scale[True]\n  <frozen abc>:106: DeprecationWarning: Creating MultiProcessedWeightUpdater which inherits from WeightUpdaterBase is deprecated. Please use WeightSyncScheme from torchrl.weight_update.weight_sync_schemes instead. This will be removed in a future version.\n\ntests/unit/test_torchrl_native_mlp_model.py::test_policy_yaml_requires_strict_positive_time_scale[True]\n  <frozen abc>:106: DeprecationWarning: Creating RemoteModuleWeightUpdater which inherits from WeightUpdaterBase is deprecated. Please use WeightSyncScheme from torchrl.weight_update.weight_sync_schemes instead. This will be removed in a future version.\n\ntests/unit/test_torchrl_native_mlp_model.py::test_policy_yaml_requires_strict_positive_time_scale[True]\n  <frozen abc>:106: DeprecationWarning: Creating RayWeightUpdater which inherits from WeightUpdaterBase is deprecated. Please use WeightSyncScheme from torchrl.weight_update.weight_sync_schemes instead. This will be removed in a future version.\n\n-- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html\n================ 183 passed, 16 deselected, 4 warnings in 8.16s ================\n",
+        "tested_snapshot": "beb0ca8677c2ea57327d1754f5ad870a86d846a9",
+        "working_directory": "/home/nvidia/wjcoupe/retail-inventory-lab-code-review-fixes-20260911"
+      },
+      {
+        "command": "flock /tmp/inventory-lab-gpu-GPU-ebb3bc08-a901-fe9e-affc-26f932657f5d.lock env CUDA_VISIBLE_DEVICES=GPU-ebb3bc08-a901-fe9e-affc-26f932657f5d uv run --frozen --directory inventory-lab --extra dev --extra torchrl python -c 'import torch; assert torch.cuda.is_available(); x = torch.ones(1, device=\"cuda:0\"); torch.cuda.synchronize(); print(torch.cuda.get_device_name(0), torch.__version__, torch.version.cuda)'",
+        "exit_code": 0,
+        "log": "/tmp/implement-plan-c2be7da3c86d46bd965ceb7d62ec74cc-a9h8u5pr/baseline-5.log",
+        "result": "Uninstalled 1 package in 0.43ms\nInstalled 1 package in 7ms\nNVIDIA GB300 2.13.0+cu130 13.0\n",
+        "tested_snapshot": "beb0ca8677c2ea57327d1754f5ad870a86d846a9",
+        "working_directory": "/home/nvidia/wjcoupe/retail-inventory-lab-code-review-fixes-20260911"
+      },
+      {
+        "command": "flock /tmp/inventory-lab-gpu-GPU-ebb3bc08-a901-fe9e-affc-26f932657f5d.lock env CUDA_VISIBLE_DEVICES=GPU-ebb3bc08-a901-fe9e-affc-26f932657f5d uv run --frozen --directory inventory-lab --extra dev --extra torchrl python -m pytest -p no:cacheprovider tests/performance/test_rollout.py tests/performance/test_ts1_structure.py::test_warmed_configured_resolver_dynamic_ss_has_no_cuda_sync_or_d2h -m \"gpu and not slow\" -q",
+        "exit_code": 0,
+        "log": "/tmp/implement-plan-c2be7da3c86d46bd965ceb7d62ec74cc-a9h8u5pr/baseline-6.log",
+        "result": "Uninstalled 1 package in 0.44ms\nInstalled 1 package in 7ms\n============================= test session starts ==============================\nplatform linux -- Python 3.11.16, pytest-9.0.3, pluggy-1.6.0\nrootdir: /home/nvidia/wjcoupe/retail-inventory-lab-code-review-fixes-20260911/inventory-lab\nconfigfile: pyproject.toml\nplugins: hypothesis-6.152.4, anyio-4.13.0, cov-7.1.0, xdist-3.8.0\ncollected 7 items / 1 deselected / 6 selected\n\ntests/performance/test_rollout.py .....                                  [ 83%]\ntests/performance/test_ts1_structure.py .                                [100%]\n\n======================= 6 passed, 1 deselected in 9.05s ========================\n",
+        "tested_snapshot": "beb0ca8677c2ea57327d1754f5ad870a86d846a9",
+        "working_directory": "/home/nvidia/wjcoupe/retail-inventory-lab-code-review-fixes-20260911"
+      },
+      {
+        "command": "git diff --check",
+        "exit_code": 0,
+        "log": "/tmp/implement-plan-c2be7da3c86d46bd965ceb7d62ec74cc-a9h8u5pr/baseline-7.log",
+        "result": "Passed without output",
+        "tested_snapshot": "beb0ca8677c2ea57327d1754f5ad870a86d846a9",
+        "working_directory": "/home/nvidia/wjcoupe/retail-inventory-lab-code-review-fixes-20260911"
+      }
+    ],
+    "status": "passed",
+    "validated_commit": "beb0ca8677c2ea57327d1754f5ad870a86d846a9"
+  },
+  "branch": "codex/implement-code-review-fixes-20260911",
+  "deferred_gpu": {
+    "commands": [],
+    "eligible_source_commit": null,
+    "hardware": null,
+    "result_commit": null,
+    "runtime": null,
+    "section_present": false,
+    "status": "not_applicable",
+    "validated_at_utc": null,
+    "validation_base": null
+  },
+  "environment": {
+    "cuda": "13.0",
+    "gpu": "NVIDIA GB300",
+    "gpu_uuid": "GPU-ebb3bc08-a901-fe9e-affc-26f932657f5d",
+    "imports": "assigned worktree verified",
+    "python": "3.11.16",
+    "torch": "2.13.0+cu130",
+    "torchrl": "0.12.0"
+  },
+  "final_review": {
+    "repair_commits": [],
+    "review_cycles": [],
+    "status": "pending",
+    "validated_commit": null,
+    "validation": [],
+    "verdict": null
+  },
+  "phases": [
+    {
+      "checkpoint_commit": null,
+      "heading": "Phase 0 - Preserve stochastic streams across TorchRL episodes",
+      "implementation": null,
+      "phase_base": null,
+      "review_cycles": [],
+      "status": "pending",
+      "validation": [],
+      "write_surface_exceptions": []
+    },
+    {
+      "checkpoint_commit": null,
+      "heading": "Phase 1 - Compute stable normalization moments",
+      "implementation": null,
+      "phase_base": null,
+      "review_cycles": [],
+      "status": "pending",
+      "validation": [],
+      "write_surface_exceptions": []
+    },
+    {
+      "checkpoint_commit": null,
+      "heading": "Phase 2 - Remove normalization synchronization from hot paths",
+      "implementation": null,
+      "phase_base": null,
+      "review_cycles": [],
+      "status": "pending",
+      "validation": [],
+      "write_surface_exceptions": []
+    },
+    {
+      "checkpoint_commit": null,
+      "heading": "Phase 3 - Persist evaluated MLP policy provenance",
+      "implementation": null,
+      "phase_base": null,
+      "review_cycles": [],
+      "status": "pending",
+      "validation": [],
+      "write_surface_exceptions": []
+    }
+  ],
+  "plan": "plans/code-review-fixes.md",
+  "repository_root": "/home/nvidia/wjcoupe/retail-inventory-lab-code-review-fixes-20260911",
+  "run_base": "beb0ca8677c2ea57327d1754f5ad870a86d846a9",
+  "run_context": {
+    "blockers_path": "plans/code-review-fixes.blockers.md",
+    "integration_target": "min-sim-changes",
+    "run_id": "c2be7da3c86d46bd965ceb7d62ec74cc",
+    "runtime_dir": "/tmp/implement-plan-c2be7da3c86d46bd965ceb7d62ec74cc-a9h8u5pr",
+    "source_base": "f825605073ecf17723506454594c19499092e84e"
+  },
+  "schema_version": 2,
+  "worktree": "/home/nvidia/wjcoupe/retail-inventory-lab-code-review-fixes-20260911"
+}
