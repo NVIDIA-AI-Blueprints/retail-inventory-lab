@@ -69,10 +69,10 @@ class SubagentJobRunner:
         max_concurrent: int,
         workspace_root: Path,
     ) -> None:
-        self._get_job = get_job
-        self._update_lifecycle = update_lifecycle
-        self._capacity = asyncio.Semaphore(max_concurrent)
-        self._workspace_root = workspace_root
+        self._get_job: GetSubagentJob = get_job
+        self._update_lifecycle: UpdateSubagentLifecycle = update_lifecycle
+        self._capacity: asyncio.Semaphore = asyncio.Semaphore(max_concurrent)
+        self._workspace_root: Path = workspace_root
 
     async def run_job(self, run_id: str, backend: SubagentBackend, thread_id: str, prompt: str) -> None:
         """Run a subagent prompt and keep the persisted job status updated."""

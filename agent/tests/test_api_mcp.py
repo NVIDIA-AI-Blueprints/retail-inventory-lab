@@ -10,7 +10,7 @@ from fastmcp import Client
 
 from inventory_agent.cli import project_setup
 from inventory_agent.services.api.mcp import build_mcp_server
-from inventory_agent.services.experiments.models import ExperimentKPIs, ExperimentStatus
+from inventory_agent.services.experiments.models import ExperimentKPIs
 from inventory_agent.services.experiments.operations import ExperimentOperations
 from inventory_agent.services.subagents import SubagentNotConnectedError
 
@@ -24,6 +24,8 @@ _EXPECTED_TOOLS = {
     "restart_experiment",
     "delete_experiment",
     "cancel_experiment",
+    "finish_experiment",
+    "block_experiment",
     "dispatch_experiment_research",
     "dispatch_experiment_development",
     "continue_experiment_job",
@@ -84,6 +86,15 @@ def test_mcp_lists_stable_tool_surface_tags_and_annotations() -> None:
             "experiment_id",
             "prompt",
             "thread_id",
+        }
+        finish = next(item for item in tools if item.name == "finish_experiment")
+        assert set(finish.inputSchema["properties"]) == {
+            "experiment_id",
+            "mean_total_cost",
+            "mean_fill_rate_percentage",
+            "mean_service_level_percentage",
+            "total_cost_std",
+            "cvar_95_total_cost",
         }
 
     asyncio.run(inspect_tools())
@@ -173,9 +184,8 @@ def test_experiment_operations_clear_recovered_and_terminal_judge_blocks() -> No
         await operations.cancel_experiment("experiment-1")
         await operations.restart_experiment("experiment-1")
         await operations.delete_experiment("experiment-1")
-        await operations.finalize_experiment(
+        await operations.finish_experiment(
             "experiment-1",
-            ExperimentStatus.SUCCESS,
             ExperimentKPIs(),
         )
 
@@ -210,6 +220,48 @@ def test_mcp_exposes_judge_recovery_through_arena() -> None:
         judge_inbox.resume.assert_called_once_with("event-1")
 
     asyncio.run(call_tools())
+
+
+def test_mcp_exposes_finish_and_block_experiment_tools() -> None:
+    """Managers can finish successful experiments or create a judge block."""
+    experiments, subagents, judge_inbox = _services()
+    experiment = MagicMock()
+    experiment.model_dump.return_value = {"id": "experiment-1", "status": "SUCCESS"}
+    experiments.finalize.return_value = experiment
+    item = MagicMock()
+    item.event_id = "event-1"
+    judge_inbox.block_experiment.return_value = item
+
+    async def call_tools() -> None:
+        async with Client(build_mcp_server(experiments, subagents, judge_inbox)) as client:
+            finished = await client.call_tool(
+                "finish_experiment",
+                {
+                    "experiment_id": "experiment-1",
+                    "mean_total_cost": 100.0,
+                    "mean_fill_rate_percentage": 98.0,
+                    "mean_service_level_percentage": 97.0,
+                    "total_cost_std": 4.0,
+                    "cvar_95_total_cost": 110.0,
+                },
+            )
+            blocked = await client.call_tool(
+                "block_experiment",
+                {"experiment_id": "experiment-1", "message": "Restore the model endpoint."},
+            )
+
+        assert json.loads(finished.data)["finished"] is True
+        assert json.loads(blocked.data) == {
+            "blocked": True,
+            "experiment_id": "experiment-1",
+            "event_id": "event-1",
+            "message": "Restore the model endpoint.",
+        }
+
+    asyncio.run(call_tools())
+
+    experiments.finalize.assert_called_once()
+    judge_inbox.block_experiment.assert_called_once_with("experiment-1", "Restore the model endpoint.")
 
 
 def test_mcp_exposes_subagent_permission_decisions_through_arena() -> None:

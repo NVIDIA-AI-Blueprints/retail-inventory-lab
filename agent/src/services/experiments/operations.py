@@ -50,9 +50,9 @@ class ExperimentOperations:
         subagents: SubagentService,
         judge_inbox: JudgeInboxService | None = None,
     ) -> None:
-        self._experiments = experiments
-        self._subagents = subagents
-        self._judge_inbox = judge_inbox
+        self._experiments: ExperimentService = experiments
+        self._subagents: SubagentService = subagents
+        self._judge_inbox: JudgeInboxService | None = judge_inbox
 
     async def list_experiments(self) -> str:
         """List all tracked experiments."""
@@ -217,17 +217,16 @@ class ExperimentOperations:
             self._judge_inbox.clear_blocked_for_experiment(experiment_id)
         return tool_response_json(experiment.model_dump(mode="json"))
 
-    async def finalize_experiment(
+    async def finish_experiment(
         self,
         experiment_id: str,
-        status: ExperimentStatus,
         kpis: ExperimentKPIs,
     ) -> str:
-        """Use the persisted report and finish an experiment."""
+        """Use the persisted report and mark an experiment successful."""
         try:
             experiment = self._experiments.finalize(
                 experiment_id,
-                status=status,
+                status=ExperimentStatus.SUCCESS,
                 kpis=kpis,
             )
         except ValueError as exc:
@@ -236,12 +235,43 @@ class ExperimentOperations:
             return _not_found_response(exc.experiment_id)
         if self._judge_inbox is not None:
             self._judge_inbox.clear_blocked_for_experiment(experiment_id)
-        return tool_response_json(experiment.model_dump(mode="json"))
+        return tool_response_json({"finished": True, "experiment": experiment.model_dump(mode="json")})
+
+    async def block_experiment(self, experiment_id: str, message: str) -> str:
+        """Block the pending judge item for an experiment."""
+        if self._judge_inbox is None:
+            return tool_response_json(
+                {
+                    "blocked": False,
+                    "error": "Judge inbox service is unavailable.",
+                    "experiment_id": experiment_id,
+                }
+            )
+        try:
+            item = self._judge_inbox.block_experiment(experiment_id, message)
+        except (KeyError, ValueError) as exc:
+            return tool_response_json(
+                {
+                    "blocked": False,
+                    "error": str(exc),
+                    "experiment_id": experiment_id,
+                }
+            )
+        return tool_response_json(
+            {
+                "blocked": True,
+                "experiment_id": experiment_id,
+                "event_id": item.event_id,
+                "message": message,
+            }
+        )
 
     async def dispatch_experiment_research(
         self,
         experiment_id: str,
         prompt: str,
+        *,
+        action_id: str | None = None,
     ) -> str:
         """Request research or return configured disabled-stage guidance."""
         disabled_message = self._experiments.disabled_subagent_message("researcher")
@@ -251,6 +281,7 @@ class ExperimentOperations:
             job = await self._experiments.dispatch_researcher(
                 experiment_id,
                 prompt,
+                action_id=action_id,
             )
         except InvalidExperimentTransitionError as exc:
             return _dispatch_transition_error_response(exc, stage="research")
@@ -273,6 +304,8 @@ class ExperimentOperations:
         experiment_id: str,
         prompt: str,
         thread_id: str | None = None,
+        *,
+        action_id: str | None = None,
     ) -> str:
         """Dispatch a developer job and link it to an experiment."""
         try:
@@ -280,6 +313,7 @@ class ExperimentOperations:
                 experiment_id,
                 prompt,
                 thread_id=thread_id,
+                action_id=action_id,
             )
         except SubagentThreadBusyError as exc:
             return _thread_busy_response(exc)

@@ -10,6 +10,7 @@ from pydantic import Field
 
 from ...helpers import tool_response_json
 from ..experiments import ExperimentService
+from ..experiments.models import ExperimentKPIs
 from ..experiments.operations import ExperimentOperations
 from ..inbox import JudgeInboxService
 from ..subagents import SubagentService
@@ -26,6 +27,7 @@ ParentExperimentId = Annotated[
     Field(description="Parent experiment id; required after the first experiment."),
 ]
 Prompt = Annotated[str, Field(description="Task instructions for the subagent.")]
+BlockMessage = Annotated[str, Field(description="Actionable reason the experiment requires human intervention.")]
 ThreadId = Annotated[
     str | None,
     Field(description="Existing resumable developer thread ID."),
@@ -107,6 +109,32 @@ def build_mcp_server(
     async def cancel_experiment(experiment_id: ExperimentId) -> str:
         """Stop active experiment work and finish the experiment as failed."""
         return await experiment_operations.cancel_experiment(experiment_id)
+
+    @server.tool(tags={"mutation"}, annotations=_MUTATION_ANNOTATIONS)
+    async def finish_experiment(
+        experiment_id: ExperimentId,
+        mean_total_cost: float,
+        mean_fill_rate_percentage: float,
+        mean_service_level_percentage: float,
+        total_cost_std: float,
+        cvar_95_total_cost: float,
+    ) -> str:
+        """Use the persisted report and mark an experiment successful."""
+        return await experiment_operations.finish_experiment(
+            experiment_id,
+            ExperimentKPIs(
+                mean_total_cost=mean_total_cost,
+                mean_fill_rate_percentage=mean_fill_rate_percentage,
+                mean_service_level_percentage=mean_service_level_percentage,
+                total_cost_std=total_cost_std,
+                cvar_95_total_cost=cvar_95_total_cost,
+            ),
+        )
+
+    @server.tool(tags={"mutation"}, annotations=_MUTATION_ANNOTATIONS)
+    async def block_experiment(experiment_id: ExperimentId, message: BlockMessage) -> str:
+        """Block an experiment's pending judge item with an actionable message."""
+        return await experiment_operations.block_experiment(experiment_id, message)
 
     @server.tool(tags={"mutation"}, annotations=_MUTATION_ANNOTATIONS)
     async def dispatch_experiment_research(

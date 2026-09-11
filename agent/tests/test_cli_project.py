@@ -236,7 +236,7 @@ def test_project_update_reinstalls_guidance_and_verifies_detected_harnesses(
         "theme": "dark",
         "mcpServers": {"arena": {"httpUrl": "http://127.0.0.1:8080/mcp"}},
     }
-    assert set(project_setup._HARNESS_MCP_CONFIG_PATHS) == set(project_cli._AGENT_TYPES)
+    assert set(project_setup._HARNESS_MCP_CONFIG_PATHS) == set(project_cli.AGENT_TYPES)
     commands = [json.loads(line) for line in fake_uv.read_text(encoding="utf-8").splitlines()]
     assert [command[0] for command in commands] == ["init", "add"]
 

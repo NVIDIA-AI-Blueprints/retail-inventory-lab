@@ -25,19 +25,19 @@ def test_judge_prompt_includes_worker_capabilities_and_paths(tmp_path: Path) -> 
     assert str(tmp_path) in prompt
     assert str(requested_cwd) in prompt
     normalized_prompt = " ".join(prompt.split())
-    assert "use the `read_file` tool to read the experiment plan" in normalized_prompt
-    assert "resulting experiment report at `report_md_path`" in normalized_prompt
+    assert "use `read_file` to read the experiment plan" in normalized_prompt
+    assert "resulting experiment report" in normalized_prompt
     assert "Do not assess the quality of the code" in normalized_prompt
     assert "Do not reject completed work because you would have done it differently" in normalized_prompt
-    assert "obtain every reported KPI value from the Inventory Lab experiment report" in normalized_prompt
-    assert "do not infer KPI values from the chat log" in normalized_prompt
+    assert "Obtain every KPI passed to `finish_experiment` from the report" in normalized_prompt
+    assert "convert values abbreviated in millions to their full numeric values" in normalized_prompt
     assert "do not edit project files" in normalized_prompt
-    assert "Repeated failures should result in blocking the experiment" in normalized_prompt
-    assert "Every action object uses an `action` discriminator, never `type`" in prompt
-    assert '{"rationale": "...", "action": {...}}' in prompt
-    assert "Never return an action object directly" in normalized_prompt
-    assert '"action": "finalize"' in prompt
+    assert "Cancel after repeated redispatches fail to make meaningful progress" in normalized_prompt
+    assert "successfully calling exactly one lifecycle tool" in normalized_prompt
+    assert "Do not return a JSON decision" in normalized_prompt
+    assert "finish_experiment" in prompt
+    assert "cancel_experiment" in prompt
+    assert "block_experiment" in prompt
     assert '"report_markdown"' not in prompt
-    assert '"cvar_95_total_cost"' in prompt
-    assert "the pipeline uses that persisted file" in normalized_prompt
+    assert "cvar_95_total_cost" in prompt
     assert "## Experiment Management" not in prompt

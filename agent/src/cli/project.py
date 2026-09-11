@@ -16,12 +16,12 @@ from rich.table import Table
 
 from .. import config
 from .project_setup import (
-    _AGENT_LAUNCH_COMMANDS,
-    _AGENT_TYPES,
-    _configured_harnesses,
-    _create_project_files,
-    _reinstall_project_guidance,
-    _write_mcp_config,
+    AGENT_LAUNCH_COMMANDS,
+    AGENT_TYPES,
+    configured_harnesses,
+    create_project_files,
+    reinstall_project_guidance,
+    write_mcp_config,
 )
 
 if TYPE_CHECKING:
@@ -89,7 +89,7 @@ def project_init(arguments: tuple[str, ...]) -> None:
 
     # Ignore uv's environment before installation and materialize the skeleton.
     try:
-        _create_project_files(project_root, agent_types)
+        create_project_files(project_root, agent_types)
     except OSError as exc:
         raise click.ClickException(f"unable to create project files in {project_root}: {exc}") from exc
 
@@ -130,10 +130,10 @@ def project_init(arguments: tuple[str, ...]) -> None:
         )
     # Direct the user into the configured project and selected manager clients.
     if len(agent_types) == 1:
-        launch_commands = f"  {_AGENT_LAUNCH_COMMANDS[agent_types[0]]}  # Launch the selected manager"
+        launch_commands = f"  {AGENT_LAUNCH_COMMANDS[agent_types[0]]}  # Launch the selected manager"
     else:
         launch_commands = "\n".join(
-            f"  {_AGENT_LAUNCH_COMMANDS[agent_type]}  # Launch {agent_type}" for agent_type in agent_types
+            f"  {AGENT_LAUNCH_COMMANDS[agent_type]}  # Launch {agent_type}" for agent_type in agent_types
         )
     click.echo(
         f"Configured Inventory Agent project in {project_root}\n\n"
@@ -153,10 +153,10 @@ def project_update() -> None:
 
     # Replace only Inventory Agent-owned guidance while retaining custom sibling skills.
     try:
-        _reinstall_project_guidance(project_root)
-        harnesses = _configured_harnesses(project_root)
+        reinstall_project_guidance(project_root)
+        harnesses = configured_harnesses(project_root)
         for agent_type in harnesses:
-            _write_mcp_config(project_root, agent_type)
+            write_mcp_config(project_root, agent_type)
     except OSError as exc:
         raise click.ClickException(f"unable to update project files in {project_root}: {exc}") from exc
 
@@ -298,13 +298,13 @@ def _parse_project_init_arguments(arguments: tuple[str, ...]) -> tuple[tuple[str
     """Separate leading harness names from the optional destination path."""
     agent_types: list[str] = []
     remaining = list(arguments)
-    while remaining and remaining[0].lower() in _AGENT_TYPES:
+    while remaining and remaining[0].lower() in AGENT_TYPES:
         agent_type = remaining.pop(0).lower()
         if agent_type not in agent_types:
             agent_types.append(agent_type)
 
     if not agent_types:
-        supported = ", ".join(_AGENT_TYPES)
+        supported = ", ".join(AGENT_TYPES)
         raise click.UsageError(f"AGENT_TYPE must be one of: {supported}")
     if len(remaining) > 1:
         raise click.UsageError("PATH must follow all AGENT_TYPE values")

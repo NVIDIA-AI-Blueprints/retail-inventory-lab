@@ -215,7 +215,7 @@ def _backend_summaries(runtime_config: config.InventoryAgentConfig | None) -> di
     for name, backend in runtime_config.subagents.backend_configs().items():
         if isinstance(backend, config.AIQSubagentConfig):
             summaries[name] = f"{backend.type}: {_safe_url(backend.url)}"
-        elif isinstance(backend, config.ACPBaseSubagentConfig):
+        else:
             summaries[name] = f"{backend.type}: {backend.command}"
     summaries.update(
         {name: f"disabled: {message}" for name, message in runtime_config.subagents.disabled_subagents().items()}

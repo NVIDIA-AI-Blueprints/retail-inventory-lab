@@ -4,11 +4,14 @@ from __future__ import annotations
 
 import asyncio
 import logging
+from datetime import UTC, datetime
 from pathlib import Path
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, ClassVar
+
+from typing_extensions import override
 
 from ...config import EXPERIMENT_STORE, REPO_ROOT
-from ...helpers import file_read_no_fail, utc_now
+from ...helpers import file_read_no_fail
 from ..eventbus import ApplicationService, EventBus
 from ..registry import Registry
 from ..subagents.models import EXPERIMENT_JOB_ROLE_METADATA_KEY, SubagentJob
@@ -57,9 +60,9 @@ class InvalidExperimentTransitionError(ExperimentActionRejectedError):
     """Raised when an experiment lifecycle transition is not allowed."""
 
     def __init__(self, experiment_id: str, current: ExperimentStatus, requested: ExperimentStatus) -> None:
-        self.experiment_id = experiment_id
-        self.current = current
-        self.requested = requested
+        self.experiment_id: str = experiment_id
+        self.current: ExperimentStatus = current
+        self.requested: ExperimentStatus = requested
         super().__init__(f"Experiment {experiment_id} cannot transition from {current} to {requested}.")
 
 
@@ -67,7 +70,7 @@ class ExperimentNotFoundError(KeyError):
     """Raised when an experiment ID is not present in the registry."""
 
     def __init__(self, experiment_id: str) -> None:
-        self.experiment_id = experiment_id
+        self.experiment_id: str = experiment_id
         super().__init__(experiment_id)
 
 
@@ -75,14 +78,14 @@ class ExperimentParentRequiredError(ValueError):
     """Raised when a noninitial experiment omits its parent."""
 
     def __init__(self, available_parent_ids: list[str]) -> None:
-        self.available_parent_ids = tuple(available_parent_ids)
+        self.available_parent_ids: tuple[str, ...] = tuple(available_parent_ids)
         super().__init__("A parent experiment is required after the first experiment.")
 
 
 class ExperimentService(ApplicationService):
     """Manage experiment records and their persisted state."""
 
-    service_name = "experiments"
+    service_name: ClassVar[str] = "experiments"
 
     def __init__(
         self,
@@ -93,12 +96,13 @@ class ExperimentService(ApplicationService):
         event_bus: EventBus | None = None,
     ) -> None:
         super().__init__(event_bus=event_bus)
-        self._registry = registry
-        self._repo_root = repo_root.expanduser().resolve()
-        self._subagents = subagents
+        self._registry: Registry[Experiment] = registry
+        self._repo_root: Path = repo_root.expanduser().resolve()
+        self._subagents: SubagentService | None = subagents
         self._dispatch_locks: dict[str, asyncio.Lock] = {}
 
     @classmethod
+    @override
     def from_config(
         cls,
         *,
@@ -154,7 +158,7 @@ class ExperimentService(ApplicationService):
         plan_md_path.touch()
         report_md_path.touch()
 
-        now = utc_now()
+        now = datetime.now(UTC)
         experiment = Experiment(
             name=name,
             created_at=now,
@@ -240,7 +244,7 @@ class ExperimentService(ApplicationService):
                 **current.model_dump(),
                 "name": next_name,
                 "parent_id": next_parent_id,
-                "updated_at": utc_now(),
+                "updated_at": datetime.now(UTC),
             }
         )
         self._registry.save(updated)
@@ -260,7 +264,7 @@ class ExperimentService(ApplicationService):
             return current
 
         current.plan_md_path.write_text(f"{plan}\n", encoding="utf-8")
-        current.updated_at = utc_now()
+        current.updated_at = datetime.now(UTC)
         self._registry.save(current)
         self._publish(ExperimentUpdated(current.to_dict()))
         return current
@@ -284,12 +288,14 @@ class ExperimentService(ApplicationService):
         if current.status is status:
             return current
         if status in TERMINAL_EXPERIMENT_STATUSES:
-            raise ExperimentActionRejectedError("Use finalize_experiment to apply a terminal experiment status.")
+            raise ExperimentActionRejectedError(
+                "Use finish_experiment for SUCCESS or cancel_experiment for FAIL."
+            )
         if status not in ALLOWED_TRANSITIONS[current.status]:
             raise InvalidExperimentTransitionError(experiment_id, current.status, status)
         previous_status = current.status
         current.status = status
-        current.updated_at = utc_now()
+        current.updated_at = datetime.now(UTC)
         self._registry.save(current)
         payload = current.to_dict()
         payload["previous_status"] = previous_status.value
@@ -330,7 +336,9 @@ class ExperimentService(ApplicationService):
             raise ExperimentActionRejectedError("Final experiment report must not be empty.")
 
         if status is ExperimentStatus.SUCCESS:
-            missing_kpis = [name for name, value in kpis.model_dump().items() if value is None]
+            missing_kpis = [
+                name for name, value in kpis.model_dump().items() if value is None  # pyright: ignore[reportAny]
+            ]
             if missing_kpis:
                 raise ExperimentActionRejectedError(
                     f"Successful experiments require all evaluation KPIs: {', '.join(missing_kpis)}"
@@ -340,7 +348,7 @@ class ExperimentService(ApplicationService):
                 **current.model_dump(),
                 "kpis": kpis,
                 "status": status,
-                "updated_at": utc_now(),
+                "updated_at": datetime.now(UTC),
             }
         )
         self._registry.save(validated)
@@ -371,23 +379,13 @@ class ExperimentService(ApplicationService):
         # Stop stale linked work before reopening the experiment lifecycle.
         await self._stop_active_jobs(experiment_id)
 
-        # Restore the standard path for legacy terminal records that discarded their plan reference.
-        plan_md_path = current.plan_md_path
-        if plan_md_path is None:
-            if current.src_dir_path is None:
-                raise ExperimentActionRejectedError("Experiment has no source path for restoring its plan.")
-            plan_md_path = self._repo_root / "plans" / f"{current.src_dir_path.name}.md"
-            plan_md_path.parent.mkdir(parents=True, exist_ok=True)
-            plan_md_path.touch(exist_ok=True)
-
         previous_status = current.status
         restarted = Experiment.model_validate(
             {
                 **current.model_dump(),
                 "status": ExperimentStatus.DRAFT,
-                "plan_md_path": plan_md_path,
                 "kpis": ExperimentKPIs(),
-                "updated_at": utc_now(),
+                "updated_at": datetime.now(UTC),
             }
         )
         self._registry.save(restarted)

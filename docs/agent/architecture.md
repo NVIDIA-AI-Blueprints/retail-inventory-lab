@@ -28,7 +28,7 @@ flowchart LR
     Experiments & Subagents --> Bus
     Bus --> Inbox & API
     Inbox --> Judge
-    Judge --> Experiments & Subagents
+    Judge --> MCP
     Subagents --> Researchers((Researchers)) & Developers((Developers))
 ```
 
@@ -50,8 +50,10 @@ state. Each service is the only runtime owner of its private registry.
 
 The event bus carries lifecycle notifications without becoming durable state.
 The judge inbox consumes completed experiment-job events, persists work FIFO by
-experiment, invokes the judge, and applies accepted actions through the owning
-services. Durable blocks wait for explicit manager recovery through Arena.
+experiment, and invokes the judge. The judge discovers and calls lifecycle tools
+through an in-process MCP client, so manager and judge mutations use the same
+transport contract. Durable blocks wait for explicit manager recovery through
+Arena.
 
 ## Manager and Worker Boundary
 
@@ -69,12 +71,12 @@ Pending ACP permissions appear in the Dashboard and through MCP; jobs report
 
 ## Judge Boundary
 
-The judge is the only embedded agent. It uses DeepAgents for one structured
-decision at a time, has no checkpointer or subagents, and does not share manager
-history. Its filesystem backend permits repository reads and plan writes while
-denying other writes. Read-only service middleware supplies trusted experiment
-and job evidence. Tool-boundary middleware prevents worker dispatch or other
-manager-owned mutations during reasoning.
+The judge is the only embedded agent. It uses DeepAgents for one lifecycle tool
+call at a time, has no checkpointer or subagents, and does not share manager
+history. Its filesystem backend supplies repository access, while tool-boundary
+middleware limits the model to `read_file` and lifecycle tools discovered from
+Arena MCP. The MCP client and judge graph are created when the application
+starts so their sessions remain on Arena's serving event loop.
 
 ## Persistence
 
@@ -97,9 +99,9 @@ commands.
 
 The manager creates a `DRAFT`, develops a falsifiable plan with the user, and
 dispatches one initial researcher or developer after approval. Each completed
-job enters the judge inbox. The judge may update the plan, request one next
-worker, finalize success or failure, or block for human intervention. The
-experiment pipeline applies accepted actions and preserves their progress.
+job enters the judge inbox. The judge may request one next worker, finish the
+experiment successfully, or block for human intervention. Each action is
+performed directly through Arena MCP.
 
 Services publish lifecycle events, expose typed models, and reconcile owned
 external state before accepting new work. Startup and shutdown remain

@@ -79,6 +79,10 @@ Do not repeatedly query a running job.
   history remain available.
 - Use `cancel_experiment` only when the user asks. It stops active workers and
   terminates the experiment as FAIL.
+- Use `finish_experiment` to mark completed work successful with the five KPI
+  values documented in its persisted experiment report.
+- Use `block_experiment` to attach an actionable intervention reason to an
+  experiment's pending judge item.
 - Use `list_blocked_judge_items` to inspect judge-requested blocks and judge
   processing errors. A blocked item does not necessarily mean the whole
   experiment failed.

@@ -8,7 +8,6 @@ from abc import ABC, abstractmethod
 from collections.abc import Awaitable, Callable
 from contextlib import suppress
 from dataclasses import dataclass, field
-from enum import StrEnum
 from fnmatch import fnmatchcase
 from functools import partial
 from inspect import isawaitable
@@ -24,31 +23,12 @@ RemoveListener: TypeAlias = Callable[[], None]
 _LOGGER = logging.getLogger(__name__)
 
 
-class EventDomains(StrEnum):
-    """Top-level assistant event domains."""
-
-    SUBAGENTS = "subagents"
-    EXPERIMENTS = "experiments"
-    API = "api"
-    CORE = "core"
-
-
 @dataclass(frozen=True, slots=True)
 class AssistantEvent:
     """Event published by Inventory Agent services."""
 
-    topic = ""
+    topic: ClassVar[str] = ""
     payload: dict[str, object] = field(default_factory=dict)
-
-    @property
-    def domain(self) -> EventDomains:
-        """Return the event domain from its topic."""
-        return EventDomains(self.topic.split(".", maxsplit=1)[0])
-
-    @property
-    def description(self) -> str:
-        """Return a human-readable event description."""
-        return self.topic
 
     def text_value(self, key: str, default: str | None = None) -> str | None:
         """Return a non-empty string payload value or the supplied default."""
@@ -63,14 +43,14 @@ class AssistantEvent:
 class Shutdown(AssistantEvent):
     """Signal all parts of the application to shutdown."""
 
-    topic = "core.shutdown"
+    topic: ClassVar[str] = "core.shutdown"
 
 
 @dataclass(frozen=True, slots=True)
 class _TopicEvent(AssistantEvent):
     """Generic event created from a published topic string."""
 
-    topic: str = ""
+    topic: str = ""  # type: ignore[misc]  # pyright: ignore[reportIncompatibleVariableOverride]
 
 
 @dataclass(frozen=True, slots=True)
@@ -180,10 +160,10 @@ class ApplicationService(ABC):
     event_sub_topic_glob: ClassVar[str | None] = None
 
     def __init__(self, *, event_bus: EventBus | None = None) -> None:
-        self._event_bus = event_bus
+        self._event_bus: EventBus | None = event_bus
         self._remove_event_listener: RemoveListener | None = None
         self._remove_shutdown_listener: RemoveListener | None = None
-        self._started = False
+        self._started: bool = False
         if self._event_bus is not None and self.event_sub_topic_glob is not None:
             self._remove_event_listener = self._event_bus.listen(
                 self.event_sub_topic_glob,
@@ -197,8 +177,12 @@ class ApplicationService(ABC):
 
     @classmethod
     @abstractmethod
-    def from_config(cls, *args: Any, **kwargs: Any) -> Self:
-        """Create the service from configuration values."""
+    def from_config(
+        cls,
+        *args: Any,  # pyright: ignore[reportAny, reportExplicitAny]
+        **kwargs: Any,  # pyright: ignore[reportAny, reportExplicitAny]
+    ) -> Self:
+        """Create the service from backend-specific configuration values."""
         raise NotImplementedError
 
     async def start(self) -> None:
@@ -233,13 +217,14 @@ class ApplicationService(ABC):
         """Stop service-owned work before shutdown."""
         return None
 
-    async def handle_events(self, event: AssistantEvent) -> None:
+    async def handle_events(self, _event: AssistantEvent) -> None:
         """Handle subscribed service events."""
         return None
 
-    async def _shutdown_handler(self, event: AssistantEvent) -> None:
+    async def _shutdown_handler(self, _event: AssistantEvent) -> None:
         """Handle core shutdown events."""
         await self.close()
+
 
 def _combined_event_filter(event_filter: EventFilter | None, service_name: str | None) -> EventFilter | None:
     """Return an event filter combining a custom filter and service name."""

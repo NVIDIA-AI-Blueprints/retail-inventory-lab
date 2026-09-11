@@ -8,7 +8,7 @@ import os
 from contextlib import AbstractAsyncContextManager
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import TYPE_CHECKING, Any, Literal
+from typing import TYPE_CHECKING, Literal
 from uuid import uuid4
 
 from acp import PROTOCOL_VERSION, text_block
@@ -74,7 +74,7 @@ class _ACPBackendClient:
     """Client callbacks used by command-launched ACP subagents."""
 
     def __init__(self, permission_policy: Literal["ask", "allow_once", "deny"]) -> None:
-        self._permission_policy = permission_policy
+        self._permission_policy: Literal["ask", "allow_once", "deny"] = permission_policy
         self._session_output: dict[str, list[str]] = {}
         self._session_output_message_ids: dict[str, str] = {}
         self._session_activity: dict[str, list[str]] = {}
@@ -84,9 +84,11 @@ class _ACPBackendClient:
 
     def on_connect(self, conn: object) -> None:
         """Accept the ACP connection callback."""
+        _ = conn
 
     async def session_update(self, session_id: str, update: object, **kwargs: object) -> None:
         """Capture assistant messages and progress updates from the ACP subagent."""
+        _ = kwargs
         if isinstance(update, AgentMessageChunk):
             text = _content_text(update.content)
             if text:
@@ -173,7 +175,7 @@ class _ACPBackendClient:
     ) -> RequestPermissionResponse:
         """Publish an ACP request and wait until the user resolves it."""
         permission_id = f"permission-{uuid4()}"
-        resolution = asyncio.get_running_loop().create_future()
+        resolution: asyncio.Future[str] = asyncio.get_running_loop().create_future()
         pending = _PendingPermission(
             session_id=session_id,
             options={option.option_id: option for option in options},
@@ -190,7 +192,11 @@ class _ACPBackendClient:
             tool_status="pending",
             permission_id=permission_id,
             permission_options=tuple(
-                SubagentPermissionOption(option_id=option.option_id, name=option.name, kind=option.kind)
+                SubagentPermissionOption(
+                    option_id=option.option_id,
+                    name=option.name,
+                    kind=option.kind,
+                )
                 for option in options
             ),
         )
@@ -233,9 +239,10 @@ class _ACPBackendClient:
         session_id: str,
         path: str,
         content: str,
-        **kwargs: Any,
+        **kwargs: object,
     ) -> WriteTextFileResponse:
         """Decline agent-side client file writes."""
+        _ = session_id, path, content, kwargs
         return WriteTextFileResponse()
 
     async def read_text_file(
@@ -244,9 +251,10 @@ class _ACPBackendClient:
         path: str,
         line: int | None = None,
         limit: int | None = None,
-        **kwargs: Any,
+        **kwargs: object,
     ) -> ReadTextFileResponse:
         """Decline agent-side client file reads."""
+        _ = session_id, path, line, limit, kwargs
         raise RuntimeError("client-side file reads are not supported by ACP subagents")
 
     async def create_terminal(
@@ -257,65 +265,74 @@ class _ACPBackendClient:
         env: list[EnvVariable] | None = None,
         cwd: str | None = None,
         output_byte_limit: int | None = None,
-        **kwargs: Any,
+        **kwargs: object,
     ) -> CreateTerminalResponse:
         """Decline agent-side terminal creation."""
+        _ = session_id, command, args, env, cwd, output_byte_limit, kwargs
         raise RuntimeError("client-side terminals are not supported by ACP subagents")
 
     async def terminal_output(
         self,
         session_id: str,
         terminal_id: str,
-        **kwargs: Any,
+        **kwargs: object,
     ) -> TerminalOutputResponse:
         """Decline agent-side terminal output requests."""
+        _ = session_id, terminal_id, kwargs
         raise RuntimeError("client-side terminals are not supported by ACP subagents")
 
     async def release_terminal(
         self,
         session_id: str,
         terminal_id: str,
-        **kwargs: Any,
+        **kwargs: object,
     ) -> ReleaseTerminalResponse | None:
         """Decline agent-side terminal release requests."""
+        _ = session_id, terminal_id, kwargs
         raise RuntimeError("client-side terminals are not supported by ACP subagents")
 
     async def wait_for_terminal_exit(
         self,
         session_id: str,
         terminal_id: str,
-        **kwargs: Any,
+        **kwargs: object,
     ) -> WaitForTerminalExitResponse:
         """Decline agent-side terminal wait requests."""
+        _ = session_id, terminal_id, kwargs
         raise RuntimeError("client-side terminals are not supported by ACP subagents")
 
     async def kill_terminal(
         self,
         session_id: str,
         terminal_id: str,
-        **kwargs: Any,
+        **kwargs: object,
     ) -> KillTerminalResponse | None:
         """Decline agent-side terminal kill requests."""
+        _ = session_id, terminal_id, kwargs
         raise RuntimeError("client-side terminals are not supported by ACP subagents")
 
     async def create_elicitation(
         self,
         message: str,
         mode: ElicitationMode,
-        **kwargs: Any,
+        **kwargs: object,
     ) -> CreateElicitationResponse:
         """Decline agent-side elicitation requests."""
+        _ = message, mode, kwargs
         raise RuntimeError("client-side elicitation is not supported by ACP subagents")
 
-    async def complete_elicitation(self, elicitation_id: str, **kwargs: Any) -> None:
+    async def complete_elicitation(self, elicitation_id: str, **kwargs: object) -> None:
         """Accept elicitation completion notifications."""
+        _ = elicitation_id, kwargs
 
-    async def ext_method(self, method: str, params: dict[str, Any]) -> dict[str, Any]:
+    async def ext_method(self, method: str, params: dict[str, object]) -> dict[str, object]:
         """Return an empty response for unsupported extension methods."""
+        _ = method, params
         return {}
 
-    async def ext_notification(self, method: str, params: dict[str, Any]) -> None:
+    async def ext_notification(self, method: str, params: dict[str, object]) -> None:
         """Ignore unsupported extension notifications."""
+        _ = method, params
 
     def clear_output(self, session_id: str) -> None:
         """Clear captured output for one session."""
@@ -647,7 +664,8 @@ class ACPSubagentBackend:
         """Return an ACP request error with protocol data and subprocess diagnostics."""
         details = [f"ACP {operation} failed: {exc} (code {exc.code})"]
         if exc.data is not None:
-            details.append(f"ACP error data: {exc.data!r}")
+            data: object = exc.data  # pyright: ignore[reportAny]
+            details.append(f"ACP error data: {data!r}")
         stderr = "".join(self._stderr_chunks).strip()
         if stderr:
             details.append(f"ACP subprocess stderr:\n{stderr}")

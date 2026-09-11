@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from pathlib import Path
-from typing import Annotated, Literal, TypeAlias
+from typing import TypeAlias
 
 from deepagents import (
     GeneralPurposeSubagentProfile,
@@ -12,124 +12,33 @@ from deepagents import (
     register_harness_profile,
 )
 from deepagents.backends.filesystem import FilesystemBackend
-from deepagents.backends.protocol import EditResult, FileUploadResponse, WriteResult
+from langchain.agents.middleware import ToolCallLimitMiddleware
 from langchain.agents.middleware.types import AgentState, InputAgentState, OutputAgentState
-from langchain.agents.structured_output import ProviderStrategy
-from langgraph.graph.state import CompiledStateGraph
-from pydantic import AfterValidator, BaseModel, ConfigDict, Field
+from langchain_mcp_adapters.client import MultiServerMCPClient
+from langchain_openai import ChatOpenAI
+from langgraph.graph.state import CompiledStateGraph  # pyright: ignore[reportMissingTypeStubs]
 
 from .. import config
-from ..services.experiments import ExperimentService
-from ..services.experiments.middleware import create_experiment_read_middleware
-from ..services.experiments.models import ExperimentKPIs, ExperimentStatus
-from ..services.subagents import SubagentService
-from .middleware import JudgeToolBoundaryMiddleware, create_core_middleware
-from .model import build_chat_model
+from .middleware import DateTimeMiddleware, MutationLimitsMiddleware, ToolFilterMiddleware
 from .prompts import build_judge_system_prompt
 
-
-def _validate_nonempty(value: str) -> str:
-    """Reject empty judge response values without expanding the JSON schema."""
-    if not value:
-        raise ValueError("Value must not be empty.")
-    return value
-
-
-_NonEmptyString = Annotated[str, AfterValidator(_validate_nonempty)]
-
-
-class _JudgeOutputModel(BaseModel):
-    """Require judge responses to match the declared schema exactly."""
-
-    model_config = ConfigDict(extra="forbid")
+JudgeGraph: TypeAlias = CompiledStateGraph[AgentState[None], None, InputAgentState, OutputAgentState[None]]
+JUDGE_LIFECYCLE_TOOL_NAMES = frozenset(
+    {
+        "dispatch_experiment_research",
+        "dispatch_experiment_development",
+        "finish_experiment",
+        "cancel_experiment",
+        "block_experiment",
+    }
+)
 
 
-class DispatchResearchAction(_JudgeOutputModel):
-    """Request another research step."""
-
-    action: Literal["dispatch_research"]
-    prompt: _NonEmptyString
-
-
-class DispatchDevelopmentAction(_JudgeOutputModel):
-    """Request another development or evaluation step."""
-
-    action: Literal["dispatch_development"]
-    prompt: _NonEmptyString
-    thread_id: _NonEmptyString | None = None
-
-
-class FinalizeAction(_JudgeOutputModel):
-    """Finalize an experiment using its persisted report and promoted KPIs."""
-
-    action: Literal["finalize"]
-    status: Literal[ExperimentStatus.SUCCESS, ExperimentStatus.FAIL]
-    kpis: ExperimentKPIs | None = None
-
-
-class BlockAction(_JudgeOutputModel):
-    """Pause experiment progression until a human resolves the problem."""
-
-    action: Literal["block"]
-    message: _NonEmptyString
-
-
-JudgeAction: TypeAlias = Annotated[
-    DispatchResearchAction
-    | DispatchDevelopmentAction
-    | FinalizeAction
-    | BlockAction,
-    Field(discriminator="action"),
-]
-
-
-class JudgeResponse(_JudgeOutputModel):
-    """Model-selected action for one completed subagent job."""
-
-    rationale: _NonEmptyString
-    action: JudgeAction
-
-
-class JudgeDecision(JudgeResponse):
-    """Persisted judge response bound to its trusted inbox identifiers."""
-
-    completion_run_id: _NonEmptyString
-    experiment_id: _NonEmptyString
-
-
-JudgeGraph = CompiledStateGraph[AgentState[JudgeResponse], None, InputAgentState, OutputAgentState[JudgeResponse]]
-
-
-class ReadOnlyFilesystemBackend(FilesystemBackend):
-    """Filesystem backend that permits reads and searches while denying writes."""
-
-    def write(self, file_path: str, content: str) -> WriteResult:
-        """Deny writes to a read-only filesystem route."""
-        return WriteResult(error="permission_denied", path=file_path)
-
-    def edit(
-        self,
-        file_path: str,
-        old_string: str,
-        new_string: str,
-        replace_all: bool = False,
-    ) -> EditResult:
-        """Deny edits to a read-only filesystem route."""
-        return EditResult(error="permission_denied", path=file_path, occurrences=None)
-
-    def upload_files(self, files: list[tuple[str, bytes]]) -> list[FileUploadResponse]:
-        """Deny uploads to a read-only filesystem route."""
-        return [FileUploadResponse(path=file_path, error="permission_denied") for file_path, _content in files]
-
-
-def build_judge_graph(
+async def build_judge_graph(
+    mcp_server_url: str,
     cwd: str | Path | None = None,
-    experiment_service: ExperimentService | None = None,
-    subagent_service: SubagentService | None = None,
 ) -> JudgeGraph:
     """Build the isolated experiment judge graph."""
-    # Keep the judge focused on one structured decision without DeepAgents'
-    # ephemeral subagent or todo-list orchestration.
     register_harness_profile(
         "openai",
         HarnessProfile(
@@ -141,28 +50,45 @@ def build_judge_graph(
     # load configuration
     runtime_config = config.get_config()
 
-    # Load the model and writable project filesystem backend.
+    # Discover all Arena tools and constrain model visibility separately.
+    mcp_client = MultiServerMCPClient(
+        {
+            "arena": {
+                "transport": "streamable_http",
+                "url": mcp_server_url,
+            }
+        }
+    )
+    tools = await mcp_client.get_tools(server_name="arena")
+
+    # Load the model.
     model_config = runtime_config.judge.model
-    model = build_chat_model(model_config)
+    model = ChatOpenAI(
+        model=model_config.name,
+        api_key=model_config.api_key_never_null,
+        base_url=model_config.url,
+        temperature=model_config.temperature,
+        max_retries=model_config.max_retries,
+        timeout=model_config.timeout,
+    )
+
+    # Load the filesystem backend.
     project_root = config.REPO_ROOT.resolve()
     backend = FilesystemBackend(root_dir=project_root, virtual_mode=False)
 
-    # Add read-only service tools while filesystem tools remain writable.
-    middleware = create_core_middleware(project_root, model_config, runtime_config.judge)
-    if experiment_service is not None and subagent_service is not None:
-        middleware.extend(
-            create_experiment_read_middleware(
-                experiment_service,
-                subagent_service,
-            )
-        )
-    middleware.append(JudgeToolBoundaryMiddleware())
+    # Add runtime context while limiting DeepAgents' built-ins to read access.
+    middleware = (
+        DateTimeMiddleware(),
+        ToolCallLimitMiddleware(run_limit=runtime_config.judge.tool_call_limit),
+        MutationLimitsMiddleware(tools, min_calls=1, max_calls=1),
+        ToolFilterMiddleware(JUDGE_LIFECYCLE_TOOL_NAMES | {"read_file"}),
+    )
 
     # create the judge
     return create_deep_agent(
         model=model,
-        tools=[],
-        middleware=middleware,
+        tools=tools,
+        middleware=middleware,  # type: ignore[arg-type]  # pyright: ignore[reportArgumentType]
         backend=backend,
         system_prompt=build_judge_system_prompt(
             project_root,
@@ -170,6 +96,5 @@ def build_judge_graph(
             cwd,
         ),
         subagents=[],
-        response_format=ProviderStrategy(JudgeResponse),
         name="inventory_judge",
     )

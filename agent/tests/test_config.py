@@ -107,7 +107,6 @@ def test_model_config_uses_request_defaults() -> None:
 
     assert config.temperature == 0
     assert config.max_retries == 3
-    assert config.empty_response_retries == 5
     assert config.timeout == 120
     assert config.api_key_never_null.get_secret_value() == "not-set"
 
@@ -233,14 +232,16 @@ def test_opinionated_subagent_config_has_static_thread_resume() -> None:
         (CodexSubagentConfig, {"command": "codex-acp"}),
         (CodexSubagentConfig, {"args": ["other-adapter"]}),
         (CodexSubagentConfig, {"session_mode": "read-only"}),
+        (CodexSubagentConfig, {"session_mode": None}),
         (ClaudeCodeSubagentConfig, {"env": ["OTHER_API_KEY"]}),
         (ClaudeCodeSubagentConfig, {"model_config_id": "other-model"}),
         (ClaudeCodeSubagentConfig, {"session_mode": "acceptEdits"}),
+        (ClaudeCodeSubagentConfig, {"session_mode": None}),
     ],
 )
 def test_opinionated_subagent_config_rejects_default_overrides(
     config_type: type[CodexSubagentConfig] | type[ClaudeCodeSubagentConfig],
-    override: dict[str, str | list[str]],
+    override: dict[str, str | list[str] | None],
 ) -> None:
     """Opinionated ACP presets reject overridden launch settings."""
     with pytest.raises(ValidationError, match="subagent preset does not allow overriding"):

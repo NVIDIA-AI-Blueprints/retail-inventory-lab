@@ -16,7 +16,6 @@ from starlette.responses import StreamingResponse
 from starlette.routing import Mount
 
 from eventbus_test_utils import wait_for_callbacks
-from inventory_agent.agent.judge import DispatchDevelopmentAction, JudgeDecision
 from inventory_agent.config import APIConfig
 from inventory_agent.services.api.events import Stop
 from inventory_agent.services.api.service import APIService, _EmbeddedUvicornServer
@@ -95,7 +94,7 @@ class _FakeSubagentService:
 
 
 class _FakeJudgeInbox:
-    """Return judge decisions by subagent run ID."""
+    """Return judge lifecycle items by subagent run ID."""
 
     def __init__(self, items: list[JudgeInboxItem]) -> None:
         self.items = {item.event_id: item for item in items}
@@ -220,16 +219,6 @@ def _api_service(tmp_path: Path, monkeypatch) -> tuple[APIService, EventBus]:
         experiment_id=experiment.id,
         sequence=1,
         payload=job.model_dump(mode="json"),
-        decision=JudgeDecision(
-            completion_run_id=job.run_id,
-            experiment_id=experiment.id,
-            rationale="The completed job needs another development pass.",
-            action=DispatchDevelopmentAction(
-                action="dispatch_development",
-                prompt="Continue the experiment.",
-            ),
-        ),
-        applied_action_count=0,
     )
     return (
         APIService.from_config(
@@ -344,7 +333,6 @@ def test_api_serves_dashboard_experiment_queries_and_checks(tmp_path: Path, monk
         assert 'method: "DELETE"' in dashboard_script.text
         assert "data-resume-judge-event-id" in dashboard_script.text
         assert "Rerun judge" in dashboard_script.text
-        assert "Retry action" in dashboard_script.text
         assert 'button.parentElement?.querySelector("[data-resume-judge-feedback]")' in dashboard_script.text
         assert "sm:justify-between" in dashboard_script.text
         assert "api/judge-inbox/${encodeURIComponent(eventId)}/resume" in dashboard_script.text
@@ -415,10 +403,8 @@ def test_api_serves_dashboard_experiment_queries_and_checks(tmp_path: Path, monk
         assert job_detail.status_code == 200
         assert job_detail.json()["job"]["prompt"] == "Implement the baseline policy."
         assert job_detail.json()["job"]["response"] == "Created the policy and validated it."
-        assert (
-            job_detail.json()["judge"]["decision"]["rationale"]
-            == "The completed job needs another development pass."
-        )
+        assert job_detail.json()["judge"]["event_id"] == job_id
+        assert "decision" not in job_detail.json()["judge"]
         assert permission_resolution.json() == {
             "permission_id": "permission-1",
             "option_id": "allow-once",
@@ -426,8 +412,8 @@ def test_api_serves_dashboard_experiment_queries_and_checks(tmp_path: Path, monk
         assert service._subagents.permission_resolution == (job_id, "permission-1", "allow-once")
         assert "data-permission-option-id" in dashboard_script.text
         assert "/permissions/${encodeURIComponent(permissionId)}" in dashboard_script.text
-        assert "Array.isArray(judge?.decision?.actions)" in dashboard_script.text
-        assert "judge?.decision?.action" in dashboard_script.text
+        assert "Judge lifecycle" in dashboard_script.text
+        assert "judge?.decision" not in dashboard_script.text
         assert client.get("/api/subagent-jobs/missing").status_code == 404
         assert client.get("/api/experiments/missing").status_code == 404
         assert client.get("/health").json() == {"status": "healthy"}
@@ -586,9 +572,7 @@ def test_api_reports_blocked_judge_apply_state(tmp_path: Path, monkeypatch) -> N
     item = next(iter(judge_inbox.items.values()))  # type: ignore[attr-defined]
     item.consumed_at = None
     item.block = JudgeBlock(
-        kind="apply_error",
-        action_index=0,
-        action={"action": "block", "message": "Restore the registry."},
+        kind="judge_error",
         error_type="RuntimeError",
         message="registry unavailable",
     )

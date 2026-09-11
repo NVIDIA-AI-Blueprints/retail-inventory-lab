@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import json
 from dataclasses import asdict, dataclass
+from http.client import HTTPResponse
+from typing import cast
 from urllib.error import HTTPError, URLError
 from urllib.request import urlopen
 
@@ -87,7 +89,7 @@ def _build_status_report() -> StatusReport:
 def _read_endpoint(url: str) -> EndpointStatus:
     """Read one JSON status endpoint with a bounded timeout."""
     try:
-        with urlopen(url, timeout=_HTTP_TIMEOUT_SECONDS) as response:
+        with cast(HTTPResponse, urlopen(url, timeout=_HTTP_TIMEOUT_SECONDS)) as response:
             status_code = response.status
             payload = response.read().decode("utf-8")
     except HTTPError as exc:
@@ -97,10 +99,10 @@ def _read_endpoint(url: str) -> EndpointStatus:
         return EndpointStatus(url, False, None, None, str(exc))
 
     try:
-        decoded = json.loads(payload)
+        decoded: object = json.loads(payload)  # pyright: ignore[reportAny]
     except json.JSONDecodeError:
         return EndpointStatus(url, True, status_code, None, "Response was not valid JSON.")
-    service_status = decoded.get("status") if isinstance(decoded, dict) else None
+    service_status = cast(dict[str, object], decoded).get("status") if isinstance(decoded, dict) else None
     return EndpointStatus(
         url,
         True,

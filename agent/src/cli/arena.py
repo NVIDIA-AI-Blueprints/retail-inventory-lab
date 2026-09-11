@@ -10,6 +10,7 @@ import sys
 import time
 from dataclasses import asdict, dataclass
 from pathlib import Path
+from typing import cast
 
 import click
 
@@ -170,8 +171,15 @@ def _read_process() -> _ArenaProcess | None:
     if not _PID_FILE.is_file():
         return None
     try:
-        data = json.loads(_PID_FILE.read_text(encoding="utf-8"))
-        return _ArenaProcess(pid=int(data["pid"]), working_directory=str(data["working_directory"]))
+        data: object = json.loads(_PID_FILE.read_text(encoding="utf-8"))  # pyright: ignore[reportAny]
+        if not isinstance(data, dict):
+            raise TypeError("Arena PID metadata must be a JSON object")
+        values = cast(dict[str, object], data)
+        pid = values["pid"]
+        working_directory = values["working_directory"]
+        if not isinstance(pid, int) or not isinstance(working_directory, str):
+            raise TypeError("Arena PID metadata has invalid field types")
+        return _ArenaProcess(pid=pid, working_directory=working_directory)
     except (KeyError, TypeError, ValueError, json.JSONDecodeError) as exc:
         raise click.ClickException(f"Invalid Arena PID file: {_PID_FILE}") from exc
 

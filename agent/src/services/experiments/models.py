@@ -2,15 +2,13 @@
 
 from __future__ import annotations
 
-from datetime import datetime
+from datetime import UTC, datetime
 from enum import StrEnum
 from pathlib import Path
-from typing import Literal, Self, TypeAlias
+from typing import ClassVar, Literal, Self, TypeAlias
 from uuid import uuid4
 
 from pydantic import BaseModel, ConfigDict, Field
-
-from ...helpers import utc_now
 
 ExperimentStatusTone: TypeAlias = Literal["neutral", "info", "warning", "success", "danger"]
 
@@ -47,7 +45,7 @@ class ExperimentStatus(StrEnum):
 class ExperimentKPIs(BaseModel):
     """Promoted evaluation KPIs for an experiment."""
 
-    model_config = ConfigDict(extra="forbid", validate_assignment=True)
+    model_config: ClassVar[ConfigDict] = ConfigDict(extra="forbid", validate_assignment=True)
 
     mean_total_cost: float | None = Field(default=None, ge=0)
     mean_fill_rate_percentage: float | None = Field(default=None, ge=0, le=100)
@@ -59,13 +57,13 @@ class ExperimentKPIs(BaseModel):
 class Experiment(BaseModel):
     """Policy discovery experiment record."""
 
-    model_config = ConfigDict(extra="forbid", validate_assignment=True)
+    model_config: ClassVar[ConfigDict] = ConfigDict(extra="forbid", validate_assignment=True)
 
     id: str = Field(default_factory=lambda: f"experiment-{uuid4()}", min_length=1)
     name: str = Field(min_length=1)
     status: ExperimentStatus = ExperimentStatus.DRAFT
-    created_at: datetime = Field(default_factory=utc_now)
-    updated_at: datetime = Field(default_factory=utc_now)
+    created_at: datetime = Field(default_factory=lambda: datetime.now(UTC))
+    updated_at: datetime = Field(default_factory=lambda: datetime.now(UTC))
     parent_id: str | None = Field(default=None, min_length=1)
     plan_md_path: Path | None = None
     src_dir_path: Path | None = None

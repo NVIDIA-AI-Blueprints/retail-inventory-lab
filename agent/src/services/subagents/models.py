@@ -2,14 +2,12 @@
 
 from __future__ import annotations
 
-from datetime import datetime
+from datetime import UTC, datetime
 from enum import StrEnum
-from typing import Literal, TypeAlias
+from typing import ClassVar, Literal, TypeAlias
 from uuid import uuid4
 
 from pydantic import BaseModel, ConfigDict, Field
-
-from ...helpers import utc_now
 
 EXPERIMENT_JOB_ROLE_METADATA_KEY = "experiment_job_role"
 ExperimentJobRole: TypeAlias = Literal["researcher", "developer"]
@@ -21,7 +19,7 @@ SubagentPermissionOptionKind: TypeAlias = Literal[
 class SubagentPermissionOption(BaseModel):
     """One user-selectable response to a subagent permission request."""
 
-    model_config = ConfigDict(extra="forbid")
+    model_config: ClassVar[ConfigDict]  = ConfigDict(extra="forbid")
 
     option_id: str = Field(min_length=1)
     name: str = Field(min_length=1)
@@ -60,14 +58,14 @@ TERMINAL_SUBAGENT_JOB_STATUSES = {
 class SubagentJob(BaseModel):
     """Persisted subagent job state."""
 
-    model_config = ConfigDict(extra="forbid", validate_assignment=True)
+    model_config: ClassVar[ConfigDict]  = ConfigDict(extra="forbid", validate_assignment=True)
 
     subagent: str = Field(min_length=1)
     thread_id: str | None = Field(default=None, min_length=1)
     run_id: str = Field(default_factory=lambda: f"subagent-run-{uuid4()}", min_length=1)
     status: SubagentJobStatus = SubagentJobStatus.PENDING
-    created_at: datetime = Field(default_factory=utc_now)
-    updated_at: datetime = Field(default_factory=utc_now)
+    created_at: datetime = Field(default_factory=lambda: datetime.now(UTC))
+    updated_at: datetime = Field(default_factory=lambda: datetime.now(UTC))
     started_at: datetime | None = None
     finished_at: datetime | None = None
     submission_started: bool = True
@@ -84,14 +82,14 @@ class SubagentJob(BaseModel):
         """Return and validate the persisted experiment role metadata."""
         role = self.launch_metadata.get(EXPERIMENT_JOB_ROLE_METADATA_KEY)
         if role == "researcher" or role == "developer":
-            return role
+            return role  # pyright: ignore[reportReturnType]
         raise ValueError(f"Subagent job {self.run_id} has invalid experiment role metadata: {role!r}.")
 
 
 class SubagentActivity(BaseModel):
     """Ephemeral, job-scoped activity shown while a subagent runs."""
 
-    model_config = ConfigDict(extra="forbid")
+    model_config: ClassVar[ConfigDict]  = ConfigDict(extra="forbid")
 
     run_id: str = Field(min_length=1)
     thread_id: str = Field(min_length=1)
@@ -102,4 +100,4 @@ class SubagentActivity(BaseModel):
     tool_status: str | None = Field(default=None, min_length=1)
     permission_id: str | None = Field(default=None, min_length=1)
     permission_options: list[SubagentPermissionOption] = Field(default_factory=list)
-    created_at: datetime = Field(default_factory=utc_now)
+    created_at: datetime = Field(default_factory=lambda: datetime.now(UTC))

@@ -16,7 +16,6 @@ from .backends import (
     build_subagent_backend,
     build_subagent_backends,
 )
-from .middleware import SubagentReadToolsMiddleware
 from .models import (
     SubagentActivity,
     SubagentActivityKind,
@@ -44,7 +43,6 @@ __all__ = [
     "SubagentOperationNotSupported",
     "SubagentPermissionError",
     "SubagentPermissionOption",
-    "SubagentReadToolsMiddleware",
     "SubagentReconciliation",
     "SubagentReconciliationAction",
     "SubagentService",

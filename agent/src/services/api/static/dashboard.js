@@ -839,9 +839,8 @@ function renderJobs(title, jobs) {
 function judgeState(judge) {
   if (!judge) return { label: "Not queued", tone: ACTIVITY_TONE_CLASSES.done };
   if (judge.block) return { label: "Blocked", tone: ACTIVITY_TONE_CLASSES.failed };
-  if (!judge.decision) return { label: "Queued", tone: ACTIVITY_TONE_CLASSES.judging };
-  if (judge.consumed_at) return { label: "Applied", tone: ACTIVITY_TONE_CLASSES.done };
-  return { label: "Decision pending application", tone: ACTIVITY_TONE_CLASSES.judging };
+  if (judge.consumed_at) return { label: "Completed", tone: ACTIVITY_TONE_CLASSES.done };
+  return { label: "Queued", tone: ACTIVITY_TONE_CLASSES.judging };
 }
 
 function renderBlockedJudgeItems(items) {
@@ -850,10 +849,8 @@ function renderBlockedJudgeItems(items) {
   const kindLabels = {
     judge_requested: "Judge requested human attention",
     judge_error: "Judge execution failed",
-    decision_rejected: "Judge correction repeatedly rejected",
-    apply_error: "Judge decision could not be applied",
   };
-  const recoveryLabel = blockedItem.block?.kind === "apply_error" ? "Retry action" : "Rerun judge";
+  const recoveryLabel = "Rerun judge";
   return `
     <section class="mt-5 rounded-xl border border-red-200 bg-red-50 p-4 dark:border-red-500/25 dark:bg-red-500/10">
       <div class="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
@@ -880,7 +877,6 @@ function renderBlockedJudgeItems(items) {
               <div><dt class="font-medium text-slate-400">Affected job</dt><dd class="mt-0.5">${escapeHtml(subagent)}</dd></div>
               <div><dt class="font-medium text-slate-400">Blocked at</dt><dd class="mt-0.5">${escapeHtml(formatDate(block.blocked_at))}</dd></div>
               ${block.error_type ? `<div><dt class="font-medium text-slate-400">Error</dt><dd class="mt-0.5 font-mono">${escapeHtml(block.error_type)}</dd></div>` : ""}
-              ${block.action_index !== null ? `<div><dt class="font-medium text-slate-400">Action index</dt><dd class="mt-0.5 font-mono">${escapeHtml(block.action_index)}</dd></div>` : ""}
             </dl>
             <button type="button" data-job-run-id="${escapeHtml(item.event_id)}" class="mt-3 text-xs font-semibold text-red-700 underline underline-offset-2 hover:text-red-900 dark:text-red-300 dark:hover:text-red-200">View affected job · ${escapeHtml(item.event_id)}</button>
           </article>`;
@@ -909,11 +905,6 @@ async function showJobDetail(runId, { preserveScroll = false } = {}) {
     state.selectedJobActivity = activity;
     state.selectedJobStatus = job.status;
     const judgeStatus = judgeState(judge);
-    const judgeActions = Array.isArray(judge?.decision?.actions)
-      ? judge.decision.actions
-      : judge?.decision?.action
-        ? [judge.decision.action]
-        : [];
     jobDialog.label = `${job.subagent} job`;
     jobContent.innerHTML = `
       <article class="space-y-7 pb-2">
@@ -949,14 +940,9 @@ async function showJobDetail(runId, { preserveScroll = false } = {}) {
           </dl>
         </section>
         <section>
-          <h3 class="text-sm font-semibold">Judge result</h3>
-          ${judge?.decision ? `
-            <p class="mt-3 text-xs font-medium uppercase tracking-wide text-slate-400">Rationale</p>
-            ${detailBlock(judge.decision.rationale)}
-            <p class="mt-4 text-xs font-medium uppercase tracking-wide text-slate-400">Actions</p>
-            ${jsonDetailBlock(judgeActions)}
-            <dl class="mt-4 grid gap-3 text-sm sm:grid-cols-3">
-              <div><dt class="text-xs text-slate-400">Applied actions</dt><dd class="mt-1">${escapeHtml(judge.applied_action_count)} / ${escapeHtml(judgeActions.length)}</dd></div>
+          <h3 class="text-sm font-semibold">Judge lifecycle</h3>
+          ${judge ? `
+            <dl class="mt-4 grid gap-3 text-sm sm:grid-cols-2">
               <div><dt class="text-xs text-slate-400">Queued</dt><dd class="mt-1">${escapeHtml(formatDate(judge.queued_at))}</dd></div>
               <div><dt class="text-xs text-slate-400">Consumed</dt><dd class="mt-1">${judge.consumed_at ? escapeHtml(formatDate(judge.consumed_at)) : "—"}</dd></div>
             </dl>
@@ -966,7 +952,7 @@ async function showJobDetail(runId, { preserveScroll = false } = {}) {
             <details class="mt-4 rounded-lg border border-slate-200 p-3 dark:border-white/10">
               <summary class="cursor-pointer text-sm font-medium">Completion event input</summary>
               ${jsonDetailBlock(judge.payload)}
-            </details>` : '<p class="mt-3 rounded-lg border border-dashed border-slate-300 p-4 text-sm text-slate-500 dark:border-white/15 dark:text-slate-400">No judge decision has been recorded for this job.</p>'}
+            </details>` : '<p class="mt-3 rounded-lg border border-dashed border-slate-300 p-4 text-sm text-slate-500 dark:border-white/15 dark:text-slate-400">No judge evaluation has been queued for this job.</p>'}
         </section>
       </article>`;
     if (refreshInPlace) jobContent.scrollTop = scrollTop;

@@ -1,4 +1,4 @@
-"""Tests for judge model-call capability enforcement."""
+"""Tests for model tool filtering."""
 
 from __future__ import annotations
 
@@ -8,7 +8,9 @@ import pytest
 from langchain.agents.middleware import ModelRequest, ModelResponse
 from langchain_core.messages import AIMessage
 
-from inventory_agent.agent.middleware import JudgeToolBoundaryMiddleware
+from inventory_agent.agent.middleware import ToolFilterMiddleware
+
+_ALLOWED_TOOL_NAMES = {"read_file", "finish_experiment", "block_experiment"}
 
 
 def _request() -> ModelRequest[None]:
@@ -17,15 +19,21 @@ def _request() -> ModelRequest[None]:
         model=object(),
         messages=[],
         system_message=None,
-        tools=[{"name": "read_file"}, {"name": "execute"}, {"name": "task"}],
+        tools=[
+            {"name": "read_file"},
+            {"name": "finish_experiment"},
+            {"name": "block_experiment"},
+            {"name": "execute"},
+            {"name": "task"},
+        ],
         state={},
         runtime=None,
     )
 
 
-def test_judge_tool_boundary_hides_prohibited_tools_before_model_call() -> None:
-    """The judge model only sees tools inside its capability boundary."""
-    middleware = JudgeToolBoundaryMiddleware()
+def test_tool_filter_hides_tools_outside_its_allowlist() -> None:
+    """The model only sees tools included in the configured allowlist."""
+    middleware = ToolFilterMiddleware(_ALLOWED_TOOL_NAMES)
     visible_tools: list[str] = []
 
     def handler(request: ModelRequest[None]) -> ModelResponse[None]:
@@ -34,13 +42,13 @@ def test_judge_tool_boundary_hides_prohibited_tools_before_model_call() -> None:
 
     middleware.wrap_model_call(_request(), handler)
 
-    assert visible_tools == ["read_file"]
+    assert visible_tools == ["read_file", "finish_experiment", "block_experiment"]
 
 
 @pytest.mark.parametrize("tool_name", ["execute", "task", "write_file", "list_experiments"])
-def test_judge_tool_boundary_rejects_prohibited_calls_after_model_execution(tool_name: str) -> None:
+def test_tool_filter_rejects_calls_outside_its_allowlist(tool_name: str) -> None:
     """A model cannot invoke a prohibited tool by returning a hidden tool call."""
-    middleware = JudgeToolBoundaryMiddleware()
+    middleware = ToolFilterMiddleware(_ALLOWED_TOOL_NAMES)
 
     async def handler(request: ModelRequest[None]) -> ModelResponse[None]:
         del request
@@ -57,9 +65,9 @@ def test_judge_tool_boundary_rejects_prohibited_calls_after_model_execution(tool
         asyncio.run(middleware.awrap_model_call(_request(), handler))
 
 
-def test_judge_tool_boundary_allows_returned_read_tool_calls() -> None:
-    """Allowed read-only tool calls continue to the graph tool node."""
-    middleware = JudgeToolBoundaryMiddleware()
+def test_tool_filter_allows_returned_tool_calls_in_its_allowlist() -> None:
+    """Allowed tool calls continue to the graph tool node."""
+    middleware = ToolFilterMiddleware(_ALLOWED_TOOL_NAMES)
     response = ModelResponse(
         result=[
             AIMessage(

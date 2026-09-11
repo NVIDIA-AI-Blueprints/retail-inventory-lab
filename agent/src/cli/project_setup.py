@@ -9,11 +9,12 @@ import tomllib
 from importlib.resources import files
 from importlib.resources.abc import Traversable
 from pathlib import Path
+from typing import cast
 
 import click
 
 _PROJECT_TEMPLATE = files("inventory_agent").joinpath("project_template")
-_AGENT_LAUNCH_COMMANDS = {
+AGENT_LAUNCH_COMMANDS = {
     "codex": "codex",
     "claude-code": "claude",
     "dcode": "dcode",
@@ -23,7 +24,7 @@ _AGENT_LAUNCH_COMMANDS = {
     "gemini-cli": "gemini",
     "vscode-copilot": "code .",
 }
-_AGENT_TYPES = tuple(_AGENT_LAUNCH_COMMANDS)
+AGENT_TYPES = tuple(AGENT_LAUNCH_COMMANDS)
 _ARENA_MCP_URL = "http://127.0.0.1:8080/mcp"
 _HARNESS_MCP_CONFIG_PATHS = {
     "codex": Path(".codex/config.toml"),
@@ -57,6 +58,8 @@ _MUTATING_ARENA_TOOLS = (
     "restart_experiment",
     "delete_experiment",
     "cancel_experiment",
+    "finish_experiment",
+    "block_experiment",
     "dispatch_experiment_research",
     "dispatch_experiment_development",
     "continue_experiment_job",
@@ -66,14 +69,14 @@ _MUTATING_ARENA_TOOLS = (
 )
 
 
-def _create_project_files(project_root: Path, agent_types: tuple[str, ...]) -> None:
+def create_project_files(project_root: Path, agent_types: tuple[str, ...]) -> None:
     """Merge the packaged project skeleton into a project."""
     _copy_template_tree(_PROJECT_TEMPLATE, project_root)
     for agent_type in agent_types:
-        _write_mcp_config(project_root, agent_type)
+        write_mcp_config(project_root, agent_type)
 
 
-def _reinstall_project_guidance(project_root: Path) -> None:
+def reinstall_project_guidance(project_root: Path) -> None:
     """Replace bundled skills and AGENTS.md without removing custom skills."""
     agents_source = _PROJECT_TEMPLATE.joinpath("AGENTS.md")
     _write_text_if_changed(project_root / "AGENTS.md", agents_source.read_text(encoding="utf-8"))
@@ -92,7 +95,7 @@ def _reinstall_project_guidance(project_root: Path) -> None:
         _copy_template_tree(skill_source, skill_target)
 
 
-def _configured_harnesses(project_root: Path) -> tuple[str, ...]:
+def configured_harnesses(project_root: Path) -> tuple[str, ...]:
     """Return supported harnesses with repository-scoped configuration."""
     detected: list[str] = []
     for agent_type, relative_path in _HARNESS_MCP_CONFIG_PATHS.items():
@@ -106,7 +109,7 @@ def _configured_harnesses(project_root: Path) -> tuple[str, ...]:
     return tuple(detected)
 
 
-def _write_mcp_config(project_root: Path, agent_type: str) -> None:
+def write_mcp_config(project_root: Path, agent_type: str) -> None:
     """Merge and verify one harness's repository-scoped Arena configuration."""
     permission_path: Path | None
     permission_data: dict[str, object] | None
@@ -185,11 +188,11 @@ def _merge_codex_mcp_config(target: Path) -> None:
     """Append Arena to Codex TOML without replacing existing configuration."""
     content = target.read_text(encoding="utf-8") if target.exists() else ""
     try:
-        config_data = tomllib.loads(content)
+        config_data = cast(dict[str, object], tomllib.loads(content))
     except tomllib.TOMLDecodeError as exc:
         raise click.ClickException(f"unable to merge invalid TOML file {target}: {exc}") from exc
     mcp_servers = config_data.get("mcp_servers", {})
-    arena_config = mcp_servers.get("arena") if isinstance(mcp_servers, dict) else None
+    arena_config = cast(dict[str, object], mcp_servers).get("arena") if isinstance(mcp_servers, dict) else None
     if isinstance(arena_config, dict):
         if "default_tools_approval_mode" in arena_config:
             _verify_codex_mcp_config(target)
@@ -223,7 +226,7 @@ def _merge_codex_mcp_config(target: Path) -> None:
 
 def _verify_codex_mcp_config(target: Path) -> None:
     """Require Codex to use the project Arena endpoint and write approvals."""
-    config_data = tomllib.loads(target.read_text(encoding="utf-8"))
+    config_data = cast(dict[str, object], tomllib.loads(target.read_text(encoding="utf-8")))
     expected = {
         "mcp_servers": {
             "arena": {
@@ -240,11 +243,12 @@ def _merge_json_file(target: Path, additions: dict[str, object]) -> None:
     """Recursively add missing JSON values while preserving existing values."""
     if target.exists():
         try:
-            config_data = json.loads(target.read_text(encoding="utf-8"))
+            loaded: object = json.loads(target.read_text(encoding="utf-8"))  # pyright: ignore[reportAny]
         except json.JSONDecodeError as exc:
             raise click.ClickException(f"unable to merge invalid JSON file {target}: {exc}") from exc
-        if not isinstance(config_data, dict):
+        if not isinstance(loaded, dict):
             raise click.ClickException(f"unable to merge JSON file {target}: top-level value must be an object")
+        config_data = cast(dict[str, object], loaded)
     else:
         config_data = {}
 
@@ -260,10 +264,15 @@ def _merge_missing_values(existing: dict[str, object], additions: dict[str, obje
     for key, addition in additions.items():
         current = existing.get(key)
         if isinstance(current, dict) and isinstance(addition, dict):
-            changed = _merge_missing_values(current, addition) or changed
+            changed = _merge_missing_values(
+                cast(dict[str, object], current),
+                cast(dict[str, object], addition),
+            ) or changed
         elif isinstance(current, list) and isinstance(addition, list):
-            missing_items = [item for item in addition if item not in current]
-            current.extend(missing_items)
+            current_items = cast(list[object], current)
+            addition_items = cast(list[object], addition)
+            missing_items = [item for item in addition_items if item not in current_items]
+            current_items.extend(missing_items)
             changed = bool(missing_items) or changed
         elif key not in existing:
             existing[key] = addition
@@ -274,11 +283,18 @@ def _merge_missing_values(existing: dict[str, object], additions: dict[str, obje
 def _contains_expected_values(existing: object, expected: object) -> bool:
     """Return whether nested configuration contains every expected value."""
     if isinstance(expected, dict):
-        return isinstance(existing, dict) and all(
-            key in existing and _contains_expected_values(existing[key], value) for key, value in expected.items()
+        if not isinstance(existing, dict):
+            return False
+        existing_values = cast(dict[object, object], existing)
+        expected_values = cast(dict[object, object], expected)
+        return all(
+            key in existing_values and _contains_expected_values(existing_values[key], value)
+            for key, value in expected_values.items()
         )
     if isinstance(expected, list):
-        return isinstance(existing, list) and all(value in existing for value in expected)
+        return isinstance(existing, list) and all(
+            value in cast(list[object], existing) for value in cast(list[object], expected)
+        )
     return existing == expected
 
 
