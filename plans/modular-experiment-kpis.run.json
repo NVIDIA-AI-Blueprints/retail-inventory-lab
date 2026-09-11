@@ -114,7 +114,7 @@
   },
   "phases": [
     {
-      "checkpoint_commit": null,
+      "checkpoint_commit": "756d9f15bb60a7df353d7df419c6df059e29d754",
       "heading": "Phase 0 - Remove the packaging cache prerequisite",
       "implementation": {
         "completion": "COMPLETE",
