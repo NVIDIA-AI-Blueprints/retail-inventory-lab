@@ -6,11 +6,13 @@ import json
 import re
 from fractions import Fraction
 from pathlib import Path
+from typing import Any
 
 import pandas as pd
 import pytest
 import torch
 
+import inventory_lab.evaluation.monte_carlo as monte_carlo_module
 from inventory_lab.config import (
     AggregationConfig,
     EvaluationProtocol,
@@ -24,13 +26,18 @@ from inventory_lab.evaluation.monte_carlo import (
     EpisodeSpec,
     _aggregate_summary,
     _bounded_episode_plan,
+    _extract_node_sku_records,
     _kpi_dict_to_flat_record,
+    _materialize_kpi_batch,
     _merge_distributed_record_payloads,
+    _node_sku_records_from_materialized_batch,
     _shard_episode_plan,
+    _slice_kpis_batch_row,
 )
 from inventory_lab.evaluation.reporting import save_results
 from inventory_lab.sim._trajectory import TRAJECTORY_FIELDS
 from inventory_lab.sim.kpi import _var_cvar
+from inventory_lab.sim.rollout import RolloutResult
 
 
 def _protocol(*, warmup: int = 0, measured: int | None = None) -> EvaluationProtocol:
@@ -236,6 +243,159 @@ def test_stockout_count_conversion_and_aggregation_preserve_event_units() -> Non
 
     assert summary["stockout_events"]["mean"] == 4
     assert summary["service_level"]["mean"] == pytest.approx(0.75)
+
+
+def test_batched_kpi_materialization_uses_one_cpu_transfer(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    cpu_calls: list[tuple[int, ...]] = []
+    original_cpu = torch.Tensor.cpu
+
+    def tracked_cpu(tensor: torch.Tensor, *args: object, **kwargs: object) -> torch.Tensor:
+        cpu_calls.append(tuple(tensor.shape))
+        return original_cpu(tensor, *args, **kwargs)
+
+    monkeypatch.setattr(torch.Tensor, "cpu", tracked_cpu)
+    kpis = {
+        "total_cost": torch.tensor([10.0, 20.0]),
+        "stockout_node_sku_days": torch.tensor([2.0, 4.0]),
+        "fill_rate_by_node_sku": torch.tensor(
+            [
+                [[0.8, 0.9], [0.7, 0.6]],
+                [[0.5, 0.4], [0.3, 0.2]],
+            ]
+        ),
+        "stockout_rate_by_node_sku": torch.tensor(
+            [
+                [[0.2, 0.1], [0.3, 0.4]],
+                [[0.5, 0.6], [0.7, 0.8]],
+            ]
+        ),
+    }
+
+    materialized = _materialize_kpi_batch(
+        kpis,
+        include_node_sku=True,
+    )
+
+    assert len(cpu_calls) == 1
+    torch.testing.assert_close(materialized["total_cost"], kpis["total_cost"])
+    torch.testing.assert_close(
+        materialized["fill_rate_by_node_sku"],
+        kpis["fill_rate_by_node_sku"],
+    )
+
+
+def test_batched_kpi_records_match_per_episode_compatibility_helpers() -> None:
+    components = load_scenario_components("baseline", device="cpu")
+    graph = components.graph
+    specs = [
+        EpisodeSpec(episode_id=3, master_seed=17, rollout_seed=17),
+        EpisodeSpec(episode_id=8, master_seed=29, rollout_seed=29),
+    ]
+    row_count = len(specs)
+    retailer_count = graph.retailer_indices.numel()
+    sku_count = graph.num_skus
+    node_values = torch.arange(
+        row_count * retailer_count * sku_count,
+        dtype=torch.float32,
+    ).reshape(row_count, retailer_count, sku_count)
+    kpis = {
+        "total_cost": torch.tensor([10.0, 20.0]),
+        "fill_rate": torch.tensor([0.8, 0.6]),
+        "service_level": torch.tensor([0.75, 0.5]),
+        "stockout_node_sku_days": torch.tensor([2.0, 4.0]),
+        "fill_rate_by_node_sku": node_values / 100.0,
+        "stockout_rate_by_node_sku": node_values / 200.0,
+        "cumulative_lost_sales_by_node_sku": node_values + 1.0,
+        "cumulative_demand_by_node_sku": node_values + 10.0,
+    }
+
+    expected_episode_records = [
+        _kpi_dict_to_flat_record(
+            {key: value[row : row + 1] for key, value in kpis.items()},
+            episode_id=spec.episode_id,
+            master_seed=spec.master_seed,
+        )
+        for row, spec in enumerate(specs)
+    ]
+    expected_node_sku_records = [
+        record
+        for row, spec in enumerate(specs)
+        for record in _extract_node_sku_records(
+            {key: value[row : row + 1] for key, value in kpis.items()},
+            episode_id=spec.episode_id,
+            graph=graph,
+        )
+    ]
+
+    materialized = _materialize_kpi_batch(
+        kpis,
+        include_node_sku=True,
+    )
+    episode_records = [
+        _kpi_dict_to_flat_record(
+            _slice_kpis_batch_row(materialized, row),
+            episode_id=spec.episode_id,
+            master_seed=spec.master_seed,
+        )
+        for row, spec in enumerate(specs)
+    ]
+    retailer_node_indices = [int(index) for index in graph.retailer_indices.tolist()]
+    node_sku_records = _node_sku_records_from_materialized_batch(
+        materialized,
+        specs,
+        graph,
+        retailer_node_indices=retailer_node_indices,
+        serviceable_sku_ids_by_node={
+            node_idx: graph.serviceable_sku_ids(node_idx)
+            for node_idx in retailer_node_indices
+        },
+    )
+
+    assert episode_records == expected_episode_records
+    assert node_sku_records == expected_node_sku_records
+
+
+def test_scenario_evaluation_processes_batched_kpis_on_cpu(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    components = load_scenario_components("baseline", device="cpu")
+    original_run_rollout = monte_carlo_module.run_rollout
+    original_flat_record = monte_carlo_module._kpi_dict_to_flat_record
+
+    def guarded_rollout(**kwargs: Any) -> RolloutResult:
+        rollout = original_run_rollout(**kwargs)
+        rollout.episode_kpis = []
+        return rollout
+
+    def checked_flat_record(
+        kpis: dict[str, torch.Tensor],
+        episode_id: int,
+        master_seed: int,
+    ) -> dict[str, int | float]:
+        assert all(value.device.type == "cpu" for value in kpis.values())
+        return original_flat_record(kpis, episode_id, master_seed)
+
+    monkeypatch.setattr(monte_carlo_module, "run_rollout", guarded_rollout)
+    monkeypatch.setattr(
+        monte_carlo_module,
+        "_kpi_dict_to_flat_record",
+        checked_flat_record,
+    )
+    result = run_scenario_evaluation(
+        scenario_components=components,
+        policy=lambda state: torch.zeros(
+            state.inventory.shape[0], components.graph.num_actions
+        ),
+        runtime=RuntimeConfig(device="cpu", num_envs=2),
+        evaluation_protocol=_protocol(),
+        horizon=2,
+        include_node_sku_records=True,
+    )
+
+    assert len(result.episode_records) == 2
+    assert result.node_sku_records
 
 
 def test_lost_sales_aggregation_keeps_units_and_penalty_cost_distinct() -> None:

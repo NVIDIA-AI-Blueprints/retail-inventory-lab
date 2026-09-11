@@ -55,17 +55,22 @@ class Policy(Protocol):
 # ---------------------------------------------------------------------------
 
 
+_BATCH_LEVEL_KPI_KEYS = frozenset({"var_95", "cvar_95"})
+
+
 @dataclass
 class RolloutResult:
     """Container for rollout results.
 
     Attributes
     ----------
+    batched_kpis : dict[str, Tensor]
+        Batched per-episode KPI storage. Every tensor has leading dimension
+        ``num_episodes``, remains on the rollout device, and excludes batch-level
+        ``var_95`` and ``cvar_95`` statistics.
     episode_kpis : list[dict[str, Tensor]]
-        Per-completed-episode KPI dicts (from :func:`compute_episode_kpis`).
-        Each dict has keys like ``total_cost``, ``fill_rate``, etc.
-        Per-environment tensors are squeezed to scalars or 1-D where
-        the batch dimension was 1 (single env slice).
+        Per-completed-episode views into ``batched_kpis``. Each value keeps a
+        singleton leading batch dimension.
     episode_seeds : list[int]
         Immutable per-episode seed identities (parallel to ``episode_kpis``).
         The complete ordered list and allocated batch size derive one rollout
@@ -101,6 +106,7 @@ class RolloutResult:
     wall_clock_seconds: float
     trajectories: dict[str, Tensor] | None = None
     metadata: dict[str, Any] = field(default_factory=dict)
+    batched_kpis: dict[str, Tensor] = field(default_factory=dict, kw_only=True)
 
 
 # ---------------------------------------------------------------------------
@@ -460,16 +466,25 @@ def run_rollout(
     wall_end = time.perf_counter()
 
     # ---------------------------------------------------------------
-    # Split batch KPIs into per-episode dicts (post-loop, single pass)
+    # Assemble one device-local tensor per KPI, then expose the historical
+    # per-episode dictionaries as inexpensive row views into that storage.
     # ---------------------------------------------------------------
-    _BATCH_LEVEL_KEYS = {"var_95", "cvar_95"}
-    collected_kpis: list[dict[str, Tensor]] = []
-    for batch_kpis in collected_batch_kpis:
-        n = next(iter(batch_kpis.values())).shape[0]
-        for i in range(n):
-            kpis = {k: v[i : i + 1].clone() for k, v in batch_kpis.items() if k not in _BATCH_LEVEL_KEYS}
-            collected_kpis.append(kpis)
-    collected_kpis = collected_kpis[:num_episodes]
+    per_episode_keys = [
+        key
+        for key in collected_batch_kpis[0]
+        if key not in _BATCH_LEVEL_KPI_KEYS
+    ]
+    batched_kpis = {
+        key: torch.cat(
+            [batch_kpis[key] for batch_kpis in collected_batch_kpis],
+            dim=0,
+        )[:num_episodes]
+        for key in per_episode_keys
+    }
+    episode_kpis = [
+        {key: value[index : index + 1] for key, value in batched_kpis.items()}
+        for index in range(num_episodes)
+    ]
 
     # Transfer seeds to CPU (single host sync at rollout boundary)
     collected_seeds: list[int] = []
@@ -515,13 +530,14 @@ def run_rollout(
         )
 
     return RolloutResult(
-        episode_kpis=collected_kpis,
+        episode_kpis=episode_kpis,
         episode_seeds=collected_seeds,
-        num_episodes=len(collected_kpis),
+        num_episodes=num_episodes,
         horizon=T,
         wall_clock_seconds=wall_end - wall_start,
         trajectories=trajectories,
         metadata=metadata,
+        batched_kpis=batched_kpis,
     )
 
 
