@@ -9,9 +9,9 @@ changes assistant result recording and presentation, not simulator KPI semantics
 
 ## Execution State
 
-**Current Phase:** Phase 0 - Remove the packaging cache prerequisite
+**Current Phase:** Phase 1 - Configure the metric catalog
 **Status:** pending
-**Next Phase:** Phase 1 - Configure the metric catalog
+**Next Phase:** Phase 2 - Replace the result contract across backend consumers
 **Final Review:** pending
 **Integration Target:** min-sim-changes
 **Approval Gate:** Explicit invocation of $implement-plan with this plan path
@@ -193,7 +193,7 @@ git diff --check
 
 **Goal:** Run the wheel-install regression without requiring a previously populated dependency cache.
 
-**Status:** pending
+**Status:** complete
 
 **Depends on:** none
 

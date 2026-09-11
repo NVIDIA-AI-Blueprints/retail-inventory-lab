@@ -101,6 +101,7 @@ for module in (inventory_lab, inventory_lab_assistant):
     venv = tmp_path / "base"
     _run([sys.executable, "-m", "venv", str(venv)], cwd=tmp_path)
     python = venv / "bin" / "python"
+    # Allow dependency resolution, as the wheel builds do, without requiring a warm cache.
     _run(
         [
             "uv",
@@ -108,7 +109,6 @@ for module in (inventory_lab, inventory_lab_assistant):
             "install",
             "--python",
             str(python),
-            "--offline",
             "--find-links",
             str(wheels),
             str(inventory_wheel),

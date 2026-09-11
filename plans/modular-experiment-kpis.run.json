@@ -116,11 +116,52 @@
     {
       "checkpoint_commit": null,
       "heading": "Phase 0 - Remove the packaging cache prerequisite",
-      "implementation": null,
-      "phase_base": null,
-      "review_cycles": [],
-      "status": "pending",
-      "validation": [],
+      "implementation": {
+        "completion": "COMPLETE",
+        "report": "Removed --offline from the existing built-wheel install and added a cache rationale comment. Fresh environment, both built wheel inputs, metadata and installed API assertions remain. Implementation lint, focused packaging test, and diff check passed; no exceptions."
+      },
+      "phase_base": "d9983f2fb5ca8950b2e9dfe94255b1c7a8505ba5",
+      "review_cycles": [
+        {
+          "acceptance": "All PASS: uncached resolution permitted; both built wheels in fresh venv; metadata/version/scenario/RunSpec/removed-API/module-location assertions intact; lint and focused test pass; sole product edit authorized. Ending snapshot matches starting identity.",
+          "base": "d9983f2fb5ca8950b2e9dfe94255b1c7a8505ba5",
+          "cycle": "phase0-review1",
+          "findings": [],
+          "fingerprint": "aeccbe71538c6cdec2778a6f1e2a9447759b01005469c2709428b99ddda631af",
+          "pre_existing": [],
+          "risks": [
+            "Cold-cache installation not independently rerun; configured index access remains required for uncached dependencies."
+          ],
+          "run_id": "6934ed1358644d8899521bf86a41f9ff",
+          "target": "worktree",
+          "validation": "All three exact commands CURRENT, logs inspected: lint exit0; focused test1passed320deselected13.92seconds exit0; diffcheck exit0. No redundant tests run.",
+          "verdict": "CLEAR"
+        }
+      ],
+      "status": "complete",
+      "validation": [
+        {
+          "command": "uv run --directory agent python -m ruff check src tests",
+          "exit_code": 0,
+          "log": "/tmp/implement-plan-6934ed1358644d8899521bf86a41f9ff-opa7na8s/phase0-0.log",
+          "result": "All checks passed!\n",
+          "working_directory": "/home/nvidia/wjcoupe/retail-inventory-lab-modular-kpis-20260911"
+        },
+        {
+          "command": "uv run --directory agent python -m pytest -k 'test_built_wheels_expose_versioned_one_way_dependency_and_installed_apis' -q",
+          "exit_code": 0,
+          "log": "/tmp/implement-plan-6934ed1358644d8899521bf86a41f9ff-opa7na8s/phase0-1.log",
+          "result": ".                                                                        [100%]\n1 passed, 320 deselected in 13.92s\n",
+          "working_directory": "/home/nvidia/wjcoupe/retail-inventory-lab-modular-kpis-20260911"
+        },
+        {
+          "command": "git diff --check",
+          "exit_code": 0,
+          "log": "/tmp/implement-plan-6934ed1358644d8899521bf86a41f9ff-opa7na8s/phase0-2.log",
+          "result": "Passed; no output.",
+          "working_directory": "/home/nvidia/wjcoupe/retail-inventory-lab-modular-kpis-20260911"
+        }
+      ],
       "write_surface_exceptions": []
     },
     {
