@@ -223,7 +223,7 @@
       "write_surface_exceptions": []
     },
     {
-      "checkpoint_commit": null,
+      "checkpoint_commit": "1806ccf6f6d05cf7d0e226e08ffd1e0a1e64ace7",
       "heading": "Phase 2 - Replace the result contract across backend consumers",
       "implementation": {
         "completion": "COMPLETE",
