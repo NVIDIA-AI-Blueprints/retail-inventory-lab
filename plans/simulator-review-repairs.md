@@ -2,9 +2,9 @@
 
 ## Execution State
 
-**Current Phase:** Phase 0 - Restore trustworthy GPU validation
+**Current Phase:** Phase 1 - Correct and unify empirical CVaR
 **Status:** pending
-**Next Phase:** Phase 1 - Correct and unify empirical CVaR
+**Next Phase:** Phase 2 - Preserve integer episode identity
 **Final Review:** pending
 **Approval Gate:** Explicit invocation of $implement-plan with this plan path
 
@@ -201,9 +201,14 @@ git diff --check
 
 ## Phase 0 - Restore trustworthy GPU validation
 
+User-approved resume: fix the pre-existing import-order error in
+`inventory-lab/examples/mlp/evaluate.py` as a Phase 0 write-surface exception,
+then rerun validation and independent review. Approval: user replied "yes"
+to the coordinator's explicit repair-and-resume question.
+
 **Goal:** Repair test API calls, isolate invalid CUDA inputs, and make device and dependency coverage explicit.
 
-**Status:** pending
+**Status:** complete
 
 **Depends on:** none
 

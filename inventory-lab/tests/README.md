@@ -380,3 +380,31 @@ Agents must report:
 - tests not run
 - known gaps
 - whether semantics, reproducibility, or throughput remain uncertain
+
+## Device and optional dependency selection
+
+The shared module-scoped `device` fixture always collects a CPU instance and a
+`gpu`-marked CUDA instance. CUDA cases skip when unavailable; `-m "not gpu"`
+selects CPU coverage even on GPU hosts. GPU-specific tests use `gpu_device` and
+an explicit `gpu` mark. Nonfinite CUDA action rejection runs in fresh, bounded
+Python subprocesses, synchronizes inside each child, and checks the assertion
+message; healthy decoding and profiler tests remain in the parent process.
+
+Library integration CI installs `[dev,torchrl]` and excludes the agent-owned
+`tests/regression/test_agent_treatment_worker.py`. The complete TorchRL adapter
+module covers baseline/TS1 and KPIs on/off, including `check_env_specs` and eight
+steps across episode boundaries. Release dependency checks build this checkout's
+wheel, use fresh Python 3.11 CPU environments, and retain commands, versions,
+import paths, and logs under the supplied output directory:
+
+```bash
+uv run --directory inventory-lab --extra dev --extra torchrl python scripts/check_release_dependencies.py --mode minimal --output-dir /tmp/inventory-minimal
+uv run --directory inventory-lab --extra dev --extra torchrl python scripts/check_release_dependencies.py --mode torchrl-bounds --output-dir /tmp/inventory-torchrl
+```
+
+Minimal mode verifies installed core imports, a CPU vector reset/step, and the
+missing-extra factory error without installing TorchRL. Bounds mode resolves the
+latest available patch in TorchRL 0.8 and 0.12 with compatible Torch/TensorDict,
+runs the complete adapter module against the wheel, and rejects missing tests or
+skips. Dependency installation failures and unavailable wheels are failures;
+CPU CI does not satisfy the separate actual-CUDA release gates.

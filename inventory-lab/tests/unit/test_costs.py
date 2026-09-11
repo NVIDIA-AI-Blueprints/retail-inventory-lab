@@ -47,13 +47,6 @@ CONFIGS_DIR = Path(__file__).resolve().parents[2] / "tests" / "fixtures" / "conf
 # ---------------------------------------------------------------------------
 
 
-def _available_devices():
-    devices = ["cpu"]
-    if torch.cuda.is_available():
-        devices.append("cuda:0")
-    return devices
-
-
 def _dev(graph) -> torch.device:
     return graph.node_types.device
 
@@ -63,9 +56,9 @@ def _dev(graph) -> torch.device:
 # ---------------------------------------------------------------------------
 
 
-@pytest.fixture(params=_available_devices(), scope="module")
-def graph(request):
-    return compile_graph(BASELINE_CSV_DIR, device=request.param)
+@pytest.fixture(scope="module")
+def graph(device):
+    return compile_graph(BASELINE_CSV_DIR, device=device)
 
 
 @pytest.fixture(scope="module")
@@ -879,6 +872,8 @@ class TestGPUCosts:
         abar_cpu[:, e3_idx, 0] = 10.0
         costs_cpu = cm_cpu.compute(inv_cpu, lost_cpu, abar_cpu, cm_cpu.default_parameters)
 
-        costs_gpu = cm_gpu.compute(inv_cpu.to(gpu_device), lost_cpu.to(gpu_device), abar_cpu.to(gpu_device))
+        costs_gpu = cm_gpu.compute(
+            inv_cpu.to(gpu_device), lost_cpu.to(gpu_device), abar_cpu.to(gpu_device), cm_gpu.default_parameters
+        )
 
         torch.testing.assert_close(costs_gpu.cpu(), costs_cpu, atol=1e-4, rtol=1e-5)

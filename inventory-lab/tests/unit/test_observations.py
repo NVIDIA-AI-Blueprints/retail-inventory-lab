@@ -48,13 +48,6 @@ L_MAX = 5
 # ---------------------------------------------------------------------------
 
 
-def _available_devices():
-    devices = ["cpu"]
-    if torch.cuda.is_available():
-        devices.append("cuda:0")
-    return devices
-
-
 def _dev(graph) -> torch.device:
     return graph.node_types.device
 
@@ -68,9 +61,9 @@ def _observation_config(**overrides: object) -> ObservationConstructionConfig:
 # ---------------------------------------------------------------------------
 
 
-@pytest.fixture(params=_available_devices(), ids=lambda d: d.replace(":", ""))
-def graph(request):
-    return compile_graph(BASELINE_CSV_DIR, device=request.param)
+@pytest.fixture()
+def graph(device):
+    return compile_graph(BASELINE_CSV_DIR, device=device)
 
 
 @pytest.fixture
@@ -314,9 +307,9 @@ TS1_CSV_DIR = Path(__file__).resolve().parents[2] / "src" / "scenarios" / "ts1" 
 class TestActionIndicesTS1:
     """The flat action set contains exactly the eligible edge/SKU pairs."""
 
-    @pytest.fixture(params=_available_devices(), ids=lambda d: d.replace(":", ""))
-    def ts1_graph(self, request):
-        return compile_graph(TS1_CSV_DIR, device=request.param)
+    @pytest.fixture()
+    def ts1_graph(self, device):
+        return compile_graph(TS1_CSV_DIR, device=device)
 
     def test_F_equals_eligible_pair_count(self, ts1_graph):
         """|F| must equal the number of True slots in edge_sku_mask."""

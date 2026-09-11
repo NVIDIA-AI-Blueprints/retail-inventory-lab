@@ -44,13 +44,6 @@ CONFIGS_DIR = Path(__file__).resolve().parents[2] / "tests" / "fixtures" / "conf
 # ---------------------------------------------------------------------------
 
 
-def _available_devices():
-    devices = ["cpu"]
-    if torch.cuda.is_available():
-        devices.append("cuda:0")
-    return devices
-
-
 def _dev(graph) -> torch.device:
     return graph.node_types.device
 
@@ -189,9 +182,9 @@ def test_partial_kpi_profile_reads_no_physical_or_policy_state(graph) -> None:
 # ---------------------------------------------------------------------------
 
 
-@pytest.fixture(params=_available_devices(), ids=lambda d: d.replace(":", ""))
-def graph(request):
-    return compile_graph(BASELINE_CSV_DIR, device=request.param)
+@pytest.fixture()
+def graph(device):
+    return compile_graph(BASELINE_CSV_DIR, device=device)
 
 
 @pytest.fixture

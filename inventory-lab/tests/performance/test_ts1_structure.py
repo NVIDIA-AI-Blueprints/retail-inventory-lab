@@ -55,13 +55,6 @@ CONFIGS_DIR = Path(__file__).resolve().parents[2] / "tests" / "fixtures" / "conf
 # ---------------------------------------------------------------------------
 
 
-def _available_devices():
-    devices = ["cpu"]
-    if torch.cuda.is_available():
-        devices.append("cuda:0")
-    return devices
-
-
 def _dev(graph) -> torch.device:
     return graph.node_types.device
 
@@ -163,9 +156,9 @@ def test_profile_range_attributes_linked_d2h_device_event() -> None:
 # ---------------------------------------------------------------------------
 
 
-@pytest.fixture(params=_available_devices(), ids=lambda d: d.replace(":", ""))
-def graph(request):
-    return compile_graph(TS1_NETWORK_DIR, device=request.param)
+@pytest.fixture()
+def graph(device):
+    return compile_graph(TS1_NETWORK_DIR, device=device)
 
 
 @pytest.fixture
