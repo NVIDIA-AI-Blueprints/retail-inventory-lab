@@ -7,9 +7,9 @@ without the review's temporary files or earlier conversation.
 
 ## Execution State
 
-**Current Phase:** Phase 2 - Remove normalization synchronization from hot paths
+**Current Phase:** Phase 3 - Persist evaluated MLP policy provenance
 **Status:** pending
-**Next Phase:** Phase 3 - Persist evaluated MLP policy provenance
+**Next Phase:** none
 **Final Review:** pending
 **Approval Gate:** Explicit invocation of $implement-plan with plans/code-review-fixes.md
 **Integration Target:** min-sim-changes
@@ -317,7 +317,7 @@ git diff --check
 
 **Goal:** Resolve ILCR-003 while preserving Phase 1 arithmetic and checkpoint/device lifecycle.
 
-**Status:** pending
+**Status:** complete
 
 **Depends on:** Phase 1 - Compute stable normalization moments
 
@@ -388,11 +388,11 @@ git diff --check
 
 **Acceptance checks:**
 
-- [ ] Every warmed training/frozen-inference normalization range has captured CUDA work and zero host scalar extractions, D2H copies, synchronization or dynamic `aten::nonzero` operations.
-- [ ] The normalized environment-step gate executes observation/reward normalization through the real wrapper, not an isolated no-op path.
-- [ ] Fresh/restored/frozen/unfrozen/shape-changed/device-moved instances use valid initialized statistics; no stale host metadata bypasses initialization or overwrites loaded values.
-- [ ] Phase 1 numerical and count oracles still pass on CPU/CUDA, with no required skips.
-- [ ] Existing simulator-cycle profiler tests pass; no new dependency or unsupported throughput claim is introduced.
+- [x] Every warmed training/frozen-inference normalization range has captured CUDA work and zero host scalar extractions, D2H copies, synchronization or dynamic `aten::nonzero` operations.
+- [x] The normalized environment-step gate executes observation/reward normalization through the real wrapper, not an isolated no-op path.
+- [x] Fresh/restored/frozen/unfrozen/shape-changed/device-moved instances use valid initialized statistics; no stale host metadata bypasses initialization or overwrites loaded values.
+- [x] Phase 1 numerical and count oracles still pass on CPU/CUDA, with no required skips.
+- [x] Existing simulator-cycle profiler tests pass; no new dependency or unsupported throughput claim is introduced.
 
 **Review focus:**
 

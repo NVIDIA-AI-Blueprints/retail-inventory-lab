@@ -150,3 +150,116 @@ def test_checkpoint_extra_state_and_frozen_restore(device: str, feature_ndim: in
             result, ((probe.double() - updated_mean) / (updated_var.sqrt() + loaded.eps)).float()
         )
         assert loaded.count.item() == (8 if feature_ndim == 0 else 4)
+
+
+@pytest.mark.parametrize("feature_ndim", [0, 1])
+@pytest.mark.parametrize("assign", [False, True])
+def test_direct_state_dict_load_rebuilds_readiness(device: str, feature_ndim: int, assign: bool) -> None:
+    value = torch.tensor([[10000.0, 20000.0], [10002.0, 20002.0]], device=device)
+    source = RunningMeanStd(feature_ndim=feature_ndim)
+    source.update(value)
+    saved = copy.deepcopy(source.state_dict())
+    assert set(saved) == {"mean", "var", "count", "initialized"}
+    loaded = RunningMeanStd(feature_ndim=feature_ndim).to(device)
+    loaded.load_state_dict(saved, assign=assign)
+    expected_mean, expected_var = _oracle(value, feature_ndim)
+    torch.testing.assert_close(
+        loaded.normalize(value), ((value.double() - expected_mean) / (expected_var.sqrt() + loaded.eps)).float()
+    )
+    for name, tensor in saved.items():
+        assert torch.equal(loaded.state_dict()[name], tensor)
+    loaded.update(value + 4)
+    mean, var = _oracle(torch.cat([value, value + 4]), feature_ndim)
+    torch.testing.assert_close(loaded.mean, mean.float())
+    torch.testing.assert_close(loaded.var, var.float())
+
+    # Loading an uninitialized checkpoint into a used object must clear readiness.
+    fresh_state = RunningMeanStd(feature_ndim=feature_ndim).state_dict()
+    loaded.load_state_dict(fresh_state, assign=assign)
+    loaded.update(value)
+    torch.testing.assert_close(loaded.mean, expected_mean.float())
+    torch.testing.assert_close(loaded.var, expected_var.float())
+    assert loaded.initialized.item()
+
+
+def test_shape_change_and_uninitialized_extra_state(device: str) -> None:
+    transform = RunningMeanStdTransform(in_keys=["observation"], feature_ndim=1).to(device)
+    value = torch.tensor([[1.0, 3.0], [5.0, 7.0]], device=device)
+    transform(TensorDict({"observation": value.clone()}, batch_size=[2]))
+    transform.freeze()
+    changed = torch.tensor([[2.0, 4.0, 6.0], [8.0, 10.0, 12.0]], device=device)
+    result = transform(TensorDict({"observation": changed.clone()}, batch_size=[2]))
+    torch.testing.assert_close(result["observation"], changed)
+    assert transform.count.item() == 0
+    assert transform.mean.shape == (3,)
+    transform.unfreeze()
+    transform(TensorDict({"observation": changed.clone()}, batch_size=[2]))
+    mean, var = _oracle(changed, 1)
+    torch.testing.assert_close(transform.mean, mean.float())
+    torch.testing.assert_close(transform.var, var.float())
+    transform.set_extra_state(copy.deepcopy(
+        RunningMeanStdTransform(in_keys=["observation"], feature_ndim=1).get_extra_state()
+    ))
+    transform(TensorDict({"observation": value.clone()}, batch_size=[2]))
+    mean, var = _oracle(value, 1)
+    torch.testing.assert_close(transform.mean, mean.float())
+    torch.testing.assert_close(transform.var, var.float())
+    assert transform.count.item() == 2
+
+
+@pytest.mark.gpu
+@pytest.mark.parametrize("explicit_move", [False, True])
+def test_device_moves_preserve_initialized_statistics(gpu_device, explicit_move: bool) -> None:
+    transform = RunningMeanStdTransform(in_keys=["observation"], feature_ndim=1)
+    value = torch.tensor([[10000.0, 20000.0], [10002.0, 20002.0]])
+    transform(TensorDict({"observation": value.clone()}, batch_size=[2]))
+    transform.freeze()
+    saved = copy.deepcopy(transform.stats.state_dict())
+    for target in [gpu_device, "cpu", gpu_device]:
+        if explicit_move:
+            transform.to(target)
+        probe = (value + 4).to(target)
+        output = transform(TensorDict({"observation": probe}, batch_size=[2]))["observation"]
+        mean, var = _oracle(value, 1)
+        expected = ((value.double() + 4 - mean) / (var.sqrt() + transform.eps)).float()
+        torch.testing.assert_close(output.cpu(), expected)
+        for name, tensor in saved.items():
+            actual = transform.stats.state_dict()[name]
+            assert actual.device == probe.device
+            assert torch.equal(actual.cpu(), tensor)
+    transform.unfreeze()
+    transform(TensorDict({"observation": (value + 4).to(gpu_device)}, batch_size=[2]))
+    mean, var = _oracle(torch.cat([value, value + 4]), 1)
+    torch.testing.assert_close(transform.mean.cpu(), mean.float())
+    torch.testing.assert_close(transform.var.cpu(), var.float())
+    assert transform.count.item() == 4
+
+
+@pytest.mark.parametrize("load_path", ["stats", "transform", "extra_state", "initialized_setter"])
+def test_loaded_false_readiness_with_matching_shape_initializes(device: str, load_path: str) -> None:
+    """A matching allocated shape cannot override the serialized false flag."""
+    transform = RunningMeanStdTransform(in_keys=["observation"], feature_ndim=1)
+    value = torch.tensor([[1.0, 3.0], [5.0, 7.0]], device=device)
+    transform(TensorDict({"observation": value.clone()}, batch_size=[2]))
+    transform.freeze()
+    if load_path == "stats":
+        state = copy.deepcopy(transform.stats.state_dict())
+        state["initialized"].fill_(False)
+        transform.stats.load_state_dict(state)
+    elif load_path == "transform":
+        state = copy.deepcopy(transform.state_dict())
+        state["stats.initialized"].fill_(False)
+        state["_extra_state"]["initialized"].fill_(False)
+        transform.load_state_dict(state)
+    elif load_path == "extra_state":
+        state = copy.deepcopy(transform.get_extra_state())
+        state["initialized"].fill_(False)
+        transform.set_extra_state(state)
+    else:
+        transform.initialized = torch.zeros((), dtype=torch.bool, device=device)
+    output = transform(TensorDict({"observation": value.clone()}, batch_size=[2]))["observation"]
+    torch.testing.assert_close(output, value)
+    assert transform.initialized.item()
+    assert transform.count.item() == 0
+    assert torch.equal(transform.mean, torch.zeros_like(transform.mean))
+    assert torch.equal(transform.var, torch.ones_like(transform.var))

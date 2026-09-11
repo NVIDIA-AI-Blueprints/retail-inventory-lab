@@ -152,3 +152,22 @@ through partial batches, three reset cycles, warmup, and returned-buffer reuse.
 The same parameterized parity tests run on available CUDA and CPU devices.
 `test_evaluation.py` covers selective/full artifact round trips, invalid late
 groups before any write, and timestamp collisions.
+
+## Running normalization residency
+
+```bash
+uv run --directory inventory-lab --extra dev --extra torchrl python -m pytest -p no:cacheprovider tests/unit/test_normalization.py -m "not gpu" -q
+uv run --directory inventory-lab --extra dev --extra torchrl python -m pytest -p no:cacheprovider tests/unit/test_normalization.py tests/performance/test_normalization.py tests/performance/test_rollout.py -m "gpu and not slow" -q
+```
+
+Normalization profiler gates warm observation/reward training and the frozen
+restoration factory used by simulator policies before entering protected ranges.
+Every normalization range requires linked CUDA work and rejects scalar extraction,
+D2H transfers, synchronization and dynamic `nonzero`. A tiny real transformed
+`env.step` verifies both statistics counts advance and normalized outputs are
+produced; nested ranges cover the complete observation/reward normalization calls.
+The entire step additionally rejects synchronization, D2H and dynamic `nonzero`.
+ATen's simulator `index_put_` can internally read CPU scalar constants outside
+those normalization calls; that is not a GPU transfer or a normalization read.
+Setup, checkpoint loading, device moves and profiler shutdown are outside the
+warmed ranges. These gates establish residency, not throughput or NCCL behavior.

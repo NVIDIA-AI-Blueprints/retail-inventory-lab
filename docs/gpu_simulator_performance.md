@@ -220,3 +220,26 @@ bytes. Legacy logical trajectory peak grew from 20,281,344 to 449,863,680 bytes
 all-field chunking reduced measured total peak allocation by about 86%, with
 about 7% longer median complete-call time. These are memory/throughput tradeoffs,
 not a GPU speedup claim; rerun the maintained benchmark on the target workload.
+
+## Running normalization residency
+
+Warmed observation and reward normalization now use host readiness metadata
+reconstructed at initialization, state loading and module moves. Serialized
+`initialized`, mean, variance and count tensors retain their keys and dtypes.
+Shape changes initialize new statistics; device changes preserve existing
+statistics. Globally empty updates select the unchanged statistics on device
+with safe denominators. The batch count is filled on device, avoiding the
+synchronizing host-scalar tensor construction as well as count extraction.
+Centered population moments and count-weighted cumulative updates are unchanged.
+
+`tests/performance/test_normalization.py` profiles warmed training, the restored
+frozen observation transform used by simulator policies, and a real normalized
+TorchRL environment step. Each normalization range must contain linked CUDA
+activity and no scalar extraction, D2H transfer, synchronization or dynamic
+`nonzero`. The full step also rejects D2H, synchronization and dynamic `nonzero`;
+its nested ranges isolate complete normalization calls from ATen's CPU scalar
+constant reads inside simulator indexed assignment. Input allocation, warming,
+restoration, device movement and profiler shutdown remain outside these ranges.
+Run the GPU selection in [the testing guide](../inventory-lab/tests/README.md#running-normalization-residency)
+under the device's shared lock. This is a residency regression gate with no
+before/after throughput claim and no multi-rank NCCL qualification.
