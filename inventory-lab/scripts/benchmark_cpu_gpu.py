@@ -1,7 +1,7 @@
 """Benchmark the full public evaluation path on CPU and one CUDA device.
 
-Each timed sample loads the scenario, builds the policy and public configuration
-models, runs ``run_scenario_evaluation``, and materializes its public KPI output.
+Demand and stochastic lead times are generated once on CPU. Each timed sample
+stages and replays those values through the full public evaluation workflow.
 """
 
 from __future__ import annotations
@@ -14,6 +14,7 @@ import statistics
 import subprocess
 import sys
 import time
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
@@ -27,8 +28,9 @@ from inventory_lab.config import (
 )
 from inventory_lab.evaluation import MonteCarloResult, run_scenario_evaluation
 from inventory_lab.policies import DynamicSSPolicy
+from inventory_lab.sim.randomness import derive_rollout_group_seed, make_named_generator
 
-SCHEMA_VERSION = 2
+SCHEMA_VERSION = 3
 MIN_SAMPLE_SECONDS = 0.5
 REPO_ROOT = Path(__file__).resolve().parents[2]
 BENCHMARK_METRICS = [
@@ -43,6 +45,87 @@ BENCHMARK_METRICS = [
     "var_95",
     "cvar_95",
 ]
+
+
+@dataclass(frozen=True)
+class _ExogenousReplay:
+    """CPU-generated demand and compact stochastic lead-time realizations."""
+
+    demand: torch.Tensor  # (period batches, batch, retailers, skus)
+    lead_times: torch.Tensor | None  # (..., edges) or (..., edges, skus)
+
+
+def _replay_samples(
+    samples: torch.Tensor,
+    *,
+    copy_to_out: bool = False,
+    expand_skus: int | None = None,
+) -> Any:
+    """Return a sampler function that consumes one stored period per call."""
+    position = 0
+
+    def sample(
+        batch_size: int,
+        generator: torch.Generator | None = None,
+        out: torch.Tensor | None = None,
+    ) -> torch.Tensor:
+        nonlocal position
+        del generator
+        expected_batch = samples.shape[1]
+        if batch_size != expected_batch:
+            raise RuntimeError(f"replay batch size mismatch: expected {expected_batch}, got {batch_size}")
+        if position >= samples.shape[0]:
+            raise RuntimeError("exogenous replay was exhausted")
+        value = samples[position]
+        position += 1
+        if expand_skus is not None:
+            value = value.unsqueeze(-1).expand(batch_size, -1, expand_skus)
+        if not copy_to_out:
+            return value
+        if out is None:
+            return value.clone()
+        if out.shape != value.shape or out.dtype != value.dtype:
+            raise RuntimeError("replay output buffer does not match the stored values")
+        return out.copy_(value)
+
+    return sample
+
+
+def _generate_exogenous_replay(
+    scenario: str,
+    *,
+    batch_size: int,
+    horizon: int,
+    seeds: list[int],
+) -> _ExogenousReplay:
+    """Generate final demand and lead-time values once using CPU RNG."""
+    if len(seeds) % batch_size:
+        raise ValueError("replay requires complete rollout groups")
+
+    components = load_scenario_components(scenario, device="cpu")
+    lead_config = components.scenario.lead_time
+    demand_batches: list[torch.Tensor] = []
+    lead_time_batches: list[torch.Tensor] = []
+
+    with torch.no_grad():
+        for start in range(0, len(seeds), batch_size):
+            group_seeds = seeds[start : start + batch_size]
+            group_seed = derive_rollout_group_seed(group_seeds, batch_size)
+            lead_generator = make_named_generator(group_seed, "actual_lead_time", "cpu")
+            demand_generator = make_named_generator(group_seed, "demand", "cpu")
+            for _ in range(horizon):
+                if lead_config.mode != "fixed":
+                    if lead_config.sampling_scope == "edge_day":
+                        realized, _ = components.lead_time_module.sample_edge_day(batch_size, generator=lead_generator)
+                    else:
+                        realized = components.lead_time_module.sample(batch_size, generator=lead_generator)
+                    lead_time_batches.append(realized)
+                demand_batches.append(components.demand_sampler.sample(batch_size, generator=demand_generator))
+
+    return _ExogenousReplay(
+        demand=torch.stack(demand_batches),
+        lead_times=(torch.stack(lead_time_batches) if lead_time_batches else None),
+    )
 
 
 def _positive_int(value: str) -> int:
@@ -118,10 +201,21 @@ def _run_once(
     args: argparse.Namespace,
     batch_size: int,
     seeds: list[int],
+    replay: _ExogenousReplay | None = None,
 ) -> tuple[MonteCarloResult, ScenarioComponents]:
     """Build and execute one complete public evaluation workflow."""
     device_name = str(device)
     components = load_scenario_components(scenario, device=device_name)
+    if replay is not None:
+        components.demand_sampler.sample = _replay_samples(  # type: ignore[method-assign]
+            replay.demand.to(device), copy_to_out=True
+        )
+        if replay.lead_times is not None:
+            staged_lead_times = replay.lead_times.to(device)
+            components.lead_time_module.sample = _replay_samples(  # type: ignore[method-assign]
+                staged_lead_times,
+                expand_skus=(components.graph.num_skus if staged_lead_times.ndim == 3 else None),
+            )
     result = run_scenario_evaluation(
         scenario_components=components,
         policy=DynamicSSPolicy(components.graph),
@@ -178,11 +272,12 @@ def _warm_device(
     args: argparse.Namespace,
     batch_size: int,
     seeds: list[int],
+    replay: _ExogenousReplay,
 ) -> dict[str, Any]:
     print(f"Warming {device}: batch={batch_size}, runs={args.warmups}", file=sys.stderr)
     metadata: dict[str, Any] | None = None
     for _ in range(args.warmups):
-        result, components = _run_once(scenario, device, args, batch_size, seeds)
+        result, components = _run_once(scenario, device, args, batch_size, seeds, replay)
         _synchronize(device)
         _validate_result(result, args, seeds)
         metadata = _scenario_metadata(result, components)
@@ -198,10 +293,11 @@ def _measure_sample(
     args: argparse.Namespace,
     batch_size: int,
     seeds: list[int],
+    replay: _ExogenousReplay,
 ) -> tuple[float, dict[str, Any]]:
     _synchronize(device)
     started_ns = time.perf_counter_ns()
-    result, components = _run_once(scenario, device, args, batch_size, seeds)
+    result, components = _run_once(scenario, device, args, batch_size, seeds, replay)
     _synchronize(device)
     elapsed = (time.perf_counter_ns() - started_ns) / 1_000_000_000.0
     _validate_result(result, args, seeds)
@@ -332,11 +428,21 @@ def _benchmark(args: argparse.Namespace) -> dict[str, Any]:
     batches: list[dict[str, Any]] = []
     for batch_index, batch_size in enumerate(batch_sizes):
         seeds = list(range(batch_size * args.cycles_per_sample))
+        replay_started = time.perf_counter()
+        replay = _generate_exogenous_replay(
+            args.scenario,
+            batch_size=batch_size,
+            horizon=args.horizon,
+            seeds=seeds,
+        )
+        replay_generation_seconds = time.perf_counter() - replay_started
         initial_order = devices if batch_index % 2 == 0 else list(reversed(devices))
 
         for device in initial_order:
             record_scenario(
-                _warm_device(args.scenario, device, args, batch_size, seeds)
+                _warm_device(
+                    args.scenario, device, args, batch_size, seeds, replay
+                )
             )
 
         elapsed_by_device: dict[str, list[float]] = {
@@ -348,7 +454,7 @@ def _benchmark(args: argparse.Namespace) -> dict[str, Any]:
             repeat_orders.append([str(device) for device in order])
             for device in order:
                 elapsed, metadata = _measure_sample(
-                    args.scenario, device, args, batch_size, seeds
+                    args.scenario, device, args, batch_size, seeds, replay
                 )
                 record_scenario(metadata)
                 elapsed_by_device[str(device)].append(elapsed)
@@ -379,6 +485,23 @@ def _benchmark(args: argparse.Namespace) -> dict[str, Any]:
                 "batch_size": batch_size,
                 "episodes_per_sample": len(seeds),
                 "environment_steps_per_sample": len(seeds) * args.horizon,
+                "exogenous_replay": {
+                    "source_device": "cpu",
+                    "generation_seconds": replay_generation_seconds,
+                    "generation_included_in_sample_timing": False,
+                    "device_staging_included_in_sample_timing": True,
+                    "storage_bytes": sum(
+                        value.numel() * value.element_size()
+                        for value in (replay.demand, replay.lead_times)
+                        if value is not None
+                    ),
+                    "demand_shape": list(replay.demand.shape),
+                    "lead_time_shape": (
+                        None
+                        if replay.lead_times is None
+                        else list(replay.lead_times.shape)
+                    ),
+                },
                 "warmup_order": [str(device) for device in initial_order],
                 "repeat_measurement_orders": repeat_orders,
                 "cpu": cpu,
@@ -396,7 +519,7 @@ def _benchmark(args: argparse.Namespace) -> dict[str, Any]:
         raise RuntimeError("benchmark did not execute any samples")
     return {
         "schema_version": SCHEMA_VERSION,
-        "scope": "warm_cache_full_public_scenario_evaluation",
+        "scope": "warm_cache_full_public_scenario_evaluation_with_cpu_replay",
         "git": _git_metadata(),
         "scenario": scenario_metadata,
         "workload": {
@@ -406,6 +529,7 @@ def _benchmark(args: argparse.Namespace) -> dict[str, Any]:
             "warmups": args.warmups,
             "repeats": args.repeats,
             "seed_start": 0,
+            "exogenous_inputs": "pre_generated_cpu_replay",
             "store_trajectories": False,
             "retain_rollout_results": False,
             "include_node_sku_records": True,

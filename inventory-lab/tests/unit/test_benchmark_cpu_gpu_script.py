@@ -39,12 +39,15 @@ def test_cpu_only_benchmark_runs_full_public_workflow(tmp_path: Path) -> None:
 
     report = json.loads(result.stdout)
     assert json.loads(output.read_text(encoding="utf-8")) == report
-    assert report["scope"] == "warm_cache_full_public_scenario_evaluation"
+    assert report["scope"] == (
+        "warm_cache_full_public_scenario_evaluation_with_cpu_replay"
+    )
     assert report["scenario"]["name"] == "baseline"
     assert report["scenario"]["components_digest"]
     assert report["runtime"]["cuda"] is None
     assert report["workload"]["retain_rollout_results"] is False
     assert report["workload"]["include_node_sku_records"] is True
+    assert report["workload"]["exogenous_inputs"] == "pre_generated_cpu_replay"
 
     [batch] = report["batches"]
     assert batch["cuda"] is None
@@ -53,7 +56,54 @@ def test_cpu_only_benchmark_runs_full_public_workflow(tmp_path: Path) -> None:
     assert batch["repeat_measurement_orders"] == [["cpu"], ["cpu"]]
     assert len(batch["cpu"]["elapsed_seconds"]) == 2
     assert batch["cpu"]["median_environment_steps_per_second"] > 0
+    assert batch["exogenous_replay"]["source_device"] == "cpu"
+    assert batch["exogenous_replay"]["device_staging_included_in_sample_timing"]
     assert "GPU speedup over CPU: not measured" in result.stderr
+
+
+@pytest.mark.parametrize(
+    ("scenario", "lead_time_shape"),
+    [("baseline", (8, 2, 7, 10)), ("ts1", (8, 2, 25))],
+)
+def test_cpu_replay_exactly_matches_online_cpu_generation(
+    scenario: str,
+    lead_time_shape: tuple[int, ...],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    seeds = list(range(4))
+    args = Namespace(horizon=4)
+    replay = benchmark._generate_exogenous_replay(
+        scenario, batch_size=2, horizon=args.horizon, seeds=seeds
+    )
+    original_demand = replay.demand.clone()
+    original_lead_times = (
+        replay.lead_times.clone() if replay.lead_times is not None else None
+    )
+
+    online, _ = benchmark._run_once(
+        scenario, torch.device("cpu"), args, 2, seeds
+    )
+    components = benchmark.load_scenario_components(scenario, device="cpu")
+
+    def unexpected_sample(*_args: object, **_kwargs: object) -> torch.Tensor:
+        raise AssertionError("native sampling should be replaced by replay")
+
+    monkeypatch.setattr(components.demand_sampler, "sample", unexpected_sample)
+    monkeypatch.setattr(components.lead_time_module, "sample", unexpected_sample)
+    monkeypatch.setattr(
+        benchmark, "load_scenario_components", lambda *_args, **_kwargs: components
+    )
+    replayed, _ = benchmark._run_once(
+        scenario, torch.device("cpu"), args, 2, seeds, replay
+    )
+
+    assert online.episode_records == replayed.episode_records
+    assert online.node_sku_records == replayed.node_sku_records
+    assert online.summary == replayed.summary
+    assert torch.equal(replay.demand, original_demand)
+    assert replay.lead_times is not None and original_lead_times is not None
+    assert replay.lead_times.shape == lead_time_shape
+    assert torch.equal(replay.lead_times, original_lead_times)
 
 
 def test_median_speedup_is_cpu_time_divided_by_cuda_time() -> None:
@@ -109,6 +159,7 @@ def test_cpu_and_cuda_measurement_order_alternates_each_repeat(
         _args: Namespace,
         _batch_size: int,
         _seeds: list[int],
+        _replay: benchmark._ExogenousReplay,
     ) -> dict[str, str]:
         events.append(f"warm:{device}")
         return scenario_metadata
@@ -119,12 +170,20 @@ def test_cpu_and_cuda_measurement_order_alternates_each_repeat(
         _args: Namespace,
         _batch_size: int,
         _seeds: list[int],
+        _replay: benchmark._ExogenousReplay,
     ) -> tuple[float, dict[str, str]]:
         events.append(f"measure:{device}")
         return (2.0 if device.type == "cpu" else 1.0), scenario_metadata
 
     monkeypatch.setattr(benchmark, "_warm_device", warm)
     monkeypatch.setattr(benchmark, "_measure_sample", measure)
+    monkeypatch.setattr(
+        benchmark,
+        "_generate_exogenous_replay",
+        lambda *_args, **_kwargs: benchmark._ExogenousReplay(
+            torch.zeros(2, 1, 1, 1), None
+        ),
+    )
     monkeypatch.setattr(benchmark, "_git_metadata", lambda: {})
     monkeypatch.setattr(benchmark, "_runtime_metadata", lambda _device: {})
 

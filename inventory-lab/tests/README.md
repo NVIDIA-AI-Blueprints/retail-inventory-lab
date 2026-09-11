@@ -153,17 +153,20 @@ uv run --directory inventory-lab python scripts/benchmark_cpu_gpu.py \
   --output artifacts/benchmarks/ts1-cpu-gpu.json
 ```
 
-Warmups run the same full workflow before measurement, so imports, initial CUDA
-context setup, JSON encoding, and output writes are outside the timed scope.
-CPU and CUDA receive the same seeds. Their timed samples are interleaved by
-repeat, alternating which device runs first to reduce ordering bias.
+For each batch size, the benchmark generates demand and stochastic lead times
+once on CPU, before warmup, and replays those exact values for every CPU and
+CUDA sample. Device staging, scenario loading, rollout, and public KPI
+materialization are timed; the shared one-time generation cost is reported
+separately. Samples are interleaved by repeat, alternating which device runs
+first to reduce ordering bias.
 
-The JSON contains raw timings, median throughput, per-batch CPU-median divided
-by CUDA-median speedup, the exact repeat order, and basic scenario/runtime
-metadata. Increase `--cycles-per-sample` until both medians are at least 0.5
-seconds; shorter comparisons are marked informational and are not headline
-eligible. The final qualified GPU-over-CPU result is also printed to stderr.
-Use `--cpu-only` for a local smoke run without CUDA.
+The JSON contains raw timings, replay shapes and storage, the one-time CPU
+generation cost, median throughput, per-batch CPU-median divided by CUDA-median
+speedup, the exact repeat order, and basic scenario/runtime metadata. Increase
+`--cycles-per-sample` until both medians are at least 0.5 seconds; shorter
+comparisons are marked informational and are not headline eligible. The final
+qualified GPU-over-CPU result is also printed to stderr. Use `--cpu-only` for a
+local smoke run without CUDA.
 
 Do not substitute `MonteCarloResult.wall_clock_seconds` for the synchronized
 external measurement because it excludes setup. Do not assert a
