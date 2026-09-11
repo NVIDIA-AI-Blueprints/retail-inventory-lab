@@ -446,7 +446,7 @@
       "write_surface_exceptions": []
     },
     {
-      "checkpoint_commit": null,
+      "checkpoint_commit": "47c422937c6600f650aee56bb7e4503d3b00f0f1",
       "heading": "Phase 4 - Verify cross-layer profiles and finish documentation",
       "implementation": {
         "acceptance": [
