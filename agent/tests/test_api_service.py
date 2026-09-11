@@ -120,7 +120,9 @@ def test_api_serves_dashboard_experiment_queries_and_checks(tmp_path: Path, monk
 
     with TestClient(service.app) as client:
         dashboard = client.get("/")
-        dashboard_pages = [client.get(path) for path in ("/leaderboard", "/lineage", "/cost-evolution")]
+        dashboard_pages = [
+            client.get(path) for path in ("/leaderboard", "/lineage", "/metric-evolution", "/cost-evolution")
+        ]
         experiment_statuses = client.get("/api/experiment-statuses")
         experiments = client.get("/api/experiments")
         experiment_id = experiments.json()[0]["id"]
@@ -128,14 +130,20 @@ def test_api_serves_dashboard_experiment_queries_and_checks(tmp_path: Path, monk
         assert dashboard.status_code == 200
         assert "Inventory Lab Experiments" in dashboard.text
         assert "kanban-board" in dashboard.text
-        assert 'href="/cost-evolution"' in dashboard.text
+        assert 'href="/metric-evolution"' in dashboard.text
         assert "@tailwindcss/browser@4" in dashboard.text
         assert "@awesome.me/webawesome@3.2.1" in dashboard.text
         assert "cytoscape@3.34.0" in dashboard.text
         assert "cytoscape-dagre@4.0.0" in dashboard.text
         assert all(page.status_code == 200 for page in dashboard_pages)
         assert all("Inventory Lab Experiments" in page.text for page in dashboard_pages)
+        assert all(page.text == dashboard.text for page in dashboard_pages)
+        assert dashboard.text.index('src="/metrics.js"') < dashboard.text.index('src="/dashboard.js"')
+        helpers = client.get("/metrics.js")
+        assert helpers.status_code == 200
+        assert "preparePlot" in helpers.text
         dashboard_script = client.get("/dashboard.js")
+        assert "/api/experiment-metrics" in dashboard_script.text
         assert dashboard_script.status_code == 200
         assert "/api/experiment-statuses" in dashboard_script.text
         assert 'new EventSource("/events")' in dashboard_script.text
@@ -151,8 +159,8 @@ def test_api_serves_dashboard_experiment_queries_and_checks(tmp_path: Path, monk
         assert "window.cytoscape" in dashboard_script.text
         assert 'name: "dagre"' in dashboard_script.text
         assert 'classList.toggle("lineage-active"' in dashboard_script.text
-        assert "renderCostEvolution" in dashboard_script.text
-        assert "data-cost-experiment-id" in dashboard_script.text
+        assert "renderMetricEvolution" in dashboard_script.text
+        assert "data-metric-evolution-experiment-id" in dashboard_script.text
         assert "highlightExperiment" in dashboard_script.text
         assert "renderArtifactActions" in dashboard_script.text
         assert 'document.querySelector("#artifact-detail")' in dashboard_script.text

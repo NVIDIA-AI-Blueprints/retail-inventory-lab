@@ -154,6 +154,7 @@ class APIService(AssistantService):
 
         @app.get("/leaderboard", include_in_schema=False)
         @app.get("/lineage", include_in_schema=False)
+        @app.get("/metric-evolution", include_in_schema=False)
         @app.get("/cost-evolution", include_in_schema=False)
         async def dashboard_page() -> FileResponse:
             return FileResponse(_STATIC_DIR / "index.html")

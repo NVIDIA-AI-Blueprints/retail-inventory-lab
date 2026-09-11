@@ -238,3 +238,24 @@ report and leaves record state and emitted events unchanged.
 Experiment list and detail responses expose the flat `metrics` mapping. Manager
 guidance uses the same service-owned definitions, including bounds, format,
 direction, and required keys; it does not hardcode the Inventory Lab defaults.
+
+## Dashboard comparison
+
+The Dashboard uses the configured metric definitions for every card, detail,
+and leaderboard column. Display order controls presentation; leaderboard
+priority controls comparison, with each ranked metric's direction applied in
+priority order. Missing values sort last in either direction, followed by
+experiment ID for otherwise tied records. Only experiments with at least one
+configured ranked value appear in the leaderboard. Display-only metrics do
+not establish a winner, and changing table sorting preserves the overall rank.
+
+The canonical `/metric-evolution` view plots the primary metric by lineage
+generation and chooses the smallest or largest value according to its direction.
+`/cost-evolution` serves the same view as a legacy URL alias. Missing values omit
+points and their connecting links without collapsing generations. The chart
+uses configured labels and units, including percentage-point formatting; empty
+catalogs and missing results show an unranked or no-results explanation.
+
+Initial loads and SSE-triggered refreshes fetch definitions, statuses, and
+experiment values together. A failed catalog request displays a refresh error;
+the Dashboard does not substitute a built-in domain catalog.
