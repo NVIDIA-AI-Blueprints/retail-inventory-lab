@@ -410,7 +410,7 @@
       "write_surface_exceptions": []
     },
     {
-      "checkpoint_commit": null,
+      "checkpoint_commit": "63137007d1a49a3a7acfc15fee22421ee22c7702",
       "heading": "Phase 2 - Reject unsafe decoded action quantities",
       "implementation": {
         "completion": "COMPLETE",
