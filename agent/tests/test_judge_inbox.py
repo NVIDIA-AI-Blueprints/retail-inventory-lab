@@ -89,15 +89,26 @@ def test_judge_inbox_ignores_legacy_structured_decision_fields() -> None:
             "applied_action_count": 1,
             "correction_attempts": 0,
             "correction": None,
+            "block": {
+                "kind": "apply_error",
+                "message": "action could not be applied",
+                "action_index": 0,
+                "action": {"action": "dispatch_development"},
+            },
         }
     )
 
     persisted = item.model_dump(mode="json")
+    assert item.block is not None
+    persisted_block = item.block.model_dump(mode="json")
 
     assert "decision" not in persisted
     assert "applied_action_count" not in persisted
     assert "correction_attempts" not in persisted
     assert "correction" not in persisted
+    assert item.block.kind == "judge_error"
+    assert "action_index" not in persisted_block
+    assert "action" not in persisted_block
 
 
 async def _wait_for_inbox(service: JudgeInboxService) -> None:

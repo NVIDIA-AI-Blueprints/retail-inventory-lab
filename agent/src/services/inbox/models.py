@@ -5,7 +5,7 @@ from __future__ import annotations
 from datetime import UTC, datetime
 from typing import ClassVar, Literal, TypeAlias
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 JudgeBlockKind: TypeAlias = Literal[
     "judge_requested",
@@ -20,8 +20,17 @@ class JudgeBlock(BaseModel):
 
     kind: JudgeBlockKind
     message: str = Field(min_length=1)
+    action_index: int | None = Field(default=None, ge=0, exclude=True)
+    action: dict[str, object] | None = Field(default=None, exclude=True)
     error_type: str | None = Field(default=None, min_length=1)
     blocked_at: datetime = Field(default_factory=lambda: datetime.now(UTC))
+
+    @field_validator("kind", mode="before")
+    @classmethod
+    def _migrate_legacy_kind(cls, value: object) -> object:
+        """Map obsolete structured-decision failures to a generic judge error."""
+        return "judge_error" if value == "decision_rejected" or value == "apply_error" else value
+
 
 class JudgeInboxItem(BaseModel):
     """Persist one subagent completion and its judge action progress."""
