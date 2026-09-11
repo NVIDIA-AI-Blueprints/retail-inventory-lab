@@ -102,32 +102,25 @@ class RunningMeanStd(nn.Module):
     def batch_stats(self, value: Tensor) -> tuple[Tensor, Tensor, Tensor]:
         """Return DDP-combined mean, variance, and count for one batch."""
         data = value.detach().float()
-        if self.feature_ndim == 0:
-            flat = data.reshape(-1)
-            local_sum = flat.sum()
-            local_sumsq = flat.pow(2).sum()
-            local_count = torch.tensor(
-                float(flat.numel()),
-                dtype=torch.float64,
-                device=data.device,
-            )
-        else:
-            stat_shape = self.stat_shape(data)
-            matrix = data.reshape(-1, *stat_shape)
-            local_sum = matrix.sum(dim=0)
-            local_sumsq = matrix.pow(2).sum(dim=0)
-            local_count = torch.tensor(
-                float(matrix.shape[0]),
-                dtype=torch.float64,
-                device=data.device,
-            )
+        samples = data.reshape(-1) if self.feature_ndim == 0 else data.reshape(-1, *self.stat_shape(data))
+        local_sum = samples.sum(dim=0)
+        local_count = torch.tensor(
+            samples.shape[0],
+            dtype=torch.float64,
+            device=data.device,
+        )
 
         global_sum = allreduce_sum(local_sum)
-        global_sumsq = allreduce_sum(local_sumsq)
-        global_count = allreduce_sum(local_count).clamp_min(1.0)
-        count = global_count.to(dtype=global_sum.dtype)
+        global_count = allreduce_sum(local_count)
+        # Only the divisor is clamped: callers need the actual count so an
+        # empty global batch cannot change cumulative statistics.
+        count = global_count.clamp_min(1.0).to(dtype=global_sum.dtype)
         mean = global_sum / count
-        var = (global_sumsq / count - mean.pow(2)).clamp_min(0.0)
+        # Center around the count-weighted global mean before squaring.
+        # E[x²] - E[x]² loses small variances at large float32 offsets.
+        local_m2 = (samples - mean).square().sum(dim=0)
+        global_m2 = allreduce_sum(local_m2)
+        var = global_m2 / count
         return mean.to(dtype=self.mean.dtype), var.to(dtype=self.var.dtype), global_count
 
 

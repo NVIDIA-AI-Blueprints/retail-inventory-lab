@@ -180,11 +180,81 @@
     {
       "checkpoint_commit": null,
       "heading": "Phase 1 - Compute stable normalization moments",
-      "implementation": null,
-      "phase_base": null,
-      "review_cycles": [],
-      "status": "pending",
-      "validation": [],
+      "implementation": {
+        "completion": "COMPLETE",
+        "report": "# Phase 1 implementation: COMPLETE\n\nRun c2be7da3c86d46bd965ceb7d62ec74cc; branch codex/implement-code-review-fixes-20260911.\nWorktree /home/nvidia/wjcoupe/retail-inventory-lab-code-review-fixes-20260911.\nPhase starting HEAD df9fa9061e55253b3d325b50b989b47188e78a52.\nRuntime /tmp/implement-plan-c2be7da3c86d46bd965ceb7d62ec74cc-a9h8u5pr.\n\nChanged product files:\n- inventory-lab/src/training/normalization.py\n- inventory-lab/tests/unit/test_normalization.py (new)\n- docs/config_schema.md\n\nNo write-surface exceptions, Git mutations, coordinator bookkeeping edits, or later-phase implementation. Existing initialization/count host checks deliberately remain for Phase 2.\n\nImplementation:\nProduction batch_stats reduces float32 local sums and float64 actual counts, obtains count-weighted global mean, then reduces local squared deviations around that global mean. Only the denominator is clamped. Empty input returns actual count zero and accumulated update takes its existing no-op path. Existing cumulative Welford merge, epsilon, serialized keys/dtypes and restoration code remain unchanged. Documentation explains changed newly computed values and preservation of historical loaded state.\n\nRegression evidence before product edits:\n- CPU offset selection: 3 failed, 23 deselected. Scalar and feature_ndim 1/2 population variance was zero versus independently centered float64 2/3.\n- CUDA offset selection: 3 failed, 23 deselected, no skips. Same arithmetic failure on the locked assigned UUID.\n- Logs phase1-old-cpu.log and phase1-old-cuda.log under runtime.\nCommands were the corresponding CPU/CUDA pytest command below restricted to test_normalization.py with -k offset.\nAn initial edit shell used unavailable bare python; it made no product edit. The ensuing full old-code CPU run demonstrated 12 failures and 145 passes (phase1-old-full-cpu.log). Reissued edit through the private Python executable. Initial lint found SIM108 and B023; both were fixed before final exact rerun.\n\nFinal exact gates, all exit 0, with full runtime environment bindings:\nexport PLAN_RUN_DIR=/tmp/implement-plan-c2be7da3c86d46bd965ceb7d62ec74cc-a9h8u5pr\nexport UV_PROJECT_ENVIRONMENT=\"$PLAN_RUN_DIR/venv\" UV_CACHE_DIR=\"$PLAN_RUN_DIR/uv-cache\" PYTHONDONTWRITEBYTECODE=1 HYPOTHESIS_STORAGE_DIRECTORY=\"$PLAN_RUN_DIR/hypothesis\" RUFF_CACHE_DIR=\"$PLAN_RUN_DIR/ruff-cache\"\n\n1. CUDA_VISIBLE_DEVICES=\"\" uv run --frozen --directory inventory-lab --extra dev --extra torchrl python -m pytest -p no:cacheprovider tests/unit/test_normalization.py tests/unit/test_torchrl_env.py tests/unit/test_torchrl_native_mlp_model.py -m \"not gpu\" -q\n157 passed, 13 deselected, no skips; 4 existing TorchRL deprecation warnings; 7.30s. Log phase1-cpu.log.\n\n2. flock /tmp/inventory-lab-gpu-GPU-ebb3bc08-a901-fe9e-affc-26f932657f5d.lock env CUDA_VISIBLE_DEVICES=GPU-ebb3bc08-a901-fe9e-affc-26f932657f5d uv run --frozen --directory inventory-lab --extra dev --extra torchrl python -m pytest -p no:cacheprovider tests/unit/test_normalization.py -m gpu -q\n13 passed, 13 deselected, no skips; 5.92s. Log phase1-cuda.log. nvidia-smi showed no competing compute processes before commands; final allocation log phase1-gpu-allocation.log. Escalation was needed to access the GPU and sibling worktree.\n\n3. CUDA_VISIBLE_DEVICES=\"\" uv run --frozen --directory inventory-lab --extra dev --extra torchrl python -m ruff check src/training/normalization.py tests/unit/test_normalization.py tests/unit/test_torchrl_env.py\nAll checks passed. Log phase1-ruff.log.\n\n4. git diff --check\nPassed with no output. Log phase1-diff-check.log.\n\nAcceptance evidence:\n- test_offset_population_moments checks scalar and per-feature shapes (feature_ndim 0/1/2), exact 2/3 variance within rtol=1e-5/atol=1e-6, normalized values against independently centered float64 oracle, public dtype/device and exact count.\n- test_unequal_updates_empty_and_constant checks unequal consecutive batch sizes, scalar flattened counts versus observation sample counts, fresh empty initialization, populated globally empty no-op (all buffers identical), constant finite centered zero.\n- test_reduction_oracle_unequal_and_empty_ranks checks both production batch_stats rank invocations for rank sizes (1,3), (0,4), (0,0), with scalar and per-feature inputs. Only allreduce_sum is mocked; actual local operands are checked against independent float64 contributions, and the final global result against a concatenated oracle. These are deterministic reduction-oracle tests, not NCCL runtime qualification.\n- test_checkpoint_extra_state_and_frozen_restore checks transform state_dict key set, load_state_dict round trip into a fresh transform, standalone extra-state restoration, and actual frozen transform reconstruction helper. All paths preserve frozen statistics and normalized values and merge another batch correctly after unfreezing.\n- All 13 new cases execute on CPU and explicitly gpu-marked CUDA through repository device fixture.\n- No simulator, adapter, scenario, policy-bundle schema, or saved artifacts changed.\n\nRisks/limits:\nFloat32 finite precision remains; this fixes uncentered squared-moment cancellation rather than promising arbitrary offset accuracy. Historical loaded statistics are not recomputed. No NCCL runtime claim or hot-path synchronization claim. Independent review remains the coordinator's next gate.\n"
+      },
+      "phase_base": "df9fa9061e55253b3d325b50b989b47188e78a52",
+      "review_cycles": [
+        {
+          "acceptance_evidence": [
+            "Independent centered float64 oracles cover feature_ndim 0/1/2 on CPU/CUDA with variance 2/3 at required tolerances; old-source logs demonstrate all three fail per device.",
+            "Unequal successive batches match concatenated moments; scalar counts flattened elements and feature counts observations.",
+            "Production batch_stats collective-boundary doubles check real local sums, counts and centered deviations for ranks (1,3),(0,4),(0,0). Global sample weights and actual zero count preserved.",
+            "Fresh empty input retains zero count/default moments; populated empty update preserves every statistics buffer.",
+            "Means/variances float32, counts float64, input-device reductions, constant normalized finite zero.",
+            "Exact transform state keys, fresh state_dict, extra-state, frozen reconstruction, unchanged frozen buffers and correct unfrozen accumulation pass. Existing schema4 round-trips pass.",
+            "Only normalization.py, new normalization tests and config docs changed; coordinator status accurate. Historical loaded statistics/public serialization unchanged.",
+            "157 CPU and 13 CUDA tests passed, zero skips; exact Ruff and diff checks passed."
+          ],
+          "base": "df9fa9061e55253b3d325b50b989b47188e78a52",
+          "branch": "codex/implement-code-review-fixes-20260911",
+          "cycle_id": "phase1-review0",
+          "findings": [],
+          "head": "df9fa9061e55253b3d325b50b989b47188e78a52",
+          "pre_existing_observations": [
+            "Host scalar checks intentionally assigned Phase2."
+          ],
+          "run_id": "c2be7da3c86d46bd965ceb7d62ec74cc",
+          "target_fingerprint": "6b7cff522cb5dbcc9f90267d09396710d053c0a015baa69382b394bc23cdaec8",
+          "unverified_risks": [
+            "Reduction-oracle tests do not qualify live NCCL, as plan permits.",
+            "Finite float32 mean/reduction precision; no arbitrary-offset accuracy promise."
+          ],
+          "validation_assessment": "All four phase1-coordinator-validation.json commands match exact plan, root, HEAD and reviewed fingerprint, exit 0. CPU 157 passed/13 deselected, CUDA 13 passed/13 deselected, no skips. Snapshot verified unchanged before/after. Final repository-wide checks assigned after all phases.",
+          "verdict": "CLEAR",
+          "worktree": "/home/nvidia/wjcoupe/retail-inventory-lab-code-review-fixes-20260911"
+        }
+      ],
+      "status": "complete",
+      "validation": [
+        {
+          "command": "CUDA_VISIBLE_DEVICES=\"\" uv run --frozen --directory inventory-lab --extra dev --extra torchrl python -m pytest -p no:cacheprovider tests/unit/test_normalization.py tests/unit/test_torchrl_env.py tests/unit/test_torchrl_native_mlp_model.py -m \"not gpu\" -q",
+          "exit_code": 0,
+          "log": "/tmp/implement-plan-c2be7da3c86d46bd965ceb7d62ec74cc-a9h8u5pr/phase1-coordinator-0.log",
+          "result": "Uninstalled 1 package in 0.43ms\nInstalled 1 package in 20ms\n============================= test session starts ==============================\nplatform linux -- Python 3.11.16, pytest-9.0.3, pluggy-1.6.0\nrootdir: /home/nvidia/wjcoupe/retail-inventory-lab-code-review-fixes-20260911/inventory-lab\nconfigfile: pyproject.toml\nplugins: hypothesis-6.152.4, anyio-4.13.0, cov-7.1.0, xdist-3.8.0\ncollected 170 items / 13 deselected / 157 selected\n\ntests/unit/test_normalization.py .............                           [  8%]\ntests/unit/test_torchrl_env.py ....................                      [ 21%]\ntests/unit/test_torchrl_native_mlp_model.py ............................ [ 38%]\n........................................................................ [ 84%]\n........................                                                 [100%]\n\n=============================== warnings summary ===============================\ntests/unit/test_torchrl_native_mlp_model.py::test_policy_yaml_requires_strict_positive_time_scale[True]\n  <frozen abc>:106: DeprecationWarning: Creating VanillaWeightUpdater which inherits from WeightUpdaterBase is deprecated. Please use WeightSyncScheme from torchrl.weight_update.weight_sync_schemes instead. This will be removed in a future version.\n\ntests/unit/test_torchrl_native_mlp_model.py::test_policy_yaml_requires_strict_positive_time_scale[True]\n  <frozen abc>:106: DeprecationWarning: Creating MultiProcessedWeightUpdater which inherits from WeightUpdaterBase is deprecated. Please use WeightSyncScheme from torchrl.weight_update.weight_sync_schemes instead. This will be removed in a future version.\n\ntests/unit/test_torchrl_native_mlp_model.py::test_policy_yaml_requires_strict_positive_time_scale[True]\n  <frozen abc>:106: DeprecationWarning: Creating RemoteModuleWeightUpdater which inherits from WeightUpdaterBase is deprecated. Please use WeightSyncScheme from torchrl.weight_update.weight_sync_schemes instead. This will be removed in a future version.\n\ntests/unit/test_torchrl_native_mlp_model.py::test_policy_yaml_requires_strict_positive_time_scale[True]\n  <frozen abc>:106: DeprecationWarning: Creating RayWeightUpdater which inherits from WeightUpdaterBase is deprecated. Please use WeightSyncScheme from torchrl.weight_update.weight_sync_schemes instead. This will be removed in a future version.\n\n-- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html\n================ 157 passed, 13 deselected, 4 warnings in 7.36s ================\n",
+          "tested_head": "df9fa9061e55253b3d325b50b989b47188e78a52",
+          "tested_snapshot": "6b7cff522cb5dbcc9f90267d09396710d053c0a015baa69382b394bc23cdaec8",
+          "working_directory": "/home/nvidia/wjcoupe/retail-inventory-lab-code-review-fixes-20260911"
+        },
+        {
+          "command": "flock /tmp/inventory-lab-gpu-GPU-ebb3bc08-a901-fe9e-affc-26f932657f5d.lock env CUDA_VISIBLE_DEVICES=GPU-ebb3bc08-a901-fe9e-affc-26f932657f5d uv run --frozen --directory inventory-lab --extra dev --extra torchrl python -m pytest -p no:cacheprovider tests/unit/test_normalization.py -m gpu -q",
+          "exit_code": 0,
+          "log": "/tmp/implement-plan-c2be7da3c86d46bd965ceb7d62ec74cc-a9h8u5pr/phase1-coordinator-1.log",
+          "result": "Uninstalled 1 package in 0.44ms\nInstalled 1 package in 20ms\n============================= test session starts ==============================\nplatform linux -- Python 3.11.16, pytest-9.0.3, pluggy-1.6.0\nrootdir: /home/nvidia/wjcoupe/retail-inventory-lab-code-review-fixes-20260911/inventory-lab\nconfigfile: pyproject.toml\nplugins: hypothesis-6.152.4, anyio-4.13.0, cov-7.1.0, xdist-3.8.0\ncollected 26 items / 13 deselected / 13 selected\n\ntests/unit/test_normalization.py .............                           [100%]\n\n====================== 13 passed, 13 deselected in 5.93s =======================\n",
+          "tested_head": "df9fa9061e55253b3d325b50b989b47188e78a52",
+          "tested_snapshot": "6b7cff522cb5dbcc9f90267d09396710d053c0a015baa69382b394bc23cdaec8",
+          "working_directory": "/home/nvidia/wjcoupe/retail-inventory-lab-code-review-fixes-20260911"
+        },
+        {
+          "command": "CUDA_VISIBLE_DEVICES=\"\" uv run --frozen --directory inventory-lab --extra dev --extra torchrl python -m ruff check src/training/normalization.py tests/unit/test_normalization.py tests/unit/test_torchrl_env.py",
+          "exit_code": 0,
+          "log": "/tmp/implement-plan-c2be7da3c86d46bd965ceb7d62ec74cc-a9h8u5pr/phase1-coordinator-2.log",
+          "result": "Uninstalled 1 package in 0.45ms\nInstalled 1 package in 5ms\nAll checks passed!\n",
+          "tested_head": "df9fa9061e55253b3d325b50b989b47188e78a52",
+          "tested_snapshot": "6b7cff522cb5dbcc9f90267d09396710d053c0a015baa69382b394bc23cdaec8",
+          "working_directory": "/home/nvidia/wjcoupe/retail-inventory-lab-code-review-fixes-20260911"
+        },
+        {
+          "command": "git diff --check",
+          "exit_code": 0,
+          "log": "/tmp/implement-plan-c2be7da3c86d46bd965ceb7d62ec74cc-a9h8u5pr/phase1-coordinator-3.log",
+          "result": "Passed without output",
+          "tested_head": "df9fa9061e55253b3d325b50b989b47188e78a52",
+          "tested_snapshot": "6b7cff522cb5dbcc9f90267d09396710d053c0a015baa69382b394bc23cdaec8",
+          "working_directory": "/home/nvidia/wjcoupe/retail-inventory-lab-code-review-fixes-20260911"
+        }
+      ],
       "write_surface_exceptions": []
     },
     {

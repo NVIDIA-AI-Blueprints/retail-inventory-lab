@@ -7,9 +7,9 @@ without the review's temporary files or earlier conversation.
 
 ## Execution State
 
-**Current Phase:** Phase 1 - Compute stable normalization moments
+**Current Phase:** Phase 2 - Remove normalization synchronization from hot paths
 **Status:** pending
-**Next Phase:** Phase 2 - Remove normalization synchronization from hot paths
+**Next Phase:** Phase 3 - Persist evaluated MLP policy provenance
 **Final Review:** pending
 **Approval Gate:** Explicit invocation of $implement-plan with plans/code-review-fixes.md
 **Integration Target:** min-sim-changes
@@ -236,7 +236,7 @@ git diff --check
 
 **Goal:** Resolve ILCR-002 without losing population-variance or distributed-count semantics.
 
-**Status:** pending
+**Status:** complete
 
 **Depends on:** Phase 0 - Preserve stochastic streams across TorchRL episodes
 
@@ -302,11 +302,11 @@ git diff --check
 
 **Acceptance checks:**
 
-- [ ] Scalar/per-feature variance for the offset reproduction is `2/3` within `rtol=1e-5, atol=1e-6`; normalized values agree with the centered oracle on CPU/CUDA.
-- [ ] Multiple updates and unequal-rank test contributions match concatenated population moments and exact sample counts; globally empty updates preserve accumulated statistics.
-- [ ] Means/variances remain float32 and counts float64; constant-data output is finite and zero after centering.
-- [ ] Checkpoint/extra-state round trips retain values, and loaded frozen transforms do not update statistics.
-- [ ] No required CPU/CUDA tests skip; reductions remain on the selected device.
+- [x] Scalar/per-feature variance for the offset reproduction is `2/3` within `rtol=1e-5, atol=1e-6`; normalized values agree with the centered oracle on CPU/CUDA.
+- [x] Multiple updates and unequal-rank test contributions match concatenated population moments and exact sample counts; globally empty updates preserve accumulated statistics.
+- [x] Means/variances remain float32 and counts float64; constant-data output is finite and zero after centering.
+- [x] Checkpoint/extra-state round trips retain values, and loaded frozen transforms do not update statistics.
+- [x] No required CPU/CUDA tests skip; reductions remain on the selected device.
 
 **Review focus:**
 

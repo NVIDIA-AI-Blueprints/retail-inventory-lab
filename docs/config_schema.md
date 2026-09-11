@@ -379,3 +379,18 @@ Inventory Lab defaults; an explicit empty list stays empty. This catalog is
 independent of simulator KPI semantics and evaluation protocol metric selectors.
 See [Assistant configuration](assistant_configuration.md#experiment-metric-catalog)
 for the full fields, validation rules, defaults, and percentage-point units.
+
+### Running normalization statistics
+
+Observation and reward running normalization compute population variance from
+centered squared deviations around the count-weighted global batch mean, then
+merge batches with the cumulative Welford update. This corrects cancellation
+for large-offset inputs such as `[10000, 10001, 10002]`, whose variance is
+`2/3`. Unequal distributed batch sizes use actual sample counts; empty local
+batches contribute zero and globally empty updates preserve accumulated state.
+Means and variances remain float32 device tensors and counts remain float64.
+
+Newly computed statistics and resulting training values can change. Existing
+checkpoint keys, transform extra state and frozen policy reconstruction are
+unchanged: loaded historical statistics are retained as saved, without
+recomputation; later training updates merge new centered moments into them.
