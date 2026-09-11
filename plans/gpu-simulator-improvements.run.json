@@ -258,7 +258,7 @@
       "write_surface_exceptions": []
     },
     {
-      "checkpoint_commit": null,
+      "checkpoint_commit": "953cb9e6d102fc05938fccf1aeed2ee828007d99",
       "heading": "Phase 2 - Profile and Reduce Execution Overhead",
       "implementation": {
         "completion": "COMPLETE",
