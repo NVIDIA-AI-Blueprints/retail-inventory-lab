@@ -174,7 +174,7 @@
       "write_surface_exceptions": []
     },
     {
-      "checkpoint_commit": null,
+      "checkpoint_commit": "211bd7c8213884663f32eea303b852b91c5b07f3",
       "heading": "Phase 2 - Package the scenario and demonstrate evaluation",
       "implementation": {
         "completion": "COMPLETE",
