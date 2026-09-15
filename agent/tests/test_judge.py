@@ -109,7 +109,9 @@ def test_build_judge_graph_configures_discovered_lifecycle_tools(monkeypatch) ->
     assert captured["tools"] == [finish_experiment, delete_experiment]
     assert any(isinstance(item, MutationLimitsMiddleware) for item in captured["middleware"])
     tool_filter = next(item for item in captured["middleware"] if isinstance(item, ToolFilterMiddleware))
-    assert tool_filter._allowed_tool_names == judge.JUDGE_LIFECYCLE_TOOL_NAMES | {"read_file"}
+    assert tool_filter._allowed_tool_names == (
+        judge.JUDGE_LIFECYCLE_TOOL_NAMES | judge.JUDGE_READ_ONLY_FILESYSTEM_TOOL_NAMES
+    )
 
 
 def test_build_judge_graph_mounts_full_project_paths(monkeypatch, tmp_path: Path) -> None:

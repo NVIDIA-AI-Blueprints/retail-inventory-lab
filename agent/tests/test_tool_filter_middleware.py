@@ -6,11 +6,11 @@ import asyncio
 
 import pytest
 from langchain.agents.middleware import ModelRequest, ModelResponse
-from langchain_core.messages import AIMessage
+from langchain_core.messages import AIMessage, SystemMessage
 
 from inventory_agent.agent.middleware import ToolFilterMiddleware
 
-_ALLOWED_TOOL_NAMES = {"read_file", "finish_experiment", "block_experiment"}
+_ALLOWED_TOOL_NAMES = {"ls", "read_file", "glob", "grep", "finish_experiment", "block_experiment"}
 
 
 def _request() -> ModelRequest[None]:
@@ -20,7 +20,10 @@ def _request() -> ModelRequest[None]:
         messages=[],
         system_message=None,
         tools=[
+            {"name": "ls"},
             {"name": "read_file"},
+            {"name": "glob"},
+            {"name": "grep"},
             {"name": "finish_experiment"},
             {"name": "block_experiment"},
             {"name": "execute"},
@@ -42,7 +45,32 @@ def test_tool_filter_hides_tools_outside_its_allowlist() -> None:
 
     middleware.wrap_model_call(_request(), handler)
 
-    assert visible_tools == ["read_file", "finish_experiment", "block_experiment"]
+    assert visible_tools == ["ls", "read_file", "glob", "grep", "finish_experiment", "block_experiment"]
+
+
+def test_tool_filter_appends_corrective_guidance_to_system_prompt() -> None:
+    """The final prompt identifies the filtered request tool list as authoritative."""
+    middleware = ToolFilterMiddleware(_ALLOWED_TOOL_NAMES)
+    request = _request().override(system_message=SystemMessage(content="Earlier tool guidance."))
+    system_prompt = ""
+
+    def handler(filtered_request: ModelRequest[None]) -> ModelResponse[None]:
+        nonlocal system_prompt
+        assert filtered_request.system_message is not None
+        system_prompt = str(filtered_request.system_message.text)
+        return ModelResponse(result=[AIMessage(content="done")])
+
+    middleware.wrap_model_call(request, handler)
+
+    assert system_prompt.startswith("Earlier tool guidance.")
+    assert (
+        "Available tools: `ls`, `read_file`, `glob`, `grep`, `finish_experiment`, `block_experiment`."
+        in system_prompt
+    )
+    assert system_prompt.endswith(
+        "This filtered list is authoritative. Use only these tools."
+    )
+    assert "execute" not in system_prompt
 
 
 @pytest.mark.parametrize("tool_name", ["execute", "task", "write_file", "list_experiments"])

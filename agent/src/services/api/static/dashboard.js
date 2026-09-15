@@ -949,6 +949,12 @@ async function showJobDetail(runId, { preserveScroll = false } = {}) {
             ${judge.block ? `
               <p class="mt-4 text-xs font-medium uppercase tracking-wide text-red-500">Blocked reason</p>
               ${jsonDetailBlock(judge.block)}` : ""}
+            ${judge.output !== null ? `
+              <p class="mt-4 text-xs font-medium uppercase tracking-wide text-slate-400">Judge output</p>
+              ${detailBlock(judge.output, "No output text returned")}` : ""}
+            ${judge.error !== null ? `
+              <p class="mt-4 text-xs font-medium uppercase tracking-wide text-red-500">Judge error</p>
+              ${detailBlock(judge.error)}` : ""}
             <details class="mt-4 rounded-lg border border-slate-200 p-3 dark:border-white/10">
               <summary class="cursor-pointer text-sm font-medium">Completion event input</summary>
               ${jsonDetailBlock(judge.payload)}

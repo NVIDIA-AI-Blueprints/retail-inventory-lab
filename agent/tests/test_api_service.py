@@ -219,6 +219,7 @@ def _api_service(tmp_path: Path, monkeypatch) -> tuple[APIService, EventBus]:
         experiment_id=experiment.id,
         sequence=1,
         payload=job.model_dump(mode="json"),
+        output="Experiment successfully finalized.",
     )
     return (
         APIService.from_config(
@@ -404,6 +405,8 @@ def test_api_serves_dashboard_experiment_queries_and_checks(tmp_path: Path, monk
         assert job_detail.json()["job"]["prompt"] == "Implement the baseline policy."
         assert job_detail.json()["job"]["response"] == "Created the policy and validated it."
         assert job_detail.json()["judge"]["event_id"] == job_id
+        assert job_detail.json()["judge"]["output"] == "Experiment successfully finalized."
+        assert job_detail.json()["judge"]["error"] is None
         assert "decision" not in job_detail.json()["judge"]
         assert permission_resolution.json() == {
             "permission_id": "permission-1",

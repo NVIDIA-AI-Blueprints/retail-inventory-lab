@@ -5,10 +5,12 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
+from collections.abc import Sequence
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import ClassVar
+from typing import ClassVar, cast
 
+from langchain_core.messages import AIMessage
 from langsmith import tracing_context
 from typing_extensions import override
 
@@ -197,14 +199,17 @@ class JudgeInboxService(ApplicationService):
                 return
             try:
                 async with self._judge_slots:
-                    await self._run_judge(item)
+                    output = await self._run_judge(item)
             except asyncio.CancelledError:
                 raise
             except Exception as error:
+                error_message = str(error) or type(error).__name__
+                item.output = None
+                item.error = f"{type(error).__name__}: {error_message}"
                 self._block_item(
                     item,
                     kind="judge_error",
-                    message=str(error) or type(error).__name__,
+                    message=error_message,
                     error_type=type(error).__name__,
                 )
                 _LOGGER.error(
@@ -219,12 +224,15 @@ class JudgeInboxService(ApplicationService):
             if persisted_item is None:
                 raise RuntimeError("Judge inbox item disappeared during lifecycle tool execution.")
             item = persisted_item
+            item.output = output
+            item.error = None
+            self._registry.save(item)
             if item.block is not None:
                 return
             item.consumed_at = datetime.now(UTC)
             self._registry.save(item)
 
-    async def _run_judge(self, item: JudgeInboxItem) -> None:
+    async def _run_judge(self, item: JudgeInboxItem) -> str | None:
         """Let the isolated judge apply one lifecycle action through its tools."""
         if self._graph is None:
             raise RuntimeError("Judge graph is not configured.")
@@ -264,13 +272,16 @@ class JudgeInboxService(ApplicationService):
                 "completion_run_id": item.event_id,
             },
         ):
-            await self._graph.ainvoke(  # pyright: ignore[reportUnknownMemberType]
+            result = await self._graph.ainvoke(  # pyright: ignore[reportUnknownMemberType]
                 {"messages": [{"role": "user", "content": prompt}]},
                 config={
                     "configurable": {"thread_id": thread_id},
                     "run_name": "judge_agent",
                 },
             )
+        messages = cast(Sequence[object], result["messages"])
+        last_message = next((message for message in reversed(messages) if isinstance(message, AIMessage)), None)
+        return str(last_message.text) if last_message is not None else None
 
     def _clear_blocked(self, items: list[JudgeInboxItem]) -> int:
         """Clear and consume selected blocks without resuming their judge work."""

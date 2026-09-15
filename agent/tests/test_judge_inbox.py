@@ -6,6 +6,8 @@ import asyncio
 from pathlib import Path
 from typing import cast
 
+from langchain_core.messages import AIMessage
+
 from eventbus_test_utils import wait_for_callbacks
 from inventory_agent.services.eventbus import EventBus
 from inventory_agent.services.experiments.models import Experiment
@@ -46,8 +48,7 @@ class _FakeJudgeGraph:
         if outcome == "block":
             assert self.inbox is not None
             self.inbox.block_experiment("experiment-1", "Restore the unavailable dependency.")
-            return {"messages": []}
-        return {"messages": []}
+        return {"messages": [AIMessage(content=f"{outcome} response")]}
 
 
 def _job_end(run_id: str, experiment_id: str = "experiment-1") -> JobEnd:
@@ -133,6 +134,8 @@ def test_judge_consumes_completion_after_lifecycle_tool_call(tmp_path: Path) -> 
         item = service.get("run-1")
         assert item is not None and item.consumed_at is not None
         assert item.block is None
+        assert item.output == "finish response"
+        assert item.error is None
         assert graph.thread_ids == ["judge:experiment-1:run-1:0"]
         judge_input = cast(dict[str, list[dict[str, str]]], graph.inputs[0])
         prompt = judge_input["messages"][0]["content"]
@@ -179,6 +182,8 @@ def test_judge_requested_block_can_be_resumed(tmp_path: Path) -> None:
         blocked = service.get("run-1")
         assert blocked is not None and blocked.block is not None
         assert blocked.block.kind == "judge_requested"
+        assert blocked.output == "block response"
+        assert blocked.error is None
 
         resumed = service.resume("run-1")
         assert resumed.decision_revision == 1
@@ -187,6 +192,8 @@ def test_judge_requested_block_can_be_resumed(tmp_path: Path) -> None:
         completed = service.get("run-1")
         assert completed is not None and completed.consumed_at is not None
         assert completed.block is None
+        assert completed.output == "finish response"
+        assert completed.error is None
         assert graph.thread_ids == ["judge:experiment-1:run-1:0", "judge:experiment-1:run-1:1"]
         await service.close()
 
@@ -229,6 +236,8 @@ def test_judge_model_error_creates_durable_block(tmp_path: Path) -> None:
         assert item is not None and item.block is not None
         assert item.block.kind == "judge_error"
         assert item.block.error_type == "RuntimeError"
+        assert item.output is None
+        assert item.error == "RuntimeError: model unavailable"
         await service.close()
 
     asyncio.run(scenario())

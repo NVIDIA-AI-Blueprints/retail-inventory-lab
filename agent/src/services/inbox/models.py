@@ -46,6 +46,8 @@ class JudgeInboxItem(BaseModel):
     applied_action_count: int = Field(default=0, ge=0, exclude=True)
     correction_attempts: int = Field(default=0, ge=0, exclude=True)
     correction: dict[str, object] | None = Field(default=None, exclude=True)
+    output: str | None = None
+    error: str | None = None
     block: JudgeBlock | None = None
     queued_at: datetime = Field(default_factory=lambda: datetime.now(UTC))
     consumed_at: datetime | None = None
