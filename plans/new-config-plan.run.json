@@ -1,0 +1,122 @@
+{
+  "baseline": {
+    "commands": [
+      {
+        "command": "CUDA_VISIBLE_DEVICES=\"\" uv run --directory inventory-lab python -m pytest -p no:cacheprovider tests/unit/test_demand.py tests/unit/test_lead_time.py tests/unit/test_policy_inputs.py tests/unit/test_scenario_config.py tests/unit/test_rollout_randomness.py tests/unit/test_transition.py tests/regression/test_forecast_monte_carlo_pairing.py -m \"not gpu\" -q",
+        "exit_code": 0,
+        "log": "/tmp/implement-plan-555cefa45407411399302bed6cea7524-2wyxocn8/baseline-0.log",
+        "result": "============================= test session starts ==============================\nplatform linux -- Python 3.12.3, pytest-9.0.3, pluggy-1.6.0\nrootdir: /tmp/retail-inventory-lab-new-config-20260915/inventory-lab\nconfigfile: pyproject.toml\nplugins: hypothesis-6.152.4, anyio-4.13.0, cov-7.1.0, xdist-3.8.0\ncollected 433 items / 124 deselected / 309 selected\n\ntests/unit/test_demand.py .....................................          [ 11%]\ntests/unit/test_lead_time.py ........................................... [ 25%]\n................                                                         [ 31%]\ntests/unit/test_policy_inputs.py .................                       [ 36%]\ntests/unit/test_scenario_config.py ..................................... [ 48%]\n........................................................................ [ 71%]\n...............................                                          [ 81%]\ntests/unit/test_rollout_randomness.py ..........                         [ 85%]\ntests/unit/test_transition.py .......................................... [ 98%]\n...                                                                      [ 99%]\ntests/regression/test_forecast_monte_carlo_pairing.py .                  [100%]\n\n===================== 309 passed, 124 deselected in 4.37s ======================",
+        "tested_snapshot": {
+          "branch": "codex/implement-new-config-20260915",
+          "fingerprint": "b5590962187af5db2fcb58963bbb4cabb45b5d818a9ac67f4ac3ce7c261adc9d",
+          "head": "10e5d5efa365843f4222dc1d09c20cadfd7665dd",
+          "worktree": "/tmp/retail-inventory-lab-new-config-20260915"
+        },
+        "working_directory": "/tmp/retail-inventory-lab-new-config-20260915"
+      },
+      {
+        "command": "uv run --directory inventory-lab python -m ruff check src tests examples scripts",
+        "exit_code": 0,
+        "log": "/tmp/implement-plan-555cefa45407411399302bed6cea7524-2wyxocn8/baseline-1.log",
+        "result": "All checks passed!",
+        "tested_snapshot": {
+          "branch": "codex/implement-new-config-20260915",
+          "fingerprint": "b5590962187af5db2fcb58963bbb4cabb45b5d818a9ac67f4ac3ce7c261adc9d",
+          "head": "10e5d5efa365843f4222dc1d09c20cadfd7665dd",
+          "worktree": "/tmp/retail-inventory-lab-new-config-20260915"
+        },
+        "working_directory": "/tmp/retail-inventory-lab-new-config-20260915"
+      },
+      {
+        "command": "uv run --directory inventory-lab python scripts/run_mypy.py",
+        "exit_code": 0,
+        "log": "/tmp/implement-plan-555cefa45407411399302bed6cea7524-2wyxocn8/baseline-2.log",
+        "result": "Success: no issues found in 60 source files\nSuccess: no issues found in 1 source file",
+        "tested_snapshot": {
+          "branch": "codex/implement-new-config-20260915",
+          "fingerprint": "b5590962187af5db2fcb58963bbb4cabb45b5d818a9ac67f4ac3ce7c261adc9d",
+          "head": "10e5d5efa365843f4222dc1d09c20cadfd7665dd",
+          "worktree": "/tmp/retail-inventory-lab-new-config-20260915"
+        },
+        "working_directory": "/tmp/retail-inventory-lab-new-config-20260915"
+      },
+      {
+        "command": "git diff --check",
+        "exit_code": 0,
+        "log": "/tmp/implement-plan-555cefa45407411399302bed6cea7524-2wyxocn8/baseline-3.log",
+        "result": "Passed with no output",
+        "tested_snapshot": {
+          "branch": "codex/implement-new-config-20260915",
+          "fingerprint": "b5590962187af5db2fcb58963bbb4cabb45b5d818a9ac67f4ac3ce7c261adc9d",
+          "head": "10e5d5efa365843f4222dc1d09c20cadfd7665dd",
+          "worktree": "/tmp/retail-inventory-lab-new-config-20260915"
+        },
+        "working_directory": "/tmp/retail-inventory-lab-new-config-20260915"
+      }
+    ],
+    "status": "passed",
+    "validated_commit": "10e5d5efa365843f4222dc1d09c20cadfd7665dd"
+  },
+  "branch": "codex/implement-new-config-20260915",
+  "deferred_gpu": {
+    "commands": [],
+    "eligible_source_commit": null,
+    "hardware": null,
+    "result_commit": null,
+    "runtime": null,
+    "section_present": false,
+    "status": "not_applicable",
+    "validated_at_utc": null,
+    "validation_base": null
+  },
+  "environment": {
+    "dependency_access": "private venv with read-only third-party packages from launching .venv; editable library and assistant resolve to assigned worktree",
+    "gpu": "GPU-ebb3bc08-a901-fe9e-affc-26f932657f5d",
+    "gpu_discovery": "Driver and tiny CUDA allocation verified outside sandbox; GPU tests use UUID lock",
+    "python": "3.12.3",
+    "runtime_env_script": "/tmp/implement-plan-555cefa45407411399302bed6cea7524-2wyxocn8/env.sh",
+    "torch": "2.13.0+cu130"
+  },
+  "final_review": {
+    "repair_commits": [],
+    "review_cycles": [],
+    "status": "pending",
+    "validated_commit": null,
+    "validation": [],
+    "verdict": null
+  },
+  "phases": [
+    {
+      "checkpoint_commit": null,
+      "heading": "Phase 1 - Add the two processes and their moments",
+      "implementation": null,
+      "phase_base": null,
+      "review_cycles": [],
+      "status": "pending",
+      "validation": [],
+      "write_surface_exceptions": []
+    },
+    {
+      "checkpoint_commit": null,
+      "heading": "Phase 2 - Package the scenario and demonstrate evaluation",
+      "implementation": null,
+      "phase_base": null,
+      "review_cycles": [],
+      "status": "pending",
+      "validation": [],
+      "write_surface_exceptions": []
+    }
+  ],
+  "plan": "plans/new-config-plan.md",
+  "repository_root": "/tmp/retail-inventory-lab-new-config-20260915",
+  "run_base": "10e5d5efa365843f4222dc1d09c20cadfd7665dd",
+  "run_context": {
+    "blockers_path": "plans/new-config-plan.blockers.md",
+    "integration_target": "min-sim-changes",
+    "run_id": "555cefa45407411399302bed6cea7524",
+    "runtime_dir": "/tmp/implement-plan-555cefa45407411399302bed6cea7524-2wyxocn8",
+    "source_base": "e3107d4ac299f22e156303af8eb0efa753594e80"
+  },
+  "schema_version": 2,
+  "worktree": "/tmp/retail-inventory-lab-new-config-20260915"
+}
