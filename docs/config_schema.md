@@ -35,6 +35,14 @@ NUL, raw bytes, NUL. Symlinks, missing files, duplicate references, paths
 outside the bundle, and incomplete or unrecognized compiled-graph CSV sets are
 rejected. Undeclared documentation does not affect identity.
 
+Component loading hashes the declared bundle before reading semantic models and
+rechecks that identity after constructing all YAML and graph components. A
+changed bundle fails before components are returned for policy construction or
+evaluation. This boundary check does not defend against a process that changes
+and restores identical bytes entirely between verification boundaries. Source
+identity continues to describe declared file bytes, independently of the
+materialized execution identity below.
+
 Resolved execution identity is a separate SHA-256 schema-1 digest over the
 materialized `ScenarioComponents`. Each named field is framed by an unsigned
 eight-byte big-endian name length, its UTF-8 name, an unsigned eight-byte

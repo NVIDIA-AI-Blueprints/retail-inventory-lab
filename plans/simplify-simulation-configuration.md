@@ -2,9 +2,9 @@
 
 ## Execution State
 
-**Current Phase:** Phase 3 - Verify scenario identity after component construction
+**Current Phase:** Phase 4 - Establish accelerator benchmark contracts
 **Status:** pending
-**Next Phase:** Phase 4 - Establish accelerator benchmark contracts
+**Next Phase:** Phase 5 - Reduce mandatory dependency surface
 **Final Review:** pending
 **Approval Gate:** Explicit invocation of $implement-plan with this plan path
 
@@ -405,7 +405,7 @@ git diff --check
 **Goal:** The source scenario digest names the declared bytes used to construct
 the returned executable components, or loading fails before evaluation.
 
-**Status:** pending
+**Status:** complete
 
 **Depends on:** Phase 2 - Reject unallocatable initial inventory
 

@@ -504,10 +504,11 @@ def load_scenario(
     bundle_root = resolve_scenario_bundle(
         resolved_reference, workspace_root=workspace_root, catalog_root=catalog_root
     )
+    digest = scenario_bundle_digest(bundle_root)
     manifest = ScenarioConfig.model_validate(
         _load_yaml_mapping(bundle_root / "scenario.yaml")
     )
-    digest = scenario_bundle_digest(bundle_root)
+    _declared_input_paths(bundle_root, manifest)
     return LoadedScenario(
         reference=resolved_reference,
         bundle_root=bundle_root,
@@ -640,7 +641,7 @@ def load_scenario_components(
         )
         graph.has_finite_supplier_cap = True
 
-    return ScenarioComponents(
+    components = ScenarioComponents(
         scenario=scenario,
         graph=graph,
         cost_module=CostModule(scenario.objective, graph, device=device),
@@ -651,6 +652,10 @@ def load_scenario_components(
         ),
         device=device,
     )
+
+    if scenario_bundle_digest(scenario.bundle_root) != scenario.digest:
+        raise ValueError("Scenario bundle changed during component construction")
+    return components
 
 
 __all__ = [

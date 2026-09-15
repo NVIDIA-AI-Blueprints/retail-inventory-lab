@@ -31,8 +31,9 @@ def test_fresh_process_loads_resources_without_repository_configs(tmp_path: Path
         [
             sys.executable,
             "-c",
-            "from inventory_lab.config import load_scenario; "
-            "assert load_scenario('baseline').digest; assert load_scenario('ts1').digest",
+            "from inventory_lab.config import load_scenario_components; "
+            "assert load_scenario_components('baseline').scenario.digest; "
+            "assert load_scenario_components('ts1').scenario.digest",
         ],
         cwd=tmp_path,
         env=environment,
@@ -94,8 +95,9 @@ def test_built_wheel_installs_and_loads_both_scenarios(tmp_path: Path) -> None:
             "-I",
             "-c",
             f"import sys; sys.path.insert(0, {str(target)!r}); "
-            "from inventory_lab.config import load_scenario; "
-            "assert load_scenario('baseline').digest; assert load_scenario('ts1').digest",
+            "from inventory_lab.config import load_scenario_components; "
+            "assert load_scenario_components('baseline').scenario.digest; "
+            "assert load_scenario_components('ts1').scenario.digest",
         ],
         cwd=tmp_path,
         text=True,

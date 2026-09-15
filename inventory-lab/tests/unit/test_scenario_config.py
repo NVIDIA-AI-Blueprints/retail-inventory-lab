@@ -23,6 +23,7 @@ from inventory_lab.config import (
     SupplierModelConfig,
 )
 from inventory_lab.config.scenario import (
+    GRAPH_INPUT_FILENAMES,
     load_scenario,
     load_scenario_components,
     scenario_bundle_digest,
@@ -641,3 +642,94 @@ def test_custom_fixed_support_propagates_to_state_and_scratch(tmp_path, mean, ov
         # Compare storage arithmetic only; never allocate the old oversized state.
         previous_bytes = 2 * 7 * 10 * 1000 * 4
         assert previous_bytes == state.pipeline.untyped_storage().nbytes() * 1000
+
+
+@pytest.mark.parametrize(
+    "relative_path",
+    [
+        "scenario.yaml", "demand.yaml", "lead_time.yaml", "objective.yaml",
+        "initial_state.yaml", "supplier.yaml",
+        *[f"graph/{name}" for name in sorted(GRAPH_INPUT_FILENAMES)],
+    ],
+)
+def test_component_loading_rejects_declared_bytes_changed_after_initial_digest(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, relative_path: str
+) -> None:
+    bundle = tmp_path / "scenario"
+    shutil.copytree(SCENARIO_ROOT / "baseline", bundle)
+    initial_digest = scenario_bundle_digest(bundle)
+    digest_calls = 0
+
+    def digest_then_mutate(root: str | Path) -> str:
+        nonlocal digest_calls
+        digest = scenario_bundle_digest(root)
+        digest_calls += 1
+        if digest_calls == 1:
+            assert digest == initial_digest
+            target = bundle / relative_path
+            # Valid whitespace changes identity without triggering schema errors.
+            target.write_bytes(target.read_bytes() + b"\n")
+        return digest
+
+    monkeypatch.setattr(
+        "inventory_lab.config.scenario.scenario_bundle_digest", digest_then_mutate
+    )
+    with pytest.raises(ValueError, match="Scenario bundle changed during component construction"):
+        load_scenario_components(
+            ScenarioReference(path="scenario"), workspace_root=tmp_path, device="cpu"
+        )
+    assert digest_calls == 2
+
+
+def test_component_loading_verifies_after_final_component_construction(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    bundle = tmp_path / "scenario"
+    shutil.copytree(SCENARIO_ROOT / "baseline", bundle)
+
+    def build_then_mutate(*args, **kwargs):
+        template = build_scenario_initial_inventory_template(*args, **kwargs)
+        target = bundle / "initial_state.yaml"
+        target.write_bytes(target.read_bytes() + b"\n")
+        return template
+
+    monkeypatch.setattr(
+        "inventory_lab.config.scenario.build_scenario_initial_inventory_template",
+        build_then_mutate,
+    )
+    with pytest.raises(ValueError, match="Scenario bundle changed during component construction"):
+        load_scenario_components(
+            ScenarioReference(path="scenario"), workspace_root=tmp_path, device="cpu"
+        )
+
+
+def test_component_manifest_is_parsed_after_initial_digest(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    bundle = tmp_path / "scenario"
+    shutil.copytree(SCENARIO_ROOT / "baseline", bundle)
+    alternate = bundle / "alternate-demand.yaml"
+    alternate.write_bytes((bundle / "demand.yaml").read_bytes())
+    digest_calls = 0
+
+    def change_manifest_then_digest(root: str | Path) -> str:
+        nonlocal digest_calls
+        digest_calls += 1
+        if digest_calls == 1:
+            manifest_path = bundle / "scenario.yaml"
+            manifest = yaml.safe_load(manifest_path.read_text())
+            manifest["demand"] = alternate.name
+            manifest_path.write_text(yaml.safe_dump(manifest))
+            # The old path is now undeclared and must never be parsed.
+            (bundle / "demand.yaml").write_text("invalid old demand")
+        return scenario_bundle_digest(root)
+
+    monkeypatch.setattr(
+        "inventory_lab.config.scenario.scenario_bundle_digest", change_manifest_then_digest
+    )
+    components = load_scenario_components(
+        ScenarioReference(path="scenario"), workspace_root=tmp_path, device="cpu"
+    )
+    assert components.scenario.config.demand == alternate.name
+    assert components.scenario.digest == scenario_bundle_digest(bundle)
+    assert digest_calls == 2

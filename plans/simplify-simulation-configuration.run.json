@@ -309,11 +309,96 @@
     {
       "checkpoint_commit": null,
       "heading": "Phase 3 - Verify scenario identity after component construction",
-      "implementation": null,
-      "phase_base": null,
-      "review_cycles": [],
-      "status": "pending",
-      "validation": [],
+      "implementation": {
+        "completion": "COMPLETE",
+        "files_changed": [
+          "inventory-lab/src/config/scenario.py",
+          "inventory-lab/tests/unit/test_scenario_config.py",
+          "inventory-lab/tests/regression/test_packaged_scenarios.py",
+          "docs/config_schema.md"
+        ],
+        "report": "Initial digest precedes manifest parsing; parsed declarations receive existing containment/input validation. Digest rechecked after every component is constructed before return. Mutation coverage for all 12 declared files, final-component mutation, and manifest replacement before initial digest. Packaged fresh-process and wheel tests construct components. Boundary and change-and-restore exclusion documented. New 13 mutation regressions failed unchanged production. Exact phase validation 253 passed zero skips outside sandbox; Ruff passed; mypy 60 source + 1 example passed; diff passed. Initial wheel test sandbox DNS failure resolved by approved host retry, without weaker checks. Built-in/workspace digest vectors and distinct execution digest preserved. No exceptions or blockers."
+      },
+      "phase_base": "32e7e3d1afd7fc676338f7bc3652eb8ded71fdf5",
+      "review_cycles": [
+        {
+          "acceptance_coverage": [
+            "PASS: root, five semantic YAMLs, six graph CSVs and final initial-inventory mutation all reject before return.",
+            "PASS: unchanged digest vectors, workspace and selected-scenario parity, fresh-process and wheel component loading.",
+            "PASS: operative manifest parsed after digest; existing containment/input-set validation before semantic reads; obsolete undeclared demand path never parsed.",
+            "PASS: no compatibility loader/cache/second representation, no changed digest algorithms.",
+            "PASS: source/execution identity remain distinct; boundary exclusion documented.",
+            "PASS: four authorized product files plus correct phase status/base bookkeeping."
+          ],
+          "base": "32e7e3d1afd7fc676338f7bc3652eb8ded71fdf5",
+          "cycle": "p3-review1",
+          "findings": [],
+          "head": "32e7e3d1afd7fc676338f7bc3652eb8ded71fdf5",
+          "run_id": "a9f7a73275fb491d909ea3c396bb4c9c",
+          "target_fingerprint": "96ceef6159e710e38a23603203274acd225d82a724aa0eb89820ec8cf3c6d9b2",
+          "validation_assessment": "All exact commands CURRENT at stable reviewed snapshot; 253 passed zero skipped, Ruff passed, mypy 60+1 passed, diff passed. Base ancestry and before/after fingerprint verified. No relevant pre-existing observations. Change-and-restore attacks explicitly excluded.",
+          "verdict": "CLEAR"
+        }
+      ],
+      "status": "complete",
+      "validation": [
+        {
+          "command": "uv run --directory inventory-lab python -m pytest tests/unit/test_scenario_config.py tests/unit/test_graph_compiler.py tests/regression/test_packaged_scenarios.py tests/unit/test_selected_scenario_parity.py -q -p no:cacheprovider",
+          "elapsed_seconds": 7.5,
+          "exit_code": 0,
+          "log": "/tmp/implement-plan-a9f7a73275fb491d909ea3c396bb4c9c-03hv1jbf/p3-validation-0.log",
+          "result": "\ntests/unit/test_scenario_config.py ..................................... [ 14%]\n........................................................................ [ 43%]\n...............................                                          [ 55%]\ntests/unit/test_graph_compiler.py ...................................... [ 70%]\n......................................................................   [ 98%]\ntests/regression/test_packaged_scenarios.py ...                          [ 99%]\ntests/unit/test_selected_scenario_parity.py ..                           [100%]\n\n============================= 253 passed in 6.38s ==============================",
+          "tested_snapshot": {
+            "branch": "codex/implement-simcfg-20260915",
+            "fingerprint": "96ceef6159e710e38a23603203274acd225d82a724aa0eb89820ec8cf3c6d9b2",
+            "head": "32e7e3d1afd7fc676338f7bc3652eb8ded71fdf5",
+            "worktree": "/tmp/retail-inventory-lab-simcfg-20260915"
+          },
+          "working_directory": "/tmp/retail-inventory-lab-simcfg-20260915"
+        },
+        {
+          "command": "uv run --directory inventory-lab python -m ruff check --no-cache src/config/scenario.py tests/unit/test_scenario_config.py tests/regression/test_packaged_scenarios.py",
+          "elapsed_seconds": 0.03,
+          "exit_code": 0,
+          "log": "/tmp/implement-plan-a9f7a73275fb491d909ea3c396bb4c9c-03hv1jbf/p3-validation-1.log",
+          "result": "All checks passed!",
+          "tested_snapshot": {
+            "branch": "codex/implement-simcfg-20260915",
+            "fingerprint": "96ceef6159e710e38a23603203274acd225d82a724aa0eb89820ec8cf3c6d9b2",
+            "head": "32e7e3d1afd7fc676338f7bc3652eb8ded71fdf5",
+            "worktree": "/tmp/retail-inventory-lab-simcfg-20260915"
+          },
+          "working_directory": "/tmp/retail-inventory-lab-simcfg-20260915"
+        },
+        {
+          "command": "uv run --directory inventory-lab python scripts/run_mypy.py",
+          "elapsed_seconds": 1.34,
+          "exit_code": 0,
+          "log": "/tmp/implement-plan-a9f7a73275fb491d909ea3c396bb4c9c-03hv1jbf/p3-validation-2.log",
+          "result": "Success: no issues found in 60 source files\nSuccess: no issues found in 1 source file",
+          "tested_snapshot": {
+            "branch": "codex/implement-simcfg-20260915",
+            "fingerprint": "96ceef6159e710e38a23603203274acd225d82a724aa0eb89820ec8cf3c6d9b2",
+            "head": "32e7e3d1afd7fc676338f7bc3652eb8ded71fdf5",
+            "worktree": "/tmp/retail-inventory-lab-simcfg-20260915"
+          },
+          "working_directory": "/tmp/retail-inventory-lab-simcfg-20260915"
+        },
+        {
+          "command": "git diff --check",
+          "elapsed_seconds": 0.0,
+          "exit_code": 0,
+          "log": "/tmp/implement-plan-a9f7a73275fb491d909ea3c396bb4c9c-03hv1jbf/p3-validation-3.log",
+          "result": "Passed; no output.",
+          "tested_snapshot": {
+            "branch": "codex/implement-simcfg-20260915",
+            "fingerprint": "96ceef6159e710e38a23603203274acd225d82a724aa0eb89820ec8cf3c6d9b2",
+            "head": "32e7e3d1afd7fc676338f7bc3652eb8ded71fdf5",
+            "worktree": "/tmp/retail-inventory-lab-simcfg-20260915"
+          },
+          "working_directory": "/tmp/retail-inventory-lab-simcfg-20260915"
+        }
+      ],
       "write_surface_exceptions": []
     },
     {
