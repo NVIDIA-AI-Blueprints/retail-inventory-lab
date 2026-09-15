@@ -422,7 +422,7 @@
       "write_surface_exceptions": []
     },
     {
-      "checkpoint_commit": null,
+      "checkpoint_commit": "4e3e2996d574b9cc59b2bb5a4b8ceb620a120f18",
       "heading": "Phase 4 - Establish accelerator benchmark contracts",
       "implementation": {
         "completion": "COMPLETE",
