@@ -87,7 +87,7 @@
   },
   "phases": [
     {
-      "checkpoint_commit": null,
+      "checkpoint_commit": "29a5722be335f6e7b90c12c0e12cb801c0c618dc",
       "heading": "Phase 1 - Add the two processes and their moments",
       "implementation": {
         "completion": "COMPLETE",
