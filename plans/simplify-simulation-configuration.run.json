@@ -88,12 +88,405 @@
     "validation_base": null
   },
   "final_review": {
+    "diagnostic": {
+      "classification": "VALIDATION",
+      "full_log": "/tmp/implement-plan-a9f7a73275fb491d909ea3c396bb4c9c-03hv1jbf/diagnostic-worker.log",
+      "report": "# Read-only failed-final-validation diagnostic\n\nClassification: VALIDATION \u2014 pre-existing integration test fixture omission, unrelated integrated metric-catalog configuration work; not simulator/KPI-transfer defect.\n\nThe exact CPU regression test was imported using importlib and called directly with a TemporaryDirectory under the run runtime/tmp, using uv run --directory inventory-lab python, UV_NO_SYNC=1, UV_PROJECT_ENVIRONMENT=/tmp/retail-inventory-lab-simcfg-20260915/.venv, UV_CACHE_DIR=runtime/uv-cache, TMPDIR=runtime/tmp, PYTHONDONTWRITEBYTECODE=1. CalledProcessError.stdout/stderr were printed explicitly. See diagnostic-worker.log for full traceback. An initial invocation without runtime UV_CACHE_DIR failed at the restricted global uv-cache lock before Python started; the runtime-cache invocation reproduced the actual test error.\n\nActual error: FileNotFoundError: Assistant config file does not exist: <runtime>/tmp/worker-diagnostic-i5gwrc4x/agent-root/config.yaml.\n\nTest inventory-lab/tests/regression/test_agent_treatment_worker.py:18-22 assigns a fresh AGENT_ROOT but writes no config; setup subprocess line31 calls ExperimentService.from_config(). That now loads active assistant config at agent/src/experiments/service.py:158, then config.py:571,565,470 rejects absent file. Worker itself also calls from_config() at run_treatment.py:427, so only passing explicit ExperimentConfig to setup would leave worker bootstrap broken.\n\nHistory: git blame at migration source c6fc59462a88c016e15c47f7fcbe743ed090b8b5 attributes service.py:158 to 550a7672 (phase 1: Configure the metric catalog; modular-experiment-kpis plan). Test setup still dates to 27dc8939 (phase 4: execute immutable claims). git diff c6fc594 HEAD -- agent/src/config.py agent/src/experiments/service.py inventory-lab/tests/regression/test_agent_treatment_worker.py is empty. Root cause therefore exists at migration source and was not introduced by this run. agent/tests/conftest.py:10-35 already establishes a temporary valid config for its own suite; the separate library regression fixture has no equivalent.\n\nRepair direction: in the owning library integration test fixture create a minimal valid config.yaml in its temporary AGENT_ROOT (reuse agent/tests/conftest.py config shape) and explicitly set AGENT_CONFIG to it to isolate both subprocesses from developer environment overrides. Keep active configuration loading and KPI transfers unchanged. Consider changing setup subprocess capture to expose stderr on failure. Rerun focused worker regression and then required package validation after authorized repair.\n\nDecision requested under blocked final gate: authorize a scoped follow-up fixture repair for this pre-existing integration failure and resume final validation, or retain blocked status. No source, Git, coordinator artifact, dependency, or KPI changes made by diagnostic agent. Runtime diagnostic logs only.\n"
+    },
+    "environment": {
+      "TMPDIR": "/tmp/implement-plan-a9f7a73275fb491d909ea3c396bb4c9c-03hv1jbf/tmp",
+      "other_environment": "See migration.environment; same prepared private environment and locked GB300."
+    },
+    "previous_attempts": [
+      {
+        "diagnostic": {
+          "classification": "VALIDATION",
+          "full_log": "/tmp/implement-plan-a9f7a73275fb491d909ea3c396bb4c9c-03hv1jbf/diagnostic-worker.log",
+          "report": "# Read-only failed-final-validation diagnostic\n\nClassification: VALIDATION \u2014 pre-existing integration test fixture omission, unrelated integrated metric-catalog configuration work; not simulator/KPI-transfer defect.\n\nThe exact CPU regression test was imported using importlib and called directly with a TemporaryDirectory under the run runtime/tmp, using uv run --directory inventory-lab python, UV_NO_SYNC=1, UV_PROJECT_ENVIRONMENT=/tmp/retail-inventory-lab-simcfg-20260915/.venv, UV_CACHE_DIR=runtime/uv-cache, TMPDIR=runtime/tmp, PYTHONDONTWRITEBYTECODE=1. CalledProcessError.stdout/stderr were printed explicitly. See diagnostic-worker.log for full traceback. An initial invocation without runtime UV_CACHE_DIR failed at the restricted global uv-cache lock before Python started; the runtime-cache invocation reproduced the actual test error.\n\nActual error: FileNotFoundError: Assistant config file does not exist: <runtime>/tmp/worker-diagnostic-i5gwrc4x/agent-root/config.yaml.\n\nTest inventory-lab/tests/regression/test_agent_treatment_worker.py:18-22 assigns a fresh AGENT_ROOT but writes no config; setup subprocess line31 calls ExperimentService.from_config(). That now loads active assistant config at agent/src/experiments/service.py:158, then config.py:571,565,470 rejects absent file. Worker itself also calls from_config() at run_treatment.py:427, so only passing explicit ExperimentConfig to setup would leave worker bootstrap broken.\n\nHistory: git blame at migration source c6fc59462a88c016e15c47f7fcbe743ed090b8b5 attributes service.py:158 to 550a7672 (phase 1: Configure the metric catalog; modular-experiment-kpis plan). Test setup still dates to 27dc8939 (phase 4: execute immutable claims). git diff c6fc594 HEAD -- agent/src/config.py agent/src/experiments/service.py inventory-lab/tests/regression/test_agent_treatment_worker.py is empty. Root cause therefore exists at migration source and was not introduced by this run. agent/tests/conftest.py:10-35 already establishes a temporary valid config for its own suite; the separate library regression fixture has no equivalent.\n\nRepair direction: in the owning library integration test fixture create a minimal valid config.yaml in its temporary AGENT_ROOT (reuse agent/tests/conftest.py config shape) and explicitly set AGENT_CONFIG to it to isolate both subprocesses from developer environment overrides. Keep active configuration loading and KPI transfers unchanged. Consider changing setup subprocess capture to expose stderr on failure. Rerun focused worker regression and then required package validation after authorized repair.\n\nDecision requested under blocked final gate: authorize a scoped follow-up fixture repair for this pre-existing integration failure and resume final validation, or retain blocked status. No source, Git, coordinator artifact, dependency, or KPI changes made by diagnostic agent. Runtime diagnostic logs only.\n"
+        },
+        "status": "blocked",
+        "validation": [
+          {
+            "command": "uv lock --check",
+            "elapsed_seconds": 0.01,
+            "exit_code": 0,
+            "log": "/tmp/implement-plan-a9f7a73275fb491d909ea3c396bb4c9c-03hv1jbf/final-validation-0.log",
+            "result": "Resolved 238 packages in 0.64ms",
+            "tested_snapshot": {
+              "branch": "codex/implement-simcfg-20260915",
+              "fingerprint": "a35b11780c8d1eedf693e5f42324e81bee7676ea6ffcd35676d643ae1bfec210",
+              "head": "35af1fa12a1b33815f508b66f5846732fba14f35",
+              "worktree": "/tmp/retail-inventory-lab-simcfg-20260915"
+            },
+            "working_directory": "/tmp/retail-inventory-lab-simcfg-20260915"
+          },
+          {
+            "command": "uv run --directory inventory-lab python -m ruff check --no-cache src tests examples scripts",
+            "elapsed_seconds": 0.04,
+            "exit_code": 0,
+            "log": "/tmp/implement-plan-a9f7a73275fb491d909ea3c396bb4c9c-03hv1jbf/final-validation-1.log",
+            "result": "All checks passed!",
+            "tested_snapshot": {
+              "branch": "codex/implement-simcfg-20260915",
+              "fingerprint": "a35b11780c8d1eedf693e5f42324e81bee7676ea6ffcd35676d643ae1bfec210",
+              "head": "35af1fa12a1b33815f508b66f5846732fba14f35",
+              "worktree": "/tmp/retail-inventory-lab-simcfg-20260915"
+            },
+            "working_directory": "/tmp/retail-inventory-lab-simcfg-20260915"
+          },
+          {
+            "command": "uv run --directory inventory-lab python scripts/run_mypy.py",
+            "elapsed_seconds": 1.38,
+            "exit_code": 0,
+            "log": "/tmp/implement-plan-a9f7a73275fb491d909ea3c396bb4c9c-03hv1jbf/final-validation-2.log",
+            "result": "Success: no issues found in 60 source files\nSuccess: no issues found in 1 source file",
+            "tested_snapshot": {
+              "branch": "codex/implement-simcfg-20260915",
+              "fingerprint": "a35b11780c8d1eedf693e5f42324e81bee7676ea6ffcd35676d643ae1bfec210",
+              "head": "35af1fa12a1b33815f508b66f5846732fba14f35",
+              "worktree": "/tmp/retail-inventory-lab-simcfg-20260915"
+            },
+            "working_directory": "/tmp/retail-inventory-lab-simcfg-20260915"
+          },
+          {
+            "command": "uv run --directory inventory-lab python -m pytest -v -p no:cacheprovider",
+            "elapsed_seconds": 270.51,
+            "exit_code": 1,
+            "log": "/tmp/implement-plan-a9f7a73275fb491d909ea3c396bb4c9c-03hv1jbf/final-validation-3.log",
+            "result": "tests/regression/test_torchrl_sampling.py::test_collector_episode_stream_lifecycle[cpu-tensordict]\ntests/regression/test_torchrl_sampling.py::test_collector_episode_stream_lifecycle[cuda:0-set_seed]\ntests/regression/test_torchrl_sampling.py::test_collector_episode_stream_lifecycle[cuda:0-tensordict]\n  /tmp/retail-inventory-lab-simcfg-20260915/.venv/lib/python3.11/site-packages/torchrl/collectors/_base.py:452: UserWarning: A policy device was provided but no parameter/buffer could be found in the policy. Casting to policy_device is therefore impossible. The collector will trust that the devices match. To suppress this warning, set `trust_policy=True` when building the collector.\n    warnings.warn(\n\n-- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html\n=========================== short test summary info ============================\nFAILED tests/regression/test_agent_treatment_worker.py::test_claimed_dynamic_run_writes_minimal_receipt - subprocess.CalledProcessError: Command '['/tmp/retail-inventory-lab-simcfg-20260915/.venv/bin/python3', '-c', '\\nimport json\\nfrom inventory_lab.config import load_scenario\\nfrom inventory_lab_assistant.experiments import ExperimentService\\n\\nservice = ExperimentService.from_config()\\nexperiment = service.create(name=\"CPU receipt smoke\", slug=\"receipt-smoke\")\\nexperiment.plan_md_path.write_text(\"# Approved plan\\\\n\", encoding=\"utf-8\")\\nservice.write_run_spec(experiment.id, {\\n    \"schema_version\": 1,\\n    \"mode\": \"evaluate\",\\n    \"metadata\": {\"experiment_id\": experiment.id},\\n    \"base_seed\": 7,\\n    \"horizon\": 1,\\n    \"scenario\": {\"id\": \"baseline\"},\\n    \"scenario_digest\": load_scenario(\"baseline\").digest,\\n    \"policy\": {\"kind\": \"dynamic_ss_policy\"},\\n    \"runtime\": {\"device\": \"cpu\", \"num_envs\": 1},\\n    \"tracking\": {\\n        \"backends\": [\\n            {\\n                \"kind\": \"tensorboard\",\\n                \"log_dir\": \"runs/r1/output/tracking\",\\n            }\\n        ]\\n    },\\n    \"treatment\": {\"kind\": \"none\"},\\n    \"artifacts\": {\"run_output_dir\": \"runs/r1/output\"},\\n    \"evaluation_protocol\": {\\n        \"num_episodes\": 1,\\n        \"episode_seeds\": [101],\\n        \"measurement_steps\": 1,\\n        \"metrics\": [\"total_cost\"],\\n    },\\n})\\nservice.claim_run(experiment.id, \"r1\")\\nprint(json.dumps({\"experiment_id\": experiment.id, \"workspace\": str(experiment.workspace_path)}))\\n']' returned non-zero exit status 1.\n====== 1 failed, 1765 passed, 1 skipped, 8 warnings in 268.59s (0:04:28) =======",
+            "tested_snapshot": {
+              "branch": "codex/implement-simcfg-20260915",
+              "fingerprint": "a35b11780c8d1eedf693e5f42324e81bee7676ea6ffcd35676d643ae1bfec210",
+              "head": "35af1fa12a1b33815f508b66f5846732fba14f35",
+              "worktree": "/tmp/retail-inventory-lab-simcfg-20260915"
+            },
+            "working_directory": "/tmp/retail-inventory-lab-simcfg-20260915"
+          }
+        ],
+        "verdict": "BLOCKED"
+      },
+      {
+        "diagnostic": "First config repair exposed same fixture repository isolation defect: _find_repo_root discovered ancestor /tmp/.git; repeated slug collided at /tmp/src/receipt-smoke and /tmp/plans/receipt-smoke.md. User authorization already covers completing this fixture repair. Shared artifacts not deleted or changed.",
+        "status": "failed",
+        "validation": [
+          {
+            "command": "uv lock --check",
+            "elapsed_seconds": 0.01,
+            "exit_code": 0,
+            "log": "/tmp/implement-plan-a9f7a73275fb491d909ea3c396bb4c9c-03hv1jbf/final-resume-validation-0.log",
+            "result": "Resolved 238 packages in 0.64ms",
+            "tested_snapshot": {
+              "branch": "codex/implement-simcfg-20260915",
+              "fingerprint": "6027d47c18be45fdf08e0c9493426bc428822b4944e1ceeb19372aaa5f11e9d2",
+              "head": "35af1fa12a1b33815f508b66f5846732fba14f35",
+              "worktree": "/tmp/retail-inventory-lab-simcfg-20260915"
+            },
+            "working_directory": "/tmp/retail-inventory-lab-simcfg-20260915"
+          },
+          {
+            "command": "uv run --directory inventory-lab python -m ruff check --no-cache src tests examples scripts",
+            "elapsed_seconds": 0.04,
+            "exit_code": 0,
+            "log": "/tmp/implement-plan-a9f7a73275fb491d909ea3c396bb4c9c-03hv1jbf/final-resume-validation-1.log",
+            "result": "All checks passed!",
+            "tested_snapshot": {
+              "branch": "codex/implement-simcfg-20260915",
+              "fingerprint": "6027d47c18be45fdf08e0c9493426bc428822b4944e1ceeb19372aaa5f11e9d2",
+              "head": "35af1fa12a1b33815f508b66f5846732fba14f35",
+              "worktree": "/tmp/retail-inventory-lab-simcfg-20260915"
+            },
+            "working_directory": "/tmp/retail-inventory-lab-simcfg-20260915"
+          },
+          {
+            "command": "uv run --directory inventory-lab python scripts/run_mypy.py",
+            "elapsed_seconds": 1.33,
+            "exit_code": 0,
+            "log": "/tmp/implement-plan-a9f7a73275fb491d909ea3c396bb4c9c-03hv1jbf/final-resume-validation-2.log",
+            "result": "Success: no issues found in 60 source files\nSuccess: no issues found in 1 source file",
+            "tested_snapshot": {
+              "branch": "codex/implement-simcfg-20260915",
+              "fingerprint": "6027d47c18be45fdf08e0c9493426bc428822b4944e1ceeb19372aaa5f11e9d2",
+              "head": "35af1fa12a1b33815f508b66f5846732fba14f35",
+              "worktree": "/tmp/retail-inventory-lab-simcfg-20260915"
+            },
+            "working_directory": "/tmp/retail-inventory-lab-simcfg-20260915"
+          },
+          {
+            "command": "uv run --directory inventory-lab python -m pytest -v -p no:cacheprovider",
+            "elapsed_seconds": 244.61,
+            "exit_code": 1,
+            "log": "/tmp/implement-plan-a9f7a73275fb491d909ea3c396bb4c9c-03hv1jbf/final-resume-validation-3.log",
+            "result": "=========================== short test summary info ============================\nFAILED tests/regression/test_agent_treatment_worker.py::test_claimed_dynamic_run_writes_minimal_receipt - AssertionError: Traceback (most recent call last):\n    File \"<string>\", line 7, in <module>\n    File \"/tmp/retail-inventory-lab-simcfg-20260915/agent/src/experiments/service.py\", line 198, in create\n      raise FileExistsError(f\"Experiment slug {slug!r} is not unique; artifact paths already exist: {paths}\")\n  FileExistsError: Experiment slug 'receipt-smoke' is not unique; artifact paths already exist: /tmp/src/receipt-smoke, /tmp/plans/receipt-smoke.md\n  \nassert 1 == 0\n +  where 1 = CompletedProcess(args=['/tmp/retail-inventory-lab-simcfg-20260915/.venv/bin/python3', '-c', '\\nimport json\\nfrom inventory_lab.config import load_scenario\\nfrom inventory_lab_assistant.experiments import ExperimentService\\n\\nservice = ExperimentService.from_config()\\nexperiment = service.create(name=\"CPU receipt smoke\", slug=\"receipt-smoke\")\\nexperiment.plan_md_path.write_text(\"# Approved plan\\\\n\", encoding=\"utf-8\")\\nservice.write_run_spec(experiment.id, {\\n    \"schema_version\": 1,\\n    \"mode\": \"evaluate\",\\n    \"metadata\": {\"experiment_id\": experiment.id},\\n    \"base_seed\": 7,\\n    \"horizon\": 1,\\n    \"scenario\": {\"id\": \"baseline\"},\\n    \"scenario_digest\": load_scenario(\"baseline\").digest,\\n    \"policy\": {\"kind\": \"dynamic_ss_policy\"},\\n    \"runtime\": {\"device\": \"cpu\", \"num_envs\": 1},\\n    \"tracking\": {\\n        \"backends\": [\\n            {\\n                \"kind\": \"tensorboard\",\\n                \"log_dir\": \"runs/r1/output/tracking\",\\n            }\\n        ]\\n    },\\n    \"treatment\": {\"kind\": \"none\"},\\n    \"artifacts\": {\"run_output_dir\": \"runs/r1/output\"},\\n    \"evaluation_protocol\": {\\n        \"num_episodes\": 1,\\n        \"episode_seeds\": [101],\\n        \"measurement_steps\": 1,\\n        \"metrics\": [\"total_cost\"],\\n    },\\n})\\nservice.claim_run(experiment.id, \"r1\")\\nprint(json.dumps({\"experiment_id\": experiment.id, \"workspace\": str(experiment.workspace_path)}))\\n'], returncode=1, stdout='', stderr='Traceback (most recent call last):\\n  File \"<string>\", line 7, in <module>\\n  File \"/tmp/retail-inventory-lab-simcfg-20260915/agent/src/experiments/service.py\", line 198, in create\\n    raise FileExistsError(f\"Experiment slug {slug!r} is not unique; artifact paths already exist: {paths}\")\\nFileExistsError: Experiment slug \\'receipt-smoke\\' is not unique; artifact paths already exist: /tmp/src/receipt-smoke, /tmp/plans/receipt-smoke.md\\n').returncode\n====== 1 failed, 1765 passed, 1 skipped, 8 warnings in 242.73s (0:04:02) =======",
+            "tested_snapshot": {
+              "branch": "codex/implement-simcfg-20260915",
+              "fingerprint": "6027d47c18be45fdf08e0c9493426bc428822b4944e1ceeb19372aaa5f11e9d2",
+              "head": "35af1fa12a1b33815f508b66f5846732fba14f35",
+              "worktree": "/tmp/retail-inventory-lab-simcfg-20260915"
+            },
+            "working_directory": "/tmp/retail-inventory-lab-simcfg-20260915"
+          }
+        ]
+      }
+    ],
     "repair_commits": [],
-    "review_cycles": [],
-    "status": "pending",
+    "repair_reports": [
+      {
+        "base": "89f33babd492544afbd47dc84b720697cdb67f29",
+        "cycle": "final-repair1",
+        "files_changed": [
+          "inventory-lab/tests/regression/test_agent_treatment_worker.py"
+        ],
+        "finding_id": "a9f7a73275fb491d909ea3c396bb4c9c/final-repair1/worker-fixture",
+        "head": "35af1fa12a1b33815f508b66f5846732fba14f35",
+        "mode": "final",
+        "remaining": "Parent full final validation and independent review required.",
+        "report": "Fixture omitted config required by ExperimentService.from_config in both setup and worker. Added valid temporary config from agent test conftest shape, set AGENT_CONFIG shared by both subprocesses, assert setup return code with stderr. Real CPU worker retains receipt/tracking/cwd assertions. Only authorized test changed. No product/KPI/dependency/Git/coordinator changes. Preliminary bare python snapshot command unavailable exit127; immediate python3 verified exact starting fingerprint before edits.",
+        "resulting_fingerprint": "6027d47c18be45fdf08e0c9493426bc428822b4944e1ceeb19372aaa5f11e9d2",
+        "run_id": "a9f7a73275fb491d909ea3c396bb4c9c",
+        "starting_fingerprint": "8863ff777071059450eddcb460b30d43b644f7a6abaac4d67af6defc76b9fa0d",
+        "validation": [
+          {
+            "command": "uv run --directory inventory-lab python -m pytest tests/regression/test_agent_treatment_worker.py -q -p no:cacheprovider",
+            "exit_code": 0,
+            "result": "1 passed,0 skipped,5.77s"
+          },
+          {
+            "command": "uv run --directory inventory-lab python -m ruff check --no-cache tests/regression/test_agent_treatment_worker.py",
+            "exit_code": 0,
+            "result": "Passed"
+          },
+          {
+            "command": "git diff --check",
+            "exit_code": 0,
+            "result": "Passed"
+          }
+        ],
+        "verdict": "REPAIRED",
+        "write_surface_exceptions": []
+      },
+      {
+        "base": "89f33babd492544afbd47dc84b720697cdb67f29",
+        "cycle": "final-repair2",
+        "files_changed": [
+          "inventory-lab/tests/regression/test_agent_treatment_worker.py"
+        ],
+        "finding_id": "a9f7a73275fb491d909ea3c396bb4c9c/final-repair1/worker-fixture",
+        "head": "35af1fa12a1b33815f508b66f5846732fba14f35",
+        "report": "Added disposable local .git marker; assert discovered repository before creation, exact source/plan paths, workspace containment under AGENT_ROOT and receipt artifact containment. Preserved config/setup stderr/receipt/tracking/cwd assertions and shared artifacts. No production/KPI/dependency edits.",
+        "resulting_fingerprint": "78e5bb077ab574e50b2e76de7fa180138f2bdaac9b7746525a8f825f4df0b0f6",
+        "run_id": "a9f7a73275fb491d909ea3c396bb4c9c",
+        "starting_fingerprint": "6027d47c18be45fdf08e0c9493426bc428822b4944e1ceeb19372aaa5f11e9d2",
+        "validation": [
+          {
+            "command": "uv run --directory inventory-lab python -m pytest tests/regression/test_agent_treatment_worker.py::test_claimed_dynamic_run_writes_minimal_receipt -q -p no:cacheprovider --basetemp=/tmp/implement-plan-a9f7a73275fb491d909ea3c396bb4c9c-03hv1jbf/tmp/final-repair2-pytest-1",
+            "exit_code": 0,
+            "result": "1 passed,0 skipped; 5.77s"
+          },
+          {
+            "command": "uv run --directory inventory-lab python -m pytest tests/regression/test_agent_treatment_worker.py::test_claimed_dynamic_run_writes_minimal_receipt -q -p no:cacheprovider --basetemp=/tmp/implement-plan-a9f7a73275fb491d909ea3c396bb4c9c-03hv1jbf/tmp/final-repair2-pytest-2",
+            "exit_code": 0,
+            "result": "1 passed,0 skipped; 5.75s"
+          },
+          {
+            "command": "uv run --directory inventory-lab python -m ruff check --no-cache tests/regression/test_agent_treatment_worker.py",
+            "exit_code": 0,
+            "result": "Passed"
+          },
+          {
+            "command": "git diff --check",
+            "exit_code": 0,
+            "result": "Passed"
+          }
+        ],
+        "verdict": "REPAIRED"
+      }
+    ],
+    "resume_authorization": "User: yes continue \u2014 authorizes scoped pre-existing worker fixture repair, then final validation/review.",
+    "review_cycles": [
+      {
+        "acceptance_coverage": [
+          "PASS Phase0: strict signed-int64 seed domain including generator/bool/float/string/negative/duplicate/overflow cases.",
+          "PASS Phase0 persistence: populated/empty Parquet int64, adjacent large IDs/max reload; legacy exact float readable, dtype correction and historic rounding documented.",
+          "PASS replay: v4 seed derivation/golden vectors/grouping/order/sharding/merge/pairing unchanged and tested.",
+          "PASS Phase1: exact compiled source snapshot hashed, frozen builder-owned pre-factory asset hashes, construction/post-evaluation verification.",
+          "PASS Phase1 failure/compatibility: mutation fails before rollout; collective status/digest disagreement before output; sanitized fields,module registration,annotations,cleanup,factory/action and policy/execution separation preserved.",
+          "PASS Phase2: shared float32 boundary before graph, all invalid/boundary/underflow/precision coverage; no clamp/supplier/reset change.",
+          "PASS Phase3: pre-semantic digest and post-all-components digest, all12 declared inputs plus late construction mutation, package vectors/source-vs-execution unchanged.",
+          "PASS Phase4: fixed workload/topology/seeds/runtime/units/trials, CPU JSON and real CUDA, timing/profile separated, cumulative RSS labeled, durable evidence/no optimization claim.",
+          "PASS Phase5: optional MLflow unchanged requirement + assistant extra, base excludes OmegaConf/setuptools-scm, fresh base/extra/assistant installs/logging, warning/docs agree.",
+          "PASS KPI ownership: simulator/Monte Carlo batching untouched from migration source; inherited batching/trajectory/normalization/device/assistant metrics considered.",
+          "PASS fixture: config shared by both children, local repo discovery and source/plan/workspace/artifact containment asserted, receipt/tracking/cwd retained.",
+          "PASS run isolation: correct branch/worktree/checkpoints, historical failures retained, CURRENT runtime validation authoritative."
+        ],
+        "base": "89f33babd492544afbd47dc84b720697cdb67f29",
+        "branch": "codex/implement-simcfg-20260915",
+        "cycle": "final-review1",
+        "findings": [],
+        "head": "35af1fa12a1b33815f508b66f5846732fba14f35",
+        "limitations": [
+          "Two-visible-GPU test skipped; multi-GPU/multi-node unverified.",
+          "Distributed provenance has simulated collective tests, no live multi-rank review job.",
+          "Hash boundary excludes change-and-restore entirely between checks.",
+          "SingleGPU success no before/after speedup or completion of deferred CUDA optimizations."
+        ],
+        "mode": "final",
+        "pre_existing_observations": [
+          "Authorized fixture fixes pre-existing config omission and ancestor repository discovery without product/KPI changes.",
+          "Wider immutable base includes previously integrated plans; no additional blocking defect established."
+        ],
+        "run_id": "a9f7a73275fb491d909ea3c396bb4c9c",
+        "scope": "Full base-through-worktree integration including inherited plans, six phases, final fixture and untracked blocker history.",
+        "target_fingerprint": "33027beadc6437c3f38443be4c9ec302e083d30d0ef4500e0ed4a6da354a1d88",
+        "validation_assessment": "All10 exact final commands CURRENT and exit0 at stable fingerprint: library1766passed1skip,assistant400passed,lock,Ruff,mypy60+1 and53,cross Ruff,diff/status. Older failures superseded. Base ancestry and repeated before/after snapshot verified; read-only reviewer no workloads or mutations.",
+        "verdict": "CLEAR",
+        "worktree": "/tmp/retail-inventory-lab-simcfg-20260915"
+      }
+    ],
+    "status": "in_progress",
     "validated_commit": null,
-    "validation": [],
-    "verdict": null
+    "validation": [
+      {
+        "command": "uv lock --check",
+        "elapsed_seconds": 0.01,
+        "exit_code": 0,
+        "log": "/tmp/implement-plan-a9f7a73275fb491d909ea3c396bb4c9c-03hv1jbf/final-repaired-validation-0.log",
+        "result": "Resolved 238 packages in 0.64ms",
+        "tested_snapshot": {
+          "branch": "codex/implement-simcfg-20260915",
+          "fingerprint": "33027beadc6437c3f38443be4c9ec302e083d30d0ef4500e0ed4a6da354a1d88",
+          "head": "35af1fa12a1b33815f508b66f5846732fba14f35",
+          "worktree": "/tmp/retail-inventory-lab-simcfg-20260915"
+        },
+        "working_directory": "/tmp/retail-inventory-lab-simcfg-20260915"
+      },
+      {
+        "command": "uv run --directory inventory-lab python -m ruff check --no-cache src tests examples scripts",
+        "elapsed_seconds": 0.04,
+        "exit_code": 0,
+        "log": "/tmp/implement-plan-a9f7a73275fb491d909ea3c396bb4c9c-03hv1jbf/final-repaired-validation-1.log",
+        "result": "All checks passed!",
+        "tested_snapshot": {
+          "branch": "codex/implement-simcfg-20260915",
+          "fingerprint": "33027beadc6437c3f38443be4c9ec302e083d30d0ef4500e0ed4a6da354a1d88",
+          "head": "35af1fa12a1b33815f508b66f5846732fba14f35",
+          "worktree": "/tmp/retail-inventory-lab-simcfg-20260915"
+        },
+        "working_directory": "/tmp/retail-inventory-lab-simcfg-20260915"
+      },
+      {
+        "command": "uv run --directory inventory-lab python scripts/run_mypy.py",
+        "elapsed_seconds": 1.36,
+        "exit_code": 0,
+        "log": "/tmp/implement-plan-a9f7a73275fb491d909ea3c396bb4c9c-03hv1jbf/final-repaired-validation-2.log",
+        "result": "Success: no issues found in 60 source files\nSuccess: no issues found in 1 source file",
+        "tested_snapshot": {
+          "branch": "codex/implement-simcfg-20260915",
+          "fingerprint": "33027beadc6437c3f38443be4c9ec302e083d30d0ef4500e0ed4a6da354a1d88",
+          "head": "35af1fa12a1b33815f508b66f5846732fba14f35",
+          "worktree": "/tmp/retail-inventory-lab-simcfg-20260915"
+        },
+        "working_directory": "/tmp/retail-inventory-lab-simcfg-20260915"
+      },
+      {
+        "command": "uv run --directory inventory-lab python -m pytest -v -p no:cacheprovider",
+        "elapsed_seconds": 257.12,
+        "exit_code": 0,
+        "log": "/tmp/implement-plan-a9f7a73275fb491d909ea3c396bb4c9c-03hv1jbf/final-repaired-validation-3.log",
+        "result": "\ntests/regression/test_torchrl_sampling.py::test_collector_episode_stream_lifecycle[cpu-set_seed]\ntests/regression/test_torchrl_sampling.py::test_collector_episode_stream_lifecycle[cpu-tensordict]\ntests/regression/test_torchrl_sampling.py::test_collector_episode_stream_lifecycle[cuda:0-set_seed]\ntests/regression/test_torchrl_sampling.py::test_collector_episode_stream_lifecycle[cuda:0-tensordict]\n  /tmp/retail-inventory-lab-simcfg-20260915/.venv/lib/python3.11/site-packages/torchrl/collectors/_base.py:452: UserWarning: A policy device was provided but no parameter/buffer could be found in the policy. Casting to policy_device is therefore impossible. The collector will trust that the devices match. To suppress this warning, set `trust_policy=True` when building the collector.\n    warnings.warn(\n\n-- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html\n=========== 1766 passed, 1 skipped, 8 warnings in 255.16s (0:04:15) ============",
+        "tested_snapshot": {
+          "branch": "codex/implement-simcfg-20260915",
+          "fingerprint": "33027beadc6437c3f38443be4c9ec302e083d30d0ef4500e0ed4a6da354a1d88",
+          "head": "35af1fa12a1b33815f508b66f5846732fba14f35",
+          "worktree": "/tmp/retail-inventory-lab-simcfg-20260915"
+        },
+        "working_directory": "/tmp/retail-inventory-lab-simcfg-20260915"
+      },
+      {
+        "command": "uv run --directory agent python -m ruff check --no-cache src tests",
+        "elapsed_seconds": 0.04,
+        "exit_code": 0,
+        "log": "/tmp/implement-plan-a9f7a73275fb491d909ea3c396bb4c9c-03hv1jbf/final-repaired-validation-4.log",
+        "result": "All checks passed!",
+        "tested_snapshot": {
+          "branch": "codex/implement-simcfg-20260915",
+          "fingerprint": "33027beadc6437c3f38443be4c9ec302e083d30d0ef4500e0ed4a6da354a1d88",
+          "head": "35af1fa12a1b33815f508b66f5846732fba14f35",
+          "worktree": "/tmp/retail-inventory-lab-simcfg-20260915"
+        },
+        "working_directory": "/tmp/retail-inventory-lab-simcfg-20260915"
+      },
+      {
+        "command": "uv run --directory agent python -m mypy --config-file pyproject.toml",
+        "elapsed_seconds": 0.5,
+        "exit_code": 0,
+        "log": "/tmp/implement-plan-a9f7a73275fb491d909ea3c396bb4c9c-03hv1jbf/final-repaired-validation-5.log",
+        "result": "Success: no issues found in 53 source files",
+        "tested_snapshot": {
+          "branch": "codex/implement-simcfg-20260915",
+          "fingerprint": "33027beadc6437c3f38443be4c9ec302e083d30d0ef4500e0ed4a6da354a1d88",
+          "head": "35af1fa12a1b33815f508b66f5846732fba14f35",
+          "worktree": "/tmp/retail-inventory-lab-simcfg-20260915"
+        },
+        "working_directory": "/tmp/retail-inventory-lab-simcfg-20260915"
+      },
+      {
+        "command": "uv run --directory agent python -m pytest -v -p no:cacheprovider",
+        "elapsed_seconds": 63.98,
+        "exit_code": 0,
+        "log": "/tmp/implement-plan-a9f7a73275fb491d909ea3c396bb4c9c-03hv1jbf/final-repaired-validation-6.log",
+        "result": "tests/test_tui.py::test_capture_process_stderr_keeps_recent_diagnostics PASSED [ 98%]\ntests/test_tui.py::test_tool_call_label_includes_title_and_arguments PASSED [ 98%]\ntests/test_tui.py::test_tool_call_label_reuses_started_label_for_completion PASSED [ 98%]\ntests/test_tui.py::test_tool_call_label_omits_large_structured_arguments PASSED [ 99%]\ntests/test_tui.py::test_streamed_text_preserves_chunk_boundaries_without_rich_wrapping PASSED [ 99%]\ntests/test_tui.py::test_streamed_agent_message_rerenders_markdown PASSED [ 99%]\ntests/test_tui.py::test_background_stream_preserves_text_while_prompt_is_active PASSED [ 99%]\ntests/test_tui.py::test_prompt_turn_cancels_active_prompt PASSED         [100%]\n\n======================== 400 passed in 62.41s (0:01:02) ========================",
+        "tested_snapshot": {
+          "branch": "codex/implement-simcfg-20260915",
+          "fingerprint": "33027beadc6437c3f38443be4c9ec302e083d30d0ef4500e0ed4a6da354a1d88",
+          "head": "35af1fa12a1b33815f508b66f5846732fba14f35",
+          "worktree": "/tmp/retail-inventory-lab-simcfg-20260915"
+        },
+        "working_directory": "/tmp/retail-inventory-lab-simcfg-20260915"
+      },
+      {
+        "command": "uv run ruff check --no-cache inventory-lab/src inventory-lab/tests inventory-lab/examples agent/src agent/tests",
+        "elapsed_seconds": 0.02,
+        "exit_code": 0,
+        "log": "/tmp/implement-plan-a9f7a73275fb491d909ea3c396bb4c9c-03hv1jbf/final-repaired-validation-7.log",
+        "result": "All checks passed!",
+        "tested_snapshot": {
+          "branch": "codex/implement-simcfg-20260915",
+          "fingerprint": "33027beadc6437c3f38443be4c9ec302e083d30d0ef4500e0ed4a6da354a1d88",
+          "head": "35af1fa12a1b33815f508b66f5846732fba14f35",
+          "worktree": "/tmp/retail-inventory-lab-simcfg-20260915"
+        },
+        "working_directory": "/tmp/retail-inventory-lab-simcfg-20260915"
+      },
+      {
+        "command": "git diff --check",
+        "elapsed_seconds": 0.0,
+        "exit_code": 0,
+        "log": "/tmp/implement-plan-a9f7a73275fb491d909ea3c396bb4c9c-03hv1jbf/final-repaired-validation-8.log",
+        "result": "Passed; no output.",
+        "tested_snapshot": {
+          "branch": "codex/implement-simcfg-20260915",
+          "fingerprint": "33027beadc6437c3f38443be4c9ec302e083d30d0ef4500e0ed4a6da354a1d88",
+          "head": "35af1fa12a1b33815f508b66f5846732fba14f35",
+          "worktree": "/tmp/retail-inventory-lab-simcfg-20260915"
+        },
+        "working_directory": "/tmp/retail-inventory-lab-simcfg-20260915"
+      },
+      {
+        "command": "git status --short",
+        "elapsed_seconds": 0.0,
+        "exit_code": 0,
+        "log": "/tmp/implement-plan-a9f7a73275fb491d909ea3c396bb4c9c-03hv1jbf/final-repaired-validation-9.log",
+        "result": " M inventory-lab/tests/regression/test_agent_treatment_worker.py\n M plans/simplify-simulation-configuration.md\n M plans/simplify-simulation-configuration.run.json\n?? plans/simplify-simulation-configuration.blockers.md",
+        "tested_snapshot": {
+          "branch": "codex/implement-simcfg-20260915",
+          "fingerprint": "33027beadc6437c3f38443be4c9ec302e083d30d0ef4500e0ed4a6da354a1d88",
+          "head": "35af1fa12a1b33815f508b66f5846732fba14f35",
+          "worktree": "/tmp/retail-inventory-lab-simcfg-20260915"
+        },
+        "working_directory": "/tmp/retail-inventory-lab-simcfg-20260915"
+      }
+    ],
+    "verdict": "CLEAR"
   },
   "migration": {
     "authorization": "User approved migration to an isolated worktree from current min-sim-changes, preserving completed checkpoints and original run_base.",

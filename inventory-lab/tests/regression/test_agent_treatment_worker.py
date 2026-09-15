@@ -15,9 +15,29 @@ WORKER_PATH = REPOSITORY_ROOT / "agent/src/skills/experiment-workflow/scripts/ru
 def test_claimed_dynamic_run_writes_minimal_receipt(tmp_path: Path) -> None:
     repository = tmp_path / "repository"
     repository.mkdir()
+    (repository / ".git").mkdir()
     agent_root = tmp_path / "agent-root"
+    agent_root.mkdir()
+    agent_config = agent_root / "config.yaml"
+    agent_config.write_text(
+        """
+model:
+  url: http://localhost:11434/v1
+  name: test-model
+agent: {}
+subagents:
+  researcher:
+    type: aiq
+    url: http://localhost:8000
+  developer:
+    type: acp
+    command: npx
+""".lstrip(),
+        encoding="utf-8",
+    )
     environment = os.environ.copy()
     environment["AGENT_ROOT"] = str(agent_root)
+    environment["AGENT_CONFIG"] = str(agent_config)
     environment["PYTHONDONTWRITEBYTECODE"] = "1"
     setup = subprocess.run(
         [
@@ -25,11 +45,16 @@ def test_claimed_dynamic_run_writes_minimal_receipt(tmp_path: Path) -> None:
             "-c",
             """
 import json
+from pathlib import Path
 from inventory_lab.config import load_scenario
+from inventory_lab_assistant.config import REPO_ROOT
 from inventory_lab_assistant.experiments import ExperimentService
 
+assert REPO_ROOT == Path.cwd().resolve()
 service = ExperimentService.from_config()
 experiment = service.create(name="CPU receipt smoke", slug="receipt-smoke")
+assert experiment.src_dir_path == REPO_ROOT / "src/receipt-smoke"
+assert experiment.plan_md_path == REPO_ROOT / "plans/receipt-smoke.md"
 experiment.plan_md_path.write_text("# Approved plan\\n", encoding="utf-8")
 service.write_run_spec(experiment.id, {
     "schema_version": 1,
@@ -64,12 +89,17 @@ print(json.dumps({"experiment_id": experiment.id, "workspace": str(experiment.wo
         ],
         cwd=repository,
         env=environment,
-        check=True,
+        check=False,
         capture_output=True,
         text=True,
         timeout=120,
     )
+    assert setup.returncode == 0, setup.stderr
     identity = json.loads(setup.stdout)
+    workspace = Path(identity["workspace"])
+    assert workspace.resolve().is_relative_to(agent_root.resolve())
+    assert (repository / "src/receipt-smoke").is_dir()
+    assert (repository / "plans/receipt-smoke.md").is_file()
     cwd_entries_before = sorted(path.relative_to(repository) for path in repository.rglob("*"))
     completed = subprocess.run(
         [
@@ -89,7 +119,6 @@ print(json.dumps({"experiment_id": experiment.id, "workspace": str(experiment.wo
     )
     assert completed.returncode == 0, completed.stderr
     assert json.loads(completed.stdout)["status"] == "completed"
-    workspace = Path(identity["workspace"])
     receipt = json.loads((workspace / "runs/r1/receipt.json").read_text(encoding="utf-8"))
     assert set(receipt) == {
         "approved_plan_digest",
@@ -105,6 +134,7 @@ print(json.dumps({"experiment_id": experiment.id, "workspace": str(experiment.wo
     assert receipt["inventory_lab_version"] == "0.2.0"
     assert receipt["artifacts"]
     artifact_paths = [artifact["path"] for artifact in receipt["artifacts"]]
+    assert all((workspace / path).resolve().is_relative_to(workspace.resolve()) for path in artifact_paths)
     assert any(
         path.startswith("runs/r1/output/tracking/") and "/events.out.tfevents" in path
         for path in artifact_paths
