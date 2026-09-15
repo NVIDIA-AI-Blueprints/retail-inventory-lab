@@ -548,7 +548,7 @@
       "write_surface_exceptions": []
     },
     {
-      "checkpoint_commit": null,
+      "checkpoint_commit": "7fddf197da2d7ecbe3d5fbb51a55ffc8456632ab",
       "heading": "Phase 5 - Reduce mandatory dependency surface",
       "implementation": {
         "completion": "COMPLETE",
