@@ -307,7 +307,7 @@
       "write_surface_exceptions": []
     },
     {
-      "checkpoint_commit": null,
+      "checkpoint_commit": "6ce1fa9decd6fbe70d31509748f7cb716fc91af3",
       "heading": "Phase 3 - Verify scenario identity after component construction",
       "implementation": {
         "completion": "COMPLETE",
