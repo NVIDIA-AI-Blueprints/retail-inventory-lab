@@ -6,7 +6,7 @@ from collections.abc import Awaitable, Callable, Collection
 
 from langchain.agents.middleware import AgentMiddleware, ModelRequest, ModelResponse
 from langchain.agents.middleware.types import AgentState, ContextT, ResponseT
-from langchain_core.messages import AIMessage, ContentBlock, SystemMessage
+from langchain_core.messages import AIMessage, ContentBlock, SystemMessage, ToolMessage
 from langchain_core.tools import BaseTool
 from typing_extensions import override
 
@@ -31,8 +31,7 @@ class ToolFilterMiddleware(AgentMiddleware[AgentState[ResponseT], ContextT, Resp
     ) -> ModelResponse[ResponseT]:
         """Filter tools and validate calls around a synchronous model request."""
         response = handler(self._filtered_request(request))
-        self._validate_tool_calls(response)
-        return response
+        return self._with_failed_prohibited_calls(response)
 
     @override
     async def awrap_model_call(
@@ -42,8 +41,7 @@ class ToolFilterMiddleware(AgentMiddleware[AgentState[ResponseT], ContextT, Resp
     ) -> ModelResponse[ResponseT]:
         """Filter tools and validate calls around an asynchronous model request."""
         response = await handler(self._filtered_request(request))
-        self._validate_tool_calls(response)
-        return response
+        return self._with_failed_prohibited_calls(response)
 
     def _filtered_request(self, request: ModelRequest[ContextT]) -> ModelRequest[ContextT]:
         """Filter request tools and append corrective tool guidance."""
@@ -69,15 +67,39 @@ class ToolFilterMiddleware(AgentMiddleware[AgentState[ResponseT], ContextT, Resp
             if (tool.get("name") if isinstance(tool, dict) else tool.name) in self._allowed_tool_names
         ]
 
-    def _validate_tool_calls(self, response: ModelResponse[ResponseT]) -> None:
-        """Reject model-generated calls outside this middleware's allowlist."""
-        prohibited_calls = {
-            tool_call["name"]
+    def _with_failed_prohibited_calls(self, response: ModelResponse[ResponseT]) -> ModelResponse[ResponseT]:
+        """Return failed tool results when the model requests a prohibited tool."""
+        tool_calls = [
+            tool_call
             for message in response.result
             if isinstance(message, AIMessage)
             for tool_call in message.tool_calls
-            if tool_call["name"] not in self._allowed_tool_names
-        }
+        ]
+        prohibited_calls = [
+            tool_call for tool_call in tool_calls if tool_call["name"] not in self._allowed_tool_names
+        ]
         if prohibited_calls:
-            names = ", ".join(sorted(prohibited_calls))
-            raise PermissionError(f"Model attempted prohibited tool calls: {names}.")
+            names = ", ".join(sorted({tool_call["name"] for tool_call in prohibited_calls}))
+            answered_call_ids = {
+                message.tool_call_id for message in response.result if isinstance(message, ToolMessage)
+            }
+            failed_results = [
+                ToolMessage(
+                    content=(
+                        f"Tool `{tool_call['name']}` is not available. Retry using only the tools listed "
+                        "in the Tool Availability system prompt."
+                        if tool_call["name"] not in self._allowed_tool_names
+                        else f"This tool call was not executed because its batch included prohibited tools: {names}."
+                    ),
+                    tool_call_id=tool_call["id"],
+                    name=tool_call["name"],
+                    status="error",
+                )
+                for tool_call in tool_calls
+                if tool_call["id"] not in answered_call_ids
+            ]
+            return ModelResponse(
+                result=[*response.result, *failed_results],
+                structured_response=response.structured_response,
+            )
+        return response

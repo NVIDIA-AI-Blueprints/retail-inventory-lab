@@ -4,9 +4,8 @@ from __future__ import annotations
 
 import asyncio
 
-import pytest
 from langchain.agents.middleware import ModelRequest, ModelResponse
-from langchain_core.messages import AIMessage, SystemMessage
+from langchain_core.messages import AIMessage, SystemMessage, ToolMessage
 
 from inventory_agent.agent.middleware import ToolFilterMiddleware
 
@@ -73,9 +72,8 @@ def test_tool_filter_appends_corrective_guidance_to_system_prompt() -> None:
     assert "execute" not in system_prompt
 
 
-@pytest.mark.parametrize("tool_name", ["execute", "task", "write_file", "list_experiments"])
-def test_tool_filter_rejects_calls_outside_its_allowlist(tool_name: str) -> None:
-    """A model cannot invoke a prohibited tool by returning a hidden tool call."""
+def test_tool_filter_returns_failed_result_for_call_outside_allowlist() -> None:
+    """A prohibited tool call is returned to the model as a failed result."""
     middleware = ToolFilterMiddleware(_ALLOWED_TOOL_NAMES)
 
     async def handler(request: ModelRequest[None]) -> ModelResponse[None]:
@@ -84,13 +82,58 @@ def test_tool_filter_rejects_calls_outside_its_allowlist(tool_name: str) -> None
             result=[
                 AIMessage(
                     content="",
-                    tool_calls=[{"name": tool_name, "args": {}, "id": "call-1", "type": "tool_call"}],
+                    tool_calls=[{"name": "execute", "args": {}, "id": "call-1", "type": "tool_call"}],
                 )
             ]
         )
 
-    with pytest.raises(PermissionError, match=f"prohibited tool calls: {tool_name}"):
-        asyncio.run(middleware.awrap_model_call(_request(), handler))
+    response = asyncio.run(middleware.awrap_model_call(_request(), handler))
+
+    assert response.result[1] == ToolMessage(
+        content=(
+            "Tool `execute` is not available. Retry using only the tools listed "
+            "in the Tool Availability system prompt."
+        ),
+        tool_call_id="call-1",
+        name="execute",
+        status="error",
+    )
+
+
+def test_tool_filter_aborts_allowed_calls_in_prohibited_batch() -> None:
+    """Allowed calls also receive failed results when their batch is rejected."""
+    middleware = ToolFilterMiddleware(_ALLOWED_TOOL_NAMES)
+    response = ModelResponse(
+        result=[
+            AIMessage(
+                content="",
+                tool_calls=[
+                    {"name": "read_file", "args": {}, "id": "call-1", "type": "tool_call"},
+                    {"name": "execute", "args": {}, "id": "call-2", "type": "tool_call"},
+                ],
+            )
+        ]
+    )
+
+    returned = middleware.wrap_model_call(_request(), lambda request: response)
+
+    assert returned.result[1:] == [
+        ToolMessage(
+            content="This tool call was not executed because its batch included prohibited tools: execute.",
+            tool_call_id="call-1",
+            name="read_file",
+            status="error",
+        ),
+        ToolMessage(
+            content=(
+                "Tool `execute` is not available. Retry using only the tools listed "
+                "in the Tool Availability system prompt."
+            ),
+            tool_call_id="call-2",
+            name="execute",
+            status="error",
+        ),
+    ]
 
 
 def test_tool_filter_allows_returned_tool_calls_in_its_allowlist() -> None:

@@ -52,12 +52,13 @@ class MutationLimitsMiddleware(AgentMiddleware[MutationLimitsState[ResponseT], C
         )
 
     @override
+    @hook_config(can_jump_to=["model"])
     def after_model(
         self,
         state: MutationLimitsState[ResponseT],
         runtime: Runtime[ContextT],
-    ) -> None:
-        """Reject mutation requests that could exceed the successful-call maximum."""
+    ) -> dict[str, object] | None:
+        """Return failed tool results for requests exceeding the mutation maximum."""
         del runtime
         messages = state.get("messages", [])
         last_ai_message = next((message for message in reversed(messages) if isinstance(message, AIMessage)), None)
@@ -75,9 +76,26 @@ class MutationLimitsMiddleware(AgentMiddleware[MutationLimitsState[ResponseT], C
         successful_calls = self._successful_call_count(messages)
         if successful_calls + len(mutation_calls) > self._max_calls:
             names = ", ".join(tool_call["name"] for tool_call in mutation_calls)
-            raise MutationLimitError(
-                f"At most {self._max_calls} successful mutation calls are allowed per run; rejected: {names}."
+            mutation_error = (
+                f"At most {self._max_calls} successful mutation calls are allowed per run; "
+                f"the requested mutation batch was not executed: {names}. Choose an allowed next action."
             )
+            return {
+                "messages": [
+                    ToolMessage(
+                        content=(
+                            mutation_error
+                            if tool_call["name"] in self._mutation_tool_names
+                            else "This tool call was not executed because its batch exceeded the mutation limit."
+                        ),
+                        tool_call_id=tool_call["id"],
+                        name=tool_call["name"],
+                        status="error",
+                    )
+                    for tool_call in last_ai_message.tool_calls
+                ],
+                "jump_to": "model",
+            }
         return None
 
     @override
@@ -85,7 +103,7 @@ class MutationLimitsMiddleware(AgentMiddleware[MutationLimitsState[ResponseT], C
         self,
         state: MutationLimitsState[ResponseT],
         runtime: Runtime[ContextT],
-    ) -> None:
+    ) -> dict[str, object] | None:
         """Apply the synchronous mutation limit to an asynchronous model step."""
         return self.after_model(state, runtime)
 

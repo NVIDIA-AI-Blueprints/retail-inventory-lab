@@ -57,8 +57,8 @@ def test_mutation_limits_middleware_allows_reads_and_one_mutation() -> None:
     assert middleware.after_model({"messages": [_message("finish_experiment")]}, None) is None
 
 
-def test_mutation_limits_middleware_rejects_parallel_mutations() -> None:
-    """Mutations exceeding the maximum are rejected before execution."""
+def test_mutation_limits_middleware_returns_failed_results_for_parallel_mutations() -> None:
+    """Mutations exceeding the maximum are returned to the model as failed tool results."""
     middleware = MutationLimitsMiddleware(
         [
             _tool("finish_experiment", "mutation"),
@@ -66,8 +66,15 @@ def test_mutation_limits_middleware_rejects_parallel_mutations() -> None:
         ]
     )
 
-    with pytest.raises(MutationLimitError, match="finish_experiment, block_experiment"):
-        middleware.after_model({"messages": [_message("finish_experiment", "block_experiment")]}, None)
+    update = middleware.after_model({"messages": [_message("finish_experiment", "block_experiment")]}, None)
+
+    assert update is not None
+    assert update["jump_to"] == "model"
+    results = update["messages"]
+    assert isinstance(results, list)
+    assert [result.tool_call_id for result in results if isinstance(result, ToolMessage)] == ["call-0", "call-1"]
+    assert all(result.status == "error" for result in results if isinstance(result, ToolMessage))
+    assert all("finish_experiment, block_experiment" in result.content for result in results)
 
 
 def test_mutation_limits_middleware_allows_retry_after_failure() -> None:
@@ -89,8 +96,8 @@ def test_mutation_limits_middleware_allows_retry_after_failure() -> None:
     assert middleware.after_model(state, None) is None
 
 
-def test_mutation_limits_middleware_rejects_mutation_after_success() -> None:
-    """A successful mutation consumes one call from the maximum."""
+def test_mutation_limits_middleware_returns_failed_result_after_success() -> None:
+    """A successful mutation causes a later mutation to be returned as failed."""
     middleware = MutationLimitsMiddleware(
         [
             _tool("finish_experiment", "mutation"),
@@ -105,8 +112,44 @@ def test_mutation_limits_middleware_rejects_mutation_after_success() -> None:
         ],
     }
 
-    with pytest.raises(MutationLimitError, match="block_experiment"):
-        middleware.after_model(state, None)
+    update = middleware.after_model(state, None)
+
+    assert update is not None
+    assert update["jump_to"] == "model"
+    assert update["messages"] == [
+        ToolMessage(
+            content=(
+                "At most 1 successful mutation calls are allowed per run; "
+                "the requested mutation batch was not executed: block_experiment. Choose an allowed next action."
+            ),
+            tool_call_id="call-1",
+            name="block_experiment",
+            status="error",
+        )
+    ]
+
+
+def test_mutation_limits_middleware_aborts_mixed_batch() -> None:
+    """Every call receives a result when a mixed tool batch exceeds the mutation limit."""
+    middleware = MutationLimitsMiddleware(
+        [
+            _tool("get_experiment", "query"),
+            _tool("finish_experiment", "mutation"),
+            _tool("block_experiment", "mutation"),
+        ]
+    )
+
+    update = middleware.after_model(
+        {"messages": [_message("get_experiment", "finish_experiment", "block_experiment")]},
+        None,
+    )
+
+    assert update is not None
+    results = update["messages"]
+    assert isinstance(results, list)
+    assert len(results) == 3
+    assert all(isinstance(result, ToolMessage) and result.status == "error" for result in results)
+    assert "batch exceeded the mutation limit" in results[0].content
 
 
 def test_mutation_limits_middleware_retries_missing_required_mutation() -> None:
