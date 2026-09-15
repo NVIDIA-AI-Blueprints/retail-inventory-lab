@@ -44,13 +44,6 @@ CONFIGS_DIR = Path(__file__).resolve().parents[2] / "tests" / "fixtures" / "conf
 # ---------------------------------------------------------------------------
 
 
-def _available_devices():
-    devices = ["cpu"]
-    if torch.cuda.is_available():
-        devices.append("cuda:0")
-    return devices
-
-
 def _dev(graph) -> torch.device:
     return graph.node_types.device
 
@@ -60,9 +53,9 @@ def _dev(graph) -> torch.device:
 # ---------------------------------------------------------------------------
 
 
-@pytest.fixture(params=_available_devices(), ids=lambda d: d.replace(":", ""))
-def graph(request):
-    return compile_graph(BASELINE_CSV_DIR, device=request.param)
+@pytest.fixture()
+def graph(device):
+    return compile_graph(BASELINE_CSV_DIR, device=device)
 
 
 @pytest.fixture
@@ -185,26 +178,16 @@ def _policy_input_suffix_start(graph) -> int:
 class TestSpaces:
     """Observation and action spaces have correct shapes and dtypes."""
 
-    def test_observation_space_shape(self, env, graph):
-        od = obs_dim(graph, OBSERVATION_CONFIG)
-        assert env.observation_space.shape == (B, od)
-
-    def test_observation_space_dtype(self, env):
+    @pytest.mark.parametrize("name", ["observation", "action"])
+    def test_space_contract(self, env, graph, name):
         import numpy as np
 
-        assert env.observation_space.dtype == np.float32
-
-    def test_action_space_shape(self, env, graph):
-        F = graph.num_actions
-        assert env.action_space.shape == (B, F)
-
-    def test_action_space_dtype(self, env):
-        import numpy as np
-
-        assert env.action_space.dtype == np.float32
-
-    def test_action_space_lower_bound(self, env):
-        assert env.action_space.low.min() == 0.0
+        space = getattr(env, name + "_space")
+        width = obs_dim(graph, OBSERVATION_CONFIG) if name == "observation" else graph.num_actions
+        assert space.shape == (B, width)
+        assert space.dtype == np.float32
+        if name == "action":
+            assert space.low.min() == 0.0
 
     def test_declares_same_step_autoreset_mode(self, env):
         assert env.metadata["autoreset_mode"] == gym.vector.AutoresetMode.SAME_STEP
@@ -218,30 +201,13 @@ class TestSpaces:
 class TestReset:
     """reset() returns GPU tensors with correct shapes."""
 
-    def test_reset_obs_shape(self, env, graph):
-        obs, _info = env.reset()
-        od = obs_dim(graph, OBSERVATION_CONFIG)
-        assert obs.shape == (B, od)
-
-    def test_reset_obs_dtype(self, env):
-        obs, _ = env.reset()
+    def test_reset_contract(self, env, graph):
+        obs, info = env.reset()
+        assert obs.shape == (B, obs_dim(graph, OBSERVATION_CONFIG))
         assert obs.dtype == torch.float32
-
-    def test_reset_obs_device(self, env, graph):
-        obs, _ = env.reset()
         assert obs.device == _dev(graph)
-
-    def test_reset_info_has_cost_components(self, env):
-        _, info = env.reset()
-        assert "cost_components" in info
         assert info["cost_components"].shape == (B, 5)
-
-    def test_reset_obs_is_zero(self, env):
-        """After reset, the physical-state prefix is zero."""
-        obs, _ = env.reset()
-        graph = env.graph
-        physical_dim = 2 * graph.num_nodes * graph.num_skus + int(graph.retailer_mask.sum().item()) * graph.num_skus + 1
-        assert (obs[:, :physical_dim] == 0.0).all()
+        assert (obs[:, : _policy_input_suffix_start(graph)] == 0.0).all()
 
     def test_reset_with_seed(self, env):
         obs1, _ = env.reset(seed=123)
@@ -257,33 +223,22 @@ class TestReset:
 class TestStep:
     """step() returns GPU tensors with correct shapes and types."""
 
-    def test_step_returns_five_tuple(self, env, graph):
+    def test_step_output_contract(self, env, graph):
         env.reset(seed=42)
-        F = graph.num_actions
-        action = torch.zeros(B, F, device=_dev(graph))
-        result = env.step(action)
+        result = env.step(torch.zeros(B, graph.num_actions, device=_dev(graph)))
         assert len(result) == 5
-
-    def test_step_obs_shape(self, env, graph):
-        env.reset(seed=42)
-        F = graph.num_actions
-        action = torch.zeros(B, F, device=_dev(graph))
-        obs, _, _, _, _ = env.step(action)
-        od = obs_dim(graph, OBSERVATION_CONFIG)
-        assert obs.shape == (B, od)
-
-    def test_step_reward_shape(self, env, graph):
-        env.reset(seed=42)
-        action = torch.zeros(B, graph.num_actions, device=_dev(graph))
-        _, reward, _, _, _ = env.step(action)
-        assert reward.shape == (B,)
-        assert reward.dtype == torch.float32
-
-    def test_step_reward_device(self, env, graph):
-        env.reset(seed=42)
-        action = torch.zeros(B, graph.num_actions, device=_dev(graph))
-        _, reward, _, _, _ = env.step(action)
-        assert reward.device == _dev(graph)
+        obs, reward, terminated, truncated, info = result
+        for name, tensor, shape, dtype in (
+            ("observation", obs, (B, obs_dim(graph, OBSERVATION_CONFIG)), torch.float32),
+            ("reward", reward, (B,), torch.float32),
+            ("terminated", terminated, (B,), torch.bool),
+            ("truncated", truncated, (B,), torch.bool),
+        ):
+            assert tensor.shape == shape, name
+            assert tensor.dtype == dtype, name
+            assert tensor.device == _dev(graph), name
+        assert not truncated.any()
+        assert info["cost_components"].shape == (B, 5)
 
     def test_step_rejects_wrong_action_batch_size(self, env, graph):
         env.reset(seed=42)
@@ -291,25 +246,8 @@ class TestStep:
         with pytest.raises(ValueError, match="Expected action shape"):
             env.step(action)
 
-    def test_step_terminated_shape(self, env, graph):
-        env.reset(seed=42)
-        action = torch.zeros(B, graph.num_actions, device=_dev(graph))
-        _, _, terminated, _, _ = env.step(action)
-        assert terminated.shape == (B,)
-        assert terminated.dtype == torch.bool
 
-    def test_step_truncated_always_false(self, env, graph):
-        env.reset(seed=42)
-        action = torch.zeros(B, graph.num_actions, device=_dev(graph))
-        _, _, _, truncated, _ = env.step(action)
-        assert not truncated.any()
 
-    def test_step_info_has_cost_components(self, env, graph):
-        env.reset(seed=42)
-        action = torch.zeros(B, graph.num_actions, device=_dev(graph))
-        _, _, _, _, info = env.step(action)
-        assert "cost_components" in info
-        assert info["cost_components"].shape == (B, 5)
 
     def test_reward_is_negative_cost(self, env, graph):
         """Reward should equal -sum(cost_components) from the sim."""
@@ -697,3 +635,41 @@ class TestGPUSmoke:
             assert reward.device.type == "cuda"
 
         assert terminated.all()
+
+
+@pytest.mark.parametrize("method", ["clamp", "relu", "softplus"])
+@pytest.mark.parametrize("round_to_int", [False, True])
+def test_public_cpu_decoded_overflow_preserves_state(method, round_to_int):
+    from dataclasses import fields
+
+    from inventory_lab.config import RuntimeConfig
+    from inventory_lab.envs import make_scenario_vec_env
+
+    env = make_scenario_vec_env(
+        scenario="baseline", runtime=RuntimeConfig(device="cpu", num_envs=1),
+        horizon=3, base_seed=7, observation=ObservationConstructionConfig(time_scale_steps=3),
+        action_decoder=ActionConfig.model_validate({"method": method, "scale": 2.0, "round_to_int": round_to_int}),
+    )
+    try:
+        env.reset()
+        env.step(torch.ones(1, env.num_actions))
+        # Snapshot every physical, clock, diagnostic and KPI tensor after a real
+        # transition, so rejection cannot accidentally reset accumulated values.
+        before = {
+            field.name: value.clone() for field in fields(env.state)
+            if isinstance(value := getattr(env.state, field.name), torch.Tensor)
+        }
+        clock = env._steps_since_reset
+        rng = env._generator.get_state().clone()
+        policy_inputs = env.state.policy_inputs
+        with pytest.raises(RuntimeError, match="decoded actions must contain only finite values"):
+            env.step(torch.full((1, env.num_actions), torch.finfo(torch.float32).max))
+        for name, value in before.items():
+            torch.testing.assert_close(getattr(env.state, name), value, rtol=0, atol=0)
+        assert env._steps_since_reset == clock
+        assert env.state.policy_inputs is policy_inputs
+        torch.testing.assert_close(env._generator.get_state(), rng, rtol=0, atol=0)
+        _, reward, _, _, _ = env.step(torch.ones(1, env.num_actions))
+        assert torch.isfinite(reward).all()
+    finally:
+        env.close()

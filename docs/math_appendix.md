@@ -78,6 +78,13 @@ This generalizes the paper's pipeline vectors $\mathbf{Q}^w_{t}$ and $\mathbf{Q}
 equation (2) from per-echelon fixed-length vectors to a 3-D tensor indexed by
 (edge, SKU, remaining time).
 
+The public `SimState.pipeline` tensor stores this logical remaining-time order
+in dense storage. Transitions and full/partial resets retain its identity, so
+in-place writes through a retained tensor or view affect subsequent arrivals.
+Step 6 uses separate scratch for the overlapping shift: overwrite its prefix,
+clear only the last bucket, insert shipments, and copy back. No circular cursor
+or alternate physical order is exposed. This implementation leaves (T8) unchanged.
+
 **Inventory position** (derived, not stored separately):
 
 $$
@@ -175,6 +182,15 @@ order enters the pipeline, its arrival time is deterministic. Lead-time paramete
 from lane-type defaults with optional per-edge overrides. Each edge's resolved moments are
 replicated across its eligible SKUs; SKU-specific lead-time overrides are unsupported. As
 with demand, the normal family is replaceable.
+
+For fixed lead times without an explicit upper clamp, resolve defaults and
+overrides for actual edges, narrow means to float32, then define
+$L_{\max}=\max(L_{\min},\max_{e\in\mathcal E}\Pi(\mu^{L,32}_e))$.
+The same projection determines the fixed delay, including ties-to-even rounding.
+Unused groups and overridden defaults do not contribute. Thus `1.49999999`
+narrows to `1.5` and rounds to delay/depth 2. Explicit upper support and
+stochastic sampling are unchanged. Corrected implicit depths also determine
+the pipeline and its transition scratch shape.
 
 ---
 
@@ -432,6 +448,32 @@ V^{\star}(s) = \min_{\mathbf{a} \in \mathcal{A}(s)}
 \Bigl\{ c(s, \mathbf{a}) + \gamma\, \mathbb{E}\bigl[V^{\star}(S_{t+1})
 \mid S_t = s,\, \mathbf{a}_t = \mathbf{a}\bigr] \Bigr\}
 $$
+
+### Empirical tail risk
+
+For equally weighted episode costs $x_1,\ldots,x_B$, sorted in ascending
+order, the nearest-rank empirical VaR is $v=x_{(\lceil\alpha B\rceil)}$.
+For $0<\alpha<1$, expected shortfall (CVaR) is
+
+$$
+\mathrm{CVaR}_\alpha
+= v + \frac{1}{B(1-\alpha)}\sum_{i=1}^{B}\max(x_i-v,0).
+$$
+
+This averages exactly the upper $1-\alpha$ probability mass, taking only
+the required fraction of the boundary atom. It is generally different from
+the conditional mean of every sample greater than or equal to VaR in a
+discrete distribution, including when samples tie at VaR.
+
+At $\alpha=0.95$, 19 zeros and one cost of 1,000 yield CVaR 1,000;
+costs 0–19 yield 19; costs 0–99 yield 97. For costs 0–29, the upper
+1.5 samples give $(29+0.5\cdot28)/1.5=86/3$. A constant distribution,
+including a single sample, has VaR and CVaR equal to that constant.
+Simulator batch KPIs and evaluation summaries use the same simulator-owned
+calculation. Evaluation weights all episode records equally, rather than
+averaging batch CVaRs. Historical `cvar_95` values from the former inclusive
+tail slice can differ; saved artifacts are not rewritten. The nearest-rank
+VaR convention and ordinary summary quantiles are unchanged.
 
 ### Evaluation stockout semantics
 

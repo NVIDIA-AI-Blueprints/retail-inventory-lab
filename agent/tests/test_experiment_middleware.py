@@ -202,7 +202,7 @@ def test_experiment_middleware_appends_lifecycle_context(tmp_path: Path) -> None
         assert "goal, constraints" in context
         assert "save useful results" in context
         assert "Evaluate the evidence" in context
-        assert "SUCCESS requires all five KPIs" in context
+        assert "SUCCESS requires all configured metrics" in context
         for status in ExperimentStatus:
             assert f"- {status.value}: {status.description}" in context
         for source, targets in ALLOWED_TRANSITIONS.items():
@@ -232,7 +232,7 @@ def test_experiment_middleware_appends_lifecycle_context(tmp_path: Path) -> None
     asyncio.run(run_test())
 
 
-def test_finalize_experiment_tool_writes_report_and_kpis(tmp_path: Path) -> None:
+def test_finalize_experiment_tool_writes_report_and_metrics(tmp_path: Path) -> None:
     """The manager finalizes an evaluated experiment through one tool call."""
     tools = _tools(tmp_path)
     created = json.loads(tools["create_experiment"].invoke({"name": "Policy search", "slug": "policy-search"}))
@@ -247,7 +247,7 @@ def test_finalize_experiment_tool_writes_report_and_kpis(tmp_path: Path) -> None
                 "experiment_id": experiment_id,
                 "status": "SUCCESS",
                 "report_markdown": "# Final report\n\nThe policy passed evaluation.",
-                "kpis": {
+                "metrics": {
                     "mean_total_cost": 1234.5,
                     "mean_fill_rate_percentage": 98.7,
                     "mean_service_level_percentage": 97.2,
@@ -260,7 +260,7 @@ def test_finalize_experiment_tool_writes_report_and_kpis(tmp_path: Path) -> None
     )
 
     assert finalized["status"] == "SUCCESS"
-    assert finalized["kpis"]["mean_total_cost"] == 1234.5
+    assert finalized["metrics"]["mean_total_cost"] == 1234.5
     assert finalized["plan_md_path"] == created["plan_md_path"]
     assert Path(finalized["report_md_path"]).read_text(encoding="utf-8").startswith("# Final report")
 
@@ -401,3 +401,56 @@ def test_continue_experiment_job_returns_validation_error(tmp_path: Path) -> Non
         }
 
     asyncio.run(run_test())
+
+
+@pytest.mark.parametrize("metrics", [{"reward": True}, {"reward": "1"}, {"reward": None},
+                                     {"reward": float("nan")}, {"reward": float("inf")},
+                                     {"reward": 11}, {"unknown": 1}])
+def test_custom_metric_tool_errors_do_not_write(tmp_path: Path, metrics) -> None:
+    tools, service = _custom_metric_tools(tmp_path)
+    created = service.create(name="Tool", slug="tool")
+    service.set_status(created.id, ExperimentStatus.DEVELOP)
+    before = service.set_status(created.id, ExperimentStatus.EVALUATE)
+    result = json.loads(tools["finalize_experiment"].invoke({
+        "experiment_id": created.id, "status": "FAIL", "report_markdown": "report", "metrics": metrics,
+    }))
+    assert result["finalized"] is False
+    assert result["error"]
+    assert service.get(created.id) == before
+    assert not created.report_md_path.exists()
+
+
+def _custom_metric_tools(tmp_path: Path):
+    from inventory_lab_assistant.experiment_metrics import MetricCatalog
+
+    catalog = MetricCatalog.model_validate({"metrics": [
+        {"key": "reward", "label": "Reward", "description": "Episode reward", "unit": "points",
+         "format": "number", "minimum": 0, "maximum": 10, "direction": "maximize",
+         "display_order": 0, "leaderboard_priority": 1},
+    ]})
+    service = ExperimentService(registry=_experiment_registry(tmp_path / "registry"), metric_catalog=catalog,
+                                repo_root=tmp_path, workspace_root=tmp_path / "workspace")
+    return {tool.name: tool for tool in ExperimentMiddleware(service).tools}, service
+
+
+def test_custom_metrics_tool_schema_guidance_and_values(tmp_path: Path) -> None:
+    from inventory_lab_assistant.experiments.middleware import _build_experiment_context
+
+    tools, service = _custom_metric_tools(tmp_path)
+    context = _build_experiment_context(service)
+    assert '"key":"reward"' in context
+    assert '"maximum":10.0' in context
+    assert '"direction":"maximize"' in context
+    assert '"format":"number"' in context
+    assert "mean_total_cost" not in context
+    schema = tools["finalize_experiment"].args_schema.model_json_schema()
+    assert "kpis" not in schema["properties"]
+    assert schema["properties"]["metrics"]["anyOf"][0]["additionalProperties"]["type"] == "number"
+    created = service.create(name="Tool", slug="tool")
+    service.set_status(created.id, ExperimentStatus.DEVELOP)
+    service.set_status(created.id, ExperimentStatus.EVALUATE)
+    result = json.loads(tools["finalize_experiment"].invoke({
+        "experiment_id": created.id, "status": "FAIL", "report_markdown": "report", "metrics": {"reward": 0},
+    }))
+    assert result["metrics"] == {"reward": 0.0}
+    assert "kpis" not in result

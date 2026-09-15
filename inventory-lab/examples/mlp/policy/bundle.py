@@ -2,7 +2,10 @@
 
 from __future__ import annotations
 
+import hashlib
+import json
 import math
+import sys
 from collections.abc import Mapping
 from dataclasses import dataclass
 from pathlib import Path
@@ -19,6 +22,8 @@ from inventory_lab.envs.observations import (
 )
 from inventory_lab.training.normalization import RUNNING_MEAN_STD_EPS
 
+BUNDLE_DIGEST_SCHEMA_VERSION = 1
+BUNDLE_DIGEST_ALGORITHM = "sha256"
 POLICY_BUNDLE_SCHEMA_VERSION = 4
 GRAPH_CONTRACT_SCHEMA_VERSION = 1
 POLICY_FAMILY = "torchrl_native_mlp"
@@ -106,6 +111,56 @@ def load_checkpoint(checkpoint: str | Path | Mapping[str, Any]) -> dict[str, Any
     if not isinstance(loaded, dict):
         raise TypeError(f"checkpoint must load to a dict, got {type(loaded).__name__}.")
     return loaded
+
+
+def _digest_frame(tag: bytes, payload: bytes) -> bytes:
+    return tag + len(payload).to_bytes(8, "big") + payload
+
+
+def _canonical_bundle_value(value: Any) -> bytes:
+    """Encode digest schema 1; see docs/config_schema.md for the byte contract."""
+    scalar_tags = {type(None): b"n", bool: b"b", int: b"i", float: b"f", str: b"s"}
+    if type(value) in scalar_tags:
+        payload = json.dumps(
+            value, ensure_ascii=False, allow_nan=False, separators=(",", ":")
+        ).encode("utf-8")
+        return _digest_frame(scalar_tags[type(value)], payload)
+    if isinstance(value, Mapping):
+        entries = []
+        for key, item in value.items():
+            if type(key) not in scalar_tags:
+                raise TypeError("unsupported policy bundle digest mapping key")
+            entries.append((_canonical_bundle_value(key), _canonical_bundle_value(item)))
+        entries.sort(key=lambda entry: entry[0])
+        return _digest_frame(b"m", b"".join(key + item for key, item in entries))
+    if isinstance(value, (list, tuple)):
+        return _digest_frame(b"q", b"".join(_canonical_bundle_value(item) for item in value))
+    if isinstance(value, torch.Tensor):
+        if value.layout != torch.strided or value.is_quantized or value.device.type == "meta":
+            raise TypeError("unsupported policy bundle digest tensor layout or storage")
+        if sys.byteorder != "little":
+            raise TypeError("policy bundle digest schema 1 requires little-endian tensor storage")
+        cpu = value.detach().resolve_conj().resolve_neg().to(device="cpu").contiguous()
+        # Flatten before the byte view: dtype views otherwise reject scalar tensors.
+        raw = cpu.reshape(-1).view(torch.uint8).numpy().tobytes(order="C")
+        return _digest_frame(
+            b"t",
+            _canonical_bundle_value(str(cpu.dtype).removeprefix("torch."))
+            + _canonical_bundle_value(list(cpu.shape))
+            + _digest_frame(b"r", raw),
+        )
+    raise TypeError(f"unsupported policy bundle digest value type: {type(value).__name__}")
+
+
+def policy_bundle_digest(bundle: Mapping[str, Any]) -> str:
+    """Hash all validated bundle content, independent of path, order and device."""
+    validate_policy_bundle(bundle)
+    encoded = (
+        b"inventory-lab/mlp-bundle\0"
+        + _canonical_bundle_value(BUNDLE_DIGEST_SCHEMA_VERSION)
+        + _canonical_bundle_value(bundle)
+    )
+    return hashlib.sha256(encoded).hexdigest()
 
 
 def context_from_bundle(
@@ -969,6 +1024,8 @@ def _value_to_cpu(value: Any) -> Any:
 
 
 __all__ = [
+    "BUNDLE_DIGEST_ALGORITHM",
+    "BUNDLE_DIGEST_SCHEMA_VERSION",
     "GRAPH_CONTRACT_SCHEMA_VERSION",
     "POLICY_BUNDLE_SCHEMA_VERSION",
     "POLICY_FAMILY",
@@ -978,6 +1035,7 @@ __all__ = [
     "is_policy_bundle",
     "load_checkpoint",
     "model_config_from_bundle",
+    "policy_bundle_digest",
     "policy_bundle_from_checkpoint",
     "save_policy_bundle",
     "unwrap_ddp_state_dict",

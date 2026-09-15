@@ -46,6 +46,7 @@ from typing import TYPE_CHECKING
 import torch
 from torch import Tensor
 
+from inventory_lab._device import resolve_execution_device
 from inventory_lab.config.simulator import SupplierModelConfig
 from inventory_lab.graph.types import CompiledGraph
 
@@ -94,6 +95,8 @@ class SimState:
     pipeline : Tensor, shape (B, E, K, L_max), float32
         In-transit inventory indexed by (edge, SKU, remaining-periods-to-arrival).
         Slot 0 (index 0 along the last axis) holds orders arriving next period.
+        Transitions and resets preserve this tensor object and its logical order;
+        retained views and direct in-place writes remain valid.
     time_step : Tensor, shape (B,), int64
         Current period index within the episode for each environment.
     done : Tensor, shape (B,), bool
@@ -216,7 +219,7 @@ class SimState:
         if L_max <= 0:
             raise ValueError(f"L_max must be positive, got {L_max}")
 
-        dev = torch.device(device)
+        dev = resolve_execution_device(device)
         B = batch_size
         N = graph.num_nodes
         E = graph.num_edges

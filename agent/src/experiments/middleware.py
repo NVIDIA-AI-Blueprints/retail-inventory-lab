@@ -8,11 +8,11 @@ from typing import Any, cast
 from langchain.agents.middleware import AgentMiddleware, ModelRequest, ModelResponse
 from langchain.tools import ToolRuntime
 from langchain_core.tools import BaseTool, tool
-from pydantic import BaseModel, Field, ValidationError
+from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
 from ..subagents import SubagentDisabledError, SubagentJob, SubagentThreadBusyError, assistant_launch_metadata
 from ..utilities.middleware import append_system_text, tool_response_json
-from .models import ExperimentKPIs, ExperimentStatus
+from .models import ExperimentStatus, MetricValue
 from .service import ALLOWED_TRANSITIONS, ExperimentService
 
 _RUNTIME_NOT_PROVIDED = cast(ToolRuntime, None)
@@ -36,12 +36,14 @@ class SetExperimentStatusArgs(BaseModel):
 class FinalizeExperimentArgs(BaseModel):
     """Final report and evaluation results for an experiment."""
 
+    model_config = ConfigDict(extra="forbid")
+
     experiment_id: str = Field(description="Experiment id.")
     status: ExperimentStatus = Field(description="Terminal status: SUCCESS or FAIL.")
     report_markdown: str = Field(min_length=1, description="Complete final experiment report in Markdown.")
-    kpis: ExperimentKPIs = Field(
-        default_factory=ExperimentKPIs,
-        description="Authoritative evaluation KPIs to promote to the experiment.",
+    metrics: dict[str, MetricValue] | None = Field(
+        default=None,
+        description="Configured numeric metrics to merge over recorded values; omission preserves them.",
     )
     claimed_run_id: str | None = Field(
         default=None,
@@ -148,18 +150,25 @@ def _build_experiment_tools(service: ExperimentService) -> list[BaseTool]:
         experiment_id: str,
         status: ExperimentStatus,
         report_markdown: str,
-        kpis: ExperimentKPIs,
+        metrics: dict[str, float] | None = None,
         claimed_run_id: str | None = None,
     ) -> str:
-        """Write the final report, promote evaluation KPIs, and finish an experiment."""
-        experiment = service.finalize(
-            experiment_id,
-            status=status,
-            report_markdown=report_markdown,
-            kpis=kpis,
-            claimed_run_id=claimed_run_id,
-        )
+        """Write the final report, promote configured metrics, and finish an experiment."""
+        try:
+            experiment = service.finalize(
+                experiment_id,
+                status=status,
+                report_markdown=report_markdown,
+                metrics=metrics,
+                claimed_run_id=claimed_run_id,
+            )
+        except (ValueError, KeyError) as exc:
+            return tool_response_json({"finalized": False, "error": str(exc)})
         return tool_response_json(experiment.model_dump(mode="json"))
+
+    finalize_experiment.handle_validation_error = lambda exc: tool_response_json(
+        {"finalized": False, "error": str(exc)}
+    )
 
     @tool("write_experiment_run_spec", args_schema=WriteRunSpecArgs)
     def write_experiment_run_spec(experiment_id: str, run_spec: dict[str, Any]) -> str:
@@ -263,6 +272,9 @@ def _build_experiment_context(service: ExperimentService) -> str:
         if disabled_research is not None
         else "Researcher subagents perform research."
     )
+    definitions = (
+        "\n".join(metric.model_dump_json() for metric in service.list_metric_definitions()) or "(empty catalog)"
+    )
     return f"""Experiment management:
 Use these tools as the only interface for experiment workflow and state:
 - `list_experiments`: list tracked experiments.
@@ -272,7 +284,7 @@ Use these tools as the only interface for experiment workflow and state:
 - `set_experiment_status`: apply an allowed lifecycle transition.
 - `write_experiment_run_spec`: validate bound inputs and atomically replace the mutable `run.yaml` draft.
 - `claim_experiment_run`: freeze one exclusive immutable `runs/<run-id>/run-spec.json` snapshot.
-- `finalize_experiment`: atomically write the final report, promote evaluation KPIs,
+- `finalize_experiment`: atomically write the final report, promote configured metrics,
   preserve the repository plan, and apply SUCCESS or FAIL.
 - `dispatch_experiment_research`: delegate optional research, or return guidance when research is disabled.
 - `dispatch_experiment_development`: delegate development to a developer subagent.
@@ -297,9 +309,16 @@ Workflow:
 8. Execute the immutable claim through the trusted local worker, which registers
    its minimal receipt after validating outputs.
 9. Call `finalize_experiment` once with the report, terminal status, and all
-   available KPIs. SUCCESS requires all five KPIs, the immutable claimed run
+   available metrics. SUCCESS requires all configured metrics, the immutable claimed run
    ID, and its matching registered receipt; FAIL may preserve partial or missing
-   evaluation results without a claim.
+   evaluation results without a claim. Empty catalogs still require the SUCCESS receipt.
+
+Configured metric definitions (keys, bounds, format, direction, and display/ranking metadata):
+{definitions}
+Supply finite JSON numbers only, never booleans, strings, or null values.
+Bounds are inclusive. Percentages use percentage points (98.7 means 98.7%).
+Supplied metrics merge over existing values; omitted or empty mappings preserve them.
+Every configured key is required for SUCCESS. Terminal finalization cannot be repeated.
 
 The user and manager own planning. {research_ownership} Developer subagents
 perform development, and the manager owns evaluation and final reporting.

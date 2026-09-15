@@ -4,6 +4,7 @@ from pathlib import Path
 
 import torch
 
+from inventory_lab._device import resolve_execution_device
 from inventory_lab.config.policy import DynamicSSPolicyConfig, LocalPythonPolicyConfig
 from inventory_lab.graph.types import CompiledGraph
 from inventory_lab.policies.dynamic_ss import DynamicSSPolicy
@@ -36,6 +37,9 @@ def build_evaluation_policy(
     policy_root: str | Path | None = None,
 ) -> Policy:
     """Build a maintained or trusted-local evaluation policy."""
+    resolved_device = resolve_execution_device(device)
+    if graph.device != resolved_device:
+        raise ValueError("policy graph must be on the selected device")
     if isinstance(config, DynamicSSPolicyConfig):
         return build_policy(config, graph)
     if isinstance(config, LocalPythonPolicyConfig):
@@ -46,7 +50,7 @@ def build_evaluation_policy(
             context=PolicyBuildContext(
                 graph=graph,
                 scenario_digest=scenario_digest,
-                device=torch.device(device),
+                device=resolved_device,
             ),
             policy_root=policy_root,
         )

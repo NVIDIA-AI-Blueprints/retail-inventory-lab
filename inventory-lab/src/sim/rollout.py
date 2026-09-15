@@ -16,7 +16,9 @@ from typing import Any, Protocol
 import torch
 from torch import Tensor
 
+from inventory_lab._device import resolve_execution_device
 from inventory_lab.graph.types import CompiledGraph
+from inventory_lab.sim._trajectory import TrajectoryRecorder, validate_trajectory_options
 from inventory_lab.sim.buffers import StepBuffers
 from inventory_lab.sim.costs import CostModule
 from inventory_lab.sim.demand import DemandSampler
@@ -119,6 +121,8 @@ def run_rollout(
     num_episodes: int,
     seeds: list[int] | None = None,
     store_trajectories: bool = False,
+    trajectory_fields: tuple[str, ...] | None = None,
+    trajectory_chunk_size: int | None = None,
     initial_inventory_template: Tensor | None = None,
     warmup_steps: int = 0,
     measurement_steps: int | None = None,
@@ -156,6 +160,13 @@ def run_rollout(
     store_trajectories:
         When ``True``, pre-allocate and fill per-step trajectory tensors
         on-device, then transfer to CPU at the end.
+    trajectory_fields:
+        Optional unique field names, returned in canonical logical order. None
+        records all nine fields. Requires trajectory storage.
+    trajectory_chunk_size:
+        Optional positive recording chunk length. Bounds device storage with
+        one chunk and one pinned staging chunk; complete CPU output still grows.
+        None preserves the full-horizon device recording path.
     initial_inventory_template:
         Optional scenario-owned ``(N, K)`` float32 tensor used for initial
         construction and every physical reset. If ``None``, inventory starts
@@ -188,7 +199,8 @@ def run_rollout(
     draws, but are omitted from episode results. This is intentional and part
     of version-4 fixed-topology replay.
     """
-    dev = torch.device(device)
+    selected_fields = validate_trajectory_options(store_trajectories, trajectory_fields, trajectory_chunk_size)
+    dev = resolve_execution_device(device)
     B = num_envs
     T = episode_horizon
 
@@ -271,30 +283,19 @@ def run_rollout(
     # ---------------------------------------------------------------
     # Trajectory storage (on-device during rollout)
     # ---------------------------------------------------------------
-    # We store trajectories in per-env-slot buffers of shape (T, ...).
-    # When an episode completes, the trajectory is sliced and saved.
-    traj_inv: Tensor | None = None
-    traj_inv_aa: Tensor | None = None  # inventory_after_arrivals (step-2)
-    traj_demand: Tensor | None = None
-    traj_lost: Tensor | None = None
-    traj_costs: Tensor | None = None
-    traj_actions: Tensor | None = None
-    traj_costs_nk: Tensor | None = None
-    traj_realized_inbound: Tensor | None = None
-    traj_lead_times: Tensor | None = None
-
     E_edges = graph.num_edges
-
-    if store_trajectories:
-        traj_inv = torch.zeros(B, T, N, K, dtype=torch.float32, device=dev)
-        traj_inv_aa = torch.zeros(B, T, N, K, dtype=torch.float32, device=dev)
-        traj_demand = torch.zeros(B, T, N_ret, K, dtype=torch.float32, device=dev)
-        traj_lost = torch.zeros(B, T, N_ret, K, dtype=torch.float32, device=dev)
-        traj_costs = torch.zeros(B, T, 5, dtype=torch.float32, device=dev)
-        traj_actions = torch.zeros(B, T, F, dtype=torch.float32, device=dev)
-        traj_costs_nk = torch.zeros(B, T, N, K, 5, dtype=torch.float32, device=dev)
-        traj_realized_inbound = torch.zeros(B, T, N, K, dtype=torch.float32, device=dev)
-        traj_lead_times = torch.zeros(B, T, E_edges, K, dtype=torch.float32, device=dev)
+    shapes = {
+        "inventory": (N, K), "inventory_after_arrivals": (N, K),
+        "demand": (N_ret, K), "lost_sales": (N_ret, K), "costs": (5,),
+        "actions": (F,), "costs_by_node_sku": (N, K, 5),
+        "realized_inbound_shipments_by_node_sku": (N, K), "lead_times": (E_edges, K),
+    }
+    recorder = (TrajectoryRecorder({name: shapes[name] for name in selected_fields}, B, T,
+                                   num_episodes, dev, trajectory_chunk_size)
+                if store_trajectories else None)
+    # Detailed and aggregate cost paths use different reduction orders. Preserve
+    # the legacy recording arithmetic even when its detailed tensor is omitted.
+    record_details = store_trajectories
 
     # ---------------------------------------------------------------
     # Collection buffers
@@ -305,15 +306,6 @@ def run_rollout(
     episodes_collected = 0
     collected_batch_kpis: list[dict[str, Tensor]] = []
     collected_seed_batches: list[Tensor] = []
-    collected_traj_inv: list[Tensor] = []
-    collected_traj_inv_aa: list[Tensor] = []
-    collected_traj_demand: list[Tensor] = []
-    collected_traj_lost: list[Tensor] = []
-    collected_traj_costs: list[Tensor] = []
-    collected_traj_actions: list[Tensor] = []
-    collected_traj_costs_nk: list[Tensor] = []
-    collected_traj_realized_inbound: list[Tensor] = []
-    collected_traj_lead_times: list[Tensor] = []
     collected_batch_rows: list[Tensor] = []
     collected_batch_cycles: list[Tensor] = []
 
@@ -322,7 +314,7 @@ def run_rollout(
 
     # Pre-allocated buffer for inbound action aggregation (trajectory recording)
     inbound_buffer: Tensor | None = None
-    if store_trajectories:
+    if store_trajectories and "realized_inbound_shipments_by_node_sku" in selected_fields:
         inbound_buffer = torch.zeros(B, N, K, dtype=torch.float32, device=dev)
         inbound_edge_dst = graph.edge_dst.view(1, E_edges, 1).expand(B, E_edges, K)
     else:
@@ -354,8 +346,8 @@ def run_rollout(
                 actions = policy(state)  # (B, F)
 
                 # --- Record trajectory (pre-step: actions only) ---
-                if store_trajectories:
-                    traj_actions[:, period] = actions  # type: ignore[index]
+                if recorder is not None:
+                    recorder.record("actions", period, actions)
 
                 # --- Batched sampling for lead-times and demand ---
                 # Reuse step_buffers' noise scratch tensors to avoid per-step
@@ -388,7 +380,7 @@ def run_rollout(
                     cost_module=cost_module,
                     demand_override=demand_batch,
                     lead_time_override=lt_batch,
-                    compute_detailed_costs=store_trajectories,
+                    compute_detailed_costs=record_details,
                     buffers=step_buffers,
                     action_metric_mask=resolved_action_metric_mask,
                 )
@@ -396,7 +388,7 @@ def run_rollout(
                 # Unpack: when detailed costs are requested, step returns a tuple.
                 detailed_costs: Tensor | None
                 _reward: Tensor
-                if store_trajectories and isinstance(step_result, tuple):
+                if record_details and isinstance(step_result, tuple):
                     _reward, detailed_costs = step_result
                 else:
                     assert isinstance(step_result, Tensor)
@@ -404,32 +396,25 @@ def run_rollout(
                     detailed_costs = None
 
                 # --- Record post-step trajectory data (same-period quantities) ---
-                if store_trajectories:
-                    assert inbound_buffer is not None
-                    assert inbound_edge_dst is not None
-                    traj_inv[:, period] = state.inventory  # type: ignore[index]
-                    traj_inv_aa[:, period] = state.inventory_after_arrivals  # type: ignore[index]
-                    traj_demand[:, period] = state.demand  # type: ignore[index]
-                    traj_lost[:, period] = state.lost_sales  # type: ignore[index]
-                    traj_costs[:, period] = state.costs  # type: ignore[index]
-
-                    if lt_batch.dim() == 2:
-                        traj_lead_times[:, period] = lt_batch.float().unsqueeze(0).expand(  # type: ignore[index]
-                            B, -1, -1
-                        )
-                    else:
-                        traj_lead_times[:, period] = lt_batch.float()  # type: ignore[index]
-
-                    if detailed_costs is not None:
-                        traj_costs_nk[:, period] = detailed_costs  # type: ignore[index]
-
-                    inbound_buffer.zero_()
-                    inbound_buffer.scatter_add_(
-                        1,
-                        inbound_edge_dst,
-                        state.realized_shipments,
-                    )
-                    traj_realized_inbound[:, period] = inbound_buffer  # type: ignore[index]
+                if recorder is not None:
+                    with torch.profiler.record_function("inventory_lab.rollout.trajectory_record"):
+                        for name, value in (
+                            ("inventory", state.inventory),
+                            ("inventory_after_arrivals", state.inventory_after_arrivals),
+                            ("demand", state.demand), ("lost_sales", state.lost_sales),
+                            ("costs", state.costs),
+                        ):
+                            recorder.record(name, period, value)
+                        if "lead_times" in selected_fields:
+                            recorder.record("lead_times", period, lt_batch)
+                        if detailed_costs is not None:
+                            recorder.record("costs_by_node_sku", period, detailed_costs)
+                        if inbound_buffer is not None:
+                            assert inbound_edge_dst is not None
+                            inbound_buffer.zero_()
+                            inbound_buffer.scatter_add_(1, inbound_edge_dst, state.realized_shipments)
+                            recorder.record("realized_inbound_shipments_by_node_sku", period, inbound_buffer)
+                        recorder.boundary(period, episodes_collected, min(B, num_episodes - episodes_collected))
 
                 # The transition that reaches ``warmup_steps`` evolves physical
                 # state normally, then its metrics are discarded exactly once.
@@ -457,18 +442,8 @@ def run_rollout(
             )
             episodes_collected += n_collect
 
-            if store_trajectories:
-                collected_traj_inv.append(traj_inv[:n_collect].clone())  # type: ignore[index]
-                collected_traj_inv_aa.append(traj_inv_aa[:n_collect].clone())  # type: ignore[index]
-                collected_traj_demand.append(traj_demand[:n_collect].clone())  # type: ignore[index]
-                collected_traj_lost.append(traj_lost[:n_collect].clone())  # type: ignore[index]
-                collected_traj_costs.append(traj_costs[:n_collect].clone())  # type: ignore[index]
-                collected_traj_actions.append(traj_actions[:n_collect].clone())  # type: ignore[index]
-                collected_traj_costs_nk.append(traj_costs_nk[:n_collect].clone())  # type: ignore[index]
-                collected_traj_realized_inbound.append(
-                    traj_realized_inbound[:n_collect].clone()  # type: ignore[index]
-                )
-                collected_traj_lead_times.append(traj_lead_times[:n_collect].clone())  # type: ignore[index]
+            if recorder is not None:
+                recorder.end_cycle(n_collect)
 
             # Keep reset and seed placement at the synchronized cycle boundary.
             n_assign = min(B, num_episodes - seed_cursor)
@@ -480,16 +455,6 @@ def run_rollout(
 
             state.reset(cycle_reset_mask)
 
-            if store_trajectories:
-                traj_inv.zero_()  # type: ignore[union-attr]
-                traj_inv_aa.zero_()  # type: ignore[union-attr]
-                traj_demand.zero_()  # type: ignore[union-attr]
-                traj_lost.zero_()  # type: ignore[union-attr]
-                traj_costs.zero_()  # type: ignore[union-attr]
-                traj_actions.zero_()  # type: ignore[union-attr]
-                traj_costs_nk.zero_()  # type: ignore[union-attr]
-                traj_realized_inbound.zero_()  # type: ignore[union-attr]
-                traj_lead_times.zero_()  # type: ignore[union-attr]
             cycle += 1
 
     wall_end = time.perf_counter()
@@ -514,23 +479,7 @@ def run_rollout(
     # ---------------------------------------------------------------
     # Assemble trajectories (transfer to CPU at the end)
     # ---------------------------------------------------------------
-    trajectories: dict[str, Tensor] | None = None
-    if store_trajectories and collected_traj_inv:
-        # Each element is (n_done_i, T, ...) from a batch of done envs.
-        # Concatenate along dim 0 and trim to num_episodes.
-        trajectories = {
-            "inventory": torch.cat(collected_traj_inv, dim=0)[:num_episodes].cpu(),
-            "inventory_after_arrivals": (torch.cat(collected_traj_inv_aa, dim=0)[:num_episodes].cpu()),
-            "demand": torch.cat(collected_traj_demand, dim=0)[:num_episodes].cpu(),
-            "lost_sales": torch.cat(collected_traj_lost, dim=0)[:num_episodes].cpu(),
-            "costs": torch.cat(collected_traj_costs, dim=0)[:num_episodes].cpu(),
-            "actions": torch.cat(collected_traj_actions, dim=0)[:num_episodes].cpu(),
-            "costs_by_node_sku": torch.cat(collected_traj_costs_nk, dim=0)[:num_episodes].cpu(),
-            "realized_inbound_shipments_by_node_sku": (
-                torch.cat(collected_traj_realized_inbound, dim=0)[:num_episodes].cpu()
-            ),
-            "lead_times": torch.cat(collected_traj_lead_times, dim=0)[:num_episodes].cpu(),
-        }
+    trajectories = recorder.finish() if recorder is not None else None
     metadata: dict[str, Any] = {
         "num_envs": B,
         "device": str(dev),
@@ -552,6 +501,11 @@ def run_rollout(
             ),
         },
     }
+    if recorder is not None and (trajectory_fields is not None or trajectory_chunk_size is not None):
+        metadata["trajectory_fields"] = list(selected_fields)
+        metadata["trajectory_chunk_size"] = trajectory_chunk_size
+        metadata["trajectory_device_buffer_bytes"] = recorder.device_storage_bytes
+        metadata["trajectory_pinned_staging_bytes"] = recorder.pinned_storage_bytes
     if warmup_steps > 0:
         metadata.update(
             {

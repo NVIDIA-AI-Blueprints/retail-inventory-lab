@@ -135,3 +135,81 @@ Git root containing the process working directory when configuration loads.
 ACP sessions use that root for repository tools and state. If a client requests
 a different working directory, the requested path is added to the manager
 system prompt as context without changing the process repository root.
+
+## Experiment metric catalog
+
+`experiments.metric_catalog.metrics` configures an ordered list of numeric
+result definitions. Omitting this setting uses the five Inventory Lab defaults:
+
+| Key | Direction | Format | Display order | Leaderboard priority |
+| --- | --- | --- | --- | --- |
+| `mean_total_cost` | minimize | number | 0 | 1 |
+| `mean_fill_rate_percentage` | maximize | percentage | 1 | 2 |
+| `mean_service_level_percentage` | maximize | percentage | 2 | 3 |
+| `total_cost_std` | minimize | number | 3 | none |
+| `cvar_95_total_cost` | minimize | number | 4 | none |
+
+All defaults have minimum 0 and no unit. The percentage metrics have maximum
+100; the other defaults have no maximum. An explicit `metrics: []` disables
+metrics; it never restores defaults. Configuration is fixed for the service
+lifetime. Bootstrap and standalone workers load the same active configuration.
+
+For example, rank by reward, break ties by latency, and display observations:
+
+```yaml
+experiments:
+  metric_catalog:
+    metrics:
+      - key: reward
+        label: Reward
+        description: Mean evaluation reward
+        format: number
+        direction: maximize
+        display_order: 1
+        leaderboard_priority: 1
+      - key: latency
+        label: Latency
+        unit: ms
+        format: number
+        minimum: 0
+        direction: minimize
+        display_order: 0
+        leaderboard_priority: 2
+      - key: observations
+        label: Observations
+        format: number
+        minimum: 0
+        direction: none
+        display_order: 2
+```
+
+Every definition requires `key`, `label`, `format`, `direction`, and
+`display_order`. Optional fields are `description`, `unit`, `minimum`,
+`maximum`, and `leaderboard_priority`. Unknown fields are rejected. Keys match
+`^[a-z][a-z0-9_]*$`; labels and supplied descriptions or units cannot be blank.
+Bounds must be finite numbers with minimum no greater than maximum. Display
+orders are unique nonnegative integers; leaderboard priorities are unique
+positive integers when supplied. Booleans and numeric strings are not valid
+bounds or order values.
+
+A nonempty catalog requires exactly one priority-1 primary metric. Priority
+gaps are allowed; ranking priority and display order are independent. Direction
+is `minimize`, `maximize`, or `none`; `none` cannot have a ranking priority.
+Format is `number` or `percentage`. Percentages require both bounds within
+[0, 100] and cannot have a unit. They represent percentage points: 98.7 means
+98.7%, without scaling. Display formatting uses at most two decimal places;
+numbers use locale grouping and an optional unit suffix, with no implicit
+currency. Missing values display as an em dash; zero is a recorded value.
+
+This catalog configures assistant result metadata only. It does not change
+Inventory Lab simulator KPIs, evaluation protocols, or RunSpecs. Promoted results
+are stored as the flat `Experiment.metrics` mapping and exposed by manager
+tools, events, and experiment API responses. SUCCESS requires every configured
+metric plus its verified claimed-run receipt, including when the catalog is
+empty; FAIL permits partial or empty results.
+
+The former `kpis` field and `ExperimentKPIs` model have no compatibility loader.
+Existing experiment stores require separate manual handling before using this
+version; changing the catalog does not migrate stored records. Keep one catalog
+for the service lifetime, and do not mix profiles in an existing store. Catalog
+identity and evaluation context are not recorded on each experiment.

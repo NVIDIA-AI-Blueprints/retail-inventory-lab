@@ -392,3 +392,31 @@ def test_assistant_config_reports_read_errors_with_path(tmp_path: Path) -> None:
 
     with pytest.raises(AssistantConfigError, match=f"Unable to read assistant config file {path}"):
         AssistantConfig.from_yaml_file(path)
+
+
+@pytest.mark.parametrize("experiments, expected", [
+    ({}, "mean_total_cost"),
+    ({"metric_catalog": {}}, "mean_total_cost"),
+    ({"metric_catalog": {"metrics": []}}, None),
+    ({"metric_catalog": {"metrics": [{"key": "reward", "label": "Reward", "format": "number",
+      "direction": "maximize", "display_order": 0, "leaderboard_priority": 1}]}}, "reward"),
+])
+def test_config_loads_metric_catalog(tmp_path: Path, experiments, expected) -> None:
+    import yaml
+
+    path = tmp_path / "config.yaml"
+    path.write_text(yaml.safe_dump({"model": {"url": "http://localhost", "name": "test"},
+                                   "agent": {}, "subagents": {"developer": {"type": "codex"}},
+                                   "experiments": experiments}))
+    metrics = AssistantConfig.from_yaml_file(path).experiments.metric_catalog.metrics
+    assert (metrics[0].key if metrics else None) == expected
+
+
+def test_config_rejects_invalid_metric_catalog_on_load(tmp_path: Path) -> None:
+    path = tmp_path / "config.yaml"
+    path.write_text("model: {url: 'http://localhost', name: test}\nagent: {}\n"
+                    "subagents: {developer: {type: codex}}\nexperiments:\n  metric_catalog:\n"
+                    "    metrics:\n      - {key: reward, label: Reward, format: number, "
+                    "direction: maximize, display_order: 0}\n")
+    with pytest.raises(AssistantConfigError, match="priority-1"):
+        AssistantConfig.from_yaml_file(path)

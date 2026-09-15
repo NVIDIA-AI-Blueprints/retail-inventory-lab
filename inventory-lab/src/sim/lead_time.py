@@ -15,7 +15,7 @@ Resolution order for each edge e:
 
 An explicit ``clamp_max`` is the pipeline depth ``L_max``. Stochastic models
 must author that support. Fixed models may leave it null, in which case the
-projected maximum configured mean determines the depth, bounded below by the
+maximum projected resolved float32 edge mean determines the depth, bounded below by the
 effective ``clamp_min``.
 
 MDP element: exogenous information (W) -- pipeline delay process.
@@ -42,37 +42,19 @@ def _project(values: Tensor, projection: str) -> Tensor:
     return values.round()
 
 
-def _compute_lmax(config: ActualLeadTimeConfig) -> int:
-    """Resolve pipeline depth from explicit support or fixed-mode means.
+def _compute_lmax(config: ActualLeadTimeConfig, resolved_means: Tensor) -> int:
+    """Resolve support from actual float32 edge means once at construction.
 
-    An explicit upper clamp is authoritative. Otherwise, ``L_max`` is the
-    greater of the effective lower clamp and projected maximum mean across all
-    edge groups and edge overrides. Stochastic configs always take the
-    explicit-support branch because validation requires ``clamp_max``.
-
-    The configured ``integer_projection`` is applied to the maximum mean
-    so that L_max is consistent with the projected lead-time values.
-    For example, ``ceil`` with ``mean=2.1`` yields ``L_max=3``, not ``2``.
+    Explicit support is authoritative, including for every stochastic model.
+    Implicit fixed support uses the same projection as fixed sampling after
+    group defaults and per-edge overrides have been resolved.
     """
     if config.clamp_max is not None:
         return config.clamp_max
     if config.mode != "fixed":
         raise ValueError("stochastic lead-time support requires an explicit clamp_max")
 
-    import math
-
-    all_means: list[float] = [g.mean for g in config.edge_groups.values()]
-    all_means += [o.mean for o in config.edge_overrides.values() if o.mean is not None]
-    max_mean = max(all_means)
-
-    proj = config.integer_projection
-    if proj == "floor":
-        base = math.floor(max_mean)
-    elif proj == "ceil":
-        base = math.ceil(max_mean)
-    else:  # "round"
-        base = round(max_mean)
-
+    base = int(_project(resolved_means, config.integer_projection).max().item())
     effective_clamp_min = config.clamp_min if config.clamp_min is not None else 1
     return max(base, effective_clamp_min)
 
@@ -149,8 +131,8 @@ class LeadTimeModule:
         self._mu_ek: Tensor = self._mu_e.unsqueeze(1).expand(E, K).clone()
         self._sigma_ek: Tensor = self._sigma_e.unsqueeze(1).expand(E, K).clone()
 
-        # Compute L_max from config (not from the compiled graph).
-        self._L_max: int = _compute_lmax(config)
+        # Resolve support after overrides and float32 narrowing, only at setup.
+        self._L_max: int = _compute_lmax(config, self._mu_e)
 
         self._clamp_min = config.clamp_min if config.clamp_min is not None else 1
         self._clamp_max = config.clamp_max if config.clamp_max is not None else self._L_max

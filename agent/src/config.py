@@ -12,6 +12,8 @@ from typing import Annotated, Any, ClassVar, Literal, Self, TypeAlias, cast
 import yaml
 from pydantic import BaseModel, ConfigDict, Field, SecretStr, ValidationError, model_validator
 
+from .experiment_metrics import MetricCatalog
+
 AGENTS_MD_DEFAULT = "AGENTS.md"
 AGENTS_MD_ENV_VAR = "AGENT_AGENTS_MD"
 AGENT_ROOT_DEFAULT = "~/.inventory-lab-assistant"
@@ -440,6 +442,14 @@ class LoggingConfig(BaseModel):
     )
 
 
+class ExperimentConfig(BaseModel):
+    """Experiment service metric configuration, fixed for its lifetime."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    metric_catalog: MetricCatalog = Field(default_factory=MetricCatalog)
+
+
 class AssistantConfig(BaseModel):
     """Top-level assistant configuration."""
 
@@ -447,6 +457,7 @@ class AssistantConfig(BaseModel):
 
     model: ModelConfig
     agent: AgentConfig
+    experiments: ExperimentConfig = Field(default_factory=ExperimentConfig)
     api: APIConfig = Field(default_factory=APIConfig)
     logging: LoggingConfig = Field(default_factory=LoggingConfig)
     subagents: SubagentsConfig

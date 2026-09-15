@@ -623,6 +623,7 @@ def load_scenario_components(
         reference, workspace_root=workspace_root, catalog_root=catalog_root
     )
     graph = compile_graph(scenario.bundle_root / scenario.config.compiled_graph, device=device)
+    device = str(graph.device)
     errors = validate_scenario_consistency(scenario, graph)
     if errors:
         details = "\n".join(f"- {message}" for message in errors)

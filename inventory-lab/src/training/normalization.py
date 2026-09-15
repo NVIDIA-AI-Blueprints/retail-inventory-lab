@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from typing import Any, cast
 
 import torch
@@ -49,26 +49,61 @@ class RunningMeanStd(nn.Module):
         self.register_buffer("var", torch.empty(0, dtype=torch.float32))
         self.register_buffer("count", torch.zeros((), dtype=torch.float64))
         self.register_buffer("initialized", torch.zeros((), dtype=torch.bool))
+        # Serialized truth remains the tensor; lifecycle boundaries reconstruct
+        # this host flag so warmed calls never read a device scalar.
+        self._ready = False
+
+    def _load_from_state_dict(
+        self,
+        state_dict: Mapping[str, Any],
+        prefix: str,
+        local_metadata: dict[str, Any],
+        strict: bool,
+        missing_keys: list[str],
+        unexpected_keys: list[str],
+        error_msgs: list[str],
+    ) -> None:
+        # Statistic shape is lazy. Direct module loads must work without a
+        # dummy update (and without discarding loaded values on the next call).
+        for name in ("mean", "var"):
+            value = state_dict.get(prefix + name)
+            if isinstance(value, Tensor):
+                current = getattr(self, name)
+                setattr(self, name, torch.empty(value.shape, dtype=current.dtype, device=current.device))
+        super()._load_from_state_dict(
+            state_dict, prefix, local_metadata, strict, missing_keys, unexpected_keys, error_msgs
+        )
+        self._ready = bool(self.initialized.item())
+
+    def _apply(self, fn: Callable[[Tensor], Tensor], recurse: bool = True) -> RunningMeanStd:
+        # PyTorch leaves this tensor-conversion lifecycle method untyped.
+        apply = cast(Callable[[Callable[[Tensor], Tensor], bool], nn.Module], super()._apply)
+        apply(fn, recurse)
+        # Module moves preserve values, including the serialized readiness flag.
+        # Reconstruct only at this setup boundary, never in a warmed call.
+        self._ready = bool(self.initialized.item())
+        return self
 
     def ensure_initialized(self, value: Tensor) -> None:
         """Allocate statistic tensors on the same device as ``value``."""
         shape = self.stat_shape(value)
-        if bool(self.initialized.item()) and tuple(self.mean.shape) == shape:
+        if self._ready and tuple(self.mean.shape) == shape:
+            if self.mean.device != value.device:
+                self.to(device=value.device)
             return
         self.mean = torch.zeros(shape, dtype=torch.float32, device=value.device)
         self.var = torch.ones(shape, dtype=torch.float32, device=value.device)
         self.count = torch.zeros((), dtype=torch.float64, device=value.device)
         self.initialized = torch.ones((), dtype=torch.bool, device=value.device)
+        self._ready = True
 
     def update(self, value: Tensor) -> None:
         """Merge one batch into the cumulative statistics."""
         self.ensure_initialized(value)
         batch_mean, batch_var, batch_count = self.batch_stats(value)
-        if float(batch_count.item()) == 0.0:
-            return
         old_count = self.count.to(dtype=batch_mean.dtype)
         total_count = self.count + batch_count
-        total_count_f = total_count.to(dtype=batch_mean.dtype)
+        total_count_f = total_count.clamp_min(1.0).to(dtype=batch_mean.dtype)
         batch_count_f = batch_count.to(dtype=batch_mean.dtype)
 
         delta = batch_mean - self.mean
@@ -78,8 +113,11 @@ class RunningMeanStd(nn.Module):
         cross_m2 = delta.pow(2) * old_count * batch_count_f / total_count_f
         new_var = (old_m2 + batch_m2 + cross_m2) / total_count_f
 
-        self.mean.copy_(new_mean)
-        self.var.copy_(new_var.clamp_min(0.0))
+        # Empty global contributions preserve even the initial unit variance.
+        # Safe denominators keep the unused branch finite on an empty first call.
+        has_samples = batch_count > 0
+        self.mean.copy_(torch.where(has_samples, new_mean, self.mean))
+        self.var.copy_(torch.where(has_samples, new_var.clamp_min(0.0), self.var))
         self.count.copy_(total_count)
 
     def normalize(self, value: Tensor) -> Tensor:
@@ -102,32 +140,25 @@ class RunningMeanStd(nn.Module):
     def batch_stats(self, value: Tensor) -> tuple[Tensor, Tensor, Tensor]:
         """Return DDP-combined mean, variance, and count for one batch."""
         data = value.detach().float()
-        if self.feature_ndim == 0:
-            flat = data.reshape(-1)
-            local_sum = flat.sum()
-            local_sumsq = flat.pow(2).sum()
-            local_count = torch.tensor(
-                float(flat.numel()),
-                dtype=torch.float64,
-                device=data.device,
-            )
-        else:
-            stat_shape = self.stat_shape(data)
-            matrix = data.reshape(-1, *stat_shape)
-            local_sum = matrix.sum(dim=0)
-            local_sumsq = matrix.pow(2).sum(dim=0)
-            local_count = torch.tensor(
-                float(matrix.shape[0]),
-                dtype=torch.float64,
-                device=data.device,
-            )
+        samples = data.reshape(-1) if self.feature_ndim == 0 else data.reshape(-1, *self.stat_shape(data))
+        local_sum = samples.sum(dim=0)
+        local_count = torch.full(
+            (), samples.shape[0],
+            dtype=torch.float64,
+            device=data.device,
+        )
 
         global_sum = allreduce_sum(local_sum)
-        global_sumsq = allreduce_sum(local_sumsq)
-        global_count = allreduce_sum(local_count).clamp_min(1.0)
-        count = global_count.to(dtype=global_sum.dtype)
+        global_count = allreduce_sum(local_count)
+        # Only the divisor is clamped: callers need the actual count so an
+        # empty global batch cannot change cumulative statistics.
+        count = global_count.clamp_min(1.0).to(dtype=global_sum.dtype)
         mean = global_sum / count
-        var = (global_sumsq / count - mean.pow(2)).clamp_min(0.0)
+        # Center around the count-weighted global mean before squaring.
+        # E[x²] - E[x]² loses small variances at large float32 offsets.
+        local_m2 = (samples - mean).square().sum(dim=0)
+        global_m2 = allreduce_sum(local_m2)
+        var = global_m2 / count
         return mean.to(dtype=self.mean.dtype), var.to(dtype=self.var.dtype), global_count
 
 
@@ -195,6 +226,7 @@ class RunningMeanStdTransform(Transform):  # type: ignore[misc]
     @initialized.setter
     def initialized(self, value: Tensor) -> None:
         self.stats.initialized = value
+        self.stats._ready = bool(value.item())
 
     def _call(self, next_tensordict: TensorDictBase) -> TensorDictBase:
         return self._normalize_tensordict(next_tensordict)

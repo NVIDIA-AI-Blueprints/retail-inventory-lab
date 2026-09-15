@@ -14,7 +14,7 @@ from inventory_lab.config import load_scenario
 from inventory_lab_assistant.api.events import Stop
 from inventory_lab_assistant.api.service import APIService
 from inventory_lab_assistant.config import APIConfig
-from inventory_lab_assistant.experiments import ExperimentKPIs, ExperimentStatus
+from inventory_lab_assistant.experiments import ExperimentStatus
 from inventory_lab_assistant.experiments.service import ExperimentService
 from inventory_lab_assistant.utilities.eventbus import AssistantEvent, EventBus
 
@@ -102,7 +102,7 @@ def _api_service(tmp_path: Path, monkeypatch) -> tuple[APIService, EventBus]:
         experiment.id,
         status=ExperimentStatus.SUCCESS,
         report_markdown="# Baseline report",
-        kpis=ExperimentKPIs(
+        metrics=dict(
             mean_total_cost=123.45,
             mean_fill_rate_percentage=98.2,
             mean_service_level_percentage=97.1,
@@ -120,7 +120,9 @@ def test_api_serves_dashboard_experiment_queries_and_checks(tmp_path: Path, monk
 
     with TestClient(service.app) as client:
         dashboard = client.get("/")
-        dashboard_pages = [client.get(path) for path in ("/leaderboard", "/lineage", "/cost-evolution")]
+        dashboard_pages = [
+            client.get(path) for path in ("/leaderboard", "/lineage", "/metric-evolution", "/cost-evolution")
+        ]
         experiment_statuses = client.get("/api/experiment-statuses")
         experiments = client.get("/api/experiments")
         experiment_id = experiments.json()[0]["id"]
@@ -128,14 +130,20 @@ def test_api_serves_dashboard_experiment_queries_and_checks(tmp_path: Path, monk
         assert dashboard.status_code == 200
         assert "Inventory Lab Experiments" in dashboard.text
         assert "kanban-board" in dashboard.text
-        assert 'href="/cost-evolution"' in dashboard.text
+        assert 'href="/metric-evolution"' in dashboard.text
         assert "@tailwindcss/browser@4" in dashboard.text
         assert "@awesome.me/webawesome@3.2.1" in dashboard.text
         assert "cytoscape@3.34.0" in dashboard.text
         assert "cytoscape-dagre@4.0.0" in dashboard.text
         assert all(page.status_code == 200 for page in dashboard_pages)
         assert all("Inventory Lab Experiments" in page.text for page in dashboard_pages)
+        assert all(page.text == dashboard.text for page in dashboard_pages)
+        assert dashboard.text.index('src="/metrics.js"') < dashboard.text.index('src="/dashboard.js"')
+        helpers = client.get("/metrics.js")
+        assert helpers.status_code == 200
+        assert "preparePlot" in helpers.text
         dashboard_script = client.get("/dashboard.js")
+        assert "/api/experiment-metrics" in dashboard_script.text
         assert dashboard_script.status_code == 200
         assert "/api/experiment-statuses" in dashboard_script.text
         assert 'new EventSource("/events")' in dashboard_script.text
@@ -151,8 +159,8 @@ def test_api_serves_dashboard_experiment_queries_and_checks(tmp_path: Path, monk
         assert "window.cytoscape" in dashboard_script.text
         assert 'name: "dagre"' in dashboard_script.text
         assert 'classList.toggle("lineage-active"' in dashboard_script.text
-        assert "renderCostEvolution" in dashboard_script.text
-        assert "data-cost-experiment-id" in dashboard_script.text
+        assert "renderMetricEvolution" in dashboard_script.text
+        assert "data-metric-evolution-experiment-id" in dashboard_script.text
         assert "highlightExperiment" in dashboard_script.text
         assert "renderArtifactActions" in dashboard_script.text
         assert 'document.querySelector("#artifact-detail")' in dashboard_script.text
@@ -164,7 +172,7 @@ def test_api_serves_dashboard_experiment_queries_and_checks(tmp_path: Path, monk
         assert experiments.status_code == 200
         assert experiments.json()[0]["name"] == "Baseline"
         assert experiments.json()[0]["is_running"] is False
-        assert experiments.json()[0]["kpis"] == {
+        assert experiments.json()[0]["metrics"] == {
             "mean_total_cost": 123.45,
             "mean_fill_rate_percentage": 98.2,
             "mean_service_level_percentage": 97.1,
@@ -235,3 +243,49 @@ def test_api_streams_all_event_bus_events(tmp_path: Path, monkeypatch) -> None:
         assert not service._event_queues
 
     asyncio.run(run())
+
+
+
+def test_custom_metric_api_definitions_values_and_openapi(tmp_path: Path) -> None:
+    from inventory_lab_assistant.experiment_metrics import MetricCatalog
+    from inventory_lab_assistant.experiments import Experiment
+    from inventory_lab_assistant.utilities.registry import Registry
+
+    catalog = MetricCatalog.model_validate({"metrics": [
+        {"key": "reward", "label": "Reward", "format": "number", "direction": "maximize",
+         "display_order": 4, "leaderboard_priority": 1, "unit": "points", "minimum": 0},
+        {"key": "latency", "label": "Latency", "format": "number", "direction": "none", "display_order": 0},
+    ]})
+    experiments = ExperimentService(
+        registry=Registry(tmp_path / "registry", record_type=Experiment, key=lambda record: record.id),
+        metric_catalog=catalog, repo_root=tmp_path, workspace_root=tmp_path / "workspace",
+        subagents=_FakeSubagentService(),
+    )
+    created = experiments.create(name="Custom", slug="custom")
+    experiments.set_status(created.id, ExperimentStatus.DEVELOP)
+    experiments.set_status(created.id, ExperimentStatus.EVALUATE)
+    experiments.finalize(created.id, status=ExperimentStatus.FAIL, report_markdown="report", metrics={"reward": 0})
+    api = APIService.from_config(APIConfig(), experiments=experiments, event_bus=EventBus())
+    with TestClient(api.app) as client:
+        definitions = client.get("/api/experiment-metrics").json()
+        assert [definition["key"] for definition in definitions] == ["latency", "reward"]
+        assert definitions[1]["unit"] == "points"
+        assert definitions[1]["minimum"] == 0
+        assert definitions[0]["leaderboard_priority"] is None
+        assert definitions == [
+            definition.model_dump(mode="json") for definition in experiments.list_metric_definitions()
+        ]
+        listing = client.get("/api/experiments").json()[0]
+        detail = client.get(f"/api/experiments/{created.id}").json()["experiment"]
+        assert listing["metrics"] == detail["metrics"] == {"reward": 0}
+        assert "kpis" not in listing and "kpis" not in detail
+        schema = client.get("/openapi.json").json()
+        models = schema["components"]["schemas"]
+        assert "ExperimentKPIs" not in models
+        assert models["Experiment"]["properties"]["metrics"]["additionalProperties"]["type"] == "number"
+        definition = models["MetricDefinition"]["properties"]
+        assert definition["direction"]["enum"] == ["minimize", "maximize", "none"]
+        assert definition["format"]["enum"] == ["number", "percentage"]
+        assert definition["unit"]["anyOf"] == [{"type": "string"}, {"type": "null"}]
+        response = schema["paths"]["/api/experiment-metrics"]["get"]["responses"]["200"]
+        assert response["content"]["application/json"]["schema"]["items"]["$ref"].endswith("/MetricDefinition")

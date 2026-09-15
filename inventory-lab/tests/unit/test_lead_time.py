@@ -1,7 +1,7 @@
 """Tests for LeadTimeModule (src/sim/lead_time.py).
 
 Covers:
-- L_max computation from config (not compiled graph)
+- L_max computation from resolved float32 edge means
 - mu_ek / sigma_ek shape (E, K)
 - Resolution order: edge-groups -> edge-overrides
 - Fixed mode: sample returns (E, K) int64
@@ -115,23 +115,15 @@ def ts1_edge_day_module(ts1_edge_day_config, ts1_graph, device):
 
 
 class TestLMax:
-    def test_fixed_lmax(self, fixed_module):
-        """L_max for fixed config: max mean = 5 (E-2 override)."""
-        assert fixed_module.L_max == 5
-
-    def test_stochastic_lmax(self, stochastic_module):
-        """Stochastic support is explicitly authored as [1, 11]."""
-        assert stochastic_module.L_max == 11
-
-    def test_compute_lmax_helper(self, fixed_config):
-        """_compute_lmax helper returns correct value."""
-        assert _compute_lmax(fixed_config) == 5
-
-    def test_lmax_from_config_not_graph(self, fixed_config, baseline_graph, device):
-        """L_max is derived from config, so it is independent of compiled graph."""
-        module = LeadTimeModule(fixed_config, baseline_graph, device=device)
-        # The compiled graph spec also says L_max=5, but the source is the config.
-        assert module.L_max == 5
+    def test_lmax_from_resolved_config(self, fixed_config, baseline_graph, device):
+        """An override of an actual edge contributes to implicit support."""
+        raw = fixed_config.model_dump()
+        raw["edge_overrides"]["E-2"]["mean"] = 9.0
+        changed = ActualLeadTimeConfig.model_validate(raw)
+        module = LeadTimeModule(changed, baseline_graph, device=device)
+        assert LeadTimeModule(fixed_config, baseline_graph, device=device).L_max == 5
+        assert module.L_max == 9
+        assert (module.sample(2)[baseline_graph.edge_id_to_idx["E-2"], :] == 9).all()
 
     def test_explicit_support_sets_pipeline_depth(self, ts1_edge_day_module):
         assert ts1_edge_day_module.clamp_min == 1
@@ -158,93 +150,34 @@ class TestLMax:
         assert (module.lead_times_ek == 6).all()
 
 
-class TestLMaxTS1:
-    """L_max coverage for the scaled test_structure_1 lead-time YAMLs.
-
-    Pinned per tests/conftest.py ts1_scenario_dims;
-    a future edit to fixed_ts1.yaml or stochastic_ts1.yaml that changes
-    pipeline depth must surface here.
-    """
-
-    def test_fixed_ts1_lmax(self, ts1_fixed_module, ts1_scenario_dims):
-        assert ts1_fixed_module.L_max == ts1_scenario_dims["L_max"]
-
-    def test_stochastic_ts1_lmax(self, ts1_stochastic_module, ts1_scenario_dims):
-        assert ts1_stochastic_module.L_max == ts1_scenario_dims["L_max"]
-
-    def test_compute_lmax_helper_ts1_fixed(self, ts1_fixed_config, ts1_scenario_dims):
-        assert _compute_lmax(ts1_fixed_config) == ts1_scenario_dims["L_max"]
-
-    def test_compute_lmax_helper_ts1_stochastic(self, ts1_stochastic_config, ts1_scenario_dims):
-        assert _compute_lmax(ts1_stochastic_config) == ts1_scenario_dims["L_max"]
-
-
 # ---------------------------------------------------------------------------
 # Shape tests
 # ---------------------------------------------------------------------------
 
 
-class TestShapes:
-    def test_mu_ek_shape(self, fixed_module, baseline_scenario_dims):
-        E = baseline_scenario_dims["E"]
-        K = baseline_scenario_dims["K"]
-        assert fixed_module.mu_ek.shape == (E, K)
+@pytest.mark.parametrize("mode", ["fixed", "stochastic"])
+@pytest.mark.parametrize("batch", [1, 4, 64])
+def test_lead_time_tensor_contract(request, mode, batch, baseline_scenario_dims, device):
+    module = request.getfixturevalue(mode + "_module")
+    shape = (baseline_scenario_dims["E"], baseline_scenario_dims["K"])
+    for tensor in (module.mu_ek, module.sigma_ek, module.lead_times_ek):
+        assert tensor.shape == shape
+        assert tensor.device == torch.device(device)
+    assert module.lead_times_ek.dtype == torch.int64
+    sample = module.sample(batch)
+    assert sample.shape == (shape if mode == "fixed" else (batch, *shape))
+    assert sample.dtype == torch.int64
+    assert sample.device == torch.device(device)
 
-    def test_sigma_ek_shape(self, fixed_module, baseline_scenario_dims):
-        E = baseline_scenario_dims["E"]
-        K = baseline_scenario_dims["K"]
-        assert fixed_module.sigma_ek.shape == (E, K)
 
-    def test_lead_times_ek_shape(self, fixed_module, baseline_scenario_dims):
-        E = baseline_scenario_dims["E"]
-        K = baseline_scenario_dims["K"]
-        assert fixed_module.lead_times_ek.shape == (E, K)
-
-    def test_fixed_sample_shape(self, fixed_module, baseline_scenario_dims, small_batch_size):
-        """Fixed mode returns (E, K), not (B, E, K)."""
-        E = baseline_scenario_dims["E"]
-        K = baseline_scenario_dims["K"]
-        out = fixed_module.sample(small_batch_size)
-        assert out.shape == (E, K)
-
-    def test_stochastic_sample_shape(
-        self, stochastic_module, baseline_scenario_dims, small_batch_size
-    ):
-        """Stochastic mode returns (B, E, K)."""
-        B = small_batch_size
-        E = baseline_scenario_dims["E"]
-        K = baseline_scenario_dims["K"]
-        out = stochastic_module.sample(B)
-        assert out.shape == (B, E, K)
-
-    def test_edge_level_metadata_shapes(self, ts1_edge_day_module, ts1_scenario_dims):
-        E = ts1_scenario_dims["E"]
-        assert ts1_edge_day_module.mu_e.shape == (E,)
-        assert ts1_edge_day_module.sigma_e.shape == (E,)
+def test_edge_level_metadata_shapes(ts1_edge_day_module, ts1_scenario_dims):
+    assert ts1_edge_day_module.mu_e.shape == (ts1_scenario_dims["E"],)
+    assert ts1_edge_day_module.sigma_e.shape == (ts1_scenario_dims["E"],)
 
 
 # ---------------------------------------------------------------------------
 # Device tests
 # ---------------------------------------------------------------------------
-
-
-class TestDevice:
-    def test_mu_on_device(self, fixed_module, device):
-        assert fixed_module.mu_ek.device == torch.device(device)
-
-    def test_sigma_on_device(self, fixed_module, device):
-        assert fixed_module.sigma_ek.device == torch.device(device)
-
-    def test_lead_times_on_device(self, fixed_module, device):
-        assert fixed_module.lead_times_ek.device == torch.device(device)
-
-    def test_sample_on_device_fixed(self, fixed_module, device, small_batch_size):
-        out = fixed_module.sample(small_batch_size)
-        assert out.device == torch.device(device)
-
-    def test_sample_on_device_stochastic(self, stochastic_module, device, small_batch_size):
-        out = stochastic_module.sample(small_batch_size)
-        assert out.device == torch.device(device)
 
 
 # ---------------------------------------------------------------------------
@@ -278,21 +211,14 @@ class TestFixedValues:
         ):
             e_idx = baseline_graph.edge_id_to_idx[edge_id]
             actual = lt[e_idx, 0].item()
-            assert actual == expected, (
-                f"Edge {edge_id} (idx {e_idx}): expected lead_time={expected}, got {actual}"
-            )
+            assert actual == expected, f"Edge {edge_id} (idx {e_idx}): expected lead_time={expected}, got {actual}"
 
     def test_sku_broadcast_uniform(self, fixed_module, baseline_scenario_dims):
         """All SKUs on an edge share the same lead time (uniform broadcast)."""
         lt = fixed_module.lead_times_ek  # (E, K)
         for e in range(baseline_scenario_dims["E"]):
             unique_vals = lt[e].unique()
-            assert unique_vals.numel() == 1, (
-                f"Edge {e} has non-uniform lead times across SKUs: {lt[e].tolist()}"
-            )
-
-    def test_int64_dtype(self, fixed_module):
-        assert fixed_module.lead_times_ek.dtype == torch.int64
+            assert unique_vals.numel() == 1, f"Edge {e} has non-uniform lead times across SKUs: {lt[e].tolist()}"
 
     def test_fixed_mu_values(self, fixed_module, baseline_graph):
         """mu_ek should reflect the resolved means before floor/round."""
@@ -304,9 +230,7 @@ class TestFixedValues:
         ):
             e_idx = baseline_graph.edge_id_to_idx[edge_id]
             actual = mu[e_idx, 0].item()
-            assert abs(actual - expected_mean) < 1e-5, (
-                f"Edge {edge_id}: expected mu={expected_mean}, got {actual}"
-            )
+            assert abs(actual - expected_mean) < 1e-5, f"Edge {edge_id}: expected mu={expected_mean}, got {actual}"
 
     def test_fixed_sigma_zero(self, fixed_module):
         """Fixed mode has no std in config -> sigma_ek should be zero."""
@@ -341,9 +265,7 @@ class TestStochasticValues:
         ):
             e_idx = baseline_graph.edge_id_to_idx[edge_id]
             actual = mu[e_idx, 0].item()
-            assert abs(actual - expected_mean) < 1e-5, (
-                f"Edge {edge_id}: expected mu={expected_mean}, got {actual}"
-            )
+            assert abs(actual - expected_mean) < 1e-5, f"Edge {edge_id}: expected mu={expected_mean}, got {actual}"
 
     def test_sigma_values(self, stochastic_module, baseline_graph):
         sigma = stochastic_module.sigma_ek  # (E, K)
@@ -354,9 +276,7 @@ class TestStochasticValues:
         ):
             e_idx = baseline_graph.edge_id_to_idx[edge_id]
             actual = sigma[e_idx, 0].item()
-            assert abs(actual - expected_std) < 1e-5, (
-                f"Edge {edge_id}: expected sigma={expected_std}, got {actual}"
-            )
+            assert abs(actual - expected_std) < 1e-5, f"Edge {edge_id}: expected sigma={expected_std}, got {actual}"
 
     def test_baseline_authored_support_allows_e2_samples_above_five(
         self,
@@ -618,14 +538,6 @@ class TestInvariants:
         assert (out >= 1).all()
         assert (out <= stochastic_module.L_max).all()
 
-    def test_stochastic_int64_dtype(self, stochastic_module, small_batch_size):
-        out = stochastic_module.sample(small_batch_size)
-        assert out.dtype == torch.int64
-
-    def test_stochastic_integer_valued(self, stochastic_module, small_batch_size):
-        out = stochastic_module.sample(small_batch_size).float()
-        assert torch.allclose(out, out.round())
-
 
 # ---------------------------------------------------------------------------
 # Reproducibility tests
@@ -833,3 +745,89 @@ class TestIntegerProjection:
         out = module.sample(64, generator=gen)  # (B, E, K)
         # With mean=2.1 and very small std, ceil should give 3 for most samples
         assert (out == 3).float().mean().item() > 0.9
+
+
+@pytest.mark.parametrize(
+    ("config_fixture", "graph_fixture", "expected"),
+    [
+        ("fixed_config", "baseline_graph", 5),
+        ("stochastic_config", "baseline_graph", 11),
+        ("ts1_fixed_config", "ts1_graph", 5),
+        ("ts1_stochastic_config", "ts1_graph", 5),
+    ],
+)
+def test_configured_pipeline_depth(request, config_fixture, graph_fixture, expected, device):
+    config = request.getfixturevalue(config_fixture)
+    graph = request.getfixturevalue(graph_fixture)
+    module = LeadTimeModule(config, graph, device=device)
+    assert _compute_lmax(config, module.mu_e) == expected
+    assert module.L_max == expected
+
+
+@pytest.mark.parametrize("case", ["all_overridden", "float32_round_boundary"])
+def test_implicit_fixed_support_reproductions(case, baseline_graph, device):
+    raw = dict(
+        mode="fixed", family="deterministic",
+        bucket_semantics="discrete_arrival_buckets", integer_projection="round",
+        edge_groups={name: {"mean": 1000.0 if case == "all_overridden" else 1.49999999}
+                     for name in ("INBOUND", "DELIVERY", "TRANSFER")},
+    )
+    if case == "all_overridden":
+        raw["edge_overrides"] = {edge: {"mean": 1.0} for edge in baseline_graph.edge_id_to_idx}
+    module = LeadTimeModule(ActualLeadTimeConfig.model_validate(raw), baseline_graph, device)
+    expected = 1 if case == "all_overridden" else 2
+    assert module.L_max == expected
+    assert torch.equal(module.sample(2), torch.full_like(module.lead_times_ek, expected))
+
+
+@pytest.mark.parametrize(
+    "projection,mean,expected",
+    [
+        ("floor", 1.99999999, 2), ("floor", 1.9999998, 1),
+        ("ceil", 2.00000001, 2), ("ceil", 2.0000003, 3),
+        ("round", 1.5, 2), ("round", 2.5, 2),
+        ("round", 2.50000001, 2), ("round", 2.5000003, 3),
+        ("round", 1.4999998, 1), ("floor", 0.5, 1),
+    ],
+)
+def test_implicit_fixed_float32_projection_boundaries(projection, mean, expected, baseline_graph, device):
+    config = ActualLeadTimeConfig.model_validate(dict(
+        mode="fixed", family="deterministic", bucket_semantics="discrete_arrival_buckets",
+        integer_projection=projection,
+        edge_groups={name: {"mean": mean} for name in ("INBOUND", "DELIVERY", "TRANSFER")},
+    ))
+    module = LeadTimeModule(config, baseline_graph, device)
+    assert config.edge_groups["INBOUND"].mean == mean
+    assert module.L_max == expected
+    torch.testing.assert_close(module.sample(2), torch.full_like(module.lead_times_ek, expected))
+
+
+def test_implicit_fixed_support_ignores_unused_group_and_respects_partial_overrides(ts1_graph, device):
+    config = ActualLeadTimeConfig.model_validate(dict(
+        mode="fixed", family="deterministic", bucket_semantics="discrete_arrival_buckets",
+        integer_projection="round",
+        edge_groups={"INBOUND": {"mean": 4.0}, "DELIVERY": {"mean": 2.0},
+                     "TRANSFER": {"mean": 1000.0}},
+        edge_overrides={"E-1": {"mean": 1.0}, "E-3": {"std": 0.0}},
+    ))
+    module = LeadTimeModule(config, ts1_graph, device)
+    assert module.L_max == 4
+    expected = torch.full_like(module.lead_times_ek, 2)
+    expected[ts1_graph.edge_id_to_idx["E-1"]] = 1
+    expected[ts1_graph.edge_id_to_idx["E-2"]] = 4
+    torch.testing.assert_close(module.sample(2), expected)
+
+
+@pytest.mark.parametrize("clamp_max,expected", [(1, 1), (7, 2)])
+def test_explicit_fixed_support_remains_authoritative(clamp_max, expected, baseline_graph, device):
+    config = ActualLeadTimeConfig.model_validate(dict(
+        mode="fixed", family="deterministic", bucket_semantics="discrete_arrival_buckets",
+        integer_projection="round", clamp_max=clamp_max,
+        edge_groups={name: {"mean": 1.49999999} for name in ("INBOUND", "DELIVERY", "TRANSFER")},
+    ))
+    module = LeadTimeModule(config, baseline_graph, device)
+    generator = torch.Generator(device=device).manual_seed(7)
+    before = generator.get_state().clone()
+    assert module.L_max == clamp_max
+    torch.testing.assert_close(module.sample(2, generator=generator), torch.full_like(module.lead_times_ek, expected))
+    assert torch.equal(generator.get_state(), before)

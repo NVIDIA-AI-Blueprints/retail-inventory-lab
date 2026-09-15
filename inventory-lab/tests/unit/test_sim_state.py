@@ -34,16 +34,6 @@ def baseline_graph_cpu():
     return compile_graph(BASELINE_CSV_DIR, device="cpu")
 
 
-@pytest.fixture(scope="module")
-def batch_size() -> int:
-    return 8
-
-
-@pytest.fixture(scope="module")
-def state(baseline_graph_cpu, batch_size):
-    return SimState.zeros(batch_size, baseline_graph_cpu, BASELINE_L_MAX, "cpu")
-
-
 @pytest.fixture
 def baseline_graph(device):
     """Per-test compile on the test device (cpu or cuda)."""
@@ -55,61 +45,45 @@ def baseline_graph(device):
 # ---------------------------------------------------------------------------
 
 
-class TestShapes:
-    def test_inventory_shape(self, state, batch_size, baseline_scenario_dims):
-        N, K = baseline_scenario_dims["N"], baseline_scenario_dims["K"]
-        assert state.inventory.shape == (batch_size, N, K)
-
-    def test_pipeline_shape(self, state, batch_size, baseline_scenario_dims):
-        E = baseline_scenario_dims["E"]
-        K = baseline_scenario_dims["K"]
-        L = baseline_scenario_dims["L_max"]
-        assert state.pipeline.shape == (batch_size, E, K, L)
-
-    def test_time_step_shape(self, state, batch_size):
-        assert state.time_step.shape == (batch_size,)
-
-    def test_done_shape(self, state, batch_size):
-        assert state.done.shape == (batch_size,)
-
-    def test_lost_sales_shape(self, state, batch_size, baseline_scenario_dims):
-        N_ret, K = baseline_scenario_dims["N_ret"], baseline_scenario_dims["K"]
-        assert state.lost_sales.shape == (batch_size, N_ret, K)
-
-    def test_demand_shape(self, state, batch_size, baseline_scenario_dims):
-        N_ret, K = baseline_scenario_dims["N_ret"], baseline_scenario_dims["K"]
-        assert state.demand.shape == (batch_size, N_ret, K)
-
-    def test_costs_shape(self, state, batch_size):
-        assert state.costs.shape == (batch_size, 5)
-
-    def test_cumulative_cost_shape(self, state, batch_size):
-        assert state.cumulative_cost.shape == (batch_size,)
-
-    def test_cumulative_lost_sales_shape(self, state, batch_size, baseline_scenario_dims):
-        N_ret, K = baseline_scenario_dims["N_ret"], baseline_scenario_dims["K"]
-        assert state.cumulative_lost_sales.shape == (batch_size, N_ret, K)
-
-    def test_cumulative_demand_shape(self, state, batch_size, baseline_scenario_dims):
-        N_ret, K = baseline_scenario_dims["N_ret"], baseline_scenario_dims["K"]
-        assert state.cumulative_demand.shape == (batch_size, N_ret, K)
-
-    def test_inventory_after_arrivals_shape(self, state, batch_size, baseline_scenario_dims):
-        N, K = baseline_scenario_dims["N"], baseline_scenario_dims["K"]
-        assert state.inventory_after_arrivals.shape == (batch_size, N, K)
-
-    def test_measured_metric_shapes(self, state, batch_size):
-        assert state.measured_step_count.shape == (batch_size,)
-        assert state.cumulative_on_hand_units.shape == (batch_size,)
-        assert state.cumulative_pipeline_units.shape == (batch_size,)
-        assert state.cumulative_requested_quantity.shape == (batch_size,)
-        assert state.cumulative_accepted_quantity.shape == (batch_size,)
-        assert state.positive_requested_action_lines.shape == (batch_size,)
-        assert state.positive_accepted_action_lines.shape == (batch_size,)
-        assert state.constraint_binding_action_lines.shape == (batch_size,)
-
-    def test_policy_inputs_starts_absent(self, state):
-        assert state.policy_inputs is None
+@pytest.mark.parametrize("batch", [1, 8])
+def test_zero_state_tensor_contract(baseline_graph, device, batch):
+    graph = baseline_graph
+    state = SimState.zeros(batch, graph, BASELINE_L_MAX, device)
+    n, e, k, r = graph.num_nodes, graph.num_edges, graph.num_skus, 2
+    contracts = {
+        "inventory": ((batch, n, k), torch.float32),
+        "pipeline": ((batch, e, k, BASELINE_L_MAX), torch.float32),
+        "time_step": ((batch,), torch.int64),
+        "done": ((batch,), torch.bool),
+        "lost_sales": ((batch, r, k), torch.float32),
+        "demand": ((batch, r, k), torch.float32),
+        "costs": ((batch, 5), torch.float32),
+        "cumulative_cost": ((batch,), torch.float32),
+        "cumulative_lost_sales": ((batch, r, k), torch.float32),
+        "cumulative_demand": ((batch, r, k), torch.float32),
+        "inventory_after_arrivals": ((batch, n, k), torch.float32),
+    }
+    for name, (shape, dtype) in contracts.items():
+        tensor = getattr(state, name)
+        assert tensor.shape == shape, name
+        assert tensor.dtype == dtype, name
+        assert tensor.device == torch.device(device), name
+        assert torch.count_nonzero(tensor) == 0, name
+    for name in (
+        "measured_step_count",
+        "cumulative_on_hand_units",
+        "cumulative_pipeline_units",
+        "cumulative_requested_quantity",
+        "cumulative_accepted_quantity",
+        "positive_requested_action_lines",
+        "positive_accepted_action_lines",
+        "constraint_binding_action_lines",
+    ):
+        tensor = getattr(state, name)
+        assert tensor.shape == (batch,), name
+        assert tensor.device == torch.device(device), name
+        assert torch.count_nonzero(tensor) == 0, name
+    assert state.policy_inputs is None
 
 
 def test_subset_api_is_absent() -> None:
@@ -119,17 +93,11 @@ def test_subset_api_is_absent() -> None:
 def test_physical_reset_clears_policy_inputs(baseline_graph_cpu) -> None:
     state = SimState.zeros(2, baseline_graph_cpu, BASELINE_L_MAX, "cpu")
     costs = CostParameters(
-        holding=torch.zeros(
-            baseline_graph_cpu.num_nodes, baseline_graph_cpu.num_skus
-        ),
+        holding=torch.zeros(baseline_graph_cpu.num_nodes, baseline_graph_cpu.num_skus),
         lost_sales_penalty=torch.zeros(2, baseline_graph_cpu.num_skus),
         fixed_order=torch.zeros(baseline_graph_cpu.num_edges),
-        variable_order=torch.zeros(
-            baseline_graph_cpu.num_edges, baseline_graph_cpu.num_skus
-        ),
-        shipping=torch.zeros(
-            baseline_graph_cpu.num_edges, baseline_graph_cpu.num_skus
-        ),
+        variable_order=torch.zeros(baseline_graph_cpu.num_edges, baseline_graph_cpu.num_skus),
+        shipping=torch.zeros(baseline_graph_cpu.num_edges, baseline_graph_cpu.num_skus),
     )
     state.policy_inputs = PolicyInputs(
         ForecastMoments(
@@ -151,81 +119,14 @@ def test_physical_reset_clears_policy_inputs(baseline_graph_cpu) -> None:
 # ---------------------------------------------------------------------------
 
 
-class TestDtypes:
-    def test_inventory_float32(self, state):
-        assert state.inventory.dtype == torch.float32
-
-    def test_pipeline_float32(self, state):
-        assert state.pipeline.dtype == torch.float32
-
-    def test_time_step_int64(self, state):
-        assert state.time_step.dtype == torch.int64
-
-    def test_done_bool(self, state):
-        assert state.done.dtype == torch.bool
-
-    def test_costs_float32(self, state):
-        assert state.costs.dtype == torch.float32
-
-    def test_cumulative_cost_float32(self, state):
-        assert state.cumulative_cost.dtype == torch.float32
-
-    def test_inventory_after_arrivals_float32(self, state):
-        assert state.inventory_after_arrivals.dtype == torch.float32
-
-
 # ---------------------------------------------------------------------------
 # Device placement
 # ---------------------------------------------------------------------------
 
 
-class TestDevicePlacement:
-    def test_all_tensors_on_device(self, baseline_graph, device):
-        target = torch.device(device)
-        st = SimState.zeros(4, baseline_graph, BASELINE_L_MAX, device)
-        tensors = [
-            st.inventory,
-            st.pipeline,
-            st.time_step,
-            st.done,
-            st.lost_sales,
-            st.demand,
-            st.costs,
-            st.cumulative_cost,
-            st.cumulative_lost_sales,
-            st.cumulative_demand,
-            st.inventory_after_arrivals,
-        ]
-        for t in tensors:
-            assert t.device.type == target.type, f"Tensor on {t.device}, expected {target}"
-
-
 # ---------------------------------------------------------------------------
 # Zero initialisation
 # ---------------------------------------------------------------------------
-
-
-class TestZeroInit:
-    def test_inventory_all_zero(self, state):
-        assert state.inventory.sum().item() == 0.0
-
-    def test_pipeline_all_zero(self, state):
-        assert state.pipeline.sum().item() == 0.0
-
-    def test_time_step_all_zero(self, state):
-        assert state.time_step.sum().item() == 0
-
-    def test_done_all_false(self, state):
-        assert not state.done.any().item()
-
-    def test_costs_all_zero(self, state):
-        assert state.costs.sum().item() == 0.0
-
-    def test_cumulative_cost_all_zero(self, state):
-        assert state.cumulative_cost.sum().item() == 0.0
-
-    def test_inventory_after_arrivals_all_zero(self, state):
-        assert state.inventory_after_arrivals.sum().item() == 0.0
 
 
 # ---------------------------------------------------------------------------
@@ -358,6 +259,7 @@ class TestMetricReset:
         with pytest.raises(ValueError, match="Boolean with shape"):
             st.reset_metrics(torch.ones(3, dtype=torch.bool))
 
+
 # ---------------------------------------------------------------------------
 # Factory guard-rails
 # ---------------------------------------------------------------------------
@@ -442,9 +344,7 @@ def test_initial_inventory_template_is_reapplied_only_to_masked_rows(
         (torch.zeros(5, 10, dtype=torch.float64), "dtype float32"),
     ],
 )
-def test_initial_inventory_template_validation(
-    baseline_graph_cpu, template: torch.Tensor, message: str
-) -> None:
+def test_initial_inventory_template_validation(baseline_graph_cpu, template: torch.Tensor, message: str) -> None:
     with pytest.raises(ValueError, match=message):
         SimState.zeros(
             2,

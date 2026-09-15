@@ -8,7 +8,15 @@ from typing import Any, TypeVar
 
 import torch
 import yaml
-from policy.bundle import load_checkpoint, validate_policy_bundle_for_scenario
+from policy.bundle import (
+    BUNDLE_DIGEST_ALGORITHM,
+    BUNDLE_DIGEST_SCHEMA_VERSION,
+    POLICY_BUNDLE_SCHEMA_VERSION,
+    POLICY_FAMILY,
+    load_checkpoint,
+    policy_bundle_digest,
+    validate_policy_bundle_for_scenario,
+)
 from pydantic import BaseModel
 
 from inventory_lab.config import (
@@ -70,6 +78,17 @@ def evaluate_serialized_policy(
         bundle,
         scenario_components=scenario_components,
     )
+    policy_evaluation = {
+        "schema_version": 1,
+        "policy_family": POLICY_FAMILY,
+        "bundle_schema_version": POLICY_BUNDLE_SCHEMA_VERSION,
+        "bundle_digest_algorithm": BUNDLE_DIGEST_ALGORITHM,
+        "bundle_digest_schema_version": BUNDLE_DIGEST_SCHEMA_VERSION,
+        "bundle_digest": policy_bundle_digest(bundle),
+        "stochastic": stochastic,
+        "base_seed": base_seed,
+        "rank_seed_stride": SEED_STRIDE,
+    }
     policy = NativeMLPPolicy.from_checkpoint(
         bundle,
         device=resolved_runtime.device,
@@ -100,6 +119,7 @@ def evaluate_serialized_policy(
                 evaluation_protocol=evaluation_protocol,
                 base_seed=base_seed,
                 horizon=horizon,
+                extra={"policy_evaluation": policy_evaluation},
             ),
         )
     return result

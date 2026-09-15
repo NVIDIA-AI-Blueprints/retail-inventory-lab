@@ -46,3 +46,12 @@ def test_experiment_workflow_skill_uses_immutable_claims() -> None:
         assert required in combined
     for unsupported in ("authentication", "sandbox", "plugins", "schedulers", "retries"):
         assert unsupported in combined
+
+
+
+def test_experiment_workflow_promotes_configured_metrics() -> None:
+    skill = SKILL_PATH.read_text(encoding="utf-8")
+    assert "flat `metrics` mapping" in skill
+    assert "all configured promoted metrics" in skill
+    assert "all five promoted KPIs" not in skill
+    assert "empty catalog still requires" in skill

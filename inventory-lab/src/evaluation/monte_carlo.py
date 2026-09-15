@@ -10,7 +10,6 @@ MDP element: objective function (evaluation/reporting side).
 from __future__ import annotations
 
 import logging
-import math
 import time
 from dataclasses import dataclass, field
 from typing import Any
@@ -18,6 +17,7 @@ from typing import Any
 import torch
 from torch import Tensor
 
+from inventory_lab._device import resolve_execution_device
 from inventory_lab.config.evaluation import EvaluationProtocol
 from inventory_lab.config.runtime import (
     ResolvedRuntime,
@@ -28,6 +28,8 @@ from inventory_lab.config.scenario import ScenarioComponents, scenario_component
 from inventory_lab.distributed import DistInfo, all_gather_object
 from inventory_lab.evaluation.manifest import ExecutionIdentity, completed_execution_identity
 from inventory_lab.graph.types import CompiledGraph
+from inventory_lab.sim._trajectory import validate_trajectory_options
+from inventory_lab.sim.kpi import _var_cvar
 from inventory_lab.sim.policy_inputs import PolicyInputProvider
 from inventory_lab.sim.randomness import RANDOMNESS_CONTRACT_VERSION, RANDOMNESS_SCOPE
 from inventory_lab.sim.rollout import RolloutResult, run_rollout
@@ -51,7 +53,7 @@ class MonteCarloResult:
     episode_records : list[dict[str, Any]]
         Per-episode flat dicts (one per completed episode across all seeds).
         Each dict has keys including ``episode_id``, ``master_seed``, and
-        ``rollout_seed``,
+        ``rollout_seed`` as integers; metric values are floats. Metrics include
         ``total_cost``, per-component costs, ``fill_rate``, ``service_level``,
         ``stockout_node_sku_days``, its ``stockout_events`` count alias,
         ``inventory_turns`` and measured-window
@@ -98,6 +100,8 @@ def run_scenario_evaluation(
     horizon: int,
     dist_info: DistInfo | None = None,
     store_trajectories: bool = False,
+    trajectory_fields: tuple[str, ...] | None = None,
+    trajectory_chunk_size: int | None = None,
     retain_rollout_results: bool = True,
     include_node_sku_records: bool = True,
     policy_input_provider: PolicyInputProvider | None = None,
@@ -107,6 +111,8 @@ def run_scenario_evaluation(
     return run_monte_carlo_evaluation(
         policy=policy,
         store_trajectories=store_trajectories,
+        trajectory_fields=trajectory_fields,
+        trajectory_chunk_size=trajectory_chunk_size,
         dist_info=dist_info,
         retain_rollout_results=retain_rollout_results,
         include_node_sku_records=include_node_sku_records,
@@ -129,6 +135,8 @@ def run_monte_carlo_evaluation(
     horizon: int,
     resolved_runtime: ResolvedRuntime | None = None,
     store_trajectories: bool = False,
+    trajectory_fields: tuple[str, ...] | None = None,
+    trajectory_chunk_size: int | None = None,
     dist_info: DistInfo | None = None,
     retain_rollout_results: bool = True,
     include_node_sku_records: bool = True,
@@ -143,6 +151,10 @@ def run_monte_carlo_evaluation(
         A callable satisfying ``Policy(SimState) -> Tensor``.
     store_trajectories:
         Whether to store per-step trajectory snapshots in rollout results.
+    trajectory_fields:
+        Optional unique trajectory fields, in canonical output order.
+    trajectory_chunk_size:
+        Optional positive bounded recording chunk length; CPU output remains complete.
     dist_info:
         Distributed runtime metadata. When ``world_size > 1``, episodes are
         sharded across ranks and rank 0 aggregates gathered records.
@@ -172,6 +184,7 @@ def run_monte_carlo_evaluation(
     :func:`~inventory_lab.evaluation.reporting.save_results` on the
     returned :class:`MonteCarloResult`.
     """
+    validate_trajectory_options(store_trajectories, trajectory_fields, trajectory_chunk_size)
     wall_start = time.perf_counter()
 
     resolved = resolved_runtime or resolve_launcher_runtime(runtime)
@@ -180,10 +193,14 @@ def run_monte_carlo_evaluation(
     evaluation_protocol.validate_for_execution(
         horizon=horizon, world_size=runtime.world_size
     )
-    if str(scenario_components.device) != resolved.device:
+    execution_device = resolve_execution_device(resolved.device)
+    if (
+        resolve_execution_device(scenario_components.device) != execution_device
+        or scenario_components.graph.device != execution_device
+    ):
         raise ValueError("scenario_components device does not match resolved runtime device")
     graph = scenario_components.graph
-    resolved_device = scenario_components.device
+    resolved_device = str(execution_device)
     cost_module = scenario_components.cost_module
     demand_sampler = scenario_components.demand_sampler
     lead_time_module = scenario_components.lead_time_module
@@ -306,6 +323,8 @@ def run_monte_carlo_evaluation(
             num_episodes=episodes_in_group,
             seeds=ep_seeds,
             store_trajectories=store_trajectories,
+            trajectory_fields=trajectory_fields,
+            trajectory_chunk_size=trajectory_chunk_size,
             initial_inventory_template=initial_inventory_template,
             warmup_steps=resolved_warmup_steps,
             measurement_steps=resolved_measurement_steps,
@@ -676,8 +695,8 @@ def _kpi_dict_to_flat_record(
     kpis: dict[str, Tensor],
     episode_id: int,
     master_seed: int,
-) -> dict[str, float | int]:
-    """Convert per-episode KPI tensors to a flat record with integer identity.
+) -> dict[str, int | float]:
+    """Convert KPIs to scalar metrics while retaining integer episode identity.
 
     Batches the per-KPI ``.cpu()`` transfers into a single host copy to keep
     GPU sync overhead at one boundary per episode rather than O(num KPIs).
@@ -735,7 +754,7 @@ def episode_records_from_kpi_batch_row(
     episode_id: int,
     master_seed: int,
     graph: CompiledGraph,
-) -> tuple[dict[str, float | int], list[dict[str, Any]]]:
+) -> tuple[dict[str, int | float], list[dict[str, Any]]]:
     """Convert one row of batched terminal KPIs into flat + node-SKU records.
 
     Used by neural-policy evaluation paths where
@@ -848,23 +867,9 @@ def _aggregate_summary(
     for metric in eval_cfg.metrics:
         stats: dict[str, float] = {}
 
-        if metric == "var_95" and total_costs is not None:
-            sorted_costs, _ = torch.sort(total_costs)
-            idx = min(
-                math.ceil(0.95 * total_costs.numel()) - 1,
-                total_costs.numel() - 1,
-            )
-            stats["value"] = float(sorted_costs[idx].item())
-            summary[metric] = stats
-            continue
-
-        if metric == "cvar_95" and total_costs is not None:
-            sorted_costs, _ = torch.sort(total_costs)
-            idx = min(
-                math.ceil(0.95 * total_costs.numel()) - 1,
-                total_costs.numel() - 1,
-            )
-            stats["value"] = float(sorted_costs[idx:].mean().item())
+        if metric in _BATCH_LEVEL_KPI_KEYS and total_costs is not None:
+            var, cvar = _var_cvar(total_costs, quantile=0.95)
+            stats["value"] = float((var if metric == "var_95" else cvar).item())
             summary[metric] = stats
             continue
 

@@ -91,10 +91,12 @@ def test_application_bootstrap_constructs_runtime_without_starting_services(monk
         return subagent_service
 
     def fake_experiments_from_config(
+        config: object,
         *,
         subagents: _FakeSubagentService,
         event_bus: EventBus,
     ) -> _FakeExperimentService:
+        captured["experiments_config"] = config
         captured["experiments_subagents"] = subagents
         captured["experiments_event_bus"] = event_bus
         return experiment_service
@@ -118,6 +120,13 @@ def test_application_bootstrap_constructs_runtime_without_starting_services(monk
     monkeypatch.setattr(core.APIService, "from_config", staticmethod(fake_api_from_config))
     monkeypatch.setattr(core, "build_checkpointer", fake_build_checkpointer)
 
+    runtime_config = core.config.get_config().model_copy(deep=True)
+    runtime_config.experiments = core.config.ExperimentConfig.model_validate({
+        "metric_catalog": {"metrics": [{"key": "reward", "label": "Reward", "format": "number",
+                                       "direction": "maximize", "display_order": 0, "leaderboard_priority": 1}]}
+    })
+    monkeypatch.setattr(core.config, "get_config", lambda: runtime_config)
+
     application = asyncio.run(core.Application.bootstrap())
 
     assert application.subagent_service is subagent_service
@@ -126,6 +135,7 @@ def test_application_bootstrap_constructs_runtime_without_starting_services(monk
     assert application.checkpointer is checkpointer
     assert captured["config"] is core.config.get_config().subagents
     assert captured["event_bus"] is application.event_bus
+    assert captured["experiments_config"] is runtime_config.experiments
     assert captured["experiments_subagents"] is subagent_service
     assert captured["experiments_event_bus"] is application.event_bus
     assert captured["api_config"] is core.config.get_config().api

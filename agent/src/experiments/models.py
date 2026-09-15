@@ -2,13 +2,14 @@
 
 from __future__ import annotations
 
+import math
 from datetime import datetime
 from enum import StrEnum
 from pathlib import Path
-from typing import Literal, Self, TypeAlias
+from typing import Annotated, Literal, Self, TypeAlias, cast
 from uuid import uuid4
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, BeforeValidator, ConfigDict, Field
 
 from ..subagents.models import SubagentJob
 from ..utilities.time import utc_now
@@ -48,16 +49,20 @@ class ExperimentStatus(StrEnum):
     FAIL = ("FAIL", "Terminal state: the experiment goal was not met and the final report is written.", "danger")
 
 
-class ExperimentKPIs(BaseModel):
-    """Promoted evaluation KPIs for an experiment."""
+def _json_number(value: object) -> float:
+    """Reject coercible non-JSON numbers before Pydantic can normalize them."""
+    if type(value) not in (int, float):
+        raise ValueError("Metric values must be finite JSON numbers")
+    try:
+        number = float(cast(int | float, value))
+    except OverflowError:
+        raise ValueError("Metric values must be finite JSON numbers") from None
+    if not math.isfinite(number):
+        raise ValueError("Metric values must be finite JSON numbers")
+    return number
 
-    model_config = ConfigDict(extra="forbid", validate_assignment=True)
 
-    mean_total_cost: float | None = Field(default=None, ge=0)
-    mean_fill_rate_percentage: float | None = Field(default=None, ge=0, le=100)
-    mean_service_level_percentage: float | None = Field(default=None, ge=0, le=100)
-    total_cost_std: float | None = Field(default=None, ge=0)
-    cvar_95_total_cost: float | None = Field(default=None, ge=0)
+MetricValue = Annotated[float, BeforeValidator(_json_number)]
 
 
 class Experiment(BaseModel):
@@ -79,7 +84,7 @@ class Experiment(BaseModel):
     run_spec_path: Path | None = None
     run_claims: dict[str, RunClaim] = Field(default_factory=dict)
     run_receipts: dict[str, RunReceipt] = Field(default_factory=dict)
-    kpis: ExperimentKPIs = Field(default_factory=ExperimentKPIs)
+    metrics: dict[str, MetricValue] = Field(default_factory=dict)
 
 
 class ExperimentStatusDetail(BaseModel):

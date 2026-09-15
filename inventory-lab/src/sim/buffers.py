@@ -1,9 +1,9 @@
 """Pre-allocated scratch tensors for the transition hot path.
 
-Each ``step()`` call needs several zero-initialised work tensors whose shapes
+Each ``step()`` call needs several initialized work tensors whose shapes
 are fixed for the lifetime of a rollout (they depend only on B, N, E, K,
-L_max, and num_pools — all constant).  Allocating them once and zeroing
-in-place with ``.zero_()`` avoids per-step GPU allocator pressure.
+L_max, and num_pools — all constant).  Allocating them once and zeroing or overwriting
+in-place avoids per-step GPU allocator pressure.
 
 These tensors are *not* MDP state and must not be persisted or inspected
 between steps.  ``SimState`` is unchanged.
@@ -23,8 +23,9 @@ from inventory_lab.graph.types import CompiledGraph
 class StepBuffers:
     """Scratch workspace reused across transition steps.
 
-    Every tensor is zeroed at the start of the operation that consumes it;
-    no stale data can leak between steps.
+    Each operation initializes its scratch before reading it: zeroing scatter
+    targets or overwriting the pipeline prefix and clearing its final bucket.
+    No stale data can leak between steps.
 
     Attributes
     ----------

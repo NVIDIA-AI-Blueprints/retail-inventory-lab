@@ -43,7 +43,21 @@ uv run --directory inventory-lab --extra torchrl python examples/mlp/evaluate.py
 
 The serialized bundle is the sole authority for neural architecture,
 observation construction and normalization, and action decoding during MLP
-evaluation.
+evaluation. Both standalone and post-training evaluations save
+`manifest.extra.policy_evaluation`: the schema-4 bundle's content SHA-256,
+versioned encoding, exploration Boolean, base seed and rank seed stride.
+Stochastic evaluation is the default; `--deterministic` uses the actor mean.
+Both modes retain the same bundle digest. Stochastic actions retain the existing
+`base_seed + rank * 10000` seed rule; deterministic mode records these inputs but
+does not use them. Equal loaded content has the same identity across paths,
+mapping order and tensor devices. The digest covers every bundle field,
+including actor weights, normalization and clipping state, action settings,
+observation construction, feature layout and graph contract. See the
+[exact encoding](../../docs/config_schema.md#mlp-evaluation-provenance).
+
+Policy provenance is additive caller metadata, separate from scenario execution
+identity. Older manifests still load but lack this provenance; their evaluated
+bundle or exploration mode cannot be recovered from scenario identity alone.
 
 ## Copyable Inputs
 

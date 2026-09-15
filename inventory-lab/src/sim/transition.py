@@ -39,6 +39,25 @@ if TYPE_CHECKING:
     from inventory_lab.sim.buffers import StepBuffers
 
 
+def _advance_pipeline(
+    pipeline: Tensor,
+    shipments: Tensor,
+    bucket_idx: Tensor,
+    scratch: Tensor,
+) -> None:
+    """Age logical buckets and insert shipments without replacing public storage.
+
+    The shifted prefix overwrites every element, so only the final bucket
+    needs clearing. Scratch is separate storage; overlapping in-place shifts
+    are unsafe. Copy back preserves retained views and direct caller writes.
+    """
+    scratch[..., -1].zero_()
+    scratch[..., :-1].copy_(pipeline[..., 1:])
+    scratch.scatter_add_(3, bucket_idx, shipments.unsqueeze(-1))
+    scratch.clamp_(min=0.0)
+    pipeline.copy_(scratch)
+
+
 def step(
     state: SimState,
     actions: Tensor,
@@ -221,10 +240,9 @@ def step(
     # ------------------------------------------------------------------
     # Shift: new slot i = old slot i+1; slot L_max-1 becomes 0.
     if buffers is not None:
-        new_pipeline = buffers.new_pipeline.zero_()
+        new_pipeline = buffers.new_pipeline
     else:
-        new_pipeline = torch.zeros(B, E, K, L_max, dtype=torch.float32, device=dev)
-    new_pipeline[:, :, :, :-1] = state.pipeline[:, :, :, 1:]
+        new_pipeline = torch.empty(B, E, K, L_max, dtype=torch.float32, device=dev)
 
     # Insert new shipments at the lead-time bucket.
     # Fixed mode: lead_times_ek (E, K) -- same for all environments.
@@ -244,16 +262,7 @@ def step(
 
     # Clamp bucket index to valid range [0, L_max-1] for safety.
     bucket_idx = bucket_idx.clamp(min=0, max=L_max - 1)
-    new_pipeline.scatter_add_(3, bucket_idx, a_bar.unsqueeze(-1))
-
-    # Guard against float32 drift: pipeline is non-negative by construction,
-    # but GPU scatter_add_ accumulation can produce values like -1e-5.
-    new_pipeline.clamp_(min=0.0)
-
-    if buffers is not None:
-        state.pipeline.copy_(new_pipeline)
-    else:
-        state.pipeline = new_pipeline
+    _advance_pipeline(state.pipeline, a_bar, bucket_idx, new_pipeline)
 
     # ------------------------------------------------------------------
     # Step 7. Sample demand.
@@ -326,7 +335,11 @@ def step(
     state.stockout_steps += (state.lost_sales > 0).long()
     state.cumulative_inventory += state.inventory
     state.measured_step_count += 1
-    state.cumulative_on_hand_units += state.inventory[:, ~graph.supplier_mask, :].sum(dim=(1, 2))
+    # Fixed-shape masking avoids CUDA nonzero/index-size synchronization.
+    # Fill rather than multiply so infinite supplier stock cannot produce NaN.
+    state.cumulative_on_hand_units += state.inventory.masked_fill(
+        graph.supplier_mask.view(1, N, 1), 0.0,
+    ).sum(dim=(1, 2))
     state.cumulative_pipeline_units += state.pipeline.sum(dim=(1, 2, 3))
 
     # ------------------------------------------------------------------

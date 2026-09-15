@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import pytest
 import torch
 
 from inventory_lab.config import (
@@ -34,6 +35,8 @@ def test_scenario_vector_factory_needs_only_scenario_and_caller_inputs() -> None
 
 
 def test_scenario_torchrl_factory_forwards_policy_input_provider() -> None:
+    pytest.importorskip("torchrl")
+
     class Provider:
         def resolve(self, state):
             raise AssertionError("provider should not resolve before reset")

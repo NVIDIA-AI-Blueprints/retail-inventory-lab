@@ -13,6 +13,8 @@ Covers:
 
 from __future__ import annotations
 
+import subprocess
+import sys
 from pathlib import Path
 
 import pytest
@@ -30,13 +32,6 @@ B = 8
 # ---------------------------------------------------------------------------
 # Helpers
 # ---------------------------------------------------------------------------
-
-
-def _available_devices():
-    devices = ["cpu"]
-    if torch.cuda.is_available():
-        devices.append("cuda:0")
-    return devices
 
 
 def _dev(graph) -> torch.device:
@@ -57,9 +52,9 @@ def _config(
 # ---------------------------------------------------------------------------
 
 
-@pytest.fixture(params=_available_devices(), ids=lambda d: d.replace(":", ""))
-def graph(request):
-    return compile_graph(BASELINE_CSV_DIR, device=request.param)
+@pytest.fixture()
+def graph(device):
+    return compile_graph(BASELINE_CSV_DIR, device=device)
 
 
 # ---------------------------------------------------------------------------
@@ -245,27 +240,13 @@ class TestRoundToInt:
 # ---------------------------------------------------------------------------
 
 
-class TestShapeAndDtype:
-    def test_output_shape(self, graph):
-        dev = _dev(graph)
-        F = graph.num_actions
-        raw = torch.randn(B, F, device=dev)
-        result = decode_actions(raw, graph, _config())
-        assert result.shape == (B, F)
-
-    def test_output_dtype(self, graph):
-        dev = _dev(graph)
-        F = graph.num_actions
-        raw = torch.randn(B, F, device=dev)
-        result = decode_actions(raw, graph, _config())
-        assert result.dtype == torch.float32
-
-    def test_output_device(self, graph):
-        dev = _dev(graph)
-        F = graph.num_actions
-        raw = torch.randn(B, F, device=dev)
-        result = decode_actions(raw, graph, _config())
-        assert result.device == dev
+@pytest.mark.parametrize("method", ["clamp", "relu", "softplus"])
+def test_decoded_action_tensor_contract(graph, method):
+    raw = torch.ones(B, graph.num_actions, device=_dev(graph))
+    result = decode_actions(raw, graph, _config(method=method))
+    assert result.shape == raw.shape
+    assert result.dtype == torch.float32
+    assert result.device == _dev(graph)
 
 
 # ---------------------------------------------------------------------------
@@ -288,20 +269,47 @@ class TestValidation:
 
     @pytest.mark.parametrize("invalid", [float("nan"), float("inf"), float("-inf")])
     def test_nonfinite_raw_actions_fail_closed(self, graph, invalid):
+        if _dev(graph).type == "cuda":
+            child = subprocess.run(
+                [sys.executable, str(Path(__file__).resolve()), "--invalid-cuda-action", str(invalid)],
+                cwd=Path(__file__).resolve().parents[2],
+                capture_output=True,
+                text=True,
+                timeout=90,
+                check=False,
+            )
+            output = child.stdout + child.stderr
+            assert child.returncode == 0, output
+            assert "EXPECTED_NONFINITE_CUDA_REJECTION" in child.stdout, output
+            assert "raw_actions must contain only finite values" in output, output
+            return
         raw = torch.zeros(B, graph.num_actions, device=_dev(graph))
         raw[0, 0] = invalid
 
         with pytest.raises(RuntimeError, match="finite"):
             decode_actions(raw, graph, _config())
 
-    def test_finite_assertion_uses_the_async_primitive_on_cpu(self, graph):
-        raw = torch.zeros(B, graph.num_actions, device=_dev(graph))
+    def test_finite_assertion_uses_the_async_primitive(self, graph):
+        from tests.profiler_helpers import assert_profile_range_has_no_sync_or_d2h
 
-        with torch.profiler.profile(activities=[torch.profiler.ProfilerActivity.CPU]) as profile:
+        raw = torch.zeros(B, graph.num_actions, device=_dev(graph))
+        decode_actions(raw, graph, _config())
+        activities = [torch.profiler.ProfilerActivity.CPU]
+        # A CPU-only first session can prevent later CUDA capture in Kineto.
+        # Include CUDA even for the CPU parameter when running a mixed suite.
+        if torch.cuda.is_available():
+            activities.append(torch.profiler.ProfilerActivity.CUDA)
+            torch.cuda.synchronize()
+
+        range_name = "action_finite_assertion"
+        with torch.profiler.profile(activities=activities) as profile, torch.profiler.record_function(range_name):
             decode_actions(raw, graph, _config())
 
         keys = {event.key for event in profile.key_averages()}
         assert "aten::_assert_async" in keys
+        assert_profile_range_has_no_sync_or_d2h(
+            profile.events(), range_name, require_cuda_activity=raw.is_cuda,
+        )
 
 
 # ---------------------------------------------------------------------------
@@ -399,3 +407,88 @@ class TestGPUSmoke:
         torch.cuda.synchronize()
 
         assert "aten::_local_scalar_dense" not in {event.key for event in profile.key_averages()}
+
+
+@pytest.mark.parametrize("method", ["clamp", "relu", "softplus"])
+@pytest.mark.parametrize("round_to_int", [False, True])
+def test_finite_input_decode_overflow_rejected(graph, method, round_to_int):
+    if _dev(graph).type == "cuda":
+        child = subprocess.run(
+            [sys.executable, str(Path(__file__).resolve()), "--overflow-cuda-action", method, str(int(round_to_int))],
+            cwd=Path(__file__).resolve().parents[2], capture_output=True,
+            text=True, timeout=90, check=False,
+        )
+        output = child.stdout + child.stderr
+        assert child.returncode == 0, output
+        assert "EXPECTED_DECODED_CUDA_REJECTION" in child.stdout, output
+        assert "decoded actions must contain only finite values" in output, output
+        # Only the child context is poisoned; valid execution remains possible here.
+        result = decode_actions(torch.ones(1, graph.num_actions, device=_dev(graph)), graph, _config())
+        torch.cuda.synchronize()
+        assert torch.isfinite(result).all()
+    else:
+        raw = torch.full((1, graph.num_actions), torch.finfo(torch.float32).max)
+        with pytest.raises(RuntimeError, match="decoded actions must contain only finite values"):
+            decode_actions(raw, graph, _config(method=method, scale=2.0, round_to_int=round_to_int))
+
+
+@pytest.mark.parametrize("method", ["clamp", "relu", "softplus"])
+@pytest.mark.parametrize("round_to_int", [False, True])
+def test_safe_decode_arithmetic(graph, method, round_to_int):
+    import math
+
+    raw = torch.zeros(1, graph.num_actions, device=_dev(graph))
+    raw[0, :3] = torch.tensor([-1.0, 0.0, 1.0], device=_dev(graph))
+    # Independent scalar oracle for nonnegativity, scale, and ties-to-even rounding.
+    values = [math.log1p(math.exp(x)) if method == "softplus" else max(x, 0.0) for x in [-1.0, 0.0, 1.0]]
+    values = [x * 2.5 for x in values]
+    if round_to_int:
+        values = [float(round(x)) for x in values]
+    result = decode_actions(raw, graph, _config(method=method, scale=2.5, round_to_int=round_to_int))
+    torch.testing.assert_close(result[0, :3], torch.tensor(values, device=_dev(graph)))
+    assert result.shape == raw.shape
+    assert result.dtype == raw.dtype == torch.float32
+    assert result.device == raw.device
+
+
+def _overflow_cuda_action_child(method: str, round_to_int: bool) -> None:
+    assert torch.cuda.is_available(), "CUDA child must not fall back to CPU"
+    graph = compile_graph(BASELINE_CSV_DIR, device="cuda:0")
+    raw = torch.full((1, graph.num_actions), torch.finfo(torch.float32).max, device="cuda:0")
+    config = _config(method=method, scale=2.0, round_to_int=round_to_int)
+    torch.cuda.synchronize()
+    try:
+        decode_actions(raw, graph, config)
+        torch.cuda.synchronize()
+    except RuntimeError as exc:
+        assert (
+            "device-side assert" in str(exc) or "decoded actions must contain only finite values" in str(exc)
+        ), str(exc)
+        print("EXPECTED_DECODED_CUDA_REJECTION", flush=True)
+    else:
+        raise AssertionError("decoded CUDA overflow was accepted")
+
+
+def _invalid_cuda_action_child(invalid: float) -> None:
+    """Execute only one invalid input in a fresh interpreter/CUDA context."""
+    assert torch.cuda.is_available(), "CUDA child must not fall back to CPU"
+    graph = compile_graph(BASELINE_CSV_DIR, device="cuda:0")
+    raw = torch.zeros(B, graph.num_actions, device="cuda:0")
+    raw[0, 0] = invalid
+    torch.cuda.synchronize()  # Setup errors must not count as decode rejection.
+    try:
+        decode_actions(raw, graph, _config())
+        torch.cuda.synchronize()
+    except RuntimeError as exc:
+        assert "device-side assert" in str(exc) or "finite" in str(exc), str(exc)
+        print("EXPECTED_NONFINITE_CUDA_REJECTION", flush=True)
+    else:
+        raise AssertionError("nonfinite CUDA action was accepted")
+
+
+if __name__ == "__main__":
+    if len(sys.argv) == 4 and sys.argv[1] == "--overflow-cuda-action":
+        _overflow_cuda_action_child(sys.argv[2], bool(int(sys.argv[3])))
+    else:
+        assert len(sys.argv) == 3 and sys.argv[1] == "--invalid-cuda-action"
+        _invalid_cuda_action_child(float(sys.argv[2]))

@@ -15,6 +15,7 @@ from typing import Any, cast
 import torch
 from torch import Tensor
 
+from inventory_lab._device import resolve_execution_device
 from inventory_lab.config.policy import LocalPythonPolicyConfig
 from inventory_lab.graph.types import CompiledGraph
 from inventory_lab.sim.rollout import Policy
@@ -32,7 +33,7 @@ class PolicyBuildContext:
     def __post_init__(self) -> None:
         if not self.scenario_digest:
             raise ValueError("scenario_digest must be non-empty")
-        object.__setattr__(self, "device", torch.device(self.device))
+        object.__setattr__(self, "device", resolve_execution_device(self.device))
         if self.graph.device != self.device:
             raise ValueError(
                 "policy graph must be on the selected device "
@@ -87,7 +88,7 @@ class ValidatedPolicy:
             raise TypeError("policy must be callable")
         if type(self.expected_num_actions) is not int or self.expected_num_actions < 0:
             raise ValueError("expected_num_actions must be a nonnegative integer")
-        object.__setattr__(self, "device", torch.device(self.device))
+        object.__setattr__(self, "device", resolve_execution_device(self.device))
 
     def __call__(self, state: SimState) -> Tensor:
         expected_shape = (

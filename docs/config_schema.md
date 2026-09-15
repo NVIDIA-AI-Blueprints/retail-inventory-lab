@@ -114,13 +114,29 @@ from 5 to 11; it is a modeling and storage consequence, not a performance
 claim. TS1 remains authored as `[1, 95]`.
 
 Fixed actual-lead-time models may leave `clamp_max` null. In that case pipeline
-depth is the larger of the effective lower clamp and the configured projection
-of the maximum resolved mean. Fixed lead times are projected and clipped to
-that derived support.
+depth is the larger of the effective lower clamp and the maximum projected
+float32 mean over actual graph edges, after applying per-edge overrides.
+Superseded defaults and known lane groups unused by the graph do not enlarge
+support. Fixed lead times use that same float32 floor/round/ceil projection,
+then clip to support; round uses ties to even. An authored mean of `1.49999999`
+therefore becomes float32 `1.5` and yields delay and implicit depth 2.
+Defaults of 1,000 overridden to 1 on every edge produce depth 1, reducing both
+pipeline state and pipeline scratch storage by 1,000 times. Explicit
+`clamp_max` remains authoritative. These corrections can change implicit fixed
+state shapes, delays and resolved execution digests; digest algorithms,
+packaged stochastic scenarios and persisted artifacts are unchanged.
 
 ## Caller-owned models
 
 - `RuntimeConfig` owns device, global environment batch, and world size.
+  Authored `device="cuda"` intent is retained by the pure launcher resolver.
+  Execution setup binds it to the current CUDA ordinal (or the explicit ordinal
+  selected by a distributed launcher); `cuda:<ordinal>` remains authoritative.
+  Graphs, scenario components, environments and policies retain that concrete
+  device even if the global current device later changes. Preloaded components
+  must match the requested physical device; validation never transfers tensors
+  to hide a mismatch. Equivalent aliases on one physical device preserve seeded
+  results and execution digests within the existing fixed-topology contract.
 - `DynamicSSPolicyConfig`, `LocalPythonPolicyConfig`, `FreshMLPPolicyConfig`,
   and `SerializedMLPPolicyConfig` select policy construction without
   redefining simulator truth.
@@ -137,6 +153,15 @@ Evaluation metric selectors are unit explicit. `lost_sales_units` aggregates
 the physical quantity KPI `total_lost_units`; `lost_sales_cost` aggregates the
 currency-valued penalty KPI of the same name. There is no ambiguous selector
 that chooses between quantity and cost.
+
+Tail metric selectors `var_95` and `cvar_95` use the equally weighted
+`total_cost` distribution across episode records. VaR retains the nearest-rank
+95th percentile. CVaR averages exactly the upper 5% probability mass, including
+fractional weight at the boundary; it is not the mean of all costs at or above
+VaR. See the empirical tail-risk formula in [the mathematical appendix](math_appendix.md).
+Historical `cvar_95` results may change under the corrected weighting; existing
+saved artifacts remain untouched. Ordinary configured summary quantiles retain
+their existing interpolation convention.
 
 Optional saved trajectories use schema version 2. The `actions` tensor is the
 pre-feasibility request over eligible edge/SKU action identities with shape
@@ -167,6 +192,14 @@ requires a positive `time_scale_steps`; only the observation time feature uses
 that scale, so it is independent of the runtime evaluation horizon. Action
 decoding rejects non-finite raw neural outputs on device before applying its
 configured non-negativity transform, scale, and optional integer projection.
+The action scale must remain finite and strictly positive in float32; the
+configuration retains its authored precision. Decoded quantities must also be
+finite after transformation, scaling, and rounding, since finite raw outputs
+and a representable scale can still overflow when multiplied. Invalid decoded
+quantities raise before any CPU environment state, time, or KPI mutation.
+CUDA checks use device-local asynchronous assertions: failure surfaces at a
+subsequent synchronization and the failed CUDA context is not recoverable.
+Valid decoding arithmetic is unchanged; quantities are not silently saturated.
 
 ### Trusted local Python policies
 
@@ -266,6 +299,73 @@ observation and action model dumps, actor and graph construction contracts, and
 the learned observation-transform state. Schema version 3 and observation
 contracts that export an episode length are rejected rather than migrated.
 
+### MLP evaluation provenance
+
+Standalone MLP evaluation, including the post-training evaluation caller, saves
+exactly these fields under `manifest.extra.policy_evaluation` on rank zero:
+
+```json
+{
+  "schema_version": 1,
+  "policy_family": "torchrl_native_mlp",
+  "bundle_schema_version": 4,
+  "bundle_digest_algorithm": "sha256",
+  "bundle_digest_schema_version": 1,
+  "bundle_digest": "<64 lowercase hexadecimal characters>",
+  "stochastic": true,
+  "base_seed": 42,
+  "rank_seed_stride": 10000
+}
+```
+
+`stochastic` records the actual evaluation argument. Stochastic actions retain
+`torch.manual_seed(base_seed + rank * SEED_STRIDE)` after actor construction;
+deterministic evaluation records the integer seed inputs without using them.
+JSON preserves the exact integer base seed, including values above `2**53`.
+Neither exploration mode nor seed inputs enter the bundle content digest.
+This metadata does not change source/resolved scenario digests, schema-4 policy
+bundles, Monte Carlo randomness version 4, or existing manifest loading. Old
+artifacts lack this information and are not rewritten.
+
+Digest schema 1 is owned by `examples/mlp/policy/bundle.py`. SHA-256 consumes
+ASCII `inventory-lab/mlp-bundle` followed by a NUL byte, the encoded integer `1`,
+and the encoded complete validated loaded bundle. Validation and hashing precede
+actor/rollout allocation; that same loaded mapping goes to policy construction.
+Files are not reread to compute identity, and raw `torch.save` bytes and paths
+are excluded. Every accepted bundle field participates, including weights,
+model/observation/action configurations, normalization and clip state, feature
+layout and graph metadata.
+
+The recursive byte encoding is defined as follows:
+
+- Every value is framed as one ASCII type-tag byte, unsigned eight-byte
+  big-endian payload byte length, then the payload.
+- Scalar tags are `n` (null), `b` (Boolean), `i` (integer), `f` (float), and
+  `s` (string). Payloads are Python canonical JSON scalar spellings from
+  `json.dumps(value, ensure_ascii=False, allow_nan=False, separators=(",", ":"))`,
+  encoded as UTF-8. Integers remain integers; `1`, `1.0`, `true` and `"1"`
+  are distinct. Nonfinite JSON scalars are rejected.
+- A mapping uses tag `m`. Its payload concatenates each encoded scalar key
+  followed by its encoded value, sorting entries lexicographically by the
+  complete encoded key bytes (therefore including the key type and length).
+  Container keys are rejected. Mapping insertion order is irrelevant.
+- Lists and tuples share tag `q`; the payload concatenates encoded elements
+  in sequence order. Empty containers have zero-length payloads.
+- A tensor uses tag `t`. Its payload concatenates the encoded dtype string
+  (canonical PyTorch name with `torch.` removed), encoded shape as a `q`
+  sequence of integer dimensions, and a raw-byte frame with tag `r`.
+  Raw storage is detached, conjugate/negative view bits resolved, contiguous
+  CPU C-order little-endian bytes, flattened before reinterpretation as uint8.
+  Scalar shapes are empty sequences; empty tensors have empty raw bytes.
+  Shape and dtype remain part of identity, while device, strides, storage
+  offsets, gradient state and clone identity do not. Sparse, quantized and meta
+  tensors are unsupported; big-endian tensor hosts are rejected explicitly.
+
+Unsupported value types are rejected before persistence; no `repr`, pickle,
+object address, or serialization-container identity is used. The encoding is
+content identity, not a promise of replay across execution topologies, devices,
+runtime versions or arbitrary policy RNG configurations.
+
 ## Validation rules
 
 All schemas forbid extra fields and validate before simulation allocation.
@@ -289,6 +389,25 @@ integral floats), strings, negative values, duplicates, and values at or above
 `2**63` fail `EvaluationProtocol` validation before rollout tensor
 construction.
 
+## TorchRL episode randomness
+
+TorchRL environments apply their constructor seed on the first reset.
+Ordinary `reset()` calls and Collector episode boundaries reset physical and
+KPI state while continuing the simulator generator from its current position.
+An explicit `set_seed(seed)` or reset TensorDict containing `"seed"` restarts
+the stream; later ordinary resets do not reapply that seed. A TensorDict seed
+uses its first scalar value for the shared batched generator, as before.
+Wrapping an existing vector environment without a seed preserves its current
+stream. `set_seed(None)` also preserves that stream and cancels any unapplied
+constructor seed.
+
+Fresh runs with the same seed, actions, batch/rank topology, device and pinned
+runtime reproduce the complete multi-episode sequence. This corrects the former
+replay of the first episode's demand on every TorchRL reset and intentionally
+changes subsequent training trajectories. It does not guarantee replay across
+devices, batch sizes, ranks, runtime versions or arbitrary policy RNG setups.
+The Monte Carlo version-4 named-stream contract below is separate and unchanged.
+
 ## Evaluation randomness and batching
 
 Randomness contract version 4 has scope `fixed_execution_topology`. Each rank
@@ -297,6 +416,16 @@ local episodes into consecutive groups bounded by `local_num_envs`. Monte Carlo
 calls `run_rollout()` with allocated `num_envs`, active `num_episodes`, and group
 size all equal, so a non-divisible final group is allocated at its smaller
 active size.
+
+Flat evaluation records preserve `episode_id`, `seed`, `master_seed`, and
+`rollout_seed` as Python integers, stored as signed int64 columns in
+`episodes.parquet`. Metric columns remain floating point. Manifest JSON retains
+integer protocol seeds and base seeds; readers must preserve integer precision
+rather than cast identifiers through floating point. This corrects the previous
+loss of adjacent seed identities above `2**53`, through the existing supported
+signed-int64 seed range. Historical artifacts are not rewritten; rounded seed
+values cannot be recovered from their floating-point records alone. The
+randomness contract version and trajectory schema version are unchanged.
 
 Each group retains the ordered explicit episode seeds as immutable identities.
 Its 63-bit seed is derived by SHA-256 over UTF-8 compact canonical JSON with
@@ -334,3 +463,50 @@ replay scope.
 Version 0.2.0 deliberately rejects the removed top-level experiment shape.
 Consumers must select a scenario and pass the relevant caller-owned models
 directly; backward compatibility is not provided.
+
+### Optional trajectory selection and bounded recording
+
+The Python rollout and both evaluation entry points accept keyword-only
+`trajectory_fields: tuple[str, ...] | None = None` and
+`trajectory_chunk_size: int | None = None`. These are runtime API options, not
+scenario configuration or CLI flags. Options require `store_trajectories=True`.
+Selections must be nonempty tuples of unique names from the nine-field table
+above; output follows that table's logical order. Chunk lengths must be positive
+integers (Boolean values are rejected). None preserves the current defaults.
+
+Full selections, including explicit all-field selections, retain schema 2.
+Selective artifacts use schema 3 with `selected_fields` in canonical order and
+only selected `.pt` tensors and tensor descriptors. All groups must contain the
+same selection with consistent CPU float32 shapes. Validation precedes any
+persistence writes. Saving within the same second chooses an unused suffixed
+run directory (`timestamp_1`, etc.) so previous artifacts remain isolated.
+Distributed trajectory restrictions remain in force.
+
+Chunking bounds trajectory device storage and pinned staging; the complete
+returned CPU tensors still scale with horizon and episode count. It does not
+bound retained KPI results or the complete evaluation's host memory.
+
+## Assistant experiment metric definitions
+
+The assistant separately owns `experiments.metric_catalog.metrics` in its
+configuration. It is an ordered list of strict numeric definitions, with one
+priority-1 primary metric for nonempty catalogs. Omission uses the five
+Inventory Lab defaults; an explicit empty list stays empty. This catalog is
+independent of simulator KPI semantics and evaluation protocol metric selectors.
+See [Assistant configuration](assistant_configuration.md#experiment-metric-catalog)
+for the full fields, validation rules, defaults, and percentage-point units.
+
+### Running normalization statistics
+
+Observation and reward running normalization compute population variance from
+centered squared deviations around the count-weighted global batch mean, then
+merge batches with the cumulative Welford update. This corrects cancellation
+for large-offset inputs such as `[10000, 10001, 10002]`, whose variance is
+`2/3`. Unequal distributed batch sizes use actual sample counts; empty local
+batches contribute zero and globally empty updates preserve accumulated state.
+Means and variances remain float32 device tensors and counts remain float64.
+
+Newly computed statistics and resulting training values can change. Existing
+checkpoint keys, transform extra state and frozen policy reconstruction are
+unchanged: loaded historical statistics are retained as saved, without
+recomputation; later training updates merge new centered moments into them.

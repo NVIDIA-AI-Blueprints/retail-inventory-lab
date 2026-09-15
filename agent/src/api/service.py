@@ -15,6 +15,7 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
 from ..config import APIConfig
+from ..experiment_metrics import MetricDefinition
 from ..experiments.models import ExperimentActivity, ExperimentStatusDetail, ExperimentSummary
 from ..experiments.service import ExperimentService
 from ..utilities.eventbus import AssistantEvent, AssistantService, EventBus
@@ -114,6 +115,10 @@ class APIService(AssistantService):
         async def list_experiment_statuses() -> list[ExperimentStatusDetail]:
             return self._experiments.list_statuses()
 
+        @app.get("/api/experiment-metrics", response_model=list[MetricDefinition])
+        async def list_experiment_metrics() -> list[MetricDefinition]:
+            return self._experiments.list_metric_definitions()
+
         @app.get("/api/experiments", response_model=list[ExperimentSummary])
         async def list_experiments() -> list[ExperimentSummary]:
             return self._experiments.list_summaries()
@@ -149,6 +154,7 @@ class APIService(AssistantService):
 
         @app.get("/leaderboard", include_in_schema=False)
         @app.get("/lineage", include_in_schema=False)
+        @app.get("/metric-evolution", include_in_schema=False)
         @app.get("/cost-evolution", include_in_schema=False)
         async def dashboard_page() -> FileResponse:
             return FileResponse(_STATIC_DIR / "index.html")

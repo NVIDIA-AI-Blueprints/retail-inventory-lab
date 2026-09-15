@@ -53,21 +53,14 @@ pytestmark = pytest.mark.filterwarnings("ignore:transition\\.step\\(\\) called w
 # ---------------------------------------------------------------------------
 
 
-def _available_devices():
-    devices = ["cpu"]
-    if torch.cuda.is_available():
-        devices.append("cuda:0")
-    return devices
-
-
 # ---------------------------------------------------------------------------
 # Fixtures
 # ---------------------------------------------------------------------------
 
 
-@pytest.fixture(params=_available_devices(), scope="module")
-def graph(request):
-    return compile_graph(BASELINE_CSV_DIR, device=request.param)
+@pytest.fixture(scope="module")
+def graph(device):
+    return compile_graph(BASELINE_CSV_DIR, device=device)
 
 
 @pytest.fixture(scope="module")
@@ -396,9 +389,7 @@ class TestInventoryDeduction:
         sup_inv_after = st.inventory[:, supplier_idxs, :]
         torch.testing.assert_close(sup_inv_after, sup_inv_before)
 
-    def test_capacitated_supplier_ignores_on_hand_but_limits_outbound(
-        self, tmp_path: Path
-    ) -> None:
+    def test_capacitated_supplier_ignores_on_hand_but_limits_outbound(self, tmp_path: Path) -> None:
         """Configured production capacity, not sentinel on-hand, limits supply."""
         bundle = tmp_path / "scenario"
         shutil.copytree(
@@ -406,14 +397,10 @@ class TestInventoryDeduction:
             bundle,
         )
         (bundle / "supplier.yaml").write_text(
-            "mode: capacitated\n"
-            "infinite_stock: true\n"
-            "capacity_per_period: 150.0\n",
+            "mode: capacitated\ninfinite_stock: true\ncapacity_per_period: 150.0\n",
             encoding="utf-8",
         )
-        components = load_scenario_components(
-            ScenarioReference(path="scenario"), workspace_root=tmp_path
-        )
+        components = load_scenario_components(ScenarioReference(path="scenario"), workspace_root=tmp_path)
         graph = components.graph
         state = _fresh_state(graph, components.lead_time_module, B=2)
         supplier_idxs = torch.where(graph.supplier_mask)[0]
@@ -436,9 +423,7 @@ class TestInventoryDeduction:
         outbound = state.realized_shipments[:, supplier_edges, :].sum(dim=(1, 2))
         torch.testing.assert_close(outbound, torch.full_like(outbound, 150.0))
         torch.testing.assert_close(outbound[0], outbound[1])
-        torch.testing.assert_close(
-            state.inventory[:, supplier_idxs, :], supplier_inventory_before
-        )
+        torch.testing.assert_close(state.inventory[:, supplier_idxs, :], supplier_inventory_before)
 
 
 # ---------------------------------------------------------------------------
@@ -788,19 +773,18 @@ class TestRationing:
         st = _fresh_state(graph, lead_time_module, B=B, inventory_value=0.0)
         st.inventory[:, src_idx, 0] = 10.0
 
-        # Request 8 on E-3 and 8 on E-4 (total = 16 > 10).
+        # Request 8 on E-3 and 12 on E-4 (total = 20 > 10).
         a3 = _find_action_idx(graph, "E-3", sku_idx=0)
         a4 = _find_action_idx(graph, "E-4", sku_idx=0)
         actions = _zero_actions(B, graph)
         actions[:, a3] = 8.0
-        actions[:, a4] = 8.0
+        actions[:, a4] = 12.0
 
         step(st, actions, graph, zero_demand_sampler, lead_time_module, episode_length=100)
 
-        # Source inventory must not go below zero (guaranteed by rationing).
-        assert (st.inventory[:, src_idx, 0] >= -1e-5).all(), (
-            f"Source inventory went negative: {st.inventory[:, src_idx, 0]}"
-        )
+        torch.testing.assert_close(st.realized_shipments[:, e3_idx, 0], torch.full((B,), 4.0, device=_dev(graph)))
+        torch.testing.assert_close(st.realized_shipments[:, e4_idx, 0], torch.full((B,), 6.0, device=_dev(graph)))
+        torch.testing.assert_close(st.inventory[:, src_idx, 0], torch.zeros(B, device=_dev(graph)))
 
 
 # ---------------------------------------------------------------------------
@@ -965,7 +949,7 @@ class TestGPUTransition:
         )
         ds = DemandSampler(demand_cfg, graph, device=gpu_device)
         B = 4
-        st = SimState.zeros(B, graph, lt_mod.L_max, device=gpu_device)
+        st = _fresh_state(graph, lt_mod, B=B)
         st.inventory[:] = 100.0
 
         gen = torch.Generator(device=gpu_device)
@@ -988,39 +972,239 @@ class TestGPUTransition:
         assert str(reward.device).startswith("cuda")
 
     def test_cpu_gpu_parity(self, gpu_device):
-        """Same seed and actions produce numerically close results on CPU and GPU."""
-        B = 8
-
+        """Matched nonzero realizations obey independent transition/cost arithmetic."""
         results = {}
         for dev in ("cpu", gpu_device):
-            graph = compile_graph(BASELINE_CSV_DIR, device=dev)
-            with open(CONFIGS_DIR / "lead_times" / "fixed.yaml") as f:
-                lt_cfg = ActualLeadTimeConfig.model_validate(yaml.safe_load(f))
-            lt_mod = LeadTimeModule(lt_cfg, graph, device=dev)
-            demand_cfg = ActualDemandConfig.model_validate(
-                {
-                    "family": "normal",
-                    "nonnegative_projection": "clamp_zero",
-                    "integer_projection": "round",
-                    "target_nodes": {
-                        "retailer_0": {"mean": 0.1, "std": 0.0},
-                        "retailer_1": {"mean": 0.1, "std": 0.0},
-                    },
-                }
+            components = load_scenario_components("baseline", device=dev)
+            graph = components.graph
+            st = _fresh_state(graph, components.lead_time_module, B=2)
+            warehouse = graph.node_id_to_idx[3]
+            retailer = graph.node_id_to_idx[5]
+            edge = graph.edge_id_to_idx["E-5"]
+            st.inventory[:, warehouse, 0] = 20.0
+            st.inventory[:, retailer, 0] = 3.0
+            actions = _zero_actions(2, graph)
+            actions[:, _find_action_idx(graph, "E-5", 0)] = 8.0
+            demand = torch.zeros_like(st.demand)
+            demand[:, 1, 0] = 5.0
+            lead_times = torch.full((2, graph.num_edges, graph.num_skus), 2, dtype=torch.int64, device=dev)
+            reward = step(
+                st,
+                actions,
+                graph,
+                components.demand_sampler,
+                components.lead_time_module,
+                episode_length=20,
+                cost_module=components.cost_module,
+                demand_override=demand,
+                lead_time_override=lead_times,
             )
-            ds = DemandSampler(demand_cfg, graph, device=dev)
-            st = SimState.zeros(B, graph, lt_mod.L_max, device=dev)
-            st.inventory[:] = 50.0
+            expected_inventory = torch.zeros_like(st.inventory)
+            expected_inventory[:, warehouse, 0] = 12.0
+            expected_pipeline = torch.zeros_like(st.pipeline)
+            expected_pipeline[:, edge, 0, 1] = 8.0
+            expected_lost = torch.zeros_like(st.lost_sales)
+            expected_lost[:, 1, 0] = 2.0
+            torch.testing.assert_close(st.inventory, expected_inventory)
+            torch.testing.assert_close(st.pipeline, expected_pipeline)
+            torch.testing.assert_close(st.lost_sales, expected_lost)
+            torch.testing.assert_close(st.costs, torch.tensor([[6.0, 100.0, 80.0, 8.0, 8.0]], device=dev).expand(2, -1))
+            torch.testing.assert_close(reward, torch.full((2,), -202.0, device=dev))
+            results[dev] = [value.cpu() for value in (st.inventory, st.pipeline, st.lost_sales, st.costs, reward)]
+        for cpu, cuda in zip(results["cpu"], results[gpu_device], strict=True):
+            torch.testing.assert_close(cpu, cuda)
 
-            for _ in range(5):
-                step(
-                    st,
-                    torch.zeros(B, graph.num_actions, device=dev),
-                    graph,
-                    ds,
-                    lt_mod,
-                    episode_length=20,
-                )
-            results[dev] = st.inventory.cpu()
 
-        torch.testing.assert_close(results["cpu"], results[gpu_device], atol=1e-4, rtol=1e-5)
+@pytest.mark.gpu
+def test_cpu_gpu_repeated_transition_parity(gpu_device):
+    """Explicit matched demand, lead times and shipments agree across devices."""
+    B = 8
+
+    results = {}
+    for dev in ("cpu", gpu_device):
+        graph = compile_graph(BASELINE_CSV_DIR, device=dev)
+        with open(CONFIGS_DIR / "lead_times" / "fixed.yaml") as f:
+            lt_cfg = ActualLeadTimeConfig.model_validate(yaml.safe_load(f))
+        lt_mod = LeadTimeModule(lt_cfg, graph, device=dev)
+        demand_cfg = ActualDemandConfig.model_validate(
+            {
+                "family": "normal",
+                "nonnegative_projection": "clamp_zero",
+                "integer_projection": "round",
+                "target_nodes": {
+                    "retailer_0": {"mean": 0.1, "std": 0.0},
+                    "retailer_1": {"mean": 0.1, "std": 0.0},
+                },
+            }
+        )
+        ds = DemandSampler(demand_cfg, graph, device=dev)
+        st = _fresh_state(graph, lt_mod, B=B)
+        st.inventory[:] = 50.0
+
+        for _ in range(5):
+            step(
+                st,
+                torch.full((B, graph.num_actions), 2.0, device=dev),
+                graph,
+                ds,
+                lt_mod,
+                episode_length=20,
+                demand_override=torch.full((B, graph.retailer_indices.numel(), graph.num_skus), 3.0, device=dev),
+                lead_time_override=torch.ones(graph.num_edges, graph.num_skus, dtype=torch.long, device=dev),
+            )
+        results[dev] = {
+            name: getattr(st, name).cpu() for name in (
+                "inventory", "pipeline", "demand", "lost_sales", "realized_shipments",
+                "cumulative_inventory", "cumulative_on_hand_units",
+            )
+        }
+
+    for name in results["cpu"]:
+        torch.testing.assert_close(results["cpu"][name], results[gpu_device][name], atol=1e-4, rtol=1e-5)
+
+
+@pytest.mark.parametrize("supplier_value", [1e9, float("inf")])
+def test_on_hand_metric_excludes_supplier_stock(graph, lead_time_module, zero_demand_sampler, supplier_value):
+    state = _fresh_state(graph, lead_time_module, B=2)
+    state.inventory[:, graph.supplier_mask, :] = supplier_value
+    # Warehouse 0 SKU 0 and retailer 0 SKU 0 are independently countable.
+    state.inventory[:, graph.node_name_to_idx["warehouse_0"], 0] = 7.0
+    state.inventory[:, graph.node_name_to_idx["retailer_0"], 0] = 3.0
+    for _ in range(2):
+        step(state, _zero_actions(2, graph), graph, zero_demand_sampler,
+             lead_time_module, episode_length=2)
+    torch.testing.assert_close(state.cumulative_on_hand_units,
+                               torch.full((2,), 20.0, device=_dev(graph)))
+
+
+@pytest.mark.parametrize("depth", [1, 3, 8])
+@pytest.mark.parametrize("buffered", [False, True])
+@pytest.mark.parametrize("device", ["cpu", pytest.param("cuda:0", marks=pytest.mark.gpu)])
+def test_pipeline_reference_aliases_and_resets(depth, buffered, device, monkeypatch):
+    """Logical buckets survive arbitrary writes, dirty scratch, arrivals and resets."""
+    if device.startswith("cuda") and not torch.cuda.is_available():
+        pytest.skip("CUDA required")
+    from inventory_lab.config.policy import ObservationConstructionConfig
+    from inventory_lab.envs.observations import build_obs
+    from inventory_lab.sim.buffers import StepBuffers
+    from inventory_lab.sim.kpi import compute_episode_kpis
+    from inventory_lab.sim.policy_inputs import resolve_policy_inputs
+
+    components = load_scenario_components("baseline", device=device)
+    graph = components.graph
+    states = [SimState.zeros(2, graph, depth, device, components.initial_inventory_template) for _ in range(2)]
+    buffers = [StepBuffers.create(2, graph, depth, device) if buffered else None for _ in states]
+    retained = [state.pipeline for state in states]
+    views = [tensor[..., 0] for tensor in retained]
+    initial = torch.arange(retained[0].numel(), dtype=torch.float32).reshape(retained[0].shape).remainder(5)
+    for tensor in retained:
+        tensor.copy_(initial)
+    obs_config = ObservationConstructionConfig(time_scale_steps=4 * depth + 5)
+    generator = torch.Generator().manual_seed(197)
+
+    def reference(pipeline, shipments, bucket_idx, scratch):
+        # Independent shift/insert oracle: no scratch, scatter or production helper.
+        old = pipeline.clone()
+        for slot in range(depth):
+            shifted = old[..., slot + 1] if slot + 1 < depth else torch.zeros_like(shipments)
+            pipeline[..., slot] = shifted + torch.where(bucket_idx[..., 0] == slot, shipments, 0.0)
+
+    for period in range(4 * depth + 5):
+        if period in (depth + 1, 3 * depth + 2):
+            mask = torch.tensor([True, period == 3 * depth + 2], device=device)
+            for state, tensor in zip(states, retained, strict=True):
+                untouched = {key: value[1].clone() for key, value in vars(state).items()
+                             if isinstance(value, torch.Tensor) and value.ndim and value.shape[0] == 2}
+                state.reset(mask)
+                assert state.pipeline is tensor
+                if period == depth + 1:
+                    for key, expected in untouched.items():
+                        torch.testing.assert_close(getattr(state, key)[1], expected, rtol=0, atol=0)
+        if period == 2 * depth + 1:
+            for state in states:
+                state.reset_metrics()
+        if period % 3 == 0:
+            # A caller holding a view can schedule additional next-period arrivals.
+            for view in views:
+                view.add_(2.0)
+        actions = torch.randint(1, 35, (2, graph.num_actions), generator=generator).float().to(device)
+        demand = torch.randint(0, 12, states[0].demand.shape, generator=generator).float().to(device)
+        lead_times = torch.randint(1, depth + 1, (2, graph.num_edges, graph.num_skus), generator=generator).to(device)
+        # Cover maximum lead time and a shared fixed assignment as well as varying rows.
+        if period % 4 == 0:
+            lead_times.fill_(depth)
+        if period % 5 == 0:
+            lead_times = lead_times[0]
+        old_pipeline = states[0].pipeline.clone()
+        old_inventory = states[0].inventory.clone()
+        arrival = torch.zeros_like(old_inventory)
+        for edge, dst in enumerate(graph.edge_dst.cpu().tolist()):
+            arrival[:, dst, :] += old_pipeline[:, edge, :, 0]
+        outputs = []
+        observations = []
+        for index, state in enumerate(states):
+            resolve_policy_inputs(
+                state, graph, components.demand_sampler, components.lead_time_module, components.cost_module
+            )
+            if buffers[index] is not None:
+                buffers[index].new_pipeline.fill_(float("nan"))
+            with monkeypatch.context() as patcher:
+                if index:
+                    patcher.setattr(transition_module, "_advance_pipeline", reference)
+                outputs.append(step(state, actions, graph, components.demand_sampler, components.lead_time_module,
+                                    4 * depth + 5, components.cost_module, demand_override=demand,
+                                    lead_time_override=lead_times, buffers=buffers[index], compute_detailed_costs=True))
+            assert state.pipeline is retained[index]
+            observations.append(build_obs(state, graph, obs_config))
+        torch.testing.assert_close(states[0].inventory_after_arrivals, old_inventory + arrival)
+        torch.testing.assert_close(states[0].pipeline.sum((1, 2, 3)),
+                                   old_pipeline[..., 1:].sum((1, 2, 3)) + states[0].realized_shipments.sum((1, 2)))
+        for key, actual in vars(states[0]).items():
+            if isinstance(actual, torch.Tensor):
+                torch.testing.assert_close(actual, getattr(states[1], key), atol=1e-4, rtol=1e-5)
+        torch.testing.assert_close(outputs[0], outputs[1])
+        torch.testing.assert_close(observations[0], observations[1])
+        torch.testing.assert_close(compute_episode_kpis(states[0], graph), compute_episode_kpis(states[1], graph))
+        # Independently retained observations must not alias the mutable pipeline.
+        snapshot = observations[0].clone()
+        saved_pipeline = retained[0].clone()
+        retained[0].add_(1)
+        torch.testing.assert_close(observations[0], snapshot, rtol=0, atol=0)
+        retained[0].copy_(saved_pipeline)
+
+
+@pytest.mark.parametrize("mean,override,delay", [(1000.0, 1.0, 1), (1.49999999, None, 2)])
+@pytest.mark.parametrize("buffered", [False, True])
+def test_corrected_implicit_fixed_arrival_timing(graph, zero_demand_sampler, mean, override, delay, buffered):
+    from inventory_lab.sim.buffers import StepBuffers
+
+    config = ActualLeadTimeConfig.model_validate(dict(
+        mode="fixed", family="deterministic", bucket_semantics="discrete_arrival_buckets",
+        integer_projection="round",
+        edge_groups={name: {"mean": mean} for name in ("INBOUND", "DELIVERY", "TRANSFER")},
+        edge_overrides={} if override is None else {edge: {"mean": override} for edge in graph.edge_id_to_idx},
+    ))
+    module = LeadTimeModule(config, graph, _dev(graph))
+    assert module.L_max == delay
+    state = _fresh_state(graph, module, B=2)
+    edge = graph.edge_id_to_idx["E-3"]
+    source, destination = int(graph.edge_src[edge]), int(graph.edge_dst[edge])
+    state.inventory[:, source, 0] = 20.0
+    actions = _zero_actions(2, graph)
+    actions[:, _find_action_idx(graph, "E-3", 0)] = 8.0
+    buffers = StepBuffers.create(2, graph, module.L_max, _dev(graph)) if buffered else None
+    if buffers is not None:
+        buffers.new_pipeline.fill_(float("nan"))
+    retained = state.pipeline
+    for period in range(delay + 1):
+        step(state, actions if period == 0 else _zero_actions(2, graph), graph,
+             zero_demand_sampler, module, episode_length=delay + 1,
+             demand_override=torch.zeros_like(state.demand), buffers=buffers)
+        expected_pipeline = torch.zeros_like(state.pipeline)
+        if period < delay:
+            expected_pipeline[:, edge, 0, delay - period - 1] = 8.0
+        torch.testing.assert_close(state.pipeline, expected_pipeline)
+        assert state.pipeline is retained
+        assert (state.inventory[:, source, 0] == 12.0).all()
+        assert (state.inventory[:, destination, 0] == (8.0 if period == delay else 0.0)).all()
+        assert (state.inventory.sum((1, 2)) + state.pipeline.sum((1, 2, 3)) == 20.0).all()

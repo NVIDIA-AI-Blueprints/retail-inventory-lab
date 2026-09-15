@@ -5,6 +5,7 @@ from __future__ import annotations
 from pathlib import Path
 from typing import TYPE_CHECKING
 
+from inventory_lab._device import resolve_execution_device
 from inventory_lab.config.policy import ActionConfig, ObservationConstructionConfig
 from inventory_lab.config.runtime import (
     ResolvedRuntime,
@@ -42,16 +43,20 @@ def make_scenario_vec_env(
     resolved = resolved_runtime or resolve_launcher_runtime(runtime)
     if resolved.runtime != runtime:
         raise ValueError("resolved_runtime does not belong to runtime")
+    execution_device = resolve_execution_device(resolved.device)
     components = (
         scenario
         if isinstance(scenario, ScenarioComponents)
         else load_scenario_components(
             scenario,
-            device=resolved.device,
+            device=str(execution_device),
             workspace_root=workspace_root,
         )
     )
-    if str(components.device) != resolved.device:
+    if (
+        resolve_execution_device(components.device) != execution_device
+        or components.graph.device != execution_device
+    ):
         raise ValueError("preloaded scenario components device does not match resolved runtime device")
     return InventoryVecEnv(
         num_envs=resolved.local_num_envs,

@@ -48,13 +48,6 @@ L_MAX = 5
 # ---------------------------------------------------------------------------
 
 
-def _available_devices():
-    devices = ["cpu"]
-    if torch.cuda.is_available():
-        devices.append("cuda:0")
-    return devices
-
-
 def _dev(graph) -> torch.device:
     return graph.node_types.device
 
@@ -68,9 +61,9 @@ def _observation_config(**overrides: object) -> ObservationConstructionConfig:
 # ---------------------------------------------------------------------------
 
 
-@pytest.fixture(params=_available_devices(), ids=lambda d: d.replace(":", ""))
-def graph(request):
-    return compile_graph(BASELINE_CSV_DIR, device=request.param)
+@pytest.fixture()
+def graph(device):
+    return compile_graph(BASELINE_CSV_DIR, device=device)
 
 
 @pytest.fixture
@@ -151,21 +144,12 @@ class TestObsDim:
 # ---------------------------------------------------------------------------
 
 
-class TestObsShape:
-    """build_obs returns correct shape, dtype, device."""
-
-    def test_shape(self, state, graph, default_config):
-        obs = build_obs(state, graph, default_config)
-        expected_dim = compute_obs_dim(graph, default_config)
-        assert obs.shape == (B, expected_dim)
-
-    def test_dtype(self, state, graph, default_config):
-        obs = build_obs(state, graph, default_config)
-        assert obs.dtype == torch.float32
-
-    def test_device(self, state, graph, default_config):
-        obs = build_obs(state, graph, default_config)
-        assert obs.device == _dev(graph)
+def test_zero_observation_tensor_contract(state, graph, default_config):
+    obs = build_obs(state, graph, default_config)
+    assert obs.shape == (B, compute_obs_dim(graph, default_config))
+    assert obs.dtype == torch.float32
+    assert obs.device == _dev(graph)
+    assert (obs == 0.0).all()
 
 
 # ---------------------------------------------------------------------------
@@ -175,11 +159,6 @@ class TestObsShape:
 
 class TestFeatureContent:
     """Individual feature groups have correct values."""
-
-    def test_zero_state_gives_zero_obs(self, state, graph, default_config):
-        """Zero-initialised state produces all-zero observation."""
-        obs = build_obs(state, graph, default_config)
-        assert (obs == 0.0).all()
 
     def test_inventory_features(self, state, graph, default_config):
         """Inventory features reflect on-hand inventory."""
@@ -314,9 +293,9 @@ TS1_CSV_DIR = Path(__file__).resolve().parents[2] / "src" / "scenarios" / "ts1" 
 class TestActionIndicesTS1:
     """The flat action set contains exactly the eligible edge/SKU pairs."""
 
-    @pytest.fixture(params=_available_devices(), ids=lambda d: d.replace(":", ""))
-    def ts1_graph(self, request):
-        return compile_graph(TS1_CSV_DIR, device=request.param)
+    @pytest.fixture()
+    def ts1_graph(self, device):
+        return compile_graph(TS1_CSV_DIR, device=device)
 
     def test_F_equals_eligible_pair_count(self, ts1_graph):
         """|F| must equal the number of True slots in edge_sku_mask."""

@@ -12,7 +12,6 @@ import pytest
 from inventory_lab.config import ScenarioReference, load_scenario
 from inventory_lab_assistant.experiments import (
     Experiment,
-    ExperimentKPIs,
     ExperimentService,
     ExperimentStatus,
 )
@@ -80,8 +79,8 @@ def _train_spec(experiment_id: str, *, run_id: str = "r1") -> dict[str, object]:
     return value
 
 
-def _complete_kpis() -> ExperimentKPIs:
-    return ExperimentKPIs(
+def _complete_metrics() -> dict[str, float]:
+    return dict(
         mean_total_cost=100.0,
         mean_fill_rate_percentage=98.0,
         mean_service_level_percentage=97.0,
@@ -301,7 +300,7 @@ def test_success_requires_verified_claim_and_preserves_plan(tmp_path: Path) -> N
         experiment.id,
         status=ExperimentStatus.SUCCESS,
         report_markdown="# Report",
-        kpis=_complete_kpis(),
+        metrics=_complete_metrics(),
         claimed_run_id="r1",
     )
     assert finalized.status is ExperimentStatus.SUCCESS

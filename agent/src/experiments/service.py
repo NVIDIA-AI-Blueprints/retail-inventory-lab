@@ -13,13 +13,16 @@ from typing import TYPE_CHECKING, cast
 from uuid import uuid4
 
 import yaml
+from pydantic import TypeAdapter
 from yaml.constructor import ConstructorError
 from yaml.nodes import MappingNode
 
 from inventory_lab import __version__ as inventory_lab_version
 from inventory_lab.config import load_scenario
 
-from ..config import EXPERIMENT_STORE, EXPERIMENT_WORKSPACE_ROOT, REPO_ROOT, repository_state_root
+from .. import config as assistant_config
+from ..config import EXPERIMENT_STORE, EXPERIMENT_WORKSPACE_ROOT, REPO_ROOT, ExperimentConfig, repository_state_root
+from ..experiment_metrics import MetricCatalog, MetricDefinition
 from ..subagents.models import SubagentJob
 from ..utilities.eventbus import AssistantService, EventBus
 from ..utilities.registry import Registry
@@ -28,10 +31,10 @@ from .events import ExperimentCreated, ExperimentResultsChanged, ExperimentStatu
 from .models import (
     Experiment,
     ExperimentActivity,
-    ExperimentKPIs,
     ExperimentStatus,
     ExperimentStatusDetail,
     ExperimentSummary,
+    MetricValue,
 )
 from .run_claim import RunClaim
 from .run_receipt import ProducedArtifact, RunReceipt, canonical_run_receipt_bytes
@@ -120,12 +123,14 @@ class ExperimentService(AssistantService):
         self,
         *,
         registry: Registry[Experiment],
+        metric_catalog: MetricCatalog | None = None,
         repo_root: Path = REPO_ROOT,
         workspace_root: Path | None = None,
         subagents: SubagentService | None = None,
         event_bus: EventBus | None = None,
     ) -> None:
         super().__init__(event_bus=event_bus)
+        self._metric_catalog = (MetricCatalog() if metric_catalog is None else metric_catalog).model_copy(deep=True)
         self._registry = registry
         self._repo_root = repo_root.expanduser().resolve()
         configured_workspace_root = (
@@ -141,6 +146,7 @@ class ExperimentService(AssistantService):
     @classmethod
     def from_config(
         cls,
+        config: ExperimentConfig | None = None,
         *,
         registry_path: Path | str | None = None,
         repo_root: Path = REPO_ROOT,
@@ -148,13 +154,15 @@ class ExperimentService(AssistantService):
         subagents: SubagentService | None = None,
         event_bus: EventBus | None = None,
     ) -> ExperimentService:
-        """Build a service from default experiment configuration."""
+        """Build from explicit settings or the active configuration used by workers."""
+        settings = assistant_config.get_config().experiments if config is None else config
         return cls(
             registry=Registry(
                 EXPERIMENT_STORE if registry_path is None else registry_path,
                 record_type=Experiment,
                 key=lambda experiment: experiment.id,
             ),
+            metric_catalog=settings.metric_catalog,
             repo_root=repo_root,
             workspace_root=workspace_root,
             subagents=subagents,
@@ -450,6 +458,13 @@ class ExperimentService(AssistantService):
         """Return all experiments."""
         return self._registry.list_all()
 
+    def list_metric_definitions(self) -> list[MetricDefinition]:
+        """Return detached metric definitions in configured display order."""
+        return [
+            metric.model_copy(deep=True)
+            for metric in sorted(self._metric_catalog.metrics, key=lambda metric: metric.display_order)
+        ]
+
     def list_statuses(self) -> list[ExperimentStatusDetail]:
         """Return ordered lifecycle status metadata."""
         return [
@@ -526,10 +541,10 @@ class ExperimentService(AssistantService):
         *,
         status: ExperimentStatus,
         report_markdown: str,
-        kpis: ExperimentKPIs | None = None,
+        metrics: dict[str, float] | None = None,
         claimed_run_id: str | None = None,
     ) -> Experiment:
-        """Write the report, promote evaluation KPIs, and finish an experiment."""
+        """Write the report, promote configured metrics, and finish an experiment."""
         if status not in {ExperimentStatus.SUCCESS, ExperimentStatus.FAIL}:
             raise ValueError("Final experiment status must be SUCCESS or FAIL.")
         current = self.get(experiment_id)
@@ -549,11 +564,26 @@ class ExperimentService(AssistantService):
             _validate_safe_segment(claimed_run_id, field_name="claimed_run_id")
             self.load_run_spec(experiment_id, run_id=claimed_run_id)
 
-        kpis = kpis or ExperimentKPIs()
+        merged = dict(current.metrics)
+        if metrics is not None:
+            merged.update(TypeAdapter(dict[str, MetricValue]).validate_python(metrics))
+        validated_metrics = TypeAdapter(dict[str, MetricValue]).validate_python(merged)
+        definitions = {metric.key: metric for metric in self._metric_catalog.metrics}
+        for key, value in validated_metrics.items():
+            if key not in definitions:
+                raise ValueError(f"Unknown metric: {key}")
+            definition = definitions[key]
+            if definition.minimum is not None and value < definition.minimum:
+                raise ValueError(f"Metric {key} must be >= {definition.minimum}")
+            if definition.maximum is not None and value > definition.maximum:
+                raise ValueError(f"Metric {key} must be <= {definition.maximum}")
         if status is ExperimentStatus.SUCCESS:
-            missing_kpis = [name for name, value in kpis.model_dump().items() if value is None]
-            if missing_kpis:
-                raise ValueError(f"Successful experiments require all evaluation KPIs: {', '.join(missing_kpis)}")
+            missing = definitions.keys() - validated_metrics.keys()
+            if missing:
+                raise ValueError(f"Successful experiments require all configured metrics: {', '.join(sorted(missing))}")
+        replacement = current.model_dump()
+        replacement.update(metrics=validated_metrics, status=status, updated_at=utc_now())
+        validated = Experiment.model_validate(replacement)
         if current.report_md_path is None:
             raise ValueError("Experiment has no report path.")
 
@@ -566,17 +596,13 @@ class ExperimentService(AssistantService):
         report_payload = f"{report}\n".encode()
         _atomic_write(report_path, report_payload)
         try:
-            current.kpis = kpis
-            current.status = status
-            current.updated_at = utc_now()
-            self._registry.save(current)
+            self._registry.save(validated)
         except Exception:
             if previous_report is None:
                 report_path.unlink(missing_ok=True)
             else:
                 _atomic_write(report_path, previous_report)
             raise
-        validated = current
         self._publish(ExperimentResultsChanged(_experiment_payload(validated)))
         payload = _experiment_payload(validated)
         payload["previous_status"] = previous_status.value
