@@ -14,7 +14,7 @@ from pathlib import Path
 def test_package_resources_contain_only_selected_catalog_bundles() -> None:
     root = resources.files("inventory_lab").joinpath("scenarios")
     names = {entry.name for entry in root.iterdir() if entry.is_dir()}
-    assert names == {"baseline", "ts1"}
+    assert names == {"baseline", "ts1", "retail_18n_100sku_v1"}
     for scenario_id in names:
         bundle = root.joinpath(scenario_id)
         assert bundle.joinpath("scenario.yaml").is_file()
@@ -33,7 +33,8 @@ def test_fresh_process_loads_resources_without_repository_configs(tmp_path: Path
             "-c",
             "from inventory_lab.config import load_scenario_components; "
             "assert load_scenario_components('baseline').scenario.digest; "
-            "assert load_scenario_components('ts1').scenario.digest",
+            "assert load_scenario_components('ts1').scenario.digest; "
+            "assert load_scenario_components('retail_18n_100sku_v1').scenario.digest",
         ],
         cwd=tmp_path,
         env=environment,
@@ -44,7 +45,7 @@ def test_fresh_process_loads_resources_without_repository_configs(tmp_path: Path
     assert completed.returncode == 0, completed.stderr
 
 
-def test_built_wheel_installs_and_loads_both_scenarios(tmp_path: Path) -> None:
+def test_built_wheel_installs_and_loads_all_scenarios(tmp_path: Path) -> None:
     project_root = Path(__file__).resolve().parents[2]
     build_root = tmp_path / "project"
     shutil.copytree(project_root / "src", build_root / "src")
@@ -68,6 +69,8 @@ def test_built_wheel_installs_and_loads_both_scenarios(tmp_path: Path) -> None:
         names = set(archive.namelist())
     assert "inventory_lab/scenarios/baseline/scenario.yaml" in names
     assert "inventory_lab/scenarios/ts1/scenario.yaml" in names
+    assert "inventory_lab/scenarios/retail_18n_100sku_v1/scenario.yaml" in names
+    assert "inventory_lab/scenarios/retail_18n_100sku_v1/README.md" in names
     assert not any("ts2" in name for name in names)
 
     target = tmp_path / "installed"
@@ -97,7 +100,8 @@ def test_built_wheel_installs_and_loads_both_scenarios(tmp_path: Path) -> None:
             f"import sys; sys.path.insert(0, {str(target)!r}); "
             "from inventory_lab.config import load_scenario_components; "
             "assert load_scenario_components('baseline').scenario.digest; "
-            "assert load_scenario_components('ts1').scenario.digest",
+            "assert load_scenario_components('ts1').scenario.digest; "
+            "assert load_scenario_components('retail_18n_100sku_v1').scenario.digest",
         ],
         cwd=tmp_path,
         text=True,

@@ -25,7 +25,7 @@ supplier model. It contains no device, environment batch, horizon, seed,
 policy, training, evaluation, tracking, or artifact fields.
 
 Built-in IDs are safe slugs resolved through the versioned package catalog. The
-catalog contains exactly `baseline` and `ts1`; TS2 is not a packaged scenario.
+catalog contains `baseline`, `ts1`, and `retail_18n_100sku_v1`; TS2 is not a packaged scenario.
 Workspace scenarios use a relative bundle path and the same strict schema and
 digest rules.
 
@@ -580,3 +580,25 @@ Newly computed statistics and resulting training values can change. Existing
 checkpoint keys, transform extra state and frozen policy reconstruction are
 unchanged: loaded historical statistics are retained as saved, without
 recomputation; later training updates merge new centered moments into them.
+
+## Shared 18-node retail scenario
+
+`retail_18n_100sku_v1` packages 4 suppliers, 2 DCs, 4 warehouses and 8 stores,
+100 SKUs, 32 lanes and 2,800 eligible actions. All 14 replenishment locations
+have primary and alternate inbound sources for every SKU. Its 800 independent,
+stationary store/SKU negative binomial demand laws and categorical lane/day
+delays expose actual means and standard deviations as configured forecasts.
+No forecast file or provider is required.
+
+The [bundle README](../inventory-lab/src/scenarios/retail_18n_100sku_v1/README.md)
+documents exact regions, numeric IDs, class means, PMFs, initial inventory and
+synthetic cost assumptions. It ships in the wheel with the semantic inputs.
+This first version has no capacity pools, infinite supplier stock, and positive
+per-SKU ordering overheads. Alternate transport costs are higher. The existing
+dynamic `(s, S)` policy remains primary-only with its existing safety-stock
+approximation; the scenario makes no RL improvement claim.
+
+A separate [evaluation protocol](../inventory-lab/examples/configs/evaluation/retail_18n_100sku.yaml)
+suggests 60 warm-up days and 365 measurement days with explicit seeds. Pass
+`--horizon 425`; keep policy, runtime, seed provenance and output choices
+caller-owned. Repeat comparisons with the same batching and execution topology.

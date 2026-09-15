@@ -76,3 +76,31 @@ assistant treatment contract.
 Examples adapt observations, policies, training, and reporting. Simulator
 state, demand, lead time, transition order, feasibility, costs, rewards, and
 KPIs remain owned by Inventory Lab's simulator modules.
+
+## Shared retail network benchmark
+
+Use `--scenario retail_18n_100sku_v1` for 18 locations, 100 SKUs and
+primary/alternate sourcing across suppliers, DCs, warehouses and stores.
+Actual demand is negative binomial; actual lead time is categorical and shared
+by SKUs on each lane/day. Default forecasts equal their actual mean and standard
+deviation. The [packaged assumptions](../src/scenarios/retail_18n_100sku_v1/README.md) describe all parameters,
+initial inventory and per-SKU shipment cost semantics.
+
+Run from the repository root with the suggested year-long measurement protocol:
+
+```bash
+uv run --directory inventory-lab python examples/ss/evaluate.py \
+  --scenario retail_18n_100sku_v1 \
+  --policy-config examples/configs/policies/dynamic_ss_cpu_smoke.yaml \
+  --device cpu --num-envs 2 --world-size 1 --horizon 425 --base-seed 42 \
+  --evaluation-protocol examples/configs/evaluation/retail_18n_100sku.yaml \
+  --output-dir artifacts/retail_ss
+```
+
+The protocol uses fixed episode seeds, 60 warm-up days and 365 measured days.
+For a bounded smoke run use `--horizon 2` and the existing
+`examples/configs/evaluation/cpu_smoke.yaml`. Keep runtime and batching fixed
+across policy comparisons. The built-in dynamic `(s, S)` benchmark uses only
+primary routes and its existing safety-stock approximation; alternate routes
+require a policy that requests them. RL improvement is an experiment outcome,
+not a property guaranteed by this uncapacitated synthetic network.

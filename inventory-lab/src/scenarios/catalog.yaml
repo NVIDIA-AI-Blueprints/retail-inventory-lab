@@ -2,3 +2,4 @@ schema_version: 1
 scenarios:
   baseline: baseline
   ts1: ts1
+  retail_18n_100sku_v1: retail_18n_100sku_v1

@@ -3,7 +3,7 @@
 ## Execution State
 
 **Current Phase:** Phase 2 - Package the scenario and demonstrate evaluation
-**Status:** pending
+**Status:** complete
 **Next Phase:** none
 **Final Review:** pending
 **Approval Gate:** Explicit invocation of $implement-plan with this plan path
@@ -251,7 +251,7 @@ git diff --check
 
 **Goal:** Installed users can select and evaluate the complete shared scenario.
 
-**Status:** pending
+**Status:** complete
 
 **Depends on:** Phase 1 - Add the two processes and their moments
 
@@ -329,17 +329,17 @@ git diff --check
 
 **Acceptance checks:**
 
-- [ ] Installed users can load `retail_18n_100sku_v1` without generation or
+- [x] Installed users can load `retail_18n_100sku_v1` without generation or
   repository-relative data dependencies.
-- [ ] Graph counts are exactly 18 nodes, 32 lanes, 100 SKUs and 2,800 actions;
+- [x] Graph counts are exactly 18 nodes, 32 lanes, 100 SKUs and 2,800 actions;
   primary routes cover all 1,400 decision-node/SKU pairs.
-- [ ] Default forecasts equal the new actual distributions' moments to
+- [x] Default forecasts equal the new actual distributions' moments to
   float32 tolerance and remain constant through stationary rollouts.
-- [ ] CPU evaluation produces finite costs and valid inventory/KPIs and saves
+- [x] CPU evaluation produces finite costs and valid inventory/KPIs and saves
   scenario/execution identities; equal seeds and batching reproduce results.
-- [ ] Primary and alternate route tests pass; benchmark quality or optimality
+- [x] Primary and alternate route tests pass; benchmark quality or optimality
   is not an acceptance condition.
-- [ ] The diff contains only necessary library/configuration tests, packaged
+- [x] The diff contains only necessary library/configuration tests, packaged
   data, and documentation. No assistant or development-workspace changes.
 
 **Review focus:**

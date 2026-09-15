@@ -81,7 +81,7 @@ inventory_lab = "src"
 "inventory_lab.training" = "src/training"
 
 [tool.setuptools.package-data]
-inventory_lab = ["py.typed", "scenarios/**/*.yaml", "scenarios/**/*.csv"]
+inventory_lab = ["py.typed", "scenarios/**/*.yaml", "scenarios/**/*.csv", "scenarios/**/README.md"]
 
 [tool.mypy]
 python_version = "3.11"

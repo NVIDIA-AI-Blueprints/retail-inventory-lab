@@ -45,10 +45,15 @@ from complete packaged scenario bundles. Do not substitute one for the other.
 | TS1 graph with fixed or stochastic test lead times | 18 / 25 / 40 / 378 | 5 |
 | Packaged `baseline` scenario | 5 / 7 / 10 / 37 | 11 |
 | Packaged `ts1` scenario | 18 / 25 / 40 / 378 | 95 |
+| Packaged `retail_18n_100sku_v1` scenario | 18 / 32 / 100 / 2,800 | 14 |
 
 Explicit edge-day support and projection cases author other depths to verify
 configuration changes propagate. The obsolete composite simulator/training YAML
-fixtures are removed. Baseline and TS1 are the maintained packaged scenarios.
+fixtures are removed. Baseline, TS1 and retail v1 are maintained packaged scenarios.
+`regression/test_retail_network_scenario.py` independently checks retail v1
+routing, assortment, moments, initial-inventory and cost arithmetic, primary
+and alternate shipment flow, and reproducible public evaluation. Legacy
+`scenario_cases.py` golden facts remain specific to baseline and TS1.
 
 ## Commands and device selection
 

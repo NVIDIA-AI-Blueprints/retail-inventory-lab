@@ -14,18 +14,18 @@ from tests.scenario_cases import SCENARIO_CASES
 PACKAGE_ROOT = Path(__file__).resolve().parents[2] / "src" / "scenarios"
 
 
-def test_cutover_catalog_contains_exactly_baseline_and_ts1() -> None:
+def test_catalog_contains_selected_scenarios() -> None:
     raw = yaml.safe_load((PACKAGE_ROOT / "catalog.yaml").read_text())
     catalog = ScenarioCatalog.model_validate(raw)
     assert catalog.schema_version == 1
-    assert set(catalog.scenarios) == {"baseline", "ts1"}
+    assert set(catalog.scenarios) == {"baseline", "ts1", "retail_18n_100sku_v1"}
     assert load_scenario("baseline").digest == load_scenario("baseline").digest
     assert load_scenario("ts1").digest == load_scenario("ts1").digest
 
 
 @pytest.mark.parametrize(
     ("scenario_id", "compiled_graph_id"),
-    [(case[0], case[1]) for case in SCENARIO_CASES],
+    [(case[0], case[1]) for case in SCENARIO_CASES] + [("retail_18n_100sku_v1", "retail_18n_100sku_v1")],
 )
 def test_public_loader_compiles_packaged_graph_csvs(scenario_id: str, compiled_graph_id: str) -> None:
     loaded = load_scenario(scenario_id)

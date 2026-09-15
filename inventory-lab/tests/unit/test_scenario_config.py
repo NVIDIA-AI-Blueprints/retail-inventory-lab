@@ -405,7 +405,7 @@ def test_unsafe_builtin_ids_are_rejected_before_lookup(scenario_id: str) -> None
 def test_safe_future_id_parses_before_catalog_resolution() -> None:
     reference = ScenarioReference(id="future_network-2")
     assert reference.id == "future_network-2"
-    with pytest.raises(ValueError, match="Available IDs: baseline, ts1"):
+    with pytest.raises(ValueError, match="Available IDs: baseline, retail_18n_100sku_v1, ts1"):
         load_scenario(reference)
 
 
