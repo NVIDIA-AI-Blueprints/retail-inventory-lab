@@ -160,8 +160,19 @@ D_{n,k,t} = \max\!\bigl(0,\; \lfloor \tilde{D}_{n,k,t} \rceil\bigr) \tag{D}
 $$
 
 where $\lfloor \cdot \rceil$ denotes rounding to the nearest integer. For
-$n \notin \mathcal{N}^{\text{ret}}$, $D_{n,k,t} = 0$. The normal family is the initial
-default; the interface accepts any distribution $F^D_{n,k}$ with the same projection.
+$n \notin \mathcal{N}^{\text{ret}}$, $D_{n,k,t} = 0$. Normal demand retains
+this projection. The alternative `negative_binomial` family uses authored mean
+$\mu>0$ and variance $v=\sigma^2>\mu$:
+
+$$
+r=\frac{\mu^2}{v-\mu},\qquad \theta=\frac{v-\mu}{\mu},\qquad
+\Lambda\sim\operatorname{Gamma}(r,\text{scale}=\theta),\qquad
+D\mid\Lambda\sim\operatorname{Poisson}(\Lambda).
+$$
+
+Thus $E[D]=\mu$ and $\operatorname{Var}(D)=\mu+\mu^2/r=v$.
+The integer counts need no clipping or projection. Draws are independent
+across retailer/SKU pairs and periods; omitted pairs have zero demand.
 
 **Lead times.** For each edge $e$ and SKU $k \in \mathcal{A}_e$, when an order is placed in
 period $t$:
@@ -181,7 +192,22 @@ not a performance claim. The lead time is realized at order placement: once an
 order enters the pipeline, its arrival time is deterministic. Lead-time parameters resolve
 from lane-type defaults with optional per-edge overrides. Each edge's resolved moments are
 replicated across its eligible SKUs; SKU-specific lead-time overrides are unsupported. As
-with demand, the normal family is replaceable.
+with demand, a second actual-process family is available.
+
+For `categorical` edge-day lead times, author probabilities $p_{e,\ell}$ over
+positive integer days within support. A per-edge override replaces the complete
+lane-group probability mapping. At setup, normalize accepted sum error (absolute
+tolerance $10^{-6}$) and resolve float32 cumulative sampling thresholds. For
+the resulting probabilities $p_{e,\ell}$, expose
+
+$$
+E[L_e]=\sum_\ell \ell p_{e,\ell},\qquad
+\operatorname{Var}(L_e)=\sum_\ell (\ell-E[L_e])^2p_{e,\ell}.
+$$
+
+Each independent edge/day draw is shared across dispatched SKUs. The sampled
+day enters the existing arrival bucket directly; there is no rounding or
+clipping, and a one-day shipment arrives at Step 1 of the next transition.
 
 For fixed lead times without an explicit upper clamp, resolve defaults and
 overrides for actual edges, narrow means to float32, then define
@@ -304,7 +330,7 @@ An order placed at period $t$ with realized lead time $L_{e,k,t}$ enters bucket
 $L_{e,k,t}$. It shifts down by one each subsequent period and arrives (enters Step 1) at
 period $t + L_{e,k,t}$.
 
-**Step 7. Sample demand.** Draw $D_{n,k,t}$ per equation (D) for all
+**Step 7. Sample demand.** Draw $D_{n,k,t}$ from the selected family in A.4 for all
 $n \in \mathcal{N}^{\text{ret}},\; k \in \mathcal{K}$.
 
 **Step 8. Fulfillment and lost sales.** At each demand node, post-shipment inventory
@@ -547,8 +573,9 @@ per environment is $5 \times 10 + 7 \times 10 \times L_{\max}$ floats.
 The formulation is parameterized so that the following changes require only substituting the
 relevant module, not restructuring the state or transition:
 
-- **Demand distribution.** Replace $F^D_{n,k}$ in equation (D). The projection
-  $\max(0, \lfloor \cdot \rceil)$ applies regardless of family.
+- **Demand distribution.** Replace $F^D_{n,k}$ in A.4. Normal draws use the
+  projection $\max(0, \lfloor \cdot \rceil)$; negative-binomial counts are
+  already nonnegative integers.
 - **Lead-time distribution.** Replace $F^L_{e,k}$ in equation (L). The bucket-based pipeline
   representation in (T8) is invariant to the distribution family.
 - **Rationing rule.** Replace proportional scaling in (T6a) with priority-based sequential
@@ -587,8 +614,11 @@ every decision. An external provider crosses a separate trust boundary: its
 complete candidate is checked for type, shape, dtype, device, finiteness, sign,
 and the zero-demand rule before publication.
 
-These forecasts are pre-projection Normal moments. Demand moments are
-stationary per-period rates; lead-time demand uses them for every period spanned
+For Normal families these forecasts retain their pre-projection parameters.
+Negative-binomial demand and categorical lead times expose their actual
+mean and standard deviation to float32 precision, derived from the same
+parameters used for sampling. These are distribution moments, never future
+draws. Demand moments are stationary per-period rates; lead-time demand uses them for every period spanned
 by the current lead-time forecast. The resolver owns an internal
 configured-versus-external origin marker. The marker is not part of
 `PolicyInputs`, observations, serialization, or scientific metadata, and a

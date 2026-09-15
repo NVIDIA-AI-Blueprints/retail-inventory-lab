@@ -53,7 +53,10 @@ contiguous CPU C-order bytes. The ordered fields cover source scenario identity,
 compiled graph metadata and all runtime tensors, charged cost tensors, resolved
 demand and lead-time processes, and the float32 initial-inventory template.
 Device and Python object identity, policy, treatment, runtime, protocol,
-tracking, and output routing are excluded.
+tracking, and output routing are excluded. Negative-binomial demand additionally
+hashes its resolved Gamma shape and scale; categorical lead times hash their
+integer days, resolved probabilities, and cumulative sampling thresholds. These
+family-specific fields leave Normal/deterministic digest encoding unchanged.
 
 Successful evaluation hashes the resolved components immediately before the
 first rollout group and again after the final group. A mismatch fails the run
@@ -109,6 +112,23 @@ simulator's float32 execution dtype; the configured quantity limits total
 realized outbound production from each supplier in a period without
 introducing supplier stock depletion.
 
+### Actual demand families
+
+`family: normal` retains projected/clipped Normal demand and its existing
+pre-projection forecast parameters. `family: negative_binomial` uses the same
+scalar or per-SKU `mean`/`std` shape, with `std**2 > mean > 0`. It requires
+`nonnegative_projection: clamp_zero` and `integer_projection: round`; its
+samples are already nonnegative integers, so neither projection is applied.
+Omitted retailer/SKU pairs continue to have exactly zero demand and moments.
+
+For negative binomial demand, the simulator resolves Gamma shape
+`r = mean**2 / (std**2 - mean)` and scale `(std**2 - mean) / mean`, then samples
+a Gamma rate followed by a Poisson count using the explicit demand generator.
+Resolved shape, scale and variance must remain finite and positive in float32
+for active pairs; invalid combinations fail at construction. Policy-visible
+mean and standard deviation are the actual distribution moments, to float32
+precision. There is no separate forecast document.
+
 ### Actual lead-time support
 
 Stochastic actual-lead-time models must author a non-null `clamp_max`.
@@ -133,6 +153,43 @@ pipeline state and pipeline scratch storage by 1,000 times. Explicit
 `clamp_max` remains authoritative. These corrections can change implicit fixed
 state shapes, delays and resolved execution digests; digest algorithms,
 packaged stochastic scenarios and persisted artifacts are unchanged.
+
+### Categorical lead times
+
+`family: categorical` requires `mode: stochastic`, `sampling_scope: edge_day`,
+`integer_projection: round`, and explicit upper support. Each edge group
+supplies a `probabilities` mapping instead of `mean`/`std`, for example:
+
+```yaml
+family: categorical
+mode: stochastic
+bucket_semantics: discrete_arrival_buckets
+sampling_scope: edge_day
+integer_projection: round
+clamp_min: 1
+clamp_max: 14
+edge_groups:
+  INBOUND:
+    probabilities: {5: 0.10, 7: 0.60, 10: 0.25, 14: 0.05}
+  DELIVERY:
+    probabilities: {1: 0.85, 2: 0.12, 4: 0.03}
+edge_overrides:
+  E-2:
+    probabilities: {3: 0.20, 5: 0.65, 8: 0.15}
+```
+
+Group names must cover the graph's lane types. Overrides replace the complete
+mapping. Days are positive integers within declared bounds; probabilities
+must be finite, nonnegative, nonempty and sum to one within absolute tolerance
+`1e-6`. Accepted sum error is normalized at setup. Float32 cumulative
+thresholds determine the resolved sampling probabilities and their forecast
+mean and standard deviation. Zero-probability days never occur.
+
+The actual-lead-time generator samples once per edge/day, independently across
+lanes and days, and the result is shared across SKUs. Authored integer days are
+sampled directly, with all-false clipping flags; no projection is performed.
+Forecast means remain fractional when appropriate. Normal and deterministic
+families retain their existing mean/std fields, forecasts and random streams.
 
 ## Caller-owned models
 

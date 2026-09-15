@@ -48,7 +48,11 @@ def configured_policy_inputs(
     lead_time_module: LeadTimeModule,
     cost_module: CostModule,
 ) -> PolicyInputs:
-    """Build configured pre-projection Normal moments and shared costs."""
+    """Build configured moments and shared costs.
+
+    Normal families expose their pre-projection parameters for compatibility.
+    Negative-binomial demand and categorical lead times expose actual moments.
+    """
     batch_size = state.inventory.shape[0]
     demand_shape = (batch_size, *demand_sampler.mu.shape)
     lead_time_shape = (batch_size, lead_time_module.mu_e.shape[0])

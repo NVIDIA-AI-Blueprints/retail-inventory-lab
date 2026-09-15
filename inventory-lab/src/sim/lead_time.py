@@ -8,10 +8,13 @@ Implements equation (L) from docs/math_appendix.md A.4:
     L_{e,k,t} = clamp(project(Normal(mu, sigma)), clamp_min, clamp_max)
     L_{e,k,t} = clamp(project(mu), clamp_min, clamp_max)       [fixed]
 
+Categorical lead times directly sample configured integer days, shared by SKU.
+
 Resolution order for each edge e:
     1. Edge-group default, keyed by lane_type string from compiled_edges.csv.
     2. Edge-level override from edge_overrides (partial: only provided fields
-       override; the rest inherit from the group default).
+       override; the rest inherit from the group default). Categorical
+       overrides replace the complete probability mapping.
 
 An explicit ``clamp_max`` is the pipeline depth ``L_max``. Stochastic models
 must author that support. Fixed models may leave it null, in which case the
@@ -104,12 +107,24 @@ class LeadTimeModule:
 
         mu_list: list[float] = []
         sigma_list: list[float] = []
+        pmfs: list[dict[int, float]] = []
+        self._categorical_days: Tensor | None = None
+        self._categorical_probabilities: Tensor | None = None
+        self._categorical_cdf: Tensor | None = None
 
         for e_idx in range(E):
             lane_str = _lane_int_to_str[lane_types_list[e_idx]]
             group = config.edge_groups[lane_str]
 
+            if config.family == "categorical":
+                override = config.edge_overrides.get(_idx_to_edge_id[e_idx])
+                pmf = group.probabilities if override is None else override.probabilities
+                assert pmf is not None
+                pmfs.append({day: probability for day, probability in pmf.items() if probability > 0})
+                continue
+
             # Base values from group
+            assert group.mean is not None
             mu_e: float = group.mean
             sigma_e: float = group.std if group.std is not None else 0.0
 
@@ -127,6 +142,35 @@ class LeadTimeModule:
 
         self._mu_e = torch.tensor(mu_list, dtype=torch.float32, device=self._device)
         self._sigma_e = torch.tensor(sigma_list, dtype=torch.float32, device=self._device)
+
+        if config.family == "categorical":
+            width = max(len(pmf) for pmf in pmfs)
+            days = torch.ones((E, width), dtype=torch.int64, device=self._device)
+            probabilities = torch.zeros((E, width), dtype=torch.float32, device=self._device)
+            for index, pmf in enumerate(pmfs):
+                entries = sorted(pmf.items())
+                days[index, :len(entries)] = torch.tensor(
+                    [day for day, _ in entries], dtype=torch.int64, device=self._device,
+                )
+                probabilities[index, :len(entries)] = torch.tensor(
+                    [probability for _, probability in entries], dtype=torch.float32, device=self._device,
+                )
+            probabilities /= probabilities.sum(dim=1, keepdim=True)
+            cdf = probabilities.cumsum(dim=1).clamp(max=1.0)
+            for index, pmf in enumerate(pmfs):
+                cdf[index, len(pmf) - 1:] = 1.0
+            # Resolve the probabilities represented by the sampling thresholds;
+            # moments and execution identity describe these same float32 values.
+            probabilities = torch.diff(cdf, prepend=torch.zeros_like(cdf[:, :1]), dim=1)
+            self._categorical_days = days
+            self._categorical_probabilities = probabilities
+            self._categorical_cdf = cdf.contiguous()
+            days_float = days.float()
+            self._mu_e = (days_float * probabilities).sum(dim=1)
+            variance = ((days_float - self._mu_e.unsqueeze(1)).square() * probabilities).sum(dim=1)
+            self._sigma_e = variance.sqrt()
+            if not bool(torch.isfinite(self._mu_e).all() & torch.isfinite(variance).all()):
+                raise ValueError("categorical moments must be finite float32")
 
         self._mu_ek: Tensor = self._mu_e.unsqueeze(1).expand(E, K).clone()
         self._sigma_ek: Tensor = self._sigma_e.unsqueeze(1).expand(E, K).clone()
@@ -200,7 +244,8 @@ class LeadTimeModule:
 
         Projection precedes support enforcement. The Boolean result identifies
         projected values outside the configured inclusive support before they
-        are clipped.
+        are clipped. Categorical samples need no projection and return all-false
+        clipping flags.
         """
         if self._config.mode != "stochastic" or self._config.sampling_scope != "edge_day":
             raise ValueError("sample_edge_day requires stochastic edge_day sampling scope")
@@ -215,6 +260,15 @@ class LeadTimeModule:
             raw = out
         else:
             raw = torch.empty(expected_shape, dtype=torch.float32, device=self._device)
+
+        if self._config.family == "categorical":
+            assert self._categorical_days is not None and self._categorical_cdf is not None
+            raw.uniform_(generator=generator)
+            indices = torch.searchsorted(
+                self._categorical_cdf, raw.transpose(0, 1).contiguous(), right=True,
+            )
+            actual = self._categorical_days.gather(1, indices).transpose(0, 1)
+            return actual, torch.zeros_like(actual, dtype=torch.bool)
 
         raw.normal_(mean=0.0, std=1.0, generator=generator)
         raw.mul_(self._sigma_e.unsqueeze(0)).add_(self._mu_e.unsqueeze(0))
@@ -237,8 +291,8 @@ class LeadTimeModule:
             to (B, E, K) as needed.
 
         For stochastic mode:
-            Samples Normal(mu, sigma) for each environment independently,
-            clamps to {1, ..., L_max}, rounds to integer.
+            Samples the selected actual family per environment. Normal draws
+            are projected and clipped; categorical days are sampled directly.
             Returns shape (B, E, K) int64.
 
         Parameters

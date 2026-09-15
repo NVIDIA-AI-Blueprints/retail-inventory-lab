@@ -10,9 +10,10 @@ at simulation runtime; compiled graph CSVs do not carry lead times.
 
 from __future__ import annotations
 
+import math
 from typing import Literal
 
-from pydantic import BaseModel, ConfigDict, field_validator, model_validator
+from pydantic import BaseModel, ConfigDict, StrictInt, field_validator, model_validator
 
 from inventory_lab.config._numeric import validate_finite_float32
 
@@ -20,17 +21,21 @@ from inventory_lab.config._numeric import validate_finite_float32
 class EdgeGroupParams(BaseModel):
     """Lead-time parameters for a lane-type group of edges.
 
-    mean is required. std is required when mode=stochastic.
+    Normal/deterministic groups use mean (and stochastic Normal uses std).
+    Categorical groups supply a complete day-to-probability mapping instead.
     """
 
     model_config = ConfigDict(extra="forbid")
 
-    mean: float
+    mean: float | None = None
     std: float | None = None
+    probabilities: dict[StrictInt, float] | None = None
 
     @field_validator("mean")
     @classmethod
-    def mean_must_be_positive(cls, v: float) -> float:
+    def mean_must_be_positive(cls, v: float | None) -> float | None:
+        if v is None:
+            return v
         v = validate_finite_float32(v, "mean", must_remain_positive=True)
         if v <= 0:
             raise ValueError(f"mean must be positive, got {v}")
@@ -49,14 +54,15 @@ class EdgeGroupParams(BaseModel):
 class EdgeOverrideParams(BaseModel):
     """Per-edge lead-time override.
 
-    Both fields are optional — only the fields provided are overridden;
-    the rest inherit from the edge's group.
+    Normal/deterministic mean/std fields inherit individually from the group.
+    A categorical probabilities mapping replaces the complete group mapping.
     """
 
     model_config = ConfigDict(extra="forbid")
 
     mean: float | None = None
     std: float | None = None
+    probabilities: dict[StrictInt, float] | None = None
 
     @field_validator("mean")
     @classmethod
@@ -83,7 +89,7 @@ class ActualLeadTimeConfig(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     mode: Literal["fixed", "stochastic"]
-    family: Literal["deterministic", "normal"]
+    family: Literal["deterministic", "normal", "categorical"]
     bucket_semantics: Literal["discrete_arrival_buckets"]
     integer_projection: Literal["floor", "round", "ceil"]
     clamp_min: int | None = None
@@ -118,15 +124,44 @@ class ActualLeadTimeConfig(BaseModel):
         if self.mode == "fixed" and self.family != "deterministic":
             raise ValueError("mode='fixed' requires family='deterministic'")
         if self.mode == "stochastic":
-            if self.family != "normal":
-                raise ValueError("mode='stochastic' requires family='normal'")
+            if self.family not in ("normal", "categorical"):
+                raise ValueError("mode='stochastic' requires family='normal' or 'categorical'")
             if self.clamp_max is None:
                 raise ValueError("mode='stochastic' requires an explicit clamp_max")
             for group_name, group in self.edge_groups.items():
-                if group.std is None:
+                if self.family == "normal" and group.std is None:
                     raise ValueError(
                         f"Edge group '{group_name}': std is required when mode=stochastic"
                     )
+        all_params: list[EdgeGroupParams | EdgeOverrideParams] = [
+            *self.edge_groups.values(), *self.edge_overrides.values(),
+        ]
+        if self.family == "categorical":
+            if self.sampling_scope != "edge_day" or self.integer_projection != "round":
+                raise ValueError("categorical requires edge_day scope and round projection")
+            assert self.clamp_max is not None
+            for params in all_params:
+                if params.mean is not None or params.std is not None:
+                    raise ValueError("categorical supplies probabilities instead of mean/std")
+                probabilities = params.probabilities
+                if not probabilities:
+                    raise ValueError("categorical requires nonempty probabilities")
+                for day, probability in probabilities.items():
+                    if not effective_min <= day <= self.clamp_max or day >= 2**63:
+                        raise ValueError("categorical days must be positive int64 within declared bounds")
+                    if not math.isfinite(probability) or probability < 0:
+                        raise ValueError("probabilities must be finite and nonnegative")
+                    if probability > 1.0 + 1e-6:
+                        raise ValueError("probabilities must sum to one within 1e-6")
+                if not math.isclose(math.fsum(probabilities.values()), 1.0, rel_tol=0, abs_tol=1e-6):
+                    raise ValueError("probabilities must sum to one within 1e-6")
+        else:
+            for params in all_params:
+                if params.probabilities is not None:
+                    raise ValueError("probabilities require family='categorical'")
+            for group in self.edge_groups.values():
+                if group.mean is None:
+                    raise ValueError("mean is required for normal/deterministic groups")
         return self
 
 

@@ -2,17 +2,38 @@
 
 from __future__ import annotations
 
+import shutil
+from math import sqrt
+
+import pytest
 import torch
+import yaml
 
 from inventory_lab.config import EvaluationProtocol, RuntimeConfig, load_scenario_components
+from inventory_lab.config.scenario import ScenarioReference
 from inventory_lab.evaluation import run_scenario_evaluation
 from inventory_lab.policies import DynamicSSPolicy
 from inventory_lab.sim import ForecastMoments, PolicyInputs, SimState
 from inventory_lab.sim.policy_inputs import configured_policy_inputs
 
 
-def test_treatments_share_actual_random_streams_but_change_actions() -> None:
+@pytest.mark.parametrize("new_families", [False, True])
+def test_treatments_share_actual_random_streams_but_change_actions(tmp_path, new_families) -> None:
     components = load_scenario_components("baseline", device="cpu")
+    if new_families:
+        bundle = tmp_path / "scenario"
+        shutil.copytree(components.scenario.bundle_root, bundle)
+        demand = yaml.safe_load((bundle / "demand.yaml").read_text())
+        demand["family"] = "negative_binomial"
+        for node in demand["target_nodes"].values():
+            for params in node["per_sku"].values():
+                params["std"] = sqrt(params["mean"] + params["mean"] ** 2 / 4)
+        (bundle / "demand.yaml").write_text(yaml.safe_dump(demand))
+        lead = yaml.safe_load((bundle / "lead_time.yaml").read_text())
+        lead.update(family="categorical", sampling_scope="edge_day", edge_overrides={})
+        lead["edge_groups"] = {lane: {"probabilities": {1: 0.5, 3: 0.5}} for lane in lead["edge_groups"]}
+        (bundle / "lead_time.yaml").write_text(yaml.safe_dump(lead))
+        components = load_scenario_components(ScenarioReference(path="scenario"), workspace_root=tmp_path)
     policy = DynamicSSPolicy(components.graph)
     protocol = EvaluationProtocol(
         num_episodes=2,
@@ -57,9 +78,7 @@ def test_treatments_share_actual_random_streams_but_change_actions() -> None:
     for left, right in zip(short.rollout_results, long.rollout_results, strict=True):
         assert left.trajectories is not None and right.trajectories is not None
         torch.testing.assert_close(left.trajectories["demand"], right.trajectories["demand"])
-        torch.testing.assert_close(
-            left.trajectories["lead_times"], right.trajectories["lead_times"]
-        )
+        torch.testing.assert_close(left.trajectories["lead_times"], right.trajectories["lead_times"])
     assert any(
         not torch.equal(left.trajectories["actions"], right.trajectories["actions"])
         for left, right in zip(short.rollout_results, long.rollout_results, strict=True)

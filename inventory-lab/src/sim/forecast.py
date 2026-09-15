@@ -9,7 +9,7 @@ from torch import Tensor
 
 @dataclass(frozen=True)
 class ForecastMoments:
-    """Configured-scale Normal moments exposed to a policy."""
+    """Policy-visible moments: Normal parameters or actual new-family moments."""
 
     mu: Tensor
     sigma: Tensor

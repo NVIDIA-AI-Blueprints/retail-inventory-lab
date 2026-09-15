@@ -86,10 +86,23 @@ class ActualDemandConfig(BaseModel):
 
     model_config = ConfigDict(extra="forbid")
 
-    family: Literal["normal"]
+    family: Literal["normal", "negative_binomial"]
     nonnegative_projection: Literal["clamp_zero"]
     integer_projection: Literal["floor", "round", "ceil"]
     target_nodes: dict[str, TargetNodeDemandParams]
+
+    @model_validator(mode="after")
+    def validate_family(self) -> ActualDemandConfig:
+        if self.family == "negative_binomial":
+            if self.integer_projection != "round":
+                raise ValueError("negative_binomial requires integer_projection='round'")
+            for node in self.target_nodes.values():
+                parameters = node.per_sku.values() if node.per_sku is not None else [node]
+                for params in parameters:
+                    assert params.mean is not None and params.std is not None
+                    if params.std**2 <= params.mean:
+                        raise ValueError("negative_binomial requires std**2 > mean > 0")
+        return self
 
     @field_validator("target_nodes")
     @classmethod

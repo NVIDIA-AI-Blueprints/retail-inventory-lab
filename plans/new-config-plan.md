@@ -2,9 +2,9 @@
 
 ## Execution State
 
-**Current Phase:** Phase 1 - Add the two processes and their moments
+**Current Phase:** Phase 2 - Package the scenario and demonstrate evaluation
 **Status:** pending
-**Next Phase:** Phase 2 - Package the scenario and demonstrate evaluation
+**Next Phase:** none
 **Final Review:** pending
 **Approval Gate:** Explicit invocation of $implement-plan with this plan path
 **Integration Target:** min-sim-changes
@@ -145,7 +145,7 @@ faster, more expensive replenishment option.
 
 **Goal:** The existing simulator samples the new distributions and exposes their actual moments.
 
-**Status:** pending
+**Status:** complete
 
 **Depends on:** none
 
@@ -228,18 +228,18 @@ git diff --check
 
 **Acceptance checks:**
 
-- [ ] New-family validation rejects invalid moments, PMFs, support, and mixtures
+- [x] New-family validation rejects invalid moments, PMFs, support, and mixtures
   of family-specific fields; old configurations still load.
-- [ ] Seeded samples have the correct integer support, shapes, device, and
+- [x] Seeded samples have the correct integer support, shapes, device, and
   repeatability; independent statistical checks match means/variances with
   sampling-error-based tolerances, including slow demand and one-day delays.
-- [ ] Forecasts match analytic moments; changing a forecast provider does not
+- [x] Forecasts match analytic moments; changing a forecast provider does not
   change actual-process draws under the same execution topology.
-- [ ] Lead-time draws are shared across SKUs on a lane; deterministic PMF cases
+- [x] Lead-time draws are shared across SKUs on a lane; deterministic PMF cases
   arrive at the correct step through the real pipeline.
-- [ ] Execution identity detects changed new-family sampling parameters, even
+- [x] Execution identity detects changed new-family sampling parameters, even
   when two lead-time PMFs share their first two moments.
-- [ ] Existing Normal/deterministic sampling, forecasts, and baseline/TS1
+- [x] Existing Normal/deterministic sampling, forecasts, and baseline/TS1
   regression checks remain unchanged. No per-step host transfers are added.
 
 **Review focus:**

@@ -323,6 +323,11 @@ def scenario_components_digest(components: ScenarioComponents) -> str:
     scalar("demand.integer_projection", demand.integer_projection)
     tensor("demand.mu", components.demand_sampler.mu)
     tensor("demand.sigma", components.demand_sampler.sigma)
+    if demand.family == "negative_binomial":
+        sampler = components.demand_sampler
+        assert sampler._gamma_shape is not None and sampler._gamma_scale is not None
+        tensor("demand.gamma_shape", sampler._gamma_shape)
+        tensor("demand.gamma_scale", sampler._gamma_scale)
 
     scalar("lead_time.mode", lead_time.mode)
     scalar("lead_time.family", lead_time.family)
@@ -337,6 +342,13 @@ def scenario_components_digest(components: ScenarioComponents) -> str:
     tensor("lead_time.mu_ek", lead_time_module.mu_ek)
     tensor("lead_time.sigma_ek", lead_time_module.sigma_ek)
     tensor("lead_time.lead_times_ek", lead_time_module.lead_times_ek)
+    if lead_time.family == "categorical":
+        assert lead_time_module._categorical_days is not None
+        assert lead_time_module._categorical_probabilities is not None
+        assert lead_time_module._categorical_cdf is not None
+        tensor("lead_time.categorical_days", lead_time_module._categorical_days)
+        tensor("lead_time.categorical_probabilities", lead_time_module._categorical_probabilities)
+        tensor("lead_time.categorical_cdf", lead_time_module._categorical_cdf)
 
     tensor("initial_inventory_template", components.initial_inventory_template)
     return digest.hexdigest()

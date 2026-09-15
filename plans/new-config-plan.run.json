@@ -89,11 +89,88 @@
     {
       "checkpoint_commit": null,
       "heading": "Phase 1 - Add the two processes and their moments",
-      "implementation": null,
-      "phase_base": null,
-      "review_cycles": [],
-      "status": "pending",
-      "validation": [],
+      "implementation": {
+        "completion": "COMPLETE",
+        "report": "# Phase 1 implementation report\n\nStatus: COMPLETE\n\nAssigned worktree: `/tmp/retail-inventory-lab-new-config-20260915`\nPhase: `Phase 1 - Add the two processes and their moments`\nBase: `796a47f99b4c23f00b3e551b93eb17fa8b912c51`\n\n## Changes\n\n- `inventory-lab/src/config/demand.py`: add negative-binomial family with existing scalar/per-SKU mean/std fields, require overdispersion and the specified projection declarations.\n- `inventory-lab/src/config/lead_time.py`: add categorical family, strict integer support and PMF validation, full-map overrides and family-specific field rejection; preserve Normal/deterministic inputs.\n- `inventory-lab/src/sim/demand.py`: resolve finite positive float32 Gamma shape/scale for active slots; Gamma-Poisson sampling uses the caller generator and independent output storage. Unconfigured zero/zero slots remain exact zero demand.\n- `inventory-lab/src/sim/lead_time.py`: pre-resolve per-edge integer support, normalized float32 CDF/probabilities and actual moments; device-local inverse-CDF samples support both existing entry points and scratch shapes, with shared per-lane SKU delays and all-false clipping flags.\n- `inventory-lab/src/config/scenario.py`: hash every additional sampling tensor, adding fields only for new families so old digest encoding is unchanged.\n- `inventory-lab/src/sim/forecast.py` and `inventory-lab/src/sim/policy_inputs.py`: document actual new-family moments versus legacy pre-projection Normal parameters; no provider is needed.\n- `inventory-lab/tests/unit/test_new_distribution_families.py`: focused validation, independent moment/statistical oracles, replay/scratch/device/support checks, zero-demand slots, lane/SKU independence/sharing, deterministic real-pipeline arrivals, all new identity tensors/equal-moment PMFs, environment replay, multicycle rollouts, buffered parity, and actual CUDA profiler checks.\n- `inventory-lab/tests/regression/test_forecast_monte_carlo_pairing.py`: run paired forecast treatments for old and new families through public evaluation; actual draws stay equal while decisions change.\n- `docs/config_schema.md` and `docs/math_appendix.md`: document schemas, sampling/moments, float32 resolution, PMF override semantics and conditional identity fields.\n\nNo transition, buffer, rollout, environment or policy production edits were necessary: their existing edge-day dispatch handles the new families. No Phase 2 data, plan/ledger bookkeeping, Git-state mutations or launching-checkout edits were performed by this agent. Plan/ledger modifications visible in the worktree are coordinator-owned.\n\n## Acceptance evidence\n\n1. Invalid mean/variance, float32 derived shape/scale, PMF values, noninteger/bool/string/out-of-bound days, missing support, scope/projection combinations, and mixed family fields are rejected. Existing configuration tests pass.\n2. CPU and CUDA samples pass integer-support, dtype/device, seeded replay and scratch lifetime checks. Independent negative-binomial cumulant and categorical probability oracles verify empirical means/variances using six-standard-error tolerances, including mean 0.1 demand and predominantly one-day delays.\n3. Configured forecasts match analytic moments; public evaluation forecast treatments change actions without changing demand or actual lead-time draws.\n4. Lead times are shared across all SKUs per lane; deterministic PMFs at delays 1 and 3 arrive at the exact real-pipeline transition on both buffered and unbuffered CPU/CUDA paths.\n5. Each Gamma/CDF/support/probability tensor mutation changes resolved execution identity; distinct categorical distributions with exactly equal first two moments have different execution digests.\n6. Baseline and TS1 execution digest plus seeded actual demand and lead-time sample hashes match the coordinator's preimplementation capture exactly. Results are saved in `phase1-legacy-process-verified.json`. The existing golden digest, forecast, Normal/deterministic and transition tests pass. The CUDA profiler records linked kernels and rejects sync/D2H/dynamic nonzero in sampling.\n\n## Validation\n\nAll commands ran in the assigned worktree after sourcing runtime `env.sh` (private venv/imports, caches and no-sync settings). Final exact-command evidence: `phase1-agent-final2.json` and `phase1-agent-final2-{0..4}.log`. All five commands exited 0 on the same captured snapshot. GPU command ran outside sandbox under the specified UUID lock.\n\n```bash\nCUDA_VISIBLE_DEVICES=\"\" uv run --directory inventory-lab python -m pytest -p no:cacheprovider tests/unit/test_demand.py tests/unit/test_lead_time.py tests/unit/test_policy_inputs.py tests/unit/test_scenario_config.py tests/unit/test_rollout_randomness.py tests/unit/test_transition.py tests/unit/test_new_distribution_families.py tests/regression/test_forecast_monte_carlo_pairing.py -m \"not gpu\" -q\n```\n\nExit 0. 363 passed, 148 deselected; no skips.\n\n```bash\nflock /tmp/inventory-lab-gpu-GPU-ebb3bc08-a901-fe9e-affc-26f932657f5d.lock env CUDA_VISIBLE_DEVICES=GPU-ebb3bc08-a901-fe9e-affc-26f932657f5d uv run --directory inventory-lab python -m pytest -p no:cacheprovider tests/unit/test_new_distribution_families.py -m gpu -q\n```\n\nExit 0. 23 passed, 1 skipped, 53 deselected. The sole skip is the CPU parameter of the explicitly GPU-marked profiler test; actual CUDA profiler and all CUDA parameter tests executed.\n\n```bash\nuv run --directory inventory-lab python -m ruff check src tests examples scripts\n```\n\nExit 0. All checks passed!\n\n```bash\nuv run --directory inventory-lab python scripts/run_mypy.py\n```\n\nExit 0. Success: no issues found in 60 source files\nSuccess: no issues found in 1 source file\n\n```bash\ngit diff --check\n```\n\nExit 0. Passed with no output\n\nAdditional diagnostic: `CUDA_VISIBLE_DEVICES=\"\" uv run --directory inventory-lab python -m pytest -p no:cacheprovider tests/unit/test_new_distribution_families.py tests/unit/test_config.py tests/regression/test_forecast_monte_carlo_pairing.py -m 'not gpu' -q` passed 89 tests (23 deselected) before the final two test additions. This separately establishes `test_config.py` compatibility.\n\nLegacy verification used fresh CPU components per scenario, `sample(2)` once with generator seed 42 for demand and 43 for lead time, plus `scenario_components_digest`; SHA-256 of sample NumPy bytes matches all six preimplementation values.\n\n## Exceptions and risks\n\n- No owning-contract exceptions or unresolved blockers.\n- `torch._standard_gamma` is the unavoidable private generator-aware primitive, contained only in the demand module and exercised on the pinned CPU/CUDA runtime. Replay remains fixed-topology/runtime, as before.\n- Categorical probabilities/moments are resolved from float32 cumulative sampling thresholds; authored probabilities can differ by ordinary float32 rounding. No cross-device bitwise equality is claimed.\n- No RL improvement or scenario evaluation is claimed in Phase 1; Phase 2 remains coordinator work.\n\nProduct changes are frozen after this report; independent review/validation belongs to the coordinator.\n"
+      },
+      "phase_base": "796a47f99b4c23f00b3e551b93eb17fa8b912c51",
+      "review_cycles": [
+        {
+          "cycle_id": "phase1-review1",
+          "fingerprint": "93dee3bc6743c1dad8472128de40d795b1c587a9cf09c601ac7e3b6a552ef2de",
+          "report": "Review mode: phase\nRun / cycle: 555cefa45407411399302bed6cea7524 / phase1-review1\nWorktree / branch / base: /tmp/retail-inventory-lab-new-config-20260915 / codex/implement-new-config-20260915 / 796a47f99b4c23f00b3e551b93eb17fa8b912c51\nTarget / fingerprint: WORKTREE at starting and ending HEAD 796a47f99b4c23f00b3e551b93eb17fa8b912c51; starting and ending fingerprint 93dee3bc6743c1dad8472128de40d795b1c587a9cf09c601ac7e3b6a552ef2de\nPlan: plans/new-config-plan.md\nScope: Phase 1 - Add the two processes and their moments\nVerdict: CLEAR\n\nFindings:\n- None.\n\nAcceptance coverage:\n- New-family validation: PASS \u2014 Configuration and construction reject invalid authored or float32-resolved demand parameters, invalid PMFs/support, incompatible scope/projection settings, and mixed family parameters. Existing configuration coverage passes.\n- Sampling contracts: PASS \u2014 Independent statistical oracles cover negative-binomial mean/variance, including slow demand, and categorical mean/variance and probabilities. CPU/CUDA tests exercise integer support, shape, dtype, placement, replay, independence, and scratch reuse.\n- Actual forecast moments and stream isolation: PASS \u2014 Configured inputs expose new-family moments directly. The public evaluation regression independently changes forecast treatments while preserving actual demand and lead-time trajectories.\n- Shared lead times and pipeline timing: PASS \u2014 Both sampler entry points share each lane draw across SKUs. Deterministic categorical cases verify exact arrival steps for delays 1 and 3 through buffered and unbuffered transitions.\n- Execution identity: PASS \u2014 Conditional hashing covers Gamma shape/scale and categorical days/probabilities/CDF. Tests distinguish equal-moment PMFs and detect changes to every added sampling tensor.\n- Legacy compatibility and device residency: PASS \u2014 Normal/deterministic sampling paths retain their operations and generator schedules. Baseline/TS1 golden execution digests pass; coordinator before/after process captures compare identically. Actual CUDA profiling executes and checks sampling for synchronization and device-to-host transfers.\n- Scope: PASS \u2014 Product changes stay within declared configuration, simulator, tests, and documentation surfaces. Plan/ledger changes only record coordinator-owned in-progress state. No policy, assistant, or scenario-authoring changes appear.\n\nValidation assessment:\n- phase1-coordinator.json and phase1-coordinator-{0..4}.log: CURRENT \u2014 Inspected all five results; each records the assigned working directory and verified source fingerprint.\n- Exact Phase 1 CPU pytest command: CURRENT \u2014 Exit 0; 363 passed, 148 deselected, no skips.\n- Exact UUID-locked Phase 1 GPU pytest command: CURRENT \u2014 Exit 0; 23 passed, 1 skipped, 53 deselected. The skip is the CPU parameter of the GPU-only profiler case; CUDA cases executed.\n- `uv run --directory inventory-lab python -m ruff check src tests examples scripts`: CURRENT \u2014 Exit 0.\n- `uv run --directory inventory-lab python scripts/run_mypy.py`: CURRENT \u2014 Exit 0; both source selections pass.\n- `git diff --check`: CURRENT \u2014 Exit 0.\n- legacy-process-baseline.json versus phase1-legacy-process-verified.json: CURRENT \u2014 Files compare identically.\n- Final target verification: CURRENT \u2014 HEAD and fingerprint unchanged during review. Staged diff is empty; tracked changes and the untracked test file were inspected.\n\nPre-existing observations:\n- None requiring separate action.\n\nUnverified risks:\n- Generator-aware Gamma sampling uses private `torch._standard_gamma`; current CPU/CUDA evidence covers the pinned runtime, not future Torch versions.\n- Replay remains specific to execution topology/runtime; cross-device bitwise equality is not established or required.\n- Packaged scenario construction and final integrated evaluation remain Phase 2 work.\n",
+          "run_id": "555cefa45407411399302bed6cea7524",
+          "verdict": "CLEAR"
+        }
+      ],
+      "status": "complete",
+      "validation": [
+        {
+          "command": "CUDA_VISIBLE_DEVICES=\"\" uv run --directory inventory-lab python -m pytest -p no:cacheprovider tests/unit/test_demand.py tests/unit/test_lead_time.py tests/unit/test_policy_inputs.py tests/unit/test_scenario_config.py tests/unit/test_rollout_randomness.py tests/unit/test_transition.py tests/unit/test_new_distribution_families.py tests/regression/test_forecast_monte_carlo_pairing.py -m \"not gpu\" -q",
+          "exit_code": 0,
+          "log": "/tmp/implement-plan-555cefa45407411399302bed6cea7524-2wyxocn8/phase1-coordinator-0.log",
+          "result": "============================= test session starts ==============================\nplatform linux -- Python 3.12.3, pytest-9.0.3, pluggy-1.6.0\nrootdir: /tmp/retail-inventory-lab-new-config-20260915/inventory-lab\nconfigfile: pyproject.toml\nplugins: hypothesis-6.152.4, anyio-4.13.0, cov-7.1.0, xdist-3.8.0\ncollected 511 items / 148 deselected / 363 selected\n\ntests/unit/test_demand.py .....................................          [ 10%]\ntests/unit/test_lead_time.py ........................................... [ 22%]\n................                                                         [ 26%]\ntests/unit/test_policy_inputs.py .................                       [ 31%]\ntests/unit/test_scenario_config.py ..................................... [ 41%]\n........................................................................ [ 61%]\n...............................                                          [ 69%]\ntests/unit/test_rollout_randomness.py ..........                         [ 72%]\ntests/unit/test_transition.py .......................................... [ 84%]\n...                                                                      [ 84%]\ntests/unit/test_new_distribution_families.py ........................... [ 92%]\n..........................                                               [ 99%]\ntests/regression/test_forecast_monte_carlo_pairing.py ..                 [100%]\n\n===================== 363 passed, 148 deselected in 5.15s ======================",
+          "tested_snapshot": {
+            "branch": "codex/implement-new-config-20260915",
+            "fingerprint": "93dee3bc6743c1dad8472128de40d795b1c587a9cf09c601ac7e3b6a552ef2de",
+            "head": "796a47f99b4c23f00b3e551b93eb17fa8b912c51",
+            "worktree": "/tmp/retail-inventory-lab-new-config-20260915"
+          },
+          "working_directory": "/tmp/retail-inventory-lab-new-config-20260915"
+        },
+        {
+          "command": "flock /tmp/inventory-lab-gpu-GPU-ebb3bc08-a901-fe9e-affc-26f932657f5d.lock env CUDA_VISIBLE_DEVICES=GPU-ebb3bc08-a901-fe9e-affc-26f932657f5d uv run --directory inventory-lab python -m pytest -p no:cacheprovider tests/unit/test_new_distribution_families.py -m gpu -q",
+          "exit_code": 0,
+          "log": "/tmp/implement-plan-555cefa45407411399302bed6cea7524-2wyxocn8/phase1-coordinator-1.log",
+          "result": "============================= test session starts ==============================\nplatform linux -- Python 3.12.3, pytest-9.0.3, pluggy-1.6.0\nrootdir: /tmp/retail-inventory-lab-new-config-20260915/inventory-lab\nconfigfile: pyproject.toml\nplugins: hypothesis-6.152.4, anyio-4.13.0, cov-7.1.0, xdist-3.8.0\ncollected 77 items / 53 deselected / 24 selected\n\ntests/unit/test_new_distribution_families.py s.......................    [100%]\n\n================= 23 passed, 1 skipped, 53 deselected in 3.95s =================",
+          "tested_snapshot": {
+            "branch": "codex/implement-new-config-20260915",
+            "fingerprint": "93dee3bc6743c1dad8472128de40d795b1c587a9cf09c601ac7e3b6a552ef2de",
+            "head": "796a47f99b4c23f00b3e551b93eb17fa8b912c51",
+            "worktree": "/tmp/retail-inventory-lab-new-config-20260915"
+          },
+          "working_directory": "/tmp/retail-inventory-lab-new-config-20260915"
+        },
+        {
+          "command": "uv run --directory inventory-lab python -m ruff check src tests examples scripts",
+          "exit_code": 0,
+          "log": "/tmp/implement-plan-555cefa45407411399302bed6cea7524-2wyxocn8/phase1-coordinator-2.log",
+          "result": "All checks passed!",
+          "tested_snapshot": {
+            "branch": "codex/implement-new-config-20260915",
+            "fingerprint": "93dee3bc6743c1dad8472128de40d795b1c587a9cf09c601ac7e3b6a552ef2de",
+            "head": "796a47f99b4c23f00b3e551b93eb17fa8b912c51",
+            "worktree": "/tmp/retail-inventory-lab-new-config-20260915"
+          },
+          "working_directory": "/tmp/retail-inventory-lab-new-config-20260915"
+        },
+        {
+          "command": "uv run --directory inventory-lab python scripts/run_mypy.py",
+          "exit_code": 0,
+          "log": "/tmp/implement-plan-555cefa45407411399302bed6cea7524-2wyxocn8/phase1-coordinator-3.log",
+          "result": "Success: no issues found in 60 source files\nSuccess: no issues found in 1 source file",
+          "tested_snapshot": {
+            "branch": "codex/implement-new-config-20260915",
+            "fingerprint": "93dee3bc6743c1dad8472128de40d795b1c587a9cf09c601ac7e3b6a552ef2de",
+            "head": "796a47f99b4c23f00b3e551b93eb17fa8b912c51",
+            "worktree": "/tmp/retail-inventory-lab-new-config-20260915"
+          },
+          "working_directory": "/tmp/retail-inventory-lab-new-config-20260915"
+        },
+        {
+          "command": "git diff --check",
+          "exit_code": 0,
+          "log": "/tmp/implement-plan-555cefa45407411399302bed6cea7524-2wyxocn8/phase1-coordinator-4.log",
+          "result": "Passed with no output",
+          "tested_snapshot": {
+            "branch": "codex/implement-new-config-20260915",
+            "fingerprint": "93dee3bc6743c1dad8472128de40d795b1c587a9cf09c601ac7e3b6a552ef2de",
+            "head": "796a47f99b4c23f00b3e551b93eb17fa8b912c51",
+            "worktree": "/tmp/retail-inventory-lab-new-config-20260915"
+          },
+          "working_directory": "/tmp/retail-inventory-lab-new-config-20260915"
+        }
+      ],
       "write_surface_exceptions": []
     },
     {
