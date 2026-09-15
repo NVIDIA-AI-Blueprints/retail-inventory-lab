@@ -14,8 +14,25 @@ from langchain_core.language_models.fake_chat_models import FakeChatModel
 from inventory_lab_assistant.api import APIMiddleware
 from inventory_lab_assistant.assistant import agent
 from inventory_lab_assistant.assistant.middleware import DateTimeMiddleware, EmptyModelResponseRetryMiddleware
-from inventory_lab_assistant.config import CONFIG_FILE, APIConfig
+from inventory_lab_assistant.config import CONFIG_FILE, APIConfig, ModelConfig
 from inventory_lab_assistant.subagents import SubagentMiddleware
+
+
+def test_build_chat_model_does_not_override_temperature(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Model construction leaves sampling behavior to the configured provider."""
+    captured: dict[str, object] = {}
+    model = object()
+
+    def fake_chat_openai(**kwargs: object) -> object:
+        captured.update(kwargs)
+        return model
+
+    monkeypatch.setattr(agent, "ChatOpenAI", fake_chat_openai)
+
+    result = agent._build_chat_model(ModelConfig(url="https://example.test/v1", name="test-model"))
+
+    assert result is model
+    assert "temperature" not in captured
 
 
 def test_build_agent_graph_wires_deep_agent(monkeypatch: pytest.MonkeyPatch) -> None:

@@ -205,6 +205,15 @@ def run_monte_carlo_evaluation(
     demand_sampler = scenario_components.demand_sampler
     lead_time_module = scenario_components.lead_time_module
     initial_inventory_template = scenario_components.initial_inventory_template
+    retailer_node_indices = (
+        [int(index) for index in graph.retailer_indices.detach().cpu().tolist()]
+        if include_node_sku_records
+        else []
+    )
+    serviceable_sku_ids_by_node = {
+        node_idx: graph.serviceable_sku_ids(node_idx)
+        for node_idx in retailer_node_indices
+    }
     eval_cfg = evaluation_protocol
     episode_horizon = horizon
     global_num_envs = runtime.num_envs
@@ -334,9 +343,15 @@ def run_monte_carlo_evaluation(
         if retain_rollout_results:
             all_rollout_results.append(result)
 
-        # Extract per-episode flat records
-        for _i, kpis in enumerate(result.episode_kpis):
-            spec = specs[_i]
+        # Pack all report KPIs into one device-to-host transfer. Scalar records
+        # reuse the existing row helper; node/SKU values are converted as one
+        # batch to avoid per-record tensor scalar extraction.
+        materialized_kpis = _materialize_kpi_batch(
+            result.batched_kpis,
+            include_node_sku=include_node_sku_records,
+        )
+        for _i, spec in enumerate(specs):
+            kpis = _slice_kpis_batch_row(materialized_kpis, _i)
             rec = _kpi_dict_to_flat_record(
                 kpis,
                 episode_id=spec.episode_id,
@@ -360,13 +375,16 @@ def run_monte_carlo_evaluation(
             )
             all_episode_records.append(rec)
 
-            if include_node_sku_records:
-                node_sku_recs = _extract_node_sku_records(
-                    kpis,
-                    episode_id=spec.episode_id,
-                    graph=graph,
+        if include_node_sku_records:
+            all_node_sku_records.extend(
+                _node_sku_records_from_materialized_batch(
+                    materialized_kpis,
+                    specs,
+                    graph,
+                    retailer_node_indices=retailer_node_indices,
+                    serviceable_sku_ids_by_node=serviceable_sku_ids_by_node,
                 )
-                all_node_sku_records.extend(node_sku_recs)
+            )
 
     execution_digest_after = scenario_components_digest(scenario_components)
     identity_checks = [
@@ -689,6 +707,89 @@ _FLAT_RECORD_KPI_KEYS: tuple[str, ...] = (
     "total_accepted_quantity",
     "constraint_binding_frequency",
 )
+
+_NODE_SKU_RECORD_KPI_KEYS: tuple[str, ...] = (
+    "fill_rate_by_node_sku",
+    "stockout_rate_by_node_sku",
+    "cumulative_lost_sales_by_node_sku",
+    "cumulative_demand_by_node_sku",
+)
+
+
+def _materialize_kpi_batch(
+    kpis: dict[str, Tensor],
+    *,
+    include_node_sku: bool,
+) -> dict[str, Tensor]:
+    """Pack report KPIs and transfer the complete batch to CPU once."""
+    keys = [key for key in _FLAT_RECORD_KPI_KEYS if key in kpis]
+    if include_node_sku:
+        keys.extend(key for key in _NODE_SKU_RECORD_KPI_KEYS if key in kpis)
+    if not keys:
+        return {}
+
+    row_count = kpis[keys[0]].shape[0]
+    columns = [kpis[key].detach().reshape(row_count, -1).float() for key in keys]
+    widths = [column.shape[1] for column in columns]
+    packed = torch.cat(columns, dim=1).cpu()
+
+    unpacked: dict[str, Tensor] = {}
+    start = 0
+    for key, width in zip(keys, widths, strict=True):
+        shape = kpis[key].shape
+        unpacked[key] = packed[:, start : start + width].reshape(shape)
+        start += width
+    return unpacked
+
+
+def _node_sku_records_from_materialized_batch(
+    kpis: dict[str, Tensor],
+    specs: list[EpisodeSpec],
+    graph: CompiledGraph,
+    *,
+    retailer_node_indices: list[int],
+    serviceable_sku_ids_by_node: dict[int, set[int]],
+) -> list[dict[str, Any]]:
+    """Build node/SKU records after one batch-level tensor conversion."""
+    fill_rate = kpis.get("fill_rate_by_node_sku")
+    if fill_rate is None:
+        return []
+
+    values_by_key = {
+        key: value.tolist()
+        for key in _NODE_SKU_RECORD_KPI_KEYS
+        if (value := kpis.get(key)) is not None
+    }
+    sku_idx_to_id = {index: sku_id for sku_id, index in graph.sku_id_to_idx.items()}
+    records: list[dict[str, Any]] = []
+    for episode_row, spec in enumerate(specs):
+        for retailer_row, node_idx in enumerate(retailer_node_indices):
+            node_name = graph.node_idx_to_name.get(node_idx, f"node_{node_idx}")
+            serviceable = serviceable_sku_ids_by_node[node_idx]
+            for sku_idx in range(fill_rate.shape[-1]):
+                sku_id = sku_idx_to_id.get(sku_idx)
+                if sku_id is not None and sku_id not in serviceable:
+                    continue
+                record: dict[str, Any] = {
+                    "episode_id": spec.episode_id,
+                    "node": node_name,
+                    "node_idx": node_idx,
+                    "sku_idx": sku_idx,
+                    "sku_id": sku_id,
+                    "fill_rate": values_by_key["fill_rate_by_node_sku"][episode_row][
+                        retailer_row
+                    ][sku_idx],
+                }
+                for source_key, output_key in (
+                    ("stockout_rate_by_node_sku", "stockout_rate"),
+                    ("cumulative_lost_sales_by_node_sku", "cumulative_lost_sales"),
+                    ("cumulative_demand_by_node_sku", "cumulative_demand"),
+                ):
+                    values = values_by_key.get(source_key)
+                    if values is not None:
+                        record[output_key] = values[episode_row][retailer_row][sku_idx]
+                records.append(record)
+    return records
 
 
 def _kpi_dict_to_flat_record(

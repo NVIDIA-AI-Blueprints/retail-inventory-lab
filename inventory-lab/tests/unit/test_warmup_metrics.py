@@ -190,6 +190,70 @@ def test_warmup_lifecycle_resets_reused_env_slots_and_trajectories() -> None:
     torch.testing.assert_close(retailer_inventory[2], retailer_inventory[0])
 
 
+@pytest.mark.parametrize("num_envs", [2, 3])
+def test_rollout_retains_batched_kpis_and_ordered_episode_views(
+    num_envs: int,
+) -> None:
+    graph, demand_sampler, lead_time_module, cost_module = _deterministic_components()
+    initial_inventory_template = torch.zeros(graph.num_nodes, graph.num_skus)
+    initial_inventory_template[graph.retailer_mask] = 5.0
+
+    result = run_rollout(
+        num_envs=num_envs,
+        episode_horizon=5,
+        device="cpu",
+        graph=graph,
+        policy=lambda state: torch.zeros(state.inventory.shape[0], graph.num_actions),
+        cost_module=cost_module,
+        demand_sampler=demand_sampler,
+        lead_time_module=lead_time_module,
+        num_episodes=3,
+        seeds=[17, 18, 19],
+        initial_inventory_template=initial_inventory_template,
+        warmup_steps=2,
+        measurement_steps=3,
+    )
+
+    assert "var_95" not in result.batched_kpis
+    assert "cvar_95" not in result.batched_kpis
+    assert result.episode_seeds == [17, 18, 19]
+    assert len(result.episode_kpis) == result.num_episodes == 3
+    assert all(value.shape[0] == 3 for value in result.batched_kpis.values())
+    assert all(value.device == torch.device("cpu") for value in result.batched_kpis.values())
+    torch.testing.assert_close(
+        result.batched_kpis["total_cost"],
+        torch.full((3,), 60.0),
+    )
+    assert result.batched_kpis["cost_by_component"].shape == (3, 5)
+    for index, episode in enumerate(result.episode_kpis):
+        assert episode.keys() == result.batched_kpis.keys()
+        for key, batched_value in result.batched_kpis.items():
+            episode_value = episode[key]
+            assert episode_value.shape == (1, *batched_value.shape[1:])
+            assert (
+                episode_value.untyped_storage().data_ptr()
+                == batched_value.untyped_storage().data_ptr()
+            )
+            torch.testing.assert_close(episode_value, batched_value[index : index + 1])
+
+    result.episode_kpis[1]["total_cost"].add_(5.0)
+    torch.testing.assert_close(
+        result.batched_kpis["total_cost"],
+        torch.tensor([60.0, 65.0, 60.0]),
+    )
+    holding_cost = result.batched_kpis["holding_cost"].clone()
+    cost_by_component = result.batched_kpis["cost_by_component"].clone()
+    result.episode_kpis[1]["holding_cost"].add_(5.0)
+    torch.testing.assert_close(
+        result.batched_kpis["holding_cost"],
+        holding_cost + torch.tensor([0.0, 5.0, 0.0]),
+    )
+    torch.testing.assert_close(
+        result.batched_kpis["cost_by_component"],
+        cost_by_component,
+    )
+
+
 def test_zero_warmup_matches_omitted_legacy_full_horizon() -> None:
     omitted = _run_deterministic_window()
     explicit_zero = _run_deterministic_window(warmup_steps=0, measurement_steps=3)

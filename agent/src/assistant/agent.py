@@ -43,7 +43,6 @@ def _build_chat_model(model_config: ModelConfig) -> ChatOpenAI:
         model=model_config.name,
         api_key=model_config.api_key_never_null,
         base_url=model_config.url,
-        temperature=0,
         max_retries=model_config.max_retries,
         timeout=model_config.timeout,
     )

@@ -133,6 +133,45 @@ The assertion disposition map and release evidence live in
 
 ## GPU benchmark and bounded trajectory contracts
 
+### CPU/GPU acceleration benchmark
+
+The standalone benchmark compares the warm-cache, full public
+`run_scenario_evaluation` workflow on CPU and one CUDA device. Each timed sample
+loads the scenario, builds the dynamic `(s, S)` policy and public runtime and
+evaluation models, runs the evaluation, and materializes episode, node/SKU, and
+summary KPI records. CUDA is synchronized immediately before and after timing.
+
+Run the TS1 comparison from the repository root:
+
+```bash
+uv run --directory inventory-lab python scripts/benchmark_cpu_gpu.py \
+  --scenario ts1 --cuda-device cuda:0 \
+  --batch-sizes 1 8 32 128 512 \
+  --horizon 365 --cycles-per-sample 3 \
+  --warmups 2 --repeats 10 \
+  --cpu-threads 4 \
+  --output artifacts/benchmarks/ts1-cpu-gpu.json
+```
+
+For each batch size, the benchmark generates demand and stochastic lead times
+once on CPU, before warmup, and replays those exact values for every CPU and
+CUDA sample. Device staging, scenario loading, rollout, and public KPI
+materialization are timed; the shared one-time generation cost is reported
+separately. Samples are interleaved by repeat, alternating which device runs
+first to reduce ordering bias.
+
+The JSON contains raw timings, replay shapes and storage, the one-time CPU
+generation cost, median throughput, per-batch CPU-median divided by CUDA-median
+speedup, the exact repeat order, and basic scenario/runtime metadata. Increase
+`--cycles-per-sample` until both medians are at least 0.5 seconds; shorter
+comparisons are marked informational and are not headline eligible. The final
+qualified GPU-over-CPU result is also printed to stderr. Use `--cpu-only` for a
+local smoke run without CUDA.
+
+Do not substitute `MonteCarloResult.wall_clock_seconds` for the synchronized
+external measurement because it excludes setup. Do not assert a
+hardware-specific speedup in CI.
+
 The maintained GPU benchmark CLI and its measurement boundaries are documented
 in [GPU simulator performance](../../docs/gpu_simulator_performance.md).
 `test_gpu_benchmark_*` in `regression/test_gpu_improvement_contracts.py` protects fixed-work scaling,
