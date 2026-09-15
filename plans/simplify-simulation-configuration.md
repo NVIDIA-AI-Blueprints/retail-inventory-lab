@@ -3,7 +3,7 @@
 ## Execution State
 
 **Current Phase:** Phase 5 - Reduce mandatory dependency surface
-**Status:** pending
+**Status:** complete
 **Next Phase:** none
 **Final Review:** pending
 **Approval Gate:** Explicit invocation of $implement-plan with this plan path
@@ -800,7 +800,7 @@ git diff --check
 setuptools-scm and do not require MLflow, while assistant-managed and explicit
 MLflow workflows retain current support.
 
-**Status:** pending
+**Status:** complete
 
 **Depends on:** Phase 4 - Establish accelerator benchmark contracts
 

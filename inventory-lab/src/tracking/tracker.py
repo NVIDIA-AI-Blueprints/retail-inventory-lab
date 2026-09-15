@@ -210,7 +210,8 @@ def create_tracker(config: TrackingConfig | None = None) -> CompositeTracker:
             _log.warning(
                 "MLflow tracking is enabled in config but the 'mlflow' package "
                 "is not installed. Skipping MLflow backend. "
-                "Install with: uv sync"
+                "Install inventory-lab[mlflow] (package consumers), or run: "
+                "uv sync --directory inventory-lab --extra mlflow"
             )
 
     return CompositeTracker(backends)

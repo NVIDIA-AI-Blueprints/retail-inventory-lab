@@ -5,6 +5,20 @@ adapters, and Monte Carlo evaluation.
 
 See the repository-level `../README.md` for full documentation.
 
+## Optional MLflow tracking
+
+Base installations include TensorBoard and omit MLflow. For MLflow tracking,
+package consumers install the named extra:
+
+```bash
+python -m pip install "inventory-lab[mlflow] @ git+https://github.com/NVIDIA-AI-Blueprints/retail-inventory-lab.git#subdirectory=inventory-lab"
+```
+
+From the repository root, run `uv sync --directory inventory-lab --extra mlflow`;
+combine `--extra torchrl` or `--extra dev` as needed. The assistant explicitly
+selects `inventory-lab[mlflow]==0.2.0`. Enabling MLflow without installing its
+extra preserves the factory's warning and skipped backend behavior.
+
 ## Scenario topology
 
 Scenario bundles are the sole public simulator-configuration source. Each

@@ -152,6 +152,10 @@ packaged stochastic scenarios and persisted artifacts are unchanged.
   and metrics.
 - `TrainingProtocol` owns PPO optimization and update settings.
 - `TrackingProtocol` owns optional TensorBoard and MLflow destinations.
+  Standalone MLflow use requires `inventory-lab[mlflow]`; repository users run
+  `uv sync --directory inventory-lab --extra mlflow`. The assistant selects that
+  extra automatically. Tracking models and defaults are unchanged; the tracker
+  factory warns and skips MLflow if its package is absent.
 
 Standalone scripts accept these concerns as separate inputs. Assistant-managed
 runs compose the same public models inside an agent-owned schema-version-1

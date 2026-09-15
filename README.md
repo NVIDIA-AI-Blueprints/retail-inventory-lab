@@ -218,6 +218,16 @@ Install the TorchRL extra when using the TorchRL training examples:
 python -m pip install "inventory-lab[torchrl] @ git+https://github.com/NVIDIA-AI-Blueprints/retail-inventory-lab.git#subdirectory=inventory-lab"
 ```
 
+MLflow is optional for standalone Inventory Lab; select its extra when logging
+runs to MLflow (combine extras as `[torchrl,mlflow]` when needed):
+
+```bash
+python -m pip install "inventory-lab[mlflow] @ git+https://github.com/NVIDIA-AI-Blueprints/retail-inventory-lab.git#subdirectory=inventory-lab"
+```
+
+Repository users run `uv sync --directory inventory-lab --extra mlflow`.
+The assistant selects the MLflow extra automatically for managed workflows.
+
 Inventory Lab 0.2.0 ships immutable `baseline` and `ts1` scenario bundles;
 callers supply runtime, policy, protocol, tracking, and output inputs
 separately. The removed experiment-YAML APIs have no aliases, converter, or

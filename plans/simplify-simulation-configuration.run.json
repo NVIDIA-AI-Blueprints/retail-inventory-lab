@@ -550,11 +550,175 @@
     {
       "checkpoint_commit": null,
       "heading": "Phase 5 - Reduce mandatory dependency surface",
-      "implementation": null,
-      "phase_base": null,
-      "review_cycles": [],
-      "status": "pending",
-      "validation": [],
+      "implementation": {
+        "completion": "COMPLETE",
+        "files_changed": [
+          "inventory-lab/pyproject.toml",
+          "agent/pyproject.toml",
+          "uv.lock",
+          "inventory-lab/src/tracking/tracker.py",
+          "agent/tests/test_inventory_lab_dependency.py",
+          "README.md",
+          "inventory-lab/README.md",
+          "docs/config_schema.md",
+          "docs/agent_experiment_process.md"
+        ],
+        "report": "Removed unused OmegaConf/core and setuptools-scm/build requirements. Moved unchanged mlflow>=2.21 into named extra; assistant inventory-lab[mlflow]==0.2.0. Fresh base executes CPU step without MLflow/OmegaConf/setuptools-scm/assistant; extra+assistant run real local MLflow and reload logged metric. Metadata validates optional dependency and unchanged floor; missing package warning preserves skipped backend, names working extra install. uv generated lock, only removed package identities OmegaConf+antlr4, no version changes, existing CUDA markers normalized. All exact validation passed (wheel1/399 deselected,tracking47,Ruff both,mypy60+1 and53,diff,uv lock/check). No env refresh,KPI/benchmark edits,exceptions. Initial sandbox lock cache failure retried host; initial smoke test missing mandatory observation/action args corrected, failures retained in runtime logs."
+      },
+      "phase_base": "53d992816a8ac2da6affcb22815318c325a71fbc",
+      "review_cycles": [
+        {
+          "acceptance_coverage": [
+            "PASS: base wheel omits unconditional MLflow/OmegaConf and build setuptools-scm; fresh base asserts absent and executes CPU step.",
+            "PASS: unchanged mlflow>=2.21 named extra; real local metric run/readback in fresh extra env.",
+            "PASS: assistant wheel selects inventory-lab[mlflow]==0.2.0; fresh installed APIs and metric readback.",
+            "PASS: uv lock/check, only OmegaConf/antlr4 identities removed no added/version changes; markers normalized and greenlet wheels pruned.",
+            "PASS: lazy optional import and warning/skip retained with correct install commands.",
+            "PASS: tracking models/adapters/KPI/simulator/new-dependency contracts preserved; scoped docs and bookkeeping accurate."
+          ],
+          "base": "53d992816a8ac2da6affcb22815318c325a71fbc",
+          "cycle": "p5-review1",
+          "findings": [],
+          "head": "53d992816a8ac2da6affcb22815318c325a71fbc",
+          "limitations": [
+            "Fresh install tests cover Linux/Python host only, not every platform/release.",
+            "Existing MLflow floor retained in metadata; MLflow2.21 itself not separately installed."
+          ],
+          "run_id": "a9f7a73275fb491d909ea3c396bb4c9c",
+          "target_fingerprint": "37fbe611b948c796b7d944cdd1a23edf11e1b90775edcfb4d07bd2d035be4304",
+          "validation_assessment": "All nine exact commands CURRENT and exit0 at verified stable fingerprint: wheel1/399 deselected,tracking47 no skips,Ruff both,mypy60+1 and53,lock/check,diff. Base ancestry verified.",
+          "verdict": "CLEAR"
+        }
+      ],
+      "status": "complete",
+      "validation": [
+        {
+          "command": "uv lock",
+          "elapsed_seconds": 0.01,
+          "exit_code": 0,
+          "log": "/tmp/implement-plan-a9f7a73275fb491d909ea3c396bb4c9c-03hv1jbf/p5-validation-0.log",
+          "result": "Resolved 238 packages in 0.64ms",
+          "tested_snapshot": {
+            "branch": "codex/implement-simcfg-20260915",
+            "fingerprint": "37fbe611b948c796b7d944cdd1a23edf11e1b90775edcfb4d07bd2d035be4304",
+            "head": "53d992816a8ac2da6affcb22815318c325a71fbc",
+            "worktree": "/tmp/retail-inventory-lab-simcfg-20260915"
+          },
+          "working_directory": "/tmp/retail-inventory-lab-simcfg-20260915"
+        },
+        {
+          "command": "uv lock --check",
+          "elapsed_seconds": 0.01,
+          "exit_code": 0,
+          "log": "/tmp/implement-plan-a9f7a73275fb491d909ea3c396bb4c9c-03hv1jbf/p5-validation-1.log",
+          "result": "Resolved 238 packages in 0.56ms",
+          "tested_snapshot": {
+            "branch": "codex/implement-simcfg-20260915",
+            "fingerprint": "37fbe611b948c796b7d944cdd1a23edf11e1b90775edcfb4d07bd2d035be4304",
+            "head": "53d992816a8ac2da6affcb22815318c325a71fbc",
+            "worktree": "/tmp/retail-inventory-lab-simcfg-20260915"
+          },
+          "working_directory": "/tmp/retail-inventory-lab-simcfg-20260915"
+        },
+        {
+          "command": "uv run --package inventory-lab-assistant python -m pytest agent -q -k inventory_lab_dependency -p no:cacheprovider",
+          "elapsed_seconds": 34.3,
+          "exit_code": 0,
+          "log": "/tmp/implement-plan-a9f7a73275fb491d909ea3c396bb4c9c-03hv1jbf/p5-validation-2.log",
+          "result": ".                                                                        [100%]\n1 passed, 399 deselected in 31.78s",
+          "tested_snapshot": {
+            "branch": "codex/implement-simcfg-20260915",
+            "fingerprint": "37fbe611b948c796b7d944cdd1a23edf11e1b90775edcfb4d07bd2d035be4304",
+            "head": "53d992816a8ac2da6affcb22815318c325a71fbc",
+            "worktree": "/tmp/retail-inventory-lab-simcfg-20260915"
+          },
+          "working_directory": "/tmp/retail-inventory-lab-simcfg-20260915"
+        },
+        {
+          "command": "uv run --directory inventory-lab python -m pytest tests/regression/test_tracking.py -q -p no:cacheprovider",
+          "elapsed_seconds": 3.46,
+          "exit_code": 0,
+          "log": "/tmp/implement-plan-a9f7a73275fb491d909ea3c396bb4c9c-03hv1jbf/p5-validation-3.log",
+          "result": "platform linux -- Python 3.11.16, pytest-9.0.3, pluggy-1.6.0\nrootdir: /tmp/retail-inventory-lab-simcfg-20260915/inventory-lab\nconfigfile: pyproject.toml\nplugins: hypothesis-6.152.4, anyio-4.13.0, cov-7.1.0, langsmith-0.10.1, xdist-3.8.0\ncollected 47 items\n\ntests/regression/test_tracking.py ...................................... [ 80%]\n.........                                                                [100%]\n\n============================== 47 passed in 2.33s ==============================",
+          "tested_snapshot": {
+            "branch": "codex/implement-simcfg-20260915",
+            "fingerprint": "37fbe611b948c796b7d944cdd1a23edf11e1b90775edcfb4d07bd2d035be4304",
+            "head": "53d992816a8ac2da6affcb22815318c325a71fbc",
+            "worktree": "/tmp/retail-inventory-lab-simcfg-20260915"
+          },
+          "working_directory": "/tmp/retail-inventory-lab-simcfg-20260915"
+        },
+        {
+          "command": "uv run --directory inventory-lab python -m ruff check --no-cache src tests examples scripts",
+          "elapsed_seconds": 0.04,
+          "exit_code": 0,
+          "log": "/tmp/implement-plan-a9f7a73275fb491d909ea3c396bb4c9c-03hv1jbf/p5-validation-4.log",
+          "result": "All checks passed!",
+          "tested_snapshot": {
+            "branch": "codex/implement-simcfg-20260915",
+            "fingerprint": "37fbe611b948c796b7d944cdd1a23edf11e1b90775edcfb4d07bd2d035be4304",
+            "head": "53d992816a8ac2da6affcb22815318c325a71fbc",
+            "worktree": "/tmp/retail-inventory-lab-simcfg-20260915"
+          },
+          "working_directory": "/tmp/retail-inventory-lab-simcfg-20260915"
+        },
+        {
+          "command": "uv run --directory agent python -m ruff check --no-cache src tests",
+          "elapsed_seconds": 0.04,
+          "exit_code": 0,
+          "log": "/tmp/implement-plan-a9f7a73275fb491d909ea3c396bb4c9c-03hv1jbf/p5-validation-5.log",
+          "result": "All checks passed!",
+          "tested_snapshot": {
+            "branch": "codex/implement-simcfg-20260915",
+            "fingerprint": "37fbe611b948c796b7d944cdd1a23edf11e1b90775edcfb4d07bd2d035be4304",
+            "head": "53d992816a8ac2da6affcb22815318c325a71fbc",
+            "worktree": "/tmp/retail-inventory-lab-simcfg-20260915"
+          },
+          "working_directory": "/tmp/retail-inventory-lab-simcfg-20260915"
+        },
+        {
+          "command": "uv run --directory inventory-lab python scripts/run_mypy.py",
+          "elapsed_seconds": 1.42,
+          "exit_code": 0,
+          "log": "/tmp/implement-plan-a9f7a73275fb491d909ea3c396bb4c9c-03hv1jbf/p5-validation-6.log",
+          "result": "Success: no issues found in 60 source files\nSuccess: no issues found in 1 source file",
+          "tested_snapshot": {
+            "branch": "codex/implement-simcfg-20260915",
+            "fingerprint": "37fbe611b948c796b7d944cdd1a23edf11e1b90775edcfb4d07bd2d035be4304",
+            "head": "53d992816a8ac2da6affcb22815318c325a71fbc",
+            "worktree": "/tmp/retail-inventory-lab-simcfg-20260915"
+          },
+          "working_directory": "/tmp/retail-inventory-lab-simcfg-20260915"
+        },
+        {
+          "command": "uv run --directory agent python -m mypy --config-file pyproject.toml",
+          "elapsed_seconds": 0.5,
+          "exit_code": 0,
+          "log": "/tmp/implement-plan-a9f7a73275fb491d909ea3c396bb4c9c-03hv1jbf/p5-validation-7.log",
+          "result": "Success: no issues found in 53 source files",
+          "tested_snapshot": {
+            "branch": "codex/implement-simcfg-20260915",
+            "fingerprint": "37fbe611b948c796b7d944cdd1a23edf11e1b90775edcfb4d07bd2d035be4304",
+            "head": "53d992816a8ac2da6affcb22815318c325a71fbc",
+            "worktree": "/tmp/retail-inventory-lab-simcfg-20260915"
+          },
+          "working_directory": "/tmp/retail-inventory-lab-simcfg-20260915"
+        },
+        {
+          "command": "git diff --check",
+          "elapsed_seconds": 0.01,
+          "exit_code": 0,
+          "log": "/tmp/implement-plan-a9f7a73275fb491d909ea3c396bb4c9c-03hv1jbf/p5-validation-8.log",
+          "result": "Passed; no output.",
+          "tested_snapshot": {
+            "branch": "codex/implement-simcfg-20260915",
+            "fingerprint": "37fbe611b948c796b7d944cdd1a23edf11e1b90775edcfb4d07bd2d035be4304",
+            "head": "53d992816a8ac2da6affcb22815318c325a71fbc",
+            "worktree": "/tmp/retail-inventory-lab-simcfg-20260915"
+          },
+          "working_directory": "/tmp/retail-inventory-lab-simcfg-20260915"
+        }
+      ],
       "write_surface_exceptions": []
     }
   ],

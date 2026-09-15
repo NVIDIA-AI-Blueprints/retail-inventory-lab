@@ -9,10 +9,11 @@ when to continue, redirect, succeed, or fail.
 The experiment service enforces these transitions and persists lifecycle,
 lineage, and artifact paths.
 
-`inventory-lab-assistant` depends one way on `inventory-lab==0.2.0` (and
+`inventory-lab-assistant` depends one way on `inventory-lab[mlflow]==0.2.0` (and
 `inventory-lab[torchrl]==0.2.0` through its `torchrl` extra) so managed RunSpecs
-reuse Inventory Lab's public models. Inventory Lab never imports the assistant,
-and no legacy run-document converter or compatibility loader is provided.
+reuse Inventory Lab's public models and retain managed MLflow support. Inventory
+Lab never imports the assistant, and no legacy run-document converter or
+compatibility loader is provided.
 
 ```mermaid
 flowchart LR
