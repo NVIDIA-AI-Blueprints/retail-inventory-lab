@@ -3,7 +3,7 @@
 ## Execution State
 
 **Current Phase:** Phase 2 - Reject unallocatable initial inventory
-**Status:** pending
+**Status:** in_progress
 **Next Phase:** Phase 3 - Verify scenario identity after component construction
 **Final Review:** pending
 **Approval Gate:** Explicit invocation of $implement-plan with this plan path
@@ -332,7 +332,7 @@ git diff --check
 **Goal:** Every schema-valid initial inventory quantity can be represented in
 the simulator's float32 state tensor.
 
-**Status:** pending
+**Status:** in_progress
 
 **Depends on:** Phase 1 - Bind local-policy provenance to executed bytes
 

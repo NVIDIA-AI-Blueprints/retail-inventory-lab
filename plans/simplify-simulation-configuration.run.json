@@ -203,9 +203,9 @@
       "checkpoint_commit": null,
       "heading": "Phase 2 - Reject unallocatable initial inventory",
       "implementation": null,
-      "phase_base": null,
+      "phase_base": "49d43ec9523a7db705dd07ca3a58d17fed4a6632",
       "review_cycles": [],
-      "status": "pending",
+      "status": "in_progress",
       "validation": [],
       "write_surface_exceptions": []
     },
