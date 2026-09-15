@@ -369,10 +369,11 @@ runtime versions or arbitrary policy RNG configurations.
 ## Validation rules
 
 All schemas forbid extra fields and validate before simulation allocation.
-Executable demand moments, lead-time moments, objective coefficients, and
-capacitated-supplier quantities must be finite when narrowed to the simulator's
-float32 dtype. Strictly positive fields must remain positive after narrowing;
-nonnegative fields may narrow to zero. Authored precision is retained in the
+Executable demand moments, lead-time moments, objective coefficients, initial
+inventory quantities (both scalar and per-SKU), and capacitated-supplier
+quantities must be finite when narrowed to the simulator's float32 dtype.
+Strictly positive fields must remain positive after narrowing; nonnegative
+fields may narrow to zero. Authored precision is retained in the
 validated model, while allocated execution tensors use float32. Cost sums that
 combine validated graph and objective values are checked again at component
 construction because two individually representable values can overflow when

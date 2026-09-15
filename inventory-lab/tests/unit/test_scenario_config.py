@@ -17,6 +17,7 @@ from pydantic import ValidationError
 from inventory_lab.config import (
     EdgeGroupParams,
     EdgeOverrideParams,
+    InitialStateConfig,
     ScenarioConfig,
     ScenarioReference,
     SupplierModelConfig,
@@ -27,6 +28,7 @@ from inventory_lab.config.scenario import (
     scenario_bundle_digest,
     scenario_components_digest,
 )
+from inventory_lab.sim.state import build_scenario_initial_inventory_template
 
 SCENARIO_ROOT = Path(__file__).resolve().parents[2] / "src" / "scenarios"
 
@@ -141,6 +143,73 @@ def test_nonexecutable_supplier_capacity_rejects_before_graph_compilation(
 
     with pytest.raises(ValidationError, match="float32"):
         load_scenario_components(ScenarioReference(path="scenario"), workspace_root=tmp_path)
+
+
+@pytest.mark.parametrize("per_sku", [False, True], ids=["scalar", "per-sku"])
+@pytest.mark.parametrize(
+    "quantity",
+    [1e40, -1e40, -1.0, float("nan"), float("inf"), float("-inf")],
+)
+def test_initial_inventory_rejects_nonexecutable_quantities(
+    per_sku: bool, quantity: float
+) -> None:
+    value = {1001: 2.0, 1002: quantity} if per_sku else quantity
+    with pytest.raises(ValidationError, match="initial inventory for node 'warehouse_0'"):
+        InitialStateConfig.model_validate({"inventory": {"warehouse_0": value}})
+
+
+@pytest.mark.parametrize("per_sku", [False, True], ids=["scalar", "per-sku"])
+def test_initial_inventory_overflow_rejects_before_graph_compilation(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, per_sku: bool
+) -> None:
+    bundle = tmp_path / "scenario"
+    shutil.copytree(SCENARIO_ROOT / "baseline", bundle)
+    value = {1001: 1e40} if per_sku else 1e40
+    (bundle / "initial_state.yaml").write_text(
+        yaml.safe_dump({"inventory": {"warehouse_0": value}}), encoding="utf-8"
+    )
+
+    def fail_if_called(*args: object, **kwargs: object) -> None:
+        pytest.fail("graph compilation must not run for invalid initial inventory")
+
+    monkeypatch.setattr("inventory_lab.config.scenario.compile_graph", fail_if_called)
+    with pytest.raises(ValidationError, match="float32"):
+        load_scenario_components(ScenarioReference(path="scenario"), workspace_root=tmp_path)
+
+
+@pytest.mark.parametrize("per_sku", [False, True], ids=["scalar", "per-sku"])
+@pytest.mark.parametrize(
+    ("quantity", "expected"),
+    [
+        pytest.param(0.0, 0.0, id="zero"),
+        pytest.param(float.fromhex("0x1.fffffep+127"), float.fromhex("0x1.fffffep+127"), id="maximum"),
+        pytest.param(2.0**-126, 2.0**-126, id="minimum-normal"),
+        pytest.param(2.0**-149, 2.0**-149, id="minimum-subnormal"),
+        pytest.param(1e-100, 0.0, id="positive-underflow-to-zero"),
+        pytest.param(1.00000001, 1.0, id="authored-precision"),
+    ],
+)
+def test_initial_inventory_preserves_authored_precision_and_float32_materialization(
+    per_sku: bool, quantity: float, expected: float
+) -> None:
+    value = {1001: quantity} if per_sku else quantity
+    initial_state = InitialStateConfig.model_validate({"inventory": {"warehouse_0": value}})
+    assert initial_state.inventory["warehouse_0"] == value
+    components = load_scenario_components("baseline")
+    graph = components.graph
+    inventory = build_scenario_initial_inventory_template(
+        initial_state.inventory, components.scenario.supplier, graph, "cpu"
+    )
+    warehouse_inventory = inventory[graph.node_name_to_idx["warehouse_0"]]
+    assert inventory.dtype == torch.float32
+    assert torch.isfinite(inventory).all()
+    if per_sku:
+        expected_inventory = torch.zeros(graph.num_skus)
+        expected_inventory[graph.sku_id_to_idx[1001]] = expected
+    else:
+        expected_inventory = torch.full((graph.num_skus,), expected)
+    assert torch.equal(warehouse_inventory, expected_inventory)
+    assert torch.all(inventory[graph.supplier_mask] == 1e9)
 
 
 @pytest.mark.parametrize("model", [EdgeGroupParams, EdgeOverrideParams])

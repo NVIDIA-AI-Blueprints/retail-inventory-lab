@@ -214,11 +214,96 @@
     {
       "checkpoint_commit": null,
       "heading": "Phase 2 - Reject unallocatable initial inventory",
-      "implementation": null,
+      "implementation": {
+        "completion": "COMPLETE",
+        "files_changed": [
+          "inventory-lab/src/config/simulator.py",
+          "inventory-lab/tests/unit/test_scenario_config.py",
+          "docs/config_schema.md"
+        ],
+        "report": "Applied shared float32 validator to scalar and per-SKU initial inventory. Added 26 cases for invalid quantities, pre-graph rejection, extrema, underflow, authored precision, and supplier sentinel. New tests failed on old behavior (4 expected failures). Agent exact phase validation: 144 passed, 8 sandbox CUDA skips; Ruff, mypy (60 source + 1 example), diff check all passed. Prepared private environment via UV_NO_SYNC=1 following initial blocked dependency sync. Coordinator rerun passed 152 tests with real CUDA and all exact checks. No write-surface exceptions or remaining risks."
+      },
       "phase_base": "c6fc59462a88c016e15c47f7fcbe743ed090b8b5",
-      "review_cycles": [],
-      "status": "in_progress",
-      "validation": [],
+      "review_cycles": [
+        {
+          "acceptance_coverage": [
+            "PASS: scalar/per-SKU schema rejects overflow, negative and nonfinite values with node-specific diagnostics.",
+            "PASS: public loader validates before compile_graph; tests prove boundary.",
+            "PASS: max float32, minimum normal/subnormal, zero and underflow materialize as expected.",
+            "PASS: authored precision retained (including 1.00000001).",
+            "PASS: unchanged state/reset and supplier sentinel tests.",
+            "PASS: no clamping or replacement; three authorized product files only.",
+            "PASS: authorized migration preserves historical checkpoints and original run_base."
+          ],
+          "base": "c6fc59462a88c016e15c47f7fcbe743ed090b8b5",
+          "cycle": "p2-review1",
+          "findings": [],
+          "head": "b3de21eaa948e684919d06743d25caa011642fda",
+          "run_id": "a9f7a73275fb491d909ea3c396bb4c9c",
+          "target_fingerprint": "ea4d7f449aad7f7f71ee1004ebe21262859032a6647ff2718069732b7fbaca40",
+          "validation_assessment": "All four exact commands CURRENT at unchanged before/after fingerprint; 152 passed zero skipped, Ruff passed, mypy 60 source + 1 example passed, diff check passed. Base ancestry verified. No pre-existing observations or unverified risks.",
+          "verdict": "CLEAR"
+        }
+      ],
+      "status": "complete",
+      "validation": [
+        {
+          "command": "uv run --directory inventory-lab python -m pytest tests/unit/test_scenario_config.py tests/unit/test_sim_state.py -q -p no:cacheprovider",
+          "elapsed_seconds": 3.92,
+          "exit_code": 0,
+          "log": "/tmp/implement-plan-a9f7a73275fb491d909ea3c396bb4c9c-03hv1jbf/p2-validation-0.log",
+          "result": "configfile: pyproject.toml\nplugins: hypothesis-6.152.4, anyio-4.13.0, cov-7.1.0, langsmith-0.10.1, xdist-3.8.0\ncollected 152 items\n\ntests/unit/test_scenario_config.py ..................................... [ 24%]\n........................................................................ [ 71%]\n.................                                                        [ 82%]\ntests/unit/test_sim_state.py ..........................                  [100%]\n\n============================= 152 passed in 2.80s ==============================",
+          "tested_snapshot": {
+            "branch": "codex/implement-simcfg-20260915",
+            "fingerprint": "ea4d7f449aad7f7f71ee1004ebe21262859032a6647ff2718069732b7fbaca40",
+            "head": "b3de21eaa948e684919d06743d25caa011642fda",
+            "worktree": "/tmp/retail-inventory-lab-simcfg-20260915"
+          },
+          "working_directory": "/tmp/retail-inventory-lab-simcfg-20260915"
+        },
+        {
+          "command": "uv run --directory inventory-lab python -m ruff check --no-cache src/config/simulator.py tests/unit/test_scenario_config.py",
+          "elapsed_seconds": 0.03,
+          "exit_code": 0,
+          "log": "/tmp/implement-plan-a9f7a73275fb491d909ea3c396bb4c9c-03hv1jbf/p2-validation-1.log",
+          "result": "All checks passed!",
+          "tested_snapshot": {
+            "branch": "codex/implement-simcfg-20260915",
+            "fingerprint": "ea4d7f449aad7f7f71ee1004ebe21262859032a6647ff2718069732b7fbaca40",
+            "head": "b3de21eaa948e684919d06743d25caa011642fda",
+            "worktree": "/tmp/retail-inventory-lab-simcfg-20260915"
+          },
+          "working_directory": "/tmp/retail-inventory-lab-simcfg-20260915"
+        },
+        {
+          "command": "uv run --directory inventory-lab python scripts/run_mypy.py",
+          "elapsed_seconds": 1.36,
+          "exit_code": 0,
+          "log": "/tmp/implement-plan-a9f7a73275fb491d909ea3c396bb4c9c-03hv1jbf/p2-validation-2.log",
+          "result": "Success: no issues found in 60 source files\nSuccess: no issues found in 1 source file",
+          "tested_snapshot": {
+            "branch": "codex/implement-simcfg-20260915",
+            "fingerprint": "ea4d7f449aad7f7f71ee1004ebe21262859032a6647ff2718069732b7fbaca40",
+            "head": "b3de21eaa948e684919d06743d25caa011642fda",
+            "worktree": "/tmp/retail-inventory-lab-simcfg-20260915"
+          },
+          "working_directory": "/tmp/retail-inventory-lab-simcfg-20260915"
+        },
+        {
+          "command": "git diff --check",
+          "elapsed_seconds": 0.0,
+          "exit_code": 0,
+          "log": "/tmp/implement-plan-a9f7a73275fb491d909ea3c396bb4c9c-03hv1jbf/p2-validation-3.log",
+          "result": "Passed; no whitespace errors.",
+          "tested_snapshot": {
+            "branch": "codex/implement-simcfg-20260915",
+            "fingerprint": "ea4d7f449aad7f7f71ee1004ebe21262859032a6647ff2718069732b7fbaca40",
+            "head": "b3de21eaa948e684919d06743d25caa011642fda",
+            "worktree": "/tmp/retail-inventory-lab-simcfg-20260915"
+          },
+          "working_directory": "/tmp/retail-inventory-lab-simcfg-20260915"
+        }
+      ],
       "write_surface_exceptions": []
     },
     {

@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import math
 from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, StrictBool, field_validator, model_validator
@@ -61,7 +60,10 @@ class InitialStateConfig(BaseModel):
         for node_name, node_value in value.items():
             quantities = node_value.values() if isinstance(node_value, dict) else (node_value,)
             for quantity in quantities:
-                if not math.isfinite(quantity) or quantity < 0:
+                validate_finite_float32(
+                    quantity, f"initial inventory for node '{node_name}'"
+                )
+                if quantity < 0:
                     raise ValueError(
                         f"initial inventory for node '{node_name}' must be finite "
                         f"and non-negative, got {quantity}"
