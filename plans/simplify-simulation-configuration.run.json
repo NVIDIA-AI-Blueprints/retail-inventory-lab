@@ -75,7 +75,7 @@
     "status": "passed",
     "validated_commit": "89f33babd492544afbd47dc84b720697cdb67f29"
   },
-  "branch": "min-sim-changes",
+  "branch": "codex/implement-simcfg-20260915",
   "deferred_gpu": {
     "commands": [],
     "eligible_source_commit": null,
@@ -94,6 +94,18 @@
     "validated_commit": null,
     "validation": [],
     "verdict": null
+  },
+  "migration": {
+    "authorization": "User approved migration to an isolated worktree from current min-sim-changes, preserving completed checkpoints and original run_base.",
+    "blockers_path": "plans/simplify-simulation-configuration.blockers.md",
+    "integration_target": "min-sim-changes",
+    "note": "Legacy evidence preserved without fabricated modern snapshot fields. New phase work starts at migration source; original phase boundary retained in migration history. Intervening committed changes belong to other integrated runs.",
+    "original_phase_base": "49d43ec9523a7db705dd07ca3a58d17fed4a6632",
+    "previous_branch": "min-sim-changes",
+    "previous_worktree": "/Users/jcoupe/Documents/git/retail-inventory-lab",
+    "run_id": "a9f7a73275fb491d909ea3c396bb4c9c",
+    "runtime_dir": "/tmp/implement-plan-a9f7a73275fb491d909ea3c396bb4c9c-03hv1jbf",
+    "source_base": "c6fc59462a88c016e15c47f7fcbe743ed090b8b5"
   },
   "phases": [
     {
@@ -203,7 +215,7 @@
       "checkpoint_commit": null,
       "heading": "Phase 2 - Reject unallocatable initial inventory",
       "implementation": null,
-      "phase_base": "49d43ec9523a7db705dd07ca3a58d17fed4a6632",
+      "phase_base": "c6fc59462a88c016e15c47f7fcbe743ed090b8b5",
       "review_cycles": [],
       "status": "in_progress",
       "validation": [],
@@ -241,8 +253,8 @@
     }
   ],
   "plan": "plans/simplify-simulation-configuration.md",
-  "repository_root": "/Users/jcoupe/Documents/git/retail-inventory-lab",
+  "repository_root": "/tmp/retail-inventory-lab-simcfg-20260915",
   "run_base": "89f33babd492544afbd47dc84b720697cdb67f29",
   "schema_version": 2,
-  "worktree": "/Users/jcoupe/Documents/git/retail-inventory-lab"
+  "worktree": "/tmp/retail-inventory-lab-simcfg-20260915"
 }
