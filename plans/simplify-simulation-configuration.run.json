@@ -212,7 +212,7 @@
       "write_surface_exceptions": []
     },
     {
-      "checkpoint_commit": null,
+      "checkpoint_commit": "bd369df155d325dfd25e34b201510cb2b3e887c5",
       "heading": "Phase 2 - Reject unallocatable initial inventory",
       "implementation": {
         "completion": "COMPLETE",
