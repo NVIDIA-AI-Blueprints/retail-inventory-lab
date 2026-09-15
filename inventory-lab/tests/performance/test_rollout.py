@@ -2,6 +2,14 @@
 
 from __future__ import annotations
 
+import gc
+import json
+import os
+import platform
+import resource
+import statistics
+import subprocess
+import time
 from pathlib import Path
 
 import pytest
@@ -17,7 +25,7 @@ from inventory_lab.policies import DynamicSSPolicy
 from inventory_lab.sim.costs import CostModule
 from inventory_lab.sim.demand import DemandSampler
 from inventory_lab.sim.lead_time import LeadTimeModule
-from inventory_lab.sim.policy_inputs import resolve_policy_inputs
+from inventory_lab.sim.policy_inputs import configured_policy_inputs, resolve_policy_inputs
 from inventory_lab.sim.rollout import run_rollout
 from inventory_lab.sim.state import SimState
 from tests.profiler_helpers import assert_profile_range_has_no_sync_or_d2h
@@ -197,3 +205,179 @@ class TestLargeScale:
         # Sanity: at least some cost > 0
         some_cost = result.episode_kpis[0]["total_cost"].item()
         assert some_cost > 0.0, "Expected positive costs for baseline scenario"
+
+
+class _ExternalConfiguredProvider:
+    """Configured values deliberately crossing the external trust boundary."""
+
+    def __init__(self, components):
+        self.components = components
+
+    def resolve(self, state):
+        c = self.components
+        return configured_policy_inputs(state, c.demand_sampler, c.lead_time_module, c.cost_module)
+
+
+def _benchmark_payload(identity, components, cases, *, cuda):
+    """JSON-ready schema also exercised without CUDA discovery or allocation."""
+    graph = components.graph
+    hardware = {"cpu": platform.processor(), "machine": platform.machine(), "cuda": None}
+    if cuda:
+        props = torch.cuda.get_device_properties(graph.device)
+        hardware["cuda"] = {
+            "name": props.name, "uuid": str(props.uuid), "total_memory_bytes": props.total_memory,
+            "compute_capability": [props.major, props.minor],
+            "driver_version": subprocess.check_output(
+                ["nvidia-smi", "--query-gpu=driver_version", "--format=csv,noheader"], text=True
+            ).strip().splitlines(),
+        }
+    return {
+        "schema_version": 1, "measurement_identity": identity,
+        "software": {"python": platform.python_version(), "torch": str(torch.__version__),
+                     "cuda_runtime": torch.version.cuda, "platform": platform.platform()},
+        "hardware": hardware,
+        "topology": {"device": str(graph.device), "world_size": 1, "rank": 0,
+                     "torch_threads": torch.get_num_threads(),
+                     "torch_interop_threads": torch.get_num_interop_threads(),
+                     "omp_num_threads": os.environ.get("OMP_NUM_THREADS"),
+                     "mkl_num_threads": os.environ.get("MKL_NUM_THREADS"),
+                     "cuda_visible_devices": os.environ.get("CUDA_VISIBLE_DEVICES")},
+        "workload": {"scenario": "ts1", "scenario_digest": components.scenario.digest,
+                     "nodes": graph.num_nodes, "edges": graph.num_edges,
+                     "skus": graph.num_skus, "actions": graph.num_actions,
+                     "retailers": graph.retailer_indices.numel(),
+                     "pipeline_depth": components.lead_time_module.L_max,
+                     "dtype": "float32", "horizon": 64, "randomness_contract_version": 4,
+                     "policy": "DynamicSSPolicy", "store_trajectories": False,
+                     "retain_rollout_results": False, "metrics": ["total_cost"]},
+        "measurement": {
+            "warmups": 1, "timed_trials": 5,
+            "timing": "perf_counter wall seconds; CUDA synchronized before and after evaluation",
+            "cpu": "process_time seconds / wall seconds (one core = 1.0)",
+            "cuda_memory": "reset_peak_memory_stats before each trial; absolute allocated bytes",
+            "host_memory": "getrusage ru_maxrss bytes; cumulative process high-water mark, not per-case delta",
+            "profiler": "separate untimed execution; CPU and CUDA events; no profiler during trials",
+            "counts": "raw profiler events by category; overlapping categories are not additive",
+            "claim": "measurement only; no before/after performance assertion",
+        }, "cases": cases,
+    }
+
+
+def _profile_counts(events):
+    events = list(events)
+    names = [event.name.lower() for event in events]
+    return {
+        "synchronization_events": sum(any(token in name for token in (
+            "cudadevicesynchronize", "cudastreamsynchronize", "cudaeventsynchronize"
+        )) for name in names),
+        "d2h_transfer_events": sum(
+            event.device_type == torch.autograd.DeviceType.CUDA
+            and any(token in event.name.lower() for token in ("memcpy dtoh", "memcpy d2h"))
+            for event in events),
+        "transfer_events": sum(event.device_type == torch.autograd.DeviceType.CUDA
+                               and "memcpy" in event.name.lower() for event in events),
+        "local_scalar_dense_events": names.count("aten::_local_scalar_dense"),
+        "dynamic_nonzero_events": names.count("aten::nonzero"),
+        "cpu_self_time_us": sum(event.self_cpu_time_total for event in events
+                                if event.device_type == torch.autograd.DeviceType.CPU),
+        "cuda_activity_time_us": sum((event.time_range.end - event.time_range.start) for event in events
+                                     if event.device_type == torch.autograd.DeviceType.CUDA),
+        "cuda_activity_events": sum(event.device_type == torch.autograd.DeviceType.CUDA for event in events),
+    }
+
+
+def _timed_evaluation_trials(run, *, episodes):
+    warm = run()
+    assert len(warm.episode_records) == episodes
+    del warm
+    trials = []
+    for _ in range(5):
+        gc.collect()
+        torch.cuda.synchronize()
+        torch.cuda.reset_peak_memory_stats()
+        cpu_start, start = time.process_time(), time.perf_counter()
+        result = run()
+        torch.cuda.synchronize()
+        wall, cpu = time.perf_counter() - start, time.process_time() - cpu_start
+        peak = torch.cuda.max_memory_allocated()
+        rss = resource.getrusage(resource.RUSAGE_SELF).ru_maxrss
+        trials.append({
+            "wall_seconds": wall, "process_cpu_seconds": cpu, "cpu_time_wall_ratio": cpu / wall,
+            "environment_steps_per_second": episodes * 64 / wall, "peak_allocated_cuda_bytes": peak,
+            "process_peak_host_rss_bytes": int(rss * (1 if platform.system() == "Darwin" else 1024)),
+        })
+        assert len(result.episode_records) == episodes
+        assert not result.rollout_results
+        del result
+    return {"trials": trials, "median_environment_steps_per_second": statistics.median(
+        trial["environment_steps_per_second"] for trial in trials)}
+
+
+def _profile_external_decision(components, batch_size):
+    """One full resolver-plus-policy decision; setup and shutdown excluded."""
+    state = SimState.zeros(batch_size, components.graph, components.lead_time_module.L_max,
+                           components.graph.device,
+                           initial_inventory_template=components.initial_inventory_template)
+    policy = DynamicSSPolicy(components.graph)
+    provider = _ExternalConfiguredProvider(components)
+
+    def decision():
+        resolve_policy_inputs(state, components.graph, components.demand_sampler,
+                              components.lead_time_module, components.cost_module, provider)
+        return policy(state)
+
+    decision()
+    torch.cuda.synchronize()
+    name = "external_provider_resolver_plus_dynamic_ss"
+    with (
+        torch.profiler.profile(activities=[torch.profiler.ProfilerActivity.CPU,
+                                          torch.profiler.ProfilerActivity.CUDA]) as profiler,
+        torch.profiler.record_function(name),
+    ):
+        actions = decision()
+    events = list(profiler.events())
+    selected, ids = [], set()
+    for event in events:
+        ancestor = event
+        while ancestor is not None:
+            if ancestor.name == name:
+                selected.append(event)
+                ids.add(event.id)
+                break
+            ancestor = ancestor.cpu_parent
+    selected.extend(event for event in events if event.linked_correlation_id in ids
+                    and event.device_type == torch.autograd.DeviceType.CUDA)
+    counts = _profile_counts(selected)
+    assert counts["cuda_activity_events"] > 0
+    assert actions.shape == (batch_size, components.graph.num_actions)
+    return {"range": name, "decision_steps": 1, "state": "scenario initial inventory, clock zero",
+            "counts": counts}
+
+
+def test_accelerator_benchmark_payload_is_stable_without_cuda(monkeypatch):
+    def forbidden(*args, **kwargs):
+        raise AssertionError("CPU payload must not access CUDA")
+
+    components = load_scenario_components("ts1", device="cpu")
+    monkeypatch.setattr(torch.cuda, "get_device_properties", forbidden)
+    monkeypatch.setattr(torch.cuda, "is_available", forbidden)
+    cases = [{"seeds": list(range(32)), "batch_size": 32, "measurements": None}]
+    payload = _benchmark_payload("cpu_schema_only", components, cases, cuda=False)
+    encoded = json.dumps(payload, sort_keys=True, allow_nan=False)
+    assert encoded == json.dumps(json.loads(encoded), sort_keys=True, allow_nan=False)
+    assert json.loads(encoded)["cases"][0]["seeds"] == list(range(32))
+    assert payload["hardware"]["cuda"] is None
+    assert payload["measurement"]["timed_trials"] == 5
+    print(encoded)
+
+
+@pytest.mark.gpu
+@pytest.mark.performance
+def test_external_provider_dynamic_ss_has_bounded_cuda_validation(gpu_device):
+    """Record current boundaries; the deferred optimization owns any count bound."""
+    components = load_scenario_components("ts1", device=gpu_device)
+    profile = _profile_external_decision(components, 32)
+    payload = _benchmark_payload("external_provider_validation_profile", components,
+                                 [{"batch_size": 32, "seeds": list(range(32)), "profile": profile}], cuda=True)
+    payload["measurement"].update(warmups=1, timed_trials=0)
+    print(json.dumps(payload, sort_keys=True, allow_nan=False))

@@ -24,6 +24,13 @@ from inventory_lab.sim.lead_time import LeadTimeModule
 from inventory_lab.sim.policy_inputs import resolve_policy_inputs
 from inventory_lab.sim.rollout import run_rollout
 from inventory_lab.sim.state import SimState
+from tests.performance.test_rollout import (
+    _benchmark_payload,
+    _ExternalConfiguredProvider,
+    _profile_counts,
+    _profile_external_decision,
+    _timed_evaluation_trials,
+)
 from tests.profiler_helpers import assert_profile_range_has_no_sync_or_d2h
 from tests.ts1_fixtures import _dev as _dev
 from tests.ts1_fixtures import cost_module as cost_module
@@ -198,3 +205,148 @@ class TestTS1LargeScale:
         assert result.num_episodes == 1024
         assert result.horizon == 90
         assert result.episode_kpis[0]["total_cost"].item() > 0.0
+
+
+def _evaluation_case(components, batch_size, episodes, *, external=False, detail=False):
+    policy = DynamicSSPolicy(components.graph)
+    kwargs = {
+        "scenario_components": components, "policy": policy,
+        "runtime": RuntimeConfig(device=str(components.graph.device), num_envs=batch_size),
+        "evaluation_protocol": EvaluationProtocol(num_episodes=episodes,
+                                                  episode_seeds=list(range(episodes)), metrics=["total_cost"]),
+        "horizon": 64, "store_trajectories": False, "retain_rollout_results": False,
+        "include_node_sku_records": detail,
+        "policy_input_provider": _ExternalConfiguredProvider(components) if external else None,
+    }
+
+    def run():
+        result = run_scenario_evaluation(**kwargs)
+        assert result.metadata["rollout_batch_sizes"] == [batch_size] * (episodes // batch_size)
+        assert bool(result.node_sku_records) == detail
+        return result
+
+    return run
+
+
+@pytest.mark.gpu
+@pytest.mark.performance
+class TestTS1ExternalProviderMonteCarloScaling:
+    def test_dynamic_ss_external_provider_batch_scaling(self, gpu_device):
+        components = load_scenario_components("ts1", device=gpu_device)
+        cases = []
+        for batch in (1, 8, 32):
+            run = _evaluation_case(components, batch, 32, external=True)
+            cases.append({"batch_size": batch, "episodes": 32, "seeds": list(range(32)),
+                          "include_node_sku_records": False,
+                          "measurements": _timed_evaluation_trials(run, episodes=32)})
+        baseline = cases[0]["measurements"]["median_environment_steps_per_second"]
+        # Profile only after every timing trial, avoiding profiler allocator pollution.
+        for case in cases:
+            case["speedup_vs_batch_1"] = case["measurements"]["median_environment_steps_per_second"] / baseline
+            case["profile"] = _profile_external_decision(components, case["batch_size"])
+        payload = _benchmark_payload("external_provider_monte_carlo_scaling", components, cases, cuda=True)
+        payload["workload"]["provider"] = "external configured moments and costs; normal validation"
+        print(json.dumps(payload, sort_keys=True, allow_nan=False))
+
+
+def _profile_materialization(run, monkeypatch, *, episodes, detail):
+    """Capture actual conversion blocks, excluding rollouts and profiler shutdown."""
+    from inventory_lab.evaluation import monte_carlo
+
+    totals = []
+    active = None
+    row = 0
+    boundary = None
+
+    def start_group(original):
+        def wrapped(*args, **kwargs):
+            nonlocal active, boundary, row
+            assert active is None
+            row = 0
+            # Synchronization preceding collection is outside the measured boundary.
+            torch.cuda.synchronize()
+            active = torch.profiler.profile(activities=[torch.profiler.ProfilerActivity.CPU,
+                                                        torch.profiler.ProfilerActivity.CUDA])
+            active.__enter__()
+            boundary = torch.profiler.record_function("monte_carlo_group_materialization")
+            boundary.__enter__()
+            return original(*args, **kwargs)
+        return wrapped
+
+    def end_group():
+        nonlocal active, boundary
+        boundary.__exit__(None, None, None)
+        active.__exit__(None, None, None)
+        # Only CPU descendants and their correlated device activities count.
+        events = list(active.events())
+        active = boundary = None
+        selected, ids = [], set()
+        for event in events:
+            ancestor = event
+            while ancestor is not None:
+                if ancestor.name == "monte_carlo_group_materialization":
+                    selected.append(event)
+                    ids.add(event.id)
+                    break
+                ancestor = ancestor.cpu_parent
+        selected.extend(event for event in events if event.linked_correlation_id in ids
+                        and event.device_type == torch.autograd.DeviceType.CUDA)
+        totals.append(_profile_counts(selected))
+
+    def flat_wrapper(original):
+        def wrapped(*args, **kwargs):
+            nonlocal row
+            result = original(*args, **kwargs)
+            row += 1
+            if row == 32 and not detail:
+                end_group()
+            return result
+        return wrapped
+
+    def node_wrapper(original):
+        def wrapped(*args, **kwargs):
+            result = original(*args, **kwargs)
+            end_group()
+            return result
+        return wrapped
+
+    with monkeypatch.context() as patch:
+        patch.setattr(monte_carlo, "_materialize_kpi_batch", start_group(monte_carlo._materialize_kpi_batch))
+        patch.setattr(monte_carlo, "_kpi_dict_to_flat_record", flat_wrapper(monte_carlo._kpi_dict_to_flat_record))
+        patch.setattr(monte_carlo, "_node_sku_records_from_materialized_batch",
+                      node_wrapper(monte_carlo._node_sku_records_from_materialized_batch))
+        try:
+            result = run()
+        finally:
+            if active is not None:
+                boundary.__exit__(None, None, None)
+                active.__exit__(None, None, None)
+    assert len(result.episode_records) == episodes
+    assert len(totals) == episodes // 32
+    counts = {key: sum(group[key] for group in totals) for key in totals[0]}
+    assert counts["cuda_activity_events"] > 0
+    return {"range": "monte_carlo_group_materialization", "groups": len(totals),
+            "counts": counts, "per_group_counts": totals,
+            "scope": ("KPI transfer, scalar row slicing/conversion, optional node/SKU records; "
+                      "excludes rollout, metadata, summary")}
+
+
+@pytest.mark.gpu
+@pytest.mark.performance
+class TestTS1MonteCarloMaterialization:
+    def test_group_materialization_scaling(self, gpu_device, monkeypatch):
+        components = load_scenario_components("ts1", device=gpu_device)
+        cases = []
+        for episodes in (32, 512):
+            for detail in (False, True):
+                run = _evaluation_case(components, 32, episodes, detail=detail)
+                cases.append({"batch_size": 32, "episodes": episodes, "seeds": list(range(episodes)),
+                              "include_node_sku_records": detail,
+                              "measurements": _timed_evaluation_trials(run, episodes=episodes)})
+        for case in cases:
+            run = _evaluation_case(components, 32, case["episodes"], detail=case["include_node_sku_records"])
+            case["profile"] = _profile_materialization(run, monkeypatch, episodes=case["episodes"],
+                                                       detail=case["include_node_sku_records"])
+        payload = _benchmark_payload("monte_carlo_materialization", components, cases, cuda=True)
+        payload["workload"]["provider"] = "configured"
+        print(json.dumps(payload, sort_keys=True, allow_nan=False))

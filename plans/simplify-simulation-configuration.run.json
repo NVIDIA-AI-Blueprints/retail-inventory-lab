@@ -98,6 +98,26 @@
   "migration": {
     "authorization": "User approved migration to an isolated worktree from current min-sim-changes, preserving completed checkpoints and original run_base.",
     "blockers_path": "plans/simplify-simulation-configuration.blockers.md",
+    "environment": {
+      "CUDA_VISIBLE_DEVICES": "GPU-ebb3bc08-a901-fe9e-affc-26f932657f5d",
+      "MKL_NUM_THREADS": "4",
+      "OMP_NUM_THREADS": "4",
+      "PLAN_RUN_DIR": "/tmp/implement-plan-a9f7a73275fb491d909ea3c396bb4c9c-03hv1jbf",
+      "UV_NO_SYNC": "1",
+      "UV_PROJECT_ENVIRONMENT": "/tmp/retail-inventory-lab-simcfg-20260915/.venv",
+      "discovery": "Sandbox nvidia-smi failed; outside sandbox both GPUs discovered and tiny CUDA allocation succeeded. No competing compute processes before Phase 2 validation. All GPU-capable coordinator commands hold the shared GB300 lock.",
+      "environment": "/tmp/retail-inventory-lab-simcfg-20260915/.venv",
+      "gpu": "NVIDIA GB300",
+      "historical_baseline": "Reused committed passing baseline for unchanged original run_base; no claim of historical Linux/CUDA validation.",
+      "inventory_lab_import": "/tmp/retail-inventory-lab-simcfg-20260915/inventory-lab/src/__init__.py",
+      "platform": "Linux aarch64",
+      "python": "3.11.16",
+      "resource_lock": "/tmp/inventory-lab-gpu-GPU-ebb3bc08-a901-fe9e-affc-26f932657f5d.lock",
+      "setup_command": "uv sync --all-extras --frozen",
+      "setup_exit_code": 0,
+      "torch": "2.13.0+cu130",
+      "uv": "0.12.6"
+    },
     "integration_target": "min-sim-changes",
     "note": "Legacy evidence preserved without fabricated modern snapshot fields. New phase work starts at migration source; original phase boundary retained in migration history. Intervening committed changes belong to other integrated runs.",
     "original_phase_base": "49d43ec9523a7db705dd07ca3a58d17fed4a6632",
@@ -404,11 +424,127 @@
     {
       "checkpoint_commit": null,
       "heading": "Phase 4 - Establish accelerator benchmark contracts",
-      "implementation": null,
-      "phase_base": null,
-      "review_cycles": [],
-      "status": "pending",
-      "validation": [],
+      "implementation": {
+        "completion": "COMPLETE",
+        "files_changed": [
+          "inventory-lab/tests/performance/test_rollout.py",
+          "inventory-lab/tests/performance/test_ts1_structure.py",
+          "inventory-lab/tests/README.md"
+        ],
+        "gpu_idle_log": "/tmp/implement-plan-a9f7a73275fb491d909ea3c396bb4c9c-03hv1jbf/p4-agent-retry-gpu-processes.log",
+        "initial_failure_log": "/tmp/implement-plan-a9f7a73275fb491d909ea3c396bb4c9c-03hv1jbf/p4-agent-validation-2.log",
+        "report": "Fixed packaged TS1 workloads, seed lists, batch sizes, horizon, five raw trials/one warmup, stable key-sorted JSON hardware/runtime/thread/shape identity and units. Separate timing and profiling; external profiles full resolver+DynamicSS initial decision; materialization wraps existing functions per real group. CPU payload test without CUDA discovery. All exact agent commands pass: 13 collected, CPU 1 passed, CUDA 3 passed zero skips 157.35s, Ruff and diff passed. GB300 idle logs and shared GPU lock used. Prior Interval API mismatch fixed by end-start with failure log preserved. Existing batched KPI transfers unchanged. No production edits or exceptions. Host RSS cumulative process high-water, external counts per initial-state decision; no before/after speed claim.",
+        "validation_logs": [
+          "/tmp/implement-plan-a9f7a73275fb491d909ea3c396bb4c9c-03hv1jbf/p4-agent-retry-validation-0.log",
+          "/tmp/implement-plan-a9f7a73275fb491d909ea3c396bb4c9c-03hv1jbf/p4-agent-retry-validation-1.log",
+          "/tmp/implement-plan-a9f7a73275fb491d909ea3c396bb4c9c-03hv1jbf/p4-agent-retry-validation-2.log",
+          "/tmp/implement-plan-a9f7a73275fb491d909ea3c396bb4c9c-03hv1jbf/p4-agent-retry-validation-3.log",
+          "/tmp/implement-plan-a9f7a73275fb491d909ea3c396bb4c9c-03hv1jbf/p4-agent-retry-validation-4.log"
+        ]
+      },
+      "phase_base": "71450ede3c9f0fd50d0b2185bbfa56a85aec8853",
+      "review_cycles": [
+        {
+          "acceptance_coverage": [
+            "PASS: TS1 identity/dimensions, runtime/hardware/threads/seeds, horizon64, batches, warmup/five raw trials, units and timing boundaries recorded.",
+            "PASS: external-provider32 episodes batches1/8/32, ordinary resolver+DynamicSS, medians/ratios/allocation/scoped profiler counts.",
+            "PASS: materialization32/512 batch32, configured provider, detail off/on, trajectories/retention disabled, per-group and aggregate profiles.",
+            "PASS: profiler separate after all timing cases; CPU parent and device correlations attribute boundary; setup sync/shutdown excluded.",
+            "PASS: only three authorized tests/docs plus coordinator bookkeeping; no repo artifacts.",
+            "PASS: CPU real scenario payload forbids CUDA discovery; host CUDA3 passed zero skips.",
+            "PASS: future identical commands/cases/runtime/source/order/lock/thread/randomness limits documented.",
+            "PASS: exact sorted JSON stdout/command/exit/interpretation requirement documented.",
+            "PASS: prior KPI transfers intact; observed D2H1 for32 episodes and16 for512."
+          ],
+          "base": "71450ede3c9f0fd50d0b2185bbfa56a85aec8853",
+          "cycle": "p4-review1",
+          "findings": [],
+          "head": "71450ede3c9f0fd50d0b2185bbfa56a85aec8853",
+          "limitations": [
+            "Single GPU/runtime only.",
+            "External profile one initial-state decision.",
+            "Host RSS cumulative process high-water.",
+            "No before/after speedup evidence."
+          ],
+          "run_id": "a9f7a73275fb491d909ea3c396bb4c9c",
+          "target_fingerprint": "20cab1d6c1a7312f105b7c95a691bbaa803cfe59bfd80f5a48db5e41ee2f59ed",
+          "validation_assessment": "All exact commands CURRENT at stable target:13 collected,CPU1 passed,CUDA3 passed zero skips152.93s,Ruff/diff passed; all3 JSON payloads parsed from log. Base ancestry and before/after identity verified.",
+          "verdict": "CLEAR"
+        }
+      ],
+      "status": "complete",
+      "validation": [
+        {
+          "command": "uv run --directory inventory-lab python -m pytest --collect-only tests/performance/test_rollout.py tests/performance/test_ts1_structure.py -q -p no:cacheprovider",
+          "elapsed_seconds": 2.17,
+          "exit_code": 0,
+          "log": "/tmp/implement-plan-a9f7a73275fb491d909ea3c396bb4c9c-03hv1jbf/p4-validation-0.log",
+          "result": "        <Class TestTS1MonteCarloScaling>\n          <Function test_dynamic_ss_monte_carlo_batch_scaling>\n        <Class TestTS1LargeScale>\n          <Function test_large_rollout>\n        <Class TestTS1ExternalProviderMonteCarloScaling>\n          <Function test_dynamic_ss_external_provider_batch_scaling>\n        <Class TestTS1MonteCarloMaterialization>\n          <Function test_group_materialization_scaling>\n\n========================= 13 tests collected in 1.26s ==========================",
+          "tested_snapshot": {
+            "branch": "codex/implement-simcfg-20260915",
+            "fingerprint": "20cab1d6c1a7312f105b7c95a691bbaa803cfe59bfd80f5a48db5e41ee2f59ed",
+            "head": "71450ede3c9f0fd50d0b2185bbfa56a85aec8853",
+            "worktree": "/tmp/retail-inventory-lab-simcfg-20260915"
+          },
+          "working_directory": "/tmp/retail-inventory-lab-simcfg-20260915"
+        },
+        {
+          "command": "uv run --directory inventory-lab python -m pytest tests/performance/test_rollout.py::test_accelerator_benchmark_payload_is_stable_without_cuda -q -s -p no:cacheprovider",
+          "elapsed_seconds": 2.2,
+          "exit_code": 0,
+          "log": "/tmp/implement-plan-a9f7a73275fb491d909ea3c396bb4c9c-03hv1jbf/p4-validation-1.log",
+          "result": "1 passed; CPU-only payload serialized without CUDA discovery.",
+          "tested_snapshot": {
+            "branch": "codex/implement-simcfg-20260915",
+            "fingerprint": "20cab1d6c1a7312f105b7c95a691bbaa803cfe59bfd80f5a48db5e41ee2f59ed",
+            "head": "71450ede3c9f0fd50d0b2185bbfa56a85aec8853",
+            "worktree": "/tmp/retail-inventory-lab-simcfg-20260915"
+          },
+          "working_directory": "/tmp/retail-inventory-lab-simcfg-20260915"
+        },
+        {
+          "command": "uv run --directory inventory-lab python -m pytest tests/performance/test_rollout.py::test_external_provider_dynamic_ss_has_bounded_cuda_validation tests/performance/test_ts1_structure.py::TestTS1ExternalProviderMonteCarloScaling::test_dynamic_ss_external_provider_batch_scaling tests/performance/test_ts1_structure.py::TestTS1MonteCarloMaterialization::test_group_materialization_scaling -q -s -p no:cacheprovider",
+          "elapsed_seconds": 154.23,
+          "exit_code": 0,
+          "log": "/tmp/implement-plan-a9f7a73275fb491d909ea3c396bb4c9c-03hv1jbf/p4-validation-2.log",
+          "result": "3 passed, zero skipped, in 152.93s on locked idle GB300. Exact JSON stdout in log; existing batched KPI path preserved.",
+          "tested_snapshot": {
+            "branch": "codex/implement-simcfg-20260915",
+            "fingerprint": "20cab1d6c1a7312f105b7c95a691bbaa803cfe59bfd80f5a48db5e41ee2f59ed",
+            "head": "71450ede3c9f0fd50d0b2185bbfa56a85aec8853",
+            "worktree": "/tmp/retail-inventory-lab-simcfg-20260915"
+          },
+          "working_directory": "/tmp/retail-inventory-lab-simcfg-20260915"
+        },
+        {
+          "command": "uv run --directory inventory-lab python -m ruff check --no-cache tests/performance/test_rollout.py tests/performance/test_ts1_structure.py",
+          "elapsed_seconds": 0.03,
+          "exit_code": 0,
+          "log": "/tmp/implement-plan-a9f7a73275fb491d909ea3c396bb4c9c-03hv1jbf/p4-validation-3.log",
+          "result": "All checks passed!",
+          "tested_snapshot": {
+            "branch": "codex/implement-simcfg-20260915",
+            "fingerprint": "20cab1d6c1a7312f105b7c95a691bbaa803cfe59bfd80f5a48db5e41ee2f59ed",
+            "head": "71450ede3c9f0fd50d0b2185bbfa56a85aec8853",
+            "worktree": "/tmp/retail-inventory-lab-simcfg-20260915"
+          },
+          "working_directory": "/tmp/retail-inventory-lab-simcfg-20260915"
+        },
+        {
+          "command": "git diff --check",
+          "elapsed_seconds": 0.0,
+          "exit_code": 0,
+          "log": "/tmp/implement-plan-a9f7a73275fb491d909ea3c396bb4c9c-03hv1jbf/p4-validation-4.log",
+          "result": "Passed; no output.",
+          "tested_snapshot": {
+            "branch": "codex/implement-simcfg-20260915",
+            "fingerprint": "20cab1d6c1a7312f105b7c95a691bbaa803cfe59bfd80f5a48db5e41ee2f59ed",
+            "head": "71450ede3c9f0fd50d0b2185bbfa56a85aec8853",
+            "worktree": "/tmp/retail-inventory-lab-simcfg-20260915"
+          },
+          "working_directory": "/tmp/retail-inventory-lab-simcfg-20260915"
+        }
+      ],
       "write_surface_exceptions": []
     },
     {
@@ -426,5 +562,8 @@
   "repository_root": "/tmp/retail-inventory-lab-simcfg-20260915",
   "run_base": "89f33babd492544afbd47dc84b720697cdb67f29",
   "schema_version": 2,
+  "user_constraints": [
+    "Preserve previous KPI transfer work unless a concrete technical defect is demonstrated."
+  ],
   "worktree": "/tmp/retail-inventory-lab-simcfg-20260915"
 }

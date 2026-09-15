@@ -210,3 +210,66 @@ ATen's simulator `index_put_` can internally read CPU scalar constants outside
 those normalization calls; that is not a GPU transfer or a normalization read.
 Setup, checkpoint loading, device moves and profiler shutdown are outside the
 warmed ranges. These gates establish residency, not throughput or NCCL behavior.
+
+
+## Comparable accelerator measurement contracts
+
+These test-only harnesses print one key-sorted JSON object per test to stdout;
+no benchmark files are written. Their purpose is to establish reproducible
+measurement commands for a future CUDA change. They make no speedup claim and
+impose no new synchronization or throughput threshold on current production.
+The existing batched KPI transfer implementation is measured as it stands.
+
+```bash
+uv run --directory inventory-lab python -m pytest tests/performance/test_rollout.py::test_accelerator_benchmark_payload_is_stable_without_cuda -q -s -p no:cacheprovider
+uv run --directory inventory-lab python -m pytest tests/performance/test_rollout.py::test_external_provider_dynamic_ss_has_bounded_cuda_validation tests/performance/test_ts1_structure.py::TestTS1ExternalProviderMonteCarloScaling::test_dynamic_ss_external_provider_batch_scaling tests/performance/test_ts1_structure.py::TestTS1MonteCarloMaterialization::test_group_materialization_scaling -q -s -p no:cacheprovider
+```
+
+Use the same UUID-specific GPU lock, idle device, pinned runtime, source snapshot,
+CPU thread counts, command, and case ordering for matched measurements. The JSON
+records hardware UUID, driver, Python/PyTorch/CUDA versions, thread topology,
+scenario digest and dimensions, seeds, units, warmup and trial counts. Capture
+source commit and dirty diff alongside the JSON. A future CUDA plan ledger must
+store the **exact key-sorted JSON stdout, command, exit code, and concise
+interpretation**. Collection, a CUDA skip, or an unpersisted terminal result is
+not CUDA evidence. CUDA-marked tests skip honestly when CUDA is unavailable;
+the unmarked schema test constructs and serializes a CPU payload without calling
+CUDA discovery or property APIs.
+
+External-provider timing uses packaged TS1, DynamicSS, 32 episodes, horizon 64,
+batches 1/8/32 and seed labels 0..31. The provider returns configured moments and
+costs through the ordinary external validation boundary. Materialization timing
+uses configured DynamicSS, 32/512 episodes, horizon 64, batch 32, seed labels
+0..episodes-1, and node/SKU records off/on. Both disable trajectories and retained
+rollouts. Each case has one warmup and five synchronized full-evaluation wall-time
+trials. Scenario and policy construction are outside timing; evaluation setup,
+rollout, transfers, metadata and summaries are inside. Raw trials include CPU
+process seconds, CPU/wall ratio (one fully occupied core is 1.0), throughput and
+absolute peak CUDA allocated bytes. External scaling also reports median
+throughput and its ratio to batch 1; this is not a before/after speedup.
+
+All profiler work is untimed and starts after that harness's timing cases.
+The external profiler captures one warmed resolver-plus-policy decision at the
+scenario initial inventory and clock zero, separately for each batch size. Its
+counts are per decision, not estimated full-evaluation totals. Despite its
+historical `has_bounded_cuda_validation` name, the test records current counts;
+a future optimization must define and enforce its own justified bound.
+The materialization profiler wraps existing functions only during the separate
+profiling run. It opens one range per real rollout group from KPI transfer through
+scalar row conversion and optional node/SKU construction, closing before the next
+rollout. It reports each group and aggregate boundary CPU self-time, CUDA activity
+time and counts. Rollout, evaluation metadata, summary and profiler shutdown are
+excluded from boundary attribution. CPU parent ancestry and linked CUDA
+correlation IDs select events. D2H/transfer counts use device activity events;
+synchronization, scalar extraction and nonzero counts use named runtime/ATen
+events. Categories can overlap and must not be added as distinct transfers.
+
+Host RSS uses `getrusage` converted to bytes: it is a **cumulative process
+high-water mark**, including earlier tests/cases and warmups, not an isolated
+case peak or memory delta. CUDA allocation peaks reset before each trial and
+include resident scenario/policy allocations. Neither metric includes profiler
+memory as part of the same trial, although earlier tests may affect allocator or
+process history. Keep test ordering identical when comparing. Profiler runs
+measure attribution and counts, never throughput; their observer cost is excluded
+from timing trials. Replay is fixed-topology only: changing batch size changes
+the named random streams even with identical seed labels.
