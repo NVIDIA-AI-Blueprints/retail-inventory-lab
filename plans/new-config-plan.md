@@ -5,7 +5,7 @@
 **Current Phase:** Phase 2 - Package the scenario and demonstrate evaluation
 **Status:** complete
 **Next Phase:** none
-**Final Review:** pending
+**Final Review:** in_progress
 **Approval Gate:** Explicit invocation of $implement-plan with this plan path
 **Integration Target:** min-sim-changes
 
@@ -399,14 +399,15 @@ git diff --check
 ```bash
 uv run --directory inventory-lab python -m ruff check src tests examples scripts
 uv run --directory inventory-lab python scripts/run_mypy.py
-CUDA_VISIBLE_DEVICES="" uv run --directory inventory-lab python -m pytest -p no:cacheprovider -m "not gpu and not multi_gpu and not performance and not live" -q
+CUDA_VISIBLE_DEVICES="" uv run --directory inventory-lab python -m pytest -p no:cacheprovider --ignore=tests/regression/test_agent_treatment_worker.py -m "not gpu and not multi_gpu and not performance and not live" -q
 flock /tmp/inventory-lab-gpu-GPU-ebb3bc08-a901-fe9e-affc-26f932657f5d.lock env CUDA_VISIBLE_DEVICES=GPU-ebb3bc08-a901-fe9e-affc-26f932657f5d uv run --directory inventory-lab python -m pytest -p no:cacheprovider tests/unit/test_new_distribution_families.py -m gpu -q
 CUDA_VISIBLE_DEVICES="" uv run --directory inventory-lab python examples/ss/evaluate.py --scenario retail_18n_100sku_v1 --policy-config examples/configs/policies/dynamic_ss_cpu_smoke.yaml --device cpu --num-envs 2 --world-size 1 --horizon 2 --base-seed 42 --evaluation-protocol examples/configs/evaluation/cpu_smoke.yaml --output-dir "$PLAN_RUN_DIR/retail-final-smoke"
 git diff --check
 ```
 
-The full CPU selection includes the installed-wheel regression and existing
-assistant worker integration; this is why the private runtime includes both
-editable packages and the test dependencies. Report executed/skipped counts.
+The full CPU selection covers the simulator, RL/Gym adapters, configuration,
+and installed-wheel regression. Per user direction, assistant-worker integration
+is excluded because the assistant runs from a separate branch. Report
+executed/skipped counts.
 Completion requires both phases and a clear independent final review, not an
 RL improvement or a long experiment. No push, PR, merge, or rebase is authorized.

@@ -68,8 +68,10 @@ construction.
 
 `run_scenario_evaluation(..., policy_input_provider=provider)` accepts one
 trusted-local provider implementing `resolve(state) -> PolicyInputs`. With
-`None`, the resolver publishes configured Normal moments and configured costs
-without repeating per-decision numeric validation or device-scalar extraction.
+`None`, the resolver publishes legacy Normal pre-projection parameters or actual
+distribution moments for negative-binomial demand and categorical lead times,
+along with configured costs, without repeating per-decision numeric validation
+or device-scalar extraction.
 External provider candidates are completely validated before publication.
 Resolver-owned trust origin is internal: it is absent from observations,
 serialization, and scientific metadata, and provider-supplied markers are
