@@ -455,3 +455,215 @@ def test_adapter_initial_seed_and_explicit_override(seed_source: str) -> None:
     finally:
         env.close()
         reference.close()
+
+
+# The installed endpoint check copies this module without conftest and uses a
+# CPU-only PyTorch build. Source CUDA builds collect separately marked GPU cases.
+_RESET_DEVICES = ["cpu"]
+if torch.version.cuda is not None:
+    _RESET_DEVICES.append(pytest.param("cuda:0", marks=pytest.mark.gpu))
+
+
+def _reset_mask_env(device, include_kpis):
+    return make_scenario_torchrl_env(
+        scenario="retail_18n_100sku_v1",
+        runtime=RuntimeConfig(device=device, num_envs=2),
+        horizon=3,
+        base_seed=17,
+        observation=OBSERVATION,
+        action_decoder=ActionConfig(method="clamp", scale=1.0, round_to_int=False),
+        include_kpis=include_kpis,
+    )
+
+
+def _reset_mask_step(env, td):
+    td = td.clone()
+    td["action"] = torch.ones(2, env.num_actions, device=env.device)
+    return env.step(td)["next"]
+
+
+def _reset_mask_snapshot(env):
+    from dataclasses import fields
+
+    return (
+        {field.name: value.clone() for field in fields(env.vec_env.state)
+         if isinstance(value := getattr(env.vec_env.state, field.name), torch.Tensor)},
+        env.vec_env._generator.get_state().clone(),
+        env.vec_env._steps_since_reset,
+        env._pending_seed,
+        env.vec_env.state.policy_inputs,
+    )
+
+
+def _assert_reset_mask_unchanged(env, before):
+    tensors, rng, clock, pending, inputs = before
+    for name, expected in tensors.items():
+        torch.testing.assert_close(getattr(env.vec_env.state, name), expected, rtol=0, atol=0)
+    torch.testing.assert_close(env.vec_env._generator.get_state(), rng, rtol=0, atol=0)
+    assert env.vec_env._steps_since_reset == clock
+    assert env._pending_seed == pending
+    assert env.vec_env.state.policy_inputs is inputs
+
+
+@pytest.mark.parametrize("device", _RESET_DEVICES)
+@pytest.mark.parametrize("include_kpis", [False, True])
+@pytest.mark.parametrize("mask_only", [False, True])
+def test_reset_mask_noop_preserves_episode_and_diagnostics(device, include_kpis, mask_only, monkeypatch):
+    from tensordict import TensorDict
+
+    from inventory_lab.envs.observations import build_obs
+
+    env = _reset_mask_env(device, include_kpis)
+    reference = _reset_mask_env(device, include_kpis)
+    try:
+        current = env.reset()
+        expected = reference.reset()
+        assert (env.vec_env.state.inventory[:, env.graph.retailer_mask] > 0).all()
+        for step in range(1, 7):
+            current = _reset_mask_step(env, current)
+            expected = _reset_mask_step(reference, expected)
+            for key in expected.keys():  # noqa: SIM118 - TensorDict iterates rows.
+                torch.testing.assert_close(current[key], expected[key], rtol=0, atol=0)
+            assert bool(current["done"].all()) == (step % 3 == 0)
+            request = TensorDict({}, batch_size=[2]) if mask_only else current.clone()
+            request["_reset"] = torch.zeros(2, 1, dtype=torch.bool, device=device)
+            request["seed"] = torch.full((2,), 999, device=device)
+            original = request.clone()
+            # A pending seed must not be consumed by a no-op, either.
+            env._pending_seed = 91
+            before = _reset_mask_snapshot(env)
+            with monkeypatch.context() as patch:
+                def forbidden_reset(*args, **kwargs):
+                    raise AssertionError("A no-op must not reset or resolve policy inputs")
+                patch.setattr(env.vec_env, "reset", forbidden_reset)
+                patch.setattr("inventory_lab.envs.vec_env.resolve_policy_inputs", forbidden_reset)
+                result = env.reset(request)
+            _assert_reset_mask_unchanged(env, before)
+            assert set(request.keys()) == set(original.keys())
+            for key in original.keys():  # noqa: SIM118 - TensorDict iterates rows.
+                torch.testing.assert_close(request[key], original[key], rtol=0, atol=0)
+            for key in current.keys():  # noqa: SIM118 - TensorDict iterates rows.
+                if key != "reward":
+                    torch.testing.assert_close(result[key], current[key], rtol=0, atol=0)
+            torch.testing.assert_close(
+                result["observation"], build_obs(env.vec_env.state, env.graph, OBSERVATION),
+                rtol=0, atol=0,
+            )
+            # Returned no-op data must not alias the input or retained diagnostics.
+            result["observation"].zero_()
+            result["raw_reward"].zero_()
+            again = env.reset(original.clone())
+            torch.testing.assert_close(again["observation"], current["observation"], rtol=0, atol=0)
+            torch.testing.assert_close(again["raw_reward"], current["raw_reward"], rtol=0, atol=0)
+    finally:
+        env.close()
+        reference.close()
+
+
+@pytest.mark.parametrize("device", _RESET_DEVICES)
+@pytest.mark.parametrize("mask_kind", ["mixed", "dtype", "shape", "device"])
+def test_reset_mask_rejects_before_mutation(device, mask_kind):
+    env = _reset_mask_env(device, True)
+    reference = _reset_mask_env(device, True)
+    try:
+        current = _reset_mask_step(env, env.reset())
+        expected = _reset_mask_step(reference, reference.reset())
+        request = current.clone()
+        mask = torch.tensor([[True], [False]], device=device)
+        message = "synchronized"
+        if mask_kind == "dtype":
+            mask = mask.float()
+            message = "Boolean"
+        elif mask_kind == "shape":
+            mask = mask.flatten()
+            message = "shape"
+        elif mask_kind == "device":
+            mask = torch.zeros(2, 1, dtype=torch.bool, device="meta")
+            message = "device"
+        # No TensorDict device constraint, so the malformed device stays intact.
+        request.clear_device_()
+        request["_reset"] = mask
+        request["seed"] = torch.full((2,), 999, device=device)
+        before = _reset_mask_snapshot(env)
+        with pytest.raises(ValueError, match=message):
+            env.reset(request)
+        _assert_reset_mask_unchanged(env, before)
+        assert "_reset" in request
+        for _ in range(3):
+            current = _reset_mask_step(env, current)
+            expected = _reset_mask_step(reference, expected)
+            for key in expected.keys():  # noqa: SIM118 - TensorDict iterates rows.
+                torch.testing.assert_close(current[key], expected[key], rtol=0, atol=0)
+    finally:
+        env.close()
+        reference.close()
+
+
+@pytest.mark.parametrize("device", _RESET_DEVICES)
+def test_reset_mask_uninitialized_noop_preserves_pending_seed(device):
+    from tensordict import TensorDict
+
+    env = _reset_mask_env(device, False)
+    try:
+        rng = env.vec_env._generator.get_state().clone()
+        request = TensorDict({"_reset": torch.zeros(2, 1, dtype=torch.bool, device=device),
+                              "seed": torch.full((2,), 999, device=device)}, batch_size=[2])
+        with pytest.raises(ValueError, match="initial"):
+            env.reset(request)
+        assert env.vec_env._state is None
+        assert env._pending_seed == 17
+        torch.testing.assert_close(env.vec_env._generator.get_state(), rng, rtol=0, atol=0)
+        assert "_reset" in request
+    finally:
+        env.close()
+
+
+@pytest.mark.parametrize("device", _RESET_DEVICES)
+@pytest.mark.parametrize("all_true", [False, True])
+@pytest.mark.parametrize("include_kpis", [False, True])
+def test_reset_mask_full_reset_and_reseed(device, all_true, include_kpis):
+    from tensordict import TensorDict
+
+    env = _reset_mask_env(device, include_kpis)
+    reference = _reset_mask_env(device, include_kpis)
+    try:
+        initial = env.reset()["observation"].clone()
+        _reset_mask_step(env, env.reset())
+        request = TensorDict({"seed": torch.full((2,), 17, device=device)}, batch_size=[2])
+        if all_true:
+            request["_reset"] = torch.ones(2, 1, dtype=torch.bool, device=device)
+        original = request.clone()
+        current = env.reset(request)
+        expected = reference.reset()
+        torch.testing.assert_close(current["observation"], initial, rtol=0, atol=0)
+        assert env.vec_env._steps_since_reset == 0
+        assert env._pending_seed is None
+        assert set(request.keys()) == set(original.keys())
+        for key in original.keys():  # noqa: SIM118 - TensorDict iterates rows.
+            torch.testing.assert_close(request[key], original[key], rtol=0, atol=0)
+        for key in current.keys():  # noqa: SIM118 - TensorDict iterates rows.
+            if key.startswith("kpi_") or key == "raw_reward":
+                assert not current[key].any()
+        for _ in range(4):
+            current = _reset_mask_step(env, current)
+            expected = _reset_mask_step(reference, expected)
+            for key in expected.keys():  # noqa: SIM118 - TensorDict iterates rows.
+                torch.testing.assert_close(current[key], expected[key], rtol=0, atol=0)
+    finally:
+        env.close()
+        reference.close()
+
+
+@pytest.mark.parametrize("device", _RESET_DEVICES)
+def test_reset_mask_after_close_rejects_noop(device):
+    from tensordict import TensorDict
+
+    env = _reset_mask_env(device, True)
+    env.reset()
+    env.close()
+    assert env._last_output is None
+    request = TensorDict(
+        {"_reset": torch.zeros(2, 1, dtype=torch.bool, device=device)}, batch_size=[2]
+    )
+    with pytest.raises(ValueError, match="initialized"):
+        env.reset(request)

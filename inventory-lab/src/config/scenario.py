@@ -575,9 +575,10 @@ def validate_scenario_consistency(scenario: LoadedScenario, graph: CompiledGraph
                         f"Demand target_node '{name}' includes sku_id {sku_id} "
                         "with no inbound supply path"
                     )
-        elif eligible and eligible != sku_ids:
+        elif eligible != sku_ids:
             errors.append(
-                f"Demand target_node '{name}' uses scalar values for a partial assortment"
+                f"Demand target_node '{name}' uses scalar values without inbound eligibility "
+                "for every compiled SKU (partial or empty assortment)"
             )
 
     for name, value in scenario.initial_state.inventory.items():

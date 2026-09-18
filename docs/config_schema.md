@@ -120,7 +120,13 @@ pre-projection forecast parameters. `family: negative_binomial` uses the same
 scalar or per-SKU `mean`/`std` shape, with `std**2 > mean > 0`. It requires
 `nonnegative_projection: clamp_zero` and `integer_projection: round`; its
 samples are already nonnegative integers, so neither projection is applied.
-Omitted retailer/SKU pairs continue to have exactly zero demand and moments.
+Scalar demand applies to every compiled SKU, so the target retailer must have
+inbound eligibility for the complete compiled SKU set. A disconnected retailer
+or a partial assortment cannot use scalar demand. Explicit `per_sku` demand may
+select any subset of that retailer's eligible SKUs; each authored SKU must occur
+on at least one inbound edge. This checks inbound eligibility, not end-to-end
+supplier reachability. Omitted retailer/SKU pairs continue to have exactly zero
+demand and moments.
 
 For negative binomial demand, the simulator resolves Gamma shape
 `r = mean**2 / (std**2 - mean)` and scale `(std**2 - mean) / mean`, then samples
@@ -471,6 +477,17 @@ uses its first scalar value for the shared batched generator, as before.
 Wrapping an existing vector environment without a seed preserves its current
 stream. `set_seed(None)` also preserves that stream and cancels any unapplied
 constructor seed.
+
+The vector batch has synchronized, fixed-horizon episodes. Reset TensorDicts
+may supply a Boolean `"_reset"` tensor of shape `(num_envs, 1)` on the environment
+device. An absent mask or an all-true mask performs the full reset described
+above. An all-false mask preserves the current observation, diagnostics,
+physical state, episode progress and RNG, including any pending constructor
+seed; a supplied `"seed"` is ignored for that no-op. It requires an initialized
+environment. Mixed masks are unsupported and raise `ValueError` before any
+state or seed change, as do malformed masks. The adapter leaves caller reset
+TensorDicts unchanged; TorchRL merges unselected rows from a copy, using current
+output fields when omitted from the input.
 
 Fresh runs with the same seed, actions, batch/rank topology, device and pinned
 runtime reproduce the complete multi-episode sequence. This corrects the former
