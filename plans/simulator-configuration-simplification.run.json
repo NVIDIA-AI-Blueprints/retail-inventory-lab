@@ -117,7 +117,7 @@
       "write_surface_exceptions": []
     },
     {
-      "checkpoint_commit": null,
+      "checkpoint_commit": "9e56ec09324670d3dd49044bb1f483603df2dcd8",
       "heading": "Phase 2 - Remove derived rollout metadata state",
       "implementation": {
         "completion": "COMPLETE",
