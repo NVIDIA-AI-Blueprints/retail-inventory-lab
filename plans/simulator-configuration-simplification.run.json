@@ -152,7 +152,7 @@
       "write_surface_exceptions": []
     },
     {
-      "checkpoint_commit": null,
+      "checkpoint_commit": "32d17b7373c295bc2186c2072e81afc8fadaed86",
       "heading": "Phase 3 - Remove detailed-cost scratch copies",
       "implementation": {
         "completion": "COMPLETE",
