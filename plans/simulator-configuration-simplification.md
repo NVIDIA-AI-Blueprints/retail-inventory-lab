@@ -2,9 +2,9 @@
 
 ## Execution State
 
-**Current Phase:** Phase 2 - Remove derived rollout metadata state
+**Current Phase:** Phase 3 - Remove detailed-cost scratch copies
 **Status:** pending
-**Next Phase:** Phase 3 - Remove detailed-cost scratch copies
+**Next Phase:** Phase 4 - Independent integration validation and completion ledger
 **Final Review:** pending
 **Approval Gate:** Explicit invocation of $implement-plan with this plan path; conversion and execution authorized on 2026-09-18.
 **Integration Target:** min-sim-changes
@@ -352,7 +352,7 @@ uv run --no-sync --directory inventory-lab python -m ruff check src/config src/s
 
 **Goal:** Return unchanged episode identity metadata without redundant device bookkeeping.
 
-**Status:** pending
+**Status:** complete
 
 **Depends on:** Phase 1 - Consolidate lead-time field validation and delete remnants
 
@@ -413,10 +413,10 @@ uv run --no-sync --directory inventory-lab python -m pytest -p no:cacheprovider 
 
 **Acceptance checks:**
 
-- [ ] Seed labels and row/cycle metadata exactly match reference outputs for full and partial cycles.
-- [ ] Direct label domain checks preserve signed-int64 endpoints, negatives and duplicates; reject overflow before simulation.
-- [ ] KPI and trajectory baselines match excluding timing; named RNG streams and surplus-row draws are unchanged.
-- [ ] CPU phase commands pass; required CUDA release validation is a later phase 4 integration gate, not a claim made at this checkpoint.
+- [x] Seed labels and row/cycle metadata exactly match reference outputs for full and partial cycles.
+- [x] Direct label domain checks preserve signed-int64 endpoints, negatives and duplicates; reject overflow before simulation.
+- [x] KPI and trajectory baselines match excluding timing; named RNG streams and surplus-row draws are unchanged.
+- [x] CPU phase commands pass; required CUDA release validation is a later phase 4 integration gate, not a claim made at this checkpoint.
 
 **Review focus:**
 

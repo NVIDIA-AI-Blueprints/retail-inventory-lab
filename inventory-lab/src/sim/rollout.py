@@ -257,21 +257,15 @@ def run_rollout(
         )
     episode_seeds = list(seeds) if seeds is not None else list(range(num_episodes))
     rollout_group_seed = derive_rollout_group_seed(episode_seeds, B)
+    # Preserve the signed-int64 domain formerly enforced by label tensors.
+    if any(seed < -(1 << 63) or seed >= (1 << 63) for seed in episode_seeds):
+        raise ValueError("episode_seeds must be in the signed 64-bit label domain")
     actual_lead_time_gen = make_named_generator(
         rollout_group_seed,
         "actual_lead_time",
         dev,
     )
     demand_gen = make_named_generator(rollout_group_seed, "demand", dev)
-
-    # Track which episode seed label each env slot is currently running.
-    seed_cursor = 0
-    n_initial = min(B, num_episodes)
-    env_seed = torch.full((B,), -1, dtype=torch.long, device=dev)
-    env_seed[:n_initial] = torch.tensor(
-        episode_seeds[:n_initial], dtype=torch.long, device=dev
-    )
-    seed_cursor = n_initial
 
     # ---------------------------------------------------------------
     # State initialization
@@ -306,16 +300,11 @@ def run_rollout(
     # ---------------------------------------------------------------
     # Collection buffers
     # ---------------------------------------------------------------
-    # Batch-level KPI dicts and seed tensors are accumulated on-device
+    # Batch-level KPI dicts are accumulated on-device
     # during the loop.  Per-episode splitting happens after the loop
     # to avoid per-env Python loops and host-device sync in the hot path.
     episodes_collected = 0
     collected_batch_kpis: list[dict[str, Tensor]] = []
-    collected_seed_batches: list[Tensor] = []
-    collected_batch_rows: list[Tensor] = []
-    collected_batch_cycles: list[Tensor] = []
-
-    batch_idx = torch.arange(B, device=dev)  # constant index vector
     cycle_reset_mask = torch.ones(B, dtype=torch.bool, device=dev)
 
     # Pre-allocated buffer for inbound action aggregation (trajectory recording)
@@ -326,15 +315,11 @@ def run_rollout(
     else:
         inbound_edge_dst = None
 
-    # Pre-allocate seeds on GPU to avoid per-reset CPU→GPU transfers
-    all_seeds_t = torch.tensor(episode_seeds, dtype=torch.long, device=dev)
-
     # ---------------------------------------------------------------
     # Rollout loop
     # ---------------------------------------------------------------
     wall_start = time.perf_counter()
 
-    cycle = 0
     while episodes_collected < num_episodes:
         # The named product range covers exactly one synchronized fixed-horizon
         # cycle and closes before rollout-boundary result materialization.
@@ -429,11 +414,10 @@ def run_rollout(
                     state.reset_metrics()
 
             # Every row has now completed exactly T transitions. Select the
-            # required prefix with the static batch index vector; surplus rows
+            # required prefix; surplus rows
             # in a partial final cycle are intentionally omitted only here.
             remaining = num_episodes - episodes_collected
             n_collect = min(B, remaining)
-            cycle_indices = batch_idx[:n_collect]
             batch_kpis = compute_episode_kpis(
                 state,
                 graph,
@@ -441,27 +425,13 @@ def run_rollout(
                 row_count=n_collect,
             )
             collected_batch_kpis.append(batch_kpis)
-            collected_seed_batches.append(env_seed[cycle_indices].clone())
-            collected_batch_rows.append(cycle_indices.clone())
-            collected_batch_cycles.append(
-                torch.full((n_collect,), cycle, dtype=torch.long, device=dev)
-            )
             episodes_collected += n_collect
 
             if recorder is not None:
                 recorder.end_cycle(n_collect)
 
-            # Keep reset and seed placement at the synchronized cycle boundary.
-            n_assign = min(B, num_episodes - seed_cursor)
-            if n_assign > 0:
-                env_seed[:n_assign] = all_seeds_t[
-                    seed_cursor : seed_cursor + n_assign
-                ]
-                seed_cursor += n_assign
-
+            # Keep physical reset at the synchronized cycle boundary.
             state.reset(cycle_reset_mask)
-
-            cycle += 1
 
     wall_end = time.perf_counter()
 
@@ -486,11 +456,6 @@ def run_rollout(
         for index in range(num_episodes)
     ]
 
-    # Transfer seeds to CPU (single host sync at rollout boundary)
-    collected_seeds: list[int] = []
-    if collected_seed_batches:
-        collected_seeds = torch.cat(collected_seed_batches)[:num_episodes].cpu().tolist()
-
     # ---------------------------------------------------------------
     # Assemble trajectories (transfer to CPU at the end)
     # ---------------------------------------------------------------
@@ -502,12 +467,8 @@ def run_rollout(
         "randomness_scope": RANDOMNESS_SCOPE,
         "rollout_group_seed": rollout_group_seed,
         "rollout_batch_size": B,
-        "episode_batch_rows": (
-            torch.cat(collected_batch_rows)[:num_episodes].cpu().tolist()
-        ),
-        "episode_batch_cycles": (
-            torch.cat(collected_batch_cycles)[:num_episodes].cpu().tolist()
-        ),
+        "episode_batch_rows": [index % B for index in range(num_episodes)],
+        "episode_batch_cycles": [index // B for index in range(num_episodes)],
         "random_stream_seeds": {
             "demand": derive_named_stream_seed(rollout_group_seed, "demand"),
             "actual_lead_time": derive_named_stream_seed(
@@ -531,7 +492,7 @@ def run_rollout(
 
     return RolloutResult(
         episode_kpis=episode_kpis,
-        episode_seeds=collected_seeds,
+        episode_seeds=episode_seeds,
         num_episodes=num_episodes,
         horizon=T,
         wall_clock_seconds=wall_end - wall_start,

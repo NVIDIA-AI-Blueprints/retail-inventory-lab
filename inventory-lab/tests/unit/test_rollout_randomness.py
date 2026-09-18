@@ -197,3 +197,80 @@ def test_materialized_initial_inventory_preserves_multicycle_cpu_replay() -> Non
     assert first.trajectories is not None and second.trajectories is not None
     for key, value in first.trajectories.items():
         assert torch.equal(value, second.trajectories[key])
+
+
+@pytest.mark.parametrize(
+    ("batch_size", "seeds", "rows", "cycles"),
+    [
+        (1, [-1, -1, 7], [0, 0, 0], [0, 1, 2]),
+        (2, [-(2**63), 17, 17, 2**63 - 1], [0, 1, 0, 1], [0, 0, 1, 1]),
+        (2, [99, -1, 33, 42, 7], [0, 1, 0, 1, 0], [0, 0, 1, 1, 2]),
+    ],
+)
+@pytest.mark.parametrize("record", [False, True])
+def test_direct_rollout_label_domain_and_cycle_mapping(
+    batch_size, seeds, rows, cycles, record, monkeypatch
+):
+    seeds = list(seeds)
+    components = load_scenario_components("baseline", device="cpu")
+    policy_calls = []
+    draw_batch_sizes = {"demand": [], "lead_time": []}
+    for name, sampler in (
+        ("demand", components.demand_sampler),
+        ("lead_time", components.lead_time_module),
+    ):
+        original = sampler.sample
+
+        def tracked_sample(batch, *args, _name=name, _sample=original, **kwargs):
+            draw_batch_sizes[_name].append(batch)
+            return _sample(batch, *args, **kwargs)
+
+        monkeypatch.setattr(sampler, "sample", tracked_sample)
+
+    def policy(state):
+        policy_calls.append(state.time_step.clone())
+        return torch.zeros(state.inventory.shape[0], components.graph.num_actions)
+
+    result = run_rollout(
+        num_envs=batch_size, episode_horizon=2, device="cpu",
+        graph=components.graph, policy=policy, cost_module=components.cost_module,
+        demand_sampler=components.demand_sampler, lead_time_module=components.lead_time_module,
+        num_episodes=len(seeds), seeds=seeds, store_trajectories=record,
+    )
+    assert result.episode_seeds == seeds
+    assert result.episode_seeds is not seeds
+    assert all(type(seed) is int for seed in result.episode_seeds)
+    assert result.metadata["episode_batch_rows"] == rows
+    assert result.metadata["episode_batch_cycles"] == cycles
+    assert result.metadata["rollout_group_seed"] == derive_rollout_group_seed(seeds, batch_size)
+    expected_steps = 2 * (cycles[-1] + 1)
+    assert len(policy_calls) == expected_steps
+    for index, clock in enumerate(policy_calls):
+        assert torch.equal(clock, torch.full_like(clock, index % 2))
+    assert draw_batch_sizes == {
+        "demand": [batch_size] * expected_steps,
+        "lead_time": [batch_size] * expected_steps,
+    }
+    seeds[0] = 0
+    assert result.episode_seeds[0] != seeds[0]
+
+
+@pytest.mark.parametrize("overflow", [-(2**63) - 1, 2**63])
+@pytest.mark.parametrize("position", [0, 2])
+def test_direct_rollout_rejects_label_overflow_before_simulation(overflow, position, monkeypatch):
+    components = load_scenario_components("baseline", device="cpu")
+    seeds = [11, 22, 33]
+    seeds[position] = overflow
+
+    def unexpected_simulation(*args, **kwargs):
+        pytest.fail("Out-of-range episode labels must fail before simulation")
+
+    monkeypatch.setattr(components.demand_sampler, "sample", unexpected_simulation)
+    monkeypatch.setattr(components.lead_time_module, "sample", unexpected_simulation)
+    with pytest.raises(ValueError, match="signed 64-bit label domain"):
+        run_rollout(
+            num_envs=2, episode_horizon=2, device="cpu", graph=components.graph,
+            policy=unexpected_simulation, cost_module=components.cost_module,
+            demand_sampler=components.demand_sampler, lead_time_module=components.lead_time_module,
+            num_episodes=3, seeds=seeds,
+        )
