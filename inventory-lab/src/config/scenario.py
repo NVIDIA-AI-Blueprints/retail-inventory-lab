@@ -9,7 +9,7 @@ import re
 from dataclasses import dataclass
 from importlib import resources
 from pathlib import Path, PurePosixPath
-from typing import TYPE_CHECKING, Any, cast
+from typing import Any, cast
 
 import torch
 import yaml
@@ -30,9 +30,6 @@ from inventory_lab.sim.costs import CostModule
 from inventory_lab.sim.demand import DemandSampler
 from inventory_lab.sim.lead_time import LeadTimeModule
 from inventory_lab.sim.state import build_scenario_initial_inventory_template
-
-if TYPE_CHECKING:
-    pass
 
 SAFE_SCENARIO_ID = re.compile(r"^[a-z][a-z0-9_-]*$")
 GRAPH_INPUT_FILENAMES = frozenset(

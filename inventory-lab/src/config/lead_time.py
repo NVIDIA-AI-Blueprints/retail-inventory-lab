@@ -18,12 +18,8 @@ from pydantic import BaseModel, ConfigDict, StrictInt, field_validator, model_va
 from inventory_lab.config._numeric import validate_finite_float32
 
 
-class EdgeGroupParams(BaseModel):
-    """Lead-time parameters for a lane-type group of edges.
-
-    Normal/deterministic groups use mean (and stochastic Normal uses std).
-    Categorical groups supply a complete day-to-probability mapping instead.
-    """
+class _EdgeParams(BaseModel):
+    """Shared field validation for group parameters and per-edge overrides."""
 
     model_config = ConfigDict(extra="forbid")
 
@@ -51,36 +47,20 @@ class EdgeGroupParams(BaseModel):
         return v
 
 
-class EdgeOverrideParams(BaseModel):
+class EdgeGroupParams(_EdgeParams):
+    """Lead-time parameters for a lane-type group of edges.
+
+    Normal/deterministic groups use mean (and stochastic Normal uses std).
+    Categorical groups supply a complete day-to-probability mapping instead.
+    """
+
+
+class EdgeOverrideParams(_EdgeParams):
     """Per-edge lead-time override.
 
     Normal/deterministic mean/std fields inherit individually from the group.
     A categorical probabilities mapping replaces the complete group mapping.
     """
-
-    model_config = ConfigDict(extra="forbid")
-
-    mean: float | None = None
-    std: float | None = None
-    probabilities: dict[StrictInt, float] | None = None
-
-    @field_validator("mean")
-    @classmethod
-    def mean_positive_if_set(cls, v: float | None) -> float | None:
-        if v is not None:
-            v = validate_finite_float32(v, "mean", must_remain_positive=True)
-            if v <= 0:
-                raise ValueError(f"mean must be positive, got {v}")
-        return v
-
-    @field_validator("std")
-    @classmethod
-    def std_nonneg_if_set(cls, v: float | None) -> float | None:
-        if v is not None:
-            v = validate_finite_float32(v, "std")
-            if v < 0:
-                raise ValueError(f"std must be non-negative, got {v}")
-        return v
 
 
 class ActualLeadTimeConfig(BaseModel):

@@ -140,3 +140,61 @@ def test_lead_time_model_rejects_invalid_combinations(updates, message):
     raw.update(updates)
     with pytest.raises(ValidationError, match=message):
         config.ActualLeadTimeConfig.model_validate(raw)
+
+
+@pytest.fixture(params=[config.EdgeGroupParams, config.EdgeOverrideParams])
+def lead_time_params_type(request):
+    return request.param
+
+
+@pytest.mark.parametrize(
+    "parameters",
+    [
+        {},
+        {"mean": None, "std": None},
+        {"mean": 1.234567890123},
+        {"std": 0.0},
+        {"std": 1e-50},
+        {"mean": float.fromhex("0x1p-149"), "std": float.fromhex("0x1p-149")},
+        {"mean": float.fromhex("0x1.fffffep127"), "std": float.fromhex("0x1.fffffep127")},
+        {"probabilities": {1: 0.25, 3: 0.75}},
+    ],
+)
+def test_lead_time_parameters_preserve_optional_fields_and_authored_values(
+    lead_time_params_type, parameters,
+):
+    actual = lead_time_params_type.model_validate(parameters)
+    expected = {"mean": None, "std": None, "probabilities": None, **parameters}
+    assert actual.model_dump() == expected
+    assert lead_time_params_type.model_validate_json(actual.model_dump_json()) == actual
+
+
+@pytest.mark.parametrize(
+    ("parameters", "field", "message"),
+    [
+        ({"mean": 0}, "mean", "mean must be positive"),
+        ({"mean": -1}, "mean", "mean must be positive"),
+        ({"mean": 1e-50}, "mean", "mean must remain positive when represented as float32"),
+        ({"std": -1}, "std", "std must be non-negative"),
+        ({"extra": 1}, "extra", "Extra inputs are not permitted"),
+        *[
+            ({field: value}, field, f"{field} must be a finite float32 value")
+            for field in ("mean", "std")
+            for value in (float("nan"), float("inf"), float("-inf"), 1e39)
+        ],
+    ],
+)
+def test_lead_time_parameters_reject_invalid_values(lead_time_params_type, parameters, field, message):
+    with pytest.raises(ValidationError, match=message) as caught:
+        lead_time_params_type.model_validate(parameters)
+    assert caught.value.errors()[0]["loc"] == (field,)
+
+
+@pytest.mark.parametrize("key", ["1", True, 1.0, 1.5])
+def test_lead_time_parameters_require_strict_integer_probability_keys(lead_time_params_type, key):
+    with pytest.raises(ValidationError, match="Input should be a valid integer") as caught:
+        lead_time_params_type.model_validate({"probabilities": {key: 1.0}})
+    error = caught.value.errors()[0]
+    assert error["type"] == "int_type"
+    assert error["loc"][0] == "probabilities"
+    assert error["loc"][-1] == "[key]"

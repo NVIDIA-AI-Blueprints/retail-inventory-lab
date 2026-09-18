@@ -27,7 +27,6 @@ MDP element: objective function.
 
 from __future__ import annotations
 
-import logging
 import warnings
 from dataclasses import dataclass
 
@@ -36,8 +35,6 @@ from torch import Tensor
 
 from inventory_lab.config.cost import ObjectiveConfig
 from inventory_lab.graph.types import CompiledGraph
-
-_log = logging.getLogger(__name__)
 
 # Column indices in the (B, 5) cost tensor.
 COL_HOLDING = 0

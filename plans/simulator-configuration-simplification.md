@@ -2,9 +2,9 @@
 
 ## Execution State
 
-**Current Phase:** Phase 1 - Consolidate lead-time field validation and delete remnants
+**Current Phase:** Phase 2 - Remove derived rollout metadata state
 **Status:** pending
-**Next Phase:** Phase 2 - Remove derived rollout metadata state
+**Next Phase:** Phase 3 - Remove detailed-cost scratch copies
 **Final Review:** pending
 **Approval Gate:** Explicit invocation of $implement-plan with this plan path; conversion and execution authorized on 2026-09-18.
 **Integration Target:** min-sim-changes
@@ -282,7 +282,7 @@ wait for occupied resources and never count skipped CUDA tests as a pass.
 
 **Goal:** Preserve public lead-time parameter behavior with one validation owner and remove unused remnants.
 
-**Status:** pending
+**Status:** complete
 
 **Depends on:** none
 
@@ -340,9 +340,9 @@ uv run --no-sync --directory inventory-lab python -m ruff check src/config src/s
 
 **Acceptance checks:**
 
-- [ ] Public schemas, dumps and representative validation errors match captured baseline.
-- [ ] Targeted commands pass and packaged execution digests are unchanged.
-- [ ] Both public classes cover absent parameters, float32/range failures, extra fields and strict probability keys.
+- [x] Public schemas, dumps and representative validation errors match captured baseline.
+- [x] Targeted commands pass and packaged execution digests are unchanged.
+- [x] Both public classes cover absent parameters, float32/range failures, extra fields and strict probability keys.
 
 **Review focus:**
 
