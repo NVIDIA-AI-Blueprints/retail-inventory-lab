@@ -68,7 +68,7 @@
   },
   "phases": [
     {
-      "checkpoint_commit": null,
+      "checkpoint_commit": "2b5d860854bedfbbed3bef589a072c64740ba0d8",
       "heading": "Phase 1 - Consolidate lead-time field validation and delete remnants",
       "implementation": {
         "completion": "COMPLETE",
