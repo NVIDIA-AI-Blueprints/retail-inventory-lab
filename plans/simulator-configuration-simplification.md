@@ -3,7 +3,7 @@
 ## Execution State
 
 **Current Phase:** Phase 4 - Independent integration validation and completion ledger
-**Status:** pending
+**Status:** complete
 **Next Phase:** none
 **Final Review:** pending
 **Approval Gate:** Explicit invocation of $implement-plan with this plan path; conversion and execution authorized on 2026-09-18.
@@ -494,7 +494,7 @@ uv run --no-sync --directory inventory-lab python -m pytest -p no:cacheprovider 
 
 **Goal:** Validate integrated source and provide complete acceptance evidence for the coordinator final review.
 
-**Status:** pending
+**Status:** complete
 
 **Depends on:** Phase 3 - Remove detailed-cost scratch copies
 
@@ -543,9 +543,9 @@ uv run --no-sync --directory inventory-lab python scripts/check_release_dependen
 
 **Acceptance checks:**
 
-- [ ] Every exact validation command passes with GPU cases actually executed and packaging endpoints unskipped.
-- [ ] Runtime report includes actual source/import identity, commands, results, versions and S001–S004 dispositions.
-- [ ] No unapproved public/configuration/dependency removal or generated artifact changes remain.
+- [x] Every exact validation command passes with GPU cases actually executed and packaging endpoints unskipped.
+- [x] Runtime report includes actual source/import identity, commands, results, versions and S001–S004 dispositions.
+- [x] No unapproved public/configuration/dependency removal or generated artifact changes remain.
 
 **Review focus:**
 
