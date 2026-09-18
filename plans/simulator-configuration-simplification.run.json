@@ -1,0 +1,123 @@
+{
+  "baseline": {
+    "commands": [
+      {
+        "command": "uv run --no-sync --directory inventory-lab python -m ruff check src/sim src/config",
+        "elapsed_seconds": 0.051,
+        "exit_code": 0,
+        "log_path": "/tmp/implement-plan-0e48afc3095948dcb385b0a697b908a4-g2djefr8/baseline-0.log",
+        "result": "All checks passed!\n",
+        "tested_snapshot": {
+          "branch": "codex/implement-simulator-config-20260918",
+          "fingerprint": "23e04b442b53c9336e86f46ad935d10c011bd5447949b16852383ceb1281108d",
+          "head": "39cd2725f2a8b79967efc17b7903f752fba967c8",
+          "worktree": "/home/nvidia/wjcoupe/retail-inventory-lab-simplify-20260918"
+        },
+        "working_directory": "/home/nvidia/wjcoupe/retail-inventory-lab-simplify-20260918"
+      },
+      {
+        "command": "uv run --no-sync --directory inventory-lab python -m pytest -p no:cacheprovider tests/unit/test_config.py tests/unit/test_scenario_config.py tests/unit/test_scenario_catalog.py tests/unit/test_runtime_config.py tests/unit/test_lead_time.py tests/unit/test_new_distribution_families.py tests/unit/test_costs.py tests/unit/test_rollout_randomness.py tests/regression/test_rollout.py -m 'not gpu and not slow and not performance and not multi_gpu and not live' -q",
+        "elapsed_seconds": 10.025,
+        "exit_code": 0,
+        "log_path": "/tmp/implement-plan-0e48afc3095948dcb385b0a697b908a4-g2djefr8/baseline-1.log",
+        "result": "============================= test session starts ==============================\nplatform linux -- Python 3.12.3, pytest-9.0.3, pluggy-1.6.0\nrootdir: /home/nvidia/wjcoupe/retail-inventory-lab-simplify-20260918/inventory-lab\nconfigfile: pyproject.toml\nplugins: hypothesis-6.152.4, anyio-4.13.0, cov-7.1.0, xdist-3.8.0\ncollected 637 items / 141 deselected / 496 selected\n\ntests/unit/test_config.py ....................................           [  7%]\ntests/unit/test_scenario_config.py ..................................... [ 14%]\n........................................................................ [ 29%]\n.......................................                                  [ 37%]\ntests/unit/test_scenario_catalog.py ............                         [ 39%]\ntests/unit/test_runtime_config.py ...................................... [ 47%]\n.........................................................                [ 58%]\ntests/unit/test_lead_time.py ........................................... [ 67%]\n................                                                         [ 70%]\ntests/unit/test_new_distribution_families.py ........................... [ 76%]\n..........................                                               [ 81%]\ntests/unit/test_costs.py ............................................... [ 90%]\n...............                                                          [ 93%]\ntests/unit/test_rollout_randomness.py ..........                         [ 95%]\ntests/regression/test_rollout.py .....................                   [100%]\n\n===================== 496 passed, 141 deselected in 9.19s ======================\n",
+        "tested_snapshot": {
+          "branch": "codex/implement-simulator-config-20260918",
+          "fingerprint": "23e04b442b53c9336e86f46ad935d10c011bd5447949b16852383ceb1281108d",
+          "head": "39cd2725f2a8b79967efc17b7903f752fba967c8",
+          "worktree": "/home/nvidia/wjcoupe/retail-inventory-lab-simplify-20260918"
+        },
+        "working_directory": "/home/nvidia/wjcoupe/retail-inventory-lab-simplify-20260918"
+      }
+    ],
+    "status": "passed",
+    "validated_commit": "39cd2725f2a8b79967efc17b7903f752fba967c8"
+  },
+  "branch": "codex/implement-simulator-config-20260918",
+  "deferred_gpu": {
+    "commands": [],
+    "eligible_source_commit": null,
+    "hardware": null,
+    "result_commit": null,
+    "runtime": null,
+    "section_present": false,
+    "status": "not_applicable",
+    "validated_at_utc": null,
+    "validation_base": null
+  },
+  "environment": {
+    "env_file": "/tmp/implement-plan-0e48afc3095948dcb385b0a697b908a4-g2djefr8/env.sh",
+    "gpu_selection_reason": "GB300 occupied by existing workload; selected idle Ada GPU",
+    "gpu_uuid": "GPU-90fdbae8-8c38-0564-ce78-f8af82ddfddb",
+    "import_root": "/tmp/implement-plan-0e48afc3095948dcb385b0a697b908a4-g2djefr8/imports",
+    "python": "3.12.3",
+    "setup_diagnostics": [
+      "Initial cache permission error resolved by runtime-local cache configuration and escalated worktree checks.",
+      "Sandbox GPU discovery unavailable; escalated CUDA allocation passed."
+    ],
+    "torch": "2.13.0+cu130",
+    "torchrl": "0.12.0"
+  },
+  "final_review": {
+    "repair_commits": [],
+    "review_cycles": [],
+    "status": "pending",
+    "validated_commit": null,
+    "validation": [],
+    "verdict": null
+  },
+  "phases": [
+    {
+      "checkpoint_commit": null,
+      "heading": "Phase 1 - Consolidate lead-time field validation and delete remnants",
+      "implementation": null,
+      "phase_base": null,
+      "review_cycles": [],
+      "status": "pending",
+      "validation": [],
+      "write_surface_exceptions": []
+    },
+    {
+      "checkpoint_commit": null,
+      "heading": "Phase 2 - Remove derived rollout metadata state",
+      "implementation": null,
+      "phase_base": null,
+      "review_cycles": [],
+      "status": "pending",
+      "validation": [],
+      "write_surface_exceptions": []
+    },
+    {
+      "checkpoint_commit": null,
+      "heading": "Phase 3 - Remove detailed-cost scratch copies",
+      "implementation": null,
+      "phase_base": null,
+      "review_cycles": [],
+      "status": "pending",
+      "validation": [],
+      "write_surface_exceptions": []
+    },
+    {
+      "checkpoint_commit": null,
+      "heading": "Phase 4 - Independent integration validation and completion ledger",
+      "implementation": null,
+      "phase_base": null,
+      "review_cycles": [],
+      "status": "pending",
+      "validation": [],
+      "write_surface_exceptions": []
+    }
+  ],
+  "plan": "plans/simulator-configuration-simplification.md",
+  "repository_root": "/home/nvidia/wjcoupe/retail-inventory-lab-simplify-20260918",
+  "run_base": "39cd2725f2a8b79967efc17b7903f752fba967c8",
+  "run_context": {
+    "blockers_path": "plans/simulator-configuration-simplification.blockers.md",
+    "integration_target": "min-sim-changes",
+    "run_id": "0e48afc3095948dcb385b0a697b908a4",
+    "runtime_dir": "/tmp/implement-plan-0e48afc3095948dcb385b0a697b908a4-g2djefr8",
+    "source_base": "c8d321945f269830f5a95186570d0a63deb8c535"
+  },
+  "schema_version": 2,
+  "worktree": "/home/nvidia/wjcoupe/retail-inventory-lab-simplify-20260918"
+}
