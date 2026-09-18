@@ -2,9 +2,9 @@
 
 ## Execution State
 
-**Current Phase:** Phase 3 - Remove detailed-cost scratch copies
+**Current Phase:** Phase 4 - Independent integration validation and completion ledger
 **Status:** pending
-**Next Phase:** Phase 4 - Independent integration validation and completion ledger
+**Next Phase:** none
 **Final Review:** pending
 **Approval Gate:** Explicit invocation of $implement-plan with this plan path; conversion and execution authorized on 2026-09-18.
 **Integration Target:** min-sim-changes
@@ -426,7 +426,7 @@ uv run --no-sync --directory inventory-lab python -m pytest -p no:cacheprovider 
 
 **Goal:** Preserve detailed cost attribution while removing scratch copies, or record the evidence-based S003 deferral.
 
-**Status:** pending
+**Status:** complete
 
 **Depends on:** Phase 2 - Remove derived rollout metadata state
 
@@ -482,9 +482,9 @@ uv run --no-sync --directory inventory-lab python -m pytest -p no:cacheprovider 
 
 **Acceptance checks:**
 
-- [ ] Independent destination/column arithmetic and nonmutation assertions pass.
-- [ ] Matched before/after CPU/CUDA numerical and runtime/memory evidence accepts the direct-scatter change, or S003 is explicitly deferred with baseline code retained.
-- [ ] Required phase commands pass; final CUDA profiler and recording gates run in phase 4.
+- [x] Independent destination/column arithmetic and nonmutation assertions pass.
+- [x] Matched before/after CPU/CUDA numerical and runtime/memory evidence accepts the direct-scatter change, or S003 is explicitly deferred with baseline code retained.
+- [x] Required phase commands pass; final CUDA profiler and recording gates run in phase 4.
 
 **Review focus:**
 

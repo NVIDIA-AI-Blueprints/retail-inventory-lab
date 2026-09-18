@@ -346,22 +346,16 @@ class CostModule:
 
         # Col 3 — variable ordering: c_v[e,k] * a_bar scattered to dst
         var_per_ek = a_bar_ek * parameters.variable_order.unsqueeze(0)  # (B, E, K)
-        var_buf = torch.zeros(B, N, K, dtype=torch.float32, device=dev)
-        var_buf.scatter_add_(1, edge_dst_exp, var_per_ek)
-        result[:, :, :, COL_VAR] = var_buf
+        result[:, :, :, COL_VAR].scatter_add_(1, edge_dst_exp, var_per_ek)
 
         # Col 4 — shipping: c_s[e,k] * a_bar scattered to dst
         ship_per_ek = a_bar_ek * parameters.shipping.unsqueeze(0)  # (B, E, K)
-        ship_buf = torch.zeros(B, N, K, dtype=torch.float32, device=dev)
-        ship_buf.scatter_add_(1, edge_dst_exp, ship_per_ek)
-        result[:, :, :, COL_SHIP] = ship_buf
+        result[:, :, :, COL_SHIP].scatter_add_(1, edge_dst_exp, ship_per_ek)
 
         # Col 2 — fixed ordering: K_e * 1[a_bar[b,e,k] > 0] scattered to dst per SKU
         sku_activated = (a_bar_ek > 0).float()  # (B, E, K)
         fixed_per_ek = sku_activated * parameters.fixed_order.view(1, -1, 1)  # (B, E, K)
-        fixed_buf = torch.zeros(B, N, K, dtype=torch.float32, device=dev)
-        fixed_buf.scatter_add_(1, edge_dst_exp, fixed_per_ek)
-        result[:, :, :, COL_FIXED] = fixed_buf
+        result[:, :, :, COL_FIXED].scatter_add_(1, edge_dst_exp, fixed_per_ek)
 
         return result
 

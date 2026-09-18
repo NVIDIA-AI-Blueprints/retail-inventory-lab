@@ -712,6 +712,54 @@ class TestCostsInTransition:
 class TestComputeDetailed:
     """Tests for CostModule.compute_detailed() → (B, N, K, 5)."""
 
+    def test_repeated_destination_columns_and_input_ownership(self, graph):
+        """Unequal incoming edges accumulate by destination without changing inputs."""
+        dev = _dev(graph)
+        n, k, e = graph.num_nodes, graph.num_skus, graph.num_edges
+        first = graph.edge_id_to_idx["E-3"]  # warehouse_0 -> retailer_0
+        second = graph.edge_id_to_idx["E-7"]  # warehouse_1 -> retailer_0
+        dst = graph.node_id_to_idx[4]
+        inventory = torch.zeros(2, n, k, device=dev)
+        lost = torch.zeros(2, len(graph.retailer_indices), k, device=dev)
+        shipments = torch.zeros(2, e, k, device=dev)
+        inventory[:, dst, 0] = 4
+        lost[:, 0, 0] = 3
+        shipments[0, first, 0] = 2
+        shipments[0, second, 0] = 5
+        shipments[1, second, 0] = 3
+        # SKU 1 stays inactive despite nonzero rates on both incoming edges.
+        fixed = torch.zeros(e, device=dev)
+        variable = torch.zeros(e, k, device=dev)
+        shipping = torch.zeros(e, k, device=dev)
+        fixed[first], fixed[second] = 7, 11
+        variable[first, :], variable[second, :] = 3, 4
+        shipping[first, :], shipping[second, :] = 5, 6
+        parameters = CostParameters(
+            holding=torch.full((n, k), 2.0, device=dev),
+            lost_sales_penalty=torch.full((len(graph.retailer_indices), k), 9.0, device=dev),
+            fixed_order=fixed, variable_order=variable, shipping=shipping,
+        )
+        inputs = [inventory, lost, shipments, graph.edge_dst, graph.retailer_indices,
+                  parameters.holding, parameters.lost_sales_penalty,
+                  fixed, variable, shipping]
+        originals = [value.clone() for value in inputs]
+        aggregate, detailed = CostModule.compute_with_detailed(
+            inventory, lost, shipments, graph, parameters,
+        )
+        expected = torch.zeros(2, n, k, 5, device=dev)
+        # [4*2, 3*9, 7+11, 2*3+5*4, 2*5+5*6]
+        expected[0, dst, 0] = torch.tensor([8, 27, 18, 26, 40], device=dev)
+        # Only the second incoming edge is active for the other batch row.
+        expected[1, dst, 0] = torch.tensor([8, 27, 11, 12, 18], device=dev)
+        torch.testing.assert_close(detailed, expected, rtol=0, atol=0)
+        torch.testing.assert_close(aggregate, expected.sum(dim=(1, 2)), rtol=0, atol=0)
+        for value, original in zip(inputs, originals, strict=True):
+            torch.testing.assert_close(value, original, rtol=0, atol=0)
+        # Returned storage belongs to the result, not any caller-owned tensor.
+        detailed.fill_(-1)
+        for value, original in zip(inputs, originals, strict=True):
+            torch.testing.assert_close(value, original, rtol=0, atol=0)
+
     def test_output_shape(self, cost_module, graph):
         B = 4
         inventory = torch.rand(B, graph.num_nodes, graph.num_skus, device=_dev(graph))
