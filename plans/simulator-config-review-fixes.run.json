@@ -160,7 +160,7 @@
       "write_surface_exceptions": []
     },
     {
-      "checkpoint_commit": null,
+      "checkpoint_commit": "340d1e55d11cd9e2751a7a333a2462ed2e23a2e0",
       "heading": "Phase 2 - Reject scalar demand without full supply eligibility",
       "implementation": {
         "completion": "COMPLETE",
