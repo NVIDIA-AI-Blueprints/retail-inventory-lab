@@ -97,7 +97,7 @@ def test_warmed_configured_resolver_default_path_has_no_cuda_sync_or_d2h(
 
 @pytest.mark.gpu
 @pytest.mark.performance
-@pytest.mark.parametrize("scenario", ["baseline", "ts1"])
+@pytest.mark.parametrize("scenario", ["baseline", "retail_18n_100sku_v1"])
 @pytest.mark.parametrize("store_trajectories", [False, True])
 def test_warmed_synchronized_rollout_cycle_has_no_cuda_sync_d2h_or_nonzero(
     gpu_device, scenario, store_trajectories,
@@ -119,8 +119,8 @@ def test_warmed_synchronized_rollout_cycle_has_no_cuda_sync_d2h_or_nonzero(
         graph,
         gpu_device,
     )
-    if scenario == "ts1":
-        components = load_scenario_components("ts1", device=gpu_device)
+    if scenario == "retail_18n_100sku_v1":
+        components = load_scenario_components("retail_18n_100sku_v1", device=gpu_device)
         graph = components.graph
         lead_time_module = components.lead_time_module
         demand_sampler = components.demand_sampler
@@ -242,7 +242,7 @@ def _benchmark_payload(identity, components, cases, *, cuda):
                      "omp_num_threads": os.environ.get("OMP_NUM_THREADS"),
                      "mkl_num_threads": os.environ.get("MKL_NUM_THREADS"),
                      "cuda_visible_devices": os.environ.get("CUDA_VISIBLE_DEVICES")},
-        "workload": {"scenario": "ts1", "scenario_digest": components.scenario.digest,
+        "workload": {"scenario": "retail_18n_100sku_v1", "scenario_digest": components.scenario.digest,
                      "nodes": graph.num_nodes, "edges": graph.num_edges,
                      "skus": graph.num_skus, "actions": graph.num_actions,
                      "retailers": graph.retailer_indices.numel(),
@@ -358,7 +358,7 @@ def test_accelerator_benchmark_payload_is_stable_without_cuda(monkeypatch):
     def forbidden(*args, **kwargs):
         raise AssertionError("CPU payload must not access CUDA")
 
-    components = load_scenario_components("ts1", device="cpu")
+    components = load_scenario_components("retail_18n_100sku_v1", device="cpu")
     monkeypatch.setattr(torch.cuda, "get_device_properties", forbidden)
     monkeypatch.setattr(torch.cuda, "is_available", forbidden)
     cases = [{"seeds": list(range(32)), "batch_size": 32, "measurements": None}]
@@ -375,7 +375,7 @@ def test_accelerator_benchmark_payload_is_stable_without_cuda(monkeypatch):
 @pytest.mark.performance
 def test_external_provider_dynamic_ss_has_bounded_cuda_validation(gpu_device):
     """Record current boundaries; the deferred optimization owns any count bound."""
-    components = load_scenario_components("ts1", device=gpu_device)
+    components = load_scenario_components("retail_18n_100sku_v1", device=gpu_device)
     profile = _profile_external_decision(components, 32)
     payload = _benchmark_payload("external_provider_validation_profile", components,
                                  [{"batch_size": 32, "seeds": list(range(32)), "profile": profile}], cuda=True)

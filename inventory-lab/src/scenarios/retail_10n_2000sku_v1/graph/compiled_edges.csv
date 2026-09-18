@@ -1,0 +1,17 @@
+compiled_graph_id,edge_id,lane_id,from_node_id,to_node_id,lane_type,cost_per_unit,cost_per_shipment,min_ship_qty,max_ship_qty,priority_rank
+retail_10n_2000sku_v1,E-1,1,1,5,INBOUND,0.5,0,0,,1
+retail_10n_2000sku_v1,E-2,2,1,6,INBOUND,0.5,0,0,,1
+retail_10n_2000sku_v1,E-3,3,2,5,INBOUND,1.0,0,0,,2
+retail_10n_2000sku_v1,E-4,4,2,6,INBOUND,1.0,0,0,,2
+retail_10n_2000sku_v1,E-5,5,3,5,INBOUND,0.5,0,0,,1
+retail_10n_2000sku_v1,E-6,6,3,6,INBOUND,0.5,0,0,,1
+retail_10n_2000sku_v1,E-7,7,4,5,INBOUND,1.0,0,0,,2
+retail_10n_2000sku_v1,E-8,8,4,6,INBOUND,1.0,0,0,,2
+retail_10n_2000sku_v1,E-9,9,5,7,DELIVERY,0.2,0,0,,1
+retail_10n_2000sku_v1,E-10,10,5,8,DELIVERY,0.2,0,0,,1
+retail_10n_2000sku_v1,E-11,11,5,9,DELIVERY,0.4,0,0,,2
+retail_10n_2000sku_v1,E-12,12,5,10,DELIVERY,0.4,0,0,,2
+retail_10n_2000sku_v1,E-13,13,6,7,DELIVERY,0.4,0,0,,2
+retail_10n_2000sku_v1,E-14,14,6,8,DELIVERY,0.4,0,0,,2
+retail_10n_2000sku_v1,E-15,15,6,9,DELIVERY,0.2,0,0,,1
+retail_10n_2000sku_v1,E-16,16,6,10,DELIVERY,0.2,0,0,,1

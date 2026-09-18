@@ -160,3 +160,11 @@ across policy comparisons. The built-in dynamic `(s, S)` benchmark uses only
 primary routes and its existing safety-stock approximation; alternate routes
 require a policy that requests them. RL improvement is an experiment outcome,
 not a property guaranteed by this uncapacitated synthetic network.
+
+## Three-tier retail network with 2,000 SKUs
+
+Use `--scenario retail_10n_2000sku_v1` for 4 suppliers, 2 DCs and 4 stores,
+16 lanes and 24,000 eligible ordering actions. It retains negative-binomial
+demand and categorical lead times with forecasts equal to their moments.
+See the [bundle assumptions and evaluation command](src/scenarios/retail_10n_2000sku_v1/README.md); the separate
+protocol is `examples/configs/evaluation/retail_10n_2000sku.yaml`.

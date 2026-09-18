@@ -1,4 +1,4 @@
-"""Stable identity and focused semantics for the two cutover scenarios."""
+"""Stable identity and focused semantics for the baseline scenario."""
 
 from __future__ import annotations
 

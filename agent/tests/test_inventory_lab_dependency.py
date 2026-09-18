@@ -159,9 +159,9 @@ assert version('inventory-lab') == '0.2.0'
 assert version('inventory-lab-assistant') == '0.2.0'
 assert inventory_lab.__version__ == '0.2.0'
 scenario = load_scenario('baseline')
-ts1 = load_scenario('ts1')
+retail = load_scenario('retail_18n_100sku_v1')
 assert load_scenario_components('baseline', device='cpu').graph.compiled_graph_id == '06aa1e76c9bec6aa'
-assert load_scenario_components('ts1', device='cpu').graph.compiled_graph_id == 'ts1_compiled_00000001'
+assert load_scenario_components('retail_18n_100sku_v1', device='cpu').graph.compiled_graph_id == 'retail_18n_100sku_v1'
 assert find_spec('inventory_lab.config.network') is None
 for name in ('NetworkConfig', 'NodeConfig', 'EdgeConfig'):
     assert not hasattr(__import__('inventory_lab.config', fromlist=[name]), name)
@@ -176,7 +176,7 @@ spec = validate_run_spec({
  'evaluation_protocol': {'num_episodes': 1, 'episode_seeds': [1], 'measurement_steps': 2, 'metrics': ['total_cost']},
 })
 assert spec.mode == 'evaluate'
-assert ts1.digest
+assert retail.digest
 for module in (inventory_lab, inventory_lab_assistant):
     path = Path(module.__file__).resolve()
     assert path.is_relative_to(Path(__import__('sys').prefix).resolve())

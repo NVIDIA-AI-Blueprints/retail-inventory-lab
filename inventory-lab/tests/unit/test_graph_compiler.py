@@ -35,7 +35,7 @@ from tests.scenario_cases import SCENARIO_CASES
 # ---------------------------------------------------------------------------
 
 BASELINE_CSV_DIR = Path(__file__).resolve().parents[2] / "src" / "scenarios" / "baseline" / "graph"
-TS1_CSV_DIR = Path(__file__).resolve().parents[2] / "src" / "scenarios" / "ts1" / "graph"
+RETAIL_CSV_DIR = Path(__file__).resolve().parents[2] / "src" / "scenarios" / "retail_18n_100sku_v1" / "graph"
 
 
 def _copy_baseline_graph(tmp_path: Path) -> Path:
@@ -68,7 +68,11 @@ def baseline_graph() -> CompiledGraph:
 # ---------------------------------------------------------------------------
 
 
-@pytest.mark.parametrize("case", SCENARIO_CASES, ids=lambda case: case[0])
+@pytest.mark.parametrize(
+    "case",
+    [*SCENARIO_CASES, ("retail_18n_100sku_v1", "retail_18n_100sku_v1", (18, 32, 100, 2800), 8)],
+    ids=lambda case: case[0],
+)
 def test_packaged_graph_tensor_contract(case, device):
     scenario, _, (n, e, k, f), r, *_ = case
     graph = compile_graph(BASELINE_CSV_DIR.parent.parent / scenario / "graph", device=device)
@@ -522,7 +526,7 @@ class TestCapacityPools:
 
 class TestStrictCompiledGraphContract:
     def test_packaged_csv_headers_are_exact_and_ordered(self):
-        for graph_dir in (BASELINE_CSV_DIR, TS1_CSV_DIR):
+        for graph_dir in (BASELINE_CSV_DIR, RETAIL_CSV_DIR):
             for filename, expected in CSV_HEADERS.items():
                 with (graph_dir / filename).open(newline="", encoding="utf-8") as fh:
                     assert tuple(next(csv.reader(fh))) == expected

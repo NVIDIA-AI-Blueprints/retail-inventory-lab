@@ -25,7 +25,8 @@ supplier model. It contains no device, environment batch, horizon, seed,
 policy, training, evaluation, tracking, or artifact fields.
 
 Built-in IDs are safe slugs resolved through the versioned package catalog. The
-catalog contains `baseline`, `ts1`, and `retail_18n_100sku_v1`; TS2 is not a packaged scenario.
+catalog contains `baseline`, `retail_18n_100sku_v1`, and
+`retail_10n_2000sku_v1`; TS2 is not a packaged scenario.
 Workspace scenarios use a relative bundle path and the same strict schema and
 digest rules.
 
@@ -139,7 +140,7 @@ authored support. The baseline scenario deliberately authors `[1, 11]`, where
 11 is `ceil(5 + 4 * 1.5)` from the largest configured mean and standard
 deviation. This changes baseline trajectories and expands its pipeline depth
 from 5 to 11; it is a modeling and storage consequence, not a performance
-claim. TS1 remains authored as `[1, 95]`.
+claim. Both retail scenarios use categorical delays supported within `[1, 14]`.
 
 Fixed actual-lead-time models may leave `clamp_max` null. In that case pipeline
 depth is the larger of the effective lower clamp and the maximum projected
@@ -602,3 +603,12 @@ A separate [evaluation protocol](../inventory-lab/examples/configs/evaluation/re
 suggests 60 warm-up days and 365 measurement days with explicit seeds. Pass
 `--horizon 425`; keep policy, runtime, seed provenance and output choices
 caller-owned. Repeat comparisons with the same batching and execution topology.
+
+### Three-tier, 2,000-SKU retail bundle
+
+`retail_10n_2000sku_v1` uses the same schema and actual-process families, with
+4 suppliers, 2 DCs, 4 stores, 16 lanes and 24,000 eligible actions. Two supplier
+pairs each cover 1,000 SKUs; stores can order from either DC. The
+[bundle README](../inventory-lab/src/scenarios/retail_10n_2000sku_v1/README.md)
+specifies assortment, direct-delivery laws, costs and the 41,720-unit daily
+network mean. No warehouse tier or runtime generator is required.

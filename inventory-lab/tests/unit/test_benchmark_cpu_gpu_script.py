@@ -63,7 +63,7 @@ def test_cpu_only_benchmark_runs_full_public_workflow(tmp_path: Path) -> None:
 
 @pytest.mark.parametrize(
     ("scenario", "lead_time_shape"),
-    [("baseline", (8, 2, 7, 10)), ("ts1", (8, 2, 25))],
+    [("baseline", (8, 2, 7, 10)), ("retail_18n_100sku_v1", (8, 2, 32))],
 )
 def test_cpu_replay_exactly_matches_online_cpu_generation(
     scenario: str,

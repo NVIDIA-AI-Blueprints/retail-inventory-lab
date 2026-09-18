@@ -1,5 +1,12 @@
 # Simulator test cleanup and release evidence
 
+> Historical validation record: TS1 was subsequently removed. Current multi-echelon
+> contract checks use the retail scenario, with rollout tests in
+> `tests/regression/test_retail_rollout.py` and profiling/scaling tests in
+> `tests/performance/test_retail_structure.py`. TS1-specific topology assertions
+> and configuration fixtures were retired; the measurements below remain historical.
+
+
 This records the Phase 5 test-only disposition against phase base
 `5ad5cf4c61cfc82bff361889a3b2bd8bbc068ab7`. Production semantics are unchanged.
 Test counts are not an acceptance target; parameterized independent failure cases

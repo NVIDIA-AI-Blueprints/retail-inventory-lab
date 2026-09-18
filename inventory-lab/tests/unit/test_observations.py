@@ -283,30 +283,30 @@ class TestFeatureContent:
 
 
 # ---------------------------------------------------------------------------
-# Tests: action-index integrity on the scaled ts1 graph
+# Tests: action-index integrity on the scaled retail graph
 # ---------------------------------------------------------------------------
 
 
-TS1_CSV_DIR = Path(__file__).resolve().parents[2] / "src" / "scenarios" / "ts1" / "graph"
+RETAIL_CSV_DIR = Path(__file__).resolve().parents[2] / "src" / "scenarios" / "retail_18n_100sku_v1" / "graph"
 
 
-class TestActionIndicesTS1:
+class TestActionIndicesRetail:
     """The flat action set contains exactly the eligible edge/SKU pairs."""
 
     @pytest.fixture()
-    def ts1_graph(self, device):
-        return compile_graph(TS1_CSV_DIR, device=device)
+    def retail_graph(self, device):
+        return compile_graph(RETAIL_CSV_DIR, device=device)
 
-    def test_F_equals_eligible_pair_count(self, ts1_graph):
+    def test_F_equals_eligible_pair_count(self, retail_graph):
         """|F| must equal the number of True slots in edge_sku_mask."""
-        eligible_count = int(ts1_graph.edge_sku_mask.sum().item())
-        assert ts1_graph.num_actions == eligible_count
-        # Sanity: ts1 has fewer eligible pairs than the dense (E*K) space.
-        assert ts1_graph.num_actions < ts1_graph.num_edges * ts1_graph.num_skus
+        eligible_count = int(retail_graph.edge_sku_mask.sum().item())
+        assert retail_graph.num_actions == eligible_count
+        # Sanity: retail has fewer eligible pairs than the dense (E*K) space.
+        assert retail_graph.num_actions < retail_graph.num_edges * retail_graph.num_skus
 
-    def test_action_indices_only_index_eligible_pairs(self, ts1_graph):
+    def test_action_indices_only_index_eligible_pairs(self, retail_graph):
         """Every (action_edge[i], action_sku[i]) must satisfy edge_sku_mask=True."""
-        eligibility = ts1_graph.edge_sku_mask[ts1_graph.action_edge, ts1_graph.action_sku]
+        eligibility = retail_graph.edge_sku_mask[retail_graph.action_edge, retail_graph.action_sku]
         assert eligibility.all(), "action_edge / action_sku reference an ineligible (e, k) pair"
 
 
@@ -314,7 +314,7 @@ class TestActionIndicesTS1:
     ("graph_dir", "expected_dim"),
     [
         (BASELINE_CSV_DIR, 392),
-        (TS1_CSV_DIR, 6156),
+        (RETAIL_CSV_DIR, 15097),
     ],
 )
 def test_policy_input_observation_dimensions_for_maintained_graphs(

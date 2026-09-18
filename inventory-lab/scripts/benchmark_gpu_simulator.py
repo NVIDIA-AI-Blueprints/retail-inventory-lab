@@ -49,7 +49,7 @@ def workloads(suite: str) -> list[Workload]:
     if suite == "execution":
         return [
             w
-            for scenario in ("baseline", "ts1")
+            for scenario in ("baseline", "retail_18n_100sku_v1")
             for w in (
                 *[Workload(scenario, b, 32 if b <= 32 else 512, 8) for b in (1, 8, 32, 128, 512)],
                 Workload(scenario, 32, 32, 64),
@@ -58,9 +58,9 @@ def workloads(suite: str) -> list[Workload]:
             )
         ]
     if suite == "pipeline":
-        return [Workload("ts1", b, b, 8, depth=d) for b in (32, 128, 512) for d in (1, 8, 32)]
+        return [Workload("retail_18n_100sku_v1", b, b, 8, depth=d) for b in (32, 128, 512) for d in (1, 8, 32)]
     if suite == "trajectories":
-        return [Workload("ts1", 32, e, h, trajectories=t, trajectory_chunk_size=c, trajectory_fields=f)
+        return [Workload("retail_18n_100sku_v1", 32, e, h, trajectories=t, trajectory_chunk_size=c, trajectory_fields=f)
                 for e in (32, 128) for h in (8, 64)
                 for t, c, f in ((False, None, None), (True, None, None),
                                 (True, 4, None), (True, 4, ("inventory", "actions")))]
@@ -145,15 +145,23 @@ class Runner:
         self.w = workload
         self.c = load_scenario_components(workload.scenario, device="cuda:0")
         self.lt = self.c.lead_time_module
-        raw = self.lt._config.model_dump()
-        raw.update(
+        # Benchmark-only fixed/Normal variants preserve each resolved lane mean.
+        # Construct a fresh law so categorical PMF fields cannot leak into it.
+        std = 1.0 if workload.stochastic else 0.0
+        means = self.lt.mu_e.detach().cpu().tolist()
+        raw = dict(
             mode="stochastic" if workload.stochastic else "fixed",
             family="normal" if workload.stochastic else "deterministic",
+            bucket_semantics="discrete_arrival_buckets",
+            integer_projection=self.lt._config.integer_projection,
+            sampling_scope=self.lt._config.sampling_scope,
+            clamp_min=self.lt.clamp_min,
+            clamp_max=self.lt.clamp_max,
+            edge_groups={group: {"mean": 1.0, "std": std}
+                         for group in self.lt._config.edge_groups},
+            edge_overrides={edge_id: {"mean": means[index], "std": std}
+                            for edge_id, index in self.c.graph.edge_id_to_idx.items()},
         )
-        for group in raw["edge_groups"].values():
-            group["std"] = 1.0 if workload.stochastic else 0.0
-        for override in raw["edge_overrides"].values():
-            override["std"] = 1.0 if workload.stochastic else 0.0
         if workload.depth is not None:
             raw.update(clamp_max=workload.depth, clamp_min=1)
             for group in raw["edge_groups"].values():
@@ -452,7 +460,7 @@ def main() -> None:
         report["workloads"].append(row)
         (args.output_dir / "results.json").write_text(json.dumps(report, indent=2) + "\n")
         print(json.dumps(row), flush=True)
-    for scenario in ("baseline", "ts1"):
+    for scenario in ("baseline", "retail_18n_100sku_v1"):
         report["profiles"][scenario] = profile_workload(
             Workload(scenario, 32, 64, 8), args.output_dir / f"{scenario}-trace.json"
         )

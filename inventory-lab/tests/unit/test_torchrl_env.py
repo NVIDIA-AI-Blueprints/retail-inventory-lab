@@ -12,7 +12,7 @@ OBSERVATION = ObservationConstructionConfig(time_scale_steps=4)
 ACTION = ActionConfig()
 
 
-@pytest.mark.parametrize("scenario", ["baseline", "ts1"])
+@pytest.mark.parametrize("scenario", ["baseline", "retail_18n_100sku_v1"])
 @pytest.mark.parametrize("include_kpis", [False, True])
 def test_specs_and_rollout_across_episode_boundaries(scenario: str, include_kpis: bool) -> None:
     pytest.importorskip("torchrl")

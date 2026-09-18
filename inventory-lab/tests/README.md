@@ -14,18 +14,18 @@ adapters and examples should delegate to it.
   `rollout_helpers.py` shares construction and iteration; conservation oracles
   remain in test bodies. Process and action generators have separate replayable
   seeds. Every rollout creates a fresh state.
-- `regression/`: rollout/trajectory/replay contracts, TS1 topology and configured
+- `regression/`: rollout/trajectory/replay contracts, retail topology and configured
   rollout correctness, evaluation, artifacts, installed packaging, tracking,
   and distributed runtime helpers. The agent treatment worker integration is
   excluded from the library-only release selections below.
 - `smoke/`: standalone CLI and local-policy workflows. This directory exists;
   smoke markers can additionally identify short checks in other directories.
-- `performance/`: actual CUDA profiling, TS1 batch scaling, and explicitly slow
-  large-scale stress. Ordinary rollout and TS1 correctness moved to
-  `regression/test_rollout.py` and `regression/test_ts1_structure.py`.
+- `performance/`: actual CUDA profiling, retail batch scaling, and explicitly slow
+  large-scale stress. Ordinary rollout and retail correctness moved to
+  `regression/test_rollout.py` and `regression/test_retail_rollout.py`.
 - `profiler_helpers.py`: one CPU-parent/correlation-aware event attribution
   helper. Its synthetic unit regression lives in `unit/test_profiler_helpers.py`.
-- `rollout_fixtures.py` and `ts1_fixtures.py`: fresh component factories shared
+- `rollout_fixtures.py` and `retail_fixtures.py`: fresh component factories shared
   by regression and performance tests; no shared mutable session state.
 - `scenario_cases.py`: immutable packaged identity/dimension expectations.
 
@@ -34,26 +34,29 @@ checks; preserve this path or update the release checker in the same change.
 
 ## Fixtures versus packaged scenarios
 
-Graph CSV fixtures use the packaged baseline and TS1 topology. Their small
-`fixtures/configs` demand, costs, and lead times are deliberately separate
-from complete packaged scenario bundles. Do not substitute one for the other.
+Graph CSV fixtures use baseline and `retail_18n_100sku_v1`. Baseline
+`fixtures/configs` inputs are separate from packaged scenario bundles; retail
+rollout fixtures load the complete bundle. Lead-time unit tests author their
+fixed/Normal variants inline. Do not substitute one for the other.
 
 | Source | Nodes / edges / SKUs / actions | Pipeline depth |
 | --- | --- | --- |
 | Baseline graph with fixed test lead times | 5 / 7 / 10 / 37 | 5 |
 | Baseline graph with stochastic test lead times | 5 / 7 / 10 / 37 | 11 |
-| TS1 graph with fixed or stochastic test lead times | 18 / 25 / 40 / 378 | 5 |
 | Packaged `baseline` scenario | 5 / 7 / 10 / 37 | 11 |
-| Packaged `ts1` scenario | 18 / 25 / 40 / 378 | 95 |
 | Packaged `retail_18n_100sku_v1` scenario | 18 / 32 / 100 / 2,800 | 14 |
+| Packaged `retail_10n_2000sku_v1` scenario | 10 / 16 / 2,000 / 24,000 | 14 |
 
 Explicit edge-day support and projection cases author other depths to verify
 configuration changes propagate. The obsolete composite simulator/training YAML
-fixtures are removed. Baseline, TS1 and retail v1 are maintained packaged scenarios.
+fixtures are removed. Baseline and both retail bundles are maintained packaged scenarios.
+`regression/test_retail_2000sku_scenario.py` checks the three-tier assortment,
+all authored demand/inventory values, lane laws, actual shipments/costs, public
+evaluation and Gym replay.
 `regression/test_retail_network_scenario.py` independently checks retail v1
 routing, assortment, moments, initial-inventory and cost arithmetic, primary
 and alternate shipment flow, and reproducible public evaluation. Legacy
-`scenario_cases.py` golden facts remain specific to baseline and TS1.
+`scenario_cases.py` golden facts remain specific to baseline.
 
 ## Commands and device selection
 
@@ -124,7 +127,7 @@ Invalid CUDA actions run in bounded fresh subprocesses so device assertions cann
 poison later tests. Partial KPI extraction tests accumulator-only access and exact
 output; it no longer asserts incidental CPU profiler operations.
 
-The TS1 scaling gate preserves 32 episodes, horizon 64, batch sizes 1/8/32,
+The retail scaling gate preserves 32 episodes, horizon 64, batch sizes 1/8/32,
 one warmup and five CUDA-event measurements per size. It requires monotonic median
 throughput and at least 1.25x throughput at batch 32 versus batch 1, recording peak
 allocated memory. These are batch-scaling measurements, not before/after speedups.
@@ -146,16 +149,16 @@ loads the scenario, builds the dynamic `(s, S)` policy and public runtime and
 evaluation models, runs the evaluation, and materializes episode, node/SKU, and
 summary KPI records. CUDA is synchronized immediately before and after timing.
 
-Run the TS1 comparison from the repository root:
+Run the retail comparison from the repository root:
 
 ```bash
 uv run --directory inventory-lab python scripts/benchmark_cpu_gpu.py \
-  --scenario ts1 --cuda-device cuda:0 \
+  --scenario retail_18n_100sku_v1 --cuda-device cuda:0 \
   --batch-sizes 1 8 32 128 512 \
   --horizon 365 --cycles-per-sample 3 \
   --warmups 2 --repeats 10 \
   --cpu-threads 4 \
-  --output artifacts/benchmarks/ts1-cpu-gpu.json
+  --output artifacts/benchmarks/retail-cpu-gpu.json
 ```
 
 For each batch size, the benchmark generates demand and stochastic lead times
@@ -227,7 +230,7 @@ The existing batched KPI transfer implementation is measured as it stands.
 
 ```bash
 uv run --directory inventory-lab python -m pytest tests/performance/test_rollout.py::test_accelerator_benchmark_payload_is_stable_without_cuda -q -s -p no:cacheprovider
-uv run --directory inventory-lab python -m pytest tests/performance/test_rollout.py::test_external_provider_dynamic_ss_has_bounded_cuda_validation tests/performance/test_ts1_structure.py::TestTS1ExternalProviderMonteCarloScaling::test_dynamic_ss_external_provider_batch_scaling tests/performance/test_ts1_structure.py::TestTS1MonteCarloMaterialization::test_group_materialization_scaling -q -s -p no:cacheprovider
+uv run --directory inventory-lab python -m pytest tests/performance/test_rollout.py::test_external_provider_dynamic_ss_has_bounded_cuda_validation tests/performance/test_retail_structure.py::TestRetailExternalProviderMonteCarloScaling::test_dynamic_ss_external_provider_batch_scaling tests/performance/test_retail_structure.py::TestRetailMonteCarloMaterialization::test_group_materialization_scaling -q -s -p no:cacheprovider
 ```
 
 Use the same UUID-specific GPU lock, idle device, pinned runtime, source snapshot,
@@ -241,7 +244,7 @@ not CUDA evidence. CUDA-marked tests skip honestly when CUDA is unavailable;
 the unmarked schema test constructs and serializes a CPU payload without calling
 CUDA discovery or property APIs.
 
-External-provider timing uses packaged TS1, DynamicSS, 32 episodes, horizon 64,
+External-provider timing uses packaged retail, DynamicSS, 32 episodes, horizon 64,
 batches 1/8/32 and seed labels 0..31. The provider returns configured moments and
 costs through the ordinary external validation boundary. Materialization timing
 uses configured DynamicSS, 32/512 episodes, horizon 64, batch 32, seed labels

@@ -139,7 +139,7 @@ def _parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser(
         description="Compare matched CPU and CUDA public evaluation workflows."
     )
-    parser.add_argument("--scenario", default="ts1")
+    parser.add_argument("--scenario", default="retail_18n_100sku_v1")
     parser.add_argument("--cuda-device", default="cuda:0")
     parser.add_argument(
         "--cpu-only",

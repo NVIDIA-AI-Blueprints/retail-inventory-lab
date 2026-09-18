@@ -228,7 +228,7 @@ python -m pip install "inventory-lab[mlflow] @ git+https://github.com/NVIDIA-AI-
 Repository users run `uv sync --directory inventory-lab --extra mlflow`.
 The assistant selects the MLflow extra automatically for managed workflows.
 
-Inventory Lab 0.2.0 ships immutable `baseline` and `ts1` scenario bundles;
+Inventory Lab 0.2.0 ships immutable `baseline`, `retail_18n_100sku_v1`, and `retail_10n_2000sku_v1` scenario bundles;
 callers supply runtime, policy, protocol, tracking, and output inputs
 separately. The removed experiment-YAML APIs have no aliases, converter, or
 fallback. See [`docs/config_schema.md`](docs/config_schema.md) for the complete

@@ -13,7 +13,7 @@ import pytest
 REPO_ROOT = Path(__file__).resolve().parent.parent
 CONFIGS_DIR = REPO_ROOT / "tests" / "fixtures" / "configs"
 BASELINE_NETWORK_DIR = REPO_ROOT / "src" / "scenarios" / "baseline" / "graph"
-TS1_NETWORK_DIR = REPO_ROOT / "src" / "scenarios" / "ts1" / "graph"
+RETAIL_NETWORK_DIR = REPO_ROOT / "src" / "scenarios" / "retail_18n_100sku_v1" / "graph"
 
 
 
@@ -89,18 +89,18 @@ def baseline_scenario_dims() -> dict[str, int]:
 
 
 @pytest.fixture
-def ts1_network_dir() -> Path:
-    return TS1_NETWORK_DIR
+def retail_network_dir() -> Path:
+    return RETAIL_NETWORK_DIR
 
 
 @pytest.fixture
-def ts1_scenario_dims() -> dict[str, int]:
-    """Expected dimensions for the test_structure_1 scenario."""
+def retail_scenario_dims() -> dict[str, int]:
+    """Expected dimensions for the retail scenario."""
     return {
         "N": 18,
-        "E": 25,
-        "K": 40,
-        "F": 378,
-        "N_ret": 12,
-        "L_max": 5,
+        "E": 32,
+        "K": 100,
+        "F": 2800,
+        "N_ret": 8,
+        "L_max": 14,
     }

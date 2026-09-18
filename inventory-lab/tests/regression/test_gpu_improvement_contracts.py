@@ -19,7 +19,7 @@ def test_gpu_benchmark_matrix_keeps_scaling_work_constant():
     ns = _gpu_benchmark_namespace()
     rows = ns["workloads"]("execution")
     assert len(rows) == 16
-    for scenario in ("baseline", "ts1"):
+    for scenario in ("baseline", "retail_18n_100sku_v1"):
         fixed = [w for w in rows if w.scenario == scenario and not w.stochastic and w.horizon == 8]
         assert [(w.batch, w.episodes) for w in fixed] == [(1, 32), (8, 32), (32, 32), (128, 512), (512, 512)]
         assert {(w.horizon, w.stochastic) for w in rows if w.scenario == scenario and w.batch == 32} == {
@@ -75,7 +75,7 @@ def test_gpu_benchmark_trajectory_accounting_with_partial_batches(episodes, mode
 def test_gpu_benchmark_resolves_modes_and_replays_cycles(gpu_device):
     ns = _gpu_benchmark_namespace()
     for stochastic in (False, True):
-        runner = ns["Runner"](ns["Workload"]("ts1", 2, 4, 2, stochastic))
+        runner = ns["Runner"](ns["Workload"]("retail_18n_100sku_v1", 2, 4, 2, stochastic))
         assert runner.lt._config.mode == ("stochastic" if stochastic else "fixed")
         for complete in (False, True):
             runner.prepare()

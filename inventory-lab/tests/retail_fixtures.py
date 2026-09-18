@@ -1,0 +1,40 @@
+"""Fresh retail components for multi-echelon rollout checks."""
+
+import pytest
+
+from inventory_lab.config import load_scenario_components
+from inventory_lab.policies import DynamicSSPolicy
+
+
+def _dev(graph):
+    return graph.node_types.device
+
+
+@pytest.fixture
+def components(device):
+    return load_scenario_components("retail_18n_100sku_v1", device=device)
+
+
+@pytest.fixture
+def graph(components):
+    return components.graph
+
+
+@pytest.fixture
+def cost_module(components):
+    return components.cost_module
+
+
+@pytest.fixture
+def demand_sampler(components):
+    return components.demand_sampler
+
+
+@pytest.fixture
+def lead_time_module(components):
+    return components.lead_time_module
+
+
+@pytest.fixture
+def policy(graph):
+    return DynamicSSPolicy(graph)

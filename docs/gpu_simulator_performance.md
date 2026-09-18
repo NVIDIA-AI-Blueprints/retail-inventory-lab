@@ -9,7 +9,7 @@ uv run --directory inventory-lab --extra dev --extra torchrl python scripts/benc
 uv run --directory inventory-lab --extra dev --extra torchrl python scripts/benchmark_gpu_simulator.py --suite trajectories --repeats 5 --output-dir /tmp/inventory-trajectories
 ```
 
-Each suite writes `results.json` and separate warmed baseline/TS1 Chrome traces.
+Each suite writes `results.json` and separate warmed baseline/retail Chrome traces.
 Results include resolved lead-time configuration, GPU UUID, runtime, source HEAD,
 construction time, first-call time, at least five warmed samples, median wall and
 CUDA-event times, throughput, full relative spread `(max-min)/median`, and peak
@@ -19,14 +19,14 @@ Allocator caches are cleared between workloads, not between repetitions; the
 allocated and reserved amounts before each sample make retained storage explicit.
 OOM rows are reported as unavailable, never successful measurements.
 
-Execution covers baseline and TS1, fixed and stochastic lead times, and horizons
+Execution covers baseline and `retail_18n_100sku_v1`, fixed and stochastic lead times, and horizons
 8/64. Fixed horizon-8 scaling compares batches 1/8/32 at 32 total episodes and
 128/512 at 512 total episodes. Horizon-64 and stochastic comparisons use batch
 32 and 32 episodes. Do not claim speedups between the two episode-count groups.
 These are benchmark fixture variants of scenario-owned lead-time parameters:
 fixed mode sets standard deviations to zero; stochastic mode sets them to one,
-including overrides. The original support is preserved. TS1's bundled lead-time
-process itself is stochastic.
+including overrides. The original support is preserved. The retail bundle itself uses categorical lead times; benchmark variants
+use resolved lane means with fresh deterministic/Normal parameter maps.
 
 Three execution modes answer different questions:
 
@@ -50,7 +50,7 @@ CPU-linked kernel totals must not be summed together. Profiling is deliberately
 excluded from throughput samples. No per-step cloning or synchronizing timers
 are inserted; `complete` includes intentional result-boundary CPU transfers.
 
-Pipeline measurements cover TS1 batches 32/128/512 and depths 1/8/32, including the
+Pipeline measurements cover retail batches 32/128/512 and depths 1/8/32, including the
 complete cycle and public rollout. Paired algorithm and operation measurements
 are described below. Trajectory measurements compare disabled, legacy, bounded,
 and selective recording at batch 32, horizons 8/64 and episode counts 32/128.
@@ -64,6 +64,12 @@ The September 11, 2026 experiment used NVIDIA GB300
 `GPU-ebb3bc08-a901-fe9e-affc-26f932657f5d`, Python 3.11.16,
 PyTorch 2.13.0+cu130 and CUDA 13.0, following synchronization repairs at
 `16b08b00a8fe61dcc7eff180eb592b4f147cef9f`.
+## Historical TS1 measurements
+
+TS1 has been retired from the catalog and configuration files. The measurements
+below describe the earlier TS1 workload and are retained as historical evidence;
+they do not establish performance for the current retail benchmark workloads.
+
 Representative warmed TS1 profiling (batch 32, two eight-step cycles) attributed
 52.3 ms CPU / 4.86 ms kernels to transitions, 27.8 ms / 2.26 ms to policy, and
 7.0 ms / 0.52 ms to observations. These instrumented durations establish

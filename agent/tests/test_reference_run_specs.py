@@ -1,4 +1,4 @@
-"""Source parity and packaging checks for the two cutover references."""
+"""Source parity and packaging checks for the maintained reference."""
 
 from __future__ import annotations
 
@@ -12,7 +12,7 @@ from inventory_lab_assistant.experiments import validate_run_spec
 def _references() -> dict[str, object]:
     root = resources.files("inventory_lab_assistant").joinpath("reference_run_specs")
     names = sorted(entry.name for entry in root.iterdir() if entry.name.endswith(".json"))
-    assert names == ["baseline_mlp_train.json", "ts1_dynamic_ss_evaluate.json"]
+    assert names == ["baseline_mlp_train.json"]
     return {
         name: validate_run_spec(json.loads(root.joinpath(name).read_text(encoding="utf-8")))
         for name in names
@@ -22,7 +22,6 @@ def _references() -> dict[str, object]:
 def test_reference_run_specs_match_selected_source_workflows() -> None:
     references = _references()
     baseline = references["baseline_mlp_train.json"]
-    ts1 = references["ts1_dynamic_ss_evaluate.json"]
 
     assert baseline.mode == "train"
     assert baseline.scenario.id == "baseline"
@@ -39,21 +38,6 @@ def test_reference_run_specs_match_selected_source_workflows() -> None:
     assert baseline.post_training_evaluation_protocol is not None
     assert baseline.post_training_evaluation_protocol.warmup_steps == 0
     assert baseline.post_training_evaluation_protocol.measurement_steps == 90
-
-    assert ts1.mode == "evaluate"
-    assert ts1.scenario.id == "ts1"
-    assert ts1.scenario_digest == load_scenario("ts1").digest
-    assert ts1.base_seed == 42
-    assert ts1.horizon == 1095
-    assert ts1.runtime.model_dump() == {
-        "device": "cpu",
-        "num_envs": 16384,
-        "world_size": 1,
-    }
-    assert ts1.policy.kind == "dynamic_ss_policy"
-    assert ts1.evaluation_protocol.warmup_steps == 365
-    assert ts1.evaluation_protocol.measurement_steps == 730
-    assert not hasattr(ts1, "training_protocol")
 
 
 def test_references_pin_explicit_episode_seeds_and_no_treatment() -> None:
@@ -73,6 +57,5 @@ def test_references_pin_explicit_episode_seeds_and_no_treatment() -> None:
         assert "lost_sales_units" in protocol.metrics
         assert "lost_sales_cost" not in protocol.metrics
 
-    assert protocols[0].episode_seeds == protocols[1].episode_seeds
     assert protocols[0].episode_seeds[:3] == [398764591, 1478610112, 1537364731]
     assert protocols[0].episode_seeds[-3:] == [1010941114, 1742722554, 2025950338]
