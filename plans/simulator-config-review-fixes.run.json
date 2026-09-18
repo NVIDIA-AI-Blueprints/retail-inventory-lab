@@ -1,0 +1,108 @@
+{
+  "baseline": {
+    "commands": [
+      {
+        "command": "CUDA_VISIBLE_DEVICES=\"\" uv run --offline --no-sync --directory inventory-lab python -m pytest -p no:cacheprovider -q -m \"not gpu and not slow\" tests/unit/test_torchrl_env.py tests/unit/test_vec_env.py tests/unit/test_scenario_config.py tests/regression/test_torchrl_sampling.py",
+        "exit_code": 0,
+        "log": "/tmp/implement-plan-26085a4f2f2a4106b2bcda3b4e15fd5b-4bplphzi/baseline-0.log",
+        "result": "============================= test session starts ==============================\nplatform linux -- Python 3.12.3, pytest-9.0.3, pluggy-1.6.0\nrootdir: /tmp/retail-inventory-lab-review-fixes-20260918/inventory-lab\nconfigfile: pyproject.toml\nplugins: hypothesis-6.152.4, anyio-4.13.0, cov-7.1.0, xdist-3.8.0\ncollected 214 items / 25 deselected / 189 selected\n\ntests/unit/test_torchrl_env.py ....................                      [ 10%]\ntests/unit/test_vec_env.py ............................                  [ 25%]\ntests/unit/test_scenario_config.py ..................................... [ 44%]\n........................................................................ [ 83%]\n..............................                                           [ 98%]\ntests/regression/test_torchrl_sampling.py ..                             [100%]\n\n=============================== warnings summary ===============================\n<frozen abc>:106\n  <frozen abc>:106: DeprecationWarning: Creating VanillaWeightUpdater which inherits from WeightUpdaterBase is deprecated. Please use WeightSyncScheme from torchrl.weight_update.weight_sync_schemes instead. This will be removed in a future version.\n\n<frozen abc>:106\n  <frozen abc>:106: DeprecationWarning: Creating MultiProcessedWeightUpdater which inherits from WeightUpdaterBase is deprecated. Please use WeightSyncScheme from torchrl.weight_update.weight_sync_schemes instead. This will be removed in a future version.\n\n<frozen abc>:106\n  <frozen abc>:106: DeprecationWarning: Creating RemoteModuleWeightUpdater which inherits from WeightUpdaterBase is deprecated. Please use WeightSyncScheme from torchrl.weight_update.weight_sync_schemes instead. This will be removed in a future version.\n\n<frozen abc>:106\n  <frozen abc>:106: DeprecationWarning: Creating RayWeightUpdater which inherits from WeightUpdaterBase is deprecated. Please use WeightSyncScheme from torchrl.weight_update.weight_sync_schemes instead. This will be removed in a future version.\n\ntests/regression/test_torchrl_sampling.py::test_collector_episode_stream_lifecycle[cpu-set_seed]\ntests/regression/test_torchrl_sampling.py::test_collector_episode_stream_lifecycle[cpu-tensordict]\n  /home/nvidia/wjcoupe/retail-inventory-lab/.venv/lib/python3.12/site-packages/torchrl/collectors/_base.py:452: UserWarning: A policy device was provided but no parameter/buffer could be found in the policy. Casting to policy_device is therefore impossible. The collector will trust that the devices match. To suppress this warning, set `trust_policy=True` when building the collector.\n    warnings.warn(\n\n-- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html\n================ 189 passed, 25 deselected, 6 warnings in 6.34s ================\n",
+        "tested_snapshot": {
+          "branch": "codex/implement-simulator-config-review-fixes-20260918",
+          "fingerprint": "da1b6287a921e6813eb65fead081f5f0b7b545bca0a7b9a6acc6a1e41f8ae976",
+          "head": "ca145816a5cf5b0c263195643308b1d1e0b108a6",
+          "worktree": "/tmp/retail-inventory-lab-review-fixes-20260918"
+        },
+        "working_directory": "/tmp/retail-inventory-lab-review-fixes-20260918"
+      },
+      {
+        "command": "CUDA_VISIBLE_DEVICES=\"$PLAN_GPU_UUID\" flock \"/tmp/inventory-lab-gpu-$PLAN_GPU_UUID.lock\" uv run --offline --no-sync --directory inventory-lab python -c 'import torch; assert torch.cuda.is_available(); x = torch.ones(1, device=\"cuda:0\"); torch.cuda.synchronize(); assert x.cpu().item() == 1'",
+        "exit_code": 0,
+        "log": "/tmp/implement-plan-26085a4f2f2a4106b2bcda3b4e15fd5b-4bplphzi/baseline-1.log",
+        "result": "Passed with no output.",
+        "tested_snapshot": {
+          "branch": "codex/implement-simulator-config-review-fixes-20260918",
+          "fingerprint": "da1b6287a921e6813eb65fead081f5f0b7b545bca0a7b9a6acc6a1e41f8ae976",
+          "head": "ca145816a5cf5b0c263195643308b1d1e0b108a6",
+          "worktree": "/tmp/retail-inventory-lab-review-fixes-20260918"
+        },
+        "working_directory": "/tmp/retail-inventory-lab-review-fixes-20260918"
+      },
+      {
+        "command": "git diff --check",
+        "exit_code": 0,
+        "log": "/tmp/implement-plan-26085a4f2f2a4106b2bcda3b4e15fd5b-4bplphzi/baseline-2.log",
+        "result": "Passed with no output.",
+        "tested_snapshot": {
+          "branch": "codex/implement-simulator-config-review-fixes-20260918",
+          "fingerprint": "da1b6287a921e6813eb65fead081f5f0b7b545bca0a7b9a6acc6a1e41f8ae976",
+          "head": "ca145816a5cf5b0c263195643308b1d1e0b108a6",
+          "worktree": "/tmp/retail-inventory-lab-review-fixes-20260918"
+        },
+        "working_directory": "/tmp/retail-inventory-lab-review-fixes-20260918"
+      }
+    ],
+    "status": "passed",
+    "validated_commit": "ca145816a5cf5b0c263195643308b1d1e0b108a6"
+  },
+  "branch": "codex/implement-simulator-config-review-fixes-20260918",
+  "deferred_gpu": {
+    "commands": [],
+    "eligible_source_commit": null,
+    "hardware": null,
+    "result_commit": null,
+    "runtime": null,
+    "section_present": false,
+    "status": "not_applicable",
+    "validated_at_utc": null,
+    "validation_base": null
+  },
+  "environment": {
+    "gpu_uuid": "GPU-ebb3bc08-a901-fe9e-affc-26f932657f5d",
+    "python": "3.12.3",
+    "setup": "private venv; inherited read-only dependency path; worktree source symlink; runtime/env.sh",
+    "torch": "2.13.0+cu130",
+    "torchrl": "0.12.0"
+  },
+  "final_review": {
+    "repair_commits": [],
+    "review_cycles": [],
+    "status": "pending",
+    "validated_commit": null,
+    "validation": [],
+    "verdict": null
+  },
+  "phases": [
+    {
+      "checkpoint_commit": null,
+      "heading": "Phase 1 - Enforce synchronized TorchRL reset semantics",
+      "implementation": null,
+      "phase_base": null,
+      "review_cycles": [],
+      "status": "pending",
+      "validation": [],
+      "write_surface_exceptions": []
+    },
+    {
+      "checkpoint_commit": null,
+      "heading": "Phase 2 - Reject scalar demand without full supply eligibility",
+      "implementation": null,
+      "phase_base": null,
+      "review_cycles": [],
+      "status": "pending",
+      "validation": [],
+      "write_surface_exceptions": []
+    }
+  ],
+  "plan": "plans/simulator-config-review-fixes.md",
+  "repository_root": "/tmp/retail-inventory-lab-review-fixes-20260918",
+  "run_base": "ca145816a5cf5b0c263195643308b1d1e0b108a6",
+  "run_context": {
+    "blockers_path": "plans/simulator-config-review-fixes.blockers.md",
+    "integration_target": "min-sim-changes",
+    "run_id": "26085a4f2f2a4106b2bcda3b4e15fd5b",
+    "runtime_dir": "/tmp/implement-plan-26085a4f2f2a4106b2bcda3b4e15fd5b-4bplphzi",
+    "source_base": "163e0e0b85cb44d22e059f47f4f28fcf1f8a48d9"
+  },
+  "schema_version": 2,
+  "worktree": "/tmp/retail-inventory-lab-review-fixes-20260918"
+}
