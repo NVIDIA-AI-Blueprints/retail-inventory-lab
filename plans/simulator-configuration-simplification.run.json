@@ -187,7 +187,7 @@
       "write_surface_exceptions": []
     },
     {
-      "checkpoint_commit": null,
+      "checkpoint_commit": "381a18d1c4650ca1dac4cda8e11166da291b0fcf",
       "heading": "Phase 4 - Independent integration validation and completion ledger",
       "implementation": {
         "completion": "COMPLETE",
