@@ -4,15 +4,24 @@ from __future__ import annotations
 
 import asyncio
 import logging
+from datetime import UTC, datetime
 from pathlib import Path
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, ClassVar
+
+from typing_extensions import override
 
 from ...config import EXPERIMENT_STORE, REPO_ROOT
-from ...helpers import file_read_no_fail, utc_now
+from ...helpers import file_read_no_fail
 from ..eventbus import ApplicationService, EventBus
 from ..registry import Registry
 from ..subagents.models import EXPERIMENT_JOB_ROLE_METADATA_KEY, SubagentJob
-from .events import ExperimentCreated, ExperimentResultsChanged, ExperimentStatusChanged, ExperimentUpdated
+from .events import (
+    ExperimentCreated,
+    ExperimentDeleted,
+    ExperimentResultsChanged,
+    ExperimentStatusChanged,
+    ExperimentUpdated,
+)
 from .models import (
     Experiment,
     ExperimentKPIs,
@@ -27,6 +36,7 @@ EXPERIMENT_ID_METADATA_KEY = "experiment_id"
 JUDGE_ACTION_ID_METADATA_KEY = "judge_action_id"
 _RESEARCHER_ROLE = "researcher"
 _DEVELOPER_ROLE = "developer"
+_DEVELOPER_REPORT_PROMPT = "Write the full Inventory Lab experiment report to {report_path}."
 _CANCELLATION_REPORT = """# Experiment cancelled
 
 The experiment was cancelled by the user before completion."""
@@ -50,9 +60,9 @@ class InvalidExperimentTransitionError(ExperimentActionRejectedError):
     """Raised when an experiment lifecycle transition is not allowed."""
 
     def __init__(self, experiment_id: str, current: ExperimentStatus, requested: ExperimentStatus) -> None:
-        self.experiment_id = experiment_id
-        self.current = current
-        self.requested = requested
+        self.experiment_id: str = experiment_id
+        self.current: ExperimentStatus = current
+        self.requested: ExperimentStatus = requested
         super().__init__(f"Experiment {experiment_id} cannot transition from {current} to {requested}.")
 
 
@@ -60,7 +70,7 @@ class ExperimentNotFoundError(KeyError):
     """Raised when an experiment ID is not present in the registry."""
 
     def __init__(self, experiment_id: str) -> None:
-        self.experiment_id = experiment_id
+        self.experiment_id: str = experiment_id
         super().__init__(experiment_id)
 
 
@@ -68,14 +78,14 @@ class ExperimentParentRequiredError(ValueError):
     """Raised when a noninitial experiment omits its parent."""
 
     def __init__(self, available_parent_ids: list[str]) -> None:
-        self.available_parent_ids = tuple(available_parent_ids)
+        self.available_parent_ids: tuple[str, ...] = tuple(available_parent_ids)
         super().__init__("A parent experiment is required after the first experiment.")
 
 
 class ExperimentService(ApplicationService):
     """Manage experiment records and their persisted state."""
 
-    service_name = "experiments"
+    service_name: ClassVar[str] = "experiments"
 
     def __init__(
         self,
@@ -86,12 +96,13 @@ class ExperimentService(ApplicationService):
         event_bus: EventBus | None = None,
     ) -> None:
         super().__init__(event_bus=event_bus)
-        self._registry = registry
-        self._repo_root = repo_root.expanduser().resolve()
-        self._subagents = subagents
+        self._registry: Registry[Experiment] = registry
+        self._repo_root: Path = repo_root.expanduser().resolve()
+        self._subagents: SubagentService | None = subagents
         self._dispatch_locks: dict[str, asyncio.Lock] = {}
 
     @classmethod
+    @override
     def from_config(
         cls,
         *,
@@ -147,7 +158,7 @@ class ExperimentService(ApplicationService):
         plan_md_path.touch()
         report_md_path.touch()
 
-        now = utc_now()
+        now = datetime.now(UTC)
         experiment = Experiment(
             name=name,
             created_at=now,
@@ -174,6 +185,24 @@ class ExperimentService(ApplicationService):
         experiment = self._registry.get(experiment_id)
         if experiment is None:
             raise ExperimentNotFoundError(experiment_id)
+        return experiment
+
+    def delete(self, experiment_id: str) -> Experiment:
+        """Remove an idle experiment record while preserving all artifacts."""
+        experiment = self.get(experiment_id)
+        active_jobs = self._require_subagents().list_jobs(
+            alive_only=True,
+            launch_metadata={EXPERIMENT_ID_METADATA_KEY: experiment_id},
+        )
+        if active_jobs:
+            run_ids = ", ".join(sorted(job.run_id for job in active_jobs))
+            raise ExperimentActionRejectedError(
+                f"Cannot delete experiment {experiment_id} while jobs are active: {run_ids}."
+            )
+        if not self._registry.delete(experiment_id):
+            raise ExperimentNotFoundError(experiment_id)
+        self._publish(ExperimentDeleted(experiment.to_dict()))
+        _LOGGER.info("Deleted experiment record %s without removing artifacts.", experiment_id)
         return experiment
 
     def list_all(self) -> list[Experiment]:
@@ -215,7 +244,7 @@ class ExperimentService(ApplicationService):
                 **current.model_dump(),
                 "name": next_name,
                 "parent_id": next_parent_id,
-                "updated_at": utc_now(),
+                "updated_at": datetime.now(UTC),
             }
         )
         self._registry.save(updated)
@@ -235,7 +264,7 @@ class ExperimentService(ApplicationService):
             return current
 
         current.plan_md_path.write_text(f"{plan}\n", encoding="utf-8")
-        current.updated_at = utc_now()
+        current.updated_at = datetime.now(UTC)
         self._registry.save(current)
         self._publish(ExperimentUpdated(current.to_dict()))
         return current
@@ -259,12 +288,14 @@ class ExperimentService(ApplicationService):
         if current.status is status:
             return current
         if status in TERMINAL_EXPERIMENT_STATUSES:
-            raise ExperimentActionRejectedError("Use finalize_experiment to apply a terminal experiment status.")
+            raise ExperimentActionRejectedError(
+                "Use finish_experiment for SUCCESS or cancel_experiment for FAIL."
+            )
         if status not in ALLOWED_TRANSITIONS[current.status]:
             raise InvalidExperimentTransitionError(experiment_id, current.status, status)
         previous_status = current.status
         current.status = status
-        current.updated_at = utc_now()
+        current.updated_at = datetime.now(UTC)
         self._registry.save(current)
         payload = current.to_dict()
         payload["previous_status"] = previous_status.value
@@ -282,45 +313,44 @@ class ExperimentService(ApplicationService):
         experiment_id: str,
         *,
         status: ExperimentStatus,
-        report_markdown: str,
         kpis: ExperimentKPIs | None = None,
     ) -> Experiment:
-        """Write the report, promote evaluation KPIs, and finish an experiment."""
+        """Validate the persisted report, promote KPIs, and finish an experiment."""
         if status not in TERMINAL_EXPERIMENT_STATUSES:
             raise ExperimentActionRejectedError("Final experiment status must be SUCCESS or FAIL.")
         current = self.get(experiment_id)
         kpis = kpis or ExperimentKPIs()
-        report = report_markdown.strip()
-        if current.status in TERMINAL_EXPERIMENT_STATUSES:
-            persisted_report = file_read_no_fail(current.report_md_path)
-            if current.status is status and current.kpis == kpis and persisted_report == report:
-                return current
+        if current.report_md_path is None:
+            raise ExperimentActionRejectedError("Experiment has no report path.")
+        report = (file_read_no_fail(current.report_md_path) or "").strip()
+        if (
+            current.status in TERMINAL_EXPERIMENT_STATUSES
+            and current.status is status
+            and current.kpis == kpis
+            and report
+        ):
+            return current
         if status not in ALLOWED_TRANSITIONS[current.status]:
             raise InvalidExperimentTransitionError(experiment_id, current.status, status)
         if not report:
             raise ExperimentActionRejectedError("Final experiment report must not be empty.")
 
         if status is ExperimentStatus.SUCCESS:
-            missing_kpis = [name for name, value in kpis.model_dump().items() if value is None]
+            missing_kpis = [
+                name for name, value in kpis.model_dump().items() if value is None  # pyright: ignore[reportAny]
+            ]
             if missing_kpis:
                 raise ExperimentActionRejectedError(
                     f"Successful experiments require all evaluation KPIs: {', '.join(missing_kpis)}"
                 )
-        if current.report_md_path is None:
-            raise ExperimentActionRejectedError("Experiment has no report path.")
-
         validated = Experiment.model_validate(
             {
                 **current.model_dump(),
                 "kpis": kpis,
                 "status": status,
-                "plan_md_path": None,
-                "updated_at": utc_now(),
+                "updated_at": datetime.now(UTC),
             }
         )
-        current.report_md_path.write_text(f"{report}\n", encoding="utf-8")
-        if current.plan_md_path is not None:
-            current.plan_md_path.unlink(missing_ok=True)
         self._registry.save(validated)
         self._publish(ExperimentResultsChanged(validated.to_dict()))
         payload = validated.to_dict()
@@ -340,16 +370,44 @@ class ExperimentService(ApplicationService):
         await self._stop_active_jobs(experiment_id)
         return self.set_status(experiment_id, ExperimentStatus.DRAFT)
 
+    async def restart(self, experiment_id: str) -> Experiment:
+        """Reset a terminal experiment to draft while preserving its artifacts."""
+        current = self.get(experiment_id)
+        if current.status not in TERMINAL_EXPERIMENT_STATUSES:
+            raise ExperimentActionRejectedError("Only a SUCCESS or FAIL experiment can be restarted.")
+
+        # Stop stale linked work before reopening the experiment lifecycle.
+        await self._stop_active_jobs(experiment_id)
+
+        previous_status = current.status
+        restarted = Experiment.model_validate(
+            {
+                **current.model_dump(),
+                "status": ExperimentStatus.DRAFT,
+                "kpis": ExperimentKPIs(),
+                "updated_at": datetime.now(UTC),
+            }
+        )
+        self._registry.save(restarted)
+        self._publish(ExperimentResultsChanged(restarted.to_dict()))
+        payload = restarted.to_dict()
+        payload["previous_status"] = previous_status.value
+        self._publish(ExperimentStatusChanged(payload))
+        _LOGGER.info("Restarted experiment %s from %s.", restarted.id, previous_status.value)
+        return restarted
+
     async def cancel(self, experiment_id: str) -> Experiment:
         """Stop active experiment work and finish the experiment as failed."""
         current = self.get(experiment_id)
         await self._stop_active_jobs(experiment_id)
         if current.status is ExperimentStatus.FAIL:
             return current
+        if current.report_md_path is None:
+            raise ExperimentActionRejectedError("Experiment has no report path.")
+        current.report_md_path.write_text(f"{_CANCELLATION_REPORT}\n", encoding="utf-8")
         return self.finalize(
             experiment_id,
             status=ExperimentStatus.FAIL,
-            report_markdown=_CANCELLATION_REPORT,
         )
 
     async def dispatch_researcher(
@@ -384,12 +442,12 @@ class ExperimentService(ApplicationService):
         """Dispatch development and link the new job to its experiment."""
         lock = self._dispatch_locks.setdefault(experiment_id, asyncio.Lock())
         async with lock:
-            self.get(experiment_id)
+            experiment = self.get(experiment_id)
             self._ensure_no_active_opposite_role(experiment_id, _DEVELOPER_ROLE)
             job = await self._dispatch(
                 _DEVELOPER_ROLE,
                 experiment_id,
-                prompt,
+                self._developer_prompt(experiment, prompt),
                 thread_id=thread_id,
                 action_id=action_id,
             )
@@ -403,7 +461,7 @@ class ExperimentService(ApplicationService):
         prompt: str,
     ) -> SubagentJob:
         """Continue an interrupted experiment job and retain its role in job history."""
-        self.get(experiment_id)
+        experiment = self.get(experiment_id)
         subagents = self._require_subagents()
         try:
             original = subagents.get_job(run_id)
@@ -411,12 +469,25 @@ class ExperimentService(ApplicationService):
             raise ValueError(f"Subagent job {run_id} is not linked to experiment {experiment_id}.") from exc
         if original.launch_metadata.get(EXPERIMENT_ID_METADATA_KEY) != experiment_id:
             raise ValueError(f"Subagent job {run_id} is not linked to experiment {experiment_id}.")
-        _ = original.experiment_role
+        role = original.experiment_role
+        if role == _DEVELOPER_ROLE:
+            prompt = self._developer_prompt(experiment, prompt)
         return await subagents.continue_interrupted_job(run_id, prompt)
+
+    def _developer_prompt(self, experiment: Experiment, prompt: str) -> str:
+        """Attach the experiment-owned report destination to developer work."""
+        if experiment.report_md_path is None:
+            raise ExperimentActionRejectedError(f"Experiment {experiment.id} has no report path.")
+        report_instruction = _DEVELOPER_REPORT_PROMPT.format(report_path=experiment.report_md_path)
+        return f"{prompt}\n\n{report_instruction}"
 
     def _publish(
         self,
-        event: ExperimentCreated | ExperimentUpdated | ExperimentStatusChanged | ExperimentResultsChanged,
+        event: ExperimentCreated
+        | ExperimentDeleted
+        | ExperimentUpdated
+        | ExperimentStatusChanged
+        | ExperimentResultsChanged,
     ) -> None:
         """Publish an experiment event when the service has an event bus."""
         if self._event_bus is not None:
@@ -453,11 +524,7 @@ class ExperimentService(ApplicationService):
             alive_only=True,
             launch_metadata={EXPERIMENT_ID_METADATA_KEY: experiment_id},
         )
-        threads = {
-            (job.subagent, job.thread_id)
-            for job in active_jobs
-            if job.thread_id is not None
-        }
+        threads = {(job.subagent, job.thread_id) for job in active_jobs if job.thread_id is not None}
         for subagent_name, thread_id in sorted(threads):
             await subagents.stop_thread(subagent_name, thread_id)
 

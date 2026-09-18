@@ -6,7 +6,7 @@ import os
 import re
 from hashlib import sha256
 from pathlib import Path
-from typing import Annotated, Any, ClassVar, Literal, Self, TypeAlias, cast
+from typing import Annotated, Any, ClassVar, Literal, Self, TypeAlias
 
 import yaml
 from pydantic import (
@@ -50,7 +50,7 @@ class InventoryAgentConfigError(ValueError):
 class ModelConfig(BaseModel):
     """OpenAI-compatible model settings for Inventory Agent."""
 
-    model_config = ConfigDict(extra="forbid")
+    model_config: ClassVar[ConfigDict] = ConfigDict(extra="forbid")
 
     url: str = Field(
         min_length=1,
@@ -76,11 +76,6 @@ class ModelConfig(BaseModel):
         ge=0,
         description="Maximum number of model request retries.",
     )
-    empty_response_retries: int = Field(
-        default=5,
-        ge=0,
-        description="Maximum retries after the model returns no assistant text or tool calls.",
-    )
     timeout: float = Field(
         default=120,
         gt=0,
@@ -104,7 +99,7 @@ class ModelConfig(BaseModel):
 class SubagentConfigBase(BaseModel):
     """Shared configuration options for managed subagents."""
 
-    model_config = ConfigDict(extra="forbid")
+    model_config: ClassVar[ConfigDict] = ConfigDict(extra="forbid")
 
     response_cache: Path | None = Field(
         default=None,
@@ -115,10 +110,10 @@ class SubagentConfigBase(BaseModel):
 class AIQSubagentConfig(SubagentConfigBase):
     """Configuration for an AIQ-backed managed subagent."""
 
-    model_config = ConfigDict(extra="forbid")
+    model_config: ClassVar[ConfigDict] = ConfigDict(extra="forbid")
 
     response_cache: Path | None = Field(
-        default=Path("reports"),
+        default=Path("research"),
         description="Shared project directory where completed AIQ research reports are stored.",
     )
 
@@ -134,7 +129,7 @@ class AIQSubagentConfig(SubagentConfigBase):
 class DisabledSubagentConfig(BaseModel):
     """Configuration for an intentionally disabled subagent role."""
 
-    model_config = ConfigDict(extra="forbid")
+    model_config: ClassVar[ConfigDict] = ConfigDict(extra="forbid")
 
     type: Literal["disabled"] = Field(
         default="disabled",
@@ -150,7 +145,7 @@ class DisabledSubagentConfig(BaseModel):
 class ACPBaseSubagentConfig(SubagentConfigBase):
     """Shared configuration for ACP-backed managed subagents."""
 
-    model_config = ConfigDict(extra="forbid")
+    model_config: ClassVar[ConfigDict] = ConfigDict(extra="forbid")
 
     command: str = Field(
         min_length=1,
@@ -198,15 +193,33 @@ class OpinionatedSubagentConfigMixin:
 
     @model_validator(mode="after")
     def _validate_opinionated_defaults(self) -> Self:
-        model_fields = cast(type[BaseModel], type(self)).model_fields
+        model = self
+        assert isinstance(model, BaseModel), "Opinionated MixIn only applies to BaseModel."
+
+        model_fields = type(model).model_fields
         overridden = [
             name
             for name in self._opinionated_fields
             if getattr(self, name) != model_fields[name].get_default(call_default_factory=True)
         ]
         if overridden:
+            # Render the effective preset as a valid custom ACP block so the error is actionable.
             fields = ", ".join(overridden)
-            raise ValueError(f"opinionated subagent settings cannot be overridden: {fields}")
+            effective_values = model.model_dump(exclude_none=True)
+            custom_config = {
+                "type": "acp",
+                **{
+                    name: value
+                    for name, value in effective_values.items()  # pyright: ignore[reportAny]
+                    if name != "type"
+                },
+            }
+            custom_yaml = yaml.safe_dump(custom_config, sort_keys=False).rstrip()
+            preset_type = effective_values["type"]  # pyright: ignore[reportAny]
+            raise ValueError(
+                f"the {preset_type!r} subagent preset does not allow overriding: {fields}. "
+                f"To customize these settings, replace that subagent block with:\n\n{custom_yaml}"
+            )
         return self
 
 
@@ -236,7 +249,7 @@ class CodexSubagentConfig(OpinionatedSubagentConfigMixin, ACPBaseSubagentConfig)
         description="Command used to launch the Codex ACP adapter.",
     )
     args: list[str] = Field(
-        default_factory=lambda: ["@zed-industries/codex-acp@0.16.0"],
+        default_factory=lambda: ["-y", "@agentclientprotocol/codex-acp@latest"],
         description="Command arguments for the Codex ACP adapter.",
     )
     env: list[str] = Field(
@@ -248,8 +261,8 @@ class CodexSubagentConfig(OpinionatedSubagentConfigMixin, ACPBaseSubagentConfig)
         min_length=1,
         description="ACP session configuration option ID used to select the Codex model.",
     )
-    session_mode: str = Field(
-        default="auto",
+    session_mode: str | None = Field(
+        default="agent",
         min_length=1,
         description="Fixed Codex ACP session mode.",
     )
@@ -273,7 +286,7 @@ class ClaudeCodeSubagentConfig(OpinionatedSubagentConfigMixin, ACPBaseSubagentCo
         description="Command used to launch the Claude Agent ACP adapter.",
     )
     args: list[str] = Field(
-        default_factory=lambda: ["@agentclientprotocol/claude-agent-acp"],
+        default_factory=lambda: ["-y", "@agentclientprotocol/claude-agent-acp@latest"],
         description="Command arguments for the Claude Agent ACP adapter.",
     )
     env: list[str] = Field(
@@ -285,7 +298,7 @@ class ClaudeCodeSubagentConfig(OpinionatedSubagentConfigMixin, ACPBaseSubagentCo
         min_length=1,
         description="ACP session configuration option ID used to select the Claude model.",
     )
-    session_mode: str = Field(
+    session_mode: str | None = Field(
         default="auto",
         min_length=1,
         description="Fixed Claude Agent ACP session mode.",
@@ -304,11 +317,7 @@ SubagentConfig: TypeAlias = Annotated[
     Field(discriminator="type"),
 ]
 ResearcherSubagentConfig: TypeAlias = Annotated[
-    AIQSubagentConfig
-    | ACPSubagentConfig
-    | CodexSubagentConfig
-    | ClaudeCodeSubagentConfig
-    | DisabledSubagentConfig,
+    AIQSubagentConfig | ACPSubagentConfig | CodexSubagentConfig | ClaudeCodeSubagentConfig | DisabledSubagentConfig,
     Field(discriminator="type"),
 ]
 
@@ -316,7 +325,7 @@ ResearcherSubagentConfig: TypeAlias = Annotated[
 class SubagentsConfig(BaseModel):
     """Configuration for Arena-managed subagents."""
 
-    model_config = ConfigDict(extra="forbid")
+    model_config: ClassVar[ConfigDict] = ConfigDict(extra="forbid")
 
     max_concurrent: int = Field(
         default=4,
@@ -366,27 +375,27 @@ class SubagentsConfig(BaseModel):
 class JudgeConfig(BaseModel):
     """Configuration for the internal experiment judge."""
 
-    model_config = ConfigDict(extra="forbid")
+    model_config: ClassVar[ConfigDict] = ConfigDict(extra="forbid")
 
     model: ModelConfig = Field(
-        description="OpenAI-compatible model used for judge decisions.",
+        description="OpenAI-compatible model used for judge evaluations.",
     )
     tool_call_limit: int = Field(
         default=100,
         ge=1,
-        description="Maximum tool calls allowed for one judge decision.",
+        description="Maximum tool calls allowed for one judge evaluation.",
     )
     max_concurrent: int = Field(
         default=4,
         ge=1,
-        description="Maximum number of judge decisions that may run concurrently across experiments.",
+        description="Maximum number of judge evaluations that may run concurrently across experiments.",
     )
 
 
 class APIConfig(BaseModel):
     """HTTP API service configuration."""
 
-    model_config = ConfigDict(extra="forbid")
+    model_config: ClassVar[ConfigDict] = ConfigDict(extra="forbid")
 
     host: str = Field(
         default="127.0.0.1",
@@ -404,7 +413,7 @@ class APIConfig(BaseModel):
 class LoggingConfig(BaseModel):
     """Bounded file logging settings."""
 
-    model_config = ConfigDict(extra="forbid")
+    model_config: ClassVar[ConfigDict] = ConfigDict(extra="forbid")
 
     max_bytes: int = Field(
         default=10 * 1024 * 1024,
@@ -421,7 +430,7 @@ class LoggingConfig(BaseModel):
 class InventoryAgentConfig(BaseModel):
     """Top-level Inventory Agent configuration."""
 
-    model_config = ConfigDict(extra="forbid")
+    model_config: ClassVar[ConfigDict] = ConfigDict(extra="forbid")
 
     judge: JudgeConfig
     api: APIConfig = Field(default_factory=APIConfig)
@@ -437,7 +446,7 @@ class InventoryAgentConfig(BaseModel):
 
         try:
             with path.open(encoding="utf-8") as file:
-                data: Any = yaml.safe_load(file)
+                data: Any = yaml.safe_load(file)  # pyright: ignore[reportAny, reportExplicitAny]
         except OSError as exc:
             raise InventoryAgentConfigError(f"Unable to read Inventory Agent config file {path}: {exc}") from exc
         except yaml.YAMLError as exc:
@@ -522,7 +531,9 @@ _CONFIG: InventoryAgentConfig | None = None
 def load_config(path: Path | None = None) -> InventoryAgentConfig:
     """Load and cache the runtime configuration on demand."""
     global _CONFIG
-    _CONFIG = InventoryAgentConfig.from_yaml_file(CONFIG_FILE if path is None else path)
+    _CONFIG = InventoryAgentConfig.from_yaml_file(  # pyright: ignore[reportConstantRedefinition]
+        CONFIG_FILE if path is None else path
+    )
     return _CONFIG
 
 

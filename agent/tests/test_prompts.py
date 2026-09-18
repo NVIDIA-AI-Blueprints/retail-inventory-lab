@@ -24,12 +24,20 @@ def test_judge_prompt_includes_worker_capabilities_and_paths(tmp_path: Path) -> 
     assert "Do not dispatch a disabled role" in prompt
     assert str(tmp_path) in prompt
     assert str(requested_cwd) in prompt
-    assert "return plan changes as structured `update_plan` actions" in prompt
-    assert "Return an empty action list when no mutation or intervention is needed" in " ".join(prompt.split())
-    assert "Every action object uses an `action` discriminator, never `type`" in prompt
-    assert '{"rationale": "...", "actions": [...]}' in prompt
-    assert "Never return an action object directly" in " ".join(prompt.split())
-    assert '"action": "finalize"' in prompt
-    assert '"cvar_95_total_cost"' in prompt
-    assert "make at most one `read_file` call" in " ".join(prompt.split())
+    normalized_prompt = " ".join(prompt.split())
+    assert "use `read_file` to read the experiment plan" in normalized_prompt
+    assert "resulting experiment report" in normalized_prompt
+    assert "Do not assess the quality of the code" in normalized_prompt
+    assert "Do not reject completed work because you would have done it differently" in normalized_prompt
+    assert "Obtain every KPI passed to `finish_experiment` from the report" in normalized_prompt
+    assert "convert values abbreviated in millions to their full numeric values" in normalized_prompt
+    assert "do not edit project files" in normalized_prompt
+    assert "Cancel after repeated redispatches fail to make meaningful progress" in normalized_prompt
+    assert "successfully calling exactly one lifecycle tool" in normalized_prompt
+    assert "Do not return a JSON decision" in normalized_prompt
+    assert "finish_experiment" in prompt
+    assert "cancel_experiment" in prompt
+    assert "block_experiment" in prompt
+    assert '"report_markdown"' not in prompt
+    assert "cvar_95_total_cost" in prompt
     assert "## Experiment Management" not in prompt

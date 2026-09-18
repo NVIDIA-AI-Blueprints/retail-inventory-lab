@@ -1,0 +1,181 @@
+"""Enforce successful MCP mutation-call limits within one agent run."""
+
+from __future__ import annotations
+
+from collections.abc import Mapping, Sequence
+from typing import TYPE_CHECKING, Annotated, NotRequired, cast
+
+from langchain.agents.middleware import AgentMiddleware, hook_config
+from langchain.agents.middleware.types import AgentState, ContextT, PrivateStateAttr, ResponseT
+from langchain_core.messages import AIMessage, HumanMessage, ToolMessage
+from langchain_core.tools import BaseTool
+from langgraph.channels.untracked_value import UntrackedValue  # pyright: ignore[reportMissingTypeStubs]
+from typing_extensions import override
+
+if TYPE_CHECKING:
+    from langgraph.runtime import Runtime
+
+_MUTATION_TOOL_TAG = "mutation"
+_MINIMUM_RETRY_LIMIT = 1
+
+
+class MutationLimitError(RuntimeError):
+    """Raised when an agent violates its mutation-call limits."""
+
+
+class MutationLimitsState(AgentState[ResponseT]):
+    """Track retries used to satisfy the minimum mutation-call limit."""
+
+    mutation_minimum_retry_count: NotRequired[Annotated[int, UntrackedValue, PrivateStateAttr]]
+
+
+class MutationLimitsMiddleware(AgentMiddleware[MutationLimitsState[ResponseT], ContextT, ResponseT]):
+    """Require successful MCP mutation calls within configurable limits."""
+
+    state_schema = MutationLimitsState  # type: ignore[assignment]  # pyright: ignore[reportUnannotatedClassAttribute, reportInvalidTypeForm]
+
+    def __init__(
+        self,
+        tools: Sequence[BaseTool],
+        min_calls: int = 0,
+        max_calls: int = 1,
+        mutation_tag: str = _MUTATION_TOOL_TAG,
+    ) -> None:
+        if min_calls < 0:
+            raise ValueError("min_calls must be non-negative.")
+        if max_calls < min_calls:
+            raise ValueError("max_calls must be greater than or equal to min_calls.")
+        self._min_calls: int = min_calls
+        self._max_calls: int = max_calls
+        self._mutation_tool_names: frozenset[str] = frozenset(
+            tool.name for tool in tools if _tool_has_tag(tool, mutation_tag)
+        )
+
+    @override
+    @hook_config(can_jump_to=["model"])
+    def after_model(
+        self,
+        state: MutationLimitsState[ResponseT],
+        runtime: Runtime[ContextT],
+    ) -> dict[str, object] | None:
+        """Return failed tool results for requests exceeding the mutation maximum."""
+        del runtime
+        messages = state.get("messages", [])
+        last_ai_message = next((message for message in reversed(messages) if isinstance(message, AIMessage)), None)
+        if last_ai_message is None:
+            return None
+
+        mutation_calls = [
+            tool_call
+            for tool_call in last_ai_message.tool_calls
+            if tool_call["name"] in self._mutation_tool_names
+        ]
+        if not mutation_calls:
+            return None
+
+        successful_calls = self._successful_call_count(messages)
+        if successful_calls + len(mutation_calls) > self._max_calls:
+            names = ", ".join(tool_call["name"] for tool_call in mutation_calls)
+            mutation_error = (
+                f"At most {self._max_calls} successful mutation calls are allowed per run; "
+                f"the requested mutation batch was not executed: {names}. Choose an allowed next action."
+            )
+            return {
+                "messages": [
+                    ToolMessage(
+                        content=(
+                            mutation_error
+                            if tool_call["name"] in self._mutation_tool_names
+                            else "This tool call was not executed because its batch exceeded the mutation limit."
+                        ),
+                        tool_call_id=tool_call["id"],
+                        name=tool_call["name"],
+                        status="error",
+                    )
+                    for tool_call in last_ai_message.tool_calls
+                ],
+                "jump_to": "model",
+            }
+        return None
+
+    @override
+    async def aafter_model(
+        self,
+        state: MutationLimitsState[ResponseT],
+        runtime: Runtime[ContextT],
+    ) -> dict[str, object] | None:
+        """Apply the synchronous mutation limit to an asynchronous model step."""
+        return self.after_model(state, runtime)
+
+    @override
+    @hook_config(can_jump_to=["model"])
+    def after_agent(
+        self,
+        state: MutationLimitsState[ResponseT],
+        runtime: Runtime[ContextT],
+    ) -> dict[str, object] | None:
+        """Retry once when the agent finishes below its successful mutation minimum."""
+        del runtime
+        successful_calls = self._successful_call_count(state.get("messages", []))
+        if successful_calls >= self._min_calls:
+            return None
+
+        retry_count = state.get("mutation_minimum_retry_count", 0)
+        if retry_count >= _MINIMUM_RETRY_LIMIT:
+            raise MutationLimitError(
+                f"Agent finished with {successful_calls} successful mutation calls; "
+                f"at least {self._min_calls} required."
+            )
+        return {
+            "messages": [
+                HumanMessage(
+                    content=f"You must successfully call at least {self._min_calls} mutation tool before finishing."
+                )
+            ],
+            "mutation_minimum_retry_count": retry_count + 1,
+            "jump_to": "model",
+        }
+
+    @override
+    async def aafter_agent(
+        self,
+        state: MutationLimitsState[ResponseT],
+        runtime: Runtime[ContextT],
+    ) -> dict[str, object] | None:
+        """Apply the synchronous mutation minimum to an asynchronous agent run."""
+        return self.after_agent(state, runtime)
+
+    def _successful_call_count(self, messages: Sequence[object]) -> int:
+        """Count distinct mutation calls with successful tool results."""
+        mutation_call_ids = {
+            tool_call["id"]
+            for message in messages
+            if isinstance(message, AIMessage)
+            for tool_call in message.tool_calls
+            if tool_call["name"] in self._mutation_tool_names
+        }
+        return len(
+            {
+                message.tool_call_id
+                for message in messages
+                if isinstance(message, ToolMessage)
+                and message.status == "success"
+                and message.tool_call_id in mutation_call_ids
+            }
+        )
+
+
+def _tool_has_tag(tool: BaseTool, tag: str) -> bool:
+    """Return whether a LangChain MCP tool contains a FastMCP tag."""
+    if tool.metadata is None:
+        return False
+    mcp_meta_value = tool.metadata.get("_meta")
+    if not isinstance(mcp_meta_value, Mapping):
+        return False
+    mcp_meta = cast(Mapping[str, object], mcp_meta_value)
+    fastmcp_meta_value = mcp_meta.get("fastmcp")
+    if not isinstance(fastmcp_meta_value, Mapping):
+        return False
+    fastmcp_meta = cast(Mapping[str, object], fastmcp_meta_value)
+    tags = fastmcp_meta.get("tags")
+    return isinstance(tags, list) and tag in tags

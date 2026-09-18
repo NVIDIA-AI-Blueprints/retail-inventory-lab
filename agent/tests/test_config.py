@@ -107,7 +107,6 @@ def test_model_config_uses_request_defaults() -> None:
 
     assert config.temperature == 0
     assert config.max_retries == 3
-    assert config.empty_response_retries == 5
     assert config.timeout == 120
     assert config.api_key_never_null.get_secret_value() == "not-set"
 
@@ -134,7 +133,7 @@ def test_subagents_config_defaults_max_concurrent() -> None:
         "AIQ-backed research agent for gathering external context and producing research reports."
     )
     assert isinstance(config.developer, ACPSubagentConfig)
-    assert config.researcher.response_cache == Path("reports")
+    assert config.researcher.response_cache == Path("research")
     assert config.developer.model is None
     assert config.developer.model_config_id == "model"
     assert config.developer.resumable is True
@@ -151,9 +150,7 @@ def test_subagents_config_defaults_researcher_to_disabled() -> None:
     assert isinstance(config.researcher, DisabledSubagentConfig)
     assert config.backend_configs() == {"developer": config.developer}
     assert config.backend_descriptions() == {"developer": config.developer_description}
-    assert config.disabled_subagents() == {
-        "researcher": "Research is disabled; continue without this step."
-    }
+    assert config.disabled_subagents() == {"researcher": "Research is disabled; continue without this step."}
 
 
 def test_subagents_config_accepts_custom_disabled_research_guidance() -> None:
@@ -180,11 +177,11 @@ def test_codex_subagent_config_provides_acp_defaults() -> None:
 
     assert config.type == "codex"
     assert config.command == "npx"
-    assert config.args == ["@zed-industries/codex-acp@0.16.0"]
+    assert config.args == ["-y", "@agentclientprotocol/codex-acp@latest"]
     assert config.env == ["OPENAI_API_KEY"]
     assert config.model == "gpt-5.4"
     assert config.model_config_id == "model"
-    assert config.session_mode == "auto"
+    assert config.session_mode == "agent"
     assert config.permission_policy == "ask"
     assert config.resumable is True
 
@@ -195,7 +192,7 @@ def test_claude_code_subagent_config_provides_acp_defaults() -> None:
 
     assert config.type == "claude-code"
     assert config.command == "npx"
-    assert config.args == ["@agentclientprotocol/claude-agent-acp"]
+    assert config.args == ["-y", "@agentclientprotocol/claude-agent-acp@latest"]
     assert config.env == ["ANTHROPIC_API_KEY"]
     assert config.model == "claude-opus-4-6"
     assert config.model_config_id == "model"
@@ -235,18 +232,40 @@ def test_opinionated_subagent_config_has_static_thread_resume() -> None:
         (CodexSubagentConfig, {"command": "codex-acp"}),
         (CodexSubagentConfig, {"args": ["other-adapter"]}),
         (CodexSubagentConfig, {"session_mode": "read-only"}),
+        (CodexSubagentConfig, {"session_mode": None}),
         (ClaudeCodeSubagentConfig, {"env": ["OTHER_API_KEY"]}),
         (ClaudeCodeSubagentConfig, {"model_config_id": "other-model"}),
         (ClaudeCodeSubagentConfig, {"session_mode": "acceptEdits"}),
+        (ClaudeCodeSubagentConfig, {"session_mode": None}),
     ],
 )
 def test_opinionated_subagent_config_rejects_default_overrides(
     config_type: type[CodexSubagentConfig] | type[ClaudeCodeSubagentConfig],
-    override: dict[str, str | list[str]],
+    override: dict[str, str | list[str] | None],
 ) -> None:
     """Opinionated ACP presets reject overridden launch settings."""
-    with pytest.raises(ValidationError, match="opinionated subagent settings cannot be overridden"):
+    with pytest.raises(ValidationError, match="subagent preset does not allow overriding"):
         config_type(**override)
+
+
+def test_opinionated_subagent_config_error_recommends_equivalent_custom_acp_block() -> None:
+    """Preset override errors provide a copyable generic ACP configuration."""
+    with pytest.raises(ValidationError) as exc_info:
+        CodexSubagentConfig(
+            args=["@zed-industries/codex-acp@latest"],
+            model="gpt-5.6-terra",
+        )
+
+    message = str(exc_info.value)
+    assert "the 'codex' subagent preset does not allow overriding: args" in message
+    assert "replace that subagent block with:" in message
+    assert "type: acp" in message
+    assert "command: npx" in message
+    assert "- '@zed-industries/codex-acp@latest'" in message
+    assert "- OPENAI_API_KEY" in message
+    assert "model: gpt-5.6-terra" in message
+    assert "session_mode: agent" in message
+    assert "permission_policy: ask" in message
 
 
 def test_inventory_agent_config_parses_codex_subagent_type(tmp_path: Path) -> None:
@@ -351,9 +370,7 @@ def test_judge_config_rejects_thread_tool_call_limits() -> None:
 def test_inventory_agent_config_requires_subagents() -> None:
     """InventoryAgentConfig requires the subagent section and developer backend."""
     with pytest.raises(ValidationError, match="subagents"):
-        InventoryAgentConfig(
-            judge=JudgeConfig(model=ModelConfig(url="http://localhost:11434/v1", name="judge-model"))
-        )
+        InventoryAgentConfig(judge=JudgeConfig(model=ModelConfig(url="http://localhost:11434/v1", name="judge-model")))
 
 
 def test_subagents_config_validates_max_concurrent() -> None:

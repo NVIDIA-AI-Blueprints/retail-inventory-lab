@@ -170,7 +170,7 @@ def test_service_allows_every_nonterminal_status_transition(tmp_path: Path) -> N
     for source in ExperimentStatus:
         assert ALLOWED_TRANSITIONS[source] == all_statuses - {source}
 
-    with pytest.raises(ValueError, match="finalize_experiment"):
+    with pytest.raises(ValueError, match="finish_experiment"):
         service.set_status(experiment.id, ExperimentStatus.SUCCESS)
 
 
@@ -178,14 +178,29 @@ def test_service_can_finalize_directly_from_draft(tmp_path: Path) -> None:
     """Finalization does not require an intermediate workflow status."""
     service = _service(tmp_path)
     experiment = service.create(name="Stopped draft", slug="stopped-draft")
+    assert experiment.report_md_path is not None
+    experiment.report_md_path.write_text(
+        "# Failure report\n\nThe experiment stopped during planning.\n",
+        encoding="utf-8",
+    )
 
     finalized = service.finalize(
         experiment.id,
         status=ExperimentStatus.FAIL,
-        report_markdown="# Failure report\n\nThe experiment stopped during planning.",
     )
 
     assert finalized.status is ExperimentStatus.FAIL
+
+
+def test_service_rejects_finalization_without_persisted_report(tmp_path: Path) -> None:
+    """Finalization requires the experiment report file to contain evidence."""
+    service = _service(tmp_path)
+    experiment = service.create(name="Empty report", slug="empty-report")
+
+    with pytest.raises(ExperimentActionRejectedError, match="report must not be empty"):
+        service.finalize(experiment.id, status=ExperimentStatus.FAIL)
+
+    assert service.get(experiment.id).status is ExperimentStatus.DRAFT
 
 
 def test_service_allows_research_to_be_skipped(tmp_path: Path) -> None:
@@ -254,6 +269,87 @@ def test_pause_stops_active_jobs_and_returns_experiment_to_draft(tmp_path: Path)
     asyncio.run(run_test())
 
 
+def test_restart_returns_terminal_experiment_to_clean_draft(tmp_path: Path) -> None:
+    """Restarting clears KPIs and restores the plan while preserving artifacts."""
+
+    async def run_test() -> None:
+        service = _service(tmp_path, subagents=_FakeSubagents())
+        experiment = service.create(name="Policy search", slug="policy-search")
+        assert experiment.plan_md_path is not None
+        experiment.plan_md_path.write_text("# Approved plan\n", encoding="utf-8")
+        assert experiment.report_md_path is not None
+        experiment.report_md_path.write_text("# Successful evaluation\n", encoding="utf-8")
+        finalized = service.finalize(
+            experiment.id,
+            status=ExperimentStatus.SUCCESS,
+            kpis=ExperimentKPIs(
+                mean_total_cost=1234.5,
+                mean_fill_rate_percentage=98.7,
+                mean_service_level_percentage=97.2,
+                total_cost_std=45.6,
+                cvar_95_total_cost=1400.0,
+            ),
+        )
+        assert finalized.plan_md_path == experiment.plan_md_path
+
+        restarted = await service.restart(experiment.id)
+
+        assert restarted.status is ExperimentStatus.DRAFT
+        assert restarted.kpis == ExperimentKPIs()
+        assert restarted.plan_md_path == tmp_path / "plans" / "policy-search.md"
+        assert restarted.plan_md_path.exists()
+        assert restarted.plan_md_path.read_text(encoding="utf-8") == "# Approved plan\n"
+        assert restarted.report_md_path == experiment.report_md_path
+        assert restarted.report_md_path.read_text(encoding="utf-8") == "# Successful evaluation\n"
+
+    asyncio.run(run_test())
+
+
+def test_restart_rejects_nonterminal_experiment(tmp_path: Path) -> None:
+    """Restarting is reserved for completed experiments."""
+    service = _service(tmp_path, subagents=_FakeSubagents())
+    experiment = service.create(name="Policy search", slug="policy-search")
+
+    with pytest.raises(ExperimentActionRejectedError, match="Only a SUCCESS or FAIL"):
+        asyncio.run(service.restart(experiment.id))
+
+
+def test_delete_removes_only_idle_experiment_record(tmp_path: Path) -> None:
+    """Deleting an experiment preserves its filesystem artifacts."""
+    service = _service(tmp_path, subagents=_FakeSubagents())
+    experiment = service.create(name="Discarded draft", slug="discarded-draft")
+    artifact_paths = (
+        experiment.plan_md_path,
+        experiment.src_dir_path,
+        experiment.run_dir_path,
+        experiment.report_md_path,
+    )
+
+    deleted = service.delete(experiment.id)
+
+    assert deleted == experiment
+    with pytest.raises(ExperimentNotFoundError):
+        service.get(experiment.id)
+    assert all(path is not None and path.exists() for path in artifact_paths)
+
+
+def test_delete_rejects_experiment_with_active_jobs(tmp_path: Path) -> None:
+    """Deleting cannot orphan an active experiment job."""
+
+    async def run_test() -> None:
+        subagents = _FakeSubagents()
+        service = _service(tmp_path, subagents=subagents)
+        experiment = service.create(name="Active experiment", slug="active-experiment")
+        job = await service.dispatch_developer(experiment.id, "Develop the policy.")
+
+        with pytest.raises(ExperimentActionRejectedError, match=job.run_id):
+            service.delete(experiment.id)
+
+        assert service.get(experiment.id).id == experiment.id
+
+    asyncio.run(run_test())
+
+
 def test_cancel_stops_active_jobs_and_finishes_experiment_as_failed(tmp_path: Path) -> None:
     """Cancellation stops linked work and records a terminal failure report."""
 
@@ -268,7 +364,8 @@ def test_cancel_stops_active_jobs_and_finishes_experiment_as_failed(tmp_path: Pa
         assert cancelled.status is ExperimentStatus.FAIL
         assert subagents.stopped_threads == [("developer", job.thread_id)]
         assert job.status is SubagentJobStatus.CANCELLED
-        assert cancelled.plan_md_path is None
+        assert cancelled.plan_md_path == experiment.plan_md_path
+        assert cancelled.plan_md_path is not None and cancelled.plan_md_path.exists()
         assert cancelled.report_md_path is not None
         assert "cancelled by the user" in cancelled.report_md_path.read_text(encoding="utf-8")
 
@@ -543,21 +640,24 @@ def test_experiment_dispatch_reuses_judge_action(tmp_path: Path) -> None:
     asyncio.run(run_test())
 
 
-def test_service_finalizes_report_and_evaluation_results(tmp_path: Path) -> None:
-    """Finalization promotes KPIs, writes the report, removes the plan, and publishes events."""
+def test_service_finalizes_persisted_report_and_evaluation_results(tmp_path: Path) -> None:
+    """Finalization preserves artifacts, promotes KPIs, and publishes events."""
 
     async def run_test() -> None:
         event_bus = EventBus()
         service = _service(tmp_path, event_bus)
         experiment = service.create(name="Policy search", slug="policy-search")
         service.set_status(experiment.id, ExperimentStatus.DEVELOP)
+        assert experiment.plan_md_path is not None
+        experiment.plan_md_path.write_text("# Approved plan\n", encoding="utf-8")
+        assert experiment.report_md_path is not None
+        experiment.report_md_path.write_text("# Final report\n\nThe policy improved cost.\n", encoding="utf-8")
         result_event = event_bus.wait_for(ExperimentResultsChanged)
         status_event = event_bus.wait_for(ExperimentStatusChanged)
 
         updated = service.finalize(
             experiment.id,
             status=ExperimentStatus.SUCCESS,
-            report_markdown="# Final report\n\nThe policy improved cost.",
             kpis=ExperimentKPIs(
                 mean_total_cost=1234.5,
                 mean_fill_rate_percentage=98.7,
@@ -573,9 +673,8 @@ def test_service_finalizes_report_and_evaluation_results(tmp_path: Path) -> None
         assert updated.kpis.mean_service_level_percentage == 97.2
         assert updated.kpis.total_cost_std == 45.6
         assert updated.kpis.cvar_95_total_cost == 1400.0
-        assert updated.plan_md_path is None
-        assert experiment.plan_md_path is not None
-        assert not experiment.plan_md_path.exists()
+        assert updated.plan_md_path == experiment.plan_md_path
+        assert updated.plan_md_path.read_text(encoding="utf-8") == "# Approved plan\n"
         assert experiment.report_md_path is not None
         assert experiment.report_md_path.read_text(encoding="utf-8") == "# Final report\n\nThe policy improved cost.\n"
         assert (await result_event).payload["id"] == experiment.id
@@ -592,18 +691,18 @@ def test_service_finalization_is_idempotent_for_exact_replay(tmp_path: Path) -> 
     service = _service(tmp_path)
     experiment = service.create(name="Failed policy", slug="failed-policy")
     service.set_status(experiment.id, ExperimentStatus.DEVELOP)
+    assert experiment.report_md_path is not None
+    experiment.report_md_path.write_text("# Failure report\n", encoding="utf-8")
     kpis = ExperimentKPIs(mean_total_cost=1234.5)
 
     first = service.finalize(
         experiment.id,
         status=ExperimentStatus.FAIL,
-        report_markdown="# Failure report",
         kpis=kpis,
     )
     second = service.finalize(
         experiment.id,
         status=ExperimentStatus.FAIL,
-        report_markdown="  # Failure report  ",
         kpis=kpis,
     )
 
@@ -615,12 +714,13 @@ def test_successful_finalization_requires_all_kpis(tmp_path: Path) -> None:
     service = _service(tmp_path)
     experiment = service.create(name="Policy search", slug="policy-search")
     service.set_status(experiment.id, ExperimentStatus.DEVELOP)
+    assert experiment.report_md_path is not None
+    experiment.report_md_path.write_text("# Final report\n", encoding="utf-8")
 
     with pytest.raises(ExperimentActionRejectedError, match="mean_service_level_percentage"):
         service.finalize(
             experiment.id,
             status=ExperimentStatus.SUCCESS,
-            report_markdown="# Final report",
             kpis=ExperimentKPIs(
                 mean_total_cost=1234.5,
                 mean_fill_rate_percentage=98.7,
@@ -631,7 +731,7 @@ def test_successful_finalization_requires_all_kpis(tmp_path: Path) -> None:
 
     assert service.get(experiment.id).status is ExperimentStatus.DEVELOP
     assert experiment.plan_md_path is not None and experiment.plan_md_path.exists()
-    assert experiment.report_md_path is not None and experiment.report_md_path.read_text(encoding="utf-8") == ""
+    assert experiment.report_md_path.read_text(encoding="utf-8") == "# Final report\n"
 
 
 def test_failed_finalization_accepts_partial_kpis(tmp_path: Path) -> None:
@@ -639,11 +739,12 @@ def test_failed_finalization_accepts_partial_kpis(tmp_path: Path) -> None:
     service = _service(tmp_path)
     experiment = service.create(name="Failed policy", slug="failed-policy")
     service.set_status(experiment.id, ExperimentStatus.DEVELOP)
+    assert experiment.report_md_path is not None
+    experiment.report_md_path.write_text("# Failure report\n\nEvaluation stopped early.\n", encoding="utf-8")
 
     updated = service.finalize(
         experiment.id,
         status=ExperimentStatus.FAIL,
-        report_markdown="# Failure report\n\nEvaluation stopped early.",
         kpis=ExperimentKPIs(mean_total_cost=1234.5),
     )
 
@@ -680,6 +781,10 @@ def test_development_dispatch_can_skip_research(tmp_path: Path) -> None:
         assert service.get(experiment.id).status is ExperimentStatus.DEVELOP
         assert [job for job in jobs if job.experiment_role == "researcher"] == []
         assert [job for job in jobs if job.experiment_role == "developer"] == [development]
+        assert development.prompt == (
+            "Implement the completed plan.\n\n"
+            f"Write the full Inventory Lab experiment report to {experiment.report_md_path}."
+        )
 
     asyncio.run(run_test())
 
@@ -699,6 +804,25 @@ def test_continuing_experiment_job_appends_role_history(tmp_path: Path) -> None:
         assert [job for job in jobs if job.experiment_role == "researcher"] == [original, continued]
         assert continued.parent_run_id == original.run_id
         assert continued.launch_metadata[EXPERIMENT_ID_METADATA_KEY] == experiment.id
+
+    asyncio.run(run_test())
+
+
+def test_continuing_developer_job_retains_report_destination(tmp_path: Path) -> None:
+    """A developer continuation receives the experiment-owned report path."""
+
+    async def run_test() -> None:
+        subagents = _FakeSubagents()
+        service = _service(tmp_path, subagents=subagents)
+        experiment = service.create(name="Policy search", slug="policy-search")
+        original = await service.dispatch_developer(experiment.id, "Implement the policy.")
+        original.status = SubagentJobStatus.INTERRUPTED
+
+        continued = await service.continue_job(experiment.id, original.run_id, "Finish the evaluation.")
+
+        assert continued.prompt == (
+            f"Finish the evaluation.\n\nWrite the full Inventory Lab experiment report to {experiment.report_md_path}."
+        )
 
     asyncio.run(run_test())
 

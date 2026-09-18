@@ -69,6 +69,8 @@ class CliContext:
 def runtime_context(ctx: click.Context) -> CliContext:
     """Return the runtime state attached to the root Click context."""
     root = ctx.find_root()
-    if not isinstance(root.obj, CliContext):
-        root.obj = CliContext()
-    return root.obj
+    obj: object = root.obj  # pyright: ignore[reportAny]
+    if not isinstance(obj, CliContext):
+        obj = CliContext()
+        root.obj = obj
+    return obj

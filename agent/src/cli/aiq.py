@@ -251,7 +251,7 @@ def _load_config_data() -> dict[str, object]:
     try:
         config.InventoryAgentConfig.from_yaml_file(config.CONFIG_FILE)
         with config.CONFIG_FILE.open(encoding="utf-8") as file:
-            raw: object = yaml.safe_load(file)
+            raw: object = yaml.safe_load(file)  # pyright: ignore[reportAny]
     except (OSError, ValueError, yaml.YAMLError) as exc:
         raise click.ClickException(f"unable to load Inventory Agent configuration: {exc}") from exc
     if not isinstance(raw, dict):

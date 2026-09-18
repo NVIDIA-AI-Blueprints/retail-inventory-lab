@@ -1,4 +1,4 @@
-"""Create and initialize Inventory Agent project repositories."""
+"""Create, update, and inspect Inventory Agent project repositories."""
 
 from __future__ import annotations
 
@@ -6,9 +6,6 @@ import json
 import shlex
 import shutil
 import subprocess
-import tomllib
-from importlib.resources import files
-from importlib.resources.abc import Traversable
 from pathlib import Path
 from typing import TYPE_CHECKING
 
@@ -18,6 +15,14 @@ from rich.console import Console, Group
 from rich.table import Table
 
 from .. import config
+from .project_setup import (
+    AGENT_LAUNCH_COMMANDS,
+    AGENT_TYPES,
+    configured_harnesses,
+    create_project_files,
+    reinstall_project_guidance,
+    write_mcp_config,
+)
 
 if TYPE_CHECKING:
     from ..services.experiments.models import Experiment, ExperimentStatusDetail
@@ -27,19 +32,6 @@ _INVENTORY_LAB_REQUIREMENT = (
     "inventory-lab @ "
     "git+https://github.com/NVIDIA-AI-Blueprints/retail-inventory-lab.git@main#subdirectory=inventory-lab"
 )
-_PROJECT_TEMPLATE = files("inventory_agent").joinpath("project_template")
-_AGENT_LAUNCH_COMMANDS = {
-    "codex": "codex",
-    "claude-code": "claude",
-    "dcode": "dcode",
-    "opencode": "opencode",
-    "zed": "zed .",
-    "cursor": "cursor .",
-    "gemini-cli": "gemini",
-    "vscode-copilot": "code .",
-}
-_AGENT_TYPES = tuple(_AGENT_LAUNCH_COMMANDS)
-_ARENA_MCP_URL = "http://127.0.0.1:8080/mcp"
 
 
 @click.group("project")
@@ -49,17 +41,14 @@ def project_group() -> None:
 
 @project_group.command("init")
 @click.argument(
-    "agent_type",
-    metavar="AGENT_TYPE",
-    type=click.Choice(_AGENT_TYPES, case_sensitive=False),
+    "arguments",
+    metavar="AGENT_TYPE... [PATH]",
+    nargs=-1,
 )
-@click.argument(
-    "path",
-    default=".",
-    type=click.Path(path_type=Path, file_okay=False, dir_okay=True),
-)
-def project_init(agent_type: str, path: Path) -> None:
-    """Initialize or update an AGENT_TYPE project repository."""
+def project_init(arguments: tuple[str, ...]) -> None:
+    """Initialize a project for one or more manager harnesses."""
+    agent_types, path = _parse_project_init_arguments(arguments)
+
     # Resolve required tools and repository state before creating any files.
     project_root = path.expanduser().resolve()
     existing_git_repository = (project_root / ".git").exists()
@@ -100,7 +89,7 @@ def project_init(agent_type: str, path: Path) -> None:
 
     # Ignore uv's environment before installation and materialize the skeleton.
     try:
-        _create_project_files(project_root, agent_type)
+        create_project_files(project_root, agent_types)
     except OSError as exc:
         raise click.ClickException(f"unable to create project files in {project_root}: {exc}") from exc
 
@@ -139,14 +128,42 @@ def project_init(agent_type: str, path: Path) -> None:
             "Review the initialized repository before committing.",
             err=True,
         )
-    # Direct the user into the configured project and selected manager client.
-    launch_command = _AGENT_LAUNCH_COMMANDS[agent_type]
+    # Direct the user into the configured project and selected manager clients.
+    if len(agent_types) == 1:
+        launch_commands = f"  {AGENT_LAUNCH_COMMANDS[agent_types[0]]}  # Launch the selected manager"
+    else:
+        launch_commands = "\n".join(
+            f"  {AGENT_LAUNCH_COMMANDS[agent_type]}  # Launch {agent_type}" for agent_type in agent_types
+        )
     click.echo(
         f"Configured Inventory Agent project in {project_root}\n\n"
         f"Next steps:\n\n"
         f"  cd {shlex.quote(str(project_root))}\n"
         "  inventory-agent arena start  # Start Arena\n"
-        f"  {launch_command}  # Launch the selected manager"
+        f"{launch_commands}"
+    )
+
+
+@project_group.command("update")
+def project_update() -> None:
+    """Reinstall managed guidance and verify detected harness MCP configs."""
+    project_root = config.REPO_ROOT.resolve()
+    if not (project_root / ".git").exists():
+        raise click.ClickException("project update must run inside an initialized Git repository")
+
+    # Replace only Inventory Agent-owned guidance while retaining custom sibling skills.
+    try:
+        reinstall_project_guidance(project_root)
+        harnesses = configured_harnesses(project_root)
+        for agent_type in harnesses:
+            write_mcp_config(project_root, agent_type)
+    except OSError as exc:
+        raise click.ClickException(f"unable to update project files in {project_root}: {exc}") from exc
+
+    harness_summary = ", ".join(harnesses) if harnesses else "none found"
+    click.echo(
+        f"Updated Inventory Agent project guidance in {project_root}.\n"
+        f"Verified harness MCP configuration: {harness_summary}."
     )
 
 
@@ -277,130 +294,23 @@ def _experiments_for_status(
     )
 
 
-def _create_project_files(project_root: Path, agent_type: str) -> None:
-    """Merge the packaged project skeleton into a project."""
-    _copy_template_tree(_PROJECT_TEMPLATE, project_root)
-    _write_mcp_config(project_root, agent_type)
+def _parse_project_init_arguments(arguments: tuple[str, ...]) -> tuple[tuple[str, ...], Path]:
+    """Separate leading harness names from the optional destination path."""
+    agent_types: list[str] = []
+    remaining = list(arguments)
+    while remaining and remaining[0].lower() in AGENT_TYPES:
+        agent_type = remaining.pop(0).lower()
+        if agent_type not in agent_types:
+            agent_types.append(agent_type)
 
+    if not agent_types:
+        supported = ", ".join(AGENT_TYPES)
+        raise click.UsageError(f"AGENT_TYPE must be one of: {supported}")
+    if len(remaining) > 1:
+        raise click.UsageError("PATH must follow all AGENT_TYPE values")
 
-def _write_mcp_config(project_root: Path, agent_type: str) -> None:
-    """Merge the selected coding agent's repository-scoped Arena configuration."""
-    if agent_type == "codex":
-        _merge_codex_mcp_config(project_root / ".codex" / "config.toml")
-        return
-    elif agent_type in {"claude-code", "dcode"}:
-        relative_path = Path(".mcp.json")
-        config_data: dict[str, object] = {"mcpServers": {"arena": {"type": "http", "url": _ARENA_MCP_URL}}}
-    elif agent_type == "opencode":
-        relative_path = Path("opencode.json")
-        config_data = {
-            "$schema": "https://opencode.ai/config.json",
-            "mcp": {
-                "arena": {
-                    "type": "remote",
-                    "url": _ARENA_MCP_URL,
-                    "enabled": True,
-                }
-            },
-        }
-    elif agent_type == "zed":
-        relative_path = Path(".zed/settings.json")
-        config_data = {"context_servers": {"arena": {"url": _ARENA_MCP_URL}}}
-    elif agent_type == "cursor":
-        relative_path = Path(".cursor/mcp.json")
-        config_data = {"mcpServers": {"arena": {"url": _ARENA_MCP_URL}}}
-    elif agent_type == "gemini-cli":
-        relative_path = Path(".gemini/settings.json")
-        config_data = {"mcpServers": {"arena": {"httpUrl": _ARENA_MCP_URL}}}
-    else:
-        assert agent_type == "vscode-copilot"
-        relative_path = Path(".vscode/mcp.json")
-        config_data = {"servers": {"arena": {"type": "http", "url": _ARENA_MCP_URL}}}
-
-    _merge_json_file(project_root / relative_path, config_data)
-
-
-def _merge_codex_mcp_config(target: Path) -> None:
-    """Append Arena to Codex TOML without replacing existing configuration."""
-    content = target.read_text(encoding="utf-8") if target.exists() else ""
-    try:
-        config_data = tomllib.loads(content)
-    except tomllib.TOMLDecodeError as exc:
-        raise click.ClickException(f"unable to merge invalid TOML file {target}: {exc}") from exc
-    mcp_servers = config_data.get("mcp_servers", {})
-    if isinstance(mcp_servers, dict) and "arena" in mcp_servers:
-        return
-
-    if not content or content.endswith("\n\n"):
-        separator = ""
-    elif content.endswith("\n"):
-        separator = "\n"
-    else:
-        separator = "\n\n"
-    merged = f'{content}{separator}[mcp_servers.arena]\nurl = "{_ARENA_MCP_URL}"\n'
-    _write_text_if_changed(target, merged)
-
-
-def _merge_json_file(target: Path, additions: dict[str, object]) -> None:
-    """Recursively add missing JSON values while preserving existing values."""
-    if target.exists():
-        try:
-            config_data = json.loads(target.read_text(encoding="utf-8"))
-        except json.JSONDecodeError as exc:
-            raise click.ClickException(f"unable to merge invalid JSON file {target}: {exc}") from exc
-        if not isinstance(config_data, dict):
-            raise click.ClickException(f"unable to merge JSON file {target}: top-level value must be an object")
-    else:
-        config_data = {}
-
-    if _merge_missing_values(config_data, additions):
-        _write_text_if_changed(target, _json_mcp_config(config_data))
-
-
-def _merge_missing_values(existing: dict[str, object], additions: dict[str, object]) -> bool:
-    """Recursively add mappings and unique list items without replacing values."""
-    changed = False
-    for key, addition in additions.items():
-        current = existing.get(key)
-        if isinstance(current, dict) and isinstance(addition, dict):
-            changed = _merge_missing_values(current, addition) or changed
-        elif isinstance(current, list) and isinstance(addition, list):
-            missing_items = [item for item in addition if item not in current]
-            current.extend(missing_items)
-            changed = bool(missing_items) or changed
-        elif key not in existing:
-            existing[key] = addition
-            changed = True
-    return changed
-
-
-def _json_mcp_config(config_data: dict[str, object]) -> str:
-    """Serialize a client configuration in a stable human-readable form."""
-    return f"{json.dumps(config_data, indent=2)}\n"
-
-
-def _write_text_if_changed(target: Path, content: str) -> None:
-    """Write text only when its content changed."""
-    if target.exists() and target.read_text(encoding="utf-8") == content:
-        return
-    target.parent.mkdir(parents=True, exist_ok=True)
-    target.write_text(content, encoding="utf-8")
-
-
-def _copy_template_tree(source: Traversable, destination: Path) -> None:
-    """Copy missing package resources recursively without replacing files."""
-    destination.mkdir(parents=True, exist_ok=True)
-    for entry in source.iterdir():
-        target = destination / entry.name
-        if entry.is_dir():
-            _copy_template_tree(entry, target)
-            continue
-
-        if target.exists():
-            continue
-        target.write_bytes(entry.read_bytes())
-        if target.suffix == ".sh":
-            target.chmod(0o755)
+    path = Path(remaining[0]) if remaining else Path(".")
+    return tuple(agent_types), path
 
 
 def _git_name_command(git: str, project_root: Path) -> str | None:

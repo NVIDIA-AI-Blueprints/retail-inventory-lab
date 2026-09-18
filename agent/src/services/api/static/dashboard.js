@@ -39,6 +39,7 @@ const ROUTE_VIEWS = {
 
 const REFRESH_EVENTS = [
   "experiments.created",
+  "experiments.deleted",
   "experiments.updated",
   "experiments.status-changed",
   "experiments.results-changed",
@@ -57,6 +58,7 @@ const state = {
   selectedExperimentId: null,
   selectedActivity: null,
   selectedJobId: null,
+  selectedJobDetail: null,
   selectedJobActivity: [],
   selectedJobStatus: null,
   collapsedStatuses: new Set(),
@@ -233,6 +235,11 @@ function renderJobActivity(activity, jobStatus) {
       </div>
       <div id="job-activity-content" class="max-h-80 overflow-auto pr-2" aria-live="polite">${content}</div>
     </section>`;
+}
+
+function scrollJobActivityToBottom() {
+  const content = document.querySelector("#job-activity-content");
+  if (content) content.scrollTop = content.scrollHeight;
 }
 
 function metricMarkup(experiment) {
@@ -814,10 +821,11 @@ async function showArtifact(kind) {
 
 function renderJobs(title, jobs) {
   if (!jobs.length) return "";
+  const newestFirst = [...jobs].sort((left, right) => new Date(right.created_at) - new Date(left.created_at));
   return `
     <section class="mt-7">
       <h3 class="mb-3 text-sm font-semibold">${escapeHtml(title)}</h3>
-      <div class="space-y-2">${jobs.map((job) => `
+      <div class="space-y-2">${newestFirst.map((job) => `
         <button type="button" data-job-run-id="${escapeHtml(job.run_id)}" class="subagent-job-card group w-full flex-col items-stretch rounded-lg border border-slate-200 p-3 text-left transition hover:border-nvidia/70 hover:bg-slate-50 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-nvidia dark:border-white/10 dark:hover:border-nvidia/70 dark:hover:bg-white/[0.04]" aria-label="View details for ${escapeHtml(job.subagent)} job ${escapeHtml(job.run_id)}">
           <div class="flex min-w-0 items-center gap-2">
             <span class="min-w-0 flex-1 truncate text-left font-mono text-[11px] leading-4 text-slate-400">${escapeHtml(job.run_id)}</span>
@@ -831,26 +839,31 @@ function renderJobs(title, jobs) {
 function judgeState(judge) {
   if (!judge) return { label: "Not queued", tone: ACTIVITY_TONE_CLASSES.done };
   if (judge.block) return { label: "Blocked", tone: ACTIVITY_TONE_CLASSES.failed };
-  if (!judge.decision) return { label: "Queued", tone: ACTIVITY_TONE_CLASSES.judging };
-  if (judge.consumed_at) return { label: "Applied", tone: ACTIVITY_TONE_CLASSES.done };
-  return { label: "Decision pending application", tone: ACTIVITY_TONE_CLASSES.judging };
+  if (judge.consumed_at) return { label: "Completed", tone: ACTIVITY_TONE_CLASSES.done };
+  return { label: "Queued", tone: ACTIVITY_TONE_CLASSES.judging };
 }
 
 function renderBlockedJudgeItems(items) {
   if (!items.length) return "";
+  const blockedItem = items[0];
   const kindLabels = {
     judge_requested: "Judge requested human attention",
     judge_error: "Judge execution failed",
-    decision_rejected: "Judge correction repeatedly rejected",
-    apply_error: "Judge decision could not be applied",
   };
+  const recoveryLabel = "Rerun judge";
   return `
     <section class="mt-5 rounded-xl border border-red-200 bg-red-50 p-4 dark:border-red-500/25 dark:bg-red-500/10">
-      <div class="flex items-start gap-3">
-        <span class="mt-1 h-3 w-3 shrink-0 rounded-full bg-red-500 shadow-[0_0_7px_rgb(239_68_68/0.55)]" aria-hidden="true"></span>
-        <div>
-          <h2 class="font-semibold text-red-800 dark:text-red-300">Experiment blocked</h2>
-          <p class="mt-1 text-sm text-red-700 dark:text-red-300/80">Progress is paused until this issue is resolved and the manager resumes the judge item.</p>
+      <div class="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
+        <div class="flex items-start gap-3">
+          <span class="mt-1 h-3 w-3 shrink-0 rounded-full bg-red-500 shadow-[0_0_7px_rgb(239_68_68/0.55)]" aria-hidden="true"></span>
+          <div>
+            <h2 class="font-semibold text-red-800 dark:text-red-300">Experiment blocked</h2>
+            <p class="mt-1 text-sm text-red-700 dark:text-red-300/80">Progress is paused. Resolve the underlying issue, then rerun the judge.</p>
+          </div>
+        </div>
+        <div class="shrink-0 sm:text-right">
+          <wa-button type="button" variant="danger" size="small" data-resume-judge-event-id="${escapeHtml(blockedItem.event_id)}">${recoveryLabel}</wa-button>
+          <p class="mt-1 min-h-4 text-xs text-red-700 dark:text-red-300" data-resume-judge-feedback role="status" aria-live="polite"></p>
         </div>
       </div>
       <div class="mt-4 space-y-3">${items.map((item) => {
@@ -864,7 +877,6 @@ function renderBlockedJudgeItems(items) {
               <div><dt class="font-medium text-slate-400">Affected job</dt><dd class="mt-0.5">${escapeHtml(subagent)}</dd></div>
               <div><dt class="font-medium text-slate-400">Blocked at</dt><dd class="mt-0.5">${escapeHtml(formatDate(block.blocked_at))}</dd></div>
               ${block.error_type ? `<div><dt class="font-medium text-slate-400">Error</dt><dd class="mt-0.5 font-mono">${escapeHtml(block.error_type)}</dd></div>` : ""}
-              ${block.action_index !== null ? `<div><dt class="font-medium text-slate-400">Action index</dt><dd class="mt-0.5 font-mono">${escapeHtml(block.action_index)}</dd></div>` : ""}
             </dl>
             <button type="button" data-job-run-id="${escapeHtml(item.event_id)}" class="mt-3 text-xs font-semibold text-red-700 underline underline-offset-2 hover:text-red-900 dark:text-red-300 dark:hover:text-red-200">View affected job · ${escapeHtml(item.event_id)}</button>
           </article>`;
@@ -872,16 +884,25 @@ function renderBlockedJudgeItems(items) {
     </section>`;
 }
 
-async function showJobDetail(runId) {
+async function showJobDetail(runId, { preserveScroll = false } = {}) {
+  const refreshInPlace = preserveScroll && jobDialog.open && state.selectedJobId === runId;
+  const previousDetail = state.selectedJobDetail;
   state.selectedJobId = runId;
   await customElements.whenDefined("wa-dialog");
-  jobDialog.label = "Subagent job details";
-  jobContent.innerHTML = '<div class="grid min-h-72 place-items-center text-sm text-slate-400">Loading job…</div>';
-  jobDialog.open = true;
+  if (!refreshInPlace) {
+    state.selectedJobDetail = null;
+    jobDialog.label = "Subagent job details";
+    jobContent.innerHTML = '<div class="grid min-h-72 place-items-center text-sm text-slate-400">Loading job…</div>';
+    jobDialog.open = true;
+  }
   try {
     const detail = await fetchJson(appUrl(`api/subagent-jobs/${encodeURIComponent(runId)}`));
-    const { job, judge, activity } = detail;
-    state.selectedJobActivity = mergeJobActivity([], activity ?? []);
+    const normalizedDetail = { ...detail, activity: mergeJobActivity([], detail.activity ?? []) };
+    if (refreshInPlace && JSON.stringify(normalizedDetail) === JSON.stringify(previousDetail)) return;
+    const scrollTop = refreshInPlace ? jobContent.scrollTop : 0;
+    const { job, judge, activity } = normalizedDetail;
+    state.selectedJobDetail = normalizedDetail;
+    state.selectedJobActivity = activity;
     state.selectedJobStatus = job.status;
     const judgeStatus = judgeState(judge);
     jobDialog.label = `${job.subagent} job`;
@@ -919,47 +940,71 @@ async function showJobDetail(runId) {
           </dl>
         </section>
         <section>
-          <h3 class="text-sm font-semibold">Judge result</h3>
-          ${judge?.decision ? `
-            <p class="mt-3 text-xs font-medium uppercase tracking-wide text-slate-400">Rationale</p>
-            ${detailBlock(judge.decision.rationale)}
-            <p class="mt-4 text-xs font-medium uppercase tracking-wide text-slate-400">Actions</p>
-            ${jsonDetailBlock(judge.decision.actions)}
-            <dl class="mt-4 grid gap-3 text-sm sm:grid-cols-3">
-              <div><dt class="text-xs text-slate-400">Applied actions</dt><dd class="mt-1">${escapeHtml(judge.applied_action_count)} / ${escapeHtml(judge.decision.actions.length)}</dd></div>
+          <h3 class="text-sm font-semibold">Judge lifecycle</h3>
+          ${judge ? `
+            <dl class="mt-4 grid gap-3 text-sm sm:grid-cols-2">
               <div><dt class="text-xs text-slate-400">Queued</dt><dd class="mt-1">${escapeHtml(formatDate(judge.queued_at))}</dd></div>
               <div><dt class="text-xs text-slate-400">Consumed</dt><dd class="mt-1">${judge.consumed_at ? escapeHtml(formatDate(judge.consumed_at)) : "—"}</dd></div>
             </dl>
             ${judge.block ? `
               <p class="mt-4 text-xs font-medium uppercase tracking-wide text-red-500">Blocked reason</p>
               ${jsonDetailBlock(judge.block)}` : ""}
+            ${judge.output !== null ? `
+              <p class="mt-4 text-xs font-medium uppercase tracking-wide text-slate-400">Judge output</p>
+              ${detailBlock(judge.output, "No output text returned")}` : ""}
+            ${judge.error !== null ? `
+              <p class="mt-4 text-xs font-medium uppercase tracking-wide text-red-500">Judge error</p>
+              ${detailBlock(judge.error)}` : ""}
             <details class="mt-4 rounded-lg border border-slate-200 p-3 dark:border-white/10">
               <summary class="cursor-pointer text-sm font-medium">Completion event input</summary>
               ${jsonDetailBlock(judge.payload)}
-            </details>` : '<p class="mt-3 rounded-lg border border-dashed border-slate-300 p-4 text-sm text-slate-500 dark:border-white/15 dark:text-slate-400">No judge decision has been recorded for this job.</p>'}
+            </details>` : '<p class="mt-3 rounded-lg border border-dashed border-slate-300 p-4 text-sm text-slate-500 dark:border-white/15 dark:text-slate-400">No judge evaluation has been queued for this job.</p>'}
         </section>
       </article>`;
+    if (refreshInPlace) jobContent.scrollTop = scrollTop;
+    scrollJobActivityToBottom();
   } catch (requestError) {
+    if (refreshInPlace) throw requestError;
     jobContent.innerHTML = `<p class="rounded-lg bg-red-50 p-4 text-sm text-red-700 dark:bg-red-500/10 dark:text-red-300">${escapeHtml(requestError.message)}</p>`;
   }
 }
 
-async function showExperimentDetail(experimentId) {
+async function showExperimentDetail(experimentId, { preserveScroll = false } = {}) {
+  const refreshInPlace = preserveScroll && detailDrawer.open && state.selectedExperimentId === experimentId;
+  const previousActivity = state.selectedActivity;
   state.selectedExperimentId = experimentId;
-  state.selectedActivity = null;
   await customElements.whenDefined("wa-drawer");
-  detailContent.innerHTML = '<div class="grid min-h-72 place-items-center text-sm text-slate-400">Loading experiment…</div>';
-  detailDrawer.label = "Experiment details";
-  detailDrawer.open = true;
+  const scrollContainer = refreshInPlace ? detailDrawer.shadowRoot?.querySelector('[part="body"]') : null;
+  const scrollTop = scrollContainer?.scrollTop ?? 0;
+  if (!refreshInPlace) {
+    state.selectedActivity = null;
+    detailContent.innerHTML = '<div class="grid min-h-72 place-items-center text-sm text-slate-400">Loading experiment…</div>';
+    detailDrawer.label = "Experiment details";
+    detailDrawer.open = true;
+  }
   try {
     const activity = await fetchJson(appUrl(`api/experiments/${encodeURIComponent(experimentId)}`));
+    if (refreshInPlace && JSON.stringify(activity) === JSON.stringify(previousActivity)) return;
     state.selectedActivity = activity;
     const experiment = activity.experiment;
     const status = state.statuses.find((item) => item.status === experiment.status);
+    const canStop = !["SUCCESS", "FAIL"].includes(experiment.status);
+    const canRestart = ["SUCCESS", "FAIL"].includes(experiment.status);
+    const canDelete = !experiment.is_running && !experiment.is_judging;
     detailDrawer.label = experiment.name;
     detailContent.innerHTML = `
       <article class="pb-8">
-        <div class="flex flex-wrap items-center gap-2">${status ? statusPill(status) : ""}${experiment.is_blocked ? '<span class="inline-flex items-center gap-1.5 text-xs font-medium text-red-600 dark:text-red-400"><span class="h-2 w-2 rounded-full bg-red-500"></span>Blocked</span>' : experiment.is_running ? '<span class="inline-flex items-center gap-1.5 text-xs font-medium text-nvidia-dark dark:text-nvidia"><span class="h-2 w-2 animate-pulse rounded-full bg-nvidia"></span>Running</span>' : experiment.is_judging ? '<span class="inline-flex items-center gap-1.5 text-xs font-medium text-blue-600 dark:text-blue-400"><span class="h-2 w-2 rounded-full bg-blue-500"></span>Judging</span>' : ""}</div>
+        <div class="flex flex-wrap items-start justify-between gap-3">
+          <div class="flex flex-wrap items-center gap-2">${status ? statusPill(status) : ""}${experiment.is_blocked ? '<span class="inline-flex items-center gap-1.5 text-xs font-medium text-red-600 dark:text-red-400"><span class="h-2 w-2 rounded-full bg-red-500"></span>Blocked</span>' : experiment.is_running ? '<span class="inline-flex items-center gap-1.5 text-xs font-medium text-nvidia-dark dark:text-nvidia"><span class="h-2 w-2 animate-pulse rounded-full bg-nvidia"></span>Running</span>' : experiment.is_judging ? '<span class="inline-flex items-center gap-1.5 text-xs font-medium text-blue-600 dark:text-blue-400"><span class="h-2 w-2 rounded-full bg-blue-500"></span>Judging</span>' : ""}</div>
+          ${(canStop || canRestart || canDelete) ? `<div class="shrink-0 text-right">
+            <div class="flex flex-wrap justify-end gap-2">
+              ${canStop ? `<wa-button type="button" variant="danger" size="small" data-stop-experiment-id="${escapeHtml(experiment.id)}">Stop experiment</wa-button>` : ""}
+              ${canRestart ? `<wa-button type="button" variant="brand" size="small" data-restart-experiment-id="${escapeHtml(experiment.id)}">Restart experiment</wa-button>` : ""}
+              ${canDelete ? `<wa-button type="button" variant="danger" appearance="outlined" size="small" data-delete-experiment-id="${escapeHtml(experiment.id)}">Delete experiment</wa-button>` : ""}
+            </div>
+            <p class="mt-1 min-h-4 text-xs text-red-600 dark:text-red-400" data-experiment-action-feedback role="status" aria-live="polite"></p>
+          </div>` : ""}
+        </div>
         <p class="mt-3 font-mono text-xs text-slate-400">${escapeHtml(experiment.id)}</p>
         ${renderBlockedJudgeItems(activity.blocked_judge_items ?? [])}
         <div class="mt-5 grid grid-cols-2 gap-3">
@@ -978,12 +1023,34 @@ async function showExperimentDetail(experimentId) {
         ${renderJobs("Research jobs", activity.researcher_jobs)}
         ${renderJobs("Development jobs", activity.developer_jobs)}
       </article>`;
+    if (scrollContainer) scrollContainer.scrollTop = scrollTop;
   } catch (requestError) {
+    if (refreshInPlace) throw requestError;
     detailContent.innerHTML = `<p class="rounded-lg bg-red-50 p-4 text-sm text-red-700 dark:bg-red-500/10 dark:text-red-300">${escapeHtml(requestError.message)}</p>`;
   }
 }
 
 detailContent.addEventListener("click", (event) => {
+  const restartTarget = event.target.closest("[data-restart-experiment-id]");
+  if (restartTarget) {
+    restartExperiment(restartTarget);
+    return;
+  }
+  const deleteTarget = event.target.closest("[data-delete-experiment-id]");
+  if (deleteTarget) {
+    deleteExperiment(deleteTarget);
+    return;
+  }
+  const stopTarget = event.target.closest("[data-stop-experiment-id]");
+  if (stopTarget) {
+    stopExperiment(stopTarget);
+    return;
+  }
+  const resumeTarget = event.target.closest("[data-resume-judge-event-id]");
+  if (resumeTarget) {
+    resumeJudgeItem(resumeTarget);
+    return;
+  }
   const artifactTarget = event.target.closest("[data-artifact-kind]");
   if (artifactTarget) {
     showArtifact(artifactTarget.dataset.artifactKind);
@@ -1005,6 +1072,95 @@ async function fetchJson(url, options = undefined) {
     throw new Error(body.detail ?? `Request failed: ${response.status}`);
   }
   return response.json();
+}
+
+async function resumeJudgeItem(button) {
+  const eventId = button.dataset.resumeJudgeEventId;
+  const feedback = button.parentElement?.querySelector("[data-resume-judge-feedback]");
+  button.disabled = true;
+  button.setAttribute("loading", "");
+  if (feedback) feedback.textContent = "Requeueing…";
+  try {
+    await fetchJson(appUrl(`api/judge-inbox/${encodeURIComponent(eventId)}/resume`), { method: "POST" });
+    if (feedback) feedback.textContent = "Requeued.";
+    await refresh();
+  } catch (requestError) {
+    button.disabled = false;
+    if (feedback) feedback.textContent = requestError.message;
+  } finally {
+    button.removeAttribute("loading");
+  }
+}
+
+async function stopExperiment(button) {
+  const experimentId = button.dataset.stopExperimentId;
+  const confirmed = window.confirm(
+    "Stop this experiment? All active subagent jobs will be cancelled and the experiment will move to Failed.",
+  );
+  if (!confirmed) return;
+
+  const feedback = button.closest(".shrink-0")?.querySelector("[data-experiment-action-feedback]");
+  button.disabled = true;
+  button.setAttribute("loading", "");
+  if (feedback) feedback.textContent = "Stopping…";
+  try {
+    await fetchJson(appUrl(`api/experiments/${encodeURIComponent(experimentId)}/cancel`), { method: "POST" });
+    if (feedback) feedback.textContent = "Stopped.";
+    await refresh();
+  } catch (requestError) {
+    button.disabled = false;
+    if (feedback) feedback.textContent = requestError.message;
+  } finally {
+    button.removeAttribute("loading");
+  }
+}
+
+async function restartExperiment(button) {
+  const experimentId = button.dataset.restartExperimentId;
+  const confirmed = window.confirm(
+    "Restart this experiment? It will move to Draft and its recorded KPIs will be cleared. Associated files will be kept.",
+  );
+  if (!confirmed) return;
+
+  const feedback = button.closest(".shrink-0")?.querySelector("[data-experiment-action-feedback]");
+  button.disabled = true;
+  button.setAttribute("loading", "");
+  if (feedback) feedback.textContent = "Restarting…";
+  try {
+    await fetchJson(appUrl(`api/experiments/${encodeURIComponent(experimentId)}/restart`), { method: "POST" });
+    if (feedback) feedback.textContent = "Restarted.";
+    await refresh();
+  } catch (requestError) {
+    button.disabled = false;
+    if (feedback) feedback.textContent = requestError.message;
+  } finally {
+    button.removeAttribute("loading");
+  }
+}
+
+async function deleteExperiment(button) {
+  const experimentId = button.dataset.deleteExperimentId;
+  const confirmed = window.confirm(
+    "Delete this experiment from Arena? Associated files and job history will be kept.",
+  );
+  if (!confirmed) return;
+
+  const feedback = button.closest(".shrink-0")?.querySelector("[data-experiment-action-feedback]");
+  button.disabled = true;
+  button.setAttribute("loading", "");
+  if (feedback) feedback.textContent = "Deleting…";
+  try {
+    await fetchJson(appUrl(`api/experiments/${encodeURIComponent(experimentId)}`), { method: "DELETE" });
+    state.selectedExperimentId = null;
+    state.selectedActivity = null;
+    detailDrawer.open = false;
+    await refresh();
+  } catch (requestError) {
+    button.disabled = false;
+    if (feedback) feedback.textContent = requestError.message;
+  } finally {
+    button.removeAttribute("loading");
+  }
 }
 
 async function resolvePermission(button) {
@@ -1030,8 +1186,10 @@ async function resolvePermission(button) {
     state.selectedJobActivity = state.selectedJobActivity.map((item) => item.permission_id === permissionId
       ? { ...item, tool_status: selected?.kind ?? "resolved", permission_options: [] }
       : item);
+    if (state.selectedJobDetail) state.selectedJobDetail = { ...state.selectedJobDetail, activity: state.selectedJobActivity };
     const content = document.querySelector("#job-activity-content");
     if (content) content.innerHTML = `<ol id="job-activity-list">${state.selectedJobActivity.map(renderActivityItem).join("")}</ol>`;
+    scrollJobActivityToBottom();
   } catch (requestError) {
     for (const choice of buttons) choice.disabled = false;
     if (feedback) feedback.textContent = requestError.message;
@@ -1051,10 +1209,10 @@ async function refresh() {
     renderCurrentView();
     refreshStatus.textContent = `${experiments.length} experiment${experiments.length === 1 ? "" : "s"} · Updated ${new Date().toLocaleTimeString()}`;
     if (state.selectedExperimentId && detailDrawer.open) {
-      await showExperimentDetail(state.selectedExperimentId);
+      await showExperimentDetail(state.selectedExperimentId, { preserveScroll: true });
     }
     if (state.selectedJobId && jobDialog.open) {
-      await showJobDetail(state.selectedJobId);
+      await showJobDetail(state.selectedJobId, { preserveScroll: true });
     }
   } catch (requestError) {
     error.textContent = requestError instanceof Error ? requestError.message : "Unable to load experiments.";
@@ -1119,11 +1277,12 @@ function showSubagentActivity(event) {
   if (!payload || payload.run_id !== state.selectedJobId || !jobDialog.open) return;
 
   state.selectedJobActivity = mergeJobActivity(state.selectedJobActivity, payload.activity ?? []);
+  if (state.selectedJobDetail) state.selectedJobDetail = { ...state.selectedJobDetail, activity: state.selectedJobActivity };
 
   const content = document.querySelector("#job-activity-content");
   if (!content) return;
   content.innerHTML = `<ol id="job-activity-list">${state.selectedJobActivity.map(renderActivityItem).join("")}</ol>`;
-  content.scrollTop = content.scrollHeight;
+  scrollJobActivityToBottom();
 }
 
 function connectEventStream() {

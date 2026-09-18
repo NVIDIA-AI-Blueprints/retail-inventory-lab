@@ -1,71 +1,61 @@
-"""Durable judge inbox and idempotent experiment-decision execution."""
+"""Durable judge inbox and lifecycle tool execution."""
 
 from __future__ import annotations
 
 import asyncio
 import json
 import logging
+from collections.abc import Sequence
+from datetime import UTC, datetime
 from pathlib import Path
-from typing import Any, cast
+from typing import ClassVar, cast
 
+from langchain_core.messages import AIMessage
 from langsmith import tracing_context
+from typing_extensions import override
 
-from ...agent.judge import (
-    BlockAction,
-    DispatchDevelopmentAction,
-    DispatchResearchAction,
-    FinalizeAction,
-    JudgeDecision,
-    JudgeGraph,
-    JudgeResponse,
-    UpdatePlanAction,
-)
+from ...agent.judge import JudgeGraph
 from ...config import JUDGE_INBOX_STORE
-from ...helpers import file_read_no_fail, nested_get, utc_now
+from ...helpers import nested_get
 from ..eventbus import ApplicationService, AssistantEvent, EventBus
-from ..experiments import ExperimentActionRejectedError, ExperimentService
-from ..experiments.models import ExperimentKPIs
+from ..experiments import ExperimentService
 from ..registry import Registry
 from ..subagents.events import JobEnd
 from .events import JudgeApplyBlocked, JudgeApplyResumed
-from .models import JudgeBlock, JudgeBlockKind, JudgeCorrection, JudgeInboxItem
+from .models import JudgeBlock, JudgeBlockKind, JudgeInboxItem
 
 _LOGGER = logging.getLogger(__name__)
-_MAX_JUDGE_CORRECTION_ATTEMPTS = 3
-
-
-class _MixedDispatchDecisionError(ExperimentActionRejectedError):
-    """Raised before applying a decision that mixes worker roles."""
 
 
 class JudgeInboxService(ApplicationService):
-    """Judge completed experiment jobs and durably apply their decisions."""
+    """Judge completed experiment jobs and track durable recovery boundaries."""
 
-    service_name = "judge-inbox"
-    event_sub_topic_glob = JobEnd.topic
+    service_name: ClassVar[str] = "judge-inbox"
+    event_sub_topic_glob: ClassVar[str | None] = JobEnd.topic
 
     def __init__(
         self,
         *,
         registry: Registry[JudgeInboxItem],
-        graph: JudgeGraph,
+        graph: JudgeGraph | None,
         experiments: ExperimentService,
         event_bus: EventBus,
         max_concurrent: int,
     ) -> None:
         super().__init__(event_bus=event_bus)
-        self._registry = registry
-        self._graph = graph
-        self._experiments = experiments
-        self._judge_slots = asyncio.Semaphore(max_concurrent)
+        self._registry: Registry[JudgeInboxItem] = registry
+        self._graph: JudgeGraph | None = graph
+        self._experiments: ExperimentService = experiments
+        self._judge_slots: asyncio.Semaphore = asyncio.Semaphore(max_concurrent)
         self._experiment_tasks: dict[str, asyncio.Task[None]] = {}
-        self._stopping = False
+        self._stopping: bool = False
 
     @classmethod
+    @override
     def from_config(
         cls,
         *,
-        graph: JudgeGraph,
+        graph: JudgeGraph | None = None,
         experiments: ExperimentService,
         event_bus: EventBus,
         max_concurrent: int,
@@ -84,11 +74,23 @@ class JudgeInboxService(ApplicationService):
             max_concurrent=max_concurrent,
         )
 
+    def set_graph(self, graph: JudgeGraph) -> None:
+        """Attach the judge graph before inbox processing starts."""
+        if self._started:
+            raise RuntimeError("Judge graph cannot be changed after the inbox starts.")
+        if self._graph is not None:
+            raise RuntimeError("Judge graph is already configured.")
+        self._graph = graph
+
+    @override
     async def reconcile(self) -> None:
         """Resume every experiment with unconsumed completion events."""
+        if self._graph is None:
+            raise RuntimeError("Judge graph is not configured.")
         for experiment_id in {item.experiment_id for item in self.list_pending()}:
             self._schedule_experiment(experiment_id)
 
+    @override
     async def stop_all(self) -> None:
         """Cancel active judge work while retaining durable progress."""
         self._stopping = True
@@ -98,6 +100,7 @@ class JudgeInboxService(ApplicationService):
         await asyncio.gather(*tasks, return_exceptions=True)
         self._experiment_tasks.clear()
 
+    @override
     async def handle_events(self, event: AssistantEvent) -> None:
         """Enqueue a routed experiment job completion."""
         if not isinstance(event, JobEnd):
@@ -143,6 +146,15 @@ class JudgeInboxService(ApplicationService):
         """Return whether an experiment has a blocked judge action."""
         return bool(self.list_blocked(experiment_id))
 
+    def clear_blocked_for_thread(self, thread_id: str) -> int:
+        """Consume blocked judge items associated with one resumed worker thread."""
+        items = [item for item in self.list_blocked() if item.payload.get("thread_id") == thread_id]
+        return self._clear_blocked(items)
+
+    def clear_blocked_for_experiment(self, experiment_id: str) -> int:
+        """Consume every blocked judge item for a terminal experiment."""
+        return self._clear_blocked(self.list_blocked(experiment_id))
+
     def resume(self, event_id: str) -> JudgeInboxItem:
         """Clear one block and resume its experiment queue."""
         item = self._registry.get(event_id)
@@ -151,22 +163,24 @@ class JudgeInboxService(ApplicationService):
         if item.block is None:
             raise ValueError(f"Judge inbox item {event_id!r} is not blocked.")
 
-        # Model failures and rejected decisions need a fresh graph thread after recovery.
-        if item.decision is None or item.block.kind in {"judge_requested", "decision_rejected"}:
-            item.decision = None
-            item.decision_revision += 1
-            item.applied_action_count = 0
-            item.correction_attempts = 0
-            item.correction = None
-
-        # Error recovery retains durable progress and retries the interrupted boundary.
+        # Every recovery gets a fresh graph thread and retains the completed job payload.
+        item.decision_revision += 1
         item.block = None
         self._registry.save(item)
         if self._event_bus is not None:
-            JudgeApplyResumed({"event_id": item.event_id, "experiment_id": item.experiment_id}).publish(
-                self._event_bus
-            )
+            JudgeApplyResumed({"event_id": item.event_id, "experiment_id": item.experiment_id}).publish(self._event_bus)
         self._schedule_experiment(item.experiment_id)
+        return item
+
+    def block_experiment(self, experiment_id: str, message: str) -> JudgeInboxItem:
+        """Block the oldest pending judge item for an experiment."""
+        if not message.strip():
+            raise ValueError("Block message must not be empty.")
+        pending = self.list_pending(experiment_id)
+        if not pending:
+            raise KeyError(f"Experiment {experiment_id!r} has no pending judge item.")
+        item = pending[0]
+        self._block_item(item, kind="judge_requested", message=message)
         return item
 
     def _schedule_experiment(self, experiment_id: str) -> None:
@@ -183,133 +197,54 @@ class JudgeInboxService(ApplicationService):
             item = pending[0]
             if item.block is not None:
                 return
-            if item.decision is None:
-                try:
-                    async with self._judge_slots:
-                        decision = await self._run_judge(item)
-                    if decision.completion_run_id != item.event_id or decision.experiment_id != item.experiment_id:
-                        raise ValueError("Judge decision does not match its inbox event.")
-                except asyncio.CancelledError:
-                    raise
-                except Exception as error:
-                    self._block_item(
-                        item,
-                        kind="judge_error",
-                        message=str(error) or type(error).__name__,
-                        error_type=type(error).__name__,
-                    )
-                    _LOGGER.error(
-                        "Judge execution blocked experiment %s.",
-                        experiment_id,
-                        exc_info=(type(error), error, error.__traceback__),
-                    )
-                    return
-                item.decision = decision
-                item.correction = None
-                self._registry.save(item)
-
             try:
-                await self._apply_remaining_actions(item)
+                async with self._judge_slots:
+                    output = await self._run_judge(item)
             except asyncio.CancelledError:
                 raise
-            except ExperimentActionRejectedError as error:
-                if item.decision is None:
-                    raise RuntimeError("Judge decision disappeared while applying actions.") from error
-                action_index = item.applied_action_count
-                action = item.decision.actions[action_index]
-                if item.correction_attempts >= _MAX_JUDGE_CORRECTION_ATTEMPTS:
-                    self._block_item(
-                        item,
-                        kind="decision_rejected",
-                        message=str(error) or type(error).__name__,
-                        action_index=action_index,
-                        action=action.model_dump(mode="json"),
-                        error_type=type(error).__name__,
-                    )
-                    _LOGGER.error(
-                        "Judge correction limit blocked experiment %s at action %s.",
-                        experiment_id,
-                        action_index,
-                    )
-                    return
-
-                # Persist correction feedback before rerunning the judge so recovery survives restarts.
-                item.correction_attempts += 1
-                item.decision_revision += 1
-                item.correction = JudgeCorrection(
-                    attempt=item.correction_attempts,
-                    action_index=action_index,
-                    action=action.model_dump(mode="json"),
-                    decision=(
-                        item.decision.model_dump(mode="json")
-                        if isinstance(error, _MixedDispatchDecisionError)
-                        else None
-                    ),
-                    message=str(error) or type(error).__name__,
-                    error_type=type(error).__name__,
-                )
-                item.decision = None
-                item.applied_action_count = 0
-                self._registry.save(item)
-                _LOGGER.warning(
-                    "Requeued rejected judge decision for experiment %s after action %s: %s",
-                    experiment_id,
-                    action_index,
-                    error,
-                )
-                continue
             except Exception as error:
-                if item.decision is None:
-                    raise RuntimeError("Judge decision disappeared while applying actions.") from error
-                action_index = item.applied_action_count
-                action = item.decision.actions[action_index]
+                error_message = str(error) or type(error).__name__
+                item.output = None
+                item.error = f"{type(error).__name__}: {error_message}"
                 self._block_item(
                     item,
-                    kind="apply_error",
-                    message=str(error) or type(error).__name__,
-                    action_index=action_index,
-                    action=action.model_dump(mode="json"),
+                    kind="judge_error",
+                    message=error_message,
                     error_type=type(error).__name__,
                 )
                 _LOGGER.error(
-                    "Judge action %s blocked experiment %s.",
-                    action_index,
+                    "Judge execution blocked experiment %s.",
                     experiment_id,
                     exc_info=(type(error), error, error.__traceback__),
                 )
                 return
+
+            # MCP mutations update the persisted item through a separate service call.
+            persisted_item = self._registry.get(item.event_id)
+            if persisted_item is None:
+                raise RuntimeError("Judge inbox item disappeared during lifecycle tool execution.")
+            item = persisted_item
+            item.output = output
+            item.error = None
+            self._registry.save(item)
             if item.block is not None:
                 return
-            item.consumed_at = utc_now()
+            item.consumed_at = datetime.now(UTC)
             self._registry.save(item)
 
-    async def _run_judge(self, item: JudgeInboxItem) -> JudgeDecision:
-        """Evaluate one completion in an isolated, event-specific judge thread."""
+    async def _run_judge(self, item: JudgeInboxItem) -> str | None:
+        """Let the isolated judge apply one lifecycle action through its tools."""
+        if self._graph is None:
+            raise RuntimeError("Judge graph is not configured.")
         thread_id = f"judge:{item.experiment_id}:{item.event_id}:{item.decision_revision}"
         experiment = self._experiments.get(item.experiment_id)
+        completed_job = dict(item.payload)
+        completed_job.pop("response", None)
         snapshot = {
             "experiment": experiment.model_dump(mode="json"),
-            "plan_markdown": file_read_no_fail(experiment.plan_md_path),
-            "report_markdown": file_read_no_fail(experiment.report_md_path),
-            "completed_job": item.payload,
+            "completed_job": completed_job,
         }
-        if item.correction is not None:
-            if item.correction.decision is not None:
-                prompt = (
-                    "Correct your previous experiment decision. The entire decision was rejected before any "
-                    "actions were applied. Read the current experiment state, then return a replacement decision "
-                    "that dispatches at most one subagent role.\n\n"
-                    f"Correction feedback:\n{json.dumps(item.correction.model_dump(mode='json'), sort_keys=True)}"
-                )
-            else:
-                prompt = (
-                    "Correct your previous experiment decision. The owning experiment service rejected one action. "
-                    "Actions before the rejected index were already applied and must not be repeated. Read the "
-                    "current experiment state, then return a replacement decision containing only actions still "
-                    "needed from now.\n\n"
-                    f"Correction feedback:\n{json.dumps(item.correction.model_dump(mode='json'), sort_keys=True)}"
-                )
-        elif item.decision_revision > 0:
+        if item.decision_revision > 0:
             prompt = (
                 "The user has indicated this problem should be resolved and resumed this task. Please retry. "
                 "Read the current experiment state and choose the appropriate next action. If this completion was "
@@ -317,14 +252,15 @@ class JudgeInboxService(ApplicationService):
                 "backend problem, dispatch a fresh subagent of the same role to retry that work. Do not treat the "
                 "failed completion as successful evidence, skip the failed stage, or advance the experiment from "
                 "it. Do not re-block solely because this persisted completion predates the recovery.\n\n"
-                "Re-evaluate this persisted JobEnd event and return the next experiment decision.\n\n"
-                f"{json.dumps(item.payload, sort_keys=True)}"
+                "Re-evaluate this persisted JobEnd event and call the appropriate lifecycle tool.\n\n"
+                f"{json.dumps(completed_job, sort_keys=True)}"
             )
         else:
-            prompt = "Evaluate the persisted experiment snapshot and return the next experiment decision."
+            prompt = "Evaluate the persisted experiment snapshot and call the appropriate lifecycle tool."
         prompt += (
-            "\n\nThe snapshot contains the normal evidence required for this decision. Do not call tools unless a "
-            "specific required evidence item is absent.\n\n"
+            "\n\nThe snapshot contains persisted service state and artifact paths. "
+            "Read the resulting lab report at `experiment.report_md_path` and "
+            "the initial plan at `experiment.plan_md_path` for the necessary context.\n\n"
             f"{json.dumps(snapshot, sort_keys=True)}"
         )
         with tracing_context(
@@ -336,76 +272,25 @@ class JudgeInboxService(ApplicationService):
                 "completion_run_id": item.event_id,
             },
         ):
-            result = await self._graph.ainvoke(
+            result = await self._graph.ainvoke(  # pyright: ignore[reportUnknownMemberType]
                 {"messages": [{"role": "user", "content": prompt}]},
                 config={
                     "configurable": {"thread_id": thread_id},
                     "run_name": "judge_agent",
                 },
             )
-        structured_response = JudgeResponse.model_validate(cast(dict[str, Any], result).get("structured_response"))
-        return JudgeDecision(
-            completion_run_id=item.event_id,
-            experiment_id=item.experiment_id,
-            rationale=structured_response.rationale,
-            actions=structured_response.actions,
-        )
+        messages = cast(Sequence[object], result["messages"])
+        last_message = next((message for message in reversed(messages) if isinstance(message, AIMessage)), None)
+        return str(last_message.text) if last_message is not None else None
 
-    async def _apply_remaining_actions(self, item: JudgeInboxItem) -> None:
-        """Apply journaled judge actions from the first incomplete index."""
-        if item.decision is None:
-            raise RuntimeError("Judge decision must be persisted before applying actions.")
-
-        # Reject the complete decision before applying anything when it mixes worker roles.
-        has_research_dispatch = any(isinstance(action, DispatchResearchAction) for action in item.decision.actions)
-        has_development_dispatch = any(
-            isinstance(action, DispatchDevelopmentAction) for action in item.decision.actions
-        )
-        if has_research_dispatch and has_development_dispatch:
-            raise _MixedDispatchDecisionError(
-                "A judge decision cannot dispatch both research and development. "
-                "Return a replacement decision that uses only one subagent role."
-            )
-
-        for index, action in enumerate(item.decision.actions[item.applied_action_count :], item.applied_action_count):
-            action_id = f"judge:{item.event_id}:{item.decision_revision}:{index}"
-            if isinstance(action, UpdatePlanAction):
-                self._experiments.update_plan(item.experiment_id, action.markdown)
-            elif isinstance(action, DispatchResearchAction):
-                await self._experiments.dispatch_researcher(
-                    item.experiment_id,
-                    action.prompt,
-                    action_id=action_id,
-                )
-            elif isinstance(action, DispatchDevelopmentAction):
-                await self._experiments.dispatch_developer(
-                    item.experiment_id,
-                    action.prompt,
-                    thread_id=action.thread_id,
-                    action_id=action_id,
-                )
-            elif isinstance(action, FinalizeAction):
-                self._experiments.finalize(
-                    item.experiment_id,
-                    status=action.status,
-                    report_markdown=action.report_markdown,
-                    kpis=action.kpis or ExperimentKPIs(),
-                )
-            elif isinstance(action, BlockAction):
-                item.applied_action_count = index + 1
-                self._block_item(
-                    item,
-                    kind="judge_requested",
-                    message=action.message,
-                    action_index=index,
-                    action=action.model_dump(mode="json"),
-                )
-                return
-            else:
-                raise TypeError(f"Unsupported judge action: {type(action).__name__}")
-
-            item.applied_action_count = index + 1
+    def _clear_blocked(self, items: list[JudgeInboxItem]) -> int:
+        """Clear and consume selected blocks without resuming their judge work."""
+        cleared_at = datetime.now(UTC)
+        for item in items:
+            item.block = None
+            item.consumed_at = cleared_at
             self._registry.save(item)
+        return len(items)
 
     def _block_item(
         self,
@@ -413,16 +298,12 @@ class JudgeInboxService(ApplicationService):
         *,
         kind: JudgeBlockKind,
         message: str,
-        action_index: int | None = None,
-        action: dict[str, object] | None = None,
         error_type: str | None = None,
     ) -> None:
         """Persist one manual-recovery boundary and notify API consumers."""
         item.block = JudgeBlock(
             kind=kind,
             message=message,
-            action_index=action_index,
-            action=action,
             error_type=error_type,
         )
         self._registry.save(item)

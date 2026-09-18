@@ -34,7 +34,7 @@ class SubagentOperations:
     """Expose subagent service behavior without binding it to one transport."""
 
     def __init__(self, service: SubagentService) -> None:
-        self._service = service
+        self._service: SubagentService = service
 
     async def list_subagents(self) -> str:
         """List configured subagents by name and backend type."""

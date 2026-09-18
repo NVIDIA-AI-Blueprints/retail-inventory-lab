@@ -20,7 +20,6 @@ judge:
     api_key_var: CUSTOM_MODEL_API_KEY
     temperature: 0
     max_retries: 3
-    empty_response_retries: 5
     timeout: 120
 ```
 
@@ -31,9 +30,7 @@ judge:
   is not the credential itself.
 - `temperature` controls sampling randomness from `0` through `2` and defaults
   to the lowest sampling randomness at `0`.
-- `max_retries` controls request retries, `empty_response_retries` controls
-  retries for responses without assistant text or tool calls, and `timeout` is
-  measured in seconds.
+- `max_retries` controls request retries, and `timeout` is measured in seconds.
 
 ## Configure Authentication
 

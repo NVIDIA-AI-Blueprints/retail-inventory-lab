@@ -4,48 +4,10 @@ from __future__ import annotations
 
 import json
 from collections.abc import Mapping
-from datetime import UTC, datetime
 from pathlib import Path
-from typing import Any, TypeAlias, TypeVar, cast
-
-from langchain_core.messages import SystemMessage
+from typing import TypeVar, cast
 
 _Key = TypeVar("_Key")
-_MessageContent: TypeAlias = str | dict[Any, Any]
-
-
-def append_system_text(system_message: SystemMessage | None, text: str) -> SystemMessage:
-    """Append text to a model request system message."""
-    if system_message is None:
-        return SystemMessage(content=text)
-    if isinstance(system_message.content, str):
-        base_prompt = system_message.content.rstrip()
-        if not base_prompt:
-            return SystemMessage(content=text)
-        content: list[_MessageContent] = [
-            {"type": "text", "text": base_prompt},
-            {"type": "text", "text": text},
-        ]
-        return SystemMessage(content=content)
-    content = [*system_message.content, {"type": "text", "text": text}]
-    return SystemMessage(content=content)
-
-
-def prepend_system_text(system_message: SystemMessage | None, text: str) -> SystemMessage:
-    """Prepend text to a model request system message."""
-    if system_message is None:
-        return SystemMessage(content=text)
-    if isinstance(system_message.content, str):
-        base_prompt = system_message.content.lstrip()
-        if not base_prompt:
-            return SystemMessage(content=text)
-        content: list[_MessageContent] = [
-            {"type": "text", "text": text},
-            {"type": "text", "text": base_prompt},
-        ]
-        return SystemMessage(content=content)
-    content = [{"type": "text", "text": text}, *system_message.content]
-    return SystemMessage(content=content)
 
 
 def file_read_no_fail(path: Path | None) -> str | None:
@@ -79,8 +41,3 @@ def _nested_get(dict_obj: object | None, keys: tuple[_Key, ...], lookup_keys: tu
 def tool_response_json(value: object) -> str:
     """Serialize a tool response as stable JSON."""
     return json.dumps(value, indent=2, sort_keys=True)
-
-
-def utc_now() -> datetime:
-    """Return the current timezone-aware UTC timestamp."""
-    return datetime.now(UTC)

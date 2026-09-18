@@ -10,7 +10,7 @@ import pytest
 
 from eventbus_test_utils import wait_for_callbacks
 from inventory_agent.helpers import nested_get
-from inventory_agent.services.eventbus import ApplicationService, AssistantEvent, EventBus, EventDomains
+from inventory_agent.services.eventbus import ApplicationService, AssistantEvent, EventBus
 
 
 class _ExperimentNew(AssistantEvent):
@@ -72,7 +72,6 @@ def test_event_bus_fires_topic_listeners() -> None:
         await wait_for_callbacks(bus)
 
         assert received == [event]
-        assert event.domain is EventDomains.EXPERIMENTS
 
     asyncio.run(run_bus())
 
@@ -100,13 +99,6 @@ def test_event_bus_logs_every_published_topic(caplog: pytest.LogCaptureFixture) 
 
     assert "Published event experiments.new" in caplog.text
     assert "do not log this" not in caplog.text
-
-
-def test_assistant_event_has_default_description() -> None:
-    """AssistantEvent provides a generic human-readable description."""
-    event = _ExperimentNew()
-
-    assert event.description == "experiments.new"
 
 
 def test_assistant_event_returns_text_payload_values() -> None:

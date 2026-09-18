@@ -244,8 +244,9 @@ Scenario.
 Every completed experiment leaves durable results: policy code, a pass/fail
 outcome, a detailed experiment report, and trained model weights when
 applicable. The project workspace contains experiment plans in `plans/`, source
-in `src/`, reports in `reports/`, results in `runs/`, and the scripts needed to
-reproduce training and simulator evaluation.
+and experiment reports in `src/`, shared research reports in `research/`,
+results in `runs/`, and the scripts needed to reproduce training and simulator
+evaluation.
 
 *These scripts can be run locally, remotely, or in a Slurm environment. Just ask your agent!*
 

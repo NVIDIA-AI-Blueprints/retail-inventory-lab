@@ -6,11 +6,14 @@ import asyncio
 import logging
 from collections import deque
 from collections.abc import Mapping
+from datetime import UTC, datetime
 from functools import partial
 from pathlib import Path
+from typing import ClassVar
+
+from typing_extensions import override
 
 from ...config import REPO_ROOT, SUBAGENT_STORE, SubagentsConfig
-from ...helpers import utc_now
 from ..eventbus import ApplicationService, EventBus
 from ..registry import Registry
 from .backends import (
@@ -51,9 +54,9 @@ class SubagentThreadBusyError(RuntimeError):
     """Raised when a new turn targets a subagent thread with active work."""
 
     def __init__(self, subagent_name: str, thread_id: str, active_run_ids: tuple[str, ...]) -> None:
-        self.subagent_name = subagent_name
-        self.thread_id = thread_id
-        self.active_run_ids = active_run_ids
+        self.subagent_name: str = subagent_name
+        self.thread_id: str = thread_id
+        self.active_run_ids: tuple[str, ...] = active_run_ids
         runs = ", ".join(active_run_ids)
         super().__init__(
             f"Subagent thread {thread_id} is busy with active run(s): {runs}. "
@@ -65,15 +68,15 @@ class SubagentDisabledError(RuntimeError):
     """Raised when work targets an intentionally disabled subagent role."""
 
     def __init__(self, subagent_name: str, message: str) -> None:
-        self.subagent_name = subagent_name
-        self.message = message
+        self.subagent_name: str = subagent_name
+        self.message: str = message
         super().__init__(message)
 
 
 class SubagentService(ApplicationService):
     """Manage configured subagents and their persisted job records."""
 
-    service_name = "subagents"
+    service_name: ClassVar[str] = "subagents"
 
     ## PROTOCOL BOILERPLATE
 
@@ -89,10 +92,10 @@ class SubagentService(ApplicationService):
     ) -> None:
         super().__init__(event_bus=event_bus)
         resolved_workspace_root = Path(workspace_root).expanduser().resolve()
-        self._backends = dict(backends)
-        self._disabled_subagents = dict(disabled_subagents or {})
-        self._registry = registry
-        self._task_manager = RunTaskManager()
+        self._backends: dict[str, SubagentBackend] = dict(backends)
+        self._disabled_subagents: dict[str, str] = dict(disabled_subagents or {})
+        self._registry: Registry[SubagentJob] = registry
+        self._task_manager: RunTaskManager = RunTaskManager()
         self._thread_dispatch_locks: dict[tuple[str, str], asyncio.Lock] = {}
         self._active_runs_by_thread: dict[tuple[str, str], str] = {}
         self._activity_by_run: dict[str, deque[SubagentActivity]] = {}
@@ -103,13 +106,13 @@ class SubagentService(ApplicationService):
         for subagent_name, backend in self._backends.items():
             backend.set_workspace_root(resolved_workspace_root)
             backend.set_activity_sink(partial(self._record_activity, subagent_name))
-        self._runner = SubagentJobRunner(
+        self._runner: SubagentJobRunner = SubagentJobRunner(
             get_job=self.get_job,
             update_lifecycle=self._update_lifecycle,
             max_concurrent=max_concurrent,
             workspace_root=resolved_workspace_root,
         )
-        self._reconciler = SubagentServiceReconciler(
+        self._reconciler: SubagentServiceReconciler = SubagentServiceReconciler(
             backends=self._backends,
             list_jobs=self.list_jobs,
             get_job=self.get_job,
@@ -119,6 +122,7 @@ class SubagentService(ApplicationService):
         )
 
     @classmethod
+    @override
     def from_config(
         cls,
         config: SubagentsConfig,
@@ -140,6 +144,7 @@ class SubagentService(ApplicationService):
             event_bus=event_bus,
         )
 
+    @override
     async def reconcile(self) -> None:
         """Reconcile persisted nonterminal jobs after a service restart."""
         if self._started:
@@ -147,6 +152,7 @@ class SubagentService(ApplicationService):
         stats = await self._reconciler.reconcile()
         _LOGGER.info("Reconciled subagent jobs: %s.", stats)
 
+    @override
     async def stop_all(self) -> None:
         """Cancel running job tasks and close all configured subagent backends."""
         _LOGGER.info("Stopping subagent tasks and %d backends.", len(self._backends))
@@ -168,9 +174,9 @@ class SubagentService(ApplicationService):
         except KeyError as exc:
             raise KeyError(f"unknown subagent: {subagent_name}") from exc
 
-    def list_subagents(self) -> list[dict[str, object]]:
+    def list_subagents(self) -> list[dict[str, str | bool]]:
         """Return configured subagent runtime specs."""
-        configured = [
+        configured: list[dict[str, str | bool]] = [
             {
                 "name": name,
                 "type": self._backends[name].type,
@@ -179,7 +185,7 @@ class SubagentService(ApplicationService):
             }
             for name in sorted(self._backends)
         ]
-        disabled = [
+        disabled: list[dict[str, str | bool]] = [
             {
                 "name": name,
                 "type": "disabled",
@@ -188,7 +194,8 @@ class SubagentService(ApplicationService):
             }
             for name, message in sorted(self._disabled_subagents.items())
         ]
-        return sorted(configured + disabled, key=lambda item: str(item["name"]))
+        configured.extend(disabled)
+        return sorted(configured, key=lambda item: str(item["name"]))
 
     def disabled_message(self, subagent_name: str) -> str | None:
         """Return guidance when a subagent role is intentionally disabled."""
@@ -352,7 +359,7 @@ class SubagentService(ApplicationService):
             parent_run_id=interrupted_job.run_id,
         )
         interrupted_job.resolution_run_id = continued_job.run_id
-        interrupted_job.updated_at = utc_now()
+        interrupted_job.updated_at = datetime.now(UTC)
         self._registry.save(interrupted_job)
         return continued_job
 
@@ -368,12 +375,12 @@ class SubagentService(ApplicationService):
         async with lock:
             # Stop backend work before recording its active jobs as cancelled.
             await backend.stop(thread_id)
-            cancelled_jobs = []
+            cancelled_jobs: list[SubagentJob] = []
             for job in self._registry.list_all():
                 if job.subagent != subagent_name:
                     continue
                 if job.thread_id == thread_id and job.status not in TERMINAL_SUBAGENT_JOB_STATUSES:
-                    now = utc_now()
+                    now = datetime.now(UTC)
                     job.status = SubagentJobStatus.CANCELLED
                     job.response = f"cancelled by stop_subagent for {thread_id}"
                     job.updated_at = now
@@ -411,7 +418,7 @@ class SubagentService(ApplicationService):
         if job.status in TERMINAL_SUBAGENT_JOB_STATUSES:
             # Preserve a result that races behind a terminal backend observation.
             if isinstance(update, JobFinished):
-                now = utc_now()
+                now = datetime.now(UTC)
                 job.response = job.response or update.response
                 job.response_path = job.response_path or update.response_path
                 job.updated_at = now
@@ -427,7 +434,7 @@ class SubagentService(ApplicationService):
             return job
 
         if isinstance(update, SubmissionStarted):
-            now = utc_now()
+            now = datetime.now(UTC)
             job.submission_started = True
             job.started_at = job.started_at or now
             job.updated_at = now
@@ -436,7 +443,7 @@ class SubagentService(ApplicationService):
             return job
 
         if isinstance(update, JobFinished):
-            now = utc_now()
+            now = datetime.now(UTC)
             job.status = _job_status_from_turn_state(update.result.state)
             job.response = update.response
             job.response_path = update.response_path
@@ -456,7 +463,7 @@ class SubagentService(ApplicationService):
                 job.status = SubagentJobStatus.WAITING
             elif not update.waiting and job.status is SubagentJobStatus.WAITING:
                 job.status = SubagentJobStatus.RUNNING
-            now = utc_now()
+            now = datetime.now(UTC)
             job.started_at = job.started_at or now
             job.updated_at = now
             self._registry.save(job)
@@ -479,7 +486,7 @@ class SubagentService(ApplicationService):
         previous_status = job.status
         publish_start = False
         publish_end = False
-        now = utc_now()
+        now = datetime.now(UTC)
         if update.status in {SubagentJobStatus.RUNNING, SubagentJobStatus.DONE}:
             if job.status is SubagentJobStatus.PENDING:
                 job.status = SubagentJobStatus.RUNNING
@@ -584,7 +591,10 @@ class SubagentService(ApplicationService):
         if items and update.kind is SubagentActivityKind.ASSISTANT and items[-1].kind is update.kind:
             previous = items[-1]
             activity = previous.model_copy(
-                update={"message": _bounded_activity_message(previous.message + message), "created_at": utc_now()}
+                update={
+                    "message": _bounded_activity_message(previous.message + message),
+                    "created_at": datetime.now(UTC),
+                }
             )
             items[-1] = activity
             return activity
@@ -615,7 +625,7 @@ class SubagentService(ApplicationService):
         parent_run_id: str | None = None,
     ) -> SubagentJob:
         """Create and persist a pending subagent job."""
-        now = utc_now()
+        now = datetime.now(UTC)
         job = SubagentJob(
             subagent=subagent_name,
             thread_id=thread_id,

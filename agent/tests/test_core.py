@@ -18,6 +18,7 @@ class _FakeService:
         self.started = False
         self.closed = False
         self.waited = False
+        self.graph: object | None = None
 
     async def start(self) -> None:
         self.started = True
@@ -28,6 +29,9 @@ class _FakeService:
     async def wait_until_stopped(self) -> None:
         self.waited = True
 
+    def set_graph(self, graph: object) -> None:
+        self.graph = graph
+
 
 def _application() -> core.Application:
     """Build an application with fake runtime dependencies."""
@@ -37,18 +41,51 @@ def _application() -> core.Application:
         experiment_service=_FakeService("experiments"),  # type: ignore[arg-type]
         api_service=_FakeService("api"),  # type: ignore[arg-type]
         judge_inbox_service=_FakeService("judge-inbox"),  # type: ignore[arg-type]
+        mcp_server_url="http://127.0.0.1:8080/mcp",
     )
 
 
-def test_bootstrap_constructs_services_and_judge(monkeypatch) -> None:
-    """The application composes workflow services and the isolated judge."""
+def _configure_judge_runtime(monkeypatch: pytest.MonkeyPatch) -> tuple[object, list[str]]:
+    """Route judge graph construction through a test double."""
+    graph = object()
+    urls: list[str] = []
+
+    async def build_graph(mcp_server_url: str, *, cwd: object) -> object:
+        del cwd
+        urls.append(mcp_server_url)
+        return graph
+
+    monkeypatch.setattr(core, "build_judge_graph", build_graph)
+    return graph, urls
+
+
+def _register_shutdown_handlers(application: core.Application) -> None:
+    """Let fake services acknowledge application shutdown events."""
+
+    async def close_service(event: AssistantEvent, service: _FakeService) -> None:
+        await service.close()
+        application.event_bus.publish(f"{service.service_name}.stop")
+
+    for service in (
+        application.subagent_service,
+        application.experiment_service,
+        application.api_service,
+        application.judge_inbox_service,
+    ):
+        application.event_bus.listen(
+            "core.shutdown",
+            lambda event, selected=service: close_service(event, selected),  # type: ignore[arg-type]
+        )
+
+
+def test_bootstrap_constructs_services_before_judge_startup(monkeypatch) -> None:
+    """Bootstrap composes services without opening an event-loop-bound MCP client."""
     services = {
         "subagents": _FakeService("subagents"),
         "experiments": _FakeService("experiments"),
         "api": _FakeService("api"),
         "judge-inbox": _FakeService("judge-inbox"),
     }
-    judge_graph = object()
     captured: dict[str, object] = {}
 
     def fake_subagents(config: object, *, event_bus: EventBus) -> _FakeService:
@@ -76,50 +113,41 @@ def test_bootstrap_constructs_services_and_judge(monkeypatch) -> None:
         captured.update(kwargs)
         return services["judge-inbox"]
 
-    def fake_build_judge_graph(
-        *,
-        cwd: object,
-        experiment_service: object,
-        subagent_service: object,
-    ) -> object:
-        captured["judge_graph_cwd"] = cwd
-        captured["judge_graph_experiments"] = experiment_service
-        captured["judge_graph_subagents"] = subagent_service
-        return judge_graph
-
     monkeypatch.setattr(core.SubagentService, "from_config", staticmethod(fake_subagents))
     monkeypatch.setattr(core.ExperimentService, "from_config", staticmethod(fake_experiments))
     monkeypatch.setattr(core.APIService, "from_config", staticmethod(fake_api))
     monkeypatch.setattr(core.JudgeInboxService, "from_config", staticmethod(fake_inbox))
-    monkeypatch.setattr(core, "build_judge_graph", fake_build_judge_graph)
 
     application = asyncio.run(core.Application.bootstrap())
 
-    assert captured["graph"] is judge_graph
-    assert captured["judge_graph_cwd"] == core.config.REPO_ROOT
-    assert captured["judge_graph_experiments"] is application.experiment_service
-    assert captured["judge_graph_subagents"] is application.subagent_service
+    assert application.judge_inbox_service.graph is None  # type: ignore[attr-defined]
+    assert application.mcp_server_url == "http://127.0.0.1:8080/mcp"
     assert captured["api_experiments"] is application.experiment_service
     assert captured["api_subagents"] is application.subagent_service
     assert captured["api_judge_inbox"] is application.judge_inbox_service
     assert all(not service.started for service in services.values())
 
 
-def test_start_starts_all_services() -> None:
+def test_start_starts_all_services(monkeypatch: pytest.MonkeyPatch) -> None:
     """The application starts workflow services and the judge inbox."""
     application = _application()
+    graph, urls = _configure_judge_runtime(monkeypatch)
 
     asyncio.run(application.start())
 
     assert application.subagent_service.started is True  # type: ignore[attr-defined]
     assert application.experiment_service.started is True  # type: ignore[attr-defined]
     assert application.judge_inbox_service.started is True  # type: ignore[attr-defined]
+    assert application.judge_inbox_service.graph is graph  # type: ignore[attr-defined]
     assert application.api_service.started is True  # type: ignore[attr-defined]
+    assert urls == [application.mcp_server_url]
 
 
-def test_serve_runs_until_api_stops() -> None:
+def test_serve_runs_until_api_stops(monkeypatch: pytest.MonkeyPatch) -> None:
     """The application serves until its API stops."""
     application = _application()
+    _configure_judge_runtime(monkeypatch)
+    _register_shutdown_handlers(application)
 
     asyncio.run(application.serve())
 
@@ -130,21 +158,7 @@ def test_serve_runs_until_api_stops() -> None:
 def test_close_stops_services() -> None:
     """Application shutdown waits for all services."""
     application = _application()
-
-    async def close_service(event: AssistantEvent, service: _FakeService) -> None:
-        await service.close()
-        application.event_bus.publish(f"{service.service_name}.stop")
-
-    for service in (
-        application.subagent_service,
-        application.experiment_service,
-        application.api_service,
-        application.judge_inbox_service,
-    ):
-        application.event_bus.listen(
-            "core.shutdown",
-            lambda event, selected=service: close_service(event, selected),  # type: ignore[arg-type]
-        )
+    _register_shutdown_handlers(application)
 
     asyncio.run(application.close())
 

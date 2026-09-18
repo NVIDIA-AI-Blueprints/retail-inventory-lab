@@ -29,7 +29,8 @@ the working directory.
 | `inventory-agent arena logs` | Show or follow Arena logs. |
 | `inventory-agent edit config` | Create, privately edit, and validate configuration. |
 | `inventory-agent edit secrets` | Create, privately edit, and validate dotenv secrets. |
-| `inventory-agent project init AGENT_TYPE [PATH]` | Idempotently initialize a project and selected Arena MCP client. |
+| `inventory-agent project init AGENT_TYPE... [PATH]` | Idempotently initialize a project and selected Arena MCP clients. |
+| `inventory-agent project update` | Reinstall bundled skills and `AGENTS.md`, then verify detected harness MCP clients. |
 | `inventory-agent project status [--json]` | Print an experiment board or JSON. |
 | `inventory-agent project clear [--yes]` | Delete current project Arena state after confirmation. |
 | `inventory-agent aiq ...` | Operate the packaged local research backend. |
@@ -47,7 +48,7 @@ shared configuration, secrets, and logs. Stop Arena before clearing.
 ## Project Initialization
 
 ```bash
-inventory-agent project init codex /path/to/project
+inventory-agent project init codex claude-code /path/to/project
 ```
 
 Supported agent types are `codex`, `claude-code`, `dcode`, `opencode`, `zed`,

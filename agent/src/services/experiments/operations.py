@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from typing import TYPE_CHECKING
+
 from pydantic import BaseModel, Field
 
 from ...helpers import file_read_no_fail, tool_response_json
@@ -9,6 +11,7 @@ from ..subagents import (
     SubagentDisabledError,
     SubagentJob,
     SubagentJobStatus,
+    SubagentNotConnectedError,
     SubagentService,
     SubagentThreadBusyError,
 )
@@ -21,6 +24,9 @@ from .service import (
     ExperimentService,
     InvalidExperimentTransitionError,
 )
+
+if TYPE_CHECKING:
+    from ..inbox import JudgeInboxService
 
 _DISPATCH_RECEIPT_TEMPLATE = (
     "{label} is running asynchronously and linked to the experiment. Return control to the user "
@@ -38,9 +44,15 @@ class ExperimentIdArgs(BaseModel):
 class ExperimentOperations:
     """Expose experiment behavior without binding it to one tool transport."""
 
-    def __init__(self, experiments: ExperimentService, subagents: SubagentService) -> None:
-        self._experiments = experiments
-        self._subagents = subagents
+    def __init__(
+        self,
+        experiments: ExperimentService,
+        subagents: SubagentService,
+        judge_inbox: JudgeInboxService | None = None,
+    ) -> None:
+        self._experiments: ExperimentService = experiments
+        self._subagents: SubagentService = subagents
+        self._judge_inbox: JudgeInboxService | None = judge_inbox
 
     async def list_experiments(self) -> str:
         """List all tracked experiments."""
@@ -151,6 +163,44 @@ class ExperimentOperations:
             )
         return tool_response_json(experiment.model_dump(mode="json"))
 
+    async def restart_experiment(self, experiment_id: str) -> str:
+        """Reset a terminal experiment to draft and clear its KPIs."""
+        try:
+            experiment = await self._experiments.restart(experiment_id)
+        except ExperimentNotFoundError as exc:
+            return _not_found_response(exc.experiment_id)
+        except ValueError as exc:
+            return _lifecycle_action_error_response(
+                exc,
+                experiment_id=experiment_id,
+                action="restart",
+            )
+        if self._judge_inbox is not None:
+            self._judge_inbox.clear_blocked_for_experiment(experiment_id)
+        return tool_response_json(experiment.model_dump(mode="json"))
+
+    async def delete_experiment(self, experiment_id: str) -> str:
+        """Remove an experiment record while preserving associated artifacts."""
+        try:
+            experiment = self._experiments.delete(experiment_id)
+        except ExperimentNotFoundError as exc:
+            return _not_found_response(exc.experiment_id)
+        except ValueError as exc:
+            return _lifecycle_action_error_response(
+                exc,
+                experiment_id=experiment_id,
+                action="delete",
+            )
+        if self._judge_inbox is not None:
+            self._judge_inbox.clear_blocked_for_experiment(experiment_id)
+        return tool_response_json(
+            {
+                "deleted": True,
+                "experiment_id": experiment.id,
+                "artifacts_preserved": True,
+            }
+        )
+
     async def cancel_experiment(self, experiment_id: str) -> str:
         """Stop active experiment work and finish the experiment as failed."""
         try:
@@ -163,33 +213,65 @@ class ExperimentOperations:
                 experiment_id=experiment_id,
                 action="cancel",
             )
+        if self._judge_inbox is not None:
+            self._judge_inbox.clear_blocked_for_experiment(experiment_id)
         return tool_response_json(experiment.model_dump(mode="json"))
 
-    async def finalize_experiment(
+    async def finish_experiment(
         self,
         experiment_id: str,
-        status: ExperimentStatus,
-        report_markdown: str,
         kpis: ExperimentKPIs,
     ) -> str:
-        """Write final results and finish an experiment."""
+        """Use the persisted report and mark an experiment successful."""
         try:
             experiment = self._experiments.finalize(
                 experiment_id,
-                status=status,
-                report_markdown=report_markdown,
+                status=ExperimentStatus.SUCCESS,
                 kpis=kpis,
             )
         except ValueError as exc:
             return _finalization_error_response(exc, experiment_id=experiment_id)
         except ExperimentNotFoundError as exc:
             return _not_found_response(exc.experiment_id)
-        return tool_response_json(experiment.model_dump(mode="json"))
+        if self._judge_inbox is not None:
+            self._judge_inbox.clear_blocked_for_experiment(experiment_id)
+        return tool_response_json({"finished": True, "experiment": experiment.model_dump(mode="json")})
+
+    async def block_experiment(self, experiment_id: str, message: str) -> str:
+        """Block the pending judge item for an experiment."""
+        if self._judge_inbox is None:
+            return tool_response_json(
+                {
+                    "blocked": False,
+                    "error": "Judge inbox service is unavailable.",
+                    "experiment_id": experiment_id,
+                }
+            )
+        try:
+            item = self._judge_inbox.block_experiment(experiment_id, message)
+        except (KeyError, ValueError) as exc:
+            return tool_response_json(
+                {
+                    "blocked": False,
+                    "error": str(exc),
+                    "experiment_id": experiment_id,
+                }
+            )
+        return tool_response_json(
+            {
+                "blocked": True,
+                "experiment_id": experiment_id,
+                "event_id": item.event_id,
+                "message": message,
+            }
+        )
 
     async def dispatch_experiment_research(
         self,
         experiment_id: str,
         prompt: str,
+        *,
+        action_id: str | None = None,
     ) -> str:
         """Request research or return configured disabled-stage guidance."""
         disabled_message = self._experiments.disabled_subagent_message("researcher")
@@ -199,6 +281,7 @@ class ExperimentOperations:
             job = await self._experiments.dispatch_researcher(
                 experiment_id,
                 prompt,
+                action_id=action_id,
             )
         except InvalidExperimentTransitionError as exc:
             return _dispatch_transition_error_response(exc, stage="research")
@@ -210,6 +293,8 @@ class ExperimentOperations:
             )
         except SubagentDisabledError as exc:
             return _disabled_stage_response("research", exc.message)
+        except SubagentNotConnectedError as exc:
+            return _backend_unavailable_response(exc, stage="research")
         except ExperimentNotFoundError as exc:
             return _not_found_response(exc.experiment_id)
         return _dispatch_response(self._experiments, experiment_id, job, "Research")
@@ -219,6 +304,8 @@ class ExperimentOperations:
         experiment_id: str,
         prompt: str,
         thread_id: str | None = None,
+        *,
+        action_id: str | None = None,
     ) -> str:
         """Dispatch a developer job and link it to an experiment."""
         try:
@@ -226,6 +313,7 @@ class ExperimentOperations:
                 experiment_id,
                 prompt,
                 thread_id=thread_id,
+                action_id=action_id,
             )
         except SubagentThreadBusyError as exc:
             return _thread_busy_response(exc)
@@ -239,8 +327,12 @@ class ExperimentOperations:
             )
         except SubagentDisabledError as exc:
             return _disabled_stage_response("development", exc.message)
+        except SubagentNotConnectedError as exc:
+            return _backend_unavailable_response(exc, stage="development")
         except ExperimentNotFoundError as exc:
             return _not_found_response(exc.experiment_id)
+        if thread_id is not None and self._judge_inbox is not None:
+            self._judge_inbox.clear_blocked_for_thread(thread_id)
         return _dispatch_response(
             self._experiments,
             experiment_id,
@@ -265,6 +357,8 @@ class ExperimentOperations:
             return _thread_busy_response(exc)
         except SubagentDisabledError as exc:
             return _disabled_stage_response("research", exc.message)
+        except SubagentNotConnectedError as exc:
+            return _backend_unavailable_response(exc, stage="continuation")
         except ValueError as exc:
             return _continuation_error_response(
                 exc,
@@ -311,6 +405,20 @@ def _thread_busy_response(exc: SubagentThreadBusyError) -> str:
 
 def _disabled_stage_response(stage: str, message: str) -> str:
     return tool_response_json({"scheduled": False, "disabled": True, "stage": stage, "message": message})
+
+
+def _backend_unavailable_response(exc: SubagentNotConnectedError, *, stage: str) -> str:
+    return tool_response_json(
+        {
+            "scheduled": False,
+            "error": str(exc),
+            "stage": stage,
+            "suggested_action": (
+                "Check `inventory-agent arena logs`, correct the configured subagent command or environment, "
+                "restart Arena, and retry."
+            ),
+        }
+    )
 
 
 def _continuation_error_response(

@@ -20,9 +20,9 @@ External managers connect to Arena through `/mcp`. The repository-installed
 as managed ACP subprocesses; researchers may run through AIQ.
 
 The judge is isolated from manager conversations. It reviews completed jobs,
-returns structured decisions, and uses a read-only repository backend with
-write access limited to plans. The judge inbox persists and applies decisions
-through owning services.
+reads experiment artifacts, and calls one lifecycle tool discovered through
+Arena's in-process MCP client. The judge inbox queues work and persists recovery
+boundaries.
 
 Services backed by registries must keep those registries private. Other
 components use service methods. Services that own durable or external work

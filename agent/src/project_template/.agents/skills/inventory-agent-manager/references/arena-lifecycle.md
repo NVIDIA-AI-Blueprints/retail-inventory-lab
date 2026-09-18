@@ -71,8 +71,18 @@ Do not repeatedly query a running job.
 
 - Use `pause_experiment` only when the user asks. It stops active workers and
   returns the experiment to DRAFT.
+- Use `restart_experiment` only when the user asks to reopen a SUCCESS or FAIL
+  experiment. It returns the experiment to DRAFT, clears its KPIs, restores its
+  plan path, and preserves its implementation, run, and report artifacts.
+- Use `delete_experiment` only when the user asks to remove an idle experiment
+  from Arena. It removes only the experiment record; project artifacts and job
+  history remain available.
 - Use `cancel_experiment` only when the user asks. It stops active workers and
   terminates the experiment as FAIL.
+- Use `finish_experiment` to mark completed work successful with the five KPI
+  values documented in its persisted experiment report.
+- Use `block_experiment` to attach an actionable intervention reason to an
+  experiment's pending judge item.
 - Use `list_blocked_judge_items` to inspect judge-requested blocks and judge
   processing errors. A blocked item does not necessarily mean the whole
   experiment failed.

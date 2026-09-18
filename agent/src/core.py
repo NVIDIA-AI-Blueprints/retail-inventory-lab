@@ -29,6 +29,8 @@ class Application:
     experiment_service: ExperimentService
     api_service: APIService
     judge_inbox_service: JudgeInboxService
+    mcp_server_url: str
+    _started: bool = field(default=False, init=False, repr=False)
     _closed: bool = field(default=False, init=False, repr=False)
 
     @classmethod
@@ -42,13 +44,7 @@ class Application:
             subagents=subagent_service,
             event_bus=event_bus,
         )
-        judge_graph = build_judge_graph(
-            cwd=config.REPO_ROOT,
-            experiment_service=experiment_service,
-            subagent_service=subagent_service,
-        )
         judge_inbox_service = JudgeInboxService.from_config(
-            graph=judge_graph,
             experiments=experiment_service,
             event_bus=event_bus,
             max_concurrent=runtime_config.judge.max_concurrent,
@@ -60,25 +56,40 @@ class Application:
             judge_inbox=judge_inbox_service,
             event_bus=event_bus,
         )
+        mcp_host = "127.0.0.1" if runtime_config.api.host in {"0.0.0.0", "::"} else runtime_config.api.host
+
         application = cls(
             event_bus=event_bus,
             subagent_service=subagent_service,
             experiment_service=experiment_service,
             api_service=api_service,
             judge_inbox_service=judge_inbox_service,
+            mcp_server_url=f"http://{mcp_host}:{runtime_config.api.port}/mcp",
         )
         _LOGGER.info("Application bootstrapped.")
         return application
 
     async def start(self) -> None:
         """Start application services in the current event loop."""
+        if self._started:
+            return
+
+        # Start the core application services
         _LOGGER.info("Starting services.")
         await asyncio.gather(
             self.subagent_service.start(),
             self.experiment_service.start(),
         )
-        await self.judge_inbox_service.start()
         await self.api_service.start()
+
+        # Build the judge against Arena's live MCP endpoint.
+        judge_graph = await build_judge_graph(
+            self.mcp_server_url,
+            cwd=config.REPO_ROOT,
+        )
+        self.judge_inbox_service.set_graph(judge_graph)
+        await self.judge_inbox_service.start()
+        object.__setattr__(self, "_started", True)
         _LOGGER.info("Services started.")
 
     async def close(self) -> None:
@@ -97,8 +108,8 @@ class Application:
                 self.judge_inbox_service,
             )
         ]
-        Shutdown().publish(self.event_bus)
         try:
+            Shutdown().publish(self.event_bus)
             async with asyncio.timeout(_SHUTDOWN_TIMEOUT_SECONDS):
                 await asyncio.gather(*stopped)
         except TimeoutError as exc:
@@ -127,3 +138,4 @@ class Application:
                 if not task.done():
                     task.cancel()
             await asyncio.gather(api_stopped, signal_received, return_exceptions=True)
+            await self.close()

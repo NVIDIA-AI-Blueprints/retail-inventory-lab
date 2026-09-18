@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import json
 import re
+from http.client import HTTPResponse
+from typing import cast
 from urllib import parse, request
 
 from ..models import SubagentJobStatus
@@ -30,12 +32,12 @@ def request_json_sync(
     if data is not None:
         request_headers["Content-Type"] = "application/json"
     req = request.Request(f"{base_url}{path}", data=data, headers=request_headers, method=method)
-    with request.urlopen(req, timeout=timeout) as response:
+    with cast(HTTPResponse, request.urlopen(req, timeout=timeout)) as response:
         raw = response.read().decode("utf-8")
-    parsed = json.loads(raw) if raw else {}
+    parsed: object = json.loads(raw) if raw else {}
     if not isinstance(parsed, dict):
         raise RuntimeError("AIQ response must be a JSON object")
-    return parsed
+    return cast(dict[str, object], parsed)
 
 
 def validate_base_url(url: str) -> str:
@@ -87,10 +89,10 @@ def extract_choice_content(response: dict[str, object]) -> str | None:
     first = choices[0]
     if not isinstance(first, dict):
         return None
-    message = first.get("message")
+    message = cast(dict[str, object], first).get("message")
     if not isinstance(message, dict):
         return None
-    content = message.get("content")
+    content = cast(dict[str, object], message).get("content")
     return content if isinstance(content, str) else None
 
 
@@ -116,13 +118,14 @@ def extract_reasoning_log(state: dict[str, object]) -> tuple[str, ...]:
 def _collect_reasoning_entries(value: object, entries: list[str]) -> None:
     """Collect compact observable activity entries from nested AIQ state."""
     if isinstance(value, dict):
-        label = _format_reasoning_entry(value)
+        values = cast(dict[str, object], value)
+        label = _format_reasoning_entry(values)
         if label is not None:
             entries.append(label)
-        for child in value.values():
+        for child in values.values():
             _collect_reasoning_entries(child, entries)
     elif isinstance(value, list):
-        for child in value:
+        for child in cast(list[object], value):
             _collect_reasoning_entries(child, entries)
 
 

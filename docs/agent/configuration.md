@@ -15,7 +15,6 @@ judge:
     api_key_var: OPENROUTER_API_KEY
     temperature: 0
     max_retries: 3
-    empty_response_retries: 5
     timeout: 120
   tool_call_limit: 100
   max_concurrent: 4
@@ -40,10 +39,9 @@ subagents:
 - `judge` (required): configures the internal experiment judge.
   `judge.model.url` and `judge.model.name` are required. `api_key_var` is optional;
   `temperature` accepts values from `0` through `2` and defaults to `0`;
-  `max_retries` defaults to `3`; `empty_response_retries` defaults to `5`;
-  `timeout` defaults to `120` seconds. Empty retries end with the visible
-  response `[model returned empty result]`. `judge.tool_call_limit` defaults to
-  `100`, and `judge.max_concurrent` defaults to `4`.
+  `max_retries` defaults to `3`; `timeout` defaults to `120` seconds.
+  `judge.tool_call_limit` defaults to `100`, and `judge.max_concurrent` defaults
+  to `4`.
 - `api` (optional): `host` defaults to `127.0.0.1` and `port` defaults to
   `8080`. The service hosts the Dashboard, experiment API, health and readiness
   checks, SSE event stream, and manager-facing FastMCP tools at `/mcp`.

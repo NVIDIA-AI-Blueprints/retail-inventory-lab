@@ -35,7 +35,11 @@ orchestration.
 
 ## Required Evidence
 
-A completed development report must identify:
+Write the full experiment report to the path supplied in the Arena developer
+prompt, normally `src/<slug>/README.md`. Never write experiment output under
+`research/`; that directory is reserved for shared research reports.
+
+The completed experiment report must identify:
 
 - the hypothesis and exact mutation from the parent;
 - observation, action, graph, and device contracts;

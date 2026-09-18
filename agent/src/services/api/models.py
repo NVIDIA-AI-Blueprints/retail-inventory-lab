@@ -34,7 +34,7 @@ class ExperimentActivity(BaseModel):
 
 
 class SubagentJobDetail(BaseModel):
-    """Persisted subagent execution and its judge decision state."""
+    """Persisted subagent execution and its judge lifecycle state."""
 
     job: SubagentJob
     judge: JudgeInboxItem | None = None

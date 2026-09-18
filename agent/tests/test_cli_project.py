@@ -13,6 +13,7 @@ import pytest
 from click.testing import CliRunner
 
 from inventory_agent.cli import project as project_cli
+from inventory_agent.cli import project_setup
 from inventory_agent.cli.runtime import main
 from inventory_agent.services.experiments.models import Experiment, ExperimentStatus
 from inventory_agent.services.experiments.service import ExperimentService
@@ -107,8 +108,8 @@ def test_project_init_creates_and_commits_project(tmp_path: Path) -> None:
         Path("configs/.gitkeep"),
         Path("plans"),
         Path("plans/.gitkeep"),
-        Path("reports"),
-        Path("reports/.gitkeep"),
+        Path("research"),
+        Path("research/.gitkeep"),
         Path("runs"),
         Path("runs/.gitkeep"),
         Path("src"),
@@ -120,8 +121,9 @@ def test_project_init_creates_and_commits_project(tmp_path: Path) -> None:
         Path(".venv"),
     }
     assert not (project / ".vscode").exists()
+    assert not (project / "reports").exists()
     assert (project / ".codex" / "config.toml").read_text(encoding="utf-8") == (
-        '[mcp_servers.arena]\nurl = "http://127.0.0.1:8080/mcp"\n'
+        '[mcp_servers.arena]\nurl = "http://127.0.0.1:8080/mcp"\ndefault_tools_approval_mode = "writes"\n'
     )
     assert ".venv/" in (project / ".gitignore").read_text(encoding="utf-8")
     agents_content = (project / "AGENTS.md").read_text(encoding="utf-8")
@@ -130,24 +132,46 @@ def test_project_init_creates_and_commits_project(tmp_path: Path) -> None:
     assert "Dispatch exactly one initial job" not in agents_content
     assert "Unless the current session is explicitly identified" in agents_content
     assert ".agents/skills/inventory-agent-manager/SKILL.md" in agents_content
+    assert "## Manager Configuration Ownership" in agents_content
+    assert "without creating an Arena experiment or dispatching a worker job" in " ".join(agents_content.split())
     assert "## Policy and Evidence Standards" in agents_content
     assert "## Project Layout" in agents_content
+    assert "shared research reports only" in agents_content
+    assert "never write experiment implementation or evaluation output here" in " ".join(agents_content.split())
+    assert "plans/<slug>.md" in agents_content
+    assert "src/<slug>/" in agents_content
+    assert "src/<slug>/README.md" in agents_content
+    assert "retail-inventory-lab/tree/main/docs/lab" in agents_content
+    assert "retail-inventory-lab/tree/main/inventory-lab/examples" in agents_content
+    assert "retail-inventory-lab/tree/main/inventory-lab/configs/experiments" in agents_content
     manager_skill = (project / ".agents" / "skills" / "inventory-agent-manager" / "SKILL.md").read_text(
         encoding="utf-8"
     )
     assert "# Manager Role" in manager_skill
     assert "## Dispatch Boundary" in manager_skill
+    assert "## Configuration File Ownership" in manager_skill
+    assert "Do not create an Arena experiment or dispatch a worker solely" in manager_skill
     assert "launch a generic subagent" in manager_skill
     assert "## Fail-Closed Rule" in manager_skill
     assert "If Arena is unavailable or cannot dispatch" in manager_skill
     assert "Do not fall back" in manager_skill
-    assert "Arena owns experiment and worker lifecycle state" in (
-        project / ".agents" / "skills" / "inventory-policy-development" / "SKILL.md"
-    ).read_text(encoding="utf-8")
+    operate_skill = (project / ".agents" / "skills" / "operate-inventory-agent" / "SKILL.md").read_text(
+        encoding="utf-8"
+    )
+    assert "Project experiment and policy configuration files are manager-owned" in operate_skill
+    developer_skill = (project / ".agents" / "skills" / "inventory-policy-development" / "SKILL.md").read_text(
+        encoding="utf-8"
+    )
+    normalized_developer_skill = " ".join(developer_skill.split())
+    assert "Arena owns experiment and worker lifecycle state" in developer_skill
+    assert "path supplied in the Arena developer prompt" in normalized_developer_skill
+    assert "Never write experiment output under" in normalized_developer_skill
     arena_lifecycle = (
         project / ".agents" / "skills" / "inventory-agent-manager" / "references" / "arena-lifecycle.md"
     ).read_text(encoding="utf-8")
     assert "dispatch_experiment_research" in arena_lifecycle
+    assert "restart_experiment" in arena_lifecycle
+    assert "delete_experiment" in arena_lifecycle
     assert "resume_judge_item" in arena_lifecycle
     assert os.access(
         project / ".agents" / "skills" / "run-slurm-cluster" / "scripts" / "submit_slurm_job.sh",
@@ -167,6 +191,76 @@ def test_project_init_creates_and_commits_project(tmp_path: Path) -> None:
     assert "inventory-agent arena start" in result.output
     assert "codex  # Launch the selected manager" in result.output
     assert "uv run python" not in result.output
+
+
+def test_project_update_reinstalls_guidance_and_verifies_detected_harnesses(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    fake_uv: Path,
+) -> None:
+    """Project updates replace bundled guidance while preserving custom skills."""
+    project = tmp_path / "existing-project"
+    initialized = CliRunner().invoke(main, ["project", "init", "codex", str(project)])
+    assert initialized.exit_code == 0, initialized.output
+
+    # Simulate locally stale managed guidance alongside a project-owned custom skill.
+    (project / "AGENTS.md").write_text("stale guidance\n", encoding="utf-8")
+    manager_skill = project / ".agents" / "skills" / "inventory-agent-manager"
+    (manager_skill / "SKILL.md").write_text("stale manager skill\n", encoding="utf-8")
+    (manager_skill / "obsolete.md").write_text("obsolete\n", encoding="utf-8")
+    custom_skill = project / ".agents" / "skills" / "custom-project-skill" / "SKILL.md"
+    custom_skill.parent.mkdir()
+    custom_skill.write_text("custom\n", encoding="utf-8")
+
+    # A second supported harness config should be detected and repaired in the same update.
+    gemini_config = project / ".gemini" / "settings.json"
+    gemini_config.parent.mkdir()
+    gemini_config.write_text(json.dumps({"theme": "dark"}), encoding="utf-8")
+    monkeypatch.setattr(project_cli.config, "REPO_ROOT", project)
+
+    result = CliRunner().invoke(main, ["project", "update"])
+
+    assert result.exit_code == 0, result.output
+    assert "Verified harness MCP configuration: codex, gemini-cli" in result.output
+    assert (project / "AGENTS.md").read_text(encoding="utf-8") == project_setup._PROJECT_TEMPLATE.joinpath(
+        "AGENTS.md"
+    ).read_text(encoding="utf-8")
+    assert manager_skill.joinpath("SKILL.md").read_text(
+        encoding="utf-8"
+    ) == project_setup._PROJECT_TEMPLATE.joinpath(
+        ".agents", "skills", "inventory-agent-manager", "SKILL.md"
+    ).read_text(encoding="utf-8")
+    assert not (manager_skill / "obsolete.md").exists()
+    assert custom_skill.read_text(encoding="utf-8") == "custom\n"
+    assert json.loads(gemini_config.read_text(encoding="utf-8")) == {
+        "theme": "dark",
+        "mcpServers": {"arena": {"httpUrl": "http://127.0.0.1:8080/mcp"}},
+    }
+    assert set(project_setup._HARNESS_MCP_CONFIG_PATHS) == set(project_cli.AGENT_TYPES)
+    commands = [json.loads(line) for line in fake_uv.read_text(encoding="utf-8").splitlines()]
+    assert [command[0] for command in commands] == ["init", "add"]
+
+
+def test_project_update_rejects_conflicting_mcp_configuration(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Project updates report an existing Arena endpoint conflict."""
+    project = tmp_path / "conflicting-project"
+    project.mkdir()
+    subprocess.run(["git", "init", "--quiet"], cwd=project, check=True)
+    codex_config = project / ".codex" / "config.toml"
+    codex_config.parent.mkdir()
+    codex_config.write_text(
+        '[mcp_servers.arena]\nurl = "http://example.test/mcp"\ndefault_tools_approval_mode = "writes"\n',
+        encoding="utf-8",
+    )
+    monkeypatch.setattr(project_cli.config, "REPO_ROOT", project)
+
+    result = CliRunner().invoke(main, ["project", "update"])
+
+    assert result.exit_code == 1
+    assert "conflicts with the required project settings" in result.output
 
 
 def test_project_init_defaults_to_current_empty_directory() -> None:
@@ -376,7 +470,27 @@ def test_project_init_merges_existing_codex_configuration(tmp_path: Path) -> Non
     assert config_data["model"] == "gpt-existing"
     assert config_data["mcp_servers"]["other"]["url"] == "http://example.test/mcp"
     assert config_data["mcp_servers"]["arena"]["url"] == "http://127.0.0.1:8080/mcp"
+    assert config_data["mcp_servers"]["arena"]["default_tools_approval_mode"] == "writes"
     assert content.count("[mcp_servers.arena]") == 1
+
+
+def test_project_init_adds_policy_to_existing_codex_arena_configuration(tmp_path: Path) -> None:
+    """Codex initialization adds the write policy to an existing Arena table."""
+    project = tmp_path / "codex-arena-project"
+    project.mkdir()
+    subprocess.run(["git", "init", "--quiet"], cwd=project, check=True)
+    codex_config = project / ".codex" / "config.toml"
+    codex_config.parent.mkdir()
+    codex_config.write_text(
+        '[mcp_servers.arena]\nurl = "http://127.0.0.1:8080/mcp"\n',
+        encoding="utf-8",
+    )
+
+    result = CliRunner().invoke(main, ["project", "init", "codex", str(project)])
+
+    assert result.exit_code == 0, result.output
+    config_data = tomllib.loads(codex_config.read_text(encoding="utf-8"))
+    assert config_data["mcp_servers"]["arena"]["default_tools_approval_mode"] == "writes"
 
 
 def test_project_init_merges_existing_vscode_mcp_configuration(tmp_path: Path) -> None:
@@ -462,13 +576,39 @@ def test_project_init_returns_only_the_missing_identity_command(tmp_path: Path) 
             {
                 "$schema": "https://opencode.ai/config.json",
                 "mcp": {"arena": {"type": "remote", "url": "http://127.0.0.1:8080/mcp", "enabled": True}},
+                "permissions": [
+                    *(
+                        {"action": f"arena_{tool_name}", "resource": "*", "effect": "allow"}
+                        for tool_name in project_setup._READ_ONLY_ARENA_TOOLS
+                    ),
+                    *(
+                        {"action": f"arena_{tool_name}", "resource": "*", "effect": "ask"}
+                        for tool_name in project_setup._MUTATING_ARENA_TOOLS
+                    ),
+                ],
             },
             "opencode",
         ),
         (
             "zed",
             ".zed/settings.json",
-            {"context_servers": {"arena": {"url": "http://127.0.0.1:8080/mcp"}}},
+            {
+                "context_servers": {"arena": {"url": "http://127.0.0.1:8080/mcp"}},
+                "agent": {
+                    "tool_permissions": {
+                        "tools": {
+                            **{
+                                f"mcp:arena:{tool_name}": {"default": "allow"}
+                                for tool_name in project_setup._READ_ONLY_ARENA_TOOLS
+                            },
+                            **{
+                                f"mcp:arena:{tool_name}": {"default": "confirm"}
+                                for tool_name in project_setup._MUTATING_ARENA_TOOLS
+                            },
+                        }
+                    }
+                },
+            },
             "zed .",
         ),
         (
@@ -505,7 +645,37 @@ def test_project_init_writes_selected_agent_mcp_config(
 
     assert result.exit_code == 0, result.output
     assert json.loads((project / config_path).read_text(encoding="utf-8")) == expected
+    if agent_type == "claude-code":
+        settings = json.loads((project / ".claude" / "settings.json").read_text(encoding="utf-8"))
+        assert settings == {
+            "permissions": {
+                "allow": [f"mcp__arena__{tool_name}" for tool_name in project_setup._READ_ONLY_ARENA_TOOLS]
+            }
+        }
+    elif agent_type == "cursor":
+        permissions = json.loads((project / ".cursor" / "permissions.json").read_text(encoding="utf-8"))
+        assert permissions == {
+            "mcpAllowlist": [f"arena:{tool_name}" for tool_name in project_setup._READ_ONLY_ARENA_TOOLS]
+        }
     assert f"{launch_command}  # Launch the selected manager" in result.output
+
+
+def test_project_init_configures_multiple_manager_harnesses(tmp_path: Path) -> None:
+    """Project initialization installs every selected harness configuration."""
+    project = tmp_path / "multiple-harnesses"
+
+    result = CliRunner().invoke(
+        main,
+        ["project", "init", "codex", "gemini-cli", str(project)],
+    )
+
+    assert result.exit_code == 0, result.output
+    codex_config = tomllib.loads((project / ".codex" / "config.toml").read_text(encoding="utf-8"))
+    assert codex_config["mcp_servers"]["arena"]["url"] == "http://127.0.0.1:8080/mcp"
+    gemini_config = json.loads((project / ".gemini" / "settings.json").read_text(encoding="utf-8"))
+    assert gemini_config["mcpServers"]["arena"]["httpUrl"] == "http://127.0.0.1:8080/mcp"
+    assert "codex  # Launch codex" in result.output
+    assert "gemini  # Launch gemini-cli" in result.output
 
 
 def test_project_init_requires_supported_agent_type() -> None:
@@ -513,7 +683,6 @@ def test_project_init_requires_supported_agent_type() -> None:
     result = CliRunner().invoke(main, ["project", "init"])
 
     assert result.exit_code == 2
-    assert "Missing argument" in result.output
     assert "AGENT_TYPE" in result.output
     assert "vscode-copilot" in result.output
 

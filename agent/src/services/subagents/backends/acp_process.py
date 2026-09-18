@@ -15,7 +15,7 @@ from __future__ import annotations
 
 import asyncio
 import asyncio.subprocess as aio_subprocess
-from collections.abc import AsyncIterator, Mapping
+from collections.abc import AsyncGenerator, Mapping
 from contextlib import asynccontextmanager
 from pathlib import Path
 
@@ -33,7 +33,7 @@ async def spawn_isolated_agent_process(
     *args: str,
     env: Mapping[str, str] | None = None,
     cwd: str | Path | None = None,
-) -> AsyncIterator[tuple[ClientSideConnection, aio_subprocess.Process]]:
+) -> AsyncGenerator[tuple[ClientSideConnection, aio_subprocess.Process], None]:
     """Launch an ACP agent outside the caller's terminal process group."""
     process_env = default_environment()
     if env is not None:

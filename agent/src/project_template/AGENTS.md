@@ -16,6 +16,17 @@ or another worker role, act as the Inventory Agent manager and read
 - Keep experiment code in this repository; do not modify the installed
   `inventory-lab` package for project-specific work.
 
+## Manager Configuration Ownership
+
+The Inventory Agent manager directly owns configuration-file work. It may
+download, create, copy, inspect, edit, rename, organize, convert, and remove
+configuration files when requested, without creating an Arena experiment or
+dispatching a worker job. Treat configuration-only work as repository
+maintenance, not policy implementation.
+
+If a request also requires implementation, debugging, testing, training, or
+evaluation, follow the manager skill's delegation boundary for that work.
+
 ## Policy and Evidence Standards
 
 - Define state, decisions, exogenous information, transitions, and objective
@@ -40,17 +51,24 @@ boundaries.
 
 - `configs/`: experiment and policy configuration.
 - `plans/`: user-approved experiment plans.
-- `reports/`: research and experiment reports.
+- `research/`: shared research reports only; never write experiment
+  implementation or evaluation output here.
 - `src/`: experiment implementations.
 - `runs/`: generated training and evaluation artifacts.
 - `.agents/skills/`: reusable project workflows and references.
+
+For an Arena experiment with slug `<slug>`:
+
+- Read the approved plan from `plans/<slug>.md`.
+- Keep implementation files under `src/<slug>/`.
+- Write the experiment report and final results to `src/<slug>/README.md`.
 
 Maintained upstream resources:
 
 - Repository: https://github.com/NVIDIA-AI-Blueprints/retail-inventory-lab
 - Documentation: https://github.com/NVIDIA-AI-Blueprints/retail-inventory-lab/tree/main/docs/lab
-- Configurations: https://github.com/NVIDIA-AI-Blueprints/retail-inventory-lab/tree/main/inventory-lab/configs
-- Examples: https://github.com/NVIDIA-AI-Blueprints/retail-inventory-lab/tree/main/inventory-lab/examples
+- Example experiments: https://github.com/NVIDIA-AI-Blueprints/retail-inventory-lab/tree/main/inventory-lab/examples
+- Example configurations: https://github.com/NVIDIA-AI-Blueprints/retail-inventory-lab/tree/main/inventory-lab/configs/experiments
 
 Never inspect or disclose secret values, and never edit experiment or subagent
 SQLite state directly. Use the owning Arena tools.

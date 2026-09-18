@@ -37,3 +37,5 @@ mypy_path = "."
 
 [tool.pyright]
 reportImplicitStringConcatenation = "none"
+reportUnknownVariableType = "none"
+reportUnusedCallResult = "none"

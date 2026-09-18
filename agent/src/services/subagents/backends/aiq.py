@@ -42,7 +42,7 @@ _LOGGER = logging.getLogger(__name__)
 class AIQSubagentBackend:
     """Backend for a remote AIQ subagent."""
 
-    resumable = False
+    resumable: bool = field(init=False, default=False)
 
     name: str
     config: AIQSubagentConfig
@@ -73,6 +73,7 @@ class AIQSubagentBackend:
 
     async def resume(self, thread_id: str) -> str:
         """Raise because AIQ conversational threads cannot be resumed."""
+        _ = thread_id
         raise SubagentOperationNotSupported("resume is not supported by AIQ backends")
 
     async def prompt(self, thread_id: str, message: str) -> SubagentTurnResult:
@@ -231,7 +232,7 @@ class AIQSubagentBackend:
             state = "running"
             active_job_count = sum(job_id is not None for job_id in self._active_jobs.values())
             pending_turn_count = len(self._active_jobs) - active_job_count
-            detail_parts = []
+            detail_parts: list[str] = []
             if active_job_count:
                 detail_parts.append(f"{active_job_count} AIQ job(s) running")
             if pending_turn_count:

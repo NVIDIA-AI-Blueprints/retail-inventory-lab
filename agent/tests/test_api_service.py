@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 from pathlib import Path
+from unittest.mock import AsyncMock
 
 import httpx
 import pytest
@@ -15,7 +16,6 @@ from starlette.responses import StreamingResponse
 from starlette.routing import Mount
 
 from eventbus_test_utils import wait_for_callbacks
-from inventory_agent.agent.judge import JudgeDecision
 from inventory_agent.config import APIConfig
 from inventory_agent.services.api.events import Stop
 from inventory_agent.services.api.service import APIService, _EmbeddedUvicornServer
@@ -28,6 +28,7 @@ from inventory_agent.services.subagents import (
     SubagentActivityKind,
     SubagentJob,
     SubagentJobStatus,
+    SubagentNotConnectedError,
     SubagentPermissionOption,
 )
 from inventory_agent.services.subagents.models import EXPERIMENT_JOB_ROLE_METADATA_KEY
@@ -40,6 +41,7 @@ class _FakeSubagentService:
         self.jobs: dict[str, SubagentJob] = {}
         self.activity: dict[str, list[SubagentActivity]] = {}
         self.permission_resolution: tuple[str, str, str] | None = None
+        self.stopped_threads: list[tuple[str, str]] = []
 
     def list_jobs(self, **filters: object) -> list[SubagentJob]:
         """Return jobs matching launch metadata."""
@@ -83,12 +85,21 @@ class _FakeSubagentService:
             raise KeyError(run_id)
         self.permission_resolution = (run_id, permission_id, option_id)
 
+    async def stop_thread(self, subagent_name: str, thread_id: str) -> None:
+        """Cancel active jobs on a linked subagent thread."""
+        self.stopped_threads.append((subagent_name, thread_id))
+        for job in self.jobs.values():
+            if job.subagent == subagent_name and job.thread_id == thread_id:
+                job.status = SubagentJobStatus.CANCELLED
+
 
 class _FakeJudgeInbox:
-    """Return judge decisions by subagent run ID."""
+    """Return judge lifecycle items by subagent run ID."""
 
     def __init__(self, items: list[JudgeInboxItem]) -> None:
         self.items = {item.event_id: item for item in items}
+        self.resumed_event_ids: list[str] = []
+        self.cleared_experiment_ids: list[str] = []
 
     def get(self, event_id: str) -> JudgeInboxItem | None:
         """Return one judge item when present."""
@@ -111,6 +122,23 @@ class _FakeJudgeInbox:
             for item in self.items.values()
             if item.block is not None and (experiment_id is None or item.experiment_id == experiment_id)
         ]
+
+    def resume(self, event_id: str) -> JudgeInboxItem:
+        """Clear a block and record the resumed judge item."""
+        item = self.items[event_id]
+        if item.block is None:
+            raise ValueError(f"Judge inbox item {event_id!r} is not blocked.")
+        item.block = None
+        self.resumed_event_ids.append(event_id)
+        return item
+
+    def clear_blocked_for_experiment(self, experiment_id: str) -> int:
+        """Consume every blocked item for a terminal experiment."""
+        blocked = self.list_blocked(experiment_id)
+        for item in blocked:
+            item.block = None
+        self.cleared_experiment_ids.append(experiment_id)
+        return len(blocked)
 
 
 class _TestEvent(AssistantEvent):
@@ -151,10 +179,11 @@ def _api_service(tmp_path: Path, monkeypatch) -> tuple[APIService, EventBus]:
     )
     experiment = experiments.create(name="Baseline", slug="baseline")
     experiments.set_status(experiment.id, ExperimentStatus.DEVELOP)
+    assert experiment.report_md_path is not None
+    experiment.report_md_path.write_text("# Baseline report\n", encoding="utf-8")
     experiments.finalize(
         experiment.id,
         status=ExperimentStatus.SUCCESS,
-        report_markdown="# Baseline report",
         kpis=ExperimentKPIs(
             mean_total_cost=123.45,
             mean_fill_rate_percentage=98.2,
@@ -190,12 +219,7 @@ def _api_service(tmp_path: Path, monkeypatch) -> tuple[APIService, EventBus]:
         experiment_id=experiment.id,
         sequence=1,
         payload=job.model_dump(mode="json"),
-        decision=JudgeDecision(
-            completion_run_id=job.run_id,
-            experiment_id=experiment.id,
-            rationale="The completed job needs no further action.",
-        ),
-        applied_action_count=0,
+        output="Experiment successfully finalized.",
     )
     return (
         APIService.from_config(
@@ -299,6 +323,20 @@ def test_api_serves_dashboard_experiment_queries_and_checks(tmp_path: Path, monk
         assert "judge-blocked-toast__open" in dashboard_script.text
         assert "showExperimentDetail(experimentId)" in dashboard_script.text
         assert "renderBlockedJudgeItems" in dashboard_script.text
+        assert "data-stop-experiment-id" in dashboard_script.text
+        assert "Stop experiment" in dashboard_script.text
+        assert "api/experiments/${encodeURIComponent(experimentId)}/cancel" in dashboard_script.text
+        assert "data-restart-experiment-id" in dashboard_script.text
+        assert "Restart experiment" in dashboard_script.text
+        assert "api/experiments/${encodeURIComponent(experimentId)}/restart" in dashboard_script.text
+        assert "data-delete-experiment-id" in dashboard_script.text
+        assert "Delete experiment" in dashboard_script.text
+        assert 'method: "DELETE"' in dashboard_script.text
+        assert "data-resume-judge-event-id" in dashboard_script.text
+        assert "Rerun judge" in dashboard_script.text
+        assert 'button.parentElement?.querySelector("[data-resume-judge-feedback]")' in dashboard_script.text
+        assert "sm:justify-between" in dashboard_script.text
+        assert "api/judge-inbox/${encodeURIComponent(eventId)}/resume" in dashboard_script.text
         assert "View affected job" in dashboard_script.text
         assert "activity-led--blocked" in dashboard.text
         assert "blocked-halo" in dashboard.text
@@ -319,10 +357,18 @@ def test_api_serves_dashboard_experiment_queries_and_checks(tmp_path: Path, monk
         assert "highlightExperiment" in dashboard_script.text
         assert "renderArtifactActions" in dashboard_script.text
         assert "data-job-run-id" in dashboard_script.text
+        assert "new Date(right.created_at) - new Date(left.created_at)" in dashboard_script.text
         assert "subagent-job-card" in dashboard_script.text
         assert ".subagent-job-card {" in dashboard.text
         assert "height: auto !important;" in dashboard.text
         assert "showJobDetail" in dashboard_script.text
+        assert "function scrollJobActivityToBottom()" in dashboard_script.text
+        assert "content.scrollTop = content.scrollHeight" in dashboard_script.text
+        assert "JSON.stringify(normalizedDetail) === JSON.stringify(previousDetail)" in dashboard_script.text
+        assert "showJobDetail(state.selectedJobId, { preserveScroll: true })" in dashboard_script.text
+        assert 'detailDrawer.shadowRoot?.querySelector(\'[part="body"]\')' in dashboard_script.text
+        assert "JSON.stringify(activity) === JSON.stringify(previousActivity)" in dashboard_script.text
+        assert "showExperimentDetail(state.selectedExperimentId, { preserveScroll: true })" in dashboard_script.text
         assert 'document.querySelector("#artifact-detail")' in dashboard_script.text
         assert '<wa-dialog id="artifact-detail"' in dashboard.text
         assert '<wa-dialog id="job-detail"' in dashboard.text
@@ -358,7 +404,10 @@ def test_api_serves_dashboard_experiment_queries_and_checks(tmp_path: Path, monk
         assert job_detail.status_code == 200
         assert job_detail.json()["job"]["prompt"] == "Implement the baseline policy."
         assert job_detail.json()["job"]["response"] == "Created the policy and validated it."
-        assert job_detail.json()["judge"]["decision"]["rationale"] == "The completed job needs no further action."
+        assert job_detail.json()["judge"]["event_id"] == job_id
+        assert job_detail.json()["judge"]["output"] == "Experiment successfully finalized."
+        assert job_detail.json()["judge"]["error"] is None
+        assert "decision" not in job_detail.json()["judge"]
         assert permission_resolution.json() == {
             "permission_id": "permission-1",
             "option_id": "allow-once",
@@ -366,6 +415,8 @@ def test_api_serves_dashboard_experiment_queries_and_checks(tmp_path: Path, monk
         assert service._subagents.permission_resolution == (job_id, "permission-1", "allow-once")
         assert "data-permission-option-id" in dashboard_script.text
         assert "/permissions/${encodeURIComponent(permissionId)}" in dashboard_script.text
+        assert "Judge lifecycle" in dashboard_script.text
+        assert "judge?.decision" not in dashboard_script.text
         assert client.get("/api/subagent-jobs/missing").status_code == 404
         assert client.get("/api/experiments/missing").status_code == 404
         assert client.get("/health").json() == {"status": "healthy"}
@@ -406,6 +457,117 @@ def test_api_marks_experiments_awaiting_subagent_approval(tmp_path: Path, monkey
     assert activity["experiment"]["is_awaiting_approval"] is True
 
 
+def test_api_cancels_experiment_and_active_subagents(tmp_path: Path, monkeypatch) -> None:
+    """The Dashboard API stops linked work and moves an experiment to failed."""
+    service, _ = _api_service(tmp_path, monkeypatch)
+    experiment = service._experiments.list_all()[0]
+    experiment.status = ExperimentStatus.DEVELOP
+    service._experiments._registry.save(experiment)
+    judge_inbox = service._judge_inbox
+    judge_item = next(iter(judge_inbox.items.values()))  # type: ignore[attr-defined]
+    judge_item.block = JudgeBlock(kind="judge_error", message="Temporary judge failure.")
+    subagents = service._subagents
+    job = SubagentJob(
+        subagent="developer",
+        thread_id="active-thread",
+        status=SubagentJobStatus.RUNNING,
+        prompt="Continue development.",
+        launch_metadata={
+            "experiment_id": experiment.id,
+            EXPERIMENT_JOB_ROLE_METADATA_KEY: "developer",
+        },
+    )
+    subagents.jobs[job.run_id] = job  # type: ignore[attr-defined]
+
+    with TestClient(service.app) as client:
+        response = client.post(f"/api/experiments/{experiment.id}/cancel")
+        activity = client.get(f"/api/experiments/{experiment.id}").json()
+        missing = client.post("/api/experiments/missing/cancel")
+
+    assert response.status_code == 200
+    assert response.json()["status"] == "FAIL"
+    assert activity["experiment"]["status"] == "FAIL"
+    assert activity["experiment"]["is_running"] is False
+    assert job.status is SubagentJobStatus.CANCELLED
+    assert subagents.stopped_threads == [("developer", "active-thread")]  # type: ignore[attr-defined]
+    assert judge_inbox.cleared_experiment_ids == [experiment.id]  # type: ignore[attr-defined]
+    assert judge_item.block is None
+    assert missing.status_code == 404
+
+
+def test_api_returns_subagent_connection_diagnostics(tmp_path: Path, monkeypatch) -> None:
+    """The HTTP API exposes backend connection failures as service-unavailable details."""
+    service, _ = _api_service(tmp_path, monkeypatch)
+    experiment = service._experiments.list_all()[0]
+    experiment.status = ExperimentStatus.DEVELOP
+    service._experiments._registry.save(experiment)
+    subagents = service._subagents
+    job = SubagentJob(
+        subagent="developer",
+        thread_id="active-thread",
+        status=SubagentJobStatus.RUNNING,
+        prompt="Continue development.",
+        launch_metadata={
+            "experiment_id": experiment.id,
+            EXPERIMENT_JOB_ROLE_METADATA_KEY: "developer",
+        },
+    )
+    subagents.jobs[job.run_id] = job  # type: ignore[attr-defined]
+    error = SubagentNotConnectedError(
+        "ACP initialization failed for subagent developer: Connection closed\n"
+        "ACP subprocess stderr:\nnpm error package not found"
+    )
+    subagents.stop_thread = AsyncMock(side_effect=error)  # type: ignore[method-assign]
+
+    with TestClient(service.app, raise_server_exceptions=False) as client:
+        response = client.post(f"/api/experiments/{experiment.id}/cancel")
+
+    assert response.status_code == 503
+    assert "Connection closed" in response.json()["detail"]
+    assert "npm error package not found" in response.json()["detail"]
+
+
+def test_api_restarts_terminal_experiment(tmp_path: Path, monkeypatch) -> None:
+    """The Dashboard API resets a completed experiment to a clean draft."""
+    service, _ = _api_service(tmp_path, monkeypatch)
+    experiment = service._experiments.list_all()[0]
+    assert experiment.status is ExperimentStatus.SUCCESS
+    assert experiment.kpis.mean_total_cost is not None
+
+    with TestClient(service.app) as client:
+        response = client.post(f"/api/experiments/{experiment.id}/restart")
+        activity = client.get(f"/api/experiments/{experiment.id}").json()
+        missing = client.post("/api/experiments/missing/restart")
+
+    assert response.status_code == 200
+    assert response.json()["status"] == "DRAFT"
+    assert all(value is None for value in response.json()["kpis"].values())
+    assert activity["experiment"]["status"] == "DRAFT"
+    assert missing.status_code == 404
+
+
+def test_api_deletes_experiment_record_without_artifacts(tmp_path: Path, monkeypatch) -> None:
+    """The Dashboard API removes only the selected idle experiment record."""
+    service, _ = _api_service(tmp_path, monkeypatch)
+    experiment = service._experiments.list_all()[0]
+    artifact_paths = (experiment.src_dir_path, experiment.run_dir_path, experiment.report_md_path)
+
+    with TestClient(service.app) as client:
+        response = client.delete(f"/api/experiments/{experiment.id}")
+        experiments = client.get("/api/experiments").json()
+        missing = client.delete("/api/experiments/missing")
+
+    assert response.status_code == 200
+    assert response.json() == {
+        "deleted": True,
+        "experiment_id": experiment.id,
+        "artifacts_preserved": True,
+    }
+    assert experiments == []
+    assert all(path is not None and path.exists() for path in artifact_paths)
+    assert missing.status_code == 404
+
+
 def test_api_reports_blocked_judge_apply_state(tmp_path: Path, monkeypatch) -> None:
     """Experiment summaries expose durable judge blocks."""
     service, _ = _api_service(tmp_path, monkeypatch)
@@ -413,9 +575,7 @@ def test_api_reports_blocked_judge_apply_state(tmp_path: Path, monkeypatch) -> N
     item = next(iter(judge_inbox.items.values()))  # type: ignore[attr-defined]
     item.consumed_at = None
     item.block = JudgeBlock(
-        kind="apply_error",
-        action_index=0,
-        action={"action": "block", "message": "Restore the registry."},
+        kind="judge_error",
         error_type="RuntimeError",
         message="registry unavailable",
     )
@@ -428,6 +588,26 @@ def test_api_reports_blocked_judge_apply_state(tmp_path: Path, monkeypatch) -> N
     assert activity["experiment"]["is_blocked"] is True
     assert activity["blocked_judge_items"][0]["event_id"] == item.event_id
     assert activity["blocked_judge_items"][0]["block"]["message"] == "registry unavailable"
+
+
+def test_api_resumes_blocked_judge_item(tmp_path: Path, monkeypatch) -> None:
+    """The Dashboard API clears a judge block and requeues its inbox item."""
+    service, _ = _api_service(tmp_path, monkeypatch)
+    judge_inbox = service._judge_inbox
+    item = next(iter(judge_inbox.items.values()))  # type: ignore[attr-defined]
+    item.consumed_at = None
+    item.block = JudgeBlock(kind="judge_error", message="structured output was empty")
+
+    with TestClient(service.app) as client:
+        response = client.post(f"/api/judge-inbox/{item.event_id}/resume")
+        duplicate = client.post(f"/api/judge-inbox/{item.event_id}/resume")
+        missing = client.post("/api/judge-inbox/missing/resume")
+
+    assert response.status_code == 200
+    assert response.json()["block"] is None
+    assert judge_inbox.resumed_event_ids == [item.event_id]  # type: ignore[attr-defined]
+    assert duplicate.status_code == 409
+    assert missing.status_code == 404
 
 
 def test_api_lifecycle_controls_readiness_and_server(tmp_path: Path, monkeypatch) -> None:
@@ -467,6 +647,7 @@ def test_api_translates_uvicorn_bind_failure(tmp_path: Path, monkeypatch) -> Non
 
     with pytest.raises(RuntimeError, match=r"could not bind to 127\.0\.0\.1:8080.*already be in use"):
         asyncio.run(service.start())
+    assert service._started is False
 
 
 def test_embedded_uvicorn_does_not_capture_process_signals(monkeypatch) -> None:
