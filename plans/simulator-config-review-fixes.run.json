@@ -65,11 +65,85 @@
   },
   "final_review": {
     "repair_commits": [],
-    "review_cycles": [],
-    "status": "pending",
-    "validated_commit": null,
-    "validation": [],
-    "verdict": null
+    "review_cycles": [
+      {
+        "cycle_id": "final-review1",
+        "fingerprint": "36f417538e3e91214e000a397b489410dfe4ca649416f1594ea7afc9ccef5236",
+        "report": "Review mode: final\nRun / cycle: 26085a4f2f2a4106b2bcda3b4e15fd5b / final-review1\nWorktree / branch / base: /tmp/retail-inventory-lab-review-fixes-20260918 / codex/implement-simulator-config-review-fixes-20260918 / ca145816a5cf5b0c263195643308b1d1e0b108a6\nTarget / fingerprint: WORKTREE; starting and ending HEAD 187960900449ae033abc2c6f9e1133b1c0b885a4; starting and ending fingerprint 36f417538e3e91214e000a397b489410dfe4ca649416f1594ea7afc9ccef5236\nPlan: plans/simulator-config-review-fixes.md\nScope: ca145816a5cf5b0c263195643308b1d1e0b108a6...WORKTREE repository integration\nVerdict: CLEAR\n\nFindings:\n- None.\n\nAcceptance coverage:\n- Mixed and malformed reset masks fail before mutation: PASS \u2014 mask validation/classification precedes seed handling and vector reset. Tests check physical tensors, RNG state, episode counter, pending seed, policy snapshot identity, and subsequent stochastic continuation.\n- All-false reset preservation: PASS \u2014 retained output preserves observations and terminal diagnostics without resetting the vector environment or resolving its provider. Public regressions cover mask-only and complete requests, enabled/disabled KPIs, explicit and pending seeds, physical-observation agreement, caller immutability, returned no-op isolation, and two unchanged episode horizons.\n- Existing full-reset and reseed lifecycle: PASS \u2014 absent/all-true masks retain the full-reset path; explicit reseeding refreshes retained output. Existing real Collector regressions verify advancing streams, reproducibility, terminal diagnostics, and episode boundaries.\n- Initialization and teardown: PASS \u2014 uninitialized and post-close no-ops fail clearly; close clears retained output.\n- CPU/CUDA execution: PASS \u2014 integrated coordinator evidence records 379 CPU passes and 14 CUDA passes, with zero skips in both selections.\n- Scalar demand eligibility: PASS \u2014 the loader rejects both empty and partial inbound eligibility before constructing simulator components. Equivalent explicit ineligible demand remains rejected.\n- Valid demand and scenario preservation: PASS \u2014 full-assortment scalar demand and eligible explicit subsets load; tests check exact moments and deterministic samples for omitted zero-demand pairs. Built-in scenario, catalog, parity, graph, and retail regression selections pass.\n- Cross-phase integration and scope: PASS \u2014 scenario validation feeds unchanged factories and simulator constructors; reset handling remains at the adapter boundary. No simulator distributions, initial-stock rules, packaged bundle bytes, randomness versions, manager code, or training algorithms changed.\n- Documentation and test harness compatibility: PASS \u2014 documentation matches synchronized reset and inbound eligibility semantics. New adapter tests remain self-contained for the release checker's copied-module workflow; CPU-only builds omit CUDA parameter collection.\n- Review identity and bookkeeping: PASS \u2014 root, branch, base/checkpoint ancestry, tracked/staged/untracked inventory, and ending fingerprint verified. Uncommitted changes are only coordinator Final Review status fields; no target drift occurred.\n\nValidation assessment:\n- Evidence source: CURRENT \u2014 `/tmp/implement-plan-26085a4f2f2a4106b2bcda3b4e15fd5b-4bplphzi/final-coordinator.json` and referenced logs bind every command below to the exact reviewed HEAD and fingerprint. All commands ran from `/tmp/retail-inventory-lab-review-fixes-20260918` using the supplied private environment. Independently verified its package symlink resolves to this worktree.\n- `CUDA_VISIBLE_DEVICES=\"\" uv run --offline --no-sync --directory inventory-lab python -m pytest -p no:cacheprovider -q -m \"not gpu and not slow\" tests/unit/test_torchrl_env.py tests/unit/test_vec_env.py tests/unit/test_sim_state.py tests/unit/test_policy_inputs.py tests/unit/test_scenario_config.py tests/unit/test_graph_compiler.py tests/unit/test_scenario_catalog.py tests/unit/test_selected_scenario_parity.py tests/regression/test_torchrl_sampling.py tests/regression/test_retail_network_scenario.py tests/regression/test_retail_2000sku_scenario.py`: CURRENT \u2014 exit 0; 379 passed, 49 deselected, zero skipped.\n- `CUDA_VISIBLE_DEVICES=\"$PLAN_GPU_UUID\" flock \"/tmp/inventory-lab-gpu-$PLAN_GPU_UUID.lock\" uv run --offline --no-sync --directory inventory-lab python -m pytest -p no:cacheprovider -q -rs -m gpu -k reset_mask tests/unit/test_torchrl_env.py`: CURRENT \u2014 exit 0; 14 passed, 34 deselected, zero skipped.\n- `uv run --offline --no-sync --directory inventory-lab python -m ruff check src tests examples scripts`: CURRENT \u2014 exit 0; all checks passed.\n- `uv run --offline --no-sync --directory inventory-lab python scripts/run_mypy.py --package inventory_lab`: CURRENT \u2014 exit 0; 62 source files passed.\n- `git diff --check`: CURRENT \u2014 coordinator and independent reviewer exit 0.\n- Installed TorchRL `EnvBase.reset`, reset processing, and done-mask handling: CURRENT \u2014 independently inspected against the adapter implementation.\n- Broader training, distributed, packaging, performance, and manager-agent execution: NOT RUN \u2014 explicitly outside this bounded plan.\n\nPre-existing observations:\n- None requiring action within this plan.\n\nUnverified risks:\n- Runtime compatibility outside the supplied PyTorch 2.13.0+cu130 / TorchRL 0.12.0 environment was not executed. Release-test copying compatibility was inspected statically.\n",
+        "run_id": "26085a4f2f2a4106b2bcda3b4e15fd5b",
+        "verdict": "CLEAR"
+      }
+    ],
+    "status": "complete",
+    "validated_commit": "187960900449ae033abc2c6f9e1133b1c0b885a4",
+    "validation": [
+      {
+        "command": "CUDA_VISIBLE_DEVICES=\"\" uv run --offline --no-sync --directory inventory-lab python -m pytest -p no:cacheprovider -q -m \"not gpu and not slow\" tests/unit/test_torchrl_env.py tests/unit/test_vec_env.py tests/unit/test_sim_state.py tests/unit/test_policy_inputs.py tests/unit/test_scenario_config.py tests/unit/test_graph_compiler.py tests/unit/test_scenario_catalog.py tests/unit/test_selected_scenario_parity.py tests/regression/test_torchrl_sampling.py tests/regression/test_retail_network_scenario.py tests/regression/test_retail_2000sku_scenario.py",
+        "exit_code": 0,
+        "log": "/tmp/implement-plan-26085a4f2f2a4106b2bcda3b4e15fd5b-4bplphzi/final-coordinator-0.log",
+        "result": "============================= test session starts ==============================\nplatform linux -- Python 3.12.3, pytest-9.0.3, pluggy-1.6.0\nrootdir: /tmp/retail-inventory-lab-review-fixes-20260918/inventory-lab\nconfigfile: pyproject.toml\nplugins: hypothesis-6.152.4, anyio-4.13.0, cov-7.1.0, xdist-3.8.0\ncollected 428 items / 49 deselected / 379 selected\n\ntests/unit/test_torchrl_env.py ..................................        [  8%]\ntests/unit/test_vec_env.py ............................                  [ 16%]\ntests/unit/test_sim_state.py ..................                          [ 21%]\ntests/unit/test_policy_inputs.py .................                       [ 25%]\ntests/unit/test_scenario_config.py ..................................... [ 35%]\n........................................................................ [ 54%]\n.......................................                                  [ 64%]\ntests/unit/test_graph_compiler.py ...................................... [ 74%]\n....................................................................     [ 92%]\ntests/unit/test_scenario_catalog.py ............                         [ 95%]\ntests/unit/test_selected_scenario_parity.py .                            [ 96%]\ntests/regression/test_torchrl_sampling.py ..                             [ 96%]\ntests/regression/test_retail_network_scenario.py .......                 [ 98%]\ntests/regression/test_retail_2000sku_scenario.py ......                  [100%]\n\n=============================== warnings summary ===============================\n<frozen abc>:106\n  <frozen abc>:106: DeprecationWarning: Creating VanillaWeightUpdater which inherits from WeightUpdaterBase is deprecated. Please use WeightSyncScheme from torchrl.weight_update.weight_sync_schemes instead. This will be removed in a future version.\n\n<frozen abc>:106\n  <frozen abc>:106: DeprecationWarning: Creating MultiProcessedWeightUpdater which inherits from WeightUpdaterBase is deprecated. Please use WeightSyncScheme from torchrl.weight_update.weight_sync_schemes instead. This will be removed in a future version.\n\n<frozen abc>:106\n  <frozen abc>:106: DeprecationWarning: Creating RemoteModuleWeightUpdater which inherits from WeightUpdaterBase is deprecated. Please use WeightSyncScheme from torchrl.weight_update.weight_sync_schemes instead. This will be removed in a future version.\n\n<frozen abc>:106\n  <frozen abc>:106: DeprecationWarning: Creating RayWeightUpdater which inherits from WeightUpdaterBase is deprecated. Please use WeightSyncScheme from torchrl.weight_update.weight_sync_schemes instead. This will be removed in a future version.\n\ntests/regression/test_torchrl_sampling.py::test_collector_episode_stream_lifecycle[cpu-set_seed]\ntests/regression/test_torchrl_sampling.py::test_collector_episode_stream_lifecycle[cpu-tensordict]\n  /home/nvidia/wjcoupe/retail-inventory-lab/.venv/lib/python3.12/site-packages/torchrl/collectors/_base.py:452: UserWarning: A policy device was provided but no parameter/buffer could be found in the policy. Casting to policy_device is therefore impossible. The collector will trust that the devices match. To suppress this warning, set `trust_policy=True` when building the collector.\n    warnings.warn(\n\n-- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html\n=============== 379 passed, 49 deselected, 6 warnings in 18.72s ================\n",
+        "tested_snapshot": {
+          "branch": "codex/implement-simulator-config-review-fixes-20260918",
+          "fingerprint": "36f417538e3e91214e000a397b489410dfe4ca649416f1594ea7afc9ccef5236",
+          "head": "187960900449ae033abc2c6f9e1133b1c0b885a4",
+          "worktree": "/tmp/retail-inventory-lab-review-fixes-20260918"
+        },
+        "working_directory": "/tmp/retail-inventory-lab-review-fixes-20260918"
+      },
+      {
+        "command": "CUDA_VISIBLE_DEVICES=\"$PLAN_GPU_UUID\" flock \"/tmp/inventory-lab-gpu-$PLAN_GPU_UUID.lock\" uv run --offline --no-sync --directory inventory-lab python -m pytest -p no:cacheprovider -q -rs -m gpu -k reset_mask tests/unit/test_torchrl_env.py",
+        "exit_code": 0,
+        "log": "/tmp/implement-plan-26085a4f2f2a4106b2bcda3b4e15fd5b-4bplphzi/final-coordinator-1.log",
+        "result": "============================= test session starts ==============================\nplatform linux -- Python 3.12.3, pytest-9.0.3, pluggy-1.6.0\nrootdir: /tmp/retail-inventory-lab-review-fixes-20260918/inventory-lab\nconfigfile: pyproject.toml\nplugins: hypothesis-6.152.4, anyio-4.13.0, cov-7.1.0, xdist-3.8.0\ncollected 48 items / 34 deselected / 14 selected\n\ntests/unit/test_torchrl_env.py ..............                            [100%]\n\n====================== 14 passed, 34 deselected in 9.59s =======================\n",
+        "tested_snapshot": {
+          "branch": "codex/implement-simulator-config-review-fixes-20260918",
+          "fingerprint": "36f417538e3e91214e000a397b489410dfe4ca649416f1594ea7afc9ccef5236",
+          "head": "187960900449ae033abc2c6f9e1133b1c0b885a4",
+          "worktree": "/tmp/retail-inventory-lab-review-fixes-20260918"
+        },
+        "working_directory": "/tmp/retail-inventory-lab-review-fixes-20260918"
+      },
+      {
+        "command": "uv run --offline --no-sync --directory inventory-lab python -m ruff check src tests examples scripts",
+        "exit_code": 0,
+        "log": "/tmp/implement-plan-26085a4f2f2a4106b2bcda3b4e15fd5b-4bplphzi/final-coordinator-2.log",
+        "result": "All checks passed!\n",
+        "tested_snapshot": {
+          "branch": "codex/implement-simulator-config-review-fixes-20260918",
+          "fingerprint": "36f417538e3e91214e000a397b489410dfe4ca649416f1594ea7afc9ccef5236",
+          "head": "187960900449ae033abc2c6f9e1133b1c0b885a4",
+          "worktree": "/tmp/retail-inventory-lab-review-fixes-20260918"
+        },
+        "working_directory": "/tmp/retail-inventory-lab-review-fixes-20260918"
+      },
+      {
+        "command": "uv run --offline --no-sync --directory inventory-lab python scripts/run_mypy.py --package inventory_lab",
+        "exit_code": 0,
+        "log": "/tmp/implement-plan-26085a4f2f2a4106b2bcda3b4e15fd5b-4bplphzi/final-coordinator-3.log",
+        "result": "Success: no issues found in 62 source files\n",
+        "tested_snapshot": {
+          "branch": "codex/implement-simulator-config-review-fixes-20260918",
+          "fingerprint": "36f417538e3e91214e000a397b489410dfe4ca649416f1594ea7afc9ccef5236",
+          "head": "187960900449ae033abc2c6f9e1133b1c0b885a4",
+          "worktree": "/tmp/retail-inventory-lab-review-fixes-20260918"
+        },
+        "working_directory": "/tmp/retail-inventory-lab-review-fixes-20260918"
+      },
+      {
+        "command": "git diff --check",
+        "exit_code": 0,
+        "log": "/tmp/implement-plan-26085a4f2f2a4106b2bcda3b4e15fd5b-4bplphzi/final-coordinator-4.log",
+        "result": "Passed with no output.",
+        "tested_snapshot": {
+          "branch": "codex/implement-simulator-config-review-fixes-20260918",
+          "fingerprint": "36f417538e3e91214e000a397b489410dfe4ca649416f1594ea7afc9ccef5236",
+          "head": "187960900449ae033abc2c6f9e1133b1c0b885a4",
+          "worktree": "/tmp/retail-inventory-lab-review-fixes-20260918"
+        },
+        "working_directory": "/tmp/retail-inventory-lab-review-fixes-20260918"
+      }
+    ],
+    "verdict": "CLEAR"
   },
   "phases": [
     {
