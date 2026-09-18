@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import csv
 import hashlib
 import os
 import re
@@ -541,7 +542,10 @@ def test_noncanonical_lead_time_groups_fail_before_component_construction(
             {"mean": 5.0, "std": 1.0},
             "no inbound supply path",
         ),
-        ("demand", ("target_nodes", "retailer_0"), {"mean": 5.0, "std": 1.0}, "scalar values for a partial assortment"),
+        (
+            "demand", ("target_nodes", "retailer_0"),
+            {"mean": 5.0, "std": 1.0}, "scalar values without inbound eligibility",
+        ),
         ("initial_state", ("inventory", "missing_node"), 4.0, "not in graph nodes"),
         ("initial_state", ("inventory", "retailer_0"), {9999: 4.0}, "unknown sku_id"),
         ("initial_state", ("inventory", "retailer_0"), {1010: 4.0}, "no inbound supply path"),
@@ -579,6 +583,86 @@ def test_public_loader_rejects_single_consistency_error_before_assembly(
         load_scenario_components(ScenarioReference(path="scenario"), workspace_root=tmp_path)
     # A valid baseline with one mutation must produce exactly the intended error.
     assert str(error.value).count("\n- ") == 1
+
+
+@pytest.fixture(params=["disconnected", "partial", "full"])
+def demand_assortment_bundle(tmp_path: Path, request: pytest.FixtureRequest):
+    """Vary retailer_0 inbound eligibility without changing other bundle contracts."""
+    assortment = request.param
+    bundle = tmp_path / "scenario"
+    shutil.copytree(SCENARIO_ROOT / "baseline", bundle)
+    if assortment == "disconnected":
+        # Reroute both inbound lanes, preserving their SKU/capacity/lead-time references.
+        path = bundle / "graph/compiled_edges.csv"
+        with path.open(newline="") as source:
+            reader = csv.DictReader(source)
+            fields = reader.fieldnames
+            rows = list(reader)
+        for row in rows:
+            if row["to_node_id"] == "4":
+                row["to_node_id"] = "5"
+    elif assortment == "full":
+        path = bundle / "graph/compiled_edge_skus.csv"
+        with path.open(newline="") as source:
+            reader = csv.DictReader(source)
+            fields = reader.fieldnames
+            rows = list(reader)
+        supplied = {row["sku_id"] for row in rows if row["edge_id"] in {"E-3", "E-7"}}
+        for sku in sorted({row["sku_id"] for row in rows} - supplied):
+            rows.append(dict(rows[0], edge_id="E-3", sku_id=sku, cost_per_unit=""))
+    if assortment != "partial":
+        assert fields is not None
+        with path.open("w", newline="") as target:
+            writer = csv.DictWriter(target, fieldnames=fields)
+            writer.writeheader()
+            writer.writerows(rows)
+    return bundle, assortment
+
+
+@pytest.mark.parametrize("per_sku", [False, True], ids=["scalar", "per-sku"])
+def test_demand_full_assortment_requires_inbound_eligibility(
+    demand_assortment_bundle, per_sku: bool
+) -> None:
+    bundle, assortment = demand_assortment_bundle
+    parameters = {"mean": 5.0, "std": 0.0}
+    demand = yaml.safe_load((bundle / "demand.yaml").read_text())
+    demand["target_nodes"] = {
+        "retailer_0": {"per_sku": dict.fromkeys(range(1001, 1011), parameters)}
+        if per_sku else parameters
+    }
+    (bundle / "demand.yaml").write_text(yaml.safe_dump(demand))
+    reference = ScenarioReference(path="scenario")
+    if assortment != "full":
+        diagnostic = "no inbound supply path" if per_sku else "scalar values"
+        with pytest.raises(ValueError, match=f"Demand target_node 'retailer_0'.*{diagnostic}"):
+            load_scenario_components(reference, workspace_root=bundle.parent)
+        return
+
+    components = load_scenario_components(reference, workspace_root=bundle.parent)
+    expected = torch.zeros(2, 10)
+    expected[0] = 5
+    torch.testing.assert_close(components.demand_sampler.mu, expected, rtol=0, atol=0)
+    torch.testing.assert_close(components.demand_sampler.sigma, torch.zeros_like(expected))
+    torch.testing.assert_close(components.demand_sampler.sample(2), expected.expand(2, -1, -1))
+
+
+def test_eligible_explicit_subset_keeps_omitted_pairs_zero(demand_assortment_bundle) -> None:
+    bundle, assortment = demand_assortment_bundle
+    demand = yaml.safe_load((bundle / "demand.yaml").read_text())
+    demand["target_nodes"] = {"retailer_0": {"per_sku": {1001: {"mean": 5.0, "std": 0.0}}}}
+    (bundle / "demand.yaml").write_text(yaml.safe_dump(demand))
+    reference = ScenarioReference(path="scenario")
+    if assortment == "disconnected":
+        with pytest.raises(ValueError, match=r"retailer_0.*sku_id 1001.*no inbound supply path"):
+            load_scenario_components(reference, workspace_root=bundle.parent)
+        return
+
+    components = load_scenario_components(reference, workspace_root=bundle.parent)
+    expected = torch.zeros(2, 10)
+    expected[0, 0] = 5
+    torch.testing.assert_close(components.demand_sampler.mu, expected, rtol=0, atol=0)
+    torch.testing.assert_close(components.demand_sampler.sigma, torch.zeros_like(expected))
+    torch.testing.assert_close(components.demand_sampler.sample(2), expected.expand(2, -1, -1))
 
 
 def test_configured_numeric_costs_are_assembled_from_bundle(tmp_path):

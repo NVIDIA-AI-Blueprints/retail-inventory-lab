@@ -3,7 +3,7 @@
 ## Execution State
 
 **Current Phase:** Phase 2 - Reject scalar demand without full supply eligibility
-**Status:** pending
+**Status:** complete
 **Next Phase:** none
 **Final Review:** pending
 **Approval Gate:** Explicit invocation of $implement-plan with this plan path
@@ -204,7 +204,7 @@ git diff --check
 
 **Goal:** Equivalent demand configurations enforce the same supply constraints.
 
-**Status:** pending
+**Status:** complete
 
 **Depends on:** Phase 1 - Enforce synchronized TorchRL reset semantics
 
@@ -256,11 +256,11 @@ git diff --check
 
 **Acceptance checks:**
 
-- [ ] Scalar demand for a disconnected or partial-assortment retailer fails loading.
-- [ ] Equivalent explicit demand for ineligible SKUs continues to fail loading.
-- [ ] Full-assortment scalar demand and eligible explicit subsets still load.
-- [ ] Omitted pairs retain zero demand and all built-in scenarios remain valid.
-- [ ] No bundle files, digests for unchanged scenarios, or distribution laws change.
+- [x] Scalar demand for a disconnected or partial-assortment retailer fails loading.
+- [x] Equivalent explicit demand for ineligible SKUs continues to fail loading.
+- [x] Full-assortment scalar demand and eligible explicit subsets still load.
+- [x] Omitted pairs retain zero demand and all built-in scenarios remain valid.
+- [x] No bundle files, digests for unchanged scenarios, or distribution laws change.
 
 **Review focus:**
 

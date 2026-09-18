@@ -162,11 +162,75 @@
     {
       "checkpoint_commit": null,
       "heading": "Phase 2 - Reject scalar demand without full supply eligibility",
-      "implementation": null,
-      "phase_base": null,
-      "review_cycles": [],
-      "status": "pending",
-      "validation": [],
+      "implementation": {
+        "completion": "COMPLETE",
+        "report": "# Phase 2 implementation report\n\nStatus: COMPLETE\n\nWorktree: `/tmp/retail-inventory-lab-review-fixes-20260918`\nPhase base: `b3fca289c10b623eca38befd855ce18aaa0191b9`\nRun: `26085a4f2f2a4106b2bcda3b4e15fd5b`\n\n## Changes\n\n- `inventory-lab/src/config/scenario.py`: remove the empty-set bypass from scalar-demand eligibility; report the affected retailer and full compiled-SKU requirement for both empty and partial assortments. Explicit per-SKU and initial-stock rules are unchanged.\n- `inventory-lab/tests/unit/test_scenario_config.py`: nine public component-loading regressions over temporary baseline copies. Both scalar and equivalent full explicit demand are checked against disconnected, partial, and complete inbound assortments. An eligible explicit subset is accepted for partial/full assortments, rejected when disconnected; moment tensors and actual deterministic samples establish zero demand for omitted SKU pairs and the omitted retailer. Existing consistency-error case follows the clearer diagnostic.\n- `docs/config_schema.md`: describe scalar full eligibility, valid explicit subsets, omitted zero pairs, and the existing inbound-only serviceability scope.\n\n## Acceptance evidence\n\n- Before the owning fix, new regression selection returned exactly 1 failed / 8 passed: disconnected scalar loaded unexpectedly. Red log: `phase2-red.log`.\n- After the fix, exact phase CPU selection passes 267 tests / 2 GPU cases deselected, including all three maintained scenarios, baseline execution tensor/digest golden checks, graph validation, and both retail regression suites.\n- No checked-in scenario bytes, identity schema, distribution laws, simulator code, manager code, or Phase 1 adapter/tests were edited.\n- No scope exceptions, additional dependencies, or unresolved risks identified. Full supplier-to-retailer reachability remains intentionally out of scope.\n- Plan and ledger differences seen in the worktree are coordinator-owned; this implementation did not edit them or perform any Git mutation.\n\n## Validation\n\nAll commands ran from the assigned worktree after sourcing the private runtime `env.sh`; commands, exact tested snapshot, outputs and logs are in `phase2-implementation.json`.\n\nInitial phase run passed CPU tests then Ruff reported a long diagnostic tuple and a regex needing a raw string. Both were repaired; the complete exact sequence was rerun successfully below.\n\n```bash\nCUDA_VISIBLE_DEVICES=\"\" uv run --offline --no-sync --directory inventory-lab python -m pytest -p no:cacheprovider -q -m \"not gpu and not slow\" tests/unit/test_scenario_config.py tests/unit/test_graph_compiler.py tests/regression/test_retail_network_scenario.py tests/regression/test_retail_2000sku_scenario.py\n```\n\nExit: 0\n\n```text\n============================= test session starts ==============================\nplatform linux -- Python 3.12.3, pytest-9.0.3, pluggy-1.6.0\nrootdir: /tmp/retail-inventory-lab-review-fixes-20260918/inventory-lab\nconfigfile: pyproject.toml\nplugins: hypothesis-6.152.4, anyio-4.13.0, cov-7.1.0, xdist-3.8.0\ncollected 269 items / 2 deselected / 267 selected\n\ntests/unit/test_scenario_config.py ..................................... [ 13%]\n........................................................................ [ 40%]\n.......................................                                  [ 55%]\ntests/unit/test_graph_compiler.py ...................................... [ 69%]\n....................................................................     [ 95%]\ntests/regression/test_retail_network_scenario.py .......                 [ 97%]\ntests/regression/test_retail_2000sku_scenario.py ......                  [100%]\n\n====================== 267 passed, 2 deselected in 8.05s =======================\n```\n\n```bash\nuv run --offline --no-sync --directory inventory-lab python -m ruff check src/config/scenario.py tests/unit/test_scenario_config.py\n```\n\nExit: 0\n\n```text\nAll checks passed!\n```\n\n```bash\nuv run --offline --no-sync --directory inventory-lab python scripts/run_mypy.py inventory_lab.config.scenario\n```\n\nExit: 0\n\n```text\npyproject.toml: note: unused section(s): module = ['inventory_lab.tracking.tensorboard_tracker', 'mlflow', 'mlflow.*', 'pyarrow.*']\nSuccess: no issues found in 1 source file\n```\n\n```bash\ngit diff --check\n```\n\nExit: 0\n\n```text\nPassed with no output.\n```\n\n"
+      },
+      "phase_base": "b3fca289c10b623eca38befd855ce18aaa0191b9",
+      "review_cycles": [
+        {
+          "cycle_id": "phase2-review1",
+          "fingerprint": "4e3af887b8c2c1eea4ea49d99151a2cdbf30f9bce0ffc65859966f189f03171f",
+          "report": "Review mode: phase\nRun / cycle: 26085a4f2f2a4106b2bcda3b4e15fd5b / phase2-review1\nWorktree / branch / base: /tmp/retail-inventory-lab-review-fixes-20260918 / codex/implement-simulator-config-review-fixes-20260918 / b3fca289c10b623eca38befd855ce18aaa0191b9\nTarget / fingerprint: WORKTREE; starting and ending HEAD b3fca289c10b623eca38befd855ce18aaa0191b9; starting and ending fingerprint 4e3af887b8c2c1eea4ea49d99151a2cdbf30f9bce0ffc65859966f189f03171f\nPlan: plans/simulator-config-review-fixes.md\nScope: Phase 2 - Reject scalar demand without full supply eligibility\nVerdict: CLEAR\n\nFindings:\n- None.\n\nAcceptance coverage:\n- Scalar demand for disconnected or partial-assortment retailers fails loading: PASS \u2014 the predicate now compares inbound eligibility directly against the complete compiled SKU set. Public loader regressions cover both cases.\n- Equivalent explicit demand for ineligible SKUs continues to fail loading: PASS \u2014 explicit validation is unchanged; corresponding disconnected and partial-assortment tests pass.\n- Full-assortment scalar demand and eligible explicit subsets still load: PASS \u2014 regressions exercise full scalar/full explicit demand and eligible subsets on partial/full assortments.\n- Omitted pairs retain zero demand and all built-in scenarios remain valid: PASS \u2014 new tests assert exact mean, standard deviation and deterministic samples for omitted SKUs and an omitted retailer; current phase selection includes both retail scenario suites and baseline checks.\n- No bundle files, unchanged-scenario digests, or distribution laws change: PASS \u2014 complete phase diff contains only the validation predicate/diagnostic, tests, documentation and coordinator bookkeeping. Existing execution-tensor and digest golden checks passed.\n- Scope and documentation: PASS \u2014 documentation accurately distinguishes inbound eligibility from supplier reachability. Initial-stock behavior, graph serviceability and simulator sampling remain unchanged.\n- Regression protects the original defect: PASS \u2014 implementation red evidence shows exactly the disconnected-scalar case failed before the fix, with eight companion cases passing. Independently reran all nine cases successfully.\n- Stable target: PASS \u2014 root, branch, base ancestry, HEAD and fingerprint verified; no staged or untracked additions; ending snapshot matches starting snapshot.\n\nValidation assessment:\n- Coordinator evidence: CURRENT \u2014 `/tmp/implement-plan-26085a4f2f2a4106b2bcda3b4e15fd5b-4bplphzi/phase2-coordinator.json` records the exact reviewed snapshot above. All commands ran from `/tmp/retail-inventory-lab-review-fixes-20260918` after sourcing the private runtime `env.sh`.\n- `CUDA_VISIBLE_DEVICES=\"\" uv run --offline --no-sync --directory inventory-lab python -m pytest -p no:cacheprovider -q -m \"not gpu and not slow\" tests/unit/test_scenario_config.py tests/unit/test_graph_compiler.py tests/regression/test_retail_network_scenario.py tests/regression/test_retail_2000sku_scenario.py`: CURRENT \u2014 exit 0; 267 passed, 2 deselected; no skipped selected tests.\n- `uv run --offline --no-sync --directory inventory-lab python -m ruff check src/config/scenario.py tests/unit/test_scenario_config.py`: CURRENT \u2014 exit 0; passed.\n- `uv run --offline --no-sync --directory inventory-lab python scripts/run_mypy.py inventory_lab.config.scenario`: CURRENT \u2014 exit 0; no issues in one source file; only unused-section configuration notes.\n- `git diff --check`: CURRENT \u2014 coordinator and independent reviewer both obtained exit 0.\n- Independent reviewer command, from the same worktree and private environment: `CUDA_VISIBLE_DEVICES=\"\" uv run --offline --no-sync --directory inventory-lab python -m pytest -p no:cacheprovider --basetemp \"$PLAN_RUN_DIR/phase2-review1-pytest\" -q -k 'demand_full_assortment_requires_inbound_eligibility or eligible_explicit_subset_keeps_omitted_pairs_zero' tests/unit/test_scenario_config.py`: CURRENT \u2014 exit 0; 9 passed, 139 deselected; no skips. Temporary output confined to the assigned runtime.\n- Final integrated CPU/CUDA gates: NOT RUN in this phase review; remain coordinator final-validation work.\n\nPre-existing observations:\n- None requiring action within this phase.\n\nUnverified risks:\n- Full supplier-to-retailer reachability is intentionally outside the plan; this change preserves the existing inbound-edge definition.\n",
+          "run_id": "26085a4f2f2a4106b2bcda3b4e15fd5b",
+          "verdict": "CLEAR"
+        }
+      ],
+      "status": "complete",
+      "validation": [
+        {
+          "command": "CUDA_VISIBLE_DEVICES=\"\" uv run --offline --no-sync --directory inventory-lab python -m pytest -p no:cacheprovider -q -m \"not gpu and not slow\" tests/unit/test_scenario_config.py tests/unit/test_graph_compiler.py tests/regression/test_retail_network_scenario.py tests/regression/test_retail_2000sku_scenario.py",
+          "exit_code": 0,
+          "log": "/tmp/implement-plan-26085a4f2f2a4106b2bcda3b4e15fd5b-4bplphzi/phase2-coordinator-0.log",
+          "result": "============================= test session starts ==============================\nplatform linux -- Python 3.12.3, pytest-9.0.3, pluggy-1.6.0\nrootdir: /tmp/retail-inventory-lab-review-fixes-20260918/inventory-lab\nconfigfile: pyproject.toml\nplugins: hypothesis-6.152.4, anyio-4.13.0, cov-7.1.0, xdist-3.8.0\ncollected 269 items / 2 deselected / 267 selected\n\ntests/unit/test_scenario_config.py ..................................... [ 13%]\n........................................................................ [ 40%]\n.......................................                                  [ 55%]\ntests/unit/test_graph_compiler.py ...................................... [ 69%]\n....................................................................     [ 95%]\ntests/regression/test_retail_network_scenario.py .......                 [ 97%]\ntests/regression/test_retail_2000sku_scenario.py ......                  [100%]\n\n====================== 267 passed, 2 deselected in 8.01s =======================\n",
+          "tested_snapshot": {
+            "branch": "codex/implement-simulator-config-review-fixes-20260918",
+            "fingerprint": "4e3af887b8c2c1eea4ea49d99151a2cdbf30f9bce0ffc65859966f189f03171f",
+            "head": "b3fca289c10b623eca38befd855ce18aaa0191b9",
+            "worktree": "/tmp/retail-inventory-lab-review-fixes-20260918"
+          },
+          "working_directory": "/tmp/retail-inventory-lab-review-fixes-20260918"
+        },
+        {
+          "command": "uv run --offline --no-sync --directory inventory-lab python -m ruff check src/config/scenario.py tests/unit/test_scenario_config.py",
+          "exit_code": 0,
+          "log": "/tmp/implement-plan-26085a4f2f2a4106b2bcda3b4e15fd5b-4bplphzi/phase2-coordinator-1.log",
+          "result": "All checks passed!\n",
+          "tested_snapshot": {
+            "branch": "codex/implement-simulator-config-review-fixes-20260918",
+            "fingerprint": "4e3af887b8c2c1eea4ea49d99151a2cdbf30f9bce0ffc65859966f189f03171f",
+            "head": "b3fca289c10b623eca38befd855ce18aaa0191b9",
+            "worktree": "/tmp/retail-inventory-lab-review-fixes-20260918"
+          },
+          "working_directory": "/tmp/retail-inventory-lab-review-fixes-20260918"
+        },
+        {
+          "command": "uv run --offline --no-sync --directory inventory-lab python scripts/run_mypy.py inventory_lab.config.scenario",
+          "exit_code": 0,
+          "log": "/tmp/implement-plan-26085a4f2f2a4106b2bcda3b4e15fd5b-4bplphzi/phase2-coordinator-2.log",
+          "result": "pyproject.toml: note: unused section(s): module = ['inventory_lab.tracking.tensorboard_tracker', 'mlflow', 'mlflow.*', 'pyarrow.*']\nSuccess: no issues found in 1 source file\n",
+          "tested_snapshot": {
+            "branch": "codex/implement-simulator-config-review-fixes-20260918",
+            "fingerprint": "4e3af887b8c2c1eea4ea49d99151a2cdbf30f9bce0ffc65859966f189f03171f",
+            "head": "b3fca289c10b623eca38befd855ce18aaa0191b9",
+            "worktree": "/tmp/retail-inventory-lab-review-fixes-20260918"
+          },
+          "working_directory": "/tmp/retail-inventory-lab-review-fixes-20260918"
+        },
+        {
+          "command": "git diff --check",
+          "exit_code": 0,
+          "log": "/tmp/implement-plan-26085a4f2f2a4106b2bcda3b4e15fd5b-4bplphzi/phase2-coordinator-3.log",
+          "result": "Passed with no output.",
+          "tested_snapshot": {
+            "branch": "codex/implement-simulator-config-review-fixes-20260918",
+            "fingerprint": "4e3af887b8c2c1eea4ea49d99151a2cdbf30f9bce0ffc65859966f189f03171f",
+            "head": "b3fca289c10b623eca38befd855ce18aaa0191b9",
+            "worktree": "/tmp/retail-inventory-lab-review-fixes-20260918"
+          },
+          "working_directory": "/tmp/retail-inventory-lab-review-fixes-20260918"
+        }
+      ],
       "write_surface_exceptions": []
     }
   ],
