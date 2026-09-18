@@ -73,7 +73,7 @@
   },
   "phases": [
     {
-      "checkpoint_commit": null,
+      "checkpoint_commit": "707cb617f0c9d5499ac60d61bdaa4f16c6bddb61",
       "heading": "Phase 1 - Enforce synchronized TorchRL reset semantics",
       "implementation": {
         "completion": "COMPLETE",
