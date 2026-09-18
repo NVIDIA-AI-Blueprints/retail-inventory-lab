@@ -75,11 +75,88 @@
     {
       "checkpoint_commit": null,
       "heading": "Phase 1 - Enforce synchronized TorchRL reset semantics",
-      "implementation": null,
-      "phase_base": null,
-      "review_cycles": [],
-      "status": "pending",
-      "validation": [],
+      "implementation": {
+        "completion": "COMPLETE",
+        "report": "# Phase 1 implementation report\n\nCompletion: COMPLETE\nRun: 26085a4f2f2a4106b2bcda3b4e15fd5b\nWorktree: /tmp/retail-inventory-lab-review-fixes-20260918\nPhase base: a8a381c8ae3034a6848275a19b977f5cdb0488d5\n\n## Files changed\n- inventory-lab/src/envs/torchrl_env.py\n- inventory-lab/tests/unit/test_torchrl_env.py\n- docs/config_schema.md\n\nNo write-surface exceptions. No Git state-changing operations or coordinator artifacts edited.\n\n## Acceptance evidence\n- Mask dtype, shape and device validated before seed handling. Mixed masks raise before reset/state/RNG changes.\n- All-false masks return retained current output; no vector reset/provider call; full physical state, metrics, policy snapshot, counter, RNG, pending seed and supplied seed behavior tested after real transitions.\n- Public reset clones caller input before installed TorchRL merge; missing mask-only fields populated from retained output. Tests verify caller immutability and returned no-op tensor independence.\n- Terminal and nonterminal no-ops tested, with/without KPIs, across two original three-step horizons and against an untouched matching environment for stochastic continuation.\n- Absent/all-true seeded resets restore initial state and reproduce the reference stream; existing Collector and explicit-reseed tests pass.\n- Uninitialized no-op rejects while preserving pending constructor seed/RNG; close releases retained output and subsequent no-op rejects.\n- CUDA regression cases all executed (14 passed, zero skips). No device transfers added to step; latest output retention is bounded to one shallow TensorDict. Tensor clones/mask scalar classification occur at reset boundaries.\n- Test module remains self-contained for the installed endpoint checker: CUDA parameters are collected only with a CUDA-enabled torch build; CPU-only endpoint builds have all CPU cases and no new fixtures/skip requirements.\n\n## Iteration history\nBefore adapter edits, the new uninitialized-noop CPU regression failed as expected (DID NOT RAISE), reproducing the ignored mask. First implementation iteration passed 12/13 targeted CPU cases; one test input was intercepted by TensorDict device coercion before the adapter. Clearing the test TensorDict's device constraint fixed this input construction. A Ruff line-length issue was fixed before exact validation. All exact final phase gates passed.\n\n## Validation\n\nCommand: `CUDA_VISIBLE_DEVICES=\"\" uv run --offline --no-sync --directory inventory-lab python -m pytest -p no:cacheprovider -q -m \"not gpu and not slow\" tests/unit/test_torchrl_env.py tests/unit/test_vec_env.py tests/regression/test_torchrl_sampling.py`\nExit: 0\nLog: /tmp/implement-plan-26085a4f2f2a4106b2bcda3b4e15fd5b-4bplphzi/phase1-implementation-0.log\n\nCommand: `CUDA_VISIBLE_DEVICES=\"$PLAN_GPU_UUID\" flock \"/tmp/inventory-lab-gpu-$PLAN_GPU_UUID.lock\" uv run --offline --no-sync --directory inventory-lab python -m pytest -p no:cacheprovider -q -rs -m gpu -k reset_mask tests/unit/test_torchrl_env.py`\nExit: 0\nLog: /tmp/implement-plan-26085a4f2f2a4106b2bcda3b4e15fd5b-4bplphzi/phase1-implementation-1.log\n\nCommand: `uv run --offline --no-sync --directory inventory-lab python -m ruff check src/envs/torchrl_env.py tests/unit/test_torchrl_env.py`\nExit: 0\nLog: /tmp/implement-plan-26085a4f2f2a4106b2bcda3b4e15fd5b-4bplphzi/phase1-implementation-2.log\n\nCommand: `uv run --offline --no-sync --directory inventory-lab python scripts/run_mypy.py inventory_lab.envs.torchrl_env`\nExit: 0\nLog: /tmp/implement-plan-26085a4f2f2a4106b2bcda3b4e15fd5b-4bplphzi/phase1-implementation-3.log\n\nCommand: `git diff --check`\nExit: 0\nLog: /tmp/implement-plan-26085a4f2f2a4106b2bcda3b4e15fd5b-4bplphzi/phase1-implementation-4.log\n\nResults: CPU 64 passed / 39 deselected / 6 existing TorchRL warnings. CUDA 14 passed / 34 deselected / zero skips. Ruff passed. Mypy passed (1 source file; unused-section informational note). git diff --check passed. Full per-command output and tested snapshot are in phase1-implementation.json.\n\n## Risks / limitations\nInstalled TorchRL endpoint package installs and broad training/performance are outside this plan and were not run. Existing output tensors retain their normal borrowed/read-only semantics; no per-step deep copy was introduced solely for reset support. No simulator semantics or manager code changed. Independent review remains required before coordinator checkpoint.\n"
+      },
+      "phase_base": "a8a381c8ae3034a6848275a19b977f5cdb0488d5",
+      "review_cycles": [
+        {
+          "cycle_id": "phase1-review1",
+          "fingerprint": "de706636ac6193ff8a2f73e375024bbf792a4228ae75828f3c9123d4f7799bbd",
+          "report": "Review mode: phase\nRun / cycle: 26085a4f2f2a4106b2bcda3b4e15fd5b / phase1-review1\nWorktree / branch / base: /tmp/retail-inventory-lab-review-fixes-20260918 / codex/implement-simulator-config-review-fixes-20260918 / a8a381c8ae3034a6848275a19b977f5cdb0488d5\nTarget / fingerprint: WORKTREE; starting and ending HEAD a8a381c8ae3034a6848275a19b977f5cdb0488d5; starting and ending fingerprint de706636ac6193ff8a2f73e375024bbf792a4228ae75828f3c9123d4f7799bbd\nPlan: plans/simulator-config-review-fixes.md\nScope: Phase 1 - Enforce synchronized TorchRL reset semantics\nVerdict: CLEAR\n\nFindings:\n- None.\n\nAcceptance coverage:\n- Mixed-mask rejection before physical state, counters, RNG, or seed changes: PASS \u2014 validation and classification precede seed handling; regressions compare all tensor state, generator state, episode counter, pending seed, and subsequent stochastic transitions against an untouched reference.\n- All-false no-op preservation: PASS \u2014 cached current output preserves terminal diagnostics; no vector reset or provider resolution occurs. Tests cover mask-only and complete inputs, KPIs enabled/disabled, explicit seed, pending seed, two original episode horizons, physical-observation agreement, and caller/returned-output independence.\n- Absent/all-true full resets and explicit reseeding: PASS \u2014 existing reset path retained; new regressions verify restored initial observation, cleared reset diagnostics, counters, and replay. Existing real Collector lifecycle tests pass.\n- Malformed masks and uninitialized no-ops: PASS \u2014 Boolean dtype, exact shape, device, initialization, and post-close cases covered. Errors occur before simulator or seed mutation.\n- CPU and CUDA regression execution: PASS \u2014 current coordinator evidence records 64 CPU passes and 14 CUDA passes with zero skips.\n- Documentation and ownership boundaries: PASS \u2014 documented mask/seed/merge behavior matches implementation; no simulator semantics moved.\n- Direct callers, lifecycle, and release-test copying: PASS \u2014 inspected vector autoreset, observation construction, policy-input resolution, factory/transform ownership, installed TorchRL reset/merge implementation, Collector tests, and release checker. New tests remain self-contained when copied without repository fixtures; CPU-only endpoint builds do not collect CUDA cases.\n- Scope discipline: PASS \u2014 product changes are confined to the three expected files. Plan and ledger differences are coordinator status bookkeeping.\n\nValidation assessment:\n- All commands below ran from `/tmp/retail-inventory-lab-review-fixes-20260918`; `phase1-coordinator.json` binds each to the reviewed HEAD and fingerprint.\n- `CUDA_VISIBLE_DEVICES=\"\" uv run --offline --no-sync --directory inventory-lab python -m pytest -p no:cacheprovider -q -m \"not gpu and not slow\" tests/unit/test_torchrl_env.py tests/unit/test_vec_env.py tests/regression/test_torchrl_sampling.py`: CURRENT \u2014 exit 0; 64 passed, 39 deselected, zero skipped; six existing TorchRL warnings.\n- `CUDA_VISIBLE_DEVICES=\"$PLAN_GPU_UUID\" flock \"/tmp/inventory-lab-gpu-$PLAN_GPU_UUID.lock\" uv run --offline --no-sync --directory inventory-lab python -m pytest -p no:cacheprovider -q -rs -m gpu -k reset_mask tests/unit/test_torchrl_env.py`: CURRENT \u2014 exit 0; 14 passed, 34 deselected, zero skipped.\n- `uv run --offline --no-sync --directory inventory-lab python -m ruff check src/envs/torchrl_env.py tests/unit/test_torchrl_env.py`: CURRENT \u2014 exit 0.\n- `uv run --offline --no-sync --directory inventory-lab python scripts/run_mypy.py inventory_lab.envs.torchrl_env`: CURRENT \u2014 exit 0; one source file passed.\n- `git diff --check`: CURRENT \u2014 coordinator exit 0; independently repeated during review with exit 0.\n- Root, branch, base ancestry, staged/unstaged/untracked inventory, and target snapshot verification: CURRENT \u2014 starting and ending identities match; no staged or untracked product changes.\n- Packaging/dependency endpoint installs and broad training/performance checks: NOT RUN \u2014 explicitly outside this phase's bounded validation.\n\nPre-existing observations:\n- None requiring action in this phase.\n\nUnverified risks:\n- Runtime execution against TorchRL 0.8 was not repeated; current behavioral evidence covers installed TorchRL 0.12.0. Release-test copying was inspected statically.\n- Existing returned step tensors retain borrowed tensor semantics; the implementation adds no deep-copy guarantee for caller mutation of ordinary step outputs.\n",
+          "run_id": "26085a4f2f2a4106b2bcda3b4e15fd5b",
+          "verdict": "CLEAR"
+        }
+      ],
+      "status": "complete",
+      "validation": [
+        {
+          "command": "CUDA_VISIBLE_DEVICES=\"\" uv run --offline --no-sync --directory inventory-lab python -m pytest -p no:cacheprovider -q -m \"not gpu and not slow\" tests/unit/test_torchrl_env.py tests/unit/test_vec_env.py tests/regression/test_torchrl_sampling.py",
+          "exit_code": 0,
+          "log": "/tmp/implement-plan-26085a4f2f2a4106b2bcda3b4e15fd5b-4bplphzi/phase1-coordinator-0.log",
+          "result": "============================= test session starts ==============================\nplatform linux -- Python 3.12.3, pytest-9.0.3, pluggy-1.6.0\nrootdir: /tmp/retail-inventory-lab-review-fixes-20260918/inventory-lab\nconfigfile: pyproject.toml\nplugins: hypothesis-6.152.4, anyio-4.13.0, cov-7.1.0, xdist-3.8.0\ncollected 103 items / 39 deselected / 64 selected\n\ntests/unit/test_torchrl_env.py ..................................        [ 53%]\ntests/unit/test_vec_env.py ............................                  [ 96%]\ntests/regression/test_torchrl_sampling.py ..                             [100%]\n\n=============================== warnings summary ===============================\n<frozen abc>:106\n  <frozen abc>:106: DeprecationWarning: Creating VanillaWeightUpdater which inherits from WeightUpdaterBase is deprecated. Please use WeightSyncScheme from torchrl.weight_update.weight_sync_schemes instead. This will be removed in a future version.\n\n<frozen abc>:106\n  <frozen abc>:106: DeprecationWarning: Creating MultiProcessedWeightUpdater which inherits from WeightUpdaterBase is deprecated. Please use WeightSyncScheme from torchrl.weight_update.weight_sync_schemes instead. This will be removed in a future version.\n\n<frozen abc>:106\n  <frozen abc>:106: DeprecationWarning: Creating RemoteModuleWeightUpdater which inherits from WeightUpdaterBase is deprecated. Please use WeightSyncScheme from torchrl.weight_update.weight_sync_schemes instead. This will be removed in a future version.\n\n<frozen abc>:106\n  <frozen abc>:106: DeprecationWarning: Creating RayWeightUpdater which inherits from WeightUpdaterBase is deprecated. Please use WeightSyncScheme from torchrl.weight_update.weight_sync_schemes instead. This will be removed in a future version.\n\ntests/regression/test_torchrl_sampling.py::test_collector_episode_stream_lifecycle[cpu-set_seed]\ntests/regression/test_torchrl_sampling.py::test_collector_episode_stream_lifecycle[cpu-tensordict]\n  /home/nvidia/wjcoupe/retail-inventory-lab/.venv/lib/python3.12/site-packages/torchrl/collectors/_base.py:452: UserWarning: A policy device was provided but no parameter/buffer could be found in the policy. Casting to policy_device is therefore impossible. The collector will trust that the devices match. To suppress this warning, set `trust_policy=True` when building the collector.\n    warnings.warn(\n\n-- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html\n================ 64 passed, 39 deselected, 6 warnings in 8.91s =================\n",
+          "tested_snapshot": {
+            "branch": "codex/implement-simulator-config-review-fixes-20260918",
+            "fingerprint": "de706636ac6193ff8a2f73e375024bbf792a4228ae75828f3c9123d4f7799bbd",
+            "head": "a8a381c8ae3034a6848275a19b977f5cdb0488d5",
+            "worktree": "/tmp/retail-inventory-lab-review-fixes-20260918"
+          },
+          "working_directory": "/tmp/retail-inventory-lab-review-fixes-20260918"
+        },
+        {
+          "command": "CUDA_VISIBLE_DEVICES=\"$PLAN_GPU_UUID\" flock \"/tmp/inventory-lab-gpu-$PLAN_GPU_UUID.lock\" uv run --offline --no-sync --directory inventory-lab python -m pytest -p no:cacheprovider -q -rs -m gpu -k reset_mask tests/unit/test_torchrl_env.py",
+          "exit_code": 0,
+          "log": "/tmp/implement-plan-26085a4f2f2a4106b2bcda3b4e15fd5b-4bplphzi/phase1-coordinator-1.log",
+          "result": "============================= test session starts ==============================\nplatform linux -- Python 3.12.3, pytest-9.0.3, pluggy-1.6.0\nrootdir: /tmp/retail-inventory-lab-review-fixes-20260918/inventory-lab\nconfigfile: pyproject.toml\nplugins: hypothesis-6.152.4, anyio-4.13.0, cov-7.1.0, xdist-3.8.0\ncollected 48 items / 34 deselected / 14 selected\n\ntests/unit/test_torchrl_env.py ..............                            [100%]\n\n====================== 14 passed, 34 deselected in 17.07s ======================\n",
+          "tested_snapshot": {
+            "branch": "codex/implement-simulator-config-review-fixes-20260918",
+            "fingerprint": "de706636ac6193ff8a2f73e375024bbf792a4228ae75828f3c9123d4f7799bbd",
+            "head": "a8a381c8ae3034a6848275a19b977f5cdb0488d5",
+            "worktree": "/tmp/retail-inventory-lab-review-fixes-20260918"
+          },
+          "working_directory": "/tmp/retail-inventory-lab-review-fixes-20260918"
+        },
+        {
+          "command": "uv run --offline --no-sync --directory inventory-lab python -m ruff check src/envs/torchrl_env.py tests/unit/test_torchrl_env.py",
+          "exit_code": 0,
+          "log": "/tmp/implement-plan-26085a4f2f2a4106b2bcda3b4e15fd5b-4bplphzi/phase1-coordinator-2.log",
+          "result": "All checks passed!\n",
+          "tested_snapshot": {
+            "branch": "codex/implement-simulator-config-review-fixes-20260918",
+            "fingerprint": "de706636ac6193ff8a2f73e375024bbf792a4228ae75828f3c9123d4f7799bbd",
+            "head": "a8a381c8ae3034a6848275a19b977f5cdb0488d5",
+            "worktree": "/tmp/retail-inventory-lab-review-fixes-20260918"
+          },
+          "working_directory": "/tmp/retail-inventory-lab-review-fixes-20260918"
+        },
+        {
+          "command": "uv run --offline --no-sync --directory inventory-lab python scripts/run_mypy.py inventory_lab.envs.torchrl_env",
+          "exit_code": 0,
+          "log": "/tmp/implement-plan-26085a4f2f2a4106b2bcda3b4e15fd5b-4bplphzi/phase1-coordinator-3.log",
+          "result": "pyproject.toml: note: unused section(s): module = ['inventory_lab.tracking.tensorboard_tracker', 'mlflow', 'mlflow.*', 'pyarrow.*']\nSuccess: no issues found in 1 source file\n",
+          "tested_snapshot": {
+            "branch": "codex/implement-simulator-config-review-fixes-20260918",
+            "fingerprint": "de706636ac6193ff8a2f73e375024bbf792a4228ae75828f3c9123d4f7799bbd",
+            "head": "a8a381c8ae3034a6848275a19b977f5cdb0488d5",
+            "worktree": "/tmp/retail-inventory-lab-review-fixes-20260918"
+          },
+          "working_directory": "/tmp/retail-inventory-lab-review-fixes-20260918"
+        },
+        {
+          "command": "git diff --check",
+          "exit_code": 0,
+          "log": "/tmp/implement-plan-26085a4f2f2a4106b2bcda3b4e15fd5b-4bplphzi/phase1-coordinator-4.log",
+          "result": "Passed with no output.",
+          "tested_snapshot": {
+            "branch": "codex/implement-simulator-config-review-fixes-20260918",
+            "fingerprint": "de706636ac6193ff8a2f73e375024bbf792a4228ae75828f3c9123d4f7799bbd",
+            "head": "a8a381c8ae3034a6848275a19b977f5cdb0488d5",
+            "worktree": "/tmp/retail-inventory-lab-review-fixes-20260918"
+          },
+          "working_directory": "/tmp/retail-inventory-lab-review-fixes-20260918"
+        }
+      ],
       "write_surface_exceptions": []
     },
     {

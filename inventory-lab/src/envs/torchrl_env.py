@@ -87,6 +87,7 @@ class InventoryTorchRLEnv(EnvBase):  # type: ignore[misc]
         self._batch_size = torch.Size([vec_env.num_envs])
         self._pending_seed = seed
         self._include_kpis = include_kpis
+        self._last_output: TensorDict | None = None
         self._num_retailers = int(vec_env.graph.retailer_mask.sum().item())
         self._num_skus = vec_env.graph.num_skus
         super().__init__(
@@ -172,6 +173,24 @@ class InventoryTorchRLEnv(EnvBase):  # type: ignore[misc]
         )
 
     def _reset(self, tensordict: TensorDictBase | None = None) -> TensorDict:
+        if tensordict is not None and "_reset" in tensordict:
+            mask = tensordict["_reset"]
+            if not isinstance(mask, torch.Tensor) or mask.dtype != torch.bool:
+                raise ValueError("_reset must be a Boolean tensor")
+            if mask.shape != (*self.batch_size, 1):
+                raise ValueError(f"_reset must have shape {(*self.batch_size, 1)}")
+            if mask.device != self.device:
+                raise ValueError(f"_reset must be on the environment device {self.device}")
+            # Classification is confined to this explicit reset boundary.
+            if not bool(mask.all()):
+                if bool(mask.any()):
+                    raise ValueError(
+                        "InventoryTorchRLEnv requires synchronized resets; mixed _reset masks are unsupported"
+                    )
+                if self._last_output is None:
+                    raise ValueError("An all-false _reset requires an initialized environment; call reset() first")
+                return self._last_output.clone()
+
         # Apply the constructor seed once; episode resets continue the stream.
         seed = self._pending_seed
         if tensordict is not None and "seed" in tensordict:
@@ -179,6 +198,9 @@ class InventoryTorchRLEnv(EnvBase):  # type: ignore[misc]
 
         obs, _info = self._vec.reset(seed=seed)
         self._pending_seed = None
+        return self._reset_output(obs)
+
+    def _reset_output(self, obs: torch.Tensor) -> TensorDict:
         false = torch.zeros((*self.batch_size, 1), dtype=torch.bool, device=self.device)
         data = TensorDict(
             {
@@ -193,7 +215,21 @@ class InventoryTorchRLEnv(EnvBase):  # type: ignore[misc]
         )
         if self._include_kpis:
             data.update(self._build_kpi_fields({}))
+        self._last_output = data.clone(recurse=False)
         return data
+
+    def _reset_proc_data(
+        self, tensordict: TensorDictBase | None, tensordict_reset: TensorDict
+    ) -> TensorDictBase:
+        # EnvBase merges unselected rows from its input in place. Work on a
+        # copy and supply omitted fields so mask-only no-ops retain actual
+        # observations and terminal diagnostics instead of zero padding.
+        if tensordict is not None:
+            tensordict = tensordict.clone()
+            for key in tensordict_reset.keys():  # noqa: SIM118 - TensorDict iterates rows.
+                if key not in tensordict:
+                    tensordict[key] = tensordict_reset[key]
+        return super()._reset_proc_data(tensordict, tensordict_reset)
 
     def _step(self, tensordict: TensorDictBase) -> TensorDict:
         action = tensordict["action"]
@@ -211,11 +247,12 @@ class InventoryTorchRLEnv(EnvBase):  # type: ignore[misc]
         }
         if self._include_kpis:
             data.update(self._build_kpi_fields(info))
-        return TensorDict(
-            data,
-            batch_size=self.batch_size,
-            device=self.device,
-        )
+        result = TensorDict(data, batch_size=self.batch_size, device=self.device)
+        # Retain only the latest output, without tensor copies in the step path.
+        # The vector env has already autoreset at terminal steps, so these
+        # diagnostics cannot be reconstructed from its current physical state.
+        self._last_output = result.exclude("reward")
+        return result
 
     def _build_kpi_fields(self, info: dict[str, Any]) -> dict[str, torch.Tensor]:
         """Build fixed-shape rollout KPI fields from ``InventoryVecEnv`` info."""
@@ -260,12 +297,14 @@ class InventoryTorchRLEnv(EnvBase):  # type: ignore[misc]
 
     def _set_seed(self, seed: int | None) -> int | None:
         if seed is not None:
-            self._vec.reset(seed=seed)
+            obs, _info = self._vec.reset(seed=seed)
+            self._reset_output(obs)
         self._pending_seed = None
         return seed
 
     def close(self, *args: Any, **kwargs: Any) -> None:
         self._vec.close()
+        self._last_output = None
 
 
 __all__ = ["InventoryTorchRLEnv"]

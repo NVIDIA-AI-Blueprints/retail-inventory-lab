@@ -472,6 +472,17 @@ Wrapping an existing vector environment without a seed preserves its current
 stream. `set_seed(None)` also preserves that stream and cancels any unapplied
 constructor seed.
 
+The vector batch has synchronized, fixed-horizon episodes. Reset TensorDicts
+may supply a Boolean `"_reset"` tensor of shape `(num_envs, 1)` on the environment
+device. An absent mask or an all-true mask performs the full reset described
+above. An all-false mask preserves the current observation, diagnostics,
+physical state, episode progress and RNG, including any pending constructor
+seed; a supplied `"seed"` is ignored for that no-op. It requires an initialized
+environment. Mixed masks are unsupported and raise `ValueError` before any
+state or seed change, as do malformed masks. The adapter leaves caller reset
+TensorDicts unchanged; TorchRL merges unselected rows from a copy, using current
+output fields when omitted from the input.
+
 Fresh runs with the same seed, actions, batch/rank topology, device and pinned
 runtime reproduce the complete multi-episode sequence. This corrects the former
 replay of the first episode's demand on every TorchRL reset and intentionally

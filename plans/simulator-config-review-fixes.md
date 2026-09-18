@@ -2,9 +2,9 @@
 
 ## Execution State
 
-**Current Phase:** Phase 1 - Enforce synchronized TorchRL reset semantics
+**Current Phase:** Phase 2 - Reject scalar demand without full supply eligibility
 **Status:** pending
-**Next Phase:** Phase 2 - Reject scalar demand without full supply eligibility
+**Next Phase:** none
 **Final Review:** pending
 **Approval Gate:** Explicit invocation of $implement-plan with this plan path
 **Integration Target:** min-sim-changes
@@ -124,7 +124,7 @@ git diff --check
 
 **Goal:** Reset masks cannot silently alter unselected simulator rows.
 
-**Status:** pending
+**Status:** complete
 
 **Depends on:** none
 
@@ -186,13 +186,13 @@ git diff --check
 
 **Acceptance checks:**
 
-- [ ] Mixed masks fail before changing any physical state, counters, RNG, or seed.
-- [ ] All-false masks preserve state, diagnostics, observation, and episode length;
+- [x] Mixed masks fail before changing any physical state, counters, RNG, or seed.
+- [x] All-false masks preserve state, diagnostics, observation, and episode length;
   explicit seed input does not reseed or consume a pending seed.
-- [ ] Absent/all-true masks preserve existing reset, explicit reseed, and Collector behavior.
-- [ ] Invalid masks and uninitialized no-op requests fail with clear diagnostics.
-- [ ] Regression assertions pass on CPU and CUDA; GPU cases execute rather than skip.
-- [ ] Documentation matches the implemented boundary and no simulator semantics move.
+- [x] Absent/all-true masks preserve existing reset, explicit reseed, and Collector behavior.
+- [x] Invalid masks and uninitialized no-op requests fail with clear diagnostics.
+- [x] Regression assertions pass on CPU and CUDA; GPU cases execute rather than skip.
+- [x] Documentation matches the implemented boundary and no simulator semantics move.
 
 **Review focus:**
 
