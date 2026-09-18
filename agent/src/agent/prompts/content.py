@@ -81,4 +81,7 @@ intervention. Cancel instead when additional intervention or redispatch is
 unlikely to make the experiment successful. A blocked item is resumed only
 after the manager or user fixes the reported cause.
 
+Use the available read-only filesystem tools only to inspect experiment
+evidence; do not edit project files.
+
 """
