@@ -1,5 +1,5 @@
 [build-system]
-requires = ["setuptools"]
+requires = ["setuptools>=84.0.0"]
 build-backend = "setuptools.build_meta"
 
 [project]
@@ -11,32 +11,32 @@ requires-python = ">=3.11,<3.14"
 license = { text = "Proprietary" }
 authors = [{ name = "Jeremy Coupe" }, { name = "Ryan Kraus" }]
 dependencies = [
-    "deepagents",
-    "langchain-openai",
-    "langchain-mcp-adapters",
-    "diskcache",
-    "fastapi",
-    "agent-client-protocol",
-    "click",
-    "python-dotenv",
-    "pydantic",
-    "pyyaml",
-    "rich",
-    "typing-extensions",
-    "uvicorn",
-    "concurrent-log-handler",
+    "deepagents>=0.7.15",
+    "langchain-openai>=1.6.2",
+    "langchain-mcp-adapters>=0.3.2",
+    "diskcache>=5.6.3",
+    "fastapi>=0.141.1",
+    "agent-client-protocol>=0.12.1",
+    "click>=8.5.0",
+    "python-dotenv>=1.2.3",
+    "pydantic>=2.13.5",
+    "pyyaml>=6.0.3",
+    "rich>=15.0.0",
+    "typing-extensions>=4.16.0",
+    "uvicorn>=0.53.0",
+    "concurrent-log-handler>=0.9.29",
     # uv.lock keeps FastMCP 3.x because langchain-mcp-adapters 0.3.2 requires MCP <2.
     # FastMCP 4.x requires MCP >=2; upgrade together when the adapter supports MCP 2.
-    "fastmcp",
+    "fastmcp>=3.4.7",
 ]
 
 [project.optional-dependencies]
 dev = [
-    "httpx",
-    "pytest",
-    "ruff",
-    "mypy",
-    "types-PyYAML",
+    "httpx>=0.28.1",
+    "pytest>=9.1.1",
+    "ruff>=0.16.8",
+    "mypy>=2.3.1",
+    "types-PyYAML>=6.0.12.20260906",
 ]
 
 [project.scripts]
