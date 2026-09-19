@@ -2,7 +2,6 @@
 
 from .backends import (
     ACPSubagentBackend,
-    AIQSubagentBackend,
     SubagentActivitySink,
     SubagentActivityUpdate,
     SubagentBackend,
@@ -25,17 +24,15 @@ from .models import (
 )
 from .reconciler import SubagentServiceReconciler
 from .runner import SubagentJobRunner
-from .service import SubagentDisabledError, SubagentService, SubagentThreadBusyError
+from .service import SubagentService, SubagentThreadBusyError
 
 __all__ = [
     "ACPSubagentBackend",
-    "AIQSubagentBackend",
     "SubagentActivity",
     "SubagentActivityKind",
     "SubagentActivitySink",
     "SubagentActivityUpdate",
     "SubagentBackend",
-    "SubagentDisabledError",
     "SubagentJob",
     "SubagentJobRunner",
     "SubagentJobStatus",

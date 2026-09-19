@@ -70,7 +70,7 @@ def build_mcp_server(
 
     @server.tool(tags={"query"}, annotations=_QUERY_ANNOTATIONS)
     async def get_experiment_activity(experiment_id: ExperimentId) -> str:
-        """Return an experiment with all linked researcher and developer jobs."""
+        """Return an experiment with all linked developer jobs."""
         return await experiment_operations.get_experiment_activity(experiment_id)
 
     @server.tool(tags={"mutation"}, annotations=_MUTATION_ANNOTATIONS)
@@ -127,17 +127,6 @@ def build_mcp_server(
     async def block_experiment(experiment_id: ExperimentId, message: BlockMessage) -> str:
         """Block an experiment's pending judge item with an actionable message."""
         return await experiment_operations.block_experiment(experiment_id, message)
-
-    @server.tool(tags={"mutation"}, annotations=_MUTATION_ANNOTATIONS)
-    async def dispatch_experiment_research(
-        experiment_id: ExperimentId,
-        prompt: Prompt,
-    ) -> str:
-        """Request research or return configured disabled-stage guidance."""
-        return await experiment_operations.dispatch_experiment_research(
-            experiment_id,
-            prompt,
-        )
 
     @server.tool(tags={"mutation"}, annotations=_MUTATION_ANNOTATIONS)
     async def dispatch_experiment_development(

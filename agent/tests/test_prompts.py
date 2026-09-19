@@ -21,7 +21,7 @@ def test_judge_prompt_includes_worker_capabilities_and_paths(tmp_path: Path) -> 
 
     assert prompt.startswith("# Inventory Agent Experiment Judge")
     assert "## Configured Subagents" in prompt
-    assert "Do not dispatch a disabled role" in prompt
+    assert "developer (development assistant" in prompt
     assert str(tmp_path) in prompt
     assert str(requested_cwd) in prompt
     normalized_prompt = " ".join(prompt.split())

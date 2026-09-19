@@ -29,7 +29,6 @@ if TYPE_CHECKING:
 
 EXPERIMENT_ID_METADATA_KEY = "experiment_id"
 JUDGE_ACTION_ID_METADATA_KEY = "judge_action_id"
-_RESEARCHER_ROLE = "researcher"
 _DEVELOPER_ROLE = "developer"
 _DEVELOPER_REPORT_PROMPT = "Write the full Inventory Lab experiment report to {report_path}."
 _CANCELLATION_REPORT = """# Experiment cancelled
@@ -174,12 +173,6 @@ class ExperimentService(ApplicationService):
         self._publish(ExperimentCreated(experiment.to_dict()))
         _LOGGER.info("Created experiment %s with status %s.", experiment.id, experiment.status.value)
         return experiment
-
-    def disabled_subagent_message(self, subagent_name: str) -> str | None:
-        """Return guidance when an experiment subagent role is disabled."""
-        if self._subagents is None:
-            return None
-        return self._subagents.disabled_message(subagent_name)
 
     def get(self, experiment_id: str) -> Experiment:
         """Return an experiment by id."""
@@ -426,28 +419,7 @@ class ExperimentService(ApplicationService):
             status=ExperimentStatus.FAIL,
         )
 
-    async def dispatch_researcher(
-        self,
-        experiment_id: str,
-        prompt: str,
-        *,
-        action_id: str | None = None,
-    ) -> SubagentJob:
-        """Dispatch research and link the new job to its experiment."""
-        lock = self._dispatch_locks.setdefault(experiment_id, asyncio.Lock())
-        async with lock:
-            self.get(experiment_id)
-            self._ensure_no_active_opposite_role(experiment_id, _RESEARCHER_ROLE)
-            job = await self._dispatch(
-                _RESEARCHER_ROLE,
-                experiment_id,
-                prompt,
-                action_id=action_id,
-            )
-            self.set_status(experiment_id, ExperimentStatus.RESEARCH)
-            return job
-
-    async def dispatch_developer(
+    async def dispatch(
         self,
         experiment_id: str,
         prompt: str,
@@ -459,7 +431,6 @@ class ExperimentService(ApplicationService):
         lock = self._dispatch_locks.setdefault(experiment_id, asyncio.Lock())
         async with lock:
             experiment = self.get(experiment_id)
-            self._ensure_no_active_opposite_role(experiment_id, _DEVELOPER_ROLE)
             job = await self._dispatch(
                 _DEVELOPER_ROLE,
                 experiment_id,
@@ -514,24 +485,6 @@ class ExperimentService(ApplicationService):
         if self._subagents is None:
             raise RuntimeError("Experiment subagent integration is not configured.")
         return self._subagents
-
-    def _ensure_no_active_opposite_role(self, experiment_id: str, requested_role: str) -> None:
-        """Reject dispatch while the experiment has active work of the other role."""
-        opposite_role = _DEVELOPER_ROLE if requested_role == _RESEARCHER_ROLE else _RESEARCHER_ROLE
-        active_opposite_jobs = [
-            job.run_id
-            for job in self._require_subagents().list_jobs(
-                alive_only=True,
-                launch_metadata={EXPERIMENT_ID_METADATA_KEY: experiment_id},
-            )
-            if job.launch_metadata.get(EXPERIMENT_JOB_ROLE_METADATA_KEY) == opposite_role
-        ]
-        if active_opposite_jobs:
-            run_ids = ", ".join(active_opposite_jobs)
-            raise ExperimentActionRejectedError(
-                f"Cannot dispatch {requested_role} work while {opposite_role} work is active "
-                f"for experiment {experiment_id}: {run_ids}."
-            )
 
     async def _stop_active_jobs(self, experiment_id: str) -> None:
         """Stop every active subagent thread linked to an experiment."""

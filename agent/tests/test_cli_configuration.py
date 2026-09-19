@@ -23,8 +23,6 @@ api:
 subagents:
   developer:
     type: codex
-  researcher:
-    type: disabled
 """
 
 
@@ -78,11 +76,11 @@ def test_config_command_creates_private_default(
     result = CliRunner().invoke(cli.main, ["edit", "config"])
 
     assert result.exit_code == 0, result.output
-    assert drafts and "type: disabled" in drafts[0]
+    assert drafts and "type: codex" in drafts[0]
     assert "temperature: 0" in drafts[0]
     runtime_config = config.InventoryAgentConfig.from_yaml_file(config_path)
     assert runtime_config.judge.model.url == "https://openrouter.ai/api/v1"
-    assert runtime_config.subagents.disabled_subagents()
+    assert set(runtime_config.subagents.backend_configs()) == {"developer"}
     assert stat.S_IMODE(config_path.stat().st_mode) == 0o600
 
 
@@ -90,7 +88,7 @@ def test_edit_secrets_creates_private_default(
     monkeypatch: pytest.MonkeyPatch,
     tmp_path: Path,
 ) -> None:
-    """Secret editing bootstraps application and AIQ placeholders when missing."""
+    """Secret editing bootstraps the judge API key placeholder when missing."""
     env_path = tmp_path / "assistant" / ".env"
     monkeypatch.setattr(config, "ENV_FILE", env_path)
     drafts: list[str] = []
@@ -100,12 +98,6 @@ def test_edit_secrets_creates_private_default(
 
     assert result.exit_code == 0, result.output
     assert drafts and "OPENROUTER_API_KEY=\n" in drafts[0]
-    assert "# AIQ Config\n" in env_path.read_text(encoding="utf-8")
-    assert "TAVILY_API_KEY=\n" in env_path.read_text(encoding="utf-8")
-    assert "# AIQ_DEEP_LLM_BASE_URL=https://openrouter.ai/api/v1" in drafts[0]
-    assert "# AIQ_DEEP_LLM_API_KEY=" in drafts[0]
-    assert "# AIQ_DEEP_LLM_MODEL=nvidia/nemotron-3-super-120b-a12b:free" in drafts[0]
-    assert "# AIQ_INTENT_LLM_MODEL=nvidia/nemotron-3-nano-30b-a3b:free" in drafts[0]
     assert stat.S_IMODE(env_path.stat().st_mode) == 0o600
 
 
@@ -150,28 +142,3 @@ def test_edit_secrets_reopens_invalid_draft_without_exposing_values(
     assert env_path.read_text(encoding="utf-8") == "OPENROUTER_API_KEY=\nUNKNOWN_OPTIONAL_KEY=\n"
     assert editors._ERROR_HEADER_START not in env_path.read_text(encoding="utf-8")
     assert stat.S_IMODE(env_path.stat().st_mode) == 0o600
-
-
-def test_edit_secrets_adds_aiq_block_without_duplicate_tavily_key(
-    monkeypatch: pytest.MonkeyPatch,
-    tmp_path: Path,
-) -> None:
-    """Existing secret files receive optional AIQ settings in the private draft."""
-    env_path = tmp_path / ".env"
-    env_path.write_text("OPENROUTER_API_KEY=secret\nTAVILY_API_KEY=search-secret\n", encoding="utf-8")
-    env_path.chmod(0o600)
-    monkeypatch.setattr(config, "ENV_FILE", env_path)
-
-    def inspect_draft(draft_path: Path) -> None:
-        content = draft_path.read_text(encoding="utf-8")
-        assert "# AIQ Config" in content
-        assert "# AIQ_INTENT_LLM_BASE_URL=" in content
-        assert "# AIQ_INTENT_LLM_MODEL=" in content
-        assert content.count("TAVILY_API_KEY=") == 1
-
-    monkeypatch.setattr(editors, "_run_editor", inspect_draft)
-
-    result = CliRunner().invoke(cli.main, ["edit", "secrets"])
-
-    assert result.exit_code == 0, result.output
-    assert "# AIQ Config" in env_path.read_text(encoding="utf-8")

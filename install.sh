@@ -30,23 +30,6 @@ require_npx() {
     fi
 }
 
-require_docker() {
-    if ! command -v docker >/dev/null 2>&1; then
-        printf 'inventory-agent: ERROR: Docker is required; install and configure Docker first\n' >&2
-        return 1
-    fi
-    if ! docker compose version >/dev/null 2>&1; then
-        printf 'inventory-agent: ERROR: Docker Compose v2 is required but was not detected\n' >&2
-        return 1
-    fi
-    if ! docker info >/dev/null 2>&1; then
-        printf 'inventory-agent: ERROR: Docker is not configured for the current user; ensure the daemon is running and the user has permission\n' >&2
-        return 1
-    fi
-
-    info "Docker and Compose detected"
-}
-
 find_uv() {
     if command -v uv >/dev/null 2>&1; then
         command -v uv
@@ -69,7 +52,6 @@ main() {
     local uv_bin tool_bin_dir
     require_git
     require_npx
-    require_docker
     uv_bin="$(find_uv)"
 
     info "installing ${PACKAGE_SPEC} with uv"

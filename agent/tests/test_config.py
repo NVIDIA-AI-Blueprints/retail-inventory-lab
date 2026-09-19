@@ -12,11 +12,9 @@ from pydantic import ValidationError
 from inventory_agent import config as inventory_config
 from inventory_agent.config import (
     ACPSubagentConfig,
-    AIQSubagentConfig,
     APIConfig,
     ClaudeCodeSubagentConfig,
     CodexSubagentConfig,
-    DisabledSubagentConfig,
     InventoryAgentConfig,
     InventoryAgentConfigError,
     JudgeConfig,
@@ -122,7 +120,6 @@ def test_model_config_rejects_temperature_outside_supported_range(temperature: f
 def test_subagents_config_defaults_max_concurrent() -> None:
     """SubagentsConfig defaults to four concurrent jobs."""
     config = SubagentsConfig(
-        researcher=AIQSubagentConfig(type="aiq", url="localhost:8000"),
         developer=ACPSubagentConfig(type="acp", command="npx"),
     )
 
@@ -130,40 +127,28 @@ def test_subagents_config_defaults_max_concurrent() -> None:
     assert config.developer_description == (
         "ACP-compatible coding agent for implementation, debugging, tests, and repository changes."
     )
-    assert config.researcher_description == (
-        "AIQ-backed research agent for gathering external context and producing research reports."
-    )
     assert isinstance(config.developer, ACPSubagentConfig)
-    assert config.researcher.response_cache == Path("research")
     assert config.developer.model is None
     assert config.developer.model_config_id == "model"
     assert config.developer.resumable is True
     assert config.backend_configs() == {
         "developer": config.developer,
-        "researcher": config.researcher,
     }
 
 
-def test_subagents_config_defaults_researcher_to_disabled() -> None:
-    """Research is opt-in while the developer backend remains required."""
+def test_subagents_config_exposes_only_developer() -> None:
+    """The developer is the only configured experiment worker."""
     config = SubagentsConfig(developer=ACPSubagentConfig(type="acp", command="npx"))
 
-    assert isinstance(config.researcher, DisabledSubagentConfig)
     assert config.backend_configs() == {"developer": config.developer}
     assert config.backend_descriptions() == {"developer": config.developer_description}
-    assert config.disabled_subagents() == {"researcher": "Research is disabled; continue without this step."}
 
 
-def test_subagents_config_accepts_custom_disabled_research_guidance() -> None:
-    """A disabled researcher can provide workflow continuation guidance."""
-    config = SubagentsConfig.model_validate(
-        {
-            "developer": {"type": "codex"},
-            "researcher": {"type": "disabled", "message": "Skip external research."},
-        }
-    )
-
-    assert config.disabled_subagents() == {"researcher": "Skip external research."}
+@pytest.mark.parametrize("backend", ["aiq", "disabled"])
+def test_subagents_config_rejects_removed_researcher(backend: str) -> None:
+    """Old researcher configuration is rejected instead of silently enabling a stage."""
+    with pytest.raises(ValidationError, match="researcher"):
+        SubagentsConfig.model_validate({"developer": {"type": "codex"}, "researcher": {"type": backend}})
 
 
 def test_subagents_config_rejects_disabled_developer() -> None:
@@ -279,9 +264,6 @@ judge:
     url: http://localhost:11434/v1
     name: test-model
 subagents:
-  researcher:
-    type: aiq
-    url: http://localhost:8000
   developer:
     type: codex
     model: gpt-5.4
@@ -305,9 +287,6 @@ judge:
     url: http://localhost:11434/v1
     name: test-model
 subagents:
-  researcher:
-    type: aiq
-    url: http://localhost:8000
   developer:
     type: claude-code
     model: claude-opus-4-6
@@ -382,7 +361,6 @@ def test_subagents_config_validates_max_concurrent() -> None:
                 "judge": {"model": {"url": "http://localhost:11434/v1", "name": "judge-model"}},
                 "subagents": {
                     "max_concurrent": 0,
-                    "researcher": {"type": "aiq", "url": "localhost:8000"},
                     "developer": {"type": "acp", "command": "npx"},
                 },
             }
@@ -391,23 +369,11 @@ def test_subagents_config_validates_max_concurrent() -> None:
 
 def test_subagent_config_requires_backend_fields() -> None:
     """Subagent specs require the field needed by their backend type."""
-    with pytest.raises(ValidationError, match="url"):
-        InventoryAgentConfig.model_validate(
-            {
-                "judge": {"model": {"url": "http://localhost:11434/v1", "name": "judge-model"}},
-                "subagents": {
-                    "researcher": {"type": "aiq"},
-                    "developer": {"type": "acp", "command": "npx"},
-                },
-            }
-        )
-
     with pytest.raises(ValidationError, match="command"):
         InventoryAgentConfig.model_validate(
             {
                 "judge": {"model": {"url": "http://localhost:11434/v1", "name": "judge-model"}},
                 "subagents": {
-                    "researcher": {"type": "aiq", "url": "localhost:8000"},
                     "developer": {"type": "acp"},
                 },
             }

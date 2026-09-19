@@ -44,11 +44,8 @@ logging:
 subagents:
   max_concurrent: 4
   developer_description: ACP-compatible coding agent for implementation, debugging, tests, and repository changes.
-  researcher_description: Research agent for gathering external context and producing research reports.
   developer:
     type: codex
-  researcher:
-    type: disabled
 ```
 
 ## Field Reference
@@ -77,12 +74,9 @@ subagents:
   mutation tools, so restrict access at the network boundary.
 - `logging` (optional): `max_bytes` defaults to 10 MiB per active file and
   `backup_count` defaults to `5`. Rotation uses a process-safe file lock.
-- `subagents` (required): `developer` is required; `researcher` defaults to
-  `type: disabled`; `max_concurrent` defaults to `4`; both descriptions are
-  optional.
-- A disabled researcher accepts an optional `message`. Research dispatch then
-  returns that guidance without creating a job or changing experiment status.
-- An `aiq` subagent requires `type: aiq` and `url`.
+- `subagents` (required): `developer` is required and supports `codex`,
+  `claude-code`, or custom `acp` backends. `max_concurrent` defaults to `4`;
+  `developer_description` is optional.
 - A custom ACP subagent requires `type: acp` and `command`. Optional fields are
   `args: []`, `env: []`, `model: null`, `model_config_id: model`, `session_mode: null`, and
   `resumable: true`. `permission_policy` defaults to `allow_once`; set it to
@@ -95,14 +89,16 @@ subagents:
   The job reports `WAITING` while that choice is pending, then returns to
   `RUNNING` after the permission is resolved.
 
-To enable [AIQ](https://build.nvidia.com/nvidia/aiq) research, replace the
-disabled researcher with:
+When upgrading from a configuration with research enabled or disabled, remove
+`subagents.researcher` and `subagents.researcher_description`. The research
+stage and AI-Q backend are no longer supported; these obsolete fields fail
+strict configuration validation. Run `inventory-agent project update` in
+existing projects to refresh the bundled workflow guidance.
 
-```yaml
-researcher:
-  type: aiq
-  url: http://localhost:8000
-```
+Persisted research state is not automatically migrated. Projects with saved
+`RESEARCH` experiments, researcher jobs, or pending research judge items need a
+separate state migration before using this version. Existing report files,
+secrets, and external deployments are not deleted by the upgrade.
 
 ## Paths
 

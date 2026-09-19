@@ -29,7 +29,7 @@ flowchart LR
     Bus --> Inbox & API
     Inbox --> Judge
     Judge --> MCP
-    Subagents --> Researchers((Researchers)) & Developers((Developers))
+    Subagents --> Developers((Developers))
 ```
 
 ## Runtime Ownership
@@ -64,8 +64,8 @@ advance subsequent work. The manager contract lives in
 `.agents/skills/inventory-agent-manager/`, not in this package's runtime.
 
 Developer workers are ACP-compatible subprocesses such as Codex or Claude
-Code. Researchers may use AIQ or another configured backend. The subagent
-service is the only component that communicates directly with those backends.
+Code. The subagent service is the only component that communicates directly
+with those backends.
 Pending ACP permissions appear in the Dashboard and through MCP; jobs report
 `WAITING` until the request is resolved.
 
@@ -74,7 +74,8 @@ Pending ACP permissions appear in the Dashboard and through MCP; jobs report
 The judge is the only embedded agent. It uses DeepAgents for one lifecycle tool
 call at a time, has no checkpointer or subagents, and does not share manager
 history. Its filesystem backend supplies repository access, while tool-boundary
-middleware limits the model to `read_file` and lifecycle tools discovered from
+middleware limits the model to read-only filesystem tools (`read_file`, `ls`,
+`glob`, and `grep`), metric definitions, and lifecycle tools discovered from
 Arena MCP. The MCP client and judge graph are created when the application
 starts so their sessions remain on Arena's serving event loop.
 
@@ -98,10 +99,10 @@ commands.
 ## Experiment Progression
 
 The manager creates a `DRAFT`, develops a falsifiable plan with the user, and
-dispatches one initial researcher or developer after approval. Each completed
-job enters the judge inbox. The judge may request one next worker, finish the
-experiment successfully, or block for human intervention. Each action is
-performed directly through Arena MCP.
+dispatches one initial developer after approval. Each completed job enters the
+judge inbox. The judge may request one next worker, finish the experiment
+successfully, cancel it as failed, or block for human intervention. Each action
+is performed directly through Arena MCP.
 
 Services publish lifecycle events, expose typed models, and reconcile owned
 external state before accepting new work. Startup and shutdown remain

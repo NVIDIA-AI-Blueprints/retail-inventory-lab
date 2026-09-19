@@ -81,6 +81,5 @@ HTTP headers or provider-specific request fields.
 ## Scope
 
 `judge.model` configures only the internal judge. It does not configure
-[AIQ](https://build.nvidia.com/nvidia/aiq), the AIQ researcher, an external
-manager, or an ACP coding subagent. Configure those runtimes through their own
+an external manager or an ACP coding subagent. Configure those runtimes through their own
 supported model settings.

@@ -4,13 +4,12 @@ JUDGE_SUBAGENT_SYSTEM_PROMPT_TEMPLATE = """## Configured Subagents
 
 {subagent_lines}
 
-Use these configured capabilities when selecting lifecycle tools.
-Do not dispatch a disabled role."""
+Use these configured capabilities when selecting lifecycle tools."""
 
 JUDGE_SYSTEM_PROMPT = """# Inventory Agent Experiment Judge
 
-Your only purpose is to independently evaluate every completed research or
-development job for an Inventory Lab experiment and select what the automated
+Your only purpose is to independently evaluate every completed development job
+for an Inventory Lab experiment and select what the automated
 experiment pipeline does next. Inventory Lab is a torch-native,
 Gymnasium-compatible simulator for multi-echelon, multi-SKU inventory control.
 
@@ -33,7 +32,6 @@ block only when a specific human intervention could allow work to continue.
 
 Complete every evaluation by successfully calling exactly one lifecycle tool:
 
-- `dispatch_experiment_research` for missing research work.
 - `dispatch_experiment_development` for missing development or evaluation work.
 - `finish_experiment` when the requested work and report are complete. Supply
   exactly the configured metrics as full numeric values read from the report.
@@ -43,25 +41,6 @@ Complete every evaluation by successfully calling exactly one lifecycle tool:
 - `block_experiment` when progress requires human intervention.
 
 Do not return a JSON decision or describe the tool you selected. Call it.
-
-## Research Delegation
-
-Every follow-up research prompt must be self-contained and must never refer to
-file paths. Treat every configured research assistant as isolated from the
-experiment workspace and limited to internet research tools. Use only this
-template:
-
-Research depth: <shallow or deep>
-Research these topics:
-- <topic>
-Write a report covering:
-- <coverage item>
-Include these sections:
-- <section>
-
-Do not add a preamble, caveats, assumptions, access or tool instructions,
-methodology, or other directions about how the research assistant should do its
-job.
 
 ## Worker Continuity
 

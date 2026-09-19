@@ -23,8 +23,11 @@
 Only `config.yaml` is required before startup. `.env` supplies secrets named by
 configuration. Logs and project-state directories are created as needed.
 
-The developer subagent is required. The researcher defaults to
-`type: disabled`; enabling research requires an active backend such as AIQ.
+The developer subagent is required and supports `codex`, `claude-code`, or
+custom `acp` backends. Remove obsolete `subagents.researcher` and
+`subagents.researcher_description` entries when upgrading an older config;
+strict validation rejects them. Refresh installed guidance with
+`inventory-agent project update`.
 
 ## Project Scope
 

@@ -2,7 +2,7 @@
 
 Inventory Agent runs policy discovery experiments as stateful records.
 Each experiment has a lightweight workflow status. The manager works with the
-user during drafting and dispatches one initial researcher or developer job.
+user during drafting and dispatches one initial developer job.
 After that, the judge evaluates completed work and the experiment pipeline
 applies the next action.
 
@@ -12,15 +12,11 @@ column separately shows whether an experiment is idle, running, or being judged.
 
 ```mermaid
 flowchart LR
-    manager --> gate{Research needed?}
-    gate -- Yes --> researcher
-    gate -- No --> developer
+    manager --> developer
 
     subgraph automation[Experiment pipeline]
-        researcher --> judge
         developer --> judge
         judge -- Select next action --> pipeline
-        pipeline -- More research --> researcher
         pipeline -- More development --> developer
     end
 
@@ -64,11 +60,6 @@ report_md_path  = src_dir_path / "README.md"
 The slug must be unique. Creation fails before writing anything if any of these
 standard paths already exists.
 
-The project also uses `research/` for shared researcher reports. Before drafting
-a new experiment, the manager reviews relevant reports there and accounts for
-their evidence in the plan. Experiment-specific implementation and evaluation
-artifacts remain under the paths stored on the experiment record.
-
 ## Manager Tool Contract
 
 The manager uses experiment tools rather than registries or direct state edits:
@@ -77,8 +68,7 @@ The manager uses experiment tools rather than registries or direct state edits:
 - `list_experiment_metrics`: list configured metric definitions and ranking
   metadata.
 - `get_experiment`: inspect one experiment record.
-- `get_experiment_activity`: inspect an experiment and its research and
-  development jobs.
+- `get_experiment_activity`: inspect an experiment and its development jobs.
 - `create_experiment`: create a `DRAFT` and its standard artifact paths.
 - `update_experiment`: update an experiment's name or parent. Parent changes
   must reference an existing experiment and cannot create a lineage cycle.
@@ -89,16 +79,15 @@ The manager uses experiment tools rather than registries or direct state edits:
 - `finish_experiment`: validate the persisted report, promote the configured
   metrics, and mark the experiment `SUCCESS`.
 - `block_experiment`: block the pending judge item with an actionable reason.
-- `dispatch_experiment_research`: delegate `RESEARCH` to a researcher subagent,
-  or return continuation guidance when research is disabled.
 - `dispatch_experiment_development`: delegate `DEVELOP` to a developer subagent.
 - `continue_experiment_job`: continue an `INTERRUPTED` experiment job only.
 
 The manager normally creates and updates the plan, dispatches exactly one
 initial job, and returns control to the user. It uses pause or cancellation only
 at the user's request and continuation only during explicit recovery.
-The judge calls the same dispatch, finish, and block operations directly. The
-judge inbox queues evaluations and preserves retry or intervention boundaries.
+The judge calls the same dispatch, finish, cancel, and block operations
+directly. The judge inbox queues evaluations and preserves retry or
+intervention boundaries.
 
 Leave `PENDING` or `RUNNING` jobs alone and do not poll after dispatch. Inspect
 persisted activity when the user asks. A failed job does not by itself make the
@@ -111,36 +100,17 @@ the experiment.
 service creates its standard artifacts, then the user and manager agent work
 together to build the plan file. The plan records the goal, constraints,
 proposed approach, evaluation criteria, expected artifacts, and any open
-questions. The manager first inspects existing experiments and relevant reports
-in `research/`. It keeps the experiment in `DRAFT` until the user explicitly or
-implicitly approves proceeding, then dispatches one researcher job or one
+questions. The manager first inspects existing experiments and their reports.
+It keeps the experiment in `DRAFT` until the user explicitly or implicitly
+approves proceeding, then calls `dispatch_experiment_development` for one
 developer job. A draft should not claim implementation or evaluation progress.
-
-The researcher defaults to `type: disabled`. In that mode, research dispatch
-returns a structured disabled result, creates no job, and leaves the experiment
-in its current lifecycle state. The manager follows the returned guidance and
-continues without research. Configure an active researcher backend to enable
-the `RESEARCH` stage.
-
-`RESEARCH` gathers information needed to make the next plan credible. The
-manager may select this as the initial stage with
-`dispatch_experiment_research`. Later research stages are selected by the judge
-and applied by the pipeline.
-
-Researchers complete their assigned topics and return reports. The judge reviews
-the result with the current plan and selects the next pipeline action.
-
-When no research is needed, the manager starts with
-`dispatch_experiment_development`. When research finishes first, the judge
-decides whether development, more research, replanning, or intervention comes
-next.
 
 `DEVELOP` performs the planned implementation work. The developer loops over the
 plan until it reaches a useful stopping point. The judge may request more
-development, research, replanning, or finalization from the resulting evidence.
+development, replanning, cancellation, or finalization from the resulting evidence.
 
 `get_experiment_activity` joins the experiment record with every linked
-researcher and developer job, including status, thread, response, and response
+developer job, including status, thread, response, and response
 path. Jobs record UTC creation, update, execution-start, and completion times.
 `continue_experiment_job` continues interrupted experiment work.
 
@@ -161,15 +131,13 @@ confirmation.
 
 The judge evaluates every completed experiment-linked subagent job. Judging is
 runtime activity, not a persisted experiment status. The judge reviews the
-plan, research reports, implementation results, and evaluation evidence with
+plan, experiment report, implementation results, and evaluation evidence with
 fresh eyes. Evaluation should use the simulator and repository workflows as the
 source of truth for behavior, metrics, and artifacts.
 
 Each judge evaluation must successfully call exactly one lifecycle tool. It may
-dispatch research, dispatch development, finish the experiment successfully, or
-block for intervention. Experiment dispatch uses a per-experiment guard so even
-concurrent requests cannot start research while development is active or
-development while research is active.
+dispatch development, finish the experiment successfully, cancel it as failed,
+or block for intervention.
 
 All workflow status changes remain available to internal pipeline services.
 `ALLOWED_TRANSITIONS` is an explicit service contract so restrictions can be
@@ -194,9 +162,8 @@ implied.
 Experiment work must use the experiment tools so workflow rules and history
 remain consistent.
 
-Research assistants write shared findings under `research/`; experiment plans
-belong under `plans/`, implementation under `src/`, and generated evaluation
-artifacts under `runs/`.
+Experiment plans belong under `plans/`, implementation and lab reports under
+`src/`, and generated evaluation artifacts under `runs/`.
 
 Reports are written for both success and failure, and finalization preserves the
 plan file. A failed experiment is still complete when it records what was

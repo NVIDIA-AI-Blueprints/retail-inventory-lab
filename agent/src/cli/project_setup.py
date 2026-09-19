@@ -61,7 +61,6 @@ _MUTATING_ARENA_TOOLS = (
     "cancel_experiment",
     "finish_experiment",
     "block_experiment",
-    "dispatch_experiment_research",
     "dispatch_experiment_development",
     "continue_experiment_job",
     "resolve_subagent_permission",

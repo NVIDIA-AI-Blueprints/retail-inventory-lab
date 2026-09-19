@@ -971,7 +971,6 @@ async function showExperimentDetail(experimentId, { preserveScroll = false } = {
           <div class="sm:col-span-2"><dt class="text-xs text-slate-400">Parent experiment</dt><dd class="mt-1 font-mono text-xs">${escapeHtml(experiment.parent_id ?? "None")}</dd></div>
         </dl>
         ${renderArtifactActions(activity)}
-        ${renderJobs("Research jobs", activity.researcher_jobs)}
         ${renderJobs("Development jobs", activity.developer_jobs)}
       </article>`;
     if (scrollContainer) scrollContainer.scrollTop = scrollTop;

@@ -25,7 +25,6 @@ from .prompts import build_judge_system_prompt
 JudgeGraph: TypeAlias = CompiledStateGraph[AgentState[None], None, InputAgentState, OutputAgentState[None]]
 JUDGE_LIFECYCLE_TOOL_NAMES = frozenset(
     {
-        "dispatch_experiment_research",
         "dispatch_experiment_development",
         "finish_experiment",
         "cancel_experiment",

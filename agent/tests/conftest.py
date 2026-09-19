@@ -16,9 +16,6 @@ judge:
     url: http://localhost:11434/v1
     name: test-model
 subagents:
-  researcher:
-    type: aiq
-    url: http://localhost:8000
   developer:
     type: acp
     command: npx

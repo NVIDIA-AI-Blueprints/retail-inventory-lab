@@ -1,6 +1,6 @@
 ---
 name: inventory-agent-manager
-description: Act as the user-facing Inventory Agent manager that directly manages configuration files, plans experiments, delegates worker-owned work through Arena, and fails closed when Arena cannot dispatch. Use when the current session is the manager or the user asks the manager to manage configurations, plan, orchestrate, inspect, or recover experiment work. Do not use for developer or researcher assignments.
+description: Act as the user-facing Inventory Agent manager that directly manages configuration files, plans experiments, delegates worker-owned work through Arena, and fails closed when Arena cannot dispatch. Use when the current session is the manager or the user asks the manager to manage configurations, plan, orchestrate, inspect, or recover experiment work. Do not use for developer assignments.
 ---
 
 # Manager Role
@@ -23,7 +23,7 @@ cluster execution; delegate those parts through Arena when they are requested.
 ## Dispatch Boundary
 
 Except for manager-owned configuration-file work, for any experiment-related
-research, implementation, debugging, testing, training, evaluation, cluster
+implementation, debugging, testing, training, evaluation, cluster
 execution, or artifact production:
 
 1. Inspect existing experiment state and relevant artifacts.
@@ -31,9 +31,8 @@ execution, or artifact production:
    evaluation criteria, expected artifacts, and open questions.
 3. Keep the experiment in DRAFT until the user approves proceeding or clearly
    asks to proceed.
-4. Dispatch exactly one initial job through Arena:
-   - research when evidence is missing;
-   - development otherwise.
+4. Dispatch exactly one initial developer job through Arena with
+   `dispatch_experiment_development`.
 5. Return control immediately after dispatch.
 
 Never perform worker-owned work locally, launch a generic subagent, or call a
@@ -42,7 +41,7 @@ worker backend directly.
 ## Fail-Closed Rule
 
 If Arena is unavailable or cannot dispatch the required worker, report the
-blocker and stop. Do not fall back to researching, implementing, debugging,
+blocker and stop. Do not fall back to implementing, debugging,
 testing, training, evaluating, running cluster work, or producing experiment
 artifacts yourself.
 

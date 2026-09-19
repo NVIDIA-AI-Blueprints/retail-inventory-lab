@@ -6,7 +6,7 @@
 
 | Inventory Lab | Inventory Agent |
 | --- | --- |
-| `inventory-lab` is a Python package that gives AI agents a sandbox for discovering inventory-control algorithms. Agents bring or generate a supply-chain network, interact with a Gymnasium-style environment, train through TorchRL, and compare the policies they discover before anyone tries them in the real world. Inventory Lab provides the GPU-native simulator for multi-echelon, multi-SKU inventory control, plus the network-graph modeling and Monte Carlo evaluation utilities around it. | `inventory-agent` provides Arena: experiment services, managed research and development workers, judge automation, a Dashboard, and MCP tools for an external manager. |
+| `inventory-lab` is a Python package that gives AI agents a sandbox for discovering inventory-control algorithms. Agents bring or generate a supply-chain network, interact with a Gymnasium-style environment, train through TorchRL, and compare the policies they discover before anyone tries them in the real world. Inventory Lab provides the GPU-native simulator for multi-echelon, multi-SKU inventory control, plus the network-graph modeling and Monte Carlo evaluation utilities around it. | `inventory-agent` provides Arena: experiment services, managed development workers, judge automation, a Dashboard, and MCP tools for an external manager. |
 | Learn more: [📓 Inventory Lab documentation](docs/lab/README.md) | Learn more: [📓 Inventory Agent documentation](docs/agent/README.md) |
 
 ## Quick Start
@@ -59,18 +59,11 @@ inventory-agent arena start
 codex
 ```
 
-Continue setting up your laboratory with the optional
-[AIQ](https://build.nvidia.com/nvidia/aiq) research backend:
-
-```bash
-docker login nvcr.io
-inventory-agent aiq install
-```
 Check out [Getting Started](./docs/agent/getting-started.md) for more information.
 
 ## Agent-Driven Policy Discovery
 
-**Inventory Agent** coordinates specialist research and development agents
+**Inventory Agent** coordinates development agents
 that design and train inventory policies.
 
 **Inventory Lab** is the Python package that supplies the Network Graph,
@@ -229,7 +222,6 @@ flowchart LR
     end
 
     subgraph ExternalSubAgents["External Subagents"]
-        Researchers(("Research<br>Agents"))
         Developers(("Developer<br>Agents"))
     end
 
@@ -242,11 +234,11 @@ flowchart LR
     ExperimentService & SubAgentService -.- EventBus -.- JudgeAgent & APIService
     JudgeAgent --> ExperimentService & SubAgentService
 
-    SubAgentService --> Researchers & Developers
+    SubAgentService --> Developers
 ```
 
 The external manager agent is the conversational control point between you and
-the automated research-and-development pipeline. Work with it from its CLI or
+the automated development pipeline. Work with it from its CLI or
 editor integration to explore ideas, inspect existing work,
 define experiment plans, start a pipeline, review evidence, and recover blocked
 work. The Dashboard provides the project board, results leaderboard, current
@@ -256,13 +248,10 @@ waiting for that user decision.
 
 Arena runs separately from the manager and owns experiment state, subagent
 lifecycle, judge automation, the API, Dashboard, and MCP tools. The manager
-collaborates with the user on a plan and dispatches the first researcher or
-developer job. After that, the judge evaluates every completed job and advances
-the experiment through Arena services until it succeeds, fails, or requires
-human intervention.
+collaborates with the user on a plan and dispatches the first developer job.
+After that, the judge evaluates every completed job and advances the experiment
+through Arena services until it succeeds, fails, or requires human intervention.
 
-Research can be delegated to a configured research assistant, including the
-optional [NVIDIA AIQ](https://build.nvidia.com/nvidia/aiq) backend.
 Implementation, evaluation, and technical execution go to a developer agent
 such as Codex, Claude, or OpenCode.
 
@@ -278,14 +267,13 @@ Scenario.
 Every completed experiment leaves durable results: policy code, a pass/fail
 outcome, a detailed experiment report, and trained model weights when
 applicable. The project workspace contains experiment plans in `plans/`, source
-and experiment reports in `src/`, shared research reports in `research/`,
-results in `runs/`, and the scripts needed to reproduce training and simulator
-evaluation.
+and experiment reports in `src/`, results in `runs/`, and the scripts needed to
+reproduce training and simulator evaluation.
 
 *These scripts can be run locally, remotely, or in a Slurm environment. Just ask your agent!*
 
 Using the same simulator, scenario, and KPI definitions keeps policy comparisons
-reproducible across researchers, developers, machines, and experiment attempts.
+reproducible across developers, machines, and experiment attempts.
 
 Continue with the [Inventory Agent documentation](docs/agent/README.md), read
 the [technical architecture](docs/agent/architecture.md) for implementation
