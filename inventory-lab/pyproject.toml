@@ -1,5 +1,5 @@
 [build-system]
-requires = ["setuptools>=68,<70"]
+requires = ["setuptools"]
 build-backend = "setuptools.build_meta"
 
 [project]
@@ -11,39 +11,41 @@ requires-python = ">=3.11,<3.14"
 license = { text = "Proprietary" }
 authors = [{ name = "Jeremy Coupe" }, { name = "Ryan Kraus" }]
 dependencies = [
-    "torch>=2.7,<3",
-    "numpy>=1.26",
-    "pydantic>=2",
-    "pyyaml>=6",
-    "gymnasium>=0.29",
-    "rich>=13",
-    "tensorboard==2.20.0",
-    "protobuf>=6.32,<7",
-    "pandas>=2",
-    "pyarrow>=14",
+    "torch",
+    # NumPy 2.5 requires Python >=3.12. uv.lock selects 2.4.x for Python 3.11
+    # and 2.5.x for Python 3.12/3.13 without a project-level version bound.
+    "numpy",
+    "pydantic",
+    "pyyaml",
+    "gymnasium",
+    "rich",
+    "tensorboard",
+    "protobuf",
+    "pandas",
+    "pyarrow",
 ]
 
 [project.optional-dependencies]
 mlflow = [
-    "mlflow>=2.21",
+    "mlflow",
 ]
 dev = [
-    "pytest>=8",
-    "pytest-cov>=5",
-    "pytest-xdist>=3",
-    "hypothesis>=6",
-    "ruff>=0.4",
-    "mypy>=1.10",
-    "types-PyYAML>=6",
+    "pytest",
+    "pytest-cov",
+    "pytest-xdist",
+    "hypothesis",
+    "ruff",
+    "mypy",
+    "types-PyYAML",
 ]
 analysis = [
-    "matplotlib>=3.8",
+    "matplotlib",
 ]
 jupyter = [
-    "ipykernel>=6.29",
+    "ipykernel",
 ]
 torchrl = [
-    "torchrl>=0.8,<0.13",
+    "torchrl",
 ]
 
 [tool.uv.sources]
