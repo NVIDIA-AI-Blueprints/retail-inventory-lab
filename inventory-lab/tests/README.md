@@ -66,6 +66,10 @@ both development and TorchRL dependencies for release validation:
 uv sync --directory inventory-lab --extra dev --extra torchrl
 ```
 
+Add `--extra mlflow` to both sync and run commands to exercise MLflow tracking
+and model-schema tests. CI installs this extra; those tests skip when it is
+absent. Tracking calls are mocked and do not require an MLflow server.
+
 For an isolated plan run, set `UV_PROJECT_ENVIRONMENT` to its private environment
 before every `uv` command. The shared `device` fixture always collects CPU and
 explicitly `gpu`-marked CUDA parameters. CPU selection never silently switches to

@@ -5,7 +5,7 @@ Covers:
 - Tracker protocol: structural subtyping check
 - CompositeTracker: fan-out, error isolation
 - TensorBoardTracker: scalars, hparams, summary logging
-- MLflowTracker: mock-based (mlflow may not be installed)
+- MLflowTracker: mocked calls with real MLflow schemas (requires the mlflow extra)
 - Factory: create_tracker produces correct backends
 - Tracking configuration and scenario-native reporting integration
 """
@@ -14,7 +14,7 @@ from __future__ import annotations
 
 import json
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
 from unittest.mock import MagicMock
 
 import pytest
@@ -29,6 +29,9 @@ from inventory_lab.tracking.tracker import (
     Tracker,
     create_tracker,
 )
+
+if TYPE_CHECKING:
+    from types import ModuleType
 
 pytestmark = pytest.mark.filterwarnings(
     "ignore:The filesystem tracking backend.*:FutureWarning:mlflow.tracking._tracking_service.utils"
@@ -294,45 +297,17 @@ class TestTensorBoardTracker:
 # ---------------------------------------------------------------------------
 
 
-def _get_mlflow_tracker_module():
-    """Import mlflow_tracker with a mock mlflow if needed, cached after first call.
+def _get_mlflow_tracker_module() -> ModuleType:
+    """Load the optional tracker only when its MLflow dependency is installed."""
+    # Model logging uses real MLflow schema classes even when API calls are mocked.
+    pytest.importorskip("mlflow")
+    from inventory_lab.tracking import mlflow_tracker
 
-    If mlflow is not installed, injects a MagicMock to allow import.
-    If mlflow IS installed, imports normally. Either way, restores
-    sys.modules["mlflow"] to its original state so real mlflow tests work.
-    """
-    import sys
-
-    mod_name = "inventory_lab.tracking.mlflow_tracker"
-    if mod_name in sys.modules:
-        return sys.modules[mod_name]
-
-    # Try normal import first (works when mlflow is installed)
-    saved_mlflow = sys.modules.get("mlflow")
-    try:
-        from inventory_lab.tracking import mlflow_tracker as mod
-
-        return mod
-    except ImportError:
-        pass
-
-    # mlflow not installed — inject a mock for the initial import only
-    mock_mlflow = MagicMock()
-    sys.modules["mlflow"] = mock_mlflow
-    try:
-        from inventory_lab.tracking import mlflow_tracker as mod  # type: ignore[no-redef]
-
-        return mod
-    finally:
-        # Restore so real mlflow (if any) isn't poisoned
-        if saved_mlflow is not None:
-            sys.modules["mlflow"] = saved_mlflow
-        else:
-            sys.modules.pop("mlflow", None)
+    return mlflow_tracker
 
 
 class TestMLflowTracker:
-    """MLflow tracker tests using mocks (mlflow may not be installed)."""
+    """MLflow tracker tests with mocked API calls and the optional dependency installed."""
 
     @pytest.fixture(autouse=True)
     def _fresh_mock(self):

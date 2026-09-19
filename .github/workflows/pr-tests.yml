@@ -52,7 +52,7 @@ jobs:
         if: ${{ matrix.package == 'inventory-lab' }}
         run: |
           uv venv --python "${{ matrix.python-version }}"
-          uv pip install -e "inventory-lab[dev,torchrl]"
+          uv pip install -e "inventory-lab[dev,torchrl,mlflow]"
 
       - name: Install inventory-agent dependencies
         if: ${{ matrix.package == 'inventory-agent' }}
