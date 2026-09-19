@@ -27,7 +27,7 @@ The developer subagent is required and supports `codex`, `claude-code`, or
 custom `acp` backends. Remove obsolete `subagents.researcher` and
 `subagents.researcher_description` entries when upgrading an older config;
 strict validation rejects them. Refresh installed guidance with
-`inventory-agent project update`.
+`inventory-arena project update`.
 
 ## Project Scope
 

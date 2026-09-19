@@ -6,6 +6,15 @@ import tomllib
 from pathlib import Path
 
 
+def test_console_script_is_inventory_arena() -> None:
+    """Publish the renamed executable while keeping the Python distribution stable."""
+    package_root = Path(__file__).parents[1]
+    project_data = tomllib.loads((package_root / "pyproject.toml").read_text(encoding="utf-8"))
+
+    assert project_data["project"]["name"] == "inventory-agent"
+    assert project_data["project"]["scripts"] == {"inventory-arena": "inventory_agent.cli:main"}
+
+
 def test_setuptools_package_list_includes_every_source_package() -> None:
     """Every source package must be included in the explicitly configured wheel."""
     package_root = Path(__file__).parents[1]

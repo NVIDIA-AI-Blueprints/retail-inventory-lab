@@ -5,13 +5,16 @@
 Use the installed executable:
 
 ```bash
-inventory-agent [COMMAND]
+inventory-arena [COMMAND]
 ```
+
+The executable replaces `inventory-agent`; service commands are at the root,
+without an `arena` subgroup. The Python package and state paths are unchanged.
 
 In a source checkout, preserve the target repository as the working directory:
 
 ```bash
-uv run --project /absolute/path/to/retail-inventory-lab/agent inventory-agent [COMMAND]
+uv run --project /absolute/path/to/retail-inventory-lab/agent inventory-arena [COMMAND]
 ```
 
 Avoid `uv run --directory agent` when project scoping matters because it changes
@@ -21,20 +24,18 @@ the working directory.
 
 | Command | Behavior |
 | --- | --- |
-| `inventory-agent arena run` | Run Arena in the foreground. |
-| `inventory-agent arena start` | Start project Arena in the background. |
-| `inventory-agent arena restart` | Restart or start project Arena. |
-| `inventory-agent arena stop` | Stop project Arena. |
-| `inventory-agent arena status` | Show project Arena process status. |
-| `inventory-agent arena logs` | Show or follow Arena logs. |
-| `inventory-agent edit config` | Create, privately edit, and validate configuration. |
-| `inventory-agent edit secrets` | Create, privately edit, and validate dotenv secrets. |
-| `inventory-agent project init AGENT_TYPE... [PATH]` | Idempotently initialize a project and selected Arena MCP clients. |
-| `inventory-agent project update` | Reinstall bundled skills and `AGENTS.md`, then verify detected harness MCP clients. |
-| `inventory-agent project status [--json]` | Print an experiment board or JSON. |
-| `inventory-agent project clear [--yes]` | Delete current project Arena state after confirmation. |
-| `inventory-agent doctor [--json]` | Check configuration and runtime prerequisites. |
-| `inventory-agent status [--json]` | Query a running API for health and readiness. |
+| `inventory-arena run` | Run Arena in the foreground. |
+| `inventory-arena start` | Start project Arena in the background. |
+| `inventory-arena restart` | Restart or start project Arena. |
+| `inventory-arena stop` | Stop project Arena. |
+| `inventory-arena logs [--tail N] [-f]` | Show or follow Arena logs. |
+| `inventory-arena edit config` | Create, privately edit, and validate configuration. |
+| `inventory-arena edit secrets` | Create, privately edit, and validate dotenv secrets. |
+| `inventory-arena project init AGENT_TYPE... [PATH]` | Idempotently initialize a project and selected Arena MCP clients. |
+| `inventory-arena project update` | Reinstall bundled skills and `AGENTS.md`, then verify detected harness MCP clients. |
+| `inventory-arena project status [--json]` | Print an experiment board or JSON. |
+| `inventory-arena project clear [-y]` | Delete current project Arena state after confirmation. |
+| `inventory-arena status [--json]` | Query a running API for health and readiness. |
 
 The edit commands honor `$EDITOR`, default to `vim`, validate private drafts,
 and atomically replace active files only after validation. Never inspect or
@@ -47,7 +48,7 @@ shared configuration, secrets, and logs. Stop Arena before clearing.
 ## Project Initialization
 
 ```bash
-inventory-agent project init codex claude-code /path/to/project
+inventory-arena project init codex claude-code /path/to/project
 ```
 
 Supported agent types are `codex`, `claude-code`, `dcode`, `opencode`, `zed`,

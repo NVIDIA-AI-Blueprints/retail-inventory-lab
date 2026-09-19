@@ -1,4 +1,4 @@
-"""Public command-line entry point for Inventory Agent."""
+"""Public command-line entry point for Inventory Arena."""
 
 from __future__ import annotations
 

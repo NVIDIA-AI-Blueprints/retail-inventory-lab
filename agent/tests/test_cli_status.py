@@ -1,4 +1,4 @@
-"""Verify CLI doctor and status diagnostics."""
+"""Verify CLI API health and readiness diagnostics."""
 
 from __future__ import annotations
 
@@ -9,7 +9,7 @@ from urllib.error import URLError
 import pytest
 
 from inventory_agent import config
-from inventory_agent.cli import doctor, status
+from inventory_agent.cli import status
 
 
 class _FakeResponse:
@@ -51,53 +51,6 @@ def _configure_paths(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
     monkeypatch.setattr(config, "PROJECT_STATE_ROOT", project_root)
     monkeypatch.setattr(config, "EXPERIMENT_STORE", project_root / "experiments")
     monkeypatch.setattr(config, "SUBAGENT_STORE", project_root / "subagents")
-
-
-def test_doctor_reports_secret_state_without_disclosing_value(
-    monkeypatch: pytest.MonkeyPatch,
-    tmp_path: Path,
-) -> None:
-    """Doctor reports only whether required secrets are set."""
-    _configure_paths(monkeypatch, tmp_path)
-    config.CONFIG_FILE.write_text(
-        """
-judge:
-  model:
-    url: https://example.test/v1
-    name: model
-    api_key_var: TEST_OPERATOR_SECRET
-subagents:
-  developer:
-    type: acp
-    command: fake-developer
-""".lstrip(),
-        encoding="utf-8",
-    )
-    config.ENV_FILE.write_text("TEST_OPERATOR_SECRET=very-secret-value\n", encoding="utf-8")
-    config.ENV_FILE.chmod(0o600)
-    monkeypatch.delenv("TEST_OPERATOR_SECRET", raising=False)
-    monkeypatch.setattr(doctor.shutil, "which", lambda command: f"/bin/{command}")
-
-    report = doctor._build_doctor_report()
-    serialized = json.dumps(report.to_dict())
-
-    assert not report.has_errors
-    assert "secret.TEST_OPERATOR_SECRET" in serialized
-    assert "very-secret-value" not in serialized
-    assert report.backends == {
-        "developer": "acp: fake-developer",
-    }
-
-
-def test_doctor_reports_invalid_configuration(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
-    """Invalid YAML is an actionable doctor error."""
-    _configure_paths(monkeypatch, tmp_path)
-    config.CONFIG_FILE.write_text("model: [\n", encoding="utf-8")
-
-    report = doctor._build_doctor_report()
-
-    assert report.has_errors
-    assert any(check.name == "configuration.valid" for check in report.checks)
 
 
 def test_status_uses_localhost_for_wildcard_bind(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
