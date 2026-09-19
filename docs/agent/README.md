@@ -1,8 +1,7 @@
 # Inventory Agent Documentation
 
 - [Install and use Inventory Agent](getting-started.md) - installation,
-  first-run configuration, CLI commands, VS Code, the Dashboard, and
-  [AIQ](https://build.nvidia.com/nvidia/aiq).
+  first-run configuration, CLI commands, VS Code, the Dashboard.
 - [Configuration](configuration.md) - schema, paths, environment variables,
   logging, and repository scope.
 - [Custom model endpoints](custom-model-endpoints.md) - OpenAI-compatible

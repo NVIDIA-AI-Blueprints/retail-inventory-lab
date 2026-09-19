@@ -36,18 +36,9 @@ def build_judge_system_prompt(
 
 
 def _subagent_lines(subagents: SubagentsConfig) -> str:
-    """Render configured and disabled worker roles without starting services."""
+    """Render configured worker capabilities without starting services."""
     lines = [
-        (f"- {name} ({_role_label(name)}, resumable={str(bool(getattr(backend, 'resumable', False))).lower()})")
+        (f"- {name} (development assistant, resumable={str(bool(getattr(backend, 'resumable', False))).lower()})")
         for name, backend in sorted(subagents.backend_configs().items())
     ]
-    lines.extend(
-        f"- {name} (disabled, resumable=false): {message}"
-        for name, message in sorted(subagents.disabled_subagents().items())
-    )
     return "\n".join(lines)
-
-
-def _role_label(name: str) -> str:
-    """Describe stable worker roles without coupling prompts to a provider."""
-    return "research assistant" if name == "researcher" else "development assistant"

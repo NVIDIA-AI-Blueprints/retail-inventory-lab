@@ -23,10 +23,9 @@ class ExperimentSummary(Experiment):
 
 
 class ExperimentActivity(BaseModel):
-    """Experiment state with its resolved researcher and developer jobs."""
+    """Experiment state with its resolved developer jobs."""
 
     experiment: ExperimentSummary
-    researcher_jobs: list[SubagentJob]
     developer_jobs: list[SubagentJob]
     blocked_judge_items: list[JudgeInboxItem]
     plan_markdown: str | None = None

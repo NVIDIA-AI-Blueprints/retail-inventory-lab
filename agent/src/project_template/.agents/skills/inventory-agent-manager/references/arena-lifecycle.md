@@ -1,7 +1,7 @@
 # Arena Experiment Lifecycle
 
 Use Arena tool schemas and responses as the source of truth for identifiers,
-configured workers, disabled capabilities, status, resumability, and errors.
+configured workers, capabilities, status, resumability, and errors.
 Use `list_subagents` when worker availability matters. Never infer runtime state
 from this reference or edit persisted state directly.
 
@@ -10,12 +10,11 @@ from this reference or edit persisted state directly.
 Experiment statuses are:
 
 - `DRAFT`: planning and approval;
-- `RESEARCH`: evidence gathering;
 - `DEVELOP`: implementation or training;
 - `SUCCESS`: terminal success with a final report;
 - `FAIL`: terminal failure with a final report.
 
-Subagent job statuses are `PENDING`, `RUNNING`, `INTERRUPTED`, `CANCELLED`,
+Subagent job statuses are `PENDING`, `RUNNING`, `WAITING`, `INTERRUPTED`, `CANCELLED`,
 `DONE`, and `FAIL`.
 
 - Use `list_experiments` to establish existing work and lineage.
@@ -31,32 +30,16 @@ Use `update_experiment` only for editable metadata such as name or parent.
 
 ## Delegation
 
-After the plan is approved, dispatch the one initial job required by the
-manager contract:
+After the plan is approved, use `dispatch_experiment_development` for exactly
+one initial developer job, then return control to the user. Include the
+approved plan path, experiment source directory, and report path from the
+experiment record. Request the full lab report at `report_md_path`, normally
+`src/<slug>/README.md`.
 
-- Use `dispatch_experiment_research` when evidence gaps remain.
-- Use `dispatch_experiment_development` when evidence is sufficient.
-
-Never dispatch research while development is active or development while
-research is active. Use Arena's experiment tools so every worker job remains
-linked to its experiment. Never call a worker backend directly.
-
-Researchers are isolated from project files and use internet tools. Every
-research prompt must be self-contained, contain no project paths, and use only
-this shape:
-
-```text
-Research depth: <shallow or deep>
-Research these topics:
-- <topic>
-Write a report covering:
-- <coverage item>
-Include these sections:
-- <section>
-```
-
-Do not add a preamble, methodology, caveats, assumptions, access instructions,
-or tool instructions.
+Use Arena's experiment tools so every worker job remains linked to its
+experiment. Never call a worker backend directly. For requested follow-up work,
+reuse the developer's `thread_id` when continuing the same context is
+appropriate; otherwise start a new thread.
 
 ## Status and Recovery
 
@@ -96,5 +79,5 @@ Do not repeatedly query a running job.
   blocks retry the interrupted boundary; judge-requested blocks return to the
   judge for a fresh decision.
 
-The Dashboard is read-only. Suggest it for a useful visual overview, comparison,
-or activity view, but use Arena tools for mutations.
+The Dashboard provides a visual overview, comparisons, activity, and explicit
+recovery controls. Manager agents use Arena tools for mutations.

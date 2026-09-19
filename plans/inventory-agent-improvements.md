@@ -4,7 +4,7 @@ This is a lightweight backlog of improvements, not a full implementation plan.
 
 ## Todo
 
-- [ ] Completely remove AI-Q and its supporting configuration, services, commands, documentation, and tests.
+- [x] Completely remove AI-Q and its supporting configuration, services, commands, documentation, and tests.
 - [ ] arena cli cleanup
 - [ ] Add a skill for writing experiment plans and reports.
 - [ ] Skill for converting academic papers to a plan.

@@ -15,7 +15,6 @@ class _LazyCommandGroup(click.Group):
     """Load command modules only when Click resolves their command names."""
 
     _COMMANDS: ClassVar[dict[str, tuple[str, str]]] = {
-        "aiq": (".aiq", "aiq_group"),
         "arena": (".arena", "arena_group"),
         "doctor": (".doctor", "doctor_command"),
         "edit": (".editors", "edit_group"),

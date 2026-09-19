@@ -26,7 +26,6 @@ _EXPECTED_TOOLS = {
     "cancel_experiment",
     "finish_experiment",
     "block_experiment",
-    "dispatch_experiment_research",
     "dispatch_experiment_development",
     "continue_experiment_job",
     "list_subagents",
@@ -156,7 +155,7 @@ def test_mcp_preserves_corrective_domain_results() -> None:
 def test_mcp_returns_actionable_subagent_startup_errors() -> None:
     """ACP startup failures remain successful structured tool results."""
     experiments, subagents, judge_inbox = _services()
-    experiments.dispatch_developer = AsyncMock(
+    experiments.dispatch = AsyncMock(
         side_effect=SubagentNotConnectedError(
             "ACP initialization failed for subagent developer: Connection closed\n"
             "ACP subprocess stderr:\nnpm error package not found"
@@ -189,7 +188,7 @@ def test_experiment_operations_clear_recovered_and_terminal_judge_blocks() -> No
     job = MagicMock()
     job.model_dump.return_value = {"run_id": "run-2", "thread_id": "thread-1"}
     experiments.get.return_value = experiment
-    experiments.dispatch_developer = AsyncMock(return_value=job)
+    experiments.dispatch = AsyncMock(return_value=job)
     experiments.restart = AsyncMock(return_value=experiment)
     experiments.delete.return_value = experiment
     experiments.cancel = AsyncMock(return_value=experiment)

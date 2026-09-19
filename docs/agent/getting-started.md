@@ -1,16 +1,14 @@
 # Install and Use Inventory Agent
 
-Inventory Agent coordinates research and development agents through
-inventory-model discovery. This guide covers installation, first-run setup, the
-CLI, VS Code, the Dashboard, and optional
-[AIQ](https://build.nvidia.com/nvidia/aiq) research.
+Inventory Agent coordinates development agents through inventory-model
+discovery. This guide covers installation, first-run setup, the CLI, VS Code,
+and the Dashboard.
 
 ## Requirements
 
 - macOS, Linux, or Windows with WSL2.
-- `curl` and access to GitHub.
-- Docker Compose only if you want to enable
-  [AIQ](https://build.nvidia.com/nvidia/aiq) research.
+- `curl`, Git, and access to GitHub.
+- Node.js with `npx` for ACP developer agents.
 
 The installer provides `uv` when it is not already available. You do not need
 to clone this repository or create a Python environment before installing.
@@ -26,11 +24,11 @@ curl -LsSf https://raw.githubusercontent.com/NVIDIA-AI-Blueprints/retail-invento
 
 The installer:
 
-1. Installs `uv` when necessary.
-2. Installs the assistant from the `agent/` package on the repository's `main`
+1. Checks that Git, Node.js, and `npx` are available.
+2. Installs `uv` when necessary.
+3. Installs the assistant from the `agent/` package on the repository's `main`
    branch with `uv tool install`.
-3. Adds the uv tool directory to your shell configuration when necessary.
-4. Checks for Docker Compose and warns when it is unavailable.
+4. Adds the uv tool directory to your shell configuration when necessary.
 
 If the installer updates your `PATH`, restart the terminal before continuing.
 Verify the command is available:
@@ -145,28 +143,6 @@ inventory-agent arena start
 
 Arena starts the API, Dashboard, MCP server, managed subagents, and internal
 judge. The external manager configured by `project init` connects through MCP.
-
-## Enable [AIQ](https://build.nvidia.com/nvidia/aiq) Research
-
-[AIQ](https://build.nvidia.com/nvidia/aiq) is optional and the researcher is
-disabled in the default configuration.
-Docker Compose must be installed before enabling it.
-
-Configure `OPENROUTER_API_KEY` and `TAVILY_API_KEY`, then install the packaged
-deployment:
-
-```bash
-inventory-agent edit secrets
-inventory-agent aiq install
-```
-
-The command starts and validates the [AIQ](https://build.nvidia.com/nvidia/aiq)
-backend and PostgreSQL, then updates the active `AGENT_CONFIG`. Restart Arena
-afterward so research requests use the configured backend.
-
-Use `inventory-agent aiq status`, `start`, `restart`, `stop`, `uninstall`, and `logs` for routine
-operations. Advanced endpoint and role-specific key overrides are documented as
-comments in `~/.inventory-agent/.env`.
 
 ## Open the Dashboard in VS Code
 

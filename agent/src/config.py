@@ -39,9 +39,6 @@ _PathKind = Literal["file", "dir"]
 DEVELOPER_SUBAGENT_DESCRIPTION = (
     "ACP-compatible coding agent for implementation, debugging, tests, and repository changes."
 )
-RESEARCHER_SUBAGENT_DESCRIPTION = (
-    "AIQ-backed research agent for gathering external context and producing research reports."
-)
 
 
 class InventoryAgentConfigError(ValueError):
@@ -218,41 +215,6 @@ class SubagentConfigBase(BaseModel):
     )
 
 
-class AIQSubagentConfig(SubagentConfigBase):
-    """Configuration for an AIQ-backed managed subagent."""
-
-    model_config: ClassVar[ConfigDict] = ConfigDict(extra="forbid")
-
-    response_cache: Path | None = Field(
-        default=Path("research"),
-        description="Shared project directory where completed AIQ research reports are stored.",
-    )
-
-    type: Literal["aiq"] = Field(
-        description="Subagent backend type.",
-    )
-    url: str = Field(
-        min_length=1,
-        description="Base URL for AIQ-backed subagents.",
-    )
-
-
-class DisabledSubagentConfig(BaseModel):
-    """Configuration for an intentionally disabled subagent role."""
-
-    model_config: ClassVar[ConfigDict] = ConfigDict(extra="forbid")
-
-    type: Literal["disabled"] = Field(
-        default="disabled",
-        description="Mark the researcher role as intentionally disabled.",
-    )
-    message: str = Field(
-        default="Research is disabled; continue without this step.",
-        min_length=1,
-        description="Workflow guidance returned when research is requested.",
-    )
-
-
 class ACPBaseSubagentConfig(SubagentConfigBase):
     """Shared configuration for ACP-backed managed subagents."""
 
@@ -424,11 +386,7 @@ ACPBackendConfig: TypeAlias = ACPSubagentConfig | CodexSubagentConfig | ClaudeCo
 
 
 SubagentConfig: TypeAlias = Annotated[
-    AIQSubagentConfig | ACPSubagentConfig | CodexSubagentConfig | ClaudeCodeSubagentConfig,
-    Field(discriminator="type"),
-]
-ResearcherSubagentConfig: TypeAlias = Annotated[
-    AIQSubagentConfig | ACPSubagentConfig | CodexSubagentConfig | ClaudeCodeSubagentConfig | DisabledSubagentConfig,
+    ACPSubagentConfig | CodexSubagentConfig | ClaudeCodeSubagentConfig,
     Field(discriminator="type"),
 ]
 
@@ -448,39 +406,18 @@ class SubagentsConfig(BaseModel):
         min_length=1,
         description="Description exposed for the developer subagent.",
     )
-    researcher_description: str = Field(
-        default=RESEARCHER_SUBAGENT_DESCRIPTION,
-        min_length=1,
-        description="Description exposed for the researcher subagent.",
-    )
 
     developer: SubagentConfig = Field(
         description="Backend configuration for the developer subagent.",
     )
-    researcher: ResearcherSubagentConfig = Field(
-        default_factory=DisabledSubagentConfig,
-        description="Backend configuration for the researcher subagent, or an explicit disabled marker.",
-    )
 
     def backend_configs(self) -> dict[str, SubagentConfig]:
         """Return backend configs keyed by stable subagent name."""
-        configs: dict[str, SubagentConfig] = {"developer": self.developer}
-        if not isinstance(self.researcher, DisabledSubagentConfig):
-            configs["researcher"] = self.researcher
-        return configs
+        return {"developer": self.developer}
 
     def backend_descriptions(self) -> dict[str, str]:
         """Return backend descriptions keyed by stable subagent name."""
-        descriptions = {"developer": self.developer_description}
-        if not isinstance(self.researcher, DisabledSubagentConfig):
-            descriptions["researcher"] = self.researcher_description
-        return descriptions
-
-    def disabled_subagents(self) -> dict[str, str]:
-        """Return intentionally disabled role names and workflow guidance."""
-        if isinstance(self.researcher, DisabledSubagentConfig):
-            return {"researcher": self.researcher.message}
-        return {}
+        return {"developer": self.developer_description}
 
 
 class JudgeConfig(BaseModel):

@@ -33,7 +33,6 @@ the working directory.
 | `inventory-agent project update` | Reinstall bundled skills and `AGENTS.md`, then verify detected harness MCP clients. |
 | `inventory-agent project status [--json]` | Print an experiment board or JSON. |
 | `inventory-agent project clear [--yes]` | Delete current project Arena state after confirmation. |
-| `inventory-agent aiq ...` | Operate the packaged local research backend. |
 | `inventory-agent doctor [--json]` | Check configuration and runtime prerequisites. |
 | `inventory-agent status [--json]` | Query a running API for health and readiness. |
 

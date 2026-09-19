@@ -398,7 +398,6 @@ def test_api_serves_dashboard_experiment_queries_and_checks(tmp_path: Path, monk
         }
         assert [item["status"] for item in experiment_statuses.json()] == [
             "DRAFT",
-            "RESEARCH",
             "DEVELOP",
             "SUCCESS",
             "FAIL",

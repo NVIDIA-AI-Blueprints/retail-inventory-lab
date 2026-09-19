@@ -11,13 +11,13 @@ interactive manager, chat frontend, or manager sandbox.
 
 - `src/agent/`: the isolated DeepAgents judge, its prompt, model, and middleware.
 - `src/services/`: experiment, subagent, judge-inbox, API, MCP, registry, and event-bus boundaries.
-- `src/cli/`: Click commands for Arena operation, project initialization, diagnostics, configuration, and AIQ.
+- `src/cli/`: Click commands for Arena operation, project initialization, diagnostics, and configuration.
 - `src/project_template/`: repository guidance, skills, and agent-specific MCP configuration installed into projects.
 - `tests/`: focused unit and service tests.
 
 External managers connect to Arena through `/mcp`. The repository-installed
 `inventory-agent-manager` skill owns the manager contract. Developer agents run
-as managed ACP subprocesses; researchers may run through AIQ.
+as managed ACP subprocesses.
 
 The judge is isolated from manager conversations. It reviews completed jobs,
 reads experiment artifacts, and calls one lifecycle tool discovered through
@@ -39,8 +39,7 @@ uv run --directory agent python -m mypy src
 uv run --directory agent python -m pytest
 ```
 
-Use focused tests while iterating. Live AIQ tests require matching credentials
-and infrastructure.
+Use focused tests while iterating.
 
 ## Working Rules
 

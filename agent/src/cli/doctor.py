@@ -10,7 +10,6 @@ import sys
 from dataclasses import asdict, dataclass
 from pathlib import Path
 from typing import Literal
-from urllib.parse import urlsplit, urlunsplit
 
 import click
 from dotenv import load_dotenv
@@ -137,10 +136,6 @@ def _build_doctor_report() -> DoctorReport:
             checks.append(OperatorCheck("configuration.valid", "error", str(exc)))
         else:
             checks.append(OperatorCheck("configuration.valid", "ok", "Configuration is valid."))
-            checks.extend(
-                OperatorCheck(f"subagent.{name}", "ok", f"Intentionally disabled: {message}")
-                for name, message in runtime_config.subagents.disabled_subagents().items()
-            )
 
     if config.ENV_FILE.exists():
         checks.append(OperatorCheck("environment.file", "ok", f"Using {config.ENV_FILE}"))
@@ -198,45 +193,17 @@ def _secret_variables(runtime_config: config.InventoryAgentConfig) -> list[str]:
 
 def _backend_commands(runtime_config: config.InventoryAgentConfig) -> list[str]:
     """Return unique configured local backend executables."""
-    return sorted(
-        {
-            backend.command
-            for backend in runtime_config.subagents.backend_configs().values()
-            if isinstance(backend, config.ACPBaseSubagentConfig)
-        }
-    )
+    return sorted({backend.command for backend in runtime_config.subagents.backend_configs().values()})
 
 
 def _backend_summaries(runtime_config: config.InventoryAgentConfig | None) -> dict[str, str]:
     """Return configured backend locations without credentials."""
     if runtime_config is None:
         return {}
-    summaries: dict[str, str] = {}
-    for name, backend in runtime_config.subagents.backend_configs().items():
-        if isinstance(backend, config.AIQSubagentConfig):
-            summaries[name] = f"{backend.type}: {_safe_url(backend.url)}"
-        else:
-            summaries[name] = f"{backend.type}: {backend.command}"
-    summaries.update(
-        {name: f"disabled: {message}" for name, message in runtime_config.subagents.disabled_subagents().items()}
-    )
-    return summaries
-
-
-def _safe_url(url: str) -> str:
-    """Remove URL credentials and parameters while preserving its location."""
-    if "://" not in url:
-        return url.rsplit("@", 1)[-1].split("?", 1)[0].split("#", 1)[0]
-    parsed = urlsplit(url)
-    hostname = parsed.hostname or ""
-    if ":" in hostname and not hostname.startswith("["):
-        hostname = f"[{hostname}]"
-    try:
-        port = parsed.port
-    except ValueError:
-        port = None
-    netloc = f"{hostname}:{port}" if port is not None else hostname
-    return urlunsplit((parsed.scheme, netloc, parsed.path, "", ""))
+    return {
+        name: f"{backend.type}: {backend.command}"
+        for name, backend in runtime_config.subagents.backend_configs().items()
+    }
 
 
 def _path_override_checks() -> list[OperatorCheck]:

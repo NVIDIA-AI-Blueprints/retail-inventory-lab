@@ -8,7 +8,6 @@ from pydantic import BaseModel, Field
 
 from ...helpers import file_read_no_fail, tool_response_json
 from ..subagents import (
-    SubagentDisabledError,
     SubagentJob,
     SubagentJobStatus,
     SubagentNotConnectedError,
@@ -94,7 +93,7 @@ class ExperimentOperations:
         return tool_response_json({**experiment.model_dump(mode="json"), "is_running": is_running})
 
     async def get_experiment_activity(self, experiment_id: str) -> str:
-        """Return an experiment with all linked researcher and developer jobs."""
+        """Return an experiment with all linked developer jobs."""
         try:
             experiment = self._experiments.get(experiment_id)
         except ExperimentNotFoundError as exc:
@@ -108,7 +107,6 @@ class ExperimentOperations:
                     for job in jobs
                 ),
             },
-            "researcher_jobs": [job.model_dump(mode="json") for job in jobs if job.experiment_role == "researcher"],
             "developer_jobs": [job.model_dump(mode="json") for job in jobs if job.experiment_role == "developer"],
             "plan_markdown": file_read_no_fail(experiment.plan_md_path),
             "report_markdown": file_read_no_fail(experiment.report_md_path),
@@ -272,39 +270,6 @@ class ExperimentOperations:
             }
         )
 
-    async def dispatch_experiment_research(
-        self,
-        experiment_id: str,
-        prompt: str,
-        *,
-        action_id: str | None = None,
-    ) -> str:
-        """Request research or return configured disabled-stage guidance."""
-        disabled_message = self._experiments.disabled_subagent_message("researcher")
-        if disabled_message is not None:
-            return _disabled_stage_response("research", disabled_message)
-        try:
-            job = await self._experiments.dispatch_researcher(
-                experiment_id,
-                prompt,
-                action_id=action_id,
-            )
-        except InvalidExperimentTransitionError as exc:
-            return _dispatch_transition_error_response(exc, stage="research")
-        except ExperimentActionRejectedError as exc:
-            return _dispatch_rejected_response(
-                exc,
-                experiment_id=experiment_id,
-                stage="research",
-            )
-        except SubagentDisabledError as exc:
-            return _disabled_stage_response("research", exc.message)
-        except SubagentNotConnectedError as exc:
-            return _backend_unavailable_response(exc, stage="research")
-        except ExperimentNotFoundError as exc:
-            return _not_found_response(exc.experiment_id)
-        return _dispatch_response(self._experiments, experiment_id, job, "Research")
-
     async def dispatch_experiment_development(
         self,
         experiment_id: str,
@@ -315,7 +280,7 @@ class ExperimentOperations:
     ) -> str:
         """Dispatch a developer job and link it to an experiment."""
         try:
-            job = await self._experiments.dispatch_developer(
+            job = await self._experiments.dispatch(
                 experiment_id,
                 prompt,
                 thread_id=thread_id,
@@ -331,8 +296,6 @@ class ExperimentOperations:
                 experiment_id=experiment_id,
                 stage="development",
             )
-        except SubagentDisabledError as exc:
-            return _disabled_stage_response("development", exc.message)
         except SubagentNotConnectedError as exc:
             return _backend_unavailable_response(exc, stage="development")
         except ExperimentNotFoundError as exc:
@@ -361,8 +324,6 @@ class ExperimentOperations:
             )
         except SubagentThreadBusyError as exc:
             return _thread_busy_response(exc)
-        except SubagentDisabledError as exc:
-            return _disabled_stage_response("research", exc.message)
         except SubagentNotConnectedError as exc:
             return _backend_unavailable_response(exc, stage="continuation")
         except ValueError as exc:
@@ -407,10 +368,6 @@ def _thread_busy_response(exc: SubagentThreadBusyError) -> str:
             "suggested_action": "Use stop_subagent to cancel the current work, then retry.",
         }
     )
-
-
-def _disabled_stage_response(stage: str, message: str) -> str:
-    return tool_response_json({"scheduled": False, "disabled": True, "stage": stage, "message": message})
 
 
 def _backend_unavailable_response(exc: SubagentNotConnectedError, *, stage: str) -> str:
@@ -542,7 +499,7 @@ def _dispatch_rejected_response(
             "error": str(exc),
             "experiment_id": experiment_id,
             "stage": stage,
-            "suggested_action": "Wait for or stop the active opposite-role work before retrying.",
+            "suggested_action": "Inspect the experiment state and retry the development dispatch.",
         }
     )
 

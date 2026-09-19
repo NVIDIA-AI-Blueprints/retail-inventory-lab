@@ -174,7 +174,6 @@ def test_doctor_default_output_is_concise_and_human_readable(monkeypatch: pytest
         skill_sources=[],
         backends={
             "developer": "codex: codex",
-            "researcher": "disabled: Skip external research.",
         },
         checks=[
             OperatorCheck("configuration.valid", "ok", "Configuration is valid."),

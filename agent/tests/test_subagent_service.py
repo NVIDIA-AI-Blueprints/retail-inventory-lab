@@ -11,7 +11,7 @@ from types import SimpleNamespace
 import pytest
 
 from eventbus_test_utils import wait_for_callbacks
-from inventory_agent.config import ACPSubagentConfig, AIQSubagentConfig, SubagentsConfig
+from inventory_agent.config import ACPSubagentConfig, SubagentsConfig
 from inventory_agent.services.eventbus import AssistantEvent, EventBus
 from inventory_agent.services.registry import Registry
 from inventory_agent.services.subagents import (
@@ -19,7 +19,6 @@ from inventory_agent.services.subagents import (
     SubagentActivityKind,
     SubagentActivitySink,
     SubagentActivityUpdate,
-    SubagentDisabledError,
     SubagentJob,
     SubagentJobStatus,
     SubagentPermissionOption,
@@ -140,14 +139,14 @@ class _FakeBackend:
         self.activity_sink("thread-1", update)
 
 
-class _AIQFakeBackend(_FakeBackend):
-    """Fake AIQ backend for report artifact tests."""
+class _NonResumableBackend(_FakeBackend):
+    """Fake non-resumable backend for report artifact tests."""
 
-    name = "researcher"
-    type = "aiq"
+    name = "developer"
+    type = "acp"
     resumable = False
     response_cache: Path | None = None
-    description = "Researcher agent"
+    description = "Developer agent"
 
 
 class _RunningStatusBackend(_FakeBackend):
@@ -272,13 +271,13 @@ class _RecoverableBackend(_FakeBackend):
         self.remote_cancel_requests.append(remote_job_id)
 
 
-class _RecoverableAIQBackend(_RecoverableBackend):
-    """Fake AIQ backend that can reconcile a durable remote job."""
+class _RecoverableRemoteBackend(_RecoverableBackend):
+    """Fake non-resumable backend that can reconcile a durable remote job."""
 
-    name = "researcher"
-    type = "aiq"
+    name = "developer"
+    type = "acp"
     resumable = False
-    description = "Researcher agent"
+    description = "Developer agent"
 
     async def reconcile(self, job: SubagentJob) -> SubagentReconciliation:
         """Restore and classify the fake durable job."""
@@ -554,15 +553,15 @@ def test_subagent_service_starts_new_session_for_non_resumable_follow_up(tmp_pat
 
     async def run_dispatch() -> None:
         service = SubagentService(
-            backends={"researcher": _AIQFakeBackend()},
+            backends={"developer": _NonResumableBackend()},
             registry=_registry(tmp_path / "jobs"),
         )
 
-        job = await service.dispatch("researcher", "follow up", thread_id="researcher-thread-1")
+        job = await service.dispatch("developer", "follow up", thread_id="developer-thread-1")
         await _wait_for_job(service, job.run_id)
 
         assert job.thread_id == "thread-1"
-        assert job.thread_id != "researcher-thread-1"
+        assert job.thread_id != "developer-thread-1"
         assert service.get_job(job.run_id).status is SubagentJobStatus.DONE
 
     asyncio.run(run_dispatch())
@@ -661,11 +660,11 @@ def test_subagent_service_caches_configured_response(tmp_path: Path) -> None:
     asyncio.run(run_dispatch())
 
 
-def test_research_report_uses_shared_directory_and_h1_slug(tmp_path: Path) -> None:
-    """AIQ research is saved in the shared research directory using its H1 title."""
+def test_cached_report_uses_configured_directory_and_h1_slug(tmp_path: Path) -> None:
+    """A cached report uses the configured directory and its H1 title."""
 
-    class ResearchBackend(_AIQFakeBackend):
-        response_cache = Path("research")
+    class ReportBackend(_NonResumableBackend):
+        response_cache = Path("responses")
 
         async def prompt(self, thread_id: str, message: str) -> SubagentTurnResult:
             return SubagentTurnResult(
@@ -678,17 +677,17 @@ def test_research_report_uses_shared_directory_and_h1_slug(tmp_path: Path) -> No
         workspace = tmp_path / "workspace"
         workspace.mkdir()
         service = SubagentService(
-            backends={"researcher": ResearchBackend()},
+            backends={"developer": ReportBackend()},
             registry=_registry(tmp_path / "jobs"),
             workspace_root=workspace,
         )
 
-        job = await service.dispatch("researcher", "Research inventory policies.")
+        job = await service.dispatch("developer", "Research inventory policies.")
         await _wait_for_job(service, job.run_id)
         finished_job = service.get_job(job.run_id)
 
         assert finished_job.response_path is not None
-        assert finished_job.response_path.startswith("research/inventory-policy-findings-")
+        assert finished_job.response_path.startswith("responses/inventory-policy-findings-")
         assert (workspace / finished_job.response_path).read_text(encoding="utf-8") == (
             "# Inventory Policy Findings\n\nShared research result."
         )
@@ -799,7 +798,7 @@ def test_subagent_service_stop_cancels_reconciled_remote_job(tmp_path: Path) -> 
             status=SubagentJobStatus.RUNNING,
             remote_job_id="remote-1",
         )
-        backend = _RecoverableAIQBackend(remote_status=SubagentJobStatus.RUNNING)
+        backend = _RecoverableRemoteBackend(remote_status=SubagentJobStatus.RUNNING)
         service = SubagentService(
             backends={"developer": backend},
             registry=registry,
@@ -829,7 +828,7 @@ def test_subagent_service_start_reconciles_finished_remote_jobs(tmp_path: Path) 
             status=SubagentJobStatus.RUNNING,
             remote_job_id="remote-1",
         )
-        backend = _RecoverableAIQBackend()
+        backend = _RecoverableRemoteBackend()
         service = SubagentService(
             backends={"developer": backend},
             registry=registry,
@@ -887,7 +886,7 @@ def test_subagent_service_start_schedules_running_remote_jobs(tmp_path: Path) ->
             thread_id="thread-1",
             remote_job_id="remote-1",
         )
-        backend = _RecoverableAIQBackend(remote_status=SubagentJobStatus.RUNNING)
+        backend = _RecoverableRemoteBackend(remote_status=SubagentJobStatus.RUNNING)
         service = SubagentService(
             backends={"developer": backend},
             registry=registry,
@@ -917,13 +916,13 @@ def test_subagent_service_does_not_start_pending_remote_jobs(tmp_path: Path) -> 
         registry = _registry(tmp_path / "jobs")
         job = _save_job(
             registry,
-            subagent="researcher",
+            subagent="developer",
             prompt="research the plan",
             thread_id="thread-1",
             remote_job_id="remote-1",
         )
         service = SubagentService(
-            backends={"researcher": _RecoverableAIQBackend(remote_status=SubagentJobStatus.PENDING)},
+            backends={"developer": _RecoverableRemoteBackend(remote_status=SubagentJobStatus.PENDING)},
             registry=registry,
             event_bus=event_bus,
         )
@@ -972,7 +971,7 @@ def test_subagent_service_publishes_when_remote_job_was_finalized_elsewhere(tmp_
             remote_job_id="remote-1",
         )
 
-        class ExternallyFinalizedBackend(_RecoverableAIQBackend):
+        class ExternallyFinalizedBackend(_RecoverableRemoteBackend):
             async def remote_job_result(self, thread_id: str, remote_job_id: str) -> SubagentTurnResult:
                 """Simulate another Arena process winning the registry write race."""
                 job.status = SubagentJobStatus.DONE
@@ -1268,7 +1267,6 @@ def test_subagent_service_from_config_uses_default_store() -> None:
                 args=["@zed-industries/codex-acp"],
                 env=["OPENAI_API_KEY"],
             ),
-            researcher=AIQSubagentConfig(type="aiq", url="http://localhost:8000"),
         )
     )
 
@@ -1279,42 +1277,7 @@ def test_subagent_service_from_config_uses_default_store() -> None:
             "resumable": True,
             "description": "ACP-compatible coding agent for implementation, debugging, tests, and repository changes.",
         },
-        {
-            "name": "researcher",
-            "type": "aiq",
-            "resumable": False,
-            "description": "AIQ-backed research agent for gathering external context and producing research reports.",
-        },
     ]
-
-
-def test_subagent_service_exposes_disabled_researcher_without_dispatching(tmp_path: Path) -> None:
-    """A disabled researcher is visible but cannot create a job."""
-
-    async def run_test() -> None:
-        service = SubagentService.from_config(
-            SubagentsConfig(developer=ACPSubagentConfig(type="acp", command="npx")),
-            registry_path=tmp_path / "jobs",
-        )
-
-        assert service.list_subagents()[1] == {
-            "name": "researcher",
-            "type": "disabled",
-            "resumable": False,
-            "description": "Research is disabled; continue without this step.",
-        }
-        assert service.subagent_status("researcher") == SubagentStatus(
-            name="researcher",
-            type="disabled",
-            state="unavailable",
-            detail="Research is disabled; continue without this step.",
-        )
-        with pytest.raises(SubagentDisabledError, match="continue without this step"):
-            await service.dispatch("researcher", "Research inventory policies.")
-        assert service.list_jobs() == []
-        await service.close()
-
-    asyncio.run(run_test())
 
 
 def test_subagent_service_from_config_uses_configured_descriptions(tmp_path: Path) -> None:
@@ -1322,9 +1285,7 @@ def test_subagent_service_from_config_uses_configured_descriptions(tmp_path: Pat
     service = SubagentService.from_config(
         SubagentsConfig(
             developer_description="Custom developer description.",
-            researcher_description="Custom researcher description.",
             developer=ACPSubagentConfig(type="acp", command="npx"),
-            researcher=AIQSubagentConfig(type="aiq", url="http://localhost:8000"),
         ),
         registry_path=tmp_path / "jobs",
     )
@@ -1335,11 +1296,5 @@ def test_subagent_service_from_config_uses_configured_descriptions(tmp_path: Pat
             "type": "acp",
             "resumable": True,
             "description": "Custom developer description.",
-        },
-        {
-            "name": "researcher",
-            "type": "aiq",
-            "resumable": False,
-            "description": "Custom researcher description.",
         },
     ]

@@ -232,7 +232,6 @@ class APIService(ApplicationService):
             )
             return ExperimentActivity(
                 experiment=summary,
-                researcher_jobs=[job for job in jobs if job.experiment_role == "researcher"],
                 developer_jobs=[job for job in jobs if job.experiment_role == "developer"],
                 blocked_judge_items=self._judge_inbox.list_blocked(experiment_id),
                 plan_markdown=file_read_no_fail(experiment.plan_md_path),

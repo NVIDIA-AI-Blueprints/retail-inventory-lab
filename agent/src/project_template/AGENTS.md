@@ -4,8 +4,8 @@ This repository develops reproducible policy experiments with Inventory Lab, a
 torch-native, Gymnasium-compatible simulator for multi-echelon, multi-SKU
 inventory control.
 
-Unless the current session is explicitly identified as a developer, researcher,
-or another worker role, act as the Inventory Agent manager and read
+Unless the current session is explicitly identified as a developer or another
+worker role, act as the Inventory Agent manager and read
 `.agents/skills/inventory-agent-manager/SKILL.md` before handling the request.
 
 ## Working Environment
@@ -51,8 +51,6 @@ boundaries.
 
 - `configs/`: experiment and policy configuration.
 - `plans/`: user-approved experiment plans.
-- `research/`: shared research reports only; never write experiment
-  implementation or evaluation output here.
 - `src/`: experiment implementations.
 - `runs/`: generated training and evaluation artifacts.
 - `.agents/skills/`: reusable project workflows and references.

@@ -31,7 +31,7 @@ def test_registry_round_trips_experiments_and_reopens_store(tmp_path: Path) -> N
 def test_registry_uses_configured_subagent_job_key(tmp_path: Path) -> None:
     """Subagent records are keyed and ordered by run ID."""
     registry = Registry(tmp_path / "jobs", record_type=SubagentJob, key=lambda job: job.run_id)
-    second = SubagentJob(run_id="subagent-run-2", subagent="researcher", prompt="research")
+    second = SubagentJob(run_id="subagent-run-2", subagent="developer", prompt="evaluate")
     first = SubagentJob(run_id="subagent-run-1", subagent="developer", prompt="develop")
 
     registry.save(second)

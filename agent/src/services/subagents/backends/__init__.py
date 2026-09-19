@@ -2,9 +2,8 @@
 
 from __future__ import annotations
 
-from ....config import AIQSubagentConfig, SubagentConfig
+from ....config import SubagentConfig
 from .acp import ACPSubagentBackend
-from .aiq import AIQSubagentBackend
 from .protocol import (
     SubagentActivitySink,
     SubagentActivityUpdate,
@@ -21,8 +20,6 @@ from .protocol import (
 
 def build_subagent_backend(name: str, config: SubagentConfig, description: str) -> SubagentBackend:
     """Create a backend object for one configured subagent."""
-    if isinstance(config, AIQSubagentConfig):
-        return AIQSubagentBackend(name=name, config=config, description=description)
     return ACPSubagentBackend(name=name, config=config, description=description)
 
 
@@ -36,7 +33,6 @@ def build_subagent_backends(
 
 __all__ = [
     "ACPSubagentBackend",
-    "AIQSubagentBackend",
     "SubagentActivitySink",
     "SubagentActivityUpdate",
     "SubagentBackend",

@@ -36,8 +36,8 @@ orchestration.
 ## Required Evidence
 
 Write the full experiment report to the path supplied in the Arena developer
-prompt, normally `src/<slug>/README.md`. Never write experiment output under
-`research/`; that directory is reserved for shared research reports.
+prompt, normally `src/<slug>/README.md`. Keep experiment implementation under
+`src/<slug>/` and generated evaluation artifacts under `runs/<slug>/`.
 
 The completed experiment report must identify:
 

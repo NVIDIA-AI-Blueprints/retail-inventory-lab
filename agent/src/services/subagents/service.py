@@ -64,15 +64,6 @@ class SubagentThreadBusyError(RuntimeError):
         )
 
 
-class SubagentDisabledError(RuntimeError):
-    """Raised when work targets an intentionally disabled subagent role."""
-
-    def __init__(self, subagent_name: str, message: str) -> None:
-        self.subagent_name: str = subagent_name
-        self.message: str = message
-        super().__init__(message)
-
-
 class SubagentService(ApplicationService):
     """Manage configured subagents and their persisted job records."""
 
@@ -86,14 +77,12 @@ class SubagentService(ApplicationService):
         backends: dict[str, SubagentBackend],
         registry: Registry[SubagentJob],
         max_concurrent: int = 4,
-        disabled_subagents: dict[str, str] | None = None,
         event_bus: EventBus | None = None,
         workspace_root: Path | str = REPO_ROOT,
     ) -> None:
         super().__init__(event_bus=event_bus)
         resolved_workspace_root = Path(workspace_root).expanduser().resolve()
         self._backends: dict[str, SubagentBackend] = dict(backends)
-        self._disabled_subagents: dict[str, str] = dict(disabled_subagents or {})
         self._registry: Registry[SubagentJob] = registry
         self._task_manager: RunTaskManager = RunTaskManager()
         self._thread_dispatch_locks: dict[tuple[str, str], asyncio.Lock] = {}
@@ -134,7 +123,6 @@ class SubagentService(ApplicationService):
         """Build a service from subagent config and a registry path."""
         return cls(
             backends=build_subagent_backends(config.backend_configs(), config.backend_descriptions()),
-            disabled_subagents=config.disabled_subagents(),
             registry=Registry(
                 SUBAGENT_STORE if registry_path is None else registry_path,
                 record_type=SubagentJob,
@@ -166,9 +154,6 @@ class SubagentService(ApplicationService):
 
     def _get_backend(self, subagent_name: str) -> SubagentBackend:
         """Return a configured backend or raise a clear error."""
-        disabled_message = self.disabled_message(subagent_name)
-        if disabled_message is not None:
-            raise SubagentDisabledError(subagent_name, disabled_message)
         try:
             return self._backends[subagent_name]
         except KeyError as exc:
@@ -176,7 +161,7 @@ class SubagentService(ApplicationService):
 
     def list_subagents(self) -> list[dict[str, str | bool]]:
         """Return configured subagent runtime specs."""
-        configured: list[dict[str, str | bool]] = [
+        return [
             {
                 "name": name,
                 "type": self._backends[name].type,
@@ -185,32 +170,9 @@ class SubagentService(ApplicationService):
             }
             for name in sorted(self._backends)
         ]
-        disabled: list[dict[str, str | bool]] = [
-            {
-                "name": name,
-                "type": "disabled",
-                "resumable": False,
-                "description": message,
-            }
-            for name, message in sorted(self._disabled_subagents.items())
-        ]
-        configured.extend(disabled)
-        return sorted(configured, key=lambda item: str(item["name"]))
-
-    def disabled_message(self, subagent_name: str) -> str | None:
-        """Return guidance when a subagent role is intentionally disabled."""
-        return self._disabled_subagents.get(subagent_name)
 
     def subagent_status(self, subagent_name: str) -> SubagentStatus:
         """Return current status for a configured subagent."""
-        disabled_message = self.disabled_message(subagent_name)
-        if disabled_message is not None:
-            return SubagentStatus(
-                name=subagent_name,
-                type="disabled",
-                state="unavailable",
-                detail=disabled_message,
-            )
         return self._get_backend(subagent_name).status()
 
     ## JOB INTERACTIONS
