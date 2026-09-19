@@ -1,0 +1,22 @@
+mode: fixed
+family: deterministic
+bucket_semantics: discrete_arrival_buckets
+integer_projection: floor
+
+edge_groups:
+  INBOUND:
+    mean: 3
+  DELIVERY:
+    mean: 2
+  TRANSFER:
+    mean: 2
+
+edge_overrides:
+  E-2:
+    mean: 5
+  E-4:
+    mean: 4
+  E-5:
+    mean: 1
+  E-7:
+    mean: 3

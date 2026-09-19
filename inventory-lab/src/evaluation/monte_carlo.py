@@ -4,18 +4,12 @@ Orchestrates batched rollouts across multiple seeds, aggregates episode-level
 KPIs into statistical summaries (mean, std, quantiles, VaR, CVaR), and returns
 a structured result object.
 
-Usage::
-
-    from inventory_lab.evaluation.monte_carlo import run_monte_carlo_evaluation
-    result = run_monte_carlo_evaluation(experiment_config, policy=policy)
-
 MDP element: objective function (evaluation/reporting side).
 """
 
 from __future__ import annotations
 
 import logging
-import math
 import time
 from dataclasses import dataclass, field
 from typing import Any
@@ -23,18 +17,22 @@ from typing import Any
 import torch
 from torch import Tensor
 
-from inventory_lab.config.experiment import (
-    ExperimentConfig,
-    validate_experiment_consistency,
+from inventory_lab._device import resolve_execution_device
+from inventory_lab.config.evaluation import EvaluationProtocol
+from inventory_lab.config.runtime import (
+    ResolvedRuntime,
+    RuntimeConfig,
+    resolve_launcher_runtime,
 )
+from inventory_lab.config.scenario import ScenarioComponents, scenario_components_digest
 from inventory_lab.distributed import DistInfo, all_gather_object
-from inventory_lab.graph.compiler import compile_graph
+from inventory_lab.evaluation.manifest import ExecutionIdentity, completed_execution_identity
 from inventory_lab.graph.types import CompiledGraph
-from inventory_lab.sim.costs import CostModule
-from inventory_lab.sim.demand import DemandSampler
-from inventory_lab.sim.lead_time import LeadTimeModule
+from inventory_lab.sim._trajectory import validate_trajectory_options
+from inventory_lab.sim.kpi import _var_cvar
+from inventory_lab.sim.policy_inputs import PolicyInputProvider
+from inventory_lab.sim.randomness import RANDOMNESS_CONTRACT_VERSION, RANDOMNESS_SCOPE
 from inventory_lab.sim.rollout import RolloutResult, run_rollout
-from inventory_lab.sim.state import build_initial_inventory_fn
 
 _log = logging.getLogger(__name__)
 
@@ -52,29 +50,29 @@ class MonteCarloResult:
     ----------
     summary : dict[str, dict[str, float]]
         Per-metric aggregation: ``{metric_name: {"mean": ..., "std": ..., "q0.05": ...}}``.
-    episode_records : list[dict[str, float]]
+    episode_records : list[dict[str, Any]]
         Per-episode flat dicts (one per completed episode across all seeds).
-        Each dict has keys: ``episode_id``, ``seed`` (master seed, kept for
-        backwards compatibility), ``master_seed``, ``total_cost``,
-        per-component costs, ``fill_rate``, ``service_level``,
-        ``inventory_turns``, ``working_capital_proxy``.
+        Each dict has keys including ``episode_id``, ``master_seed``, and
+        ``rollout_seed`` as integers; metric values are floats. Metrics include
+        ``total_cost``, per-component costs, ``fill_rate``, ``service_level``,
+        ``stockout_node_sku_days``, its ``stockout_events`` count alias,
+        ``inventory_turns`` and measured-window
+        daily, inventory, pipeline, and ordering comparison metrics.
     node_sku_records : list[dict[str, Any]]
         Per-episode, per-node, per-SKU breakdowns: ``fill_rate``,
         ``stockout_rate``, ``cumulative_lost_sales``, ``cumulative_demand``.
     rollout_results : list[RolloutResult]
-        Raw per-seed rollout results (for trajectory access).
+        Raw per-group rollout results (for trajectory access).
     wall_clock_seconds : float
         Total wall-clock time for the full evaluation.
-    config : ExperimentConfig
-        The experiment config used (for provenance).
     """
 
     summary: dict[str, dict[str, float]]
-    episode_records: list[dict[str, float]]
+    episode_records: list[dict[str, Any]]
     node_sku_records: list[dict[str, Any]]
     rollout_results: list[RolloutResult]
     wall_clock_seconds: float
-    config: ExperimentConfig
+    execution_identity: ExecutionIdentity
     metadata: dict[str, Any] = field(default_factory=dict)
 
 
@@ -92,38 +90,71 @@ class EpisodeSpec:
 # ---------------------------------------------------------------------------
 
 
-def run_monte_carlo_evaluation(
-    experiment_config: ExperimentConfig,
+def run_scenario_evaluation(
+    *,
+    scenario_components: ScenarioComponents,
     policy: Any,
+    runtime: RuntimeConfig,
+    resolved_runtime: ResolvedRuntime | None = None,
+    evaluation_protocol: EvaluationProtocol,
+    horizon: int,
+    dist_info: DistInfo | None = None,
     store_trajectories: bool = False,
-    graph: CompiledGraph | None = None,
-    device: str | None = None,
-    num_envs_override: int | None = None,
+    trajectory_fields: tuple[str, ...] | None = None,
+    trajectory_chunk_size: int | None = None,
+    retain_rollout_results: bool = True,
+    include_node_sku_records: bool = True,
+    policy_input_provider: PolicyInputProvider | None = None,
+    action_metric_mask: Tensor | None = None,
+) -> MonteCarloResult:
+    """Evaluate directly from public Inventory Lab models, without a RunSpec."""
+    return run_monte_carlo_evaluation(
+        policy=policy,
+        store_trajectories=store_trajectories,
+        trajectory_fields=trajectory_fields,
+        trajectory_chunk_size=trajectory_chunk_size,
+        dist_info=dist_info,
+        retain_rollout_results=retain_rollout_results,
+        include_node_sku_records=include_node_sku_records,
+        policy_input_provider=policy_input_provider,
+        action_metric_mask=action_metric_mask,
+        scenario_components=scenario_components,
+        evaluation_protocol=evaluation_protocol,
+        runtime=runtime,
+        resolved_runtime=resolved_runtime,
+        horizon=horizon,
+    )
+
+
+def run_monte_carlo_evaluation(
+    *,
+    scenario_components: ScenarioComponents,
+    policy: Any,
+    runtime: RuntimeConfig,
+    evaluation_protocol: EvaluationProtocol,
+    horizon: int,
+    resolved_runtime: ResolvedRuntime | None = None,
+    store_trajectories: bool = False,
+    trajectory_fields: tuple[str, ...] | None = None,
+    trajectory_chunk_size: int | None = None,
     dist_info: DistInfo | None = None,
     retain_rollout_results: bool = True,
     include_node_sku_records: bool = True,
+    policy_input_provider: PolicyInputProvider | None = None,
+    action_metric_mask: Tensor | None = None,
 ) -> MonteCarloResult:
     """Run Monte Carlo evaluation across multiple seeds.
 
     Parameters
     ----------
-    experiment_config:
-        Fully resolved experiment config.
     policy:
         A callable satisfying ``Policy(SimState) -> Tensor``.
     store_trajectories:
         Whether to store per-step trajectory snapshots in rollout results.
-    graph:
-        Pre-compiled graph with capacity constraints already applied.
-        When provided, skips internal graph compilation (avoids dropping
-        runtime-applied capacity settings).  When ``None``, compiles a
-        fresh graph and applies capacity config from the experiment.
-    device:
-        Device string.  Required when *graph* is provided; otherwise
-        resolved from ``experiment_config.simulator.device``.
-    num_envs_override:
-        Optional local rollout batch size. Used by distributed evaluation
-        to run ``global_num_envs / world_size`` environments on each rank.
+    trajectory_fields:
+        Optional unique trajectory fields, in canonical output order.
+    trajectory_chunk_size:
+        Optional positive bounded recording chunk length; CPU output remains complete.
     dist_info:
         Distributed runtime metadata. When ``world_size > 1``, episodes are
         sharded across ranks and rank 0 aggregates gathered records.
@@ -134,6 +165,13 @@ def run_monte_carlo_evaluation(
     include_node_sku_records:
         Whether to materialize per-episode node/SKU detail records. Summary-only
         consumers can disable this when only aggregate metrics are needed.
+    policy_input_provider:
+        Optional trusted-local provider for complete atomic policy inputs.
+    action_metric_mask:
+        Optional Boolean tensor selecting flat action identities for request,
+        acceptance, and constraint-binding metrics only. ``None`` includes
+        every eligible action. The selection does not change policy actions,
+        feasibility, transitions, costs, rewards, or service metrics.
 
     Returns
     -------
@@ -146,12 +184,85 @@ def run_monte_carlo_evaluation(
     :func:`~inventory_lab.evaluation.reporting.save_results` on the
     returned :class:`MonteCarloResult`.
     """
+    validate_trajectory_options(store_trajectories, trajectory_fields, trajectory_chunk_size)
     wall_start = time.perf_counter()
 
-    eval_cfg = experiment_config.evaluation
-    sim_cfg = experiment_config.simulator
+    resolved = resolved_runtime or resolve_launcher_runtime(runtime)
+    if resolved.runtime != runtime:
+        raise ValueError("resolved_runtime does not belong to runtime")
+    evaluation_protocol.validate_for_execution(
+        horizon=horizon, world_size=runtime.world_size
+    )
+    execution_device = resolve_execution_device(resolved.device)
+    if (
+        resolve_execution_device(scenario_components.device) != execution_device
+        or scenario_components.graph.device != execution_device
+    ):
+        raise ValueError("scenario_components device does not match resolved runtime device")
+    graph = scenario_components.graph
+    resolved_device = str(execution_device)
+    cost_module = scenario_components.cost_module
+    demand_sampler = scenario_components.demand_sampler
+    lead_time_module = scenario_components.lead_time_module
+    initial_inventory_template = scenario_components.initial_inventory_template
+    retailer_node_indices = (
+        [int(index) for index in graph.retailer_indices.detach().cpu().tolist()]
+        if include_node_sku_records
+        else []
+    )
+    serviceable_sku_ids_by_node = {
+        node_idx: graph.serviceable_sku_ids(node_idx)
+        for node_idx in retailer_node_indices
+    }
+    eval_cfg = evaluation_protocol
+    episode_horizon = horizon
+    global_num_envs = runtime.num_envs
+    local_num_envs = resolved.local_num_envs
+    scenario_metadata_source: Any = scenario_components.scenario
+    scenario_result_metadata = {
+        "scenario_reference": scenario_components.scenario.reference.model_dump(
+            mode="json", exclude_none=True
+        ),
+        "scenario_digest": scenario_components.scenario.digest,
+        "evaluation_protocol": evaluation_protocol.model_dump(mode="json"),
+    }
+    if runtime.world_size > 1 and dist_info is None:
+        raise ValueError("distributed scenario evaluation requires resolved dist_info")
+    if dist_info is not None and (
+        dist_info.world_size != resolved.world_size
+        or dist_info.rank != resolved.rank
+        or dist_info.local_rank != resolved.local_rank
+        or dist_info.is_distributed != resolved.is_distributed
+    ):
+        raise ValueError("dist_info does not match resolved_runtime")
+
+    metric_device = torch.device(resolved_device)
+    if action_metric_mask is None:
+        action_metric_scope = "all_eligible"
+        action_metric_indices = list(range(graph.num_actions))
+    else:
+        if action_metric_mask.dtype != torch.bool or action_metric_mask.shape != (graph.num_actions,):
+            raise ValueError(
+                "action_metric_mask must be Boolean with shape "
+                f"({graph.num_actions},), got dtype={action_metric_mask.dtype}, "
+                f"shape={tuple(action_metric_mask.shape)}"
+            )
+        if action_metric_mask.device != metric_device:
+            raise ValueError(
+                f"action_metric_mask must be on the simulator device {metric_device}, got {action_metric_mask.device}"
+            )
+        action_metric_scope = "explicit"
+        action_metric_indices = action_metric_mask.nonzero(as_tuple=False).flatten().cpu().tolist()
+    action_metric_count = len(action_metric_indices)
+
+    resolved_warmup_steps = eval_cfg.warmup_steps or 0
+    if resolved_warmup_steps == 0:
+        resolved_measurement_steps = episode_horizon
+    elif eval_cfg.measurement_steps is None:
+        resolved_measurement_steps = episode_horizon - resolved_warmup_steps
+    else:
+        resolved_measurement_steps = eval_cfg.measurement_steps
     dist = dist_info if dist_info is not None else DistInfo()
-    local_num_envs = num_envs_override if num_envs_override is not None else sim_cfg.num_envs
     if local_num_envs <= 0:
         raise ValueError(f"local num_envs must be positive, got {local_num_envs}")
     if dist.is_distributed and store_trajectories:
@@ -160,51 +271,13 @@ def run_monte_carlo_evaluation(
             "disable trajectory storage or run single-process evaluation."
         )
 
-    if graph is not None:
-        # Use the pre-compiled graph (capacity constraints already applied).
-        if device is None:
-            device = str(graph.device)
-    else:
-        # Resolve device — raise if CUDA requested but unavailable
-        device = sim_cfg.device
-        if device.startswith("cuda"):
-            from inventory_lab.config.simulator import resolve_device
-
-            device = resolve_device(device)
-
-        # Compile graph and apply capacity constraints (X1/X2) so direct API
-        # callers get the same semantics as the example evaluation scripts.
-        graph = compile_graph(experiment_config.network, device=device)
-
-        sup = experiment_config.simulator.supplier_model
-        if sup is not None and sup.mode == "capacitated" and sup.capacity_per_period is not None:
-            graph.supplier_out_cap = torch.where(
-                graph.supplier_mask,
-                torch.tensor(sup.capacity_per_period, dtype=torch.float32, device=graph.device),
-                graph.supplier_out_cap,
-            )
-            graph.has_finite_supplier_cap = True
-
-        consistency_errors = validate_experiment_consistency(experiment_config, graph)
-        if consistency_errors:
-            details = "\n".join(f"- {msg}" for msg in consistency_errors)
-            raise ValueError(f"Experiment config is inconsistent with compiled graph:\n{details}")
-    cost_module = CostModule(experiment_config.cost, graph, device=device)
-    demand_sampler = DemandSampler(experiment_config.demand, graph, device=device)
-    lead_time_module = LeadTimeModule(experiment_config.lead_time, graph, device=device)
-
-    # Initial inventory function
-    initial_inv_fn = build_initial_inventory_fn(
-        sim_cfg,
-        graph,
-        device,
-        policy_config=experiment_config.policy,
-    )
-
     # --- Seed / episode assignment ---
-    seeds = eval_cfg.seeds
+    seeds = eval_cfg.episode_seeds
     num_episodes = eval_cfg.num_episodes
-    episode_plan = _build_episode_plan(seeds, num_episodes)
+    episode_plan = [
+        EpisodeSpec(episode_id=index, master_seed=seed, rollout_seed=seed)
+        for index, seed in enumerate(seeds)
+    ]
     local_plan = _shard_episode_plan(episode_plan, dist.rank, dist.world_size)
 
     _log.info(
@@ -212,7 +285,7 @@ def run_monte_carlo_evaluation(
         num_episodes,
         len(seeds),
         local_num_envs,
-        sim_cfg.episode_horizon,
+        episode_horizon,
     )
     if dist.is_distributed:
         _log.info(
@@ -222,63 +295,128 @@ def run_monte_carlo_evaluation(
             len(local_plan),
         )
 
-    # --- Run rollouts per seed ---
+    # Capture resolved execution truth immediately before rollout work. Digest
+    # computation deliberately remains outside run_rollout's synchronized cycle.
+    execution_digest_before = scenario_components_digest(scenario_components)
+
+    # --- Run consecutive, bounded device-local rollout groups ---
     all_rollout_results: list[RolloutResult] = []
-    all_episode_records: list[dict[str, float]] = []
+    all_episode_records: list[dict[str, Any]] = []
     all_node_sku_records: list[dict[str, Any]] = []
 
-    grouped_plan = _group_episode_plan_by_seed(local_plan)
-    for seed_idx, (seed, specs) in enumerate(grouped_plan):
-        eps_this_seed = len(specs)
-        num_envs = min(local_num_envs, eps_this_seed)
+    rollout_plan = _bounded_episode_plan(local_plan, local_num_envs)
+    rollout_batch_sizes: list[int] = []
+    for group_idx, specs in enumerate(rollout_plan):
+        episodes_in_group = len(specs)
+        num_envs = episodes_in_group
         ep_seeds = [spec.rollout_seed for spec in specs]
+        rollout_batch_sizes.append(num_envs)
 
         _log.info(
-            "  Seed %d/%d (master=%d): collecting %d episodes with %d envs",
-            seed_idx + 1,
-            len(grouped_plan),
-            seed,
-            eps_this_seed,
+            "  Group %d/%d: collecting %d episodes with %d envs",
+            group_idx + 1,
+            len(rollout_plan),
+            episodes_in_group,
             num_envs,
         )
 
         result = run_rollout(
             num_envs=num_envs,
-            episode_horizon=sim_cfg.episode_horizon,
-            device=device,
+            episode_horizon=episode_horizon,
+            device=resolved_device,
             graph=graph,
             policy=policy,
             cost_module=cost_module,
             demand_sampler=demand_sampler,
             lead_time_module=lead_time_module,
-            num_episodes=eps_this_seed,
+            num_episodes=episodes_in_group,
             seeds=ep_seeds,
             store_trajectories=store_trajectories,
-            initial_inventory_fn=initial_inv_fn,
+            trajectory_fields=trajectory_fields,
+            trajectory_chunk_size=trajectory_chunk_size,
+            initial_inventory_template=initial_inventory_template,
+            warmup_steps=resolved_warmup_steps,
+            measurement_steps=resolved_measurement_steps,
+            action_metric_mask=action_metric_mask,
+            policy_input_provider=policy_input_provider,
         )
         if retain_rollout_results:
             all_rollout_results.append(result)
 
-        # Extract per-episode flat records
-        for _i, kpis in enumerate(result.episode_kpis):
-            spec = specs[_i]
+        # Pack all report KPIs into one device-to-host transfer. Scalar records
+        # reuse the existing row helper; node/SKU values are converted as one
+        # batch to avoid per-record tensor scalar extraction.
+        materialized_kpis = _materialize_kpi_batch(
+            result.batched_kpis,
+            include_node_sku=include_node_sku_records,
+        )
+        for _i, spec in enumerate(specs):
+            kpis = _slice_kpis_batch_row(materialized_kpis, _i)
             rec = _kpi_dict_to_flat_record(
                 kpis,
                 episode_id=spec.episode_id,
-                master_seed=seed,
+                master_seed=spec.master_seed,
+            )
+            rec["rollout_seed"] = spec.rollout_seed
+            stream_seeds = result.metadata["random_stream_seeds"]
+            rec.update(
+                {
+                    "randomness_contract_version": result.metadata["randomness_contract_version"],
+                    "randomness_scope": result.metadata["randomness_scope"],
+                    "rollout_group_seed": result.metadata["rollout_group_seed"],
+                    "rank": dist.rank,
+                    "world_size": dist.world_size,
+                    "batch_row": result.metadata["episode_batch_rows"][_i],
+                    "batch_cycle": result.metadata["episode_batch_cycles"][_i],
+                    "rollout_batch_size": result.metadata["rollout_batch_size"],
+                    "demand_seed": stream_seeds["demand"],
+                    "actual_lead_time_seed": stream_seeds["actual_lead_time"],
+                }
             )
             all_episode_records.append(rec)
 
-            if include_node_sku_records:
-                node_sku_recs = _extract_node_sku_records(
-                    kpis,
-                    episode_id=spec.episode_id,
-                    graph=graph,
+        if include_node_sku_records:
+            all_node_sku_records.extend(
+                _node_sku_records_from_materialized_batch(
+                    materialized_kpis,
+                    specs,
+                    graph,
+                    retailer_node_indices=retailer_node_indices,
+                    serviceable_sku_ids_by_node=serviceable_sku_ids_by_node,
                 )
-                all_node_sku_records.extend(node_sku_recs)
+            )
+
+    execution_digest_after = scenario_components_digest(scenario_components)
+    identity_checks = [
+        {
+            "rank": dist.rank,
+            "before": execution_digest_before,
+            "after": execution_digest_after,
+        }
+    ]
+    if dist.is_distributed:
+        identity_checks = all_gather_object(identity_checks[0])
+    if any(
+        check is None
+        or check.get("before") != check.get("after")
+        or check.get("before") != execution_digest_before
+        for check in identity_checks
+    ):
+        raise RuntimeError("scenario components mutated during evaluation")
+    execution_identity = completed_execution_identity(
+        source_scenario_digest=scenario_components.scenario.digest,
+        execution_digest=execution_digest_after,
+    )
 
     wall_end = time.perf_counter()
     local_wall_clock = wall_end - wall_start
+    rank_local_batch_sizes: list[dict[str, Any]] = [
+        {
+            "rank": dist.rank,
+            "batch_sizes": rollout_batch_sizes,
+            "max_batch_size": max(rollout_batch_sizes, default=0),
+        }
+    ]
 
     if dist.is_distributed:
         rank_payload = {
@@ -286,11 +424,26 @@ def run_monte_carlo_evaluation(
             "episode_records": all_episode_records,
             "node_sku_records": all_node_sku_records,
             "wall_clock_seconds": local_wall_clock,
+            "rollout_batch_sizes": rollout_batch_sizes,
         }
         gathered_payloads = all_gather_object(rank_payload)
         if dist.rank == 0:
-            all_episode_records, all_node_sku_records, local_wall_clock = (
-                _merge_distributed_record_payloads(gathered_payloads, num_episodes)
+            rank_local_batch_sizes = sorted(
+                (
+                    {
+                        "rank": int(payload["rank"]),
+                        "batch_sizes": list(payload.get("rollout_batch_sizes", [])),
+                        "max_batch_size": max(
+                            payload.get("rollout_batch_sizes", []), default=0
+                        ),
+                    }
+                    for payload in gathered_payloads
+                    if payload is not None
+                ),
+                key=lambda item: int(item["rank"]),
+            )
+            all_episode_records, all_node_sku_records, local_wall_clock = _merge_distributed_record_payloads(
+                gathered_payloads, num_episodes
             )
         else:
             all_episode_records = []
@@ -315,30 +468,39 @@ def run_monte_carlo_evaluation(
         node_sku_records=all_node_sku_records[:],
         rollout_results=all_rollout_results,
         wall_clock_seconds=local_wall_clock,
-        config=experiment_config,
+        execution_identity=execution_identity,
         metadata={
-            "device": device,
+            "device": resolved_device,
             "num_seeds": len(seeds),
             "num_episodes": len(all_episode_records),
-            "num_envs_per_rollout": local_num_envs,
-            "global_num_envs": sim_cfg.num_envs,
+            "num_envs_per_rollout": max(rollout_batch_sizes, default=0),
+            "rollout_batch_sizes": rollout_batch_sizes,
+            "rank_local_batch_sizes": rank_local_batch_sizes,
+            "global_num_envs": global_num_envs,
             "distributed": dist.is_distributed,
             "rank": dist.rank,
             "world_size": dist.world_size,
-            "episode_horizon": sim_cfg.episode_horizon,
-            "node_labels_by_idx": [
-                graph.node_idx_to_name.get(i, f"node_{i}") for i in range(graph.num_nodes)
-            ],
-            "sku_ids_by_idx": [
-                sid for sid, _ in sorted(graph.sku_id_to_idx.items(), key=lambda x: x[1])
-            ],
+            "episode_horizon": episode_horizon,
+            "action_metric_scope": action_metric_scope,
+            "action_metric_count": action_metric_count,
+            "action_metric_indices": action_metric_indices,
+            "node_labels_by_idx": [graph.node_idx_to_name.get(i, f"node_{i}") for i in range(graph.num_nodes)],
+            "sku_ids_by_idx": [sid for sid, _ in sorted(graph.sku_id_to_idx.items(), key=lambda x: x[1])],
             "serviceable_sku_ids_by_node": {
                 name: sorted(skus) for name, skus in graph.serviceable_skus_by_node().items()
             },
             "retailer_node_indices": graph.retailer_mask.nonzero(as_tuple=False).flatten().tolist(),
             "edge_labels_by_idx": _build_edge_labels(graph),
-            **_build_graph_view_metadata(graph, experiment_config),
+            **scenario_result_metadata,
+            "execution_identity": execution_identity.to_dict(),
+            **_build_graph_view_metadata(graph, scenario_metadata_source),
         },
+    )
+    mc_result.metadata.update(
+        {
+            "randomness_contract_version": RANDOMNESS_CONTRACT_VERSION,
+            "randomness_scope": RANDOMNESS_SCOPE,
+        }
     )
 
     return mc_result
@@ -351,43 +513,6 @@ def run_monte_carlo_evaluation(
 
 _NODE_TYPE_NAMES = {0: "supplier", 1: "warehouse", 2: "retailer", 3: "dc"}
 _LANE_TYPE_NAMES = {0: "INBOUND", 1: "DELIVERY", 2: "TRANSFER"}
-
-
-def _build_episode_plan(seeds: list[int], num_episodes: int) -> list[EpisodeSpec]:
-    """Build deterministic global episode assignments.
-
-    The assignment preserves the previous single-process grouping of
-    ``ceil(num_episodes / len(seeds))`` episodes per master seed, while making
-    every episode addressable by a stable global episode id for distributed
-    gathering.
-    """
-    if not seeds:
-        raise ValueError("seeds list must not be empty")
-    if num_episodes <= 0:
-        raise ValueError(f"num_episodes must be positive, got {num_episodes}")
-
-    episodes_per_seed = math.ceil(num_episodes / len(seeds))
-    remaining = num_episodes
-    episode_id = 0
-    plan: list[EpisodeSpec] = []
-    for seed in seeds:
-        if remaining <= 0:
-            break
-        eps_this_seed = min(episodes_per_seed, remaining)
-        rng = torch.Generator()
-        rng.manual_seed(seed)
-        for _ in range(eps_this_seed):
-            rollout_seed = int(torch.randint(0, 2**31, (1,), generator=rng).item())
-            plan.append(
-                EpisodeSpec(
-                    episode_id=episode_id,
-                    master_seed=seed,
-                    rollout_seed=rollout_seed,
-                )
-            )
-            episode_id += 1
-        remaining -= eps_this_seed
-    return plan
 
 
 def _shard_episode_plan(
@@ -403,21 +528,25 @@ def _shard_episode_plan(
     return episode_plan[rank::world_size]
 
 
-def _group_episode_plan_by_seed(
+def _bounded_episode_plan(
     episode_plan: list[EpisodeSpec],
-) -> list[tuple[int, list[EpisodeSpec]]]:
-    grouped: dict[int, list[EpisodeSpec]] = {}
-    for spec in episode_plan:
-        grouped.setdefault(spec.master_seed, []).append(spec)
-    return list(grouped.items())
+    max_batch_size: int,
+) -> list[list[EpisodeSpec]]:
+    """Partition consecutive local episodes into non-empty bounded groups."""
+    if max_batch_size < 1:
+        raise ValueError(f"max_batch_size must be positive, got {max_batch_size}")
+    return [
+        episode_plan[start : start + max_batch_size]
+        for start in range(0, len(episode_plan), max_batch_size)
+    ]
 
 
 def _merge_distributed_record_payloads(
     rank_payloads: list[Any],
     num_episodes: int,
-) -> tuple[list[dict[str, float]], list[dict[str, Any]], float]:
+) -> tuple[list[dict[str, Any]], list[dict[str, Any]], float]:
     """Merge all rank-local evaluation payloads on rank 0."""
-    episode_records: list[dict[str, float]] = []
+    episode_records: list[dict[str, Any]] = []
     node_sku_records: list[dict[str, Any]] = []
     wall_clock_seconds = 0.0
     for payload in rank_payloads:
@@ -442,7 +571,7 @@ def _merge_distributed_record_payloads(
 
 def _build_graph_view_metadata(
     graph: CompiledGraph,
-    experiment_config: ExperimentConfig,
+    experiment_config: Any,
 ) -> dict[str, Any]:
     """Build graph-view metadata for evaluation artifacts."""
     # --- Node records ---
@@ -562,37 +691,135 @@ _FLAT_RECORD_KPI_KEYS: tuple[str, ...] = (
     "fill_rate",
     "service_level",
     "inventory_turns",
-    "working_capital_proxy",
+    "average_daily_total_cost",
+    "average_daily_holding_cost",
+    "average_daily_lost_sales_cost",
+    "average_daily_fixed_order_cost",
+    "average_daily_variable_order_cost",
+    "average_daily_shipping_cost",
+    "total_lost_units",
+    "stockout_node_sku_days",
+    "average_on_hand_units",
+    "average_pipeline_units",
+    "requested_order_frequency",
+    "average_accepted_order_size",
+    "total_requested_quantity",
+    "total_accepted_quantity",
+    "constraint_binding_frequency",
 )
+
+_NODE_SKU_RECORD_KPI_KEYS: tuple[str, ...] = (
+    "fill_rate_by_node_sku",
+    "stockout_rate_by_node_sku",
+    "cumulative_lost_sales_by_node_sku",
+    "cumulative_demand_by_node_sku",
+)
+
+
+def _materialize_kpi_batch(
+    kpis: dict[str, Tensor],
+    *,
+    include_node_sku: bool,
+) -> dict[str, Tensor]:
+    """Pack report KPIs and transfer the complete batch to CPU once."""
+    keys = [key for key in _FLAT_RECORD_KPI_KEYS if key in kpis]
+    if include_node_sku:
+        keys.extend(key for key in _NODE_SKU_RECORD_KPI_KEYS if key in kpis)
+    if not keys:
+        return {}
+
+    row_count = kpis[keys[0]].shape[0]
+    columns = [kpis[key].detach().reshape(row_count, -1).float() for key in keys]
+    widths = [column.shape[1] for column in columns]
+    packed = torch.cat(columns, dim=1).cpu()
+
+    unpacked: dict[str, Tensor] = {}
+    start = 0
+    for key, width in zip(keys, widths, strict=True):
+        shape = kpis[key].shape
+        unpacked[key] = packed[:, start : start + width].reshape(shape)
+        start += width
+    return unpacked
+
+
+def _node_sku_records_from_materialized_batch(
+    kpis: dict[str, Tensor],
+    specs: list[EpisodeSpec],
+    graph: CompiledGraph,
+    *,
+    retailer_node_indices: list[int],
+    serviceable_sku_ids_by_node: dict[int, set[int]],
+) -> list[dict[str, Any]]:
+    """Build node/SKU records after one batch-level tensor conversion."""
+    fill_rate = kpis.get("fill_rate_by_node_sku")
+    if fill_rate is None:
+        return []
+
+    values_by_key = {
+        key: value.tolist()
+        for key in _NODE_SKU_RECORD_KPI_KEYS
+        if (value := kpis.get(key)) is not None
+    }
+    sku_idx_to_id = {index: sku_id for sku_id, index in graph.sku_id_to_idx.items()}
+    records: list[dict[str, Any]] = []
+    for episode_row, spec in enumerate(specs):
+        for retailer_row, node_idx in enumerate(retailer_node_indices):
+            node_name = graph.node_idx_to_name.get(node_idx, f"node_{node_idx}")
+            serviceable = serviceable_sku_ids_by_node[node_idx]
+            for sku_idx in range(fill_rate.shape[-1]):
+                sku_id = sku_idx_to_id.get(sku_idx)
+                if sku_id is not None and sku_id not in serviceable:
+                    continue
+                record: dict[str, Any] = {
+                    "episode_id": spec.episode_id,
+                    "node": node_name,
+                    "node_idx": node_idx,
+                    "sku_idx": sku_idx,
+                    "sku_id": sku_id,
+                    "fill_rate": values_by_key["fill_rate_by_node_sku"][episode_row][
+                        retailer_row
+                    ][sku_idx],
+                }
+                for source_key, output_key in (
+                    ("stockout_rate_by_node_sku", "stockout_rate"),
+                    ("cumulative_lost_sales_by_node_sku", "cumulative_lost_sales"),
+                    ("cumulative_demand_by_node_sku", "cumulative_demand"),
+                ):
+                    values = values_by_key.get(source_key)
+                    if values is not None:
+                        record[output_key] = values[episode_row][retailer_row][sku_idx]
+                records.append(record)
+    return records
 
 
 def _kpi_dict_to_flat_record(
     kpis: dict[str, Tensor],
     episode_id: int,
     master_seed: int,
-) -> dict[str, float]:
-    """Convert a per-episode KPI dict (Tensors) to a flat dict of floats.
+) -> dict[str, int | float]:
+    """Convert KPIs to scalar metrics while retaining integer episode identity.
 
     Batches the per-KPI ``.cpu()`` transfers into a single host copy to keep
     GPU sync overhead at one boundary per episode rather than O(num KPIs).
     """
     # Reduce each tensor to a scalar on its current device, stack into one
     # 1-D tensor, then move once to CPU. Avoids O(N) host-device syncs.
+    present_keys = [key for key in _FLAT_RECORD_KPI_KEYS if key in kpis]
     scalars = []
-    for key in _FLAT_RECORD_KPI_KEYS:
+    for key in present_keys:
         t = kpis[key].detach()
         if t.numel() == 1:
             scalars.append(t.reshape(()))
         else:
             scalars.append(t.float().mean())
     stacked = torch.stack(scalars).cpu().tolist()
-    values = dict(zip(_FLAT_RECORD_KPI_KEYS, stacked, strict=True))
+    values = dict(zip(present_keys, stacked, strict=True))
     return {
-        "episode_id": float(episode_id),
-        "seed": float(master_seed),
-        "master_seed": float(master_seed),
+        "episode_id": episode_id,
+        "seed": master_seed,
+        "master_seed": master_seed,
         **values,
-        "stockout_events": 1.0 - values["service_level"],
+        "stockout_events": values["stockout_node_sku_days"],
     }
 
 
@@ -628,7 +855,7 @@ def episode_records_from_kpi_batch_row(
     episode_id: int,
     master_seed: int,
     graph: CompiledGraph,
-) -> tuple[dict[str, float], list[dict[str, Any]]]:
+) -> tuple[dict[str, int | float], list[dict[str, Any]]]:
     """Convert one row of batched terminal KPIs into flat + node-SKU records.
 
     Used by neural-policy evaluation paths where
@@ -704,7 +931,7 @@ def _extract_node_sku_records(
 
 
 def _aggregate_summary(
-    episode_records: list[dict[str, float]],
+    episode_records: list[dict[str, Any]],
     eval_cfg: Any,
 ) -> dict[str, dict[str, float]]:
     """Aggregate per-episode records into statistical summaries per metric."""
@@ -718,11 +945,11 @@ def _aggregate_summary(
         "total_cost": "total_cost",
         "holding_cost": "holding_cost",
         "fill_rate": "fill_rate",
-        "lost_sales": "lost_sales_cost",
+        "lost_sales_units": "total_lost_units",
+        "lost_sales_cost": "lost_sales_cost",
         "stockout_events": "stockout_events",
         "service_level": "service_level",
         "inventory_turns": "inventory_turns",
-        "working_capital_proxy": "working_capital_proxy",
         "var_95": None,  # computed from total_cost distribution
         "cvar_95": None,  # computed from total_cost distribution
     }
@@ -741,23 +968,9 @@ def _aggregate_summary(
     for metric in eval_cfg.metrics:
         stats: dict[str, float] = {}
 
-        if metric == "var_95" and total_costs is not None:
-            sorted_costs, _ = torch.sort(total_costs)
-            idx = min(
-                math.ceil(0.95 * total_costs.numel()) - 1,
-                total_costs.numel() - 1,
-            )
-            stats["value"] = float(sorted_costs[idx].item())
-            summary[metric] = stats
-            continue
-
-        if metric == "cvar_95" and total_costs is not None:
-            sorted_costs, _ = torch.sort(total_costs)
-            idx = min(
-                math.ceil(0.95 * total_costs.numel()) - 1,
-                total_costs.numel() - 1,
-            )
-            stats["value"] = float(sorted_costs[idx:].mean().item())
+        if metric in _BATCH_LEVEL_KPI_KEYS and total_costs is not None:
+            var, cvar = _var_cvar(total_costs, quantile=0.95)
+            stats["value"] = float((var if metric == "var_95" else cvar).item())
             summary[metric] = stats
             continue
 
@@ -784,4 +997,5 @@ __all__ = [
     "MonteCarloResult",
     "episode_records_from_kpi_batch_row",
     "run_monte_carlo_evaluation",
+    "run_scenario_evaluation",
 ]

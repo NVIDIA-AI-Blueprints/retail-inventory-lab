@@ -3,7 +3,7 @@
 Loads the 6 compiled-graph CSVs from a directory and produces a
 :class:`CompiledGraph` with all index tensors placed on ``device``.
 
-Loading order follows the spec in ``configs/networks/COMPILED_GRAPH_SPEC.md``:
+The fixed input loading order is:
   1. compiled_graphs.csv
   2. compiled_nodes.csv
   3. compiled_edges.csv
@@ -14,18 +14,64 @@ Loading order follows the spec in ``configs/networks/COMPILED_GRAPH_SPEC.md``:
 
 from __future__ import annotations
 
+import csv
 import datetime
+import itertools
 import math
+import re
+import struct
 from pathlib import Path
 
 import torch
 
+from inventory_lab._device import resolve_execution_device
 from inventory_lab.graph.types import (
     LANE_TYPE_MAP,
     NODE_TYPE_MAP,
     CapacityPools,
     CompiledGraph,
 )
+
+CSV_HEADERS: dict[str, tuple[str, ...]] = {
+    "compiled_graphs.csv": ("compiled_graph_id", "graph_name"),
+    "compiled_nodes.csv": ("compiled_graph_id", "node_id", "node_type"),
+    "compiled_edges.csv": (
+        "compiled_graph_id",
+        "edge_id",
+        "lane_id",
+        "from_node_id",
+        "to_node_id",
+        "lane_type",
+        "cost_per_unit",
+        "cost_per_shipment",
+        "min_ship_qty",
+        "max_ship_qty",
+        "priority_rank",
+    ),
+    "compiled_edge_skus.csv": (
+        "compiled_graph_id",
+        "edge_id",
+        "sku_id",
+        "cost_per_unit",
+    ),
+    "compiled_capacity_constraints.csv": (
+        "compiled_graph_id",
+        "capacity_constraint_id",
+        "capacity_pool_id",
+        "bucket_start_ts",
+        "bucket_end_ts",
+        "capacity_value",
+    ),
+    "compiled_capacity_constraint_members.csv": (
+        "compiled_graph_id",
+        "capacity_constraint_id",
+        "member_type",
+        "member_id",
+        "coefficient",
+    ),
+}
+
+_POSITIVE_INTEGER = re.compile(r"[1-9][0-9]*")
 
 # ---------------------------------------------------------------------------
 # Public entry point
@@ -53,23 +99,23 @@ def compile_graph(
         If the graph data is structurally invalid (unknown endpoints, etc.).
     """
     csv_dir = Path(csv_dir)
-    dev = torch.device(device)
+    dev = resolve_execution_device(device)
 
-    # ------------------------------------------------------------------
-    # Step 1: compiled_graphs.csv
-    # ------------------------------------------------------------------
-    graphs_rows = _read_csv(csv_dir / "compiled_graphs.csv")
-    if not graphs_rows:
-        raise ValueError("compiled_graphs.csv is empty")
+    tables = {
+        filename: _read_csv(csv_dir / filename, headers)
+        for filename, headers in CSV_HEADERS.items()
+    }
+    compiled_graph_id = _validate_graph_rows(tables)
+
+    # All validation above is deliberately complete before the first tensor allocation.
+    graphs_rows = tables["compiled_graphs.csv"]
     meta = graphs_rows[0]
-    compiled_graph_id: str = meta["compiled_graph_id"]
     graph_name: str = meta["graph_name"]
 
     # ------------------------------------------------------------------
     # Step 2: compiled_nodes.csv
     # ------------------------------------------------------------------
-    nodes_rows = _read_csv(csv_dir / "compiled_nodes.csv")
-    nodes_rows = [r for r in nodes_rows if r["compiled_graph_id"] == compiled_graph_id]
+    nodes_rows = tables["compiled_nodes.csv"]
     # Sort by node_id for stable tensor indexing
     nodes_rows.sort(key=lambda r: int(r["node_id"]))
 
@@ -101,8 +147,7 @@ def compile_graph(
     # ------------------------------------------------------------------
     # Step 3: compiled_edges.csv
     # ------------------------------------------------------------------
-    edges_rows = _read_csv(csv_dir / "compiled_edges.csv")
-    edges_rows = [r for r in edges_rows if r["compiled_graph_id"] == compiled_graph_id]
+    edges_rows = tables["compiled_edges.csv"]
     # Stable ordering by edge_id (lexicographic; E-1 < E-2 ... < E-7 etc.)
     edges_rows.sort(key=lambda r: _edge_sort_key(r["edge_id"]))
 
@@ -162,8 +207,7 @@ def compile_graph(
     # ------------------------------------------------------------------
     # Step 4: compiled_edge_skus.csv
     # ------------------------------------------------------------------
-    edge_skus_rows = _read_csv(csv_dir / "compiled_edge_skus.csv")
-    edge_skus_rows = [r for r in edge_skus_rows if r["compiled_graph_id"] == compiled_graph_id]
+    edge_skus_rows = tables["compiled_edge_skus.csv"]
 
     # Build sorted SKU index from unique sku_id values
     all_sku_ids = sorted({int(r["sku_id"]) for r in edge_skus_rows})
@@ -221,21 +265,15 @@ def compile_graph(
     # ------------------------------------------------------------------
     # Step 5 & 6: capacity constraints
     # ------------------------------------------------------------------
-    cap_constraints_rows = _read_csv(csv_dir / "compiled_capacity_constraints.csv")
-    cap_constraints_rows = [
-        r for r in cap_constraints_rows if r["compiled_graph_id"] == compiled_graph_id
-    ]
-    cap_members_rows = _read_csv(csv_dir / "compiled_capacity_constraint_members.csv")
-    cap_members_rows = [r for r in cap_members_rows if r["compiled_graph_id"] == compiled_graph_id]
+    cap_constraints_rows = tables["compiled_capacity_constraints.csv"]
+    cap_members_rows = tables["compiled_capacity_constraint_members.csv"]
 
     capacity_pools = _build_capacity_pools(
         E, cap_constraints_rows, cap_members_rows, lane_id_to_edge_idx, dev
     )
 
     # Node-level capacity constraints (A.7) — default to inf (unconstrained)
-    node_storage_cap_t = torch.full((N,), math.inf, dtype=torch.float32, device=dev)
     supplier_out_cap_t = torch.full((N,), math.inf, dtype=torch.float32, device=dev)
-    has_finite_storage_cap = False
     has_finite_supplier_cap = False
 
     # Derived convenience fields
@@ -270,9 +308,7 @@ def compile_graph(
         edge_fixed_costs=edge_fixed_costs_t,
         edge_ship_bounds=edge_ship_bounds_t,
         capacity_pools=capacity_pools,
-        node_storage_cap=node_storage_cap_t,
         supplier_out_cap=supplier_out_cap_t,
-        has_finite_storage_cap=has_finite_storage_cap,
         has_finite_supplier_cap=has_finite_supplier_cap,
         retailer_indices=retailer_indices_t,
         node_name_to_idx=name_to_idx,
@@ -285,23 +321,284 @@ def compile_graph(
 # ---------------------------------------------------------------------------
 
 
-def _read_csv(path: Path) -> list[dict[str, str]]:
+def _read_csv(
+    path: Path,
+    expected_headers: tuple[str, ...] | None = None,
+) -> list[dict[str, str]]:
     """Read a CSV file and return a list of dicts (one per row).
 
-    Uses Python's ``csv.DictReader`` for robust handling of quoted fields,
-    commas within values, and variable column ordering.
+    Compiled-graph callers provide ``expected_headers`` so the public input
+    contract is exact and ordered. The optional form remains useful for small
+    parser tests that do not represent compiled-graph inputs.
     """
-    import csv
-
     if not path.exists():
         raise FileNotFoundError(f"Required CSV not found: {path}")
     rows: list[dict[str, str]] = []
     with path.open(newline="", encoding="utf-8") as fh:
         reader = csv.DictReader(fh)
+        actual_headers = tuple(reader.fieldnames or ())
+        if expected_headers is not None and actual_headers != expected_headers:
+            raise ValueError(
+                f"{path.name} headers must be exactly {list(expected_headers)!r}; "
+                f"got {list(actual_headers)!r}"
+            )
         for row in reader:
-            # Strip whitespace from keys and values
+            if None in row:
+                raise ValueError(f"{path.name} row has more values than its header")
+            if any(value is None for value in row.values()):
+                raise ValueError(f"{path.name} row has fewer values than its header")
             rows.append({k.strip(): (v.strip() if v else "") for k, v in row.items()})
     return rows
+
+
+def _validate_graph_rows(tables: dict[str, list[dict[str, str]]]) -> str:
+    """Validate all graph authoring truth before any tensor is allocated."""
+    graphs = tables["compiled_graphs.csv"]
+    if len(graphs) != 1:
+        raise ValueError(f"compiled_graphs.csv must contain exactly one metadata row; got {len(graphs)}")
+    graph_id = graphs[0]["compiled_graph_id"].strip()
+    if not graph_id:
+        raise ValueError("compiled_graphs.csv compiled_graph_id must be nonblank")
+    if not graphs[0]["graph_name"].strip():
+        raise ValueError("compiled_graphs.csv graph_name must be nonblank")
+
+    for filename, rows in tables.items():
+        for row_number, row in enumerate(rows, start=2):
+            row_graph_id = row["compiled_graph_id"].strip()
+            if row_graph_id != graph_id:
+                raise ValueError(
+                    f"{filename} row {row_number} compiled_graph_id must be {graph_id!r}; "
+                    f"got {row_graph_id!r}"
+                )
+
+    nodes = tables["compiled_nodes.csv"]
+    edges = tables["compiled_edges.csv"]
+    edge_skus = tables["compiled_edge_skus.csv"]
+    constraints = tables["compiled_capacity_constraints.csv"]
+    members = tables["compiled_capacity_constraint_members.csv"]
+    if not nodes:
+        raise ValueError("compiled_nodes.csv must contain at least one node")
+    if not edges:
+        raise ValueError("compiled_edges.csv must contain at least one edge")
+    if not edge_skus:
+        raise ValueError("compiled_edge_skus.csv must contain at least one edge/SKU row")
+
+    node_ids: set[int] = set()
+    for row in nodes:
+        node_id = _parse_positive_int(row["node_id"], context="node_id")
+        if node_id in node_ids:
+            raise ValueError(f"Duplicate node_id={node_id} in compiled_nodes.csv")
+        node_ids.add(node_id)
+        node_type = row["node_type"].strip().upper()
+        if node_type not in NODE_TYPE_MAP:
+            raise ValueError(f"Unknown node_type {node_type!r} for node_id={node_id}")
+
+    edge_ids: set[str] = set()
+    lane_ids: set[int] = set()
+    for row in edges:
+        edge_id = row["edge_id"].strip()
+        if not edge_id:
+            raise ValueError("compiled_edges.csv edge_id must be nonblank")
+        if edge_id in edge_ids:
+            raise ValueError(f"Duplicate edge_id={edge_id!r} in compiled_edges.csv")
+        edge_ids.add(edge_id)
+        lane_id = _parse_positive_int(row["lane_id"], context=f"edge {edge_id} lane_id")
+        if lane_id in lane_ids:
+            raise ValueError(f"Duplicate lane_id={lane_id} in compiled_edges.csv")
+        lane_ids.add(lane_id)
+        for field in ("from_node_id", "to_node_id"):
+            node_id = _parse_positive_int(row[field], context=f"edge {edge_id} {field}")
+            if node_id not in node_ids:
+                raise ValueError(f"Edge {edge_id}: {field}={node_id} not in compiled_nodes")
+        lane_type = row["lane_type"].strip().upper()
+        if lane_type not in LANE_TYPE_MAP:
+            raise ValueError(f"Edge {edge_id}: unknown lane_type {lane_type!r}")
+        _parse_positive_int(
+            row["priority_rank"],
+            context=f"edge {edge_id} priority_rank",
+            dtype=torch.int64,
+        )
+        cost = _parse_float32(row["cost_per_unit"], context=f"edge {edge_id} cost_per_unit")
+        fixed = _parse_float32(
+            row["cost_per_shipment"], context=f"edge {edge_id} cost_per_shipment"
+        )
+        minimum = _parse_float32(row["min_ship_qty"], context=f"edge {edge_id} min_ship_qty")
+        maximum = (
+            math.inf
+            if row["max_ship_qty"] == ""
+            else _parse_float32(row["max_ship_qty"], context=f"edge {edge_id} max_ship_qty")
+        )
+        if min(cost, fixed, minimum) < 0 or maximum < 0:
+            raise ValueError(f"Edge {edge_id}: costs and shipment bounds must be nonnegative")
+        if minimum > maximum:
+            raise ValueError(
+                f"Edge {edge_id}: min_ship_qty={minimum} exceeds max_ship_qty={maximum}"
+            )
+
+    edge_sku_pairs: set[tuple[str, int]] = set()
+    eligible_edges: set[str] = set()
+    for row in edge_skus:
+        edge_id = row["edge_id"].strip()
+        if edge_id not in edge_ids:
+            raise ValueError(f"compiled_edge_skus references unknown edge_id {edge_id!r}")
+        sku_id = _parse_positive_int(row["sku_id"], context=f"edge {edge_id} sku_id")
+        pair = (edge_id, sku_id)
+        if pair in edge_sku_pairs:
+            raise ValueError(f"Duplicate edge/SKU identity edge_id={edge_id!r}, sku_id={sku_id}")
+        edge_sku_pairs.add(pair)
+        eligible_edges.add(edge_id)
+        if row["cost_per_unit"]:
+            override = _parse_float32(
+                row["cost_per_unit"], context=f"edge {edge_id} SKU {sku_id} cost_per_unit"
+            )
+            if override < 0:
+                raise ValueError(f"Edge {edge_id} SKU {sku_id}: cost_per_unit must be nonnegative")
+    missing_eligibility = sorted(edge_ids - eligible_edges, key=_edge_sort_key)
+    if missing_eligibility:
+        raise ValueError(f"Every edge requires an eligible SKU; missing {missing_eligibility!r}")
+
+    constraint_ids: set[str] = set()
+    pool_buckets: dict[int, list[tuple[datetime.date, datetime.date, str]]] = {}
+    constraint_to_pool: dict[str, int] = {}
+    for row in constraints:
+        constraint_id = row["capacity_constraint_id"].strip()
+        if not constraint_id:
+            raise ValueError("capacity_constraint_id must be nonblank")
+        if constraint_id in constraint_ids:
+            raise ValueError(f"Duplicate capacity_constraint_id={constraint_id!r}")
+        constraint_ids.add(constraint_id)
+        pool_id = _parse_positive_int(
+            row["capacity_pool_id"], context=f"constraint {constraint_id} capacity_pool_id"
+        )
+        start = _parse_date_checked(row["bucket_start_ts"], constraint_id, "bucket_start_ts")
+        end = _parse_date_checked(row["bucket_end_ts"], constraint_id, "bucket_end_ts")
+        if end <= start:
+            raise ValueError(f"Constraint {constraint_id}: bucket_end_ts must be after bucket_start_ts")
+        capacity = _parse_float32(
+            row["capacity_value"], context=f"constraint {constraint_id} capacity_value"
+        )
+        if capacity <= 0:
+            raise ValueError(f"Constraint {constraint_id}: capacity_value must be positive")
+        pool_buckets.setdefault(pool_id, []).append((start, end, constraint_id))
+        constraint_to_pool[constraint_id] = pool_id
+
+    reference_calendar: list[tuple[datetime.date, datetime.date]] | None = None
+    for pool_id, buckets in sorted(pool_buckets.items()):
+        buckets.sort()
+        calendar = [(start, end) for start, end, _ in buckets]
+        for previous, current in itertools.pairwise(buckets):
+            if previous[1] != current[0]:
+                raise ValueError(
+                    f"Capacity pool {pool_id} calendar is not gap-free between "
+                    f"constraints {previous[2]!r} and {current[2]!r}"
+                )
+        if len(set(calendar)) != len(calendar):
+            raise ValueError(f"Capacity pool {pool_id} contains a duplicate bucket")
+        if reference_calendar is None:
+            reference_calendar = calendar
+        elif calendar != reference_calendar:
+            raise ValueError(f"Capacity pool {pool_id} does not share the common bucket calendar")
+
+    members_by_constraint: dict[str, dict[int, float]] = {cid: {} for cid in constraint_ids}
+    member_identities: set[tuple[str, str, int]] = set()
+    lane_to_pool: dict[int, int] = {}
+    for row in members:
+        constraint_id = row["capacity_constraint_id"].strip()
+        if constraint_id not in constraint_ids:
+            raise ValueError(
+                f"Capacity member references unknown constraint_id={constraint_id!r}"
+            )
+        member_type = row["member_type"].strip().upper()
+        if member_type != "LANE":
+            raise ValueError(
+                f"Constraint {constraint_id}: unsupported member_type={member_type!r}; expected 'LANE'"
+            )
+        lane_id = _parse_positive_int(
+            row["member_id"], context=f"constraint {constraint_id} member_id"
+        )
+        if lane_id not in lane_ids:
+            raise ValueError(
+                f"Capacity constraint member references unknown lane_id={lane_id} "
+                f"(constraint_id={constraint_id!r})"
+            )
+        pool_id = constraint_to_pool[constraint_id]
+        previous_pool = lane_to_pool.get(lane_id)
+        if previous_pool is not None and previous_pool != pool_id:
+            raise ValueError(
+                f"Lane {lane_id} belongs to multiple capacity pools: "
+                f"{previous_pool} and {pool_id}"
+            )
+        lane_to_pool[lane_id] = pool_id
+        identity = (constraint_id, member_type, lane_id)
+        if identity in member_identities:
+            raise ValueError(
+                f"Duplicate capacity member constraint={constraint_id!r}, lane_id={lane_id}"
+            )
+        member_identities.add(identity)
+        coefficient = _parse_float32(
+            row["coefficient"], context=f"constraint {constraint_id} lane {lane_id} coefficient"
+        )
+        if coefficient <= 0:
+            raise ValueError(
+                f"Constraint {constraint_id} lane {lane_id}: coefficient must be positive; "
+                f"got {coefficient}"
+            )
+        members_by_constraint[constraint_id][lane_id] = coefficient
+
+    for pool_id, buckets in sorted(pool_buckets.items()):
+        first_constraint = buckets[0][2]
+        expected = members_by_constraint[first_constraint]
+        if not expected:
+            raise ValueError(
+                f"Capacity pool {pool_id} constraint {first_constraint!r} has no LANE members"
+            )
+        for _, _, constraint_id in buckets[1:]:
+            actual = members_by_constraint[constraint_id]
+            for lane_id in sorted(set(expected) | set(actual)):
+                expected_value = expected.get(lane_id)
+                actual_value = actual.get(lane_id)
+                if expected_value != actual_value:
+                    raise ValueError(
+                        f"Capacity pool {pool_id} constraint {constraint_id!r} lane {lane_id} "
+                        f"coefficient/value mismatch: expected {expected_value!r}, "
+                        f"got {actual_value!r}"
+                    )
+
+    return graph_id
+
+
+def _parse_positive_int(
+    value: str,
+    *,
+    context: str,
+    dtype: torch.dtype | None = None,
+) -> int:
+    if not _POSITIVE_INTEGER.fullmatch(value):
+        raise ValueError(f"{context} must be a positive integer; got {value!r}")
+    parsed = int(value)
+    if dtype is not None and parsed > torch.iinfo(dtype).max:
+        raise ValueError(f"{context} must fit {dtype}; got {value!r}")
+    return parsed
+
+
+def _parse_float32(value: str, *, context: str) -> float:
+    if value == "":
+        raise ValueError(f"{context} must be nonblank")
+    try:
+        parsed = float(value)
+        narrowed = struct.unpack("f", struct.pack("f", parsed))[0]
+    except (OverflowError, ValueError) as exc:
+        raise ValueError(f"{context} must be a finite float32; got {value!r}") from exc
+    if not math.isfinite(parsed) or not math.isfinite(narrowed):
+        raise ValueError(f"{context} must be a finite float32; got {value!r}")
+    return float(narrowed)
+
+
+def _parse_date_checked(value: str, constraint_id: str, field: str) -> datetime.date:
+    try:
+        return _parse_date(value)
+    except (IndexError, TypeError, ValueError) as exc:
+        raise ValueError(f"Constraint {constraint_id}: invalid {field}={value!r}") from exc
 
 
 def _parse_float_or(value: str, default: float) -> float:
@@ -372,8 +669,8 @@ def _build_capacity_pools(
     per-bucket daily capacities and bucket day boundaries so that the
     rationing module can enforce time-varying capacity constraints.
 
-    Capacity constraint members with ``member_type=NODE`` are ignored
-    (only ``LANE`` members are processed).
+    Capacity membership supports only ``member_type=LANE``; all other member
+    types are rejected during preallocation validation before pool construction.
     """
     if not constraints_rows:
         # No capacity constraints: all edges unconstrained

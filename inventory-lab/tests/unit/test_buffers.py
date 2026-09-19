@@ -13,31 +13,49 @@ import pytest
 import torch
 import yaml
 
-from inventory_lab.config.demand import DemandConfig
-from inventory_lab.config.lead_time import LeadTimeConfig
+from inventory_lab.config.demand import ActualDemandConfig
+from inventory_lab.config.lead_time import ActualLeadTimeConfig
 from inventory_lab.graph.compiler import compile_graph
 from inventory_lab.sim.buffers import StepBuffers
+from inventory_lab.sim.costs import CostParameters
 from inventory_lab.sim.demand import DemandSampler
+from inventory_lab.sim.forecast import ForecastMoments
 from inventory_lab.sim.lead_time import LeadTimeModule
+from inventory_lab.sim.policy_inputs import PolicyInputs
 from inventory_lab.sim.state import SimState
 from inventory_lab.sim.transition import step
 
-BASELINE_CSV_DIR = (
-    Path(__file__).resolve().parents[2] / "configs" / "networks" / "baseline_structure"
-)
-CONFIGS_DIR = Path(__file__).resolve().parents[2] / "configs"
+BASELINE_CSV_DIR = Path(__file__).resolve().parents[2] / "src" / "scenarios" / "baseline" / "graph"
+CONFIGS_DIR = Path(__file__).resolve().parents[2] / "tests" / "fixtures" / "configs"
 
 
-def _available_devices():
-    devices = ["cpu"]
-    if torch.cuda.is_available():
-        devices.append("cuda:0")
-    return devices
+def _publish_zero_policy_inputs(state: SimState, graph) -> None:
+    """Publish an explicit zero-cost snapshot for buffer parity tests."""
+    batch_size = state.inventory.shape[0]
+    num_retailers = int(graph.retailer_mask.sum().item())
+    device = state.inventory.device
+    state.policy_inputs = PolicyInputs(
+        ForecastMoments(
+            torch.zeros(batch_size, num_retailers, graph.num_skus, device=device),
+            torch.zeros(batch_size, num_retailers, graph.num_skus, device=device),
+        ),
+        ForecastMoments(
+            torch.ones(batch_size, graph.num_edges, device=device),
+            torch.zeros(batch_size, graph.num_edges, device=device),
+        ),
+        CostParameters(
+            torch.zeros(graph.num_nodes, graph.num_skus, device=device),
+            torch.zeros(num_retailers, graph.num_skus, device=device),
+            torch.zeros(graph.num_edges, device=device),
+            torch.zeros(graph.num_edges, graph.num_skus, device=device),
+            torch.zeros(graph.num_edges, graph.num_skus, device=device),
+        ),
+    )
 
 
-@pytest.fixture(params=_available_devices(), scope="module")
-def graph(request):
-    return compile_graph(BASELINE_CSV_DIR, device=request.param)
+@pytest.fixture(scope="module")
+def graph(device):
+    return compile_graph(BASELINE_CSV_DIR, device=device)
 
 
 @pytest.fixture(scope="module")
@@ -45,7 +63,7 @@ def lead_time_module(graph):
     path = CONFIGS_DIR / "lead_times" / "fixed.yaml"
     with open(path) as f:
         raw = yaml.safe_load(f)
-    config = LeadTimeConfig.model_validate(raw)
+    config = ActualLeadTimeConfig.model_validate(raw)
     device = graph.node_types.device
     return LeadTimeModule(config, graph, device=str(device))
 
@@ -55,7 +73,7 @@ def real_demand_sampler(graph):
     path = CONFIGS_DIR / "demand" / "normal_iid.yaml"
     with open(path) as f:
         raw = yaml.safe_load(f)
-    config = DemandConfig.model_validate(raw)
+    config = ActualDemandConfig.model_validate(raw)
     device = graph.node_types.device
     return DemandSampler(config, graph, device=str(device))
 
@@ -65,79 +83,26 @@ def real_demand_sampler(graph):
 # ---------------------------------------------------------------------------
 
 
-class TestStepBuffersCreate:
-    @pytest.mark.parametrize("B", [1, 4, 16])
-    def test_shapes(self, graph, lead_time_module, B):
-        """All buffer tensors have the expected shapes."""
-        L_max = lead_time_module.L_max
-        dev = graph.node_types.device
-        bufs = StepBuffers.create(B, graph, L_max, dev)
-
-        N = graph.num_nodes
-        E = graph.num_edges
-        K = graph.num_skus
-        num_pools = graph.capacity_pools.pool_daily_cap.shape[0]
-
-        assert bufs.arrivals.shape == (B, N, K)
-        assert bufs.deductions.shape == (B, N, K)
-        assert bufs.new_pipeline.shape == (B, E, K, L_max)
-        assert bufs.a_ek.shape == (B, E, K)
-        assert bufs.total_out.shape == (B, N, K)
-        assert bufs.pool_consumption.shape == (B, num_pools)
-
-    def test_dtypes(self, graph, lead_time_module):
-        """All buffer tensors are float32."""
-        B = 4
-        L_max = lead_time_module.L_max
-        dev = graph.node_types.device
-        bufs = StepBuffers.create(B, graph, L_max, dev)
-
-        for name in (
-            "arrivals",
-            "deductions",
-            "new_pipeline",
-            "a_ek",
-            "total_out",
-            "pool_consumption",
-        ):
-            t = getattr(bufs, name)
-            assert t.dtype == torch.float32, f"{name} has dtype {t.dtype}"
-
-    def test_device_placement(self, graph, lead_time_module):
-        """All buffer tensors are on the same device as the graph."""
-        B = 4
-        L_max = lead_time_module.L_max
-        dev = graph.node_types.device
-        bufs = StepBuffers.create(B, graph, L_max, dev)
-
-        for name in (
-            "arrivals",
-            "deductions",
-            "new_pipeline",
-            "a_ek",
-            "total_out",
-            "pool_consumption",
-        ):
-            t = getattr(bufs, name)
-            assert t.device == dev, f"{name} on {t.device}, expected {dev}"
-
-    def test_initial_values_zero(self, graph, lead_time_module):
-        """All buffer tensors are initialised to zero."""
-        B = 4
-        L_max = lead_time_module.L_max
-        dev = graph.node_types.device
-        bufs = StepBuffers.create(B, graph, L_max, dev)
-
-        for name in (
-            "arrivals",
-            "deductions",
-            "new_pipeline",
-            "a_ek",
-            "total_out",
-            "pool_consumption",
-        ):
-            t = getattr(bufs, name)
-            assert t.sum().item() == 0.0, f"{name} is not zero"
+@pytest.mark.parametrize("batch", [1, 4, 16])
+def test_step_buffers_tensor_contract(graph, lead_time_module, batch):
+    device = graph.node_types.device
+    depth = lead_time_module.L_max
+    buffers = StepBuffers.create(batch, graph, depth, device)
+    n, e, k = graph.num_nodes, graph.num_edges, graph.num_skus
+    shapes = {
+        "arrivals": (batch, n, k),
+        "deductions": (batch, n, k),
+        "new_pipeline": (batch, e, k, depth),
+        "a_ek": (batch, e, k),
+        "total_out": (batch, n, k),
+        "pool_consumption": (batch, graph.capacity_pools.pool_daily_cap.shape[0]),
+    }
+    for name, shape in shapes.items():
+        tensor = getattr(buffers, name)
+        assert tensor.shape == shape, name
+        assert tensor.dtype == torch.float32, name
+        assert tensor.device == device, name
+        assert torch.count_nonzero(tensor) == 0, name
 
 
 # ---------------------------------------------------------------------------
@@ -148,13 +113,12 @@ class TestStepBuffersCreate:
 class TestBufferEquivalence:
     """step() with pre-allocated buffers must produce identical results."""
 
-    def _run_trajectory(
-        self, graph, lead_time_module, demand_sampler, seed, num_steps, use_buffers
-    ):
+    def _run_trajectory(self, graph, lead_time_module, demand_sampler, seed, num_steps, use_buffers):
         B = 8
         dev = graph.node_types.device
         L_max = lead_time_module.L_max
         st = SimState.zeros(B, graph, L_max, device=str(dev))
+        _publish_zero_policy_inputs(st, graph)
         st.inventory[:] = 50.0
 
         bufs = None
@@ -176,7 +140,6 @@ class TestBufferEquivalence:
                 episode_length=num_steps + 5,
                 generator=gen,
                 buffers=bufs,
-                allow_zero_reward=True,
             )
             snapshots.append(
                 {
@@ -228,6 +191,7 @@ class TestBufferEquivalence:
         results = {}
         for label, use_bufs in [("no_buf", False), ("buf", True)]:
             st = SimState.zeros(B, graph, L_max, device=str(dev))
+            _publish_zero_policy_inputs(st, graph)
             st.inventory[:] = 100.0
             bufs = StepBuffers.create(B, graph, L_max, dev) if use_bufs else None
 
@@ -245,7 +209,6 @@ class TestBufferEquivalence:
                     episode_length=20,
                     generator=gen,
                     buffers=bufs,
-                    allow_zero_reward=True,
                 )
             results[label] = {
                 "inventory": st.inventory.clone(),

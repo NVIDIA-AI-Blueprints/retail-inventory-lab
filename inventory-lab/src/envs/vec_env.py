@@ -16,7 +16,6 @@ GPU -> policy -> GPU sim step without per-step CPU/GPU copies.
 
 from __future__ import annotations
 
-from pathlib import Path
 from typing import Any, ClassVar
 
 import gymnasium as gym
@@ -24,27 +23,24 @@ import numpy as np
 import torch
 from torch import Tensor
 
-from inventory_lab.envs.actions import NonNegativityMethod, decode_actions
-from inventory_lab.envs.observations import ObservationConfig, build_obs, compute_obs_dim
+from inventory_lab._device import resolve_execution_device
+from inventory_lab.config.policy import ActionConfig, ObservationConstructionConfig
+from inventory_lab.envs.actions import decode_actions
+from inventory_lab.envs.observations import build_obs, compute_obs_dim
 from inventory_lab.graph.types import CompiledGraph
 from inventory_lab.sim.buffers import StepBuffers
 from inventory_lab.sim.costs import CostModule
 from inventory_lab.sim.demand import DemandSampler
 from inventory_lab.sim.kpi import compute_episode_kpis
 from inventory_lab.sim.lead_time import LeadTimeModule
+from inventory_lab.sim.policy_inputs import PolicyInputProvider, resolve_policy_inputs
 from inventory_lab.sim.state import SimState
 from inventory_lab.sim.transition import step as sim_step
 
 
-def obs_dim(graph: CompiledGraph, obs_config: ObservationConfig | None = None) -> int:
-    """Compute the flat observation dimension.
-
-    Thin wrapper around :func:`observations.compute_obs_dim` for backwards
-    compatibility.
-    """
-    if obs_config is None:
-        obs_config = ObservationConfig()
-    return compute_obs_dim(graph, obs_config)
+def obs_dim(graph: CompiledGraph, config: ObservationConstructionConfig) -> int:
+    """Compute the flat observation dimension for a policy contract."""
+    return compute_obs_dim(graph, config)
 
 
 # ---------------------------------------------------------------------------
@@ -52,7 +48,7 @@ def obs_dim(graph: CompiledGraph, obs_config: ObservationConfig | None = None) -
 # ---------------------------------------------------------------------------
 
 
-class InventoryVecEnv(gym.Env):  # type: ignore[type-arg]
+class InventoryVecEnv(gym.vector.VectorEnv[Tensor, Tensor | np.ndarray, Tensor]):
     """Batched Gymnasium environment wrapping the inventory simulator.
 
     Parameters
@@ -75,7 +71,10 @@ class InventoryVecEnv(gym.Env):  # type: ignore[type-arg]
         Optional seed for the shared RNG generator.
     """
 
-    metadata: ClassVar[dict[str, Any]] = {"render_modes": []}  # type: ignore[misc]
+    metadata: ClassVar[dict[str, Any]] = {  # type: ignore[misc]
+        "render_modes": [],
+        "autoreset_mode": gym.vector.AutoresetMode.SAME_STEP,
+    }
 
     def __init__(
         self,
@@ -88,13 +87,10 @@ class InventoryVecEnv(gym.Env):  # type: ignore[type-arg]
         lead_time_module: LeadTimeModule,
         device: str = "cpu",
         seed: int | None = None,
-        obs_config: ObservationConfig | None = None,
-        action_method: NonNegativityMethod = NonNegativityMethod.SOFTPLUS,
-        action_scale: float = 30.0,
-        action_round_to_int: bool = True,
-        initial_inventory_fn: Any | None = None,
-        experiment: Any | None = None,
-        experiment_path: Path | None = None,
+        observation_config: ObservationConstructionConfig,
+        action_config: ActionConfig,
+        policy_input_provider: PolicyInputProvider | None = None,
+        initial_inventory_template: Tensor | None = None,
     ) -> None:
         super().__init__()
 
@@ -104,17 +100,14 @@ class InventoryVecEnv(gym.Env):  # type: ignore[type-arg]
         self._cost_module = cost_module
         self._demand_sampler = demand_sampler
         self._lead_time_module = lead_time_module
-        self._device = torch.device(device)
+        self._device = resolve_execution_device(device)
         self._L_max = lead_time_module.L_max
-        self._initial_inventory_fn = initial_inventory_fn
+        self._initial_inventory_template = initial_inventory_template
+        self._policy_input_provider = policy_input_provider
 
         # Observation / action config
-        self._obs_config = obs_config or ObservationConfig(episode_length=episode_length)
-        self._action_method = action_method
-        self._action_scale = action_scale
-        self._action_round_to_int = action_round_to_int
-        self._experiment = experiment
-        self._experiment_path = experiment_path
+        self._observation_config = observation_config
+        self._action_config = action_config
 
         # RNG
         self._generator = torch.Generator(device=self._device)
@@ -122,7 +115,7 @@ class InventoryVecEnv(gym.Env):  # type: ignore[type-arg]
             self._generator.manual_seed(seed)
 
         # Spaces
-        od = compute_obs_dim(graph, self._obs_config)
+        od = compute_obs_dim(graph, self._observation_config)
         F = graph.num_actions
         self.observation_space = gym.spaces.Box(
             low=-np.inf,
@@ -155,7 +148,6 @@ class InventoryVecEnv(gym.Env):  # type: ignore[type-arg]
         self._state: SimState | None = None
         self._buffers: StepBuffers | None = None
         self._pipe_buffer: Tensor | None = None
-        self._mask_buffer: Tensor | None = None
         self._truncated: Tensor | None = None
         self._needs_reset = True
         self._steps_since_reset = 0
@@ -168,6 +160,10 @@ class InventoryVecEnv(gym.Env):  # type: ignore[type-arg]
     def num_envs(self) -> int:
         return self._num_envs
 
+    @num_envs.setter
+    def num_envs(self, value: int) -> None:
+        self._num_envs = value
+
     @property
     def episode_length(self) -> int:
         return self._episode_length
@@ -177,32 +173,20 @@ class InventoryVecEnv(gym.Env):  # type: ignore[type-arg]
         return self._graph
 
     @property
-    def experiment(self) -> Any | None:
-        return self._experiment
-
-    @property
-    def experiment_path(self) -> Path | None:
-        return self._experiment_path
-
-    @property
     def device(self) -> torch.device:
         return self._device
 
     @property
-    def obs_config(self) -> ObservationConfig:
-        return self._obs_config
+    def observation_config(self) -> ObservationConstructionConfig:
+        return self._observation_config
 
     @property
-    def action_method(self) -> NonNegativityMethod:
-        return self._action_method
+    def policy_input_provider(self) -> PolicyInputProvider | None:
+        return self._policy_input_provider
 
     @property
-    def action_scale(self) -> float:
-        return self._action_scale
-
-    @property
-    def action_round_to_int(self) -> bool:
-        return self._action_round_to_int
+    def action_config(self) -> ActionConfig:
+        return self._action_config
 
     @property
     def state(self) -> SimState:
@@ -240,10 +224,14 @@ class InventoryVecEnv(gym.Env):  # type: ignore[type-arg]
             self._generator.manual_seed(seed)
 
         if self._state is None:
-            self._state = SimState.zeros(self._num_envs, self._graph, self._L_max, self._device)
-            self._buffers = StepBuffers.create(
-                self._num_envs, self._graph, self._L_max, self._device
+            self._state = SimState.zeros(
+                self._num_envs,
+                self._graph,
+                self._L_max,
+                self._device,
+                initial_inventory_template=self._initial_inventory_template,
             )
+            self._buffers = StepBuffers.create(self._num_envs, self._graph, self._L_max, self._device)
             self._pipe_buffer = torch.zeros(
                 self._num_envs,
                 self._graph.num_nodes,
@@ -251,20 +239,11 @@ class InventoryVecEnv(gym.Env):  # type: ignore[type-arg]
                 dtype=torch.float32,
                 device=self._device,
             )
-            if self._obs_config.include_action_mask:
-                self._mask_buffer = torch.ones(
-                    self._num_envs,
-                    self._graph.num_actions,
-                    dtype=torch.float32,
-                    device=self._device,
-                )
             self._truncated = torch.zeros(
                 self._num_envs,
                 dtype=torch.bool,
                 device=self._device,
             )
-            if self._initial_inventory_fn is not None:
-                self._initial_inventory_fn(self._state, None)
         else:
             # Reset all environments
             all_mask = torch.ones(self._num_envs, dtype=torch.bool, device=self._device)
@@ -272,19 +251,24 @@ class InventoryVecEnv(gym.Env):  # type: ignore[type-arg]
 
         self._steps_since_reset = 0
         self._needs_reset = False
+        resolve_policy_inputs(
+            self._state,
+            self._graph,
+            self._demand_sampler,
+            self._lead_time_module,
+            self._cost_module,
+            self._policy_input_provider,
+        )
         obs = build_obs(
             self._state,
             self._graph,
-            self._obs_config,
+            self._observation_config,
             pipe_buffer=self._pipe_buffer,
-            mask_buffer=self._mask_buffer,
         )
         info = self._build_info()
         return obs, info
 
-    def step(
-        self, action: Tensor | np.ndarray
-    ) -> tuple[Tensor, Tensor, Tensor, Tensor, dict[str, Any]]:
+    def step(self, action: Tensor | np.ndarray) -> tuple[Tensor, Tensor, Tensor, Tensor, dict[str, Any]]:
         """Execute one step across all environments.
 
         Parameters
@@ -323,9 +307,7 @@ class InventoryVecEnv(gym.Env):  # type: ignore[type-arg]
         action = decode_actions(
             action,
             self._graph,
-            method=self._action_method,
-            scale=self._action_scale,
-            round_to_int=self._action_round_to_int,
+            self._action_config,
         )
 
         # --- Simulator transition (all semantics live here) ---
@@ -358,33 +340,58 @@ class InventoryVecEnv(gym.Env):  # type: ignore[type-arg]
         # Keep all tensors fixed-shape on device. Consumers use done_mask to
         # identify rows in final_obs and KPI tensors that correspond to
         # completed episodes.
-        obs = build_obs(
+        final_obs = build_obs(
             self._state,
             self._graph,
-            self._obs_config,
+            self._observation_config,
             pipe_buffer=self._pipe_buffer,
-            mask_buffer=self._mask_buffer,
         )
-        info["final_obs"] = obs.clone()
-        self._state.reset(terminated)
-        reset_obs = build_obs(
-            self._state,
-            self._graph,
-            self._obs_config,
-            pipe_buffer=self._pipe_buffer,
-            mask_buffer=self._mask_buffer,
-        )
-        obs.copy_(torch.where(terminated.unsqueeze(1), reset_obs, obs))
+        info["final_obs"] = final_obs.clone()
+        info["_final_obs"] = terminated.clone()
         if episode_done:
+            # Preserve the charged step diagnostics before the physical reset
+            # clears the simulator's per-step tensors and policy snapshot.
+            info["cost_components"] = info["cost_components"].clone()
+            self._state.reset(terminated)
+            resolve_policy_inputs(
+                self._state,
+                self._graph,
+                self._demand_sampler,
+                self._lead_time_module,
+                self._cost_module,
+                self._policy_input_provider,
+            )
+            obs = build_obs(
+                self._state,
+                self._graph,
+                self._observation_config,
+                pipe_buffer=self._pipe_buffer,
+            )
             self._steps_since_reset = 0
+        else:
+            # Resolve the next decision snapshot only after the completed
+            # transition, immediately before exposing its actionable state.
+            resolve_policy_inputs(
+                self._state,
+                self._graph,
+                self._demand_sampler,
+                self._lead_time_module,
+                self._cost_module,
+                self._policy_input_provider,
+            )
+            obs = build_obs(
+                self._state,
+                self._graph,
+                self._observation_config,
+                pipe_buffer=self._pipe_buffer,
+            )
         return obs, reward, terminated, truncated, info
 
-    def close(self) -> None:
+    def close_extras(self, **kwargs: Any) -> None:
         """Release references to simulator tensors."""
         self._state = None
         self._buffers = None
         self._pipe_buffer = None
-        self._mask_buffer = None
         self._truncated = None
         self._needs_reset = True
 
@@ -409,7 +416,7 @@ class InventoryVecEnv(gym.Env):  # type: ignore[type-arg]
         }
 
         if terminated_mask is not None:
-            info["kpis"] = compute_episode_kpis(self._state, self._graph, self._cost_module)
+            info["kpis"] = compute_episode_kpis(self._state, self._graph)
             info["done_mask"] = terminated_mask
 
         return info

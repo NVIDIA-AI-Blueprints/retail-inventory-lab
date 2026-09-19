@@ -18,13 +18,13 @@ the simulator instead of duplicating simulator behavior.
 For package consumers, install directly from GitHub:
 
 ```bash
-python -m pip install "inventory-lab @ git+https://github.com/NVIDIA-AI-Blueprints/retail-inventory-lab.git"
+python -m pip install "inventory-lab @ git+https://github.com/NVIDIA-AI-Blueprints/retail-inventory-lab.git#subdirectory=inventory-lab"
 ```
 
 Install the TorchRL extra when using TorchRL training or evaluation paths:
 
 ```bash
-python -m pip install "inventory-lab[torchrl] @ git+https://github.com/NVIDIA-AI-Blueprints/retail-inventory-lab.git"
+python -m pip install "inventory-lab[torchrl] @ git+https://github.com/NVIDIA-AI-Blueprints/retail-inventory-lab.git#subdirectory=inventory-lab"
 ```
 
 ## Skills For Library Consumers
@@ -55,8 +55,8 @@ uv run --directory inventory-lab python -c "import inventory_lab; print(inventor
 Run checks before finishing library code changes:
 
 ```bash
-uv run --directory inventory-lab python -m ruff check src tests examples
-uv run --directory inventory-lab python -m mypy src
+uv run --directory inventory-lab python -m ruff check src tests examples scripts
+uv run --directory inventory-lab python scripts/run_mypy.py
 uv run --directory inventory-lab python -m pytest
 ```
 
@@ -75,13 +75,34 @@ Run examples from the repository root:
 
 ```bash
 uv run --directory inventory-lab python examples/ss/evaluate.py \
-  --experiment configs/experiments/baseline_experiment.yaml \
+  --scenario baseline --policy-config examples/configs/policies/dynamic_ss_cpu_smoke.yaml \
+  --device cpu --num-envs 2 --world-size 1 --horizon 2 --base-seed 42 \
+  --evaluation-protocol examples/configs/evaluation/cpu_smoke.yaml \
   --output-dir artifacts/ss_eval
 
 uv run --directory inventory-lab --extra torchrl python examples/mlp/train.py \
-  --experiment configs/experiments/baseline_experiment.yaml \
+  --scenario baseline --policy-config examples/configs/policies/mlp_cpu_smoke.yaml \
+  --device cpu --num-envs 2 --world-size 1 --horizon 2 --base-seed 42 \
+  --training-protocol examples/configs/training/cpu_smoke.yaml \
+  --post-training-evaluation-protocol examples/configs/evaluation/cpu_smoke.yaml \
   --output-dir runs/mlp_demo
 ```
+
+Evaluate the included trusted local Python policy with the same standalone
+scenario, runtime, and evaluation APIs:
+
+```bash
+uv run --directory inventory-lab python examples/policy/evaluate.py \
+  --scenario baseline --policy-config examples/policy/policy.yaml \
+  --device cpu --num-envs 2 --world-size 1 --horizon 2 --base-seed 42 \
+  --evaluation-protocol examples/configs/evaluation/cpu_smoke.yaml \
+  --output-dir artifacts/local_policy_eval --trajectories
+```
+
+The policy config's parent directory is its policy root. Local source code is
+trusted and unrestricted internally, while Inventory Lab strictly validates
+its fixed construction signature, declared source and asset paths, and every
+requested-action tensor before the simulator applies feasibility and costs.
 
 GPU, multi-GPU, multi-node, performance, and live-service tests require the
 matching runtime and may be expensive. Do not run those broad checks unless the
@@ -127,9 +148,9 @@ task calls for them or the environment clearly supports them.
 - Keep simulator semantics in `src/sim/`; do not reimplement costs, rewards,
   feasibility, transition order, demand, lead times, or KPI accumulation in
   examples, adapters, or assistant code.
-- Keep workflows config-backed. Experiment YAML should own simulator scale,
-  devices, seeds, policy settings, PPO/runtime settings, and tracking backend
-  selection.
+- Keep simulator truth in immutable scenario bundles. Callers pass runtime,
+  seeds, policy, protocol, tracking, and output inputs separately; do not add a
+  composite run document or compatibility loader.
 - Keep hot-path rollout logic tensorized on the selected device. Avoid
   `.cpu()`, `.numpy()`, `.tolist()`, and `.item()` inside per-step or
   per-environment loops.

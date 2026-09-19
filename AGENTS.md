@@ -26,10 +26,14 @@ assistant, examples, or environment adapters.
   dependencies.
 - Add or update focused tests when changing behavior.
 - Use `uv` for local development commands.
+- If CUDA is unavailable inside the sandbox, retry GPU discovery and a tiny allocation with `sandbox_permissions="require_escalated"` before concluding GPUs are unavailable.
 - Do not edit generated benchmark outputs, local experiment artifacts, caches,
   or large result files unless the task explicitly asks for that.
 - Update documentation when a public command, config shape, example workflow,
   assistant workflow, or library API changes.
+- Inventory Lab scenario bundles own simulator truth. Callers pass runtime,
+  policy, protocol, tracking, and output inputs separately. Do not restore the
+  removed composite experiment configuration path.
 
 ## Shared Commands
 

@@ -14,8 +14,13 @@ from __future__ import annotations
 
 import pytest
 import torch
+from pydantic import ValidationError
 
-from inventory_lab.config.demand import DemandConfig
+from inventory_lab.config.demand import (
+    ActualDemandConfig,
+    DemandSkuParams,
+    TargetNodeDemandParams,
+)
 from inventory_lab.graph.compiler import compile_graph
 from inventory_lab.sim.demand import DemandSampler
 
@@ -36,7 +41,7 @@ def demand_config(configs_dir):
     path = configs_dir / "demand" / "normal_iid.yaml"
     with open(path) as f:
         raw = yaml.safe_load(f)
-    return DemandConfig.model_validate(raw)
+    return ActualDemandConfig.model_validate(raw)
 
 
 @pytest.fixture
@@ -49,52 +54,21 @@ def sampler(demand_config, baseline_graph, device):
 # ---------------------------------------------------------------------------
 
 
-class TestShapes:
-    def test_mu_shape(self, sampler, baseline_scenario_dims):
-        N_ret = baseline_scenario_dims["N_ret"]
-        K = baseline_scenario_dims["K"]
-        assert sampler.mu.shape == (N_ret, K)
-
-    def test_sigma_shape(self, sampler, baseline_scenario_dims):
-        N_ret = baseline_scenario_dims["N_ret"]
-        K = baseline_scenario_dims["K"]
-        assert sampler.sigma.shape == (N_ret, K)
-
-    def test_sample_shape(self, sampler, baseline_scenario_dims, small_batch_size):
-        N_ret = baseline_scenario_dims["N_ret"]
-        K = baseline_scenario_dims["K"]
-        B = small_batch_size
-        out = sampler.sample(B)
-        assert out.shape == (B, N_ret, K)
-
-    def test_sample_batch_1(self, sampler, baseline_scenario_dims):
-        N_ret = baseline_scenario_dims["N_ret"]
-        K = baseline_scenario_dims["K"]
-        out = sampler.sample(1)
-        assert out.shape == (1, N_ret, K)
-
-    def test_sample_large_batch(self, sampler, baseline_scenario_dims):
-        N_ret = baseline_scenario_dims["N_ret"]
-        K = baseline_scenario_dims["K"]
-        out = sampler.sample(256)
-        assert out.shape == (256, N_ret, K)
+@pytest.mark.parametrize("batch", [1, 4, 256])
+def test_demand_tensor_contract(sampler, baseline_scenario_dims, device, batch):
+    shape = (baseline_scenario_dims["N_ret"], baseline_scenario_dims["K"])
+    for tensor in (sampler.mu, sampler.sigma):
+        assert tensor.shape == shape
+        assert tensor.device == torch.device(device)
+    sample = sampler.sample(batch)
+    assert sample.shape == (batch, *shape)
+    assert sample.dtype == torch.float32
+    assert sample.device == torch.device(device)
 
 
 # ---------------------------------------------------------------------------
 # Device tests
 # ---------------------------------------------------------------------------
-
-
-class TestDevice:
-    def test_mu_on_device(self, sampler, device):
-        assert sampler.mu.device == torch.device(device)
-
-    def test_sigma_on_device(self, sampler, device):
-        assert sampler.sigma.device == torch.device(device)
-
-    def test_sample_on_device(self, sampler, device, small_batch_size):
-        out = sampler.sample(small_batch_size)
-        assert out.device == torch.device(device)
 
 
 # ---------------------------------------------------------------------------
@@ -112,10 +86,6 @@ class TestInvariants:
         """Demand values must be integer (x == round(x))."""
         out = sampler.sample(small_batch_size)
         assert torch.allclose(out, out.round())
-
-    def test_dtype_float32(self, sampler, small_batch_size):
-        out = sampler.sample(small_batch_size)
-        assert out.dtype == torch.float32
 
     def test_nonnegative_large_batch(self, sampler):
         """Property holds over a large batch to stress-test tail clamping."""
@@ -173,7 +143,7 @@ class TestStatistics:
         the average of configured per-SKU means (zero for unconfigured)."""
         B = 8192
         K = baseline_graph.num_skus
-        out = sampler.sample(B)
+        out = sampler.sample(B, generator=torch.Generator(device=baseline_graph.device).manual_seed(1729))
         mean_val = out[:, 0, :].mean().item()
         node_cfg = demand_config.target_nodes["retailer_0"]
         if node_cfg.per_sku is not None:
@@ -181,16 +151,14 @@ class TestStatistics:
             expected = total_mean / K
         else:
             expected = node_cfg.mean
-        assert abs(mean_val - expected) < expected * 0.05, (
-            f"Expected mean ~{expected:.2f}, got {mean_val:.2f}"
-        )
+        assert abs(mean_val - expected) < expected * 0.05, f"Expected mean ~{expected:.2f}, got {mean_val:.2f}"
 
     def test_retailer1_mean(self, sampler, demand_config, baseline_graph):
         """Sample mean across all K SKU slots for retailer_1 should match
         the average of configured per-SKU means (zero for unconfigured)."""
         B = 8192
         K = baseline_graph.num_skus
-        out = sampler.sample(B)
+        out = sampler.sample(B, generator=torch.Generator(device=baseline_graph.device).manual_seed(1729))
         mean_val = out[:, 1, :].mean().item()
         node_cfg = demand_config.target_nodes["retailer_1"]
         if node_cfg.per_sku is not None:
@@ -198,21 +166,16 @@ class TestStatistics:
             expected = total_mean / K
         else:
             expected = node_cfg.mean
-        assert abs(mean_val - expected) < expected * 0.05, (
-            f"Expected mean ~{expected:.2f}, got {mean_val:.2f}"
-        )
+        assert abs(mean_val - expected) < expected * 0.05, f"Expected mean ~{expected:.2f}, got {mean_val:.2f}"
 
     def test_per_sku_means_can_differ(self, baseline_graph, device):
         """Distinct per-SKU means produce distinct sampled averages."""
-        from inventory_lab.config.demand import DemandConfig
+        from inventory_lab.config.demand import ActualDemandConfig
 
-        cfg = DemandConfig(
-            name="per_sku_diff",
+        cfg = ActualDemandConfig(
             family="normal",
-            on_device_sampling=True,
             nonnegative_projection="clamp_zero",
             integer_projection="round",
-            seed_strategy="per_env_stream",
             target_nodes={
                 "retailer_0": {
                     "per_sku": {
@@ -229,7 +192,7 @@ class TestStatistics:
             },
         )
         sam = DemandSampler(cfg, baseline_graph, device=device)
-        out = sam.sample(4096)
+        out = sam.sample(4096, generator=torch.Generator(device=device).manual_seed(1730))
         # Retailer_0 local index is 0; sku_id 1001 and 1002 map to first two sku indices.
         m_hi = out[:, 0, baseline_graph.sku_id_to_idx[1001]].mean().item()
         m_lo = out[:, 0, baseline_graph.sku_id_to_idx[1002]].mean().item()
@@ -242,17 +205,55 @@ class TestStatistics:
 
 
 class TestValidation:
-    def test_unknown_node_raises(self, demand_config, baseline_graph, device):
-        """DemandConfig referencing a non-existent node name should raise ValueError."""
-        from inventory_lab.config.demand import DemandConfig, TargetNodeDemandParams
+    @pytest.mark.parametrize("model", [DemandSkuParams, TargetNodeDemandParams])
+    @pytest.mark.parametrize(
+        "field_name",
+        ["mean", "std"],
+    )
+    @pytest.mark.parametrize(
+        "value",
+        [float("nan"), float("inf"), float("-inf"), 1e100],
+    )
+    def test_demand_moments_reject_nonexecutable_float32_values(
+        self,
+        model,
+        field_name,
+        value,
+    ):
+        values = {"mean": 10.0, "std": 2.0}
+        values[field_name] = value
 
-        bad_config = DemandConfig(
-            name="bad",
+        with pytest.raises(ValidationError, match="finite float32"):
+            model.model_validate(values)
+
+    @pytest.mark.parametrize("model", [DemandSkuParams, TargetNodeDemandParams])
+    def test_positive_demand_mean_must_survive_float32_narrowing(self, model):
+        with pytest.raises(ValidationError, match="remain positive"):
+            model.model_validate({"mean": 1e-100, "std": 0.0})
+
+    def test_graph_derived_empty_slots_keep_zero_mean_and_sigma(self, baseline_graph, device):
+        config = ActualDemandConfig.model_validate(
+            {
+                "family": "normal",
+                "nonnegative_projection": "clamp_zero",
+                "integer_projection": "round",
+                "target_nodes": {"retailer_0": {"per_sku": {1001: {"mean": 10.0, "std": 2.0}}}},
+            }
+        )
+
+        resolved = DemandSampler(config, baseline_graph, device=device)
+
+        assert (resolved.mu == 0).any()
+        assert (resolved.sigma[resolved.mu == 0] == 0).all()
+
+    def test_unknown_node_raises(self, demand_config, baseline_graph, device):
+        """ActualDemandConfig referencing a non-existent node name should raise ValueError."""
+        from inventory_lab.config.demand import ActualDemandConfig, TargetNodeDemandParams
+
+        bad_config = ActualDemandConfig(
             family="normal",
-            on_device_sampling=True,
             nonnegative_projection="clamp_zero",
             integer_projection="round",
-            seed_strategy="per_env_stream",
             target_nodes={
                 "nonexistent_node": TargetNodeDemandParams(mean=10.0, std=2.0),
             },
@@ -261,16 +262,13 @@ class TestValidation:
             DemandSampler(bad_config, baseline_graph, device=device)
 
     def test_unknown_sku_raises(self, baseline_graph, device):
-        """DemandConfig with unknown sku_id should raise ValueError."""
-        from inventory_lab.config.demand import DemandConfig
+        """ActualDemandConfig with unknown sku_id should raise ValueError."""
+        from inventory_lab.config.demand import ActualDemandConfig
 
-        bad_config = DemandConfig(
-            name="bad_sku",
+        bad_config = ActualDemandConfig(
             family="normal",
-            on_device_sampling=True,
             nonnegative_projection="clamp_zero",
             integer_projection="round",
-            seed_strategy="per_env_stream",
             target_nodes={
                 "retailer_0": {
                     "per_sku": {
@@ -281,3 +279,68 @@ class TestValidation:
         )
         with pytest.raises(ValueError, match="unknown sku_id"):
             DemandSampler(bad_config, baseline_graph, device=device)
+
+
+@pytest.mark.parametrize(
+    ("projection", "expected"),
+    [
+        ("floor", [2.0, 2.0, 2.0]),
+        ("round", [2.0, 2.0, 3.0]),
+        ("ceil", [3.0, 3.0, 3.0]),
+    ],
+)
+def test_demand_projection_has_independent_fractional_and_tie_oracles(baseline_graph, device, projection, expected):
+    config = ActualDemandConfig.model_validate(
+        {
+            "family": "normal",
+            "nonnegative_projection": "clamp_zero",
+            "integer_projection": projection,
+            "target_nodes": {
+                "retailer_0": {
+                    "per_sku": {
+                        1001: {"mean": 2.1, "std": 0.0},
+                        1002: {"mean": 2.5, "std": 0.0},
+                        1003: {"mean": 2.9, "std": 0.0},
+                    }
+                }
+            },
+        }
+    )
+    sampler = DemandSampler(config, baseline_graph, device=device)
+    oracle = torch.zeros(4, 2, baseline_graph.num_skus, device=device)
+    oracle[:, 0, :3] = torch.tensor(expected, device=device)
+    for buffered in (False, True):
+        out = torch.empty_like(oracle) if buffered else None
+        actual = sampler.sample(4, generator=torch.Generator(device=device).manual_seed(2026), out=out)
+        torch.testing.assert_close(actual, oracle)
+
+
+def test_projected_demand_mean_and_dispersion_match_discrete_normal(baseline_graph, device):
+    # Round then clamp N(2, 3): projection/clipping noticeably change both moments.
+    # Compute probabilities from the analytic normal CDF, not sampler tensors/draws.
+    from math import erf, sqrt
+
+    config = ActualDemandConfig.model_validate(
+        {
+            "family": "normal",
+            "nonnegative_projection": "clamp_zero",
+            "integer_projection": "round",
+            "target_nodes": {"retailer_0": {"per_sku": {1001: {"mean": 2.0, "std": 3.0}}}},
+        }
+    )
+    sampler = DemandSampler(config, baseline_graph, device=device)
+    values = sampler.sample(65536, generator=torch.Generator(device=device).manual_seed(314159))[
+        :, 0, baseline_graph.sku_id_to_idx[1001]
+    ]
+
+    def cdf(x):
+        return (1 + erf((x - 2.0) / (3.0 * sqrt(2.0)))) / 2
+
+    # k=0 absorbs the entire left tail. Remaining omitted right tail > 9 sigma.
+    probabilities = [cdf(0.5)] + [cdf(k + 0.5) - cdf(k - 0.5) for k in range(1, 33)]
+    mean = sum(k * probability for k, probability in enumerate(probabilities))
+    variance = sum((k - mean) ** 2 * probability for k, probability in enumerate(probabilities))
+    # 0.07 exceeds six standard errors for mean and dispersion at n=65536,
+    # yet easily rejects omitted std, wrong std, or failure to clamp negatives.
+    assert values.mean().item() == pytest.approx(mean, abs=0.07)
+    assert values.std().item() == pytest.approx(sqrt(variance), abs=0.07)

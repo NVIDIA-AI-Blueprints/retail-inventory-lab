@@ -172,6 +172,40 @@ Read [Supply Chain Training Gym](docs/lab/supply-chain-training-gym.md) for the
 environment boundary and [the mathematical appendix](docs/lab/math_appendix.md)
 for exact simulator semantics.
 
+### Use Inventory Lab Directly
+
+Install the standalone package from GitHub, adding the `torchrl` or `mlflow`
+extras when those integrations are needed:
+
+```bash
+python -m pip install "inventory-lab[torchrl] @ git+https://github.com/NVIDIA-AI-Blueprints/retail-inventory-lab.git#subdirectory=inventory-lab"
+```
+
+Inventory Lab ships immutable `baseline`, `retail_18n_100sku_v1`, and
+`retail_10n_2000sku_v1` scenario bundles. Callers select a scenario and supply
+runtime, policy, protocol, tracking, and output inputs separately:
+
+```python
+from inventory_lab.config import RuntimeConfig
+from inventory_lab.envs import make_scenario_vec_env
+
+env = make_scenario_vec_env(
+    scenario="baseline",
+    runtime=RuntimeConfig(device="cpu", num_envs=2),
+    horizon=30,
+    base_seed=42,
+)
+observations, info = env.reset()
+```
+
+The primary APIs are `load_scenario_components`, `make_scenario_vec_env`,
+`make_scenario_torchrl_env`, and `run_scenario_evaluation`. The maintained
+heuristic, TorchRL, and trusted-local-policy workflows live under
+`inventory-lab/examples/`. See the
+[Inventory Lab getting-started guide](docs/lab/getting-started.md) and
+[configuration schema](docs/lab/config_schema.md) for installation, examples,
+and the complete ownership contract.
+
 
 ## Agent-Driven Workflow
 

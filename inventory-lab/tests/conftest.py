@@ -11,15 +11,13 @@ from pathlib import Path
 import pytest
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
-CONFIGS_DIR = REPO_ROOT / "configs"
-BASELINE_NETWORK_DIR = CONFIGS_DIR / "networks" / "baseline_structure"
-TS1_NETWORK_DIR = CONFIGS_DIR / "networks" / "test_structure_1"
-TS2_NETWORK_DIR = CONFIGS_DIR / "networks" / "test_structure_2"
+CONFIGS_DIR = REPO_ROOT / "tests" / "fixtures" / "configs"
+BASELINE_NETWORK_DIR = REPO_ROOT / "src" / "scenarios" / "baseline" / "graph"
+RETAIL_NETWORK_DIR = REPO_ROOT / "src" / "scenarios" / "retail_18n_100sku_v1" / "graph"
 
 
-@pytest.fixture
-def repo_root() -> Path:
-    return REPO_ROOT
+
+
 
 
 @pytest.fixture
@@ -32,22 +30,12 @@ def baseline_network_dir() -> Path:
     return BASELINE_NETWORK_DIR
 
 
-@pytest.fixture
-def deterministic_seed() -> int:
-    return 42
 
 
-@pytest.fixture
-def device() -> str:
-    """Return 'cuda:0' if available, else 'cpu'."""
-    try:
-        import torch
-
-        if torch.cuda.is_available():
-            return "cuda:0"
-    except ImportError:
-        pass
-    return "cpu"
+@pytest.fixture(scope="module", params=["cpu", pytest.param("cuda:0", marks=pytest.mark.gpu)])
+def device(request) -> str:
+    """Always collect CPU and explicitly GPU-marked CUDA parameter cases."""
+    return request.param
 
 
 @pytest.fixture
@@ -101,40 +89,18 @@ def baseline_scenario_dims() -> dict[str, int]:
 
 
 @pytest.fixture
-def ts1_network_dir() -> Path:
-    return TS1_NETWORK_DIR
+def retail_network_dir() -> Path:
+    return RETAIL_NETWORK_DIR
 
 
 @pytest.fixture
-def ts1_scenario_dims() -> dict[str, int]:
-    """Expected dimensions for the test_structure_1 scenario."""
+def retail_scenario_dims() -> dict[str, int]:
+    """Expected dimensions for the retail scenario."""
     return {
         "N": 18,
-        "E": 25,
-        "K": 40,
-        "F": 375,
-        "N_ret": 12,
-        "L_max": 5,
-    }
-
-
-@pytest.fixture
-def ts2_network_dir() -> Path:
-    return TS2_NETWORK_DIR
-
-
-@pytest.fixture
-def ts2_scenario_dims() -> dict[str, int]:
-    """Expected dimensions for the test_structure_2 scaled scenario.
-
-    See ``configs/networks/test_structure_2/README.md`` for the memory
-    budget and topology rationale.
-    """
-    return {
-        "N": 82,
-        "E": 150,
-        "K": 400,
-        "F": 7740,
-        "N_ret": 60,
-        "L_max": 7,
+        "E": 32,
+        "K": 100,
+        "F": 2800,
+        "N_ret": 8,
+        "L_max": 14,
     }

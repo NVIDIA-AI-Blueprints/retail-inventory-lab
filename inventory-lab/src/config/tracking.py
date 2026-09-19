@@ -7,7 +7,9 @@ MLflow is opt-in; the tracker gracefully degrades if the package is missing.
 
 from __future__ import annotations
 
-from pydantic import BaseModel, ConfigDict
+from typing import Literal
+
+from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 
 class TensorBoardConfig(BaseModel):
@@ -48,11 +50,7 @@ class MLflowConfig(BaseModel):
 
 
 class TrackingConfig(BaseModel):
-    """Unified experiment tracking configuration.
-
-    When ``None`` on ``ExperimentConfig``, defaults to TensorBoard-only
-    (backward compatible).
-    """
+    """Unified tracking configuration for direct library callers."""
 
     model_config = ConfigDict(extra="forbid")
 
@@ -60,8 +58,50 @@ class TrackingConfig(BaseModel):
     mlflow: MLflowConfig = MLflowConfig()
 
 
+class TensorBoardTrackingConfig(BaseModel):
+    """Explicit caller-owned TensorBoard destination."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    kind: Literal["tensorboard"] = "tensorboard"
+    log_dir: str = Field(min_length=1)
+
+
+class MLflowTrackingConfig(BaseModel):
+    """Explicit caller-owned MLflow destination."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    kind: Literal["mlflow"] = "mlflow"
+    tracking_uri: str = Field(min_length=1)
+    experiment_name: str = Field(min_length=1)
+    artifact_location: str | None = None
+    run_name: str | None = None
+    tags: dict[str, str] = Field(default_factory=dict)
+
+
+class TrackingProtocol(BaseModel):
+    """Opt-in caller-owned tracking selection with no implicit destination."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    backends: list[TensorBoardTrackingConfig | MLflowTrackingConfig] = Field(
+        default_factory=list
+    )
+
+    @model_validator(mode="after")
+    def backend_kinds_are_unique(self) -> TrackingProtocol:
+        kinds = [backend.kind for backend in self.backends]
+        if len(kinds) != len(set(kinds)):
+            raise ValueError("tracking backend kinds must be unique")
+        return self
+
+
 __all__ = [
     "MLflowConfig",
+    "MLflowTrackingConfig",
     "TensorBoardConfig",
+    "TensorBoardTrackingConfig",
     "TrackingConfig",
+    "TrackingProtocol",
 ]

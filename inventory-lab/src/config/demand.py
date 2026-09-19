@@ -6,9 +6,11 @@ Maps to the exogenous information (W) element of the MDP.
 
 from __future__ import annotations
 
-from typing import Any, Literal
+from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, field_validator, model_validator
+
+from inventory_lab.config._numeric import validate_finite_float32
 
 
 class DemandSkuParams(BaseModel):
@@ -22,6 +24,7 @@ class DemandSkuParams(BaseModel):
     @field_validator("mean")
     @classmethod
     def mean_must_be_positive(cls, v: float) -> float:
+        v = validate_finite_float32(v, "mean", must_remain_positive=True)
         if v <= 0:
             raise ValueError(f"mean must be positive, got {v}")
         return v
@@ -29,6 +32,7 @@ class DemandSkuParams(BaseModel):
     @field_validator("std")
     @classmethod
     def std_must_be_nonnegative(cls, v: float) -> float:
+        v = validate_finite_float32(v, "std")
         if v < 0:
             raise ValueError(f"std must be non-negative, got {v}")
         return v
@@ -46,15 +50,19 @@ class TargetNodeDemandParams(BaseModel):
     @field_validator("mean")
     @classmethod
     def mean_must_be_positive(cls, v: float | None) -> float | None:
-        if v is not None and v <= 0:
-            raise ValueError(f"mean must be positive, got {v}")
+        if v is not None:
+            v = validate_finite_float32(v, "mean", must_remain_positive=True)
+            if v <= 0:
+                raise ValueError(f"mean must be positive, got {v}")
         return v
 
     @field_validator("std")
     @classmethod
     def std_must_be_nonnegative(cls, v: float | None) -> float | None:
-        if v is not None and v < 0:
-            raise ValueError(f"std must be non-negative, got {v}")
+        if v is not None:
+            v = validate_finite_float32(v, "std")
+            if v < 0:
+                raise ValueError(f"std must be non-negative, got {v}")
         return v
 
     @model_validator(mode="after")
@@ -73,41 +81,41 @@ class TargetNodeDemandParams(BaseModel):
         return self
 
 
-class DemandSamplingConfig(BaseModel):
-    """Device-side sampling settings for demand generation."""
+class ActualDemandConfig(BaseModel):
+    """Strict simulator-owned actual-demand process for a scenario bundle."""
 
     model_config = ConfigDict(extra="forbid")
 
-    dtype: str = "float32"
-    device_source: str = "simulator_device"
-    deterministic_replay_supported: bool = True
-
-
-class DemandConfig(BaseModel):
-    """Full demand model configuration.
-
-    Specifies distribution family, per-node or per-SKU parameters, projection
-    rules, and device-side sampling settings.
-    """
-
-    model_config = ConfigDict(extra="forbid")
-
-    name: str
-    family: Literal["normal"]
-    on_device_sampling: bool
+    family: Literal["normal", "negative_binomial"]
     nonnegative_projection: Literal["clamp_zero"]
     integer_projection: Literal["floor", "round", "ceil"]
-    # Note: per_env_stream accepted but not yet implemented; treated as global.
-    seed_strategy: Literal["per_env_stream", "global"]
     target_nodes: dict[str, TargetNodeDemandParams]
-    sku_broadcast: Literal["uniform", "per_sku"] | None = None  # FUTURE: not yet consumed
-    sampling: DemandSamplingConfig | None = None  # FUTURE: not yet consumed
-    notes: Any | None = None
+
+    @model_validator(mode="after")
+    def validate_family(self) -> ActualDemandConfig:
+        if self.family == "negative_binomial":
+            if self.integer_projection != "round":
+                raise ValueError("negative_binomial requires integer_projection='round'")
+            for node in self.target_nodes.values():
+                parameters = node.per_sku.values() if node.per_sku is not None else [node]
+                for params in parameters:
+                    assert params.mean is not None and params.std is not None
+                    if params.std**2 <= params.mean:
+                        raise ValueError("negative_binomial requires std**2 > mean > 0")
+        return self
+
+    @field_validator("target_nodes")
+    @classmethod
+    def target_nodes_must_not_be_empty(
+        cls, value: dict[str, TargetNodeDemandParams]
+    ) -> dict[str, TargetNodeDemandParams]:
+        if not value:
+            raise ValueError("target_nodes cannot be empty")
+        return value
 
 
 __all__ = [
-    "DemandConfig",
-    "DemandSamplingConfig",
+    "ActualDemandConfig",
     "DemandSkuParams",
     "TargetNodeDemandParams",
 ]

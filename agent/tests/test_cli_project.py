@@ -6,6 +6,7 @@ import json
 import os
 import subprocess
 import tomllib
+from collections.abc import Iterator
 from datetime import UTC, datetime
 from pathlib import Path
 
@@ -90,7 +91,7 @@ def test_project_init_creates_and_commits_project(tmp_path: Path) -> None:
     result = CliRunner().invoke(main, ["project", "init", "codex", str(project)])
 
     assert result.exit_code == 0, result.output
-    assert {path.relative_to(project) for path in project.rglob("*") if path.name != ".git"} >= {
+    assert {path.relative_to(project) for path in _project_paths(project)} >= {
         Path(".agents"),
         Path(".agents/skills"),
         Path(".agents/skills/inventory-policy-development/SKILL.md"),
@@ -427,20 +428,20 @@ def test_project_init_is_idempotent(tmp_path: Path, fake_uv: Path) -> None:
     runner = CliRunner()
 
     first = runner.invoke(main, ["project", "init", "codex", str(project)])
+    assert first.exit_code == 0, first.output
     first_files = {
         path.relative_to(project): path.read_bytes()
-        for path in project.rglob("*")
-        if path.is_file() and ".git" not in path.relative_to(project).parts
+        for path in _project_paths(project)
+        if path.is_file()
     }
     second = runner.invoke(main, ["project", "init", "codex", str(project)])
+    assert second.exit_code == 0, second.output
     second_files = {
         path.relative_to(project): path.read_bytes()
-        for path in project.rglob("*")
-        if path.is_file() and ".git" not in path.relative_to(project).parts
+        for path in _project_paths(project)
+        if path.is_file()
     }
 
-    assert first.exit_code == 0, first.output
-    assert second.exit_code == 0, second.output
     assert second_files == first_files
     assert _git(project, "status", "--porcelain") == ""
     assert _git(project, "rev-list", "--count", "HEAD") == "1"
@@ -841,6 +842,17 @@ def _experiment_service(tmp_path: Path) -> tuple[ExperimentService, Registry[Exp
         repo_root=tmp_path,
     )
     return service, registry
+
+
+def _project_paths(project: Path) -> Iterator[Path]:
+    """Enumerate project paths without entering Git's changing internal storage."""
+    for entry in project.iterdir():
+        # Filter before recursion so background Git maintenance cannot race the scan.
+        if entry.name == ".git":
+            continue
+        yield entry
+        if entry.is_dir():
+            yield from entry.rglob("*")
 
 
 def _git(project: Path, *args: str) -> str:

@@ -2,10 +2,11 @@
 
 GPU-side stochastic sampler for exogenous retail demand.
 
-Implements equation (D) from docs/lab/math_appendix.md A.4:
+Normal sampling implements equation (D) from docs/math_appendix.md A.4:
 
     D_{n,k,t} = max(0, round(Normal(mu, sigma)))
 
+Negative-binomial sampling uses the Gamma-Poisson mixture in A.4.
 Output tensor shape: (B, N_ret, K) float32, non-negative integer values.
 
 MDP element: exogenous information (W) -- demand process.
@@ -18,22 +19,22 @@ import logging
 import torch
 from torch import Tensor
 
-from inventory_lab.config.demand import DemandConfig
+from inventory_lab.config.demand import ActualDemandConfig
 from inventory_lab.graph.types import CompiledGraph
 
 logger = logging.getLogger(__name__)
 
 
 class DemandSampler:
-    """GPU-side demand sampler from Normal(mu, sigma) distribution.
+    """Device-side Normal or negative-binomial demand sampler.
 
-    Implements equation (D) from math_appendix.md A.4:
-        D = max(0, round(Normal(mu, sigma)))
+    Normal demand uses projected/clipped draws from equation (D) in A.4.
+    Negative-binomial demand uses its unprojected Gamma-Poisson count mixture.
 
     Parameters
     ----------
     config:
-        Validated DemandConfig loaded from demand/*.yaml.
+        Validated scenario-owned actual demand configuration.
     graph:
         Compiled graph. Used to resolve retailer node names to tensor indices
         and to determine N_ret.
@@ -43,7 +44,7 @@ class DemandSampler:
 
     def __init__(
         self,
-        config: DemandConfig,
+        config: ActualDemandConfig,
         graph: CompiledGraph,
         device: torch.device | str,
     ) -> None:
@@ -62,7 +63,7 @@ class DemandSampler:
         K = graph.num_skus
 
         # Build mu and sigma tensors of shape (N_ret, K).
-        # sku_broadcast: uniform -- same (mean, std) for all K SKUs at a node.
+        # Scalar node parameters apply to every SKU at that node.
         mu = torch.zeros(N_ret, K, dtype=torch.float32, device=self._device)
         sigma = torch.zeros(N_ret, K, dtype=torch.float32, device=self._device)
 
@@ -92,6 +93,29 @@ class DemandSampler:
                 mu[ret_idx, :] = params.mean
                 sigma[ret_idx, :] = params.std
 
+        if not bool(torch.isfinite(mu).all()) or not bool(torch.isfinite(sigma).all()):
+            raise ValueError("configured demand moments must contain only finite float32 values")
+        if not bool((mu >= 0).all()) or not bool((sigma >= 0).all()):
+            raise ValueError("configured demand moments must contain only nonnegative values")
+        if not bool((sigma[mu == 0] == 0).all()):
+            raise ValueError("configured demand sigma must be zero wherever mu is zero")
+
+        self._gamma_shape: Tensor | None = None
+        self._gamma_scale: Tensor | None = None
+        if config.family == "negative_binomial":
+            active = mu > 0
+            variance = sigma.square()
+            excess = variance - mu
+            shape = mu.square() / excess
+            scale = excess / mu
+            for name, values in (("variance", variance), ("shape", shape), ("scale", scale)):
+                if not bool((torch.isfinite(values[active]) & (values[active] > 0)).all()):
+                    raise ValueError(f"negative_binomial {name} must be finite positive float32")
+            # Omitted pairs retain zero demand. Valid dummy shapes avoid invalid
+            # Gamma inputs; their scale zero makes the Poisson draw exactly zero.
+            self._gamma_shape = torch.where(active, shape, 1.0)
+            self._gamma_scale = torch.where(active, scale, 0.0)
+
         self._mu = mu  # (N_ret, K)
         self._sigma = sigma  # (N_ret, K)
         self._N_ret = N_ret
@@ -109,12 +133,12 @@ class DemandSampler:
 
     @property
     def mu(self) -> Tensor:
-        """Mean demand parameters, shape (N_ret, K)."""
+        """Normal mean parameters or actual count means, shape (N_ret, K)."""
         return self._mu
 
     @property
     def sigma(self) -> Tensor:
-        """Std-dev demand parameters, shape (N_ret, K)."""
+        """Normal std parameters or actual count std, shape (N_ret, K)."""
         return self._sigma
 
     def sample(
@@ -125,7 +149,7 @@ class DemandSampler:
     ) -> Tensor:
         """Sample demand for one period across *batch_size* environments.
 
-        Implements equation (D): D = max(0, round(Normal(mu, sigma))).
+        Sample the configured actual family with its explicit RNG stream.
 
         Parameters
         ----------
@@ -157,6 +181,17 @@ class DemandSampler:
                 dtype=torch.float32,
                 device=self._device,
             )
+        if self._config.family == "negative_binomial":
+            assert self._gamma_shape is not None and self._gamma_scale is not None
+            # Torch's Gamma distribution has no generator argument. Keep its
+            # generator-aware primitive local to this actual-process module.
+            rates = torch._standard_gamma(
+                self._gamma_shape.expand(expected_shape), generator=generator,
+            )
+            raw.copy_(rates).mul_(self._gamma_scale.unsqueeze(0))
+            # Return separate storage, as in the Normal scratch-buffer contract.
+            return torch.poisson(raw, generator=generator)
+
         raw.normal_(mean=0.0, std=1.0, generator=generator)
 
         # Scale and shift: raw = mu + sigma * z

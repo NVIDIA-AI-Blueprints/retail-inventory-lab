@@ -1,630 +1,696 @@
-"""Tests for Monte Carlo evaluation and reporting.
-
-Covers:
-- Unit: aggregation logic, flat record extraction, summary statistics
-- Integration: full Monte Carlo evaluation on small scenario
-- Serialization: summary.json, episodes.parquet, node_sku_kpis.parquet
-- Reporting: Rich table printing (smoke)
-- Reproducibility: same seeds produce same results
-- Sanity: KPI values are in sensible ranges
-"""
+"""Scenario-native Monte Carlo evaluation regression tests."""
 
 from __future__ import annotations
 
 import json
+import re
+from fractions import Fraction
 from pathlib import Path
+from typing import Any
 
+import pandas as pd
 import pytest
 import torch
 
-from inventory_lab.config.demand import DemandConfig
-from inventory_lab.config.evaluation import AggregationConfig, EvaluationConfig
-from inventory_lab.config.experiment import ExperimentConfig, load_experiment
-from inventory_lab.config.simulator import SimulatorConfig
-from inventory_lab.envs.factory import _load_env_components
-from inventory_lab.evaluation.monte_carlo import (
-    MonteCarloResult,
-    _aggregate_summary,
-    _build_episode_plan,
-    _kpi_dict_to_flat_record,
-    _merge_distributed_record_payloads,
-    _shard_episode_plan,
-    run_monte_carlo_evaluation,
+import inventory_lab.evaluation.monte_carlo as monte_carlo_module
+from inventory_lab.config import (
+    AggregationConfig,
+    EvaluationProtocol,
+    RuntimeConfig,
+    load_scenario_components,
+    scenario_components_digest,
 )
-from inventory_lab.evaluation.reporting import print_summary_table, save_results
-from inventory_lab.evaluation.runner import PolicyEvaluationConfig, run_policy_evaluation
-
-CONFIGS_DIR = Path(__file__).resolve().parents[2] / "configs"
-
-
-# ---------------------------------------------------------------------------
-# Helpers
-# ---------------------------------------------------------------------------
-
-
-def _available_devices():
-    devices = ["cpu"]
-    if torch.cuda.is_available():
-        devices.append("cuda:0")
-    return devices
-
-
-def _load_experiment_config() -> ExperimentConfig:
-    """Load the baseline experiment config."""
-    path = CONFIGS_DIR / "experiments" / "baseline_experiment.yaml"
-    return load_experiment(path)
+from inventory_lab.evaluation import run_scenario_evaluation
+from inventory_lab.evaluation.manifest import ExperimentManifest, build_scenario_manifest
+from inventory_lab.evaluation.monte_carlo import (
+    EpisodeSpec,
+    _aggregate_summary,
+    _bounded_episode_plan,
+    _extract_node_sku_records,
+    _kpi_dict_to_flat_record,
+    _materialize_kpi_batch,
+    _merge_distributed_record_payloads,
+    _node_sku_records_from_materialized_batch,
+    _shard_episode_plan,
+    _slice_kpis_batch_row,
+)
+from inventory_lab.evaluation.reporting import save_results
+from inventory_lab.sim._trajectory import TRAJECTORY_FIELDS
+from inventory_lab.sim.kpi import _var_cvar
+from inventory_lab.sim.rollout import RolloutResult
 
 
-def _small_experiment_config(device: str = "cpu") -> ExperimentConfig:
-    """Build a minimal experiment config for fast tests."""
-    path = CONFIGS_DIR / "experiments" / "baseline_experiment.yaml"
-    config = load_experiment(path)
-
-    # Override simulator settings for fast testing
-    sim_dict = config.simulator.model_dump()
-    sim_dict["device"] = device
-    sim_dict["num_envs"] = 8
-    sim_dict["episode_horizon"] = 10
-    config = config.model_copy(update={"simulator": SimulatorConfig(**sim_dict)})
-
-    # Override evaluation settings for fast testing
-    eval_dict = config.evaluation.model_dump()
-    eval_dict["num_episodes"] = 16
-    eval_dict["seeds"] = [0, 1]
-    config = config.model_copy(update={"evaluation": EvaluationConfig(**eval_dict)})
-
-    return config
+def _protocol(*, warmup: int = 0, measured: int | None = None) -> EvaluationProtocol:
+    return EvaluationProtocol(
+        num_episodes=2,
+        episode_seeds=[11, 22],
+        warmup_steps=warmup,
+        measurement_steps=measured,
+        metrics=["total_cost", "fill_rate", "service_level"],
+    )
 
 
-def _run_ss_monte_carlo(config: ExperimentConfig, **kwargs):
-    """Run Monte Carlo with the example-owned (s, S) policy."""
-    from examples.ss.policy import SSPolicy
-
-    components = _load_env_components(config, device=config.simulator.device)
-    policy = SSPolicy(components.experiment.policy, components.graph)
-    return run_monte_carlo_evaluation(
-        components.experiment,
+def test_direct_scenario_evaluation_is_reproducible_and_self_describing() -> None:
+    components = load_scenario_components("baseline", device="cpu")
+    runtime = RuntimeConfig(device="cpu", num_envs=2)
+    def policy(state):
+        return torch.zeros(state.inventory.shape[0], components.graph.num_actions)
+    first = run_scenario_evaluation(
+        scenario_components=components,
         policy=policy,
-        graph=components.graph,
-        device=components.device,
-        **kwargs,
+        runtime=runtime,
+        evaluation_protocol=_protocol(),
+        horizon=3,
+        include_node_sku_records=False,
+    )
+    second = run_scenario_evaluation(
+        scenario_components=components,
+        policy=policy,
+        runtime=runtime,
+        evaluation_protocol=_protocol(),
+        horizon=3,
+        include_node_sku_records=False,
+    )
+    assert first.episode_records == second.episode_records
+    assert len(first.rollout_results) == 1
+    assert first.metadata["rollout_batch_sizes"] == [2]
+    assert first.metadata["rank_local_batch_sizes"] == [
+        {"rank": 0, "batch_sizes": [2], "max_batch_size": 2}
+    ]
+    assert first.metadata["scenario_reference"] == {"id": "baseline"}
+    assert first.metadata["scenario_digest"] == components.scenario.digest
+    assert first.metadata["execution_identity"] == {
+        "schema_version": 1,
+        "algorithm": "sha256",
+        "source_scenario_digest": components.scenario.digest,
+        "execution_digest": scenario_components_digest(components),
+    }
+
+
+def test_pre_run_component_mutation_is_bound_into_execution_identity() -> None:
+    components = load_scenario_components("baseline", device="cpu")
+    original_digest = scenario_components_digest(components)
+    components.initial_inventory_template.add_(1.0)
+
+    result = run_scenario_evaluation(
+        scenario_components=components,
+        policy=lambda state: torch.zeros(
+            state.inventory.shape[0], components.graph.num_actions
+        ),
+        runtime=RuntimeConfig(device="cpu", num_envs=2),
+        evaluation_protocol=_protocol(),
+        horizon=2,
+        include_node_sku_records=False,
     )
 
-
-# ---------------------------------------------------------------------------
-# Unit tests: record extraction and aggregation
-# ---------------------------------------------------------------------------
-
-
-class TestFlatRecordExtraction:
-    """Test _kpi_dict_to_flat_record."""
-
-    def test_extracts_all_expected_keys(self):
-        kpis = {
-            "total_cost": torch.tensor([100.0]),
-            "holding_cost": torch.tensor([20.0]),
-            "lost_sales_cost": torch.tensor([30.0]),
-            "fixed_cost": torch.tensor([10.0]),
-            "variable_cost": torch.tensor([15.0]),
-            "shipping_cost": torch.tensor([25.0]),
-            "fill_rate": torch.tensor([0.85]),
-            "service_level": torch.tensor([0.90]),
-            "inventory_turns": torch.tensor([4.5]),
-            "working_capital_proxy": torch.tensor([500.0]),
-        }
-        rec = _kpi_dict_to_flat_record(kpis, episode_id=0, master_seed=42)
-        assert rec["episode_id"] == 0.0
-        assert rec["seed"] == 42.0
-        assert rec["master_seed"] == 42.0
-        assert rec["total_cost"] == pytest.approx(100.0)
-        assert rec["fill_rate"] == pytest.approx(0.85)
-        assert len(rec) == 14  # 11 KPI fields + episode_id + seed + master_seed
+    assert result.metadata["execution_identity"]["execution_digest"] != original_digest
+    assert result.metadata["execution_identity"][
+        "execution_digest"
+    ] == scenario_components_digest(components)
 
 
-class TestAggregation:
-    """Test _aggregate_summary."""
+def test_policy_triggered_component_mutation_fails_evaluation() -> None:
+    components = load_scenario_components("baseline", device="cpu")
+    mutated = False
 
-    def test_computes_mean_std_quantiles(self):
-        records = [{"total_cost": float(i), "fill_rate": 0.8 + 0.01 * i} for i in range(100)]
-        eval_cfg = EvaluationConfig(
-            name="test",
-            num_episodes=100,
-            seed_mode="explicit_list",
-            seeds=[0],
-            metrics=["total_cost", "fill_rate"],
-            aggregation=AggregationConfig(
-                compute_mean=True,
-                compute_std=True,
-                compute_quantiles=[0.05, 0.5, 0.95],
-            ),
-        )
-        summary = _aggregate_summary(records, eval_cfg)
+    def mutating_policy(state):
+        nonlocal mutated
+        if not mutated:
+            components.initial_inventory_template.add_(1.0)
+            mutated = True
+        return torch.zeros(state.inventory.shape[0], components.graph.num_actions)
 
-        assert "total_cost" in summary
-        assert "fill_rate" in summary
-        assert "mean" in summary["total_cost"]
-        assert "std" in summary["total_cost"]
-        assert "q0.05" in summary["total_cost"]
-        assert "q0.5" in summary["total_cost"]
-        assert "q0.95" in summary["total_cost"]
-
-        # Mean of 0..99 = 49.5
-        assert summary["total_cost"]["mean"] == pytest.approx(49.5)
-
-    def test_var_cvar_computed(self):
-        records = [{"total_cost": float(i)} for i in range(100)]
-        eval_cfg = EvaluationConfig(
-            name="test",
-            num_episodes=100,
-            seed_mode="explicit_list",
-            seeds=[0],
-            metrics=["var_95", "cvar_95"],
-            aggregation=AggregationConfig(),
-        )
-        summary = _aggregate_summary(records, eval_cfg)
-        assert "var_95" in summary
-        assert "cvar_95" in summary
-        assert summary["var_95"]["value"] >= 90  # 95th percentile of 0..99
-        assert summary["cvar_95"]["value"] >= summary["var_95"]["value"]
-
-
-class TestDistributedEpisodePlanning:
-    """Test distributed Monte Carlo evaluation helpers."""
-
-    def test_episode_plan_preserves_global_ids_and_master_seed_blocks(self) -> None:
-        plan = _build_episode_plan(seeds=[10, 20], num_episodes=5)
-
-        assert [spec.episode_id for spec in plan] == [0, 1, 2, 3, 4]
-        assert [spec.master_seed for spec in plan] == [10, 10, 10, 20, 20]
-        assert all(spec.rollout_seed >= 0 for spec in plan)
-
-    def test_episode_plan_round_robin_shards_cover_all_episodes_once(self) -> None:
-        plan = _build_episode_plan(seeds=[0], num_episodes=10)
-
-        shards = [_shard_episode_plan(plan, rank=rank, world_size=3) for rank in range(3)]
-        shard_ids = [[spec.episode_id for spec in shard] for shard in shards]
-
-        assert shard_ids == [[0, 3, 6, 9], [1, 4, 7], [2, 5, 8]]
-        merged_ids = sorted(spec.episode_id for shard in shards for spec in shard)
-        assert merged_ids == list(range(10))
-
-    def test_merge_distributed_record_payloads_sorts_and_trims(self) -> None:
-        payloads = [
-            {
-                "rank": 0,
-                "episode_records": [{"episode_id": 2.0}, {"episode_id": 0.0}],
-                "node_sku_records": [{"episode_id": 2}, {"episode_id": 0}],
-                "wall_clock_seconds": 1.0,
-            },
-            {
-                "rank": 1,
-                "episode_records": [{"episode_id": 3.0}, {"episode_id": 1.0}],
-                "node_sku_records": [{"episode_id": 3}, {"episode_id": 1}],
-                "wall_clock_seconds": 2.5,
-            },
-        ]
-
-        episodes, node_sku, wall = _merge_distributed_record_payloads(
-            payloads,
-            num_episodes=3,
-        )
-
-        assert [int(r["episode_id"]) for r in episodes] == [0, 1, 2]
-        assert [int(r["episode_id"]) for r in node_sku] == [0, 1, 2, 3]
-        assert wall == 2.5
-
-
-# ---------------------------------------------------------------------------
-# Integration tests
-# ---------------------------------------------------------------------------
-
-
-class TestMonteCarloIntegration:
-    """Full Monte Carlo evaluation on small scenario."""
-
-    @pytest.fixture(
-        params=_available_devices(),
-        ids=lambda d: d.replace(":", ""),
-        scope="class",
-    )
-    def device(self, request):
-        return request.param
-
-    @pytest.fixture(scope="class")
-    def config(self, device):
-        return _small_experiment_config(device)
-
-    @pytest.fixture(scope="class")
-    def result(self, config):
-        return _run_ss_monte_carlo(config)
-
-    def test_runs_and_returns_result(self, result):
-        """Monte Carlo evaluation completes and returns MonteCarloResult."""
-        assert isinstance(result, MonteCarloResult)
-        assert len(result.episode_records) == 16
-        assert result.wall_clock_seconds > 0
-        assert result.summary  # not empty
-
-    def test_rejects_unserviceable_demand_sku(self):
-        """Evaluation fails fast when demand includes unreachable SKU-node pairs."""
-        config = _small_experiment_config("cpu")
-        demand_dict = config.demand.model_dump()
-        demand_dict["target_nodes"]["retailer_0"]["per_sku"][1004] = {
-            "mean": 24.0,
-            "std": 6.0,
-        }
-        bad_config = config.model_copy(update={"demand": DemandConfig(**demand_dict)})
-
-        with pytest.raises(ValueError, match="inconsistent with compiled graph"):
-            _run_ss_monte_carlo(bad_config)
-
-    def test_kpi_values_sensible(self, result):
-        """KPIs are in sensible ranges."""
-        for rec in result.episode_records:
-            # Fill rate in [0, 1]
-            assert 0.0 <= rec["fill_rate"] <= 1.0, f"fill_rate={rec['fill_rate']}"
-            # Service level in [0, 1]
-            assert 0.0 <= rec["service_level"] <= 1.0
-            # Total cost is positive (costs should be non-negative)
-            assert rec["total_cost"] >= 0.0
-            # Inventory turns non-negative
-            assert rec["inventory_turns"] >= 0.0
-
-    def test_summary_has_requested_metrics(self, config, result):
-        """Summary contains entries for all requested metrics."""
-        for metric in config.evaluation.metrics:
-            assert metric in result.summary, f"Missing metric: {metric}"
-
-    def test_node_sku_records_populated(self, result):
-        """Node-SKU records are non-empty and contain all required fields."""
-        assert len(result.node_sku_records) > 0
-        rec = result.node_sku_records[0]
-        assert "episode_id" in rec
-        assert "node" in rec
-        assert "sku_idx" in rec
-        assert "fill_rate" in rec
-        assert "stockout_rate" in rec
-        assert "cumulative_lost_sales" in rec
-        assert "cumulative_demand" in rec
-
-    def test_detail_payloads_can_be_suppressed_for_summary_consumers(self):
-        """Summary-only callers can avoid retaining rollout and node/SKU payloads."""
-        config = _small_experiment_config("cpu")
-
-        result = _run_ss_monte_carlo(
-            config,
-            retain_rollout_results=False,
+    with pytest.raises(RuntimeError, match="mutated during evaluation"):
+        run_scenario_evaluation(
+            scenario_components=components,
+            policy=mutating_policy,
+            runtime=RuntimeConfig(device="cpu", num_envs=2),
+            evaluation_protocol=_protocol(),
+            horizon=2,
             include_node_sku_records=False,
         )
 
-        assert len(result.episode_records) == 16
-        assert result.summary["total_cost"]["mean"] >= 0.0
-        assert result.node_sku_records == []
-        assert result.rollout_results == []
 
-    def test_policy_evaluation_runner_builds_env_and_policy(self):
-        """The shared script runner evaluates a policy factory against a vec env."""
-        from examples.ss.policy import SSPolicy
-
-        config = _small_experiment_config("cpu")
-        seen_num_envs = None
-
-        def policy_factory(env, checkpoint):
-            nonlocal seen_num_envs
-            assert checkpoint is None
-            seen_num_envs = env.num_envs
-            return SSPolicy(env.experiment.policy, env.graph)
-
-        result = run_policy_evaluation(
-            PolicyEvaluationConfig(
-                experiment=config,
-                device="cpu",
-                num_envs=4,
+def test_scenario_evaluation_rejects_invalid_measurement_window_before_rollout() -> None:
+    components = load_scenario_components("baseline", device="cpu")
+    with pytest.raises(ValueError, match="must equal horizon"):
+        run_scenario_evaluation(
+            scenario_components=components,
+            policy=lambda state: torch.zeros(
+                state.inventory.shape[0], components.graph.num_actions
             ),
-            policy_factory=policy_factory,
-            include_node_sku_records=False,
-            policy_metadata={"policy_family": "ss-test"},
+            runtime=RuntimeConfig(device="cpu", num_envs=2),
+            evaluation_protocol=_protocol(warmup=1, measured=1),
+            horizon=3,
         )
 
-        assert seen_num_envs == 4
-        assert len(result.episode_records) == 16
-        assert result.node_sku_records == []
-        assert result.rollout_results == []
-        assert result.metadata["policy_evaluation"]["policy_family"] == "ss-test"
-        assert result.metadata["policy_evaluation"]["global_num_envs"] == 4
 
-    def test_node_sku_records_values_sensible(self, result):
-        """Node-SKU KPI values are in sensible ranges."""
-        for rec in result.node_sku_records:
-            assert 0.0 <= rec["fill_rate"] <= 1.0
-            assert 0.0 <= rec["stockout_rate"] <= 1.0
-            assert rec["cumulative_lost_sales"] >= 0.0
-            assert rec["cumulative_demand"] >= 0.0
+def test_aggregation_includes_quantiles_and_tail_metrics() -> None:
+    records = [{"total_cost": float(value)} for value in range(100)]
+    protocol = EvaluationProtocol(
+        num_episodes=100,
+        episode_seeds=list(range(100)),
+        metrics=["total_cost", "var_95", "cvar_95"],
+        aggregation=AggregationConfig(compute_quantiles=[0.5]),
+    )
 
+    summary = _aggregate_summary(records, protocol)
 
-# ---------------------------------------------------------------------------
-# Reproducibility
-# ---------------------------------------------------------------------------
+    assert summary["total_cost"]["mean"] == pytest.approx(49.5)
+    assert summary["total_cost"]["std"] == pytest.approx((100 * 101 / 12) ** 0.5)
+    assert summary["total_cost"]["q0.5"] == pytest.approx(49.5)
+    assert summary["var_95"]["value"] == pytest.approx(94.0)
+    assert summary["cvar_95"]["value"] == pytest.approx(97.0)
 
 
-class TestSeedProvenance:
-    """Episode records carry rollout-level seed provenance only."""
+@pytest.mark.parametrize("dtype", [torch.float32, torch.float64])
+@pytest.mark.parametrize(
+    "costs, expected_var",
+    [
+        ([0] * 19 + [1000], 0),
+        (list(range(20)), 18),
+        (list(range(100)), 94),
+        ([0] * 18 + [10, 10, 40], 10),
+        ([7] * 30, 7),
+        ([42.5], 42.5),
+        (list(range(21)), 19),
+        (list(range(30)), 28),
+    ],
+    ids=["outlier", "twenty", "hundred", "ties", "constant", "single", "21", "30"],
+)
+def test_tail_metrics_match_probability_mass_oracle(device, dtype, costs, expected_var):
+    # Independent oracle: consume upper atoms until exactly 1/20 of the
+    # empirical probability mass is filled, using exact rational weights.
+    remaining = Fraction(1, 20)
+    atom_mass = Fraction(1, len(costs))
+    weighted_cost = Fraction(0)
+    for cost in sorted(costs, reverse=True):
+        take = min(atom_mass, remaining)
+        weighted_cost += Fraction(cost) * take
+        remaining -= take
+        if remaining == 0:
+            break
+    expected_cvar = float(weighted_cost * 20)
 
-    def test_master_seed_propagated_to_records(self):
-        config = _small_experiment_config("cpu")
-        result = _run_ss_monte_carlo(config)
+    # Reverse input to ensure the result does not rely on pre-sorted samples.
+    tensor = torch.tensor(costs[::-1], dtype=dtype, device=device)
+    var, cvar = _var_cvar(tensor)
+    for value in (var, cvar):
+        assert value.shape == torch.Size([])
+        assert value.dtype == dtype
+        assert value.device == tensor.device
+    assert var.item() == pytest.approx(expected_var)
+    assert cvar.item() == pytest.approx(expected_cvar)
 
-        master_seeds = set(config.evaluation.seeds)
-        for rec in result.episode_records:
-            assert rec["master_seed"] in {float(s) for s in master_seeds}
-            assert rec["seed"] == rec["master_seed"]
+    protocol = EvaluationProtocol(
+        num_episodes=len(costs),
+        episode_seeds=list(range(len(costs))),
+        metrics=["var_95", "cvar_95"],
+    )
+    summary = _aggregate_summary([{"total_cost": cost} for cost in costs], protocol)
+    assert summary["var_95"]["value"] == pytest.approx(expected_var)
+    assert summary["cvar_95"]["value"] == pytest.approx(expected_cvar)
+    assert summary["cvar_95"]["value"] == pytest.approx(cvar.item())
 
-    def test_shared_gen_only_first_seed_drives_randomness(self):
-        """Changing seeds after index 0 has no effect on shared-gen rollouts."""
-        from inventory_lab.graph.compiler import compile_graph
-        from inventory_lab.sim.costs import CostModule
-        from inventory_lab.sim.demand import DemandSampler
-        from inventory_lab.sim.lead_time import LeadTimeModule
-        from inventory_lab.sim.rollout import run_rollout
-        from inventory_lab.sim.state import build_initial_inventory_fn
 
-        config = _small_experiment_config("cpu")
-        graph = compile_graph(config.network, device="cpu")
-        cost_module = CostModule(config.cost, graph, device="cpu")
-        demand_sampler = DemandSampler(config.demand, graph, device="cpu")
-        lead_time_module = LeadTimeModule(config.lead_time, graph, device="cpu")
-        initial_inv_fn = build_initial_inventory_fn(
-            config.simulator,
-            graph,
-            "cpu",
-            policy_config=config.policy,
+def test_empty_aggregation_preserves_empty_summary():
+    assert _aggregate_summary([], _protocol()) == {}
+
+
+def test_stockout_count_conversion_and_aggregation_preserve_event_units() -> None:
+    record = _kpi_dict_to_flat_record(
+        {
+            "service_level": torch.tensor([0.75]),
+            "stockout_node_sku_days": torch.tensor([6.0]),
+        },
+        episode_id=3,
+        master_seed=17,
+    )
+
+    assert record["stockout_node_sku_days"] == 6
+    assert record["stockout_events"] == 6
+    assert record["stockout_events"] != 1 - record["service_level"]
+
+    protocol = EvaluationProtocol(
+        num_episodes=2,
+        episode_seeds=[17, 18],
+        metrics=["stockout_events", "service_level"],
+    )
+    summary = _aggregate_summary(
+        [record, {**record, "stockout_node_sku_days": 2.0, "stockout_events": 2.0}],
+        protocol,
+    )
+
+    assert summary["stockout_events"]["mean"] == 4
+    assert summary["service_level"]["mean"] == pytest.approx(0.75)
+
+
+def test_batched_kpi_materialization_uses_one_cpu_transfer(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    cpu_calls: list[tuple[int, ...]] = []
+    original_cpu = torch.Tensor.cpu
+
+    def tracked_cpu(tensor: torch.Tensor, *args: object, **kwargs: object) -> torch.Tensor:
+        cpu_calls.append(tuple(tensor.shape))
+        return original_cpu(tensor, *args, **kwargs)
+
+    monkeypatch.setattr(torch.Tensor, "cpu", tracked_cpu)
+    kpis = {
+        "total_cost": torch.tensor([10.0, 20.0]),
+        "stockout_node_sku_days": torch.tensor([2.0, 4.0]),
+        "fill_rate_by_node_sku": torch.tensor(
+            [
+                [[0.8, 0.9], [0.7, 0.6]],
+                [[0.5, 0.4], [0.3, 0.2]],
+            ]
+        ),
+        "stockout_rate_by_node_sku": torch.tensor(
+            [
+                [[0.2, 0.1], [0.3, 0.4]],
+                [[0.5, 0.6], [0.7, 0.8]],
+            ]
+        ),
+    }
+
+    materialized = _materialize_kpi_batch(
+        kpis,
+        include_node_sku=True,
+    )
+
+    assert len(cpu_calls) == 1
+    torch.testing.assert_close(materialized["total_cost"], kpis["total_cost"])
+    torch.testing.assert_close(
+        materialized["fill_rate_by_node_sku"],
+        kpis["fill_rate_by_node_sku"],
+    )
+
+
+def test_batched_kpi_records_match_per_episode_compatibility_helpers() -> None:
+    components = load_scenario_components("baseline", device="cpu")
+    graph = components.graph
+    specs = [
+        EpisodeSpec(episode_id=3, master_seed=17, rollout_seed=17),
+        EpisodeSpec(episode_id=8, master_seed=29, rollout_seed=29),
+    ]
+    row_count = len(specs)
+    retailer_count = graph.retailer_indices.numel()
+    sku_count = graph.num_skus
+    node_values = torch.arange(
+        row_count * retailer_count * sku_count,
+        dtype=torch.float32,
+    ).reshape(row_count, retailer_count, sku_count)
+    kpis = {
+        "total_cost": torch.tensor([10.0, 20.0]),
+        "fill_rate": torch.tensor([0.8, 0.6]),
+        "service_level": torch.tensor([0.75, 0.5]),
+        "stockout_node_sku_days": torch.tensor([2.0, 4.0]),
+        "fill_rate_by_node_sku": node_values / 100.0,
+        "stockout_rate_by_node_sku": node_values / 200.0,
+        "cumulative_lost_sales_by_node_sku": node_values + 1.0,
+        "cumulative_demand_by_node_sku": node_values + 10.0,
+    }
+
+    expected_episode_records = [
+        _kpi_dict_to_flat_record(
+            {key: value[row : row + 1] for key, value in kpis.items()},
+            episode_id=spec.episode_id,
+            master_seed=spec.master_seed,
         )
-
-        from examples.ss.policy import SSPolicy
-
-        policy = SSPolicy(config.policy, graph)
-
-        seeds_a = [42, 100, 200, 300]
-        seeds_b = [42, 999, 888, 777]  # same first seed, different rest
-
-        result_a = run_rollout(
-            num_envs=4,
-            episode_horizon=10,
-            device="cpu",
+        for row, spec in enumerate(specs)
+    ]
+    expected_node_sku_records = [
+        record
+        for row, spec in enumerate(specs)
+        for record in _extract_node_sku_records(
+            {key: value[row : row + 1] for key, value in kpis.items()},
+            episode_id=spec.episode_id,
             graph=graph,
-            policy=policy,
-            cost_module=cost_module,
-            demand_sampler=demand_sampler,
-            lead_time_module=lead_time_module,
+        )
+    ]
+
+    materialized = _materialize_kpi_batch(
+        kpis,
+        include_node_sku=True,
+    )
+    episode_records = [
+        _kpi_dict_to_flat_record(
+            _slice_kpis_batch_row(materialized, row),
+            episode_id=spec.episode_id,
+            master_seed=spec.master_seed,
+        )
+        for row, spec in enumerate(specs)
+    ]
+    retailer_node_indices = [int(index) for index in graph.retailer_indices.tolist()]
+    node_sku_records = _node_sku_records_from_materialized_batch(
+        materialized,
+        specs,
+        graph,
+        retailer_node_indices=retailer_node_indices,
+        serviceable_sku_ids_by_node={
+            node_idx: graph.serviceable_sku_ids(node_idx)
+            for node_idx in retailer_node_indices
+        },
+    )
+
+    assert episode_records == expected_episode_records
+    assert node_sku_records == expected_node_sku_records
+
+
+def test_scenario_evaluation_processes_batched_kpis_on_cpu(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    components = load_scenario_components("baseline", device="cpu")
+    original_run_rollout = monte_carlo_module.run_rollout
+    original_flat_record = monte_carlo_module._kpi_dict_to_flat_record
+
+    def guarded_rollout(**kwargs: Any) -> RolloutResult:
+        rollout = original_run_rollout(**kwargs)
+        rollout.episode_kpis = []
+        return rollout
+
+    def checked_flat_record(
+        kpis: dict[str, torch.Tensor],
+        episode_id: int,
+        master_seed: int,
+    ) -> dict[str, int | float]:
+        assert all(value.device.type == "cpu" for value in kpis.values())
+        return original_flat_record(kpis, episode_id, master_seed)
+
+    monkeypatch.setattr(monte_carlo_module, "run_rollout", guarded_rollout)
+    monkeypatch.setattr(
+        monte_carlo_module,
+        "_kpi_dict_to_flat_record",
+        checked_flat_record,
+    )
+    result = run_scenario_evaluation(
+        scenario_components=components,
+        policy=lambda state: torch.zeros(
+            state.inventory.shape[0], components.graph.num_actions
+        ),
+        runtime=RuntimeConfig(device="cpu", num_envs=2),
+        evaluation_protocol=_protocol(),
+        horizon=2,
+        include_node_sku_records=True,
+    )
+
+    assert len(result.episode_records) == 2
+    assert result.node_sku_records
+
+
+def test_lost_sales_aggregation_keeps_units_and_penalty_cost_distinct() -> None:
+    protocol = EvaluationProtocol(
+        num_episodes=2,
+        episode_seeds=[17, 18],
+        metrics=["lost_sales_units", "lost_sales_cost"],
+    )
+    records = [
+        {"total_lost_units": 2.0, "lost_sales_cost": 40.0},
+        {"total_lost_units": 6.0, "lost_sales_cost": 80.0},
+    ]
+
+    summary = _aggregate_summary(records, protocol)
+
+    assert summary["lost_sales_units"]["mean"] == 4.0
+    assert summary["lost_sales_cost"]["mean"] == 60.0
+
+
+def test_ambiguous_lost_sales_selector_is_rejected() -> None:
+    with pytest.raises(ValueError, match="Unknown metric"):
+        EvaluationProtocol(
+            num_episodes=1,
+            episode_seeds=[17],
+            metrics=["lost_" + "sales"],
+        )
+
+
+def test_maintained_sources_and_protocols_drop_ambiguous_lost_sales_token() -> None:
+    repository_root = Path(__file__).resolve().parents[3]
+    checked_paths = [
+        repository_root / "inventory-lab/src/config/evaluation.py",
+        repository_root / "inventory-lab/src/evaluation/monte_carlo.py",
+        repository_root / "inventory-lab/src/evaluation/reporting.py",
+        *sorted(
+            (repository_root / "inventory-lab/examples/configs/evaluation").glob(
+                "**/*.yaml"
+            )
+        ),
+    ]
+    ambiguous_selector = re.compile(
+        r"(?<![A-Za-z0-9_])lost_" + r"sales(?![A-Za-z0-9_])"
+    )
+
+    offenders = [
+        str(path.relative_to(repository_root))
+        for path in checked_paths
+        if ambiguous_selector.search(path.read_text(encoding="utf-8"))
+    ]
+
+    assert offenders == []
+
+
+def test_round_robin_sharding_and_merge_are_deterministic() -> None:
+    plan = [
+        EpisodeSpec(episode_id=index, master_seed=seed, rollout_seed=seed)
+        for index, seed in enumerate(range(10, 20))
+    ]
+    shards = [_shard_episode_plan(plan, rank=rank, world_size=3) for rank in range(3)]
+    assert [[spec.episode_id for spec in shard] for shard in shards] == [
+        [0, 3, 6, 9],
+        [1, 4, 7],
+        [2, 5, 8],
+    ]
+    assert [
+        [spec.episode_id for spec in group]
+        for group in _bounded_episode_plan(shards[0], 3)
+    ] == [[0, 3, 6], [9]]
+
+    payloads = [
+        {
+            "episode_records": [
+                {"episode_id": spec.episode_id} for spec in reversed(shard)
+            ],
+            "node_sku_records": [
+                {"episode_id": spec.episode_id} for spec in reversed(shard)
+            ],
+            "wall_clock_seconds": float(rank + 1),
+        }
+        for rank, shard in enumerate(shards)
+    ]
+    episodes, node_sku, wall = _merge_distributed_record_payloads(payloads, 10)
+    assert [int(record["episode_id"]) for record in episodes] == list(range(10))
+    assert [int(record["episode_id"]) for record in node_sku] == list(range(10))
+    assert wall == 3.0
+
+
+def test_four_local_episodes_fill_one_device_local_group() -> None:
+    components = load_scenario_components("baseline", device="cpu")
+    result = run_scenario_evaluation(
+        scenario_components=components,
+        policy=lambda state: torch.zeros(
+            state.inventory.shape[0], components.graph.num_actions
+        ),
+        runtime=RuntimeConfig(device="cpu", num_envs=4),
+        evaluation_protocol=EvaluationProtocol(
             num_episodes=4,
-            seeds=seeds_a,
-            initial_inventory_fn=initial_inv_fn,
-        )
-        result_b = run_rollout(
-            num_envs=4,
-            episode_horizon=10,
-            device="cpu",
-            graph=graph,
-            policy=policy,
-            cost_module=cost_module,
-            demand_sampler=demand_sampler,
-            lead_time_module=lead_time_module,
-            num_episodes=4,
-            seeds=seeds_b,
-            initial_inventory_fn=initial_inv_fn,
-        )
+            episode_seeds=[11, 22, 33, 44],
+            metrics=["total_cost"],
+        ),
+        horizon=2,
+        include_node_sku_records=False,
+    )
 
-        for kpi_a, kpi_b in zip(result_a.episode_kpis, result_b.episode_kpis, strict=True):
-            assert kpi_a["total_cost"].item() == pytest.approx(
-                kpi_b["total_cost"].item(),
-                rel=1e-5,
-            ), "Shared-gen mode: changing seeds after index 0 should not alter trajectories"
+    assert len(result.rollout_results) == 1
+    assert result.rollout_results[0].metadata["num_envs"] == 4
+    assert result.rollout_results[0].num_episodes == 4
+    assert result.metadata["rollout_batch_sizes"] == [4]
+    assert [record["rollout_batch_size"] for record in result.episode_records] == [
+        4,
+        4,
+        4,
+        4,
+    ]
+    assert [record["batch_row"] for record in result.episode_records] == [0, 1, 2, 3]
+    assert [record["batch_cycle"] for record in result.episode_records] == [0, 0, 0, 0]
 
 
-# ---------------------------------------------------------------------------
-# Serialization
-# ---------------------------------------------------------------------------
+def test_non_divisible_evaluation_uses_one_smaller_group_without_extra_rows() -> None:
+    components = load_scenario_components("baseline", device="cpu")
+    result = run_scenario_evaluation(
+        scenario_components=components,
+        policy=lambda state: torch.zeros(
+            state.inventory.shape[0], components.graph.num_actions
+        ),
+        runtime=RuntimeConfig(device="cpu", num_envs=4),
+        evaluation_protocol=EvaluationProtocol(
+            num_episodes=10,
+            episode_seeds=list(range(10)),
+            metrics=["total_cost"],
+        ),
+        horizon=2,
+        include_node_sku_records=False,
+    )
+
+    assert result.metadata["rollout_batch_sizes"] == [4, 4, 2]
+    assert [rollout.num_episodes for rollout in result.rollout_results] == [4, 4, 2]
+    assert [record["episode_id"] for record in result.episode_records] == [
+        index for index in range(10)
+    ]
+    assert [record["rollout_batch_size"] for record in result.episode_records] == [
+        4,
+        4,
+        4,
+        4,
+        4,
+        4,
+        4,
+        4,
+        2,
+        2,
+    ]
+    assert [record["batch_row"] for record in result.episode_records[-2:]] == [0, 1]
 
 
-class TestSerialization:
-    """Test save_results produces expected artifacts."""
+@pytest.mark.parametrize("fields,version", [(None, 2), (TRAJECTORY_FIELDS, 2), (("actions", "inventory"), 3)])
+def test_trajectory_selection_evaluation_artifact_roundtrip(tmp_path, fields, version):
+    import json
 
-    def test_save_results_creates_files(self, tmp_path):
-        config = _small_experiment_config("cpu")
-        result = _run_ss_monte_carlo(config)
+    from inventory_lab.evaluation.reporting import save_results
 
-        run_dir = save_results(result, output_dir=tmp_path)
-
-        assert run_dir is not None
-        assert run_dir.exists()
-        assert (run_dir / "summary.json").exists()
-        assert (run_dir / "episodes.parquet").exists()
-        assert (run_dir / "node_sku_kpis.parquet").exists()
-
-    def test_summary_json_structure(self, tmp_path):
-        config = _small_experiment_config("cpu")
-        result = _run_ss_monte_carlo(config)
-
-        run_dir = save_results(result, output_dir=tmp_path)
-        with open(run_dir / "summary.json") as f:
-            data = json.load(f)
-
-        assert "experiment_name" in data
-        assert "num_episodes" in data
-        assert "metrics" in data
-        assert "policy_evaluation" in data
-        assert data["num_episodes"] == 16
-
-    def test_episodes_parquet_shape(self, tmp_path):
-        import pandas as pd
-
-        config = _small_experiment_config("cpu")
-        result = _run_ss_monte_carlo(config)
-
-        run_dir = save_results(result, output_dir=tmp_path)
-        df = pd.read_parquet(run_dir / "episodes.parquet")
-
-        assert len(df) == 16
-        assert "total_cost" in df.columns
-        assert "fill_rate" in df.columns
-        assert "episode_id" in df.columns
-        assert "seed" in df.columns
-        assert "master_seed" in df.columns
-        assert "episode_seed" not in df.columns
-
-    def test_node_sku_parquet_has_data(self, tmp_path):
-        import pandas as pd
-
-        config = _small_experiment_config("cpu")
-        result = _run_ss_monte_carlo(config)
-
-        run_dir = save_results(result, output_dir=tmp_path)
-        df = pd.read_parquet(run_dir / "node_sku_kpis.parquet")
-
-        assert len(df) > 0
-        assert "node" in df.columns
-        assert "sku_idx" in df.columns
-        assert "fill_rate" in df.columns
-        assert "stockout_rate" in df.columns
-        assert "cumulative_lost_sales" in df.columns
-        assert "cumulative_demand" in df.columns
-
-    def test_save_results_skips_when_no_output_dir(self):
-        config = _small_experiment_config("cpu")
-        result = _run_ss_monte_carlo(config)
-        run_dir = save_results(result, output_dir=None)
-        assert run_dir is None
+    components = load_scenario_components("baseline", device="cpu")
+    result = run_scenario_evaluation(
+        scenario_components=components,
+        policy=lambda state: torch.ones(state.inventory.shape[0], components.graph.num_actions),
+        runtime=RuntimeConfig(device="cpu", num_envs=2),
+        evaluation_protocol=EvaluationProtocol(num_episodes=5, episode_seeds=list(range(5)), metrics=["total_cost"]),
+        horizon=5, store_trajectories=True, trajectory_fields=fields, trajectory_chunk_size=3,
+    )
+    output = save_results(result, tmp_path)
+    schema = json.loads((output / "trajectories/schema.json").read_text())
+    expected = tuple(result.rollout_results[0].trajectories)
+    assert schema["schema_version"] == version
+    assert tuple(t["name"] for t in schema["tensors"]) == expected
+    if version == 3:
+        assert tuple(schema["selected_fields"]) == expected == ("inventory", "actions")
+    else:
+        assert "selected_fields" not in schema
+    for name in expected:
+        tensor = torch.load(output / "trajectories" / f"{name}.pt", weights_only=True)
+        torch.testing.assert_close(tensor, torch.cat([rr.trajectories[name] for rr in result.rollout_results]))
 
 
-# ---------------------------------------------------------------------------
-# Reporting (smoke)
-# ---------------------------------------------------------------------------
+@pytest.mark.parametrize("corruption", ["unknown", "missing", "shape", "dtype", "absent"])
+def test_invalid_late_trajectory_group_writes_nothing(tmp_path, corruption):
+    from inventory_lab.evaluation.reporting import save_results
+
+    components = load_scenario_components("baseline", device="cpu")
+    result = run_scenario_evaluation(
+        scenario_components=components,
+        policy=lambda state: torch.ones(state.inventory.shape[0], components.graph.num_actions),
+        runtime=RuntimeConfig(device="cpu", num_envs=1), evaluation_protocol=_protocol(),
+        horizon=2, store_trajectories=True, trajectory_chunk_size=1,
+    )
+    last = result.rollout_results[-1]
+    if corruption == "unknown":
+        last.trajectories["bad"] = torch.zeros(1)
+    elif corruption == "missing":
+        del last.trajectories["actions"]
+    elif corruption == "shape":
+        last.trajectories["inventory"] = last.trajectories["inventory"][:, :1]
+    elif corruption == "dtype":
+        last.trajectories["inventory"] = last.trajectories["inventory"].double()
+    else:
+        last.trajectories = None
+    with pytest.raises(ValueError, match="trajectory"):
+        save_results(result, tmp_path / "uncreated")
+    assert not (tmp_path / "uncreated").exists()
 
 
-class TestReporting:
-    """Smoke test for Rich table printing."""
+@pytest.mark.parametrize("entrypoint", ["scenario", "monte_carlo"])
+def test_evaluation_rejects_recording_options_when_disabled(entrypoint):
+    from inventory_lab.evaluation.monte_carlo import run_monte_carlo_evaluation
 
-    def test_print_summary_table_no_crash(self, capsys):
-        config = _small_experiment_config("cpu")
-        result = _run_ss_monte_carlo(config)
-        # Should not raise
-        print_summary_table(result)
-
-
-# ---------------------------------------------------------------------------
-# Full experiment config integration
-# ---------------------------------------------------------------------------
+    components = load_scenario_components("baseline", device="cpu")
+    function = run_scenario_evaluation if entrypoint == "scenario" else run_monte_carlo_evaluation
+    with pytest.raises(ValueError, match="trajectory options"):
+        function(scenario_components=components, policy=None, runtime=RuntimeConfig(device="cpu", num_envs=1),
+                 evaluation_protocol=_protocol(), horizon=2, trajectory_chunk_size=1)
 
 
-class TestFullExperimentConfig:
-    """Test with the actual baseline_experiment.yaml config."""
+def test_full_and_selective_saves_with_same_timestamp_are_isolated(tmp_path, monkeypatch):
+    from datetime import UTC, datetime
 
-    @pytest.mark.smoke
-    def test_load_experiment_config(self):
-        """baseline_experiment.yaml loads successfully."""
-        config = _load_experiment_config()
-        assert config.metadata.name == "baseline_structure_single_gpu"
-        assert config.evaluation.num_episodes > 0
-        assert len(config.evaluation.seeds) > 0
+    from inventory_lab.evaluation import reporting
 
+    class FixedDatetime:
+        @staticmethod
+        def now(tz):
+            return datetime(2026, 1, 1, tzinfo=UTC)
 
-# ---------------------------------------------------------------------------
-# Eligibility enforcement
-# ---------------------------------------------------------------------------
-
-
-class TestEligibilityEnforcement:
-    """Verify that node-SKU KPI records contain only serviceable SKUs
-    and that eligibility metadata is serialized in summary.json."""
-
-    def test_node_sku_records_only_serviceable(self):
-        """node_sku_records should not contain ineligible (node, SKU) pairs."""
-        from inventory_lab.graph.compiler import compile_graph
-
-        config = _small_experiment_config("cpu")
-        graph = compile_graph(config.network, device="cpu")
-        result = _run_ss_monte_carlo(config)
-
-        serviceable = graph.serviceable_skus_by_node()
-        for rec in result.node_sku_records:
-            node_name = rec["node"]
-            sku_id = rec.get("sku_id")
-            if sku_id is not None:
-                assert sku_id in serviceable.get(node_name, set()), (
-                    f"Record for {node_name} contains ineligible sku_id {sku_id}"
-                )
-
-    def test_summary_includes_eligibility_metadata(self, tmp_path):
-        """summary.json should contain sku_ids_by_idx and
-        serviceable_sku_ids_by_node."""
-        config = _small_experiment_config("cpu")
-        result = _run_ss_monte_carlo(config)
-        run_dir = save_results(result, output_dir=tmp_path)
-
-        with open(run_dir / "summary.json") as f:
-            data = json.load(f)
-
-        assert "sku_ids_by_idx" in data
-        assert len(data["sku_ids_by_idx"]) > 0
-        assert "serviceable_sku_ids_by_node" in data
-        assert isinstance(data["serviceable_sku_ids_by_node"], dict)
-
-        assert "retailer_0" in data["serviceable_sku_ids_by_node"]
-
-        assert "retailer_node_indices" in data
-        assert isinstance(data["retailer_node_indices"], list)
-        assert len(data["retailer_node_indices"]) == 2
-        r0_skus = data["serviceable_sku_ids_by_node"]["retailer_0"]
-        assert 1004 not in r0_skus
-
-    def test_node_sku_parquet_has_sku_id_column(self, tmp_path):
-        """node_sku_kpis.parquet should include a sku_id column."""
-        import pandas as pd
-
-        config = _small_experiment_config("cpu")
-        result = _run_ss_monte_carlo(config)
-        run_dir = save_results(result, output_dir=tmp_path)
-
-        df = pd.read_parquet(run_dir / "node_sku_kpis.parquet")
-        assert "sku_id" in df.columns
+    monkeypatch.setattr(reporting, "datetime", FixedDatetime)
+    components = load_scenario_components("baseline", device="cpu")
+    result = run_scenario_evaluation(
+        scenario_components=components,
+        policy=lambda state: torch.ones(state.inventory.shape[0], components.graph.num_actions),
+        runtime=RuntimeConfig(device="cpu", num_envs=2), evaluation_protocol=_protocol(),
+        horizon=2, store_trajectories=True,
+    )
+    full = reporting.save_results(result, tmp_path)
+    for rr in result.rollout_results:
+        rr.trajectories = {"inventory": rr.trajectories["inventory"]}
+    selective = reporting.save_results(result, tmp_path)
+    assert full != selective
+    assert len(list((full / "trajectories").glob("*.pt"))) == 9
+    assert [p.name for p in (selective / "trajectories").glob("*.pt")] == ["inventory.pt"]
 
 
-# ---------------------------------------------------------------------------
-# Code review fixes
-# ---------------------------------------------------------------------------
+@pytest.mark.parametrize("seeds", [[2**53, 2**53 + 1], [2**63 - 2, 2**63 - 1]])
+def test_large_episode_identity_survives_evaluation_and_artifacts(tmp_path, seeds):
+    components = load_scenario_components("baseline", device="cpu")
+    runtime = RuntimeConfig(device="cpu", num_envs=2)
+    protocol = EvaluationProtocol(
+        num_episodes=2, episode_seeds=seeds, metrics=["total_cost"]
+    )
+    result = run_scenario_evaluation(
+        scenario_components=components,
+        policy=lambda state: torch.zeros(
+            state.inventory.shape[0], components.graph.num_actions
+        ),
+        runtime=runtime,
+        evaluation_protocol=protocol,
+        horizon=2,
+    )
+    assert result.rollout_results[0].episode_seeds == seeds
+    for key, expected in {
+        "episode_id": [0, 1], "seed": seeds,
+        "master_seed": seeds, "rollout_seed": seeds,
+    }.items():
+        actual = [record[key] for record in result.episode_records]
+        assert actual == expected
+        assert all(type(value) is int for value in actual)
+    assert all(type(record["total_cost"]) is float for record in result.episode_records)
 
-
-class TestCudaFailFast:
-    """CUDA-requested config must raise when CUDA is unavailable."""
-
-    def test_cuda_device_raises_without_cuda(self, monkeypatch):
-        """Evaluation raises RuntimeError (not silent fallback) when CUDA missing."""
-        import torch as _torch
-
-        monkeypatch.setattr(_torch.cuda, "is_available", lambda: False)
-
-        config = _small_experiment_config("cuda:0")
-        with pytest.raises(RuntimeError, match="CUDA is not available"):
-            _run_ss_monte_carlo(config)
-
-
-class TestDefaultAggregationSummary:
-    """Summary stats are non-empty even without explicit aggregation config."""
-
-    def test_summary_stats_populated_with_default_aggregation(self):
-        records = [{"total_cost": float(i), "fill_rate": 0.8 + 0.01 * i} for i in range(20)]
-        eval_cfg = EvaluationConfig(
-            name="test",
-            num_episodes=20,
-            seed_mode="explicit_list",
-            seeds=[0],
-            metrics=["total_cost", "fill_rate"],
-            # No explicit aggregation — defaults apply
-        )
-        summary = _aggregate_summary(records, eval_cfg)
-
-        assert "total_cost" in summary
-        assert "mean" in summary["total_cost"]
-        assert "std" in summary["total_cost"]
-        assert "fill_rate" in summary
-        assert "mean" in summary["fill_rate"]
+    manifest = build_scenario_manifest(
+        scenario_components=components,
+        execution_identity=result.execution_identity,
+        runtime=runtime,
+        evaluation_protocol=protocol,
+        base_seed=seeds[0],
+        horizon=2,
+    )
+    run_dir = save_results(result, tmp_path, manifest)
+    episodes = pd.read_parquet(run_dir / "episodes.parquet")
+    for key, expected in {
+        "episode_id": [0, 1], "seed": seeds,
+        "master_seed": seeds, "rollout_seed": seeds,
+    }.items():
+        assert str(episodes[key].dtype) == "int64"
+        assert episodes[key].tolist() == expected
+    assert episodes.groupby("seed").size().to_dict() == dict.fromkeys(seeds, 1)
+    loaded = ExperimentManifest.load(run_dir / "manifest.json")
+    assert loaded.seeds == seeds
+    assert loaded.config_snapshot["evaluation_protocol"]["episode_seeds"] == seeds
+    payload = json.loads((run_dir / "manifest.json").read_text())
+    assert payload["seeds"] == seeds
+    assert all(type(seed) is int for seed in payload["seeds"])
+    assert json.loads((run_dir / "summary.json").read_text())["metrics"] == result.summary

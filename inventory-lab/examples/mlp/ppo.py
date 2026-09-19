@@ -29,7 +29,7 @@ if TYPE_CHECKING:
     from torchrl.record.loggers import Logger
     from torchrl.trainers import Trainer
 
-    from inventory_lab.config.training import OptimizerConfig, TrainingParams
+    from inventory_lab.config.training import OptimizerConfig, PPOTrainingParams
 
 CheckpointSavedCallback = Callable[[Mapping[str, object], Path, Path, int], None]
 
@@ -38,7 +38,7 @@ def make_ppo_training_stack(
     *,
     env: EnvBase,
     actor_critic: ActorValueOperator,
-    training: TrainingParams,
+    training: PPOTrainingParams,
     optimizer_config: OptimizerConfig,
     optimizer_params: Iterable[nn.Parameter] | None = None,
     frames_per_batch: int | None = None,
@@ -261,6 +261,7 @@ class TrainerCheckpointSaver:
     updates: int
     dist_info: DistInfo
     on_checkpoint_saved: CheckpointSavedCallback | None = None
+    write_checkpoint: bool = True
     update: int = 0
 
     def __call__(
@@ -289,6 +290,9 @@ class TrainerCheckpointSaver:
                     f"skipping checkpoint at update={self.update:04d}: "
                     "non-finite trainer state detected",
                 )
+            return
+
+        if not self.write_checkpoint:
             return
 
         self.checkpoint_path.parent.mkdir(parents=True, exist_ok=True)

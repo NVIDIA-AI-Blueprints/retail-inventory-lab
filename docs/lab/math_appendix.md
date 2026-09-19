@@ -1,4 +1,4 @@
-# Mathematical Appendix: Multi-Echelon Multi-SKU Inventory MDP
+# Mathematical Appendix: Multi-Echelon Multi-SKU Inventory MDP and Policy POMDP
 
 This appendix generalizes the formulation in equations (2)–(6) of the base document
 (*Simulation-Based Reinforcement Learning for Inventory Management*, NVIDIA Retail & CPG Team)
@@ -12,6 +12,10 @@ each definition maps back to one of the five MDP elements.
 
 Define the supply-chain network as a directed graph $\mathcal{G} = (\mathcal{N}, \mathcal{E})$
 over a set of SKUs $\mathcal{K}$.
+
+The executable graph is defined only by the exact six compiled-graph CSV tables
+inside a validated scenario bundle. No separate network configuration or YAML
+topology schema participates in simulator construction.
 
 **Nodes.** $\mathcal{N}$ is partitioned by role:
 
@@ -54,7 +58,7 @@ $$
 
 *MDP element: state variables.*
 
-The Markov state at the end of period $t$ is:
+The hidden physical Markov state at the end of period $t$ is:
 
 $$
 S_t = \bigl(\mathbf{I}_t,\; \mathbf{P}_t,\; t\bigr) \tag{S}
@@ -74,12 +78,52 @@ This generalizes the paper's pipeline vectors $\mathbf{Q}^w_{t}$ and $\mathbf{Q}
 equation (2) from per-echelon fixed-length vectors to a 3-D tensor indexed by
 (edge, SKU, remaining time).
 
+The public `SimState.pipeline` tensor stores this logical remaining-time order
+in dense storage. Transitions and full/partial resets retain its identity, so
+in-place writes through a retained tensor or view affect subsequent arrivals.
+Step 6 uses separate scratch for the overlapping shift: overwrite its prefix,
+clear only the last bucket, insert shipments, and copy back. No circular cursor
+or alternate physical order is exposed. This implementation leaves (T8) unchanged.
+
 **Inventory position** (derived, not stored separately):
 
 $$
 \text{IP}_{n,k,t} = I_{n,k,t} + \sum_{e \in \mathcal{E}^{\text{in}}(n)}
 \sum_{\tau=1}^{L_{\max}} P_{e,k,t,\tau} \tag{IP}
 $$
+
+`SimState` also retains the most recent transition outputs and KPI accumulators
+(for example, demand, lost sales, costs, cumulative cost, and cumulative
+demand). These support observations and reporting but are not part of the
+physical Markov state: they do not determine the next inventory or pipeline
+state.
+
+### Policy-facing observation
+
+The flat policy interface is a partially observable Markov decision process
+(POMDP). The pre-Step-1 observation used to choose $\mathbf{a}_t$ applies an
+observation function to the end-of-period state and lost-sales output from
+period $t-1$, plus the current decision snapshot $X_t$:
+
+$$
+O_t = g(S_{t-1},\; \text{lost}_{t-1},\; X_t). \tag{OBS}
+$$
+
+In addition to on-hand inventory, recent lost sales, time, and the features in
+$X_t$, the function exposes only destination/SKU pipeline totals
+
+$$
+\widehat{P}^{\mathrm{obs}}_{n,k,t} =
+\sum_{e \in \mathcal{E}^{\text{in}}(n)}
+\sum_{\tau=1}^{L_{\max}} P_{e,k,t-1,\tau}. \tag{OBS-P}
+$$
+
+Thus the observation aggregates over both inbound edges and realized
+remaining-time buckets. The edge identity and the bucket holding the next
+arrival remain hidden: two physical states can have the same $O_t$ but
+different arrivals in the next transition. Visible lead-time forecast moments
+describe a distribution for decisions; they do not reveal sampled actual lead
+times or future arrival buckets. This is the no-future-arrival-leak contract.
 
 ---
 
@@ -116,22 +160,63 @@ D_{n,k,t} = \max\!\bigl(0,\; \lfloor \tilde{D}_{n,k,t} \rceil\bigr) \tag{D}
 $$
 
 where $\lfloor \cdot \rceil$ denotes rounding to the nearest integer. For
-$n \notin \mathcal{N}^{\text{ret}}$, $D_{n,k,t} = 0$. The normal family is the initial
-default; the interface accepts any distribution $F^D_{n,k}$ with the same projection.
+$n \notin \mathcal{N}^{\text{ret}}$, $D_{n,k,t} = 0$. Normal demand retains
+this projection. The alternative `negative_binomial` family uses authored mean
+$\mu>0$ and variance $v=\sigma^2>\mu$:
+
+$$
+r=\frac{\mu^2}{v-\mu},\qquad \theta=\frac{v-\mu}{\mu},\qquad
+\Lambda\sim\operatorname{Gamma}(r,\text{scale}=\theta),\qquad
+D\mid\Lambda\sim\operatorname{Poisson}(\Lambda).
+$$
+
+Thus $E[D]=\mu$ and $\operatorname{Var}(D)=\mu+\mu^2/r=v$.
+The integer counts need no clipping or projection. Draws are independent
+across retailer/SKU pairs and periods; omitted pairs have zero demand.
 
 **Lead times.** For each edge $e$ and SKU $k \in \mathcal{A}_e$, when an order is placed in
 period $t$:
 
 $$
 \tilde{L}_{e,k,t} \sim \text{Normal}\bigl(\mu^L_{e,k},\; \sigma^L_{e,k}\bigr), \qquad
-L_{e,k,t} = \max\!\bigl(1,\; \lfloor \tilde{L}_{e,k,t} \rceil\bigr) \tag{L}
+L_{e,k,t} = \operatorname{clip}_{[L_{\min},L_{\max}]}
+\!\left(\Pi(\tilde{L}_{e,k,t})\right) \tag{L}
 $$
 
-clamped to $\{1, \ldots, L_{\max}\}$. The lead time is realized at order placement: once an
-order enters the pipeline, its arrival time is deterministic. Per-edge-SKU parameters
-$(\mu^L_{e,k}, \sigma^L_{e,k})$ default to edge-level values with optional SKU-specific
-overrides (matching the compiled graph's attribute resolution rule). As with demand, the
-normal family is replaceable.
+where $\Pi$ is the configured floor, round, or ceiling projection. Stochastic
+models author the inclusive integer support $[L_{\min},L_{\max}]$ explicitly;
+projection occurs before clipping. The baseline authors $[1,11]$, with
+$11=\lceil 5 + 4(1.5)\rceil$, and therefore uses 11 pipeline buckets rather
+than the former mean-derived depth of 5. This is a model and state-shape change,
+not a performance claim. The lead time is realized at order placement: once an
+order enters the pipeline, its arrival time is deterministic. Lead-time parameters resolve
+from lane-type defaults with optional per-edge overrides. Each edge's resolved moments are
+replicated across its eligible SKUs; SKU-specific lead-time overrides are unsupported. As
+with demand, a second actual-process family is available.
+
+For `categorical` edge-day lead times, author probabilities $p_{e,\ell}$ over
+positive integer days within support. A per-edge override replaces the complete
+lane-group probability mapping. At setup, normalize accepted sum error (absolute
+tolerance $10^{-6}$) and resolve float32 cumulative sampling thresholds. For
+the resulting probabilities $p_{e,\ell}$, expose
+
+$$
+E[L_e]=\sum_\ell \ell p_{e,\ell},\qquad
+\operatorname{Var}(L_e)=\sum_\ell (\ell-E[L_e])^2p_{e,\ell}.
+$$
+
+Each independent edge/day draw is shared across dispatched SKUs. The sampled
+day enters the existing arrival bucket directly; there is no rounding or
+clipping, and a one-day shipment arrives at Step 1 of the next transition.
+
+For fixed lead times without an explicit upper clamp, resolve defaults and
+overrides for actual edges, narrow means to float32, then define
+$L_{\max}=\max(L_{\min},\max_{e\in\mathcal E}\Pi(\mu^{L,32}_e))$.
+The same projection determines the fixed delay, including ties-to-even rounding.
+Unused groups and overridden defaults do not contribute. Thus `1.49999999`
+narrows to `1.5` and rounds to delay/depth 2. Explicit upper support and
+stochastic sampling are unchanged. Corrected implicit depths also determine
+the pipeline and its transition scratch shape.
 
 ---
 
@@ -168,17 +253,20 @@ $$
 where $Y_{n,k,t} \geq 0$ is the exogenous production quantity at supplier $n$, subject to
 supply capacity (see A.7).
 
-> **Implementation note (current scope).** The simulator currently treats supplier nodes
-> as having infinite stock (uncapacitated production): $Y_{n,k,t}$ is not added to
-> on-hand inventory because supplier inventory is never decremented in Step 5
-> (`graph.supplier_mask` zeros the deduction). When supplier capacity or finite
-> production is introduced, populate $Y$ via a `supplier_production_y(state, graph, ...)`
-> term, remove the supplier-deduction skip, and update this appendix plus the
-> simulator tests.
+> **Implementation note (current scope).** The simulator treats supplier nodes as
+> external production sources rather than finite on-hand stock balances. Supplier
+> inventory uses an initialization sentinel but never constrains or decreases with
+> outbound shipments (`graph.supplier_mask` bypasses on-hand rationing and zeros the
+> Step-5 deduction). In `uncapacitated` mode, outbound production has no supplier-level
+> limit. In `capacitated` mode, a finite, strictly positive per-period capacity limits
+> total realized outbound production without introducing supplier stock depletion.
+> Finite supplier inventory, replenishment, and stock deduction are not supported.
 
-**Step 3. Controller action.** The controller observes the pre-demand state
-$(\tilde{\mathbf{I}}_t,\, \mathbf{P}_{t-1},\, t)$ and chooses $\mathbf{a}_t$
-per equation (A).
+**Step 3. Controller action.** The action passed to the transition was chosen
+from the pre-Step-1 policy observation $O_t$ in equation (OBS). Although this
+accounting sequence lists the action after arrivals, the policy does not
+observe $R_t$, $\tilde{\mathbf{I}}_t$, or the realized pipeline bucket that
+produces $R_t$. It chooses $\mathbf{a}_t$ per equation (A).
 
 **Step 4. Constraint enforcement and proportional rationing.** The requested actions are
 projected to feasible shipments $\bar{\mathbf{a}}_t$ in two stages.
@@ -242,7 +330,7 @@ An order placed at period $t$ with realized lead time $L_{e,k,t}$ enters bucket
 $L_{e,k,t}$. It shifts down by one each subsequent period and arrives (enters Step 1) at
 period $t + L_{e,k,t}$.
 
-**Step 7. Sample demand.** Draw $D_{n,k,t}$ per equation (D) for all
+**Step 7. Sample demand.** Draw $D_{n,k,t}$ from the selected family in A.4 for all
 $n \in \mathcal{N}^{\text{ret}},\; k \in \mathcal{K}$.
 
 **Step 8. Fulfillment and lost sales.** At each demand node, post-shipment inventory
@@ -269,7 +357,9 @@ operator is decomposed into (T4a)–(T4c) so that lost sales are tracked as a na
 
 **Step 9. Compute costs.** See A.6.
 
-**Step 10. Advance time.** Set $t \leftarrow t + 1$. The episode terminates when $t > T$.
+**Step 10. Advance time.** Set $t \leftarrow t + 1$. A horizon-$T$ episode
+executes exactly $T$ transitions and terminates when the post-transition time
+reaches $t \geq T$.
 
 ---
 
@@ -320,44 +410,35 @@ $$
 Scalar reward is $r_t = -c(S_t, \mathbf{a}_t)$. Cost decomposition is always preserved
 alongside the scalar.
 
+Every coefficient charged in these five terms is resolved from the immutable
+scenario's actual `CostModule` parameters. Cost values in the policy-visible
+snapshot $X_t$ may change a decision, but they never replace the scenario
+parameters used to compute costs, rewards, or KPIs.
+
 ---
 
 ## A.7 Constraints
-
-**Storage capacity (dispatch-time).** Total on-hand plus inbound dispatch (newly realized
-shipments entering the pipeline this period) at any destination node must not exceed node
-storage capacity. The constraint is enforced *proactively* in Step 4 (see
-`inventory-lab/src/sim/rationing.py`, Stage 4) by scaling inbound shipments destined for
-node $n$ down so that:
-
-$$
-\sum_{k \in \mathcal{K}} I_{n,k,t-1}
-+ \sum_{k \in \mathcal{K}} \sum_{e \in \mathcal{E}^{\text{in}}(n)} \bar{a}_{e,k,t}
-\;\leq\; \bar{I}_n
-\qquad \forall\, n \in \mathcal{N}
-\tag{X1}
-$$
-
-Items already in the pipeline (in-transit but not yet arrived) are not re-scaled.
-Equivalently, end-of-period on-hand $I_{n,k,t}$ remains bounded by $\bar{I}_n$ when no
-demand is realized at node $n$, but the binding quantity tracked by the simulator is the
-dispatch-time sum above.
 
 **Supply capacity.** Total outbound flow from each supplier is bounded per period:
 
 $$
 \sum_{\substack{e \in \mathcal{E}^{\text{out}}(n) \\ k \in \mathcal{A}_e}}
 \bar{a}_{e,k,t} \leq C^{\text{sup}}_{n,t} \qquad \forall\, n \in \mathcal{N}^{\text{sup}}
-\tag{X2}
+\tag{X1}
 $$
 
 The uncapacitated supplier is the special case $C^{\text{sup}}_{n,t} = \infty$.
+In capacitated mode, $C^{\text{sup}}_{n,t}$ remains finite and strictly positive
+in the simulator's float32 execution dtype and acts as an outbound-production
+limit. In both modes, the supplier remains an external source: the bound does
+not represent an on-hand stock balance, and realized outbound shipments do not
+deplete supplier inventory.
 
 **Edge shipment bounds.** Each shipment is either zero or within the per-edge band:
 
 $$
 \bar{a}_{e,k,t} \in \{0\} \cup [\underline{q}_e,\; \bar{q}_e]
-\qquad \forall\, (e,k) \in \mathcal{F} \tag{X3}
+\qquad \forall\, (e,k) \in \mathcal{F} \tag{X2}
 $$
 
 **Shared capacity pools.** For each capacity pool $p$ with member edge set $\mathcal{M}_p$,
@@ -365,13 +446,13 @@ consumption coefficient $\alpha^p_e$, and time-bucketed capacity $C^p_t$:
 
 $$
 \sum_{e \in \mathcal{M}_p} \alpha^p_e \sum_{k \in \mathcal{A}_e}
-\bar{a}_{e,k,t} \leq C^p_t \tag{X4}
+\bar{a}_{e,k,t} \leq C^p_t \tag{X3}
 $$
 
 **Inventory nonnegativity** (guaranteed by rationing):
 
 $$
-I_{n,k,t} \geq 0 \qquad \forall\, n, k \tag{X5}
+I_{n,k,t} \geq 0 \qquad \forall\, n, k \tag{X4}
 $$
 
 ---
@@ -394,6 +475,59 @@ V^{\star}(s) = \min_{\mathbf{a} \in \mathcal{A}(s)}
 \mid S_t = s,\, \mathbf{a}_t = \mathbf{a}\bigr] \Bigr\}
 $$
 
+### Empirical tail risk
+
+For equally weighted episode costs $x_1,\ldots,x_B$, sorted in ascending
+order, the nearest-rank empirical VaR is $v=x_{(\lceil\alpha B\rceil)}$.
+For $0<\alpha<1$, expected shortfall (CVaR) is
+
+$$
+\mathrm{CVaR}_\alpha
+= v + \frac{1}{B(1-\alpha)}\sum_{i=1}^{B}\max(x_i-v,0).
+$$
+
+This averages exactly the upper $1-\alpha$ probability mass, taking only
+the required fraction of the boundary atom. It is generally different from
+the conditional mean of every sample greater than or equal to VaR in a
+discrete distribution, including when samples tie at VaR.
+
+At $\alpha=0.95$, 19 zeros and one cost of 1,000 yield CVaR 1,000;
+costs 0–19 yield 19; costs 0–99 yield 97. For costs 0–29, the upper
+1.5 samples give $(29+0.5\cdot28)/1.5=86/3$. A constant distribution,
+including a single sample, has VaR and CVaR equal to that constant.
+Simulator batch KPIs and evaluation summaries use the same simulator-owned
+calculation. Evaluation weights all episode records equally, rather than
+averaging batch CVaRs. Historical `cvar_95` values from the former inclusive
+tail slice can differ; saved artifacts are not rewritten. The nearest-rank
+VaR convention and ordinary summary quantiles are unchanged.
+
+### Evaluation stockout semantics
+
+Over the measured window, a stockout event is one retailer/SKU/period cell
+with positive lost sales. The persisted descriptive count and its supported
+evaluation alias are identical:
+
+$$
+\text{stockout\_events}
+= \text{stockout\_node\_sku\_days}
+= \sum_{t \in \mathcal{T}_{\mathrm{measured}}}
+  \sum_{n \in \mathcal{N}^{\mathrm{ret}}}
+  \sum_{k \in \mathcal{K}}
+  \mathbb{1}\!\left[\text{lost}_{n,k,t} > 0\right].
+$$
+
+Service level remains a normalized metric with different units:
+
+$$
+\text{service\_level}
+= 1 - \frac{\text{stockout\_events}}
+{T_{\mathrm{measured}}\,|\mathcal{N}^{\mathrm{ret}}|\,|\mathcal{K}|}.
+$$
+
+The denominator contains every compiled retailer/SKU cell in every measured
+period, including cells with no positive demand or lost sales. Consequently,
+service level is bounded in $[0,1]$ and is not itself a stockout count.
+
 ---
 
 ## A.9 Tensor Shapes for Batched GPU Implementation
@@ -403,7 +537,7 @@ For $B$ parallel environments:
 | Tensor | Shape | Description |
 |---|---|---|
 | $\mathbf{I}_t$ | $(B,\, N,\, K)$ | On-hand inventory |
-| $\mathbf{P}_t$ | $(B,\, E,\, K,\, L_{\max})$ | Pipeline inventory |
+| $\mathbf{P}_t$ | $(B,\, E,\, K,\, L_{\max})$ | Hidden pipeline inventory by realized arrival bucket |
 | $\mathbf{D}_t$ | $(B,\, |\mathcal{N}^{\text{ret}}|,\, K)$ | Demand realizations |
 | $\mathbf{a}_t$ | $(B,\, |\mathcal{F}|)$ | Requested actions (eligible subset) |
 | $\bar{\mathbf{a}}_t$ | $(B,\, |\mathcal{F}|)$ | Post-rationing realized shipments |
@@ -439,8 +573,9 @@ per environment is $5 \times 10 + 7 \times 10 \times L_{\max}$ floats.
 The formulation is parameterized so that the following changes require only substituting the
 relevant module, not restructuring the state or transition:
 
-- **Demand distribution.** Replace $F^D_{n,k}$ in equation (D). The projection
-  $\max(0, \lfloor \cdot \rceil)$ applies regardless of family.
+- **Demand distribution.** Replace $F^D_{n,k}$ in A.4. Normal draws use the
+  projection $\max(0, \lfloor \cdot \rceil)$; negative-binomial counts are
+  already nonnegative integers.
 - **Lead-time distribution.** Replace $F^L_{e,k}$ in equation (L). The bucket-based pipeline
   representation in (T8) is invariant to the distribution family.
 - **Rationing rule.** Replace proportional scaling in (T6a) with priority-based sequential
@@ -451,4 +586,142 @@ relevant module, not restructuring the state or transition:
 - **Backorders.** Replace (T4b) with a backlog accumulator and modify (T4c) to allow negative
   inventory position. Requires adding backorder state $B_{n,k,t}$ to $S_t$.
 - **Supply model.** The exogenous production term $Y_{n,k,t}$ in (T2) can be replaced with
-  any supply process (stochastic yield, scheduled production, etc.) subject to constraint (X2).
+  any supply process (stochastic yield, scheduled production, etc.) subject to constraint (X1).
+
+---
+
+## A.12 Dynamic Policy-Input Snapshot and `(s, S)` POC
+
+Before each action, the simulator publishes one atomic policy-visible snapshot:
+
+$$
+X_t = \left(
+  \mu^D_t,\sigma^D_t,\mu^L_t,\sigma^L_t,
+  h_t,p_t,K_t,c^v_t,c^s_t
+\right).
+$$
+
+For a batch of $B$ synchronized environments, demand moments have shape
+$(B,N_{\mathrm{ret}},K)$ and lead-time moments have shape $(B,E)$. Costs are
+shared across batch rows: holding has shape $(N,K)$, lost-sales penalty
+$(N_{\mathrm{ret}},K)$, fixed order $(E)$, and variable order and shipping
+$(E,K)$. Configured values are finite, nonnegative `float32` tensors on the
+simulator device by construction; lead-time means are strictly positive, and a
+zero demand mean has zero demand standard deviation. The resolver publishes
+these already-validated scenario-module outputs as a trusted configured
+snapshot without repeating numeric guards or extracting device scalars on
+every decision. An external provider crosses a separate trust boundary: its
+complete candidate is checked for type, shape, dtype, device, finiteness, sign,
+and the zero-demand rule before publication.
+
+For Normal families these forecasts retain their pre-projection parameters.
+Negative-binomial demand and categorical lead times expose their actual
+mean and standard deviation to float32 precision, derived from the same
+parameters used for sampling. These are distribution moments, never future
+draws. Demand moments are stationary per-period rates; lead-time demand uses them for every period spanned
+by the current lead-time forecast. The resolver owns an internal
+configured-versus-external origin marker. The marker is not part of
+`PolicyInputs`, observations, serialization, or scientific metadata, and a
+provider cannot select the configured trusted path. For a contract-compliant
+provider that does not mutate simulator state, a resolution or validation
+failure leaves the prior snapshot unchanged. No rollback is promised for
+arbitrary mutation performed inside trusted-local provider code. Policy-visible
+cost forecasts influence decisions only; the scenario cost module remains the
+source of all five costs charged by transition $t$.
+
+VecEnv and TorchRL append the snapshot to the existing flat observation in
+fixed row-major order:
+
+1. demand mean;
+2. demand standard deviation;
+3. lead-time mean;
+4. lead-time standard deviation;
+5. holding;
+6. lost-sales penalty;
+7. fixed order;
+8. variable order; and
+9. shipping.
+
+Shared costs are expanded across batch rows only while constructing the
+observation. Terminal diagnostics retain the just-charged snapshot; an
+autoreset observation receives a newly resolved step-zero snapshot.
+
+### Dynamic reorder calculation
+
+The maintained heuristic config is exactly:
+
+```yaml
+kind: dynamic_ss_policy
+```
+
+`build_policy(config, graph)` constructs `DynamicSSPolicy` from graph topology
+only. Maintained experiments provide explicit initial inventory; unspecified
+non-supplier node/SKU entries start at zero.
+
+For each node/SKU, the primary inbound edge is the eligible edge with lowest
+priority rank, breaking ties by edge tensor index. Only primary lines with
+reachable downstream retailer demand are active. Along that primary-supply
+tree, means add and variances add under the POC assumption that retailer demand
+streams are independent. The effective penalty is the maximum current
+lost-sales penalty among reachable downstream retailer/SKU streams.
+
+For an active line with rolled demand moments $(\mu_d,\sigma_d)$, primary-edge
+lead-time moments $(\mu_l,\sigma_l)$, fixed cost $K$, destination holding cost
+$h$, and effective penalty $p$:
+
+$$
+q_0 = \sqrt{\frac{2K\mu_d}{h}},
+\qquad
+\alpha_{\mathrm{raw}} =
+\frac{p\mu_d}{p\mu_d+hq_0},
+$$
+
+$$
+\alpha =
+\operatorname{clamp}\!\left(
+  \alpha_{\mathrm{raw}},
+  \operatorname{tiny}_{32},
+  1-\epsilon_{32}
+\right),
+\qquad Q=\lceil q_0\rceil,
+$$
+
+$$
+\mu_{\mathrm{LD}}=\mu_d\mu_l,
+\qquad
+\operatorname{variance}_{\mathrm{LD,proxy}}=
+\mu_l\sigma_d^2,
+\qquad
+\sigma_{\mathrm{LD,proxy}}=\sigma_d\sqrt{\mu_l},
+$$
+
+$$
+s=\left\lceil
+\mu_{\mathrm{LD}}+\Phi^{-1}(\alpha)\sigma_{\mathrm{LD,proxy}}
+\right\rceil,
+\qquad S=s+Q.
+$$
+
+The lead-time-demand variance above is deliberately a
+constant-mean-lead-time heuristic proxy, not the general variance of demand
+accumulated over a stochastic lead time. In particular, it omits a term
+proportional to $\sigma_l^2$. Lead-time forecast standard deviation $\sigma_l$
+remains observable in $X_t$ but is intentionally unused by this heuristic;
+changing only $\sigma_l$ does not change $q_0$, $\alpha$, $Q$, $s$, $S$, or the
+resulting action. This policy approximation is separate from the simulator's
+actual stochastic lead-time sampler, which continues to use the scenario's
+configured actual lead-time standard deviation when realizing pipeline delays.
+
+Inventory position is on-hand plus every inbound pipeline bucket. The policy
+requests $\max(S-\mathrm{IP},0)$ when $\mathrm{IP}\leq s$, and zero otherwise.
+Only the primary action slot is populated; simulator feasibility and rationing
+remain authoritative. For $\mu_d=0$, the contract requires
+$\sigma_d=Q=s=S=0$ and no request. Positive-demand active rows require strictly
+positive $K$, $h$, and $p$. Variable-order and shipping costs are observed and
+charged but do not change this EOQ calculation.
+
+### Matched-treatment reproducibility
+
+Every rollout uses the named `demand` and `actual_lead_time` random streams
+unconditionally. Matched treatments therefore require identical episode and
+named-stream provenance. Forecast and cost trajectories are not persisted.

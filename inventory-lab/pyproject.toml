@@ -1,10 +1,10 @@
 [build-system]
-requires = ["setuptools>=68,<70", "setuptools-scm>=8"]
+requires = ["setuptools>=68,<70"]
 build-backend = "setuptools.build_meta"
 
 [project]
 name = "inventory-lab"
-version = "0.1.0"
+version = "0.2.0"
 description = "GPU-native tensorized simulator for multi-echelon inventory control"
 readme = "README.md"
 requires-python = ">=3.11,<3.14"
@@ -21,11 +21,12 @@ dependencies = [
     "protobuf>=6.32,<7",
     "pandas>=2",
     "pyarrow>=14",
-    "mlflow>=2.21",
-    "omegaconf>=2.3",
 ]
 
 [project.optional-dependencies]
+mlflow = [
+    "mlflow>=2.21",
+]
 dev = [
     "pytest>=8",
     "pytest-cov>=5",
@@ -62,6 +63,7 @@ packages = [
     "inventory_lab.envs",
     "inventory_lab.evaluation",
     "inventory_lab.graph",
+    "inventory_lab.policies",
     "inventory_lab.sim",
     "inventory_lab.tracking",
     "inventory_lab.training",
@@ -73,9 +75,13 @@ inventory_lab = "src"
 "inventory_lab.envs" = "src/envs"
 "inventory_lab.evaluation" = "src/evaluation"
 "inventory_lab.graph" = "src/graph"
+"inventory_lab.policies" = "src/policies"
 "inventory_lab.sim" = "src/sim"
 "inventory_lab.tracking" = "src/tracking"
 "inventory_lab.training" = "src/training"
+
+[tool.setuptools.package-data]
+inventory_lab = ["py.typed", "scenarios/**/*.yaml", "scenarios/**/*.csv", "scenarios/**/README.md"]
 
 [tool.mypy]
 python_version = "3.11"
@@ -89,9 +95,10 @@ mypy_path = "."
 [[tool.mypy.overrides]]
 module = [
     "torch.*",
+    "torchrl.*",
+    "tensordict",
     "gymnasium.*",
     "tensorboard.*",
-    "hypothesis.*",
     "pandas.*",
     "pyarrow.*",
     "mlflow",

@@ -1,6 +1,6 @@
 """Transition kernel for the multi-echelon inventory MDP.
 
-Implements the 10-step transition function from docs/lab/math_appendix.md A.5 as a
+Implements the 10-step transition function from docs/math_appendix.md A.5 as a
 single batched GPU function operating on (B, ...) tensors.
 
 The ten steps in order:
@@ -12,7 +12,7 @@ The ten steps in order:
   6. Pipeline shift       -- roll pipeline, insert new shipments at lead-time bucket
   7. Sample demand        -- call DemandSampler
   8. Fulfillment/lost sales -- min(inv, demand); deduct sales; record lost
-  9. Compute costs        -- CostModule if provided, else zeros
+  9. Compute costs        -- actual parameters owned by CostModule
  10. Advance time         -- increment time_step, set done flags
 
 All hot-path operations are vectorised over the batch dimension B.
@@ -39,9 +39,23 @@ if TYPE_CHECKING:
     from inventory_lab.sim.buffers import StepBuffers
 
 
-# Module-level flag for the one-time RuntimeWarning emitted when
-# transition.step() is called without a CostModule.
-_ZERO_REWARD_WARNED: bool = False
+def _advance_pipeline(
+    pipeline: Tensor,
+    shipments: Tensor,
+    bucket_idx: Tensor,
+    scratch: Tensor,
+) -> None:
+    """Age logical buckets and insert shipments without replacing public storage.
+
+    The shifted prefix overwrites every element, so only the final bucket
+    needs clearing. Scratch is separate storage; overlapping in-place shifts
+    are unsafe. Copy back preserves retained views and direct caller writes.
+    """
+    scratch[..., -1].zero_()
+    scratch[..., :-1].copy_(pipeline[..., 1:])
+    scratch.scatter_add_(3, bucket_idx, shipments.unsqueeze(-1))
+    scratch.clamp_(min=0.0)
+    pipeline.copy_(scratch)
 
 
 def step(
@@ -57,11 +71,11 @@ def step(
     lead_time_override: Tensor | None = None,
     compute_detailed_costs: bool = False,
     buffers: StepBuffers | None = None,
-    allow_zero_reward: bool = False,
+    action_metric_mask: Tensor | None = None,
 ) -> Tensor | tuple[Tensor, Tensor]:
     """Execute one period of the inventory MDP transition in-place on *state*.
 
-    Implements the 10-step contract from docs/lab/math_appendix.md A.5.
+    Implements the 10-step contract from docs/math_appendix.md A.5.
     State tensors are updated in-place; the function also returns the scalar
     reward ``r_t = -total_cost_t``.
 
@@ -86,10 +100,10 @@ def step(
         Total number of periods T.  ``done`` is set when
         ``time_step >= episode_length``.
     cost_module:
-        Optional :class:`~inventory_lab.sim.costs.CostModule` instance.
-        When provided, Step 9 computes real decomposed costs and updates
-        accumulators.  When ``None``, costs remain zero (backwards-compatible
-        with tests that do not require cost computation).
+        :class:`~inventory_lab.sim.costs.CostModule` calculator. Cost values
+        come from its configured parameters, never from policy-visible cost
+        forecasts. When omitted, the transition retains the existing explicit
+        zero-cost behavior used by simulator-only callers.
     generator:
         Optional :class:`torch.Generator` for reproducible stochastic samples.
         Used only when *demand_override* and *lead_time_override* are both
@@ -107,23 +121,40 @@ def step(
         ``torch.zeros`` calls are replaced by in-place ``.zero_()`` on
         these buffers, reducing GPU allocator pressure.  When ``None``,
         fresh tensors are allocated each step (backwards compatible).
+    action_metric_mask:
+        Optional Boolean tensor of shape ``(|F|,)`` selecting the flat action
+        lines included in request, acceptance, and binding metrics. ``None``
+        includes every eligible action line.
 
     Returns
     -------
     Tensor | tuple[Tensor, Tensor]
         Scalar reward ``r_t = -total_cost_t``, shape ``(B,)`` float32.
-        Returns zeros when *cost_module* is ``None``.
-        When *compute_detailed_costs* is True and *cost_module* is provided,
+        When *compute_detailed_costs* is True,
         returns ``(reward, detailed_costs)`` where ``detailed_costs`` has
         shape ``(B, N, K, 5)``.
     """
     B = state.inventory.shape[0]
     dev = state.inventory.device
+    if state.policy_inputs is None:
+        raise ValueError("transition.step requires populated state.policy_inputs")
 
     N = graph.num_nodes
     E = graph.num_edges
     K = graph.num_skus
     L_max = state.pipeline.shape[3]
+
+    if action_metric_mask is not None:
+        if action_metric_mask.dtype != torch.bool or action_metric_mask.shape != (graph.num_actions,):
+            raise ValueError(
+                "action_metric_mask must be Boolean with shape "
+                f"({graph.num_actions},), got dtype={action_metric_mask.dtype}, "
+                f"shape={tuple(action_metric_mask.shape)}"
+            )
+        if action_metric_mask.device != dev:
+            raise ValueError(
+                f"action_metric_mask must be on the simulator device {dev}, got {action_metric_mask.device}"
+            )
 
     retailer_idxs = graph.retailer_indices  # (N_ret,) — pre-computed at compile time
 
@@ -166,6 +197,25 @@ def step(
 
     state.realized_shipments = a_bar
 
+    # Retain flat action identity for request/acceptance metrics. Requests are
+    # observed before feasibility; accepted values are gathered from the same
+    # eligible edge/SKU slots after rationing.
+    requested_actions = actions.clamp_min(0.0)
+    accepted_actions = a_bar[:, graph.action_edge, graph.action_sku]
+    if action_metric_mask is not None:
+        metric_mask = action_metric_mask.unsqueeze(0)
+        requested_actions = torch.where(metric_mask, requested_actions, 0.0)
+        accepted_actions = torch.where(metric_mask, accepted_actions, 0.0)
+    positive_requested = requested_actions > 0.0
+    positive_accepted = accepted_actions > 0.0
+    state.cumulative_requested_quantity += requested_actions.sum(dim=1)
+    state.cumulative_accepted_quantity += accepted_actions.sum(dim=1)
+    state.positive_requested_action_lines += positive_requested.sum(dim=1)
+    state.positive_accepted_action_lines += positive_accepted.sum(dim=1)
+    state.constraint_binding_action_lines += (positive_requested & ((requested_actions - accepted_actions) > 1e-6)).sum(
+        dim=1
+    )
+
     # ------------------------------------------------------------------
     # Step 5. Deduct shipments from source inventory.
     # I'_{n,k,t} = I_tilde_{n,k,t} - sum_{e: src(e)=n} a_bar[e,k]
@@ -190,10 +240,9 @@ def step(
     # ------------------------------------------------------------------
     # Shift: new slot i = old slot i+1; slot L_max-1 becomes 0.
     if buffers is not None:
-        new_pipeline = buffers.new_pipeline.zero_()
+        new_pipeline = buffers.new_pipeline
     else:
-        new_pipeline = torch.zeros(B, E, K, L_max, dtype=torch.float32, device=dev)
-    new_pipeline[:, :, :, :-1] = state.pipeline[:, :, :, 1:]
+        new_pipeline = torch.empty(B, E, K, L_max, dtype=torch.float32, device=dev)
 
     # Insert new shipments at the lead-time bucket.
     # Fixed mode: lead_times_ek (E, K) -- same for all environments.
@@ -201,11 +250,7 @@ def step(
     if lead_time_override is not None:
         lead_times = lead_time_override
     else:
-        lt_out = (
-            buffers.lead_time_noise
-            if (buffers is not None and lead_time_module._config.mode != "fixed")
-            else None
-        )
+        lt_out = buffers.lead_time_noise if (buffers is not None and lead_time_module._config.mode != "fixed") else None
         lead_times = lead_time_module.sample(B, generator=generator, out=lt_out)
     # lead_times is (E, K) for fixed or (B, E, K) for stochastic.
     if lead_times.dim() == 2:
@@ -217,16 +262,7 @@ def step(
 
     # Clamp bucket index to valid range [0, L_max-1] for safety.
     bucket_idx = bucket_idx.clamp(min=0, max=L_max - 1)
-    new_pipeline.scatter_add_(3, bucket_idx, a_bar.unsqueeze(-1))
-
-    # Guard against float32 drift: pipeline is non-negative by construction,
-    # but GPU scatter_add_ accumulation can produce values like -1e-5.
-    new_pipeline.clamp_(min=0.0)
-
-    if buffers is not None:
-        state.pipeline.copy_(new_pipeline)
-    else:
-        state.pipeline = new_pipeline
+    _advance_pipeline(state.pipeline, a_bar, bucket_idx, new_pipeline)
 
     # ------------------------------------------------------------------
     # Step 7. Sample demand.
@@ -259,41 +295,36 @@ def step(
 
     # ------------------------------------------------------------------
     # Step 9. Compute decomposed costs.
-    # CostModule computes all 5 components and updates accumulators.
-    # Falls back to zeros when cost_module is None (backwards compatible).
+    # CostModule owns actual charged-cost parameters. Policy-visible cost
+    # forecasts may affect actions, but never transition charging.
     # ------------------------------------------------------------------
     detailed_costs_out: Tensor | None = None
-    if cost_module is None and not allow_zero_reward:
-        # Loud, one-time-per-process warning so RL / training paths that
-        # accidentally drop the CostModule do not silently optimize r=0.
-        # Tests and other zero-cost callers should pass allow_zero_reward=True
-        # to opt in explicitly. See docs/lab/math_appendix.md A.6 for the
-        # objective contract (r = -c).
-        global _ZERO_REWARD_WARNED
-        if not _ZERO_REWARD_WARNED:
-            import warnings as _warnings
-
-            _warnings.warn(
-                "transition.step() called without a CostModule. The reward "
-                "will be zero, which is almost never what RL / training code "
-                "wants. Pass cost_module=... or allow_zero_reward=True "
-                "(see docs/lab/math_appendix.md A.6).",
-                RuntimeWarning,
-                stacklevel=2,
-            )
-            _ZERO_REWARD_WARNED = True
-    if cost_module is not None:
-        if compute_detailed_costs:
-            state.costs, detailed_costs_out = cost_module.compute_with_detailed(
-                state.inventory,
-                state.lost_sales,
-                a_bar,
-                graph,
-            )
-        else:
-            state.costs = cost_module.compute(state.inventory, state.lost_sales, a_bar)
-    else:
+    if cost_module is None:
         state.costs = torch.zeros(B, 5, dtype=torch.float32, device=dev)
+        if compute_detailed_costs:
+            detailed_costs_out = torch.zeros(
+                B,
+                N,
+                graph.num_skus,
+                5,
+                dtype=torch.float32,
+                device=dev,
+            )
+    elif compute_detailed_costs:
+        state.costs, detailed_costs_out = CostModule.compute_with_detailed(
+            state.inventory,
+            state.lost_sales,
+            a_bar,
+            graph,
+            cost_module._actual_parameters,
+        )
+    else:
+        state.costs = CostModule.compute(
+            state.inventory,
+            state.lost_sales,
+            a_bar,
+            cost_module._actual_parameters,
+        )
 
     total_cost = state.costs.sum(dim=1)  # (B,)
     state.cumulative_cost += total_cost
@@ -303,6 +334,13 @@ def step(
     # Update stockout and cumulative-inventory accumulators.
     state.stockout_steps += (state.lost_sales > 0).long()
     state.cumulative_inventory += state.inventory
+    state.measured_step_count += 1
+    # Fixed-shape masking avoids CUDA nonzero/index-size synchronization.
+    # Fill rather than multiply so infinite supplier stock cannot produce NaN.
+    state.cumulative_on_hand_units += state.inventory.masked_fill(
+        graph.supplier_mask.view(1, N, 1), 0.0,
+    ).sum(dim=(1, 2))
+    state.cumulative_pipeline_units += state.pipeline.sum(dim=(1, 2, 3))
 
     # ------------------------------------------------------------------
     # Step 10. Advance time, set done flags.

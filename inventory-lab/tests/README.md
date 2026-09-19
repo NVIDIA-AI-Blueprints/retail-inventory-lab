@@ -1,356 +1,286 @@
-# Simulator Testing Guide
-
-## Purpose
-
-This document defines the required testing strategy for the GPU-native inventory
-simulator, baseline policies, vectorized environment interface, and agent policy
-discovery.
-
-The purpose of testing is to validate **model correctness, numerical stability,
-reproducibility, and GPU execution behavior**.
-A learning curve is not evidence that the simulator is correct.
-
----
-
-## Testing Doctrine
-
-Every test should answer one or more of these questions:
-
-- Is the sequential decision model implemented correctly?
-- Does the transition function preserve required invariants?
-- Are state, action, and reward semantics explicit and stable?
-- Does the GPU-batched path produce the same semantics as small reference cases?
-- Do baseline policies behave sensibly on controlled scenarios?
-- Are changes introducing performance or reproducibility regressions?
-
-Tests should be organized into:
-
-- `tests/unit/`
-- `tests/property/`
-- `tests/regression/`
-- `tests/performance/`
-
-Short end-to-end checks may be marked `smoke`, but they should live beside the
-component or behavior they protect rather than in a separate smoke directory.
-
-## Validation Command Tiers
-
-Use the narrowest tier that answers the current question, and avoid stacking a
-marker subset with a later full-suite run unless the subset is being used as a
-fail-fast diagnostic.
-
-1. **Bootstrap / environment:** `uv run python -m pytest --collect-only` and
-   `uv run python -m ruff check src tests` prove tests import and static lint passes.
-   Run once per fresh clone or session, then cite the result in paired
-   workflows.
-2. **Fast pre-change baseline:** `uv run python -m pytest -m "not gpu and not slow"`
-   gives a quick before-edit regression signal.
-3. **Focused diagnostics:** run affected test paths or markers such as
-   `-m smoke`, `-m gpu`, `-m property`, or `-m performance` to isolate failures
-   while developing.
-4. **Scaled-network gate:** when topology, graph compilation, or scenario wiring
-   changes, cover `tests/performance/test_ts1_structure.py` and `tests/performance/test_ts2_structure.py`
-   if present. A successful full-suite run may be cited as this coverage;
-   otherwise run the explicit paths once.
-5. **Universal closeout:** `uv run python -m pytest -v` plus
-   `uv run python -m ruff check src tests` is the merge-oriented bar. It subsumes
-   smoke, GPU-marked, and explicit scaled-network tests when it ran in the same
-   environment with the required GPU visibility.
-
----
-
-## Unit Tests
-
-Unit tests validate isolated components with small, explicit inputs.
-
-### Required unit coverage
-
-- config validation
-- graph-to-tensor compilation
-- pipeline bucket shifting
-- arrival processing
-- demand samplers
-- lead-time samplers
-- proportional rationing
-- shipment clipping and capacity enforcement
-- lost-sales logic
-- backorder logic when added
-- cost decomposition
-- KPI aggregation helpers
-- `(s, S)` policy logic
-- observation assembly helpers
-- action decoding helpers
-
-### Example unit tests
-
-#### Graph compiler
-
-- network with 1 supplier, 1 warehouse, 3 retailers compiles to expected indices
-- arbitrary node ordering in YAML still produces stable indexed mapping
-- invalid edge endpoint raises schema/compiler error
-
-#### Pipeline mechanics
-
-- fixed lead-time bucket shift delivers units after exact number of steps
-- arrivals due at time `t` move into available inventory before demand is applied
-- zero lead-time behavior is either disallowed or explicitly defined and tested
-
-#### Demand sampler
-
-- normal demand respects mean/std settings statistically over many samples
-- nonnegative clamp is applied correctly
-- integer rounding semantics are explicit and tested
-- fixed seed yields reproducible tensor samples within documented limits
-
-#### Proportional rationing
-
-- total allocated quantity never exceeds available stock
-- all allocations are nonnegative
-- proportions match expected ratios within tolerance
-- degenerate zero-demand and zero-stock cases are handled cleanly
-
-#### Cost decomposition
-
-- holding, lost-sales, fixed-order, variable-order, and shipping components each match expected hand-computed values
-- reward equals negative total cost when configured that way
-- cost decomposition remains available even when scalar reward is consumed downstream
-
-#### `(s, S)` baseline
-
-- node orders when inventory position falls below `s`
-- order-up-to quantity matches `S - inventory_position`
-- no order when inventory position is already at or above `s`
-- config with `s >= S` is rejected
-
----
-
-## Property Tests
-
-Property tests validate invariants over many randomized cases.
-
-### Required invariants
-
-1. inventory does not become negative unless explicitly modeled otherwise
-2. shipments do not exceed available inventory unless explicitly allowed
-3. total allocation obeys upstream capacity constraints
-4. pipeline quantities are conserved across bucket shifts except for delivered arrivals
-5. lost sales and backorders are mutually consistent with scenario flags
-6. cost components are finite when state and action inputs are finite
-7. masks preserve invalid-node or invalid-edge exclusion correctly
-8. batched resets only modify environments indicated by reset mask
-
-### Strongly recommended properties
-
-- increasing holding cost does not change transition semantics
-- changing random seed changes stochastic realization but not deterministic bookkeeping
-- small CPU reference implementation and GPU batched implementation agree on tiny scenarios
-- deterministic scenarios produce identical trajectories under repeated rollout with same action sequence
-
----
-
-## Smoke Tests
-
-Smoke-marked tests validate short end-to-end execution.
-
-### Required smoke tests
-
-1. one batched rollout on GPU with reference scenario config
-2. one `(s, S)` baseline evaluation run on GPU
-3. one observation and action pass through vectorized environment interface
-4. one centralized MLP forward pass with matching observation/action shapes
-5. one tiny PPO update step with minimal rollout batch
-
-### Smoke test philosophy
-
-Smoke tests should be fast enough to run frequently.
-They should catch shape mismatches, device errors, invalid config wiring, and gross semantic breakage.
-
-When topology, graph compilation, or scenario wiring changes, smoke validation should cover the baseline graph and at least one maintained scaled scenario expected to stay healthy. In the current repo, the full scaled-network gate covers both `test_structure_1` and `test_structure_2` when scaled-network behavior is in scope.
-
-Smoke selection is not the same as full scaled-network validation. Use
-`pytest -m smoke` for quick end-to-end diagnostics, and use the explicit
-scaled-network paths or the full suite for the scaled gate.
-
----
-
-## Regression Tests
-
-Regression tests protect simulator semantics and known-good scenario behavior.
-
-### Required regression categories
-
-#### Seeded reference trajectory regression
-
-For a small deterministic or seeded scenario, record a reference rollout and check:
-
-- inventory path
-- arrivals path
-- demand path if deterministic replay is used
-- total cost and cost decomposition
-- terminal flags
-
-#### Baseline KPI regression
-
-For the paper-style scenario and a fixed `(s, S)` policy, verify that KPI outputs stay within tolerances for:
-
-- total cost
-- fill rate
-- lost sales
-- stockout count
-- average inventory
-- CVaR or VaR if enabled
-
-#### Throughput-sensitive regression
-
-Track changes in:
-
-- steps per second
-- effective envs stepped per second
-- memory footprint
-- rollout wall time
-
-Use broad tolerance bands early, then tighten them as implementation stabilizes.
-
----
-
-## Performance Tests
-
-Performance tests exist to verify that the simulator remains GPU-native and scalable.
-
-### Required measurements
-
-- number of parallel environments stepped per second
-- rollout generation time for fixed horizon and batch size
-- GPU memory usage
-- CPU utilization during rollout generation
-- time split across stepping, policy forward pass, and logging
-
-### Performance test design rules
-
-- profile the simulator separately from the trainer when possible
-- compare small and large batch sizes
-- test single-GPU first
-- distinguish correctness regressions from throughput regressions
-
-### Performance red flags
-
-- large drop in envs-per-second after a seemingly minor logic change
-- high CPU utilization during rollout generation
-- frequent device synchronization in the hot path
-- memory growth inconsistent with batch size changes
-
-### Performance test discovery
-
-Performance-heavy modules live under ``tests/performance/`` (e.g.
-``tests/performance/test_rollout.py::TestLargeScale`` and
-``tests/performance/test_ts1_structure.py::TestTS1LargeScale``). Individual
-throughput-sensitive tests remain tagged with ``@pytest.mark.performance`` plus
-``@pytest.mark.slow`` and/or ``@pytest.mark.gpu`` as appropriate. Prefer marker
-selection when you want only the throughput-sensitive subset:
-
-```
-uv run python -m pytest tests/performance   # performance-layer modules
-uv run python -m pytest -m performance      # throughput-sensitive tests only
-uv run python -m pytest -m "performance and gpu"
-uv run python -m pytest -m "slow"           # heavy tests regardless of layer
+# Simulator testing guide
+
+Tests establish simulator arithmetic, configuration boundaries, reproducibility,
+and GPU execution behavior. A learning curve or execution coverage percentage
+alone does not establish correctness. Simulator semantics belong to `src/sim`;
+adapters and examples should delegate to it.
+
+## Layout and ownership
+
+- `unit/`: state/buffer contracts, graph compilation, demand and lead-time
+  samplers, rationing, costs, KPIs, actions, observations, environment adapters,
+  configuration, and serialized policy validation.
+- `property/`: explicit seeded invariant rollouts and Hypothesis examples.
+  `rollout_helpers.py` shares construction and iteration; conservation oracles
+  remain in test bodies. Process and action generators have separate replayable
+  seeds. Every rollout creates a fresh state.
+- `regression/`: rollout/trajectory/replay contracts, retail topology and configured
+  rollout correctness, evaluation, artifacts, installed packaging, tracking,
+  and distributed runtime helpers.
+- `smoke/`: standalone CLI and local-policy workflows. This directory exists;
+  smoke markers can additionally identify short checks in other directories.
+- `performance/`: actual CUDA profiling, retail batch scaling, and explicitly slow
+  large-scale stress. Ordinary rollout and retail correctness moved to
+  `regression/test_rollout.py` and `regression/test_retail_rollout.py`.
+- `profiler_helpers.py`: one CPU-parent/correlation-aware event attribution
+  helper. Its synthetic unit regression lives in `unit/test_profiler_helpers.py`.
+- `rollout_fixtures.py` and `retail_fixtures.py`: fresh component factories shared
+  by regression and performance tests; no shared mutable session state.
+- `scenario_cases.py`: immutable packaged identity/dimension expectations.
+
+`unit/test_torchrl_env.py` is also copied into the disposable TorchRL endpoint
+checks; preserve this path or update the release checker in the same change.
+
+## Fixtures versus packaged scenarios
+
+Graph CSV fixtures use baseline and `retail_18n_100sku_v1`. Baseline
+`fixtures/configs` inputs are separate from packaged scenario bundles; retail
+rollout fixtures load the complete bundle. Lead-time unit tests author their
+fixed/Normal variants inline. Do not substitute one for the other.
+
+| Source | Nodes / edges / SKUs / actions | Pipeline depth |
+| --- | --- | --- |
+| Baseline graph with fixed test lead times | 5 / 7 / 10 / 37 | 5 |
+| Baseline graph with stochastic test lead times | 5 / 7 / 10 / 37 | 11 |
+| Packaged `baseline` scenario | 5 / 7 / 10 / 37 | 11 |
+| Packaged `retail_18n_100sku_v1` scenario | 18 / 32 / 100 / 2,800 | 14 |
+| Packaged `retail_10n_2000sku_v1` scenario | 10 / 16 / 2,000 / 24,000 | 14 |
+
+Explicit edge-day support and projection cases author other depths to verify
+configuration changes propagate. The obsolete composite simulator/training YAML
+fixtures are removed. Baseline and both retail bundles are maintained packaged scenarios.
+`regression/test_retail_2000sku_scenario.py` checks the three-tier assortment,
+all authored demand/inventory values, lane laws, actual shipments/costs, public
+evaluation and Gym replay.
+`regression/test_retail_network_scenario.py` independently checks retail v1
+routing, assortment, moments, initial-inventory and cost arithmetic, primary
+and alternate shipment flow, and reproducible public evaluation. Legacy
+`scenario_cases.py` golden facts remain specific to baseline.
+
+## Commands and device selection
+
+Run from the repository root with supported Python 3.11–3.13 and `uv`. Install
+both development and TorchRL dependencies for release validation:
+
+```bash
+uv sync --directory inventory-lab --extra dev --extra torchrl
 ```
 
----
+Add `--extra mlflow` to both sync and run commands to exercise MLflow tracking
+and model-schema tests. CI installs this extra; those tests skip when it is
+absent. Tracking calls are mocked and do not require an MLflow server.
 
-## Required Core Simulator Tests
+For an isolated plan run, set `UV_PROJECT_ENVIRONMENT` to its private environment
+before every `uv` command. The shared `device` fixture always collects CPU and
+explicitly `gpu`-marked CUDA parameters. CPU selection never silently switches to
+CUDA. Missing CUDA skips GPU-marked cases; an all-skipped GPU run is not release
+evidence. Hypothesis is part of `dev`; TorchRL is optional for package consumers
+but required for this release gate.
 
-At minimum, the following must pass:
+Focused diagnostics should cover changed contracts first. The bounded
+library-only release selections are:
 
-1. paper-style config validates
-2. graph compiler produces stable indexed tensors
-3. fixed lead-time arrivals occur on the right day
-4. normal demand sampler runs on GPU
-5. proportional rationing conserves stock
-6. decomposed costs match hand-computed toy case
-7. `(s, S)` baseline generates valid actions
-8. one seeded batched GPU rollout completes without CPU fallback
+```bash
+uv run --directory inventory-lab --extra dev --extra torchrl python -m pytest -p no:cacheprovider -m "not gpu and not slow and not performance and not multi_gpu and not live" --durations=15
+uv run --directory inventory-lab --extra dev --extra torchrl python -m pytest -p no:cacheprovider -m "gpu and not slow and not multi_gpu and not live"
+uv run --directory inventory-lab --extra dev --extra torchrl python -m ruff check src tests examples scripts
+uv run --directory inventory-lab --extra dev --extra torchrl python scripts/run_mypy.py
+```
 
----
+For final coverage, append `--cov=src/sim --cov=src/config --cov=src/graph
+--cov=src/envs --cov-branch --cov-report=json:OUTPUT` to the CPU command and set
+`COVERAGE_FILE` to an external run directory. Report branch coverage separately
+from independent assertion coverage. Do not add tests only to execute defensive
+or unreachable code.
 
-## Acceptance Test Groups
+Slow stress, performance, multi-GPU, and live-service checks are intentionally
+excluded above. Run their matching markers only with the required resources;
+do not describe these selections as an unrestricted full-suite pass.
 
-## Simulator Core
+## Packaging and compatibility
 
-Done means:
+Use separate disposable output directories (for example under `PLAN_RUN_DIR`):
 
-- all required unit tests for graph, pipeline, demand, rationing, and cost pass
-- property tests for conservation and nonnegativity pass
-- one seeded GPU rollout smoke test passes
+```bash
+uv run --directory inventory-lab --extra dev --extra torchrl python scripts/check_release_dependencies.py --mode minimal --output-dir "$PLAN_RUN_DIR/minimal"
+uv run --directory inventory-lab --extra dev --extra torchrl python scripts/check_release_dependencies.py --mode torchrl-bounds --output-dir "$PLAN_RUN_DIR/torchrl-bounds"
+```
 
-## Baseline Evaluation
+The minimal gate builds/installs the wheel without TorchRL, verifies consumer
+imports/vector behavior, and verifies the actionable optional-extra error.
+The endpoint gate exercises the supported TorchRL 0.8 and 0.12 series in fresh
+environments and requires adapter tests to execute without skips. Installed-wheel
+scenario loading also has a regression independent of editable source loading.
 
-Done means:
+## Assertions and GPU evidence
 
-- `(s, S)` baseline runs from config
-- Monte Carlo KPI aggregation works
-- regression tolerances are established for reference scenario
+Keep independent arithmetic for allocation proportions, shipment minima/maxima,
+weighted capacity pools and calendar boundaries, arrival/fulfillment balance,
+nonzero charged cost components, inventory turns, and empirical tail risk.
+CVaR consumes exactly the upper 5% empirical probability mass, including a
+fractional boundary atom. Episode seeds and IDs remain integers through artifact
+round trips, including adjacent values beyond floating-point integer precision.
 
-## RL Integration
+Protected CUDA ranges exclude initialization and intentional result materialization.
+The configured-resolver and warmed rollout gates reject synchronization, D2H
+copies, and dynamic `aten::nonzero` within linked events. Ranges containing actual
+kernels require captured linked CUDA activity; the default resolver's view-only
+range can legitimately contain no kernel. Test both trajectory settings.
+Invalid CUDA actions run in bounded fresh subprocesses so device assertions cannot
+poison later tests. Partial KPI extraction tests accumulator-only access and exact
+output; it no longer asserts incidental CPU profiler operations.
 
-Done means:
+The retail scaling gate preserves 32 episodes, horizon 64, batch sizes 1/8/32,
+one warmup and five CUDA-event measurements per size. It requires monotonic median
+throughput and at least 1.25x throughput at batch 32 versus batch 1, recording peak
+allocated memory. These are batch-scaling measurements, not before/after speedups.
+GPU workloads and children must hold the shared UUID-specific lock for the entire
+command. Check competing GPU processes before timing and wait for occupied or
+uncoordinated resources. Record actual device, versions, source import, workload,
+pass/skip counts and limitations with release evidence.
 
-- vectorized environment API returns correct shapes and device placement
-- centralized MLP forward path is validated
-- one tiny PPO update step runs end-to-end
-- no wrapper-owned simulator semantics are introduced
+The assertion disposition map and release evidence live in
+[simulator-test-cleanup.md](../../docs/simulator-test-cleanup.md).
 
-## Experiment Orchestration
+## GPU benchmark and bounded trajectory contracts
 
-Done means:
+### CPU/GPU acceleration benchmark
 
-- experiment manifests are reproducible
-- agent workflows can summarize or compare runs without mutating simulator behavior
-- orchestration failures do not corrupt simulator outputs
+The standalone benchmark compares the warm-cache, full public
+`run_scenario_evaluation` workflow on CPU and one CUDA device. Each timed sample
+loads the scenario, builds the dynamic `(s, S)` policy and public runtime and
+evaluation models, runs the evaluation, and materializes episode, node/SKU, and
+summary KPI records. CUDA is synchronized immediately before and after timing.
 
----
+Run the retail comparison from the repository root:
 
-## Reference Test Naming Guidance
+```bash
+uv run --directory inventory-lab python scripts/benchmark_cpu_gpu.py \
+  --scenario retail_18n_100sku_v1 --cuda-device cuda:0 \
+  --batch-sizes 1 8 32 128 512 \
+  --horizon 365 --cycles-per-sample 3 \
+  --warmups 2 --repeats 10 \
+  --cpu-threads 4 \
+  --output artifacts/benchmarks/retail-cpu-gpu.json
+```
 
-Prefer explicit names, for example:
+For each batch size, the benchmark generates demand and stochastic lead times
+once on CPU, before warmup, and replays those exact values for every CPU and
+CUDA sample. Device staging, scenario loading, rollout, and public KPI
+materialization are timed; the shared one-time generation cost is reported
+separately. Samples are interleaved by repeat, alternating which device runs
+first to reduce ordering bias.
 
-- `test_graph_compile_paper_reference_network()`
-- `test_fixed_lead_time_pipeline_shift_exact_delivery_day()`
-- `test_proportional_rationing_never_exceeds_available_stock()`
-- `test_ss_policy_orders_up_to_S_when_below_s()`
-- `test_seeded_gpu_rollout_reference_scenario_reproducible()`
-- `test_vectorized_env_observation_shape_matches_schema()`
+The JSON contains raw timings, replay shapes and storage, the one-time CPU
+generation cost, median throughput, per-batch CPU-median divided by CUDA-median
+speedup, the exact repeat order, and basic scenario/runtime metadata. Increase
+`--cycles-per-sample` until both medians are at least 0.5 seconds; shorter
+comparisons are marked informational and are not headline eligible. The final
+qualified GPU-over-CPU result is also printed to stderr. Use `--cpu-only` for a
+local smoke run without CUDA.
 
----
+Do not substitute `MonteCarloResult.wall_clock_seconds` for the synchronized
+external measurement because it excludes setup. Do not assert a
+hardware-specific speedup in CI.
 
-## Test Execution Guidance for Agents
+The maintained GPU benchmark CLI and its measurement boundaries are documented
+in [GPU simulator performance](../../docs/gpu_simulator_performance.md).
+`test_gpu_benchmark_*` in `regression/test_gpu_improvement_contracts.py` protects fixed-work scaling,
+summary statistics, explicit lead-time modes, multi-cycle reset and seeded replay.
 
-When changing core simulator logic, agents should run or specify running:
+`test_pipeline_reference_aliases_and_resets` compares the transition to an
+independent bucket-shift oracle on CPU/CUDA at depths 1/3/8. It covers dirty
+scratch, fixed and mixed explicit lead-time assignments, overlapping arrivals,
+multiple wraps, full/partial/metric resets, costs, observations, KPIs, and public
+pipeline writes/views in both buffered and unbuffered modes. Benchmark tests
+also protect nonzero override restoration across repeated and multi-cycle resets
+and restoration of the caller's deterministic-algorithm setting after failure.
 
-1. affected unit tests
-2. at least one property or invariant test if transition semantics changed
-3. one seeded smoke rollout on GPU
-4. one baseline sanity check if action or cost logic changed
-5. one throughput-sensitive check if the hot path changed
+Bounded trajectory regressions in `tests/regression/test_gpu_improvement_contracts.py` compare
+chunk sizes 1, 3, and larger than the horizon against the legacy full recorder
+through partial batches, three reset cycles, warmup, and returned-buffer reuse.
+The same parameterized parity tests run on available CUDA and CPU devices.
+`test_evaluation.py` covers selective/full artifact round trips, invalid late
+groups before any write, and timestamp collisions.
 
-When changing graph compilation, topology wiring, or scaled-scenario coverage, agents should also run or specify running:
+## Running normalization residency
 
-1. `uv run python -m pytest tests/unit/test_graph_compiler.py` as the focused compiler
-   diagnostic.
-2. `uv run python -m pytest tests/performance/test_ts1_structure.py tests/performance/test_ts2_structure.py`
-   if the full suite is not being run for closeout.
-3. `uv run python -m pytest -m smoke` only as a fail-fast diagnostic after confirming
-   the intended scaled-network tests are marked for smoke selection.
-4. at least one scaled-network rollout-oriented check when larger `N`, `E`, `K`,
-   or `|F|` could affect memory use or shape logic differently from the
-   baseline graph.
+```bash
+uv run --directory inventory-lab --extra dev --extra torchrl python -m pytest -p no:cacheprovider tests/unit/test_normalization.py -m "not gpu" -q
+uv run --directory inventory-lab --extra dev --extra torchrl python -m pytest -p no:cacheprovider tests/unit/test_normalization.py tests/performance/test_normalization.py tests/performance/test_rollout.py -m "gpu and not slow" -q
+```
 
-If `uv run python -m pytest -v` ran successfully in the same environment,
-report that it covered the smoke and scaled-network tests instead of rerunning
-those subsets.
+Normalization profiler gates warm observation/reward training and the frozen
+restoration factory used by simulator policies before entering protected ranges.
+Every normalization range requires linked CUDA work and rejects scalar extraction,
+D2H transfers, synchronization and dynamic `nonzero`. A tiny real transformed
+`env.step` verifies both statistics counts advance and normalized outputs are
+produced; nested ranges cover the complete observation/reward normalization calls.
+The entire step additionally rejects synchronization, D2H and dynamic `nonzero`.
+ATen's simulator `index_put_` can internally read CPU scalar constants outside
+those normalization calls; that is not a GPU transfer or a normalization read.
+Setup, checkpoint loading, device moves and profiler shutdown are outside the
+warmed ranges. These gates establish residency, not throughput or NCCL behavior.
 
-Agents must report:
 
-- tests run
-- tests not run
-- known gaps
-- whether semantics, reproducibility, or throughput remain uncertain
+## Comparable accelerator measurement contracts
+
+These test-only harnesses print one key-sorted JSON object per test to stdout;
+no benchmark files are written. Their purpose is to establish reproducible
+measurement commands for a future CUDA change. They make no speedup claim and
+impose no new synchronization or throughput threshold on current production.
+The existing batched KPI transfer implementation is measured as it stands.
+
+```bash
+uv run --directory inventory-lab python -m pytest tests/performance/test_rollout.py::test_accelerator_benchmark_payload_is_stable_without_cuda -q -s -p no:cacheprovider
+uv run --directory inventory-lab python -m pytest tests/performance/test_rollout.py::test_external_provider_dynamic_ss_has_bounded_cuda_validation tests/performance/test_retail_structure.py::TestRetailExternalProviderMonteCarloScaling::test_dynamic_ss_external_provider_batch_scaling tests/performance/test_retail_structure.py::TestRetailMonteCarloMaterialization::test_group_materialization_scaling -q -s -p no:cacheprovider
+```
+
+Use the same UUID-specific GPU lock, idle device, pinned runtime, source snapshot,
+CPU thread counts, command, and case ordering for matched measurements. The JSON
+records hardware UUID, driver, Python/PyTorch/CUDA versions, thread topology,
+scenario digest and dimensions, seeds, units, warmup and trial counts. Capture
+source commit and dirty diff alongside the JSON. A future CUDA plan ledger must
+store the **exact key-sorted JSON stdout, command, exit code, and concise
+interpretation**. Collection, a CUDA skip, or an unpersisted terminal result is
+not CUDA evidence. CUDA-marked tests skip honestly when CUDA is unavailable;
+the unmarked schema test constructs and serializes a CPU payload without calling
+CUDA discovery or property APIs.
+
+External-provider timing uses packaged retail, DynamicSS, 32 episodes, horizon 64,
+batches 1/8/32 and seed labels 0..31. The provider returns configured moments and
+costs through the ordinary external validation boundary. Materialization timing
+uses configured DynamicSS, 32/512 episodes, horizon 64, batch 32, seed labels
+0..episodes-1, and node/SKU records off/on. Both disable trajectories and retained
+rollouts. Each case has one warmup and five synchronized full-evaluation wall-time
+trials. Scenario and policy construction are outside timing; evaluation setup,
+rollout, transfers, metadata and summaries are inside. Raw trials include CPU
+process seconds, CPU/wall ratio (one fully occupied core is 1.0), throughput and
+absolute peak CUDA allocated bytes. External scaling also reports median
+throughput and its ratio to batch 1; this is not a before/after speedup.
+
+All profiler work is untimed and starts after that harness's timing cases.
+The external profiler captures one warmed resolver-plus-policy decision at the
+scenario initial inventory and clock zero, separately for each batch size. Its
+counts are per decision, not estimated full-evaluation totals. Despite its
+historical `has_bounded_cuda_validation` name, the test records current counts;
+a future optimization must define and enforce its own justified bound.
+The materialization profiler wraps existing functions only during the separate
+profiling run. It opens one range per real rollout group from KPI transfer through
+scalar row conversion and optional node/SKU construction, closing before the next
+rollout. It reports each group and aggregate boundary CPU self-time, CUDA activity
+time and counts. Rollout, evaluation metadata, summary and profiler shutdown are
+excluded from boundary attribution. CPU parent ancestry and linked CUDA
+correlation IDs select events. D2H/transfer counts use device activity events;
+synchronization, scalar extraction and nonzero counts use named runtime/ATen
+events. Categories can overlap and must not be added as distinct transfers.
+
+Host RSS uses `getrusage` converted to bytes: it is a **cumulative process
+high-water mark**, including earlier tests/cases and warmups, not an isolated
+case peak or memory delta. CUDA allocation peaks reset before each trial and
+include resident scenario/policy allocations. Neither metric includes profiler
+memory as part of the same trial, although earlier tests may affect allocator or
+process history. Keep test ordering identical when comparing. Profiler runs
+measure attribution and counts, never throughput; their observer cost is excluded
+from timing trials. Replay is fixed-topology only: changing batch size changes
+the named random streams even with identical seed labels.

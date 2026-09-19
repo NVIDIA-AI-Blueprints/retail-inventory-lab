@@ -18,13 +18,15 @@ Cost formula (A.6):
 
 from __future__ import annotations
 
+from dataclasses import replace
 from pathlib import Path
 
 import pytest
 import torch
 import yaml
+from pydantic import ValidationError
 
-from inventory_lab.config.cost import CostConfig
+from inventory_lab.config.cost import ObjectiveConfig
 from inventory_lab.graph.compiler import compile_graph
 from inventory_lab.sim.costs import (
     COL_FIXED,
@@ -33,24 +35,16 @@ from inventory_lab.sim.costs import (
     COL_SHIP,
     COL_VAR,
     CostModule,
+    CostParameters,
 )
 
-BASELINE_CSV_DIR = (
-    Path(__file__).resolve().parents[2] / "configs" / "networks" / "baseline_structure"
-)
-CONFIGS_DIR = Path(__file__).resolve().parents[2] / "configs"
+BASELINE_CSV_DIR = Path(__file__).resolve().parents[2] / "src" / "scenarios" / "baseline" / "graph"
+CONFIGS_DIR = Path(__file__).resolve().parents[2] / "tests" / "fixtures" / "configs"
 
 
 # ---------------------------------------------------------------------------
 # Device parametrization
 # ---------------------------------------------------------------------------
-
-
-def _available_devices():
-    devices = ["cpu"]
-    if torch.cuda.is_available():
-        devices.append("cuda:0")
-    return devices
 
 
 def _dev(graph) -> torch.device:
@@ -62,9 +56,9 @@ def _dev(graph) -> torch.device:
 # ---------------------------------------------------------------------------
 
 
-@pytest.fixture(params=_available_devices(), scope="module")
-def graph(request):
-    return compile_graph(BASELINE_CSV_DIR, device=request.param)
+@pytest.fixture(scope="module")
+def graph(device):
+    return compile_graph(BASELINE_CSV_DIR, device=device)
 
 
 @pytest.fixture(scope="module")
@@ -72,7 +66,7 @@ def cost_config():
     path = CONFIGS_DIR / "costs" / "baseline_costs.yaml"
     with open(path) as f:
         raw = yaml.safe_load(f)
-    return CostConfig.model_validate(raw)
+    return ObjectiveConfig.model_validate(raw)
 
 
 @pytest.fixture(scope="module")
@@ -139,9 +133,82 @@ class TestCostParameterTensors:
         e3_idx = graph.edge_id_to_idx["E-3"]
         k_e3 = cost_module.fixed_costs_per_edge[e3_idx].item()
         edge_compiled = graph.edge_fixed_costs[e3_idx].item()
-        assert k_e3 >= edge_compiled, (
-            f"Total fixed cost {k_e3} should be >= compiled edge cost {edge_compiled}"
-        )
+        assert k_e3 >= edge_compiled, f"Total fixed cost {k_e3} should be >= compiled edge cost {edge_compiled}"
+
+    @pytest.mark.parametrize(
+        "field_name",
+        [
+            "holding_cost",
+            "lost_sales_penalty",
+            "fixed_order_cost",
+            "variable_order_cost",
+            "shipping_cost",
+        ],
+    )
+    @pytest.mark.parametrize(
+        "value",
+        [float("nan"), float("inf"), float("-inf"), 1e100],
+    )
+    def test_objective_scalars_reject_nonexecutable_float32_values(self, cost_config, field_name, value):
+        raw = cost_config.model_dump()
+        if field_name in {
+            "holding_cost",
+            "lost_sales_penalty",
+            "fixed_order_cost",
+        }:
+            first_key = next(iter(raw[field_name]))
+            raw[field_name][first_key] = value
+        else:
+            raw[field_name]["default_per_unit"] = value
+
+        with pytest.raises(ValidationError, match="finite float32"):
+            ObjectiveConfig.model_validate(raw)
+
+    @pytest.mark.parametrize(
+        "field_name",
+        [
+            "holding_cost",
+            "lost_sales_penalty",
+            "fixed_order_cost",
+            "variable_order_cost",
+            "shipping_cost",
+        ],
+    )
+    def test_objective_scalars_preserve_nonnegative_sign_rule(self, cost_config, field_name):
+        raw = cost_config.model_dump()
+        if field_name in {
+            "holding_cost",
+            "lost_sales_penalty",
+            "fixed_order_cost",
+        }:
+            first_key = next(iter(raw[field_name]))
+            raw[field_name][first_key] = -1.0
+        else:
+            raw[field_name]["default_per_unit"] = -1.0
+
+        with pytest.raises(ValidationError, match="non-negative"):
+            ObjectiveConfig.model_validate(raw)
+
+    @pytest.mark.parametrize("field_name", ["fixed_order_cost", "shipping_cost"])
+    def test_graph_config_sum_overflow_is_rejected(self, cost_config, graph, field_name):
+        raw = cost_config.model_dump()
+        float32_max = float.fromhex("0x1.fffffep127")
+        if field_name == "fixed_order_cost":
+            raw[field_name]["retailer_0"] = float32_max
+            combined_graph = replace(
+                graph,
+                edge_fixed_costs=torch.full_like(graph.edge_fixed_costs, float32_max),
+            )
+        else:
+            raw[field_name]["default_per_unit"] = float32_max
+            combined_graph = replace(
+                graph,
+                edge_costs=torch.full_like(graph.edge_costs, float32_max),
+            )
+        config = ObjectiveConfig.model_validate(raw)
+
+        with pytest.raises(ValueError, match="configured costs"):
+            CostModule(config, combined_graph, device=str(_dev(graph)))
 
 
 # ---------------------------------------------------------------------------
@@ -150,14 +217,6 @@ class TestCostParameterTensors:
 
 
 class TestHoldingCost:
-    def test_zero_inventory_zero_holding(self, cost_module, graph):
-        B = 2
-        inventory = torch.zeros(B, graph.num_nodes, graph.num_skus, device=_dev(graph))
-        lost = torch.zeros(B, 2, graph.num_skus, device=_dev(graph))
-        a_bar = torch.zeros(B, graph.num_edges, graph.num_skus, device=_dev(graph))
-        costs = cost_module.compute(inventory, lost, a_bar)
-        assert costs[:, COL_HOLDING].sum().item() == 0.0
-
     def test_holding_cost_hand_computed(self, cost_module, graph):
         """Holding cost: h[n,k] * I[n,k] summed over all n, k.
 
@@ -170,7 +229,7 @@ class TestHoldingCost:
 
         lost = torch.zeros(B, 2, graph.num_skus, device=_dev(graph))
         a_bar = torch.zeros(B, graph.num_edges, graph.num_skus, device=_dev(graph))
-        costs = cost_module.compute(inventory, lost, a_bar)
+        costs = cost_module.compute(inventory, lost, a_bar, cost_module.default_parameters)
 
         h_wh0 = cost_module.holding_costs[wh0_idx]  # (K,)
         expected = (h_wh0 * 10.0).sum().item()
@@ -185,7 +244,7 @@ class TestHoldingCost:
 
         lost = torch.zeros(B, 2, graph.num_skus, device=_dev(graph))
         a_bar = torch.zeros(B, graph.num_edges, graph.num_skus, device=_dev(graph))
-        costs = cost_module.compute(inventory, lost, a_bar)
+        costs = cost_module.compute(inventory, lost, a_bar, cost_module.default_parameters)
 
         expected = cost_module.holding_costs.sum().item()
         assert abs(costs[0, COL_HOLDING].item() - expected) < 1e-4, (
@@ -199,14 +258,6 @@ class TestHoldingCost:
 
 
 class TestLostSalesPenalty:
-    def test_zero_lost_zero_penalty(self, cost_module, graph):
-        B = 2
-        inventory = torch.zeros(B, graph.num_nodes, graph.num_skus, device=_dev(graph))
-        lost = torch.zeros(B, 2, graph.num_skus, device=_dev(graph))
-        a_bar = torch.zeros(B, graph.num_edges, graph.num_skus, device=_dev(graph))
-        costs = cost_module.compute(inventory, lost, a_bar)
-        assert costs[:, COL_LOST].sum().item() == 0.0
-
     def test_lost_sales_hand_computed(self, cost_module, graph):
         """Lost-sales penalty: p[n,k] * lost[n,k] summed over retailers and SKUs.
 
@@ -218,7 +269,7 @@ class TestLostSalesPenalty:
         lost = torch.zeros(B, 2, graph.num_skus, device=_dev(graph))
         lost[:, 0, :] = 5.0  # retailer_0 (index 0 among retailers)
         a_bar = torch.zeros(B, graph.num_edges, graph.num_skus, device=_dev(graph))
-        costs = cost_module.compute(inventory, lost, a_bar)
+        costs = cost_module.compute(inventory, lost, a_bar, cost_module.default_parameters)
 
         p_ret0 = cost_module.lost_sales_penalties[0]  # (K,)
         expected = (p_ret0 * 5.0).sum().item()
@@ -234,7 +285,7 @@ class TestLostSalesPenalty:
         lost[:, 0, :] = 3.0
         lost[:, 1, :] = 2.0
         a_bar = torch.zeros(B, graph.num_edges, graph.num_skus, device=_dev(graph))
-        costs = cost_module.compute(inventory, lost, a_bar)
+        costs = cost_module.compute(inventory, lost, a_bar, cost_module.default_parameters)
 
         p = cost_module.lost_sales_penalties  # (N_ret, K)
         expected = (p[0] * 3.0).sum().item() + (p[1] * 2.0).sum().item()
@@ -247,14 +298,6 @@ class TestLostSalesPenalty:
 
 
 class TestFixedOrderingCost:
-    def test_zero_shipments_zero_fixed(self, cost_module, graph):
-        B = 2
-        inventory = torch.zeros(B, graph.num_nodes, graph.num_skus, device=_dev(graph))
-        lost = torch.zeros(B, 2, graph.num_skus, device=_dev(graph))
-        a_bar = torch.zeros(B, graph.num_edges, graph.num_skus, device=_dev(graph))
-        costs = cost_module.compute(inventory, lost, a_bar)
-        assert costs[:, COL_FIXED].sum().item() == 0.0
-
     def test_fixed_cost_one_edge_activation(self, cost_module, graph):
         """Activating E-3 charges K_e3 = edge_fixed(50) + config_ret0(50) = 100."""
         B = 1
@@ -265,7 +308,7 @@ class TestFixedOrderingCost:
         # Any positive flow on E-3 activates the edge.
         a_bar[:, e3_idx, 0] = 1.0
 
-        costs = cost_module.compute(inventory, lost, a_bar)
+        costs = cost_module.compute(inventory, lost, a_bar, cost_module.default_parameters)
         k_e3 = cost_module.fixed_costs_per_edge[e3_idx].item()
         assert abs(costs[0, COL_FIXED].item() - k_e3) < 1e-4
 
@@ -280,11 +323,8 @@ class TestFixedOrderingCost:
         a_bar[:, e3_idx, 0] = 5.0
         a_bar[:, e5_idx, 0] = 3.0
 
-        costs = cost_module.compute(inventory, lost, a_bar)
-        expected = (
-            cost_module.fixed_costs_per_edge[e3_idx].item()
-            + cost_module.fixed_costs_per_edge[e5_idx].item()
-        )
+        costs = cost_module.compute(inventory, lost, a_bar, cost_module.default_parameters)
+        expected = cost_module.fixed_costs_per_edge[e3_idx].item() + cost_module.fixed_costs_per_edge[e5_idx].item()
         assert abs(costs[0, COL_FIXED].item() - expected) < 1e-4
 
     def test_fixed_cost_scales_with_sku_count(self, cost_module, graph):
@@ -297,18 +337,17 @@ class TestFixedOrderingCost:
 
         a_bar_one = torch.zeros(B, graph.num_edges, graph.num_skus, device=_dev(graph))
         a_bar_one[:, e3_idx, 0] = 10.0
-        cost_one = cost_module.compute(inventory, lost, a_bar_one)[0, COL_FIXED].item()
+        cost_one = cost_module.compute(inventory, lost, a_bar_one, cost_module.default_parameters)[0, COL_FIXED].item()
         assert abs(cost_one - k_e3) < 1e-4
 
         eligible_skus = graph.edge_sku_mask[e3_idx].nonzero(as_tuple=True)[0]
         n_eligible = len(eligible_skus)
         a_bar_all = torch.zeros(B, graph.num_edges, graph.num_skus, device=_dev(graph))
         a_bar_all[:, e3_idx, eligible_skus] = 10.0
-        cost_all = cost_module.compute(inventory, lost, a_bar_all)[0, COL_FIXED].item()
+        cost_all = cost_module.compute(inventory, lost, a_bar_all, cost_module.default_parameters)[0, COL_FIXED].item()
 
         assert abs(cost_all - k_e3 * n_eligible) < 1e-4, (
-            f"Fixed cost should scale with active SKU count: "
-            f"expected {k_e3 * n_eligible}, got {cost_all}"
+            f"Fixed cost should scale with active SKU count: expected {k_e3 * n_eligible}, got {cost_all}"
         )
 
 
@@ -318,14 +357,6 @@ class TestFixedOrderingCost:
 
 
 class TestVariableOrderingCost:
-    def test_zero_shipments_zero_variable(self, cost_module, graph):
-        B = 2
-        inventory = torch.zeros(B, graph.num_nodes, graph.num_skus, device=_dev(graph))
-        lost = torch.zeros(B, 2, graph.num_skus, device=_dev(graph))
-        a_bar = torch.zeros(B, graph.num_edges, graph.num_skus, device=_dev(graph))
-        costs = cost_module.compute(inventory, lost, a_bar)
-        assert costs[:, COL_VAR].sum().item() == 0.0
-
     def test_variable_cost_hand_computed(self, cost_module, graph):
         """Variable cost = c_v * shipped = 1.0 * Q for each eligible unit.
 
@@ -339,7 +370,7 @@ class TestVariableOrderingCost:
         a_bar = torch.zeros(B, graph.num_edges, graph.num_skus, device=_dev(graph))
         a_bar[:, e3_idx, 0] = 10.0
 
-        costs = cost_module.compute(inventory, lost, a_bar)
+        costs = cost_module.compute(inventory, lost, a_bar, cost_module.default_parameters)
         c_v = cost_module.variable_costs[e3_idx, 0].item()
         expected = c_v * 10.0
         assert abs(costs[0, COL_VAR].item() - expected) < 1e-4
@@ -353,11 +384,11 @@ class TestVariableOrderingCost:
 
         a_bar_5 = torch.zeros(B, graph.num_edges, graph.num_skus, device=_dev(graph))
         a_bar_5[:, e5_idx, 0] = 5.0
-        cost_5 = cost_module.compute(inventory, lost, a_bar_5)[0, COL_VAR].item()
+        cost_5 = cost_module.compute(inventory, lost, a_bar_5, cost_module.default_parameters)[0, COL_VAR].item()
 
         a_bar_10 = torch.zeros(B, graph.num_edges, graph.num_skus, device=_dev(graph))
         a_bar_10[:, e5_idx, 0] = 10.0
-        cost_10 = cost_module.compute(inventory, lost, a_bar_10)[0, COL_VAR].item()
+        cost_10 = cost_module.compute(inventory, lost, a_bar_10, cost_module.default_parameters)[0, COL_VAR].item()
 
         assert abs(cost_10 - 2 * cost_5) < 1e-4
 
@@ -368,14 +399,6 @@ class TestVariableOrderingCost:
 
 
 class TestShippingCost:
-    def test_zero_shipments_zero_shipping(self, cost_module, graph):
-        B = 2
-        inventory = torch.zeros(B, graph.num_nodes, graph.num_skus, device=_dev(graph))
-        lost = torch.zeros(B, 2, graph.num_skus, device=_dev(graph))
-        a_bar = torch.zeros(B, graph.num_edges, graph.num_skus, device=_dev(graph))
-        costs = cost_module.compute(inventory, lost, a_bar)
-        assert costs[:, COL_SHIP].sum().item() == 0.0
-
     def test_shipping_cost_hand_computed(self, cost_module, graph):
         """Shipping cost = (graph.edge_costs + config.default_per_unit) * Q.
 
@@ -389,7 +412,7 @@ class TestShippingCost:
         a_bar = torch.zeros(B, graph.num_edges, graph.num_skus, device=_dev(graph))
         a_bar[:, e3_idx, 0] = 10.0
 
-        costs = cost_module.compute(inventory, lost, a_bar)
+        costs = cost_module.compute(inventory, lost, a_bar, cost_module.default_parameters)
         c_s = cost_module.shipping_costs[e3_idx, 0].item()
         expected = c_s * 10.0
         assert abs(costs[0, COL_SHIP].item() - expected) < 1e-4
@@ -405,11 +428,8 @@ class TestFullDecompositionAndReward:
         B = 8
         inventory = torch.rand(B, graph.num_nodes, graph.num_skus, device=_dev(graph))
         lost = torch.rand(B, 2, graph.num_skus, device=_dev(graph))
-        a_bar = (
-            torch.rand(B, graph.num_edges, graph.num_skus, device=_dev(graph))
-            * graph.edge_sku_mask.float()
-        )
-        costs = cost_module.compute(inventory, lost, a_bar)
+        a_bar = torch.rand(B, graph.num_edges, graph.num_skus, device=_dev(graph)) * graph.edge_sku_mask.float()
+        costs = cost_module.compute(inventory, lost, a_bar, cost_module.default_parameters)
         assert costs.shape == (B, 5)
         assert costs.dtype == torch.float32
 
@@ -418,29 +438,9 @@ class TestFullDecompositionAndReward:
         B = 16
         inventory = torch.rand(B, graph.num_nodes, graph.num_skus, device=_dev(graph)).abs()
         lost = torch.rand(B, 2, graph.num_skus, device=_dev(graph)).abs()
-        a_bar = (
-            torch.rand(B, graph.num_edges, graph.num_skus, device=_dev(graph)).abs()
-            * graph.edge_sku_mask.float()
-        )
-        costs = cost_module.compute(inventory, lost, a_bar)
+        a_bar = torch.rand(B, graph.num_edges, graph.num_skus, device=_dev(graph)).abs() * graph.edge_sku_mask.float()
+        costs = cost_module.compute(inventory, lost, a_bar, cost_module.default_parameters)
         assert (costs >= -1e-6).all(), f"Negative cost component: {costs.min().item()}"
-
-    def test_reward_equals_negative_total_cost(self, cost_module, graph):
-        """Reward = -total_cost (sum of all 5 components)."""
-        B = 4
-        inventory = torch.ones(B, graph.num_nodes, graph.num_skus, device=_dev(graph)) * 5.0
-        lost = torch.ones(B, 2, graph.num_skus, device=_dev(graph)) * 2.0
-        a_bar = (
-            torch.ones(B, graph.num_edges, graph.num_skus, device=_dev(graph))
-            * graph.edge_sku_mask.float()
-        )
-
-        costs = cost_module.compute(inventory, lost, a_bar)
-        total_cost = costs.sum(dim=1)
-        reward = -total_cost
-
-        assert (reward <= 0).all(), "Reward should be non-positive"
-        torch.testing.assert_close(reward, -total_cost)
 
     def test_hand_computed_full_scenario(self, cost_module, graph):
         """Full scenario check for B=1 with specific inputs.
@@ -469,7 +469,7 @@ class TestFullDecompositionAndReward:
         a_bar = torch.zeros(B, graph.num_edges, graph.num_skus, device=_dev(graph))
         a_bar[:, e3_idx, 0] = 10.0
 
-        costs = cost_module.compute(inventory, lost, a_bar)
+        costs = cost_module.compute(inventory, lost, a_bar, cost_module.default_parameters)
 
         h = cost_module.holding_costs  # (N, K)
         expected_holding = (h[wh0_idx] * 20.0).sum().item() + (h[ret0_idx] * 10.0).sum().item()
@@ -484,9 +484,7 @@ class TestFullDecompositionAndReward:
         )
 
         k_e3 = cost_module.fixed_costs_per_edge[e3_idx].item()
-        assert abs(costs[0, COL_FIXED].item() - k_e3) < 1e-3, (
-            f"fixed={costs[0, COL_FIXED].item()}, expected {k_e3}"
-        )
+        assert abs(costs[0, COL_FIXED].item() - k_e3) < 1e-3, f"fixed={costs[0, COL_FIXED].item()}, expected {k_e3}"
 
         c_v_e3_0 = cost_module.variable_costs[e3_idx, 0].item()
         expected_var = c_v_e3_0 * 10.0
@@ -515,7 +513,7 @@ class TestFullDecompositionAndReward:
 
         lost = torch.zeros(B, 2, graph.num_skus, device=_dev(graph))
         a_bar = torch.zeros(B, graph.num_edges, graph.num_skus, device=_dev(graph))
-        costs = cost_module.compute(inventory, lost, a_bar)
+        costs = cost_module.compute(inventory, lost, a_bar, cost_module.default_parameters)
 
         # Holding costs should scale with inventory amount.
         for b in range(B - 1):
@@ -533,34 +531,35 @@ class TestFullDecompositionAndReward:
 class TestCostsInTransition:
     """Verify that step() correctly updates state.costs and cumulative_cost."""
 
-    def test_step_with_cost_module_nonzero_costs(self, cost_module, graph):
-        """When cost_module is provided, step produces non-zero costs."""
+    def test_step_charges_actual_cost_module_not_policy_forecast(self, cost_module, graph):
+        """Policy-visible cost changes do not override charged costs."""
         from pathlib import Path
 
         import yaml
 
-        from inventory_lab.config.demand import DemandConfig
-        from inventory_lab.config.lead_time import LeadTimeConfig
+        from inventory_lab.config.demand import ActualDemandConfig
+        from inventory_lab.config.lead_time import ActualLeadTimeConfig
         from inventory_lab.sim.demand import DemandSampler
         from inventory_lab.sim.lead_time import LeadTimeModule
+        from inventory_lab.sim.policy_inputs import (
+            configured_policy_inputs,
+            resolve_policy_inputs,
+        )
         from inventory_lab.sim.state import SimState
         from inventory_lab.sim.transition import step
 
-        configs_dir = Path(__file__).resolve().parents[2] / "configs"
+        configs_dir = Path(__file__).resolve().parents[2] / "tests" / "fixtures" / "configs"
         device = str(_dev(graph))
 
         with open(configs_dir / "lead_times" / "fixed.yaml") as f:
-            lt_config = LeadTimeConfig.model_validate(yaml.safe_load(f))
+            lt_config = ActualLeadTimeConfig.model_validate(yaml.safe_load(f))
         lt_module = LeadTimeModule(lt_config, graph, device=device)
 
-        demand_cfg = DemandConfig.model_validate(
+        demand_cfg = ActualDemandConfig.model_validate(
             {
-                "name": "zero_demand_cost_test",
                 "family": "normal",
-                "on_device_sampling": True,
                 "nonnegative_projection": "clamp_zero",
                 "integer_projection": "round",
-                "seed_strategy": "per_env_stream",
                 "target_nodes": {
                     "retailer_0": {"mean": 0.1, "std": 0.0},
                     "retailer_1": {"mean": 0.1, "std": 0.0},
@@ -573,8 +572,41 @@ class TestCostsInTransition:
         state = SimState.zeros(B, graph, lt_module.L_max, device)
         state.inventory[:] = 50.0
 
-        actions = torch.zeros(B, graph.num_actions, device=device)
-        step(
+        configured_inputs = configured_policy_inputs(state, demand_sampler, lt_module, cost_module)
+        actual_costs = CostParameters(
+            holding=configured_inputs.costs.holding.clone(),
+            lost_sales_penalty=configured_inputs.costs.lost_sales_penalty.clone(),
+            fixed_order=configured_inputs.costs.fixed_order.clone(),
+            variable_order=configured_inputs.costs.variable_order.clone(),
+            shipping=configured_inputs.costs.shipping.clone(),
+        )
+        configured_inputs.costs.holding.fill_(7.0)
+        configured_inputs.costs.lost_sales_penalty.fill_(11.0)
+        configured_inputs.costs.fixed_order.fill_(13.0)
+        configured_inputs.costs.variable_order.fill_(17.0)
+        configured_inputs.costs.shipping.fill_(19.0)
+
+        class CustomProvider:
+            def resolve(self, _state):
+                return configured_inputs
+
+        resolve_policy_inputs(
+            state,
+            graph,
+            demand_sampler,
+            lt_module,
+            cost_module=cost_module,
+            provider=CustomProvider(),
+        )
+        assert state.policy_inputs is configured_inputs
+
+        actions = torch.full((B, graph.num_actions), 20.0, device=device)
+        demand = torch.full(
+            (B, int(graph.retailer_mask.sum().item()), graph.num_skus),
+            100.0,
+            device=device,
+        )
+        result = step(
             state,
             actions,
             graph,
@@ -582,42 +614,65 @@ class TestCostsInTransition:
             lt_module,
             episode_length=100,
             cost_module=cost_module,
+            demand_override=demand,
+            compute_detailed_costs=True,
+        )
+        assert isinstance(result, tuple)
+        reward, detailed_costs = result
+
+        forecast_costs = CostModule.compute(
+            state.inventory,
+            state.lost_sales,
+            state.realized_shipments,
+            configured_inputs.costs,
+        )
+        expected = CostModule.compute(
+            state.inventory,
+            state.lost_sales,
+            state.realized_shipments,
+            actual_costs,
+        )
+        expected_detailed = CostModule.compute_detailed(
+            state.inventory,
+            state.lost_sales,
+            state.realized_shipments,
+            graph,
+            actual_costs,
         )
 
-        # Holding cost must be positive (inventory > 0).
-        assert (state.costs[:, COL_HOLDING] > 0).all()
-        # Cumulative cost must match costs (after 1 step).
-        torch.testing.assert_close(
-            state.cumulative_cost, state.costs.sum(dim=1), atol=1e-5, rtol=0.0
-        )
+        assert (expected > 0).all()
+        assert ((expected - forecast_costs).abs() > 1e-4).all()
+        torch.testing.assert_close(state.costs, expected)
+        torch.testing.assert_close(reward, -expected.sum(dim=1))
+        torch.testing.assert_close(state.cumulative_cost, expected.sum(dim=1))
+        torch.testing.assert_close(state.cumulative_costs_by_component, expected)
+        torch.testing.assert_close(detailed_costs, expected_detailed)
+        torch.testing.assert_close(detailed_costs.sum(dim=(1, 2)), expected)
 
-    def test_step_without_cost_module_zero_costs(self, cost_module, graph):
-        """When cost_module=None, state.costs stays zero (backwards compatible)."""
+    def test_step_without_policy_inputs_rejected(self, cost_module, graph):
+        """Transition rejects a missing atomic policy-input snapshot."""
         from pathlib import Path
 
         import yaml
 
-        from inventory_lab.config.demand import DemandConfig
-        from inventory_lab.config.lead_time import LeadTimeConfig
+        from inventory_lab.config.demand import ActualDemandConfig
+        from inventory_lab.config.lead_time import ActualLeadTimeConfig
         from inventory_lab.sim.demand import DemandSampler
         from inventory_lab.sim.lead_time import LeadTimeModule
         from inventory_lab.sim.state import SimState
         from inventory_lab.sim.transition import step
 
-        configs_dir = Path(__file__).resolve().parents[2] / "configs"
+        configs_dir = Path(__file__).resolve().parents[2] / "tests" / "fixtures" / "configs"
         device = str(_dev(graph))
         with open(configs_dir / "lead_times" / "fixed.yaml") as f:
-            lt_config = LeadTimeConfig.model_validate(yaml.safe_load(f))
+            lt_config = ActualLeadTimeConfig.model_validate(yaml.safe_load(f))
         lt_module = LeadTimeModule(lt_config, graph, device=device)
 
-        demand_cfg = DemandConfig.model_validate(
+        demand_cfg = ActualDemandConfig.model_validate(
             {
-                "name": "zero_demand_compat",
                 "family": "normal",
-                "on_device_sampling": True,
                 "nonnegative_projection": "clamp_zero",
                 "integer_projection": "round",
-                "seed_strategy": "per_env_stream",
                 "target_nodes": {
                     "retailer_0": {"mean": 0.1, "std": 0.0},
                     "retailer_1": {"mean": 0.1, "std": 0.0},
@@ -631,18 +686,17 @@ class TestCostsInTransition:
         state.inventory[:] = 50.0
 
         actions = torch.zeros(B, graph.num_actions, device=device)
-        step(
-            state,
-            actions,
-            graph,
-            demand_sampler,
-            lt_module,
-            episode_length=100,
-            allow_zero_reward=True,
-        )
-
-        assert state.costs.sum().item() == 0.0
-        assert state.cumulative_cost.sum().item() == 0.0
+        with pytest.raises(ValueError, match="policy_inputs"):
+            step(
+                state,
+                actions,
+                graph,
+                demand_sampler,
+                lt_module,
+                episode_length=100,
+                cost_module=cost_module,
+            )
+        assert state.time_step.eq(0).all()
 
 
 # ---------------------------------------------------------------------------
@@ -658,15 +712,60 @@ class TestCostsInTransition:
 class TestComputeDetailed:
     """Tests for CostModule.compute_detailed() → (B, N, K, 5)."""
 
+    def test_repeated_destination_columns_and_input_ownership(self, graph):
+        """Unequal incoming edges accumulate by destination without changing inputs."""
+        dev = _dev(graph)
+        n, k, e = graph.num_nodes, graph.num_skus, graph.num_edges
+        first = graph.edge_id_to_idx["E-3"]  # warehouse_0 -> retailer_0
+        second = graph.edge_id_to_idx["E-7"]  # warehouse_1 -> retailer_0
+        dst = graph.node_id_to_idx[4]
+        inventory = torch.zeros(2, n, k, device=dev)
+        lost = torch.zeros(2, len(graph.retailer_indices), k, device=dev)
+        shipments = torch.zeros(2, e, k, device=dev)
+        inventory[:, dst, 0] = 4
+        lost[:, 0, 0] = 3
+        shipments[0, first, 0] = 2
+        shipments[0, second, 0] = 5
+        shipments[1, second, 0] = 3
+        # SKU 1 stays inactive despite nonzero rates on both incoming edges.
+        fixed = torch.zeros(e, device=dev)
+        variable = torch.zeros(e, k, device=dev)
+        shipping = torch.zeros(e, k, device=dev)
+        fixed[first], fixed[second] = 7, 11
+        variable[first, :], variable[second, :] = 3, 4
+        shipping[first, :], shipping[second, :] = 5, 6
+        parameters = CostParameters(
+            holding=torch.full((n, k), 2.0, device=dev),
+            lost_sales_penalty=torch.full((len(graph.retailer_indices), k), 9.0, device=dev),
+            fixed_order=fixed, variable_order=variable, shipping=shipping,
+        )
+        inputs = [inventory, lost, shipments, graph.edge_dst, graph.retailer_indices,
+                  parameters.holding, parameters.lost_sales_penalty,
+                  fixed, variable, shipping]
+        originals = [value.clone() for value in inputs]
+        aggregate, detailed = CostModule.compute_with_detailed(
+            inventory, lost, shipments, graph, parameters,
+        )
+        expected = torch.zeros(2, n, k, 5, device=dev)
+        # [4*2, 3*9, 7+11, 2*3+5*4, 2*5+5*6]
+        expected[0, dst, 0] = torch.tensor([8, 27, 18, 26, 40], device=dev)
+        # Only the second incoming edge is active for the other batch row.
+        expected[1, dst, 0] = torch.tensor([8, 27, 11, 12, 18], device=dev)
+        torch.testing.assert_close(detailed, expected, rtol=0, atol=0)
+        torch.testing.assert_close(aggregate, expected.sum(dim=(1, 2)), rtol=0, atol=0)
+        for value, original in zip(inputs, originals, strict=True):
+            torch.testing.assert_close(value, original, rtol=0, atol=0)
+        # Returned storage belongs to the result, not any caller-owned tensor.
+        detailed.fill_(-1)
+        for value, original in zip(inputs, originals, strict=True):
+            torch.testing.assert_close(value, original, rtol=0, atol=0)
+
     def test_output_shape(self, cost_module, graph):
         B = 4
         inventory = torch.rand(B, graph.num_nodes, graph.num_skus, device=_dev(graph))
         lost = torch.rand(B, 2, graph.num_skus, device=_dev(graph))
-        a_bar = (
-            torch.rand(B, graph.num_edges, graph.num_skus, device=_dev(graph))
-            * graph.edge_sku_mask.float()
-        )
-        detailed = cost_module.compute_detailed(inventory, lost, a_bar, graph)
+        a_bar = torch.rand(B, graph.num_edges, graph.num_skus, device=_dev(graph)) * graph.edge_sku_mask.float()
+        detailed = cost_module.compute_detailed(inventory, lost, a_bar, graph, cost_module.default_parameters)
         assert detailed.shape == (B, graph.num_nodes, graph.num_skus, 5)
         assert detailed.dtype == torch.float32
 
@@ -675,12 +774,11 @@ class TestComputeDetailed:
         B = 8
         inventory = torch.rand(B, graph.num_nodes, graph.num_skus, device=_dev(graph)).abs()
         lost = torch.rand(B, 2, graph.num_skus, device=_dev(graph)).abs()
-        a_bar = (
-            torch.rand(B, graph.num_edges, graph.num_skus, device=_dev(graph)).abs()
-            * graph.edge_sku_mask.float()
-        )
-        aggregated = cost_module.compute(inventory, lost, a_bar)  # (B, 5)
-        detailed = cost_module.compute_detailed(inventory, lost, a_bar, graph)  # (B, N, K, 5)
+        a_bar = torch.rand(B, graph.num_edges, graph.num_skus, device=_dev(graph)).abs() * graph.edge_sku_mask.float()
+        aggregated = cost_module.compute(inventory, lost, a_bar, cost_module.default_parameters)  # (B, 5)
+        detailed = cost_module.compute_detailed(
+            inventory, lost, a_bar, graph, cost_module.default_parameters
+        )  # (B, N, K, 5)
         summed = detailed.sum(dim=(1, 2))  # (B, 5)
         torch.testing.assert_close(summed, aggregated, atol=1e-4, rtol=1e-5)
 
@@ -692,7 +790,7 @@ class TestComputeDetailed:
         inventory[:, wh0_idx, 0] = 10.0
         lost = torch.zeros(B, 2, graph.num_skus, device=_dev(graph))
         a_bar = torch.zeros(B, graph.num_edges, graph.num_skus, device=_dev(graph))
-        detailed = cost_module.compute_detailed(inventory, lost, a_bar, graph)
+        detailed = cost_module.compute_detailed(inventory, lost, a_bar, graph, cost_module.default_parameters)
 
         h_wh0_sku0 = cost_module.holding_costs[wh0_idx, 0].item()
         expected = h_wh0_sku0 * 10.0
@@ -704,7 +802,7 @@ class TestComputeDetailed:
         inventory = torch.zeros(B, graph.num_nodes, graph.num_skus, device=_dev(graph))
         lost = torch.zeros(B, 2, graph.num_skus, device=_dev(graph))
         a_bar = torch.zeros(B, graph.num_edges, graph.num_skus, device=_dev(graph))
-        detailed = cost_module.compute_detailed(inventory, lost, a_bar, graph)
+        detailed = cost_module.compute_detailed(inventory, lost, a_bar, graph, cost_module.default_parameters)
         assert detailed.sum().item() == 0.0
 
     def test_all_components_nonneg(self, cost_module, graph):
@@ -712,11 +810,8 @@ class TestComputeDetailed:
         B = 16
         inventory = torch.rand(B, graph.num_nodes, graph.num_skus, device=_dev(graph)).abs()
         lost = torch.rand(B, 2, graph.num_skus, device=_dev(graph)).abs()
-        a_bar = (
-            torch.rand(B, graph.num_edges, graph.num_skus, device=_dev(graph)).abs()
-            * graph.edge_sku_mask.float()
-        )
-        detailed = cost_module.compute_detailed(inventory, lost, a_bar, graph)
+        a_bar = torch.rand(B, graph.num_edges, graph.num_skus, device=_dev(graph)).abs() * graph.edge_sku_mask.float()
+        detailed = cost_module.compute_detailed(inventory, lost, a_bar, graph, cost_module.default_parameters)
         assert (detailed >= -1e-6).all(), f"Negative detailed cost: {detailed.min().item()}"
 
     def test_fixed_cost_zero_for_inactive_sku_detailed(self, cost_module, graph):
@@ -729,7 +824,7 @@ class TestComputeDetailed:
         a_bar = torch.zeros(B, graph.num_edges, graph.num_skus, device=_dev(graph))
         a_bar[:, e3_idx, 0] = 10.0
 
-        detailed = cost_module.compute_detailed(inventory, lost, a_bar, graph)
+        detailed = cost_module.compute_detailed(inventory, lost, a_bar, graph, cost_module.default_parameters)
 
         k_e3 = cost_module.fixed_costs_per_edge[e3_idx].item()
         assert abs(detailed[0, dst_idx, 0, COL_FIXED].item() - k_e3) < 1e-4, (
@@ -755,7 +850,7 @@ class TestGPUCosts:
         path = CONFIGS_DIR / "costs" / "baseline_costs.yaml"
         with open(path) as f:
             raw = yaml.safe_load(f)
-        cost_cfg = CostConfig.model_validate(raw)
+        cost_cfg = ObjectiveConfig.model_validate(raw)
         cm_cpu = CostModule(cost_cfg, graph_cpu, device="cpu")
         cm_gpu = CostModule(cost_cfg, graph_gpu, device=gpu_device)
 
@@ -769,10 +864,24 @@ class TestGPUCosts:
         lost_cpu[:, 0, :] = 3.0
         abar_cpu = torch.zeros(B, graph_cpu.num_edges, graph_cpu.num_skus)
         abar_cpu[:, e3_idx, 0] = 10.0
-        costs_cpu = cm_cpu.compute(inv_cpu, lost_cpu, abar_cpu)
+        costs_cpu = cm_cpu.compute(inv_cpu, lost_cpu, abar_cpu, cm_cpu.actual_parameters)
 
         costs_gpu = cm_gpu.compute(
-            inv_cpu.to(gpu_device), lost_cpu.to(gpu_device), abar_cpu.to(gpu_device)
+            inv_cpu.to(gpu_device), lost_cpu.to(gpu_device), abar_cpu.to(gpu_device),
+            cm_gpu.actual_parameters,
         )
 
         torch.testing.assert_close(costs_gpu.cpu(), costs_cpu, atol=1e-4, rtol=1e-5)
+
+
+def test_zero_inputs_have_zero_cost_components(graph, cost_module):
+    batch = 4
+    device = _dev(graph)
+    costs = cost_module.compute(
+        torch.zeros(batch, graph.num_nodes, graph.num_skus, device=device),
+        torch.zeros(batch, int(graph.retailer_mask.sum()), graph.num_skus, device=device),
+        torch.zeros(batch, graph.num_edges, graph.num_skus, device=device),
+        cost_module.default_parameters,
+    )
+    assert costs.shape == (batch, 5)
+    torch.testing.assert_close(costs, torch.zeros_like(costs))

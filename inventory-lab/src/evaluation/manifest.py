@@ -15,13 +15,85 @@ from __future__ import annotations
 import json
 import logging
 import platform
+import re
 import subprocess
+from collections.abc import Mapping
 from dataclasses import asdict, dataclass, field
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
+from inventory_lab.config.evaluation import EvaluationProtocol
+from inventory_lab.config.runtime import RuntimeConfig
+from inventory_lab.config.scenario import ScenarioComponents, scenario_components_digest
+
 _log = logging.getLogger(__name__)
+
+EXECUTION_IDENTITY_SCHEMA_VERSION = 1
+EXECUTION_IDENTITY_ALGORITHM = "sha256"
+_SHA256_RE = re.compile(r"^[0-9a-f]{64}$")
+
+
+@dataclass(frozen=True)
+class ExecutionIdentity:
+    """Strict identity shared by one evaluation and all of its artifacts."""
+
+    schema_version: int
+    algorithm: str
+    source_scenario_digest: str
+    execution_digest: str
+
+    def __post_init__(self) -> None:
+        if self.schema_version != EXECUTION_IDENTITY_SCHEMA_VERSION:
+            raise ValueError(
+                "execution identity schema_version must be "
+                f"{EXECUTION_IDENTITY_SCHEMA_VERSION}"
+            )
+        if self.algorithm != EXECUTION_IDENTITY_ALGORITHM:
+            raise ValueError(
+                f"execution identity algorithm must be {EXECUTION_IDENTITY_ALGORITHM!r}"
+            )
+        for name in ("source_scenario_digest", "execution_digest"):
+            if not _SHA256_RE.fullmatch(getattr(self, name)):
+                raise ValueError(f"execution identity {name} must be lowercase SHA-256")
+
+    def to_dict(self) -> dict[str, Any]:
+        """Return the exact schema-1 JSON object."""
+        return asdict(self)
+
+    @classmethod
+    def from_mapping(cls, value: Mapping[str, Any]) -> ExecutionIdentity:
+        """Validate and construct an identity without accepting extra fields."""
+        expected = {
+            "schema_version",
+            "algorithm",
+            "source_scenario_digest",
+            "execution_digest",
+        }
+        if set(value) != expected:
+            raise ValueError(f"execution identity must contain exactly {sorted(expected)!r}")
+        if not isinstance(value["schema_version"], int) or isinstance(
+            value["schema_version"], bool
+        ):
+            raise ValueError("execution identity schema_version must be an integer")
+        if not all(
+            isinstance(value[name], str)
+            for name in ("algorithm", "source_scenario_digest", "execution_digest")
+        ):
+            raise ValueError("execution identity digest and algorithm values must be strings")
+        return cls(**dict(value))
+
+
+def completed_execution_identity(
+    *, source_scenario_digest: str, execution_digest: str
+) -> ExecutionIdentity:
+    """Build the schema-1 identity for a successfully verified evaluation."""
+    return ExecutionIdentity(
+        schema_version=EXECUTION_IDENTITY_SCHEMA_VERSION,
+        algorithm=EXECUTION_IDENTITY_ALGORITHM,
+        source_scenario_digest=source_scenario_digest,
+        execution_digest=execution_digest,
+    )
 
 
 @dataclass
@@ -71,6 +143,7 @@ class ExperimentManifest:
     experiment_name: str
     run_type: str
     config_snapshot: dict[str, Any]
+    execution_identity: ExecutionIdentity
     git_sha: str = "unknown"
     git_dirty: bool = False
     seeds: list[int] = field(default_factory=list)
@@ -145,6 +218,9 @@ class ExperimentManifest:
             path = path / "manifest.json"
         with path.open() as f:
             data = json.load(f)
+        data["execution_identity"] = ExecutionIdentity.from_mapping(
+            data["execution_identity"]
+        )
         return cls(**data)
 
 
@@ -175,15 +251,6 @@ def _get_git_info() -> tuple[str, bool]:
         dirty = False
 
     return sha, dirty
-
-
-def _config_to_snapshot(config: Any) -> dict[str, Any]:
-    """Serialize an ExperimentConfig to a JSON-safe dict."""
-    if hasattr(config, "model_dump"):
-        result: dict[str, Any] = config.model_dump(mode="json")
-        return result
-    # Fallback for non-Pydantic objects
-    return {"repr": repr(config)}
 
 
 def _extract_tracker_metadata(tracker: Any) -> dict[str, str | None]:
@@ -224,62 +291,56 @@ def _extract_tracker_metadata(tracker: Any) -> dict[str, str | None]:
     return result
 
 
-def build_manifest(
-    config: Any,
-    run_type: str,
-    device: str = "cpu",
+def build_scenario_manifest(
+    *,
+    scenario_components: ScenarioComponents,
+    execution_identity: Mapping[str, Any] | ExecutionIdentity,
+    runtime: RuntimeConfig,
+    evaluation_protocol: EvaluationProtocol,
+    base_seed: int,
+    horizon: int,
     tracker: Any | None = None,
     extra: dict[str, Any] | None = None,
 ) -> ExperimentManifest:
-    """Build an ExperimentManifest from an ExperimentConfig and runtime state.
-
-    This is the main entry point for creating manifests. Call it after
-    ``tracker.start_run()`` so that MLflow run IDs are available.
-
-    Parameters
-    ----------
-    config:
-        :class:`~inventory_lab.config.experiment.ExperimentConfig`.
-    run_type:
-        One of ``"baseline"``, ``"train"``, ``"evaluate"``, ``"sweep"``.
-    device:
-        PyTorch device string.
-    tracker:
-        :class:`~inventory_lab.tracking.tracker.CompositeTracker` (optional).
-    extra:
-        Additional metadata to include in the manifest.
-
-    Returns
-    -------
-    ExperimentManifest with start_time set. Call ``finalize()`` when the
-    run completes.
-    """
+    """Build a standalone evaluation manifest from the public model boundary."""
+    evaluation_protocol.validate_for_execution(
+        horizon=horizon, world_size=runtime.world_size
+    )
     git_sha, git_dirty = _get_git_info()
-    config_snapshot = _config_to_snapshot(config)
-
-    # Gather seeds
-    seeds: list[int] = [config.metadata.seed]
-    eval_seeds = getattr(config.evaluation, "seeds", None)
-    if eval_seeds:
-        seeds.extend(s for s in eval_seeds if s != config.metadata.seed)
-
-    # Tracker metadata
-    tracker_meta: dict[str, str | None] = {
+    tracker_meta = _extract_tracker_metadata(tracker) if tracker is not None else {
         "mlflow_run_id": None,
         "mlflow_experiment_name": None,
         "tensorboard_log_dir": None,
     }
-    if tracker is not None:
-        tracker_meta = _extract_tracker_metadata(tracker)
-
+    identity = (
+        execution_identity
+        if isinstance(execution_identity, ExecutionIdentity)
+        else ExecutionIdentity.from_mapping(execution_identity)
+    )
+    scenario = scenario_components.scenario
+    if identity.source_scenario_digest != scenario.digest:
+        raise ValueError("execution identity source digest does not match scenario components")
+    if identity.execution_digest != scenario_components_digest(scenario_components):
+        raise ValueError("execution identity digest does not match scenario components")
+    name = scenario.reference.id or Path(scenario.reference.path or "scenario").name
     return ExperimentManifest(
-        experiment_name=config.metadata.name,
-        run_type=run_type,
-        config_snapshot=config_snapshot,
+        experiment_name=name,
+        run_type="evaluate",
+        execution_identity=identity,
+        config_snapshot={
+            "scenario": {
+                "reference": scenario.reference.model_dump(mode="json", exclude_none=True),
+                "digest": scenario.digest,
+            },
+            "runtime": runtime.model_dump(mode="json"),
+            "evaluation_protocol": evaluation_protocol.model_dump(mode="json"),
+            "base_seed": base_seed,
+            "horizon": horizon,
+        },
         git_sha=git_sha,
         git_dirty=git_dirty,
-        seeds=seeds,
-        device=device,
+        seeds=[base_seed, *[seed for seed in evaluation_protocol.episode_seeds if seed != base_seed]],
+        device=runtime.device,
         start_time=datetime.now(UTC).isoformat(),
         mlflow_run_id=tracker_meta["mlflow_run_id"],
         mlflow_experiment_name=tracker_meta["mlflow_experiment_name"],
@@ -289,6 +350,10 @@ def build_manifest(
 
 
 __all__ = [
+    "EXECUTION_IDENTITY_ALGORITHM",
+    "EXECUTION_IDENTITY_SCHEMA_VERSION",
+    "ExecutionIdentity",
     "ExperimentManifest",
-    "build_manifest",
+    "build_scenario_manifest",
+    "completed_execution_identity",
 ]

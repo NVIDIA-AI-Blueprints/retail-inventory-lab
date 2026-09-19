@@ -4,80 +4,102 @@ Provides validated Pydantic models for every config section.
 Malformed configs are rejected with clear ValidationError before
 simulation starts.
 
-Usage::
-
-    from inventory_lab.config import load_experiment
-    experiment = load_experiment("configs/experiments/baseline_experiment.yaml")
+Scenario models own simulator truth; callers compose runtime, policy, and
+protocol models separately.
 """
 
-from .compute import (
-    DEFAULT_COMPUTE_CONFIG_PATH,
-    DEVICE_SOURCE_SENTINEL,
-    ComputeConfig,
-    load_compute_config,
+from .cost import ObjectiveConfig, ShippingCostConfig, VariableOrderCostConfig
+from .demand import (
+    ActualDemandConfig,
+    DemandSkuParams,
+    TargetNodeDemandParams,
 )
-from .cost import AccountingConfig, CostConfig, ShippingCostConfig, VariableOrderCostConfig
-from .demand import DemandConfig, DemandSamplingConfig, DemandSkuParams, TargetNodeDemandParams
-from .evaluation import AggregationConfig, EvaluationConfig, StressTestConfig
-from .experiment import ExecutionConfig, ExperimentConfig, MetadataConfig, load_experiment
-from .lead_time import EdgeGroupParams, EdgeOverrideParams, LeadTimeConfig, LeadTimeSamplingConfig
-from .network import EdgeConfig, NetworkConfig, NodeConfig
-from .policy import SSNodeParams, SSPolicyConfig, SSSkuParams
-from .simulator import (
-    InitialInventoryConfig,
-    SimulatorConfig,
-    SupplierModelConfig,
+from .evaluation import AggregationConfig, EvaluationProtocol
+from .lead_time import (
+    ActualLeadTimeConfig,
+    EdgeGroupParams,
+    EdgeOverrideParams,
 )
-from .tracking import MLflowConfig, TensorBoardConfig, TrackingConfig
-from .training import (
+from .policy import (
     ActionConfig,
+    DynamicSSPolicyConfig,
+    FreshMLPPolicyConfig,
+    LocalPythonPolicyConfig,
+    ObservationConstructionConfig,
+    SerializedMLPPolicyConfig,
+)
+from .runtime import ResolvedRuntime, RuntimeConfig, resolve_launcher_runtime
+from .scenario import (
+    SCENARIO_COMPONENTS_DIGEST_ALGORITHM,
+    SCENARIO_COMPONENTS_DIGEST_SCHEMA_VERSION,
+    LoadedScenario,
+    ScenarioCatalog,
+    ScenarioComponents,
+    ScenarioConfig,
+    ScenarioReference,
+    load_scenario,
+    load_scenario_components,
+    scenario_bundle_digest,
+    scenario_components_digest,
+)
+from .simulator import InitialStateConfig, SupplierModelConfig
+from .tracking import (
+    MLflowConfig,
+    MLflowTrackingConfig,
+    TensorBoardConfig,
+    TensorBoardTrackingConfig,
+    TrackingConfig,
+    TrackingProtocol,
+)
+from .training import (
     OptimizerConfig,
     PolicyArchConfig,
-    RuntimeConfig,
-    TrainingConfig,
-    TrainingParams,
+    PPOTrainingParams,
+    TrainingProtocol,
 )
 
 __all__ = [
-    "DEFAULT_COMPUTE_CONFIG_PATH",
-    "DEVICE_SOURCE_SENTINEL",
-    "AccountingConfig",
+    "SCENARIO_COMPONENTS_DIGEST_ALGORITHM",
+    "SCENARIO_COMPONENTS_DIGEST_SCHEMA_VERSION",
     "ActionConfig",
+    "ActualDemandConfig",
+    "ActualLeadTimeConfig",
     "AggregationConfig",
-    "ComputeConfig",
-    "CostConfig",
-    "DemandConfig",
-    "DemandSamplingConfig",
     "DemandSkuParams",
-    "EdgeConfig",
+    "DynamicSSPolicyConfig",
     "EdgeGroupParams",
     "EdgeOverrideParams",
-    "EvaluationConfig",
-    "ExecutionConfig",
-    "ExperimentConfig",
-    "InitialInventoryConfig",
-    "LeadTimeConfig",
-    "LeadTimeSamplingConfig",
+    "EvaluationProtocol",
+    "FreshMLPPolicyConfig",
+    "InitialStateConfig",
+    "LoadedScenario",
+    "LocalPythonPolicyConfig",
     "MLflowConfig",
-    "MetadataConfig",
-    "NetworkConfig",
-    "NodeConfig",
+    "MLflowTrackingConfig",
+    "ObjectiveConfig",
+    "ObservationConstructionConfig",
     "OptimizerConfig",
+    "PPOTrainingParams",
     "PolicyArchConfig",
+    "ResolvedRuntime",
     "RuntimeConfig",
-    "SSNodeParams",
-    "SSPolicyConfig",
-    "SSSkuParams",
+    "ScenarioCatalog",
+    "ScenarioComponents",
+    "ScenarioConfig",
+    "ScenarioReference",
+    "SerializedMLPPolicyConfig",
     "ShippingCostConfig",
-    "SimulatorConfig",
-    "StressTestConfig",
     "SupplierModelConfig",
     "TargetNodeDemandParams",
     "TensorBoardConfig",
+    "TensorBoardTrackingConfig",
     "TrackingConfig",
-    "TrainingConfig",
-    "TrainingParams",
+    "TrackingProtocol",
+    "TrainingProtocol",
     "VariableOrderCostConfig",
-    "load_compute_config",
-    "load_experiment",
+    "load_scenario",
+    "load_scenario_components",
+    "resolve_launcher_runtime",
+    "scenario_bundle_digest",
+    "scenario_components_digest",
 ]

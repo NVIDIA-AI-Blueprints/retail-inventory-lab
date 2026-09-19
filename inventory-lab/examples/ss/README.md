@@ -1,32 +1,19 @@
-# (s, S) Policy Example
+# Dynamic (s, S) Policy Example
 
-The `(s, S)` policy is a config-defined heuristic, so there is no training
-script in this folder. `policy.py` contains the policy implementation, and
-`evaluate.py` passes that policy explicitly into the Monte Carlo evaluator.
-
-## Evaluate
+`evaluate.py` accepts a scenario plus separate caller-owned policy, runtime, and
+evaluation-protocol inputs. It calls the public scenario evaluation core and
+writes an Inventory Lab manifest below the explicit output directory.
 
 ```bash
-uv run python examples/ss/evaluate.py \
-  --experiment configs/experiments/baseline_experiment.yaml \
-  --output-dir artifacts/ss_eval
+uv run --directory inventory-lab python examples/ss/evaluate.py \
+  --scenario baseline \
+  --policy-config examples/configs/policies/dynamic_ss_cpu_smoke.yaml \
+  --device cpu --num-envs 2 --world-size 1 --horizon 2 --base-seed 42 \
+  --evaluation-protocol examples/configs/evaluation/cpu_smoke.yaml \
+  --output-dir /tmp/inventory-lab-ss
 ```
 
-This script loads the experiment YAML, builds the config-defined `(s, S)`
-policy from `policy.py`, and runs it through the existing simulator Monte Carlo
-evaluator. It writes KPI summary artifacts and supports `--trajectories` for
-per-step simulator traces.
-
-## Distributed Evaluate
-
-Monte Carlo evaluation can be sharded across ranks with `torchrun`.
-
-```bash
-uv run torchrun --nnodes=2 --node_rank=<0-or-1> --nproc_per_node=8 \
-  --rdzv-backend=c10d --rdzv-endpoint=<head_node_ip>:29500 \
-  examples/ss/evaluate.py \
-  --experiment configs/experiments/ts1_multigpu_fast_experiment.yaml \
-  --output-dir /shared/inventory-lab/ss_eval
-```
-
-Rank 0 gathers, prints, and saves the final evaluation results.
+The terminal command is independent of Inventory Agent and does not accept
+legacy experiment YAML. Custom decision-context providers are available
+through the Inventory Lab Python API rather than arbitrary CLI driver loading.
+`dynamic_policy_inputs_driver.py` is a copyable trusted-local provider example.
