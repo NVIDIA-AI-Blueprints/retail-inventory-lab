@@ -84,11 +84,11 @@ async def build_judge_graph(
         ToolFilterMiddleware(JUDGE_LIFECYCLE_TOOL_NAMES | JUDGE_READ_ONLY_TOOL_NAMES),
     )
 
-    # create the judge
-    return create_deep_agent(
+    # DeepAgents cannot infer one state type for heterogeneous middleware schemas.
+    return create_deep_agent(  # type: ignore[misc]
         model=model,
         tools=tools,
-        middleware=middleware,  # type: ignore[arg-type]  # pyright: ignore[reportArgumentType]
+        middleware=middleware,  # pyright: ignore[reportArgumentType]
         backend=backend,
         system_prompt=build_judge_system_prompt(
             project_root,
