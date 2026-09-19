@@ -365,8 +365,8 @@
       #leaderboard-view > div:first-child .metric strong {
         display: block;
       }
-      .cost-view-layout { display: grid; height: 100%; min-height: 0; grid-template-columns: minmax(0, 1fr) minmax(18rem, 22rem); gap: 1rem; }
-      .cost-chart-shell {
+      .metric-evolution-view-layout { display: grid; height: 100%; min-height: 0; grid-template-columns: minmax(0, 1fr) minmax(18rem, 22rem); gap: 1rem; }
+      .metric-evolution-chart-shell {
         width: 100%;
         height: 100%;
         overflow: hidden;
@@ -376,57 +376,57 @@
         background-image: radial-gradient(circle at center, rgb(148 163 184 / 0.18) 1px, transparent 1px);
         background-size: 20px 20px;
       }
-      .dark .cost-chart-shell {
+      .dark .metric-evolution-chart-shell {
         border-color: rgb(255 255 255 / 0.1);
         background-color: rgb(255 255 255 / 0.025);
         background-image: radial-gradient(circle at center, rgb(255 255 255 / 0.07) 1px, transparent 1px);
       }
-      .cost-chart { display: block; width: 100%; height: 100%; }
-      .cost-chart .axis { color: #64748b; font-size: 0.6875rem; }
-      .dark .cost-chart .axis { color: #94a3b8; }
-      .cost-chart .axis path,
-      .cost-chart .axis line { stroke: #cbd5e1; }
-      .dark .cost-chart .axis path,
-      .dark .cost-chart .axis line { stroke: #475569; }
-      .cost-chart .grid line { stroke: #cbd5e1; stroke-opacity: 0.38; }
-      .dark .cost-chart .grid line { stroke: #475569; stroke-opacity: 0.45; }
-      .cost-chart .grid path { display: none; }
-      .cost-chart .ancestry-link { fill: none; stroke: #94a3b8; stroke-width: 1.5; stroke-opacity: 0.58; }
-      .dark .cost-chart .ancestry-link { stroke: #64748b; }
-      .cost-chart .experiment-point { cursor: pointer; outline: none; transition: opacity 120ms ease; }
-      .cost-chart .experiment-point.is-dimmed { opacity: 0.2; }
-      .cost-chart .experiment-point.is-highlighted .point-core { stroke: #76b900; stroke-width: 4; filter: drop-shadow(0 0 5px rgb(118 185 0 / 0.65)); }
-      .cost-chart .experiment-point.is-highlighted .point-label { fill: #568800; font-size: 0.75rem; }
-      .dark .cost-chart .experiment-point.is-highlighted .point-label { fill: #9bd43f; }
-      .cost-chart .point-core { stroke: white; stroke-width: 2; }
-      .dark .cost-chart .point-core { stroke: #111111; }
-      .cost-chart .experiment-point:focus circle:last-of-type { stroke: #76b900; stroke-width: 4; }
-      .cost-chart .point-label { fill: #334155; font-size: 0.6875rem; font-weight: 600; pointer-events: none; }
-      .dark .cost-chart .point-label { fill: #cbd5e1; }
-      .cost-chart .running-halo { fill: none; stroke: #76b900; stroke-width: 2; transform-box: fill-box; transform-origin: center; animation: cost-pulse 1.8s ease-out infinite; }
-      .cost-chart .judging-halo { fill: none; stroke: #3b82f6; stroke-width: 3; }
-      .cost-chart .blocked-halo { fill: none; stroke: #ef4444; stroke-width: 3; }
-      .cost-chart .axis-label { fill: #64748b; font-size: 0.75rem; font-weight: 600; }
-      .dark .cost-chart .axis-label { fill: #94a3b8; }
+      .metric-evolution-chart { display: block; width: 100%; height: 100%; }
+      .metric-evolution-chart .axis { color: #64748b; font-size: 0.6875rem; }
+      .dark .metric-evolution-chart .axis { color: #94a3b8; }
+      .metric-evolution-chart .axis path,
+      .metric-evolution-chart .axis line { stroke: #cbd5e1; }
+      .dark .metric-evolution-chart .axis path,
+      .dark .metric-evolution-chart .axis line { stroke: #475569; }
+      .metric-evolution-chart .grid line { stroke: #cbd5e1; stroke-opacity: 0.38; }
+      .dark .metric-evolution-chart .grid line { stroke: #475569; stroke-opacity: 0.45; }
+      .metric-evolution-chart .grid path { display: none; }
+      .metric-evolution-chart .ancestry-link { fill: none; stroke: #94a3b8; stroke-width: 1.5; stroke-opacity: 0.58; }
+      .dark .metric-evolution-chart .ancestry-link { stroke: #64748b; }
+      .metric-evolution-chart .experiment-point { cursor: pointer; outline: none; transition: opacity 120ms ease; }
+      .metric-evolution-chart .experiment-point.is-dimmed { opacity: 0.2; }
+      .metric-evolution-chart .experiment-point.is-highlighted .point-core { stroke: #76b900; stroke-width: 4; filter: drop-shadow(0 0 5px rgb(118 185 0 / 0.65)); }
+      .metric-evolution-chart .experiment-point.is-highlighted .point-label { fill: #568800; font-size: 0.75rem; }
+      .dark .metric-evolution-chart .experiment-point.is-highlighted .point-label { fill: #9bd43f; }
+      .metric-evolution-chart .point-core { stroke: white; stroke-width: 2; }
+      .dark .metric-evolution-chart .point-core { stroke: #111111; }
+      .metric-evolution-chart .experiment-point:focus circle:last-of-type { stroke: #76b900; stroke-width: 4; }
+      .metric-evolution-chart .point-label { fill: #334155; font-size: 0.6875rem; font-weight: 600; pointer-events: none; }
+      .dark .metric-evolution-chart .point-label { fill: #cbd5e1; }
+      .metric-evolution-chart .running-halo { fill: none; stroke: #76b900; stroke-width: 2; transform-box: fill-box; transform-origin: center; animation: cost-pulse 1.8s ease-out infinite; }
+      .metric-evolution-chart .judging-halo { fill: none; stroke: #3b82f6; stroke-width: 3; }
+      .metric-evolution-chart .blocked-halo { fill: none; stroke: #ef4444; stroke-width: 3; }
+      .metric-evolution-chart .axis-label { fill: #64748b; font-size: 0.75rem; font-weight: 600; }
+      .dark .metric-evolution-chart .axis-label { fill: #94a3b8; }
       @keyframes cost-pulse {
         0% { opacity: 0.9; transform: scale(0.72); }
         80%, 100% { opacity: 0; transform: scale(1.25); }
       }
-      .cost-ranking { display: flex; min-height: 0; flex-direction: column; overflow: hidden; border: 1px solid #cbd5e1; border-radius: 0.75rem; background: rgb(255 255 255 / 0.92); }
-      .dark .cost-ranking { border-color: rgb(255 255 255 / 0.1); background: rgb(30 30 30 / 0.92); }
-      .cost-ranking__header { flex: 0 0 auto; padding: 1rem; border-bottom: 1px solid #e2e8f0; }
-      .dark .cost-ranking__header { border-color: rgb(255 255 255 / 0.1); }
-      .cost-ranking__scroll { min-height: 0; flex: 1 1 auto; overflow-y: auto; overscroll-behavior: contain; }
-      .cost-ranking table { width: 100%; border-collapse: collapse; }
-      .cost-ranking th { position: sticky; z-index: 1; top: 0; padding: 0.625rem 0.75rem; background: #f8fafc; color: #94a3b8; font-size: 0.625rem; font-weight: 600; letter-spacing: 0.05em; text-align: left; text-transform: uppercase; }
-      .cost-ranking th:last-child { text-align: right; }
-      .dark .cost-ranking th { background: #242424; }
-      .cost-ranking td { padding: 0.75rem; border-top: 1px solid #f1f5f9; vertical-align: middle; }
-      .dark .cost-ranking td { border-color: rgb(255 255 255 / 0.08); }
-      .cost-ranking tr[data-cost-experiment-id] { cursor: pointer; transition: background 120ms ease; }
-      .cost-ranking tr[data-cost-experiment-id]:hover,
-      .cost-ranking tr[data-cost-experiment-id]:focus,
-      .cost-ranking tr[data-cost-experiment-id].is-highlighted { outline: none; background: rgb(118 185 0 / 0.1); }
+      .metric-evolution-ranking { display: flex; min-height: 0; flex-direction: column; overflow: hidden; border: 1px solid #cbd5e1; border-radius: 0.75rem; background: rgb(255 255 255 / 0.92); }
+      .dark .metric-evolution-ranking { border-color: rgb(255 255 255 / 0.1); background: rgb(30 30 30 / 0.92); }
+      .metric-evolution-ranking__header { flex: 0 0 auto; padding: 1rem; border-bottom: 1px solid #e2e8f0; }
+      .dark .metric-evolution-ranking__header { border-color: rgb(255 255 255 / 0.1); }
+      .metric-evolution-ranking__scroll { min-height: 0; flex: 1 1 auto; overflow-y: auto; overscroll-behavior: contain; }
+      .metric-evolution-ranking table { width: 100%; border-collapse: collapse; }
+      .metric-evolution-ranking th { position: sticky; z-index: 1; top: 0; padding: 0.625rem 0.75rem; background: #f8fafc; color: #94a3b8; font-size: 0.625rem; font-weight: 600; letter-spacing: 0.05em; text-align: left; text-transform: uppercase; }
+      .metric-evolution-ranking th:last-child { text-align: right; }
+      .dark .metric-evolution-ranking th { background: #242424; }
+      .metric-evolution-ranking td { padding: 0.75rem; border-top: 1px solid #f1f5f9; vertical-align: middle; }
+      .dark .metric-evolution-ranking td { border-color: rgb(255 255 255 / 0.08); }
+      .metric-evolution-ranking tr[data-metric-evolution-experiment-id] { cursor: pointer; transition: background 120ms ease; }
+      .metric-evolution-ranking tr[data-metric-evolution-experiment-id]:hover,
+      .metric-evolution-ranking tr[data-metric-evolution-experiment-id]:focus,
+      .metric-evolution-ranking tr[data-metric-evolution-experiment-id].is-highlighted { outline: none; background: rgb(118 185 0 / 0.1); }
       .lineage-graph-shell {
         position: relative;
         width: 100%;
@@ -513,7 +513,7 @@
       }
       #job-content pre { tab-size: 2; }
       @media (max-width: 767px) {
-        .cost-view-layout { grid-template-columns: 1fr; grid-template-rows: minmax(0, 1fr) minmax(10rem, 35%); }
+        .metric-evolution-view-layout { grid-template-columns: 1fr; grid-template-rows: minmax(0, 1fr) minmax(10rem, 35%); }
         #leaderboard-view > div:first-child { grid-template-columns: 1fr; }
         body > header > div { gap: 1rem; overflow: hidden; }
         body > header > div > a > span:last-child,
@@ -530,6 +530,7 @@
     <script defer src="https://cdn.jsdelivr.net/npm/cytoscape@3.34.0/dist/cytoscape.min.js"></script>
     <script defer src="https://cdn.jsdelivr.net/npm/cytoscape-dagre@4.0.0/dist/cytoscape-dagre.js"></script>
     <script defer src="https://cdn.jsdelivr.net/npm/d3@7.9.0/dist/d3.min.js"></script>
+    <script src="./metrics.js"></script>
     <script type="module" src="./dashboard.js"></script>
   </head>
   <body class="min-h-screen">
@@ -544,7 +545,7 @@
           <a class="nav-tab" href="./" data-route="" data-view="kanban">Board</a>
           <a class="nav-tab" href="./leaderboard" data-route="leaderboard" data-view="leaderboard">Leaderboard</a>
           <a class="nav-tab" href="./lineage" data-route="lineage" data-view="lineage">Lineage</a>
-          <a class="nav-tab" href="./cost-evolution" data-route="cost-evolution" data-view="cost">Cost</a>
+          <a class="nav-tab" href="./metric-evolution" data-route="metric-evolution" data-view="evolution">Metrics</a>
         </nav>
         <div class="ml-auto flex items-center gap-3">
           <span class="hidden items-center gap-2 text-xs text-slate-500 sm:flex dark:text-slate-400">

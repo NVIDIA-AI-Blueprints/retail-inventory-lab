@@ -17,7 +17,7 @@ from fastapi.staticfiles import StaticFiles
 from fastmcp import FastMCP
 from typing_extensions import override
 
-from ...config import APIConfig
+from ...config import APIConfig, MetricDefinition
 from ...helpers import file_read_no_fail
 from ..eventbus import ApplicationService, AssistantEvent, EventBus
 from ..experiments import Experiment, ExperimentNotFoundError, ExperimentService, ExperimentStatusDetail
@@ -176,6 +176,10 @@ class APIService(ApplicationService):
         async def list_experiment_statuses() -> list[ExperimentStatusDetail]:
             return self._experiments.list_statuses()
 
+        @app.get("/api/experiment-metrics", response_model=list[MetricDefinition])
+        async def list_experiment_metrics() -> list[MetricDefinition]:
+            return self._experiments.list_metric_definitions()
+
         @app.get("/api/experiments", response_model=list[ExperimentSummary])
         async def list_experiments() -> list[ExperimentSummary]:
             active_jobs = self._subagents.list_jobs(alive_only=True)
@@ -249,7 +253,7 @@ class APIService(ApplicationService):
 
         @app.post("/api/experiments/{experiment_id}/restart", response_model=Experiment)
         async def restart_experiment(experiment_id: str) -> Experiment:
-            """Reset a terminal experiment to draft and clear its KPIs."""
+            """Reset a terminal experiment to draft and clear its metrics."""
             try:
                 experiment = await self._experiments.restart(experiment_id)
             except ExperimentNotFoundError:
@@ -341,6 +345,7 @@ class APIService(ApplicationService):
 
         @app.get("/leaderboard", include_in_schema=False)
         @app.get("/lineage", include_in_schema=False)
+        @app.get("/metric-evolution", include_in_schema=False)
         @app.get("/cost-evolution", include_in_schema=False)
         async def dashboard_page() -> FileResponse:
             return FileResponse(_STATIC_DIR / "index.html")

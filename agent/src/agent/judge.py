@@ -32,7 +32,7 @@ JUDGE_LIFECYCLE_TOOL_NAMES = frozenset(
         "block_experiment",
     }
 )
-JUDGE_READ_ONLY_FILESYSTEM_TOOL_NAMES = frozenset({"ls", "read_file", "glob", "grep"})
+JUDGE_READ_ONLY_TOOL_NAMES = frozenset({"list_experiment_metrics", "ls", "read_file", "glob", "grep"})
 
 
 async def build_judge_graph(
@@ -82,7 +82,7 @@ async def build_judge_graph(
         DateTimeMiddleware(),
         ToolCallLimitMiddleware(run_limit=runtime_config.judge.tool_call_limit),
         MutationLimitsMiddleware(tools, min_calls=1, max_calls=1),
-        ToolFilterMiddleware(JUDGE_LIFECYCLE_TOOL_NAMES | JUDGE_READ_ONLY_FILESYSTEM_TOOL_NAMES),
+        ToolFilterMiddleware(JUDGE_LIFECYCLE_TOOL_NAMES | JUDGE_READ_ONLY_TOOL_NAMES),
     )
 
     # create the judge

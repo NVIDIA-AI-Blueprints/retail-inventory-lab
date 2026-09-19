@@ -10,7 +10,6 @@ from .events import (
 )
 from .models import (
     Experiment,
-    ExperimentKPIs,
     ExperimentStatus,
     ExperimentStatusDetail,
 )
@@ -27,7 +26,6 @@ __all__ = [
     "ExperimentActionRejectedError",
     "ExperimentCreated",
     "ExperimentDeleted",
-    "ExperimentKPIs",
     "ExperimentNotFoundError",
     "ExperimentParentRequiredError",
     "ExperimentResultsChanged",

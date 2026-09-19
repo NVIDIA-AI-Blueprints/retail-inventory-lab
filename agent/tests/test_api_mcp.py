@@ -10,12 +10,12 @@ from fastmcp import Client
 
 from inventory_agent.cli import project_setup
 from inventory_agent.services.api.mcp import build_mcp_server
-from inventory_agent.services.experiments.models import ExperimentKPIs
 from inventory_agent.services.experiments.operations import ExperimentOperations
 from inventory_agent.services.subagents import SubagentNotConnectedError
 
 _EXPECTED_TOOLS = {
     "list_experiments",
+    "list_experiment_metrics",
     "get_experiment",
     "get_experiment_activity",
     "create_experiment",
@@ -44,6 +44,7 @@ _EXPECTED_TOOLS = {
 def _services() -> tuple[MagicMock, MagicMock, MagicMock]:
     experiments = MagicMock()
     experiments.list_all.return_value = []
+    experiments.list_metric_definitions.return_value = []
     subagents = MagicMock()
     subagents.list_jobs.return_value = []
     subagents.list_subagents.return_value = []
@@ -69,6 +70,7 @@ def test_mcp_lists_stable_tool_surface_tags_and_annotations() -> None:
             for item in tools
         }
         assert tags["list_experiments"] == {"query"}
+        assert tags["list_experiment_metrics"] == {"query"}
         assert tags["create_experiment"] == {"mutation"}
         assert tags["list_pending_subagent_permissions"] == {"query"}
         assert tags["resolve_subagent_permission"] == {"mutation"}
@@ -90,11 +92,7 @@ def test_mcp_lists_stable_tool_surface_tags_and_annotations() -> None:
         finish = next(item for item in tools if item.name == "finish_experiment")
         assert set(finish.inputSchema["properties"]) == {
             "experiment_id",
-            "mean_total_cost",
-            "mean_fill_rate_percentage",
-            "mean_service_level_percentage",
-            "total_cost_std",
-            "cvar_95_total_cost",
+            "metrics",
         }
 
     asyncio.run(inspect_tools())
@@ -107,12 +105,35 @@ def test_mcp_and_shared_operation_return_identical_results() -> None:
 
     async def compare_results() -> None:
         expected = await operations.list_experiments()
+        expected_metrics = await operations.list_experiment_metrics()
         async with Client(build_mcp_server(experiments, subagents, judge_inbox)) as client:
             result = await client.call_tool("list_experiments", {})
+            metrics = await client.call_tool("list_experiment_metrics", {})
         assert result.data == expected
         assert json.loads(result.data) == []
+        assert metrics.data == expected_metrics
+        assert json.loads(metrics.data) == []
 
     asyncio.run(compare_results())
+
+
+def test_mcp_rejects_non_json_metric_values_before_finalization() -> None:
+    """The MCP boundary does not coerce booleans into numeric metrics."""
+    experiments, subagents, judge_inbox = _services()
+
+    async def call_tool() -> None:
+        async with Client(build_mcp_server(experiments, subagents, judge_inbox)) as client:
+            result = await client.call_tool(
+                "finish_experiment",
+                {"experiment_id": "experiment-1", "metrics": {"mean_total_cost": True}},
+                raise_on_error=False,
+            )
+
+        assert result.is_error is True
+        assert "finite JSON numbers" in result.content[0].text
+
+    asyncio.run(call_tool())
+    experiments.finalize.assert_not_called()
 
 
 def test_mcp_preserves_corrective_domain_results() -> None:
@@ -186,7 +207,7 @@ def test_experiment_operations_clear_recovered_and_terminal_judge_blocks() -> No
         await operations.delete_experiment("experiment-1")
         await operations.finish_experiment(
             "experiment-1",
-            ExperimentKPIs(),
+            {},
         )
 
     asyncio.run(apply_operations())
@@ -238,11 +259,13 @@ def test_mcp_exposes_finish_and_block_experiment_tools() -> None:
                 "finish_experiment",
                 {
                     "experiment_id": "experiment-1",
-                    "mean_total_cost": 100.0,
-                    "mean_fill_rate_percentage": 98.0,
-                    "mean_service_level_percentage": 97.0,
-                    "total_cost_std": 4.0,
-                    "cvar_95_total_cost": 110.0,
+                    "metrics": {
+                        "mean_total_cost": 100.0,
+                        "mean_fill_rate_percentage": 98.0,
+                        "mean_service_level_percentage": 97.0,
+                        "total_cost_std": 4.0,
+                        "cvar_95_total_cost": 110.0,
+                    },
                 },
             )
             blocked = await client.call_tool(

@@ -92,7 +92,8 @@ def test_bootstrap_constructs_services_before_judge_startup(monkeypatch) -> None
         captured["subagent_bus"] = event_bus
         return services["subagents"]
 
-    def fake_experiments(*, subagents: object, event_bus: EventBus) -> _FakeService:
+    def fake_experiments(*, experiment_config: object, subagents: object, event_bus: EventBus) -> _FakeService:
+        captured["experiment_config"] = experiment_config
         captured["experiment_subagents"] = subagents
         return services["experiments"]
 

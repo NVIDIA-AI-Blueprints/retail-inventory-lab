@@ -15,7 +15,7 @@ from ..subagents import (
     SubagentService,
     SubagentThreadBusyError,
 )
-from .models import ExperimentKPIs, ExperimentStatus
+from .models import ExperimentStatus, MetricValue
 from .service import (
     EXPERIMENT_ID_METADATA_KEY,
     ExperimentActionRejectedError,
@@ -72,6 +72,12 @@ class ExperimentOperations:
             for experiment in self._experiments.list_all()
         ]
         return tool_response_json(payloads)
+
+    async def list_experiment_metrics(self) -> str:
+        """List configured experiment metric definitions."""
+        return tool_response_json(
+            [definition.model_dump(mode="json") for definition in self._experiments.list_metric_definitions()]
+        )
 
     async def get_experiment(self, experiment_id: str) -> str:
         """Return one tracked experiment by id."""
@@ -164,7 +170,7 @@ class ExperimentOperations:
         return tool_response_json(experiment.model_dump(mode="json"))
 
     async def restart_experiment(self, experiment_id: str) -> str:
-        """Reset a terminal experiment to draft and clear its KPIs."""
+        """Reset a terminal experiment to draft and clear its metrics."""
         try:
             experiment = await self._experiments.restart(experiment_id)
         except ExperimentNotFoundError as exc:
@@ -220,14 +226,14 @@ class ExperimentOperations:
     async def finish_experiment(
         self,
         experiment_id: str,
-        kpis: ExperimentKPIs,
+        metrics: dict[str, MetricValue],
     ) -> str:
         """Use the persisted report and mark an experiment successful."""
         try:
             experiment = self._experiments.finalize(
                 experiment_id,
                 status=ExperimentStatus.SUCCESS,
-                kpis=kpis,
+                metrics=metrics,
             )
         except ValueError as exc:
             return _finalization_error_response(exc, experiment_id=experiment_id)
@@ -547,6 +553,6 @@ def _finalization_error_response(exc: ValueError, *, experiment_id: str) -> str:
             "finalized": False,
             "error": str(exc),
             "experiment_id": experiment_id,
-            "suggested_action": ("Correct the final report, status, or evaluation KPIs and retry finalization."),
+            "suggested_action": ("Correct the final report, status, or evaluation metrics and retry finalization."),
         }
     )

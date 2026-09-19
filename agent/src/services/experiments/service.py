@@ -10,7 +10,7 @@ from typing import TYPE_CHECKING, ClassVar
 
 from typing_extensions import override
 
-from ...config import EXPERIMENT_STORE, REPO_ROOT
+from ...config import EXPERIMENT_STORE, REPO_ROOT, ExperimentConfig, MetricCatalog, MetricDefinition
 from ...helpers import file_read_no_fail
 from ..eventbus import ApplicationService, EventBus
 from ..registry import Registry
@@ -22,12 +22,7 @@ from .events import (
     ExperimentStatusChanged,
     ExperimentUpdated,
 )
-from .models import (
-    Experiment,
-    ExperimentKPIs,
-    ExperimentStatus,
-    ExperimentStatusDetail,
-)
+from .models import Experiment, ExperimentStatus, ExperimentStatusDetail, MetricValue
 
 if TYPE_CHECKING:
     from ..subagents.service import SubagentService
@@ -92,12 +87,16 @@ class ExperimentService(ApplicationService):
         *,
         registry: Registry[Experiment],
         repo_root: Path = REPO_ROOT,
+        metric_catalog: MetricCatalog | None = None,
         subagents: SubagentService | None = None,
         event_bus: EventBus | None = None,
     ) -> None:
         super().__init__(event_bus=event_bus)
         self._registry: Registry[Experiment] = registry
         self._repo_root: Path = repo_root.expanduser().resolve()
+        self._metric_definitions: tuple[MetricDefinition, ...] = tuple(
+            (metric_catalog or MetricCatalog()).model_copy(deep=True).metrics
+        )
         self._subagents: SubagentService | None = subagents
         self._dispatch_locks: dict[str, asyncio.Lock] = {}
 
@@ -106,6 +105,7 @@ class ExperimentService(ApplicationService):
     def from_config(
         cls,
         *,
+        experiment_config: ExperimentConfig | None = None,
         registry_path: Path | str | None = None,
         repo_root: Path = REPO_ROOT,
         subagents: SubagentService | None = None,
@@ -119,6 +119,7 @@ class ExperimentService(ApplicationService):
                 key=lambda experiment: experiment.id,
             ),
             repo_root=repo_root,
+            metric_catalog=(experiment_config or ExperimentConfig()).metric_catalog,
             subagents=subagents,
             event_bus=event_bus,
         )
@@ -282,6 +283,13 @@ class ExperimentService(ApplicationService):
             for status in ExperimentStatus
         ]
 
+    def list_metric_definitions(self) -> list[MetricDefinition]:
+        """Return detached metric definitions in configured display order."""
+        return [
+            metric.model_copy(deep=True)
+            for metric in sorted(self._metric_definitions, key=lambda metric: metric.display_order)
+        ]
+
     def set_status(self, experiment_id: str, status: ExperimentStatus) -> Experiment:
         """Update an experiment lifecycle status."""
         current = self.get(experiment_id)
@@ -313,20 +321,20 @@ class ExperimentService(ApplicationService):
         experiment_id: str,
         *,
         status: ExperimentStatus,
-        kpis: ExperimentKPIs | None = None,
+        metrics: dict[str, MetricValue] | None = None,
     ) -> Experiment:
-        """Validate the persisted report, promote KPIs, and finish an experiment."""
+        """Validate the persisted report, promote metrics, and finish an experiment."""
         if status not in TERMINAL_EXPERIMENT_STATUSES:
             raise ExperimentActionRejectedError("Final experiment status must be SUCCESS or FAIL.")
         current = self.get(experiment_id)
-        kpis = kpis or ExperimentKPIs()
+        metrics = metrics or {}
         if current.report_md_path is None:
             raise ExperimentActionRejectedError("Experiment has no report path.")
         report = (file_read_no_fail(current.report_md_path) or "").strip()
         if (
             current.status in TERMINAL_EXPERIMENT_STATUSES
             and current.status is status
-            and current.kpis == kpis
+            and current.metrics == metrics
             and report
         ):
             return current
@@ -335,18 +343,26 @@ class ExperimentService(ApplicationService):
         if not report:
             raise ExperimentActionRejectedError("Final experiment report must not be empty.")
 
+        definitions = {definition.key: definition for definition in self._metric_definitions}
+        unexpected = metrics.keys() - definitions.keys()
+        if unexpected:
+            raise ExperimentActionRejectedError(f"Unknown evaluation metrics: {', '.join(sorted(unexpected))}")
+        for key, value in metrics.items():
+            definition = definitions[key]
+            if definition.minimum is not None and value < definition.minimum:
+                raise ExperimentActionRejectedError(f"Metric {key} must be >= {definition.minimum:g}")
+            if definition.maximum is not None and value > definition.maximum:
+                raise ExperimentActionRejectedError(f"Metric {key} must be <= {definition.maximum:g}")
         if status is ExperimentStatus.SUCCESS:
-            missing_kpis = [
-                name for name, value in kpis.model_dump().items() if value is None  # pyright: ignore[reportAny]
-            ]
-            if missing_kpis:
+            missing_metrics = definitions.keys() - metrics.keys()
+            if missing_metrics:
                 raise ExperimentActionRejectedError(
-                    f"Successful experiments require all evaluation KPIs: {', '.join(missing_kpis)}"
+                    f"Successful experiments require all configured metrics: {', '.join(sorted(missing_metrics))}"
                 )
         validated = Experiment.model_validate(
             {
                 **current.model_dump(),
-                "kpis": kpis,
+                "metrics": metrics,
                 "status": status,
                 "updated_at": datetime.now(UTC),
             }
@@ -384,7 +400,7 @@ class ExperimentService(ApplicationService):
             {
                 **current.model_dump(),
                 "status": ExperimentStatus.DRAFT,
-                "kpis": ExperimentKPIs(),
+                "metrics": {},
                 "updated_at": datetime.now(UTC),
             }
         )

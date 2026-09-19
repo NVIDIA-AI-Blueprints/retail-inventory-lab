@@ -12,7 +12,6 @@ from inventory_agent.services.eventbus import EventBus
 from inventory_agent.services.experiments import (
     Experiment,
     ExperimentActionRejectedError,
-    ExperimentKPIs,
     ExperimentNotFoundError,
     ExperimentParentRequiredError,
     ExperimentService,
@@ -270,7 +269,7 @@ def test_pause_stops_active_jobs_and_returns_experiment_to_draft(tmp_path: Path)
 
 
 def test_restart_returns_terminal_experiment_to_clean_draft(tmp_path: Path) -> None:
-    """Restarting clears KPIs and restores the plan while preserving artifacts."""
+    """Restarting clears metrics and restores the plan while preserving artifacts."""
 
     async def run_test() -> None:
         service = _service(tmp_path, subagents=_FakeSubagents())
@@ -282,20 +281,20 @@ def test_restart_returns_terminal_experiment_to_clean_draft(tmp_path: Path) -> N
         finalized = service.finalize(
             experiment.id,
             status=ExperimentStatus.SUCCESS,
-            kpis=ExperimentKPIs(
-                mean_total_cost=1234.5,
-                mean_fill_rate_percentage=98.7,
-                mean_service_level_percentage=97.2,
-                total_cost_std=45.6,
-                cvar_95_total_cost=1400.0,
-            ),
+            metrics={
+                "mean_total_cost": 1234.5,
+                "mean_fill_rate_percentage": 98.7,
+                "mean_service_level_percentage": 97.2,
+                "total_cost_std": 45.6,
+                "cvar_95_total_cost": 1400.0,
+            },
         )
         assert finalized.plan_md_path == experiment.plan_md_path
 
         restarted = await service.restart(experiment.id)
 
         assert restarted.status is ExperimentStatus.DRAFT
-        assert restarted.kpis == ExperimentKPIs()
+        assert restarted.metrics == {}
         assert restarted.plan_md_path == tmp_path / "plans" / "policy-search.md"
         assert restarted.plan_md_path.exists()
         assert restarted.plan_md_path.read_text(encoding="utf-8") == "# Approved plan\n"
@@ -641,7 +640,7 @@ def test_experiment_dispatch_reuses_judge_action(tmp_path: Path) -> None:
 
 
 def test_service_finalizes_persisted_report_and_evaluation_results(tmp_path: Path) -> None:
-    """Finalization preserves artifacts, promotes KPIs, and publishes events."""
+    """Finalization preserves artifacts, promotes metrics, and publishes events."""
 
     async def run_test() -> None:
         event_bus = EventBus()
@@ -658,21 +657,23 @@ def test_service_finalizes_persisted_report_and_evaluation_results(tmp_path: Pat
         updated = service.finalize(
             experiment.id,
             status=ExperimentStatus.SUCCESS,
-            kpis=ExperimentKPIs(
-                mean_total_cost=1234.5,
-                mean_fill_rate_percentage=98.7,
-                mean_service_level_percentage=97.2,
-                total_cost_std=45.6,
-                cvar_95_total_cost=1400.0,
-            ),
+            metrics={
+                "mean_total_cost": 1234.5,
+                "mean_fill_rate_percentage": 98.7,
+                "mean_service_level_percentage": 97.2,
+                "total_cost_std": 45.6,
+                "cvar_95_total_cost": 1400.0,
+            },
         )
 
         assert updated.status is ExperimentStatus.SUCCESS
-        assert updated.kpis.mean_total_cost == 1234.5
-        assert updated.kpis.mean_fill_rate_percentage == 98.7
-        assert updated.kpis.mean_service_level_percentage == 97.2
-        assert updated.kpis.total_cost_std == 45.6
-        assert updated.kpis.cvar_95_total_cost == 1400.0
+        assert updated.metrics == {
+            "mean_total_cost": 1234.5,
+            "mean_fill_rate_percentage": 98.7,
+            "mean_service_level_percentage": 97.2,
+            "total_cost_std": 45.6,
+            "cvar_95_total_cost": 1400.0,
+        }
         assert updated.plan_md_path == experiment.plan_md_path
         assert updated.plan_md_path.read_text(encoding="utf-8") == "# Approved plan\n"
         assert experiment.report_md_path is not None
@@ -693,24 +694,24 @@ def test_service_finalization_is_idempotent_for_exact_replay(tmp_path: Path) -> 
     service.set_status(experiment.id, ExperimentStatus.DEVELOP)
     assert experiment.report_md_path is not None
     experiment.report_md_path.write_text("# Failure report\n", encoding="utf-8")
-    kpis = ExperimentKPIs(mean_total_cost=1234.5)
+    metrics = {"mean_total_cost": 1234.5}
 
     first = service.finalize(
         experiment.id,
         status=ExperimentStatus.FAIL,
-        kpis=kpis,
+        metrics=metrics,
     )
     second = service.finalize(
         experiment.id,
         status=ExperimentStatus.FAIL,
-        kpis=kpis,
+        metrics=metrics,
     )
 
     assert second == first
 
 
-def test_successful_finalization_requires_all_kpis(tmp_path: Path) -> None:
-    """A successful report cannot be persisted without the complete KPI summary."""
+def test_successful_finalization_requires_all_metrics(tmp_path: Path) -> None:
+    """A successful report cannot be persisted without the complete metric summary."""
     service = _service(tmp_path)
     experiment = service.create(name="Policy search", slug="policy-search")
     service.set_status(experiment.id, ExperimentStatus.DEVELOP)
@@ -721,12 +722,12 @@ def test_successful_finalization_requires_all_kpis(tmp_path: Path) -> None:
         service.finalize(
             experiment.id,
             status=ExperimentStatus.SUCCESS,
-            kpis=ExperimentKPIs(
-                mean_total_cost=1234.5,
-                mean_fill_rate_percentage=98.7,
-                total_cost_std=45.6,
-                cvar_95_total_cost=1400.0,
-            ),
+            metrics={
+                "mean_total_cost": 1234.5,
+                "mean_fill_rate_percentage": 98.7,
+                "total_cost_std": 45.6,
+                "cvar_95_total_cost": 1400.0,
+            },
         )
 
     assert service.get(experiment.id).status is ExperimentStatus.DEVELOP
@@ -734,8 +735,8 @@ def test_successful_finalization_requires_all_kpis(tmp_path: Path) -> None:
     assert experiment.report_md_path.read_text(encoding="utf-8") == "# Final report\n"
 
 
-def test_failed_finalization_accepts_partial_kpis(tmp_path: Path) -> None:
-    """A failed experiment preserves available evaluation evidence without inventing KPIs."""
+def test_failed_finalization_accepts_partial_metrics(tmp_path: Path) -> None:
+    """A failed experiment preserves available evaluation evidence without inventing metrics."""
     service = _service(tmp_path)
     experiment = service.create(name="Failed policy", slug="failed-policy")
     service.set_status(experiment.id, ExperimentStatus.DEVELOP)
@@ -745,26 +746,48 @@ def test_failed_finalization_accepts_partial_kpis(tmp_path: Path) -> None:
     updated = service.finalize(
         experiment.id,
         status=ExperimentStatus.FAIL,
-        kpis=ExperimentKPIs(mean_total_cost=1234.5),
+        metrics={"mean_total_cost": 1234.5},
     )
 
     assert updated.status is ExperimentStatus.FAIL
-    assert updated.kpis.mean_total_cost == 1234.5
-    assert updated.kpis.mean_fill_rate_percentage is None
+    assert updated.metrics == {"mean_total_cost": 1234.5}
 
 
-def test_finalization_validates_kpi_ranges_before_writing_artifacts(tmp_path: Path) -> None:
+def test_finalization_validates_metric_ranges_before_writing_artifacts(tmp_path: Path) -> None:
     """Invalid evaluation values leave the experiment and report artifacts unchanged."""
     service = _service(tmp_path)
     experiment = service.create(name="Policy search", slug="policy-search")
     service.set_status(experiment.id, ExperimentStatus.DEVELOP)
+    assert experiment.report_md_path is not None
+    experiment.report_md_path.write_text("# Final report\n", encoding="utf-8")
 
-    with pytest.raises(ValidationError):
-        ExperimentKPIs(mean_fill_rate_percentage=101)
+    with pytest.raises(ExperimentActionRejectedError, match="must be <= 100"):
+        service.finalize(
+            experiment.id,
+            status=ExperimentStatus.FAIL,
+            metrics={"mean_fill_rate_percentage": 101},
+        )
 
     assert service.get(experiment.id).status is ExperimentStatus.DEVELOP
     assert experiment.plan_md_path is not None and experiment.plan_md_path.exists()
-    assert experiment.report_md_path is not None and experiment.report_md_path.read_text(encoding="utf-8") == ""
+    assert experiment.report_md_path.read_text(encoding="utf-8") == "# Final report\n"
+
+
+@pytest.mark.parametrize("value", [True, "1.2", None, float("nan"), float("inf"), -float("inf")])
+def test_metric_model_rejects_non_json_numbers(value: object) -> None:
+    """Experiment metrics accept only finite JSON numbers."""
+    with pytest.raises(ValidationError, match="finite JSON numbers"):
+        Experiment(name="Invalid", metrics={"reward": value})
+
+
+def test_metric_model_uses_independent_mappings() -> None:
+    """Experiment metric dictionaries do not share mutable defaults."""
+    one, two = Experiment(name="One"), Experiment(name="Two")
+
+    one.metrics["reward"] = 0
+
+    assert one.metrics == {"reward": 0}
+    assert two.metrics == {}
 
 
 def test_development_dispatch_can_skip_research(tmp_path: Path) -> None:

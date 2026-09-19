@@ -42,6 +42,7 @@ _HARNESS_PERMISSION_PATHS = {
 }
 _READ_ONLY_ARENA_TOOLS = (
     "list_experiments",
+    "list_experiment_metrics",
     "get_experiment",
     "get_experiment_activity",
     "list_subagents",
