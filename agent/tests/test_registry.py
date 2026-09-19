@@ -4,9 +4,9 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from inventory_lab_assistant.experiments import Experiment
-from inventory_lab_assistant.subagents import SubagentJob
-from inventory_lab_assistant.utilities.registry import Registry
+from inventory_agent.services.experiments import Experiment
+from inventory_agent.services.registry import Registry
+from inventory_agent.services.subagents import SubagentJob
 
 
 def test_registry_round_trips_experiments_and_reopens_store(tmp_path: Path) -> None:
@@ -21,10 +21,11 @@ def test_registry_round_trips_experiments_and_reopens_store(tmp_path: Path) -> N
 
     reopened = Registry(path, record_type=Experiment, key=lambda experiment: experiment.id)
     assert reopened.get(first.id) == first
-    assert reopened.get(first.id).workspace_path is None  # type: ignore[union-attr]
-    assert reopened.get(first.id).run_claims == {}  # type: ignore[union-attr]
     assert reopened.get("missing") is None
     assert reopened.list_all() == [first, second]
+    assert reopened.delete(first.id) is True
+    assert reopened.delete(first.id) is False
+    assert reopened.list_all() == [second]
 
 
 def test_registry_uses_configured_subagent_job_key(tmp_path: Path) -> None:

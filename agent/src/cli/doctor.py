@@ -73,7 +73,7 @@ def _render_doctor_report(report: DoctorReport) -> None:
     warnings = [check for check in report.checks if check.severity == "warning"]
     passed = sum(check.severity == "ok" for check in report.checks)
 
-    click.secho(f"Inventory Lab Assistant {report.version}", bold=True)
+    click.secho(f"Inventory Agent {report.version}", bold=True)
     if errors:
         click.secho(f"✗ Not ready — {_count(len(errors), 'error')}", fg="red", bold=True)
     elif warnings:
@@ -127,12 +127,12 @@ def _count(count: int, singular: str) -> str:
 def _build_doctor_report() -> DoctorReport:
     """Inspect configuration and prerequisites without starting services."""
     checks: list[OperatorCheck] = []
-    runtime_config: config.AssistantConfig | None = None
+    runtime_config: config.InventoryAgentConfig | None = None
     if not config.CONFIG_FILE.exists():
         checks.append(OperatorCheck("configuration.file", "error", f"Missing {config.CONFIG_FILE}"))
     else:
         try:
-            runtime_config = config.AssistantConfig.from_yaml_file(config.CONFIG_FILE)
+            runtime_config = config.InventoryAgentConfig.from_yaml_file(config.CONFIG_FILE)
         except (OSError, ValueError) as exc:
             checks.append(OperatorCheck("configuration.valid", "error", str(exc)))
         else:
@@ -171,7 +171,7 @@ def _build_doctor_report() -> DoctorReport:
 
     return DoctorReport(
         version=package_version(),
-        executable=shutil.which("inventory-lab-assistant") or str(Path(sys.argv[0]).resolve()),
+        executable=shutil.which("inventory-agent") or str(Path(sys.argv[0]).resolve()),
         cwd=str(Path.cwd().resolve()),
         repository_root=str(config.REPO_ROOT),
         repository_key=config.REPO_KEY,
@@ -181,34 +181,22 @@ def _build_doctor_report() -> DoctorReport:
             "configuration": str(config.CONFIG_FILE),
             "environment": str(config.ENV_FILE),
             "logs": str(config.LOG_DIR),
-            "global_instructions": str(config.AGENTS_MD),
-            "global_skills": str(config.SKILLS),
-            "checkpoints": str(config.CHECKPOINTS_DB),
             "experiments": str(config.EXPERIMENT_STORE),
             "subagents": str(config.SUBAGENT_STORE),
         },
-        skill_sources=[
-            str(config.BUNDLED_SKILLS),
-            str(config.SKILLS),
-            str(config.REPO_ROOT / ".agents" / "skills"),
-        ],
+        skill_sources=[str(config.REPO_ROOT / ".agents" / "skills")],
         backends=_backend_summaries(runtime_config),
         checks=checks,
     )
 
 
-def _secret_variables(runtime_config: config.AssistantConfig) -> list[str]:
+def _secret_variables(runtime_config: config.InventoryAgentConfig) -> list[str]:
     """Return required model secret variable names without reading their values."""
-    variables: set[str] = set()
-    if runtime_config.model.api_key_var:
-        variables.add(runtime_config.model.api_key_var)
-    summarization_model = runtime_config.agent.summarization.model
-    if summarization_model is not None and summarization_model.api_key_var:
-        variables.add(summarization_model.api_key_var)
-    return sorted(variables)
+    api_key_var = runtime_config.judge.model.api_key_var
+    return [api_key_var] if api_key_var else []
 
 
-def _backend_commands(runtime_config: config.AssistantConfig) -> list[str]:
+def _backend_commands(runtime_config: config.InventoryAgentConfig) -> list[str]:
     """Return unique configured local backend executables."""
     return sorted(
         {
@@ -219,7 +207,7 @@ def _backend_commands(runtime_config: config.AssistantConfig) -> list[str]:
     )
 
 
-def _backend_summaries(runtime_config: config.AssistantConfig | None) -> dict[str, str]:
+def _backend_summaries(runtime_config: config.InventoryAgentConfig | None) -> dict[str, str]:
     """Return configured backend locations without credentials."""
     if runtime_config is None:
         return {}
@@ -227,7 +215,7 @@ def _backend_summaries(runtime_config: config.AssistantConfig | None) -> dict[st
     for name, backend in runtime_config.subagents.backend_configs().items():
         if isinstance(backend, config.AIQSubagentConfig):
             summaries[name] = f"{backend.type}: {_safe_url(backend.url)}"
-        elif isinstance(backend, config.ACPBaseSubagentConfig):
+        else:
             summaries[name] = f"{backend.type}: {backend.command}"
     summaries.update(
         {name: f"disabled: {message}" for name, message in runtime_config.subagents.disabled_subagents().items()}
@@ -257,7 +245,6 @@ def _path_override_checks() -> list[OperatorCheck]:
         config.CONFIG_FILE_ENV_VAR: (config.CONFIG_FILE, config.AGENT_ROOT / config.CONFIG_FILE_DEFAULT),
         config.ENV_FILE_ENV_VAR: (config.ENV_FILE, config.AGENT_ROOT / config.ENV_FILE_DEFAULT),
         config.LOG_DIR_ENV_VAR: (config.LOG_DIR, config.AGENT_ROOT / config.LOG_DIR_DEFAULT),
-        config.SKILLS_ENV_VAR: (config.SKILLS, config.AGENT_ROOT / config.SKILLS_DEFAULT),
         config.EXPERIMENT_STORE_ENV_VAR: (
             config.EXPERIMENT_STORE,
             config.PROJECT_STATE_ROOT / config.EXPERIMENT_STORE_DEFAULT,

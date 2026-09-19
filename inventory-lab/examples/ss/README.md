@@ -13,18 +13,7 @@ uv run --directory inventory-lab python examples/ss/evaluate.py \
   --output-dir /tmp/inventory-lab-ss
 ```
 
-The terminal command is independent of the assistant. It accepts neither a
-legacy experiment YAML nor an assistant RunSpec and does not create assistant
-claims or receipts. Custom decision-context providers are available through the
-Inventory Lab Python API rather than arbitrary CLI driver loading.
-
-The repository-local `dynamic_policy_inputs_driver.py` remains an assistant
-managed-treatment driver. It is digest-bound in an immutable assistant RunSpec
-and is executed only through the claimed-run worker:
-
-```bash
-PYTHONDONTWRITEBYTECODE=1 uv run --directory agent python \
-  src/skills/experiment-workflow/scripts/run_treatment.py \
-  --experiment-id <experiment-id> \
-  --run-id <claimed-run-id>
-```
+The terminal command is independent of Inventory Agent and does not accept
+legacy experiment YAML. Custom decision-context providers are available
+through the Inventory Lab Python API rather than arbitrary CLI driver loading.
+`dynamic_policy_inputs_driver.py` is a copyable trusted-local provider example.

@@ -1,240 +1,189 @@
-<h2><img align="center" src="https://github.com/user-attachments/assets/cbe0d62f-c856-4e0b-b3ee-6184b7c4d96f">NVIDIA AI Blueprint: Retail Inventory Lab</h2>
+# ![NVIDIA logo](docs/assets/nvidia-logo.png) NVIDIA AI Blueprint: Retail Inventory Lab
 
-`inventory-lab` is a Python package that gives AI agents a sandbox for
-discovering inventory-control algorithms. Agents bring or generate a
-supply-chain network, interact with a Gymnasium-style environment, train through
-TorchRL, and compare the policies they discover before anyone tries them in the
-real world. Inventory Lab provides the GPU-native simulator for multi-echelon,
-multi-SKU inventory control, plus the network-graph modeling and Monte Carlo
-evaluation utilities around it.
+<img src="docs/assets/inventory-agent-learning-loop.gif" alt="A coordinated team of AI agents optimizing a supply chain through a digital twin" width="100%">
 
-TorchRL is the preferred training integration path in this repository. Other
-RL frameworks, such as Stable Baselines, may also work through the Gymnasium
-environment boundary, though the maintained training examples use TorchRL. The
-package is not intended to be a full reinforcement-learning framework; it is an
-agent-friendly entry point into the simulator, environment boundary, and
-evaluator, while examples show copyable policy-discovery workflows.
+<p align="center"><strong>Teams of specialist AI agents discovering better models for smarter inventory decisions.</strong></p>
 
-### Shared Responsibility Model
+| Inventory Lab | Inventory Agent |
+| --- | --- |
+| `inventory-lab` is a Python package that gives AI agents a sandbox for discovering inventory-control algorithms. Agents bring or generate a supply-chain network, interact with a Gymnasium-style environment, train through TorchRL, and compare the policies they discover before anyone tries them in the real world. Inventory Lab provides the GPU-native simulator for multi-echelon, multi-SKU inventory control, plus the network-graph modeling and Monte Carlo evaluation utilities around it. | `inventory-agent` provides Arena: experiment services, managed research and development workers, judge automation, a Dashboard, and MCP tools for an external manager. |
+| Learn more: [📓 Inventory Lab documentation](docs/lab/README.md) | Learn more: [📓 Inventory Agent documentation](docs/agent/README.md) |
 
-Custom policy discovery is a bottom-up stack. Real-world data feeds the
-supply-chain topology, Inventory Lab compiles it into a Network Graph and
-simulates it through a Gymnasium API, an RL framework provides training
-infrastructure, and the agent discovers a policy for the network.
+## Quick Start
+
+```bash
+# Install
+curl -LsSf https://raw.githubusercontent.com/NVIDIA-AI-Blueprints/retail-inventory-lab/refs/heads/main/install.sh | bash
+```
+
+Docker with Compose v2 must already be installed, running, and accessible to
+the current user. The installer checks these prerequisites without changing
+the Docker installation or user permissions.
+
+> [!WARNING]
+> Until the repo is made public, you will have to manually download [install.sh](https://github.com/NVIDIA-AI-Blueprints/retail-inventory-lab/blob/main/install.sh) and run it.
+
+> [!WARNING]
+> Until the repo is made public, you will have to manually authenticate your machine with GitHub for HTTP authentication. This is easily done with the GitHub `gh` cli.
+
+Double check your [model endpoint settings](./docs/agent/custom-model-endpoints.md).
+Free Nemotron models on [OpenRouter](https://openrouter.ai/) are a great way to
+get started. The paid models provide faster, production-grade endpoints.
+
+```bash
+# Configure
+inventory-agent edit config
+inventory-agent edit secrets
+inventory-agent doctor
+```
+
+Create or initialize your workspace.
+
+```bash
+cd ~/Documents # or wherever you like to work
+inventory-agent project init codex MY-NEW-PROJECT
+cd MY-NEW-PROJECT
+```
+
+Project initialization creates a standalone, non-package uv project and
+installs `inventory-lab` directly from this repository's remote Git package.
+Run project Python commands through `uv run`.
+
+Start the Arena services for the project, then launch the manager agent.
+
+```bash
+# Start the Dashboard, experiment services, judge automation, and MCP server
+inventory-agent arena start
+
+# Launch the selected external manager from this repository
+codex
+```
+
+Continue setting up your laboratory with the optional
+[AIQ](https://build.nvidia.com/nvidia/aiq) research backend:
+
+```bash
+docker login nvcr.io
+inventory-agent aiq install
+```
+Check out [Getting Started](./docs/agent/getting-started.md) for more information.
+
+## Agent-Driven Policy Discovery
+
+**Inventory Agent** coordinates specialist research and development agents
+that design and train inventory policies.
+
+**Inventory Lab** is the Python package that supplies the Network Graph,
+simulator, and Gymnasium API used for reinforcement learning.
+
+**TorchRL**, [from PyTorch](https://docs.pytorch.org/rl/stable/index.html), is
+the preferred reinforcement learning framework for training models in
+Gymnasium environments.
 
 ```mermaid
-%%{init: {"theme": "base", "themeVariables": {"fontFamily": "Inter, ui-sans-serif, system-ui, sans-serif", "primaryTextColor": "#0f172a", "lineColor": "#94a3b8"}}}%%
+%%{init: {"theme": "base", "themeVariables": {"background": "transparent", "fontFamily": "Inter, ui-sans-serif, system-ui, sans-serif", "primaryTextColor": "#111827", "lineColor": "#76B900"}}}%%
 block-beta
-  columns 2
+  columns 1
 
-  agent_label["🤖 Agent-owned"]
-  block:agent_owned
+  block:main
     columns 1
-    policy["Policy"]
+
+    block:agent_owned
+      columns 2
+      agent_label["Inventory Agent Workflow"]:2
+      policy["Policy"]
+      Report
+      Training
+      Evaluations
+    end
+
+    block:bridge
+      columns 3
+      space:3
+      space
+      rl_framework["TorchRL Framework"]
+      space
+      space:3
+    end
+
+    block:inventory_lab_owned
+      columns 2
+      gym_env["Gymnasium API"]:2
+      sim["Simulator"]
+      graph_config["Supply Chain<br>Model"]
+      inventory_lab_label["Inventory Lab Python Package"]:2
+    end
+
   end
 
-  rl_framework_label["🧠 RL Framework-owned"]
-  block:rl_framework_owned
-    columns 1
-    rl_framework["RL framework"]
-  end
 
-  inventory_lab_label["🚚 Inventory Lab-owned"]
-  block:inventory_lab_owned
-    columns 2
-    gym_env["Gymnasium API"]:2
-    sim["Simulator"]
-    graph_config["Network Graph"]
-  end
+  rl_framework <==> Evaluations
+  rl_framework <==> Training
+  rl_framework <==> gym_env
 
-  data_label["🌐 Real World"]
-  block:data_inputs
-    columns 2
-    suppliers["Suppliers"]
-    warehouses["DCs / warehouses"]
-    customers["Customers"]
-    stores["Stores"]
-  end
+  classDef canvas fill:transparent,stroke:transparent
+  classDef label fill:transparent,stroke:transparent
+  classDef framework fill:#DCE6F1,stroke:#64748B,stroke-width:2px
+ %%  classDef gym fill:#D9ECF7,stroke:#2785B5,stroke-width:2px
+ %%  classDef simulator fill:#DDF2E1,stroke:#3A8F50,stroke-width:2px
+  classDef model fill:#F4E4C1,stroke:#C17A18,stroke-width:2px
+  classDef spacer fill:transparent,stroke:transparent
+  classDef policy fill:#EAF5D5,stroke:#76B900,stroke-width:2px
 
-  classDef dataInput fill:#fef9c3,stroke:#ca8a04,color:#422006
-  classDef agent fill:#dcfce7,stroke:#16a34a,color:#052e16
-  classDef rlFramework fill:#dbeafe,stroke:#2563eb,color:#172554
-  classDef inventoryLab fill:#f3e8ff,stroke:#7c3aed,color:#2e1065
-  classDef dataLabel fill:transparent,stroke:transparent,color:#854d0e
-  classDef agentLabel fill:transparent,stroke:transparent,color:#166534
-  classDef rlFrameworkLabel fill:transparent,stroke:transparent,color:#1d4ed8
-  classDef inventoryLabLabel fill:transparent,stroke:transparent,color:#6d28d9
-
-  class data_label dataLabel
-  class agent_label agentLabel
-  class rl_framework_label rlFrameworkLabel
-  class inventory_lab_label inventoryLabLabel
-  class suppliers,warehouses,stores,customers dataInput
-  class policy agent
-  class rl_framework rlFramework
-  class gym_env,sim,graph_config inventoryLab
+  class main canvas
+  class bridge spacer
+  class agent_label,inventory_lab_label label
+  class policy,Evaluations,Report,Training policy
+  class rl_framework framework
+  class graph_config,sim,gym_env model
 ```
 
-| Layer | Owner | Responsibility |
-| --- | --- | --- |
-| Policy | 🤖 AI agent | Discover how observations become inventory actions. |
-| RL framework | 🧠 RL framework (TorchRL preferred) | Provide rollouts, losses, and optimization. |
-| Gymnasium API | 🚚 Inventory Lab | Expose reset/step APIs, observations, actions, rewards, and done flags. |
-| Simulator | 🚚 Inventory Lab | Own inventory state, demand, lead times, transitions, costs, rewards, and KPIs. |
-| Network Graph | 🚚 Inventory Lab | Compile supply-chain topology inputs into graph tensors for simulation. |
-| Real-world data | 🌐 Real World | Provide locations, SKUs, suppliers, lanes, and other topology inputs that become the Network Graph. |
+## Simulator and Evaluation
 
-> **Third-Party Software Notice**  
-> This project installs third-party open source Python packages, including
-> PyTorch, Gymnasium, TorchRL, TensorBoard, MLflow, pandas, and PyArrow. Review
-> the applicable license terms before use.
+![Inventory Lab simulator architecture](docs/assets/inventory-lab-architecture.png)
 
-### Agentic Quickstart
+Think of each simulated supply chain as a game board, with the **Custom Policy**
+as the player choosing how to play to try and get the most points (lowest cost). The
+experiment configuration selects both a **Supply Chain Model** and a
+**Scenario**. The model defines the facilities, lanes, SKUs, connectivity, and
+physical constraints. The scenario defines the operating conditions, including
+demand, lead times, costs, supplier behavior, and initial-condition rules.
 
-If you want an agent to use Inventory Lab rather than drive the Python API by
-hand, start with the skill pack in [`skills/`](skills/). Copy the skill folders
-into your agent harness's skill directory, then ask the agent to
-use `inventory-policy-development`.
+Together, the model and scenario initialize the mutable **Simulator State**,
+which tracks inventory, in-transit shipments, and the current period. The policy
+interacts with that state only through the Gymnasium environment: actions flow
+down through TorchRL and Gymnasium to the simulator, while observations flow
+back through the same stack to the policy.
 
-```text
-skills/
-  aiq-deploy/                       upstream AI-Q deployment workflow
-  aiq-deploy-opinions/              Inventory Lab AI-Q deployment profile
-  inventory-policy-development/    policy development standards for this library
-  operate-inventory-lab-assistant/  assistant configuration and operations
-  sequential-decision-analytics/   bundled research graph for policy ideas
-  run-slurm-cluster/               Slurm/SSH/rsync execution loop
-```
+Each period, arrivals land and the policy observes the current state before
+requesting shipments. The simulator enforces inventory, lane, storage, and
+capacity constraints; advances the shipment pipeline; samples demand; fulfills
+sales; and computes holding, lost-sales, ordering, and shipping costs. The
+reward is the negative total cost, while the full cost breakdown and
+supply-chain KPIs remain available for diagnosis.
 
-The skill pack is meant for users who want an agent to develop experiments, run
-progressive validation, move serious runs to Slurm when needed, and preserve
-simulator semantics while evaluating new policies.
+Evaluation plays many fixed-horizon games across deterministic seeds. These
+Monte Carlo episodes run in parallel, then aggregate total cost, fill rate,
+lost sales, inventory, and node/SKU results. Policies may change; the simulator,
+scenario, seeds, and KPI definitions remain the common rules, making policy
+comparisons reproducible and meaningful.
 
-For repository-local matched-treatment POCs, the assistant also bundles
-[`experiment-workflow`](agent/src/skills/experiment-workflow/SKILL.md). Its
-generic worker runs exactly one treatment per process:
+Read [Supply Chain Training Gym](docs/lab/supply-chain-training-gym.md) for the
+environment boundary and [the mathematical appendix](docs/lab/math_appendix.md)
+for exact simulator semantics.
 
-```bash
-PYTHONDONTWRITEBYTECODE=1 uv run --directory agent python \
-  src/skills/experiment-workflow/scripts/run_treatment.py \
-  --experiment-id <experiment-id> \
-  --run-id <claimed-run-id>
-```
+### Use Inventory Lab Directly
 
-The agent owns the immutable run claim, treatment selection, analysis, and
-reporting. The trusted local driver returns exactly an optional complete
-`policy_input_provider`, optional action-metric mask, and strict-JSON metadata.
-The worker builds the frozen RunSpec-selected policy and keeps its runtime,
-seeds, horizon, episode assignment, and KPI definitions authoritative.
-
-Matched treatments use identical frozen evaluation protocols and episode seeds;
-the simulator derives the named `demand` and `actual_lead_time` streams from
-those seeds. A decision-context treatment names one digest-bound workspace file
-with the fixed `build_treatment` entry point. The worker writes only below the
-claimed RunSpec output route, invokes the frozen tracking selection there, and
-registers every produced local file in the digest-validated receipt. This is a
-trusted-local, repository-checkout POC, not a sandbox, scheduler, provider
-registry, remote artifact service, or production retry system. See the
-[worker contract](agent/src/skills/experiment-workflow/references/worker-contract.md)
-for the exact command and artifact schemas.
-
-If you are not using an agent harness, use the manual path below.
-
-### Built-In Assistant
-
-This repository also includes Inventory Lab Assistant, an ACP-backed manager for
-local experiment planning and execution. Install its package from this GitHub
-repository with:
-
-```bash
-curl -LsSf https://raw.githubusercontent.com/NVIDIA-AI-Blueprints/retail-inventory-lab/main/install.sh | bash
-```
-
-The installer installs `uv` when needed, runs `uv tool install` against the
-`agent/` package on the repository's `main` branch, and warns when Docker
-Compose is unavailable. Docker Compose is optional for the assistant itself but
-required to enable AI-Q.
-
-Create or edit the default configuration with validation:
-
-```bash
-inventory-lab-assistant edit config
-```
-
-Create or edit the secret placeholders, then verify readiness:
-
-```bash
-inventory-lab-assistant edit secrets
-inventory-lab-assistant doctor
-```
-
-Run the terminal chat client:
-
-```bash
-inventory-lab-assistant
-```
-
-AI-Q research is optional and disabled initially. To enable it, ask the running
-assistant:
-
-```text
-Install AIQ and enable research.
-```
-
-The assistant deploys and validates AI-Q, asks you to enter any missing AI-Q
-secrets directly in its ignored environment file, updates the active assistant
-configuration, and tells you when to restart.
-
-Run the ACP server directly:
-
-```bash
-inventory-lab-assistant acp
-```
-
-Manage persisted LangGraph sessions:
-
-```bash
-inventory-lab-assistant status
-inventory-lab-assistant session ls
-inventory-lab-assistant session open THREAD_ID
-inventory-lab-assistant session rm THREAD_ID
-```
-
-See [`docs/assistant_configuration.md`](docs/assistant_configuration.md) for the
-complete configuration reference, [`docs/agent_acpx.md`](docs/agent_acpx.md) for acpx usage, and
-[`docs/agent_vscode.md`](docs/agent_vscode.md) for VS Code setup.
-
-### Manual Quickstart
-
-Install from GitHub:
-
-```bash
-python -m pip install "inventory-lab @ git+https://github.com/NVIDIA-AI-Blueprints/retail-inventory-lab.git#subdirectory=inventory-lab"
-```
-
-Install the TorchRL extra when using the TorchRL training examples:
+Install the standalone package from GitHub, adding the `torchrl` or `mlflow`
+extras when those integrations are needed:
 
 ```bash
 python -m pip install "inventory-lab[torchrl] @ git+https://github.com/NVIDIA-AI-Blueprints/retail-inventory-lab.git#subdirectory=inventory-lab"
 ```
 
-MLflow is optional for standalone Inventory Lab; select its extra when logging
-runs to MLflow (combine extras as `[torchrl,mlflow]` when needed):
-
-```bash
-python -m pip install "inventory-lab[mlflow] @ git+https://github.com/NVIDIA-AI-Blueprints/retail-inventory-lab.git#subdirectory=inventory-lab"
-```
-
-Repository users run `uv sync --directory inventory-lab --extra mlflow`.
-The assistant selects the MLflow extra automatically for managed workflows.
-
-Inventory Lab 0.2.0 ships immutable `baseline`, `retail_18n_100sku_v1`, and `retail_10n_2000sku_v1` scenario bundles;
-callers supply runtime, policy, protocol, tracking, and output inputs
-separately. The removed experiment-YAML APIs have no aliases, converter, or
-fallback. See [`docs/config_schema.md`](docs/config_schema.md) for the complete
-ownership and validation contract.
-
-Create a vectorized Gymnasium-style environment directly from a scenario:
+Inventory Lab ships immutable `baseline`, `retail_18n_100sku_v1`, and
+`retail_10n_2000sku_v1` scenario bundles. Callers select a scenario and supply
+runtime, policy, protocol, tracking, and output inputs separately:
 
 ```python
 from inventory_lab.config import RuntimeConfig
@@ -246,103 +195,105 @@ env = make_scenario_vec_env(
     horizon=30,
     base_seed=42,
 )
-obs, info = env.reset()
+observations, info = env.reset()
 ```
 
-The simulator remains the source of truth for topology, actual demand and lead
-times, constraints, feasibility, charged costs, rewards, and KPIs. Standalone
-callers use the three scripts under `inventory-lab/examples/`; assistant-managed
-runs instead use agent-owned immutable RunSpecs and minimal receipts. Inventory
-Lab never imports the assistant.
+The primary APIs are `load_scenario_components`, `make_scenario_vec_env`,
+`make_scenario_torchrl_env`, and `run_scenario_evaluation`. The maintained
+heuristic, TorchRL, and trusted-local-policy workflows live under
+`inventory-lab/examples/`. See the
+[Inventory Lab getting-started guide](docs/lab/getting-started.md) and
+[configuration schema](docs/lab/config_schema.md) for installation, examples,
+and the complete ownership contract.
 
-Primary Python entry points are
-`load_scenario_components`, `make_scenario_vec_env`,
-`make_scenario_torchrl_env`, and `run_scenario_evaluation`.
 
-### Deployment
+## Agent-Driven Workflow
 
-#### Prerequisites
+```mermaid
+---
+config:
+  theme: neo
+  look: neo
+  layout: elk
+---
+flowchart LR
+    User(["User"])
+    ManagerAgent(("Manager Agent"))
 
-- Python 3.11 through 3.13.
-- `pip` for package consumers, or `uv` for local development.
-- Optional CUDA-capable NVIDIA GPU for GPU rollout/training paths.
+    subgraph ArenaApplication["Arena Application"]
+        APIService["API Service"]
+        ExperimentService["Experiment Service"]
+        SubAgentService["Subagent Service"]
+        JudgeAgent(("Judge Agent"))
+        EventBus@{ shape: das, label: "Event Bus" }
+    end
 
-For local development:
+    subgraph ExternalSubAgents["External Subagents"]
+        Researchers(("Research<br>Agents"))
+        Developers(("Developer<br>Agents"))
+    end
 
-```bash
-uv python install 3.11
-uv sync --directory inventory-lab --extra dev
-uv sync --directory inventory-lab --extra dev --extra torchrl
-uv run --directory inventory-lab python -c "import inventory_lab; print(inventory_lab.__version__)"
+    User --> ManagerAgent & APIService
+    ManagerAgent --> APIService
+
+    APIService --> ExperimentService & SubAgentService & JudgeAgent
+    ExperimentService --> SubAgentService
+
+    ExperimentService & SubAgentService -.- EventBus -.- JudgeAgent & APIService
+    JudgeAgent --> ExperimentService & SubAgentService
+
+    SubAgentService --> Researchers & Developers
 ```
 
-Run the supported examples from the repository root:
+The external manager agent is the conversational control point between you and
+the automated research-and-development pipeline. Work with it from its CLI or
+editor integration to explore ideas, inspect existing work,
+define experiment plans, start a pipeline, review evidence, and recover blocked
+work. The Dashboard provides the project board, results leaderboard, current
+activity, other experiment metrics, and approval controls when a subagent asks
+permission to run a tool. A flashing yellow activity light marks experiments
+waiting for that user decision.
 
-```bash
-uv run --directory inventory-lab python examples/ss/evaluate.py \
-  --scenario baseline \
-  --policy-config examples/configs/policies/dynamic_ss_cpu_smoke.yaml \
-  --device cpu --num-envs 2 --world-size 1 --horizon 2 --base-seed 42 \
-  --evaluation-protocol examples/configs/evaluation/cpu_smoke.yaml \
-  --output-dir artifacts/ss_eval
+Arena runs separately from the manager and owns experiment state, subagent
+lifecycle, judge automation, the API, Dashboard, and MCP tools. The manager
+collaborates with the user on a plan and dispatches the first researcher or
+developer job. After that, the judge evaluates every completed job and advances
+the experiment through Arena services until it succeeds, fails, or requires
+human intervention.
 
-uv run --directory inventory-lab --extra torchrl python examples/mlp/train.py \
-  --scenario baseline \
-  --policy-config examples/configs/policies/mlp_cpu_smoke.yaml \
-  --device cpu --num-envs 2 --world-size 1 --horizon 2 --base-seed 42 \
-  --training-protocol examples/configs/training/cpu_smoke.yaml \
-  --post-training-evaluation-protocol examples/configs/evaluation/cpu_smoke.yaml \
-  --output-dir runs/mlp_demo
+Research can be delegated to a configured research assistant, including the
+optional [NVIDIA AIQ](https://build.nvidia.com/nvidia/aiq) backend.
+Implementation, evaluation, and technical execution go to a developer agent
+such as Codex, Claude, or OpenCode.
 
-uv run --directory inventory-lab --extra torchrl python examples/mlp/evaluate.py \
-  --scenario baseline \
-  --checkpoint runs/mlp_demo/torchrl_native_mlp_policy_bundle.pt \
-  --device cpu --num-envs 2 --world-size 1 --horizon 2 --base-seed 42 \
-  --evaluation-protocol examples/configs/evaluation/cpu_smoke.yaml \
-  --output-dir artifacts/mlp_eval
-```
+Each experiment is intended to produce one **Custom Policy**. When that policy
+must learn, the developer connects it to the Gymnasium environment and runs it
+through the **RL Training Loop** described above. Training is optional, but
+every policy—learned, heuristic, or solver-backed—is evaluated with the
+**Supply Chain Simulator Core** against the selected Supply Chain Model and
+Scenario.
 
-### Customization
+*Many experiments can be run at once for accelerated discovery!*
 
-Use Inventory Lab to define a scenario, expose it through a standard
-environment API, and let agents train or evaluate policies outside the
-simulator core.
+Every completed experiment leaves durable results: policy code, a pass/fail
+outcome, a detailed experiment report, and trained model weights when
+applicable. The project workspace contains experiment plans in `plans/`, source
+and experiment reports in `src/`, shared research reports in `research/`,
+results in `runs/`, and the scripts needed to reproduce training and simulator
+evaluation.
 
-Common customization paths:
+*These scripts can be run locally, remotely, or in a Slurm environment. Just ask your agent!*
 
-- Add a complete scenario bundle under `inventory-lab/src/scenarios/`, add its
-  reviewed catalog entry, and select runtime, policy, and protocol inputs
-  separately in the caller.
-- Copy the separate policy, evaluation, training, and tracking examples under `inventory-lab/examples/configs/`.
-- Copy `inventory-lab/examples/ss/` for heuristic policy evaluation.
-- Copy `inventory-lab/examples/mlp/` for TorchRL PPO policy discovery with model, rollout,
-  loss, checkpoint, tracking, and evaluation code visible.
+Using the same simulator, scenario, and KPI definitions keeps policy comparisons
+reproducible across researchers, developers, machines, and experiment attempts.
 
-Keep simulator semantics in `inventory-lab/src/sim/`. Policy code, training
-loops, wrappers, and diagnostics should consume simulator outputs rather than
-redefining transition order, reward, costs, feasibility, demand, lead times, or
-KPI logic.
+Continue with the [Inventory Agent documentation](docs/agent/README.md), read
+the [technical architecture](docs/agent/architecture.md) for implementation
+details, or follow the [experiment process](docs/agent/experiment-process.md)
+for the complete discovery workflow.
 
-### Project Layout
+## Contributing
 
-```text
-docs/                     shared simulator, config, and agent references
-inventory-lab/            inventory-lab Python package project
-inventory-lab/src/        inventory-lab import package
-inventory-lab/src/scenarios/ packaged simulator scenario bundles
-inventory-lab/examples/   copyable policy-discovery workflows
-inventory-lab/tests/      unit, property, regression, and performance checks
-agent/                    Inventory Lab Assistant Python package project
-agent/src/                inventory_lab_assistant import package
-skills/                   portable agent skills for library consumers
-```
-
-### Validation
-
-```bash
-uv run --directory inventory-lab --extra dev python -m ruff check src tests examples
-uv run --directory inventory-lab --extra dev python -m pytest --collect-only -q
-uv run --directory inventory-lab --extra dev python -m pytest tests/unit -q
-```
-
-GPU and performance-marked tests require matching hardware and may be expensive.
+Contributions to Inventory Agent and Inventory Lab are welcome. See
+[CONTRIBUTING.md](CONTRIBUTING.md) for workspace setup, validation commands,
+project boundaries, and pull request guidance.

@@ -1,0 +1,133 @@
+"""Tests for isolated DeepAgents judge construction."""
+
+from __future__ import annotations
+
+import asyncio
+import inspect
+from pathlib import Path
+
+from langchain_core.tools import BaseTool, tool
+
+from inventory_agent.agent import judge
+from inventory_agent.agent.middleware import MutationLimitsMiddleware, ToolFilterMiddleware
+
+
+def _mcp_client_factory(tools: list[BaseTool], captured: dict[str, object] | None = None) -> type:
+    """Build an MCP client test double returning the selected tools."""
+    client_state = captured if captured is not None else {}
+
+    class FakeMCPClient:
+        def __init__(
+            self,
+            connections: dict[str, object],
+        ) -> None:
+            client_state["connections"] = connections
+
+        async def get_tools(self, *, server_name: str | None = None) -> list[BaseTool]:
+            client_state["server_name"] = server_name
+            return tools
+
+    return FakeMCPClient
+
+
+def test_build_judge_graph_accepts_discovered_lifecycle_tools() -> None:
+    """The judge graph receives tools discovered through MCP."""
+    assert list(inspect.signature(judge.build_judge_graph).parameters) == [
+        "mcp_server_url",
+        "cwd",
+    ]
+
+
+def test_build_judge_graph_uses_tools_without_structured_output(monkeypatch) -> None:
+    """The judge selects lifecycle tools instead of returning a decision schema."""
+    runtime_config = judge.config.get_config()
+    captured: dict[str, object] = {}
+    built_models: list[dict[str, object]] = []
+    registered_profiles: list[tuple[str, object]] = []
+    graph = object()
+
+    monkeypatch.setattr(judge.config, "get_config", lambda: runtime_config)
+    monkeypatch.setattr(judge, "ChatOpenAI", lambda **kwargs: built_models.append(kwargs) or object())
+    monkeypatch.setattr(judge, "create_deep_agent", lambda **kwargs: captured.update(kwargs) or graph)
+
+    monkeypatch.setattr(judge, "MultiServerMCPClient", _mcp_client_factory([]))
+    monkeypatch.setattr(
+        judge,
+        "register_harness_profile",
+        lambda key, profile: registered_profiles.append((key, profile)),
+    )
+
+    assert asyncio.run(judge.build_judge_graph("http://127.0.0.1:8080/mcp")) is graph
+    assert registered_profiles[0][0] == "openai"
+    profile = registered_profiles[0][1]
+    assert isinstance(profile, judge.HarnessProfile)
+    assert profile.excluded_middleware == frozenset({"TodoListMiddleware"})
+    assert profile.general_purpose_subagent == judge.GeneralPurposeSubagentProfile(enabled=False)
+    assert built_models[0]["model"] == runtime_config.judge.model.name
+    assert built_models[0]["base_url"] == runtime_config.judge.model.url
+    assert "response_format" not in captured
+    assert "checkpointer" not in captured
+    assert captured["name"] == "inventory_judge"
+    assert captured["subagents"] == []
+
+    prompt = " ".join(str(captured["system_prompt"]).split())
+    assert "use `read_file` to read the experiment plan" in prompt
+    assert "resulting experiment report" in prompt
+    assert "successfully calling exactly one lifecycle tool" in prompt
+    assert "finish_experiment" in prompt
+    assert "cancel_experiment" in prompt
+    assert "block_experiment" in prompt
+    assert "full numeric values" in prompt
+    assert "Do not return a JSON decision" in prompt
+    assert "structured decision" not in prompt
+
+
+def test_build_judge_graph_configures_discovered_lifecycle_tools(monkeypatch) -> None:
+    """The judge receives all tools while middleware limits model visibility."""
+    captured: dict[str, object] = {}
+    monkeypatch.setattr(judge, "ChatOpenAI", lambda **kwargs: object())
+    monkeypatch.setattr(judge, "create_deep_agent", lambda **kwargs: captured.update(kwargs) or object())
+
+    @tool
+    def finish_experiment(experiment_id: str) -> str:
+        """Finish an experiment."""
+        return experiment_id
+
+    @tool
+    def delete_experiment(experiment_id: str) -> str:
+        """Delete an experiment."""
+        return experiment_id
+
+    monkeypatch.setattr(
+        judge,
+        "MultiServerMCPClient",
+        _mcp_client_factory([finish_experiment, delete_experiment]),
+    )
+
+    asyncio.run(judge.build_judge_graph("http://127.0.0.1:8080/mcp"))
+
+    assert captured["tools"] == [finish_experiment, delete_experiment]
+    assert any(isinstance(item, MutationLimitsMiddleware) for item in captured["middleware"])
+    tool_filter = next(item for item in captured["middleware"] if isinstance(item, ToolFilterMiddleware))
+    assert tool_filter._allowed_tool_names == (
+        judge.JUDGE_LIFECYCLE_TOOL_NAMES | judge.JUDGE_READ_ONLY_TOOL_NAMES
+    )
+
+
+def test_build_judge_graph_mounts_full_project_paths(monkeypatch, tmp_path: Path) -> None:
+    """Absolute persisted paths resolve through the project backend."""
+    project_file = tmp_path / "README.md"
+    project_file.write_text("project\n")
+    captured: dict[str, object] = {}
+    monkeypatch.setattr(judge.config, "REPO_ROOT", tmp_path)
+    monkeypatch.setattr(judge, "ChatOpenAI", lambda **kwargs: object())
+    monkeypatch.setattr(judge, "create_deep_agent", lambda **kwargs: captured.update(kwargs) or object())
+
+    monkeypatch.setattr(judge, "MultiServerMCPClient", _mcp_client_factory([]))
+
+    asyncio.run(judge.build_judge_graph("http://127.0.0.1:8080/mcp"))
+
+    backend = captured["backend"]
+    assert backend.read(str(project_file)).file_data["content"] == "project\n"  # type: ignore[index]
+    assert backend.virtual_mode is False  # type: ignore[attr-defined]
+    assert str(tmp_path) in str(captured["system_prompt"])

@@ -87,33 +87,15 @@ subset. The mask changes only request, acceptance, and constraint-binding
 metrics; it does not alter actions, feasibility, transitions, costs, rewards,
 or service metrics.
 
-## Agent-owned matched treatments
+## Custom decision contexts
 
-From a checkout containing both workspace projects, an agent can run one
-already-claimed immutable RunSpec with the repository-local worker:
-
-```text
-agent/src/skills/experiment-workflow/scripts/run_treatment.py
-```
-
-A decision-context treatment binds one workspace-relative driver file by digest.
-That file exposes the fixed `build_treatment` entry point, which receives
-resolved scenario components and strict JSON parameters and returns exactly
-`policy_input_provider`, `action_metric_mask`, and `metadata`. The worker builds
-the frozen RunSpec-selected policy, writes evaluation and local tracking outputs
-only below the claimed output route, and registers those files in the
-digest-validated receipt.
-
-The maintained copyable driver is
-`examples/ss/dynamic_policy_inputs_driver.py`. Its time-indexed scale schedules
-can vary demand moments, lead-time moments, or any shared cost tensor while
-omitted fields reuse configured defaults.
-
-This trusted-local workflow is a CPU-valid POC. It does not provide sandboxing,
-driver hashing, provider serialization, a provider registry, remote serving,
-scheduling, automatic retries, or GPU guarantees. See
-[`worker-contract.md`](../agent/src/skills/experiment-workflow/references/worker-contract.md)
-for exact schemas and pairing requirements.
+The maintained copyable driver at
+`examples/ss/dynamic_policy_inputs_driver.py` demonstrates a trusted-local
+decision-context treatment. Its time-indexed scale schedules can vary demand
+moments, lead-time moments, or any shared cost tensor while omitted fields reuse
+configured defaults. Python callers can use the returned
+`policy_input_provider`, `action_metric_mask`, and metadata with the public
+evaluation APIs; Inventory Lab does not load arbitrary drivers through its CLI.
 
 GPU execution and memory benchmarks are documented in
 [GPU simulator performance](../docs/gpu_simulator_performance.md). The maintained

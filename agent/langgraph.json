@@ -1,6 +1,0 @@
-{
-  "dependencies": ["."],
-  "graphs": {
-    "inventory_lab_assistant": "inventory_lab_assistant.frontends.langgraph:build_graph"
-  }
-}

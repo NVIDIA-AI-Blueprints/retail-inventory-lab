@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import asyncio
 
-from inventory_lab_assistant.utilities.eventbus import EventBus
+from inventory_agent.services.eventbus import EventBus
 
 
 async def wait_for_callbacks(bus: EventBus) -> None:

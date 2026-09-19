@@ -1,14 +1,13 @@
 # Inventory Lab Examples
 
-These standalone examples call the same scenario-based Inventory Lab Python
-cores used by managed execution. They do not import or run the assistant and do
-not accept an assistant RunSpec or legacy experiment YAML.
+These standalone examples call the scenario-based Inventory Lab Python APIs.
+They do not import or run Inventory Agent and do not accept legacy experiment
+YAML.
 
 The caller supplies scenario, policy, runtime, protocol, tracking, checkpoint,
 and output inputs separately. Scenario truth is unchanged when runtime scale or
 launcher inputs change. Standalone runs write the Inventory Lab manifest and
-ordinary outputs below `--output-dir`; assistant receipts and run claims remain
-assistant-only concerns.
+ordinary outputs below `--output-dir`.
 
 ## Evaluate Dynamic (s, S)
 
@@ -53,7 +52,7 @@ does not use them. Equal loaded content has the same identity across paths,
 mapping order and tensor devices. The digest covers every bundle field,
 including actor weights, normalization and clipping state, action settings,
 observation construction, feature layout and graph contract. See the
-[exact encoding](../../docs/config_schema.md#mlp-evaluation-provenance).
+[exact encoding](../../docs/lab/config_schema.md#mlp-evaluation-provenance).
 
 Policy provenance is additive caller metadata, separate from scenario execution
 identity. Older manifests still load but lack this provenance; their evaluated
@@ -64,12 +63,10 @@ bundle or exploration mode cannot be recovered from scenario identity alone.
 Files under `examples/configs/` parse through strict public Inventory Lab
 models. The included `cpu_smoke.yaml` files are intentionally tiny validation
 inputs, not reference scientific protocols or package defaults. Copy and edit
-them for standalone work; managed experiments keep their corresponding values
-inside an immutable assistant-owned RunSpec.
+them for standalone work.
 
 A custom decision-context provider remains available through the Python API.
-The terminal CLIs intentionally do not load arbitrary drivers or reproduce the
-assistant treatment contract.
+The terminal CLIs intentionally do not load arbitrary drivers.
 
 ## Simulator Boundary
 

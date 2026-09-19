@@ -1,37 +1,37 @@
-"""Load and persist configuration for Inventory Lab Assistant."""
+"""Load and persist configuration for Inventory Agent."""
 
 from __future__ import annotations
 
 import os
 import re
 from hashlib import sha256
-from importlib.resources import as_file, files
 from pathlib import Path
-from typing import Annotated, Any, ClassVar, Literal, Self, TypeAlias, cast
+from typing import Annotated, Any, ClassVar, Literal, Self, TypeAlias
 
 import yaml
-from pydantic import BaseModel, ConfigDict, Field, SecretStr, ValidationError, model_validator
+from pydantic import (
+    BaseModel,
+    ConfigDict,
+    Field,
+    SecretStr,
+    ValidationError,
+    field_validator,
+    model_validator,
+)
 
-from .experiment_metrics import MetricCatalog
-
-AGENTS_MD_DEFAULT = "AGENTS.md"
-AGENTS_MD_ENV_VAR = "AGENT_AGENTS_MD"
-AGENT_ROOT_DEFAULT = "~/.inventory-lab-assistant"
+AGENT_ROOT_DEFAULT = "~/.inventory-agent"
 AGENT_ROOT_ENV_VAR = "AGENT_ROOT"
-CHECKPOINTS_DB_DEFAULT = "checkpoints.db"
-CHAT_HISTORY_DEFAULT = "chat_history"
+ARENA_PID_DEFAULT = "arena.pid"
 CONFIG_FILE_DEFAULT = "config.yaml"
 CONFIG_FILE_ENV_VAR = "AGENT_CONFIG"
 ENV_FILE_DEFAULT = ".env"
 ENV_FILE_ENV_VAR = "AGENT_ENV_FILE"
 EXPERIMENT_STORE_DEFAULT = "experiments"
 EXPERIMENT_STORE_ENV_VAR = "AGENT_EXPERIMENT_STORE"
-EXPERIMENT_WORKSPACE_DEFAULT = "experiment-workspaces"
-IGNORE_SIGINT_ENV_VAR = "AGENT_IGNORE_SIGINT"
 LOG_DIR_DEFAULT = "logs"
 LOG_DIR_ENV_VAR = "AGENT_LOGS"
-SKILLS_DEFAULT = "skills"
-SKILLS_ENV_VAR = "AGENT_SKILLS"
+JUDGE_INBOX_STORE_DEFAULT = "judge_inbox"
+JUDGE_INBOX_STORE_ENV_VAR = "AGENT_JUDGE_INBOX_STORE"
 SUBAGENT_STORE_DEFAULT = "subagents"
 SUBAGENT_STORE_ENV_VAR = "AGENT_SUBAGENT_STORE"
 
@@ -44,14 +44,124 @@ RESEARCHER_SUBAGENT_DESCRIPTION = (
 )
 
 
-class AssistantConfigError(ValueError):
-    """Raised when an assistant configuration file cannot be loaded or validated."""
+class InventoryAgentConfigError(ValueError):
+    """Raised when Inventory Agent configuration cannot be loaded or validated."""
+
+
+MetricDirection = Literal["minimize", "maximize", "none"]
+MetricFormat = Literal["number", "percentage"]
+
+
+class MetricDefinition(BaseModel):
+    """Numeric metric metadata; percentages are expressed in percentage points."""
+
+    model_config: ClassVar[ConfigDict] = ConfigDict(extra="forbid")
+
+    key: str = Field(pattern=r"^[a-z][a-z0-9_]*$")
+    label: str
+    description: str | None = None
+    unit: str | None = None
+    format: MetricFormat
+    minimum: float | None = Field(default=None, strict=True, allow_inf_nan=False)
+    maximum: float | None = Field(default=None, strict=True, allow_inf_nan=False)
+    direction: MetricDirection
+    display_order: int = Field(ge=0, strict=True)
+    leaderboard_priority: int | None = Field(default=None, gt=0, strict=True)
+
+    @field_validator("label", "description", "unit")
+    @classmethod
+    def _nonblank_text(cls, value: str | None) -> str | None:
+        if value is not None and not value.strip():
+            raise ValueError("metric text must be nonblank")
+        return value
+
+    @model_validator(mode="after")
+    def _consistent_definition(self) -> Self:
+        if self.minimum is not None and self.maximum is not None and self.minimum > self.maximum:
+            raise ValueError("minimum cannot exceed maximum")
+        if self.direction == "none" and self.leaderboard_priority is not None:
+            raise ValueError("direction none cannot have a leaderboard priority")
+        if self.format == "percentage":
+            if self.minimum is None or self.maximum is None or self.minimum < 0 or self.maximum > 100:
+                raise ValueError("percentage metrics require bounds within [0, 100]")
+            if self.unit is not None:
+                raise ValueError("percentage metrics cannot specify a unit")
+        return self
+
+
+def default_inventory_lab_metrics() -> list[MetricDefinition]:
+    """Return independent Inventory Lab defaults for an omitted catalog."""
+    return [
+        MetricDefinition(
+            key="mean_total_cost",
+            label="Mean total cost",
+            format="number",
+            minimum=0,
+            direction="minimize",
+            display_order=0,
+            leaderboard_priority=1,
+        ),
+        MetricDefinition(
+            key="mean_fill_rate_percentage",
+            label="Mean fill rate percentage",
+            format="percentage",
+            minimum=0,
+            maximum=100,
+            direction="maximize",
+            display_order=1,
+            leaderboard_priority=2,
+        ),
+        MetricDefinition(
+            key="mean_service_level_percentage",
+            label="Mean service level percentage",
+            format="percentage",
+            minimum=0,
+            maximum=100,
+            direction="maximize",
+            display_order=2,
+            leaderboard_priority=3,
+        ),
+        MetricDefinition(
+            key="total_cost_std",
+            label="Total cost std",
+            format="number",
+            minimum=0,
+            direction="minimize",
+            display_order=3,
+        ),
+        MetricDefinition(
+            key="cvar_95_total_cost",
+            label="CVaR 95 total cost",
+            format="number",
+            minimum=0,
+            direction="minimize",
+            display_order=4,
+        ),
+    ]
+
+
+class MetricCatalog(BaseModel):
+    """Ordered metric configuration with one primary metric unless empty."""
+
+    model_config: ClassVar[ConfigDict] = ConfigDict(extra="forbid")
+
+    metrics: list[MetricDefinition] = Field(default_factory=default_inventory_lab_metrics)
+
+    @model_validator(mode="after")
+    def _unique_catalog(self) -> Self:
+        for field in ("key", "display_order", "leaderboard_priority"):
+            values = [getattr(metric, field) for metric in self.metrics if getattr(metric, field) is not None]
+            if len(values) != len(set(values)):
+                raise ValueError(f"duplicate metric {field}")
+        if self.metrics and sum(metric.leaderboard_priority == 1 for metric in self.metrics) != 1:
+            raise ValueError("a nonempty catalog requires exactly one priority-1 primary metric")
+        return self
 
 
 class ModelConfig(BaseModel):
-    """OpenAI-compatible model settings for Inventory Lab Assistant."""
+    """OpenAI-compatible model settings for Inventory Agent."""
 
-    model_config = ConfigDict(extra="forbid")
+    model_config: ClassVar[ConfigDict] = ConfigDict(extra="forbid")
 
     url: str = Field(
         min_length=1,
@@ -66,15 +176,16 @@ class ModelConfig(BaseModel):
         min_length=1,
         description="Optional environment variable name containing the model API key.",
     )
+    temperature: float = Field(
+        default=0,
+        ge=0,
+        le=2,
+        description="Sampling temperature passed to the model API.",
+    )
     max_retries: int = Field(
         default=3,
         ge=0,
         description="Maximum number of model request retries.",
-    )
-    empty_response_retries: int = Field(
-        default=5,
-        ge=0,
-        description="Maximum retries after the model returns no assistant text or tool calls.",
     )
     timeout: float = Field(
         default=120,
@@ -99,18 +210,23 @@ class ModelConfig(BaseModel):
 class SubagentConfigBase(BaseModel):
     """Shared configuration options for managed subagents."""
 
-    model_config = ConfigDict(extra="forbid")
+    model_config: ClassVar[ConfigDict] = ConfigDict(extra="forbid")
 
     response_cache: Path | None = Field(
         default=None,
-        description="Directory where completed responses are cached; relative paths use the assistant workspace.",
+        description="Directory where completed responses are cached; relative paths use the project workspace.",
     )
 
 
 class AIQSubagentConfig(SubagentConfigBase):
     """Configuration for an AIQ-backed managed subagent."""
 
-    model_config = ConfigDict(extra="forbid")
+    model_config: ClassVar[ConfigDict] = ConfigDict(extra="forbid")
+
+    response_cache: Path | None = Field(
+        default=Path("research"),
+        description="Shared project directory where completed AIQ research reports are stored.",
+    )
 
     type: Literal["aiq"] = Field(
         description="Subagent backend type.",
@@ -124,7 +240,7 @@ class AIQSubagentConfig(SubagentConfigBase):
 class DisabledSubagentConfig(BaseModel):
     """Configuration for an intentionally disabled subagent role."""
 
-    model_config = ConfigDict(extra="forbid")
+    model_config: ClassVar[ConfigDict] = ConfigDict(extra="forbid")
 
     type: Literal["disabled"] = Field(
         default="disabled",
@@ -133,14 +249,14 @@ class DisabledSubagentConfig(BaseModel):
     message: str = Field(
         default="Research is disabled; continue without this step.",
         min_length=1,
-        description="Manager-facing guidance returned when research is requested.",
+        description="Workflow guidance returned when research is requested.",
     )
 
 
 class ACPBaseSubagentConfig(SubagentConfigBase):
     """Shared configuration for ACP-backed managed subagents."""
 
-    model_config = ConfigDict(extra="forbid")
+    model_config: ClassVar[ConfigDict] = ConfigDict(extra="forbid")
 
     command: str = Field(
         min_length=1,
@@ -164,24 +280,57 @@ class ACPBaseSubagentConfig(SubagentConfigBase):
         min_length=1,
         description="ACP session configuration option ID used to select the model.",
     )
+    session_mode: str | None = Field(
+        default=None,
+        min_length=1,
+        description="Agent-advertised ACP session mode selected for each session when configured.",
+    )
+    permission_policy: Literal["ask", "allow_once", "deny"] = Field(
+        default="allow_once",
+        description="Response policy for ACP permission requests from the subagent.",
+    )
 
 
 class OpinionatedSubagentConfigMixin:
     """Prevent opinionated subagent launch settings from overriding their defaults."""
 
-    _opinionated_fields: ClassVar[tuple[str, ...]] = ("command", "args", "env", "model_config_id")
+    _opinionated_fields: ClassVar[tuple[str, ...]] = (
+        "command",
+        "args",
+        "env",
+        "model_config_id",
+        "session_mode",
+    )
 
     @model_validator(mode="after")
     def _validate_opinionated_defaults(self) -> Self:
-        model_fields = cast(type[BaseModel], type(self)).model_fields
+        model = self
+        assert isinstance(model, BaseModel), "Opinionated MixIn only applies to BaseModel."
+
+        model_fields = type(model).model_fields
         overridden = [
             name
             for name in self._opinionated_fields
             if getattr(self, name) != model_fields[name].get_default(call_default_factory=True)
         ]
         if overridden:
+            # Render the effective preset as a valid custom ACP block so the error is actionable.
             fields = ", ".join(overridden)
-            raise ValueError(f"opinionated subagent settings cannot be overridden: {fields}")
+            effective_values = model.model_dump(exclude_none=True)
+            custom_config = {
+                "type": "acp",
+                **{
+                    name: value
+                    for name, value in effective_values.items()  # pyright: ignore[reportAny]
+                    if name != "type"
+                },
+            }
+            custom_yaml = yaml.safe_dump(custom_config, sort_keys=False).rstrip()
+            preset_type = effective_values["type"]  # pyright: ignore[reportAny]
+            raise ValueError(
+                f"the {preset_type!r} subagent preset does not allow overriding: {fields}. "
+                f"To customize these settings, replace that subagent block with:\n\n{custom_yaml}"
+            )
         return self
 
 
@@ -211,7 +360,7 @@ class CodexSubagentConfig(OpinionatedSubagentConfigMixin, ACPBaseSubagentConfig)
         description="Command used to launch the Codex ACP adapter.",
     )
     args: list[str] = Field(
-        default_factory=lambda: ["@zed-industries/codex-acp@0.16.0"],
+        default_factory=lambda: ["-y", "@agentclientprotocol/codex-acp@latest"],
         description="Command arguments for the Codex ACP adapter.",
     )
     env: list[str] = Field(
@@ -222,6 +371,15 @@ class CodexSubagentConfig(OpinionatedSubagentConfigMixin, ACPBaseSubagentConfig)
         default="model",
         min_length=1,
         description="ACP session configuration option ID used to select the Codex model.",
+    )
+    session_mode: str | None = Field(
+        default="agent",
+        min_length=1,
+        description="Fixed Codex ACP session mode.",
+    )
+    permission_policy: Literal["ask", "allow_once", "deny"] = Field(
+        default="ask",
+        description="Route Codex ACP permission requests to the Dashboard.",
     )
 
 
@@ -239,7 +397,7 @@ class ClaudeCodeSubagentConfig(OpinionatedSubagentConfigMixin, ACPBaseSubagentCo
         description="Command used to launch the Claude Agent ACP adapter.",
     )
     args: list[str] = Field(
-        default_factory=lambda: ["@agentclientprotocol/claude-agent-acp"],
+        default_factory=lambda: ["-y", "@agentclientprotocol/claude-agent-acp@latest"],
         description="Command arguments for the Claude Agent ACP adapter.",
     )
     env: list[str] = Field(
@@ -251,26 +409,18 @@ class ClaudeCodeSubagentConfig(OpinionatedSubagentConfigMixin, ACPBaseSubagentCo
         min_length=1,
         description="ACP session configuration option ID used to select the Claude model.",
     )
+    session_mode: str | None = Field(
+        default="auto",
+        min_length=1,
+        description="Fixed Claude Agent ACP session mode.",
+    )
+    permission_policy: Literal["ask", "allow_once", "deny"] = Field(
+        default="ask",
+        description="Route Claude Code ACP permission requests to the Dashboard.",
+    )
 
 
 ACPBackendConfig: TypeAlias = ACPSubagentConfig | CodexSubagentConfig | ClaudeCodeSubagentConfig
-
-
-class ToolCallLimits(BaseModel):
-    """Tool-call count limits for managed subagent jobs."""
-
-    model_config = ConfigDict(extra="forbid")
-
-    run: int = Field(
-        default=100,
-        ge=1,
-        description="Maximum tool calls allowed for one subagent run.",
-    )
-    thread: int = Field(
-        default=100,
-        ge=1,
-        description="Maximum tool calls allowed for one subagent thread.",
-    )
 
 
 SubagentConfig: TypeAlias = Annotated[
@@ -278,19 +428,15 @@ SubagentConfig: TypeAlias = Annotated[
     Field(discriminator="type"),
 ]
 ResearcherSubagentConfig: TypeAlias = Annotated[
-    AIQSubagentConfig
-    | ACPSubagentConfig
-    | CodexSubagentConfig
-    | ClaudeCodeSubagentConfig
-    | DisabledSubagentConfig,
+    AIQSubagentConfig | ACPSubagentConfig | CodexSubagentConfig | ClaudeCodeSubagentConfig | DisabledSubagentConfig,
     Field(discriminator="type"),
 ]
 
 
 class SubagentsConfig(BaseModel):
-    """Configuration for managed assistant subagents."""
+    """Configuration for Arena-managed subagents."""
 
-    model_config = ConfigDict(extra="forbid")
+    model_config: ClassVar[ConfigDict] = ConfigDict(extra="forbid")
 
     max_concurrent: int = Field(
         default=4,
@@ -300,12 +446,12 @@ class SubagentsConfig(BaseModel):
     developer_description: str = Field(
         default=DEVELOPER_SUBAGENT_DESCRIPTION,
         min_length=1,
-        description="Description shown to the manager agent for the developer subagent.",
+        description="Description exposed for the developer subagent.",
     )
     researcher_description: str = Field(
         default=RESEARCHER_SUBAGENT_DESCRIPTION,
         min_length=1,
-        description="Description shown to the manager agent for the researcher subagent.",
+        description="Description exposed for the researcher subagent.",
     )
 
     developer: SubagentConfig = Field(
@@ -331,104 +477,54 @@ class SubagentsConfig(BaseModel):
         return descriptions
 
     def disabled_subagents(self) -> dict[str, str]:
-        """Return intentionally disabled role names and manager guidance."""
+        """Return intentionally disabled role names and workflow guidance."""
         if isinstance(self.researcher, DisabledSubagentConfig):
             return {"researcher": self.researcher.message}
         return {}
 
 
-class SummarizationConfig(BaseModel):
-    """Conversation summarization settings for the manager agent loop."""
+class JudgeConfig(BaseModel):
+    """Configuration for the internal experiment judge."""
 
-    model_config = ConfigDict(extra="forbid")
+    model_config: ClassVar[ConfigDict] = ConfigDict(extra="forbid")
 
-    model: ModelConfig | None = Field(
-        default=None,
-        description="Optional model settings for summarization. Defaults to the main assistant model.",
+    model: ModelConfig = Field(
+        description="OpenAI-compatible model used for judge evaluations.",
     )
-    trigger_tokens: int = Field(
-        default=750_000,
+    tool_call_limit: int = Field(
+        default=100,
         ge=1,
-        description="Approximate token count that triggers conversation summarization.",
+        description="Maximum tool calls allowed for one judge evaluation.",
     )
-    keep_messages: int = Field(
-        default=15,
+    max_concurrent: int = Field(
+        default=4,
         ge=1,
-        description="Number of recent messages to keep after summarization.",
+        description="Maximum number of judge evaluations that may run concurrently across experiments.",
     )
-
-
-class ModelRetryConfig(BaseModel):
-    """Model retry settings for the manager agent loop."""
-
-    model_config = ConfigDict(extra="forbid")
-
-    max_retries: int = Field(
-        default=2,
-        ge=0,
-        description="Maximum model call retry attempts after the initial request.",
-    )
-    on_failure: Literal["continue", "error"] = Field(
-        default="continue",
-        description="How to handle model failures after retries are exhausted.",
-    )
-    backoff_factor: float = Field(
-        default=2.0,
-        gt=0,
-        description="Exponential backoff multiplier between retry attempts.",
-    )
-    initial_delay: float = Field(
-        default=1.0,
-        ge=0,
-        description="Initial retry delay in seconds.",
-    )
-    max_delay: float = Field(
-        default=60.0,
-        ge=0,
-        description="Maximum retry delay in seconds.",
-    )
-    jitter: bool = Field(
-        default=True,
-        description="Whether to add jitter to model retry delays.",
-    )
-
-
-class AgentConfig(BaseModel):
-    """Configuration for the manager agent loop."""
-
-    model_config = ConfigDict(extra="forbid")
-
-    tool_call_limit: ToolCallLimits = Field(
-        default_factory=ToolCallLimits,
-        description="Tool-call limits for the manager agent loop.",
-    )
-
-    model_retry: ModelRetryConfig = Field(default_factory=ModelRetryConfig)
-    summarization: SummarizationConfig = Field(default_factory=SummarizationConfig)
 
 
 class APIConfig(BaseModel):
     """HTTP API service configuration."""
 
-    model_config = ConfigDict(extra="forbid")
+    model_config: ClassVar[ConfigDict] = ConfigDict(extra="forbid")
 
     host: str = Field(
         default="127.0.0.1",
         min_length=1,
-        description="Host interface used by the Inventory Lab Assistant API server.",
+        description="Host interface used by the Inventory Agent API server.",
     )
     port: int = Field(
         default=8080,
         ge=1,
         le=65535,
-        description="TCP port used by the Inventory Lab Assistant API server.",
+        description="TCP port used by the Inventory Agent API server.",
     )
 
 
 class LoggingConfig(BaseModel):
     """Bounded file logging settings."""
 
-    model_config = ConfigDict(extra="forbid")
+    model_config: ClassVar[ConfigDict] = ConfigDict(extra="forbid")
 
     max_bytes: int = Field(
         default=10 * 1024 * 1024,
@@ -445,48 +541,47 @@ class LoggingConfig(BaseModel):
 class ExperimentConfig(BaseModel):
     """Experiment service metric configuration, fixed for its lifetime."""
 
-    model_config = ConfigDict(extra="forbid")
+    model_config: ClassVar[ConfigDict] = ConfigDict(extra="forbid")
 
     metric_catalog: MetricCatalog = Field(default_factory=MetricCatalog)
 
 
-class AssistantConfig(BaseModel):
-    """Top-level assistant configuration."""
+class InventoryAgentConfig(BaseModel):
+    """Top-level Inventory Agent configuration."""
 
-    model_config = ConfigDict(extra="forbid")
+    model_config: ClassVar[ConfigDict] = ConfigDict(extra="forbid")
 
-    model: ModelConfig
-    agent: AgentConfig
+    judge: JudgeConfig
     experiments: ExperimentConfig = Field(default_factory=ExperimentConfig)
     api: APIConfig = Field(default_factory=APIConfig)
     logging: LoggingConfig = Field(default_factory=LoggingConfig)
     subagents: SubagentsConfig
 
     @classmethod
-    def from_yaml_file(cls, path: Path) -> AssistantConfig:
-        """Load values from a yaml file."""
+    def from_yaml_file(cls, path: Path) -> InventoryAgentConfig:
+        """Load values from a YAML file."""
         path = path.expanduser()
         if not path.exists():
-            raise FileNotFoundError(f"Assistant config file does not exist: {path}")
+            raise FileNotFoundError(f"Inventory Agent config file does not exist: {path}")
 
         try:
             with path.open(encoding="utf-8") as file:
-                data: Any = yaml.safe_load(file)
+                data: Any = yaml.safe_load(file)  # pyright: ignore[reportAny, reportExplicitAny]
         except OSError as exc:
-            raise AssistantConfigError(f"Unable to read assistant config file {path}: {exc}") from exc
+            raise InventoryAgentConfigError(f"Unable to read Inventory Agent config file {path}: {exc}") from exc
         except yaml.YAMLError as exc:
-            raise AssistantConfigError(f"Invalid YAML in assistant config file {path}: {exc}") from exc
+            raise InventoryAgentConfigError(f"Invalid YAML in Inventory Agent config file {path}: {exc}") from exc
         if data is None:
             data = {}
         if not isinstance(data, dict):
-            raise AssistantConfigError(f"Assistant config must be a YAML mapping: {path}")
+            raise InventoryAgentConfigError(f"Inventory Agent config must be a YAML mapping: {path}")
         try:
             return cls.model_validate(data)
         except ValidationError as exc:
-            raise AssistantConfigError(f"Invalid assistant config file {path}:\n{exc}") from exc
+            raise InventoryAgentConfigError(f"Invalid Inventory Agent config file {path}:\n{exc}") from exc
 
 
-# Determine the global assistant root and repository-specific state root
+# Determine the global application root and repository-specific state root
 AGENT_ROOT = Path(os.environ.get(AGENT_ROOT_ENV_VAR, AGENT_ROOT_DEFAULT)).expanduser()
 AGENT_ROOT.mkdir(mode=0o700, parents=True, exist_ok=True)
 
@@ -512,15 +607,9 @@ def _repo_key(repo_root: Path) -> str:
 
 
 REPO_KEY = _repo_key(REPO_ROOT)
-
-
-def repository_state_root(repo_root: Path) -> Path:
-    """Return the repository-specific state root below the configured agent root."""
-    return AGENT_ROOT / "projects" / _repo_key(repo_root)
-
-
-PROJECT_STATE_ROOT = repository_state_root(REPO_ROOT)
+PROJECT_STATE_ROOT = AGENT_ROOT / "projects" / REPO_KEY
 PROJECT_STATE_ROOT.mkdir(mode=0o700, parents=True, exist_ok=True)
+ARENA_PID = PROJECT_STATE_ROOT / ARENA_PID_DEFAULT
 
 
 # Calculate paths to locations in their owning roots
@@ -544,39 +633,30 @@ def _get_path(
     return path
 
 
-AGENTS_MD = _get_path(AGENTS_MD_DEFAULT, AGENTS_MD_ENV_VAR, kind="file")
 ENV_FILE = _get_path(ENV_FILE_DEFAULT, ENV_FILE_ENV_VAR, kind="file")
 CONFIG_FILE = _get_path(CONFIG_FILE_DEFAULT, CONFIG_FILE_ENV_VAR, kind="file")
-CHECKPOINTS_DB = PROJECT_STATE_ROOT / CHECKPOINTS_DB_DEFAULT
-CHAT_HISTORY = PROJECT_STATE_ROOT / CHAT_HISTORY_DEFAULT
-SKILLS = _get_path(SKILLS_DEFAULT, SKILLS_ENV_VAR, kind="dir")
 SUBAGENT_STORE = _get_path(SUBAGENT_STORE_DEFAULT, SUBAGENT_STORE_ENV_VAR, kind="dir", root=PROJECT_STATE_ROOT)
 EXPERIMENT_STORE = _get_path(EXPERIMENT_STORE_DEFAULT, EXPERIMENT_STORE_ENV_VAR, kind="dir", root=PROJECT_STATE_ROOT)
-EXPERIMENT_WORKSPACE_ROOT = PROJECT_STATE_ROOT / EXPERIMENT_WORKSPACE_DEFAULT
-EXPERIMENT_WORKSPACE_ROOT.mkdir(mode=0o700, parents=True, exist_ok=True)
+JUDGE_INBOX_STORE = _get_path(
+    JUDGE_INBOX_STORE_DEFAULT,
+    JUDGE_INBOX_STORE_ENV_VAR,
+    kind="dir",
+    root=PROJECT_STATE_ROOT,
+)
 LOG_DIR = _get_path(LOG_DIR_DEFAULT, LOG_DIR_ENV_VAR, kind="dir")
 
-_CONFIG: AssistantConfig | None = None
+_CONFIG: InventoryAgentConfig | None = None
 
 
-def load_config(path: Path | None = None) -> AssistantConfig:
+def load_config(path: Path | None = None) -> InventoryAgentConfig:
     """Load and cache the runtime configuration on demand."""
     global _CONFIG
-    _CONFIG = AssistantConfig.from_yaml_file(CONFIG_FILE if path is None else path)
+    _CONFIG = InventoryAgentConfig.from_yaml_file(  # pyright: ignore[reportConstantRedefinition]
+        CONFIG_FILE if path is None else path
+    )
     return _CONFIG
 
 
-def get_config() -> AssistantConfig:
+def get_config() -> InventoryAgentConfig:
     """Return the cached runtime configuration, loading it when necessary."""
     return _CONFIG if _CONFIG is not None else load_config()
-
-
-# Find Bundled Assets
-def _bundled_skills_dir() -> Path:
-    """Return the filesystem path to bundled agent skills."""
-    skills = files("inventory_lab_assistant").joinpath("skills")
-    with as_file(skills) as path:
-        return path
-
-
-BUNDLED_SKILLS = _bundled_skills_dir()

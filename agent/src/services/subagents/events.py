@@ -1,0 +1,43 @@
+"""Subagent service events."""
+
+from typing import ClassVar
+
+from ..eventbus import AssistantEvent
+
+_EVENT_DOMAIN = "subagents"
+
+
+class JobScheduled(AssistantEvent):
+    """A subagent job was scheduled."""
+
+    topic: ClassVar[str] = f"{_EVENT_DOMAIN}.job-scheduled"
+
+
+class JobEnd(AssistantEvent):
+    """A subagent job reached a terminal state."""
+
+    topic: ClassVar[str] = f"{_EVENT_DOMAIN}.job-end"
+
+
+class JobStart(AssistantEvent):
+    """A subagent job started running."""
+
+    topic: ClassVar[str] = f"{_EVENT_DOMAIN}.job-start"
+
+
+class JobActivity(AssistantEvent):
+    """A subagent emitted live activity for an active job."""
+
+    topic: ClassVar[str] = f"{_EVENT_DOMAIN}.activity"
+
+
+class JobStop(AssistantEvent):
+    """A subagent job was asked to stop."""
+
+    topic: ClassVar[str] = f"{_EVENT_DOMAIN}.job-stop"
+
+
+class Stop(AssistantEvent):
+    """The subagent service has stopped."""
+
+    topic: ClassVar[str] = f"{_EVENT_DOMAIN}.stop"

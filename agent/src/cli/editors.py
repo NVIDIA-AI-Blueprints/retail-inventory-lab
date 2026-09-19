@@ -9,6 +9,7 @@ import stat
 import subprocess
 import tempfile
 from collections.abc import Callable
+from io import StringIO
 from pathlib import Path
 
 import click
@@ -16,14 +17,15 @@ from dotenv.parser import parse_stream
 
 from .. import config
 
-_ERROR_HEADER_START = "# --- inventory-lab-assistant validation errors ---"
+_ERROR_HEADER_START = "# --- inventory-agent validation errors ---"
 _ERROR_HEADER_END = "# --- end validation errors ---"
 _DEFAULT_CONFIG = """\
-model:
-  url: https://openrouter.ai/api/v1
-  name: nvidia/nemotron-3-ultra-550b-a55b:free
-  api_key_var: OPENROUTER_API_KEY
-agent: {}
+judge:
+  model:
+    url: https://openrouter.ai/api/v1
+    name: nvidia/nemotron-3-ultra-550b-a55b:free
+    api_key_var: OPENROUTER_API_KEY
+    temperature: 0
 api:
   host: 127.0.0.1
   port: 8080
@@ -33,20 +35,38 @@ subagents:
   researcher:
     type: disabled
 """
-_DEFAULT_ENV = """\
-# Add secret values yourself. Inventory Lab Assistant never writes or displays them.
-OPENROUTER_API_KEY=
+_AIQ_ENV_BLOCK = """\
+# AIQ Config
+# AIQ_PORT=8000
+# AIQ_LLM_BASE_URL=https://openrouter.ai/api/v1
+# AIQ_LLM_API_KEY=
+# AIQ_INTENT_LLM_BASE_URL=https://openrouter.ai/api/v1
+# AIQ_INTENT_LLM_API_KEY=
+# AIQ_INTENT_LLM_MODEL=nvidia/nemotron-3-nano-30b-a3b:free
+# AIQ_RESEARCH_LLM_BASE_URL=https://openrouter.ai/api/v1
+# AIQ_RESEARCH_LLM_API_KEY=
+# AIQ_RESEARCH_LLM_MODEL=nvidia/nemotron-3-nano-30b-a3b:free
+# AIQ_DEEP_LLM_BASE_URL=https://openrouter.ai/api/v1
+# AIQ_DEEP_LLM_API_KEY=
+# AIQ_DEEP_LLM_MODEL=nvidia/nemotron-3-super-120b-a12b:free
+# AIQ_SUMMARY_LLM_BASE_URL=https://openrouter.ai/api/v1
+# AIQ_SUMMARY_LLM_API_KEY=
+# AIQ_SUMMARY_LLM_MODEL=nvidia/nemotron-3-nano-30b-a3b:free
 """
+_DEFAULT_ENV = f"""\
+# Add secret values yourself. Inventory Agent never writes or displays them.
+OPENROUTER_API_KEY=
 
-
+{_AIQ_ENV_BLOCK}TAVILY_API_KEY=
+"""
 @click.group("edit")
 def edit_group() -> None:
-    """Edit assistant configuration and secrets."""
+    """Edit Inventory Agent configuration and secrets."""
 
 
 @edit_group.command("config")
 def config_command() -> None:
-    """Edit and validate the active assistant configuration."""
+    """Edit and validate the active Inventory Agent configuration."""
     _create_default(config.CONFIG_FILE, _DEFAULT_CONFIG)
 
     _edit_validated_file(
@@ -59,13 +79,14 @@ def config_command() -> None:
 
 @edit_group.command("secrets")
 def edit_secrets_command() -> None:
-    """Open the active assistant environment file in the configured editor."""
+    """Open the active Inventory Agent environment file in the configured editor."""
     _create_default(config.ENV_FILE, _DEFAULT_ENV)
     _edit_validated_file(
         config.ENV_FILE,
         draft_name=".env",
         validate=_dotenv_errors,
         success_message=f"Updated secrets: {config.ENV_FILE}",
+        prepare=_with_aiq_env_block,
     )
 
 
@@ -75,12 +96,15 @@ def _edit_validated_file(
     draft_name: str,
     validate: Callable[[Path], list[str]],
     success_message: str,
+    prepare: Callable[[str], str] | None = None,
 ) -> None:
     """Edit a private draft until valid, then atomically replace its source."""
-    with tempfile.TemporaryDirectory(prefix="inventory-lab-assistant-editor-", dir="/tmp") as directory:
+    with tempfile.TemporaryDirectory(prefix="inventory-agent-editor-", dir="/tmp") as directory:
         draft_path = Path(directory) / draft_name
         shutil.copyfile(source_path, draft_path)
         draft_path.chmod(0o600)
+        if prepare is not None:
+            draft_path.write_text(prepare(draft_path.read_text(encoding="utf-8")), encoding="utf-8")
 
         while True:
             _run_editor(draft_path)
@@ -93,6 +117,21 @@ def _edit_validated_file(
             _replace_file(source_path, content)
             click.echo(success_message)
             return
+
+
+def _with_aiq_env_block(content: str) -> str:
+    """Add the AIQ configuration block to an existing secret-file draft."""
+    if "# AIQ Config" in content:
+        return content
+
+    # Preserve an existing Tavily assignment instead of creating a duplicate.
+    has_tavily_key = any(
+        binding.key == "TAVILY_API_KEY"
+        for binding in parse_stream(StringIO(content))
+        if not binding.error
+    )
+    tavily_line = "" if has_tavily_key else "TAVILY_API_KEY=\n"
+    return f"{content.rstrip()}\n\n{_AIQ_ENV_BLOCK}{tavily_line}"
 
 
 def _create_default(path: Path, content: str) -> None:
@@ -145,9 +184,9 @@ def _error_header(errors: list[str]) -> str:
 
 
 def _config_errors(draft_path: Path) -> list[str]:
-    """Return YAML and assistant-schema errors for a configuration draft."""
+    """Return YAML and schema errors for a configuration draft."""
     try:
-        config.AssistantConfig.from_yaml_file(draft_path)
+        config.InventoryAgentConfig.from_yaml_file(draft_path)
     except (OSError, ValueError) as exc:
         return [str(exc)]
     return []

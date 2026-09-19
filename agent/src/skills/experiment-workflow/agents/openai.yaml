@@ -1,4 +1,0 @@
-interface:
-  display_name: "Experiment Workflow"
-  short_description: "Run matched dynamic policy-input POC treatments"
-  default_prompt: "Use $experiment-workflow to design, validate, execute, monitor, analyze, and report matched dynamic policy-input treatments through the trusted-local POC worker."

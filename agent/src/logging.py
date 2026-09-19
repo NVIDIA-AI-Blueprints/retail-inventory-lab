@@ -1,18 +1,19 @@
-"""Configure file logging for Inventory Lab Assistant processes."""
+"""Configure file logging for Inventory Agent processes."""
 
 from __future__ import annotations
 
 import logging
 import logging.config
+from pathlib import Path
 
 from .config import LOG_DIR, LoggingConfig
 
-_ASSISTANT_LOG = LOG_DIR / "assistant.log"
+_APPLICATION_LOG = LOG_DIR / "arena.log"
 _UVICORN_LOG = LOG_DIR / "api.log"
 _UVICORN_ERROR_LOG = LOG_DIR / "api.error.log"
 _UVICORN_ACCESS_LOG = LOG_DIR / "api.access.log"
 _CONFIGURED_LOGGERS = (
-    "inventory_lab_assistant",
+    "inventory_agent",
     "py.warnings",
     "uvicorn",
     "uvicorn.error",
@@ -20,7 +21,14 @@ _CONFIGURED_LOGGERS = (
 )
 
 
-def configure_logging(config: LoggingConfig | None = None) -> None:
+def application_log_path() -> Path:
+    """Return the application log path."""
+    return _APPLICATION_LOG
+
+
+def configure_logging(
+    config: LoggingConfig | None = None,
+) -> None:
     """Route application and Uvicorn logs to their configured files."""
     config = config or LoggingConfig()
     handler_defaults = {
@@ -44,10 +52,10 @@ def configure_logging(config: LoggingConfig | None = None) -> None:
                 },
             },
             "handlers": {
-                "assistant": {
+                "application": {
                     **handler_defaults,
                     "formatter": "default",
-                    "filename": str(_ASSISTANT_LOG),
+                    "filename": str(application_log_path()),
                 },
                 "uvicorn": {
                     **handler_defaults,
@@ -66,12 +74,12 @@ def configure_logging(config: LoggingConfig | None = None) -> None:
                 },
             },
             "loggers": {
-                "inventory_lab_assistant": {
-                    "handlers": ["assistant"],
+                "inventory_agent": {
+                    "handlers": ["application"],
                     "level": "INFO",
                     "propagate": False,
                 },
-                "py.warnings": {"handlers": ["assistant"], "level": "WARNING", "propagate": False},
+                "py.warnings": {"handlers": ["application"], "level": "WARNING", "propagate": False},
                 "uvicorn": {"handlers": ["uvicorn"], "level": "INFO", "propagate": False},
                 "uvicorn.error": {"handlers": ["uvicorn_error"], "level": "INFO", "propagate": False},
                 "uvicorn.access": {"handlers": ["uvicorn_access"], "level": "INFO", "propagate": False},

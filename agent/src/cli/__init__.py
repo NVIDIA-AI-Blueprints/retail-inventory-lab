@@ -1,4 +1,6 @@
-"""Command-line interface for Inventory Lab Assistant."""
+"""Public command-line entry point for Inventory Agent."""
+
+from __future__ import annotations
 
 from .runtime import main
 

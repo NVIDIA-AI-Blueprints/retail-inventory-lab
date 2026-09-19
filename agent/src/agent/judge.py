@@ -1,0 +1,101 @@
+"""Build the isolated DeepAgents judge for experiment progression decisions."""
+
+from __future__ import annotations
+
+from pathlib import Path
+from typing import TypeAlias
+
+from deepagents import (
+    GeneralPurposeSubagentProfile,
+    HarnessProfile,
+    create_deep_agent,
+    register_harness_profile,
+)
+from deepagents.backends.filesystem import FilesystemBackend
+from langchain.agents.middleware import ToolCallLimitMiddleware
+from langchain.agents.middleware.types import AgentState, InputAgentState, OutputAgentState
+from langchain_mcp_adapters.client import MultiServerMCPClient
+from langchain_openai import ChatOpenAI
+from langgraph.graph.state import CompiledStateGraph  # pyright: ignore[reportMissingTypeStubs]
+
+from .. import config
+from .middleware import DateTimeMiddleware, MutationLimitsMiddleware, ToolFilterMiddleware
+from .prompts import build_judge_system_prompt
+
+JudgeGraph: TypeAlias = CompiledStateGraph[AgentState[None], None, InputAgentState, OutputAgentState[None]]
+JUDGE_LIFECYCLE_TOOL_NAMES = frozenset(
+    {
+        "dispatch_experiment_research",
+        "dispatch_experiment_development",
+        "finish_experiment",
+        "cancel_experiment",
+        "block_experiment",
+    }
+)
+JUDGE_READ_ONLY_TOOL_NAMES = frozenset({"list_experiment_metrics", "ls", "read_file", "glob", "grep"})
+
+
+async def build_judge_graph(
+    mcp_server_url: str,
+    cwd: str | Path | None = None,
+) -> JudgeGraph:
+    """Build the isolated experiment judge graph."""
+    register_harness_profile(
+        "openai",
+        HarnessProfile(
+            excluded_middleware=frozenset({"TodoListMiddleware"}),
+            general_purpose_subagent=GeneralPurposeSubagentProfile(enabled=False),
+        ),
+    )
+
+    # load configuration
+    runtime_config = config.get_config()
+
+    # Discover all Arena tools and constrain model visibility separately.
+    mcp_client = MultiServerMCPClient(
+        {
+            "arena": {
+                "transport": "streamable_http",
+                "url": mcp_server_url,
+            }
+        }
+    )
+    tools = await mcp_client.get_tools(server_name="arena")
+
+    # Load the model.
+    model_config = runtime_config.judge.model
+    model = ChatOpenAI(
+        model=model_config.name,
+        api_key=model_config.api_key_never_null,
+        base_url=model_config.url,
+        temperature=model_config.temperature,
+        max_retries=model_config.max_retries,
+        timeout=model_config.timeout,
+    )
+
+    # Load the filesystem backend.
+    project_root = config.REPO_ROOT.resolve()
+    backend = FilesystemBackend(root_dir=project_root, virtual_mode=False)
+
+    # Add runtime context while limiting DeepAgents' built-ins to read access.
+    middleware = (
+        DateTimeMiddleware(),
+        ToolCallLimitMiddleware(run_limit=runtime_config.judge.tool_call_limit),
+        MutationLimitsMiddleware(tools, min_calls=1, max_calls=1),
+        ToolFilterMiddleware(JUDGE_LIFECYCLE_TOOL_NAMES | JUDGE_READ_ONLY_TOOL_NAMES),
+    )
+
+    # create the judge
+    return create_deep_agent(
+        model=model,
+        tools=tools,
+        middleware=middleware,  # type: ignore[arg-type]  # pyright: ignore[reportArgumentType]
+        backend=backend,
+        system_prompt=build_judge_system_prompt(
+            project_root,
+            runtime_config.subagents,
+            cwd,
+        ),
+        subagents=[],
+        name="inventory_judge",
+    )

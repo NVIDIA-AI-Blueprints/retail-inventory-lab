@@ -81,12 +81,8 @@ htmlcov/
 
 # Local evaluation / experiment artifacts
 artifacts/
-!/workspace/fixtures/artifacts/
-!/workspace/fixtures/artifacts/**
 research/
-/workspace/logs/
-/workspace/projects/
-/workspace/work/
+!agent/src/project_template/research/
 
 # Compiled graphs (generated artifacts)
 compiled_graphs/

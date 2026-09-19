@@ -5,41 +5,31 @@ generate a supply-chain topology, Inventory Lab compiles it into a Network Graph
 and simulator, TorchRL supplies the training framework, and policies are
 evaluated against simulator-owned costs, rewards, and KPIs.
 
-Start with the top-level [`README.md`](../README.md) for installation and the
-shared responsibility model.
+Start with the top-level [`README.md`](../README.md) for the project overview
+and shared responsibility model.
 
-## Configuration
+## Inventory Lab
 
-- [`config_schema.md`](config_schema.md) - scenario and caller-owned runtime,
-  policy, training, evaluation, and tracking contracts.
+- [Lab documentation](lab/README.md) - installation, direct environment use,
+  networks, scenarios, configuration, and simulator semantics.
 
-## Simulator Contract
+## Inventory Agent
 
-- [`math_appendix.md`](math_appendix.md) - formal hidden-state MDP and
-  policy-facing POMDP, simulator state/action semantics, information timing,
-  transition order, scenario-charged costs, rewards, constraints, and tensor
-  shapes.
+- [Inventory Agent documentation](agent/README.md) - installation, Arena CLI,
+  manager MCP setup, configuration, architecture, and experiment lifecycle.
 
-## Policy Discovery And Training
+## Policy Discovery
 
-- [`agent_experiment_process.md`](agent_experiment_process.md) - lifecycle,
-  state transitions, jobs, artifacts, and report expectations for agent-run
-  experiments.
-- [`inventory_lab_assistant_architecture.md`](inventory_lab_assistant_architecture.md) -
-  system architecture, including durable project and user-level assistant
-  guidance.
-- [Inventory policy development skill](../agent/src/skills/inventory-policy-development/SKILL.md) -
+- [Inventory Agent manager skill](../agent/src/project_template/.agents/skills/inventory-agent-manager/SKILL.md) -
+  manager role, delegation boundaries, task routing, and Arena lifecycle and
+  recovery procedures.
+- [Inventory policy development skill](../agent/src/project_template/.agents/skills/inventory-policy-development/SKILL.md) -
   agent-facing policy design, training, portability, validation, and comparison
   standards.
-- [`agent_acpx.md`](agent_acpx.md) - running Inventory Lab Assistant through
-  acpx and the Agent Client Protocol.
-- [`agent_vscode.md`](agent_vscode.md) - running and debugging the built-in
-  Inventory Lab Assistant from VS Code.
-- [`scheduling_agent_runs.md`](scheduling_agent_runs.md) - scheduling one-shot
-  assistant prompts with cron or systemd timers.
+- [Sequential decision analytics skill](../agent/src/project_template/.agents/skills/sequential-decision-analytics/SKILL.md) -
+  concepts, algorithms, and graph navigation for experiment design.
 
 ## Testing
 
-- [`../inventory-lab/tests/README.md`](../inventory-lab/tests/README.md) - test
-  tiers, acceptance groups, simulator invariants, and closeout guidance for
-  agents changing behavior.
+- [`../inventory-lab/tests/README.md`](../inventory-lab/tests/README.md) - test tiers, acceptance groups,
+  simulator invariants, and closeout guidance for agents changing behavior.

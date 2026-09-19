@@ -1,4 +1,4 @@
-"""Tests for assistant process logging configuration."""
+"""Tests for Inventory Agent logging configuration."""
 
 from __future__ import annotations
 
@@ -7,16 +7,16 @@ import os
 import subprocess
 import sys
 
-from inventory_lab_assistant import logging as assistant_logging
+from inventory_agent import logging as inventory_logging
 
 
-def test_logging_routes_root_and_uvicorn_loggers_to_files(monkeypatch) -> None:
-    """Logging configuration keeps ACP stdout free of log records."""
+def test_logging_routes_application_and_uvicorn_loggers_to_files(monkeypatch) -> None:
+    """Logging configuration routes records to bounded files."""
     configurations: list[dict[str, object]] = []
-    monkeypatch.setattr(assistant_logging.logging.config, "dictConfig", configurations.append)
-    monkeypatch.setattr(assistant_logging.logging, "captureWarnings", lambda _: None)
+    monkeypatch.setattr(inventory_logging.logging.config, "dictConfig", configurations.append)
+    monkeypatch.setattr(inventory_logging.logging, "captureWarnings", lambda _: None)
 
-    assistant_logging.configure_logging()
+    inventory_logging.configure_logging()
 
     config = configurations[0]
     handlers = config["handlers"]
@@ -30,32 +30,32 @@ def test_logging_routes_root_and_uvicorn_loggers_to_files(monkeypatch) -> None:
     assert all(handler["maxBytes"] == 10 * 1024 * 1024 for handler in handlers.values())
     assert all(handler["backupCount"] == 5 for handler in handlers.values())
     assert all("stream" not in handler for handler in handlers.values())
-    assert str(handlers["assistant"]["filename"]).endswith("logs/assistant.log")
+    assert str(handlers["application"]["filename"]).endswith("logs/arena.log")
     assert str(handlers["uvicorn"]["filename"]).endswith("logs/api.log")
     assert str(handlers["uvicorn_error"]["filename"]).endswith("logs/api.error.log")
     assert str(handlers["uvicorn_access"]["filename"]).endswith("logs/api.access.log")
     assert "root" not in config
-    assert loggers["inventory_lab_assistant"]["handlers"] == ["assistant"]
+    assert loggers["inventory_agent"]["handlers"] == ["application"]
     assert all(logger["propagate"] is False for logger in loggers.values())
 
 
 def test_logging_writes_once_when_configured_repeatedly(tmp_path, monkeypatch) -> None:
     """Repeated configuration replaces handlers instead of duplicating records."""
-    assistant_log = tmp_path / "assistant.log"
-    monkeypatch.setattr(assistant_logging, "_ASSISTANT_LOG", assistant_log)
-    monkeypatch.setattr(assistant_logging, "_UVICORN_LOG", tmp_path / "api.log")
-    monkeypatch.setattr(assistant_logging, "_UVICORN_ERROR_LOG", tmp_path / "api.error.log")
-    monkeypatch.setattr(assistant_logging, "_UVICORN_ACCESS_LOG", tmp_path / "api.access.log")
+    application_log = tmp_path / "arena.log"
+    monkeypatch.setattr(inventory_logging, "_APPLICATION_LOG", application_log)
+    monkeypatch.setattr(inventory_logging, "_UVICORN_LOG", tmp_path / "api.log")
+    monkeypatch.setattr(inventory_logging, "_UVICORN_ERROR_LOG", tmp_path / "api.error.log")
+    monkeypatch.setattr(inventory_logging, "_UVICORN_ACCESS_LOG", tmp_path / "api.access.log")
 
-    assistant_logging.configure_logging()
-    assistant_logging.configure_logging()
-    logger = logging.getLogger("inventory_lab_assistant.test")
+    inventory_logging.configure_logging()
+    inventory_logging.configure_logging()
+    logger = logging.getLogger("inventory_agent.test")
     logger.info("lifecycle event")
-    assistant_logging.shutdown_logging()
+    inventory_logging.shutdown_logging()
 
-    contents = assistant_log.read_text(encoding="utf-8")
-    assert contents.count("INFO inventory_lab_assistant.test: lifecycle event") == 1
-    assert logging.getLogger("inventory_lab_assistant").handlers == []
+    contents = application_log.read_text(encoding="utf-8")
+    assert contents.count("INFO inventory_agent.test: lifecycle event") == 1
+    assert logging.getLogger("inventory_agent").handlers == []
 
 
 def test_concurrent_log_handler_bounds_multi_process_output(tmp_path) -> None:

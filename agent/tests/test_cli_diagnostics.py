@@ -8,8 +8,8 @@ from urllib.error import URLError
 
 import pytest
 
-from inventory_lab_assistant import config
-from inventory_lab_assistant.cli import doctor, status
+from inventory_agent import config
+from inventory_agent.cli import doctor, status
 
 
 class _FakeResponse:
@@ -39,7 +39,7 @@ class _MalformedResponse(_FakeResponse):
 
 
 def _configure_paths(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
-    """Point operator paths at one isolated assistant root."""
+    """Point operator paths at one isolated application root."""
     agent_root = tmp_path / "assistant"
     project_root = agent_root / "projects" / "repo-key"
     agent_root.mkdir()
@@ -48,10 +48,7 @@ def _configure_paths(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
     monkeypatch.setattr(config, "CONFIG_FILE", agent_root / "config.yaml")
     monkeypatch.setattr(config, "ENV_FILE", agent_root / ".env")
     monkeypatch.setattr(config, "LOG_DIR", agent_root / "logs")
-    monkeypatch.setattr(config, "AGENTS_MD", agent_root / "AGENTS.md")
-    monkeypatch.setattr(config, "SKILLS", agent_root / "skills")
     monkeypatch.setattr(config, "PROJECT_STATE_ROOT", project_root)
-    monkeypatch.setattr(config, "CHECKPOINTS_DB", project_root / "checkpoints.db")
     monkeypatch.setattr(config, "EXPERIMENT_STORE", project_root / "experiments")
     monkeypatch.setattr(config, "SUBAGENT_STORE", project_root / "subagents")
 
@@ -64,11 +61,11 @@ def test_doctor_reports_secret_state_without_disclosing_value(
     _configure_paths(monkeypatch, tmp_path)
     config.CONFIG_FILE.write_text(
         """
-model:
-  url: https://example.test/v1
-  name: model
-  api_key_var: TEST_OPERATOR_SECRET
-agent: {}
+judge:
+  model:
+    url: https://example.test/v1
+    name: model
+    api_key_var: TEST_OPERATOR_SECRET
 subagents:
   developer:
     type: acp
@@ -104,10 +101,10 @@ def test_doctor_redacts_backend_url_credentials_and_parameters(
     _configure_paths(monkeypatch, tmp_path)
     config.CONFIG_FILE.write_text(
         """
-model:
-  url: https://example.test/v1
-  name: model
-agent: {}
+judge:
+  model:
+    url: https://example.test/v1
+    name: model
 subagents:
   developer:
     type: codex
@@ -142,10 +139,10 @@ def test_doctor_reports_disabled_researcher_as_intentional(
     _configure_paths(monkeypatch, tmp_path)
     config.CONFIG_FILE.write_text(
         """
-model:
-  url: https://example.test/v1
-  name: model
-agent: {}
+judge:
+  model:
+    url: https://example.test/v1
+    name: model
 subagents:
   developer:
     type: codex
@@ -175,10 +172,10 @@ def test_status_uses_localhost_for_wildcard_bind(monkeypatch: pytest.MonkeyPatch
     _configure_paths(monkeypatch, tmp_path)
     config.CONFIG_FILE.write_text(
         """
-model:
-  url: https://example.test/v1
-  name: model
-agent: {}
+judge:
+  model:
+    url: https://example.test/v1
+    name: model
 api:
   host: 0.0.0.0
   port: 9123
@@ -212,10 +209,10 @@ def test_status_distinguishes_unready_from_unreachable(
     _configure_paths(monkeypatch, tmp_path)
     config.CONFIG_FILE.write_text(
         """
-model:
-  url: https://example.test/v1
-  name: model
-agent: {}
+judge:
+  model:
+    url: https://example.test/v1
+    name: model
 api:
   port: 9123
 subagents:

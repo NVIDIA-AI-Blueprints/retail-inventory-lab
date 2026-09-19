@@ -4,7 +4,7 @@ Guidance for coding agents working at the repository root.
 
 This repository is a `uv` workspace with two primary projects:
 
-- `agent/`: the Inventory Lab Assistant, including ACP/TUI/LangGraph
+- `agent/`: the Inventory Agent, including ACP/TUI/LangGraph
   frontends, the DeepAgents manager loop, services, registries, external
   subagent orchestration, and reusable assistant skills.
 - `inventory-lab/`: the Python package for the multi-echelon, multi-SKU
@@ -14,12 +14,6 @@ This repository is a `uv` workspace with two primary projects:
 When editing files under `agent/`, read and follow `agent/AGENTS.md`.
 When editing files under `inventory-lab/`, read and follow
 `inventory-lab/AGENTS.md`.
-
-`workspace/` is a local reference `AGENT_ROOT` used to launch the assistant
-with synthetic experiment and subagent data for development and Dashboard
-testing. Treat it as a development harness rather than product source.
-Committing changes under `workspace/` is discouraged unless the task explicitly
-targets that reference workspace.
 
 If a change touches both projects, follow both scoped files and keep the service
 or package boundary explicit. Do not move simulator semantics into the
@@ -37,10 +31,9 @@ assistant, examples, or environment adapters.
   or large result files unless the task explicitly asks for that.
 - Update documentation when a public command, config shape, example workflow,
   assistant workflow, or library API changes.
-- Inventory Lab scenario bundles own simulator truth. Standalone callers pass
-  runtime, policy, protocol, tracking, and output inputs separately; managed
-  composition belongs to assistant-owned RunSpecs. Do not restore the removed
-  composite experiment configuration path.
+- Inventory Lab scenario bundles own simulator truth. Callers pass runtime,
+  policy, protocol, tracking, and output inputs separately. Do not restore the
+  removed composite experiment configuration path.
 
 ## Shared Commands
 

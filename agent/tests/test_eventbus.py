@@ -9,8 +9,8 @@ import re
 import pytest
 
 from eventbus_test_utils import wait_for_callbacks
-from inventory_lab_assistant.utilities import nested_get
-from inventory_lab_assistant.utilities.eventbus import AssistantEvent, AssistantService, EventBus, EventDomains
+from inventory_agent.helpers import nested_get
+from inventory_agent.services.eventbus import ApplicationService, AssistantEvent, EventBus
 
 
 class _ExperimentNew(AssistantEvent):
@@ -33,7 +33,7 @@ class _CoreShutdown(AssistantEvent):
     topic = "core.shutdown"
 
 
-class _TestService(AssistantService):
+class _TestService(ApplicationService):
     """Minimal service used to validate shared lifecycle behavior."""
 
     service_name = "test"
@@ -45,7 +45,7 @@ class _TestService(AssistantService):
 
 
 def test_service_close_publishes_standard_stop_event() -> None:
-    """AssistantService publishes its standard stop event after closing."""
+    """ApplicationService publishes its standard stop event after closing."""
 
     async def run() -> None:
         event_bus = EventBus()
@@ -72,7 +72,6 @@ def test_event_bus_fires_topic_listeners() -> None:
         await wait_for_callbacks(bus)
 
         assert received == [event]
-        assert event.domain is EventDomains.EXPERIMENTS
 
     asyncio.run(run_bus())
 
@@ -95,18 +94,11 @@ def test_event_bus_logs_every_published_topic(caplog: pytest.LogCaptureFixture) 
     """EventBus logs event topics without serializing their payloads."""
     event = _ExperimentNew(payload={"prompt": "do not log this"})
 
-    with caplog.at_level(logging.INFO, logger="inventory_lab_assistant.utilities.eventbus"):
+    with caplog.at_level(logging.INFO, logger="inventory_agent.services.eventbus"):
         EventBus().publish(event)
 
     assert "Published event experiments.new" in caplog.text
     assert "do not log this" not in caplog.text
-
-
-def test_assistant_event_has_default_description() -> None:
-    """AssistantEvent provides a generic human-readable description."""
-    event = _ExperimentNew()
-
-    assert event.description == "experiments.new"
 
 
 def test_assistant_event_returns_text_payload_values() -> None:
@@ -121,18 +113,18 @@ def test_assistant_event_returns_text_payload_values() -> None:
 def test_nested_get_returns_nested_values() -> None:
     """nested_get returns a value from a nested dictionary path."""
     value = nested_get(
-        {"launch_metadata": {"assistant_thread_id": "thread-1"}},
-        ("launch_metadata", "assistant_thread_id"),
+        {"launch_metadata": {"experiment_id": "experiment-1"}},
+        ("launch_metadata", "experiment_id"),
     )
 
-    assert value == "thread-1"
+    assert value == "experiment-1"
 
 
 def test_nested_get_returns_none_for_missing_or_none_path() -> None:
     """nested_get returns None when a path is absent."""
-    assert nested_get(None, ("launch_metadata", "assistant_thread_id")) is None
-    assert nested_get({}, ("launch_metadata", "assistant_thread_id")) is None
-    assert nested_get({"launch_metadata": {}}, ("launch_metadata", "assistant_thread_id")) is None
+    assert nested_get(None, ("launch_metadata", "experiment_id")) is None
+    assert nested_get({}, ("launch_metadata", "experiment_id")) is None
+    assert nested_get({"launch_metadata": {}}, ("launch_metadata", "experiment_id")) is None
 
 
 def test_nested_get_raises_for_non_dict_intermediate_value() -> None:
@@ -141,10 +133,10 @@ def test_nested_get_raises_for_non_dict_intermediate_value() -> None:
         ValueError,
         match=re.escape(
             "nested value at launch_metadata is not a dict as expected while looking for "
-            "launch_metadata.assistant_thread_id"
+            "launch_metadata.experiment_id"
         ),
     ):
-        nested_get({"launch_metadata": "bad"}, ("launch_metadata", "assistant_thread_id"))
+        nested_get({"launch_metadata": "bad"}, ("launch_metadata", "experiment_id"))
 
 
 def test_event_bus_fires_glob_listeners() -> None:
@@ -237,7 +229,7 @@ def test_event_bus_logs_listener_failures(caplog: pytest.LogCaptureFixture) -> N
         bus.publish(_ExperimentComplete())
         await asyncio.gather(*tuple(bus._tasks), return_exceptions=True)
 
-    with caplog.at_level(logging.ERROR, logger="inventory_lab_assistant.utilities.eventbus"):
+    with caplog.at_level(logging.ERROR, logger="inventory_agent.services.eventbus"):
         asyncio.run(run_bus())
 
     assert "Event listener failed for topic experiments.complete" in caplog.text

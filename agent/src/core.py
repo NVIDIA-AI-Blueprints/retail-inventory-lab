@@ -1,27 +1,20 @@
-"""Core application runtime bootstrap."""
+"""Compose and run the Inventory Agent services."""
 
 from __future__ import annotations
 
 import asyncio
 import logging
+import signal
 from dataclasses import dataclass, field
-from os import PathLike
-from types import TracebackType
-from typing import TYPE_CHECKING
+from typing import Self
 
 from . import config
-from .api import APIService
-from .assistant import AgentGraph, build_agent_graph, build_checkpointer
-from .experiments import ExperimentService
-from .frontends.acp import serve_acp
-from .frontends.oneshot import execute_prompt
-from .logging import shutdown_logging
-from .subagents import SubagentService
-from .utilities.eventbus import EventBus, Shutdown
-
-if TYPE_CHECKING:
-    from deepagents_acp.server import AgentSessionContext  # type: ignore[import-untyped]
-    from langgraph.checkpoint.sqlite.aio import AsyncSqliteSaver
+from .agent import build_judge_graph
+from .services.api.service import APIService
+from .services.eventbus import EventBus, Shutdown
+from .services.experiments import ExperimentService
+from .services.inbox import JudgeInboxService
+from .services.subagents import SubagentService
 
 _SHUTDOWN_TIMEOUT_SECONDS = 30.0
 _LOGGER = logging.getLogger(__name__)
@@ -29,123 +22,121 @@ _LOGGER = logging.getLogger(__name__)
 
 @dataclass(frozen=True)
 class Application:
-    """Shared assistant runtime services for one assistant process."""
+    """Own workflow services, judge automation, Dashboard, and MCP."""
 
     event_bus: EventBus
-    checkpointer: AsyncSqliteSaver
     subagent_service: SubagentService
     experiment_service: ExperimentService
     api_service: APIService
+    judge_inbox_service: JudgeInboxService
+    mcp_server_url: str
+    _started: bool = field(default=False, init=False, repr=False)
     _closed: bool = field(default=False, init=False, repr=False)
 
     @classmethod
-    async def bootstrap(cls) -> Application:
-        """Create an application runtime from configuration in an async context."""
-        _LOGGER.info("Bootstrapping application services.")
+    async def bootstrap(cls) -> Self:
+        """Construct the Inventory Agent service runtime."""
+        _LOGGER.info("Bootstrapping application.")
         runtime_config = config.get_config()
         event_bus = EventBus()
         subagent_service = SubagentService.from_config(runtime_config.subagents, event_bus=event_bus)
         experiment_service = ExperimentService.from_config(
-            runtime_config.experiments, subagents=subagent_service, event_bus=event_bus
+            experiment_config=runtime_config.experiments,
+            subagents=subagent_service,
+            event_bus=event_bus,
         )
-        api_service = APIService.from_config(runtime_config.api, experiments=experiment_service, event_bus=event_bus)
-        checkpointer = await build_checkpointer()
+        judge_inbox_service = JudgeInboxService.from_config(
+            experiments=experiment_service,
+            event_bus=event_bus,
+            max_concurrent=runtime_config.judge.max_concurrent,
+        )
+        api_service = APIService.from_config(
+            runtime_config.api,
+            experiments=experiment_service,
+            subagents=subagent_service,
+            judge_inbox=judge_inbox_service,
+            event_bus=event_bus,
+        )
+        mcp_host = "127.0.0.1" if runtime_config.api.host in {"0.0.0.0", "::"} else runtime_config.api.host
+
         application = cls(
             event_bus=event_bus,
-            checkpointer=checkpointer,
             subagent_service=subagent_service,
             experiment_service=experiment_service,
             api_service=api_service,
+            judge_inbox_service=judge_inbox_service,
+            mcp_server_url=f"http://{mcp_host}:{runtime_config.api.port}/mcp",
         )
-        _LOGGER.info("Application services bootstrapped.")
+        _LOGGER.info("Application bootstrapped.")
         return application
 
     async def start(self) -> None:
         """Start application services in the current event loop."""
-        _LOGGER.info("Starting application services.")
+        if self._started:
+            return
+
+        # Start the core application services
+        _LOGGER.info("Starting services.")
         await asyncio.gather(
             self.subagent_service.start(),
             self.experiment_service.start(),
         )
         await self.api_service.start()
-        _LOGGER.info("Application services started.")
+
+        # Build the judge against Arena's live MCP endpoint.
+        judge_graph = await build_judge_graph(
+            self.mcp_server_url,
+            cwd=config.REPO_ROOT,
+        )
+        self.judge_inbox_service.set_graph(judge_graph)
+        await self.judge_inbox_service.start()
+        object.__setattr__(self, "_started", True)
+        _LOGGER.info("Services started.")
 
     async def close(self) -> None:
-        """Publish application shutdown and wait for subscribers to close."""
+        """Publish shutdown and wait for every service to stop."""
         if self._closed:
             return
         object.__setattr__(self, "_closed", True)
-        _LOGGER.info("Stopping application services.")
+        _LOGGER.info("Stopping services.")
 
-        subagent_stopped = self.event_bus.wait_for(f"{self.subagent_service.service_name}.stop")
-        experiment_stopped = self.event_bus.wait_for(f"{self.experiment_service.service_name}.stop")
-        api_stopped = self.event_bus.wait_for(f"{self.api_service.service_name}.stop")
-        Shutdown().publish(self.event_bus)
+        stopped = [
+            self.event_bus.wait_for(f"{service.service_name}.stop")
+            for service in (
+                self.subagent_service,
+                self.experiment_service,
+                self.api_service,
+                self.judge_inbox_service,
+            )
+        ]
         try:
+            Shutdown().publish(self.event_bus)
             async with asyncio.timeout(_SHUTDOWN_TIMEOUT_SECONDS):
-                await asyncio.gather(subagent_stopped, experiment_stopped, api_stopped)
+                await asyncio.gather(*stopped)
         except TimeoutError as exc:
-            _LOGGER.exception("Application shutdown timed out.")
-            raise TimeoutError(f"Application shutdown exceeded {_SHUTDOWN_TIMEOUT_SECONDS:g} seconds.") from exc
-        finally:
-            try:
-                await self.checkpointer.conn.close()
-                _LOGGER.info("Application services stopped.")
-            finally:
-                shutdown_logging()
-
-    def agent_factory(
-        self,
-        context: AgentSessionContext | None = None,
-        *,
-        cwd: str | PathLike[str] | None = None,
-    ) -> AgentGraph:
-        """Build an agent graph for an ACP session context or explicit cwd."""
-        workspace_cwd = cwd
-        if workspace_cwd is None and context is not None:
-            workspace_cwd = context.cwd
-        if workspace_cwd is None:
-            raise ValueError("agent_factory requires either a context or a cwd.")
-        return build_agent_graph(
-            self.checkpointer,
-            cwd=str(workspace_cwd),
-            subagent_service=self.subagent_service,
-            experiment_service=self.experiment_service,
-            api_config=config.get_config().api,
-        )
+            _LOGGER.exception("Shutdown timed out.")
+            raise TimeoutError(f"Shutdown exceeded {_SHUTDOWN_TIMEOUT_SECONDS:g} seconds.") from exc
+        _LOGGER.info("Services stopped.")
 
     async def serve(self) -> None:
-        """Run long-lived application frontends and services."""
-        await asyncio.gather(
-            serve_acp(
-                agent=self.agent_factory,
-                event_bus=self.event_bus,
-                startup=self.start,
-                interrupted_jobs=self.subagent_service.list_interrupted,
-            ),
-        )
-
-    async def exec(
-        self,
-        prompt: str,
-        thread_id: str | None = None,
-        *,
-        cwd: str | PathLike[str] | None = None,
-    ) -> str:
-        """Run one assistant prompt and return the final assistant message."""
+        """Run services until the API stops or SIGTERM arrives."""
         await self.start()
-        graph = self.agent_factory(cwd=cwd)
-        return await execute_prompt(graph, prompt, thread_id=thread_id)
-
-    async def __aenter__(self) -> Application:
-        """Enter the application async context."""
-        return self
-
-    async def __aexit__(
-        self,
-        exc_type: type[BaseException] | None,
-        exc: BaseException | None,
-        tb: TracebackType | None,
-    ) -> None:
-        """Close the application when leaving the async context."""
-        await self.close()
+        stop_requested = asyncio.Event()
+        loop = asyncio.get_running_loop()
+        loop.add_signal_handler(signal.SIGTERM, stop_requested.set)
+        api_stopped = asyncio.create_task(self.api_service.wait_until_stopped())
+        signal_received = asyncio.create_task(stop_requested.wait())
+        try:
+            done, _ = await asyncio.wait(
+                {api_stopped, signal_received},
+                return_when=asyncio.FIRST_COMPLETED,
+            )
+            if api_stopped in done:
+                await api_stopped
+        finally:
+            loop.remove_signal_handler(signal.SIGTERM)
+            for task in (api_stopped, signal_received):
+                if not task.done():
+                    task.cancel()
+            await asyncio.gather(api_stopped, signal_received, return_exceptions=True)
+            await self.close()

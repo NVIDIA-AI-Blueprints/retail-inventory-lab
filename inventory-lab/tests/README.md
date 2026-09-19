@@ -16,8 +16,7 @@ adapters and examples should delegate to it.
   seeds. Every rollout creates a fresh state.
 - `regression/`: rollout/trajectory/replay contracts, retail topology and configured
   rollout correctness, evaluation, artifacts, installed packaging, tracking,
-  and distributed runtime helpers. The agent treatment worker integration is
-  excluded from the library-only release selections below.
+  and distributed runtime helpers.
 - `smoke/`: standalone CLI and local-policy workflows. This directory exists;
   smoke markers can additionally identify short checks in other directories.
 - `performance/`: actual CUDA profiling, retail batch scaling, and explicitly slow
@@ -78,8 +77,8 @@ Focused diagnostics should cover changed contracts first. The bounded
 library-only release selections are:
 
 ```bash
-uv run --directory inventory-lab --extra dev --extra torchrl python -m pytest -p no:cacheprovider --ignore=tests/regression/test_agent_treatment_worker.py -m "not gpu and not slow and not performance and not multi_gpu and not live" --durations=15
-uv run --directory inventory-lab --extra dev --extra torchrl python -m pytest -p no:cacheprovider --ignore=tests/regression/test_agent_treatment_worker.py -m "gpu and not slow and not multi_gpu and not live"
+uv run --directory inventory-lab --extra dev --extra torchrl python -m pytest -p no:cacheprovider -m "not gpu and not slow and not performance and not multi_gpu and not live" --durations=15
+uv run --directory inventory-lab --extra dev --extra torchrl python -m pytest -p no:cacheprovider -m "gpu and not slow and not multi_gpu and not live"
 uv run --directory inventory-lab --extra dev --extra torchrl python -m ruff check src tests examples scripts
 uv run --directory inventory-lab --extra dev --extra torchrl python scripts/run_mypy.py
 ```
@@ -90,7 +89,7 @@ For final coverage, append `--cov=src/sim --cov=src/config --cov=src/graph
 from independent assertion coverage. Do not add tests only to execute defensive
 or unreachable code.
 
-The agent worker, slow stress, multi-GPU, and live-service checks are intentionally
+Slow stress, performance, multi-GPU, and live-service checks are intentionally
 excluded above. Run their matching markers only with the required resources;
 do not describe these selections as an unrestricted full-suite pass.
 

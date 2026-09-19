@@ -1,9 +1,11 @@
-"""Read-only live-status command for Inventory Lab Assistant."""
+"""Read-only live-status command for Inventory Agent."""
 
 from __future__ import annotations
 
 import json
 from dataclasses import asdict, dataclass
+from http.client import HTTPResponse
+from typing import cast
 from urllib.error import HTTPError, URLError
 from urllib.request import urlopen
 
@@ -16,7 +18,7 @@ _HTTP_TIMEOUT_SECONDS = 2.0
 
 @dataclass(frozen=True)
 class EndpointStatus:
-    """One assistant API endpoint result."""
+    """One Arena API endpoint result."""
 
     url: str
     reachable: bool
@@ -27,7 +29,7 @@ class EndpointStatus:
 
 @dataclass(frozen=True)
 class StatusReport:
-    """Read-only status for an existing assistant API process."""
+    """Read-only status for an existing Arena API process."""
 
     dashboard_url: str
     health: EndpointStatus
@@ -52,11 +54,11 @@ class StatusReport:
 @click.command("status")
 @click.option("--json", "json_output", is_flag=True, help="Emit machine-readable JSON.")
 def status_command(json_output: bool) -> None:
-    """Inspect an existing assistant API without starting services."""
+    """Inspect the running API without starting services."""
     try:
         report = _build_status_report()
     except (FileNotFoundError, ValueError) as exc:
-        raise click.ClickException(f"unable to load assistant configuration: {exc}") from exc
+        raise click.ClickException(f"unable to load Inventory Agent configuration: {exc}") from exc
     if json_output:
         click.echo(json.dumps(report.to_dict(), sort_keys=True))
     else:
@@ -69,8 +71,8 @@ def status_command(json_output: bool) -> None:
 
 
 def _build_status_report() -> StatusReport:
-    """Query health and readiness without starting assistant services."""
-    runtime_config = config.AssistantConfig.from_yaml_file(config.CONFIG_FILE)
+    """Query health and readiness without starting services."""
+    runtime_config = config.InventoryAgentConfig.from_yaml_file(config.CONFIG_FILE)
     host = runtime_config.api.host
     browser_host = "127.0.0.1" if host in {"0.0.0.0", "::", "[::]"} else host
     if ":" in browser_host and not browser_host.startswith("["):
@@ -87,7 +89,7 @@ def _build_status_report() -> StatusReport:
 def _read_endpoint(url: str) -> EndpointStatus:
     """Read one JSON status endpoint with a bounded timeout."""
     try:
-        with urlopen(url, timeout=_HTTP_TIMEOUT_SECONDS) as response:
+        with cast(HTTPResponse, urlopen(url, timeout=_HTTP_TIMEOUT_SECONDS)) as response:
             status_code = response.status
             payload = response.read().decode("utf-8")
     except HTTPError as exc:
@@ -97,10 +99,10 @@ def _read_endpoint(url: str) -> EndpointStatus:
         return EndpointStatus(url, False, None, None, str(exc))
 
     try:
-        decoded = json.loads(payload)
+        decoded: object = json.loads(payload)  # pyright: ignore[reportAny]
     except json.JSONDecodeError:
         return EndpointStatus(url, True, status_code, None, "Response was not valid JSON.")
-    service_status = decoded.get("status") if isinstance(decoded, dict) else None
+    service_status = cast(dict[str, object], decoded).get("status") if isinstance(decoded, dict) else None
     return EndpointStatus(
         url,
         True,

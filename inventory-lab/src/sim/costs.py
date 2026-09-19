@@ -1,4 +1,4 @@
-"""Cost module: 5-component decomposed cost per docs/math_appendix.md A.6.
+"""Cost module: 5-component decomposed cost per docs/lab/math_appendix.md A.6.
 
 One-period cost equation (C):
 
@@ -226,7 +226,7 @@ class CostModule:
     ) -> Tensor:
         """Compute the 5-component cost tensor for one period.
 
-        Implements equation (C) from docs/math_appendix.md A.6.
+        Implements equation (C) from docs/lab/math_appendix.md A.6.
         All operations are batched over B environments with no Python loops.
 
         Parameters

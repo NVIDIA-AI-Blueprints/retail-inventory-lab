@@ -3,29 +3,34 @@
 from __future__ import annotations
 
 import asyncio
-import hashlib
 from pathlib import Path
 
 import pytest
 from pydantic import ValidationError
 
-from inventory_lab.config import load_scenario
-from inventory_lab_assistant.experiments import (
+from inventory_agent.services.eventbus import EventBus
+from inventory_agent.services.experiments import (
     Experiment,
+    ExperimentActionRejectedError,
+    ExperimentNotFoundError,
+    ExperimentParentRequiredError,
     ExperimentService,
     ExperimentStatus,
-    InvalidExperimentTransitionError,
     Stop,
 )
-from inventory_lab_assistant.experiments.events import ExperimentResultsChanged, ExperimentStatusChanged
-from inventory_lab_assistant.experiments.service import (
+from inventory_agent.services.experiments.events import (
+    ExperimentResultsChanged,
+    ExperimentStatusChanged,
+    ExperimentUpdated,
+)
+from inventory_agent.services.experiments.service import (
     ALLOWED_TRANSITIONS,
     EXPERIMENT_ID_METADATA_KEY,
     EXPERIMENT_JOB_ROLE_METADATA_KEY,
+    JUDGE_ACTION_ID_METADATA_KEY,
 )
-from inventory_lab_assistant.subagents import SubagentJob
-from inventory_lab_assistant.utilities.eventbus import EventBus
-from inventory_lab_assistant.utilities.registry import Registry
+from inventory_agent.services.registry import Registry
+from inventory_agent.services.subagents import SubagentJob, SubagentJobStatus
 
 
 def test_experiment_stop_event_topic() -> None:
@@ -45,6 +50,7 @@ class _FakeSubagents:
     def __init__(self) -> None:
         self.jobs: dict[str, SubagentJob] = {}
         self.dispatches: list[dict[str, object]] = []
+        self.stopped_threads: list[tuple[str, str]] = []
 
     async def dispatch(
         self,
@@ -86,6 +92,12 @@ class _FakeSubagents:
     ) -> list[SubagentJob]:
         """Return fake jobs matching launch metadata."""
         jobs = list(self.jobs.values())
+        if alive_only:
+            jobs = [
+                job
+                for job in jobs
+                if job.status in {SubagentJobStatus.PENDING, SubagentJobStatus.RUNNING, SubagentJobStatus.WAITING}
+            ]
         if launch_metadata is None:
             return jobs
         return [
@@ -103,6 +115,21 @@ class _FakeSubagents:
             parent_run_id=run_id,
         )
 
+    async def stop_thread(
+        self,
+        subagent_name: str,
+        thread_id: str,
+    ) -> None:
+        """Cancel active fake jobs on one subagent thread."""
+        self.stopped_threads.append((subagent_name, thread_id))
+        for job in self.jobs.values():
+            if (
+                job.subagent == subagent_name
+                and job.thread_id == thread_id
+                and job.status in {SubagentJobStatus.PENDING, SubagentJobStatus.RUNNING, SubagentJobStatus.WAITING}
+            ):
+                job.status = SubagentJobStatus.CANCELLED
+
 
 def _service(
     tmp_path: Path,
@@ -113,7 +140,6 @@ def _service(
     return ExperimentService(
         registry=_experiment_registry(tmp_path / "experiments"),
         repo_root=tmp_path,
-        workspace_root=tmp_path / "agent-state" / "experiment-workspaces",
         subagents=subagents,  # type: ignore[arg-type]
         event_bus=event_bus,
     )
@@ -124,169 +150,56 @@ def _experiment_registry(path: Path) -> Registry[Experiment]:
     return Registry(path, record_type=Experiment, key=lambda experiment: experiment.id)
 
 
-def _claim_baseline_run(service: ExperimentService, experiment: Experiment) -> str:
-    run_id = "r1"
-    assert experiment.plan_md_path is not None
-    experiment.plan_md_path.write_text("# Approved plan\n", encoding="utf-8")
-    service.write_run_spec(
-        experiment.id,
-        {
-            "schema_version": 1,
-            "mode": "evaluate",
-            "metadata": {"experiment_id": experiment.id},
-            "base_seed": 7,
-            "horizon": 10,
-            "scenario": {"id": "baseline"},
-            "scenario_digest": load_scenario("baseline").digest,
-            "policy": {"kind": "dynamic_ss_policy"},
-            "runtime": {"device": "cpu", "num_envs": 1},
-            "tracking": {"backends": []},
-            "artifacts": {
-                "run_output_dir": f"runs/{run_id}",
-            },
-            "evaluation_protocol": {
-                "num_episodes": 1,
-                "episode_seeds": [101],
-                "measurement_steps": 10,
-                "metrics": ["total_cost"],
-            },
-        },
-    )
-    service.claim_run(experiment.id, run_id)
-    assert experiment.workspace_path is not None
-    artifact = experiment.workspace_path / "runs" / run_id / "results.json"
-    artifact.write_text("{}\n", encoding="utf-8")
-    service.register_run_receipt(
-        experiment.id,
-        run_id,
-        artifact_paths=[f"runs/{run_id}/results.json"],
-    )
-    return run_id
-
-
-def _local_policy_spec(experiment_id: str) -> dict[str, object]:
-    source = b"def build_policy(context, parameters, assets):\n    return lambda state: None\n"
-    asset = b'{"destination_node":"warehouse_0","sku_id":1001}\n'
-    return {
-        "schema_version": 1,
-        "mode": "evaluate",
-        "metadata": {"experiment_id": experiment_id},
-        "base_seed": 7,
-        "horizon": 2,
-        "scenario": {"id": "baseline"},
-        "scenario_digest": load_scenario("baseline").digest,
-        "policy": {
-            "kind": "local_python_policy",
-            "source": {
-                "path": "runs/inputs/policy.py",
-                "digest": hashlib.sha256(source).hexdigest(),
-            },
-            "parameters": {"nested": {"thresholds": [1.0, 2.0]}},
-            "assets": {
-                "selection": {
-                    "path": "runs/inputs/selection.json",
-                    "digest": hashlib.sha256(asset).hexdigest(),
-                }
-            },
-        },
-        "runtime": {"device": "cpu", "num_envs": 1},
-        "tracking": {"backends": []},
-        "treatment": {"kind": "none"},
-        "artifacts": {"run_output_dir": "runs/r1/output"},
-        "evaluation_protocol": {
-            "num_episodes": 2,
-            "episode_seeds": [101, 102],
-            "measurement_steps": 2,
-            "metrics": ["total_cost"],
-        },
-    }
-
-
-def _write_local_policy_inputs(experiment: Experiment) -> tuple[Path, Path]:
-    assert experiment.workspace_path is not None
-    inputs = experiment.workspace_path / "runs" / "inputs"
-    inputs.mkdir()
-    source = inputs / "policy.py"
-    asset = inputs / "selection.json"
-    source.write_bytes(b"def build_policy(context, parameters, assets):\n    return lambda state: None\n")
-    asset.write_bytes(b'{"destination_node":"warehouse_0","sku_id":1001}\n')
-    return source, asset
-
-
-@pytest.mark.parametrize("changed_input", ["source", "asset"])
-def test_local_policy_input_change_after_draft_blocks_claim(tmp_path: Path, changed_input: str) -> None:
-    service = _service(tmp_path)
-    experiment = service.create(name="Local policy", slug="local-policy")
-    assert experiment.plan_md_path is not None and experiment.workspace_path is not None
-    experiment.plan_md_path.write_text("# Approved plan\n", encoding="utf-8")
-    source, asset = _write_local_policy_inputs(experiment)
-    service.write_run_spec(experiment.id, _local_policy_spec(experiment.id))
-
-    (source if changed_input == "source" else asset).write_bytes(b"changed\n")
-
-    with pytest.raises(ValueError, match="digest mismatch"):
-        service.claim_run(experiment.id, "r1")
-    assert not (experiment.workspace_path / "runs" / "r1").exists()
-
-
-@pytest.mark.parametrize("changed_input", ["source", "asset"])
-def test_local_policy_input_change_after_claim_blocks_snapshot_load(tmp_path: Path, changed_input: str) -> None:
-    service = _service(tmp_path)
-    experiment = service.create(name="Local policy", slug="local-policy")
-    assert experiment.plan_md_path is not None
-    experiment.plan_md_path.write_text("# Approved plan\n", encoding="utf-8")
-    source, asset = _write_local_policy_inputs(experiment)
-    service.write_run_spec(experiment.id, _local_policy_spec(experiment.id))
-    service.claim_run(experiment.id, "r1")
-
-    (source if changed_input == "source" else asset).write_bytes(b"changed\n")
-
-    with pytest.raises(ValueError, match="digest mismatch"):
-        service.load_run_spec(experiment.id, run_id="r1")
-
-
-@pytest.mark.parametrize("invalid_kind", ["missing", "directory", "symlink"])
-def test_local_policy_inputs_fail_closed_at_draft_write(tmp_path: Path, invalid_kind: str) -> None:
-    service = _service(tmp_path)
-    experiment = service.create(name="Local policy", slug="local-policy")
-    source, asset = _write_local_policy_inputs(experiment)
-    if invalid_kind == "missing":
-        source.unlink()
-    elif invalid_kind == "directory":
-        asset.unlink()
-        asset.mkdir()
-    else:
-        outside = tmp_path / "outside.py"
-        outside.write_bytes(source.read_bytes())
-        source.unlink()
-        source.symlink_to(outside)
-
-    with pytest.raises(ValueError):
-        service.write_run_spec(experiment.id, _local_policy_spec(experiment.id))
-    assert experiment.run_spec_path is not None and not experiment.run_spec_path.exists()
-
-
-def test_service_enforces_experiment_lifecycle(tmp_path: Path) -> None:
-    """Only documented lifecycle transitions are accepted."""
+def test_service_allows_every_nonterminal_status_transition(tmp_path: Path) -> None:
+    """Workflow statuses can move directly between every nonterminal column."""
     service = _service(tmp_path)
     experiment = service.create(name="Policy search", slug="policy-search")
-
-    with pytest.raises(InvalidExperimentTransitionError, match="DRAFT to EVALUATE"):
-        service.set_status(experiment.id, ExperimentStatus.EVALUATE)
 
     expected = [
         ExperimentStatus.RESEARCH,
         ExperimentStatus.DEVELOP,
-        ExperimentStatus.EVALUATE,
-        ExperimentStatus.RESEARCH,
+        ExperimentStatus.DRAFT,
         ExperimentStatus.DEVELOP,
-        ExperimentStatus.EVALUATE,
+        ExperimentStatus.RESEARCH,
     ]
     for status in expected:
         assert service.set_status(experiment.id, status).status is status
 
-    with pytest.raises(ValueError, match="finalize_experiment"):
+    all_statuses = frozenset(ExperimentStatus)
+    for source in ExperimentStatus:
+        assert ALLOWED_TRANSITIONS[source] == all_statuses - {source}
+
+    with pytest.raises(ValueError, match="finish_experiment"):
         service.set_status(experiment.id, ExperimentStatus.SUCCESS)
+
+
+def test_service_can_finalize_directly_from_draft(tmp_path: Path) -> None:
+    """Finalization does not require an intermediate workflow status."""
+    service = _service(tmp_path)
+    experiment = service.create(name="Stopped draft", slug="stopped-draft")
+    assert experiment.report_md_path is not None
+    experiment.report_md_path.write_text(
+        "# Failure report\n\nThe experiment stopped during planning.\n",
+        encoding="utf-8",
+    )
+
+    finalized = service.finalize(
+        experiment.id,
+        status=ExperimentStatus.FAIL,
+    )
+
+    assert finalized.status is ExperimentStatus.FAIL
+
+
+def test_service_rejects_finalization_without_persisted_report(tmp_path: Path) -> None:
+    """Finalization requires the experiment report file to contain evidence."""
+    service = _service(tmp_path)
+    experiment = service.create(name="Empty report", slug="empty-report")
+
+    with pytest.raises(ExperimentActionRejectedError, match="report must not be empty"):
+        service.finalize(experiment.id, status=ExperimentStatus.FAIL)
+
+    assert service.get(experiment.id).status is ExperimentStatus.DRAFT
 
 
 def test_service_allows_research_to_be_skipped(tmp_path: Path) -> None:
@@ -300,6 +213,30 @@ def test_service_allows_research_to_be_skipped(tmp_path: Path) -> None:
     assert updated.status is ExperimentStatus.DEVELOP
 
 
+@pytest.mark.parametrize(
+    ("path", "source"),
+    [
+        ([ExperimentStatus.RESEARCH], ExperimentStatus.RESEARCH),
+        ([ExperimentStatus.DEVELOP], ExperimentStatus.DEVELOP),
+    ],
+)
+def test_active_experiment_stages_can_return_to_draft(
+    tmp_path: Path,
+    path: list[ExperimentStatus],
+    source: ExperimentStatus,
+) -> None:
+    """Research and development may return to planning."""
+    service = _service(tmp_path)
+    experiment = service.create(name="Policy search", slug="policy-search")
+    for status in path:
+        service.set_status(experiment.id, status)
+
+    updated = service.set_status(experiment.id, ExperimentStatus.DRAFT)
+
+    assert ExperimentStatus.DRAFT in ALLOWED_TRANSITIONS[source]
+    assert updated.status is ExperimentStatus.DRAFT
+
+
 def test_setting_current_status_is_idempotent(tmp_path: Path) -> None:
     """Reapplying the current status returns the existing record."""
     service = _service(tmp_path)
@@ -310,16 +247,199 @@ def test_setting_current_status_is_idempotent(tmp_path: Path) -> None:
     assert unchanged == experiment
 
 
+def test_pause_stops_active_jobs_and_returns_experiment_to_draft(tmp_path: Path) -> None:
+    """Pausing cancels every active linked thread before changing status."""
+
+    async def run_test() -> None:
+        subagents = _FakeSubagents()
+        service = _service(tmp_path, subagents=subagents)
+        experiment = service.create(name="Policy search", slug="policy-search")
+        first = await service.dispatch_researcher(experiment.id, "Research the policy.")
+        second = await service.dispatch_researcher(experiment.id, "Research another question.")
+
+        paused = await service.pause(experiment.id)
+
+        assert paused.status is ExperimentStatus.DRAFT
+        assert subagents.stopped_threads == [("researcher", first.thread_id)]
+        assert first.status is SubagentJobStatus.CANCELLED
+        assert second.status is SubagentJobStatus.CANCELLED
+        assert paused.plan_md_path is not None
+
+    asyncio.run(run_test())
+
+
+def test_restart_returns_terminal_experiment_to_clean_draft(tmp_path: Path) -> None:
+    """Restarting clears metrics and restores the plan while preserving artifacts."""
+
+    async def run_test() -> None:
+        service = _service(tmp_path, subagents=_FakeSubagents())
+        experiment = service.create(name="Policy search", slug="policy-search")
+        assert experiment.plan_md_path is not None
+        experiment.plan_md_path.write_text("# Approved plan\n", encoding="utf-8")
+        assert experiment.report_md_path is not None
+        experiment.report_md_path.write_text("# Successful evaluation\n", encoding="utf-8")
+        finalized = service.finalize(
+            experiment.id,
+            status=ExperimentStatus.SUCCESS,
+            metrics={
+                "mean_total_cost": 1234.5,
+                "mean_fill_rate_percentage": 98.7,
+                "mean_service_level_percentage": 97.2,
+                "total_cost_std": 45.6,
+                "cvar_95_total_cost": 1400.0,
+            },
+        )
+        assert finalized.plan_md_path == experiment.plan_md_path
+
+        restarted = await service.restart(experiment.id)
+
+        assert restarted.status is ExperimentStatus.DRAFT
+        assert restarted.metrics == {}
+        assert restarted.plan_md_path == tmp_path / "plans" / "policy-search.md"
+        assert restarted.plan_md_path.exists()
+        assert restarted.plan_md_path.read_text(encoding="utf-8") == "# Approved plan\n"
+        assert restarted.report_md_path == experiment.report_md_path
+        assert restarted.report_md_path.read_text(encoding="utf-8") == "# Successful evaluation\n"
+
+    asyncio.run(run_test())
+
+
+def test_restart_rejects_nonterminal_experiment(tmp_path: Path) -> None:
+    """Restarting is reserved for completed experiments."""
+    service = _service(tmp_path, subagents=_FakeSubagents())
+    experiment = service.create(name="Policy search", slug="policy-search")
+
+    with pytest.raises(ExperimentActionRejectedError, match="Only a SUCCESS or FAIL"):
+        asyncio.run(service.restart(experiment.id))
+
+
+def test_delete_removes_only_idle_experiment_record(tmp_path: Path) -> None:
+    """Deleting an experiment preserves its filesystem artifacts."""
+    service = _service(tmp_path, subagents=_FakeSubagents())
+    experiment = service.create(name="Discarded draft", slug="discarded-draft")
+    artifact_paths = (
+        experiment.plan_md_path,
+        experiment.src_dir_path,
+        experiment.run_dir_path,
+        experiment.report_md_path,
+    )
+
+    deleted = service.delete(experiment.id)
+
+    assert deleted == experiment
+    with pytest.raises(ExperimentNotFoundError):
+        service.get(experiment.id)
+    assert all(path is not None and path.exists() for path in artifact_paths)
+
+
+def test_delete_rejects_experiment_with_active_jobs(tmp_path: Path) -> None:
+    """Deleting cannot orphan an active experiment job."""
+
+    async def run_test() -> None:
+        subagents = _FakeSubagents()
+        service = _service(tmp_path, subagents=subagents)
+        experiment = service.create(name="Active experiment", slug="active-experiment")
+        job = await service.dispatch_developer(experiment.id, "Develop the policy.")
+
+        with pytest.raises(ExperimentActionRejectedError, match=job.run_id):
+            service.delete(experiment.id)
+
+        assert service.get(experiment.id).id == experiment.id
+
+    asyncio.run(run_test())
+
+
+def test_cancel_stops_active_jobs_and_finishes_experiment_as_failed(tmp_path: Path) -> None:
+    """Cancellation stops linked work and records a terminal failure report."""
+
+    async def run_test() -> None:
+        subagents = _FakeSubagents()
+        service = _service(tmp_path, subagents=subagents)
+        experiment = service.create(name="Policy search", slug="policy-search")
+        job = await service.dispatch_developer(experiment.id, "Develop the policy.")
+
+        cancelled = await service.cancel(experiment.id)
+
+        assert cancelled.status is ExperimentStatus.FAIL
+        assert subagents.stopped_threads == [("developer", job.thread_id)]
+        assert job.status is SubagentJobStatus.CANCELLED
+        assert cancelled.plan_md_path == experiment.plan_md_path
+        assert cancelled.plan_md_path is not None and cancelled.plan_md_path.exists()
+        assert cancelled.report_md_path is not None
+        assert "cancelled by the user" in cancelled.report_md_path.read_text(encoding="utf-8")
+
+    asyncio.run(run_test())
+
+
 def test_child_experiment_requires_existing_parent(tmp_path: Path) -> None:
-    """Experiment lineage cannot reference a missing parent."""
+    """Only the first experiment may omit a parent."""
     service = _service(tmp_path)
 
     with pytest.raises(KeyError, match="missing-parent"):
         service.create(name="Child", slug="child", parent_id="missing-parent")
 
     parent = service.create(name="Parent", slug="parent")
+    with pytest.raises(ExperimentParentRequiredError, match="required after the first") as exc_info:
+        service.create(name="Root sibling", slug="root-sibling")
+    assert exc_info.value.available_parent_ids == (parent.id,)
+    assert not (tmp_path / "src" / "root-sibling").exists()
+
     child = service.create(name="Child", slug="child", parent_id=parent.id)
     assert child.parent_id == parent.id
+
+
+def test_service_updates_experiment_metadata(tmp_path: Path) -> None:
+    """Editable metadata is persisted and publishes an update event."""
+
+    async def run_test() -> None:
+        event_bus = EventBus()
+        service = _service(tmp_path, event_bus)
+        root = service.create(name="Root", slug="root")
+        first_branch = service.create(name="First branch", slug="first-branch", parent_id=root.id)
+        second_branch = service.create(name="Second branch", slug="second-branch", parent_id=root.id)
+        update_event = event_bus.wait_for(ExperimentUpdated)
+
+        updated = service.update(first_branch.id, name="Renamed branch", parent_id=second_branch.id)
+        event = await update_event
+
+        assert updated.name == "Renamed branch"
+        assert updated.parent_id == second_branch.id
+        assert updated.updated_at > first_branch.updated_at
+        assert service.get(first_branch.id) == updated
+        assert event.payload["id"] == first_branch.id
+
+    asyncio.run(run_test())
+
+
+def test_service_rejects_invalid_experiment_updates(tmp_path: Path) -> None:
+    """Updates require a field and preserve an acyclic existing lineage."""
+    service = _service(tmp_path)
+    root = service.create(name="Root", slug="root")
+    child = service.create(name="Child", slug="child", parent_id=root.id)
+    grandchild = service.create(name="Grandchild", slug="grandchild", parent_id=child.id)
+
+    with pytest.raises(ValueError, match="at least one experiment field"):
+        service.update(child.id)
+    with pytest.raises(ExperimentNotFoundError, match="missing-parent"):
+        service.update(child.id, parent_id="missing-parent")
+    with pytest.raises(ValueError, match="cannot be its own ancestor"):
+        service.update(child.id, parent_id=child.id)
+    with pytest.raises(ValueError, match="cannot be its own ancestor"):
+        service.update(root.id, parent_id=grandchild.id)
+
+    assert service.get(root.id).parent_id is None
+    assert service.get(child.id).parent_id == root.id
+
+
+def test_service_update_is_idempotent(tmp_path: Path) -> None:
+    """An update with current values preserves the existing timestamp."""
+    service = _service(tmp_path)
+    root = service.create(name="Root", slug="root")
+    child = service.create(name="Child", slug="child", parent_id=root.id)
+
+    unchanged = service.update(child.id, name=child.name, parent_id=root.id)
+
+    assert unchanged == child
 
 
 def test_service_creates_standard_artifacts(tmp_path: Path) -> None:
@@ -329,21 +449,30 @@ def test_service_creates_standard_artifacts(tmp_path: Path) -> None:
 
     assert created.src_dir_path == tmp_path / "src" / "policy-search"
     assert created.plan_md_path == tmp_path / "plans" / "policy-search.md"
-    workspace = tmp_path / "agent-state" / "experiment-workspaces" / "policy-search"
-    assert created.workspace_path == workspace
-    assert created.run_spec_path == workspace / "run.yaml"
-    assert created.run_dir_path == workspace / "runs"
-    assert created.report_md_path == workspace / "reports" / "final-report.md"
+    assert created.run_dir_path == tmp_path / "runs" / "policy-search"
+    assert created.report_md_path == tmp_path / "src" / "policy-search" / "README.md"
     assert created.src_dir_path.is_dir()
     assert created.plan_md_path.is_file()
     assert created.run_dir_path.is_dir()
-    assert created.report_md_path.parent.is_dir()
-    assert not created.report_md_path.exists()
+    assert created.report_md_path.is_file()
 
     restored = service.get(created.id)
     assert restored == created
     assert created.created_at == created.updated_at
     assert created.created_at.utcoffset() is not None
+
+
+def test_service_updates_plan_idempotently(tmp_path: Path) -> None:
+    """Judge plan updates normalize Markdown and tolerate exact replay."""
+    service = _service(tmp_path)
+    experiment = service.create(name="Policy search", slug="policy-search")
+
+    first = service.update_plan(experiment.id, "  # Revised plan\n\nEvaluate policy A.  ")
+    second = service.update_plan(experiment.id, "# Revised plan\n\nEvaluate policy A.")
+
+    assert first.plan_md_path is not None
+    assert first.plan_md_path.read_text(encoding="utf-8") == "# Revised plan\n\nEvaluate policy A.\n"
+    assert second == first
 
 
 def test_service_uses_configured_repository_root(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -369,7 +498,7 @@ def test_service_rejects_invalid_slugs(tmp_path: Path, slug: str) -> None:
 
 @pytest.mark.parametrize(
     "existing_path",
-    [Path("src/baseline"), Path("plans/baseline.md"), Path("agent-state/experiment-workspaces/baseline")],
+    [Path("src/baseline"), Path("plans/baseline.md"), Path("runs/baseline")],
 )
 def test_service_rejects_slug_with_existing_artifact_path(tmp_path: Path, existing_path: Path) -> None:
     """An existing standard artifact path means the slug is already in use."""
@@ -387,8 +516,7 @@ def test_service_rejects_slug_with_existing_artifact_path(tmp_path: Path, existi
     assert service.list_all() == []
     assert not (tmp_path / "src" / "baseline").exists() or existing_path == Path("src/baseline")
     assert not (tmp_path / "plans" / "baseline.md").exists() or existing_path == Path("plans/baseline.md")
-    workspace = tmp_path / "agent-state" / "experiment-workspaces" / "baseline"
-    assert not workspace.exists() or existing_path == Path("agent-state/experiment-workspaces/baseline")
+    assert not (tmp_path / "runs" / "baseline").exists() or existing_path == Path("runs/baseline")
 
 
 def test_experiment_dispatch_links_jobs_and_resolves_activity(tmp_path: Path) -> None:
@@ -399,16 +527,12 @@ def test_experiment_dispatch_links_jobs_and_resolves_activity(tmp_path: Path) ->
         service = _service(tmp_path, subagents=subagents)
         experiment = service.create(name="Policy search", slug="policy-search")
 
-        research = await service.dispatch_researcher(
-            experiment.id,
-            "Research inventory policies.",
-            launch_metadata={"assistant_thread_id": "manager-thread"},
-        )
+        research = await service.dispatch_researcher(experiment.id, "Research inventory policies.")
+        research.status = SubagentJobStatus.DONE
         development = await service.dispatch_developer(
             experiment.id,
             "Implement the selected policy.",
             thread_id="developer-thread",
-            launch_metadata={"assistant_thread_id": "manager-thread"},
         )
         second_development = await service.dispatch_developer(
             experiment.id,
@@ -416,13 +540,12 @@ def test_experiment_dispatch_links_jobs_and_resolves_activity(tmp_path: Path) ->
             thread_id="developer-thread",
         )
 
-        activity = service.get_activity(experiment.id)
+        jobs = subagents.list_jobs(launch_metadata={EXPERIMENT_ID_METADATA_KEY: experiment.id})
 
-        assert activity.experiment.status is ExperimentStatus.DEVELOP
-        assert activity.researcher_jobs == [research]
-        assert activity.developer_jobs == [development, second_development]
+        assert service.get(experiment.id).status is ExperimentStatus.DEVELOP
+        assert [job for job in jobs if job.experiment_role == "researcher"] == [research]
+        assert [job for job in jobs if job.experiment_role == "developer"] == [development, second_development]
         assert research.launch_metadata == {
-            "assistant_thread_id": "manager-thread",
             EXPERIMENT_ID_METADATA_KEY: experiment.id,
             EXPERIMENT_JOB_ROLE_METADATA_KEY: "researcher",
         }
@@ -432,142 +555,239 @@ def test_experiment_dispatch_links_jobs_and_resolves_activity(tmp_path: Path) ->
     asyncio.run(run_test())
 
 
-def test_dashboard_summaries_and_activity_include_live_state_and_documents(tmp_path: Path) -> None:
-    """Dashboard queries expose active work and rendered experiment documents."""
+def test_experiment_dispatch_rejects_active_opposite_role(tmp_path: Path) -> None:
+    """An experiment cannot run research and development at the same time."""
 
     async def run_test() -> None:
         subagents = _FakeSubagents()
         service = _service(tmp_path, subagents=subagents)
         experiment = service.create(name="Policy search", slug="policy-search")
-        experiment.plan_md_path.write_text("# Plan\n\nTry policy A.", encoding="utf-8")
-        experiment.report_md_path.write_text("# Report\n\nPromising results.", encoding="utf-8")
+        research = await service.dispatch_researcher(experiment.id, "Research inventory policies.")
 
-        summary_before = service.list_summaries()[0]
-        await service.dispatch_developer(experiment.id, "Implement policy A.")
-        summary_after = service.list_summaries()[0]
-        activity = service.get_activity(experiment.id)
+        with pytest.raises(ExperimentActionRejectedError, match="researcher work is active"):
+            await service.dispatch_developer(experiment.id, "Implement the selected policy.")
 
-        assert summary_before.is_running is False
-        assert summary_after.is_running is True
-        assert activity.plan_markdown == "# Plan\n\nTry policy A."
-        assert activity.report_markdown == "# Report\n\nPromising results."
+        assert list(subagents.jobs.values()) == [research]
+        assert service.get(experiment.id).status is ExperimentStatus.RESEARCH
 
     asyncio.run(run_test())
 
 
-def test_service_finalizes_report_and_evaluation_results(tmp_path: Path) -> None:
-    """Finalization promotes metrics, writes the report, preserves the plan, and publishes events."""
+def test_concurrent_cross_role_dispatch_schedules_only_one_job(tmp_path: Path) -> None:
+    """The per-experiment lock makes the opposite-role check atomic."""
+
+    async def run_test() -> None:
+        class YieldingSubagents(_FakeSubagents):
+            async def dispatch(
+                self,
+                subagent_name: str,
+                task: str,
+                *,
+                thread_id: str | None = None,
+                launch_metadata: dict[str, object] | None = None,
+                parent_run_id: str | None = None,
+            ) -> SubagentJob:
+                await asyncio.sleep(0)
+                return await super().dispatch(
+                    subagent_name,
+                    task,
+                    thread_id=thread_id,
+                    launch_metadata=launch_metadata,
+                    parent_run_id=parent_run_id,
+                )
+
+        subagents = YieldingSubagents()
+        service = _service(tmp_path, subagents=subagents)
+        experiment = service.create(name="Policy search", slug="policy-search")
+
+        results = await asyncio.gather(
+            service.dispatch_researcher(experiment.id, "Research the policy."),
+            service.dispatch_developer(experiment.id, "Develop the policy."),
+            return_exceptions=True,
+        )
+
+        assert sum(isinstance(result, SubagentJob) for result in results) == 1
+        assert sum(isinstance(result, ExperimentActionRejectedError) for result in results) == 1
+        assert len(subagents.jobs) == 1
+
+    asyncio.run(run_test())
+
+
+def test_experiment_dispatch_reuses_judge_action(tmp_path: Path) -> None:
+    """Replaying one persisted judge action cannot dispatch duplicate work."""
+
+    async def run_test() -> None:
+        subagents = _FakeSubagents()
+        service = _service(tmp_path, subagents=subagents)
+        experiment = service.create(name="Policy search", slug="policy-search")
+
+        first = await service.dispatch_developer(
+            experiment.id,
+            "Implement policy A.",
+            action_id="judge:run-1:0",
+        )
+        second = await service.dispatch_developer(
+            experiment.id,
+            "Implement policy A.",
+            action_id="judge:run-1:0",
+        )
+
+        assert second == first
+        assert len(subagents.dispatches) == 1
+        assert first.launch_metadata[JUDGE_ACTION_ID_METADATA_KEY] == "judge:run-1:0"
+
+    asyncio.run(run_test())
+
+
+def test_service_finalizes_persisted_report_and_evaluation_results(tmp_path: Path) -> None:
+    """Finalization preserves artifacts, promotes metrics, and publishes events."""
 
     async def run_test() -> None:
         event_bus = EventBus()
         service = _service(tmp_path, event_bus)
         experiment = service.create(name="Policy search", slug="policy-search")
         service.set_status(experiment.id, ExperimentStatus.DEVELOP)
-        service.set_status(experiment.id, ExperimentStatus.EVALUATE)
-        claimed_run_id = _claim_baseline_run(service, experiment)
+        assert experiment.plan_md_path is not None
+        experiment.plan_md_path.write_text("# Approved plan\n", encoding="utf-8")
+        assert experiment.report_md_path is not None
+        experiment.report_md_path.write_text("# Final report\n\nThe policy improved cost.\n", encoding="utf-8")
         result_event = event_bus.wait_for(ExperimentResultsChanged)
         status_event = event_bus.wait_for(ExperimentStatusChanged)
 
         updated = service.finalize(
             experiment.id,
             status=ExperimentStatus.SUCCESS,
-            report_markdown="# Final report\n\nThe policy improved cost.",
-            metrics=dict(
-                mean_total_cost=1234.5,
-                mean_fill_rate_percentage=98.7,
-                mean_service_level_percentage=97.2,
-                total_cost_std=45.6,
-                cvar_95_total_cost=1400.0,
-            ),
-            claimed_run_id=claimed_run_id,
+            metrics={
+                "mean_total_cost": 1234.5,
+                "mean_fill_rate_percentage": 98.7,
+                "mean_service_level_percentage": 97.2,
+                "total_cost_std": 45.6,
+                "cvar_95_total_cost": 1400.0,
+            },
         )
 
         assert updated.status is ExperimentStatus.SUCCESS
-        assert updated.metrics["mean_total_cost"] == 1234.5
-        assert updated.metrics["mean_fill_rate_percentage"] == 98.7
-        assert updated.metrics["mean_service_level_percentage"] == 97.2
-        assert updated.metrics["total_cost_std"] == 45.6
-        assert updated.metrics["cvar_95_total_cost"] == 1400.0
+        assert updated.metrics == {
+            "mean_total_cost": 1234.5,
+            "mean_fill_rate_percentage": 98.7,
+            "mean_service_level_percentage": 97.2,
+            "total_cost_std": 45.6,
+            "cvar_95_total_cost": 1400.0,
+        }
         assert updated.plan_md_path == experiment.plan_md_path
-        assert experiment.plan_md_path is not None
-        assert experiment.plan_md_path.exists()
+        assert updated.plan_md_path.read_text(encoding="utf-8") == "# Approved plan\n"
         assert experiment.report_md_path is not None
-        assert experiment.report_md_path == experiment.workspace_path / "reports" / "final-report.md"
         assert experiment.report_md_path.read_text(encoding="utf-8") == "# Final report\n\nThe policy improved cost.\n"
-        results = await result_event
-        assert results.payload["id"] == experiment.id
-        assert results.payload["metrics"] == updated.metrics
-        assert "kpis" not in results.payload
+        assert (await result_event).payload["id"] == experiment.id
         terminal_event = await status_event
         assert terminal_event.payload["status"] == "SUCCESS"
-        assert terminal_event.payload["metrics"] == updated.metrics
-        assert "kpis" not in terminal_event.payload
-        assert terminal_event.payload["previous_status"] == "EVALUATE"
+        assert terminal_event.payload["previous_status"] == "DEVELOP"
         assert service.get(experiment.id) == updated
 
     asyncio.run(run_test())
 
 
-def test_successful_finalization_requires_all_metrics(tmp_path: Path) -> None:
-    """A successful report cannot be persisted without the complete KPI summary."""
-    service = _service(tmp_path)
-    experiment = service.create(name="Policy search", slug="policy-search")
-    service.set_status(experiment.id, ExperimentStatus.DEVELOP)
-    service.set_status(experiment.id, ExperimentStatus.EVALUATE)
-    claimed_run_id = _claim_baseline_run(service, experiment)
-
-    with pytest.raises(ValueError, match="mean_service_level_percentage"):
-        service.finalize(
-            experiment.id,
-            status=ExperimentStatus.SUCCESS,
-            report_markdown="# Final report",
-            metrics=dict(
-                mean_total_cost=1234.5,
-                mean_fill_rate_percentage=98.7,
-                total_cost_std=45.6,
-                cvar_95_total_cost=1400.0,
-            ),
-            claimed_run_id=claimed_run_id,
-        )
-
-    assert service.get(experiment.id).status is ExperimentStatus.EVALUATE
-    assert experiment.plan_md_path is not None and experiment.plan_md_path.exists()
-    assert experiment.report_md_path is not None and not experiment.report_md_path.exists()
-
-
-def test_failed_finalization_accepts_partial_metrics(tmp_path: Path) -> None:
-    """A failed experiment preserves available evaluation evidence without inventing KPIs."""
+def test_service_finalization_is_idempotent_for_exact_replay(tmp_path: Path) -> None:
+    """Replaying a persisted finalize action returns the terminal experiment."""
     service = _service(tmp_path)
     experiment = service.create(name="Failed policy", slug="failed-policy")
     service.set_status(experiment.id, ExperimentStatus.DEVELOP)
-    service.set_status(experiment.id, ExperimentStatus.EVALUATE)
+    assert experiment.report_md_path is not None
+    experiment.report_md_path.write_text("# Failure report\n", encoding="utf-8")
+    metrics = {"mean_total_cost": 1234.5}
+
+    first = service.finalize(
+        experiment.id,
+        status=ExperimentStatus.FAIL,
+        metrics=metrics,
+    )
+    second = service.finalize(
+        experiment.id,
+        status=ExperimentStatus.FAIL,
+        metrics=metrics,
+    )
+
+    assert second == first
+
+
+def test_successful_finalization_requires_all_metrics(tmp_path: Path) -> None:
+    """A successful report cannot be persisted without the complete metric summary."""
+    service = _service(tmp_path)
+    experiment = service.create(name="Policy search", slug="policy-search")
+    service.set_status(experiment.id, ExperimentStatus.DEVELOP)
+    assert experiment.report_md_path is not None
+    experiment.report_md_path.write_text("# Final report\n", encoding="utf-8")
+
+    with pytest.raises(ExperimentActionRejectedError, match="mean_service_level_percentage"):
+        service.finalize(
+            experiment.id,
+            status=ExperimentStatus.SUCCESS,
+            metrics={
+                "mean_total_cost": 1234.5,
+                "mean_fill_rate_percentage": 98.7,
+                "total_cost_std": 45.6,
+                "cvar_95_total_cost": 1400.0,
+            },
+        )
+
+    assert service.get(experiment.id).status is ExperimentStatus.DEVELOP
+    assert experiment.plan_md_path is not None and experiment.plan_md_path.exists()
+    assert experiment.report_md_path.read_text(encoding="utf-8") == "# Final report\n"
+
+
+def test_failed_finalization_accepts_partial_metrics(tmp_path: Path) -> None:
+    """A failed experiment preserves available evaluation evidence without inventing metrics."""
+    service = _service(tmp_path)
+    experiment = service.create(name="Failed policy", slug="failed-policy")
+    service.set_status(experiment.id, ExperimentStatus.DEVELOP)
+    assert experiment.report_md_path is not None
+    experiment.report_md_path.write_text("# Failure report\n\nEvaluation stopped early.\n", encoding="utf-8")
 
     updated = service.finalize(
         experiment.id,
         status=ExperimentStatus.FAIL,
-        report_markdown="# Failure report\n\nEvaluation stopped early.",
-        metrics=dict(mean_total_cost=1234.5),
+        metrics={"mean_total_cost": 1234.5},
     )
 
     assert updated.status is ExperimentStatus.FAIL
-    assert updated.metrics["mean_total_cost"] == 1234.5
-    assert "mean_fill_rate_percentage" not in updated.metrics
+    assert updated.metrics == {"mean_total_cost": 1234.5}
 
 
-def test_finalization_validates_kpi_ranges_before_writing_artifacts(tmp_path: Path) -> None:
+def test_finalization_validates_metric_ranges_before_writing_artifacts(tmp_path: Path) -> None:
     """Invalid evaluation values leave the experiment and report artifacts unchanged."""
     service = _service(tmp_path)
     experiment = service.create(name="Policy search", slug="policy-search")
     service.set_status(experiment.id, ExperimentStatus.DEVELOP)
-    service.set_status(experiment.id, ExperimentStatus.EVALUATE)
+    assert experiment.report_md_path is not None
+    experiment.report_md_path.write_text("# Final report\n", encoding="utf-8")
 
-    with pytest.raises(ValueError, match="mean_fill_rate_percentage"):
-        service.finalize(experiment.id, status=ExperimentStatus.FAIL,
-                         report_markdown="# Invalid", metrics={"mean_fill_rate_percentage": 101})
+    with pytest.raises(ExperimentActionRejectedError, match="must be <= 100"):
+        service.finalize(
+            experiment.id,
+            status=ExperimentStatus.FAIL,
+            metrics={"mean_fill_rate_percentage": 101},
+        )
 
-    assert service.get(experiment.id).status is ExperimentStatus.EVALUATE
+    assert service.get(experiment.id).status is ExperimentStatus.DEVELOP
     assert experiment.plan_md_path is not None and experiment.plan_md_path.exists()
-    assert experiment.report_md_path is not None and not experiment.report_md_path.exists()
+    assert experiment.report_md_path.read_text(encoding="utf-8") == "# Final report\n"
+
+
+@pytest.mark.parametrize("value", [True, "1.2", None, float("nan"), float("inf"), -float("inf")])
+def test_metric_model_rejects_non_json_numbers(value: object) -> None:
+    """Experiment metrics accept only finite JSON numbers."""
+    with pytest.raises(ValidationError, match="finite JSON numbers"):
+        Experiment(name="Invalid", metrics={"reward": value})
+
+
+def test_metric_model_uses_independent_mappings() -> None:
+    """Experiment metric dictionaries do not share mutable defaults."""
+    one, two = Experiment(name="One"), Experiment(name="Two")
+
+    one.metrics["reward"] = 0
+
+    assert one.metrics == {"reward": 0}
+    assert two.metrics == {}
 
 
 def test_development_dispatch_can_skip_research(tmp_path: Path) -> None:
@@ -579,11 +799,15 @@ def test_development_dispatch_can_skip_research(tmp_path: Path) -> None:
         experiment = service.create(name="Direct development", slug="direct-development")
 
         development = await service.dispatch_developer(experiment.id, "Implement the completed plan.")
-        activity = service.get_activity(experiment.id)
+        jobs = subagents.list_jobs(launch_metadata={EXPERIMENT_ID_METADATA_KEY: experiment.id})
 
-        assert activity.experiment.status is ExperimentStatus.DEVELOP
-        assert activity.researcher_jobs == []
-        assert activity.developer_jobs == [development]
+        assert service.get(experiment.id).status is ExperimentStatus.DEVELOP
+        assert [job for job in jobs if job.experiment_role == "researcher"] == []
+        assert [job for job in jobs if job.experiment_role == "developer"] == [development]
+        assert development.prompt == (
+            "Implement the completed plan.\n\n"
+            f"Write the full Inventory Lab experiment report to {experiment.report_md_path}."
+        )
 
     asyncio.run(run_test())
 
@@ -599,10 +823,29 @@ def test_continuing_experiment_job_appends_role_history(tmp_path: Path) -> None:
 
         continued = await service.continue_job(experiment.id, original.run_id, "Finish the report.")
 
-        activity = service.get_activity(experiment.id)
-        assert activity.researcher_jobs == [original, continued]
+        jobs = subagents.list_jobs(launch_metadata={EXPERIMENT_ID_METADATA_KEY: experiment.id})
+        assert [job for job in jobs if job.experiment_role == "researcher"] == [original, continued]
         assert continued.parent_run_id == original.run_id
         assert continued.launch_metadata[EXPERIMENT_ID_METADATA_KEY] == experiment.id
+
+    asyncio.run(run_test())
+
+
+def test_continuing_developer_job_retains_report_destination(tmp_path: Path) -> None:
+    """A developer continuation receives the experiment-owned report path."""
+
+    async def run_test() -> None:
+        subagents = _FakeSubagents()
+        service = _service(tmp_path, subagents=subagents)
+        experiment = service.create(name="Policy search", slug="policy-search")
+        original = await service.dispatch_developer(experiment.id, "Implement the policy.")
+        original.status = SubagentJobStatus.INTERRUPTED
+
+        continued = await service.continue_job(experiment.id, original.run_id, "Finish the evaluation.")
+
+        assert continued.prompt == (
+            f"Finish the evaluation.\n\nWrite the full Inventory Lab experiment report to {experiment.report_md_path}."
+        )
 
     asyncio.run(run_test())
 
@@ -649,173 +892,3 @@ def test_service_uses_default_reconcile_and_closes(tmp_path: Path) -> None:
         assert (await stop_future).topic == "experiments.stop"
 
     asyncio.run(run_test())
-
-
-@pytest.mark.parametrize("explicit", [True, False])
-def test_experiment_service_uses_configured_catalog(tmp_path: Path, monkeypatch, explicit: bool) -> None:
-    from inventory_lab_assistant import config
-
-    runtime_config = config.get_config().model_copy(deep=True)
-    runtime_config.experiments = config.ExperimentConfig.model_validate({"metric_catalog": {"metrics": [
-        {"key": "reward", "label": "Reward", "format": "number", "direction": "maximize",
-         "display_order": 2, "leaderboard_priority": 1, "maximum": 10},
-        {"key": "latency", "label": "Latency", "format": "number", "direction": "none", "display_order": 0},
-    ]}})
-    monkeypatch.setattr(config, "get_config", lambda: runtime_config)
-    if explicit:
-        service = ExperimentService.from_config(
-            runtime_config.experiments, registry_path=tmp_path / "registry", repo_root=tmp_path,
-            workspace_root=tmp_path / "workspace",
-        )
-    else:
-        from inventory_lab_assistant.experiments import service as service_module
-
-        monkeypatch.setattr(service_module, "EXPERIMENT_STORE", tmp_path / "registry")
-        service = ExperimentService.from_config()
-    definitions = service.list_metric_definitions()
-    assert [m.key for m in definitions] == ["latency", "reward"]
-    definitions[1].maximum = 999
-    definitions.clear()
-    runtime_config.experiments.metric_catalog.metrics[0].maximum = 888
-    runtime_config.experiments.metric_catalog.metrics.clear()
-    assert service.list_metric_definitions()[1].maximum == 10
-
-
-def test_experiment_service_explicit_empty_catalog_does_not_use_defaults(tmp_path: Path) -> None:
-    from inventory_lab_assistant.config import ExperimentConfig
-    from inventory_lab_assistant.experiment_metrics import MetricCatalog
-
-    service = ExperimentService.from_config(
-        ExperimentConfig(metric_catalog=MetricCatalog(metrics=[])),
-        registry_path=tmp_path / "registry", repo_root=tmp_path, workspace_root=tmp_path / "workspace",
-    )
-    assert service.list_metric_definitions() == []
-
-
-@pytest.mark.parametrize("value", [True, "1.2", None, float("nan"), float("inf"), -float("inf")])
-def test_metric_model_rejects_non_json_numbers(value: object) -> None:
-    with pytest.raises(ValidationError, match="finite JSON numbers"):
-        Experiment(name="Invalid", metrics={"reward": value})
-
-
-def test_metric_model_has_independent_mapping_and_no_legacy_contract() -> None:
-    import inventory_lab_assistant.experiments as exports
-
-    one, two = Experiment(name="One"), Experiment(name="Two")
-    one.metrics["reward"] = 0
-    assert two.metrics == {}
-    assert not hasattr(exports, "ExperimentKPIs")
-    with pytest.raises(ValidationError, match="Extra inputs"):
-        Experiment(name="Legacy", kpis={})
-
-
-@pytest.mark.parametrize("metrics", [
-    {"unknown": 1}, {"mean_total_cost": True}, {"mean_total_cost": "1"},
-    {"mean_total_cost": None}, {"mean_total_cost": float("nan")},
-    {"mean_total_cost": float("inf")}, {"mean_total_cost": -float("inf")},
-    {"mean_total_cost": -1}, {"mean_fill_rate_percentage": 101},
-])
-def test_invalid_metrics_preserve_all_observable_state(tmp_path: Path, monkeypatch, metrics) -> None:
-    service = _service(tmp_path)
-    experiment = service.create(name="Invalid", slug="invalid")
-    service.set_status(experiment.id, ExperimentStatus.DEVELOP)
-    service.set_status(experiment.id, ExperimentStatus.EVALUATE)
-    experiment.report_md_path.write_bytes(b"prior report")
-    before = service.get(experiment.id).model_dump()
-    events = []
-    monkeypatch.setattr(service, "_publish", events.append)
-    with pytest.raises(ValueError):
-        service.finalize(experiment.id, status=ExperimentStatus.FAIL, report_markdown="new", metrics=metrics)
-    assert service.get(experiment.id).model_dump() == before
-    assert experiment.report_md_path.read_bytes() == b"prior report"
-    assert events == []
-
-
-@pytest.mark.parametrize("patch", [None, {}, {"mean_total_cost": 0}])
-def test_finalization_merges_partial_values_and_preserves_omissions(tmp_path: Path, patch) -> None:
-    service = _service(tmp_path)
-    experiment = service.create(name="Merge", slug="merge")
-    service.set_status(experiment.id, ExperimentStatus.DEVELOP)
-    record = service.set_status(experiment.id, ExperimentStatus.EVALUATE)
-    record.metrics = {"mean_total_cost": 10, "mean_fill_rate_percentage": 100}
-    service._registry.save(record)
-    result = service.finalize(experiment.id, status=ExperimentStatus.FAIL, report_markdown="report", metrics=patch)
-    assert result.metrics == {"mean_total_cost": 0.0 if patch else 10.0, "mean_fill_rate_percentage": 100.0}
-    assert all(type(value) is float for value in result.metrics.values())
-    assert service.get(experiment.id).metrics == result.metrics
-    with pytest.raises(InvalidExperimentTransitionError):
-        service.finalize(experiment.id, status=ExperimentStatus.FAIL, report_markdown="again")
-
-
-def test_merged_existing_values_are_validated_against_catalog(tmp_path: Path) -> None:
-    service = _service(tmp_path)
-    experiment = service.create(name="Invalid merged", slug="merged")
-    service.set_status(experiment.id, ExperimentStatus.DEVELOP)
-    record = service.set_status(experiment.id, ExperimentStatus.EVALUATE)
-    record.metrics = {"mean_fill_rate_percentage": 101}
-    service._registry.save(record)
-    with pytest.raises(ValueError, match="mean_fill_rate_percentage"):
-        service.finalize(experiment.id, status=ExperimentStatus.FAIL, report_markdown="report",
-                         metrics={"mean_total_cost": 1})
-    assert service.get(experiment.id) == record
-    assert not record.report_md_path.exists()
-
-
-@pytest.mark.parametrize("prior_report", [None, b"prior report"])
-def test_registry_failure_rolls_back_report_and_keeps_detached_record(
-    tmp_path: Path, monkeypatch, prior_report
-) -> None:
-    service = _service(tmp_path)
-    experiment = service.create(name="Rollback", slug="rollback")
-    service.set_status(experiment.id, ExperimentStatus.DEVELOP)
-    record = service.set_status(experiment.id, ExperimentStatus.EVALUATE)
-    record.metrics = {"mean_total_cost": 10}
-    service._registry.save(record)
-    if prior_report is not None:
-        record.report_md_path.write_bytes(prior_report)
-    before = record.model_dump()
-    events = []
-    monkeypatch.setattr(service, "_publish", events.append)
-    monkeypatch.setattr(service, "get", lambda _: record)
-
-    def fail_save(replacement):
-        assert replacement is not record
-        assert replacement.metrics is not record.metrics
-        assert replacement.status is ExperimentStatus.FAIL
-        raise OSError("injected persistence failure")
-
-    monkeypatch.setattr(service._registry, "save", fail_save)
-    with pytest.raises(OSError, match="injected"):
-        service.finalize(record.id, status=ExperimentStatus.FAIL, report_markdown="new", metrics={"mean_total_cost": 0})
-    assert record.model_dump() == before
-    assert service._registry.get(record.id).model_dump() == before
-    assert (record.report_md_path.read_bytes() if record.report_md_path.exists() else None) == prior_report
-    assert events == []
-
-
-@pytest.mark.parametrize("empty", [False, True])
-def test_custom_and_empty_catalog_success_keeps_receipt_and_terminal_gates(tmp_path: Path, empty: bool) -> None:
-    from inventory_lab_assistant.experiment_metrics import MetricCatalog
-
-    catalog = MetricCatalog.model_validate({"metrics": [] if empty else [
-        {"key": "reward", "label": "Reward", "format": "number", "minimum": 0, "maximum": 10,
-         "direction": "maximize", "display_order": 0, "leaderboard_priority": 1},
-    ]})
-    service = ExperimentService(registry=_experiment_registry(tmp_path / "registry"),
-                                repo_root=tmp_path, workspace_root=tmp_path / "workspace", metric_catalog=catalog)
-    experiment = service.create(name="Custom", slug="custom")
-    service.set_status(experiment.id, ExperimentStatus.DEVELOP)
-    record = service.set_status(experiment.id, ExperimentStatus.EVALUATE)
-    record.metrics = {} if empty else {"reward": 10}
-    service._registry.save(record)
-    with pytest.raises(ValueError, match="claimed_run_id"):
-        service.finalize(record.id, status=ExperimentStatus.SUCCESS, report_markdown="report")
-    with pytest.raises(ValueError, match="registered run receipt"):
-        service.finalize(record.id, status=ExperimentStatus.SUCCESS, report_markdown="report", claimed_run_id="r1")
-    run_id = _claim_baseline_run(service, experiment)
-    result = service.finalize(
-        record.id, status=ExperimentStatus.SUCCESS, report_markdown="report", claimed_run_id=run_id
-    )
-    assert result.metrics == record.metrics
-    with pytest.raises(InvalidExperimentTransitionError):
-        service.finalize(record.id, status=ExperimentStatus.SUCCESS, report_markdown="again", claimed_run_id=run_id)

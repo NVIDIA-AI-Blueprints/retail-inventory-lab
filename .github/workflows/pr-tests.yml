@@ -28,7 +28,7 @@ jobs:
           - "3.13"
         package:
           - inventory-lab
-          - inventory-lab-assistant
+          - inventory-agent
 
     env:
       PYTHONUNBUFFERED: "1"
@@ -54,9 +54,9 @@ jobs:
           uv venv --python "${{ matrix.python-version }}"
           uv pip install -e "inventory-lab[dev,torchrl]"
 
-      - name: Install inventory-lab-assistant dependencies
-        if: ${{ matrix.package == 'inventory-lab-assistant' }}
-        run: uv sync --package inventory-lab-assistant --extra dev
+      - name: Install inventory-agent dependencies
+        if: ${{ matrix.package == 'inventory-agent' }}
+        run: uv sync --package inventory-agent --extra dev
 
       - name: Lint inventory-lab
         if: ${{ matrix.package == 'inventory-lab' }}
@@ -67,7 +67,7 @@ jobs:
         working-directory: inventory-lab
         run: |
           uv run --no-project python -c "import torchrl, tensordict"
-          uv run --no-project python -m pytest --ignore=tests/regression/test_agent_treatment_worker.py -m "not gpu and not slow and not live"
+          uv run --no-project python -m pytest -m "not gpu and not slow and not live"
 
       - name: Check library minimal wheel and TorchRL endpoints
         if: ${{ matrix.package == 'inventory-lab' && matrix.python-version == '3.11' }}
@@ -75,15 +75,15 @@ jobs:
           uv run --no-project python inventory-lab/scripts/check_release_dependencies.py --mode minimal --output-dir "${RUNNER_TEMP}/inventory-minimal"
           uv run --no-project python inventory-lab/scripts/check_release_dependencies.py --mode torchrl-bounds --output-dir "${RUNNER_TEMP}/inventory-torchrl"
 
-      - name: Lint inventory-lab-assistant
-        if: ${{ matrix.package == 'inventory-lab-assistant' }}
-        run: uv run --package inventory-lab-assistant python -m ruff check agent/src agent/tests
+      - name: Lint inventory-agent
+        if: ${{ matrix.package == 'inventory-agent' }}
+        run: uv run --package inventory-agent python -m ruff check agent/src agent/tests
 
-      - name: Type check inventory-lab-assistant
-        if: ${{ matrix.package == 'inventory-lab-assistant' }}
+      - name: Type check inventory-agent
+        if: ${{ matrix.package == 'inventory-agent' }}
         working-directory: agent
-        run: uv run --package inventory-lab-assistant python -m mypy
+        run: uv run --package inventory-agent python -m mypy
 
-      - name: Run inventory-lab-assistant tests
-        if: ${{ matrix.package == 'inventory-lab-assistant' }}
-        run: uv run --package inventory-lab-assistant python -m pytest agent/tests
+      - name: Run inventory-agent tests
+        if: ${{ matrix.package == 'inventory-agent' }}
+        run: uv run --package inventory-agent python -m pytest agent/tests

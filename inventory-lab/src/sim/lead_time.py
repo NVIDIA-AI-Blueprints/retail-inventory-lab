@@ -3,7 +3,7 @@
 Device-side module that resolves scenario-owned lead-time parameters
 and optionally samples stochastic lead times per period.
 
-Implements equation (L) from docs/math_appendix.md A.4:
+Implements equation (L) from docs/lab/math_appendix.md A.4:
 
     L_{e,k,t} = clamp(project(Normal(mu, sigma)), clamp_min, clamp_max)
     L_{e,k,t} = clamp(project(mu), clamp_min, clamp_max)       [fixed]

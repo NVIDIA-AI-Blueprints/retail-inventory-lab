@@ -6,39 +6,35 @@ import os
 from pathlib import Path
 
 import pytest
+import yaml
 from pydantic import ValidationError
 
-from inventory_lab_assistant import config as assistant_config
-from inventory_lab_assistant.config import (
+from inventory_agent import config as inventory_config
+from inventory_agent.config import (
     ACPSubagentConfig,
-    AgentConfig,
     AIQSubagentConfig,
     APIConfig,
-    AssistantConfig,
-    AssistantConfigError,
     ClaudeCodeSubagentConfig,
     CodexSubagentConfig,
     DisabledSubagentConfig,
+    InventoryAgentConfig,
+    InventoryAgentConfigError,
+    JudgeConfig,
     LoggingConfig,
     ModelConfig,
     SubagentsConfig,
-    SummarizationConfig,
 )
 
 
 def test_repository_state_defaults_to_user_project_root() -> None:
     """Repository-specific state stays in the user's keyed project directory."""
-    expected_root = assistant_config.AGENT_ROOT / "projects" / assistant_config.REPO_KEY
+    expected_root = inventory_config.AGENT_ROOT / "projects" / inventory_config.REPO_KEY
 
-    assert expected_root == assistant_config.PROJECT_STATE_ROOT
-    assert expected_root / "checkpoints.db" == assistant_config.CHECKPOINTS_DB
-    assert expected_root / "chat_history" == assistant_config.CHAT_HISTORY
-    assert expected_root / "experiments" == assistant_config.EXPERIMENT_STORE
-    assert expected_root / "experiment-workspaces" == assistant_config.EXPERIMENT_WORKSPACE_ROOT
-    assert assistant_config.EXPERIMENT_STORE not in assistant_config.EXPERIMENT_WORKSPACE_ROOT.parents
-    assert expected_root / "subagents" == assistant_config.SUBAGENT_STORE
-    assert assistant_config.LOG_DIR == assistant_config.AGENT_ROOT / "logs"
-    assert assistant_config.repository_state_root(assistant_config.REPO_ROOT) == expected_root
+    assert expected_root == inventory_config.PROJECT_STATE_ROOT
+    assert expected_root / "experiments" == inventory_config.EXPERIMENT_STORE
+    assert expected_root / "judge_inbox" == inventory_config.JUDGE_INBOX_STORE
+    assert expected_root / "subagents" == inventory_config.SUBAGENT_STORE
+    assert inventory_config.LOG_DIR == inventory_config.AGENT_ROOT / "logs"
 
 
 def test_get_path_exports_selected_path(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
@@ -46,7 +42,7 @@ def test_get_path_exports_selected_path(monkeypatch: pytest.MonkeyPatch, tmp_pat
     env_var = "TEST_AGENT_CONFIG_PATH"
     monkeypatch.delenv(env_var, raising=False)
 
-    default_path = assistant_config._get_path("config.yaml", env_var, root=tmp_path / "default")
+    default_path = inventory_config._get_path("config.yaml", env_var, root=tmp_path / "default")
 
     assert default_path == tmp_path / "default" / "config.yaml"
     assert os.environ[env_var] == str(default_path)
@@ -54,7 +50,7 @@ def test_get_path_exports_selected_path(monkeypatch: pytest.MonkeyPatch, tmp_pat
     override_path = tmp_path / "override" / "assistant.yaml"
     monkeypatch.setenv(env_var, str(override_path))
 
-    selected_path = assistant_config._get_path("ignored.yaml", env_var, root=tmp_path / "ignored")
+    selected_path = inventory_config._get_path("ignored.yaml", env_var, root=tmp_path / "ignored")
 
     assert selected_path == override_path
     assert os.environ[env_var] == str(override_path)
@@ -68,7 +64,7 @@ def test_find_repo_root_uses_nearest_git_directory(tmp_path: Path) -> None:
     nested.mkdir(parents=True)
     (repo_root / ".git").touch()
 
-    assert assistant_config._find_repo_root(nested) == repo_root
+    assert inventory_config._find_repo_root(nested) == repo_root
 
 
 def test_repo_key_is_readable_and_path_specific(tmp_path: Path) -> None:
@@ -76,9 +72,9 @@ def test_repo_key_is_readable_and_path_specific(tmp_path: Path) -> None:
     first = tmp_path / "Inventory Lab"
     second = tmp_path / "other" / "Inventory Lab"
 
-    assert assistant_config._repo_key(first).startswith("Inventory-Lab-")
-    assert assistant_config._repo_key(first) == assistant_config._repo_key(first)
-    assert assistant_config._repo_key(first) != assistant_config._repo_key(second)
+    assert inventory_config._repo_key(first).startswith("Inventory-Lab-")
+    assert inventory_config._repo_key(first) == inventory_config._repo_key(first)
+    assert inventory_config._repo_key(first) != inventory_config._repo_key(second)
 
 
 def test_api_config_uses_local_defaults() -> None:
@@ -110,10 +106,17 @@ def test_model_config_uses_request_defaults() -> None:
     """Only the model URL and name are required."""
     config = ModelConfig(url="http://localhost:11434/v1", name="test-model")
 
+    assert config.temperature == 0
     assert config.max_retries == 3
-    assert config.empty_response_retries == 5
     assert config.timeout == 120
     assert config.api_key_never_null.get_secret_value() == "not-set"
+
+
+@pytest.mark.parametrize("temperature", [-0.1, 2.1])
+def test_model_config_rejects_temperature_outside_supported_range(temperature: float) -> None:
+    """ModelConfig accepts only OpenAI-compatible temperature values."""
+    with pytest.raises(ValidationError, match="temperature"):
+        ModelConfig(url="http://localhost:11434/v1", name="test-model", temperature=temperature)
 
 
 def test_subagents_config_defaults_max_concurrent() -> None:
@@ -131,6 +134,7 @@ def test_subagents_config_defaults_max_concurrent() -> None:
         "AIQ-backed research agent for gathering external context and producing research reports."
     )
     assert isinstance(config.developer, ACPSubagentConfig)
+    assert config.researcher.response_cache == Path("research")
     assert config.developer.model is None
     assert config.developer.model_config_id == "model"
     assert config.developer.resumable is True
@@ -147,13 +151,11 @@ def test_subagents_config_defaults_researcher_to_disabled() -> None:
     assert isinstance(config.researcher, DisabledSubagentConfig)
     assert config.backend_configs() == {"developer": config.developer}
     assert config.backend_descriptions() == {"developer": config.developer_description}
-    assert config.disabled_subagents() == {
-        "researcher": "Research is disabled; continue without this step."
-    }
+    assert config.disabled_subagents() == {"researcher": "Research is disabled; continue without this step."}
 
 
 def test_subagents_config_accepts_custom_disabled_research_guidance() -> None:
-    """A disabled researcher can provide manager-facing continuation guidance."""
+    """A disabled researcher can provide workflow continuation guidance."""
     config = SubagentsConfig.model_validate(
         {
             "developer": {"type": "codex"},
@@ -176,10 +178,12 @@ def test_codex_subagent_config_provides_acp_defaults() -> None:
 
     assert config.type == "codex"
     assert config.command == "npx"
-    assert config.args == ["@zed-industries/codex-acp@0.16.0"]
+    assert config.args == ["-y", "@agentclientprotocol/codex-acp@latest"]
     assert config.env == ["OPENAI_API_KEY"]
     assert config.model == "gpt-5.4"
     assert config.model_config_id == "model"
+    assert config.session_mode == "agent"
+    assert config.permission_policy == "ask"
     assert config.resumable is True
 
 
@@ -189,11 +193,20 @@ def test_claude_code_subagent_config_provides_acp_defaults() -> None:
 
     assert config.type == "claude-code"
     assert config.command == "npx"
-    assert config.args == ["@agentclientprotocol/claude-agent-acp"]
+    assert config.args == ["-y", "@agentclientprotocol/claude-agent-acp@latest"]
     assert config.env == ["ANTHROPIC_API_KEY"]
     assert config.model == "claude-opus-4-6"
     assert config.model_config_id == "model"
+    assert config.session_mode == "auto"
+    assert config.permission_policy == "ask"
     assert config.resumable is True
+
+
+def test_custom_acp_subagent_defaults_to_allow_once_permissions() -> None:
+    """Custom ACP configurations retain their permissive compatibility default."""
+    config = ACPSubagentConfig(type="acp", command="custom-acp")
+
+    assert config.permission_policy == "allow_once"
 
 
 def test_acp_subagent_config_can_disable_thread_resume() -> None:
@@ -219,28 +232,52 @@ def test_opinionated_subagent_config_has_static_thread_resume() -> None:
     [
         (CodexSubagentConfig, {"command": "codex-acp"}),
         (CodexSubagentConfig, {"args": ["other-adapter"]}),
+        (CodexSubagentConfig, {"session_mode": "read-only"}),
+        (CodexSubagentConfig, {"session_mode": None}),
         (ClaudeCodeSubagentConfig, {"env": ["OTHER_API_KEY"]}),
         (ClaudeCodeSubagentConfig, {"model_config_id": "other-model"}),
+        (ClaudeCodeSubagentConfig, {"session_mode": "acceptEdits"}),
+        (ClaudeCodeSubagentConfig, {"session_mode": None}),
     ],
 )
 def test_opinionated_subagent_config_rejects_default_overrides(
     config_type: type[CodexSubagentConfig] | type[ClaudeCodeSubagentConfig],
-    override: dict[str, str | list[str]],
+    override: dict[str, str | list[str] | None],
 ) -> None:
     """Opinionated ACP presets reject overridden launch settings."""
-    with pytest.raises(ValidationError, match="opinionated subagent settings cannot be overridden"):
+    with pytest.raises(ValidationError, match="subagent preset does not allow overriding"):
         config_type(**override)
 
 
-def test_assistant_config_parses_codex_subagent_type(tmp_path: Path) -> None:
-    """Assistant configuration recognizes the built-in Codex discriminator."""
+def test_opinionated_subagent_config_error_recommends_equivalent_custom_acp_block() -> None:
+    """Preset override errors provide a copyable generic ACP configuration."""
+    with pytest.raises(ValidationError) as exc_info:
+        CodexSubagentConfig(
+            args=["@zed-industries/codex-acp@latest"],
+            model="gpt-5.6-terra",
+        )
+
+    message = str(exc_info.value)
+    assert "the 'codex' subagent preset does not allow overriding: args" in message
+    assert "replace that subagent block with:" in message
+    assert "type: acp" in message
+    assert "command: npx" in message
+    assert "- '@zed-industries/codex-acp@latest'" in message
+    assert "- OPENAI_API_KEY" in message
+    assert "model: gpt-5.6-terra" in message
+    assert "session_mode: agent" in message
+    assert "permission_policy: ask" in message
+
+
+def test_inventory_agent_config_parses_codex_subagent_type(tmp_path: Path) -> None:
+    """Inventory Agent configuration recognizes the built-in Codex discriminator."""
     path = tmp_path / "config.yaml"
     path.write_text(
         """
-model:
-  url: http://localhost:11434/v1
-  name: test-model
-agent: {}
+judge:
+  model:
+    url: http://localhost:11434/v1
+    name: test-model
 subagents:
   researcher:
     type: aiq
@@ -252,21 +289,21 @@ subagents:
         encoding="utf-8",
     )
 
-    config = AssistantConfig.from_yaml_file(path)
+    config = InventoryAgentConfig.from_yaml_file(path)
 
     assert isinstance(config.subagents.developer, CodexSubagentConfig)
     assert config.subagents.developer.model == "gpt-5.4"
 
 
-def test_assistant_config_parses_claude_code_subagent_type(tmp_path: Path) -> None:
-    """Assistant configuration recognizes the built-in Claude Code discriminator."""
+def test_inventory_agent_config_parses_claude_code_subagent_type(tmp_path: Path) -> None:
+    """Inventory Agent configuration recognizes the built-in Claude Code discriminator."""
     path = tmp_path / "config.yaml"
     path.write_text(
         """
-model:
-  url: http://localhost:11434/v1
-  name: test-model
-agent: {}
+judge:
+  model:
+    url: http://localhost:11434/v1
+    name: test-model
 subagents:
   researcher:
     type: aiq
@@ -278,55 +315,71 @@ subagents:
         encoding="utf-8",
     )
 
-    config = AssistantConfig.from_yaml_file(path)
+    config = InventoryAgentConfig.from_yaml_file(path)
 
     assert isinstance(config.subagents.developer, ClaudeCodeSubagentConfig)
     assert config.subagents.developer.model == "claude-opus-4-6"
 
 
-def test_assistant_config_defaults_tool_call_limit() -> None:
-    """AgentConfig defaults manager middleware settings."""
-    config = AgentConfig()
+def test_judge_config_defaults_runtime_limits() -> None:
+    """JudgeConfig defaults its decision limits."""
+    config = JudgeConfig(model=ModelConfig(url="http://localhost:11434/v1", name="judge-model"))
 
-    assert config.tool_call_limit.run == 100
-    assert config.tool_call_limit.thread == 100
-    assert config.model_retry.max_retries == 2
-    assert config.model_retry.on_failure == "continue"
-    assert config.model_retry.backoff_factor == 2.0
-    assert config.model_retry.initial_delay == 1.0
-    assert config.model_retry.max_delay == 60.0
-    assert config.model_retry.jitter is True
-    assert config.summarization.model is None
-    assert config.summarization.trigger_tokens == 750_000
-    assert config.summarization.keep_messages == 15
+    assert config.tool_call_limit == 100
+    assert config.max_concurrent == 4
 
 
-def test_summarization_config_accepts_model_override() -> None:
-    """SummarizationConfig can use a dedicated model."""
-    config = SummarizationConfig(
-        model=ModelConfig(url="http://localhost:11434/v1", name="summary-model"),
-        trigger_tokens=20_000,
-        keep_messages=10,
+def test_inventory_agent_config_parses_judge_settings(tmp_path: Path) -> None:
+    """Inventory Agent configuration accepts explicit judge settings."""
+    path = tmp_path / "config.yaml"
+    path.write_text(
+        """
+judge:
+  model:
+    url: http://judge.example/v1
+    name: judge-model
+    temperature: 0.2
+  tool_call_limit: 20
+  max_concurrent: 2
+subagents:
+  developer:
+    type: acp
+    command: developer
+""".lstrip(),
+        encoding="utf-8",
     )
 
-    assert config.model is not None
-    assert config.model.name == "summary-model"
-    assert config.trigger_tokens == 20_000
-    assert config.keep_messages == 10
+    parsed = InventoryAgentConfig.from_yaml_file(path)
+
+    assert parsed.judge.model.name == "judge-model"
+    assert parsed.judge.model.temperature == 0.2
+    assert parsed.judge.tool_call_limit == 20
+    assert parsed.judge.max_concurrent == 2
 
 
-def test_assistant_config_requires_subagents() -> None:
-    """AssistantConfig requires the subagent section and developer backend."""
+def test_judge_config_rejects_thread_tool_call_limits() -> None:
+    """JudgeConfig accepts only one per-decision tool-call limit."""
+    with pytest.raises(ValidationError, match="tool_call_limit"):
+        JudgeConfig.model_validate(
+            {
+                "model": {"url": "http://localhost:11434/v1", "name": "judge-model"},
+                "tool_call_limit": {"run": 100, "thread": 100},
+            }
+        )
+
+
+def test_inventory_agent_config_requires_subagents() -> None:
+    """InventoryAgentConfig requires the subagent section and developer backend."""
     with pytest.raises(ValidationError, match="subagents"):
-        AssistantConfig(model=ModelConfig(url="http://localhost:11434/v1", name="test-model"))
+        InventoryAgentConfig(judge=JudgeConfig(model=ModelConfig(url="http://localhost:11434/v1", name="judge-model")))
 
 
 def test_subagents_config_validates_max_concurrent() -> None:
     """SubagentsConfig requires at least one active subagent slot."""
     with pytest.raises(ValidationError, match="max_concurrent"):
-        AssistantConfig.model_validate(
+        InventoryAgentConfig.model_validate(
             {
-                "model": {"url": "http://localhost:11434/v1", "name": "test-model"},
+                "judge": {"model": {"url": "http://localhost:11434/v1", "name": "judge-model"}},
                 "subagents": {
                     "max_concurrent": 0,
                     "researcher": {"type": "aiq", "url": "localhost:8000"},
@@ -339,9 +392,9 @@ def test_subagents_config_validates_max_concurrent() -> None:
 def test_subagent_config_requires_backend_fields() -> None:
     """Subagent specs require the field needed by their backend type."""
     with pytest.raises(ValidationError, match="url"):
-        AssistantConfig.model_validate(
+        InventoryAgentConfig.model_validate(
             {
-                "model": {"url": "http://localhost:11434/v1", "name": "test-model"},
+                "judge": {"model": {"url": "http://localhost:11434/v1", "name": "judge-model"}},
                 "subagents": {
                     "researcher": {"type": "aiq"},
                     "developer": {"type": "acp", "command": "npx"},
@@ -350,9 +403,9 @@ def test_subagent_config_requires_backend_fields() -> None:
         )
 
     with pytest.raises(ValidationError, match="command"):
-        AssistantConfig.model_validate(
+        InventoryAgentConfig.model_validate(
             {
-                "model": {"url": "http://localhost:11434/v1", "name": "test-model"},
+                "judge": {"model": {"url": "http://localhost:11434/v1", "name": "judge-model"}},
                 "subagents": {
                     "researcher": {"type": "aiq", "url": "localhost:8000"},
                     "developer": {"type": "acp"},
@@ -361,62 +414,97 @@ def test_subagent_config_requires_backend_fields() -> None:
         )
 
 
-def test_assistant_config_requires_existing_yaml(tmp_path: Path) -> None:
-    """AssistantConfig raises when the YAML file does not exist."""
+def test_inventory_agent_config_requires_existing_yaml(tmp_path: Path) -> None:
+    """InventoryAgentConfig raises when the YAML file does not exist."""
     with pytest.raises(FileNotFoundError):
-        AssistantConfig.from_yaml_file(tmp_path / "missing.yaml")
+        InventoryAgentConfig.from_yaml_file(tmp_path / "missing.yaml")
 
 
-def test_assistant_config_reports_malformed_yaml_with_path(tmp_path: Path) -> None:
-    """AssistantConfig identifies malformed YAML and its source file."""
+def test_inventory_agent_config_reports_malformed_yaml_with_path(tmp_path: Path) -> None:
+    """InventoryAgentConfig identifies malformed YAML and its source file."""
     path = tmp_path / "config.yaml"
     path.write_text("model: [\n", encoding="utf-8")
 
-    with pytest.raises(AssistantConfigError, match=f"Invalid YAML in assistant config file {path}"):
-        AssistantConfig.from_yaml_file(path)
+    with pytest.raises(InventoryAgentConfigError, match=f"Invalid YAML in Inventory Agent config file {path}"):
+        InventoryAgentConfig.from_yaml_file(path)
 
 
-def test_assistant_config_reports_schema_errors_with_path(tmp_path: Path) -> None:
-    """AssistantConfig identifies schema failures and their source file."""
+def test_inventory_agent_config_reports_schema_errors_with_path(tmp_path: Path) -> None:
+    """InventoryAgentConfig identifies schema failures and their source file."""
     path = tmp_path / "config.yaml"
     path.write_text("model: {}\n", encoding="utf-8")
 
-    with pytest.raises(AssistantConfigError, match=f"Invalid assistant config file {path}"):
-        AssistantConfig.from_yaml_file(path)
+    with pytest.raises(InventoryAgentConfigError, match=f"Invalid Inventory Agent config file {path}"):
+        InventoryAgentConfig.from_yaml_file(path)
 
 
-def test_assistant_config_reports_read_errors_with_path(tmp_path: Path) -> None:
-    """AssistantConfig identifies files that cannot be read."""
+def test_inventory_agent_config_reports_read_errors_with_path(tmp_path: Path) -> None:
+    """InventoryAgentConfig identifies files that cannot be read."""
     path = tmp_path / "config.yaml"
     path.mkdir()
 
-    with pytest.raises(AssistantConfigError, match=f"Unable to read assistant config file {path}"):
-        AssistantConfig.from_yaml_file(path)
+    with pytest.raises(InventoryAgentConfigError, match=f"Unable to read Inventory Agent config file {path}"):
+        InventoryAgentConfig.from_yaml_file(path)
 
 
-@pytest.mark.parametrize("experiments, expected", [
-    ({}, "mean_total_cost"),
-    ({"metric_catalog": {}}, "mean_total_cost"),
-    ({"metric_catalog": {"metrics": []}}, None),
-    ({"metric_catalog": {"metrics": [{"key": "reward", "label": "Reward", "format": "number",
-      "direction": "maximize", "display_order": 0, "leaderboard_priority": 1}]}}, "reward"),
-])
-def test_config_loads_metric_catalog(tmp_path: Path, experiments, expected) -> None:
-    import yaml
-
+@pytest.mark.parametrize(
+    ("experiments", "expected"),
+    [
+        ({}, "mean_total_cost"),
+        ({"metric_catalog": {}}, "mean_total_cost"),
+        ({"metric_catalog": {"metrics": []}}, None),
+        (
+            {
+                "metric_catalog": {
+                    "metrics": [
+                        {
+                            "key": "reward",
+                            "label": "Reward",
+                            "format": "number",
+                            "direction": "maximize",
+                            "display_order": 0,
+                            "leaderboard_priority": 1,
+                        }
+                    ]
+                }
+            },
+            "reward",
+        ),
+    ],
+)
+def test_config_loads_metric_catalog(
+    tmp_path: Path,
+    experiments: dict[str, object],
+    expected: str | None,
+) -> None:
+    """Configuration loads default, empty, and custom metric catalogs."""
     path = tmp_path / "config.yaml"
-    path.write_text(yaml.safe_dump({"model": {"url": "http://localhost", "name": "test"},
-                                   "agent": {}, "subagents": {"developer": {"type": "codex"}},
-                                   "experiments": experiments}))
-    metrics = AssistantConfig.from_yaml_file(path).experiments.metric_catalog.metrics
+    path.write_text(
+        yaml.safe_dump(
+            {
+                "judge": {"model": {"url": "http://localhost", "name": "test"}},
+                "subagents": {"developer": {"type": "codex"}},
+                "experiments": experiments,
+            }
+        ),
+        encoding="utf-8",
+    )
+
+    metrics = InventoryAgentConfig.from_yaml_file(path).experiments.metric_catalog.metrics
+
     assert (metrics[0].key if metrics else None) == expected
 
 
 def test_config_rejects_invalid_metric_catalog_on_load(tmp_path: Path) -> None:
+    """Configuration rejects a nonempty catalog without a primary metric."""
     path = tmp_path / "config.yaml"
-    path.write_text("model: {url: 'http://localhost', name: test}\nagent: {}\n"
-                    "subagents: {developer: {type: codex}}\nexperiments:\n  metric_catalog:\n"
-                    "    metrics:\n      - {key: reward, label: Reward, format: number, "
-                    "direction: maximize, display_order: 0}\n")
-    with pytest.raises(AssistantConfigError, match="priority-1"):
-        AssistantConfig.from_yaml_file(path)
+    path.write_text(
+        "judge: {model: {url: 'http://localhost', name: test}}\n"
+        "subagents: {developer: {type: codex}}\n"
+        "experiments:\n  metric_catalog:\n"
+        "    metrics:\n      - {key: reward, label: Reward, format: number, "
+        "direction: maximize, display_order: 0}\n",
+        encoding="utf-8",
+    )
+    with pytest.raises(InventoryAgentConfigError, match="priority-1"):
+        InventoryAgentConfig.from_yaml_file(path)
