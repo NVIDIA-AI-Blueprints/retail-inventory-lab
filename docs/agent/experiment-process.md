@@ -45,12 +45,9 @@ paths. Job history remains authoritative in the subagent service:
 - `src_dir_path`: source directory containing experiment code.
 - `run_dir_path`: run directory containing generated outputs.
 - `report_md_path`: final lab report markdown path.
-- `kpis`: promoted results from the authoritative evaluation:
-  - `mean_total_cost`
-  - `mean_fill_rate_percentage`
-  - `mean_service_level_percentage`
-  - `total_cost_std`
-  - `cvar_95_total_cost`
+- `metrics`: promoted numeric results from the authoritative evaluation. Keys,
+  bounds, formatting, display order, and ranking behavior come from the
+  configured metric catalog.
 
 Creation accepts a human-readable name, a one-segment slug, and a parent
 experiment ID. The first experiment may omit its parent; every subsequent
@@ -77,6 +74,8 @@ artifacts remain under the paths stored on the experiment record.
 The manager uses experiment tools rather than registries or direct state edits:
 
 - `list_experiments`: list tracked experiments.
+- `list_experiment_metrics`: list configured metric definitions and ranking
+  metadata.
 - `get_experiment`: inspect one experiment record.
 - `get_experiment_activity`: inspect an experiment and its research and
   development jobs.
@@ -87,8 +86,8 @@ The manager uses experiment tools rather than registries or direct state edits:
   experiment to `DRAFT`.
 - `cancel_experiment`: stop all active linked subagents and finish the
   experiment as `FAIL`.
-- `finish_experiment`: validate the persisted report, promote its five KPIs,
-  and mark the experiment `SUCCESS`.
+- `finish_experiment`: validate the persisted report, promote the configured
+  metrics, and mark the experiment `SUCCESS`.
 - `block_experiment`: block the pending judge item with an actionable reason.
 - `dispatch_experiment_research`: delegate `RESEARCH` to a researcher subagent,
   or return continuation guidance when research is disabled.
@@ -177,9 +176,10 @@ All workflow status changes remain available to internal pipeline services.
 reintroduced later without changing consumers. The manager has semantic pause
 and cancellation operations instead of a general status setter.
 
-The judge uses `finish_experiment` after verifying the persisted report and
-reading all five KPI values from it. User cancellation records a short
-cancellation report and finishes the experiment as `FAIL`.
+The judge calls `list_experiment_metrics`, verifies the persisted report, reads
+every configured result value from it, and then uses `finish_experiment`. User
+cancellation records a short cancellation report and finishes the experiment
+as `FAIL`.
 
 ## Operational Rules
 

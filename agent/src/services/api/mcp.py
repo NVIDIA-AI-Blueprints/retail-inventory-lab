@@ -10,7 +10,7 @@ from pydantic import Field
 
 from ...helpers import tool_response_json
 from ..experiments import ExperimentService
-from ..experiments.models import ExperimentKPIs
+from ..experiments.models import MetricValue
 from ..experiments.operations import ExperimentOperations
 from ..inbox import JudgeInboxService
 from ..subagents import SubagentService
@@ -59,6 +59,11 @@ def build_mcp_server(
         return await experiment_operations.list_experiments()
 
     @server.tool(tags={"query"}, annotations=_QUERY_ANNOTATIONS)
+    async def list_experiment_metrics() -> str:
+        """List configured metric keys, bounds, formats, and ranking metadata."""
+        return await experiment_operations.list_experiment_metrics()
+
+    @server.tool(tags={"query"}, annotations=_QUERY_ANNOTATIONS)
     async def get_experiment(experiment_id: ExperimentId) -> str:
         """Return one tracked experiment by id."""
         return await experiment_operations.get_experiment(experiment_id)
@@ -97,7 +102,7 @@ def build_mcp_server(
 
     @server.tool(tags={"mutation"}, annotations=_MUTATION_ANNOTATIONS)
     async def restart_experiment(experiment_id: ExperimentId) -> str:
-        """Reset a terminal experiment to draft and clear its KPIs."""
+        """Reset a terminal experiment to draft and clear its metrics."""
         return await experiment_operations.restart_experiment(experiment_id)
 
     @server.tool(tags={"mutation"}, annotations=_MUTATION_ANNOTATIONS)
@@ -113,23 +118,10 @@ def build_mcp_server(
     @server.tool(tags={"mutation"}, annotations=_MUTATION_ANNOTATIONS)
     async def finish_experiment(
         experiment_id: ExperimentId,
-        mean_total_cost: float,
-        mean_fill_rate_percentage: float,
-        mean_service_level_percentage: float,
-        total_cost_std: float,
-        cvar_95_total_cost: float,
+        metrics: dict[str, MetricValue],
     ) -> str:
         """Use the persisted report and mark an experiment successful."""
-        return await experiment_operations.finish_experiment(
-            experiment_id,
-            ExperimentKPIs(
-                mean_total_cost=mean_total_cost,
-                mean_fill_rate_percentage=mean_fill_rate_percentage,
-                mean_service_level_percentage=mean_service_level_percentage,
-                total_cost_std=total_cost_std,
-                cvar_95_total_cost=cvar_95_total_cost,
-            ),
-        )
+        return await experiment_operations.finish_experiment(experiment_id, metrics)
 
     @server.tool(tags={"mutation"}, annotations=_MUTATION_ANNOTATIONS)
     async def block_experiment(experiment_id: ExperimentId, message: BlockMessage) -> str:

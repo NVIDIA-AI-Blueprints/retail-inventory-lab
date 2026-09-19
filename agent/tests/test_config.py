@@ -6,6 +6,7 @@ import os
 from pathlib import Path
 
 import pytest
+import yaml
 from pydantic import ValidationError
 
 from inventory_agent import config as inventory_config
@@ -443,4 +444,67 @@ def test_inventory_agent_config_reports_read_errors_with_path(tmp_path: Path) ->
     path.mkdir()
 
     with pytest.raises(InventoryAgentConfigError, match=f"Unable to read Inventory Agent config file {path}"):
+        InventoryAgentConfig.from_yaml_file(path)
+
+
+@pytest.mark.parametrize(
+    ("experiments", "expected"),
+    [
+        ({}, "mean_total_cost"),
+        ({"metric_catalog": {}}, "mean_total_cost"),
+        ({"metric_catalog": {"metrics": []}}, None),
+        (
+            {
+                "metric_catalog": {
+                    "metrics": [
+                        {
+                            "key": "reward",
+                            "label": "Reward",
+                            "format": "number",
+                            "direction": "maximize",
+                            "display_order": 0,
+                            "leaderboard_priority": 1,
+                        }
+                    ]
+                }
+            },
+            "reward",
+        ),
+    ],
+)
+def test_config_loads_metric_catalog(
+    tmp_path: Path,
+    experiments: dict[str, object],
+    expected: str | None,
+) -> None:
+    """Configuration loads default, empty, and custom metric catalogs."""
+    path = tmp_path / "config.yaml"
+    path.write_text(
+        yaml.safe_dump(
+            {
+                "judge": {"model": {"url": "http://localhost", "name": "test"}},
+                "subagents": {"developer": {"type": "codex"}},
+                "experiments": experiments,
+            }
+        ),
+        encoding="utf-8",
+    )
+
+    metrics = InventoryAgentConfig.from_yaml_file(path).experiments.metric_catalog.metrics
+
+    assert (metrics[0].key if metrics else None) == expected
+
+
+def test_config_rejects_invalid_metric_catalog_on_load(tmp_path: Path) -> None:
+    """Configuration rejects a nonempty catalog without a primary metric."""
+    path = tmp_path / "config.yaml"
+    path.write_text(
+        "judge: {model: {url: 'http://localhost', name: test}}\n"
+        "subagents: {developer: {type: codex}}\n"
+        "experiments:\n  metric_catalog:\n"
+        "    metrics:\n      - {key: reward, label: Reward, format: number, "
+        "direction: maximize, display_order: 0}\n",
+        encoding="utf-8",
+    )
+    with pytest.raises(InventoryAgentConfigError, match="priority-1"):
         InventoryAgentConfig.from_yaml_file(path)

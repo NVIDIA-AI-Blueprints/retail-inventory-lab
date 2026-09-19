@@ -110,7 +110,7 @@ def test_build_judge_graph_configures_discovered_lifecycle_tools(monkeypatch) ->
     assert any(isinstance(item, MutationLimitsMiddleware) for item in captured["middleware"])
     tool_filter = next(item for item in captured["middleware"] if isinstance(item, ToolFilterMiddleware))
     assert tool_filter._allowed_tool_names == (
-        judge.JUDGE_LIFECYCLE_TOOL_NAMES | judge.JUDGE_READ_ONLY_FILESYSTEM_TOOL_NAMES
+        judge.JUDGE_LIFECYCLE_TOOL_NAMES | judge.JUDGE_READ_ONLY_TOOL_NAMES
     )
 
 

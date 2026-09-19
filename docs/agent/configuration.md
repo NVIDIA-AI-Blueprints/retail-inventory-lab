@@ -18,6 +18,23 @@ judge:
     timeout: 120
   tool_call_limit: 100
   max_concurrent: 4
+experiments:
+  metric_catalog:
+    metrics:
+      - key: reward
+        label: Mean reward
+        format: number
+        direction: maximize
+        display_order: 0
+        leaderboard_priority: 1
+      - key: latency_ms
+        label: Evaluation latency
+        unit: ms
+        format: number
+        minimum: 0
+        direction: minimize
+        display_order: 1
+        leaderboard_priority: 2
 api:
   host: 127.0.0.1
   port: 8080
@@ -42,6 +59,17 @@ subagents:
   `max_retries` defaults to `3`; `timeout` defaults to `120` seconds.
   `judge.tool_call_limit` defaults to `100`, and `judge.max_concurrent` defaults
   to `4`.
+- `experiments` (optional): configures the metric catalog used to validate,
+  persist, rank, and display experiment results. `metric_catalog.metrics` is an
+  ordered list of definitions. Omitting `experiments` uses the five Inventory
+  Lab metrics; set `metrics: []` to disable result metrics.
+- Each metric requires a lowercase underscore-separated `key`, human-readable
+  `label`, `format` (`number` or `percentage`), `direction` (`minimize`,
+  `maximize`, or `none`), and unique nonnegative `display_order`. Optional
+  fields are `description`, `unit`, `minimum`, `maximum`, and a unique positive
+  `leaderboard_priority`. A nonempty catalog requires exactly one priority `1`
+  metric. Percentage metrics require bounds within `0` through `100`, cannot
+  specify a unit, and store percentage points rather than fractions.
 - `api` (optional): `host` defaults to `127.0.0.1` and `port` defaults to
   `8080`. The service hosts the Dashboard, experiment API, health and readiness
   checks, SSE event stream, and manager-facing FastMCP tools at `/mcp`.
@@ -103,20 +131,21 @@ Use `--yes` only for deliberate noninteractive cleanup.
 
 ## MCP Tool Access
 
-The Streamable HTTP endpoint at `http://127.0.0.1:8080/mcp` exposes 19
-experiment, subagent, and blocked-judge-recovery operations used by the
-manager. External managers consume this endpoint through their
+The Streamable HTTP endpoint at `http://127.0.0.1:8080/mcp` exposes
+experiment, metric-catalog, subagent, and blocked-judge-recovery operations.
+External managers consume this endpoint through their
 repository-installed MCP configuration. Arena must already be running before a
 manager calls its tools.
 Pending ACP permissions can be inspected with
 `list_pending_subagent_permissions`; after the user chooses one of the returned
 options, submit its exact option ID with `resolve_subagent_permission`.
 Wildcard bind hosts resolve to `127.0.0.1` for this local client connection.
-Judge-only finalization is not exposed. Manager recovery is limited to listing
-blocked judge items and resuming one after its cause is resolved. The endpoint
-does not expose manager prompt text, resources, sampling, or registries. Query
-and mutation tools retain `query` and `mutation` tags, and expected domain
-errors preserve their JSON-string results.
+Call `list_experiment_metrics` before finalization instead of assuming a fixed
+set of result fields. Manager recovery is limited to listing blocked judge
+items and resuming one after its cause is resolved. The endpoint does not
+expose manager prompt text, resources, sampling, or registries. Query and
+mutation tools retain `query` and `mutation` tags, and expected domain errors
+preserve their JSON-string results.
 
 Start the core services, judge automation, Dashboard, and MCP endpoint:
 

@@ -68,4 +68,5 @@ an experiment task as permission for the manager to implement it.
   `operate-inventory-agent` for Arena runtime configuration or troubleshooting.
 
 Treat current Arena tool schemas and responses as authoritative for available
-capabilities, identifiers, and state.
+capabilities, identifiers, state, and configured experiment metrics. Use
+`list_experiment_metrics` instead of assuming a fixed KPI set.

@@ -20,7 +20,7 @@ from inventory_agent.config import APIConfig
 from inventory_agent.services.api.events import Stop
 from inventory_agent.services.api.service import APIService, _EmbeddedUvicornServer
 from inventory_agent.services.eventbus import AssistantEvent, EventBus
-from inventory_agent.services.experiments import ExperimentKPIs, ExperimentStatus
+from inventory_agent.services.experiments import ExperimentStatus
 from inventory_agent.services.experiments.service import ExperimentService
 from inventory_agent.services.inbox import JudgeBlock, JudgeInboxItem
 from inventory_agent.services.subagents import (
@@ -184,13 +184,13 @@ def _api_service(tmp_path: Path, monkeypatch) -> tuple[APIService, EventBus]:
     experiments.finalize(
         experiment.id,
         status=ExperimentStatus.SUCCESS,
-        kpis=ExperimentKPIs(
-            mean_total_cost=123.45,
-            mean_fill_rate_percentage=98.2,
-            mean_service_level_percentage=97.1,
-            total_cost_std=4.5,
-            cvar_95_total_cost=132.0,
-        ),
+        metrics={
+            "mean_total_cost": 123.45,
+            "mean_fill_rate_percentage": 98.2,
+            "mean_service_level_percentage": 97.1,
+            "total_cost_std": 4.5,
+            "cvar_95_total_cost": 132.0,
+        },
     )
     job = SubagentJob(
         subagent="developer",
@@ -240,8 +240,9 @@ def test_api_serves_dashboard_experiment_queries_and_checks(tmp_path: Path, monk
 
     with TestClient(service.app) as client:
         dashboard = client.get("/")
-        dashboard_pages = [client.get(path) for path in ("/leaderboard", "/lineage", "/cost-evolution")]
+        dashboard_pages = [client.get(path) for path in ("/leaderboard", "/lineage", "/metric-evolution")]
         experiment_statuses = client.get("/api/experiment-statuses")
+        experiment_metrics = client.get("/api/experiment-metrics")
         experiments = client.get("/api/experiments")
         experiment_id = experiments.json()[0]["id"]
         activity = client.get(f"/api/experiments/{experiment_id}").json()
@@ -272,7 +273,8 @@ def test_api_serves_dashboard_experiment_queries_and_checks(tmp_path: Path, monk
         assert dashboard.status_code == 200
         assert "Inventory Lab Experiments" in dashboard.text
         assert "kanban-board" in dashboard.text
-        assert 'href="./cost-evolution"' in dashboard.text
+        assert 'href="./metric-evolution"' in dashboard.text
+        assert '<script src="./metrics.js"></script>' in dashboard.text
         assert 'src="./dashboard.js"' in dashboard.text
         assert "@tailwindcss/browser@4" in dashboard.text
         assert "@awesome.me/webawesome@3.2.1" in dashboard.text
@@ -281,8 +283,11 @@ def test_api_serves_dashboard_experiment_queries_and_checks(tmp_path: Path, monk
         assert all(page.status_code == 200 for page in dashboard_pages)
         assert all("Inventory Lab Experiments" in page.text for page in dashboard_pages)
         dashboard_script = client.get("/dashboard.js")
+        metrics_script = client.get("/metrics.js")
         assert dashboard_script.status_code == 200
+        assert metrics_script.status_code == 200
         assert 'new URL(".", import.meta.url)' in dashboard_script.text
+        assert 'appUrl("api/experiment-metrics")' in dashboard_script.text
         assert 'appUrl("api/experiment-statuses")' in dashboard_script.text
         assert 'new EventSource(appUrl("events"))' in dashboard_script.text
         assert 'eventSource.addEventListener("subagents.activity", showSubagentActivity)' in dashboard_script.text
@@ -352,8 +357,8 @@ def test_api_serves_dashboard_experiment_queries_and_checks(tmp_path: Path, monk
         assert job_detail.json()["activity"][0]["message"] == "Run tests"
         assert 'name: "dagre"' in dashboard_script.text
         assert 'classList.toggle("lineage-active"' in dashboard_script.text
-        assert "renderCostEvolution" in dashboard_script.text
-        assert "data-cost-experiment-id" in dashboard_script.text
+        assert "renderMetricEvolution" in dashboard_script.text
+        assert "data-metric-evolution-experiment-id" in dashboard_script.text
         assert "highlightExperiment" in dashboard_script.text
         assert "renderArtifactActions" in dashboard_script.text
         assert "data-job-run-id" in dashboard_script.text
@@ -384,7 +389,7 @@ def test_api_serves_dashboard_experiment_queries_and_checks(tmp_path: Path, monk
         assert experiments.json()[0]["is_judging"] is False
         assert experiments.json()[0]["is_blocked"] is False
         assert experiments.json()[0]["is_awaiting_approval"] is False
-        assert experiments.json()[0]["kpis"] == {
+        assert experiments.json()[0]["metrics"] == {
             "mean_total_cost": 123.45,
             "mean_fill_rate_percentage": 98.2,
             "mean_service_level_percentage": 97.1,
@@ -400,6 +405,13 @@ def test_api_serves_dashboard_experiment_queries_and_checks(tmp_path: Path, monk
         ]
         assert experiment_statuses.json()[-1]["terminal"] is True
         assert experiment_statuses.json()[-1]["tone"] == "danger"
+        assert [item["key"] for item in experiment_metrics.json()] == [
+            "mean_total_cost",
+            "mean_fill_rate_percentage",
+            "mean_service_level_percentage",
+            "total_cost_std",
+            "cvar_95_total_cost",
+        ]
         assert client.get(f"/api/experiments/{experiment_id}").json()["experiment"]["id"] == experiment_id
         assert job_detail.status_code == 200
         assert job_detail.json()["job"]["prompt"] == "Implement the baseline policy."
@@ -532,7 +544,7 @@ def test_api_restarts_terminal_experiment(tmp_path: Path, monkeypatch) -> None:
     service, _ = _api_service(tmp_path, monkeypatch)
     experiment = service._experiments.list_all()[0]
     assert experiment.status is ExperimentStatus.SUCCESS
-    assert experiment.kpis.mean_total_cost is not None
+    assert experiment.metrics["mean_total_cost"] is not None
 
     with TestClient(service.app) as client:
         response = client.post(f"/api/experiments/{experiment.id}/restart")
@@ -541,7 +553,7 @@ def test_api_restarts_terminal_experiment(tmp_path: Path, monkeypatch) -> None:
 
     assert response.status_code == 200
     assert response.json()["status"] == "DRAFT"
-    assert all(value is None for value in response.json()["kpis"].values())
+    assert response.json()["metrics"] == {}
     assert activity["experiment"]["status"] == "DRAFT"
     assert missing.status_code == 404
 

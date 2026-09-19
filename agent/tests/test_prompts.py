@@ -26,10 +26,11 @@ def test_judge_prompt_includes_worker_capabilities_and_paths(tmp_path: Path) -> 
     assert str(requested_cwd) in prompt
     normalized_prompt = " ".join(prompt.split())
     assert "use `read_file` to read the experiment plan" in normalized_prompt
+    assert "call `list_experiment_metrics`" in normalized_prompt
     assert "resulting experiment report" in normalized_prompt
     assert "Do not assess the quality of the code" in normalized_prompt
     assert "Do not reject completed work because you would have done it differently" in normalized_prompt
-    assert "Obtain every KPI passed to `finish_experiment` from the report" in normalized_prompt
+    assert "Obtain every metric passed to `finish_experiment` from the report" in normalized_prompt
     assert "convert values abbreviated in millions to their full numeric values" in normalized_prompt
     assert "do not edit project files" in normalized_prompt
     assert "Cancel after repeated redispatches fail to make meaningful progress" in normalized_prompt
@@ -39,5 +40,4 @@ def test_judge_prompt_includes_worker_capabilities_and_paths(tmp_path: Path) -> 
     assert "cancel_experiment" in prompt
     assert "block_experiment" in prompt
     assert '"report_markdown"' not in prompt
-    assert "cvar_95_total_cost" in prompt
     assert "## Experiment Management" not in prompt

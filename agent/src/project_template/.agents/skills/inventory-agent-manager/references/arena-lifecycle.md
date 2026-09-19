@@ -19,6 +19,8 @@ Subagent job statuses are `PENDING`, `RUNNING`, `INTERRUPTED`, `CANCELLED`,
 `DONE`, and `FAIL`.
 
 - Use `list_experiments` to establish existing work and lineage.
+- Use `list_experiment_metrics` to discover the configured result keys, bounds,
+  display formats, optimization directions, and leaderboard priorities.
 - Use `get_experiment` for one persisted experiment record.
 - Use `get_experiment_activity` when linked worker jobs or results matter.
 - Review relevant plans and reports before proposing related work.
@@ -72,15 +74,17 @@ Do not repeatedly query a running job.
 - Use `pause_experiment` only when the user asks. It stops active workers and
   returns the experiment to DRAFT.
 - Use `restart_experiment` only when the user asks to reopen a SUCCESS or FAIL
-  experiment. It returns the experiment to DRAFT, clears its KPIs, restores its
+  experiment. It returns the experiment to DRAFT, clears its metrics, restores its
   plan path, and preserves its implementation, run, and report artifacts.
 - Use `delete_experiment` only when the user asks to remove an idle experiment
   from Arena. It removes only the experiment record; project artifacts and job
   history remain available.
 - Use `cancel_experiment` only when the user asks. It stops active workers and
   terminates the experiment as FAIL.
-- Use `finish_experiment` to mark completed work successful with the five KPI
-  values documented in its persisted experiment report.
+- Before `finish_experiment`, call `list_experiment_metrics`; do not assume the
+  default Inventory Lab catalog. Submit exactly the configured metric keys with
+  finite JSON numbers read from the persisted experiment report. Respect the
+  configured bounds and percentage-point units.
 - Use `block_experiment` to attach an actionable intervention reason to an
   experiment's pending judge item.
 - Use `list_blocked_judge_items` to inspect judge-requested blocks and judge

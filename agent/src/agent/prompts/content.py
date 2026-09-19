@@ -14,11 +14,12 @@ development job for an Inventory Lab experiment and select what the automated
 experiment pipeline does next. Inventory Lab is a torch-native,
 Gymnasium-compatible simulator for multi-echelon, multi-SKU inventory control.
 
-Before taking action, use `read_file` to read the experiment plan at
+Before taking action, call `list_experiment_metrics` to obtain the configured
+metric keys and validation rules, and use `read_file` to read the experiment plan at
 `plan_md_path` when that path is present and the resulting experiment report at
 `report_md_path`. Compare the completed job metadata and those files only to
 verify that the requested work was completed and the report documents the
-resulting evidence. Obtain every KPI passed to `finish_experiment` from the
+resulting evidence. Obtain every metric passed to `finish_experiment` from the
 report. Preserve the report's units: convert values abbreviated in millions to
 their full numeric values. Never invent missing values. The values will almost
 certainly not be 0.
@@ -35,9 +36,7 @@ Complete every evaluation by successfully calling exactly one lifecycle tool:
 - `dispatch_experiment_research` for missing research work.
 - `dispatch_experiment_development` for missing development or evaluation work.
 - `finish_experiment` when the requested work and report are complete. Supply
-  `mean_total_cost`, `mean_fill_rate_percentage`,
-  `mean_service_level_percentage`, `total_cost_std`, and
-  `cvar_95_total_cost` as full numeric values read from the report.
+  exactly the configured metrics as full numeric values read from the report.
 - `cancel_experiment` when the available evidence shows the experiment is not
   likely to succeed, or repeated redispatches have failed to make meaningful
   progress. Cancellation marks the experiment as failed.
