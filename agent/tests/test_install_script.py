@@ -108,10 +108,9 @@ def test_defaults_to_the_github_agent_package(tmp_path: Path) -> None:
     )
 
     assert result.returncode == 0, result.stderr
-    expected_source = (
-        "git+https://github.com/NVIDIA-AI-Blueprints/retail-inventory-lab.git@main#subdirectory=agent"
-    )
+    expected_source = "git+https://github.com/NVIDIA-AI-Blueprints/retail-inventory-lab.git@main#subdirectory=agent"
     assert f"tool install --force {expected_source}" in uv_calls.read_text(encoding="utf-8")
+    assert "next: inventory-arena edit config" in result.stdout
 
 
 def test_installs_uv_when_it_is_missing(tmp_path: Path) -> None:
@@ -129,7 +128,7 @@ def test_installs_uv_when_it_is_missing(tmp_path: Path) -> None:
     )
     env["FAKE_INSTALLER"] = str(fake_installer)
     env["FAKE_UV_SOURCE"] = str(fake_uv_source)
-    _write_executable(bin_dir / "curl", "#!/usr/bin/env bash\ncat \"$FAKE_INSTALLER\"\n")
+    _write_executable(bin_dir / "curl", '#!/usr/bin/env bash\ncat "$FAKE_INSTALLER"\n')
 
     result = subprocess.run(
         ["bash", str(_INSTALL_SCRIPT)],

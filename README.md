@@ -16,9 +16,8 @@
 curl -LsSf https://raw.githubusercontent.com/NVIDIA-AI-Blueprints/retail-inventory-lab/refs/heads/main/install.sh | bash
 ```
 
-Docker with Compose v2 must already be installed, running, and accessible to
-the current user. The installer checks these prerequisites without changing
-the Docker installation or user permissions.
+Git and Node.js with `npx` must already be installed. The installer provides
+`uv` when needed and installs the `inventory-arena` CLI.
 
 > [!WARNING]
 > Until the repo is made public, you will have to manually download [install.sh](https://github.com/NVIDIA-AI-Blueprints/retail-inventory-lab/blob/main/install.sh) and run it.
@@ -32,16 +31,15 @@ get started. The paid models provide faster, production-grade endpoints.
 
 ```bash
 # Configure
-inventory-agent edit config
-inventory-agent edit secrets
-inventory-agent doctor
+inventory-arena edit config
+inventory-arena edit secrets
 ```
 
 Create or initialize your workspace.
 
 ```bash
 cd ~/Documents # or wherever you like to work
-inventory-agent project init codex MY-NEW-PROJECT
+inventory-arena project init codex MY-NEW-PROJECT
 cd MY-NEW-PROJECT
 ```
 
@@ -53,7 +51,7 @@ Start the Arena services for the project, then launch the manager agent.
 
 ```bash
 # Start the Dashboard, experiment services, judge automation, and MCP server
-inventory-agent arena start
+inventory-arena start
 
 # Launch the selected external manager from this repository
 codex

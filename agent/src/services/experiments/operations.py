@@ -377,7 +377,7 @@ def _backend_unavailable_response(exc: SubagentNotConnectedError, *, stage: str)
             "error": str(exc),
             "stage": stage,
             "suggested_action": (
-                "Check `inventory-agent arena logs`, correct the configured subagent command or environment, "
+                "Check `inventory-arena logs`, correct the configured subagent command or environment, "
                 "restart Arena, and retry."
             ),
         }

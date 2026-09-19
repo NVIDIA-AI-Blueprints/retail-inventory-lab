@@ -36,7 +36,7 @@ class CliContext:
             raise click.Abort() from exc
         except Exception as exc:
             _LOGGER.exception("CLI command failed.")
-            raise click.ClickException(f"inventory-agent error: {exc}") from exc
+            raise click.ClickException(f"inventory-arena error: {exc}") from exc
 
     def prepare_runtime(self, ctx: click.Context) -> config.InventoryAgentConfig:
         """Load runtime configuration and logging for runtime commands."""

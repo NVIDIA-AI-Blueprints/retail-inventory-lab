@@ -8,13 +8,13 @@ import subprocess
 import sys
 from pathlib import Path
 
+import click
 import pytest
 from click.testing import CliRunner
 
 from inventory_agent import config
-from inventory_agent.cli import context, doctor, editors, status
+from inventory_agent.cli import context, editors, status
 from inventory_agent.cli import runtime as cli
-from inventory_agent.cli.doctor import DoctorReport, OperatorCheck
 from inventory_agent.cli.status import EndpointStatus, StatusReport
 
 
@@ -46,8 +46,28 @@ def fake_application(monkeypatch: pytest.MonkeyPatch) -> _FakeApplication:
     return application
 
 
-@pytest.mark.parametrize("option", ["--help", "--version"])
-def test_help_and_version_work_without_valid_configuration(tmp_path: Path, option: str) -> None:
+@pytest.mark.parametrize(
+    "arguments",
+    [
+        ["--help"],
+        ["--version"],
+        ["run", "--help"],
+        ["start", "--help"],
+        ["restart", "--help"],
+        ["stop", "--help"],
+        ["logs", "--help"],
+        ["status", "--help"],
+        ["project", "--help"],
+        ["project", "init", "--help"],
+        ["project", "update", "--help"],
+        ["project", "status", "--help"],
+        ["project", "clear", "--help"],
+        ["edit", "--help"],
+        ["edit", "config", "--help"],
+        ["edit", "secrets", "--help"],
+    ],
+)
+def test_help_and_version_work_without_valid_configuration(tmp_path: Path, arguments: list[str]) -> None:
     """Eager informational options do not validate configuration or start services."""
     config_path = tmp_path / "config.yaml"
     config_path.write_text("model: [\n", encoding="utf-8")
@@ -56,7 +76,7 @@ def test_help_and_version_work_without_valid_configuration(tmp_path: Path, optio
     env[config.AGENT_ROOT_ENV_VAR] = str(tmp_path / "agent-root")
 
     result = subprocess.run(
-        [sys.executable, "-m", "inventory_agent.cli", option],
+        [sys.executable, "-m", "inventory_agent.cli", *arguments],
         capture_output=True,
         check=False,
         env=env,
@@ -64,6 +84,10 @@ def test_help_and_version_work_without_valid_configuration(tmp_path: Path, optio
     )
 
     assert result.returncode == 0, result.stderr
+    if arguments == ["--version"]:
+        assert result.stdout.startswith("inventory-arena, version ")
+    else:
+        assert "Usage: python -m inventory_agent.cli" in result.stdout
     assert "Traceback" not in result.stderr
 
 
@@ -76,7 +100,7 @@ def test_runtime_command_reports_config_error_without_traceback(tmp_path: Path) 
     env[config.AGENT_ROOT_ENV_VAR] = str(tmp_path / "agent-root")
 
     result = subprocess.run(
-        [sys.executable, "-m", "inventory_agent.cli", "arena", "run"],
+        [sys.executable, "-m", "inventory_agent.cli", "run"],
         capture_output=True,
         check=False,
         env=env,
@@ -127,93 +151,25 @@ def test_default_command_shows_help() -> None:
     result = CliRunner().invoke(cli.main, [])
 
     assert result.exit_code == 2
-    assert "Usage:" in result.output
+    assert "Usage: inventory-arena" in result.output
 
 
-def test_doctor_json_does_not_bootstrap_application(monkeypatch: pytest.MonkeyPatch) -> None:
-    """Doctor emits stable JSON without touching the runtime."""
-    report = DoctorReport(
-        version="1.2.3",
-        executable="/bin/inventory-agent",
-        cwd="/repo",
-        repository_root="/repo",
-        repository_key="repo-key",
-        project_state_root="/state",
-        paths={"configuration": "/config.yaml"},
-        skill_sources=["/repo/.agents/skills"],
-        backends={},
-        checks=[OperatorCheck("configuration.valid", "ok", "valid")],
-    )
-    monkeypatch.setattr(doctor, "_build_doctor_report", lambda: report)
-    monkeypatch.setattr(
-        context.CliContext,
-        "application",
-        lambda _self, _ctx: pytest.fail("application bootstrapped"),
-    )
-
-    result = CliRunner().invoke(cli.main, ["doctor", "--json"])
-
-    assert result.exit_code == 0, result.output
-    assert json.loads(result.output)["version"] == "1.2.3"
-
-
-def test_doctor_default_output_is_concise_and_human_readable(monkeypatch: pytest.MonkeyPatch) -> None:
-    """Doctor summarizes healthy checks while retaining actionable warnings."""
-    report = DoctorReport(
-        version="1.2.3",
-        executable="/bin/inventory-agent",
-        cwd="/repo",
-        repository_root="/repo",
-        repository_key="repo-key",
-        project_state_root="/state",
-        paths={
-            "configuration": "/config.yaml",
-            "environment": "/assistant/.env",
-            "logs": "/assistant/logs",
-        },
-        skill_sources=[],
-        backends={
-            "developer": "codex: codex",
-        },
-        checks=[
-            OperatorCheck("configuration.valid", "ok", "Configuration is valid."),
-            OperatorCheck("environment.file", "warning", "Missing /assistant/.env"),
-        ],
-    )
-    monkeypatch.setattr(doctor, "_build_doctor_report", lambda: report)
-
-    result = CliRunner().invoke(cli.main, ["doctor"])
-
-    assert result.exit_code == 0, result.output
-    assert "Ready with 1 warning" in result.output
-    assert "Installation" in result.output
-    assert "Subagents" in result.output
-    assert "Warnings" in result.output
-    assert "environment.file" in result.output
-    assert "1 check passed" in result.output
-    assert "configuration.valid" not in result.output
-
-
-def test_doctor_exits_nonzero_for_errors(monkeypatch: pytest.MonkeyPatch) -> None:
-    """Doctor returns failure for actionable errors."""
-    report = DoctorReport(
-        version="1.2.3",
-        executable="assistant",
-        cwd="/repo",
-        repository_root="/repo",
-        repository_key="repo-key",
-        project_state_root="/state",
-        paths={},
-        skill_sources=[],
-        backends={},
-        checks=[OperatorCheck("secret.OPENAI_API_KEY", "error", "missing")],
-    )
-    monkeypatch.setattr(doctor, "_build_doctor_report", lambda: report)
-
-    result = CliRunner().invoke(cli.main, ["doctor"])
-
-    assert result.exit_code == 1
-    assert "secret.OPENAI_API_KEY" in result.output
+@pytest.mark.parametrize(
+    ("group_name", "commands"),
+    [
+        (None, {"run", "start", "restart", "stop", "logs", "project", "edit", "status"}),
+        ("project", {"init", "update", "status", "clear"}),
+        ("edit", {"config", "secrets"}),
+    ],
+)
+def test_public_command_layout(group_name: str | None, commands: set[str]) -> None:
+    """Expose only the documented commands, without legacy groups or aliases."""
+    with click.Context(cli.main) as ctx:
+        group = cli.main if group_name is None else cli.main.get_command(ctx, group_name)
+        assert isinstance(group, click.Group)
+        assert set(group.list_commands(ctx)) == commands
+        for name in commands:
+            assert group.get_command(ctx, name) is not None
 
 
 def test_status_does_not_bootstrap_application(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -234,9 +190,9 @@ def test_status_does_not_bootstrap_application(monkeypatch: pytest.MonkeyPatch) 
     assert json.loads(result.output)["ready"] is True
 
 
-def test_arena_run_starts_services(fake_application: _FakeApplication) -> None:
+def test_run_starts_services(fake_application: _FakeApplication) -> None:
     """Arena run serves the application."""
-    result = CliRunner().invoke(cli.main, ["arena", "run"])
+    result = CliRunner().invoke(cli.main, ["run"])
 
     assert result.exit_code == 0, result.output
     assert fake_application.serve_calls == 1

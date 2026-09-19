@@ -139,7 +139,7 @@ def project_init(arguments: tuple[str, ...]) -> None:
         f"Configured Inventory Agent project in {project_root}\n\n"
         f"Next steps:\n\n"
         f"  cd {shlex.quote(str(project_root))}\n"
-        "  inventory-agent arena start  # Start Arena\n"
+        "  inventory-arena start  # Start Arena\n"
         f"{launch_commands}"
     )
 

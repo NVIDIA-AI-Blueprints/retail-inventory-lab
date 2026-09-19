@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 
-# Install Inventory Agent after validating its required host tools.
+# Install Inventory Arena after validating its required host tools.
 
 set -euo pipefail
 
@@ -9,23 +9,23 @@ readonly DEFAULT_PACKAGE_SPEC="git+https://github.com/NVIDIA-AI-Blueprints/retai
 readonly PACKAGE_SPEC="${INVENTORY_AGENT_PACKAGE:-$DEFAULT_PACKAGE_SPEC}"
 
 info() {
-    printf 'inventory-agent: %s\n' "$*"
+    printf 'inventory-arena: %s\n' "$*"
 }
 
 warn() {
-    printf 'inventory-agent: WARNING: %s\n' "$*" >&2
+    printf 'inventory-arena: WARNING: %s\n' "$*" >&2
 }
 
 require_git() {
     if ! command -v git >/dev/null 2>&1; then
-        printf 'inventory-agent: ERROR: git is required to install Inventory Agent\n' >&2
+        printf 'inventory-arena: ERROR: git is required to install Inventory Arena\n' >&2
         return 1
     fi
 }
 
 require_npx() {
     if ! command -v npx >/dev/null 2>&1; then
-        printf 'inventory-agent: ERROR: npx is required to run the default Codex developer subagent; install Node.js and npm first\n' >&2
+        printf 'inventory-arena: ERROR: npx is required to run the default Codex developer subagent; install Node.js and npm first\n' >&2
         return 1
     fi
 }
@@ -64,12 +64,12 @@ main() {
         *":$tool_bin_dir:"*) ;;
         *)
             "$uv_bin" tool update-shell >/dev/null
-            info "updated the shell PATH; restart the shell before running inventory-agent"
+            info "updated the shell PATH; restart the shell before running inventory-arena"
             ;;
     esac
 
     info "installation complete"
-    info "next: inventory-agent edit config"
+    info "next: inventory-arena edit config"
 }
 
 main "$@"

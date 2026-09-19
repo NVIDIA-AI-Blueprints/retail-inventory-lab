@@ -1,4 +1,4 @@
-"""Run the Inventory Agent CLI as a module."""
+"""Run the Inventory Arena CLI as a module."""
 
 from . import main
 

@@ -174,7 +174,7 @@ def test_mcp_returns_actionable_subagent_startup_errors() -> None:
         assert payload["stage"] == "development"
         assert "Connection closed" in payload["error"]
         assert "npm error package not found" in payload["error"]
-        assert "inventory-agent arena logs" in payload["suggested_action"]
+        assert "inventory-arena logs" in payload["suggested_action"]
 
     asyncio.run(call_tool())
 

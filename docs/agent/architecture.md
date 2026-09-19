@@ -35,9 +35,10 @@ flowchart LR
 ## Runtime Ownership
 
 `Application` constructs and owns the event bus, experiment service, subagent
-service, judge inbox, and API service. `inventory-agent arena run` serves that
-application in the foreground; `arena start`, `restart`, `status`, `logs`, and
-`stop` manage the project-scoped detached process.
+service, judge inbox, and API service. `inventory-arena run` serves that
+application in the foreground; `inventory-arena start`, `restart`, `logs`, and
+`stop` manage the project-scoped detached process. `inventory-arena status`
+checks the running API's health and readiness.
 
 The API service serves the Dashboard, REST views, health and readiness checks,
 server-sent events, permission decisions, and the Streamable HTTP MCP endpoint

@@ -20,7 +20,7 @@ Operate Arena without bypassing its service and state ownership boundaries.
 5. Read only the reference needed for the operation:
    - `references/cli-and-projects.md` for commands, project setup, or manager MCP configuration;
    - `references/dashboard-and-logs.md` for Arena health, Dashboard access, or logs.
-6. Use `inventory-agent --help` and subcommand help as the live source of truth
+6. Use `inventory-arena --help` and subcommand help as the live source of truth
    when installed behavior differs from this skill.
 
 ## Safety and Ownership

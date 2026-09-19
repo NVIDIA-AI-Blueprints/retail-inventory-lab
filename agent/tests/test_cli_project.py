@@ -186,7 +186,7 @@ def test_project_init_creates_and_commits_project(tmp_path: Path) -> None:
     assert "\n\nNext steps:\n\n" in result.output
     assert f"Configured Inventory Agent project in {project}" in result.output
     assert f"cd {project}" in result.output
-    assert "inventory-agent arena start" in result.output
+    assert "inventory-arena start" in result.output
     assert "codex  # Launch the selected manager" in result.output
     assert "uv run python" not in result.output
 

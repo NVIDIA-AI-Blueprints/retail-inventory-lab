@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import json
-import os
 import signal
 import subprocess
 from pathlib import Path
@@ -12,7 +11,7 @@ from types import SimpleNamespace
 import pytest
 from click.testing import CliRunner
 
-from inventory_agent.cli import arena, context
+from inventory_agent.cli import arena, context, main
 
 
 @pytest.fixture
@@ -54,10 +53,10 @@ def test_start_detaches_arena_and_records_launch_directory(
     monkeypatch.chdir(tmp_path)
     monkeypatch.setattr(arena.subprocess, "Popen", FakeProcess)
 
-    result = CliRunner().invoke(arena.arena_group, ["start"])
+    result = CliRunner().invoke(main, ["start"])
 
     assert result.exit_code == 0, result.output
-    assert launch["command"][-3:] == ["inventory_agent.cli", "arena", "run"]
+    assert launch["command"][-3:] == ["-m", "inventory_agent.cli", "run"]
     assert launch["cwd"] == tmp_path
     assert launch["start_new_session"] is True
     assert json.loads(pid_file.read_text(encoding="utf-8")) == {
@@ -87,28 +86,10 @@ def test_run_serves_the_application(monkeypatch: pytest.MonkeyPatch) -> None:
         application,
     )
 
-    result = CliRunner().invoke(arena.arena_group, ["run"])
+    result = CliRunner().invoke(main, ["run"])
 
     assert result.exit_code == 0, result.output
     assert applications == 1
-
-
-def test_status_reports_pid_and_daemon_working_directory(
-    arena_paths: tuple[Path, Path],
-) -> None:
-    """Arena status identifies the running process and its launch directory."""
-    pid_file, _ = arena_paths
-    pid_file.parent.mkdir(parents=True)
-    pid_file.write_text(
-        json.dumps({"pid": os.getpid(), "working_directory": "/tmp/inventory-project"}),
-        encoding="utf-8",
-    )
-
-    result = CliRunner().invoke(arena.arena_group, ["status"])
-
-    assert result.exit_code == 0, result.output
-    assert f"PID {os.getpid()}" in result.output
-    assert "Working directory: /tmp/inventory-project" in result.output
 
 
 def test_stop_terminates_the_recorded_process(
@@ -127,7 +108,7 @@ def test_stop_terminates_the_recorded_process(
     monkeypatch.setattr(arena, "_wait_for_exit", lambda _pid: True)
     monkeypatch.setattr(arena.os, "kill", lambda pid, sent_signal: signals.append((pid, sent_signal)))
 
-    result = CliRunner().invoke(arena.arena_group, ["stop"])
+    result = CliRunner().invoke(main, ["stop"])
 
     assert result.exit_code == 0, result.output
     assert signals == [(4321, signal.SIGTERM)]
@@ -145,7 +126,7 @@ def test_restart_stops_running_arena_before_starting_replacement(
     monkeypatch.setattr(arena, "_stop_arena", lambda active: operations.append(("stop", active)))
     monkeypatch.setattr(arena, "_start_arena", lambda: operations.append(("start", None)))
 
-    result = CliRunner().invoke(arena.arena_group, ["restart"])
+    result = CliRunner().invoke(main, ["restart"])
 
     assert result.exit_code == 0, result.output
     assert operations == [("stop", process), ("start", None)]
@@ -160,7 +141,7 @@ def test_restart_starts_arena_when_stopped(
     monkeypatch.setattr(arena, "_active_process", lambda: None)
     monkeypatch.setattr(arena, "_start_arena", lambda: operations.append("start"))
 
-    result = CliRunner().invoke(arena.arena_group, ["restart"])
+    result = CliRunner().invoke(main, ["restart"])
 
     assert result.exit_code == 0, result.output
     assert operations == ["start"]
@@ -172,7 +153,7 @@ def test_logs_prints_only_the_requested_tail(arena_paths: tuple[Path, Path]) -> 
     log_file.parent.mkdir(parents=True)
     log_file.write_text("one\ntwo\nthree\n", encoding="utf-8")
 
-    result = CliRunner().invoke(arena.arena_group, ["logs", "--tail", "2"])
+    result = CliRunner().invoke(main, ["logs", "--tail", "2"])
 
     assert result.exit_code == 0, result.output
     assert result.output == "two\nthree\n"
@@ -195,7 +176,7 @@ def test_logs_follow_uses_rotation_aware_tail(
 
     monkeypatch.setattr(arena.subprocess, "run", fake_run)
 
-    result = CliRunner().invoke(arena.arena_group, ["logs", "-f", "--tail", "25"])
+    result = CliRunner().invoke(main, ["logs", "-f", "--tail", "25"])
 
     assert result.exit_code == 0, result.output
     assert commands == [["tail", "-n", "25", "-F", str(log_file)]]

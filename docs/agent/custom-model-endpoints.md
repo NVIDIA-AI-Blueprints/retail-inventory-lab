@@ -7,7 +7,7 @@ calling well enough to operate the internal judge.
 Open the active configuration with:
 
 ```bash
-inventory-agent edit config
+inventory-arena edit config
 ```
 
 Configure the judge model:
@@ -37,7 +37,7 @@ judge:
 Edit the Inventory Agent secret file:
 
 ```bash
-inventory-agent edit secrets
+inventory-arena edit secrets
 ```
 
 Add the variable named by `api_key_var` and enter its value in the editor:
@@ -63,15 +63,13 @@ judge:
 Run:
 
 ```bash
-inventory-agent doctor
-inventory-agent arena run
+inventory-arena run
 ```
 
-The configuration editor validates YAML and the supported schema. `doctor`
-checks that each configured secret variable exists, but it does not prove that
-the remote endpoint, model identifier, credentials, tool calling, or streaming
-behavior works. A completed experiment job that reaches the judge provides the
-end-to-end model check.
+The configuration editor validates YAML and the supported schema. Successful
+startup does not prove that the remote endpoint, model identifier, credentials,
+tool calling, or streaming behavior works. A completed experiment job that
+reaches the judge provides the end-to-end model check.
 
 If a request fails, verify the base URL, model identifier, secret-variable name,
 provider account access, and endpoint support for OpenAI-compatible tool calls.

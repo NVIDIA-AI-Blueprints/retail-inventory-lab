@@ -92,7 +92,7 @@ subagents:
 When upgrading from a configuration with research enabled or disabled, remove
 `subagents.researcher` and `subagents.researcher_description`. The research
 stage and AI-Q backend are no longer supported; these obsolete fields fail
-strict configuration validation. Run `inventory-agent project update` in
+strict configuration validation. Run `inventory-arena project update` in
 existing projects to refresh the bundled workflow guidance.
 
 Persisted research state is not automatically migrated. Projects with saved
@@ -118,7 +118,7 @@ cover lifecycle transitions, stable job and experiment identifiers, recovery
 decisions, and failures. Prompts, model responses, secrets, and complete
 configuration payloads are not intentionally logged.
 
-Run `inventory-agent project clear` from a repository to delete its entire
+Run `inventory-arena project clear` from a repository to delete its entire
 project-state directory after confirmation. This removes experiments, subagent
 jobs, and judge inbox state. It preserves repository files, user-scoped
 configuration, secrets, and logs. Stop Inventory Agent processes for that
@@ -146,23 +146,24 @@ preserve their JSON-string results.
 Start the core services, judge automation, Dashboard, and MCP endpoint:
 
 ```bash
-inventory-agent arena run
+inventory-arena run
 ```
 
 Run the same Arena in the background from the current project:
 
 ```bash
-inventory-agent arena start
-inventory-agent arena status
-inventory-agent arena logs
-inventory-agent arena logs -f
-inventory-agent arena restart
-inventory-agent arena stop
+inventory-arena start
+inventory-arena status
+inventory-arena logs
+inventory-arena logs -f
+inventory-arena restart
+inventory-arena stop
 ```
 
 The project state records the daemon PID and its launch directory. Application
-logs use the configured log directory's `arena.log`; `arena logs` reads that
-target.
+logs use the configured log directory's `arena.log`; `inventory-arena logs`
+reads that target. `inventory-arena status` checks API health and readiness,
+not just the recorded process PID.
 
 A typical MCP client entry is:
 
@@ -206,24 +207,24 @@ do not also rotate these files with `logrotate`.
 
 ## First Run and Diagnostics
 
-`inventory-agent edit config` creates the default private `config.yaml`
+`inventory-arena edit config` creates the default private `config.yaml`
 when missing, then edits it safely. It opens a private `/tmp` draft with
 `$EDITOR`, inserts schema or YAML failures as comment headers and reopens the
 editor, then atomically replaces the active file only after validation
 succeeds.
 
-`inventory-agent edit secrets` similarly creates a private `.env` with
+`inventory-arena edit secrets` similarly creates a private `.env` with
 empty secret placeholders when missing, then edits a private `/tmp` draft with
 `$EDITOR`, defaulting to `vim`. It reopens malformed dotenv files with safe
 comment errors and atomically saves only valid syntax. Empty values and unknown
 keys are allowed. Neither command overwrites an existing file with defaults or
-writes secret values. After entering secrets yourself, run
-`inventory-agent doctor`; use `--json` for automation.
+writes secret values. After entering secrets yourself, start Arena with
+`inventory-arena run` to see startup errors in the terminal.
 
-`inventory-agent status` reads the configured API address and queries
+`inventory-arena status` reads the configured API address and queries
 an already-running `/health` and `/ready` endpoint without starting services.
 It prints the Dashboard and log locations; `--json` emits structured output.
-`--help`, `--version`, `edit`, `doctor`, and `status` never bootstrap application services.
+`--help`, `--version`, `edit`, and `status` never bootstrap application services.
 
 One Inventory Agent process owns one repository. The repository root is the
 nearest Git root containing the process working directory when configuration
