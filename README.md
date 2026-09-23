@@ -16,8 +16,9 @@
 curl -LsSf https://raw.githubusercontent.com/NVIDIA-AI-Blueprints/retail-inventory-lab/refs/heads/main/install.sh | bash
 ```
 
-Git and Node.js with `npx` must already be installed. The installer provides
-`uv` when needed and installs the `inventory-arena` CLI.
+Git must already be installed. The installer asks before installing missing
+`uv` or Node.js/npm (including `npx`, via nvm), then installs the `inventory-arena`
+CLI. Prompts default to no; unattended runs require these tools preinstalled.
 
 > [!WARNING]
 > Until the repo is made public, you will have to manually download [install.sh](https://github.com/NVIDIA-AI-Blueprints/retail-inventory-lab/blob/main/install.sh) and run it.

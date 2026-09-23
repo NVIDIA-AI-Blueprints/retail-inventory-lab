@@ -1,0 +1,48 @@
+name: Update Component List
+
+on:
+  push:
+    branches: [main]
+
+permissions:
+  contents: write
+
+concurrency:
+  group: component-list-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  update-components:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    if: github.actor != 'github-actions[bot]'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.ref_name }}
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - name: Test inventory scanner
+        run: python -m unittest discover -s .github/scripts -p 'test_*.py'
+      - name: Generate component inventory
+        run: python .github/scripts/scan_components.py
+      - name: Save inventory for release review
+        uses: actions/upload-artifact@v4
+        with:
+          name: component-inventory
+          path: COMPONENTS.md
+      - name: Commit updated inventory
+        if: ${{ !github.ref_protected }}
+        run: |
+          # Avoid empty commits when dependency and registry metadata are unchanged.
+          set -euo pipefail
+          if git diff --quiet -- COMPONENTS.md && git ls-files --error-unmatch COMPONENTS.md >/dev/null 2>&1; then
+            exit 0
+          fi
+          # Protected branches retain the artifact above for an ordinary update PR.
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git config user.name 'github-actions[bot]'
+          git add COMPONENTS.md
+          git commit -m 'chore: update component list [skip ci]'
+          git push

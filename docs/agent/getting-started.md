@@ -8,9 +8,12 @@ and the Dashboard.
 
 - macOS, Linux, or Windows with WSL2.
 - `curl`, Git, and access to GitHub.
-- Node.js with `npx` for ACP developer agents.
+- Node.js with `npx` for ACP developer agents (installation offered if missing).
 
-The installer provides `uv` when it is not already available. You do not need
+The installer asks before installing missing `uv` or Node.js/npm via nvm.
+Prompts default to no and require a terminal; unattended runs must preinstall
+these tools. nvm installs under your user account and may update your shell profile.
+You do not need
 to clone this repository or create a Python environment before installing.
 Native Windows is not supported.
 
@@ -24,8 +27,8 @@ curl -LsSf https://raw.githubusercontent.com/NVIDIA-AI-Blueprints/retail-invento
 
 The installer:
 
-1. Checks that Git, Node.js, and `npx` are available.
-2. Installs `uv` when necessary.
+1. Checks Git and offers to install Node.js LTS/npm via nvm if `npx` is missing.
+2. Offers to install `uv` if missing. Each installation requires confirmation.
 3. Installs the assistant from the `agent/` package on the repository's `main`
    branch with `uv tool install`.
 4. Adds the uv tool directory to your shell configuration when necessary.
