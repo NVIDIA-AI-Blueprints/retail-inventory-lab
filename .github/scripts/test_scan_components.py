@@ -41,7 +41,7 @@ class ComponentInventoryTests(unittest.TestCase):
         expression = "MIT AND Apache-2.0 WITH LLVM-exception"
         self.assertEqual(scanner._license({"license_expression": expression, "license": "MIT"}), expression)
         self.assertEqual(scanner._license({"classifiers": ["License :: OSI Approved :: BSD License"]}), "BSD License")
-        self.assertIn("REVIEW", scanner._license({}))
+        self.assertEqual(scanner._license({}), "Unknown")
 
     def test_python_uses_locked_metadata_and_third_party_ownership(self) -> None:
         """PyTorch is third-party, and metadata must match the locked version."""
