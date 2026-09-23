@@ -59,7 +59,9 @@ def _license(info: dict) -> str:
     return "See project page" if value else "Unknown"
 
 
-def _python_component(package: dict, direct: dict[str, list[str]]) -> _Component:
+def _python_component(
+    package: dict, direct: dict[str, list[str]], overrides: dict[tuple[str, str], dict] | None = None
+) -> _Component:
     # Query the locked release, never the latest package release.
     name, version = package["name"], package["version"]
     metadata = f"https://pypi.org/pypi/{name}/{version}/json"
@@ -72,13 +74,20 @@ def _python_component(package: dict, direct: dict[str, list[str]]) -> _Component
             raise
         license_name = "Unknown"
 
+    # Reviewed evidence applies only to the exact package version in the catalog.
+    evidence = metadata
+    override = (overrides or {}).get((name, version))
+    if override:
+        license_name = override["license"]
+        evidence = override["evidence"]
+
     # CUDA wheels may be sourced from PyTorch's own index, with distinct bundled contents.
     registry = package["source"].get("registry", "")
     if registry != "https://pypi.org/simple":
         usage += f"; custom index {registry}; verify wheel licenses in nSpect"
     owner = "NVIDIA" if name.startswith("nvidia-") or name == "cuda-toolkit" else "Third-Party"
     return _Component(
-        owner, "Python", name, version, f"https://pypi.org/project/{name}/{version}/", license_name, metadata, usage
+        owner, "Python", name, version, f"https://pypi.org/project/{name}/{version}/", license_name, evidence, usage
     )
 
 
@@ -168,6 +177,7 @@ def _main() -> None:
     # Load the small reviewed catalog for components outside package manifests.
     catalog = tomllib.loads((_ROOT / ".github/component-sources.toml").read_text())
     components = [_Component(**entry) for entry in catalog["component"]]
+    overrides = {(entry["name"], entry["version"]): entry for entry in catalog.get("python-license", [])}
     packages, direct, node = _discover(_ROOT)
 
     # Read NVIDIA source versions and license declarations from the manifests on every run.
@@ -191,7 +201,7 @@ def _main() -> None:
 
     # Fetch independent release metadata concurrently without installing or executing dependencies.
     with ThreadPoolExecutor(max_workers=8) as executor:
-        components.extend(executor.map(lambda package: _python_component(package, direct), packages))
+        components.extend(executor.map(lambda package: _python_component(package, direct, overrides), packages))
         components.extend(executor.map(_node_component, sorted(node.items())))
 
     # Replace the artifact only after every query has succeeded.

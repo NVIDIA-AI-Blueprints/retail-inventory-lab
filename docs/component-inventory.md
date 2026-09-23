@@ -20,7 +20,12 @@ links; their current resolution is not a release pin. The small catalog at
 models and externally installed tools that manifests cannot describe. Update it
 when changing these integrations.
 
-The GitHub Action runs on branch pushes and manual dispatch. It saves the generated
+For reviewed Python licenses missing from PyPI metadata, add a `[[python-license]]`
+record with `name`, exact locked `version`, `license`, and `evidence` URL to the
+same catalog. Overrides replace the generated license and evidence for that
+version only; review them again when upgrading the package.
+
+The GitHub Action runs only on pushes to `main`. It saves the generated
 inventory as a downloadable artifact and commits changes to unprotected branches
 using `GITHUB_TOKEN`. On protected branches, including `main`, include inventory
 updates in an ordinary PR. The workflow does not bypass branch protection or file

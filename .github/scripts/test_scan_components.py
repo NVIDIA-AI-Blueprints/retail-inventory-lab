@@ -59,6 +59,18 @@ class ComponentInventoryTests(unittest.TestCase):
         )
         self.assertEqual(references, [("@tailwindcss/browser", "4"), ("@agentclientprotocol/codex-acp", "latest")])
 
+    def test_python_license_override_is_version_specific(self) -> None:
+        """Preserve reviewed evidence without applying it to an unreviewed upgrade."""
+        package = {"name": "nvidia-example", "version": "1", "source": {"registry": "https://pypi.org/simple"}}
+        overrides = {("nvidia-example", "1"): {"license": "BSD-3-Clause", "evidence": "https://example.com/LICENSE"}}
+        with patch.object(scanner, "_get_json", return_value={"info": {}}):
+            reviewed = scanner._python_component(package, {}, overrides)
+            upgraded = scanner._python_component({**package, "version": "2"}, {}, overrides)
+        self.assertEqual(reviewed.license, "BSD-3-Clause")
+        self.assertEqual(reviewed.evidence, "https://example.com/LICENSE")
+        self.assertEqual(upgraded.license, "Unknown")
+        self.assertEqual(upgraded.evidence, "https://pypi.org/pypi/nvidia-example/2/json")
+
     def test_node_floating_selector_is_visible(self) -> None:
         """Resolve CDN major selectors while preserving that the release is not pinned."""
         with patch.object(

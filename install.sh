@@ -5,6 +5,7 @@
 set -euo pipefail
 
 readonly UV_INSTALLER_URL="https://astral.sh/uv/install.sh"
+readonly NVM_INSTALLER_URL="https://raw.githubusercontent.com/nvm-sh/nvm/v0.40.3/install.sh"
 readonly DEFAULT_PACKAGE_SPEC="git+https://github.com/NVIDIA-AI-Blueprints/retail-inventory-lab.git@main#subdirectory=agent"
 readonly PACKAGE_SPEC="${INVENTORY_AGENT_PACKAGE:-$DEFAULT_PACKAGE_SPEC}"
 
@@ -23,11 +24,43 @@ require_git() {
     fi
 }
 
-require_npx() {
-    if ! command -v npx >/dev/null 2>&1; then
-        printf 'inventory-arena: ERROR: npx is required to run the default Codex developer subagent; install Node.js and npm first\n' >&2
+confirm_install() {
+    local answer
+    # Read the controlling terminal so curl | bash cannot consume the answer as code.
+    if ! { printf 'inventory-arena: %s [y/N] ' "$1" >/dev/tty; } 2>/dev/null; then
+        warn "confirmation requires a terminal; install the missing prerequisite manually and rerun"
         return 1
     fi
+    if ! IFS= read -r answer </dev/tty; then
+        return 1
+    fi
+    case "$answer" in
+        y|Y|yes|YES|Yes) return 0 ;;
+        *) warn "installation cancelled"; return 1 ;;
+    esac
+}
+
+require_npx() {
+    if command -v npx >/dev/null 2>&1; then
+        return
+    fi
+
+    confirm_install "npx is missing. Install Node.js LTS and npm using nvm (may update your shell profile)?" || return 1
+    # nvm installs Node/npm under the user's account without sudo.
+    export NVM_DIR="${NVM_DIR:-$HOME/.nvm}"
+    if [[ ! -s "$NVM_DIR/nvm.sh" ]]; then
+        info "installing nvm from ${NVM_INSTALLER_URL}"
+        curl -LsSf "$NVM_INSTALLER_URL" | bash
+    fi
+    # Load nvm in this process so npx is available to the remaining installer steps.
+    # shellcheck disable=SC1091
+    source "$NVM_DIR/nvm.sh"
+    nvm install --lts
+    if ! command -v npx >/dev/null 2>&1; then
+        warn "Node.js installation completed, but npx was not found"
+        return 1
+    fi
+    info "restart your shell after installation to load Node.js and npm"
 }
 
 find_uv() {
@@ -38,8 +71,9 @@ find_uv() {
 
     local install_dir
     install_dir="${UV_INSTALL_DIR:-${XDG_BIN_HOME:-$HOME/.local/bin}}"
+    confirm_install "uv is missing. Install it from ${UV_INSTALLER_URL}?" >&2 || return 1
     info "uv was not found; installing it from ${UV_INSTALLER_URL}" >&2
-    curl -LsSf "$UV_INSTALLER_URL" | env UV_INSTALL_DIR="$install_dir" sh >&2
+    curl -LsSf "$UV_INSTALLER_URL" | env UV_INSTALL_DIR="$install_dir" sh >&2 || return 1
 
     if [[ ! -x "$install_dir/uv" ]]; then
         warn "uv installation completed, but $install_dir/uv was not found"

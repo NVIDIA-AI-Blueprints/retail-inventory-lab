@@ -5,6 +5,9 @@ adapters, and Monte Carlo evaluation.
 
 See the repository-level `../README.md` for full documentation.
 
+PyTorch resolves from PyPI on all supported platforms, including Linux x86_64
+and ARM64. Linux CUDA dependencies follow the selected PyTorch release.
+
 ## Optional MLflow tracking
 
 Base installations include TensorBoard and omit MLflow. For MLflow tracking,

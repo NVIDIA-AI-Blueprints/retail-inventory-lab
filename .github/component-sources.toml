@@ -1,4 +1,4 @@
-# Components not discoverable from the workspace lockfile or runtime npm references.
+# External components and reviewed, version-specific Python license overrides.
 # Keep evidence and usage explicit; do not infer a model license from its provider.
 
 [[component]]
@@ -17,16 +17,95 @@ category = "GitHub"
 name = "uv"
 version = "UNPINNED installer tool"
 url = "https://github.com/astral-sh/uv"
-license = "Unknown"
-evidence = "https://github.com/NVIDIA-AI-Blueprints/retail-inventory-lab/blob/main/install.sh"
-usage = "Downloaded by install.sh if missing; dependency and Python environment management."
+license = "Apache-2.0 OR MIT"
+evidence = "https://github.com/astral-sh/uv#license"
+usage = "Installed by install.sh if missing, after confirmation; dependency and Python environment management."
 
 [[component]]
 owner = "Third-Party"
 category = "GitHub"
-name = "Node.js / npm / npx"
-version = "User-installed prerequisite"
+name = "Node.js"
+version = "User-installed or LTS selected by nvm"
 url = "https://github.com/nodejs/node"
-license = "Unknown"
-evidence = "https://github.com/NVIDIA-AI-Blueprints/retail-inventory-lab/blob/main/install.sh"
-usage = "Required to launch ACP adapters; not bundled by this repository."
+license = "MIT"
+evidence = "https://github.com/nodejs/node/blob/main/LICENSE"
+usage = "Required to launch ACP adapters; install.sh offers installation via nvm after confirmation."
+
+[[component]]
+owner = "Third-Party"
+category = "GitHub"
+name = "npm / npx"
+version = "User-installed or bundled with Node.js LTS selected by nvm"
+url = "https://github.com/npm/cli"
+license = "Artistic-2.0"
+evidence = "https://github.com/npm/cli/blob/latest/LICENSE"
+usage = "Downloads and launches ACP adapters; installed with Node.js via nvm after confirmation."
+
+[[component]]
+owner = "Third-Party"
+category = "GitHub"
+name = "nvm"
+version = "0.40.3 bootstrap; existing installation reused"
+url = "https://github.com/nvm-sh/nvm"
+license = "MIT"
+evidence = "https://github.com/nvm-sh/nvm/blob/v0.40.3/LICENSE.md"
+usage = "Installed after confirmation when needed to provide Node.js/npm/npx."
+
+# CUDA meta-package; toolkit license terms.
+[[python-license]]
+name = "cuda-toolkit"
+version = "13.0.3.0"
+license = "NVIDIA CUDA Toolkit EULA"
+evidence = "https://docs.nvidia.com/cuda/archive/13.0.3/eula/index.html"
+
+# Evidence: dist-info/licenses/License.txt inside the versioned wheel.
+[[python-license]]
+name = "nvidia-cuda-runtime"
+version = "13.0.96"
+license = "NVIDIA Software License Agreement"
+evidence = "https://files.pythonhosted.org/packages/87/4f/17d7b9b8e285199c58ce28e31b5c5bbaa4d8271af06a89b6405258245de2/nvidia_cuda_runtime-13.0.96-py3-none-manylinux2014_aarch64.manylinux_2_17_aarch64.whl"
+
+# Evidence: dist-info/licenses/License.txt inside the versioned wheel.
+[[python-license]]
+name = "nvidia-cudnn-cu13"
+version = "9.24.0.43"
+license = "NVIDIA cuDNN Software License Agreement"
+evidence = "https://files.pythonhosted.org/packages/ca/30/7c257e3d5cb4fecb147b93895c66e29c93f8e76d74b45bb418ff0587c4ec/nvidia_cudnn_cu13-9.24.0.43-py3-none-manylinux_2_27_aarch64.whl"
+
+# Evidence: dist-info/licenses/License.txt inside the versioned wheel.
+[[python-license]]
+name = "nvidia-nccl-cu13"
+version = "2.30.7"
+license = "BSD-3-Clause"
+evidence = "https://files.pythonhosted.org/packages/d1/21/a73174c6157101bdf1ffc22b517f76ff0082613989dd9bc8f43e8034caac/nvidia_nccl_cu13-2.30.7-py3-none-manylinux_2_18_aarch64.whl"
+
+# Evidence: dist-info/licenses/License.txt inside the versioned wheel.
+[[python-license]]
+name = "nvidia-nvshmem-cu13"
+version = "3.4.5"
+license = "NVIDIA Software License Agreement"
+evidence = "https://files.pythonhosted.org/packages/dc/0f/05cc9c720236dcd2db9c1ab97fff629e96821be2e63103569da0c9b72f19/nvidia_nvshmem_cu13-3.4.5-py3-none-manylinux2014_aarch64.manylinux_2_17_aarch64.whl"
+
+[[python-license]]
+name = "agent-client-protocol"
+version = "0.12.1"
+license = "Apache-2.0"
+evidence = "https://files.pythonhosted.org/packages/21/61/0a2186c8ca53cf464767d4c4fb7fd9e23f48ce4547c2fa0d1c83a4d52410/agent_client_protocol-0.12.1-py3-none-any.whl"
+
+[[python-license]]
+name = "huey"
+version = "3.4.0"
+license = "MIT"
+evidence = "https://github.com/coleifer/huey/blob/3.4.0/LICENSE"
+
+[[python-license]]
+name = "mypy-extensions"
+version = "1.1.0"
+license = "MIT"
+evidence = "https://github.com/python/mypy_extensions/blob/1.1.0/LICENSE"
+
+[[python-license]]
+name = "torchrl"
+version = "0.14.0"
+license = "MIT"
+evidence = "https://github.com/pytorch/rl/blob/v0.14.0/LICENSE"

@@ -2,8 +2,7 @@ name: Update Component List
 
 on:
   push:
-    branches: ['**']
-  workflow_dispatch:
+    branches: [main]
 
 permissions:
   contents: write
