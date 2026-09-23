@@ -11,7 +11,7 @@ requirements, authentication, examples, and end-to-end validation.
 judge:
   model:
     url: https://openrouter.ai/api/v1
-    name: nvidia/nemotron-3-ultra-550b-a55b:free
+    name: nvidia/nemotron-3.5-lightning:free
     api_key_var: OPENROUTER_API_KEY
     temperature: 0
     max_retries: 3

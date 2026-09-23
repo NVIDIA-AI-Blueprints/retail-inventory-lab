@@ -11,7 +11,7 @@
 
 ### Models & NIMs
 
-- [nvidia/nemotron-3-ultra-550b-a55b:free](https://openrouter.ai/nvidia/nemotron-3-ultra-550b-a55b:free) (Unknown)
+- [nvidia/nemotron-3.5-lightning:free](https://openrouter.ai/nvidia/nemotron-3.5-lightning:free) (Unknown)
 
 ### Python
 

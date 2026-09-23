@@ -16,7 +16,7 @@ _VALID_CONFIG = """\
 judge:
   model:
     url: https://openrouter.ai/api/v1
-    name: nvidia/nemotron-3-ultra-550b-a55b:free
+    name: nvidia/nemotron-3.5-lightning:free
     api_key_var: OPENROUTER_API_KEY
 api:
   port: {port}
@@ -80,6 +80,7 @@ def test_config_command_creates_private_default(
     assert "temperature: 0" in drafts[0]
     runtime_config = config.InventoryAgentConfig.from_yaml_file(config_path)
     assert runtime_config.judge.model.url == "https://openrouter.ai/api/v1"
+    assert runtime_config.judge.model.name == "nvidia/nemotron-3.5-lightning:free"
     assert set(runtime_config.subagents.backend_configs()) == {"developer"}
     assert stat.S_IMODE(config_path.stat().st_mode) == 0o600
 
