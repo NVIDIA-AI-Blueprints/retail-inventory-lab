@@ -30,8 +30,7 @@ Before submitting for review:
 
 1. Generate the inventory from the intended release code and compare its package
    versions with the nSpect scan of that code.
-2. Resolve `Unknown` licenses and the current disagreement between the Apache-2.0
-   root license and `Proprietary` package metadata.
+2. Resolve `Unknown` licenses.
 3. Reconcile components with the nSpect/SBOM for the actual release artifacts.
    This file is not an exhaustive SBOM: bundled native libraries, OS packages,
    npm transitive dependencies, externally installed agents, and user-selected

@@ -8,7 +8,7 @@ version = "0.1.0"
 description = "Arena service for inventory-lab experiments"
 readme = "README.md"
 requires-python = ">=3.11,<3.14"
-license = { text = "Proprietary" }
+license = "Apache-2.0"
 authors = [{ name = "Jeremy Coupe" }, { name = "Ryan Kraus" }]
 dependencies = [
     "deepagents>=0.7.15",
