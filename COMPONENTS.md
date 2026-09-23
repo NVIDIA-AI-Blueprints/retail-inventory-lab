@@ -84,7 +84,6 @@
 - [databricks-sdk](https://pypi.org/project/databricks-sdk/0.67.0/) ([Apache Software License](https://pypi.org/pypi/databricks-sdk/0.67.0/json))
 - [debugpy](https://pypi.org/project/debugpy/1.8.22/) ([MIT](https://pypi.org/pypi/debugpy/1.8.22/json))
 - [deepagents](https://pypi.org/project/deepagents/0.7.15/) ([MIT](https://pypi.org/pypi/deepagents/0.7.15/json))
-- [diskcache](https://pypi.org/project/diskcache/5.6.3/) ([Apache 2.0](https://pypi.org/pypi/diskcache/5.6.3/json))
 - [distro](https://pypi.org/project/distro/1.9.0/) ([Apache License, Version 2.0](https://pypi.org/pypi/distro/1.9.0/json))
 - [dnspython](https://pypi.org/project/dnspython/2.8.0/) ([ISC](https://pypi.org/pypi/dnspython/2.8.0/json))
 - [docker](https://pypi.org/project/docker/7.2.0/) ([Apache-2.0](https://pypi.org/pypi/docker/7.2.0/json))

@@ -766,9 +766,9 @@ def test_project_clear_removes_only_current_project_state(
     project_state = agent_root / "projects" / "repository-key"
     project_state.mkdir(parents=True)
     for relative_path in (
-        Path("experiments/cache.db"),
-        Path("subagents/cache.db"),
-        Path("judge_inbox/cache.db"),
+        Path("experiments/experiment-one.json"),
+        Path("subagents/subagent-run-one.json"),
+        Path("judge_inbox/event-one.json"),
     ):
         target = project_state / relative_path
         target.parent.mkdir(parents=True, exist_ok=True)
@@ -795,7 +795,7 @@ def test_project_clear_requires_confirmation(
     agent_root = tmp_path / "agent-root"
     project_state = agent_root / "projects" / "repository-key"
     project_state.mkdir(parents=True)
-    marker = project_state / "experiments" / "cache.db"
+    marker = project_state / "experiments" / "experiment-one.json"
     marker.parent.mkdir()
     marker.write_text("state", encoding="utf-8")
     monkeypatch.setattr(project_cli.config, "AGENT_ROOT", agent_root)

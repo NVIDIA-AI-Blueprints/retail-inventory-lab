@@ -123,6 +123,13 @@ project-state directory after confirmation. This removes experiments, subagent
 jobs, and judge inbox state. It preserves repository files, user-scoped
 configuration, secrets, and logs. Stop Inventory Agent processes for that
 project before clearing it.
+
+Registries store one JSON file per record in the existing `experiments/`,
+`subagents/`, and `judge_inbox/` directories. Records load into memory at startup;
+saves atomically replace the corresponding file before updating memory. Use one
+writer process per project, and stop Arena before editing these files externally.
+Restart to load external changes. Existing DiskCache databases are not read or
+migrated; this version starts with empty registries unless JSON records exist.
 Use `--yes` only for deliberate noninteractive cleanup.
 
 ## MCP Tool Access

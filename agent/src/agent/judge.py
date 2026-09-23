@@ -85,10 +85,10 @@ async def build_judge_graph(
     )
 
     # DeepAgents cannot infer one state type for heterogeneous middleware schemas.
-    return create_deep_agent(  # type: ignore[misc]
+    return create_deep_agent(
         model=model,
         tools=tools,
-        middleware=middleware,  # pyright: ignore[reportArgumentType]
+        middleware=middleware,  # type: ignore[arg-type]  # pyright: ignore[reportArgumentType]
         backend=backend,
         system_prompt=build_judge_system_prompt(
             project_root,
