@@ -78,6 +78,27 @@ def _service(tmp_path: Path, graph: _FakeJudgeGraph, event_bus: EventBus | None 
     return service
 
 
+def test_judge_readiness_requires_graph_and_completed_startup(tmp_path: Path) -> None:
+    """Readiness covers graph construction, inbox startup, and shutdown."""
+    service = JudgeInboxService.from_config(
+        experiments=_FakeExperiments(),  # type: ignore[arg-type]
+        event_bus=EventBus(),
+        max_concurrent=1,
+        registry_path=tmp_path / "inbox",
+    )
+
+    async def run() -> None:
+        assert not service.is_ready
+        service.set_graph(_FakeJudgeGraph())  # type: ignore[arg-type]
+        assert not service.is_ready
+        await service.start()
+        assert service.is_ready
+        await service.close()
+        assert not service.is_ready
+
+    asyncio.run(run())
+
+
 def test_judge_inbox_ignores_legacy_structured_decision_fields() -> None:
     """Legacy structured-output state validates but is omitted when resaved."""
     item = JudgeInboxItem.model_validate(

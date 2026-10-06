@@ -42,7 +42,8 @@ async def build_judge_graph(
     register_harness_profile(
         "openai",
         HarnessProfile(
-            excluded_middleware=frozenset({"TodoListMiddleware"}),
+            # DeepAgents >=0.7 no longer installs TodoListMiddleware by default.
+            # ToolFilterMiddleware below owns the judge's tool restrictions.
             general_purpose_subagent=GeneralPurposeSubagentProfile(enabled=False),
         ),
     )

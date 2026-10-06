@@ -326,7 +326,12 @@ class APIService(ApplicationService):
 
         @app.get("/ready", response_model=ServiceStatus)
         async def readiness(response: Response) -> ServiceStatus:
-            ready = self._started and self._server is not None and self._server.started
+            ready = (
+                self._started
+                and self._server is not None
+                and self._server.started
+                and self._judge_inbox.is_ready
+            )
             if not ready:
                 response.status_code = status.HTTP_503_SERVICE_UNAVAILABLE
             return ServiceStatus(status="ready" if ready else "not-ready")
