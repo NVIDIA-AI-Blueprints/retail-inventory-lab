@@ -219,7 +219,7 @@
 - [pydantic-core](https://pypi.org/project/pydantic-core/2.46.5/) ([MIT](https://pypi.org/pypi/pydantic-core/2.46.5/json))
 - [pydantic-settings](https://pypi.org/project/pydantic-settings/2.15.0/) ([MIT](https://pypi.org/pypi/pydantic-settings/2.15.0/json))
 - [pygments](https://pypi.org/project/pygments/2.21.0/) ([BSD-2-Clause](https://pypi.org/pypi/pygments/2.21.0/json))
-- [pyjwt](https://pypi.org/project/pyjwt/2.14.0/) ([MIT](https://pypi.org/pypi/pyjwt/2.14.0/json))
+- [pyjwt](https://pypi.org/project/pyjwt/2.15.1/) ([MIT](https://pypi.org/pypi/pyjwt/2.15.1/json))
 - [pyparsing](https://pypi.org/project/pyparsing/3.3.2/) ([MIT](https://pypi.org/pypi/pyparsing/3.3.2/json))
 - [pyperclip](https://pypi.org/project/pyperclip/1.11.0/) ([BSD](https://pypi.org/pypi/pyperclip/1.11.0/json))
 - [pytest](https://pypi.org/project/pytest/9.1.1/) ([MIT](https://pypi.org/pypi/pytest/9.1.1/json))
@@ -291,8 +291,8 @@
 
 ### Node.js
 
-- [@agentclientprotocol/claude-agent-acp](https://www.npmjs.com/package/@agentclientprotocol/claude-agent-acp/v/0.81.1) ([Apache-2.0](https://registry.npmjs.org/%40agentclientprotocol%2Fclaude-agent-acp/0.81.1))
-- [@agentclientprotocol/codex-acp](https://www.npmjs.com/package/@agentclientprotocol/codex-acp/v/1.13.1) ([Apache-2.0](https://registry.npmjs.org/%40agentclientprotocol%2Fcodex-acp/1.13.1))
+- [@agentclientprotocol/claude-agent-acp](https://www.npmjs.com/package/@agentclientprotocol/claude-agent-acp/v/0.87.0) ([Apache-2.0](https://registry.npmjs.org/%40agentclientprotocol%2Fclaude-agent-acp/0.87.0))
+- [@agentclientprotocol/codex-acp](https://www.npmjs.com/package/@agentclientprotocol/codex-acp/v/2.1.1) ([Apache-2.0](https://registry.npmjs.org/%40agentclientprotocol%2Fcodex-acp/2.1.1))
 - [@awesome.me/webawesome](https://www.npmjs.com/package/@awesome.me/webawesome/v/3.2.1) ([MIT](https://registry.npmjs.org/%40awesome.me%2Fwebawesome/3.2.1))
 - [@tailwindcss/browser](https://www.npmjs.com/package/@tailwindcss/browser/v/4.3.3) ([MIT](https://registry.npmjs.org/%40tailwindcss%2Fbrowser/4.3.3))
 - [cytoscape](https://www.npmjs.com/package/cytoscape/v/3.34.0) ([MIT](https://registry.npmjs.org/cytoscape/3.34.0))

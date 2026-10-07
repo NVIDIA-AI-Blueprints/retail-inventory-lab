@@ -66,15 +66,19 @@ uv run ruff check inventory-lab/src inventory-lab/tests inventory-lab/examples a
 
 ### Component Inventory
 
-The Update Component List workflow runs nightly at 06:23 UTC and can also be
-started manually. It regenerates `COMPONENTS.md` from `main` and opens or
-updates one PR on `automation/component-list` only when the inventory differs.
-Unchanged inventories produce no PR. Review and merge inventory updates normally.
+The Check Component List workflow regenerates `COMPONENTS.md` on every PR to
+`main`. Its `Component inventory` check fails if the committed file differs.
+To update it, run:
 
-Repository settings must allow GitHub Actions to create pull requests
-(Settings → Actions → General → Workflow permissions). PRs created with the
-default `GITHUB_TOKEN` do not automatically trigger PR Tests; run that workflow
-manually on `automation/component-list` when checks are needed.
+```bash
+uv run --no-project python .github/scripts/scan_components.py
+```
+
+Commit the resulting `COMPONENTS.md` with your PR. The workflow also uploads
+the generated file as the `component-inventory` artifact. Registry metadata
+is fetched live, so upstream license changes may require an inventory refresh.
+The workflow never commits changes or creates PRs. Keep `Component inventory`
+required in the `main` ruleset to block merges with a stale inventory.
 
 ### Review Checklist
 
