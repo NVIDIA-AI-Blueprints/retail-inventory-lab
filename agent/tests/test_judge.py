@@ -6,6 +6,8 @@ import asyncio
 import inspect
 from pathlib import Path
 
+from langchain_core.messages import AIMessage
+from langchain_core.runnables import RunnableLambda
 from langchain_core.tools import BaseTool, tool
 
 from inventory_agent.agent import judge
@@ -61,7 +63,7 @@ def test_build_judge_graph_uses_tools_without_structured_output(monkeypatch) -> 
     assert registered_profiles[0][0] == "openai"
     profile = registered_profiles[0][1]
     assert isinstance(profile, judge.HarnessProfile)
-    assert profile.excluded_middleware == frozenset({"TodoListMiddleware"})
+    assert profile.excluded_middleware == frozenset()
     assert profile.general_purpose_subagent == judge.GeneralPurposeSubagentProfile(enabled=False)
     assert built_models[0]["model"] == runtime_config.judge.model.name
     assert built_models[0]["base_url"] == runtime_config.judge.model.url
@@ -109,9 +111,7 @@ def test_build_judge_graph_configures_discovered_lifecycle_tools(monkeypatch) ->
     assert captured["tools"] == [finish_experiment, delete_experiment]
     assert any(isinstance(item, MutationLimitsMiddleware) for item in captured["middleware"])
     tool_filter = next(item for item in captured["middleware"] if isinstance(item, ToolFilterMiddleware))
-    assert tool_filter._allowed_tool_names == (
-        judge.JUDGE_LIFECYCLE_TOOL_NAMES | judge.JUDGE_READ_ONLY_TOOL_NAMES
-    )
+    assert tool_filter._allowed_tool_names == (judge.JUDGE_LIFECYCLE_TOOL_NAMES | judge.JUDGE_READ_ONLY_TOOL_NAMES)
 
 
 def test_build_judge_graph_mounts_full_project_paths(monkeypatch, tmp_path: Path) -> None:
@@ -131,3 +131,56 @@ def test_build_judge_graph_mounts_full_project_paths(monkeypatch, tmp_path: Path
     assert backend.read(str(project_file)).file_data["content"] == "project\n"  # type: ignore[index]
     assert backend.virtual_mode is False  # type: ignore[attr-defined]
     assert str(tmp_path) in str(captured["system_prompt"])
+
+
+def test_build_judge_graph_with_real_deepagents(monkeypatch, tmp_path: Path) -> None:
+    """Compile the installed harness and exercise its restrictions without model I/O."""
+    visible_tools: list[set[str]] = []
+    completed: list[str] = []
+
+    @tool
+    def finish_experiment(experiment_id: str) -> str:
+        """Finish an experiment."""
+        completed.append(experiment_id)
+        return experiment_id
+
+    finish_experiment.metadata = {"_meta": {"fastmcp": {"tags": ["mutation"]}}}
+
+    @tool
+    def delete_experiment(experiment_id: str) -> str:
+        """Delete an experiment."""
+        raise AssertionError("The judge must never execute a prohibited tool")
+
+    responses = iter(
+        [
+            AIMessage(content="", tool_calls=[{"name": "delete_experiment", "args": {}, "id": "bad"}]),
+            AIMessage(
+                content="",
+                tool_calls=[{"name": "finish_experiment", "args": {"experiment_id": "test"}, "id": "finish"}],
+            ),
+            AIMessage(content="done"),
+        ]
+    )
+
+    def bind_tools(self, tools, **kwargs):
+        visible_tools.append({item.name for item in tools})
+        return RunnableLambda(lambda messages: next(responses))
+
+    monkeypatch.setattr(judge.ChatOpenAI, "bind_tools", bind_tools)
+    monkeypatch.setattr(judge.config, "REPO_ROOT", tmp_path)
+    monkeypatch.setattr(judge, "MultiServerMCPClient", _mcp_client_factory([finish_experiment, delete_experiment]))
+
+    async def run():
+        graph = await judge.build_judge_graph("http://127.0.0.1:8080/mcp")
+        # Check the assembled tool node too: disabling the general-purpose
+        # subagent must remove task, rather than merely hide it from the model.
+        assert "task" not in graph.nodes["tools"].bound.tools_by_name
+        return await graph.ainvoke({"messages": [{"role": "user", "content": "Review the experiment."}]})
+
+    result = asyncio.run(run())
+
+    assert completed == ["test"]
+    assert visible_tools
+    assert all(names == {"ls", "read_file", "glob", "grep", "finish_experiment"} for names in visible_tools)
+    rejected = next(message for message in result["messages"] if getattr(message, "tool_call_id", None) == "bad")
+    assert rejected.status == "error"

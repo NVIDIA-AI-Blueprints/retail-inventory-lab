@@ -42,7 +42,6 @@ async def build_judge_graph(
     register_harness_profile(
         "openai",
         HarnessProfile(
-            excluded_middleware=frozenset({"TodoListMiddleware"}),
             general_purpose_subagent=GeneralPurposeSubagentProfile(enabled=False),
         ),
     )

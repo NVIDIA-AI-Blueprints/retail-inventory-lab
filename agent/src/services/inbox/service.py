@@ -82,6 +82,11 @@ class JudgeInboxService(ApplicationService):
             raise RuntimeError("Judge graph is already configured.")
         self._graph = graph
 
+    @property
+    def is_ready(self) -> bool:
+        """Return whether the judge is configured and inbox startup completed."""
+        return self._started and self._graph is not None and not self._stopping
+
     @override
     async def reconcile(self) -> None:
         """Resume every experiment with unconsumed completion events."""

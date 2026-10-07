@@ -17,10 +17,12 @@ import click
 from .. import config
 from ..logging import application_log_path
 from .context import runtime_context
+from .status import _build_status_report
 
 _PID_FILE = config.ARENA_PID
 _LOG_FILE = application_log_path()
 _STOP_TIMEOUT_SECONDS = 10
+_START_TIMEOUT_SECONDS = 45
 
 
 @dataclass(frozen=True, slots=True)
@@ -75,15 +77,24 @@ def _start_arena() -> None:
         stderr=subprocess.DEVNULL,
         start_new_session=True,
     )
-    try:
-        return_code = process.wait(timeout=0.25)
-    except subprocess.TimeoutExpired:
-        return_code = None
-    if return_code is not None:
-        raise click.ClickException(f"Arena exited during startup with code {return_code}; see {_LOG_FILE}.")
-
     _write_process(_ArenaProcess(pid=process.pid, working_directory=str(working_directory)))
-    click.echo(f"Started Arena with PID {process.pid} in {working_directory}.")
+    deadline = time.monotonic() + _START_TIMEOUT_SECONDS
+    while time.monotonic() < deadline:
+        return_code = process.poll()
+        if return_code is not None:
+            _PID_FILE.unlink(missing_ok=True)
+            raise click.ClickException(
+                f"Arena exited during startup with code {return_code}; see {_LOG_FILE}."
+            )
+        report = _build_status_report()
+        if report.healthy and report.ready and process.poll() is None:
+            click.echo(f"Started Arena with PID {process.pid} in {working_directory}; ready: yes.")
+            return
+        time.sleep(0.1)
+    raise click.ClickException(
+        f"Arena with PID {process.pid} did not become ready within {_START_TIMEOUT_SECONDS} seconds; "
+        f"the process is still recorded. Check inventory-arena status and see {_LOG_FILE}."
+    )
 
 
 @click.command("stop")
