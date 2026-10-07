@@ -97,6 +97,7 @@ class _FakeJudgeInbox:
     """Return judge lifecycle items by subagent run ID."""
 
     def __init__(self, items: list[JudgeInboxItem]) -> None:
+        self.is_ready = True
         self.items = {item.event_id: item for item in items}
         self.resumed_event_ids: list[str] = []
         self.cleared_experiment_ids: list[str] = []
@@ -634,6 +635,9 @@ def test_api_lifecycle_controls_readiness_and_server(tmp_path: Path, monkeypatch
         server_stopped = asyncio.create_task(service.wait_until_stopped())
         transport = httpx.ASGITransport(app=service.app)
         async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
+            service._judge_inbox.is_ready = False
+            assert (await client.get("/ready")).status_code == 503
+            service._judge_inbox.is_ready = True
             response = await client.get("/ready")
         stopped = event_bus.wait_for("api.stop")
         await service.close()

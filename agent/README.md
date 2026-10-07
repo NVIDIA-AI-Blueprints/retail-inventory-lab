@@ -12,6 +12,17 @@ Start Arena from an initialized project:
 inventory-arena start
 ```
 
+`start` and `restart` wait up to 45 seconds for API health and judge readiness.
+An initialization exit returns an error with the log path. If readiness times
+out, the PID remains recorded so `status`, `logs`, and `stop` can inspect or
+stop the process.
+
+The judge supports the declared DeepAgents dependency (`>=0.7.15`; the lockfile
+selects `0.7.15`). DeepAgents removed the default todo middleware in `0.7.0`,
+so its harness profile must not exclude that absent middleware. The judge's
+tool allowlist restricts it to artifact reads, metric queries, and lifecycle
+decisions; its general-purpose subagent remains disabled.
+
 Arena serves the Dashboard and API at `http://127.0.0.1:8080` by default and
 exposes workflow MCP tools at `http://127.0.0.1:8080/mcp`. Manage its detached
 process with `inventory-arena logs`, `inventory-arena restart`, and

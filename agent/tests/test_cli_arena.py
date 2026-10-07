@@ -47,15 +47,17 @@ def test_start_detaches_arena_and_records_launch_directory(
             launch["command"] = command
             launch.update(kwargs)
 
-        def wait(self, timeout: float) -> int:
-            raise subprocess.TimeoutExpired(launch["command"], timeout)
+        def poll(self) -> None:
+            return None
 
     monkeypatch.chdir(tmp_path)
     monkeypatch.setattr(arena.subprocess, "Popen", FakeProcess)
+    monkeypatch.setattr(arena, "_build_status_report", lambda: SimpleNamespace(healthy=True, ready=True))
 
     result = CliRunner().invoke(main, ["start"])
 
     assert result.exit_code == 0, result.output
+    assert "ready: yes" in result.output
     assert launch["command"][-3:] == ["-m", "inventory_agent.cli", "run"]
     assert launch["cwd"] == tmp_path
     assert launch["start_new_session"] is True
@@ -90,6 +92,55 @@ def test_run_serves_the_application(monkeypatch: pytest.MonkeyPatch) -> None:
 
     assert result.exit_code == 0, result.output
     assert applications == 1
+
+
+def test_start_reports_initialization_exit_after_launch(monkeypatch, arena_paths) -> None:
+    """An exit after the old launch grace period is a startup failure."""
+    pid_file, log_file = arena_paths
+    polls = iter([None, 1])
+    monkeypatch.setattr(
+        arena.subprocess, "Popen", lambda *args, **kwargs: SimpleNamespace(pid=4321, poll=lambda: next(polls))
+    )
+    monkeypatch.setattr(arena, "_build_status_report", lambda: SimpleNamespace(healthy=True, ready=False))
+    monkeypatch.setattr(arena.time, "sleep", lambda seconds: None)
+
+    result = CliRunner().invoke(main, ["start"])
+
+    assert result.exit_code == 1
+    assert "exited during startup with code 1" in result.output
+    assert str(log_file) in result.output
+    assert "Started Arena" not in result.output
+    assert not pid_file.exists()
+
+
+def test_start_waits_for_readiness(monkeypatch, arena_paths) -> None:
+    """A live process is only reported as started after readiness succeeds."""
+    reports = iter([SimpleNamespace(healthy=True, ready=False), SimpleNamespace(healthy=True, ready=True)])
+    monkeypatch.setattr(arena.subprocess, "Popen", lambda *args, **kwargs: SimpleNamespace(pid=4321, poll=lambda: None))
+    monkeypatch.setattr(arena, "_build_status_report", lambda: next(reports))
+    monkeypatch.setattr(arena.time, "sleep", lambda seconds: None)
+
+    result = CliRunner().invoke(main, ["start"])
+
+    assert result.exit_code == 0, result.output
+    assert "ready: yes" in result.output
+
+
+def test_start_readiness_timeout_keeps_process_record(monkeypatch, arena_paths) -> None:
+    """A slow daemon remains manageable when startup readiness times out."""
+    pid_file, _ = arena_paths
+    ticks = iter([0, 0, 46])
+    monkeypatch.setattr(arena.time, "monotonic", lambda: next(ticks))
+    monkeypatch.setattr(arena.time, "sleep", lambda seconds: None)
+    monkeypatch.setattr(arena.subprocess, "Popen", lambda *args, **kwargs: SimpleNamespace(pid=4321, poll=lambda: None))
+    monkeypatch.setattr(arena, "_build_status_report", lambda: SimpleNamespace(healthy=False, ready=False))
+
+    result = CliRunner().invoke(main, ["start"])
+
+    assert result.exit_code == 1
+    assert "did not become ready" in result.output
+    assert "Started Arena" not in result.output
+    assert json.loads(pid_file.read_text())["pid"] == 4321
 
 
 def test_stop_terminates_the_recorded_process(
