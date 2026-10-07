@@ -64,6 +64,20 @@ uv run ruff check inventory-lab/src inventory-lab/tests inventory-lab/examples a
 
 ## Submit a Pull Request
 
+### Component Inventory
+
+The Update Component List workflow runs nightly at 06:23 UTC and can also be
+started manually. It regenerates `COMPONENTS.md` from `main` and opens or
+updates one PR on `automation/component-list` only when the inventory differs.
+Unchanged inventories produce no PR. Review and merge inventory updates normally.
+
+Repository settings must allow GitHub Actions to create pull requests
+(Settings → Actions → General → Workflow permissions). PRs created with the
+default `GITHUB_TOKEN` do not automatically trigger PR Tests; run that workflow
+manually on `automation/component-list` when checks are needed.
+
+### Review Checklist
+
 Before opening a pull request:
 
 1. Confirm the diff contains only the intended change.

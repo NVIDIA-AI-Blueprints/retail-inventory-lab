@@ -1,25 +1,26 @@
 name: Update Component List
 
 on:
-  push:
-    branches: [main]
+  schedule:
+    - cron: '23 6 * * *'
+  workflow_dispatch:
 
 permissions:
   contents: write
+  pull-requests: write
 
 concurrency:
-  group: component-list-${{ github.ref }}
+  group: component-list
   cancel-in-progress: false
 
 jobs:
   update-components:
     runs-on: ubuntu-latest
     timeout-minutes: 10
-    if: github.actor != 'github-actions[bot]'
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: ${{ github.ref_name }}
+          ref: main
       - uses: actions/setup-python@v5
         with:
           python-version: '3.11'
@@ -32,17 +33,14 @@ jobs:
         with:
           name: component-inventory
           path: COMPONENTS.md
-      - name: Commit updated inventory
-        if: ${{ !github.ref_protected }}
-        run: |
-          # Avoid empty commits when dependency and registry metadata are unchanged.
-          set -euo pipefail
-          if git diff --quiet -- COMPONENTS.md && git ls-files --error-unmatch COMPONENTS.md >/dev/null 2>&1; then
-            exit 0
-          fi
-          # Protected branches retain the artifact above for an ordinary update PR.
-          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
-          git config user.name 'github-actions[bot]'
-          git add COMPONENTS.md
-          git commit -m 'chore: update component list [skip ci]'
-          git push
+      - name: Create or update inventory pull request
+        # The action opens a PR only when this file differs from main.
+        uses: peter-evans/create-pull-request@5f6978faf089d4d20b00c7766989d076bb2fc7f1 # v8
+        with:
+          add-paths: COMPONENTS.md
+          base: main
+          branch: automation/component-list
+          delete-branch: true
+          commit-message: 'chore: update component list'
+          title: 'chore: update component list'
+          body: 'Regenerates COMPONENTS.md from the dependency inventory and license sources.'
