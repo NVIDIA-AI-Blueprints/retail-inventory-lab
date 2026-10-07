@@ -11,7 +11,7 @@ requires-python = ">=3.11,<3.14"
 license = "Apache-2.0"
 authors = [{ name = "Jeremy Coupe" }, { name = "Ryan Kraus" }]
 dependencies = [
-    "deepagents>=0.7.15",
+    "deepagents>=0.7.21",
     "langchain-openai>=1.6.2",
     "langchain-mcp-adapters>=0.3.2",
     "fastapi>=0.141.1",

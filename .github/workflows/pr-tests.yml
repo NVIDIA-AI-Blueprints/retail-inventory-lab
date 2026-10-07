@@ -87,10 +87,3 @@ jobs:
       - name: Run inventory-agent tests
         if: ${{ matrix.package == 'inventory-agent' }}
         run: uv run --package inventory-agent python -m pytest agent/tests
-
-      - name: Check judge with newer supported DeepAgents dependencies
-        if: ${{ matrix.package == 'inventory-agent' && matrix.python-version == '3.12' }}
-        run: >-
-          uv run --package inventory-agent
-          --with deepagents==0.7.21 --with langchain==1.4.3
-          python -m pytest agent/tests/test_judge.py
