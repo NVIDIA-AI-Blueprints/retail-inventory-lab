@@ -1,25 +1,24 @@
-name: Update Component List
+name: Check Component List
 
 on:
-  push:
+  pull_request:
     branches: [main]
+  workflow_dispatch:
 
 permissions:
-  contents: write
+  contents: read
 
 concurrency:
-  group: component-list-${{ github.ref }}
-  cancel-in-progress: false
+  group: component-list-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
 
 jobs:
-  update-components:
+  check-components:
+    name: Component inventory
     runs-on: ubuntu-latest
     timeout-minutes: 10
-    if: github.actor != 'github-actions[bot]'
     steps:
       - uses: actions/checkout@v4
-        with:
-          ref: ${{ github.ref_name }}
       - uses: actions/setup-python@v5
         with:
           python-version: '3.11'
@@ -32,17 +31,11 @@ jobs:
         with:
           name: component-inventory
           path: COMPONENTS.md
-      - name: Commit updated inventory
-        if: ${{ !github.ref_protected }}
+      - name: Check committed inventory
         run: |
-          # Avoid empty commits when dependency and registry metadata are unchanged.
+          # Require the PR to include the inventory produced by its dependency inputs.
           set -euo pipefail
-          if git diff --quiet -- COMPONENTS.md && git ls-files --error-unmatch COMPONENTS.md >/dev/null 2>&1; then
-            exit 0
+          if ! git ls-files --error-unmatch COMPONENTS.md >/dev/null 2>&1 || ! git diff --exit-code -- COMPONENTS.md; then
+            echo '::error file=COMPONENTS.md::Inventory is stale. Run uv run --no-project python .github/scripts/scan_components.py and commit COMPONENTS.md, or use the component-inventory artifact from this run.'
+            exit 1
           fi
-          # Protected branches retain the artifact above for an ordinary update PR.
-          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
-          git config user.name 'github-actions[bot]'
-          git add COMPONENTS.md
-          git commit -m 'chore: update component list [skip ci]'
-          git push

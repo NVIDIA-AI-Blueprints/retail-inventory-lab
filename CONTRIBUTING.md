@@ -64,6 +64,24 @@ uv run ruff check inventory-lab/src inventory-lab/tests inventory-lab/examples a
 
 ## Submit a Pull Request
 
+### Component Inventory
+
+The Check Component List workflow regenerates `COMPONENTS.md` on every PR to
+`main`. Its `Component inventory` check fails if the committed file differs.
+To update it, run:
+
+```bash
+uv run --no-project python .github/scripts/scan_components.py
+```
+
+Commit the resulting `COMPONENTS.md` with your PR. The workflow also uploads
+the generated file as the `component-inventory` artifact. Registry metadata
+is fetched live, so upstream license changes may require an inventory refresh.
+The workflow never commits changes or creates PRs. Keep `Component inventory`
+required in the `main` ruleset to block merges with a stale inventory.
+
+### Review Checklist
+
 Before opening a pull request:
 
 1. Confirm the diff contains only the intended change.
