@@ -139,9 +139,10 @@ inventory-arena start
 Arena starts the API, Dashboard, MCP server, managed subagents, and internal
 judge. The external manager configured by `project init` connects through MCP.
 `start` and `restart` wait up to 45 seconds for API health and judge readiness
-before reporting success. An initialization exit reports an error and the log
-path. On a readiness timeout, the process remains recorded; use `status`,
-`logs`, or `stop` to inspect or stop it.
+before reporting success. An initialization exit directs you to
+`inventory-arena logs`. On a readiness timeout, the process remains recorded;
+use `inventory-arena status` to check readiness and `inventory-arena logs -f`
+to follow startup progress, or `inventory-arena stop` to stop it.
 
 ## Open the Dashboard in VS Code
 
