@@ -32,7 +32,7 @@ def test_config_command_reopens_invalid_draft_and_atomically_saves(
 ) -> None:
     """Invalid edits receive comment errors before a valid draft replaces config."""
     config_path = tmp_path / "config.yaml"
-    original = _VALID_CONFIG.format(port=8080)
+    original = _VALID_CONFIG.format(port=57341)
     config_path.write_text(original, encoding="utf-8")
     config_path.chmod(0o600)
     monkeypatch.setattr(config, "CONFIG_FILE", config_path)

@@ -25,7 +25,7 @@ AGENT_LAUNCH_COMMANDS = {
     "vscode-copilot": "code .",
 }
 AGENT_TYPES = tuple(AGENT_LAUNCH_COMMANDS)
-_ARENA_MCP_URL = "http://127.0.0.1:8080/mcp"
+_ARENA_MCP_URL = "http://127.0.0.1:57341/mcp"
 _HARNESS_MCP_CONFIG_PATHS = {
     "codex": Path(".codex/config.toml"),
     "claude-code": Path(".mcp.json"),

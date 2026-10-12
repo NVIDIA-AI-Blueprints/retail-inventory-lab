@@ -41,7 +41,7 @@ def _application() -> core.Application:
         experiment_service=_FakeService("experiments"),  # type: ignore[arg-type]
         api_service=_FakeService("api"),  # type: ignore[arg-type]
         judge_inbox_service=_FakeService("judge-inbox"),  # type: ignore[arg-type]
-        mcp_server_url="http://127.0.0.1:8080/mcp",
+        mcp_server_url="http://127.0.0.1:57341/mcp",
     )
 
 
@@ -122,7 +122,7 @@ def test_bootstrap_constructs_services_before_judge_startup(monkeypatch) -> None
     application = asyncio.run(core.Application.bootstrap())
 
     assert application.judge_inbox_service.graph is None  # type: ignore[attr-defined]
-    assert application.mcp_server_url == "http://127.0.0.1:8080/mcp"
+    assert application.mcp_server_url == "http://127.0.0.1:57341/mcp"
     assert captured["api_experiments"] is application.experiment_service
     assert captured["api_subagents"] is application.subagent_service
     assert captured["api_judge_inbox"] is application.judge_inbox_service

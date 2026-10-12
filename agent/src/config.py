@@ -451,7 +451,7 @@ class APIConfig(BaseModel):
         description="Host interface used by the Inventory Agent API server.",
     )
     port: int = Field(
-        default=8080,
+        default=57341,
         ge=1,
         le=65535,
         description="TCP port used by the Inventory Agent API server.",
