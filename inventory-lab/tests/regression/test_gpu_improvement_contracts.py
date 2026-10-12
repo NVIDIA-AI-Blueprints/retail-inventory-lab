@@ -5,7 +5,7 @@ import pytest
 import torch
 
 from inventory_lab.config import load_scenario_components
-from inventory_lab.policies import DynamicSSPolicy
+from inventory_lab.policies import BaselineSSPolicy
 from inventory_lab.sim.rollout import run_rollout
 
 
@@ -154,7 +154,7 @@ def test_chunked_trajectories_match_full_recording(device, chunk, fields):
     components = load_scenario_components("baseline", device=device)
     kwargs = dict(
         num_envs=2, num_episodes=5, episode_horizon=7, warmup_steps=2,
-        graph=components.graph, device=device, policy=DynamicSSPolicy(components.graph),
+        graph=components.graph, device=device, policy=BaselineSSPolicy(components.graph),
         demand_sampler=components.demand_sampler, lead_time_module=components.lead_time_module,
         cost_module=components.cost_module, initial_inventory_template=components.initial_inventory_template,
         seeds=[10, 11, 12, 13, 14], store_trajectories=True,

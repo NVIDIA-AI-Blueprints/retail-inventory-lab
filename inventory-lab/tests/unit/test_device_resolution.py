@@ -63,10 +63,10 @@ def _rollout(components, device, policy, mask):
     )
 
 
-@pytest.mark.parametrize("policy_kind", ["dynamic", "local"])
+@pytest.mark.parametrize("policy_kind", ["baseline_ss", "local"])
 def test_device_aliases_preserve_execution(device, policy_kind, tmp_path):
     from inventory_lab.config import (
-        DynamicSSPolicyConfig,
+        BaselineSSPolicyConfig,
         EvaluationProtocol,
         LocalPythonPolicyConfig,
         load_scenario_components,
@@ -81,7 +81,7 @@ def test_device_aliases_preserve_execution(device, policy_kind, tmp_path):
         '    return lambda state: torch.ones(state.inventory.shape[0], '
         'context.graph.num_actions, device=context.device)\n'
     )
-    config = (DynamicSSPolicyConfig(kind="dynamic_ss_policy") if policy_kind == "dynamic" else
+    config = (BaselineSSPolicyConfig(kind="baseline_ss_policy") if policy_kind == "baseline_ss" else
               LocalPythonPolicyConfig(source_path="policy.py"))
     results = []
     evaluations = []
@@ -127,7 +127,7 @@ def test_device_aliases_preserve_execution(device, policy_kind, tmp_path):
 @pytest.mark.multi_gpu
 def test_constructed_devices_remain_bound_and_other_gpu_is_rejected():
     from inventory_lab.config import load_scenario_components
-    from inventory_lab.policies import DynamicSSPolicy, PolicyBuildContext, ValidatedPolicy
+    from inventory_lab.policies import BaselineSSPolicy, PolicyBuildContext, ValidatedPolicy
     from inventory_lab.sim import SimState
 
     original = torch.cuda.current_device()
@@ -160,7 +160,7 @@ def test_constructed_devices_remain_bound_and_other_gpu_is_rejected():
             with pytest.raises(ValueError, match="local policy state must be on"):
                 policy(wrong_state)
             with pytest.raises(ValueError, match="must be on"):
-                DynamicSSPolicy(graph)(wrong_state)
+                BaselineSSPolicy(graph)(wrong_state)
             with pytest.raises(ValueError, match="policy graph must be on"):
                 PolicyBuildContext(graph, components.scenario.digest, torch.device("cuda"))
             with pytest.raises(ValueError, match="preloaded scenario components device"):

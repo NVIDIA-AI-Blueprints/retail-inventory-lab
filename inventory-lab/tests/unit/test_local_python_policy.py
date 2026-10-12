@@ -14,12 +14,12 @@ import torch
 from pydantic import ValidationError
 
 from inventory_lab.config import (
-    DynamicSSPolicyConfig,
+    BaselineSSPolicyConfig,
     LocalPythonPolicyConfig,
     load_scenario_components,
 )
 from inventory_lab.policies import (
-    DynamicSSPolicy,
+    BaselineSSPolicy,
     Policy,
     PolicyBuildContext,
     ValidatedPolicy,
@@ -624,15 +624,15 @@ def build_policy(context, parameters, assets):
         components.graph.num_actions = original_num_actions
 
 
-def test_evaluation_factory_preserves_dynamic_policy_behavior(components) -> None:
-    config = DynamicSSPolicyConfig(kind="dynamic_ss_policy")
+def test_evaluation_factory_preserves_baseline_ss_policy_behavior(components) -> None:
+    config = BaselineSSPolicyConfig(kind="baseline_ss_policy")
     policy = build_evaluation_policy(
         config,
         components.graph,
         scenario_digest=components.scenario.digest,
         device="cpu",
     )
-    assert isinstance(policy, DynamicSSPolicy)
+    assert isinstance(policy, BaselineSSPolicy)
 
 
 def test_evaluation_factory_rejects_missing_root_and_unknown_config(components) -> None:

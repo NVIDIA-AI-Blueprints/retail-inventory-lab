@@ -38,12 +38,12 @@ def _safe_relative_path(value: str, *, field_name: str) -> str:
     return value
 
 
-class DynamicSSPolicyConfig(BaseModel):
-    """Select the graph-only dynamic ``(s, S)`` policy."""
+class BaselineSSPolicyConfig(BaseModel):
+    """Select the graph-only baseline SS policy."""
 
     model_config = ConfigDict(extra="forbid")
 
-    kind: Literal["dynamic_ss_policy"]
+    kind: Literal["baseline_ss_policy"]
 
 
 class LocalPythonPolicyConfig(BaseModel):
@@ -181,7 +181,7 @@ class SerializedMLPPolicyConfig(BaseModel):
 
 __all__ = [
     "ActionConfig",
-    "DynamicSSPolicyConfig",
+    "BaselineSSPolicyConfig",
     "FreshMLPPolicyConfig",
     "LocalPythonPolicyConfig",
     "ObservationConstructionConfig",

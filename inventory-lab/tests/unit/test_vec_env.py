@@ -29,7 +29,7 @@ from inventory_lab.config.lead_time import ActualLeadTimeConfig
 from inventory_lab.config.policy import ActionConfig, ObservationConstructionConfig
 from inventory_lab.envs.vec_env import InventoryVecEnv, obs_dim
 from inventory_lab.graph.compiler import compile_graph
-from inventory_lab.policies import DynamicSSPolicy
+from inventory_lab.policies import BaselineSSPolicy
 from inventory_lab.sim.costs import CostModule, CostParameters
 from inventory_lab.sim.demand import DemandSampler
 from inventory_lab.sim.forecast import ForecastMoments
@@ -473,7 +473,7 @@ class TestEpisodeLifecycle:
                 charged_inputs.demand_forecast.mu.reshape(B, -1),
             )
 
-            action = DynamicSSPolicy(graph)(env.state)
+            action = BaselineSSPolicy(graph)(env.state)
             assert (action > 0).any()
             next_obs, _reward, terminated, _truncated, info = env.step(action)
 

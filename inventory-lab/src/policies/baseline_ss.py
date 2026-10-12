@@ -1,4 +1,4 @@
-"""Forecast- and cost-aware dynamic ``(s, S)`` replenishment policy."""
+"""Forecast- and cost-aware baseline SS replenishment policy."""
 
 from __future__ import annotations
 
@@ -13,7 +13,7 @@ from inventory_lab.sim.policy_inputs import (
 from inventory_lab.sim.state import SimState
 
 
-class DynamicSSPolicy:
+class BaselineSSPolicy:
     """Compute dynamic reorder requests from the current atomic policy inputs."""
 
     def __init__(self, graph: CompiledGraph) -> None:
@@ -50,7 +50,7 @@ class DynamicSSPolicy:
         self,
         state: SimState,
     ) -> _ConfiguredPolicyInputSource | None:
-        """Return a configured source whose DynamicSS contract is established."""
+        """Return a configured source whose baseline SS contract is established."""
         source = _configured_trusted_source(state)
         validated = self._validated_configured_source
         if source is None or validated is None:
@@ -112,7 +112,7 @@ class DynamicSSPolicy:
         """Return active-line ``q0``, ``alpha``, ``Q``, ``s``, and ``S``."""
         inputs = state.policy_inputs
         if inputs is None:
-            raise ValueError("DynamicSSPolicy requires state.policy_inputs")
+            raise ValueError("BaselineSSPolicy requires state.policy_inputs")
         trusted_configured = self._trusted_configured_source(state) is not None
 
         batch_size = state.inventory.shape[0]
@@ -381,7 +381,7 @@ def _require_positive_when_active(
 def _require_finite(**values: Tensor) -> None:
     for name, value in values.items():
         if not bool(torch.isfinite(value).all()):
-            raise ValueError(f"dynamic (s, S) {name} must contain only finite values")
+            raise ValueError(f"baseline SS {name} must contain only finite values")
 
 
-__all__ = ["DynamicSSPolicy"]
+__all__ = ["BaselineSSPolicy"]

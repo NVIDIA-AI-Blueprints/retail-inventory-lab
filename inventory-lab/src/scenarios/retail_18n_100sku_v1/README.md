@@ -126,7 +126,7 @@ inputs (60 warm-up days plus 365 measurement days; fixed episode seeds):
 ```bash
 uv run --directory inventory-lab python examples/ss/evaluate.py \
   --scenario retail_18n_100sku_v1 \
-  --policy-config examples/configs/policies/dynamic_ss_cpu_smoke.yaml \
+  --policy-config examples/configs/policies/baseline_ss_cpu_smoke.yaml \
   --device cpu --num-envs 2 --world-size 1 --horizon 425 --base-seed 42 \
   --evaluation-protocol examples/configs/evaluation/retail_18n_100sku.yaml \
   --output-dir artifacts/retail_ss
@@ -137,7 +137,7 @@ and `run_scenario_evaluation` with their own policy/runtime/protocol. The
 checkout's example scripts and evaluation protocol are caller inputs; they
 are not scenario children or required to load the installed bundle.
 
-The built-in dynamic `(s, S)` policy requests only primary routes. Its safety
+The built-in baseline SS policy requests only primary routes. Its safety
 stock uses a constant-mean-lead-time variance approximation and does not use
 lead-time variance; its EOQ calculation does not use shipping costs. Alternate
 routes are available to other policies, with no automatic fallback. A gain over

@@ -12,7 +12,7 @@ from inventory_lab.config.cost import ObjectiveConfig
 from inventory_lab.config.demand import ActualDemandConfig
 from inventory_lab.config.lead_time import ActualLeadTimeConfig
 from inventory_lab.graph.compiler import compile_graph
-from inventory_lab.policies import DynamicSSPolicy
+from inventory_lab.policies import BaselineSSPolicy
 from inventory_lab.sim.costs import CostModule
 from inventory_lab.sim.demand import DemandSampler
 from inventory_lab.sim.lead_time import LeadTimeModule
@@ -60,5 +60,5 @@ def cost_module(graph):
 
 
 @pytest.fixture
-def policy(graph) -> DynamicSSPolicy:
-    return DynamicSSPolicy(graph)
+def policy(graph) -> BaselineSSPolicy:
+    return BaselineSSPolicy(graph)

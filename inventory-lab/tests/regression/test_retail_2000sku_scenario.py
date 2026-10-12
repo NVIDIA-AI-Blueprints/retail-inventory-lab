@@ -12,7 +12,7 @@ from inventory_lab.config import EvaluationProtocol, RuntimeConfig, load_scenari
 from inventory_lab.config.policy import ActionConfig, ObservationConstructionConfig
 from inventory_lab.envs.vec_env import InventoryVecEnv
 from inventory_lab.evaluation import run_scenario_evaluation
-from inventory_lab.policies import DynamicSSPolicy
+from inventory_lab.policies import BaselineSSPolicy
 from inventory_lab.sim.policy_inputs import resolve_policy_inputs
 from inventory_lab.sim.state import SimState
 from inventory_lab.sim.transition import step
@@ -45,7 +45,7 @@ def test_assortment_routes_and_primary_paths(retail):
         torch.testing.assert_close(g.edge_sku_mask[e], expected)
         primary = src in (0, 2) if src < 4 else src == (4 if dst < 8 else 5)
         assert g.edge_priority[e] == (1 if primary else 2)
-    policy = DynamicSSPolicy(g)
+    policy = BaselineSSPolicy(g)
     assert policy.active_action_count == 12000
     for node in range(4, 10):
         assert (g.edge_sku_mask[g.edge_dst == node].sum(0) == 2).all()
@@ -141,7 +141,7 @@ def test_public_evaluation_and_gym_replay(retail):
     def evaluate():
         return run_scenario_evaluation(
             scenario_components=retail,
-            policy=DynamicSSPolicy(retail.graph),
+            policy=BaselineSSPolicy(retail.graph),
             runtime=RuntimeConfig(device="cpu", num_envs=2),
             evaluation_protocol=protocol,
             horizon=3,

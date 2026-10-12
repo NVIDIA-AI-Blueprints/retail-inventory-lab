@@ -21,7 +21,7 @@ from inventory_lab.config.cost import ObjectiveConfig
 from inventory_lab.config.demand import ActualDemandConfig
 from inventory_lab.config.lead_time import ActualLeadTimeConfig
 from inventory_lab.graph.compiler import compile_graph
-from inventory_lab.policies import DynamicSSPolicy
+from inventory_lab.policies import BaselineSSPolicy
 from inventory_lab.sim.costs import CostModule
 from inventory_lab.sim.demand import DemandSampler
 from inventory_lab.sim.lead_time import LeadTimeModule
@@ -125,7 +125,7 @@ def test_warmed_synchronized_rollout_cycle_has_no_cuda_sync_d2h_or_nonzero(
         lead_time_module = components.lead_time_module
         demand_sampler = components.demand_sampler
         cost_module = components.cost_module
-    policy = DynamicSSPolicy(graph)
+    policy = BaselineSSPolicy(graph)
     kwargs = {
         "num_envs": 32,
         "episode_horizon": 8,
@@ -186,7 +186,7 @@ class TestLargeScale:
         cost_config = ObjectiveConfig.model_validate(cost_raw)
         cm = CostModule(cost_config, graph, device=device)
 
-        pol = DynamicSSPolicy(graph)
+        pol = BaselineSSPolicy(graph)
 
         result = run_rollout(
             num_envs=4096,
@@ -248,7 +248,7 @@ def _benchmark_payload(identity, components, cases, *, cuda):
                      "retailers": graph.retailer_indices.numel(),
                      "pipeline_depth": components.lead_time_module.L_max,
                      "dtype": "float32", "horizon": 64, "randomness_contract_version": 4,
-                     "policy": "DynamicSSPolicy", "store_trajectories": False,
+                     "policy": "BaselineSSPolicy", "store_trajectories": False,
                      "retain_rollout_results": False, "metrics": ["total_cost"]},
         "measurement": {
             "warmups": 1, "timed_trials": 5,
@@ -318,7 +318,7 @@ def _profile_external_decision(components, batch_size):
     state = SimState.zeros(batch_size, components.graph, components.lead_time_module.L_max,
                            components.graph.device,
                            initial_inventory_template=components.initial_inventory_template)
-    policy = DynamicSSPolicy(components.graph)
+    policy = BaselineSSPolicy(components.graph)
     provider = _ExternalConfiguredProvider(components)
 
     def decision():
@@ -328,7 +328,7 @@ def _profile_external_decision(components, batch_size):
 
     decision()
     torch.cuda.synchronize()
-    name = "external_provider_resolver_plus_dynamic_ss"
+    name = "external_provider_resolver_plus_baseline_ss"
     with (
         torch.profiler.profile(activities=[torch.profiler.ProfilerActivity.CPU,
                                           torch.profiler.ProfilerActivity.CUDA]) as profiler,
@@ -373,7 +373,7 @@ def test_accelerator_benchmark_payload_is_stable_without_cuda(monkeypatch):
 
 @pytest.mark.gpu
 @pytest.mark.performance
-def test_external_provider_dynamic_ss_has_bounded_cuda_validation(gpu_device):
+def test_external_provider_baseline_ss_has_bounded_cuda_validation(gpu_device):
     """Record current boundaries; the deferred optimization owns any count bound."""
     components = load_scenario_components("retail_18n_100sku_v1", device=gpu_device)
     profile = _profile_external_decision(components, 32)

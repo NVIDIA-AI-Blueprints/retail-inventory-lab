@@ -15,7 +15,7 @@ from inventory_lab.config import (
     scenario_components_digest,
 )
 from inventory_lab.evaluation import build_scenario_manifest, run_scenario_evaluation, save_results
-from inventory_lab.policies.dynamic_ss import DynamicSSPolicy
+from inventory_lab.policies.baseline_ss import BaselineSSPolicy
 from inventory_lab.sim.policy_inputs import resolve_policy_inputs
 from inventory_lab.sim.randomness import make_named_generator
 from inventory_lab.sim.state import SimState
@@ -53,7 +53,7 @@ def test_topology_assortment_and_every_primary_supply_path(retail):
     assert set(graph.node_id_to_idx) == set(range(1, 19))
     assert set(graph.sku_id_to_idx) == set(range(1, 101))
     assert graph.supplier_mask.sum() == 4 and graph.retailer_mask.sum() == 8
-    policy = DynamicSSPolicy(graph)
+    policy = BaselineSSPolicy(graph)
     assert policy.active_action_count == 1400
     assert (policy.primary_action_idx[~graph.supplier_mask] >= 0).all()
     assert (policy.primary_action_idx[graph.supplier_mask] == -1).all()
@@ -220,7 +220,7 @@ def test_public_evaluation_replays_and_saves_identity(retail, tmp_path):
     def evaluate():
         return run_scenario_evaluation(
             scenario_components=retail,
-            policy=DynamicSSPolicy(retail.graph),
+            policy=BaselineSSPolicy(retail.graph),
             runtime=runtime,
             evaluation_protocol=protocol,
             horizon=4,

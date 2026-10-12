@@ -148,7 +148,7 @@ The assertion disposition map and release evidence live in
 
 The standalone benchmark compares the warm-cache, full public
 `run_scenario_evaluation` workflow on CPU and one CUDA device. Each timed sample
-loads the scenario, builds the dynamic `(s, S)` policy and public runtime and
+loads the scenario, builds the baseline SS policy and public runtime and
 evaluation models, runs the evaluation, and materializes episode, node/SKU, and
 summary KPI records. CUDA is synchronized immediately before and after timing.
 
@@ -233,7 +233,7 @@ The existing batched KPI transfer implementation is measured as it stands.
 
 ```bash
 uv run --directory inventory-lab python -m pytest tests/performance/test_rollout.py::test_accelerator_benchmark_payload_is_stable_without_cuda -q -s -p no:cacheprovider
-uv run --directory inventory-lab python -m pytest tests/performance/test_rollout.py::test_external_provider_dynamic_ss_has_bounded_cuda_validation tests/performance/test_retail_structure.py::TestRetailExternalProviderMonteCarloScaling::test_dynamic_ss_external_provider_batch_scaling tests/performance/test_retail_structure.py::TestRetailMonteCarloMaterialization::test_group_materialization_scaling -q -s -p no:cacheprovider
+uv run --directory inventory-lab python -m pytest tests/performance/test_rollout.py::test_external_provider_baseline_ss_has_bounded_cuda_validation tests/performance/test_retail_structure.py::TestRetailExternalProviderMonteCarloScaling::test_baseline_ss_external_provider_batch_scaling tests/performance/test_retail_structure.py::TestRetailMonteCarloMaterialization::test_group_materialization_scaling -q -s -p no:cacheprovider
 ```
 
 Use the same UUID-specific GPU lock, idle device, pinned runtime, source snapshot,
@@ -247,10 +247,10 @@ not CUDA evidence. CUDA-marked tests skip honestly when CUDA is unavailable;
 the unmarked schema test constructs and serializes a CPU payload without calling
 CUDA discovery or property APIs.
 
-External-provider timing uses packaged retail, DynamicSS, 32 episodes, horizon 64,
+External-provider timing uses packaged retail, baseline SS, 32 episodes, horizon 64,
 batches 1/8/32 and seed labels 0..31. The provider returns configured moments and
 costs through the ordinary external validation boundary. Materialization timing
-uses configured DynamicSS, 32/512 episodes, horizon 64, batch 32, seed labels
+uses configured baseline SS, 32/512 episodes, horizon 64, batch 32, seed labels
 0..episodes-1, and node/SKU records off/on. Both disable trajectories and retained
 rollouts. Each case has one warmup and five synchronized full-evaluation wall-time
 trials. Scenario and policy construction are outside timing; evaluation setup,

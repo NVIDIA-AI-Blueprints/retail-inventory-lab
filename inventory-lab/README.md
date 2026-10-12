@@ -50,16 +50,16 @@ and timing contract.
 
 ## Dynamic policy inputs
 
-Maintained heuristic callers select the strict policy config:
+The baseline SS policy is the built-in `(s, S)` heuristic. Callers select its strict policy config:
 
 ```yaml
-kind: dynamic_ss_policy
+kind: baseline_ss_policy
 ```
 
 Build it with `inventory_lab.policies.build_policy(config, graph)`. Before each
 action, the simulator publishes an atomic `PolicyInputs` snapshot containing
 demand forecast moments `(B, N_ret, K)`, lead-time forecast moments `(B, E)`,
-and the five shared cost tensors. The snapshot drives `DynamicSSPolicy`, while
+and the five shared cost tensors. The snapshot drives `BaselineSSPolicy`, while
 the scenario cost module's actual parameters remain authoritative for every
 charged cost, reward, and KPI.
 
@@ -132,7 +132,7 @@ Run from the repository root with the suggested year-long measurement protocol:
 ```bash
 uv run --directory inventory-lab python examples/ss/evaluate.py \
   --scenario retail_18n_100sku_v1 \
-  --policy-config examples/configs/policies/dynamic_ss_cpu_smoke.yaml \
+  --policy-config examples/configs/policies/baseline_ss_cpu_smoke.yaml \
   --device cpu --num-envs 2 --world-size 1 --horizon 425 --base-seed 42 \
   --evaluation-protocol examples/configs/evaluation/retail_18n_100sku.yaml \
   --output-dir artifacts/retail_ss
@@ -141,7 +141,7 @@ uv run --directory inventory-lab python examples/ss/evaluate.py \
 The protocol uses fixed episode seeds, 60 warm-up days and 365 measured days.
 For a bounded smoke run use `--horizon 2` and the existing
 `examples/configs/evaluation/cpu_smoke.yaml`. Keep runtime and batching fixed
-across policy comparisons. The built-in dynamic `(s, S)` benchmark uses only
+across policy comparisons. The built-in baseline SS benchmark uses only
 primary routes and its existing safety-stock approximation; alternate routes
 require a policy that requests them. RL improvement is an experiment outcome,
 not a property guaranteed by this uncapacitated synthetic network.

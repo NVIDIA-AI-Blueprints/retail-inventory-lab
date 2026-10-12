@@ -75,7 +75,7 @@ Run examples from the repository root:
 
 ```bash
 uv run --directory inventory-lab python examples/ss/evaluate.py \
-  --scenario baseline --policy-config examples/configs/policies/dynamic_ss_cpu_smoke.yaml \
+  --scenario baseline --policy-config examples/configs/policies/baseline_ss_cpu_smoke.yaml \
   --device cpu --num-envs 2 --world-size 1 --horizon 2 --base-seed 42 \
   --evaluation-protocol examples/configs/evaluation/cpu_smoke.yaml \
   --output-dir artifacts/ss_eval
