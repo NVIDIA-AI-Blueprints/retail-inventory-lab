@@ -10,7 +10,7 @@ import torch
 
 from inventory_lab.config import EvaluationProtocol, RuntimeConfig, load_scenario_components
 from inventory_lab.evaluation import run_scenario_evaluation
-from inventory_lab.policies import DynamicSSPolicy
+from inventory_lab.policies import BaselineSSPolicy
 from inventory_lab.sim.policy_inputs import resolve_policy_inputs
 from inventory_lab.sim.rollout import run_rollout
 from inventory_lab.sim.state import SimState
@@ -26,11 +26,11 @@ from tests.profiler_helpers import assert_profile_range_has_no_sync_or_d2h
 
 @pytest.mark.gpu
 @pytest.mark.performance
-def test_warmed_configured_resolver_dynamic_ss_has_no_cuda_sync_or_d2h(
+def test_warmed_configured_resolver_baseline_ss_has_no_cuda_sync_or_d2h(
     gpu_device,
 ) -> None:
     components = load_scenario_components("retail_18n_100sku_v1", device=gpu_device)
-    policy = DynamicSSPolicy(components.graph)
+    policy = BaselineSSPolicy(components.graph)
     state = SimState.zeros(
         32,
         components.graph,
@@ -48,7 +48,7 @@ def test_warmed_configured_resolver_dynamic_ss_has_no_cuda_sync_or_d2h(
         policy(state)
     torch.cuda.synchronize()
 
-    range_name = "configured_resolver_dynamic_ss"
+    range_name = "configured_resolver_baseline_ss"
     with (
         torch.profiler.profile(
             activities=[
@@ -74,9 +74,9 @@ def test_warmed_configured_resolver_dynamic_ss_has_no_cuda_sync_or_d2h(
 class TestRetailMonteCarloScaling:
     """Synchronized fixed-workload CUDA scaling regression."""
 
-    def test_dynamic_ss_monte_carlo_batch_scaling(self, gpu_device):
+    def test_baseline_ss_monte_carlo_batch_scaling(self, gpu_device):
         components = load_scenario_components("retail_18n_100sku_v1", device=gpu_device)
-        policy = DynamicSSPolicy(components.graph)
+        policy = BaselineSSPolicy(components.graph)
         protocol = EvaluationProtocol(
             num_episodes=32,
             episode_seeds=list(range(32)),
@@ -146,7 +146,7 @@ class TestRetailLargeScale:
     def test_large_rollout(self, gpu_device):
         components = load_scenario_components("retail_18n_100sku_v1", device=gpu_device)
         graph = components.graph
-        policy = DynamicSSPolicy(graph)
+        policy = BaselineSSPolicy(graph)
         lt_mod = components.lead_time_module
         dm_mod = components.demand_sampler
         c_mod = components.cost_module
@@ -168,7 +168,7 @@ class TestRetailLargeScale:
 
 
 def _evaluation_case(components, batch_size, episodes, *, external=False, detail=False):
-    policy = DynamicSSPolicy(components.graph)
+    policy = BaselineSSPolicy(components.graph)
     kwargs = {
         "scenario_components": components,
         "policy": policy,
@@ -195,7 +195,7 @@ def _evaluation_case(components, batch_size, episodes, *, external=False, detail
 @pytest.mark.gpu
 @pytest.mark.performance
 class TestRetailExternalProviderMonteCarloScaling:
-    def test_dynamic_ss_external_provider_batch_scaling(self, gpu_device):
+    def test_baseline_ss_external_provider_batch_scaling(self, gpu_device):
         components = load_scenario_components("retail_18n_100sku_v1", device=gpu_device)
         cases = []
         for batch in (1, 8, 32):

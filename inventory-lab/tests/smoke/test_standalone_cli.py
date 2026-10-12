@@ -38,7 +38,7 @@ def test_standalone_validate_only_uses_strict_separate_inputs(tmp_path: Path) ->
     _run(
         "examples/ss/evaluate.py",
         "--scenario", "baseline",
-        "--policy-config", "examples/configs/policies/dynamic_ss_cpu_smoke.yaml",
+        "--policy-config", "examples/configs/policies/baseline_ss_cpu_smoke.yaml",
         "--device", "cpu",
         "--num-envs", "2",
         "--world-size", "1",

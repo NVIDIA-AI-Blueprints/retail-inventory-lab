@@ -209,7 +209,7 @@ families retain their existing mean/std fields, forecasts and random streams.
   must match the requested physical device; validation never transfers tensors
   to hide a mismatch. Equivalent aliases on one physical device preserve seeded
   results and execution digests within the existing fixed-topology contract.
-- `DynamicSSPolicyConfig`, `LocalPythonPolicyConfig`, `FreshMLPPolicyConfig`,
+- `BaselineSSPolicyConfig`, `LocalPythonPolicyConfig`, `FreshMLPPolicyConfig`,
   and `SerializedMLPPolicyConfig` select policy construction without
   redefining simulator truth.
 - `EvaluationProtocol` owns explicit per-episode seeds, measurement windows,
@@ -593,7 +593,7 @@ documents exact regions, numeric IDs, class means, PMFs, initial inventory and
 synthetic cost assumptions. It ships in the wheel with the semantic inputs.
 This first version has no capacity pools, infinite supplier stock, and positive
 per-SKU ordering overheads. Alternate transport costs are higher. The existing
-dynamic `(s, S)` policy remains primary-only with its existing safety-stock
+baseline SS policy remains primary-only with its existing safety-stock
 approximation; the scenario makes no RL improvement claim.
 
 A separate [evaluation protocol](../inventory-lab/examples/configs/evaluation/retail_18n_100sku.yaml)

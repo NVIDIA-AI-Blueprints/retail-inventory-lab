@@ -590,7 +590,7 @@ relevant module, not restructuring the state or transition:
 
 ---
 
-## A.12 Dynamic Policy-Input Snapshot and `(s, S)` POC
+## A.12 Dynamic Policy-Input Snapshot and Baseline SS Policy
 
 Before each action, the simulator publishes one atomic policy-visible snapshot:
 
@@ -646,15 +646,15 @@ Shared costs are expanded across batch rows only while constructing the
 observation. Terminal diagnostics retain the just-charged snapshot; an
 autoreset observation receives a newly resolved step-zero snapshot.
 
-### Dynamic reorder calculation
+### Baseline SS reorder calculation
 
 The maintained heuristic config is exactly:
 
 ```yaml
-kind: dynamic_ss_policy
+kind: baseline_ss_policy
 ```
 
-`build_policy(config, graph)` constructs `DynamicSSPolicy` from graph topology
+`build_policy(config, graph)` constructs `BaselineSSPolicy` from graph topology
 only. Maintained experiments provide explicit initial inventory; unspecified
 non-supplier node/SKU entries start at zero.
 

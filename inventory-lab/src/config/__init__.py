@@ -22,7 +22,7 @@ from .lead_time import (
 )
 from .policy import (
     ActionConfig,
-    DynamicSSPolicyConfig,
+    BaselineSSPolicyConfig,
     FreshMLPPolicyConfig,
     LocalPythonPolicyConfig,
     ObservationConstructionConfig,
@@ -65,8 +65,8 @@ __all__ = [
     "ActualDemandConfig",
     "ActualLeadTimeConfig",
     "AggregationConfig",
+    "BaselineSSPolicyConfig",
     "DemandSkuParams",
-    "DynamicSSPolicyConfig",
     "EdgeGroupParams",
     "EdgeOverrideParams",
     "EvaluationProtocol",

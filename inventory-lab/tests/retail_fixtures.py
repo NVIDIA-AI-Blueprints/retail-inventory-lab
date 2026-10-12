@@ -3,7 +3,7 @@
 import pytest
 
 from inventory_lab.config import load_scenario_components
-from inventory_lab.policies import DynamicSSPolicy
+from inventory_lab.policies import BaselineSSPolicy
 
 
 def _dev(graph):
@@ -37,4 +37,4 @@ def lead_time_module(components):
 
 @pytest.fixture
 def policy(graph):
-    return DynamicSSPolicy(graph)
+    return BaselineSSPolicy(graph)

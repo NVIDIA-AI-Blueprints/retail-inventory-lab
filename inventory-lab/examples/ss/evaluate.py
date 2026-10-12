@@ -1,4 +1,4 @@
-"""Evaluate a caller-configured dynamic policy against a scenario."""
+"""Evaluate a caller-configured baseline SS policy against a scenario."""
 
 from __future__ import annotations
 
@@ -10,7 +10,7 @@ import yaml
 from pydantic import BaseModel
 
 from inventory_lab.config import (
-    DynamicSSPolicyConfig,
+    BaselineSSPolicyConfig,
     EvaluationProtocol,
     RuntimeConfig,
     load_scenario_components,
@@ -35,7 +35,7 @@ def _load_model(path: str, model: type[ModelT]) -> ModelT:
 
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
-        description="Evaluate dynamic (s, S) using explicit Inventory Lab inputs."
+        description="Evaluate baseline SS using explicit Inventory Lab inputs."
     )
     parser.add_argument("--scenario", required=True)
     parser.add_argument("--policy-config", required=True)
@@ -58,7 +58,7 @@ def main() -> None:
     )
     resolved = resolve_launcher_runtime(runtime)
     dist_info = None if args.validate_only else init_resolved_runtime(resolved)
-    policy_config = _load_model(args.policy_config, DynamicSSPolicyConfig)
+    policy_config = _load_model(args.policy_config, BaselineSSPolicyConfig)
     protocol = _load_model(args.evaluation_protocol, EvaluationProtocol)
     protocol.validate_for_execution(horizon=args.horizon, world_size=runtime.world_size)
     components = load_scenario_components(args.scenario, device=resolved.device)

@@ -12,7 +12,7 @@ import yaml
 from inventory_lab.config import EvaluationProtocol, RuntimeConfig, load_scenario_components
 from inventory_lab.config.scenario import ScenarioReference
 from inventory_lab.evaluation import run_scenario_evaluation
-from inventory_lab.policies import DynamicSSPolicy
+from inventory_lab.policies import BaselineSSPolicy
 from inventory_lab.sim import ForecastMoments, PolicyInputs, SimState
 from inventory_lab.sim.policy_inputs import configured_policy_inputs
 
@@ -34,7 +34,7 @@ def test_treatments_share_actual_random_streams_but_change_actions(tmp_path, new
         lead["edge_groups"] = {lane: {"probabilities": {1: 0.5, 3: 0.5}} for lane in lead["edge_groups"]}
         (bundle / "lead_time.yaml").write_text(yaml.safe_dump(lead))
         components = load_scenario_components(ScenarioReference(path="scenario"), workspace_root=tmp_path)
-    policy = DynamicSSPolicy(components.graph)
+    policy = BaselineSSPolicy(components.graph)
     protocol = EvaluationProtocol(
         num_episodes=2,
         episode_seeds=[123, 456],

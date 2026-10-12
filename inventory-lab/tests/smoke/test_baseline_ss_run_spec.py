@@ -1,4 +1,4 @@
-"""Bounded smoke for direct scenario/protocol dynamic-policy evaluation."""
+"""Bounded smoke for direct scenario/protocol baseline SS policy evaluation."""
 
 from __future__ import annotations
 
@@ -7,7 +7,7 @@ from pathlib import Path
 import yaml
 
 from inventory_lab.config import (
-    DynamicSSPolicyConfig,
+    BaselineSSPolicyConfig,
     EvaluationProtocol,
     RuntimeConfig,
     load_scenario_components,
@@ -18,9 +18,9 @@ from inventory_lab.policies import build_policy
 EXAMPLES = Path(__file__).resolve().parents[2] / "examples" / "configs"
 
 
-def test_dynamic_ss_standalone_inputs_execute_and_write_manifest(tmp_path: Path) -> None:
-    policy_config = DynamicSSPolicyConfig.model_validate(
-        yaml.safe_load((EXAMPLES / "policies/dynamic_ss_cpu_smoke.yaml").read_text())
+def test_baseline_ss_standalone_inputs_execute_and_write_manifest(tmp_path: Path) -> None:
+    policy_config = BaselineSSPolicyConfig.model_validate(
+        yaml.safe_load((EXAMPLES / "policies/baseline_ss_cpu_smoke.yaml").read_text())
     )
     protocol = EvaluationProtocol.model_validate(
         yaml.safe_load((EXAMPLES / "evaluation/cpu_smoke.yaml").read_text())

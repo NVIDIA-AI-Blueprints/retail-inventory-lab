@@ -27,7 +27,7 @@ from inventory_lab.config import (
     load_scenario_components,
 )
 from inventory_lab.evaluation import MonteCarloResult, run_scenario_evaluation
-from inventory_lab.policies import DynamicSSPolicy
+from inventory_lab.policies import BaselineSSPolicy
 from inventory_lab.sim.randomness import derive_rollout_group_seed, make_named_generator
 
 SCHEMA_VERSION = 3
@@ -218,7 +218,7 @@ def _run_once(
             )
     result = run_scenario_evaluation(
         scenario_components=components,
-        policy=DynamicSSPolicy(components.graph),
+        policy=BaselineSSPolicy(components.graph),
         runtime=RuntimeConfig(device=device_name, num_envs=batch_size, world_size=1),
         evaluation_protocol=EvaluationProtocol(
             num_episodes=len(seeds),
@@ -523,7 +523,7 @@ def _benchmark(args: argparse.Namespace) -> dict[str, Any]:
         "git": _git_metadata(),
         "scenario": scenario_metadata,
         "workload": {
-            "policy": "dynamic_ss",
+            "policy": "baseline_ss",
             "horizon": args.horizon,
             "cycles_per_sample": args.cycles_per_sample,
             "warmups": args.warmups,

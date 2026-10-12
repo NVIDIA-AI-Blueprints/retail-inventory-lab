@@ -9,12 +9,12 @@ and output inputs separately. Scenario truth is unchanged when runtime scale or
 launcher inputs change. Standalone runs write the Inventory Lab manifest and
 ordinary outputs below `--output-dir`.
 
-## Evaluate Dynamic (s, S)
+## Evaluate Baseline SS
 
 ```bash
 uv run --directory inventory-lab python examples/ss/evaluate.py \
   --scenario baseline \
-  --policy-config examples/configs/policies/dynamic_ss_cpu_smoke.yaml \
+  --policy-config examples/configs/policies/baseline_ss_cpu_smoke.yaml \
   --device cpu --num-envs 2 --world-size 1 --horizon 2 --base-seed 42 \
   --evaluation-protocol examples/configs/evaluation/cpu_smoke.yaml \
   --output-dir /tmp/inventory-lab-ss
@@ -88,7 +88,7 @@ Run from the repository root with the suggested year-long measurement protocol:
 ```bash
 uv run --directory inventory-lab python examples/ss/evaluate.py \
   --scenario retail_18n_100sku_v1 \
-  --policy-config examples/configs/policies/dynamic_ss_cpu_smoke.yaml \
+  --policy-config examples/configs/policies/baseline_ss_cpu_smoke.yaml \
   --device cpu --num-envs 2 --world-size 1 --horizon 425 --base-seed 42 \
   --evaluation-protocol examples/configs/evaluation/retail_18n_100sku.yaml \
   --output-dir artifacts/retail_ss
@@ -97,7 +97,7 @@ uv run --directory inventory-lab python examples/ss/evaluate.py \
 The protocol uses fixed episode seeds, 60 warm-up days and 365 measured days.
 For a bounded smoke run use `--horizon 2` and the existing
 `examples/configs/evaluation/cpu_smoke.yaml`. Keep runtime and batching fixed
-across policy comparisons. The built-in dynamic `(s, S)` benchmark uses only
+across policy comparisons. The built-in baseline SS benchmark uses only
 primary routes and its existing safety-stock approximation; alternate routes
 require a policy that requests them. RL improvement is an experiment outcome,
 not a property guaranteed by this uncapacitated synthetic network.

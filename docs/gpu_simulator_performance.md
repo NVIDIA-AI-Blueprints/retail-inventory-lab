@@ -32,7 +32,7 @@ Three execution modes answer different questions:
 
 - `simulator_only` runs production transitions, demand/lead-time sampling and
   costs with constant unit requests. It excludes policy/observations/KPI export.
-- `complete` runs configured input resolution, dynamic `(s, S)`, transition,
+- `complete` runs configured input resolution, baseline SS, transition,
   observation construction and cycle-end KPI computation plus explicit CPU KPI
   transfer. It is a synthetic integration workload, not an environment adapter.
 - `rollout` calls the actual public rollout, including construction, policy,

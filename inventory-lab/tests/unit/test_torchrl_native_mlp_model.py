@@ -76,9 +76,9 @@ def _load_evaluate_module() -> object:
 
 def _load_ss_evaluate_module() -> object:
     path = EXAMPLE_MLP_ROOT.parent / "ss" / "evaluate.py"
-    spec = importlib.util.spec_from_file_location("dynamic_ss_evaluate_runtime_repair_under_test", path)
+    spec = importlib.util.spec_from_file_location("baseline_ss_evaluate_runtime_repair_under_test", path)
     if spec is None or spec.loader is None:
-        raise RuntimeError("Could not load dynamic (s, S) evaluate module")
+        raise RuntimeError("Could not load baseline SS evaluate module")
     module = importlib.util.module_from_spec(spec)
     sys.modules[str(spec.name)] = module
     spec.loader.exec_module(module)

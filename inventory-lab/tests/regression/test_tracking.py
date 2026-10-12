@@ -562,13 +562,13 @@ def _run_scenario_monte_carlo(
 ):
     from inventory_lab.config import EvaluationProtocol, RuntimeConfig, load_scenario_components
     from inventory_lab.evaluation import run_scenario_evaluation
-    from inventory_lab.policies import DynamicSSPolicy
+    from inventory_lab.policies import BaselineSSPolicy
 
     components = load_scenario_components("baseline", device="cpu")
     resolved_seeds = episode_seeds or [42, 43]
     return run_scenario_evaluation(
         scenario_components=components,
-        policy=DynamicSSPolicy(components.graph),
+        policy=BaselineSSPolicy(components.graph),
         runtime=RuntimeConfig(device="cpu", num_envs=len(resolved_seeds)),
         evaluation_protocol=EvaluationProtocol(
             num_episodes=len(resolved_seeds),

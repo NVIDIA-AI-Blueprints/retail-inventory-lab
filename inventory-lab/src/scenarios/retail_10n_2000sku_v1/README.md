@@ -105,7 +105,7 @@ From the repository root:
 ```bash
 uv run --directory inventory-lab python examples/ss/evaluate.py \
   --scenario retail_10n_2000sku_v1 \
-  --policy-config examples/configs/policies/dynamic_ss_cpu_smoke.yaml \
+  --policy-config examples/configs/policies/baseline_ss_cpu_smoke.yaml \
   --device cpu --num-envs 2 --world-size 1 --horizon 425 --base-seed 42 \
   --evaluation-protocol examples/configs/evaluation/retail_10n_2000sku.yaml \
   --output-dir artifacts/retail_2000sku_ss
@@ -116,7 +116,7 @@ and 365 measurement days. It is a suggested experiment, not a completed benchmar
 Installed callers can use `load_scenario_components("retail_10n_2000sku_v1")`
 and `run_scenario_evaluation` with their own policy, runtime and protocol.
 
-The built-in dynamic `(s, S)` policy uses primary routes only; alternate routing
+The built-in baseline SS policy uses primary routes only; alternate routing
 is available to other policies without automatic fallback. Compare learned
 policies against tuned routing-aware heuristics before attributing gains to RL.
 Use matched forecasts, costs, initial state, episode seeds and execution topology.

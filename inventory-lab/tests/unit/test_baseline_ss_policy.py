@@ -1,4 +1,4 @@
-"""Focused contract tests for the dynamic ``(s, S)`` policy."""
+"""Focused contract tests for the baseline SS policy."""
 
 from __future__ import annotations
 
@@ -9,10 +9,11 @@ from unittest.mock import patch
 import pytest
 import torch
 import yaml
+from pydantic import ValidationError
 
 from inventory_lab.config import ActualDemandConfig, ActualLeadTimeConfig, ObjectiveConfig
 from inventory_lab.graph import compile_graph
-from inventory_lab.policies import DynamicSSPolicy, build_policy
+from inventory_lab.policies import BaselineSSPolicy, build_policy
 from inventory_lab.sim import CostParameters, ForecastMoments, PolicyInputs, SimState
 from inventory_lab.sim.costs import CostModule
 from inventory_lab.sim.demand import DemandSampler
@@ -53,7 +54,7 @@ def components():
     return graph, state, costs
 
 
-def _active_line(policy: DynamicSSPolicy, graph, node: str, sku_id: int) -> int:
+def _active_line(policy: BaselineSSPolicy, graph, node: str, sku_id: int) -> int:
     node_idx = graph.node_name_to_idx[node]
     sku_idx = graph.sku_id_to_idx[sku_id]
     matches = torch.where(
@@ -144,18 +145,26 @@ def _controlled_inputs(
     )
 
 
-def test_factory_builds_graph_only_dynamic_policy() -> None:
-    from inventory_lab.config import DynamicSSPolicyConfig, load_scenario_components
+def test_factory_builds_graph_only_baseline_ss_policy() -> None:
+    from inventory_lab.config import BaselineSSPolicyConfig, load_scenario_components
 
     graph = load_scenario_components("baseline", device="cpu").graph
-    policy = build_policy(DynamicSSPolicyConfig(kind="dynamic_ss_policy"), graph)
-    assert isinstance(policy, DynamicSSPolicy)
+    policy = build_policy(BaselineSSPolicyConfig(kind="baseline_ss_policy"), graph)
+    assert isinstance(policy, BaselineSSPolicy)
     assert vars(policy).keys().isdisjoint({"demand_sampler", "cost_module", "forecast"})
 
 
+def test_policy_config_uses_only_baseline_ss_kind() -> None:
+    from inventory_lab.config import BaselineSSPolicyConfig
+
+    config = BaselineSSPolicyConfig(kind="baseline_ss_policy")
+    assert config.model_dump() == {"kind": "baseline_ss_policy"}
+    with pytest.raises(ValidationError, match="baseline_ss_policy"):
+        BaselineSSPolicyConfig.model_validate({"kind": "dynamic_ss_policy"})
+
 def test_documented_formula_matches_hand_computation(components) -> None:
     graph, state, _ = components
-    policy = DynamicSSPolicy(graph)
+    policy = BaselineSSPolicy(graph)
     line = _active_line(policy, graph, "retailer_0", 1001)
     q0, alpha, quantity, reorder, order_up_to = policy.compute_reorder_levels(state)
     assert state.policy_inputs is not None
@@ -188,7 +197,7 @@ def test_documented_formula_matches_hand_computation(components) -> None:
 
 def test_lead_time_sigma_does_not_change_reorder_levels_or_actions(components) -> None:
     graph, _, _ = components
-    policy = DynamicSSPolicy(graph)
+    policy = BaselineSSPolicy(graph)
     state = SimState.zeros(2, graph, L_max=2, device="cpu")
     inputs = _controlled_inputs(graph, batch_size=2)
     lead_time_sigma = inputs.lead_time_forecast.sigma.clone()
@@ -222,7 +231,7 @@ def test_warmed_configured_resolution_and_policy_avoid_scalar_extraction(
         graph,
         "cpu",
     )
-    policy = DynamicSSPolicy(graph)
+    policy = BaselineSSPolicy(graph)
     resolve_policy_inputs(state, graph, demand, lead_time, costs)
     expected = policy(state).clone()
 
@@ -267,7 +276,7 @@ def test_external_validated_snapshot_keeps_policy_specific_failures(
 
     resolve_policy_inputs(state, graph, demand, lead_time, costs, Provider())
     with pytest.raises(ValueError, match="positive-demand active K values"):
-        DynamicSSPolicy(graph)(state)
+        BaselineSSPolicy(graph)(state)
 
 
 @pytest.mark.parametrize(
@@ -305,12 +314,12 @@ def test_configured_trusted_snapshot_establishes_formula_cost_contract_once(
         ValueError,
         match=rf"positive-demand active {symbol} values",
     ):
-        DynamicSSPolicy(graph)(state)
+        BaselineSSPolicy(graph)(state)
 
 
 def test_inclusive_boundary_and_all_pipeline_buckets_drive_only_primary(components) -> None:
     graph, state, _ = components
-    policy = DynamicSSPolicy(graph)
+    policy = BaselineSSPolicy(graph)
     line = _active_line(policy, graph, "retailer_0", 1001)
     _, _, _, reorder, order_up_to = policy.compute_reorder_levels(state)
     node_idx = int(policy.active_node_idx[line])
@@ -339,7 +348,7 @@ def test_inclusive_boundary_and_all_pipeline_buckets_drive_only_primary(componen
 
 def test_zero_demand_rows_emit_zero_and_cost_sensitivity_is_exact(components) -> None:
     graph, state, _ = components
-    policy = DynamicSSPolicy(graph)
+    policy = BaselineSSPolicy(graph)
     assert state.policy_inputs is not None
     base = state.policy_inputs
     base_actions = policy(state)
@@ -387,7 +396,7 @@ def test_zero_demand_rows_emit_zero_and_cost_sensitivity_is_exact(components) ->
 
 def test_missing_snapshot_and_invalid_positive_demand_cost_fail(components) -> None:
     graph, state, _ = components
-    policy = DynamicSSPolicy(graph)
+    policy = BaselineSSPolicy(graph)
     state.policy_inputs = None
     with pytest.raises(ValueError, match=r"state\.policy_inputs"):
         policy(state)
@@ -400,16 +409,16 @@ def test_primary_edge_uses_priority_then_edge_index_tie_break(components) -> Non
     higher_index_edge = graph.edge_id_to_idx["E-5"]
     lower_index_edge = graph.edge_id_to_idx["E-4"]
 
-    baseline = DynamicSSPolicy(graph)
+    baseline = BaselineSSPolicy(graph)
     assert int(baseline.primary_edge_idx[node_idx, sku_idx]) == higher_index_edge
 
     priority = graph.edge_priority.clone()
     priority[lower_index_edge] = priority[higher_index_edge] - 1
-    priority_policy = DynamicSSPolicy(replace(graph, edge_priority=priority))
+    priority_policy = BaselineSSPolicy(replace(graph, edge_priority=priority))
     assert int(priority_policy.primary_edge_idx[node_idx, sku_idx]) == lower_index_edge
 
     priority[lower_index_edge] = priority[higher_index_edge]
-    tie_policy = DynamicSSPolicy(replace(graph, edge_priority=priority))
+    tie_policy = BaselineSSPolicy(replace(graph, edge_priority=priority))
     assert lower_index_edge < higher_index_edge
     assert int(tie_policy.primary_edge_idx[node_idx, sku_idx]) == lower_index_edge
 
@@ -421,7 +430,7 @@ def test_upstream_rollup_adds_means_variances_and_uses_max_penalty(
     priority = graph.edge_priority.clone()
     priority[graph.edge_id_to_idx["E-4"]] = 0
     graph = replace(graph, edge_priority=priority)
-    policy = DynamicSSPolicy(graph)
+    policy = BaselineSSPolicy(graph)
     state = SimState.zeros(2, graph, L_max=2, device="cpu")
     inputs = _controlled_inputs(graph, batch_size=2)
     sku_idx = graph.sku_id_to_idx[1001]
@@ -470,7 +479,7 @@ def test_upstream_rollup_adds_means_variances_and_uses_max_penalty(
 
 def test_alpha_uses_float32_bounds_and_extreme_overflow_raises(components) -> None:
     graph, _, _ = components
-    policy = DynamicSSPolicy(graph)
+    policy = BaselineSSPolicy(graph)
     state = SimState.zeros(1, graph, L_max=2, device="cpu")
     line = _active_line(policy, graph, "retailer_0", 1001)
     finfo = torch.finfo(torch.float32)
@@ -506,13 +515,13 @@ def test_alpha_uses_float32_bounds_and_extreme_overflow_raises(components) -> No
         penalty=1.0,
         lead_sigma=0.0,
     )
-    with pytest.raises(ValueError, match=r"dynamic \(s, S\) q0"):
+    with pytest.raises(ValueError, match=r"baseline SS q0"):
         policy(state)
 
 
 def test_k_h_and_p_independently_change_controlled_actions(components) -> None:
     graph, _, _ = components
-    policy = DynamicSSPolicy(graph)
+    policy = BaselineSSPolicy(graph)
     state = SimState.zeros(1, graph, L_max=2, device="cpu")
     line = _active_line(policy, graph, "retailer_0", 1001)
     action_idx = int(policy.active_action_idx[line])
@@ -548,7 +557,7 @@ def test_per_unit_cost_forecasts_leave_actions_and_charged_costs_unchanged(
         graph,
         "cpu",
     )
-    policy = DynamicSSPolicy(graph)
+    policy = BaselineSSPolicy(graph)
     base = _controlled_inputs(graph)
     changed = PolicyInputs(
         base.demand_forecast,
@@ -619,7 +628,7 @@ def test_positive_demand_requires_positive_formula_costs(
     symbol: str,
 ) -> None:
     graph, _, _ = components
-    policy = DynamicSSPolicy(graph)
+    policy = BaselineSSPolicy(graph)
     state = SimState.zeros(1, graph, L_max=2, device="cpu")
     inputs = _controlled_inputs(graph)
     state.policy_inputs = PolicyInputs(

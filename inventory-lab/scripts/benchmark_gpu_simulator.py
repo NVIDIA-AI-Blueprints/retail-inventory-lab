@@ -21,7 +21,7 @@ from inventory_lab.config import load_scenario_components
 from inventory_lab.config.lead_time import ActualLeadTimeConfig
 from inventory_lab.config.policy import ObservationConstructionConfig
 from inventory_lab.envs.observations import build_obs
-from inventory_lab.policies.dynamic_ss import DynamicSSPolicy
+from inventory_lab.policies.baseline_ss import BaselineSSPolicy
 from inventory_lab.sim import transition
 from inventory_lab.sim.buffers import StepBuffers
 from inventory_lab.sim.kpi import compute_episode_kpis
@@ -168,7 +168,7 @@ class Runner:
                 group["mean"] = float(workload.depth)
             raw["edge_overrides"] = {}
         self.lt = LeadTimeModule(ActualLeadTimeConfig.model_validate(raw), self.c.graph, "cuda:0")
-        self.policy = DynamicSSPolicy(self.c.graph)
+        self.policy = BaselineSSPolicy(self.c.graph)
         self.state = SimState.zeros(
             workload.batch, self.c.graph, self.lt.L_max, "cuda:0", self.c.initial_inventory_template
         )
@@ -443,7 +443,7 @@ def main() -> None:
         "timing_contract": ("CUDA event span includes host submission gaps; profiler kernel attribution is separate"),
         "cycle_contract": (
             "shared generator; simulator_only uses unit requests; "
-            "complete uses DynamicSS, observations, CPU KPIs; "
+            "complete uses baseline SS, observations, CPU KPIs; "
             "not matched across modes"
         ),
         "source_head": subprocess.check_output(["git", "rev-parse", "HEAD"], text=True).strip(),
