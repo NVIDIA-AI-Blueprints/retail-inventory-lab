@@ -1,3 +1,6 @@
+# SPDX-FileCopyrightText: Copyright (c) 2026-2026, NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+# SPDX-License-Identifier: Apache-2.0
+
 """Persisted identity of the actual native MLP evaluation inputs."""
 
 from __future__ import annotations

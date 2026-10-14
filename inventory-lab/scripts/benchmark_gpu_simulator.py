@@ -1,3 +1,6 @@
+# SPDX-FileCopyrightText: Copyright (c) 2026-2026, NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+# SPDX-License-Identifier: Apache-2.0
+
 """Bounded CUDA benchmark; raw timings/profiles belong outside the repository."""
 
 from __future__ import annotations

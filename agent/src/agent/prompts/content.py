@@ -1,3 +1,6 @@
+# SPDX-FileCopyrightText: Copyright (c) 2026-2026, NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+# SPDX-License-Identifier: Apache-2.0
+
 """Static prompt content for the Inventory Agent judge."""
 
 JUDGE_SUBAGENT_SYSTEM_PROMPT_TEMPLATE = """## Configured Subagents

@@ -1,3 +1,6 @@
+# SPDX-FileCopyrightText: Copyright (c) 2026-2026, NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+# SPDX-License-Identifier: Apache-2.0
+
 """Vectorized Gymnasium-compatible environment wrapping the inventory simulator.
 
 This is a thin wrapper: all transition, reward, and stochastic semantics live

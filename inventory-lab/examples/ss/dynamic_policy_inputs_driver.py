@@ -1,3 +1,6 @@
+# SPDX-FileCopyrightText: Copyright (c) 2026-2026, NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+# SPDX-License-Identifier: Apache-2.0
+
 """Copyable treatment driver for time-indexed dynamic policy inputs.
 
 The worker owns policy construction.  This trusted-local driver only supplies

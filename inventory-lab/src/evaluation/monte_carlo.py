@@ -1,3 +1,6 @@
+# SPDX-FileCopyrightText: Copyright (c) 2026-2026, NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+# SPDX-License-Identifier: Apache-2.0
+
 """Monte Carlo evaluation runner.
 
 Orchestrates batched rollouts across multiple seeds, aggregates episode-level

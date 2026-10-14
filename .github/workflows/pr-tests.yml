@@ -14,6 +14,40 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  dco:
+    name: DCO sign-offs
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: Test sign-off checker
+        run: python -m unittest discover -s .github/scripts -p 'test_signoffs.py'
+      - name: Check PR commit sign-offs
+        env:
+          PR_BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: python .github/scripts/check_signoffs.py "$PR_BASE_SHA" "$PR_HEAD_SHA"
+
+  source-headers:
+    name: Source headers
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: Test header checker
+        run: python -m unittest discover -s .github/scripts -p 'test_source_headers.py'
+      - name: Check source headers
+        run: python .github/scripts/check_source_headers.py
+
   tests:
     name: ${{ matrix.package }} / Python ${{ matrix.python-version }}
     runs-on: ubuntu-latest

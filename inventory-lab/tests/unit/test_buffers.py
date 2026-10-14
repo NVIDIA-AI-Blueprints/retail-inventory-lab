@@ -1,3 +1,6 @@
+# SPDX-FileCopyrightText: Copyright (c) 2026-2026, NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+# SPDX-License-Identifier: Apache-2.0
+
 """Tests for StepBuffers: pre-allocated scratch tensors.
 
 Validates that StepBuffers.create() produces tensors with correct shapes,
