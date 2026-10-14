@@ -82,6 +82,11 @@ The manager uses experiment tools rather than registries or direct state edits:
 - `dispatch_experiment_development`: delegate `DEVELOP` to a developer subagent.
 - `continue_experiment_job`: continue an `INTERRUPTED` experiment job only.
 
+Successful mutation tools return the text `success`, except creation and job
+dispatch/continuation, which return records containing the new IDs and dispatch
+guidance. Query tools return records, and rejected operations retain their
+error details.
+
 The manager normally creates and updates the plan, dispatches exactly one
 initial job, and returns control to the user. It uses pause or cancellation only
 at the user's request and continuation only during explicit recovery.

@@ -9,6 +9,7 @@ import asyncio
 import json
 from unittest.mock import AsyncMock, MagicMock
 
+import pytest
 from fastmcp import Client
 
 from inventory_agent.cli import project_setup
@@ -238,7 +239,7 @@ def test_mcp_exposes_judge_recovery_through_arena() -> None:
             )
 
         assert json.loads(listed.data) == [{"event_id": "event-1", "status": "blocked"}]
-        assert json.loads(resumed.data) == {"event_id": "event-1", "status": "blocked"}
+        assert resumed.data == "success"
         judge_inbox.list_blocked.assert_called_once_with("experiment-1")
         judge_inbox.resume.assert_called_once_with("event-1")
 
@@ -275,13 +276,9 @@ def test_mcp_exposes_finish_and_block_experiment_tools() -> None:
                 {"experiment_id": "experiment-1", "message": "Restore the model endpoint."},
             )
 
-        assert json.loads(finished.data)["finished"] is True
-        assert json.loads(blocked.data) == {
-            "blocked": True,
-            "experiment_id": "experiment-1",
-            "event_id": "event-1",
-            "message": "Restore the model endpoint.",
-        }
+        assert finished.data == "success"
+        assert finished.is_error is False
+        assert blocked.data == "success"
 
     asyncio.run(call_tools())
 
@@ -314,13 +311,44 @@ def test_mcp_exposes_subagent_permission_decisions_through_arena() -> None:
             )
 
         assert json.loads(listed.data) == [permission.model_dump.return_value]
-        assert json.loads(resolved.data) == {
-            "resolved": True,
-            "run_id": "run-1",
-            "permission_id": "permission-1",
-            "option_id": "allow-once",
-        }
+        assert resolved.data == "success"
         subagents.list_pending_permissions.assert_called_once_with("run-1")
         subagents.resolve_permission.assert_awaited_once_with("run-1", "permission-1", "allow-once")
 
     asyncio.run(call_tools())
+
+
+@pytest.mark.parametrize(
+    "tool_name",
+    ["update_experiment", "pause_experiment", "restart_experiment", "delete_experiment", "cancel_experiment"],
+)
+def test_mcp_acknowledges_existing_experiment_mutations(tool_name: str) -> None:
+    """Successful updates return an acknowledgment instead of echoing the record."""
+    experiments, subagents, judge_inbox = _services()
+    for method in ("pause", "restart", "cancel"):
+        setattr(experiments, method, AsyncMock())
+
+    async def call_tool() -> None:
+        async with Client(build_mcp_server(experiments, subagents, judge_inbox)) as client:
+            result = await client.call_tool(tool_name, {"experiment_id": "experiment-1"})
+        assert result.data == "success"
+        assert result.is_error is False
+
+    asyncio.run(call_tool())
+    method = getattr(experiments, tool_name.removesuffix("_experiment"))
+    assert method.call_count == 1
+
+
+def test_mcp_preserves_finalization_errors() -> None:
+    """A rejected finalization must retain its error rather than acknowledge success."""
+    experiments, subagents, judge_inbox = _services()
+    experiments.finalize.side_effect = ValueError("Report is missing.")
+
+    async def call_tool() -> None:
+        async with Client(build_mcp_server(experiments, subagents, judge_inbox)) as client:
+            result = await client.call_tool("finish_experiment", {"experiment_id": "experiment-1", "metrics": {}})
+        payload = json.loads(result.data)
+        assert payload["error"] == "Report is missing."
+
+    asyncio.run(call_tool())
+    judge_inbox.clear_blocked_for_experiment.assert_not_called()
