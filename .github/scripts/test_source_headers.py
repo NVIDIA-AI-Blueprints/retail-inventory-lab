@@ -42,6 +42,16 @@ class SourceHeaderTests(unittest.TestCase):
                 header = _header(suffix)
                 cases = {
                     "valid": (header + "\n", True),
+                    "single-year": (header.replace("2026-2026", "2026"), True),
+                    "older-year": (header.replace("2026-2026", "2020"), True),
+                    "year-range": (header.replace("2026-2026", "2020-2026"), True),
+                    "later-year-range": (header.replace("2026-2026", "2026-2028"), True),
+                    "reversed-range": (header.replace("2026-2026", "2026-2020"), False),
+                    "short-year": (header.replace("2026-2026", "26"), False),
+                    "invalid-year": (header.replace("2026-2026", "0000"), False),
+                    "missing-year": (header.replace("2026-2026", ""), False),
+                    "open-range": (header.replace("2026-2026", "2026-"), False),
+                    "year-list": (header.replace("2026-2026", "2020, 2026"), False),
                     "empty": ("", False),
                     "missing": ("some source\n", False),
                     "partial": (header.splitlines()[0] + "\n", False),
@@ -51,6 +61,10 @@ class SourceHeaderTests(unittest.TestCase):
                 }
                 if suffix in {".py", ".sh"}:
                     cases["shebang"] = ("#!/usr/bin/env python3\n" + header, True)
+                    cases["shebang-single-year"] = (
+                        "#!/usr/bin/env python3\n" + header.replace("2026-2026", "2026"),
+                        True,
+                    )
                 for name, (source, expected) in cases.items():
                     with self.subTest(suffix=suffix, case=name):
                         path = Path(directory) / f"source{suffix}"

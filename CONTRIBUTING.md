@@ -10,6 +10,11 @@ including tests and examples, must start with the two-line SPDX header from
 ```
 
 Use the language's comment syntax (`//` for JavaScript and `<!-- -->` for HTML).
+Use the creation year (for example, `2026`) or a range from creation through
+the last copyrightable modification (for example, `2026-2028`). Preserve the
+first year and extend the range when substantive changes occur; do not update
+unchanged files annually. The header check accepts a four-digit year or an
+ordered range, including an equal-year range such as `2026-2026`.
 The complete license text belongs in `LICENSE`. Keep shell and Python
 shebangs on the first line, before the header. PR CI checks tracked source
 files; run the same check locally with:

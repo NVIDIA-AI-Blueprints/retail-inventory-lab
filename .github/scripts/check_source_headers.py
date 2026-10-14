@@ -5,6 +5,7 @@
 
 from __future__ import annotations
 
+import re
 import subprocess
 from pathlib import Path
 
@@ -28,7 +29,16 @@ def _has_header(path: Path) -> bool:
     source = path.read_text(encoding="utf-8")
     if source.startswith("#!"):
         source = source.partition("\n")[2]
-    return source.startswith(_header(path.suffix))
+    # Keep the notice exact while allowing creation and last-modification years.
+    pattern = re.escape(_header(path.suffix)).replace(
+        "2026\\-2026", r"(?P<start>[1-9][0-9]{3})(?:-(?P<end>[1-9][0-9]{3}))?"
+    )
+    match = re.match(pattern, source)
+    if match is None:
+        return False
+    start = int(match["start"])
+    end = int(match["end"]) if match["end"] is not None else start
+    return start <= end
 
 
 def main() -> int:
