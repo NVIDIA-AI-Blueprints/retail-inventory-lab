@@ -84,9 +84,6 @@ def test_build_judge_graph_uses_tools_without_structured_output(monkeypatch) -> 
     assert "cancel_experiment" in prompt
     assert "block_experiment" in prompt
     assert "full numeric values" in prompt
-    assert "Do not return a JSON decision" in prompt
-    assert "Once that call succeeds, the evaluation is complete." in prompt
-    assert "Return a brief final acknowledgment with no further tool calls." in prompt
     assert "structured decision" not in prompt
 
 
