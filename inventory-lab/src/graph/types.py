@@ -1,3 +1,6 @@
+# SPDX-FileCopyrightText: Copyright (c) 2026-2026, NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+# SPDX-License-Identifier: Apache-2.0
+
 """CompiledGraph dataclass — holds all index tensors produced by the graph compiler.
 
 All tensors are placed on the device specified at compilation time.

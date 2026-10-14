@@ -1,3 +1,6 @@
+# SPDX-FileCopyrightText: Copyright (c) 2026-2026, NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+# SPDX-License-Identifier: Apache-2.0
+
 """Tracker protocol, CompositeTracker, and factory.
 
 The ``Tracker`` protocol defines the interface that all tracking backends

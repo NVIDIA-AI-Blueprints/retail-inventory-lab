@@ -1,3 +1,6 @@
+# SPDX-FileCopyrightText: Copyright (c) 2026-2026, NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+# SPDX-License-Identifier: Apache-2.0
+
 """Generate a reviewable component inventory from this workspace's actual dependency sources.
 
 Adapted from the bp-legal workflow. Registry metadata is evidence for review, not

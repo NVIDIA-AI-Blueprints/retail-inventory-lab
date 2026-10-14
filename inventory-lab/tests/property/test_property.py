@@ -1,3 +1,6 @@
+# SPDX-FileCopyrightText: Copyright (c) 2026-2026, NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+# SPDX-License-Identifier: Apache-2.0
+
 """Hypothesis-driven property tests for simulator invariants.
 
 Uses hypothesis to generate randomized inputs and verify that core simulator

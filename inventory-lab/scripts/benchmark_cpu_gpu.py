@@ -1,3 +1,6 @@
+# SPDX-FileCopyrightText: Copyright (c) 2026-2026, NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+# SPDX-License-Identifier: Apache-2.0
+
 """Benchmark the full public evaluation path on CPU and one CUDA device.
 
 Demand and stochastic lead times are generated once on CPU. Each timed sample

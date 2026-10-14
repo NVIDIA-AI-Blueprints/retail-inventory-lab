@@ -1,3 +1,6 @@
+# SPDX-FileCopyrightText: Copyright (c) 2026-2026, NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+# SPDX-License-Identifier: Apache-2.0
+
 """Rollout runner: orchestrates full episodes on GPU.
 
 Executes synchronized reset → fixed-horizon cycle → KPI collection for

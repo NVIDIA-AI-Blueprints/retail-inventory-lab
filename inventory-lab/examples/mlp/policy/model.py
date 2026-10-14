@@ -1,3 +1,6 @@
+# SPDX-FileCopyrightText: Copyright (c) 2026-2026, NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+# SPDX-License-Identifier: Apache-2.0
+
 """TorchRL-native MLP actor-critic model factory.
 
 The model mirrors the known-good shared actor-critic MLP layout:

@@ -1,3 +1,6 @@
+# SPDX-FileCopyrightText: Copyright (c) 2026-2026, NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+# SPDX-License-Identifier: Apache-2.0
+
 """Transition kernel for the multi-echelon inventory MDP.
 
 Implements the 10-step transition function from docs/math_appendix.md A.5 as a
