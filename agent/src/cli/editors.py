@@ -25,7 +25,7 @@ _DEFAULT_CONFIG = """\
 judge:
   model:
     url: https://openrouter.ai/api/v1
-    name: nvidia/nemotron-3.5-lightning:free
+    name: nvidia/nemotron-3-super-120b-a12b:free
     api_key_var: OPENROUTER_API_KEY
     temperature: 0
 api:

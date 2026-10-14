@@ -4,11 +4,11 @@
 [[component]]
 owner = "NVIDIA"
 category = "Models & NIMs"
-name = "nvidia/nemotron-3.5-lightning:free"
+name = "nvidia/nemotron-3-super-120b-a12b:free"
 version = "Provider alias; user-configurable"
-url = "https://openrouter.ai/nvidia/nemotron-3.5-lightning:free"
-license = "OpenMDW-1.1"
-evidence = "https://raw.githubusercontent.com/OpenMDW/OpenMDW/refs/heads/main/1.1/LICENSE.OpenMDW-1.1"
+url = "https://openrouter.ai/nvidia/nemotron-3-super-120b-a12b:free"
+license = "NVIDIA Nemotron Open Model License"
+evidence = "https://www.nvidia.com/en-us/agreements/enterprise-software/nvidia-nemotron-open-model-license/"
 usage = "Suggested judge API configuration; no model weights distributed. Users choose the deployed model/provider."
 
 [[component]]
