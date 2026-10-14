@@ -169,7 +169,7 @@ def test_mutation_limits_middleware_returns_failed_result_after_success() -> Non
                 "The mutation allowance is exhausted (successful calls: 1). "
                 "Do not call these tools again or request any other mutation tool. "
                 "Return your final response now using the tool results already provided. "
-                "This is your only corrective retry. Another request exceeding the mutation limit will stop the run."
+                "Corrective retry 1 of 3. Further violations after the final retry will stop the run."
             ),
             tool_call_id="call-1",
             name="block_experiment",

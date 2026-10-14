@@ -170,9 +170,22 @@ def test_build_judge_graph_with_real_deepagents(
                 content="",
                 tool_calls=[{"name": "finish_experiment", "args": {"experiment_id": "again"}, "id": "excess"}],
             ),
+            *[
+                AIMessage(
+                    content="",
+                    tool_calls=[
+                        {
+                            "name": "finish_experiment",
+                            "args": {"experiment_id": "again"},
+                            "id": f"retry-{index}",
+                        }
+                    ],
+                )
+                for index in range(2)
+            ],
             AIMessage(
                 content="",
-                tool_calls=[{"name": "finish_experiment", "args": {"experiment_id": "again"}, "id": "retry"}],
+                tool_calls=[{"name": "finish_experiment", "args": {"experiment_id": "again"}, "id": "last"}],
             )
             if repeat_violation
             else AIMessage(content="done"),
@@ -197,7 +210,7 @@ def test_build_judge_graph_with_real_deepagents(
         for _ in range(2):
             inputs = {"messages": [{"role": "user", "content": "Review the experiment."}]}
             if repeat_violation:
-                with pytest.raises(MutationLimitError, match="again after 1 corrective retry"):
+                with pytest.raises(MutationLimitError, match="again after 3 corrective retries"):
                     if async_mode:
                         await graph.ainvoke(inputs)
                     else:
@@ -210,7 +223,7 @@ def test_build_judge_graph_with_real_deepagents(
 
     assert completed == ["test", "test"]
     read_tools = {"ls", "read_file", "glob", "grep"}
-    expected_run = [read_tools | {"finish_experiment"}] * 2 + [read_tools] * 2
+    expected_run = [read_tools | {"finish_experiment"}] * 2 + [read_tools] * 4
     assert visible_tools == expected_run * 2
     for result in results:
         for call_id in ("bad", "excess"):

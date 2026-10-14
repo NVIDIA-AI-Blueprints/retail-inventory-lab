@@ -20,7 +20,7 @@ if TYPE_CHECKING:
 
 _MUTATION_TOOL_TAG = "mutation"
 _MINIMUM_RETRY_LIMIT = 1
-_MAXIMUM_RETRY_LIMIT = 1
+_MAXIMUM_RETRY_LIMIT = 3
 
 
 class MutationLimitError(RuntimeError):
@@ -113,7 +113,7 @@ class MutationLimitsMiddleware(AgentMiddleware[MutationLimitsState[ResponseT], C
             if retry_count >= _MAXIMUM_RETRY_LIMIT:
                 raise MutationLimitError(
                     f"Agent exceeded the mutation maximum of {self._max_calls} again after "
-                    f"{_MAXIMUM_RETRY_LIMIT} corrective retry; stopping the run."
+                    f"{_MAXIMUM_RETRY_LIMIT} corrective retries; stopping the run."
                 )
             names = ", ".join(tool_call["name"] for tool_call in mutation_calls)
             mutation_error = (
@@ -131,7 +131,8 @@ class MutationLimitsMiddleware(AgentMiddleware[MutationLimitsState[ResponseT], C
                     f"Request at most {self._max_calls - successful_calls} mutation calls in your next batch. "
                 )
             mutation_error += (
-                "This is your only corrective retry. Another request exceeding the mutation limit will stop the run."
+                f"Corrective retry {retry_count + 1} of {_MAXIMUM_RETRY_LIMIT}. "
+                "Further violations after the final retry will stop the run."
             )
             return {
                 "messages": [
