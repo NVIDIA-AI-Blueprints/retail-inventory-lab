@@ -6,9 +6,12 @@ import asyncio
 import inspect
 from pathlib import Path
 
+import httpx2
+import pytest
 from langchain_core.messages import AIMessage
 from langchain_core.runnables import RunnableLambda
 from langchain_core.tools import BaseTool, tool
+from openai import APIStatusError, DefaultAsyncHttpxClient, DefaultHttpxClient
 
 from inventory_agent.agent import judge
 from inventory_agent.agent.middleware import MutationLimitsMiddleware, ToolFilterMiddleware
@@ -67,6 +70,15 @@ def test_build_judge_graph_uses_tools_without_structured_output(monkeypatch) -> 
     assert profile.general_purpose_subagent == judge.GeneralPurposeSubagentProfile(enabled=False)
     assert built_models[0]["model"] == runtime_config.judge.model.name
     assert built_models[0]["base_url"] == runtime_config.judge.model.url
+    assert built_models[0]["max_retries"] == runtime_config.judge.model.max_retries
+    sync_client = built_models[0]["http_client"]
+    async_client = built_models[0]["http_async_client"]
+    assert isinstance(sync_client, DefaultHttpxClient)
+    assert isinstance(async_client, DefaultAsyncHttpxClient)
+    assert sync_client.event_hooks["response"] == [judge._normalize_error_response]
+    assert async_client.event_hooks["response"] == [judge._normalize_error_response_async]
+    sync_client.close()
+    asyncio.run(async_client.aclose())
     assert "response_format" not in captured
     assert "checkpointer" not in captured
     assert captured["name"] == "inventory_judge"
@@ -184,3 +196,146 @@ def test_build_judge_graph_with_real_deepagents(monkeypatch, tmp_path: Path) -> 
     assert all(names == {"ls", "read_file", "glob", "grep", "finish_experiment"} for names in visible_tools)
     rejected = next(message for message in result["messages"] if getattr(message, "tool_call_id", None) == "bad")
     assert rejected.status == "error"
+
+
+@pytest.mark.parametrize("async_mode", [False, True], ids=["sync", "async"])
+@pytest.mark.parametrize(
+    ("status", "error_code", "failures", "expected_calls", "expected_error"),
+    [
+        (200, None, 0, 1, None),
+        (200, 503, 1, 2, None),
+        (200, 429, 1, 2, None),
+        (503, 503, 1, 2, None),
+        (200, 401, 1, 1, 401),
+        (200, 503, 3, 3, 503),
+    ],
+    ids=["success", "body-overload", "body-rate-limit", "http-overload", "unauthorized", "exhausted"],
+)
+def test_judge_body_errors_use_sdk_retries(
+    monkeypatch,
+    async_mode: bool,
+    status: int,
+    error_code: int | None,
+    failures: int,
+    expected_calls: int,
+    expected_error: int | None,
+) -> None:
+    """Body errors use the existing SDK policy and retry limit on both paths."""
+    monkeypatch.setattr("openai._base_client.BaseClient._calculate_retry_timeout", lambda *args, **kwargs: 0)
+    calls = 0
+    error = {"error": {"code": error_code, "message": "upstream error"}}
+
+    def respond(request: httpx2.Request) -> httpx2.Response:
+        nonlocal calls
+        calls += 1
+        if calls <= failures:
+            return httpx2.Response(status, json=error, headers={"x-request-id": "test-request"})
+        return httpx2.Response(
+            200,
+            json={
+                "id": "test-completion",
+                "object": "chat.completion",
+                "created": 0,
+                "model": "test-model",
+                "choices": [{"index": 0, "message": {"role": "assistant", "content": "ok"}, "finish_reason": "stop"}],
+            },
+        )
+
+    async def invoke():
+        transport = httpx2.MockTransport(respond)
+        async with DefaultAsyncHttpxClient(
+            transport=transport,
+            event_hooks={"response": [judge._normalize_error_response_async]},
+        ) as async_client:
+            with DefaultHttpxClient(
+                transport=transport,
+                event_hooks={"response": [judge._normalize_error_response]},
+            ) as sync_client:
+                model = judge.ChatOpenAI(
+                    model="test-model",
+                    api_key="test-key",
+                    base_url="https://example.invalid/v1",
+                    max_retries=2,
+                    http_client=sync_client,
+                    http_async_client=async_client,
+                )
+                return await model.ainvoke("test") if async_mode else model.invoke("test")
+
+    if expected_error is None:
+        assert asyncio.run(invoke()).content == "ok"
+    else:
+        with pytest.raises(APIStatusError) as caught:
+            asyncio.run(invoke())
+        assert caught.value.status_code == expected_error
+        assert caught.value.response.json() == error
+        assert caught.value.response.headers["x-request-id"] == "test-request"
+    assert calls == expected_calls
+
+
+@pytest.mark.parametrize("async_mode", [False, True], ids=["sync", "async"])
+@pytest.mark.parametrize(
+    "body",
+    [
+        b'{"choices": []}',
+        b"not JSON",
+        b"[]",
+        b'{"error": "overloaded"}',
+        b'{"error": {}}',
+        b'{"error": {"code": "503"}}',
+        b'{"error": {"code": 399}}',
+        b'{"error": {"code": 600}}',
+        b'{"error": {"code": true}}',
+    ],
+)
+def test_judge_does_not_reclassify_other_json_responses(async_mode: bool, body: bytes) -> None:
+    """Malformed or unrecognized envelopes keep their original status and body."""
+    response = httpx2.Response(200, content=body, headers={"content-type": "application/json"})
+    if async_mode:
+        asyncio.run(judge._normalize_error_response_async(response))
+    else:
+        judge._normalize_error_response(response)
+    assert response.status_code == 200
+    assert response.content == body
+
+
+@pytest.mark.parametrize("async_mode", [False, True], ids=["sync", "async"])
+def test_judge_reads_unbuffered_json_errors(async_mode: bool) -> None:
+    """HTTP response hooks read the body before inspecting its error code."""
+    body = b'{"error": {"code": 503, "message": "upstream overloaded"}}'
+
+    class JSONStream(httpx2.SyncByteStream, httpx2.AsyncByteStream):
+        def __iter__(self):
+            yield body
+
+        async def __aiter__(self):
+            yield body
+
+    response = httpx2.Response(200, stream=JSONStream(), headers={"content-type": "application/json; charset=utf-8"})
+    assert not response.is_stream_consumed
+    if async_mode:
+        asyncio.run(judge._normalize_error_response_async(response))
+    else:
+        judge._normalize_error_response(response)
+    assert response.status_code == 503
+    assert response.content == body
+
+
+@pytest.mark.parametrize("async_mode", [False, True], ids=["sync", "async"])
+def test_judge_does_not_consume_event_streams(async_mode: bool) -> None:
+    """Normalizing JSON errors must not buffer a streaming model response."""
+
+    class UnreadStream(httpx2.SyncByteStream, httpx2.AsyncByteStream):
+        def __iter__(self):
+            raise AssertionError("The response hook must not consume event streams")
+
+        async def __aiter__(self):
+            raise AssertionError("The response hook must not consume event streams")
+            yield b""  # Make this an asynchronous iterator without consuming data.
+
+    response = httpx2.Response(200, stream=UnreadStream(), headers={"content-type": "text/event-stream"})
+    if async_mode:
+        asyncio.run(judge._normalize_error_response_async(response))
+    else:
+        judge._normalize_error_response(response)
+    assert response.status_code == 200
+    assert not response.is_stream_consumed

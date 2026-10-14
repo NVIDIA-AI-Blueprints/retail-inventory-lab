@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from pathlib import Path
-from typing import TypeAlias
+from typing import Any, TypeAlias
 
 from deepagents import (
     GeneralPurposeSubagentProfile,
@@ -17,6 +17,7 @@ from langchain.agents.middleware.types import AgentState, InputAgentState, Outpu
 from langchain_mcp_adapters.client import MultiServerMCPClient
 from langchain_openai import ChatOpenAI
 from langgraph.graph.state import CompiledStateGraph  # pyright: ignore[reportMissingTypeStubs]
+from openai import DefaultAsyncHttpxClient, DefaultHttpxClient
 
 from .. import config
 from .middleware import DateTimeMiddleware, MutationLimitsMiddleware, ToolFilterMiddleware
@@ -32,6 +33,31 @@ JUDGE_LIFECYCLE_TOOL_NAMES = frozenset(
     }
 )
 JUDGE_READ_ONLY_TOOL_NAMES = frozenset({"list_experiment_metrics", "ls", "read_file", "glob", "grep"})
+
+
+def _normalize_error_response(response: Any) -> None:
+    """Let the SDK handle provider errors embedded in an HTTP 200 JSON body."""
+    content_type = response.headers.get("content-type", "").split(";", 1)[0].lower()
+    if response.status_code != 200 or content_type != "application/json":
+        return
+    response.read()
+    try:
+        body = response.json()
+    except ValueError:
+        return
+    error = body.get("error") if isinstance(body, dict) else None
+    code = error.get("code") if isinstance(error, dict) else None
+    if isinstance(code, int) and 400 <= code < 600:
+        response.status_code = code
+
+
+async def _normalize_error_response_async(response: Any) -> None:
+    """Read asynchronous JSON responses before applying the same normalization."""
+    content_type = response.headers.get("content-type", "").split(";", 1)[0].lower()
+    if response.status_code != 200 or content_type != "application/json":
+        return
+    await response.aread()
+    _normalize_error_response(response)
 
 
 async def build_judge_graph(
@@ -69,6 +95,8 @@ async def build_judge_graph(
         temperature=model_config.temperature,
         max_retries=model_config.max_retries,
         timeout=model_config.timeout,
+        http_client=DefaultHttpxClient(event_hooks={"response": [_normalize_error_response]}),
+        http_async_client=DefaultAsyncHttpxClient(event_hooks={"response": [_normalize_error_response_async]}),
     )
 
     # Load the filesystem backend.
