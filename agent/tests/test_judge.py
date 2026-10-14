@@ -59,7 +59,7 @@ def test_build_judge_graph_uses_tools_without_structured_output(monkeypatch) -> 
         lambda key, profile: registered_profiles.append((key, profile)),
     )
 
-    assert asyncio.run(judge.build_judge_graph("http://127.0.0.1:8080/mcp")) is graph
+    assert asyncio.run(judge.build_judge_graph("http://127.0.0.1:57341/mcp")) is graph
     assert registered_profiles[0][0] == "openai"
     profile = registered_profiles[0][1]
     assert isinstance(profile, judge.HarnessProfile)
@@ -106,7 +106,7 @@ def test_build_judge_graph_configures_discovered_lifecycle_tools(monkeypatch) ->
         _mcp_client_factory([finish_experiment, delete_experiment]),
     )
 
-    asyncio.run(judge.build_judge_graph("http://127.0.0.1:8080/mcp"))
+    asyncio.run(judge.build_judge_graph("http://127.0.0.1:57341/mcp"))
 
     assert captured["tools"] == [finish_experiment, delete_experiment]
     assert any(isinstance(item, MutationLimitsMiddleware) for item in captured["middleware"])
@@ -125,7 +125,7 @@ def test_build_judge_graph_mounts_full_project_paths(monkeypatch, tmp_path: Path
 
     monkeypatch.setattr(judge, "MultiServerMCPClient", _mcp_client_factory([]))
 
-    asyncio.run(judge.build_judge_graph("http://127.0.0.1:8080/mcp"))
+    asyncio.run(judge.build_judge_graph("http://127.0.0.1:57341/mcp"))
 
     backend = captured["backend"]
     assert backend.read(str(project_file)).file_data["content"] == "project\n"  # type: ignore[index]
@@ -171,7 +171,7 @@ def test_build_judge_graph_with_real_deepagents(monkeypatch, tmp_path: Path) -> 
     monkeypatch.setattr(judge, "MultiServerMCPClient", _mcp_client_factory([finish_experiment, delete_experiment]))
 
     async def run():
-        graph = await judge.build_judge_graph("http://127.0.0.1:8080/mcp")
+        graph = await judge.build_judge_graph("http://127.0.0.1:57341/mcp")
         # Check the assembled tool node too: disabling the general-purpose
         # subagent must remove task, rather than merely hide it from the model.
         assert "task" not in graph.nodes["tools"].bound.tools_by_name

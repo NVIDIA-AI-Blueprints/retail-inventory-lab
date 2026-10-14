@@ -660,7 +660,7 @@ def test_api_translates_uvicorn_bind_failure(tmp_path: Path, monkeypatch) -> Non
     monkeypatch.setattr(_FakeServer, "serve", fail_serve)
     monkeypatch.setattr("inventory_agent.services.api.service._EmbeddedUvicornServer", _FakeServer)
 
-    with pytest.raises(RuntimeError, match=r"could not bind to 127\.0\.0\.1:8080.*already be in use"):
+    with pytest.raises(RuntimeError, match=r"could not bind to 127\.0\.0\.1:57341.*already be in use"):
         asyncio.run(service.start())
     assert service._started is False
 
