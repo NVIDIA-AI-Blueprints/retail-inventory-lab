@@ -4,9 +4,9 @@ Guidance for coding agents working at the repository root.
 
 This repository is a `uv` workspace with two primary projects:
 
-- `agent/`: the Inventory Agent, including ACP/TUI/LangGraph
-  frontends, the DeepAgents manager loop, services, registries, external
-  subagent orchestration, and reusable assistant skills.
+- `agent/`: Arena, including experiment services, registries, MCP tools,
+  ACP developer and judge orchestration, and reusable assistant skills for
+  external managers.
 - `inventory-lab/`: the Python package for the multi-echelon, multi-SKU
   inventory simulator, Gymnasium/TorchRL environment adapters, training
   utilities, tracking, examples, and Monte Carlo evaluation.

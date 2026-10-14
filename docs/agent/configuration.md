@@ -4,19 +4,11 @@ Inventory Agent strictly validates the configuration selected by `AGENT_CONFIG`,
 which defaults to `~/.inventory-agent/config.yaml`. Unknown fields and
 missing required fields are errors.
 
-See [Custom model endpoints](custom-model-endpoints.md) for endpoint
-requirements, authentication, examples, and end-to-end validation.
+See [Judge models and authentication](custom-model-endpoints.md) for ACP backend
+selection and authentication.
 
 ```yaml
 judge:
-  model:
-    url: https://openrouter.ai/api/v1
-    name: nvidia/nemotron-3.5-lightning:free
-    api_key_var: OPENROUTER_API_KEY
-    temperature: 0
-    max_retries: 3
-    timeout: 120
-  tool_call_limit: 100
   max_concurrent: 4
 experiments:
   metric_catalog:
@@ -50,12 +42,15 @@ subagents:
 
 ## Field Reference
 
-- `judge` (required): configures the internal experiment judge.
-  `judge.model.url` and `judge.model.name` are required. `api_key_var` is optional;
-  `temperature` accepts values from `0` through `2` and defaults to `0`;
-  `max_retries` defaults to `3`; `timeout` defaults to `120` seconds.
-  `judge.tool_call_limit` defaults to `100`, and `judge.max_concurrent` defaults
-  to `4`.
+- `judge` (optional): configures ACP experiment reviews. `judge.backend` accepts
+  the same backend settings as `subagents.developer`; when omitted, the judge
+  reuses that developer backend, including its model and authentication.
+  Each review runs in a fresh session, separate from developer and manager
+  conversations. `judge.max_concurrent` defaults to `4`.
+  The external manager's harness selection does not select the judge backend.
+  Judge ACP permission requests are always denied, regardless of the backend's
+  `permission_policy`. Built-in Codex judges always use `read-only` session mode;
+  other ACP backends retain their configured mode and filesystem sandbox.
 - `experiments` (optional): configures the metric catalog used to validate,
   persist, rank, and display experiment results. `metric_catalog.metrics` is an
   ordered list of definitions. Omitting `experiments` uses the five Inventory
@@ -88,6 +83,18 @@ subagents:
   selects one of the ACP adapter's choices in the Dashboard subagent-job dialog.
   The job reports `WAITING` while that choice is pending, then returns to
   `RUNNING` after the permission is resolved.
+
+When upgrading from the embedded judge, remove `judge.model` and
+`judge.tool_call_limit`. The default judge now uses `subagents.developer` through
+ACP and needs no separate OpenRouter configuration or judge API key. To use a
+different judge harness or model, set `judge.backend`, for example:
+
+```yaml
+judge:
+  backend:
+    type: codex
+    model: your-judge-model
+```
 
 When upgrading from a configuration with research enabled or disabled, remove
 `subagents.researcher` and `subagents.researcher_description`. The research
@@ -221,9 +228,9 @@ editor, then atomically replaces the active file only after validation
 succeeds.
 
 `inventory-arena edit secrets` similarly creates a private `.env` with
-empty secret placeholders when missing, then edits a private `/tmp` draft with
-`$EDITOR`, defaulting to `vim`. It reopens malformed dotenv files with safe
-comment errors and atomically saves only valid syntax. Empty values and unknown
+comments explaining harness authentication when missing, then edits a private
+`/tmp` draft with `$EDITOR`, defaulting to `vim`. It reopens malformed dotenv
+files with safe comment errors and atomically saves only valid syntax. Empty values and unknown
 keys are allowed. Neither command overwrites an existing file with defaults or
 writes secret values. After entering secrets yourself, start Arena with
 `inventory-arena run` to see startup errors in the terminal.

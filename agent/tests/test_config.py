@@ -259,10 +259,6 @@ def test_inventory_agent_config_parses_codex_subagent_type(tmp_path: Path) -> No
     path = tmp_path / "config.yaml"
     path.write_text(
         """
-judge:
-  model:
-    url: http://localhost:11434/v1
-    name: test-model
 subagents:
   developer:
     type: codex
@@ -282,10 +278,6 @@ def test_inventory_agent_config_parses_claude_code_subagent_type(tmp_path: Path)
     path = tmp_path / "config.yaml"
     path.write_text(
         """
-judge:
-  model:
-    url: http://localhost:11434/v1
-    name: test-model
 subagents:
   developer:
     type: claude-code
@@ -300,12 +292,12 @@ subagents:
     assert config.subagents.developer.model == "claude-opus-4-6"
 
 
-def test_judge_config_defaults_runtime_limits() -> None:
-    """JudgeConfig defaults its decision limits."""
-    config = JudgeConfig(model=ModelConfig(url="http://localhost:11434/v1", name="judge-model"))
+def test_judge_config_defaults_to_developer_backend() -> None:
+    """An omitted judge block reuses the developer backend without model setup."""
+    config = InventoryAgentConfig(subagents=SubagentsConfig(developer=CodexSubagentConfig()))
 
-    assert config.tool_call_limit == 100
-    assert config.max_concurrent == 4
+    assert config.judge.backend is None
+    assert config.judge.max_concurrent == 4
 
 
 def test_inventory_agent_config_parses_judge_settings(tmp_path: Path) -> None:
@@ -314,11 +306,9 @@ def test_inventory_agent_config_parses_judge_settings(tmp_path: Path) -> None:
     path.write_text(
         """
 judge:
-  model:
-    url: http://judge.example/v1
-    name: judge-model
-    temperature: 0.2
-  tool_call_limit: 20
+  backend:
+    type: claude-code
+    model: judge-model
   max_concurrent: 2
 subagents:
   developer:
@@ -330,27 +320,46 @@ subagents:
 
     parsed = InventoryAgentConfig.from_yaml_file(path)
 
-    assert parsed.judge.model.name == "judge-model"
-    assert parsed.judge.model.temperature == 0.2
-    assert parsed.judge.tool_call_limit == 20
+    assert isinstance(parsed.judge.backend, ClaudeCodeSubagentConfig)
+    assert parsed.judge.backend.model == "judge-model"
     assert parsed.judge.max_concurrent == 2
 
 
-def test_judge_config_rejects_thread_tool_call_limits() -> None:
-    """JudgeConfig accepts only one per-decision tool-call limit."""
-    with pytest.raises(ValidationError, match="tool_call_limit"):
-        JudgeConfig.model_validate(
-            {
-                "model": {"url": "http://localhost:11434/v1", "name": "judge-model"},
-                "tool_call_limit": {"run": 100, "thread": 100},
-            }
-        )
+@pytest.mark.parametrize(
+    "obsolete_settings",
+    [
+        {"model": {"url": "http://localhost:11434/v1", "name": "judge-model"}},
+        {"tool_call_limit": 100},
+    ],
+)
+def test_judge_config_rejects_embedded_model_settings(obsolete_settings: dict[str, object]) -> None:
+    """Old embedded-judge configuration fails instead of being silently ignored."""
+    with pytest.raises(ValidationError, match="Extra inputs are not permitted"):
+        JudgeConfig.model_validate(obsolete_settings)
+
+
+def test_judge_config_parses_custom_acp_backend() -> None:
+    """Judge backends accept the same custom ACP settings as developer workers."""
+    config = JudgeConfig.model_validate(
+        {"backend": {"type": "acp", "command": "custom-agent", "model": "judge-model", "permission_policy": "deny"}}
+    )
+
+    assert isinstance(config.backend, ACPSubagentConfig)
+    assert config.backend.command == "custom-agent"
+    assert config.backend.model == "judge-model"
+    assert config.backend.permission_policy == "deny"
+
+
+def test_judge_config_requires_positive_concurrency() -> None:
+    """At least one experiment review must be allowed to run."""
+    with pytest.raises(ValidationError, match="max_concurrent"):
+        JudgeConfig(max_concurrent=0)
 
 
 def test_inventory_agent_config_requires_subagents() -> None:
     """InventoryAgentConfig requires the subagent section and developer backend."""
     with pytest.raises(ValidationError, match="subagents"):
-        InventoryAgentConfig(judge=JudgeConfig(model=ModelConfig(url="http://localhost:11434/v1", name="judge-model")))
+        InventoryAgentConfig()
 
 
 def test_subagents_config_validates_max_concurrent() -> None:
@@ -358,7 +367,6 @@ def test_subagents_config_validates_max_concurrent() -> None:
     with pytest.raises(ValidationError, match="max_concurrent"):
         InventoryAgentConfig.model_validate(
             {
-                "judge": {"model": {"url": "http://localhost:11434/v1", "name": "judge-model"}},
                 "subagents": {
                     "max_concurrent": 0,
                     "developer": {"type": "acp", "command": "npx"},
@@ -372,7 +380,6 @@ def test_subagent_config_requires_backend_fields() -> None:
     with pytest.raises(ValidationError, match="command"):
         InventoryAgentConfig.model_validate(
             {
-                "judge": {"model": {"url": "http://localhost:11434/v1", "name": "judge-model"}},
                 "subagents": {
                     "developer": {"type": "acp"},
                 },
@@ -448,7 +455,6 @@ def test_config_loads_metric_catalog(
     path.write_text(
         yaml.safe_dump(
             {
-                "judge": {"model": {"url": "http://localhost", "name": "test"}},
                 "subagents": {"developer": {"type": "codex"}},
                 "experiments": experiments,
             }
@@ -465,7 +471,6 @@ def test_config_rejects_invalid_metric_catalog_on_load(tmp_path: Path) -> None:
     """Configuration rejects a nonempty catalog without a primary metric."""
     path = tmp_path / "config.yaml"
     path.write_text(
-        "judge: {model: {url: 'http://localhost', name: test}}\n"
         "subagents: {developer: {type: codex}}\n"
         "experiments:\n  metric_catalog:\n"
         "    metrics:\n      - {key: reward, label: Reward, format: number, "

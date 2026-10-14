@@ -1,83 +1,78 @@
-# Configure Custom Model Endpoints
+# Configure Judge Models and Authentication
 
-Inventory Agent can use any endpoint that implements the OpenAI-compatible
-chat-completions API. The model must support streaming responses and tool
-calling well enough to operate the internal judge.
+Arena launches each experiment review as a fresh ACP session through
+`SubagentService`. By default, the judge reuses the configured
+`subagents.developer` backend, model, and authentication. There is no separate
+embedded model endpoint or mandatory judge API key.
 
-Open the active configuration with:
+The external manager connects through MCP and keeps its own model settings.
+Selecting Codex or another manager in `project init` does not change Arena's
+configured developer or judge backend.
+
+## Select a Judge Backend
+
+Open the active configuration:
 
 ```bash
 inventory-arena edit config
 ```
 
-Configure the judge model:
+Omit `judge.backend` to reuse the developer backend. To select a separate ACP
+harness or model, use the same settings supported by developer workers:
+
+```yaml
+subagents:
+  developer:
+    type: codex
+judge:
+  backend:
+    type: claude-code
+    model: your-judge-model
+  max_concurrent: 4
+```
+
+`codex` and `claude-code` use Arena's built-in ACP launch presets. The optional
+`model` value must be supported by the selected harness. For a custom ACP
+adapter, configure its command and the environment variable names it needs:
 
 ```yaml
 judge:
-  model:
-    url: https://models.example.com/v1
-    name: provider/model-name
-    api_key_var: CUSTOM_MODEL_API_KEY
-    temperature: 0
-    max_retries: 3
-    timeout: 120
+  backend:
+    type: acp
+    command: my-acp-agent
+    args: []
+    env: [CUSTOM_MODEL_API_KEY]
+    model: provider/model-name
 ```
 
-- `url` is the API base URL, usually ending in `/v1`. Do not include
-  `/chat/completions`; Inventory Agent adds the operation path.
-- `name` is the exact model identifier accepted by the provider.
-- `api_key_var` names the environment variable containing the credential. It
-  is not the credential itself.
-- `temperature` controls sampling randomness from `0` through `2` and defaults
-  to the lowest sampling randomness at `0`.
-- `max_retries` controls request retries, and `timeout` is measured in seconds.
+Configure custom API base URLs and provider options in the selected harness,
+using that harness's supported settings. Arena does not translate
+OpenAI-compatible endpoint settings into harness configuration. Judge ACP
+permission requests are always denied, even when the backend configuration sets
+a different `permission_policy`. Built-in Codex reviewers use `read-only`
+session mode. Other ACP backends retain their configured mode; the selected
+harness's sandbox governs filesystem access.
 
 ## Configure Authentication
 
-Edit the Inventory Agent secret file:
+Authenticate the ACP harness using its supported login or API-key workflow.
+For credentials supplied through Arena's environment file, run:
 
 ```bash
 inventory-arena edit secrets
 ```
 
-Add the variable named by `api_key_var` and enter its value in the editor:
+Add the variable named in the custom adapter's `env` list and enter its value
+in the editor. Never place secret values in `config.yaml`, command arguments,
+or chat. The built-in presets pass `OPENAI_API_KEY` for Codex and
+`ANTHROPIC_API_KEY` for Claude Code when those variables are set.
 
-```dotenv
-CUSTOM_MODEL_API_KEY=
-```
+Restart Arena after changing backend configuration or secrets. A completed
+experiment job that reaches review checks the selected harness, model, and
+authentication end to end. Inspect the judge subagent job and Arena logs when a
+review is blocked; readiness alone does not prove the harness can authenticate
+or complete a review.
 
-Never place the secret value in `config.yaml`, a VS Code setting, a command
-argument, or chat. For a local endpoint that does not require authentication,
-omit `api_key_var` or set it to `null`:
-
-```yaml
-judge:
-  model:
-    url: http://localhost:11434/v1
-    name: local-model
-    api_key_var: null
-```
-
-## Validate the Configuration
-
-Run:
-
-```bash
-inventory-arena run
-```
-
-The configuration editor validates YAML and the supported schema. Successful
-startup does not prove that the remote endpoint, model identifier, credentials,
-tool calling, or streaming behavior works. A completed experiment job that
-reaches the judge provides the end-to-end model check.
-
-If a request fails, verify the base URL, model identifier, secret-variable name,
-provider account access, and endpoint support for OpenAI-compatible tool calls.
-Inventory Agent does not currently expose configuration for arbitrary custom
-HTTP headers or provider-specific request fields.
-
-## Scope
-
-`judge.model` configures only the internal judge. It does not configure
-an external manager or an ACP coding subagent. Configure those runtimes through their own
-supported model settings.
+When upgrading, remove the old `judge.model` and `judge.tool_call_limit` fields.
+They are no longer accepted. Existing secrets can remain in the environment
+file, but the default judge does not use `OPENROUTER_API_KEY`.

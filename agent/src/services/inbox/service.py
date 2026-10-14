@@ -1,24 +1,22 @@
-"""Durable judge inbox and lifecycle tool execution."""
+"""Durable judge inbox and lifecycle decision application."""
 
 from __future__ import annotations
 
 import asyncio
 import json
 import logging
-from collections.abc import Sequence
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import ClassVar, cast
+from typing import ClassVar
 
-from langchain_core.messages import AIMessage
-from langsmith import tracing_context
 from typing_extensions import override
 
-from ...agent.judge import JudgeGraph
+from ...agent.judge import ACPJudge, JudgeDecision
 from ...config import JUDGE_INBOX_STORE
-from ...helpers import nested_get
+from ...helpers import file_read_no_fail, nested_get
 from ..eventbus import ApplicationService, AssistantEvent, EventBus
 from ..experiments import ExperimentService
+from ..experiments.models import ExperimentStatus
 from ..registry import Registry
 from ..subagents.events import JobEnd
 from .events import JudgeApplyBlocked, JudgeApplyResumed
@@ -37,14 +35,14 @@ class JudgeInboxService(ApplicationService):
         self,
         *,
         registry: Registry[JudgeInboxItem],
-        graph: JudgeGraph | None,
+        judge: ACPJudge | None,
         experiments: ExperimentService,
         event_bus: EventBus,
         max_concurrent: int,
     ) -> None:
         super().__init__(event_bus=event_bus)
         self._registry: Registry[JudgeInboxItem] = registry
-        self._graph: JudgeGraph | None = graph
+        self._judge: ACPJudge | None = judge
         self._experiments: ExperimentService = experiments
         self._judge_slots: asyncio.Semaphore = asyncio.Semaphore(max_concurrent)
         self._experiment_tasks: dict[str, asyncio.Task[None]] = {}
@@ -55,7 +53,7 @@ class JudgeInboxService(ApplicationService):
     def from_config(
         cls,
         *,
-        graph: JudgeGraph | None = None,
+        judge: ACPJudge | None = None,
         experiments: ExperimentService,
         event_bus: EventBus,
         max_concurrent: int,
@@ -68,30 +66,30 @@ class JudgeInboxService(ApplicationService):
                 record_type=JudgeInboxItem,
                 key=lambda item: item.event_id,
             ),
-            graph=graph,
+            judge=judge,
             experiments=experiments,
             event_bus=event_bus,
             max_concurrent=max_concurrent,
         )
 
-    def set_graph(self, graph: JudgeGraph) -> None:
-        """Attach the judge graph before inbox processing starts."""
+    def set_judge(self, judge: ACPJudge) -> None:
+        """Attach the ACP reviewer before inbox processing starts."""
         if self._started:
-            raise RuntimeError("Judge graph cannot be changed after the inbox starts.")
-        if self._graph is not None:
-            raise RuntimeError("Judge graph is already configured.")
-        self._graph = graph
+            raise RuntimeError("ACP judge cannot be changed after the inbox starts.")
+        if self._judge is not None:
+            raise RuntimeError("ACP judge is already configured.")
+        self._judge = judge
 
     @property
     def is_ready(self) -> bool:
         """Return whether the judge is configured and inbox startup completed."""
-        return self._started and self._graph is not None and not self._stopping
+        return self._started and self._judge is not None and not self._stopping
 
     @override
     async def reconcile(self) -> None:
         """Resume every experiment with unconsumed completion events."""
-        if self._graph is None:
-            raise RuntimeError("Judge graph is not configured.")
+        if self._judge is None:
+            raise RuntimeError("ACP judge is not configured.")
         for experiment_id in {item.experiment_id for item in self.list_pending()}:
             self._schedule_experiment(experiment_id)
 
@@ -168,7 +166,7 @@ class JudgeInboxService(ApplicationService):
         if item.block is None:
             raise ValueError(f"Judge inbox item {event_id!r} is not blocked.")
 
-        # Every recovery gets a fresh graph thread and retains the completed job payload.
+        # Every recovery gets a fresh ACP judge session and retains the completed job payload.
         item.decision_revision += 1
         item.block = None
         self._registry.save(item)
@@ -224,10 +222,10 @@ class JudgeInboxService(ApplicationService):
                 )
                 return
 
-            # MCP mutations update the persisted item through a separate service call.
+            # A block decision can update the persisted item through the inbox service.
             persisted_item = self._registry.get(item.event_id)
             if persisted_item is None:
-                raise RuntimeError("Judge inbox item disappeared during lifecycle tool execution.")
+                raise RuntimeError("Judge inbox item disappeared while applying its decision.")
             item = persisted_item
             item.output = output
             item.error = None
@@ -238,55 +236,65 @@ class JudgeInboxService(ApplicationService):
             self._registry.save(item)
 
     async def _run_judge(self, item: JudgeInboxItem) -> str | None:
-        """Let the isolated judge apply one lifecycle action through its tools."""
-        if self._graph is None:
-            raise RuntimeError("Judge graph is not configured.")
-        thread_id = f"judge:{item.experiment_id}:{item.event_id}:{item.decision_revision}"
+        """Obtain one ACP review and apply its validated lifecycle decision."""
+        if self._judge is None:
+            raise RuntimeError("ACP judge is not configured.")
         experiment = self._experiments.get(item.experiment_id)
         completed_job = dict(item.payload)
         completed_job.pop("response", None)
         snapshot = {
             "experiment": experiment.model_dump(mode="json"),
             "completed_job": completed_job,
+            "plan_markdown": file_read_no_fail(experiment.plan_md_path),
+            "report_markdown": file_read_no_fail(experiment.report_md_path),
+            "metric_definitions": [
+                metric.model_dump(mode="json") for metric in self._experiments.list_metric_definitions()
+            ],
         }
         if item.decision_revision > 0:
             prompt = (
                 "The user has indicated this problem should be resolved and resumed this task. Please retry. "
-                "Read the current experiment state and choose the appropriate next action. If this completion was "
+                "Read the current experiment state and choose the appropriate next decision. If this completion was "
                 "blocked because a subagent returned a failed or non-substantive result after an infrastructure or "
                 "backend problem, dispatch a fresh subagent of the same role to retry that work. Do not treat the "
                 "failed completion as successful evidence, skip the failed stage, or advance the experiment from "
                 "it. Do not re-block solely because this persisted completion predates the recovery.\n\n"
-                "Re-evaluate this persisted JobEnd event and call the appropriate lifecycle tool.\n\n"
+                "Re-evaluate this persisted JobEnd event and return one JSON decision.\n\n"
                 f"{json.dumps(completed_job, sort_keys=True)}"
             )
         else:
-            prompt = "Evaluate the persisted experiment snapshot and call the appropriate lifecycle tool."
+            prompt = "Evaluate the persisted experiment snapshot and return one JSON decision."
         prompt += (
             "\n\nThe snapshot contains persisted service state and artifact paths. "
-            "Read the resulting lab report at `experiment.report_md_path` and "
-            "the initial plan at `experiment.plan_md_path` for the necessary context.\n\n"
+            "Use the supplied plan_markdown, report_markdown, and metric_definitions as evidence.\n\n"
             f"{json.dumps(snapshot, sort_keys=True)}"
         )
-        with tracing_context(
-            parent=False,
-            tags=["judge"],
-            metadata={
-                "thread_id": thread_id,
-                "experiment_id": item.experiment_id,
-                "completion_run_id": item.event_id,
-            },
-        ):
-            result = await self._graph.ainvoke(  # pyright: ignore[reportUnknownMemberType]
-                {"messages": [{"role": "user", "content": prompt}]},
-                config={
-                    "configurable": {"thread_id": thread_id},
-                    "run_name": "judge_agent",
-                },
+        decision = await self._judge.review(
+            prompt,
+            event_id=item.event_id,
+            experiment_id=item.experiment_id,
+            revision=item.decision_revision,
+        )
+        await self._apply_decision(item, decision)
+        return decision.model_dump_json(exclude_none=True)
+
+    async def _apply_decision(self, item: JudgeInboxItem, decision: JudgeDecision) -> None:
+        """Apply one validated review outcome through its owning service."""
+        if decision.action == "dispatch":
+            assert decision.prompt is not None
+            await self._experiments.dispatch(
+                item.experiment_id,
+                decision.prompt,
+                thread_id=decision.thread_id,
+                action_id=f"judge:{item.event_id}:{item.decision_revision}",
             )
-        messages = cast(Sequence[object], result["messages"])
-        last_message = next((message for message in reversed(messages) if isinstance(message, AIMessage)), None)
-        return str(last_message.text) if last_message is not None else None
+        elif decision.action == "finish":
+            self._experiments.finalize(item.experiment_id, status=ExperimentStatus.SUCCESS, metrics=decision.metrics)
+        elif decision.action == "cancel":
+            await self._experiments.cancel(item.experiment_id)
+        else:
+            assert decision.message is not None
+            self.block_experiment(item.experiment_id, decision.message)
 
     def _clear_blocked(self, items: list[JudgeInboxItem]) -> int:
         """Clear and consume selected blocks without resuming their judge work."""

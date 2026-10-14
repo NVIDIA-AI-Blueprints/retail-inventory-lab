@@ -17,11 +17,11 @@ An initialization exit returns an error with the log path. If readiness times
 out, the PID remains recorded so `status`, `logs`, and `stop` can inspect or
 stop the process.
 
-The judge supports the declared DeepAgents dependency (`>=0.7.15`; the lockfile
-selects `0.7.15`). DeepAgents removed the default todo middleware in `0.7.0`,
-so its harness profile must not exclude that absent middleware. The judge's
-tool allowlist restricts it to artifact reads, metric queries, and lifecycle
-decisions; its general-purpose subagent remains disabled.
+Developer and judge workers run through ACP. Each review uses a fresh session
+and defaults to the configured developer backend, including its authentication.
+Set `judge.backend` to select a different ACP harness or model. The reviewer
+returns a structured decision that Arena validates and applies through its
+services. No separate embedded judge model or API key is required.
 
 Arena serves the Dashboard and API at `http://127.0.0.1:8080` by default and
 exposes workflow MCP tools at `http://127.0.0.1:8080/mcp`. Manage its detached

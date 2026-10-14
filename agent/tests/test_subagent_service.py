@@ -11,7 +11,7 @@ from types import SimpleNamespace
 import pytest
 
 from eventbus_test_utils import wait_for_callbacks
-from inventory_agent.config import ACPSubagentConfig, SubagentsConfig
+from inventory_agent.config import ACPSubagentConfig, CodexSubagentConfig, SubagentsConfig
 from inventory_agent.services.eventbus import AssistantEvent, EventBus
 from inventory_agent.services.registry import Registry
 from inventory_agent.services.subagents import (
@@ -1277,6 +1277,12 @@ def test_subagent_service_from_config_uses_default_store() -> None:
             "resumable": True,
             "description": "ACP-compatible coding agent for implementation, debugging, tests, and repository changes.",
         },
+        {
+            "name": "judge",
+            "type": "acp",
+            "resumable": True,
+            "description": "Independent experiment evidence reviewer.",
+        },
     ]
 
 
@@ -1297,4 +1303,144 @@ def test_subagent_service_from_config_uses_configured_descriptions(tmp_path: Pat
             "resumable": True,
             "description": "Custom developer description.",
         },
+        {
+            "name": "judge",
+            "type": "acp",
+            "resumable": True,
+            "description": "Independent experiment evidence reviewer.",
+        },
     ]
+
+
+def test_subagent_service_judge_inherits_backend_without_mutating_developer(tmp_path: Path) -> None:
+    """The default reviewer shares harness settings with separate denied permissions."""
+    developer_config = ACPSubagentConfig(
+        type="acp",
+        command="custom-agent",
+        args=["--acp"],
+        env=["CUSTOM_MODEL_API_KEY"],
+        model="developer-model",
+        session_mode="review",
+        permission_policy="allow_once",
+    )
+    service = SubagentService.from_config(
+        SubagentsConfig(developer=developer_config), registry_path=tmp_path / "jobs"
+    )
+    developer = service._get_backend("developer")
+    judge = service._get_backend("judge")
+
+    assert isinstance(developer, ACPSubagentBackend)
+    assert isinstance(judge, ACPSubagentBackend)
+    assert judge is not developer
+    assert judge.config is not developer.config
+    assert judge.config.model_dump(exclude={"permission_policy"}) == developer_config.model_dump(
+        exclude={"permission_policy"}
+    )
+    assert judge.config.permission_policy == "deny"
+    assert developer.config.permission_policy == developer_config.permission_policy == "allow_once"
+
+
+def test_subagent_service_judge_backend_override_preserves_model(tmp_path: Path) -> None:
+    """Explicit judge settings select a separate harness while denying permission requests."""
+    judge_config = ACPSubagentConfig(type="acp", command="review-agent", model="judge-model", permission_policy="ask")
+    service = SubagentService.from_config(
+        SubagentsConfig(developer=ACPSubagentConfig(type="acp", command="developer-agent", model="developer-model")),
+        registry_path=tmp_path / "jobs",
+        judge_backend=judge_config,
+    )
+    judge = service._get_backend("judge")
+
+    assert isinstance(judge, ACPSubagentBackend)
+    assert judge.command == "review-agent"
+    assert judge.model == "judge-model"
+    assert judge.config.permission_policy == "deny"
+    assert judge_config.permission_policy == "ask"
+
+
+def test_subagent_service_wait_for_job_returns_persisted_response(tmp_path: Path) -> None:
+    """Awaiting managed work returns the stored result, including after service restart."""
+
+    async def run_dispatch() -> None:
+        service = SubagentService(backends={"developer": _FakeBackend()}, registry=_registry(tmp_path / "jobs"))
+        job = await service.dispatch("developer", "implement the plan")
+
+        result = await service.wait_for_job(job.run_id)
+        restored = SubagentService(backends={}, registry=_registry(tmp_path / "jobs"))
+        persisted = await restored.wait_for_job(job.run_id)
+
+        assert result.status is SubagentJobStatus.DONE
+        assert result.response == "done"
+        assert persisted == result
+
+    asyncio.run(run_dispatch())
+
+
+def test_subagent_service_cancelling_waiter_keeps_managed_job_running(tmp_path: Path) -> None:
+    """Cancelling a judge's wait leaves service-owned ACP work available for recovery."""
+
+    async def run_dispatch() -> None:
+        backend = _RunningStatusBackend()
+        service = SubagentService(backends={"developer": backend}, registry=_registry(tmp_path / "jobs"))
+        job = await service.dispatch("developer", "implement the plan")
+        await backend.prompt_started.wait()
+        waiter = asyncio.create_task(service.wait_for_job(job.run_id))
+        await asyncio.sleep(0)
+
+        waiter.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await waiter
+        assert service.get_job(job.run_id).status is SubagentJobStatus.RUNNING
+
+        backend.finish_prompt.set()
+        completed = await service.wait_for_job(job.run_id)
+        assert completed.status is SubagentJobStatus.DONE
+        assert completed.response == "done"
+
+    asyncio.run(run_dispatch())
+
+
+@pytest.mark.parametrize("override", [False, True])
+def test_subagent_service_codex_judge_uses_read_only_mode(tmp_path: Path, override: bool) -> None:
+    """Inherited and explicitly selected Codex reviewers get read-only sessions."""
+    developer_config = CodexSubagentConfig(model="developer-model")
+    judge_config = CodexSubagentConfig(model="judge-model") if override else None
+    service = SubagentService.from_config(
+        SubagentsConfig(developer=developer_config),
+        registry_path=tmp_path / "jobs",
+        judge_backend=judge_config,
+    )
+    developer = service._get_backend("developer")
+    judge = service._get_backend("judge")
+
+    assert isinstance(developer, ACPSubagentBackend)
+    assert isinstance(judge, ACPSubagentBackend)
+    assert judge is not developer
+    assert judge.session_mode == "read-only"
+    assert judge.model == ("judge-model" if override else "developer-model")
+    assert judge.config.permission_policy == "deny"
+    assert developer.session_mode == developer_config.session_mode == "agent"
+    assert developer_config.permission_policy == "ask"
+    if judge_config is not None:
+        assert judge_config.session_mode == "agent"
+        assert judge_config.permission_policy == "ask"
+
+
+def test_subagent_service_wait_for_cancelled_job_returns_terminal_record(tmp_path: Path) -> None:
+    """Stopping managed work resolves an active waiter with its persisted cancellation."""
+
+    async def run_dispatch() -> None:
+        backend = _StoppableBackend()
+        service = SubagentService(backends={"developer": backend}, registry=_registry(tmp_path / "jobs"))
+        job = await service.dispatch("developer", "implement the plan")
+        await backend.prompt_started.wait()
+        waiter = asyncio.create_task(service.wait_for_job(job.run_id))
+        await asyncio.sleep(0)
+
+        await service.stop_thread("developer", "thread-1")
+        cancelled = await waiter
+
+        assert cancelled.status is SubagentJobStatus.CANCELLED
+        assert cancelled.response == "cancelled by stop_subagent for thread-1"
+        assert cancelled == service.get_job(job.run_id)
+
+    asyncio.run(run_dispatch())

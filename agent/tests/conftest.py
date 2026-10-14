@@ -11,10 +11,6 @@ _AGENT_TEST_ROOT = Path(tempfile.mkdtemp(prefix="inventory-agent-tests-"))
 _AGENT_CONFIG = _AGENT_TEST_ROOT / "config.yaml"
 _AGENT_CONFIG.write_text(
     """
-judge:
-  model:
-    url: http://localhost:11434/v1
-    name: test-model
 subagents:
   developer:
     type: acp

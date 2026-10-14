@@ -25,8 +25,6 @@ def test_custom_metric_catalog_flows_through_service_rest_and_mcp(tmp_path: Path
     config_path = tmp_path / "config.yaml"
     config_path.write_text(
         """\
-judge:
-  model: {url: http://localhost, name: test}
 experiments:
   metric_catalog:
     metrics:

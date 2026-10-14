@@ -1,99 +1,89 @@
-"""Build the isolated DeepAgents judge for experiment progression decisions."""
+"""Run isolated ACP reviews through Arena's managed subagent service."""
 
 from __future__ import annotations
 
 from pathlib import Path
-from typing import TypeAlias
+from typing import ClassVar, Literal, Self
 
-from deepagents import (
-    GeneralPurposeSubagentProfile,
-    HarnessProfile,
-    create_deep_agent,
-    register_harness_profile,
-)
-from deepagents.backends.filesystem import FilesystemBackend
-from langchain.agents.middleware import ToolCallLimitMiddleware
-from langchain.agents.middleware.types import AgentState, InputAgentState, OutputAgentState
-from langchain_mcp_adapters.client import MultiServerMCPClient
-from langchain_openai import ChatOpenAI
-from langgraph.graph.state import CompiledStateGraph  # pyright: ignore[reportMissingTypeStubs]
+from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from .. import config
-from .middleware import DateTimeMiddleware, MutationLimitsMiddleware, ToolFilterMiddleware
+from ..services.experiments.models import MetricValue
+from ..services.subagents import SubagentService
+from ..services.subagents.models import SubagentJobStatus
 from .prompts import build_judge_system_prompt
 
-JudgeGraph: TypeAlias = CompiledStateGraph[AgentState[None], None, InputAgentState, OutputAgentState[None]]
-JUDGE_LIFECYCLE_TOOL_NAMES = frozenset(
-    {
-        "dispatch_experiment_development",
-        "finish_experiment",
-        "cancel_experiment",
-        "block_experiment",
-    }
-)
-JUDGE_READ_ONLY_TOOL_NAMES = frozenset({"list_experiment_metrics", "ls", "read_file", "glob", "grep"})
+
+class JudgeDecision(BaseModel):
+    """One validated lifecycle decision, applied by Arena rather than the agent."""
+
+    model_config: ClassVar[ConfigDict] = ConfigDict(extra="forbid")
+
+    action: Literal["dispatch", "finish", "cancel", "block"]
+    prompt: str | None = Field(default=None, min_length=1)
+    thread_id: str | None = Field(default=None, min_length=1)
+    metrics: dict[str, MetricValue] | None = None
+    message: str | None = Field(default=None, min_length=1)
+
+    @model_validator(mode="after")
+    def _validate_action(self) -> Self:
+        allowed = {
+            "dispatch": {"prompt", "thread_id"},
+            "finish": {"metrics"},
+            "cancel": set(),
+            "block": {"message"},
+        }[self.action]
+        values = self.model_dump(exclude_none=True)
+        if values.keys() - allowed - {"action"}:
+            raise ValueError(f"Unexpected arguments for judge action {self.action}")
+        required = {"dispatch": "prompt", "finish": "metrics", "block": "message"}.get(self.action)
+        if required is not None:
+            value = getattr(self, required)
+            if value is None or (isinstance(value, str) and not value.strip()):
+                raise ValueError(f"Judge action {self.action} requires {required}")
+        return self
 
 
-async def build_judge_graph(
-    mcp_server_url: str,
-    cwd: str | Path | None = None,
-) -> JudgeGraph:
-    """Build the isolated experiment judge graph."""
-    register_harness_profile(
-        "openai",
-        HarnessProfile(
-            general_purpose_subagent=GeneralPurposeSubagentProfile(enabled=False),
-        ),
-    )
+def parse_judge_decision(output: str) -> JudgeDecision:
+    """Accept exactly one JSON decision, optionally wrapped in a JSON code fence."""
+    text = output.strip()
+    if text.startswith("```json\n") and text.endswith("\n```"):
+        text = text[len("```json\n") : -len("\n```")]
+    return JudgeDecision.model_validate_json(text)
 
-    # load configuration
-    runtime_config = config.get_config()
 
-    # Discover all Arena tools and constrain model visibility separately.
-    mcp_client = MultiServerMCPClient(
-        {
-            "arena": {
-                "transport": "streamable_http",
-                "url": mcp_server_url,
-            }
+class ACPJudge:
+    """Obtain a decision in a fresh managed session for each completion/revision."""
+
+    def __init__(self, subagents: SubagentService, *, project_root: Path = config.REPO_ROOT) -> None:
+        self._subagents = subagents
+        self._project_root = project_root.resolve()
+
+    async def review(
+        self,
+        prompt: str,
+        *,
+        event_id: str,
+        experiment_id: str,
+        revision: int,
+    ) -> JudgeDecision:
+        """Reuse a persisted review result after restart; never inherit manager history."""
+        # Deliberately omit experiment_id: reviewer completions must not enqueue more reviews.
+        metadata: dict[str, object] = {
+            "judge_event_id": event_id,
+            "judge_experiment_id": experiment_id,
+            "judge_revision": revision,
         }
-    )
-    tools = await mcp_client.get_tools(server_name="arena")
-
-    # Load the model.
-    model_config = runtime_config.judge.model
-    model = ChatOpenAI(
-        model=model_config.name,
-        api_key=model_config.api_key_never_null,
-        base_url=model_config.url,
-        temperature=model_config.temperature,
-        max_retries=model_config.max_retries,
-        timeout=model_config.timeout,
-    )
-
-    # Load the filesystem backend.
-    project_root = config.REPO_ROOT.resolve()
-    backend = FilesystemBackend(root_dir=project_root, virtual_mode=False)
-
-    # Add runtime context while limiting DeepAgents' built-ins to read access.
-    middleware = (
-        DateTimeMiddleware(),
-        ToolCallLimitMiddleware(run_limit=runtime_config.judge.tool_call_limit),
-        MutationLimitsMiddleware(tools, min_calls=1, max_calls=1),
-        ToolFilterMiddleware(JUDGE_LIFECYCLE_TOOL_NAMES | JUDGE_READ_ONLY_TOOL_NAMES),
-    )
-
-    # DeepAgents cannot infer one state type for heterogeneous middleware schemas.
-    return create_deep_agent(  # type: ignore[misc]
-        model=model,
-        tools=tools,
-        middleware=middleware,  # pyright: ignore[reportArgumentType]
-        backend=backend,
-        system_prompt=build_judge_system_prompt(
-            project_root,
-            runtime_config.subagents,
-            cwd,
-        ),
-        subagents=[],
-        name="inventory_judge",
-    )
+        existing = [job for job in self._subagents.list_jobs(launch_metadata=metadata) if job.subagent == "judge"]
+        if existing:
+            job = existing[0]
+        else:
+            instructions = build_judge_system_prompt(self._project_root, config.get_config().subagents)
+            job = await self._subagents.dispatch("judge", f"{instructions}\n\n{prompt}", launch_metadata=metadata)
+        job = await self._subagents.wait_for_job(job.run_id)
+        if job.status is not SubagentJobStatus.DONE:
+            raise RuntimeError(f"ACP judge job {job.run_id} ended with {job.status.value}: {job.response or ''}")
+        output = job.response or ""
+        if job.response_path is not None:
+            output = (self._project_root / job.response_path).read_text(encoding="utf-8")
+        return parse_judge_decision(output)

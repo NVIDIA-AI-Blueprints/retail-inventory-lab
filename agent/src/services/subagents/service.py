@@ -13,7 +13,7 @@ from typing import ClassVar
 
 from typing_extensions import override
 
-from ...config import REPO_ROOT, SUBAGENT_STORE, SubagentsConfig
+from ...config import REPO_ROOT, SUBAGENT_STORE, SubagentConfig, SubagentsConfig
 from ..eventbus import ApplicationService, EventBus
 from ..registry import Registry
 from .backends import (
@@ -119,10 +119,19 @@ class SubagentService(ApplicationService):
         registry_path: Path | str | None = None,
         max_concurrent: int | None = None,
         event_bus: EventBus | None = None,
+        judge_backend: SubagentConfig | None = None,
     ) -> SubagentService:
         """Build a service from subagent config and a registry path."""
+        backend_configs = config.backend_configs()
+        # Use the same harness by default, but an independent backend and fresh judge sessions.
+        selected_judge = judge_backend or config.developer
+        judge_settings: dict[str, object] = {"permission_policy": "deny"}
+        if selected_judge.type == "codex":
+            judge_settings["session_mode"] = "read-only"
+        backend_configs["judge"] = selected_judge.model_copy(update=judge_settings)
+        descriptions = {**config.backend_descriptions(), "judge": "Independent experiment evidence reviewer."}
         return cls(
-            backends=build_subagent_backends(config.backend_configs(), config.backend_descriptions()),
+            backends=build_subagent_backends(backend_configs, descriptions),
             registry=Registry(
                 SUBAGENT_STORE if registry_path is None else registry_path,
                 record_type=SubagentJob,
@@ -198,6 +207,25 @@ class SubagentService(ApplicationService):
         job = self._registry.get(run_id)
         if job is None:
             raise KeyError(run_id)
+        return job
+
+    async def wait_for_job(self, run_id: str) -> SubagentJob:
+        """Wait for service-owned work without cancelling it when a caller stops."""
+        if self._task_manager.owns(run_id):
+            try:
+                await asyncio.shield(self._task_manager[run_id])
+            except asyncio.CancelledError:
+                # A stopped job is a review failure; cancelling this waiter still propagates.
+                current = asyncio.current_task()
+                if current is not None and current.cancelling():
+                    raise
+                job = self.get_job(run_id)
+                if job.status not in TERMINAL_SUBAGENT_JOB_STATUSES:
+                    raise
+                return job
+        job = self.get_job(run_id)
+        if job.status not in TERMINAL_SUBAGENT_JOB_STATUSES:
+            raise RuntimeError(f"Subagent job {run_id} is not running in this service process.")
         return job
 
     def list_job_activity(self, run_id: str) -> list[SubagentActivity]:

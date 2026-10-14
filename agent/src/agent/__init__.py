@@ -1,8 +1,5 @@
-"""Inventory Agent judge internals."""
+"""ACP-based experiment review."""
 
-from .judge import JudgeGraph, build_judge_graph
+from .judge import ACPJudge, JudgeDecision
 
-__all__ = [
-    "JudgeGraph",
-    "build_judge_graph",
-]
+__all__ = ["ACPJudge", "JudgeDecision"]

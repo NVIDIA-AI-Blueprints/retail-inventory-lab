@@ -9,10 +9,6 @@
 - [inventory-agent](https://github.com/NVIDIA-AI-Blueprints/retail-inventory-lab/tree/main/agent) ([Apache-2.0](https://github.com/NVIDIA-AI-Blueprints/retail-inventory-lab/blob/main/agent/pyproject.toml))
 - [inventory-lab](https://github.com/NVIDIA-AI-Blueprints/retail-inventory-lab/tree/main/inventory-lab) ([Apache-2.0](https://github.com/NVIDIA-AI-Blueprints/retail-inventory-lab/blob/main/inventory-lab/pyproject.toml))
 
-### Models & NIMs
-
-- [nvidia/nemotron-3.5-lightning:free](https://openrouter.ai/nvidia/nemotron-3.5-lightning:free) ([OpenMDW-1.1](https://raw.githubusercontent.com/OpenMDW/OpenMDW/refs/heads/main/1.1/LICENSE.OpenMDW-1.1))
-
 ### Python
 
 - [cuda-toolkit](https://pypi.org/project/cuda-toolkit/13.0.3.0/) ([NVIDIA CUDA Toolkit EULA](https://docs.nvidia.com/cuda/archive/13.0.3/eula/index.html))
@@ -291,7 +287,7 @@
 
 ### Node.js
 
-- [@agentclientprotocol/claude-agent-acp](https://www.npmjs.com/package/@agentclientprotocol/claude-agent-acp/v/0.89.1) ([Apache-2.0](https://registry.npmjs.org/%40agentclientprotocol%2Fclaude-agent-acp/0.89.1))
+- [@agentclientprotocol/claude-agent-acp](https://www.npmjs.com/package/@agentclientprotocol/claude-agent-acp/v/0.90.0) ([Apache-2.0](https://registry.npmjs.org/%40agentclientprotocol%2Fclaude-agent-acp/0.90.0))
 - [@agentclientprotocol/codex-acp](https://www.npmjs.com/package/@agentclientprotocol/codex-acp/v/2.2.2) ([Apache-2.0](https://registry.npmjs.org/%40agentclientprotocol%2Fcodex-acp/2.2.2))
 - [@awesome.me/webawesome](https://www.npmjs.com/package/@awesome.me/webawesome/v/3.2.1) ([MIT](https://registry.npmjs.org/%40awesome.me%2Fwebawesome/3.2.1))
 - [@tailwindcss/browser](https://www.npmjs.com/package/@tailwindcss/browser/v/4.3.3) ([MIT](https://registry.npmjs.org/%40tailwindcss%2Fbrowser/4.3.3))

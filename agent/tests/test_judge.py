@@ -1,186 +1,217 @@
-"""Tests for isolated DeepAgents judge construction."""
+"""Tests for isolated ACP review sessions and validated judge decisions."""
 
 from __future__ import annotations
 
 import asyncio
-import inspect
 from pathlib import Path
 
-from langchain_core.messages import AIMessage
-from langchain_core.runnables import RunnableLambda
-from langchain_core.tools import BaseTool, tool
+import pytest
+from pydantic import ValidationError
 
-from inventory_agent.agent import judge
-from inventory_agent.agent.middleware import MutationLimitsMiddleware, ToolFilterMiddleware
-
-
-def _mcp_client_factory(tools: list[BaseTool], captured: dict[str, object] | None = None) -> type:
-    """Build an MCP client test double returning the selected tools."""
-    client_state = captured if captured is not None else {}
-
-    class FakeMCPClient:
-        def __init__(
-            self,
-            connections: dict[str, object],
-        ) -> None:
-            client_state["connections"] = connections
-
-        async def get_tools(self, *, server_name: str | None = None) -> list[BaseTool]:
-            client_state["server_name"] = server_name
-            return tools
-
-    return FakeMCPClient
+from inventory_agent.agent.judge import ACPJudge, JudgeDecision
+from inventory_agent.services.subagents.models import SubagentJob, SubagentJobStatus
 
 
-def test_build_judge_graph_accepts_discovered_lifecycle_tools() -> None:
-    """The judge graph receives tools discovered through MCP."""
-    assert list(inspect.signature(judge.build_judge_graph).parameters) == [
-        "mcp_server_url",
-        "cwd",
-    ]
+class _FakeSubagents:
+    """Persist review jobs without launching a model or ACP subprocess."""
 
+    def __init__(self, response: str = '{"action":"cancel"}') -> None:
+        self.response = response
+        self.jobs: list[SubagentJob] = []
+        self.dispatched: list[SubagentJob] = []
+        self.waited: list[str] = []
 
-def test_build_judge_graph_uses_tools_without_structured_output(monkeypatch) -> None:
-    """The judge selects lifecycle tools instead of returning a decision schema."""
-    runtime_config = judge.config.get_config()
-    captured: dict[str, object] = {}
-    built_models: list[dict[str, object]] = []
-    registered_profiles: list[tuple[str, object]] = []
-    graph = object()
-
-    monkeypatch.setattr(judge.config, "get_config", lambda: runtime_config)
-    monkeypatch.setattr(judge, "ChatOpenAI", lambda **kwargs: built_models.append(kwargs) or object())
-    monkeypatch.setattr(judge, "create_deep_agent", lambda **kwargs: captured.update(kwargs) or graph)
-
-    monkeypatch.setattr(judge, "MultiServerMCPClient", _mcp_client_factory([]))
-    monkeypatch.setattr(
-        judge,
-        "register_harness_profile",
-        lambda key, profile: registered_profiles.append((key, profile)),
-    )
-
-    assert asyncio.run(judge.build_judge_graph("http://127.0.0.1:8080/mcp")) is graph
-    assert registered_profiles[0][0] == "openai"
-    profile = registered_profiles[0][1]
-    assert isinstance(profile, judge.HarnessProfile)
-    assert profile.excluded_middleware == frozenset()
-    assert profile.general_purpose_subagent == judge.GeneralPurposeSubagentProfile(enabled=False)
-    assert built_models[0]["model"] == runtime_config.judge.model.name
-    assert built_models[0]["base_url"] == runtime_config.judge.model.url
-    assert "response_format" not in captured
-    assert "checkpointer" not in captured
-    assert captured["name"] == "inventory_judge"
-    assert captured["subagents"] == []
-
-    prompt = " ".join(str(captured["system_prompt"]).split())
-    assert "use `read_file` to read the experiment plan" in prompt
-    assert "resulting experiment report" in prompt
-    assert "successfully calling exactly one lifecycle tool" in prompt
-    assert "finish_experiment" in prompt
-    assert "cancel_experiment" in prompt
-    assert "block_experiment" in prompt
-    assert "full numeric values" in prompt
-    assert "Do not return a JSON decision" in prompt
-    assert "structured decision" not in prompt
-
-
-def test_build_judge_graph_configures_discovered_lifecycle_tools(monkeypatch) -> None:
-    """The judge receives all tools while middleware limits model visibility."""
-    captured: dict[str, object] = {}
-    monkeypatch.setattr(judge, "ChatOpenAI", lambda **kwargs: object())
-    monkeypatch.setattr(judge, "create_deep_agent", lambda **kwargs: captured.update(kwargs) or object())
-
-    @tool
-    def finish_experiment(experiment_id: str) -> str:
-        """Finish an experiment."""
-        return experiment_id
-
-    @tool
-    def delete_experiment(experiment_id: str) -> str:
-        """Delete an experiment."""
-        return experiment_id
-
-    monkeypatch.setattr(
-        judge,
-        "MultiServerMCPClient",
-        _mcp_client_factory([finish_experiment, delete_experiment]),
-    )
-
-    asyncio.run(judge.build_judge_graph("http://127.0.0.1:8080/mcp"))
-
-    assert captured["tools"] == [finish_experiment, delete_experiment]
-    assert any(isinstance(item, MutationLimitsMiddleware) for item in captured["middleware"])
-    tool_filter = next(item for item in captured["middleware"] if isinstance(item, ToolFilterMiddleware))
-    assert tool_filter._allowed_tool_names == (judge.JUDGE_LIFECYCLE_TOOL_NAMES | judge.JUDGE_READ_ONLY_TOOL_NAMES)
-
-
-def test_build_judge_graph_mounts_full_project_paths(monkeypatch, tmp_path: Path) -> None:
-    """Absolute persisted paths resolve through the project backend."""
-    project_file = tmp_path / "README.md"
-    project_file.write_text("project\n")
-    captured: dict[str, object] = {}
-    monkeypatch.setattr(judge.config, "REPO_ROOT", tmp_path)
-    monkeypatch.setattr(judge, "ChatOpenAI", lambda **kwargs: object())
-    monkeypatch.setattr(judge, "create_deep_agent", lambda **kwargs: captured.update(kwargs) or object())
-
-    monkeypatch.setattr(judge, "MultiServerMCPClient", _mcp_client_factory([]))
-
-    asyncio.run(judge.build_judge_graph("http://127.0.0.1:8080/mcp"))
-
-    backend = captured["backend"]
-    assert backend.read(str(project_file)).file_data["content"] == "project\n"  # type: ignore[index]
-    assert backend.virtual_mode is False  # type: ignore[attr-defined]
-    assert str(tmp_path) in str(captured["system_prompt"])
-
-
-def test_build_judge_graph_with_real_deepagents(monkeypatch, tmp_path: Path) -> None:
-    """Compile the installed harness and exercise its restrictions without model I/O."""
-    visible_tools: list[set[str]] = []
-    completed: list[str] = []
-
-    @tool
-    def finish_experiment(experiment_id: str) -> str:
-        """Finish an experiment."""
-        completed.append(experiment_id)
-        return experiment_id
-
-    finish_experiment.metadata = {"_meta": {"fastmcp": {"tags": ["mutation"]}}}
-
-    @tool
-    def delete_experiment(experiment_id: str) -> str:
-        """Delete an experiment."""
-        raise AssertionError("The judge must never execute a prohibited tool")
-
-    responses = iter(
-        [
-            AIMessage(content="", tool_calls=[{"name": "delete_experiment", "args": {}, "id": "bad"}]),
-            AIMessage(
-                content="",
-                tool_calls=[{"name": "finish_experiment", "args": {"experiment_id": "test"}, "id": "finish"}],
-            ),
-            AIMessage(content="done"),
+    def list_jobs(self, *, launch_metadata: dict[str, object] | None = None) -> list[SubagentJob]:
+        return [
+            job for job in self.jobs
+            if launch_metadata is None
+            or all(job.launch_metadata.get(key) == value for key, value in launch_metadata.items())
         ]
-    )
 
-    def bind_tools(self, tools, **kwargs):
-        visible_tools.append({item.name for item in tools})
-        return RunnableLambda(lambda messages: next(responses))
+    async def dispatch(
+        self, subagent_name: str, task: str, *, launch_metadata: dict[str, object]
+    ) -> SubagentJob:
+        job = SubagentJob(
+            subagent=subagent_name,
+            thread_id=f"review-thread-{len(self.dispatched)}",
+            prompt=task,
+            launch_metadata=launch_metadata,
+            status=SubagentJobStatus.DONE,
+            response=self.response,
+        )
+        self.jobs.append(job)
+        self.dispatched.append(job)
+        return job
 
-    monkeypatch.setattr(judge.ChatOpenAI, "bind_tools", bind_tools)
-    monkeypatch.setattr(judge.config, "REPO_ROOT", tmp_path)
-    monkeypatch.setattr(judge, "MultiServerMCPClient", _mcp_client_factory([finish_experiment, delete_experiment]))
+    async def wait_for_job(self, run_id: str) -> SubagentJob:
+        self.waited.append(run_id)
+        return next(job for job in self.jobs if job.run_id == run_id)
 
-    async def run():
-        graph = await judge.build_judge_graph("http://127.0.0.1:8080/mcp")
-        # Check the assembled tool node too: disabling the general-purpose
-        # subagent must remove task, rather than merely hide it from the model.
-        assert "task" not in graph.nodes["tools"].bound.tools_by_name
-        return await graph.ainvoke({"messages": [{"role": "user", "content": "Review the experiment."}]})
 
-    result = asyncio.run(run())
+def _review(judge: ACPJudge, *, event_id: str = "run-1", revision: int = 0) -> JudgeDecision:
+    return asyncio.run(judge.review(
+        "Evidence snapshot: the experiment has completed.",
+        event_id=event_id,
+        experiment_id="experiment-1",
+        revision=revision,
+    ))
 
-    assert completed == ["test"]
-    assert visible_tools
-    assert all(names == {"ls", "read_file", "glob", "grep", "finish_experiment"} for names in visible_tools)
-    rejected = next(message for message in result["messages"] if getattr(message, "tool_call_id", None) == "bad")
-    assert rejected.status == "error"
+
+@pytest.mark.parametrize("payload", [
+    {"action": "dispatch", "prompt": "Complete the evaluation."},
+    {"action": "dispatch", "prompt": "Complete the evaluation.", "thread_id": "developer-1"},
+    {"action": "finish", "metrics": {"reward": 1_250_000}},
+    {"action": "finish", "metrics": {}},
+    {"action": "cancel"},
+    {"action": "block", "message": "Restore the unavailable dependency."},
+])
+def test_judge_decision_accepts_one_action_with_its_payload(payload: dict[str, object]) -> None:
+    decision = JudgeDecision.model_validate(payload)
+    assert decision.action == payload["action"]
+
+
+@pytest.mark.parametrize("payload", [
+    {},
+    {"action": "delete"},
+    {"action": "dispatch"},
+    {"action": "dispatch", "prompt": ""},
+    {"action": "dispatch", "prompt": "   "},
+    {"action": "dispatch", "prompt": "Retry", "metrics": {}},
+    {"action": "finish"},
+    {"action": "finish", "metrics": {}, "thread_id": "developer-1"},
+    {"action": "finish", "metrics": {"reward": "1.0"}},
+    {"action": "finish", "metrics": {"reward": True}},
+    {"action": "finish", "metrics": {"reward": float("inf")}},
+    {"action": "cancel", "prompt": "Run another job."},
+    {"action": "block"},
+    {"action": "block", "message": "   "},
+    {"action": "block", "message": "Restore service.", "metrics": {}},
+    {"action": "cancel", "experiment_id": "another-experiment"},
+    {"action": "cancel", "actions": [{"action": "finish"}]},
+])
+def test_judge_decision_rejects_missing_or_inappropriate_payload(payload: dict[str, object]) -> None:
+    with pytest.raises(ValidationError):
+        JudgeDecision.model_validate(payload)
+
+
+@pytest.mark.parametrize("response", [
+    '{"action":"finish","metrics":{"reward":1250000}}',
+    '```json\n{"action":"finish","metrics":{"reward":1250000}}\n```',
+])
+def test_acp_judge_dispatches_isolated_review_with_validated_response(tmp_path: Path, response: str) -> None:
+    subagents = _FakeSubagents(response)
+    judge = ACPJudge(subagents, project_root=tmp_path)  # type: ignore[arg-type]
+
+    decision = _review(judge)
+
+    assert decision.action == "finish"
+    assert decision.metrics == {"reward": 1_250_000}
+    assert len(subagents.dispatched) == 1
+    job = subagents.dispatched[0]
+    assert job.subagent == "judge"
+    assert job.launch_metadata == {
+        "judge_event_id": "run-1",
+        "judge_experiment_id": "experiment-1",
+        "judge_revision": 0,
+    }
+    assert "experiment_id" not in job.launch_metadata
+    assert "# Inventory Agent Experiment Judge" in job.prompt
+    assert "Evidence snapshot" in job.prompt
+    assert str(tmp_path) in job.prompt
+    assert subagents.waited == [job.run_id]
+
+
+@pytest.mark.parametrize("response", [
+    "The review is complete.",
+    'Here is the decision: {"action":"cancel"}',
+    '{"action":"cancel"} Additional commentary',
+    '```json\n{"action":"cancel"}\n```\nMore text',
+    '[{"action":"cancel"}]',
+    '{"action":"finish"}',
+    '{"action":"cancel","experiment_id":"another-experiment"}',
+    '{"action":"cancel","prompt":"Run another job"}',
+])
+def test_acp_judge_rejects_unstructured_or_invalid_output(tmp_path: Path, response: str) -> None:
+    judge = ACPJudge(_FakeSubagents(response), project_root=tmp_path)  # type: ignore[arg-type]
+    with pytest.raises(ValueError):
+        _review(judge)
+
+
+def test_acp_judge_reuses_persisted_review_after_restart(tmp_path: Path) -> None:
+    subagents = _FakeSubagents()
+    first = ACPJudge(subagents, project_root=tmp_path)  # type: ignore[arg-type]
+    assert _review(first).action == "cancel"
+
+    restarted = ACPJudge(subagents, project_root=tmp_path)  # type: ignore[arg-type]
+    assert _review(restarted).action == "cancel"
+
+    assert len(subagents.dispatched) == 1
+    assert subagents.waited == [subagents.dispatched[0].run_id] * 2
+
+
+def test_acp_judge_uses_fresh_sessions_for_other_events_and_recovery(tmp_path: Path) -> None:
+    subagents = _FakeSubagents()
+    judge = ACPJudge(subagents, project_root=tmp_path)  # type: ignore[arg-type]
+
+    _review(judge)
+    _review(judge, revision=1)
+    _review(judge, event_id="run-2")
+
+    assert len(subagents.dispatched) == 3
+    assert len({job.thread_id for job in subagents.dispatched}) == 3
+    assert [(job.launch_metadata["judge_event_id"], job.launch_metadata["judge_revision"])
+            for job in subagents.dispatched] == [("run-1", 0), ("run-1", 1), ("run-2", 0)]
+
+
+def test_acp_judge_does_not_reuse_an_unrelated_developer_job(tmp_path: Path) -> None:
+    subagents = _FakeSubagents()
+    subagents.jobs.append(SubagentJob(
+        subagent="developer",
+        prompt="Unrelated development job.",
+        response='{"action":"finish","metrics":{}}',
+        status=SubagentJobStatus.DONE,
+        launch_metadata={
+            "judge_event_id": "run-1", "judge_experiment_id": "experiment-1", "judge_revision": 0,
+        },
+    ))
+    judge = ACPJudge(subagents, project_root=tmp_path)  # type: ignore[arg-type]
+
+    assert _review(judge).action == "cancel"
+    assert len(subagents.dispatched) == 1
+    assert subagents.dispatched[0].subagent == "judge"
+
+
+@pytest.mark.parametrize("status", [
+    SubagentJobStatus.FAIL, SubagentJobStatus.INTERRUPTED, SubagentJobStatus.CANCELLED,
+])
+def test_acp_judge_rejects_unsuccessful_persisted_review(tmp_path: Path, status: SubagentJobStatus) -> None:
+    subagents = _FakeSubagents()
+    subagents.jobs.append(SubagentJob(
+        subagent="judge", prompt="Review experiment.", status=status,
+        response='{"action":"cancel"}',
+        launch_metadata={
+            "judge_event_id": "run-1", "judge_experiment_id": "experiment-1", "judge_revision": 0,
+        },
+    ))
+    judge = ACPJudge(subagents, project_root=tmp_path)  # type: ignore[arg-type]
+
+    with pytest.raises(RuntimeError):
+        _review(judge)
+    assert subagents.dispatched == []
+
+
+def test_acp_judge_reads_cached_completed_response(tmp_path: Path) -> None:
+    response_path = tmp_path / "review.json"
+    response_path.write_text('{"action":"cancel"}', encoding="utf-8")
+    subagents = _FakeSubagents()
+    subagents.jobs.append(SubagentJob(
+        subagent="judge", prompt="Review experiment.", status=SubagentJobStatus.DONE,
+        response_path=str(response_path),
+        launch_metadata={
+            "judge_event_id": "run-1", "judge_experiment_id": "experiment-1", "judge_revision": 0,
+        },
+    ))
+    judge = ACPJudge(subagents, project_root=tmp_path)  # type: ignore[arg-type]
+
+    assert _review(judge).action == "cancel"
+    assert subagents.dispatched == []

@@ -9,7 +9,7 @@ interactive manager, chat frontend, or manager sandbox.
 
 ## Architecture
 
-- `src/agent/`: the isolated DeepAgents judge, its prompt, model, and middleware.
+- `src/agent/`: ACP judge orchestration, review instructions, and decision validation.
 - `src/services/`: experiment, subagent, judge-inbox, API, MCP, registry, and event-bus boundaries.
 - `src/cli/`: Click commands for Arena operation, project initialization, diagnostics, and configuration.
 - `src/project_template/`: repository guidance, skills, and agent-specific MCP configuration installed into projects.
@@ -17,12 +17,13 @@ interactive manager, chat frontend, or manager sandbox.
 
 External managers connect to Arena through `/mcp`. The repository-installed
 `inventory-agent-manager` skill owns the manager contract. Developer agents run
-as managed ACP subprocesses.
+as managed ACP subprocesses, and each judge review uses a fresh ACP session.
 
 The judge is isolated from manager conversations. It reviews completed jobs,
-reads experiment artifacts, and calls one lifecycle tool discovered through
-Arena's in-process MCP client. The judge inbox queues work and persists recovery
-boundaries.
+reads experiment artifacts, and returns one structured decision. Arena validates
+and applies that decision through its services. The judge inbox queues work and
+persists recovery boundaries. Judge backend configuration defaults to the
+configured developer backend; it is independent of the external manager.
 
 Services backed by registries must keep those registries private. Other
 components use service methods. Services that own durable or external work

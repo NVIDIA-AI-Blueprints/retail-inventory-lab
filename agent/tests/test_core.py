@@ -18,7 +18,7 @@ class _FakeService:
         self.started = False
         self.closed = False
         self.waited = False
-        self.graph: object | None = None
+        self.judge: object | None = None
 
     async def start(self) -> None:
         self.started = True
@@ -29,8 +29,8 @@ class _FakeService:
     async def wait_until_stopped(self) -> None:
         self.waited = True
 
-    def set_graph(self, graph: object) -> None:
-        self.graph = graph
+    def set_judge(self, judge: object) -> None:
+        self.judge = judge
 
 
 def _application() -> core.Application:
@@ -45,18 +45,17 @@ def _application() -> core.Application:
     )
 
 
-def _configure_judge_runtime(monkeypatch: pytest.MonkeyPatch) -> tuple[object, list[str]]:
-    """Route judge graph construction through a test double."""
-    graph = object()
-    urls: list[str] = []
+def _configure_judge_runtime(monkeypatch: pytest.MonkeyPatch) -> tuple[object, list[tuple[object, object]]]:
+    """Route ACP reviewer construction through a test double."""
+    judge = object()
+    calls: list[tuple[object, object]] = []
 
-    async def build_graph(mcp_server_url: str, *, cwd: object) -> object:
-        del cwd
-        urls.append(mcp_server_url)
-        return graph
+    def build_judge(subagents: object, *, project_root: object) -> object:
+        calls.append((subagents, project_root))
+        return judge
 
-    monkeypatch.setattr(core, "build_judge_graph", build_graph)
-    return graph, urls
+    monkeypatch.setattr(core, "ACPJudge", build_judge)
+    return judge, calls
 
 
 def _register_shutdown_handlers(application: core.Application) -> None:
@@ -79,7 +78,7 @@ def _register_shutdown_handlers(application: core.Application) -> None:
 
 
 def test_bootstrap_constructs_services_before_judge_startup(monkeypatch) -> None:
-    """Bootstrap composes services without opening an event-loop-bound MCP client."""
+    """Bootstrap supplies judge execution configuration to the shared worker service."""
     services = {
         "subagents": _FakeService("subagents"),
         "experiments": _FakeService("experiments"),
@@ -88,8 +87,9 @@ def test_bootstrap_constructs_services_before_judge_startup(monkeypatch) -> None
     }
     captured: dict[str, object] = {}
 
-    def fake_subagents(config: object, *, event_bus: EventBus) -> _FakeService:
+    def fake_subagents(config: object, *, event_bus: EventBus, judge_backend: object) -> _FakeService:
         captured["subagent_bus"] = event_bus
+        captured["judge_backend"] = judge_backend
         return services["subagents"]
 
     def fake_experiments(*, experiment_config: object, subagents: object, event_bus: EventBus) -> _FakeService:
@@ -121,27 +121,28 @@ def test_bootstrap_constructs_services_before_judge_startup(monkeypatch) -> None
 
     application = asyncio.run(core.Application.bootstrap())
 
-    assert application.judge_inbox_service.graph is None  # type: ignore[attr-defined]
+    assert application.judge_inbox_service.judge is None  # type: ignore[attr-defined]
     assert application.mcp_server_url == "http://127.0.0.1:8080/mcp"
     assert captured["api_experiments"] is application.experiment_service
     assert captured["api_subagents"] is application.subagent_service
     assert captured["api_judge_inbox"] is application.judge_inbox_service
+    assert captured["judge_backend"] is core.config.get_config().judge.backend
     assert all(not service.started for service in services.values())
 
 
 def test_start_starts_all_services(monkeypatch: pytest.MonkeyPatch) -> None:
     """The application starts workflow services and the judge inbox."""
     application = _application()
-    graph, urls = _configure_judge_runtime(monkeypatch)
+    judge, calls = _configure_judge_runtime(monkeypatch)
 
     asyncio.run(application.start())
 
     assert application.subagent_service.started is True  # type: ignore[attr-defined]
     assert application.experiment_service.started is True  # type: ignore[attr-defined]
     assert application.judge_inbox_service.started is True  # type: ignore[attr-defined]
-    assert application.judge_inbox_service.graph is graph  # type: ignore[attr-defined]
+    assert application.judge_inbox_service.judge is judge  # type: ignore[attr-defined]
     assert application.api_service.started is True  # type: ignore[attr-defined]
-    assert urls == [application.mcp_server_url]
+    assert calls == [(application.subagent_service, core.config.REPO_ROOT)]
 
 
 def test_serve_runs_until_api_stops(monkeypatch: pytest.MonkeyPatch) -> None:

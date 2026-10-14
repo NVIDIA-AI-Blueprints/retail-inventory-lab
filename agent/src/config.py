@@ -421,17 +421,13 @@ class SubagentsConfig(BaseModel):
 
 
 class JudgeConfig(BaseModel):
-    """Configuration for the internal experiment judge."""
+    """Configuration for ACP-backed experiment reviews."""
 
     model_config: ClassVar[ConfigDict] = ConfigDict(extra="forbid")
 
-    model: ModelConfig = Field(
-        description="OpenAI-compatible model used for judge evaluations.",
-    )
-    tool_call_limit: int = Field(
-        default=100,
-        ge=1,
-        description="Maximum tool calls allowed for one judge evaluation.",
+    backend: SubagentConfig | None = Field(
+        default=None,
+        description="Judge ACP backend; when omitted, reuse the configured developer backend.",
     )
     max_concurrent: int = Field(
         default=4,
@@ -488,7 +484,7 @@ class InventoryAgentConfig(BaseModel):
 
     model_config: ClassVar[ConfigDict] = ConfigDict(extra="forbid")
 
-    judge: JudgeConfig
+    judge: JudgeConfig = Field(default_factory=JudgeConfig)
     experiments: ExperimentConfig = Field(default_factory=ExperimentConfig)
     api: APIConfig = Field(default_factory=APIConfig)
     logging: LoggingConfig = Field(default_factory=LoggingConfig)

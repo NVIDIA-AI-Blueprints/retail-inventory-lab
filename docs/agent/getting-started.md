@@ -8,7 +8,7 @@ and the Dashboard.
 
 - macOS, Linux, or Windows with WSL2.
 - `curl`, Git, and access to GitHub.
-- Node.js with `npx` for ACP developer agents (installation offered if missing).
+- Node.js with `npx` for ACP developer and judge agents (installation offered if missing).
 
 The installer asks before installing missing `uv` or Node.js/npm via nvm.
 Prompts default to no and require a terminal; unattended runs must preinstall
@@ -103,10 +103,14 @@ Create or edit the active configuration:
 inventory-arena edit config
 ```
 
-See [Custom model endpoints](custom-model-endpoints.md) when using a provider,
-model server, or base URL other than the default.
+The default developer uses Codex through ACP. Judge reviews use the same
+backend and authentication in separate sessions, so no separate judge model
+endpoint or API key is required. Authenticate the selected harness before
+running experiments. See [Judge models and authentication](custom-model-endpoints.md)
+to select a different judge harness or model.
 
-Create or edit its secret file:
+If your selected ACP harness needs environment-based credentials, create or
+edit the secret file:
 
 ```bash
 inventory-arena edit secrets
@@ -136,8 +140,8 @@ From the initialized repository, run:
 inventory-arena start
 ```
 
-Arena starts the API, Dashboard, MCP server, managed subagents, and internal
-judge. The external manager configured by `project init` connects through MCP.
+Arena starts the API, Dashboard, MCP server, managed subagents, and judge
+automation. The external manager configured by `project init` connects through MCP.
 `start` and `restart` wait up to 45 seconds for API health and judge readiness
 before reporting success. An initialization exit reports an error and the log
 path. On a readiness timeout, the process remains recorded; use `status`,

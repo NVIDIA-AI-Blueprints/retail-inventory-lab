@@ -1,4 +1,4 @@
-"""Tests for the complete judge system prompt."""
+"""Tests for the independent ACP judge's review contract."""
 
 from __future__ import annotations
 
@@ -9,35 +9,26 @@ from inventory_agent.agent.prompts import build_judge_system_prompt
 
 
 def test_judge_prompt_includes_worker_capabilities_and_paths(tmp_path: Path) -> None:
-    """Judge prompt construction owns its static and configured context."""
+    """The prompt preserves evidence-based review and declares a single JSON decision."""
     runtime_config = config.get_config()
     requested_cwd = tmp_path / "requested"
-
-    prompt = build_judge_system_prompt(
-        tmp_path,
-        runtime_config.subagents,
-        requested_cwd,
-    )
+    prompt = build_judge_system_prompt(tmp_path, runtime_config.subagents, requested_cwd)
 
     assert prompt.startswith("# Inventory Agent Experiment Judge")
     assert "## Configured Subagents" in prompt
     assert "developer (development assistant" in prompt
-    assert str(tmp_path) in prompt
-    assert str(requested_cwd) in prompt
-    normalized_prompt = " ".join(prompt.split())
-    assert "use `read_file` to read the experiment plan" in normalized_prompt
-    assert "call `list_experiment_metrics`" in normalized_prompt
-    assert "resulting experiment report" in normalized_prompt
-    assert "Do not assess the quality of the code" in normalized_prompt
-    assert "Do not reject completed work because you would have done it differently" in normalized_prompt
-    assert "Obtain every metric passed to `finish_experiment` from the report" in normalized_prompt
-    assert "convert values abbreviated in millions to their full numeric values" in normalized_prompt
-    assert "do not edit project files" in normalized_prompt
-    assert "Cancel after repeated redispatches fail to make meaningful progress" in normalized_prompt
-    assert "successfully calling exactly one lifecycle tool" in normalized_prompt
-    assert "Do not return a JSON decision" in normalized_prompt
-    assert "finish_experiment" in prompt
-    assert "cancel_experiment" in prompt
-    assert "block_experiment" in prompt
-    assert '"report_markdown"' not in prompt
+    assert str(tmp_path) in prompt and str(requested_cwd) in prompt
+    normalized = " ".join(prompt.split())
+    assert "Do not assess the quality of the code" in normalized
+    assert "Do not reject completed work because you would have done it differently" in normalized
+    assert "full numeric values" in normalized
+    assert "millions" in normalized
+    assert "call Arena MCP tools, dispatch agents yourself, or edit project files" in normalized
+    assert "Cancel after repeated redispatches fail to make meaningful progress" in normalized
+    assert "JSON" in prompt
+    assert "plan_markdown" in prompt and "report_markdown" in prompt and "metric_definitions" in prompt
+    for action in ("dispatch", "finish", "cancel", "block"):
+        assert f'"{action}"' in prompt
+    assert "Do not return a JSON decision" not in prompt
+    assert "successfully calling exactly one lifecycle tool" not in normalized
     assert "## Experiment Management" not in prompt
