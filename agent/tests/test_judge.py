@@ -210,7 +210,11 @@ def test_build_judge_graph_with_real_deepagents(
         for _ in range(2):
             inputs = {"messages": [{"role": "user", "content": "Review the experiment."}]}
             if repeat_violation:
-                with pytest.raises(MutationLimitError, match="again after 3 corrective retries"):
+                with pytest.raises(
+                    MutationLimitError,
+                    match=r"again after 3 corrective retries; stopping the run\. "
+                    r"Rejected mutation tools: finish_experiment\.",
+                ):
                     if async_mode:
                         await graph.ainvoke(inputs)
                     else:

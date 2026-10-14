@@ -109,13 +109,14 @@ class MutationLimitsMiddleware(AgentMiddleware[MutationLimitsState[ResponseT], C
         successful_calls = self._successful_call_count(messages)
         if successful_calls + len(mutation_calls) > self._max_calls:
             # Bound corrective calls independently of the normal tool-call limit.
+            names = ", ".join(tool_call["name"] for tool_call in mutation_calls)
             retry_count = state.get("mutation_maximum_retry_count", 0)
             if retry_count >= _MAXIMUM_RETRY_LIMIT:
                 raise MutationLimitError(
                     f"Agent exceeded the mutation maximum of {self._max_calls} again after "
-                    f"{_MAXIMUM_RETRY_LIMIT} corrective retries; stopping the run."
+                    f"{_MAXIMUM_RETRY_LIMIT} corrective retries; stopping the run. "
+                    f"Rejected mutation tools: {names}."
                 )
-            names = ", ".join(tool_call["name"] for tool_call in mutation_calls)
             mutation_error = (
                 f"At most {self._max_calls} successful mutation calls are allowed per run; "
                 f"the requested mutation batch was not executed: {names}. "
@@ -123,7 +124,7 @@ class MutationLimitsMiddleware(AgentMiddleware[MutationLimitsState[ResponseT], C
             if successful_calls >= self._max_calls:
                 mutation_error += (
                     f"The mutation allowance is exhausted (successful calls: {successful_calls}). "
-                    "Do not call these tools again or request any other mutation tool. "
+                    f"Do not call {names} again or request any other mutation tool. "
                     "Return your final response now using the tool results already provided. "
                 )
             else:
