@@ -51,6 +51,10 @@ subagents:
 ## Field Reference
 
 - `judge` (required): configures the internal experiment judge.
+  After one successful mutation, mutation tools are hidden from subsequent model
+  requests for that judge run; read-only tools remain available. Failed mutations
+  remain available for retry. Runtime enforcement still rejects excess mutations,
+  including multiple mutations requested in one batch.
   `judge.model.url` and `judge.model.name` are required. `api_key_var` is optional;
   `temperature` accepts values from `0` through `2` and defaults to `0`;
   `max_retries` defaults to `3`; `timeout` defaults to `120` seconds.

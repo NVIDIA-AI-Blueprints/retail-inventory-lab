@@ -5,7 +5,10 @@
 
 from __future__ import annotations
 
+import asyncio
+
 import pytest
+from langchain.agents.middleware import ModelRequest, ModelResponse
 from langchain_core.messages import AIMessage, ToolMessage
 from langchain_core.tools import BaseTool, StructuredTool
 
@@ -45,6 +48,45 @@ def _result(call_id: int, *, success: bool) -> ToolMessage:
         tool_call_id=f"call-{call_id}",
         status="success" if success else "error",
     )
+
+
+@pytest.mark.parametrize("async_mode", [False, True], ids=["sync", "async"])
+@pytest.mark.parametrize(
+    ("called_tool", "success", "max_calls", "hidden"),
+    [
+        ("finish_experiment", True, 1, True),
+        ("finish_experiment", False, 1, False),
+        ("get_experiment", True, 1, False),
+        ("finish_experiment", True, 2, False),
+        ("get_experiment", True, 0, True),
+    ],
+)
+def test_mutation_visibility_tracks_successful_allowance(
+    async_mode: bool, called_tool: str, success: bool, max_calls: int, hidden: bool
+) -> None:
+    """Filter both tool formats without consuming retries or changing shared requests."""
+    tools = [_tool("get_experiment", "query"), _tool("finish_experiment", "mutation")]
+    middleware = MutationLimitsMiddleware(tools, max_calls=max_calls)
+    request = ModelRequest(
+        model=object(),
+        messages=[],
+        tools=[*tools, {"name": "finish_experiment"}],
+        state={"messages": [_message(called_tool), _result(0, success=success)]},
+        runtime=None,
+    )
+
+    def handler(filtered: ModelRequest[None]) -> ModelResponse[None]:
+        assert filtered.tools == ([tools[0]] if hidden else request.tools)
+        return ModelResponse(result=[AIMessage(content="done")])
+
+    async def async_handler(filtered: ModelRequest[None]) -> ModelResponse[None]:
+        return handler(filtered)
+
+    if async_mode:
+        asyncio.run(middleware.awrap_model_call(request, async_handler))
+    else:
+        middleware.wrap_model_call(request, handler)
+    assert len(request.tools) == 3
 
 
 def test_mutation_limits_middleware_allows_reads_and_one_mutation() -> None:

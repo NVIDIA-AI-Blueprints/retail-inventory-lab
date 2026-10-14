@@ -9,6 +9,7 @@ import asyncio
 import inspect
 from pathlib import Path
 
+import pytest
 from langchain_core.messages import AIMessage
 from langchain_core.runnables import RunnableLambda
 from langchain_core.tools import BaseTool, tool
@@ -136,7 +137,8 @@ def test_build_judge_graph_mounts_full_project_paths(monkeypatch, tmp_path: Path
     assert str(tmp_path) in str(captured["system_prompt"])
 
 
-def test_build_judge_graph_with_real_deepagents(monkeypatch, tmp_path: Path) -> None:
+@pytest.mark.parametrize("async_mode", [False, True], ids=["sync", "async"])
+def test_build_judge_graph_with_real_deepagents(monkeypatch, tmp_path: Path, async_mode: bool) -> None:
     """Compile the installed harness and exercise its restrictions without model I/O."""
     visible_tools: list[set[str]] = []
     completed: list[str] = []
@@ -161,8 +163,12 @@ def test_build_judge_graph_with_real_deepagents(monkeypatch, tmp_path: Path) -> 
                 content="",
                 tool_calls=[{"name": "finish_experiment", "args": {"experiment_id": "test"}, "id": "finish"}],
             ),
+            AIMessage(
+                content="",
+                tool_calls=[{"name": "finish_experiment", "args": {"experiment_id": "again"}, "id": "excess"}],
+            ),
             AIMessage(content="done"),
-        ]
+        ] * 2
     )
 
     def bind_tools(self, tools, **kwargs):
@@ -178,12 +184,21 @@ def test_build_judge_graph_with_real_deepagents(monkeypatch, tmp_path: Path) -> 
         # Check the assembled tool node too: disabling the general-purpose
         # subagent must remove task, rather than merely hide it from the model.
         assert "task" not in graph.nodes["tools"].bound.tools_by_name
-        return await graph.ainvoke({"messages": [{"role": "user", "content": "Review the experiment."}]})
+        results = []
+        for _ in range(2):
+            inputs = {"messages": [{"role": "user", "content": "Review the experiment."}]}
+            results.append(await graph.ainvoke(inputs) if async_mode else graph.invoke(inputs))
+        return results
 
-    result = asyncio.run(run())
+    results = asyncio.run(run())
 
-    assert completed == ["test"]
-    assert visible_tools
-    assert all(names == {"ls", "read_file", "glob", "grep", "finish_experiment"} for names in visible_tools)
-    rejected = next(message for message in result["messages"] if getattr(message, "tool_call_id", None) == "bad")
-    assert rejected.status == "error"
+    assert completed == ["test", "test"]
+    read_tools = {"ls", "read_file", "glob", "grep"}
+    expected_run = [read_tools | {"finish_experiment"}] * 2 + [read_tools] * 2
+    assert visible_tools == expected_run * 2
+    for result in results:
+        for call_id in ("bad", "excess"):
+            rejected = next(
+                message for message in result["messages"] if getattr(message, "tool_call_id", None) == call_id
+            )
+            assert rejected.status == "error"

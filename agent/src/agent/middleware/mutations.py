@@ -5,10 +5,10 @@
 
 from __future__ import annotations
 
-from collections.abc import Mapping, Sequence
+from collections.abc import Awaitable, Callable, Mapping, Sequence
 from typing import TYPE_CHECKING, Annotated, NotRequired, cast
 
-from langchain.agents.middleware import AgentMiddleware, hook_config
+from langchain.agents.middleware import AgentMiddleware, ModelRequest, ModelResponse, hook_config
 from langchain.agents.middleware.types import AgentState, ContextT, PrivateStateAttr, ResponseT
 from langchain_core.messages import AIMessage, HumanMessage, ToolMessage
 from langchain_core.tools import BaseTool
@@ -52,6 +52,36 @@ class MutationLimitsMiddleware(AgentMiddleware[MutationLimitsState[ResponseT], C
         self._max_calls: int = max_calls
         self._mutation_tool_names: frozenset[str] = frozenset(
             tool.name for tool in tools if _tool_has_tag(tool, mutation_tag)
+        )
+
+    @override
+    def wrap_model_call(
+        self,
+        request: ModelRequest[ContextT],
+        handler: Callable[[ModelRequest[ContextT]], ModelResponse[ResponseT]],
+    ) -> ModelResponse[ResponseT]:
+        """Hide mutation tools once the run has used its successful-call allowance."""
+        return handler(self._filtered_request(request))
+
+    @override
+    async def awrap_model_call(
+        self,
+        request: ModelRequest[ContextT],
+        handler: Callable[[ModelRequest[ContextT]], Awaitable[ModelResponse[ResponseT]]],
+    ) -> ModelResponse[ResponseT]:
+        """Apply the same visibility limit to asynchronous model requests."""
+        return await handler(self._filtered_request(request))
+
+    def _filtered_request(self, request: ModelRequest[ContextT]) -> ModelRequest[ContextT]:
+        """Derive tool visibility from this run without mutating shared tool state."""
+        if self._successful_call_count(request.state.get("messages", [])) < self._max_calls:
+            return request
+        return request.override(
+            tools=[
+                tool
+                for tool in request.tools
+                if (tool.get("name") if isinstance(tool, dict) else tool.name) not in self._mutation_tool_names
+            ]
         )
 
     @override
