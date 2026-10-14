@@ -12,7 +12,7 @@ from langchain_core.messages import AIMessage, SystemMessage, ToolMessage
 
 from inventory_agent.agent.middleware import ToolFilterMiddleware
 
-_ALLOWED_TOOL_NAMES = {"ls", "read_file", "glob", "grep", "finalize_experiment", "block_experiment"}
+_ALLOWED_TOOL_NAMES = {"ls", "read_file", "glob", "grep", "finish_experiment", "block_experiment"}
 
 
 def _request() -> ModelRequest[None]:
@@ -26,7 +26,7 @@ def _request() -> ModelRequest[None]:
             {"name": "read_file"},
             {"name": "glob"},
             {"name": "grep"},
-            {"name": "finalize_experiment"},
+            {"name": "finish_experiment"},
             {"name": "block_experiment"},
             {"name": "execute"},
             {"name": "task"},
@@ -47,7 +47,7 @@ def test_tool_filter_hides_tools_outside_its_allowlist() -> None:
 
     middleware.wrap_model_call(_request(), handler)
 
-    assert visible_tools == ["ls", "read_file", "glob", "grep", "finalize_experiment", "block_experiment"]
+    assert visible_tools == ["ls", "read_file", "glob", "grep", "finish_experiment", "block_experiment"]
 
 
 def test_tool_filter_appends_corrective_guidance_to_system_prompt() -> None:
@@ -66,7 +66,7 @@ def test_tool_filter_appends_corrective_guidance_to_system_prompt() -> None:
 
     assert system_prompt.startswith("Earlier tool guidance.")
     assert (
-        "Available tools: `ls`, `read_file`, `glob`, `grep`, `finalize_experiment`, `block_experiment`."
+        "Available tools: `ls`, `read_file`, `glob`, `grep`, `finish_experiment`, `block_experiment`."
         in system_prompt
     )
     assert system_prompt.endswith(

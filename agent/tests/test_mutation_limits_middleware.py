@@ -54,10 +54,10 @@ def _result(call_id: int, *, success: bool) -> ToolMessage:
 @pytest.mark.parametrize(
     ("called_tool", "success", "max_calls", "hidden"),
     [
-        ("finalize_experiment", True, 1, True),
-        ("finalize_experiment", False, 1, False),
+        ("finish_experiment", True, 1, True),
+        ("finish_experiment", False, 1, False),
         ("get_experiment", True, 1, False),
-        ("finalize_experiment", True, 2, False),
+        ("finish_experiment", True, 2, False),
         ("get_experiment", True, 0, True),
     ],
 )
@@ -65,12 +65,12 @@ def test_mutation_visibility_tracks_successful_allowance(
     async_mode: bool, called_tool: str, success: bool, max_calls: int, hidden: bool
 ) -> None:
     """Filter both tool formats without consuming retries or changing shared requests."""
-    tools = [_tool("get_experiment", "query"), _tool("finalize_experiment", "mutation")]
+    tools = [_tool("get_experiment", "query"), _tool("finish_experiment", "mutation")]
     middleware = MutationLimitsMiddleware(tools, max_calls=max_calls)
     request = ModelRequest(
         model=object(),
         messages=[],
-        tools=[*tools, {"name": "finalize_experiment"}],
+        tools=[*tools, {"name": "finish_experiment"}],
         state={"messages": [_message(called_tool), _result(0, success=success)]},
         runtime=None,
     )
@@ -94,24 +94,24 @@ def test_mutation_limits_middleware_allows_reads_and_one_mutation() -> None:
     middleware = MutationLimitsMiddleware(
         [
             _tool("get_experiment", "query"),
-            _tool("finalize_experiment", "mutation"),
+            _tool("finish_experiment", "mutation"),
         ]
     )
 
     assert middleware.after_model({"messages": [_message("get_experiment", "get_experiment")]}, None) is None
-    assert middleware.after_model({"messages": [_message("finalize_experiment")]}, None) is None
+    assert middleware.after_model({"messages": [_message("finish_experiment")]}, None) is None
 
 
 def test_mutation_limits_middleware_returns_failed_results_for_parallel_mutations() -> None:
     """Mutations exceeding the maximum are returned to the model as failed tool results."""
     middleware = MutationLimitsMiddleware(
         [
-            _tool("finalize_experiment", "mutation"),
+            _tool("finish_experiment", "mutation"),
             _tool("block_experiment", "mutation"),
         ]
     )
 
-    update = middleware.after_model({"messages": [_message("finalize_experiment", "block_experiment")]}, None)
+    update = middleware.after_model({"messages": [_message("finish_experiment", "block_experiment")]}, None)
 
     assert update is not None
     assert update["jump_to"] == "model"
@@ -119,20 +119,20 @@ def test_mutation_limits_middleware_returns_failed_results_for_parallel_mutation
     assert isinstance(results, list)
     assert [result.tool_call_id for result in results if isinstance(result, ToolMessage)] == ["call-0", "call-1"]
     assert all(result.status == "error" for result in results if isinstance(result, ToolMessage))
-    assert all("finalize_experiment, block_experiment" in result.content for result in results)
+    assert all("finish_experiment, block_experiment" in result.content for result in results)
 
 
 def test_mutation_limits_middleware_allows_retry_after_failure() -> None:
     """A failed mutation does not consume the successful-call allowance."""
     middleware = MutationLimitsMiddleware(
         [
-            _tool("finalize_experiment", "mutation"),
+            _tool("finish_experiment", "mutation"),
             _tool("block_experiment", "mutation"),
         ]
     )
     state = {
         "messages": [
-            _message("finalize_experiment"),
+            _message("finish_experiment"),
             _result(0, success=False),
             _message("block_experiment", start=1),
         ],
@@ -145,13 +145,13 @@ def test_mutation_limits_middleware_returns_failed_result_after_success() -> Non
     """A successful mutation causes a later mutation to be returned as failed."""
     middleware = MutationLimitsMiddleware(
         [
-            _tool("finalize_experiment", "mutation"),
+            _tool("finish_experiment", "mutation"),
             _tool("block_experiment", "mutation"),
         ]
     )
     state = {
         "messages": [
-            _message("finalize_experiment"),
+            _message("finish_experiment"),
             _result(0, success=True),
             _message("block_experiment", start=1),
         ],
@@ -183,13 +183,13 @@ def test_mutation_limits_middleware_aborts_mixed_batch() -> None:
     middleware = MutationLimitsMiddleware(
         [
             _tool("get_experiment", "query"),
-            _tool("finalize_experiment", "mutation"),
+            _tool("finish_experiment", "mutation"),
             _tool("block_experiment", "mutation"),
         ]
     )
 
     update = middleware.after_model(
-        {"messages": [_message("get_experiment", "finalize_experiment", "block_experiment")]},
+        {"messages": [_message("get_experiment", "finish_experiment", "block_experiment")]},
         None,
     )
 
@@ -203,7 +203,7 @@ def test_mutation_limits_middleware_aborts_mixed_batch() -> None:
 
 def test_mutation_limits_middleware_retries_missing_required_mutation() -> None:
     """The agent gets one corrective retry when it finishes below the minimum."""
-    middleware = MutationLimitsMiddleware([_tool("finalize_experiment", "mutation")], min_calls=1)
+    middleware = MutationLimitsMiddleware([_tool("finish_experiment", "mutation")], min_calls=1)
 
     update = middleware.after_agent({"messages": [AIMessage(content="done")]}, None)
 
@@ -214,7 +214,7 @@ def test_mutation_limits_middleware_retries_missing_required_mutation() -> None:
 
 def test_mutation_limits_middleware_rejects_missing_mutation_after_retry() -> None:
     """The agent fails after its corrective retry also omits a required mutation."""
-    middleware = MutationLimitsMiddleware([_tool("finalize_experiment", "mutation")], min_calls=1)
+    middleware = MutationLimitsMiddleware([_tool("finish_experiment", "mutation")], min_calls=1)
     state = {
         "messages": [AIMessage(content="done")],
         "mutation_minimum_retry_count": 1,
@@ -226,8 +226,8 @@ def test_mutation_limits_middleware_rejects_missing_mutation_after_retry() -> No
 
 def test_mutation_limits_middleware_accepts_required_success() -> None:
     """A successful mutation satisfies the configured minimum."""
-    middleware = MutationLimitsMiddleware([_tool("finalize_experiment", "mutation")], min_calls=1)
-    state = {"messages": [_message("finalize_experiment"), _result(0, success=True)]}
+    middleware = MutationLimitsMiddleware([_tool("finish_experiment", "mutation")], min_calls=1)
+    state = {"messages": [_message("finish_experiment"), _result(0, success=True)]}
 
     assert middleware.after_agent(state, None) is None
 

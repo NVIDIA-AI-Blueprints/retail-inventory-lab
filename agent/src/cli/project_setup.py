@@ -62,7 +62,7 @@ _MUTATING_ARENA_TOOLS = (
     "restart_experiment",
     "delete_experiment",
     "cancel_experiment",
-    "finalize_experiment",
+    "finish_experiment",
     "block_experiment",
     "dispatch_experiment_development",
     "continue_experiment_job",

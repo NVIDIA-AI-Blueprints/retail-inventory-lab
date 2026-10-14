@@ -29,7 +29,7 @@ JudgeGraph: TypeAlias = CompiledStateGraph[AgentState[None], None, InputAgentSta
 JUDGE_LIFECYCLE_TOOL_NAMES = frozenset(
     {
         "dispatch_experiment_development",
-        "finalize_experiment",
+        "finish_experiment",
         "cancel_experiment",
         "block_experiment",
     }

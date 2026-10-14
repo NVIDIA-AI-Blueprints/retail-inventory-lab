@@ -28,7 +28,7 @@ _EXPECTED_TOOLS = {
     "restart_experiment",
     "delete_experiment",
     "cancel_experiment",
-    "finalize_experiment",
+    "finish_experiment",
     "block_experiment",
     "dispatch_experiment_development",
     "continue_experiment_job",
@@ -67,7 +67,7 @@ def test_mcp_lists_stable_tool_surface_tags_and_annotations() -> None:
 
         tool_names = {item.name for item in tools}
         assert tool_names == _EXPECTED_TOOLS
-        assert "finish_experiment" not in tool_names
+        assert "finalize_experiment" not in tool_names
         tags = {
             item.name: set(item.meta["fastmcp"]["tags"])  # type: ignore[index]
             for item in tools
@@ -92,7 +92,7 @@ def test_mcp_lists_stable_tool_surface_tags_and_annotations() -> None:
             "prompt",
             "thread_id",
         }
-        finish = next(item for item in tools if item.name == "finalize_experiment")
+        finish = next(item for item in tools if item.name == "finish_experiment")
         assert set(finish.inputSchema["properties"]) == {
             "experiment_id",
             "metrics",
@@ -127,7 +127,7 @@ def test_mcp_rejects_non_json_metric_values_before_finalization() -> None:
     async def call_tool() -> None:
         async with Client(build_mcp_server(experiments, subagents, judge_inbox)) as client:
             result = await client.call_tool(
-                "finalize_experiment",
+                "finish_experiment",
                 {"experiment_id": "experiment-1", "metrics": {"mean_total_cost": True}},
                 raise_on_error=False,
             )
@@ -208,7 +208,7 @@ def test_experiment_operations_clear_recovered_and_terminal_judge_blocks() -> No
         await operations.cancel_experiment("experiment-1")
         await operations.restart_experiment("experiment-1")
         await operations.delete_experiment("experiment-1")
-        await operations.finalize_experiment(
+        await operations.finish_experiment(
             "experiment-1",
             {},
         )
@@ -259,7 +259,7 @@ def test_mcp_exposes_finish_and_block_experiment_tools() -> None:
     async def call_tools() -> None:
         async with Client(build_mcp_server(experiments, subagents, judge_inbox)) as client:
             finished = await client.call_tool(
-                "finalize_experiment",
+                "finish_experiment",
                 {
                     "experiment_id": "experiment-1",
                     "metrics": {
@@ -346,7 +346,7 @@ def test_mcp_preserves_finalization_errors() -> None:
 
     async def call_tool() -> None:
         async with Client(build_mcp_server(experiments, subagents, judge_inbox)) as client:
-            result = await client.call_tool("finalize_experiment", {"experiment_id": "experiment-1", "metrics": {}})
+            result = await client.call_tool("finish_experiment", {"experiment_id": "experiment-1", "metrics": {}})
         payload = json.loads(result.data)
         assert payload["error"] == "Report is missing."
 

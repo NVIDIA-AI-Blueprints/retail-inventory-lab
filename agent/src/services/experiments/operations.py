@@ -218,7 +218,7 @@ class ExperimentOperations:
             self._judge_inbox.clear_blocked_for_experiment(experiment_id)
         return "success"
 
-    async def finalize_experiment(
+    async def finish_experiment(
         self,
         experiment_id: str,
         metrics: dict[str, MetricValue],

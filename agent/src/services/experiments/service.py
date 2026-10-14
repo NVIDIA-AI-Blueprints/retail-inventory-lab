@@ -293,7 +293,7 @@ class ExperimentService(ApplicationService):
             return current
         if status in TERMINAL_EXPERIMENT_STATUSES:
             raise ExperimentActionRejectedError(
-                "Use finalize_experiment for SUCCESS or cancel_experiment for FAIL."
+                "Use finish_experiment for SUCCESS or cancel_experiment for FAIL."
             )
         if status not in ALLOWED_TRANSITIONS[current.status]:
             raise InvalidExperimentTransitionError(experiment_id, current.status, status)

@@ -119,12 +119,12 @@ def build_mcp_server(
         return await experiment_operations.cancel_experiment(experiment_id)
 
     @server.tool(tags={"mutation"}, annotations=_MUTATION_ANNOTATIONS)
-    async def finalize_experiment(
+    async def finish_experiment(
         experiment_id: ExperimentId,
         metrics: dict[str, MetricValue],
     ) -> str:
         """Use the persisted report and mark an experiment successful."""
-        return await experiment_operations.finalize_experiment(experiment_id, metrics)
+        return await experiment_operations.finish_experiment(experiment_id, metrics)
 
     @server.tool(tags={"mutation"}, annotations=_MUTATION_ANNOTATIONS)
     async def block_experiment(experiment_id: ExperimentId, message: BlockMessage) -> str:

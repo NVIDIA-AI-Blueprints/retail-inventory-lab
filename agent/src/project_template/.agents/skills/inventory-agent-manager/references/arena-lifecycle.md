@@ -64,7 +64,7 @@ Do not repeatedly query a running job.
   history remain available.
 - Use `cancel_experiment` only when the user asks. It stops active workers and
   terminates the experiment as FAIL.
-- Before `finalize_experiment`, call `list_experiment_metrics`; do not assume the
+- Before `finish_experiment`, call `list_experiment_metrics`; do not assume the
   default Inventory Lab catalog. Submit exactly the configured metric keys with
   finite JSON numbers read from the persisted experiment report. Respect the
   configured bounds and percentage-point units.
