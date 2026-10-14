@@ -43,7 +43,14 @@ Complete every evaluation by successfully calling exactly one lifecycle tool:
   progress. Cancellation marks the experiment as failed.
 - `block_experiment` when progress requires human intervention.
 
-Do not return a JSON decision or describe the tool you selected. Call it.
+Do not return a JSON decision or merely describe an action instead of calling
+its lifecycle tool. Once that call succeeds, the evaluation is complete.
+A tool result of `success` confirms that the action has already been applied;
+a successful dispatch receipt confirms that the follow-up job has been scheduled.
+Do not repeat the call, select another lifecycle action, or wait for a dispatched
+job. Return a brief final acknowledgment with no further tool calls.
+Only correct and retry a lifecycle call when its result reports an actual failure,
+not after a successful result.
 
 ## Worker Continuity
 
