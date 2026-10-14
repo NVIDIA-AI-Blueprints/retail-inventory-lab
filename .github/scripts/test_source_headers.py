@@ -14,7 +14,19 @@ from pathlib import Path
 from unittest.mock import patch
 
 import check_source_headers
-from check_source_headers import _has_header, _header
+from check_source_headers import _has_header
+
+
+def _header(suffix: str) -> str:
+    """Build literal test fixtures independently of the checker's regex."""
+    text = (
+        "SPDX-FileCopyrightText: Copyright (c) 2026-2026, NVIDIA CORPORATION & AFFILIATES. All rights reserved.\n"
+        "SPDX-License-Identifier: Apache-2.0"
+    )
+    if suffix == ".html":
+        return f"<!--\n{text}\n-->\n"
+    prefix = "//" if suffix in {".js", ".cjs"} else "#"
+    return "\n".join(f"{prefix} {line}" for line in text.splitlines()) + "\n"
 
 
 class SourceHeaderTests(unittest.TestCase):
@@ -56,6 +68,8 @@ class SourceHeaderTests(unittest.TestCase):
                     "missing": ("some source\n", False),
                     "partial": (header.splitlines()[0] + "\n", False),
                     "wrong-license": (header.replace("Apache-2.0", "MIT"), False),
+                    "wrong-license-punctuation": (header.replace("Apache-2.0", "Apache-2x0"), False),
+                    "wrong-copyright-punctuation": (header.replace("AFFILIATES.", "AFFILIATES!"), False),
                     "wrong-copyright": (header.replace("NVIDIA CORPORATION", "Someone Else"), False),
                     "misplaced": ("some source\n" + header, False),
                 }

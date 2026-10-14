@@ -11,17 +11,20 @@ from pathlib import Path
 
 _ROOT = Path(__file__).resolve().parents[2]
 _COMMENT_PREFIXES = {".py": "#", ".sh": "#", ".js": "//", ".cjs": "//", ".html": ""}
-_LICENSE_TEXT = """\
-SPDX-FileCopyrightText: Copyright (c) 2026-2026, NVIDIA CORPORATION & AFFILIATES. All rights reserved.
-SPDX-License-Identifier: Apache-2.0"""
+_LICENSE_PATTERN = (
+    r"SPDX-FileCopyrightText: Copyright \(c\) (?P<start>[1-9][0-9]{3})(?:-(?P<end>[1-9][0-9]{3}))?, "
+    r"NVIDIA CORPORATION & AFFILIATES\. All rights reserved\."
+    "\n"
+    r"SPDX-License-Identifier: Apache-2\.0"
+)
 
 
-def _header(suffix: str) -> str:
-    """Format the required text using the source language's comments."""
-    prefix = _COMMENT_PREFIXES[suffix]
+def _header_pattern(suffix: str) -> str:
+    """Wrap the license regex in the source language's comment syntax."""
+    prefix = re.escape(_COMMENT_PREFIXES[suffix])
     if suffix == ".html":
-        return f"<!--\n{_LICENSE_TEXT}\n-->\n"
-    return "\n".join(f"{prefix} {line}" if line else prefix for line in _LICENSE_TEXT.splitlines()) + "\n"
+        return f"<!--\n{_LICENSE_PATTERN}\n-->\n"
+    return "\n".join(f"{prefix} {line}" for line in _LICENSE_PATTERN.splitlines()) + "\n"
 
 
 def _has_header(path: Path) -> bool:
@@ -29,11 +32,7 @@ def _has_header(path: Path) -> bool:
     source = path.read_text(encoding="utf-8")
     if source.startswith("#!"):
         source = source.partition("\n")[2]
-    # Keep the notice exact while allowing creation and last-modification years.
-    pattern = re.escape(_header(path.suffix)).replace(
-        "2026\\-2026", r"(?P<start>[1-9][0-9]{3})(?:-(?P<end>[1-9][0-9]{3}))?"
-    )
-    match = re.match(pattern, source)
+    match = re.match(_header_pattern(path.suffix), source)
     if match is None:
         return False
     start = int(match["start"])
