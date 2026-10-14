@@ -15,7 +15,7 @@ from langchain_core.runnables import RunnableLambda
 from langchain_core.tools import BaseTool, tool
 
 from inventory_agent.agent import judge
-from inventory_agent.agent.middleware import MutationLimitsMiddleware, ToolFilterMiddleware
+from inventory_agent.agent.middleware import MutationLimitError, MutationLimitsMiddleware, ToolFilterMiddleware
 
 
 def _mcp_client_factory(tools: list[BaseTool], captured: dict[str, object] | None = None) -> type:
@@ -138,7 +138,10 @@ def test_build_judge_graph_mounts_full_project_paths(monkeypatch, tmp_path: Path
 
 
 @pytest.mark.parametrize("async_mode", [False, True], ids=["sync", "async"])
-def test_build_judge_graph_with_real_deepagents(monkeypatch, tmp_path: Path, async_mode: bool) -> None:
+@pytest.mark.parametrize("repeat_violation", [False, True], ids=["complies", "repeats"])
+def test_build_judge_graph_with_real_deepagents(
+    monkeypatch, tmp_path: Path, async_mode: bool, repeat_violation: bool
+) -> None:
     """Compile the installed harness and exercise its restrictions without model I/O."""
     visible_tools: list[set[str]] = []
     completed: list[str] = []
@@ -167,8 +170,14 @@ def test_build_judge_graph_with_real_deepagents(monkeypatch, tmp_path: Path, asy
                 content="",
                 tool_calls=[{"name": "finish_experiment", "args": {"experiment_id": "again"}, "id": "excess"}],
             ),
-            AIMessage(content="done"),
-        ] * 2
+            AIMessage(
+                content="",
+                tool_calls=[{"name": "finish_experiment", "args": {"experiment_id": "again"}, "id": "retry"}],
+            )
+            if repeat_violation
+            else AIMessage(content="done"),
+        ]
+        * 2
     )
 
     def bind_tools(self, tools, **kwargs):
@@ -187,7 +196,14 @@ def test_build_judge_graph_with_real_deepagents(monkeypatch, tmp_path: Path, asy
         results = []
         for _ in range(2):
             inputs = {"messages": [{"role": "user", "content": "Review the experiment."}]}
-            results.append(await graph.ainvoke(inputs) if async_mode else graph.invoke(inputs))
+            if repeat_violation:
+                with pytest.raises(MutationLimitError, match="again after 1 corrective retry"):
+                    if async_mode:
+                        await graph.ainvoke(inputs)
+                    else:
+                        graph.invoke(inputs)
+            else:
+                results.append(await graph.ainvoke(inputs) if async_mode else graph.invoke(inputs))
         return results
 
     results = asyncio.run(run())

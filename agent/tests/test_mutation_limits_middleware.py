@@ -165,7 +165,11 @@ def test_mutation_limits_middleware_returns_failed_result_after_success() -> Non
         ToolMessage(
             content=(
                 "At most 1 successful mutation calls are allowed per run; "
-                "the requested mutation batch was not executed: block_experiment. Choose an allowed next action."
+                "the requested mutation batch was not executed: block_experiment. "
+                "The mutation allowance is exhausted (successful calls: 1). "
+                "Do not call these tools again or request any other mutation tool. "
+                "Return your final response now using the tool results already provided. "
+                "This is your only corrective retry. Another request exceeding the mutation limit will stop the run."
             ),
             tool_call_id="call-1",
             name="block_experiment",

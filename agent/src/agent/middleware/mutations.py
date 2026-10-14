@@ -20,6 +20,7 @@ if TYPE_CHECKING:
 
 _MUTATION_TOOL_TAG = "mutation"
 _MINIMUM_RETRY_LIMIT = 1
+_MAXIMUM_RETRY_LIMIT = 1
 
 
 class MutationLimitError(RuntimeError):
@@ -27,8 +28,9 @@ class MutationLimitError(RuntimeError):
 
 
 class MutationLimitsState(AgentState[ResponseT]):
-    """Track retries used to satisfy the minimum mutation-call limit."""
+    """Track corrective retries for mutation-call limits."""
 
+    mutation_maximum_retry_count: NotRequired[Annotated[int, UntrackedValue, PrivateStateAttr]]
     mutation_minimum_retry_count: NotRequired[Annotated[int, UntrackedValue, PrivateStateAttr]]
 
 
@@ -99,19 +101,37 @@ class MutationLimitsMiddleware(AgentMiddleware[MutationLimitsState[ResponseT], C
             return None
 
         mutation_calls = [
-            tool_call
-            for tool_call in last_ai_message.tool_calls
-            if tool_call["name"] in self._mutation_tool_names
+            tool_call for tool_call in last_ai_message.tool_calls if tool_call["name"] in self._mutation_tool_names
         ]
         if not mutation_calls:
             return None
 
         successful_calls = self._successful_call_count(messages)
         if successful_calls + len(mutation_calls) > self._max_calls:
+            # Bound corrective calls independently of the normal tool-call limit.
+            retry_count = state.get("mutation_maximum_retry_count", 0)
+            if retry_count >= _MAXIMUM_RETRY_LIMIT:
+                raise MutationLimitError(
+                    f"Agent exceeded the mutation maximum of {self._max_calls} again after "
+                    f"{_MAXIMUM_RETRY_LIMIT} corrective retry; stopping the run."
+                )
             names = ", ".join(tool_call["name"] for tool_call in mutation_calls)
             mutation_error = (
                 f"At most {self._max_calls} successful mutation calls are allowed per run; "
-                f"the requested mutation batch was not executed: {names}. Choose an allowed next action."
+                f"the requested mutation batch was not executed: {names}. "
+            )
+            if successful_calls >= self._max_calls:
+                mutation_error += (
+                    f"The mutation allowance is exhausted (successful calls: {successful_calls}). "
+                    "Do not call these tools again or request any other mutation tool. "
+                    "Return your final response now using the tool results already provided. "
+                )
+            else:
+                mutation_error += (
+                    f"Request at most {self._max_calls - successful_calls} mutation calls in your next batch. "
+                )
+            mutation_error += (
+                "This is your only corrective retry. Another request exceeding the mutation limit will stop the run."
             )
             return {
                 "messages": [
@@ -127,6 +147,7 @@ class MutationLimitsMiddleware(AgentMiddleware[MutationLimitsState[ResponseT], C
                     )
                     for tool_call in last_ai_message.tool_calls
                 ],
+                "mutation_maximum_retry_count": retry_count + 1,
                 "jump_to": "model",
             }
         return None
