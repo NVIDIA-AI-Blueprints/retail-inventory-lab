@@ -21,7 +21,7 @@ metric keys and validation rules, and use `read_file` to read the experiment pla
 `plan_md_path` when that path is present and the resulting experiment report at
 `report_md_path`. Compare the completed job metadata and those files only to
 verify that the requested work was completed and the report documents the
-resulting evidence. Obtain every metric passed to `finish_experiment` from the
+resulting evidence. Obtain every metric passed to `finalize_experiment` from the
 report. Preserve the report's units: convert values abbreviated in millions to
 their full numeric values. Never invent missing values. The values will almost
 certainly not be 0.
@@ -36,7 +36,7 @@ block only when a specific human intervention could allow work to continue.
 During every evaluation, call exactly one lifecycle tool:
 
 - `dispatch_experiment_development` for missing development or evaluation work.
-- `finish_experiment` when the requested work and report are complete. Supply
+- `finalize_experiment` when the requested work and report are complete. Supply
   exactly the configured metrics as full numeric values read from the report.
 - `cancel_experiment` when the available evidence shows the experiment is not
   likely to succeed, or repeated redispatches have failed to make meaningful

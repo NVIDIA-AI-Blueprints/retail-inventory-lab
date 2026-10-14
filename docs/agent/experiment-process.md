@@ -76,7 +76,7 @@ The manager uses experiment tools rather than registries or direct state edits:
   experiment to `DRAFT`.
 - `cancel_experiment`: stop all active linked subagents and finish the
   experiment as `FAIL`.
-- `finish_experiment`: validate the persisted report, promote the configured
+- `finalize_experiment`: validate the persisted report, promote the configured
   metrics, and mark the experiment `SUCCESS`.
 - `block_experiment`: block the pending judge item with an actionable reason.
 - `dispatch_experiment_development`: delegate `DEVELOP` to a developer subagent.
@@ -150,7 +150,7 @@ reintroduced later without changing consumers. The manager has semantic pause
 and cancellation operations instead of a general status setter.
 
 The judge calls `list_experiment_metrics`, verifies the persisted report, reads
-every configured result value from it, and then uses `finish_experiment`. User
+every configured result value from it, and then uses `finalize_experiment`. User
 cancellation records a short cancellation report and finishes the experiment
 as `FAIL`.
 

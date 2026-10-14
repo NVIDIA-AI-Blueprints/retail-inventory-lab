@@ -82,7 +82,7 @@ def test_build_judge_graph_uses_tools_without_structured_output(monkeypatch) -> 
     assert "During every evaluation, call exactly one lifecycle tool:" in prompt
     assert "Once a lifecycle tool succeeds, end the evaluation" in prompt
     assert "Make no further tool calls." in prompt
-    assert "finish_experiment" in prompt
+    assert "finalize_experiment" in prompt
     assert "cancel_experiment" in prompt
     assert "block_experiment" in prompt
     assert "full numeric values" in prompt
@@ -96,7 +96,7 @@ def test_build_judge_graph_configures_discovered_lifecycle_tools(monkeypatch) ->
     monkeypatch.setattr(judge, "create_deep_agent", lambda **kwargs: captured.update(kwargs) or object())
 
     @tool
-    def finish_experiment(experiment_id: str) -> str:
+    def finalize_experiment(experiment_id: str) -> str:
         """Finish an experiment."""
         return experiment_id
 
@@ -108,12 +108,12 @@ def test_build_judge_graph_configures_discovered_lifecycle_tools(monkeypatch) ->
     monkeypatch.setattr(
         judge,
         "MultiServerMCPClient",
-        _mcp_client_factory([finish_experiment, delete_experiment]),
+        _mcp_client_factory([finalize_experiment, delete_experiment]),
     )
 
     asyncio.run(judge.build_judge_graph("http://127.0.0.1:57341/mcp"))
 
-    assert captured["tools"] == [finish_experiment, delete_experiment]
+    assert captured["tools"] == [finalize_experiment, delete_experiment]
     assert any(isinstance(item, MutationLimitsMiddleware) for item in captured["middleware"])
     tool_filter = next(item for item in captured["middleware"] if isinstance(item, ToolFilterMiddleware))
     assert tool_filter._allowed_tool_names == (judge.JUDGE_LIFECYCLE_TOOL_NAMES | judge.JUDGE_READ_ONLY_TOOL_NAMES)
@@ -148,12 +148,12 @@ def test_build_judge_graph_with_real_deepagents(
     completed: list[str] = []
 
     @tool
-    def finish_experiment(experiment_id: str) -> str:
+    def finalize_experiment(experiment_id: str) -> str:
         """Finish an experiment."""
         completed.append(experiment_id)
         return experiment_id
 
-    finish_experiment.metadata = {"_meta": {"fastmcp": {"tags": ["mutation"]}}}
+    finalize_experiment.metadata = {"_meta": {"fastmcp": {"tags": ["mutation"]}}}
 
     @tool
     def delete_experiment(experiment_id: str) -> str:
@@ -165,18 +165,18 @@ def test_build_judge_graph_with_real_deepagents(
             AIMessage(content="", tool_calls=[{"name": "delete_experiment", "args": {}, "id": "bad"}]),
             AIMessage(
                 content="",
-                tool_calls=[{"name": "finish_experiment", "args": {"experiment_id": "test"}, "id": "finish"}],
+                tool_calls=[{"name": "finalize_experiment", "args": {"experiment_id": "test"}, "id": "finish"}],
             ),
             AIMessage(
                 content="",
-                tool_calls=[{"name": "finish_experiment", "args": {"experiment_id": "again"}, "id": "excess"}],
+                tool_calls=[{"name": "finalize_experiment", "args": {"experiment_id": "again"}, "id": "excess"}],
             ),
             *[
                 AIMessage(
                     content="",
                     tool_calls=[
                         {
-                            "name": "finish_experiment",
+                            "name": "finalize_experiment",
                             "args": {"experiment_id": "again"},
                             "id": f"retry-{index}",
                         }
@@ -186,7 +186,7 @@ def test_build_judge_graph_with_real_deepagents(
             ],
             AIMessage(
                 content="",
-                tool_calls=[{"name": "finish_experiment", "args": {"experiment_id": "again"}, "id": "last"}],
+                tool_calls=[{"name": "finalize_experiment", "args": {"experiment_id": "again"}, "id": "last"}],
             )
             if repeat_violation
             else AIMessage(content="done"),
@@ -200,7 +200,7 @@ def test_build_judge_graph_with_real_deepagents(
 
     monkeypatch.setattr(judge.ChatOpenAI, "bind_tools", bind_tools)
     monkeypatch.setattr(judge.config, "REPO_ROOT", tmp_path)
-    monkeypatch.setattr(judge, "MultiServerMCPClient", _mcp_client_factory([finish_experiment, delete_experiment]))
+    monkeypatch.setattr(judge, "MultiServerMCPClient", _mcp_client_factory([finalize_experiment, delete_experiment]))
 
     async def run():
         graph = await judge.build_judge_graph("http://127.0.0.1:57341/mcp")
@@ -214,7 +214,7 @@ def test_build_judge_graph_with_real_deepagents(
                 with pytest.raises(
                     MutationLimitError,
                     match=r"again after 3 corrective retries; stopping the run\. "
-                    r"Rejected mutation tools: finish_experiment\.",
+                    r"Rejected mutation tools: finalize_experiment\.",
                 ):
                     if async_mode:
                         await graph.ainvoke(inputs)
@@ -228,7 +228,7 @@ def test_build_judge_graph_with_real_deepagents(
 
     assert completed == ["test", "test"]
     read_tools = {"ls", "read_file", "glob", "grep"}
-    expected_run = [read_tools | {"finish_experiment"}] * 2 + [read_tools] * 4
+    expected_run = [read_tools | {"finalize_experiment"}] * 2 + [read_tools] * 4
     assert visible_tools == expected_run * 2
     for result in results:
         for call_id in ("bad", "excess"):

@@ -170,7 +170,7 @@ def test_service_allows_every_nonterminal_status_transition(tmp_path: Path) -> N
     for source in ExperimentStatus:
         assert ALLOWED_TRANSITIONS[source] == all_statuses - {source}
 
-    with pytest.raises(ValueError, match="finish_experiment"):
+    with pytest.raises(ValueError, match="finalize_experiment"):
         service.set_status(experiment.id, ExperimentStatus.SUCCESS)
 
 
