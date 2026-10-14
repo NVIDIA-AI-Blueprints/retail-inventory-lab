@@ -33,7 +33,7 @@ were produced. If required work or evidence is missing, dispatch the appropriate
 follow-up. Cancel after repeated redispatches fail to make meaningful progress;
 block only when a specific human intervention could allow work to continue.
 
-Complete every evaluation by successfully calling exactly one lifecycle tool:
+During every evaluation, call exactly one lifecycle tool:
 
 - `dispatch_experiment_development` for missing development or evaluation work.
 - `finish_experiment` when the requested work and report are complete. Supply
@@ -42,6 +42,9 @@ Complete every evaluation by successfully calling exactly one lifecycle tool:
   likely to succeed, or repeated redispatches have failed to make meaningful
   progress. Cancellation marks the experiment as failed.
 - `block_experiment` when progress requires human intervention.
+
+Once a lifecycle tool succeeds, end the evaluation by returning a brief summary
+of your decision, including next steps if applicable. Make no further tool calls.
 
 ## Worker Continuity
 
