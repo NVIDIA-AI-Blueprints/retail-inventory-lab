@@ -54,10 +54,6 @@ subagents:
   `judge.model.url` and `judge.model.name` are required. `api_key_var` is optional;
   `temperature` accepts values from `0` through `2` and defaults to `0`;
   `max_retries` defaults to `3`; `timeout` defaults to `120` seconds.
-  HTTP 200 JSON responses containing a top-level `error` with an HTTP error
-  `code` are handled like that status: transient errors use the existing bounded
-  SDK retries, while permanent errors fail without retrying. Mid-stream SSE
-  errors are not retried by this normalization.
   `judge.tool_call_limit` defaults to `100`, and `judge.max_concurrent` defaults
   to `4`.
 - `experiments` (optional): configures the metric catalog used to validate,
