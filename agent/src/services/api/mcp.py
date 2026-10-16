@@ -208,9 +208,9 @@ def build_mcp_server(
     async def resume_judge_item(event_id: EventId) -> str:
         """Retry a blocked judge item after its reported cause has been fixed."""
         try:
-            item = judge_inbox.resume(event_id)
+            judge_inbox.resume(event_id)
         except (KeyError, ValueError) as error:
             return tool_response_json({"error": str(error), "event_id": event_id})
-        return tool_response_json(item.model_dump(mode="json"))
+        return "success"
 
     return server

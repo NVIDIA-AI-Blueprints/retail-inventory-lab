@@ -3,6 +3,9 @@
 
 const test = require("node:test");
 const assert = require("node:assert/strict");
+const fs = require("node:fs");
+const path = require("node:path");
+const vm = require("node:vm");
 const metrics = require("../src/services/api/static/metrics.js");
 
 const reward = {
@@ -78,4 +81,25 @@ test("metric markup escapes configured labels and descriptions", () => {
   assert.equal(markup.includes("<img"), false);
   assert.equal(markup.includes("<script>"), false);
   assert.equal(markup.includes("&quot;&lt;key&gt;"), true);
+});
+
+
+test("metrics redraw after data refresh and theme changes", () => {
+  const source = fs.readFileSync(path.join(__dirname, "../src/services/api/static/dashboard.js"), "utf8");
+  // Exercise the page's actual refresh hooks without requiring chart libraries or a browser.
+  const render = source.slice(source.indexOf("function renderCurrentView()"), source.indexOf("function renderMarkdown("));
+  const theme = source.slice(source.indexOf("function applyTheme("), source.indexOf("for (const container of [board"));
+  for (const view of ["lineage", "evolution", "kanban", "leaderboard"]) {
+    let redraws = 0;
+    const context = {
+      state: { view, experiments: [{ id: "completed", status: "SUCCESS" }] },
+      renderKanban() {},
+      renderLeaderboard() {},
+      renderLineage() { redraws++; },
+      document: { documentElement: { classList: { toggle() {} } } },
+      themeToggle: { setAttribute() {} },
+    };
+    vm.runInNewContext(render + theme + "\nrenderCurrentView(); applyTheme(true);", context);
+    assert.equal(redraws, ["lineage", "evolution"].includes(view) ? 2 : 0, view);
+  }
 });

@@ -93,14 +93,7 @@ class SubagentOperations:
                     "permission_id": permission_id,
                 }
             )
-        return tool_response_json(
-            {
-                "resolved": True,
-                "run_id": run_id,
-                "permission_id": permission_id,
-                "option_id": option_id,
-            }
-        )
+        return "success"
 
     async def stop_subagent(
         self,
@@ -109,4 +102,4 @@ class SubagentOperations:
     ) -> str:
         """Stop a running subagent thread."""
         await self._service.stop_thread(subagent_name, thread_id)
-        return tool_response_json({"stopped": True, "subagent": subagent_name, "thread_id": thread_id})
+        return "success"

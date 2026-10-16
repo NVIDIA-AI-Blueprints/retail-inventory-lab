@@ -37,8 +37,8 @@ def test_judge_prompt_includes_worker_capabilities_and_paths(tmp_path: Path) -> 
     assert "convert values abbreviated in millions to their full numeric values" in normalized_prompt
     assert "do not edit project files" in normalized_prompt
     assert "Cancel after repeated redispatches fail to make meaningful progress" in normalized_prompt
-    assert "successfully calling exactly one lifecycle tool" in normalized_prompt
-    assert "Do not return a JSON decision" in normalized_prompt
+    assert "During every evaluation, call exactly one lifecycle tool:" in normalized_prompt
+    assert "Make no further tool calls." in normalized_prompt
     assert "finish_experiment" in prompt
     assert "cancel_experiment" in prompt
     assert "block_experiment" in prompt

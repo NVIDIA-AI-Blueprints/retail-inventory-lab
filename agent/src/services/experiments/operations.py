@@ -145,7 +145,7 @@ class ExperimentOperations:
     ) -> str:
         """Update an experiment's editable metadata."""
         try:
-            experiment = self._experiments.update(
+            self._experiments.update(
                 experiment_id,
                 name=name,
                 parent_id=parent_id,
@@ -154,12 +154,12 @@ class ExperimentOperations:
             return _not_found_response(exc.experiment_id)
         except ValueError as exc:
             return _update_error_response(exc, experiment_id=experiment_id)
-        return tool_response_json(experiment.model_dump(mode="json"))
+        return "success"
 
     async def pause_experiment(self, experiment_id: str) -> str:
         """Stop active experiment work and return the experiment to draft."""
         try:
-            experiment = await self._experiments.pause(experiment_id)
+            await self._experiments.pause(experiment_id)
         except ExperimentNotFoundError as exc:
             return _not_found_response(exc.experiment_id)
         except ValueError as exc:
@@ -168,12 +168,12 @@ class ExperimentOperations:
                 experiment_id=experiment_id,
                 action="pause",
             )
-        return tool_response_json(experiment.model_dump(mode="json"))
+        return "success"
 
     async def restart_experiment(self, experiment_id: str) -> str:
         """Reset a terminal experiment to draft and clear its metrics."""
         try:
-            experiment = await self._experiments.restart(experiment_id)
+            await self._experiments.restart(experiment_id)
         except ExperimentNotFoundError as exc:
             return _not_found_response(exc.experiment_id)
         except ValueError as exc:
@@ -184,12 +184,12 @@ class ExperimentOperations:
             )
         if self._judge_inbox is not None:
             self._judge_inbox.clear_blocked_for_experiment(experiment_id)
-        return tool_response_json(experiment.model_dump(mode="json"))
+        return "success"
 
     async def delete_experiment(self, experiment_id: str) -> str:
         """Remove an experiment record while preserving associated artifacts."""
         try:
-            experiment = self._experiments.delete(experiment_id)
+            self._experiments.delete(experiment_id)
         except ExperimentNotFoundError as exc:
             return _not_found_response(exc.experiment_id)
         except ValueError as exc:
@@ -200,18 +200,12 @@ class ExperimentOperations:
             )
         if self._judge_inbox is not None:
             self._judge_inbox.clear_blocked_for_experiment(experiment_id)
-        return tool_response_json(
-            {
-                "deleted": True,
-                "experiment_id": experiment.id,
-                "artifacts_preserved": True,
-            }
-        )
+        return "success"
 
     async def cancel_experiment(self, experiment_id: str) -> str:
         """Stop active experiment work and finish the experiment as failed."""
         try:
-            experiment = await self._experiments.cancel(experiment_id)
+            await self._experiments.cancel(experiment_id)
         except ExperimentNotFoundError as exc:
             return _not_found_response(exc.experiment_id)
         except ValueError as exc:
@@ -222,7 +216,7 @@ class ExperimentOperations:
             )
         if self._judge_inbox is not None:
             self._judge_inbox.clear_blocked_for_experiment(experiment_id)
-        return tool_response_json(experiment.model_dump(mode="json"))
+        return "success"
 
     async def finish_experiment(
         self,
@@ -231,7 +225,7 @@ class ExperimentOperations:
     ) -> str:
         """Use the persisted report and mark an experiment successful."""
         try:
-            experiment = self._experiments.finalize(
+            self._experiments.finalize(
                 experiment_id,
                 status=ExperimentStatus.SUCCESS,
                 metrics=metrics,
@@ -242,7 +236,7 @@ class ExperimentOperations:
             return _not_found_response(exc.experiment_id)
         if self._judge_inbox is not None:
             self._judge_inbox.clear_blocked_for_experiment(experiment_id)
-        return tool_response_json({"finished": True, "experiment": experiment.model_dump(mode="json")})
+        return "success"
 
     async def block_experiment(self, experiment_id: str, message: str) -> str:
         """Block the pending judge item for an experiment."""
@@ -255,7 +249,7 @@ class ExperimentOperations:
                 }
             )
         try:
-            item = self._judge_inbox.block_experiment(experiment_id, message)
+            self._judge_inbox.block_experiment(experiment_id, message)
         except (KeyError, ValueError) as exc:
             return tool_response_json(
                 {
@@ -264,14 +258,7 @@ class ExperimentOperations:
                     "experiment_id": experiment_id,
                 }
             )
-        return tool_response_json(
-            {
-                "blocked": True,
-                "experiment_id": experiment_id,
-                "event_id": item.event_id,
-                "message": message,
-            }
-        )
+        return "success"
 
     async def dispatch_experiment_development(
         self,
