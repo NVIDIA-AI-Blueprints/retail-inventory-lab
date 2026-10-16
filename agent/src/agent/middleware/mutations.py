@@ -5,6 +5,7 @@
 
 from __future__ import annotations
 
+import json
 from collections.abc import Awaitable, Callable, Mapping, Sequence
 from typing import TYPE_CHECKING, Annotated, NotRequired, cast
 
@@ -215,10 +216,30 @@ class MutationLimitsMiddleware(AgentMiddleware[MutationLimitsState[ResponseT], C
                 message.tool_call_id
                 for message in messages
                 if isinstance(message, ToolMessage)
-                and message.status == "success"
                 and message.tool_call_id in mutation_call_ids
+                and _mutation_succeeded(message)
             }
         )
+
+
+def _mutation_succeeded(message: ToolMessage) -> bool:
+    """Distinguish successful MCP transport from a rejected domain operation."""
+    if message.status != "success":
+        return False
+
+    # Arena returns corrective domain errors as JSON text, including MCP text blocks.
+    blocks = [message.content] if isinstance(message.content, str) else message.content
+    for block in blocks:
+        text = block if isinstance(block, str) else block.get("text")
+        if not isinstance(text, str):
+            continue
+        try:
+            payload = json.loads(text)
+        except ValueError:
+            continue
+        if isinstance(payload, dict) and payload.get("error") is not None:
+            return False
+    return True
 
 
 def _tool_has_tag(tool: BaseTool, tag: str) -> bool:
