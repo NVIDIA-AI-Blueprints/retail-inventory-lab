@@ -10,6 +10,7 @@ from typing import TYPE_CHECKING
 from pydantic import BaseModel, Field
 
 from ...helpers import file_read_no_fail, tool_response_json
+from ..errors import OperationError
 from ..subagents import (
     SubagentJob,
     SubagentJobStatus,
@@ -86,7 +87,7 @@ class ExperimentOperations:
         try:
             experiment = self._experiments.get(experiment_id)
         except ExperimentNotFoundError as exc:
-            return _not_found_response(exc.experiment_id)
+            raise _not_found_error(exc.experiment_id) from exc
         is_running = bool(
             self._subagents.list_jobs(
                 alive_only=True,
@@ -100,7 +101,7 @@ class ExperimentOperations:
         try:
             experiment = self._experiments.get(experiment_id)
         except ExperimentNotFoundError as exc:
-            return _not_found_response(exc.experiment_id)
+            raise _not_found_error(exc.experiment_id) from exc
         jobs = self._subagents.list_jobs(launch_metadata={EXPERIMENT_ID_METADATA_KEY: experiment_id})
         payload = {
             "experiment": {
@@ -130,11 +131,11 @@ class ExperimentOperations:
                 parent_id=parent_id,
             )
         except ExperimentNotFoundError as exc:
-            return _not_found_response(exc.experiment_id)
+            raise _not_found_error(exc.experiment_id) from exc
         except ExperimentParentRequiredError as exc:
-            return _parent_required_response(exc, slug=slug)
+            raise _parent_required_error(exc, slug=slug) from exc
         except (ValueError, FileExistsError) as exc:
-            return _creation_error_response(exc, slug=slug, parent_id=parent_id)
+            raise _creation_error(exc, slug=slug, parent_id=parent_id) from exc
         return tool_response_json(experiment.model_dump(mode="json"))
 
     async def update_experiment(
@@ -151,9 +152,9 @@ class ExperimentOperations:
                 parent_id=parent_id,
             )
         except ExperimentNotFoundError as exc:
-            return _not_found_response(exc.experiment_id)
+            raise _not_found_error(exc.experiment_id) from exc
         except ValueError as exc:
-            return _update_error_response(exc, experiment_id=experiment_id)
+            raise _update_error(exc, experiment_id=experiment_id) from exc
         return "success"
 
     async def pause_experiment(self, experiment_id: str) -> str:
@@ -161,13 +162,13 @@ class ExperimentOperations:
         try:
             await self._experiments.pause(experiment_id)
         except ExperimentNotFoundError as exc:
-            return _not_found_response(exc.experiment_id)
+            raise _not_found_error(exc.experiment_id) from exc
         except ValueError as exc:
-            return _lifecycle_action_error_response(
+            raise _lifecycle_action_error(
                 exc,
                 experiment_id=experiment_id,
                 action="pause",
-            )
+            ) from exc
         if self._judge_inbox is not None:
             self._judge_inbox.clear_blocked_for_experiment(experiment_id)
         return "success"
@@ -177,13 +178,13 @@ class ExperimentOperations:
         try:
             await self._experiments.restart(experiment_id)
         except ExperimentNotFoundError as exc:
-            return _not_found_response(exc.experiment_id)
+            raise _not_found_error(exc.experiment_id) from exc
         except ValueError as exc:
-            return _lifecycle_action_error_response(
+            raise _lifecycle_action_error(
                 exc,
                 experiment_id=experiment_id,
                 action="restart",
-            )
+            ) from exc
         if self._judge_inbox is not None:
             self._judge_inbox.clear_blocked_for_experiment(experiment_id)
         return "success"
@@ -193,13 +194,13 @@ class ExperimentOperations:
         try:
             self._experiments.delete(experiment_id)
         except ExperimentNotFoundError as exc:
-            return _not_found_response(exc.experiment_id)
+            raise _not_found_error(exc.experiment_id) from exc
         except ValueError as exc:
-            return _lifecycle_action_error_response(
+            raise _lifecycle_action_error(
                 exc,
                 experiment_id=experiment_id,
                 action="delete",
-            )
+            ) from exc
         if self._judge_inbox is not None:
             self._judge_inbox.clear_blocked_for_experiment(experiment_id)
         return "success"
@@ -209,13 +210,13 @@ class ExperimentOperations:
         try:
             await self._experiments.cancel(experiment_id)
         except ExperimentNotFoundError as exc:
-            return _not_found_response(exc.experiment_id)
+            raise _not_found_error(exc.experiment_id) from exc
         except ValueError as exc:
-            return _lifecycle_action_error_response(
+            raise _lifecycle_action_error(
                 exc,
                 experiment_id=experiment_id,
                 action="cancel",
-            )
+            ) from exc
         if self._judge_inbox is not None:
             self._judge_inbox.clear_blocked_for_experiment(experiment_id)
         return "success"
@@ -233,9 +234,9 @@ class ExperimentOperations:
                 metrics=metrics,
             )
         except ValueError as exc:
-            return _finalization_error_response(exc, experiment_id=experiment_id)
+            raise _finalization_error(exc, experiment_id=experiment_id) from exc
         except ExperimentNotFoundError as exc:
-            return _not_found_response(exc.experiment_id)
+            raise _not_found_error(exc.experiment_id) from exc
         if self._judge_inbox is not None:
             self._judge_inbox.clear_blocked_for_experiment(experiment_id)
         return "success"
@@ -243,7 +244,7 @@ class ExperimentOperations:
     async def block_experiment(self, experiment_id: str, message: str) -> str:
         """Block the pending judge item for an experiment."""
         if self._judge_inbox is None:
-            return tool_response_json(
+            raise OperationError(
                 {
                     "blocked": False,
                     "error": "Judge inbox service is unavailable.",
@@ -253,13 +254,13 @@ class ExperimentOperations:
         try:
             self._judge_inbox.block_experiment(experiment_id, message)
         except (KeyError, ValueError) as exc:
-            return tool_response_json(
+            raise OperationError(
                 {
                     "blocked": False,
                     "error": str(exc),
                     "experiment_id": experiment_id,
                 }
-            )
+            ) from exc
         return "success"
 
     async def dispatch_experiment_development(
@@ -279,19 +280,19 @@ class ExperimentOperations:
                 action_id=action_id,
             )
         except SubagentThreadBusyError as exc:
-            return _thread_busy_response(exc)
+            raise _thread_busy_error(exc) from exc
         except InvalidExperimentTransitionError as exc:
-            return _dispatch_transition_error_response(exc, stage="development")
+            raise _dispatch_transition_error(exc, stage="development") from exc
         except ExperimentActionRejectedError as exc:
-            return _dispatch_rejected_response(
+            raise _dispatch_rejected_error(
                 exc,
                 experiment_id=experiment_id,
                 stage="development",
-            )
+            ) from exc
         except SubagentNotConnectedError as exc:
-            return _backend_unavailable_response(exc, stage="development")
+            raise _backend_unavailable_error(exc, stage="development") from exc
         except ExperimentNotFoundError as exc:
-            return _not_found_response(exc.experiment_id)
+            raise _not_found_error(exc.experiment_id) from exc
         if thread_id is not None and self._judge_inbox is not None:
             self._judge_inbox.clear_blocked_for_thread(thread_id)
         return _dispatch_response(
@@ -315,17 +316,17 @@ class ExperimentOperations:
                 prompt,
             )
         except SubagentThreadBusyError as exc:
-            return _thread_busy_response(exc)
+            raise _thread_busy_error(exc) from exc
         except SubagentNotConnectedError as exc:
-            return _backend_unavailable_response(exc, stage="continuation")
+            raise _backend_unavailable_error(exc, stage="continuation") from exc
         except ValueError as exc:
-            return _continuation_error_response(
+            raise _continuation_error(
                 exc,
                 experiment_id=experiment_id,
                 run_id=run_id,
-            )
+            ) from exc
         except ExperimentNotFoundError as exc:
-            return _not_found_response(exc.experiment_id)
+            raise _not_found_error(exc.experiment_id) from exc
         return _dispatch_response(
             self._experiments,
             experiment_id,
@@ -349,8 +350,8 @@ def _dispatch_response(
     )
 
 
-def _thread_busy_response(exc: SubagentThreadBusyError) -> str:
-    return tool_response_json(
+def _thread_busy_error(exc: SubagentThreadBusyError) -> OperationError:
+    return OperationError(
         {
             "scheduled": False,
             "error": str(exc),
@@ -362,8 +363,8 @@ def _thread_busy_response(exc: SubagentThreadBusyError) -> str:
     )
 
 
-def _backend_unavailable_response(exc: SubagentNotConnectedError, *, stage: str) -> str:
-    return tool_response_json(
+def _backend_unavailable_error(exc: SubagentNotConnectedError, *, stage: str) -> OperationError:
+    return OperationError(
         {
             "scheduled": False,
             "error": str(exc),
@@ -376,13 +377,13 @@ def _backend_unavailable_response(exc: SubagentNotConnectedError, *, stage: str)
     )
 
 
-def _continuation_error_response(
+def _continuation_error(
     exc: ValueError,
     *,
     experiment_id: str,
     run_id: str,
-) -> str:
-    return tool_response_json(
+) -> OperationError:
+    return OperationError(
         {
             "scheduled": False,
             "error": str(exc),
@@ -392,8 +393,8 @@ def _continuation_error_response(
     )
 
 
-def _not_found_response(experiment_id: str) -> str:
-    return tool_response_json(
+def _not_found_error(experiment_id: str) -> OperationError:
+    return OperationError(
         {
             "found": False,
             "error": f"Experiment {experiment_id} was not found.",
@@ -403,13 +404,13 @@ def _not_found_response(experiment_id: str) -> str:
     )
 
 
-def _creation_error_response(
+def _creation_error(
     exc: ValueError | FileExistsError,
     *,
     slug: str,
     parent_id: str | None,
-) -> str:
-    return tool_response_json(
+) -> OperationError:
+    return OperationError(
         {
             "created": False,
             "error": str(exc),
@@ -420,8 +421,8 @@ def _creation_error_response(
     )
 
 
-def _parent_required_response(exc: ExperimentParentRequiredError, *, slug: str) -> str:
-    return tool_response_json(
+def _parent_required_error(exc: ExperimentParentRequiredError, *, slug: str) -> OperationError:
+    return OperationError(
         {
             "created": False,
             "error": str(exc),
@@ -433,8 +434,8 @@ def _parent_required_response(exc: ExperimentParentRequiredError, *, slug: str) 
     )
 
 
-def _update_error_response(exc: ValueError, *, experiment_id: str) -> str:
-    return tool_response_json(
+def _update_error(exc: ValueError, *, experiment_id: str) -> OperationError:
+    return OperationError(
         {
             "updated": False,
             "error": str(exc),
@@ -444,13 +445,13 @@ def _update_error_response(exc: ValueError, *, experiment_id: str) -> str:
     )
 
 
-def _lifecycle_action_error_response(
+def _lifecycle_action_error(
     exc: ValueError,
     *,
     experiment_id: str,
     action: str,
-) -> str:
-    return tool_response_json(
+) -> OperationError:
+    return OperationError(
         {
             "updated": False,
             "error": str(exc),
@@ -461,12 +462,12 @@ def _lifecycle_action_error_response(
     )
 
 
-def _dispatch_transition_error_response(
+def _dispatch_transition_error(
     exc: InvalidExperimentTransitionError,
     *,
     stage: str,
-) -> str:
-    return tool_response_json(
+) -> OperationError:
+    return OperationError(
         {
             "scheduled": False,
             "error": str(exc),
@@ -479,13 +480,13 @@ def _dispatch_transition_error_response(
     )
 
 
-def _dispatch_rejected_response(
+def _dispatch_rejected_error(
     exc: ExperimentActionRejectedError,
     *,
     experiment_id: str,
     stage: str,
-) -> str:
-    return tool_response_json(
+) -> OperationError:
+    return OperationError(
         {
             "scheduled": False,
             "error": str(exc),
@@ -496,8 +497,8 @@ def _dispatch_rejected_response(
     )
 
 
-def _finalization_error_response(exc: ValueError, *, experiment_id: str) -> str:
-    return tool_response_json(
+def _finalization_error(exc: ValueError, *, experiment_id: str) -> OperationError:
+    return OperationError(
         {
             "finalized": False,
             "error": str(exc),

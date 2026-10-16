@@ -6,6 +6,7 @@
 from __future__ import annotations
 
 import asyncio
+import json
 from unittest.mock import AsyncMock, MagicMock
 
 import pytest
@@ -16,6 +17,8 @@ from langchain_mcp_adapters.tools import load_mcp_tools
 
 from inventory_agent.agent import judge
 from inventory_agent.services.api.mcp import build_mcp_server
+from inventory_agent.services.errors import OperationError
+from inventory_agent.services.experiments.operations import ExperimentOperations
 from inventory_agent.services.experiments.service import ExperimentNotFoundError
 
 _CASES = [
@@ -139,3 +142,34 @@ def test_judge_receives_mcp_error_and_corrects_call(monkeypatch, tmp_path) -> No
     assert "Missing required metrics" in str(errors[-1].content)
     assert experiments.finalize.call_count == 2
     assert result["messages"][-1].content == "done"
+
+
+def test_query_error_field_is_data_not_a_tool_failure() -> None:
+    """Recorded errors in successful query results do not change MCP status."""
+    experiments, subagents, inbox = MagicMock(), MagicMock(), MagicMock()
+    payload = {"run_id": "run-1", "error": "A previously recorded failure."}
+    subagents.get_job.return_value.model_dump.return_value = payload
+
+    async def run() -> None:
+        async with Client(build_mcp_server(experiments, subagents, inbox)) as client:
+            result = await client.call_tool("get_subagent_job", {"run_id": "run-1"})
+        assert result.is_error is False
+        assert json.loads(result.content[0].text) == payload
+
+    asyncio.run(run())
+
+
+def test_operation_rejection_preserves_cause_and_recovery_details() -> None:
+    """Operations raise transport-neutral failures with the original cause."""
+    experiments, subagents = MagicMock(), MagicMock()
+    cause = ValueError("Missing required metrics.")
+    experiments.finalize.side_effect = cause
+    operations = ExperimentOperations(experiments, subagents)
+
+    with pytest.raises(OperationError) as raised:
+        asyncio.run(operations.finish_experiment("experiment-1", {}))
+
+    assert raised.value.__cause__ is cause
+    assert raised.value.details["experiment_id"] == "experiment-1"
+    assert raised.value.details["error"] == str(cause)
+    assert raised.value.details["suggested_action"]

@@ -5,16 +5,17 @@
 
 from __future__ import annotations
 
-import json
-from typing import Annotated
+from collections.abc import Awaitable, Callable
+from functools import wraps
+from typing import Annotated, ParamSpec, TypeVar
 
 from fastmcp import FastMCP
-from fastmcp.server.middleware import CallNext, Middleware, MiddlewareContext
-from fastmcp.tools import ToolResult
-from mcp.types import CallToolRequestParams, TextContent, ToolAnnotations
+from fastmcp.exceptions import ToolError
+from mcp.types import ToolAnnotations
 from pydantic import Field
 
 from ...helpers import tool_response_json
+from ..errors import OperationError
 from ..experiments import ExperimentService
 from ..experiments.models import MetricValue
 from ..experiments.operations import ExperimentOperations
@@ -48,27 +49,21 @@ EventId = Annotated[str, Field(description="Persisted judge inbox event ID.")]
 _QUERY_ANNOTATIONS = ToolAnnotations(readOnlyHint=True)
 _MUTATION_ANNOTATIONS = ToolAnnotations(readOnlyHint=False)
 
+_P = ParamSpec("_P")
+_R = TypeVar("_R")
 
-class _ToolErrorsMiddleware(Middleware):
-    """Expose Arena domain rejections as MCP tool execution errors."""
 
-    async def on_call_tool(
-        self,
-        context: MiddlewareContext[CallToolRequestParams],
-        call_next: CallNext[CallToolRequestParams, ToolResult],
-    ) -> ToolResult:
-        """Preserve corrective details while marking domain errors as failed calls."""
-        result = await call_next(context)
-        for block in result.content:
-            if not isinstance(block, TextContent):
-                continue
-            try:
-                payload = json.loads(block.text)
-            except ValueError:
-                continue
-            if isinstance(payload, dict) and payload.get("error") is not None:
-                result.is_error = True
-        return result
+def _tool_errors(function: Callable[_P, Awaitable[_R]]) -> Callable[_P, Awaitable[_R]]:
+    """Translate explicit operation failures at the MCP boundary."""
+
+    @wraps(function)
+    async def wrapped(*args: _P.args, **kwargs: _P.kwargs) -> _R:
+        try:
+            return await function(*args, **kwargs)
+        except OperationError as error:
+            raise ToolError(tool_response_json(error.details)) from error
+
+    return wrapped
 
 
 def build_mcp_server(
@@ -77,31 +72,36 @@ def build_mcp_server(
     judge_inbox: JudgeInboxService,
 ) -> FastMCP:
     """Build the manager-facing MCP server from owning services."""
-    server = FastMCP("Inventory Agent Tools", middleware=[_ToolErrorsMiddleware()])
+    server = FastMCP("Inventory Agent Tools")
     experiment_operations = ExperimentOperations(experiments, subagents, judge_inbox)
     subagent_operations = SubagentOperations(subagents, judge_inbox)
 
     @server.tool(tags={"query"}, annotations=_QUERY_ANNOTATIONS)
+    @_tool_errors
     async def list_experiments() -> str:
         """List all tracked experiments."""
         return await experiment_operations.list_experiments()
 
     @server.tool(tags={"query"}, annotations=_QUERY_ANNOTATIONS)
+    @_tool_errors
     async def list_experiment_metrics() -> str:
         """List configured metric keys, bounds, formats, and ranking metadata."""
         return await experiment_operations.list_experiment_metrics()
 
     @server.tool(tags={"query"}, annotations=_QUERY_ANNOTATIONS)
+    @_tool_errors
     async def get_experiment(experiment_id: ExperimentId) -> str:
         """Return one tracked experiment by id."""
         return await experiment_operations.get_experiment(experiment_id)
 
     @server.tool(tags={"query"}, annotations=_QUERY_ANNOTATIONS)
+    @_tool_errors
     async def get_experiment_activity(experiment_id: ExperimentId) -> str:
         """Return an experiment with all linked developer jobs."""
         return await experiment_operations.get_experiment_activity(experiment_id)
 
     @server.tool(tags={"mutation"}, annotations=_MUTATION_ANNOTATIONS)
+    @_tool_errors
     async def create_experiment(
         name: ExperimentName,
         slug: ExperimentSlug,
@@ -111,6 +111,7 @@ def build_mcp_server(
         return await experiment_operations.create_experiment(name, slug, parent_id)
 
     @server.tool(tags={"mutation"}, annotations=_MUTATION_ANNOTATIONS)
+    @_tool_errors
     async def update_experiment(
         experiment_id: ExperimentId,
         name: str | None = None,
@@ -124,26 +125,31 @@ def build_mcp_server(
         )
 
     @server.tool(tags={"mutation"}, annotations=_MUTATION_ANNOTATIONS)
+    @_tool_errors
     async def pause_experiment(experiment_id: ExperimentId) -> str:
         """Stop active experiment work and return the experiment to draft."""
         return await experiment_operations.pause_experiment(experiment_id)
 
     @server.tool(tags={"mutation"}, annotations=_MUTATION_ANNOTATIONS)
+    @_tool_errors
     async def restart_experiment(experiment_id: ExperimentId) -> str:
         """Reset a terminal experiment to draft and clear its metrics."""
         return await experiment_operations.restart_experiment(experiment_id)
 
     @server.tool(tags={"mutation"}, annotations=_MUTATION_ANNOTATIONS)
+    @_tool_errors
     async def delete_experiment(experiment_id: ExperimentId) -> str:
         """Remove an idle experiment record while preserving its files."""
         return await experiment_operations.delete_experiment(experiment_id)
 
     @server.tool(tags={"mutation"}, annotations=_MUTATION_ANNOTATIONS)
+    @_tool_errors
     async def cancel_experiment(experiment_id: ExperimentId) -> str:
         """Stop active experiment work and finish the experiment as failed."""
         return await experiment_operations.cancel_experiment(experiment_id)
 
     @server.tool(tags={"mutation"}, annotations=_MUTATION_ANNOTATIONS)
+    @_tool_errors
     async def finish_experiment(
         experiment_id: ExperimentId,
         metrics: dict[str, MetricValue],
@@ -152,11 +158,13 @@ def build_mcp_server(
         return await experiment_operations.finish_experiment(experiment_id, metrics)
 
     @server.tool(tags={"mutation"}, annotations=_MUTATION_ANNOTATIONS)
+    @_tool_errors
     async def block_experiment(experiment_id: ExperimentId, message: BlockMessage) -> str:
         """Block an experiment's pending judge item with an actionable message."""
         return await experiment_operations.block_experiment(experiment_id, message)
 
     @server.tool(tags={"mutation"}, annotations=_MUTATION_ANNOTATIONS)
+    @_tool_errors
     async def dispatch_experiment_development(
         experiment_id: ExperimentId,
         prompt: Prompt,
@@ -170,6 +178,7 @@ def build_mcp_server(
         )
 
     @server.tool(tags={"mutation"}, annotations=_MUTATION_ANNOTATIONS)
+    @_tool_errors
     async def continue_experiment_job(
         experiment_id: ExperimentId,
         run_id: RunId,
@@ -183,31 +192,37 @@ def build_mcp_server(
         )
 
     @server.tool(tags={"query"}, annotations=_QUERY_ANNOTATIONS)
+    @_tool_errors
     async def list_subagents() -> str:
         """List configured subagents by name and backend type."""
         return await subagent_operations.list_subagents()
 
     @server.tool(tags={"query"}, annotations=_QUERY_ANNOTATIONS)
+    @_tool_errors
     async def get_subagent_status(subagent_name: SubagentName) -> str:
         """Return runtime status for a configured subagent."""
         return await subagent_operations.get_subagent_status(subagent_name)
 
     @server.tool(tags={"query"}, annotations=_QUERY_ANNOTATIONS)
+    @_tool_errors
     async def get_subagent_job(run_id: RunId) -> str:
         """Return a persisted subagent job by run ID."""
         return await subagent_operations.get_subagent_job(run_id)
 
     @server.tool(tags={"query"}, annotations=_QUERY_ANNOTATIONS)
+    @_tool_errors
     async def list_subagent_jobs(alive_only: bool = False) -> str:
         """Return persisted subagent jobs, optionally limited to alive jobs."""
         return await subagent_operations.list_subagent_jobs(alive_only)
 
     @server.tool(tags={"query"}, annotations=_QUERY_ANNOTATIONS)
+    @_tool_errors
     async def list_pending_subagent_permissions(run_id: OptionalRunId = None) -> str:
         """List unresolved subagent permissions and the choices offered to the user."""
         return await subagent_operations.list_pending_subagent_permissions(run_id)
 
     @server.tool(tags={"mutation"}, annotations=_MUTATION_ANNOTATIONS)
+    @_tool_errors
     async def resolve_subagent_permission(
         run_id: RunId,
         permission_id: PermissionId,
@@ -217,6 +232,7 @@ def build_mcp_server(
         return await subagent_operations.resolve_subagent_permission(run_id, permission_id, option_id)
 
     @server.tool(tags={"mutation"}, annotations=_MUTATION_ANNOTATIONS)
+    @_tool_errors
     async def stop_subagent(
         subagent_name: SubagentName,
         thread_id: Annotated[str, Field(description="Subagent backend thread ID to stop.")],
@@ -225,17 +241,19 @@ def build_mcp_server(
         return await subagent_operations.stop_subagent(subagent_name, thread_id)
 
     @server.tool(tags={"query"}, annotations=_QUERY_ANNOTATIONS)
+    @_tool_errors
     async def list_blocked_judge_items(experiment_id: ExperimentId | None = None) -> str:
         """List blocked judge actions, optionally for one experiment."""
         return tool_response_json([item.model_dump(mode="json") for item in judge_inbox.list_blocked(experiment_id)])
 
     @server.tool(tags={"mutation"}, annotations=_MUTATION_ANNOTATIONS)
+    @_tool_errors
     async def resume_judge_item(event_id: EventId) -> str:
         """Retry a blocked judge item after its reported cause has been fixed."""
         try:
             judge_inbox.resume(event_id)
         except (KeyError, ValueError) as error:
-            return tool_response_json({"error": str(error), "event_id": event_id})
+            raise ToolError(tool_response_json({"error": str(error), "event_id": event_id})) from error
         return "success"
 
     return server

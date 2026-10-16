@@ -10,6 +10,7 @@ from typing import TYPE_CHECKING
 from pydantic import BaseModel, Field
 
 from ...helpers import tool_response_json
+from ..errors import OperationError
 from .backends import SubagentPermissionError
 from .service import SubagentService
 
@@ -80,25 +81,25 @@ class SubagentOperations:
         """Return unresolved permission requests and their offered choices."""
         try:
             permissions = self._service.list_pending_permissions(run_id)
-        except KeyError:
-            return tool_response_json({"error": "Subagent job not found.", "run_id": run_id})
+        except KeyError as error:
+            raise OperationError({"error": "Subagent job not found.", "run_id": run_id}) from error
         return tool_response_json([permission.model_dump(mode="json") for permission in permissions])
 
     async def resolve_subagent_permission(self, run_id: str, permission_id: str, option_id: str) -> str:
         """Submit the user's selected option for a pending permission request."""
         try:
             await self._service.resolve_permission(run_id, permission_id, option_id)
-        except KeyError:
-            return tool_response_json({"resolved": False, "error": "Subagent job not found.", "run_id": run_id})
+        except KeyError as error:
+            raise OperationError({"resolved": False, "error": "Subagent job not found.", "run_id": run_id}) from error
         except SubagentPermissionError as error:
-            return tool_response_json(
+            raise OperationError(
                 {
                     "resolved": False,
                     "error": str(error),
                     "run_id": run_id,
                     "permission_id": permission_id,
                 }
-            )
+            ) from error
         return "success"
 
     async def stop_subagent(
