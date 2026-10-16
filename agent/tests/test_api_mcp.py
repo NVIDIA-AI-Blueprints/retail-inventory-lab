@@ -140,7 +140,7 @@ def test_mcp_rejects_non_json_metric_values_before_finalization() -> None:
 
 
 def test_mcp_preserves_corrective_domain_results() -> None:
-    """Expected service validation errors remain successful structured tool results."""
+    """Service validation errors retain their details and carry the MCP error flag."""
     experiments, subagents, judge_inbox = _services()
     experiments.create.side_effect = ValueError("invalid slug")
 
@@ -149,15 +149,16 @@ def test_mcp_preserves_corrective_domain_results() -> None:
             result = await client.call_tool(
                 "create_experiment",
                 {"name": "Invalid", "slug": "../invalid"},
+                raise_on_error=False,
             )
-        assert result.is_error is False
-        assert json.loads(result.data)["created"] is False
+        assert result.is_error is True
+        assert json.loads(result.content[0].text)["created"] is False
 
     asyncio.run(call_tool())
 
 
 def test_mcp_returns_actionable_subagent_startup_errors() -> None:
-    """ACP startup failures remain successful structured tool results."""
+    """ACP startup failures are actionable MCP tool errors."""
     experiments, subagents, judge_inbox = _services()
     experiments.dispatch = AsyncMock(
         side_effect=SubagentNotConnectedError(
@@ -171,9 +172,10 @@ def test_mcp_returns_actionable_subagent_startup_errors() -> None:
             result = await client.call_tool(
                 "dispatch_experiment_development",
                 {"experiment_id": "experiment-1", "prompt": "Implement the plan."},
+                raise_on_error=False,
             )
-        assert result.is_error is False
-        payload = json.loads(result.data)
+        assert result.is_error is True
+        payload = json.loads(result.content[0].text)
         assert payload["scheduled"] is False
         assert payload["stage"] == "development"
         assert "Connection closed" in payload["error"]
@@ -346,8 +348,11 @@ def test_mcp_preserves_finalization_errors() -> None:
 
     async def call_tool() -> None:
         async with Client(build_mcp_server(experiments, subagents, judge_inbox)) as client:
-            result = await client.call_tool("finish_experiment", {"experiment_id": "experiment-1", "metrics": {}})
-        payload = json.loads(result.data)
+            result = await client.call_tool(
+                "finish_experiment", {"experiment_id": "experiment-1", "metrics": {}}, raise_on_error=False
+            )
+        assert result.is_error is True
+        payload = json.loads(result.content[0].text)
         assert payload["error"] == "Report is missing."
 
     asyncio.run(call_tool())

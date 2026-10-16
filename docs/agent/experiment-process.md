@@ -85,7 +85,8 @@ The manager uses experiment tools rather than registries or direct state edits:
 Successful mutation tools return the text `success`, except creation and job
 dispatch/continuation, which return records containing the new IDs and dispatch
 guidance. Query tools return records, and rejected operations retain their
-error details.
+error details and are returned as MCP tool errors (`isError: true`), allowing
+clients to distinguish rejected operations from successful ones.
 
 The manager normally creates and updates the plan, dispatches exactly one
 initial job, and returns control to the user. It uses pause or cancellation only

@@ -5,10 +5,13 @@
 
 from __future__ import annotations
 
+import json
 from typing import Annotated
 
 from fastmcp import FastMCP
-from mcp.types import ToolAnnotations
+from fastmcp.server.middleware import CallNext, Middleware, MiddlewareContext
+from fastmcp.tools import ToolResult
+from mcp.types import CallToolRequestParams, TextContent, ToolAnnotations
 from pydantic import Field
 
 from ...helpers import tool_response_json
@@ -46,13 +49,35 @@ _QUERY_ANNOTATIONS = ToolAnnotations(readOnlyHint=True)
 _MUTATION_ANNOTATIONS = ToolAnnotations(readOnlyHint=False)
 
 
+class _ToolErrorsMiddleware(Middleware):
+    """Expose Arena domain rejections as MCP tool execution errors."""
+
+    async def on_call_tool(
+        self,
+        context: MiddlewareContext[CallToolRequestParams],
+        call_next: CallNext[CallToolRequestParams, ToolResult],
+    ) -> ToolResult:
+        """Preserve corrective details while marking domain errors as failed calls."""
+        result = await call_next(context)
+        for block in result.content:
+            if not isinstance(block, TextContent):
+                continue
+            try:
+                payload = json.loads(block.text)
+            except ValueError:
+                continue
+            if isinstance(payload, dict) and payload.get("error") is not None:
+                result.is_error = True
+        return result
+
+
 def build_mcp_server(
     experiments: ExperimentService,
     subagents: SubagentService,
     judge_inbox: JudgeInboxService,
 ) -> FastMCP:
     """Build the manager-facing MCP server from owning services."""
-    server = FastMCP("Inventory Agent Tools")
+    server = FastMCP("Inventory Agent Tools", middleware=[_ToolErrorsMiddleware()])
     experiment_operations = ExperimentOperations(experiments, subagents, judge_inbox)
     subagent_operations = SubagentOperations(subagents)
 
