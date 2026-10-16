@@ -1,3 +1,6 @@
+# SPDX-FileCopyrightText: Copyright (c) 2026-2026, NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+# SPDX-License-Identifier: Apache-2.0
+
 """Tests for the project-local Arena daemon commands."""
 
 from __future__ import annotations
@@ -94,9 +97,10 @@ def test_run_serves_the_application(monkeypatch: pytest.MonkeyPatch) -> None:
     assert applications == 1
 
 
-def test_start_reports_initialization_exit_after_launch(monkeypatch, arena_paths) -> None:
+@pytest.mark.parametrize("command", ["start", "restart"])
+def test_start_reports_initialization_exit_after_launch(monkeypatch, arena_paths, command) -> None:
     """An exit after the old launch grace period is a startup failure."""
-    pid_file, log_file = arena_paths
+    pid_file, _ = arena_paths
     polls = iter([None, 1])
     monkeypatch.setattr(
         arena.subprocess, "Popen", lambda *args, **kwargs: SimpleNamespace(pid=4321, poll=lambda: next(polls))
@@ -104,11 +108,11 @@ def test_start_reports_initialization_exit_after_launch(monkeypatch, arena_paths
     monkeypatch.setattr(arena, "_build_status_report", lambda: SimpleNamespace(healthy=True, ready=False))
     monkeypatch.setattr(arena.time, "sleep", lambda seconds: None)
 
-    result = CliRunner().invoke(main, ["start"])
+    result = CliRunner().invoke(main, [command])
 
     assert result.exit_code == 1
     assert "exited during startup with code 1" in result.output
-    assert str(log_file) in result.output
+    assert "inventory-arena logs" in result.output
     assert "Started Arena" not in result.output
     assert not pid_file.exists()
 
@@ -126,7 +130,8 @@ def test_start_waits_for_readiness(monkeypatch, arena_paths) -> None:
     assert "ready: yes" in result.output
 
 
-def test_start_readiness_timeout_keeps_process_record(monkeypatch, arena_paths) -> None:
+@pytest.mark.parametrize("command", ["start", "restart"])
+def test_start_readiness_timeout_keeps_process_record(monkeypatch, arena_paths, command) -> None:
     """A slow daemon remains manageable when startup readiness times out."""
     pid_file, _ = arena_paths
     ticks = iter([0, 0, 46])
@@ -135,10 +140,12 @@ def test_start_readiness_timeout_keeps_process_record(monkeypatch, arena_paths) 
     monkeypatch.setattr(arena.subprocess, "Popen", lambda *args, **kwargs: SimpleNamespace(pid=4321, poll=lambda: None))
     monkeypatch.setattr(arena, "_build_status_report", lambda: SimpleNamespace(healthy=False, ready=False))
 
-    result = CliRunner().invoke(main, ["start"])
+    result = CliRunner().invoke(main, [command])
 
     assert result.exit_code == 1
     assert "did not become ready" in result.output
+    assert "inventory-arena status" in result.output
+    assert "inventory-arena logs -f" in result.output
     assert "Started Arena" not in result.output
     assert json.loads(pid_file.read_text())["pid"] == 4321
 

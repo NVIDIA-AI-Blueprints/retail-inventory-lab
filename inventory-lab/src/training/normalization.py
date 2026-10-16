@@ -1,3 +1,6 @@
+# SPDX-FileCopyrightText: Copyright (c) 2026-2026, NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+# SPDX-License-Identifier: Apache-2.0
+
 """Running normalization utilities for training rollouts."""
 
 from __future__ import annotations

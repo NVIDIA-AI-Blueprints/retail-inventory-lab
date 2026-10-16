@@ -1,3 +1,6 @@
+# SPDX-FileCopyrightText: Copyright (c) 2026-2026, NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+# SPDX-License-Identifier: Apache-2.0
+
 """Cost module: 5-component decomposed cost per docs/lab/math_appendix.md A.6.
 
 One-period cost equation (C):

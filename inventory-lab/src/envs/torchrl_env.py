@@ -1,3 +1,6 @@
+# SPDX-FileCopyrightText: Copyright (c) 2026-2026, NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+# SPDX-License-Identifier: Apache-2.0
+
 """TorchRL adapter for the torch-native inventory vector environment.
 
 This module is intentionally an adapter, not a second simulator. Transition,

@@ -1,3 +1,6 @@
+# SPDX-FileCopyrightText: Copyright (c) 2026-2026, NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+# SPDX-License-Identifier: Apache-2.0
+
 """Tests for the Inventory Agent CLI."""
 
 from __future__ import annotations
@@ -174,9 +177,9 @@ def test_public_command_layout(group_name: str | None, commands: set[str]) -> No
 
 def test_status_does_not_bootstrap_application(monkeypatch: pytest.MonkeyPatch) -> None:
     """Status queries an existing API without creating another runtime."""
-    health = EndpointStatus("http://localhost:8080/health", True, 200, "healthy", None)
-    readiness = EndpointStatus("http://localhost:8080/ready", True, 200, "ready", None)
-    report = StatusReport("http://localhost:8080/", health, readiness, "/logs")
+    health = EndpointStatus("http://localhost:57341/health", True, 200, "healthy", None)
+    readiness = EndpointStatus("http://localhost:57341/ready", True, 200, "ready", None)
+    report = StatusReport("http://localhost:57341/", health, readiness, "/logs")
     monkeypatch.setattr(status, "_build_status_report", lambda: report)
     monkeypatch.setattr(
         context.CliContext,

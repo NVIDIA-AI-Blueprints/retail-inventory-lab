@@ -23,8 +23,8 @@ so its harness profile must not exclude that absent middleware. The judge's
 tool allowlist restricts it to artifact reads, metric queries, and lifecycle
 decisions; its general-purpose subagent remains disabled.
 
-Arena serves the Dashboard and API at `http://127.0.0.1:8080` by default and
-exposes workflow MCP tools at `http://127.0.0.1:8080/mcp`. Manage its detached
+Arena serves the Dashboard and API at `http://127.0.0.1:57341` by default and
+exposes workflow MCP tools at `http://127.0.0.1:57341/mcp`. Manage its detached
 process with `inventory-arena logs`, `inventory-arena restart`, and
 `inventory-arena stop`. Use `inventory-arena status` to check API health.
 

@@ -1,3 +1,6 @@
+# SPDX-FileCopyrightText: Copyright (c) 2026-2026, NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+# SPDX-License-Identifier: Apache-2.0
+
 """Validated configuration and secret editor commands."""
 
 from __future__ import annotations
@@ -27,7 +30,7 @@ judge:
     temperature: 0
 api:
   host: 127.0.0.1
-  port: 8080
+  port: 57341
 subagents:
   developer:
     type: codex

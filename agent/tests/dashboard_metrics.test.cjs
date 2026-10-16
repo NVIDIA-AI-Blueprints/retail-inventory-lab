@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: Copyright (c) 2026-2026, NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+// SPDX-License-Identifier: Apache-2.0
+
 const test = require("node:test");
 const assert = require("node:assert/strict");
 const metrics = require("../src/services/api/static/metrics.js");

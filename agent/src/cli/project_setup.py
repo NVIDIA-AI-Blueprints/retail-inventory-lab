@@ -1,3 +1,6 @@
+# SPDX-FileCopyrightText: Copyright (c) 2026-2026, NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+# SPDX-License-Identifier: Apache-2.0
+
 """Install project guidance and configure supported manager harnesses."""
 
 from __future__ import annotations
@@ -25,7 +28,7 @@ AGENT_LAUNCH_COMMANDS = {
     "vscode-copilot": "code .",
 }
 AGENT_TYPES = tuple(AGENT_LAUNCH_COMMANDS)
-_ARENA_MCP_URL = "http://127.0.0.1:8080/mcp"
+_ARENA_MCP_URL = "http://127.0.0.1:57341/mcp"
 _HARNESS_MCP_CONFIG_PATHS = {
     "codex": Path(".codex/config.toml"),
     "claude-code": Path(".mcp.json"),

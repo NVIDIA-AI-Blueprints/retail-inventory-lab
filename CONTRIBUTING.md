@@ -1,5 +1,28 @@
 # Contributing
 
+All Python, shell, JavaScript (`.js` and `.cjs`), and HTML source files,
+including tests and examples, must start with the two-line SPDX header from
+[NVIDIA's Apache2 guidance](https://nvidia.atlassian.net/wiki/spaces/OSS/pages/3205043483/Apache2+License):
+
+```python
+# SPDX-FileCopyrightText: Copyright (c) 2026-2026, NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+# SPDX-License-Identifier: Apache-2.0
+```
+
+Use the language's comment syntax (`//` for JavaScript and `<!-- -->` for HTML).
+Use the creation year (for example, `2026`) or a range from creation through
+the last copyrightable modification (for example, `2026-2028`). Preserve the
+first year and extend the range when substantive changes occur; do not update
+unchanged files annually. The header check accepts a four-digit year or an
+ordered range, including an equal-year range such as `2026-2026`.
+The complete license text belongs in `LICENSE`. Keep shell and Python
+shebangs on the first line, before the header. PR CI checks tracked source
+files; run the same check locally with:
+
+```bash
+uv run --no-project python .github/scripts/check_source_headers.py
+```
+
 Inventory Lab is a `uv` workspace with two primary projects:
 
 - `agent/` contains Inventory Agent and its frontends, services,
@@ -63,6 +86,85 @@ uv run ruff check inventory-lab/src inventory-lab/tests inventory-lab/examples a
 ```
 
 ## Submit a Pull Request
+
+### Signing Off Your Work
+
+We require all contributors to sign off on every commit, following
+[NVIDIA's DCO guidance](https://nvidia.atlassian.net/wiki/spaces/OSS/pages/3293716536/DCO).
+This certifies that the contribution is your original work, or that you have
+the right to submit it under the same or a compatible license. Contributions
+containing commits without sign-offs will not be accepted.
+
+Use `--signoff` (or `-s`) when committing:
+
+```bash
+git commit -s -m "Add cool feature."
+```
+
+Git appends a trailer using your configured name and email:
+
+```text
+Signed-off-by: Your Name <your@email.com>
+```
+
+This is a DCO certification, separate from cryptographic commit signing (`-S`).
+
+The `DCO sign-offs` PR check requires a `Signed-off-by` trailer matching each
+commit author's name and email. It checks every commit introduced by the PR,
+including merge commits, but excludes existing base history and GitHub's
+synthetic test merge. Run it locally with:
+
+```bash
+uv run --no-project python .github/scripts/check_signoffs.py origin/main HEAD
+```
+
+Make `DCO sign-offs` a required status check in the `main` ruleset to block
+merges when it fails. This check verifies commit trailers, not the legal truth
+of the certification or the final squash commit message.
+
+When squash merging, verify that every PR commit is signed off and preserve
+each contributor's existing `Signed-off-by` trailer in the final squash commit
+message. Identical trailers only need to appear once. Review the message in
+GitHub's squash-merge dialog before confirming; do not assume the generated
+message preserves them. Do not add another person's sign-off on their behalf.
+`Co-authored-by` trailers and GitHub's Verified badge do not replace DCO sign-offs.
+
+Full text of the [Developer Certificate of Origin](https://developercertificate.org/):
+
+```text
+Developer Certificate of Origin
+Version 1.1
+
+Copyright (C) 2004, 2006 The Linux Foundation and its contributors.
+Everyone is permitted to copy and distribute verbatim copies of this
+license document, but changing it is not allowed.
+
+Developer's Certificate of Origin 1.1
+
+By making a contribution to this project, I certify that:
+
+(a) The contribution was created in whole or in part by me and I
+    have the right to submit it under the open source license
+    indicated in the file; or
+
+(b) The contribution is based upon previous work that, to the best
+    of my knowledge, is covered under an appropriate open source
+    license and I have the right under that license to submit that
+    work with modifications, whether created in whole or in part
+    by me, under the same open source license (unless I am
+    permitted to submit under a different license), as indicated
+    in the file; or
+
+(c) The contribution was provided directly to me by some other
+    person who certified (a), (b) or (c) and I have not modified
+    it.
+
+(d) I understand and agree that this project and the contribution
+    are public and that a record of the contribution (including all
+    personal information I submit with it, including my sign-off) is
+    maintained indefinitely and may be redistributed consistent with
+    this project or the open source license(s) involved.
+```
 
 ### Component Inventory
 

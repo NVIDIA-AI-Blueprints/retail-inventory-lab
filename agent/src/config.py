@@ -1,3 +1,6 @@
+# SPDX-FileCopyrightText: Copyright (c) 2026-2026, NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+# SPDX-License-Identifier: Apache-2.0
+
 """Load and persist configuration for Inventory Agent."""
 
 from __future__ import annotations
@@ -451,7 +454,7 @@ class APIConfig(BaseModel):
         description="Host interface used by the Inventory Agent API server.",
     )
     port: int = Field(
-        default=8080,
+        default=57341,
         ge=1,
         le=65535,
         description="TCP port used by the Inventory Agent API server.",

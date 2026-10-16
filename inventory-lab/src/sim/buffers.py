@@ -1,3 +1,6 @@
+# SPDX-FileCopyrightText: Copyright (c) 2026-2026, NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+# SPDX-License-Identifier: Apache-2.0
+
 """Pre-allocated scratch tensors for the transition hot path.
 
 Each ``step()`` call needs several initialized work tensors whose shapes

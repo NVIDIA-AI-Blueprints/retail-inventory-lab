@@ -1,3 +1,6 @@
+# SPDX-FileCopyrightText: Copyright (c) 2026-2026, NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+# SPDX-License-Identifier: Apache-2.0
+
 """Tests for Inventory Agent project commands."""
 
 from __future__ import annotations
@@ -123,7 +126,7 @@ def test_project_init_creates_and_commits_project(tmp_path: Path) -> None:
     assert not (project / "reports").exists()
     assert not (project / "research").exists()
     assert (project / ".codex" / "config.toml").read_text(encoding="utf-8") == (
-        '[mcp_servers.arena]\nurl = "http://127.0.0.1:8080/mcp"\ndefault_tools_approval_mode = "writes"\n'
+        '[mcp_servers.arena]\nurl = "http://127.0.0.1:57341/mcp"\ndefault_tools_approval_mode = "writes"\n'
     )
     assert ".venv/" in (project / ".gitignore").read_text(encoding="utf-8")
     agents_content = (project / "AGENTS.md").read_text(encoding="utf-8")
@@ -232,7 +235,7 @@ def test_project_update_reinstalls_guidance_and_verifies_detected_harnesses(
     assert custom_skill.read_text(encoding="utf-8") == "custom\n"
     assert json.loads(gemini_config.read_text(encoding="utf-8")) == {
         "theme": "dark",
-        "mcpServers": {"arena": {"httpUrl": "http://127.0.0.1:8080/mcp"}},
+        "mcpServers": {"arena": {"httpUrl": "http://127.0.0.1:57341/mcp"}},
     }
     assert set(project_setup._HARNESS_MCP_CONFIG_PATHS) == set(project_cli.AGENT_TYPES)
     commands = [json.loads(line) for line in fake_uv.read_text(encoding="utf-8").splitlines()]
@@ -467,7 +470,7 @@ def test_project_init_merges_existing_codex_configuration(tmp_path: Path) -> Non
     config_data = tomllib.loads(content)
     assert config_data["model"] == "gpt-existing"
     assert config_data["mcp_servers"]["other"]["url"] == "http://example.test/mcp"
-    assert config_data["mcp_servers"]["arena"]["url"] == "http://127.0.0.1:8080/mcp"
+    assert config_data["mcp_servers"]["arena"]["url"] == "http://127.0.0.1:57341/mcp"
     assert config_data["mcp_servers"]["arena"]["default_tools_approval_mode"] == "writes"
     assert content.count("[mcp_servers.arena]") == 1
 
@@ -480,7 +483,7 @@ def test_project_init_adds_policy_to_existing_codex_arena_configuration(tmp_path
     codex_config = project / ".codex" / "config.toml"
     codex_config.parent.mkdir()
     codex_config.write_text(
-        '[mcp_servers.arena]\nurl = "http://127.0.0.1:8080/mcp"\n',
+        '[mcp_servers.arena]\nurl = "http://127.0.0.1:57341/mcp"\n',
         encoding="utf-8",
     )
 
@@ -523,7 +526,7 @@ def test_project_init_merges_existing_vscode_mcp_configuration(tmp_path: Path) -
     assert mcp["servers"]["other"]["url"] == "http://example.test/mcp"
     assert mcp["servers"]["arena"] == {
         "type": "http",
-        "url": "http://127.0.0.1:8080/mcp",
+        "url": "http://127.0.0.1:57341/mcp",
     }
 
 
@@ -559,13 +562,13 @@ def test_project_init_returns_only_the_missing_identity_command(tmp_path: Path) 
         (
             "claude-code",
             ".mcp.json",
-            {"mcpServers": {"arena": {"type": "http", "url": "http://127.0.0.1:8080/mcp"}}},
+            {"mcpServers": {"arena": {"type": "http", "url": "http://127.0.0.1:57341/mcp"}}},
             "claude",
         ),
         (
             "dcode",
             ".mcp.json",
-            {"mcpServers": {"arena": {"type": "http", "url": "http://127.0.0.1:8080/mcp"}}},
+            {"mcpServers": {"arena": {"type": "http", "url": "http://127.0.0.1:57341/mcp"}}},
             "dcode",
         ),
         (
@@ -573,7 +576,7 @@ def test_project_init_returns_only_the_missing_identity_command(tmp_path: Path) 
             "opencode.json",
             {
                 "$schema": "https://opencode.ai/config.json",
-                "mcp": {"arena": {"type": "remote", "url": "http://127.0.0.1:8080/mcp", "enabled": True}},
+                "mcp": {"arena": {"type": "remote", "url": "http://127.0.0.1:57341/mcp", "enabled": True}},
                 "permissions": [
                     *(
                         {"action": f"arena_{tool_name}", "resource": "*", "effect": "allow"}
@@ -591,7 +594,7 @@ def test_project_init_returns_only_the_missing_identity_command(tmp_path: Path) 
             "zed",
             ".zed/settings.json",
             {
-                "context_servers": {"arena": {"url": "http://127.0.0.1:8080/mcp"}},
+                "context_servers": {"arena": {"url": "http://127.0.0.1:57341/mcp"}},
                 "agent": {
                     "tool_permissions": {
                         "tools": {
@@ -612,19 +615,19 @@ def test_project_init_returns_only_the_missing_identity_command(tmp_path: Path) 
         (
             "cursor",
             ".cursor/mcp.json",
-            {"mcpServers": {"arena": {"url": "http://127.0.0.1:8080/mcp"}}},
+            {"mcpServers": {"arena": {"url": "http://127.0.0.1:57341/mcp"}}},
             "cursor .",
         ),
         (
             "gemini-cli",
             ".gemini/settings.json",
-            {"mcpServers": {"arena": {"httpUrl": "http://127.0.0.1:8080/mcp"}}},
+            {"mcpServers": {"arena": {"httpUrl": "http://127.0.0.1:57341/mcp"}}},
             "gemini",
         ),
         (
             "vscode-copilot",
             ".vscode/mcp.json",
-            {"servers": {"arena": {"type": "http", "url": "http://127.0.0.1:8080/mcp"}}},
+            {"servers": {"arena": {"type": "http", "url": "http://127.0.0.1:57341/mcp"}}},
             "code .",
         ),
     ],
@@ -669,9 +672,9 @@ def test_project_init_configures_multiple_manager_harnesses(tmp_path: Path) -> N
 
     assert result.exit_code == 0, result.output
     codex_config = tomllib.loads((project / ".codex" / "config.toml").read_text(encoding="utf-8"))
-    assert codex_config["mcp_servers"]["arena"]["url"] == "http://127.0.0.1:8080/mcp"
+    assert codex_config["mcp_servers"]["arena"]["url"] == "http://127.0.0.1:57341/mcp"
     gemini_config = json.loads((project / ".gemini" / "settings.json").read_text(encoding="utf-8"))
-    assert gemini_config["mcpServers"]["arena"]["httpUrl"] == "http://127.0.0.1:8080/mcp"
+    assert gemini_config["mcpServers"]["arena"]["httpUrl"] == "http://127.0.0.1:57341/mcp"
     assert "codex  # Launch codex" in result.output
     assert "gemini  # Launch gemini-cli" in result.output
 

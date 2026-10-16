@@ -1,3 +1,6 @@
+# SPDX-FileCopyrightText: Copyright (c) 2026-2026, NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+# SPDX-License-Identifier: Apache-2.0
+
 """Tests for agent configuration loading and persistence."""
 
 from __future__ import annotations
@@ -80,7 +83,7 @@ def test_api_config_uses_local_defaults() -> None:
     config = APIConfig()
 
     assert config.host == "127.0.0.1"
-    assert config.port == 8080
+    assert config.port == 57341
 
 
 def test_logging_config_has_bounded_defaults() -> None:

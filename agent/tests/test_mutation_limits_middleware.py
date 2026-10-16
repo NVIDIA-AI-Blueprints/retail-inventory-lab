@@ -1,8 +1,14 @@
+# SPDX-FileCopyrightText: Copyright (c) 2026-2026, NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+# SPDX-License-Identifier: Apache-2.0
+
 """Tests for successful MCP mutation-call limits."""
 
 from __future__ import annotations
 
+import asyncio
+
 import pytest
+from langchain.agents.middleware import ModelRequest, ModelResponse
 from langchain_core.messages import AIMessage, ToolMessage
 from langchain_core.tools import BaseTool, StructuredTool
 
@@ -42,6 +48,45 @@ def _result(call_id: int, *, success: bool) -> ToolMessage:
         tool_call_id=f"call-{call_id}",
         status="success" if success else "error",
     )
+
+
+@pytest.mark.parametrize("async_mode", [False, True], ids=["sync", "async"])
+@pytest.mark.parametrize(
+    ("called_tool", "success", "max_calls", "hidden"),
+    [
+        ("finish_experiment", True, 1, True),
+        ("finish_experiment", False, 1, False),
+        ("get_experiment", True, 1, False),
+        ("finish_experiment", True, 2, False),
+        ("get_experiment", True, 0, True),
+    ],
+)
+def test_mutation_visibility_tracks_successful_allowance(
+    async_mode: bool, called_tool: str, success: bool, max_calls: int, hidden: bool
+) -> None:
+    """Filter both tool formats without consuming retries or changing shared requests."""
+    tools = [_tool("get_experiment", "query"), _tool("finish_experiment", "mutation")]
+    middleware = MutationLimitsMiddleware(tools, max_calls=max_calls)
+    request = ModelRequest(
+        model=object(),
+        messages=[],
+        tools=[*tools, {"name": "finish_experiment"}],
+        state={"messages": [_message(called_tool), _result(0, success=success)]},
+        runtime=None,
+    )
+
+    def handler(filtered: ModelRequest[None]) -> ModelResponse[None]:
+        assert filtered.tools == ([tools[0]] if hidden else request.tools)
+        return ModelResponse(result=[AIMessage(content="done")])
+
+    async def async_handler(filtered: ModelRequest[None]) -> ModelResponse[None]:
+        return handler(filtered)
+
+    if async_mode:
+        asyncio.run(middleware.awrap_model_call(request, async_handler))
+    else:
+        middleware.wrap_model_call(request, handler)
+    assert len(request.tools) == 3
 
 
 def test_mutation_limits_middleware_allows_reads_and_one_mutation() -> None:
@@ -120,7 +165,11 @@ def test_mutation_limits_middleware_returns_failed_result_after_success() -> Non
         ToolMessage(
             content=(
                 "At most 1 successful mutation calls are allowed per run; "
-                "the requested mutation batch was not executed: block_experiment. Choose an allowed next action."
+                "the requested mutation batch was not executed: block_experiment. "
+                "The mutation allowance is exhausted (successful calls: 1). "
+                "Do not call block_experiment again or request any other mutation tool. "
+                "Return your final response now using the tool results already provided. "
+                "Corrective retry 1 of 3. Further violations after the final retry will stop the run."
             ),
             tool_call_id="call-1",
             name="block_experiment",

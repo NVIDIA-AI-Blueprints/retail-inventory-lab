@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: Copyright (c) 2026-2026, NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+// SPDX-License-Identifier: Apache-2.0
+
 /* Shared by the browser Dashboard and dependency-free Node behavior tests. */
 (function (root) {
   function escapeHtml(value) {

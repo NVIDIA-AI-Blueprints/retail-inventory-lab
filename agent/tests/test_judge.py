@@ -1,3 +1,6 @@
+# SPDX-FileCopyrightText: Copyright (c) 2026-2026, NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+# SPDX-License-Identifier: Apache-2.0
+
 """Tests for isolated DeepAgents judge construction."""
 
 from __future__ import annotations
@@ -14,7 +17,7 @@ from langchain_core.tools import BaseTool, tool
 from openai import APIStatusError, DefaultAsyncHttpxClient, DefaultHttpxClient
 
 from inventory_agent.agent import judge
-from inventory_agent.agent.middleware import MutationLimitsMiddleware, ToolFilterMiddleware
+from inventory_agent.agent.middleware import MutationLimitError, MutationLimitsMiddleware, ToolFilterMiddleware
 
 
 def _mcp_client_factory(tools: list[BaseTool], captured: dict[str, object] | None = None) -> type:
@@ -62,7 +65,7 @@ def test_build_judge_graph_uses_tools_without_structured_output(monkeypatch) -> 
         lambda key, profile: registered_profiles.append((key, profile)),
     )
 
-    assert asyncio.run(judge.build_judge_graph("http://127.0.0.1:8080/mcp")) is graph
+    assert asyncio.run(judge.build_judge_graph("http://127.0.0.1:57341/mcp")) is graph
     assert registered_profiles[0][0] == "openai"
     profile = registered_profiles[0][1]
     assert isinstance(profile, judge.HarnessProfile)
@@ -118,7 +121,7 @@ def test_build_judge_graph_configures_discovered_lifecycle_tools(monkeypatch) ->
         _mcp_client_factory([finish_experiment, delete_experiment]),
     )
 
-    asyncio.run(judge.build_judge_graph("http://127.0.0.1:8080/mcp"))
+    asyncio.run(judge.build_judge_graph("http://127.0.0.1:57341/mcp"))
 
     assert captured["tools"] == [finish_experiment, delete_experiment]
     assert any(isinstance(item, MutationLimitsMiddleware) for item in captured["middleware"])
@@ -137,7 +140,7 @@ def test_build_judge_graph_mounts_full_project_paths(monkeypatch, tmp_path: Path
 
     monkeypatch.setattr(judge, "MultiServerMCPClient", _mcp_client_factory([]))
 
-    asyncio.run(judge.build_judge_graph("http://127.0.0.1:8080/mcp"))
+    asyncio.run(judge.build_judge_graph("http://127.0.0.1:57341/mcp"))
 
     backend = captured["backend"]
     assert backend.read(str(project_file)).file_data["content"] == "project\n"  # type: ignore[index]
@@ -145,7 +148,11 @@ def test_build_judge_graph_mounts_full_project_paths(monkeypatch, tmp_path: Path
     assert str(tmp_path) in str(captured["system_prompt"])
 
 
-def test_build_judge_graph_with_real_deepagents(monkeypatch, tmp_path: Path) -> None:
+@pytest.mark.parametrize("async_mode", [False, True], ids=["sync", "async"])
+@pytest.mark.parametrize("repeat_violation", [False, True], ids=["complies", "repeats"])
+def test_build_judge_graph_with_real_deepagents(
+    monkeypatch, tmp_path: Path, async_mode: bool, repeat_violation: bool
+) -> None:
     """Compile the installed harness and exercise its restrictions without model I/O."""
     visible_tools: list[set[str]] = []
     completed: list[str] = []
@@ -170,8 +177,31 @@ def test_build_judge_graph_with_real_deepagents(monkeypatch, tmp_path: Path) -> 
                 content="",
                 tool_calls=[{"name": "finish_experiment", "args": {"experiment_id": "test"}, "id": "finish"}],
             ),
-            AIMessage(content="done"),
+            AIMessage(
+                content="",
+                tool_calls=[{"name": "finish_experiment", "args": {"experiment_id": "again"}, "id": "excess"}],
+            ),
+            *[
+                AIMessage(
+                    content="",
+                    tool_calls=[
+                        {
+                            "name": "finish_experiment",
+                            "args": {"experiment_id": "again"},
+                            "id": f"retry-{index}",
+                        }
+                    ],
+                )
+                for index in range(2)
+            ],
+            AIMessage(
+                content="",
+                tool_calls=[{"name": "finish_experiment", "args": {"experiment_id": "again"}, "id": "last"}],
+            )
+            if repeat_violation
+            else AIMessage(content="done"),
         ]
+        * 2
     )
 
     def bind_tools(self, tools, **kwargs):
@@ -183,19 +213,39 @@ def test_build_judge_graph_with_real_deepagents(monkeypatch, tmp_path: Path) -> 
     monkeypatch.setattr(judge, "MultiServerMCPClient", _mcp_client_factory([finish_experiment, delete_experiment]))
 
     async def run():
-        graph = await judge.build_judge_graph("http://127.0.0.1:8080/mcp")
+        graph = await judge.build_judge_graph("http://127.0.0.1:57341/mcp")
         # Check the assembled tool node too: disabling the general-purpose
         # subagent must remove task, rather than merely hide it from the model.
         assert "task" not in graph.nodes["tools"].bound.tools_by_name
-        return await graph.ainvoke({"messages": [{"role": "user", "content": "Review the experiment."}]})
+        results = []
+        for _ in range(2):
+            inputs = {"messages": [{"role": "user", "content": "Review the experiment."}]}
+            if repeat_violation:
+                with pytest.raises(
+                    MutationLimitError,
+                    match=r"again after 3 corrective retries; stopping the run\. "
+                    r"Rejected mutation tools: finish_experiment\.",
+                ):
+                    if async_mode:
+                        await graph.ainvoke(inputs)
+                    else:
+                        graph.invoke(inputs)
+            else:
+                results.append(await graph.ainvoke(inputs) if async_mode else graph.invoke(inputs))
+        return results
 
-    result = asyncio.run(run())
+    results = asyncio.run(run())
 
-    assert completed == ["test"]
-    assert visible_tools
-    assert all(names == {"ls", "read_file", "glob", "grep", "finish_experiment"} for names in visible_tools)
-    rejected = next(message for message in result["messages"] if getattr(message, "tool_call_id", None) == "bad")
-    assert rejected.status == "error"
+    assert completed == ["test", "test"]
+    read_tools = {"ls", "read_file", "glob", "grep"}
+    expected_run = [read_tools | {"finish_experiment"}] * 2 + [read_tools] * 4
+    assert visible_tools == expected_run * 2
+    for result in results:
+        for call_id in ("bad", "excess"):
+            rejected = next(
+                message for message in result["messages"] if getattr(message, "tool_call_id", None) == call_id
+            )
+            assert rejected.status == "error"
 
 
 @pytest.mark.parametrize("async_mode", [False, True], ids=["sync", "async"])

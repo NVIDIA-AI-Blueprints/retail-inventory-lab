@@ -1,3 +1,6 @@
+# SPDX-FileCopyrightText: Copyright (c) 2026-2026, NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+# SPDX-License-Identifier: Apache-2.0
+
 """Tests for validated Inventory Agent configuration editing."""
 
 from __future__ import annotations
@@ -32,7 +35,7 @@ def test_config_command_reopens_invalid_draft_and_atomically_saves(
 ) -> None:
     """Invalid edits receive comment errors before a valid draft replaces config."""
     config_path = tmp_path / "config.yaml"
-    original = _VALID_CONFIG.format(port=8080)
+    original = _VALID_CONFIG.format(port=57341)
     config_path.write_text(original, encoding="utf-8")
     config_path.chmod(0o600)
     monkeypatch.setattr(config, "CONFIG_FILE", config_path)

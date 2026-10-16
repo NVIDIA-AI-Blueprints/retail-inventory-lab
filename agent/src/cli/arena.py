@@ -1,3 +1,6 @@
+# SPDX-FileCopyrightText: Copyright (c) 2026-2026, NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+# SPDX-License-Identifier: Apache-2.0
+
 """Run and manage the project-local Arena daemon."""
 
 from __future__ import annotations
@@ -84,7 +87,8 @@ def _start_arena() -> None:
         if return_code is not None:
             _PID_FILE.unlink(missing_ok=True)
             raise click.ClickException(
-                f"Arena exited during startup with code {return_code}; see {_LOG_FILE}."
+                f"Arena exited during startup with code {return_code}. "
+                "Run `inventory-arena logs` to inspect the logs."
             )
         report = _build_status_report()
         if report.healthy and report.ready and process.poll() is None:
@@ -93,7 +97,8 @@ def _start_arena() -> None:
         time.sleep(0.1)
     raise click.ClickException(
         f"Arena with PID {process.pid} did not become ready within {_START_TIMEOUT_SECONDS} seconds; "
-        f"the process is still recorded. Check inventory-arena status and see {_LOG_FILE}."
+        "the process is still recorded. Run `inventory-arena status` to check readiness "
+        "and `inventory-arena logs -f` to follow the logs."
     )
 
 
