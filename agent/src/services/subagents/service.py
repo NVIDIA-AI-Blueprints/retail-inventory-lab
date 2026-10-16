@@ -27,7 +27,7 @@ from .backends import (
     build_subagent_backends,
 )
 from .backends.protocol import SubagentTurnState
-from .events import JobActivity, JobEnd, JobScheduled, JobStart, JobStop
+from .events import JobActivity, JobCancelled, JobEnd, JobScheduled, JobStart, JobStop
 from .models import (
     TERMINAL_SUBAGENT_JOB_STATUSES,
     SubagentActivity,
@@ -94,7 +94,7 @@ class SubagentService(ApplicationService):
         self._activity_sequences: dict[str, int] = {}
         self._pending_activity_by_run: dict[str, dict[int, SubagentActivity]] = {}
         self._activity_flush_handles: dict[str, asyncio.TimerHandle] = {}
-        self._published_job_end_run_ids: set[str] = set()
+        self._published_job_terminal_run_ids: set[str] = set()
         for subagent_name, backend in self._backends.items():
             backend.set_workspace_root(resolved_workspace_root)
             backend.set_activity_sink(partial(self._record_activity, subagent_name))
@@ -357,6 +357,8 @@ class SubagentService(ApplicationService):
                     # The backend has stopped, so its local watcher is no longer needed.
                     self._task_manager.cancel(job.run_id)
         # Notify subscribers after every affected registry record is terminal.
+        for job in cancelled_jobs:
+            self._publish_job_terminal(job)
         if self._event_bus is not None:
             JobStop(
                 {
@@ -395,7 +397,7 @@ class SubagentService(ApplicationService):
             if isinstance(update, JobFinished) or (
                 isinstance(update, BackendObserved) and update.status in TERMINAL_SUBAGENT_JOB_STATUSES
             ):
-                self._publish_job_end(job)
+                self._publish_job_terminal(job)
             return job
 
         if isinstance(update, SubmissionStarted):
@@ -418,7 +420,7 @@ class SubagentService(ApplicationService):
             if job.thread_id is not None:
                 self._active_runs_by_thread.pop((job.subagent, job.thread_id), None)
             self._flush_activity(run_id)
-            self._publish_job_end(job)
+            self._publish_job_terminal(job)
             _LOGGER.info("Subagent job %s finished with status %s.", run_id, job.status.value)
             return job
 
@@ -480,15 +482,16 @@ class SubagentService(ApplicationService):
             if publish_start:
                 JobStart(job_event_payload(job)).publish(self._event_bus)
             if publish_end:
-                self._publish_job_end(job)
+                self._publish_job_terminal(job)
         return job
 
-    def _publish_job_end(self, job: SubagentJob) -> None:
+    def _publish_job_terminal(self, job: SubagentJob) -> None:
         """Publish one terminal event per job for this service process."""
-        if self._event_bus is None or job.run_id in self._published_job_end_run_ids:
+        if self._event_bus is None or job.run_id in self._published_job_terminal_run_ids:
             return
-        self._published_job_end_run_ids.add(job.run_id)
-        JobEnd(job_event_payload(job)).publish(self._event_bus)
+        self._published_job_terminal_run_ids.add(job.run_id)
+        event_type = JobCancelled if job.status is SubagentJobStatus.CANCELLED else JobEnd
+        event_type(job_event_payload(job)).publish(self._event_bus)
 
     def _record_activity(
         self,

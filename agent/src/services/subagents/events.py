@@ -17,9 +17,15 @@ class JobScheduled(AssistantEvent):
 
 
 class JobEnd(AssistantEvent):
-    """A subagent job reached a terminal state."""
+    """A subagent job finished without cancellation."""
 
     topic: ClassVar[str] = f"{_EVENT_DOMAIN}.job-end"
+
+
+class JobCancelled(AssistantEvent):
+    """A subagent job was cancelled."""
+
+    topic: ClassVar[str] = f"{_EVENT_DOMAIN}.job-cancelled"
 
 
 class JobStart(AssistantEvent):

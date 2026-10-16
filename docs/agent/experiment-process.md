@@ -174,3 +174,6 @@ Experiment plans belong under `plans/`, implementation and lab reports under
 Reports are written for both success and failure, and finalization preserves the
 plan file. A failed experiment is still complete when it records what was
 tried, why the goal is unlikely, and what evidence supports that conclusion.
+
+Cancelled subagent jobs emit `JobCancelled` instead of `JobEnd`, so stopping a
+job does not trigger a judge evaluation.
