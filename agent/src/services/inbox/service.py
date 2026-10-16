@@ -155,12 +155,12 @@ class JudgeInboxService(ApplicationService):
         return bool(self.list_blocked(experiment_id))
 
     def clear_blocked_for_thread(self, thread_id: str) -> int:
-        """Consume blocked judge items associated with one resumed worker thread."""
+        """Consume blocked judge items associated with one recovered or stopped worker thread."""
         items = [item for item in self.list_blocked() if item.payload.get("thread_id") == thread_id]
         return self._clear_blocked(items)
 
     def clear_blocked_for_experiment(self, experiment_id: str) -> int:
-        """Consume every blocked judge item for a terminal experiment."""
+        """Consume every blocked judge item for an experiment after an explicit recovery or lifecycle action."""
         return self._clear_blocked(self.list_blocked(experiment_id))
 
     def resume(self, event_id: str) -> JudgeInboxItem:

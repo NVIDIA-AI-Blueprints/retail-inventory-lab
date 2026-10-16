@@ -79,7 +79,7 @@ def build_mcp_server(
     """Build the manager-facing MCP server from owning services."""
     server = FastMCP("Inventory Agent Tools", middleware=[_ToolErrorsMiddleware()])
     experiment_operations = ExperimentOperations(experiments, subagents, judge_inbox)
-    subagent_operations = SubagentOperations(subagents)
+    subagent_operations = SubagentOperations(subagents, judge_inbox)
 
     @server.tool(tags={"query"}, annotations=_QUERY_ANNOTATIONS)
     async def list_experiments() -> str:

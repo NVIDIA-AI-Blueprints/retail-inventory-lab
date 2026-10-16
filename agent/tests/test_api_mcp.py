@@ -357,3 +357,36 @@ def test_mcp_preserves_finalization_errors() -> None:
 
     asyncio.run(call_tool())
     judge_inbox.clear_blocked_for_experiment.assert_not_called()
+
+
+@pytest.mark.parametrize("tool_name", ["pause_experiment", "cancel_experiment", "restart_experiment", "stop_subagent"])
+@pytest.mark.parametrize("rejected", [False, True], ids=["success", "rejected"])
+def test_lifecycle_actions_clear_judge_blocks_only_after_success(tool_name: str, rejected: bool) -> None:
+    """Explicit lifecycle recovery clears blocks only after the action succeeds."""
+    experiments, subagents, judge_inbox = _services()
+    if tool_name == "stop_subagent":
+        owner = subagents
+        method_name = "stop_thread"
+        arguments = {"subagent_name": "developer", "thread_id": "thread-1"}
+        clear = judge_inbox.clear_blocked_for_thread
+        identifier = "thread-1"
+    else:
+        owner = experiments
+        method_name = tool_name.removesuffix("_experiment")
+        arguments = {"experiment_id": "experiment-1"}
+        clear = judge_inbox.clear_blocked_for_experiment
+        identifier = "experiment-1"
+    method = AsyncMock(side_effect=ValueError("Cannot perform this action.") if rejected else None)
+    setattr(owner, method_name, method)
+
+    async def call_tool() -> None:
+        async with Client(build_mcp_server(experiments, subagents, judge_inbox)) as client:
+            result = await client.call_tool(tool_name, arguments, raise_on_error=False)
+        assert result.is_error is rejected
+
+    asyncio.run(call_tool())
+    method.assert_awaited_once()
+    if rejected:
+        clear.assert_not_called()
+    else:
+        clear.assert_called_once_with(identifier)

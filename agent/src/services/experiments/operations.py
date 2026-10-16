@@ -168,6 +168,8 @@ class ExperimentOperations:
                 experiment_id=experiment_id,
                 action="pause",
             )
+        if self._judge_inbox is not None:
+            self._judge_inbox.clear_blocked_for_experiment(experiment_id)
         return "success"
 
     async def restart_experiment(self, experiment_id: str) -> str:

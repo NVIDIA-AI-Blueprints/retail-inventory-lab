@@ -5,11 +5,16 @@
 
 from __future__ import annotations
 
+from typing import TYPE_CHECKING
+
 from pydantic import BaseModel, Field
 
 from ...helpers import tool_response_json
 from .backends import SubagentPermissionError
 from .service import SubagentService
+
+if TYPE_CHECKING:
+    from ..inbox import JudgeInboxService
 
 
 class GetSubagentStatusArgs(BaseModel):
@@ -36,8 +41,9 @@ class ListSubagentJobsArgs(BaseModel):
 class SubagentOperations:
     """Expose subagent service behavior without binding it to one transport."""
 
-    def __init__(self, service: SubagentService) -> None:
+    def __init__(self, service: SubagentService, judge_inbox: JudgeInboxService) -> None:
         self._service: SubagentService = service
+        self._judge_inbox = judge_inbox
 
     async def list_subagents(self) -> str:
         """List configured subagents by name and backend type."""
@@ -102,4 +108,5 @@ class SubagentOperations:
     ) -> str:
         """Stop a running subagent thread."""
         await self._service.stop_thread(subagent_name, thread_id)
+        self._judge_inbox.clear_blocked_for_thread(thread_id)
         return "success"

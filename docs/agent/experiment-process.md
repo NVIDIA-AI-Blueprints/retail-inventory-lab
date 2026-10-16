@@ -177,3 +177,6 @@ tried, why the goal is unlikely, and what evidence supports that conclusion.
 
 Cancelled subagent jobs emit `JobCancelled` instead of `JobEnd`, so stopping a
 job does not trigger a judge evaluation.
+
+Successful pause, stop, and reset actions clear existing judge blocks without
+rerunning the failed evaluation. Stopping a subagent clears blocks for its thread.
