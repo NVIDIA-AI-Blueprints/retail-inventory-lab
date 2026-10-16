@@ -305,8 +305,10 @@ subagents:
 
 def test_judge_config_defaults_runtime_limits() -> None:
     """JudgeConfig defaults its decision limits."""
-    config = JudgeConfig(model=ModelConfig(url="http://localhost:11434/v1", name="judge-model"))
+    config = JudgeConfig()
 
+    assert config.type == "acp"
+    assert config.model is None
     assert config.tool_call_limit == 100
     assert config.max_concurrent == 4
 
@@ -317,6 +319,7 @@ def test_inventory_agent_config_parses_judge_settings(tmp_path: Path) -> None:
     path.write_text(
         """
 judge:
+  type: deepagents
   model:
     url: http://judge.example/v1
     name: judge-model
@@ -333,10 +336,35 @@ subagents:
 
     parsed = InventoryAgentConfig.from_yaml_file(path)
 
+    assert parsed.judge.type == "deepagents"
     assert parsed.judge.model.name == "judge-model"
     assert parsed.judge.model.temperature == 0.2
     assert parsed.judge.tool_call_limit == 20
     assert parsed.judge.max_concurrent == 2
+
+
+def test_inventory_agent_config_accepts_acp_judge_without_separate_model() -> None:
+    """An explicit ACP judge reuses the developer's configured model."""
+    config = InventoryAgentConfig.model_validate(
+        {
+            "judge": {"type": "acp"},
+            "subagents": {"developer": {"type": "codex", "model": "developer-model"}},
+        }
+    )
+
+    assert config.judge.type == "acp"
+    assert config.judge.model is None
+    assert config.judge.max_concurrent == 4
+    assert config.subagents.developer.model == "developer-model"
+
+
+@pytest.mark.parametrize("settings", [{}, {"judge": {}}])
+def test_inventory_agent_config_defaults_to_acp_judge(settings: dict[str, object]) -> None:
+    """Omitting the judge configuration uses the developer harness via ACP."""
+    config = InventoryAgentConfig.model_validate({**settings, "subagents": {"developer": {"type": "codex"}}})
+
+    assert config.judge.type == "acp"
+    assert config.judge.model is None
 
 
 def test_judge_config_rejects_thread_tool_call_limits() -> None:

@@ -428,13 +428,15 @@ class JudgeConfig(BaseModel):
 
     model_config: ClassVar[ConfigDict] = ConfigDict(extra="forbid")
 
-    model: ModelConfig = Field(
-        description="OpenAI-compatible model used for judge evaluations.",
+    type: Literal["deepagents", "acp"] = "acp"
+    model: ModelConfig | None = Field(
+        default=None,
+        description="OpenAI-compatible model required for DeepAgents judge evaluations.",
     )
     tool_call_limit: int = Field(
         default=100,
         ge=1,
-        description="Maximum tool calls allowed for one judge evaluation.",
+        description="Maximum tool calls allowed for one DeepAgents judge evaluation.",
     )
     max_concurrent: int = Field(
         default=4,
@@ -491,7 +493,7 @@ class InventoryAgentConfig(BaseModel):
 
     model_config: ClassVar[ConfigDict] = ConfigDict(extra="forbid")
 
-    judge: JudgeConfig
+    judge: JudgeConfig = Field(default_factory=JudgeConfig)
     experiments: ExperimentConfig = Field(default_factory=ExperimentConfig)
     api: APIConfig = Field(default_factory=APIConfig)
     logging: LoggingConfig = Field(default_factory=LoggingConfig)

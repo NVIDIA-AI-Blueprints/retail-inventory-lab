@@ -22,12 +22,6 @@ from .. import config
 _ERROR_HEADER_START = "# --- inventory-agent validation errors ---"
 _ERROR_HEADER_END = "# --- end validation errors ---"
 _DEFAULT_CONFIG = """\
-judge:
-  model:
-    url: https://openrouter.ai/api/v1
-    name: nvidia/nemotron-3-super-120b-a12b:free
-    api_key_var: OPENROUTER_API_KEY
-    temperature: 0
 api:
   host: 127.0.0.1
   port: 57341
@@ -37,7 +31,6 @@ subagents:
 """
 _DEFAULT_ENV = """\
 # Add secret values yourself. Inventory Agent never writes or displays them.
-OPENROUTER_API_KEY=
 """
 
 

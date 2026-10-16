@@ -6,9 +6,12 @@ missing required fields are errors.
 
 See [Custom model endpoints](custom-model-endpoints.md) for endpoint
 requirements, authentication, examples, and end-to-end validation.
+The example below selects the optional embedded DeepAgents judge; omit `judge`
+to use the default ACP reviews with the configured developer harness.
 
 ```yaml
 judge:
+  type: deepagents
   model:
     url: https://openrouter.ai/api/v1
     name: nvidia/nemotron-3-super-120b-a12b:free
@@ -50,12 +53,12 @@ subagents:
 
 ## Field Reference
 
-- `judge` (required): configures the internal experiment judge.
-  `judge.model.url` and `judge.model.name` are required. `api_key_var` is optional;
-  `temperature` accepts values from `0` through `2` and defaults to `0`;
-  `max_retries` defaults to `3`; `timeout` defaults to `120` seconds.
-  `judge.tool_call_limit` defaults to `100`, and `judge.max_concurrent` defaults
-  to `4`.
+- `judge` (optional): `type` defaults to `acp`, reusing the developer harness,
+  model, authentication, and permission policy with the shared prompt and MCP tools.
+  For `type: deepagents`, `judge.model.url` and `judge.model.name` are required;
+  `api_key_var` is optional. `temperature` defaults to `0` (range `0` through `2`),
+  `max_retries` to `3`, and `timeout` to `120` seconds. `judge.tool_call_limit`
+  defaults to `100` for DeepAgents; `judge.max_concurrent` defaults to `4` for both.
 - `experiments` (optional): configures the metric catalog used to validate,
   persist, rank, and display experiment results. `metric_catalog.metrics` is an
   ordered list of definitions. Omitting `experiments` uses the five Inventory
@@ -223,8 +226,8 @@ when missing, then edits it safely. It opens a private `/tmp` draft with
 editor, then atomically replaces the active file only after validation
 succeeds.
 
-`inventory-arena edit secrets` similarly creates a private `.env` with
-empty secret placeholders when missing, then edits a private `/tmp` draft with
+`inventory-arena edit secrets` similarly creates a private `.env`
+when missing, then edits a private `/tmp` draft with
 `$EDITOR`, defaulting to `vim`. It reopens malformed dotenv files with safe
 comment errors and atomically saves only valid syntax. Empty values and unknown
 keys are allowed. Neither command overwrites an existing file with defaults or

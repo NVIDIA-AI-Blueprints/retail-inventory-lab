@@ -17,6 +17,7 @@ from langchain_core.messages import AIMessage
 from langsmith import tracing_context
 from typing_extensions import override
 
+from ...agent.acp_judge import ACPJudge
 from ...agent.judge import JudgeGraph
 from ...config import JUDGE_INBOX_STORE
 from ...helpers import nested_get
@@ -44,10 +45,14 @@ class JudgeInboxService(ApplicationService):
         experiments: ExperimentService,
         event_bus: EventBus,
         max_concurrent: int,
+        judge: ACPJudge | None = None,
     ) -> None:
+        if graph is not None and judge is not None:
+            raise ValueError("Configure either a judge graph or an ACP judge, not both.")
         super().__init__(event_bus=event_bus)
         self._registry: Registry[JudgeInboxItem] = registry
         self._graph: JudgeGraph | None = graph
+        self._judge: ACPJudge | None = judge
         self._experiments: ExperimentService = experiments
         self._judge_slots: asyncio.Semaphore = asyncio.Semaphore(max_concurrent)
         self._experiment_tasks: dict[str, asyncio.Task[None]] = {}
@@ -59,6 +64,7 @@ class JudgeInboxService(ApplicationService):
         cls,
         *,
         graph: JudgeGraph | None = None,
+        judge: ACPJudge | None = None,
         experiments: ExperimentService,
         event_bus: EventBus,
         max_concurrent: int,
@@ -72,6 +78,7 @@ class JudgeInboxService(ApplicationService):
                 key=lambda item: item.event_id,
             ),
             graph=graph,
+            judge=judge,
             experiments=experiments,
             event_bus=event_bus,
             max_concurrent=max_concurrent,
@@ -83,18 +90,28 @@ class JudgeInboxService(ApplicationService):
             raise RuntimeError("Judge graph cannot be changed after the inbox starts.")
         if self._graph is not None:
             raise RuntimeError("Judge graph is already configured.")
+        if self._judge is not None:
+            raise RuntimeError("ACP judge is already configured.")
         self._graph = graph
+
+    def set_judge(self, judge: ACPJudge) -> None:
+        """Attach an ACP reviewer instead of an embedded judge graph."""
+        if self._started:
+            raise RuntimeError("ACP judge cannot be changed after the inbox starts.")
+        if self._graph is not None or self._judge is not None:
+            raise RuntimeError("Judge backend is already configured.")
+        self._judge = judge
 
     @property
     def is_ready(self) -> bool:
         """Return whether the judge is configured and inbox startup completed."""
-        return self._started and self._graph is not None and not self._stopping
+        return self._started and (self._graph is not None or self._judge is not None) and not self._stopping
 
     @override
     async def reconcile(self) -> None:
         """Resume every experiment with unconsumed completion events."""
-        if self._graph is None:
-            raise RuntimeError("Judge graph is not configured.")
+        if self._graph is None and self._judge is None:
+            raise RuntimeError("Judge backend is not configured.")
         for experiment_id in {item.experiment_id for item in self.list_pending()}:
             self._schedule_experiment(experiment_id)
 
@@ -242,8 +259,6 @@ class JudgeInboxService(ApplicationService):
 
     async def _run_judge(self, item: JudgeInboxItem) -> str | None:
         """Let the isolated judge apply one lifecycle action through its tools."""
-        if self._graph is None:
-            raise RuntimeError("Judge graph is not configured.")
         thread_id = f"judge:{item.experiment_id}:{item.event_id}:{item.decision_revision}"
         experiment = self._experiments.get(item.experiment_id)
         completed_job = dict(item.payload)
@@ -271,6 +286,15 @@ class JudgeInboxService(ApplicationService):
             "the initial plan at `experiment.plan_md_path` for the necessary context.\n\n"
             f"{json.dumps(snapshot, sort_keys=True)}"
         )
+        if self._judge is not None:
+            return await self._judge.review(
+                prompt,
+                event_id=item.event_id,
+                experiment_id=item.experiment_id,
+                revision=item.decision_revision,
+            )
+        if self._graph is None:
+            raise RuntimeError("Judge graph is not configured.")
         with tracing_context(
             parent=False,
             tags=["judge"],

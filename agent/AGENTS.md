@@ -9,7 +9,7 @@ interactive manager, chat frontend, or manager sandbox.
 
 ## Architecture
 
-- `src/agent/`: the isolated DeepAgents judge, its prompt, model, and middleware.
+- `src/agent/`: the judge backends, shared prompt, model, and middleware.
 - `src/services/`: experiment, subagent, judge-inbox, API, MCP, registry, and event-bus boundaries.
 - `src/cli/`: Click commands for Arena operation, project initialization, diagnostics, and configuration.
 - `src/project_template/`: repository guidance, skills, and agent-specific MCP configuration installed into projects.

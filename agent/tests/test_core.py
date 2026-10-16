@@ -6,6 +6,7 @@
 from __future__ import annotations
 
 import asyncio
+from unittest.mock import Mock
 
 import pytest
 
@@ -22,6 +23,7 @@ class _FakeService:
         self.closed = False
         self.waited = False
         self.graph: object | None = None
+        self.judge: object | None = None
 
     async def start(self) -> None:
         self.started = True
@@ -34,6 +36,9 @@ class _FakeService:
 
     def set_graph(self, graph: object) -> None:
         self.graph = graph
+
+    def set_judge(self, judge: object) -> None:
+        self.judge = judge
 
 
 def _application() -> core.Application:
@@ -81,7 +86,8 @@ def _register_shutdown_handlers(application: core.Application) -> None:
         )
 
 
-def test_bootstrap_constructs_services_before_judge_startup(monkeypatch) -> None:
+@pytest.mark.parametrize("judge_type", ["deepagents", "acp"])
+def test_bootstrap_constructs_services_before_judge_startup(monkeypatch, judge_type: str) -> None:
     """Bootstrap composes services without opening an event-loop-bound MCP client."""
     services = {
         "subagents": _FakeService("subagents"),
@@ -90,9 +96,16 @@ def test_bootstrap_constructs_services_before_judge_startup(monkeypatch) -> None
         "judge-inbox": _FakeService("judge-inbox"),
     }
     captured: dict[str, object] = {}
+    runtime_config = core.config.get_config()
+    judge_config = runtime_config.judge.model_copy(update={"type": judge_type})
+    monkeypatch.setattr(core.config, "get_config", lambda: runtime_config.model_copy(update={"judge": judge_config}))
 
-    def fake_subagents(config: object, *, event_bus: EventBus) -> _FakeService:
+    def fake_subagents(
+        config: object, *, event_bus: EventBus, judge_type: str, mcp_server_url: str,
+    ) -> _FakeService:
         captured["subagent_bus"] = event_bus
+        captured["judge_type"] = judge_type
+        captured["mcp_server_url"] = mcp_server_url
         return services["subagents"]
 
     def fake_experiments(*, experiment_config: object, subagents: object, event_bus: EventBus) -> _FakeService:
@@ -129,6 +142,8 @@ def test_bootstrap_constructs_services_before_judge_startup(monkeypatch) -> None
     assert captured["api_experiments"] is application.experiment_service
     assert captured["api_subagents"] is application.subagent_service
     assert captured["api_judge_inbox"] is application.judge_inbox_service
+    assert captured["judge_type"] == judge_type
+    assert captured["mcp_server_url"] == application.mcp_server_url
     assert all(not service.started for service in services.values())
 
 
@@ -145,6 +160,32 @@ def test_start_starts_all_services(monkeypatch: pytest.MonkeyPatch) -> None:
     assert application.judge_inbox_service.graph is graph  # type: ignore[attr-defined]
     assert application.api_service.started is True  # type: ignore[attr-defined]
     assert urls == [application.mcp_server_url]
+
+
+@pytest.mark.parametrize("judge_type", ["deepagents", "acp"])
+def test_start_selects_only_configured_judge(monkeypatch: pytest.MonkeyPatch, judge_type: str) -> None:
+    """Neither judge backend constructs the other runtime."""
+    application = _application()
+    graph, urls = _configure_judge_runtime(monkeypatch)
+    judge = object()
+    acp_builder = Mock(return_value=judge)
+    monkeypatch.setattr(core, "ACPJudge", acp_builder)
+    runtime_config = core.config.get_config()
+    judge_config = runtime_config.judge.model_copy(update={"type": judge_type})
+    monkeypatch.setattr(core.config, "get_config", lambda: runtime_config.model_copy(update={"judge": judge_config}))
+
+    asyncio.run(application.start())
+
+    if judge_type == "acp":
+        acp_builder.assert_called_once_with(application.subagent_service, project_root=core.config.REPO_ROOT)
+        assert application.judge_inbox_service.judge is judge  # type: ignore[attr-defined]
+        assert application.judge_inbox_service.graph is None  # type: ignore[attr-defined]
+        assert urls == []
+    else:
+        acp_builder.assert_not_called()
+        assert application.judge_inbox_service.graph is graph  # type: ignore[attr-defined]
+        assert application.judge_inbox_service.judge is None  # type: ignore[attr-defined]
+        assert urls == [application.mcp_server_url]
 
 
 def test_serve_runs_until_api_stops(monkeypatch: pytest.MonkeyPatch) -> None:

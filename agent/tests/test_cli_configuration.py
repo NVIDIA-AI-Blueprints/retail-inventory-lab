@@ -17,6 +17,7 @@ from inventory_agent.cli import runtime as cli
 
 _VALID_CONFIG = """\
 judge:
+  type: deepagents
   model:
     url: https://openrouter.ai/api/v1
     name: nvidia/nemotron-3-super-120b-a12b:free
@@ -80,10 +81,9 @@ def test_config_command_creates_private_default(
 
     assert result.exit_code == 0, result.output
     assert drafts and "type: codex" in drafts[0]
-    assert "temperature: 0" in drafts[0]
     runtime_config = config.InventoryAgentConfig.from_yaml_file(config_path)
-    assert runtime_config.judge.model.url == "https://openrouter.ai/api/v1"
-    assert runtime_config.judge.model.name == "nvidia/nemotron-3-super-120b-a12b:free"
+    assert runtime_config.judge.type == "acp"
+    assert runtime_config.judge.model is None
     assert set(runtime_config.subagents.backend_configs()) == {"developer"}
     assert stat.S_IMODE(config_path.stat().st_mode) == 0o600
 
@@ -92,7 +92,7 @@ def test_edit_secrets_creates_private_default(
     monkeypatch: pytest.MonkeyPatch,
     tmp_path: Path,
 ) -> None:
-    """Secret editing bootstraps the judge API key placeholder when missing."""
+    """Secret editing creates a private file without requiring a separate judge key."""
     env_path = tmp_path / "assistant" / ".env"
     monkeypatch.setattr(config, "ENV_FILE", env_path)
     drafts: list[str] = []
@@ -101,7 +101,8 @@ def test_edit_secrets_creates_private_default(
     result = CliRunner().invoke(cli.main, ["edit", "secrets"])
 
     assert result.exit_code == 0, result.output
-    assert drafts and "OPENROUTER_API_KEY=\n" in drafts[0]
+    assert drafts and "# Add secret values yourself." in drafts[0]
+    assert "OPENROUTER_API_KEY" not in drafts[0]
     assert stat.S_IMODE(env_path.stat().st_mode) == 0o600
 
 

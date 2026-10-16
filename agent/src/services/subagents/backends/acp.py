@@ -17,6 +17,7 @@ from uuid import uuid4
 from acp import PROTOCOL_VERSION, text_block
 from acp.exceptions import RequestError
 from acp.schema import (
+    AcpMcpServer,
     AgentMessageChunk,
     AgentThoughtChunk,
     AllowedOutcome,
@@ -26,12 +27,15 @@ from acp.schema import (
     DeniedOutcome,
     ElicitationMode,
     EnvVariable,
+    HttpMcpServer,
     Implementation,
     KillTerminalResponse,
+    McpServerStdio,
     PermissionOption,
     ReadTextFileResponse,
     ReleaseTerminalResponse,
     RequestPermissionResponse,
+    SseMcpServer,
     TerminalOutputResponse,
     TextContentBlock,
     ToolCallProgress,
@@ -389,6 +393,7 @@ class ACPSubagentBackend:
     name: str
     config: ACPBackendConfig
     description: str
+    mcp_servers: list[HttpMcpServer | SseMcpServer | AcpMcpServer | McpServerStdio] = field(default_factory=list)
     _client: _ACPBackendClient = field(init=False)
     _process_context: AbstractAsyncContextManager[tuple[ClientSideConnection, object]] | None = None
     _conn: ClientSideConnection | None = None
@@ -451,7 +456,10 @@ class ACPSubagentBackend:
     async def new(self) -> str:
         """Start a new ACP session and return its thread ID."""
         conn = await self._ensure_connected()
-        session = await conn.new_session(cwd=str(self._workspace_root))
+        if self.mcp_servers:
+            session = await conn.new_session(cwd=str(self._workspace_root), mcp_servers=self.mcp_servers)
+        else:
+            session = await conn.new_session(cwd=str(self._workspace_root))
         await self._configure_session_mode(conn, session.session_id)
         await self._configure_model(conn, session.session_id)
         self._known_threads.add(session.session_id)
@@ -461,7 +469,12 @@ class ACPSubagentBackend:
         """Resume an ACP session and return its thread ID."""
         if thread_id not in self._known_threads:
             conn = await self._ensure_connected()
-            await conn.load_session(cwd=str(self._workspace_root), session_id=thread_id)
+            if self.mcp_servers:
+                await conn.load_session(
+                    cwd=str(self._workspace_root), session_id=thread_id, mcp_servers=self.mcp_servers
+                )
+            else:
+                await conn.load_session(cwd=str(self._workspace_root), session_id=thread_id)
             await self._configure_session_mode(conn, thread_id)
             await self._configure_model(conn, thread_id)
             self._known_threads.add(thread_id)

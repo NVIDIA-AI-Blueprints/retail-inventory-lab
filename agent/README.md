@@ -17,11 +17,12 @@ An initialization exit returns an error with the log path. If readiness times
 out, the PID remains recorded so `status`, `logs`, and `stop` can inspect or
 stop the process.
 
-The judge supports the declared DeepAgents dependency (`>=0.7.15`; the lockfile
-selects `0.7.15`). DeepAgents removed the default todo middleware in `0.7.0`,
-so its harness profile must not exclude that absent middleware. The judge's
-tool allowlist restricts it to artifact reads, metric queries, and lifecycle
-decisions; its general-purpose subagent remains disabled.
+To use the embedded judge, set `judge.type: deepagents` and configure
+`judge.model` and any required provider credentials. The DeepAgents judge
+(`>=0.7.21`; lockfile `0.7.21`) allows only artifact reads, metric queries, and
+lifecycle decisions; its general-purpose subagent is disabled. DeepAgents
+removed its default todo middleware in `0.7.0`, so the judge's harness profile
+must not exclude that absent middleware.
 
 Arena serves the Dashboard and API at `http://127.0.0.1:57341` by default and
 exposes workflow MCP tools at `http://127.0.0.1:57341/mcp`. Manage its detached

@@ -12,9 +12,10 @@ from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
+from acp.schema import HttpMcpServer
 
 from eventbus_test_utils import wait_for_callbacks
-from inventory_agent.config import ACPSubagentConfig, SubagentsConfig
+from inventory_agent.config import ACPSubagentConfig, CodexSubagentConfig, SubagentsConfig
 from inventory_agent.services.eventbus import AssistantEvent, EventBus
 from inventory_agent.services.registry import Registry
 from inventory_agent.services.subagents import (
@@ -1301,3 +1302,129 @@ def test_subagent_service_from_config_uses_configured_descriptions(tmp_path: Pat
             "description": "Custom developer description.",
         },
     ]
+
+
+def test_subagent_service_judge_inherits_backend_without_mutating_developer(tmp_path: Path) -> None:
+    """The ACP reviewer inherits harness settings and receives this Arena's MCP."""
+    developer_config = ACPSubagentConfig(
+        type="acp",
+        command="custom-agent",
+        args=["--acp"],
+        env=["CUSTOM_MODEL_API_KEY"],
+        model="developer-model",
+        session_mode="review",
+        permission_policy="allow_once",
+    )
+    service = SubagentService.from_config(
+        SubagentsConfig(developer=developer_config), registry_path=tmp_path / "jobs", judge_type="acp",
+        mcp_server_url="http://127.0.0.1:43210/mcp",
+    )
+    developer = service._get_backend("developer")
+    judge = service._get_backend("judge")
+
+    assert isinstance(developer, ACPSubagentBackend)
+    assert isinstance(judge, ACPSubagentBackend)
+    assert judge is not developer
+    assert judge.config is not developer.config
+    assert judge.config == developer_config
+    assert judge.config.permission_policy == "allow_once"
+    assert developer.config.permission_policy == developer_config.permission_policy == "allow_once"
+    assert judge.mcp_servers == [
+        HttpMcpServer(type="http", name="arena_judge", url="http://127.0.0.1:43210/mcp", headers=[]),
+    ]
+    assert developer.mcp_servers == []
+
+
+@pytest.mark.parametrize("mcp_server_url", [None, ""])
+def test_subagent_service_acp_judge_requires_arena_mcp_url(tmp_path: Path, mcp_server_url: str | None) -> None:
+    """ACP reviews cannot launch without their Arena MCP connection."""
+    with pytest.raises(ValueError, match=r"MCP|mcp"):
+        SubagentService.from_config(
+            SubagentsConfig(developer=CodexSubagentConfig()), registry_path=tmp_path / "jobs",
+            judge_type="acp", mcp_server_url=mcp_server_url,
+        )
+
+
+def test_subagent_service_wait_for_job_returns_persisted_response(tmp_path: Path) -> None:
+    """Awaiting managed work returns the stored result, including after service restart."""
+
+    async def run_dispatch() -> None:
+        service = SubagentService(backends={"developer": _FakeBackend()}, registry=_registry(tmp_path / "jobs"))
+        job = await service.dispatch("developer", "implement the plan")
+
+        result = await service.wait_for_job(job.run_id)
+        restored = SubagentService(backends={}, registry=_registry(tmp_path / "jobs"))
+        persisted = await restored.wait_for_job(job.run_id)
+
+        assert result.status is SubagentJobStatus.DONE
+        assert result.response == "done"
+        assert persisted == result
+
+    asyncio.run(run_dispatch())
+
+
+def test_subagent_service_cancelling_waiter_keeps_managed_job_running(tmp_path: Path) -> None:
+    """Cancelling a judge's wait leaves service-owned ACP work available for recovery."""
+
+    async def run_dispatch() -> None:
+        backend = _RunningStatusBackend()
+        service = SubagentService(backends={"developer": backend}, registry=_registry(tmp_path / "jobs"))
+        job = await service.dispatch("developer", "implement the plan")
+        await backend.prompt_started.wait()
+        waiter = asyncio.create_task(service.wait_for_job(job.run_id))
+        await asyncio.sleep(0)
+
+        waiter.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await waiter
+        assert service.get_job(job.run_id).status is SubagentJobStatus.RUNNING
+
+        backend.finish_prompt.set()
+        completed = await service.wait_for_job(job.run_id)
+        assert completed.status is SubagentJobStatus.DONE
+        assert completed.response == "done"
+
+    asyncio.run(run_dispatch())
+
+
+def test_subagent_service_codex_judge_preserves_session_mode_and_permissions(tmp_path: Path) -> None:
+    """The reviewer retains the selected Codex mode, permissions, and model."""
+    developer_config = CodexSubagentConfig(model="developer-model")
+    service = SubagentService.from_config(
+        SubagentsConfig(developer=developer_config),
+        registry_path=tmp_path / "jobs",
+        judge_type="acp",
+        mcp_server_url="http://127.0.0.1:43210/mcp",
+    )
+    developer = service._get_backend("developer")
+    judge = service._get_backend("judge")
+
+    assert isinstance(developer, ACPSubagentBackend)
+    assert isinstance(judge, ACPSubagentBackend)
+    assert judge is not developer
+    assert judge.session_mode == "agent"
+    assert judge.model == "developer-model"
+    assert judge.config.permission_policy == "ask"
+    assert developer.session_mode == developer_config.session_mode == "agent"
+    assert developer_config.permission_policy == "ask"
+
+
+def test_subagent_service_wait_for_cancelled_job_returns_terminal_record(tmp_path: Path) -> None:
+    """Stopping managed work resolves an active waiter with its persisted cancellation."""
+
+    async def run_dispatch() -> None:
+        backend = _StoppableBackend()
+        service = SubagentService(backends={"developer": backend}, registry=_registry(tmp_path / "jobs"))
+        job = await service.dispatch("developer", "implement the plan")
+        await backend.prompt_started.wait()
+        waiter = asyncio.create_task(service.wait_for_job(job.run_id))
+        await asyncio.sleep(0)
+
+        await service.stop_thread("developer", "thread-1")
+        cancelled = await waiter
+
+        assert cancelled.status is SubagentJobStatus.CANCELLED
+        assert cancelled.response == "cancelled by stop_subagent for thread-1"
+        assert cancelled == service.get_job(job.run_id)
+
+    asyncio.run(run_dispatch())

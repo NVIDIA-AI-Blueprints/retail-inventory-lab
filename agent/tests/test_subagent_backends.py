@@ -13,6 +13,7 @@ from acp import text_block
 from acp.exceptions import RequestError
 from acp.schema import (
     AgentMessageChunk,
+    HttpMcpServer,
     PermissionOption,
     ToolCallLocation,
     ToolCallProgress,
@@ -667,3 +668,43 @@ def test_acp_backend_applies_session_mode_to_new_and_loaded_sessions() -> None:
         ("load", "session-2"),
         ("session-2", "auto"),
     ]
+
+
+@pytest.mark.parametrize("with_mcp", [False, True])
+def test_acp_backend_passes_optional_mcp_servers_to_new_and_loaded_sessions(with_mcp: bool) -> None:
+    """Explicit MCP connections survive session creation and loading."""
+
+    class FakeConnection:
+        def __init__(self) -> None:
+            self.requests: list[tuple[str, dict[str, object]]] = []
+
+        async def new_session(self, **kwargs: object) -> object:
+            self.requests.append(("new", kwargs))
+            return SimpleNamespace(session_id="session-1")
+
+        async def load_session(self, **kwargs: object) -> object:
+            self.requests.append(("load", kwargs))
+            return object()
+
+    server = HttpMcpServer(type="http", name="arena", url="http://127.0.0.1:57341/mcp", headers=[])
+    backend = ACPSubagentBackend(
+        name="judge",
+        config=ACPSubagentConfig(type="acp", command="offline-acp"),
+        description="Judge",
+        mcp_servers=[server] if with_mcp else [],
+    )
+    connection = FakeConnection()
+    backend._conn = connection  # type: ignore[assignment]
+
+    async def configure_sessions() -> None:
+        assert await backend.new() == "session-1"
+        assert await backend.resume("session-2") == "session-2"
+        assert await backend.resume("session-1") == "session-1"
+
+    asyncio.run(configure_sessions())
+
+    new_kwargs: dict[str, object] = {"cwd": str(backend._workspace_root)}
+    load_kwargs: dict[str, object] = {**new_kwargs, "session_id": "session-2"}
+    if with_mcp:
+        new_kwargs["mcp_servers"] = load_kwargs["mcp_servers"] = [server]
+    assert connection.requests == [("new", new_kwargs), ("load", load_kwargs)]

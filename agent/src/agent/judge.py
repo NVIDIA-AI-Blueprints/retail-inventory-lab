@@ -91,6 +91,7 @@ async def build_judge_graph(
 
     # Load the model.
     model_config = runtime_config.judge.model
+    assert model_config is not None
     model = ChatOpenAI(
         model=model_config.name,
         api_key=model_config.api_key_never_null,

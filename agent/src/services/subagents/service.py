@@ -12,14 +12,16 @@ from collections.abc import Mapping
 from datetime import UTC, datetime
 from functools import partial
 from pathlib import Path
-from typing import ClassVar
+from typing import ClassVar, Literal
 
+from acp.schema import HttpMcpServer
 from typing_extensions import override
 
 from ...config import REPO_ROOT, SUBAGENT_STORE, SubagentsConfig
 from ..eventbus import ApplicationService, EventBus
 from ..registry import Registry
 from .backends import (
+    ACPSubagentBackend,
     SubagentActivityUpdate,
     SubagentBackend,
     SubagentPermissionError,
@@ -122,10 +124,22 @@ class SubagentService(ApplicationService):
         registry_path: Path | str | None = None,
         max_concurrent: int | None = None,
         event_bus: EventBus | None = None,
+        judge_type: Literal["deepagents", "acp"] = "deepagents",
+        mcp_server_url: str | None = None,
     ) -> SubagentService:
         """Build a service from subagent config and a registry path."""
+        backends = build_subagent_backends(config.backend_configs(), config.backend_descriptions())
+        if judge_type == "acp":
+            if not mcp_server_url:
+                raise ValueError("ACP judge requires Arena's MCP server URL.")
+            backends["judge"] = ACPSubagentBackend(
+                name="judge",
+                config=config.developer.model_copy(),
+                description="Independent experiment evidence reviewer.",
+                mcp_servers=[HttpMcpServer(type="http", name="arena_judge", url=mcp_server_url, headers=[])],
+            )
         return cls(
-            backends=build_subagent_backends(config.backend_configs(), config.backend_descriptions()),
+            backends=backends,
             registry=Registry(
                 SUBAGENT_STORE if registry_path is None else registry_path,
                 record_type=SubagentJob,
@@ -201,6 +215,25 @@ class SubagentService(ApplicationService):
         job = self._registry.get(run_id)
         if job is None:
             raise KeyError(run_id)
+        return job
+
+    async def wait_for_job(self, run_id: str) -> SubagentJob:
+        """Wait for service-owned work without cancelling it when a caller stops."""
+        if self._task_manager.owns(run_id):
+            try:
+                await asyncio.shield(self._task_manager[run_id])
+            except asyncio.CancelledError:
+                # A stopped job is a review failure; cancelling this waiter still propagates.
+                current = asyncio.current_task()
+                if current is not None and current.cancelling():
+                    raise
+                job = self.get_job(run_id)
+                if job.status not in TERMINAL_SUBAGENT_JOB_STATUSES:
+                    raise
+                return job
+        job = self.get_job(run_id)
+        if job.status not in TERMINAL_SUBAGENT_JOB_STATUSES:
+            raise RuntimeError(f"Subagent job {run_id} is not running in this service process.")
         return job
 
     def list_job_activity(self, run_id: str) -> list[SubagentActivity]:

@@ -52,7 +52,7 @@ state. Each service is the only runtime owner of its private registry.
 The event bus carries lifecycle notifications without becoming durable state.
 The judge inbox consumes completed experiment-job events, persists work FIFO by
 experiment, and invokes the judge. The judge discovers and calls lifecycle tools
-through an in-process MCP client, so manager and judge mutations use the same
+through Arena's MCP server, so manager and judge mutations use the same
 transport contract. Durable blocks wait for explicit manager recovery through
 Arena.
 
@@ -72,7 +72,15 @@ Pending ACP permissions appear in the Dashboard and through MCP; jobs report
 
 ## Judge Boundary
 
-The judge is the only embedded agent. It uses DeepAgents for one lifecycle tool
+Arena supports two judge implementations: ACP and embedded DeepAgents.
+
+By default, ACP reviews use a fresh session of the configured
+developer harness, model, authentication, and permission policy. They use the
+shared judge prompt, Arena MCP lifecycle tools, and native artifact-reading
+tools. ACP tool restrictions are prompt instructions; the harness controls
+enforcement.
+
+With `judge.type: deepagents`, the embedded judge makes one lifecycle tool
 call at a time, has no checkpointer or subagents, and does not share manager
 history. Its filesystem backend supplies repository access, while tool-boundary
 middleware limits the model to read-only filesystem tools (`read_file`, `ls`,
