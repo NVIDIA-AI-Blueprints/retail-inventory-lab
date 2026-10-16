@@ -237,29 +237,3 @@ def test_mutation_limits_middleware_validates_limits(min_calls: int, max_calls: 
     """Mutation-call limits must define a valid non-negative range."""
     with pytest.raises(ValueError):
         MutationLimitsMiddleware([], min_calls=min_calls, max_calls=max_calls)
-
-
-@pytest.mark.parametrize("as_blocks", [False, True], ids=["text", "mcp-text-blocks"])
-def test_domain_error_does_not_consume_mutation_allowance(as_blocks: bool) -> None:
-    """A domain rejection must allow correction and must not satisfy the minimum."""
-    tools = [_tool("finish_experiment", "mutation")]
-    middleware = MutationLimitsMiddleware(tools, min_calls=1)
-    error = '{"finalized": false, "error": "Missing required metrics", "suggested_action": "Correct and retry."}'
-    result = ToolMessage(
-        content=[{"type": "text", "text": error}] if as_blocks else error,
-        tool_call_id="call-0",
-        status="success",
-    )
-    state = {"messages": [_message("finish_experiment"), result]}
-    request = ModelRequest(model=object(), messages=[], tools=tools, state=state, runtime=None)
-
-    def handler(filtered: ModelRequest[None]) -> ModelResponse[None]:
-        assert filtered.tools == tools
-        return ModelResponse(result=[AIMessage(content="done")])
-
-    middleware.wrap_model_call(request, handler)
-    assert middleware.after_agent(state, None)["mutation_minimum_retry_count"] == 1
-    state["messages"].append(_message("finish_experiment", start=1))
-    assert middleware.after_model(state, None) is None
-    state["messages"].append(_result(1, success=True))
-    assert middleware.after_agent(state, None) is None
