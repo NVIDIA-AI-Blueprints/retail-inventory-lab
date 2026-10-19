@@ -3,6 +3,16 @@
 
 [[component]]
 owner = "NVIDIA"
+category = "GitHub"
+name = "cuOpt skills"
+version = "UNPINNED main; installed project records source hashes in skills-lock.json"
+url = "https://github.com/NVIDIA/cuopt/tree/main/skills"
+license = "Apache-2.0"
+evidence = "https://github.com/NVIDIA/cuopt/blob/main/LICENSE"
+usage = "project init installs cuopt-install, cuopt-multi-objective-exploration, cuopt-numerical-optimization-api, cuopt-numerical-optimization-formulation, cuopt-routing-api-python, and cuopt-server-api-python from NVIDIA/cuopt via the skills CLI; skill contents are not bundled here."
+
+[[component]]
+owner = "NVIDIA"
 category = "Models & NIMs"
 name = "nvidia/nemotron-3-super-120b-a12b:free"
 version = "Provider alias; user-configurable"
@@ -29,7 +39,7 @@ version = "User-installed or LTS selected by nvm"
 url = "https://github.com/nodejs/node"
 license = "MIT"
 evidence = "https://github.com/nodejs/node/blob/main/LICENSE"
-usage = "Required to launch ACP adapters; install.sh offers installation via nvm after confirmation."
+usage = "Required to launch ACP adapters and install upstream cuOpt skills during project init; install.sh offers installation via nvm after confirmation."
 
 [[component]]
 owner = "Third-Party"
@@ -39,7 +49,7 @@ version = "User-installed or bundled with Node.js LTS selected by nvm"
 url = "https://github.com/npm/cli"
 license = "Artistic-2.0"
 evidence = "https://github.com/npm/cli/blob/latest/LICENSE"
-usage = "Downloads and launches ACP adapters; installed with Node.js via nvm after confirmation."
+usage = "Downloads and launches ACP adapters and the skills CLI for project init; installed with Node.js via nvm after confirmation."
 
 [[component]]
 owner = "Third-Party"

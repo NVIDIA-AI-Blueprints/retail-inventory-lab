@@ -9,6 +9,10 @@
 - [inventory-agent](https://github.com/NVIDIA-AI-Blueprints/retail-inventory-lab/tree/main/agent) ([Apache-2.0](https://github.com/NVIDIA-AI-Blueprints/retail-inventory-lab/blob/main/agent/pyproject.toml))
 - [inventory-lab](https://github.com/NVIDIA-AI-Blueprints/retail-inventory-lab/tree/main/inventory-lab) ([Apache-2.0](https://github.com/NVIDIA-AI-Blueprints/retail-inventory-lab/blob/main/inventory-lab/pyproject.toml))
 
+### GitHub
+
+- [cuOpt skills](https://github.com/NVIDIA/cuopt/tree/main/skills) ([Apache-2.0](https://github.com/NVIDIA/cuopt/blob/main/LICENSE))
+
 ### Models & NIMs
 
 - [nvidia/nemotron-3-super-120b-a12b:free](https://openrouter.ai/nvidia/nemotron-3-super-120b-a12b:free) ([NVIDIA Nemotron Open Model License](https://www.nvidia.com/en-us/agreements/enterprise-software/nvidia-nemotron-open-model-license/))
@@ -300,3 +304,4 @@
 - [d3](https://www.npmjs.com/package/d3/v/7.9.0) ([ISC](https://registry.npmjs.org/d3/7.9.0))
 - [dompurify](https://www.npmjs.com/package/dompurify/v/3.4.12) ([(MPL-2.0 OR Apache-2.0)](https://registry.npmjs.org/dompurify/3.4.12))
 - [marked](https://www.npmjs.com/package/marked/v/18.0.6) ([MIT](https://registry.npmjs.org/marked/18.0.6))
+- [skills](https://www.npmjs.com/package/skills/v/1.7.4) ([MIT](https://registry.npmjs.org/skills/1.7.4))
