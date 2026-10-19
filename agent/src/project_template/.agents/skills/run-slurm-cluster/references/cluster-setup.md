@@ -1,0 +1,154 @@
+# Cluster Setup and Site Memory
+
+Use this workflow when asked to set up a user's Slurm cluster and remember how
+to work there. The result is a project-local `my-slurm-cluster` skill containing
+the user's execution rules and verified site facts. Keep reusable execution
+procedures in `run-slurm-cluster`; do not put a user's site settings in the
+bundled skill.
+
+## Required User Inputs
+
+Reuse answers already provided and ask for the missing information together:
+
+| Area | Information the user supplies |
+| --- | --- |
+| Access | The login/submit node's SSH host alias or configured hostname, plus the data-transfer node's alias if transfers use a different endpoint. |
+| Compute rules | When to use the cluster versus the local machine; maximum resources and concurrent/queued jobs; finite wall-time or cost budgets; site restrictions; the job partition, QoS, and any required Slurm account, project, reservation, or accounting tags. |
+| Storage | An absolute cluster working directory, whether it is accessible on the local machine, and its local path if that differs from the cluster path. |
+
+The user may ask you to discover eligible partitions or other technical settings
+and choose within their stated rules. Discovery cannot establish permission to
+consume more resources. Resolve missing resource limits, storage paths, and
+scheduler selections before submission; continue permitted read-only discovery
+while those answers are pending. Record when an optional setting is not needed
+rather than inventing a value.
+
+## SSH Access Without Collecting Credentials
+
+The user must have SSH configuration in place so the supplied alias or hostname
+works without credentials in the command. Do not request or accept SSH usernames,
+passwords, private keys, or tokens. Do not use a supplied `user@host` string as
+the connection method. If these details are offered, do not repeat or save them;
+ask the user to configure authentication privately and provide only the host
+alias. Slurm account/project tags are scheduling metadata, not SSH usernames.
+
+Test the configured connection with a non-interactive, harmless command such as
+`ssh -o BatchMode=yes cluster-login true`, substituting the user's alias. Check
+the transfer alias too if one is supplied. If authentication or host verification
+needs attention, have the user complete it locally; do not bypass host-key
+checking or fall back to a password prompt.
+
+Help set up or repair `~/.ssh/config` only with the user's explicit permission.
+Keep changes to the relevant host stanza, preserve unrelated entries, and let
+the user enter usernames and authentication details privately. A request to
+create site memory does not itself authorize SSH configuration edits. Do not
+dump SSH configuration or key contents into chat or the skill. Once the user
+has completed authentication setup, retry the harmless connection check.
+
+## Discover and Verify the Site
+
+Use the configured login node for bounded, read-only inspection:
+
+- Inspect partitions, node/GPU resource names, availability, and time limits
+  with `sinfo` and `scontrol show partition` or site-supported equivalents.
+- Inspect permitted QoS and account associations with read-only `sacctmgr`
+  queries when allowed. Record only the relevant scheduler settings, not raw
+  user/account listings. If access is restricted, use site documentation or ask
+  for the missing settings; do not attempt administrative changes.
+- Check available modules and the site's initialization procedure with
+  `module avail` or its equivalent. Identify Enroot/Pyxis, container flags,
+  approved images, mounts, and environment propagation where applicable.
+  A command being present on the login node does not prove it works on compute
+  nodes; confirm the chosen execution environment in the GPU probe below.
+- Verify the supplied storage path through the login and transfer endpoints as
+  applicable. Establish the mapping to any local mount; do not assume identical
+  path strings refer to shared storage or that local home paths exist remotely.
+
+Read [site-and-containers.md](site-and-containers.md) for runtime and container
+details and [remote-execution.md](remote-execution.md) for transfers and quoting.
+Do not install software or run workloads on login or data-transfer nodes.
+
+Create a unique setup-test directory beneath the user-provided working root.
+If the storage is locally mounted, create a small non-secret marker there and
+verify its contents from the cluster. Otherwise stage the marker through the
+approved transfer endpoint, preserving relative paths. Later verify the same
+marker from the allocated compute node. Keep other runs' files untouched.
+
+## Create the Project's Memory Skill
+
+Write `.agents/skills/my-slurm-cluster/SKILL.md` in the user's project unless
+they selected another location. If an equivalent site skill already exists,
+update it in place, preserving its name and still-valid rules rather than creating
+competing copies. A request to set up and remember the cluster authorizes recording these
+non-secret facts; SSH configuration edits still need their own permission.
+
+Use valid skill frontmatter, for example:
+
+```yaml
+---
+name: my-slurm-cluster
+description: Remember this project's approved Slurm access, compute rules, storage, and runtime settings. Use with run-slurm-cluster when preparing or executing work on this site.
+---
+```
+
+Organize the body around the supplied and discovered facts:
+
+- **Connection:** login/submit and optional transfer aliases, their roles, and
+  any verified gateway requirements already handled by SSH configuration.
+- **Compute rules:** local-versus-cluster policy, aggregate resource and job
+  limits, finite run budgets, partition/QoS/account selections, and site rules.
+  Distinguish user authorization from scheduler ceilings and current availability.
+- **Storage:** cluster root, local availability and path mapping, per-run
+  directories, and whether to use shared storage or the transfer endpoint.
+- **Runtime:** verified resource flags, modules, container route/image/mounts,
+  working-directory requirements, and site-specific status/log commands.
+- **Verification:** date, exact probe command and resource request, job ID,
+  output paths, terminal state/exit code, and observed GPU result. Mark this
+  section pending until the end-to-end test succeeds.
+
+Record whether each setting was supplied by the user or verified by discovery.
+Keep unknown settings explicit. Do not save usernames, credentials, raw SSH
+configuration, or broad scheduler dumps. Refer to `run-slurm-cluster` for job
+execution rather than copying its procedures. Future sessions should reuse the
+recorded authorization, check availability, and update changed facts without
+silently expanding permissions.
+
+## Finish With an End-to-End GPU Test
+
+1. Choose the smallest GPU allocation allowed by the user's rules, with a
+   short, finite time limit. Account for existing jobs against the aggregate
+   resource ceiling; the submission helper's queue guard is not a GPU quota.
+2. Use the discovered partition, account/tags, QoS, GPU request syntax, modules,
+   container settings, and explicit job working directory. Show the resolved
+   command and budget before submission; do not ask again for resources already
+   authorized. Use the supplied transfer endpoint for staging when needed and
+   the login/submit endpoint for `sbatch`.
+3. Submit through `scripts/submit_slurm_job.sh` from the resolved
+   `run-slurm-cluster` directory, or the site's required submission wrapper.
+   Run the following body **inside the allocated GPU job**, through the chosen
+   module/container environment, with the staged marker named `setup-input.txt`:
+
+   ```bash
+   set -euo pipefail
+   test -n "${SLURM_JOB_ID:-}"
+   pwd
+   test -w .
+   cat setup-input.txt
+   nvidia-smi > nvidia-smi.txt
+   cat nvidia-smi.txt
+   ```
+
+4. Capture the job ID and monitor at bounded intervals. Inspect the final
+   scheduler state, exit code, and logs. Read the output locally through the
+   shared mount, or retrieve it through the approved transfer endpoint. Verify
+   the expected directory and marker contents as well as successful GPU output.
+5. Mark setup verified only after the allocated job completes successfully and
+   its output is accessible through the intended storage/transfer route. Save
+   the evidence in the memory skill and report its path and the probe result.
+
+A successful SSH connection, accepted submission, pending job, or `nvidia-smi`
+run on a login node is not a completed setup test. If the job fails or remains
+queued beyond the agreed waiting budget, retain an unverified status and report
+the blocker. Retry only within the approved budget after addressing the cause;
+do not silently raise allocations or cancel other workloads. Stop after the
+successful probe; cluster setup does not authorize training or evaluation runs.
