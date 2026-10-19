@@ -70,12 +70,9 @@ the generated `pyproject.toml`. New projects include the
 `inventory-agent-manager`, `inventory-policy-development`, `python-development`,
 `run-slurm-cluster`, and `sequential-decision-analytics` skills under
 `.agents/skills/`. The manager contract and its Arena lifecycle reference live
-in `inventory-agent-manager`, alongside Arena setup, configuration, health, and
-troubleshooting guidance. `python-development` covers implementation and
-behavior-preserving refactors; `inventory-policy-development` adds configuration,
-runtime, simulation-horizon, and policy-validation guidance. The generated
-`AGENTS.md` defaults unspecified sessions to that manager skill while keeping
-the detailed contract out of always-loaded guidance.
+in `inventory-agent-manager`; the generated `AGENTS.md` defaults unspecified
+sessions to that manager skill while keeping the detailed contract out of
+always-loaded guidance.
 
 Initialization is additive and idempotent. It preserves existing files, merges
 missing entries into valid JSON client configuration, appends a missing Arena
@@ -195,10 +192,7 @@ initialized repository after Arena is running.
 Run `inventory-arena project update` from an existing project after upgrading
 the CLI. It replaces Inventory Agent's bundled skill directories and root
 `AGENTS.md`, preserves custom sibling skills, and verifies every supported
-harness configuration it detects. It also removes the retired
-`operate-inventory-agent` skill; Arena operations and its reference documents
-are now part of `inventory-agent-manager`. Preserve local edits to bundled
-guidance before updating.
+harness configuration it detects.
 
 For source development in VS Code, install the workspace and launch the module
 from the integrated terminal:
