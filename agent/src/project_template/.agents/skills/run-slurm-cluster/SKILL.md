@@ -5,8 +5,8 @@ description: Run developer-owned validation, training, or evaluation work on an 
 
 # Run Slurm Cluster
 
-Use a local edit → safe sync → allocation probe → minimal smoke → deliberate
-scale-up loop. Treat every cluster as site-specific.
+Use local edits, safe staging, an allocation probe, and validation proportional
+to the change before scaling up. Treat every cluster as site-specific.
 
 ## Resolve This Skill
 
@@ -23,7 +23,9 @@ user-scoped, or project-scoped.
 
 ## Establish the Approved Site Scope
 
-Ask only for facts needed for the next smallest run:
+Reuse site facts and resource limits already established by the user, approved
+plan, or a project-provided connection skill. Discover read-only scheduler facts
+where possible, and ask only for missing facts needed for the next smallest run:
 
 - SSH transfer/submit host and remote project directory;
 - whether transfers require a gateway or SSH options;
@@ -40,10 +42,13 @@ Read `references/site-and-containers.md` for new-site and container details.
 
 ## Workflow
 
-1. Confirm Slurm is necessary and agree on the smallest resource class.
-2. Dry-run a source sync and inspect the itemized changes.
-3. Perform the sync only after confirming secrets and generated artifacts are
-   excluded. Treat `--delete` as destructive and require explicit approval.
+1. Use the requested execution context and the smallest suitable resource class
+   within the existing authorization. CPU-only checks may remain local.
+2. Determine whether the project path is already shared with compute nodes. For
+   shared storage, use a dedicated run directory and skip redundant transfers;
+   otherwise dry-run a source sync and inspect the itemized changes.
+3. When a transfer is needed, sync only after checking that secrets and generated
+   artifacts are excluded. Treat `--delete` as destructive and require explicit approval.
 4. Submit an allocation probe through the same modules, container, mounts,
    working directory, and GPU flags as the real job:
 
@@ -59,8 +64,14 @@ Read `references/site-and-containers.md` for new-site and container details.
    a compute allocation, not on a login node.
 6. Inspect bounded logs and scheduler accounting. Diagnose locally when
    possible, sync the fix, and rerun the smallest confirming job.
-7. Scale only after environment, data, code, checkpoint/bundle, and evaluation
-   paths have evidence at the smaller tier.
+7. Scale only when the requested work needs it and environment, data, code,
+   checkpoint/bundle, and evaluation paths have evidence at the smaller tier.
+   Readability refactors do not require full retraining. Use
+   `inventory-policy-development` for the appropriate validation scope.
+
+Keep run inputs stable while jobs are active, including on shared storage. Set
+the job working directory explicitly; a path on the editing machine is not
+necessarily mounted on compute nodes.
 
 Read `references/remote-execution.md` for sync structure, quoting, monitoring,
 and failure handling.
@@ -113,6 +124,6 @@ write and inspect a generated script without queueing it.
 ## Evidence
 
 For significant runs, report the local revision or diff summary, remote path,
-resource flags, command/config/seed, job ID, output path, result, and next
-decision. A clean commit is not required, but reproducibility requires a saved
-revision or patch/config snapshot.
+resource flags, command/config/seed, simulation days, finite run budget, job ID,
+output path, result, and next decision. A clean commit is not required, but
+reproducibility requires a saved revision or patch/config snapshot.

@@ -1,4 +1,0 @@
-interface:
-  display_name: "Operate Inventory Agent"
-  short_description: "Configure, inspect, and run Inventory Agent"
-  default_prompt: "Use $operate-inventory-agent to inspect or operate my Inventory Agent installation."

@@ -72,3 +72,11 @@ creates `main` and commits only when an effective Git identity exists.
 
 Start Arena, then launch the selected external manager from the initialized
 repository. Never place secret values in editor or MCP configuration.
+
+## Project Updates
+
+After upgrading Arena, run `inventory-arena project update` from the project
+root to replace bundled skill directories and `AGENTS.md`. Custom sibling
+skills are preserved. The retired `operate-inventory-agent` entry is removed;
+its workflows and references now live in `inventory-agent-manager`. Preserve
+any local edits to managed guidance before updating.

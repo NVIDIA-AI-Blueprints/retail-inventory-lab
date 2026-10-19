@@ -1,4 +1,4 @@
 interface:
   display_name: "Inventory Agent Manager"
-  short_description: "Manage experiment planning and delegation"
-  default_prompt: "Use $inventory-agent-manager to act as the Inventory Agent manager for this request."
+  short_description: "Manage experiments and operate Inventory Agent Arena"
+  default_prompt: "Use $inventory-agent-manager to manage experiments or inspect and operate Arena for this request."

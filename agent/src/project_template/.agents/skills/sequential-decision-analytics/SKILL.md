@@ -97,7 +97,17 @@ For corpus answers:
    `How To Implement`, `Pros`, `Cons`, `Supply Chain Policy Discovery Use`,
    `Common Misconceptions`, and `Related Concepts`.
 4. Convert promising concepts into policy hypotheses, implementation sketches,
-   expected failure modes, and small simulation tests.
+   expected failure modes, and proposed small simulation tests. Distinguish
+   conceptual expectations from measured experiment evidence.
+
+## Development Handoff
+
+Use `inventory-policy-development` when a hypothesis moves into implementation,
+training, or evaluation, and `python-development` for Python refactors. Pass on
+the model elements, candidate policy family, assumptions, and comparison plan.
+Follow the session's ownership boundary: managers delegate through Arena;
+developers use the requested local or cluster context. A readability-only
+refactor does not require a new policy hypothesis or another corpus traversal.
 
 ## Knowledgebase Maintenance
 

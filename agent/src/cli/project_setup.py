@@ -80,7 +80,7 @@ def create_project_files(project_root: Path, agent_types: tuple[str, ...]) -> No
 
 
 def reinstall_project_guidance(project_root: Path) -> None:
-    """Replace bundled skills and AGENTS.md without removing custom skills."""
+    """Refresh bundled guidance and retire merged skills, preserving custom skills."""
     agents_source = _PROJECT_TEMPLATE.joinpath("AGENTS.md")
     _write_text_if_changed(project_root / "AGENTS.md", agents_source.read_text(encoding="utf-8"))
 
@@ -96,6 +96,14 @@ def reinstall_project_guidance(project_root: Path) -> None:
         elif skill_target.exists():
             skill_target.unlink()
         _copy_template_tree(skill_source, skill_target)
+
+    # Arena operations now belong to inventory-agent-manager. Remove the old
+    # discovery entry only after its replacement and references are installed.
+    retired_skill = skills_target / "operate-inventory-agent"
+    if retired_skill.is_symlink() or retired_skill.is_file():
+        retired_skill.unlink()
+    elif retired_skill.is_dir():
+        shutil.rmtree(retired_skill)
 
 
 def configured_harnesses(project_root: Path) -> tuple[str, ...]:
