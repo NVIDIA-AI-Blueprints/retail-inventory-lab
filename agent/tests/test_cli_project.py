@@ -108,6 +108,7 @@ def test_project_init_creates_and_commits_project(tmp_path: Path) -> None:
         Path(".agents/skills/python-development/SKILL.md"),
         Path(".agents/skills/python-development/agents/openai.yaml"),
         Path(".agents/skills/run-slurm-cluster/SKILL.md"),
+        Path(".agents/skills/run-slurm-cluster/references/cluster-setup.md"),
         Path(".agents/skills/run-slurm-cluster/scripts/submit_slurm_job.sh"),
         Path(".agents/skills/run-slurm-cluster/scripts/sync_to_cluster.sh"),
         Path(".agents/skills/sequential-decision-analytics/SKILL.md"),
