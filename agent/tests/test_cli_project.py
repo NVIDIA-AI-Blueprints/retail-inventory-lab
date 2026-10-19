@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import json
 import os
+import shutil
 import subprocess
 import tomllib
 from collections.abc import Iterator
@@ -100,7 +101,12 @@ def test_project_init_creates_and_commits_project(tmp_path: Path) -> None:
         Path(".agents/skills/inventory-policy-development/SKILL.md"),
         Path(".agents/skills/inventory-agent-manager/SKILL.md"),
         Path(".agents/skills/inventory-agent-manager/references/arena-lifecycle.md"),
-        Path(".agents/skills/operate-inventory-agent/SKILL.md"),
+        Path(".agents/skills/inventory-agent-manager/references/cli-and-projects.md"),
+        Path(".agents/skills/inventory-agent-manager/references/configuration-and-scope.md"),
+        Path(".agents/skills/inventory-agent-manager/references/dashboard-and-logs.md"),
+        Path(".agents/skills/inventory-policy-development/references/configuration.md"),
+        Path(".agents/skills/python-development/SKILL.md"),
+        Path(".agents/skills/python-development/agents/openai.yaml"),
         Path(".agents/skills/run-slurm-cluster/SKILL.md"),
         Path(".agents/skills/run-slurm-cluster/scripts/submit_slurm_job.sh"),
         Path(".agents/skills/run-slurm-cluster/scripts/sync_to_cluster.sh"),
@@ -145,28 +151,21 @@ def test_project_init_creates_and_commits_project(tmp_path: Path) -> None:
     assert "retail-inventory-lab/tree/main/docs/lab" in agents_content
     assert "retail-inventory-lab/tree/main/inventory-lab/examples" in agents_content
     assert "retail-inventory-lab/tree/main/inventory-lab/configs/experiments" in agents_content
-    manager_skill = (project / ".agents" / "skills" / "inventory-agent-manager" / "SKILL.md").read_text(
-        encoding="utf-8"
-    )
-    assert "# Manager Role" in manager_skill
-    assert "## Dispatch Boundary" in manager_skill
-    assert "## Configuration File Ownership" in manager_skill
-    assert "Do not create an Arena experiment or dispatch a worker solely" in manager_skill
-    assert "launch a generic subagent" in manager_skill
-    assert "## Fail-Closed Rule" in manager_skill
-    assert "If Arena is unavailable or cannot dispatch" in manager_skill
-    assert "Do not fall back" in manager_skill
-    operate_skill = (project / ".agents" / "skills" / "operate-inventory-agent" / "SKILL.md").read_text(
-        encoding="utf-8"
-    )
-    assert "Project experiment and policy configuration files are manager-owned" in operate_skill
-    developer_skill = (project / ".agents" / "skills" / "inventory-policy-development" / "SKILL.md").read_text(
-        encoding="utf-8"
-    )
-    normalized_developer_skill = " ".join(developer_skill.split())
-    assert "Arena owns experiment and worker lifecycle state" in developer_skill
-    assert "path supplied in the Arena developer prompt" in normalized_developer_skill
-    assert "src/<slug>/README.md" in normalized_developer_skill
+    skills_root = project / ".agents" / "skills"
+    expected_skills = {
+        "inventory-agent-manager",
+        "inventory-policy-development",
+        "python-development",
+        "run-slurm-cluster",
+        "sequential-decision-analytics",
+    }
+    assert {path.name for path in skills_root.iterdir()} == expected_skills
+    for installed_file in skills_root.rglob("*"):
+        if installed_file.is_file():
+            packaged_file = project_setup._PROJECT_TEMPLATE.joinpath(
+                ".agents", "skills", *installed_file.relative_to(skills_root).parts
+            )
+            assert installed_file.read_bytes() == packaged_file.read_bytes()
     arena_lifecycle = (
         project / ".agents" / "skills" / "inventory-agent-manager" / "references" / "arena-lifecycle.md"
     ).read_text(encoding="utf-8")
@@ -194,10 +193,12 @@ def test_project_init_creates_and_commits_project(tmp_path: Path) -> None:
     assert "uv run python" not in result.output
 
 
+@pytest.mark.parametrize("retired_skill_kind", ["directory", "symlink"])
 def test_project_update_reinstalls_guidance_and_verifies_detected_harnesses(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
     fake_uv: Path,
+    retired_skill_kind: str,
 ) -> None:
     """Project updates replace bundled guidance while preserving custom skills."""
     project = tmp_path / "existing-project"
@@ -212,6 +213,14 @@ def test_project_update_reinstalls_guidance_and_verifies_detected_harnesses(
     custom_skill = project / ".agents" / "skills" / "custom-project-skill" / "SKILL.md"
     custom_skill.parent.mkdir()
     custom_skill.write_text("custom\n", encoding="utf-8")
+    python_skill = project / ".agents" / "skills" / "python-development"
+    shutil.rmtree(python_skill)
+    retired_skill = project / ".agents" / "skills" / "operate-inventory-agent"
+    if retired_skill_kind == "symlink":
+        retired_skill.symlink_to(custom_skill.parent, target_is_directory=True)
+    else:
+        retired_skill.mkdir()
+        (retired_skill / "SKILL.md").write_text("old operations skill\n", encoding="utf-8")
 
     # A second supported harness config should be detected and repaired in the same update.
     gemini_config = project / ".gemini" / "settings.json"
@@ -232,7 +241,16 @@ def test_project_update_reinstalls_guidance_and_verifies_detected_harnesses(
         ".agents", "skills", "inventory-agent-manager", "SKILL.md"
     ).read_text(encoding="utf-8")
     assert not (manager_skill / "obsolete.md").exists()
+    assert not retired_skill.exists()
+    assert not retired_skill.is_symlink()
     assert custom_skill.read_text(encoding="utf-8") == "custom\n"
+    assert (python_skill / "SKILL.md").read_text(encoding="utf-8") == project_setup._PROJECT_TEMPLATE.joinpath(
+        ".agents", "skills", "python-development", "SKILL.md"
+    ).read_text(encoding="utf-8")
+    for reference in ("cli-and-projects.md", "configuration-and-scope.md", "dashboard-and-logs.md"):
+        assert (manager_skill / "references" / reference).read_bytes() == project_setup._PROJECT_TEMPLATE.joinpath(
+            ".agents", "skills", "inventory-agent-manager", "references", reference
+        ).read_bytes()
     assert json.loads(gemini_config.read_text(encoding="utf-8")) == {
         "theme": "dark",
         "mcpServers": {"arena": {"httpUrl": "http://127.0.0.1:57341/mcp"}},

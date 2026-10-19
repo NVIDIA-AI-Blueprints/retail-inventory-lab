@@ -2,7 +2,16 @@
 
 ## Validation Ladder
 
-Advance only when the previous tier passes:
+For a new policy or numerical training change, advance only when the previous
+tier passes. For a behavior-preserving refactor, use the affected focused checks
+and local smoke, compare relevant saved artifacts, and state the limits of that
+evidence; full retraining is not required for a formatting or readability pass.
+
+Before each run, state the training horizon in simulated days and the evaluation
+warmup/measurement windows. See [configuration.md](configuration.md) for input
+ownership, units, and loading patterns.
+
+The policy validation tiers are:
 
 1. Focused unit tests for shapes, masks, bounds, serialization, and deterministic
    behavior.

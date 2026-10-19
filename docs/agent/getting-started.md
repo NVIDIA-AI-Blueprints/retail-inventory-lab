@@ -67,7 +67,7 @@ It installs `inventory-lab` from the canonical remote Git repository without
 installing the generated project, parent workspace members, or local folders.
 Run project Python commands through `uv run` and keep shared dependencies in
 the generated `pyproject.toml`. New projects include the
-`inventory-agent-manager`, `inventory-policy-development`, `operate-inventory-agent`,
+`inventory-agent-manager`, `inventory-policy-development`, `python-development`,
 `run-slurm-cluster`, and `sequential-decision-analytics` skills under
 `.agents/skills/`. The manager contract and its Arena lifecycle reference live
 in `inventory-agent-manager`; the generated `AGENTS.md` defaults unspecified
