@@ -28,6 +28,10 @@ exposes workflow MCP tools at `http://127.0.0.1:57341/mcp`. Manage its detached
 process with `inventory-arena logs`, `inventory-arena restart`, and
 `inventory-arena stop`. Use `inventory-arena status` to check API health.
 
+Stopping, restarting, and deleting experiments use in-page confirmation modals
+that also work when the Dashboard is embedded in Coder. Choose Cancel or press
+Escape to dismiss a confirmation without changing the experiment.
+
 Configure and inspect an installed Inventory Agent with:
 
 ```bash

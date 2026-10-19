@@ -1,6 +1,8 @@
 // SPDX-FileCopyrightText: Copyright (c) 2026-2026, NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 // SPDX-License-Identifier: Apache-2.0
 
+import { confirmAction } from "./confirmation.js";
+
 const metrics = window.DashboardMetrics;
 
 const TONE_CLASSES = {
@@ -1048,8 +1050,10 @@ async function resumeJudgeItem(button) {
 
 async function stopExperiment(button) {
   const experimentId = button.dataset.stopExperimentId;
-  const confirmed = window.confirm(
-    "Stop this experiment? All active subagent jobs will be cancelled and the experiment will move to Failed.",
+  const confirmed = await confirmAction(
+    "Stop experiment?",
+    "All active subagent jobs will be cancelled and the experiment will move to Failed.",
+    "Stop experiment",
   );
   if (!confirmed) return;
 
@@ -1071,8 +1075,10 @@ async function stopExperiment(button) {
 
 async function restartExperiment(button) {
   const experimentId = button.dataset.restartExperimentId;
-  const confirmed = window.confirm(
-    "Restart this experiment? It will move to Draft and its recorded metrics will be cleared. Associated files will be kept.",
+  const confirmed = await confirmAction(
+    "Restart experiment?",
+    "It will move to Draft and its recorded metrics will be cleared. Associated files will be kept.",
+    "Restart experiment",
   );
   if (!confirmed) return;
 
@@ -1094,8 +1100,10 @@ async function restartExperiment(button) {
 
 async function deleteExperiment(button) {
   const experimentId = button.dataset.deleteExperimentId;
-  const confirmed = window.confirm(
-    "Delete this experiment from Arena? Associated files and job history will be kept.",
+  const confirmed = await confirmAction(
+    "Delete experiment?",
+    "This experiment will be removed from Arena. Associated files and job history will be kept.",
+    "Delete experiment",
   );
   if (!confirmed) return;
 

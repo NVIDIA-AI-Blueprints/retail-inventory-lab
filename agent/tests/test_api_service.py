@@ -288,8 +288,12 @@ def test_api_serves_dashboard_experiment_queries_and_checks(tmp_path: Path, monk
         assert all("Inventory Lab Experiments" in page.text for page in dashboard_pages)
         dashboard_script = client.get("/dashboard.js")
         metrics_script = client.get("/metrics.js")
+        confirmation_script = client.get("/confirmation.js")
         assert dashboard_script.status_code == 200
         assert metrics_script.status_code == 200
+        assert confirmation_script.status_code == 200
+        assert 'import { confirmAction } from "./confirmation.js"' in dashboard_script.text
+        assert '<dialog id="action-confirmation"' in dashboard.text
         assert 'new URL(".", import.meta.url)' in dashboard_script.text
         assert 'appUrl("api/experiment-metrics")' in dashboard_script.text
         assert 'appUrl("api/experiment-statuses")' in dashboard_script.text
