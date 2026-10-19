@@ -85,7 +85,7 @@ The manager uses experiment tools rather than registries or direct state edits:
 Successful mutation tools return the text `success`, except creation and job
 dispatch/continuation, which return records containing the new IDs and dispatch
 guidance. Query tools return records, and rejected operations retain their
-error details.
+error details and return MCP tool errors (`isError: true`).
 
 The manager normally creates and updates the plan, dispatches exactly one
 initial job, and returns control to the user. It uses pause or cancellation only
@@ -129,12 +129,15 @@ The same joined view is available from
 When judge processing blocks an experiment, the experiment drawer shows the
 failure and a **Rerun judge** button. Resolve the underlying cause first; the
 button clears the durable block and requeues the experiment with the judge.
+Successful pause, stop, and reset actions clear the relevant judge blocks without
+rerunning the failed evaluation.
 
 For a nonterminal experiment, **Stop experiment** in the experiment drawer
 cancels every active linked subagent and moves the experiment to `FAIL` after
 confirmation.
 
-The judge evaluates every completed experiment-linked subagent job. Judging is
+The judge evaluates completed experiment-linked subagent jobs except cancelled
+jobs. Judging is
 runtime activity, not a persisted experiment status. The judge reviews the
 plan, experiment report, implementation results, and evaluation evidence with
 fresh eyes. Evaluation should use the simulator and repository workflows as the

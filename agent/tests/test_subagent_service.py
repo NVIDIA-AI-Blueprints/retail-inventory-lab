@@ -31,7 +31,7 @@ from inventory_agent.services.subagents import (
     SubagentTurnResult,
 )
 from inventory_agent.services.subagents.backends import SubagentReconciliation, SubagentReconciliationAction
-from inventory_agent.services.subagents.events import JobEnd, Stop
+from inventory_agent.services.subagents.events import JobCancelled, JobEnd, Stop
 from inventory_agent.services.subagents.runner import BackendObserved, JobFinished, SubmissionStarted
 
 
@@ -786,6 +786,10 @@ def test_subagent_service_stop_marks_running_thread_jobs_cancelled(tmp_path: Pat
         assert service.get_job(job.run_id).status is SubagentJobStatus.CANCELLED
         assert events[-1].topic == "subagents.job-stop"
         assert events[-1].payload["run_ids"] == [job.run_id]
+        terminal_events = [event for event in events if isinstance(event, (JobEnd, JobCancelled))]
+        assert len(terminal_events) == 1
+        assert isinstance(terminal_events[0], JobCancelled)
+        assert terminal_events[0].payload["run_id"] == job.run_id
 
     asyncio.run(run_stop())
 
@@ -1075,16 +1079,17 @@ def test_resumed_acp_job_does_not_inherit_previous_cancelled_result(tmp_path: Pa
 
 
 @pytest.mark.parametrize("status", [SubagentJobStatus.CANCELLED, SubagentJobStatus.INTERRUPTED])
-def test_backend_observed_terminal_job_publishes_one_job_end(
+def test_backend_observed_terminal_job_publishes_one_terminal_event(
     tmp_path: Path,
     status: SubagentJobStatus,
 ) -> None:
-    """Every backend-observed terminal job emits one end event despite a late result."""
+    """Backend-observed terminal jobs emit the appropriate event once despite a late result."""
 
     async def run_test() -> None:
         event_bus = EventBus()
         events: list[AssistantEvent] = []
         event_bus.listen(JobEnd.topic, events.append)
+        event_bus.listen(JobCancelled.topic, events.append)
         registry = _registry(tmp_path / status.value.lower())
         job = _save_job(
             registry,
@@ -1104,6 +1109,8 @@ def test_backend_observed_terminal_job_publishes_one_job_end(
         assert len(events) == 1
         assert events[0].payload["run_id"] == job.run_id
         assert events[0].payload["status"] == status.value
+        expected_type = JobCancelled if status is SubagentJobStatus.CANCELLED else JobEnd
+        assert isinstance(events[0], expected_type)
 
         # A prompt completion racing behind the observation may enrich the job,
         # but must not publish another terminal event.
@@ -1124,12 +1131,13 @@ def test_backend_observed_terminal_job_publishes_one_job_end(
 
 
 def test_runner_preserves_result_after_backend_observed_cancellation(tmp_path: Path) -> None:
-    """A completed prompt enriches its terminal job without duplicating JobEnd."""
+    """A completed prompt enriches its terminal job without duplicating JobCancelled."""
 
     async def run_test() -> None:
         event_bus = EventBus()
         events: list[AssistantEvent] = []
         event_bus.listen(JobEnd.topic, events.append)
+        event_bus.listen(JobCancelled.topic, events.append)
         backend = _BackendObservedCancellationBackend()
         service = SubagentService(
             backends={"developer": backend},
@@ -1155,6 +1163,7 @@ def test_runner_preserves_result_after_backend_observed_cancellation(tmp_path: P
         finished = service.get_job(job.run_id)
         assert finished.status is SubagentJobStatus.CANCELLED
         assert finished.response == "late cancellation result"
+        assert isinstance(events[0], JobCancelled)
         assert len(events) == 1
         await service.close()
 

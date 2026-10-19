@@ -54,6 +54,7 @@ const REFRESH_EVENTS = [
   "subagents.job-scheduled",
   "subagents.job-start",
   "subagents.job-end",
+  "subagents.job-cancelled",
   "subagents.job-stop",
 ];
 

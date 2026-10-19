@@ -15,7 +15,7 @@ from eventbus_test_utils import wait_for_callbacks
 from inventory_agent.services.eventbus import EventBus
 from inventory_agent.services.experiments.models import Experiment
 from inventory_agent.services.inbox import JudgeInboxItem, JudgeInboxService
-from inventory_agent.services.subagents.events import JobEnd
+from inventory_agent.services.subagents.events import JobCancelled, JobEnd
 
 
 class _FakeExperiments:
@@ -265,3 +265,24 @@ def test_judge_model_error_creates_durable_block(tmp_path: Path) -> None:
         await service.close()
 
     asyncio.run(scenario())
+
+
+def test_cancelled_job_does_not_trigger_judge(tmp_path: Path) -> None:
+    """Cancellation events never enqueue a judge evaluation."""
+
+    async def run() -> None:
+        event_bus = EventBus()
+        graph = _FakeJudgeGraph()
+        service = _service(tmp_path, graph, event_bus)
+        await service.start()
+        try:
+            payload = {**_job_end("cancelled-run").payload, "status": "CANCELLED"}
+            JobCancelled(payload).publish(event_bus)
+            await wait_for_callbacks(event_bus)
+            assert service.list_pending() == []
+            assert service.get("cancelled-run") is None
+            assert graph.inputs == []
+        finally:
+            await service.close()
+
+    asyncio.run(run())
