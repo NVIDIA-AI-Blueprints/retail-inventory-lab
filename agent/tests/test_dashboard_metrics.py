@@ -1,17 +1,20 @@
 # SPDX-FileCopyrightText: Copyright (c) 2026-2026, NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 # SPDX-License-Identifier: Apache-2.0
 
-"""Run dependency-free behavior tests for Dashboard metric rendering."""
+"""Run dependency-free behavior tests for the Dashboard."""
 
 from __future__ import annotations
 
 import subprocess
 from pathlib import Path
 
+import pytest
 
-def test_dashboard_metric_javascript() -> None:
-    """Configured metric formatting and ranking pass their Node behavior tests."""
-    test_path = Path(__file__).with_name("dashboard_metrics.test.cjs")
+
+@pytest.mark.parametrize("filename", ["dashboard_metrics.test.cjs", "dashboard_confirmation.test.cjs"])
+def test_dashboard_javascript(filename: str) -> None:
+    """Metric rendering and action confirmations pass their Node behavior tests."""
+    test_path = Path(__file__).with_name(filename)
 
     completed = subprocess.run(
         ["node", "--test", str(test_path)],
