@@ -35,6 +35,14 @@ _INVENTORY_LAB_REQUIREMENT = (
     "inventory-lab @ "
     "git+https://github.com/NVIDIA-AI-Blueprints/retail-inventory-lab.git@main#subdirectory=inventory-lab"
 )
+_CUOPT_SKILLS = (
+    "cuopt-install",
+    "cuopt-multi-objective-exploration",
+    "cuopt-numerical-optimization-api",
+    "cuopt-numerical-optimization-formulation",
+    "cuopt-routing-api-python",
+    "cuopt-server-api-python",
+)
 
 
 @click.group("project")
@@ -61,10 +69,13 @@ def project_init(arguments: tuple[str, ...]) -> None:
     populated_without_git = bool(existing_entries) and not existing_git_repository
     git = shutil.which("git")
     uv = shutil.which("uv")
+    npx = shutil.which("npx")
     if uv is None:
         raise click.ClickException("uv is required to initialize a project")
     if not existing_git_repository and git is None:
         raise click.ClickException("git is required to initialize a project")
+    if npx is None:
+        raise click.ClickException("npx (Node.js and npm) is required to install NVIDIA cuOpt skills")
 
     # Preserve existing contents and create only a missing target directory.
     if not project_root.exists():
@@ -108,6 +119,9 @@ def project_init(arguments: tuple[str, ...]) -> None:
         "--no-install-local",
         _INVENTORY_LAB_REQUIREMENT,
     )
+
+    # Fetch upstream skills rather than maintaining copies in the project template.
+    _install_cuopt_skills(npx, project_root, agent_types)
 
     # Stage new projects and commit only when Git has a complete identity.
     if not existing_git_repository and not populated_without_git:
@@ -359,6 +373,25 @@ def _run_git(git: str, project_root: Path, *args: str) -> None:
     # Prefer Git's own diagnostic when one is available.
     detail = result.stderr.strip() or result.stdout.strip() or f"exit status {result.returncode}"
     raise click.ClickException(f"git {' '.join(args)} failed: {detail}")
+
+
+def _install_cuopt_skills(npx: str, project_root: Path, agent_types: tuple[str, ...]) -> None:
+    """Install NVIDIA's cuOpt skills into the selected project harnesses."""
+    # dcode shares Claude's project configuration; Copilot uses its upstream CLI name.
+    aliases = {"dcode": "claude-code", "vscode-copilot": "github-copilot"}
+    targets = dict.fromkeys(aliases.get(agent_type, agent_type) for agent_type in agent_types)
+    command = [npx, "--yes", "skills@latest", "add", "NVIDIA/cuopt", "--skill", *_CUOPT_SKILLS]
+    for target in targets:
+        command.extend(("--agent", target))
+    command.append("--yes")
+
+    # Keep upstream progress visible and fail before staging an incomplete project.
+    try:
+        result = subprocess.run(command, cwd=project_root, check=False)
+    except OSError as exc:
+        raise click.ClickException(f"unable to install NVIDIA cuOpt skills: {exc}") from exc
+    if result.returncode != 0:
+        raise click.ClickException(f"NVIDIA cuOpt skills installation failed with exit status {result.returncode}")
 
 
 def _run_uv(uv: str, project_root: Path, *args: str) -> None:

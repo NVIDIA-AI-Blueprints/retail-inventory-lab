@@ -60,8 +60,8 @@ inventory-arena project init codex claude-code /path/to/project
 
 Leading arguments select one or more coding-agent MCP configurations. Supported values
 are `codex`, `claude-code`, `dcode`, `opencode`, `zed`, `cursor`, `gemini-cli`,
-and `vscode-copilot`. The path defaults to `.`. The command requires uv and
-creates a standalone, non-package Python project with a local `.venv`,
+and `vscode-copilot`. The path defaults to `.`. The command requires uv,
+Git, and Node.js/npm (`npx`). It creates a standalone, non-package Python project with a local `.venv`,
 `pyproject.toml`, and `uv.lock`.
 It installs `inventory-lab` from the canonical remote Git repository without
 installing the generated project, parent workspace members, or local folders.
@@ -74,12 +74,25 @@ in `inventory-agent-manager`; the generated `AGENTS.md` defaults unspecified
 sessions to that manager skill while keeping the detailed contract out of
 always-loaded guidance.
 
+Initialization also installs six NVIDIA cuOpt workflow skills directly from
+[NVIDIA/cuopt](https://github.com/NVIDIA/cuopt/tree/main/skills) using
+`npx --yes skills@latest add NVIDIA/cuopt --skill ... --agent ... --yes`.
+The skills cover installation, multi-objective exploration, numerical optimization
+APIs and formulation, routing, and server APIs. Installation is project-scoped,
+targets the selected harnesses, and uses the CLI's default symlinks to share skill
+files between harnesses. No cuOpt skill contents are bundled in Inventory Agent.
+`dcode` uses the `claude-code` skill target; `vscode-copilot` uses `github-copilot`.
+Network access to npm and GitHub is required. An installer failure stops init
+before staging or committing files. Run `npx skills update` from the generated
+project to refresh installed upstream skills.
+
 Initialization is additive and idempotent. It preserves existing files, merges
 missing entries into valid JSON client configuration, appends a missing Arena
 server to Codex TOML, and skips `uv init` when `pyproject.toml` already exists.
 It still runs `uv add` to ensure the remote `inventory-lab` dependency is
-present. An existing `.gitignore` is left unchanged; when absent, the packaged
-default is created. An existing `AGENTS.md` is also left unchanged; when absent,
+present and reruns the upstream cuOpt skills installer. An existing `.gitignore`
+is left unchanged; when absent, the packaged default is created.
+An existing `AGENTS.md` is also left unchanged; when absent,
 the packaged shared project guidance is created. Existing conflicting values are
 preserved.
 

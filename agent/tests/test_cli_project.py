@@ -86,6 +86,94 @@ else:
     return log_path
 
 
+@pytest.fixture(autouse=True)
+def fake_npx(tmp_path: Path, fake_uv: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+    """Keep upstream skill installation offline while recording its project scope."""
+    executable = tmp_path / "bin" / "npx"
+    executable.write_text(
+        """#!/usr/bin/env python3
+import json
+import os
+from pathlib import Path
+import sys
+
+root = Path.cwd()
+Path(os.environ["FAKE_NPX_LOG"]).write_text(json.dumps({"cwd": str(root), "args": sys.argv[1:]}))
+if os.environ.get("FAKE_NPX_FAIL"):
+    print("simulated skills failure", file=sys.stderr)
+    raise SystemExit(19)
+(root / "skills-lock.json").write_text('{"version": 1}\\n')
+""",
+        encoding="utf-8",
+    )
+    executable.chmod(0o755)
+    log_path = tmp_path / "npx-command.json"
+    monkeypatch.setenv("FAKE_NPX_LOG", str(log_path))
+    return log_path
+
+
+@pytest.mark.parametrize("agent_type", project_setup.AGENT_TYPES)
+def test_project_init_installs_upstream_cuopt_skills(tmp_path: Path, fake_npx: Path, agent_type: str) -> None:
+    """Each supported harness receives project-scoped skills from NVIDIA's repository."""
+    project = tmp_path / "cuopt-project"
+
+    result = CliRunner().invoke(main, ["project", "init", agent_type, str(project)])
+
+    assert result.exit_code == 0, result.output
+    command = json.loads(fake_npx.read_text(encoding="utf-8"))
+    target = {"dcode": "claude-code", "vscode-copilot": "github-copilot"}.get(agent_type, agent_type)
+    assert command == {
+        "cwd": str(project),
+        "args": [
+            "--yes",
+            "skills@latest",
+            "add",
+            "NVIDIA/cuopt",
+            "--skill",
+            "cuopt-install",
+            "cuopt-multi-objective-exploration",
+            "cuopt-numerical-optimization-api",
+            "cuopt-numerical-optimization-formulation",
+            "cuopt-routing-api-python",
+            "cuopt-server-api-python",
+            "--agent",
+            target,
+            "--yes",
+        ],
+    }
+    assert _git(project, "ls-files", "skills-lock.json") == "skills-lock.json"
+
+
+def test_project_init_requires_npx_before_creating_target(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """A missing skills installer fails before creating project files."""
+    project = tmp_path / "missing-npx"
+    which = project_cli.shutil.which
+    monkeypatch.setattr(project_cli.shutil, "which", lambda name: None if name == "npx" else which(name))
+
+    result = CliRunner().invoke(main, ["project", "init", "codex", str(project)])
+
+    assert result.exit_code == 1
+    assert "npx (Node.js and npm) is required" in result.output
+    assert not project.exists()
+
+
+def test_project_init_skills_failure_prevents_initial_commit(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capfd: pytest.CaptureFixture[str],
+) -> None:
+    """Upstream installer errors remain visible and prevent an initial commit."""
+    project = tmp_path / "failed-skills"
+    monkeypatch.setenv("FAKE_NPX_FAIL", "1")
+
+    result = CliRunner().invoke(main, ["project", "init", "codex", str(project)])
+
+    assert result.exit_code == 1
+    assert "cuOpt skills installation failed with exit status 19" in result.output
+    assert "simulated skills failure" in capfd.readouterr().err
+    assert subprocess.run(["git", "rev-parse", "--verify", "HEAD"], cwd=project, capture_output=True).returncode != 0
+
+
 def test_project_init_creates_and_commits_project(tmp_path: Path) -> None:
     """Project initialization creates the complete skeleton and first commit."""
     subprocess.run(["git", "config", "--global", "user.name", "Inventory Agent Test"], check=True)

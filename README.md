@@ -46,6 +46,9 @@ cd MY-NEW-PROJECT
 
 Project initialization creates a standalone, non-package uv project and
 installs `inventory-lab` directly from this repository's remote Git package.
+It also installs NVIDIA's cuOpt skills from the canonical
+[cuOpt repository](https://github.com/NVIDIA/cuopt/tree/main/skills) for the
+selected agents; Node.js/npm (`npx`) and network access are required.
 Run project Python commands through `uv run`.
 
 Start the Arena services for the project, then launch the manager agent.
