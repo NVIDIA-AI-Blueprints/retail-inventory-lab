@@ -5,6 +5,47 @@ Inventory Agent provides Arena, the service runtime for external manager agents.
 The [project overview](../../README.md) shows the simulator stack and agent
 workflow with architecture diagrams.
 
+## Arena Service Architecture
+
+```mermaid
+---
+config:
+  theme: neo
+  look: neo
+  layout: elk
+---
+flowchart LR
+    User(["User"])
+    ManagerAgent(("Manager Agent"))
+
+    subgraph ArenaApplication["Arena Application"]
+        APIService["API Service"]
+        ExperimentService["Experiment Service"]
+        SubAgentService["Subagent Service"]
+        JudgeAgent(("Judge Agent"))
+        EventBus@{ shape: das, label: "Event Bus" }
+    end
+
+    subgraph ExternalSubAgents["External Subagents"]
+        Developers(("Developer<br>Agents"))
+    end
+
+    User --> ManagerAgent & APIService
+    ManagerAgent --> APIService
+
+    APIService --> ExperimentService & SubAgentService & JudgeAgent
+    ExperimentService --> SubAgentService
+
+    ExperimentService & SubAgentService -.- EventBus -.- JudgeAgent & APIService
+    JudgeAgent --> ExperimentService & SubAgentService
+
+    SubAgentService --> Developers
+```
+
+The diagram shows the manager, Arena services, event bus, judge, and external
+developers. The runtime ownership sections below describe the MCP endpoint and
+durable judge inbox within these service boundaries.
+
 ## Package Boundaries
 
 | Package area | Responsibility |
