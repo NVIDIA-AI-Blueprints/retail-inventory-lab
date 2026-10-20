@@ -17,6 +17,7 @@ from typing import ClassVar
 from typing_extensions import override
 
 from ...config import REPO_ROOT, SUBAGENT_STORE, SubagentsConfig
+from ...project_paths import ProjectPaths
 from ..eventbus import ApplicationService, EventBus
 from ..registry import Registry
 from .backends import (
@@ -85,6 +86,7 @@ class SubagentService(ApplicationService):
     ) -> None:
         super().__init__(event_bus=event_bus)
         resolved_workspace_root = Path(workspace_root).expanduser().resolve()
+        self._paths = ProjectPaths(resolved_workspace_root)
         self._backends: dict[str, SubagentBackend] = dict(backends)
         self._registry: Registry[SubagentJob] = registry
         self._task_manager: RunTaskManager = RunTaskManager()
@@ -95,6 +97,18 @@ class SubagentService(ApplicationService):
         self._pending_activity_by_run: dict[str, dict[int, SubagentActivity]] = {}
         self._activity_flush_handles: dict[str, asyncio.TimerHandle] = {}
         self._published_job_terminal_run_ids: set[str] = set()
+        # Reject external cache destinations before starting any backend.
+        for backend in self._backends.values():
+            if backend.response_cache is not None:
+                self._paths.resolve(backend.response_cache)
+        normalized = []
+        for job in registry.list_all():
+            if job.response_path is not None:
+                job.response_path = self._paths.relative(job.response_path).as_posix()
+            normalized.append(job)
+        for job in normalized:
+            if job != registry.get(job.run_id):
+                registry.save(job)
         for subagent_name, backend in self._backends.items():
             backend.set_workspace_root(resolved_workspace_root)
             backend.set_activity_sink(partial(self._record_activity, subagent_name))
@@ -387,7 +401,8 @@ class SubagentService(ApplicationService):
             if isinstance(update, JobFinished):
                 now = datetime.now(UTC)
                 job.response = job.response or update.response
-                job.response_path = job.response_path or update.response_path
+                response_path = job.response_path or update.response_path
+                job.response_path = None if response_path is None else self._paths.relative(response_path).as_posix()
                 job.updated_at = now
                 job.finished_at = job.finished_at or now
                 self._registry.save(job)
@@ -413,7 +428,9 @@ class SubagentService(ApplicationService):
             now = datetime.now(UTC)
             job.status = _job_status_from_turn_state(update.result.state)
             job.response = update.response
-            job.response_path = update.response_path
+            job.response_path = (
+                None if update.response_path is None else self._paths.relative(update.response_path).as_posix()
+            )
             job.updated_at = now
             job.finished_at = now
             self._registry.save(job)

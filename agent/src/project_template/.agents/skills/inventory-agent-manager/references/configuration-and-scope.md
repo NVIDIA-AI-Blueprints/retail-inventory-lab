@@ -15,9 +15,12 @@
 │   └── api.access.log
 └── projects/
     └── <repo-name>-<path-hash>/
-        ├── experiments/
-        ├── judge_inbox/
-        └── subagents/
+        └── arena.pid
+
+<project-root>/.arena/
+├── experiments/
+├── judge_inbox/
+└── subagents/
 ```
 
 Only `config.yaml` is required before startup. `.env` supplies secrets named by
@@ -32,18 +35,27 @@ strict validation rejects them. Refresh installed guidance with
 ## Project Scope
 
 The nearest Git root containing the process working directory determines the
-project. Its key combines the directory name and a stable hash of its resolved
-absolute path. Moving or cloning a repository therefore creates a different
-project-state directory.
+project. State is stored in its `.arena/`, which is Git-trackable and excluded
+from Slurm synchronization. Each worktree has separate state. Only PID metadata
+uses the checkout name and absolute-path hash under `AGENT_ROOT`.
 
-- `projects/<repo-key>/experiments/`: experiment registry.
-- `projects/<repo-key>/judge_inbox/`: queued and blocked judge work.
-- `projects/<repo-key>/subagents/`: subagent registry.
+- `.arena/experiments/`: experiment registry.
+- `.arena/judge_inbox/`: queued and blocked judge work.
+- `.arena/subagents/`: subagent registry.
 - Repository `AGENTS.md`: instructions consumed by the selected external manager.
 - Repository `.agents/skills/`: workflows consumed by supported external agents.
 
 Do not edit registry files directly. Use Arena MCP tools, the Dashboard, or
 supported CLI commands.
+
+Artifact paths are project-relative. Absolute inputs inside the root are
+normalized; traversal and symlinks escaping it are rejected. Resolve relative
+paths from the project root even when the current directory is nested.
+Startup migrates legacy JSON registries for the current checkout before loading
+services. Stop the old daemon first; conflicts or invalid records stop migration
+without deleting legacy data. Explicit store overrides are left alone. Migrate
+before moving an old checkout. Copied pending judge work can resume on startup;
+external worker sessions are not made portable by copying state.
 
 ## Path Overrides
 

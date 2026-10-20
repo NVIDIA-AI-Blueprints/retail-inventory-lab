@@ -42,8 +42,9 @@ and atomically replace active files only after validation. Never inspect or
 populate secret values.
 
 `project clear` removes the current repository's experiments, subagent jobs,
-and judge inbox state under `$AGENT_ROOT/projects/`. It preserves the repository,
-shared configuration, secrets, and logs. Stop Arena before clearing.
+and judge inbox state under the repository's `.arena/`. It preserves other
+repository files, shared configuration, secrets, logs, and machine-local PID
+metadata. Stop Arena before clearing.
 
 ## Project Initialization
 

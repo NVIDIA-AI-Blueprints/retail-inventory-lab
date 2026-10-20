@@ -29,6 +29,9 @@ subagents:
 os.environ["AGENT_ROOT"] = str(_AGENT_TEST_ROOT)
 os.environ["AGENT_CONFIG"] = str(_AGENT_CONFIG)
 os.environ["AGENT_ENV_FILE"] = str(_AGENT_TEST_ROOT / ".env")
+os.environ["AGENT_EXPERIMENT_STORE"] = str(_AGENT_TEST_ROOT / "experiments")
+os.environ["AGENT_SUBAGENT_STORE"] = str(_AGENT_TEST_ROOT / "subagents")
+os.environ["AGENT_JUDGE_INBOX_STORE"] = str(_AGENT_TEST_ROOT / "judge_inbox")
 
 
 def pytest_sessionfinish() -> None:

@@ -15,6 +15,7 @@ from typing_extensions import override
 
 from ...config import EXPERIMENT_STORE, REPO_ROOT, ExperimentConfig, MetricCatalog, MetricDefinition
 from ...helpers import file_read_no_fail
+from ...project_paths import ProjectPaths
 from ..eventbus import ApplicationService, EventBus
 from ..registry import Registry
 from ..subagents.models import EXPERIMENT_JOB_ROLE_METADATA_KEY, SubagentJob
@@ -96,11 +97,17 @@ class ExperimentService(ApplicationService):
         super().__init__(event_bus=event_bus)
         self._registry: Registry[Experiment] = registry
         self._repo_root: Path = repo_root.expanduser().resolve()
+        self._paths = ProjectPaths(self._repo_root)
         self._metric_definitions: tuple[MetricDefinition, ...] = tuple(
             (metric_catalog or MetricCatalog()).model_copy(deep=True).metrics
         )
         self._subagents: SubagentService | None = subagents
         self._dispatch_locks: dict[str, asyncio.Lock] = {}
+        # Validate the whole loaded registry before rewriting legacy absolute paths.
+        normalized = [self._normalize_paths(record) for record in registry.list_all()]
+        for record in normalized:
+            if record != registry.get(record.id):
+                registry.save(record)
 
     @classmethod
     @override
@@ -144,10 +151,10 @@ class ExperimentService(ApplicationService):
             raise ValueError("Experiment slug must be one non-empty relative path segment.")
 
         root = self._repo_root
-        src_dir_path = root / "src" / slug
-        plan_md_path = root / "plans" / f"{slug}.md"
-        run_dir_path = root / "runs" / slug
-        report_md_path = src_dir_path / "README.md"
+        src_dir_path = self._paths.resolve(root / "src" / slug)
+        plan_md_path = self._paths.resolve(root / "plans" / f"{slug}.md")
+        run_dir_path = self._paths.resolve(root / "runs" / slug)
+        report_md_path = self._paths.resolve(src_dir_path / "README.md")
 
         artifact_paths = (src_dir_path, plan_md_path, run_dir_path, report_md_path)
         existing_paths = [path for path in artifact_paths if path.exists()]
@@ -167,22 +174,39 @@ class ExperimentService(ApplicationService):
             created_at=now,
             updated_at=now,
             parent_id=parent_id,
-            plan_md_path=plan_md_path,
-            src_dir_path=src_dir_path,
-            run_dir_path=run_dir_path,
-            report_md_path=report_md_path,
+            plan_md_path=self._paths.relative(plan_md_path),
+            src_dir_path=self._paths.relative(src_dir_path),
+            run_dir_path=self._paths.relative(run_dir_path),
+            report_md_path=self._paths.relative(report_md_path),
         )
         self._registry.save(experiment)
         self._publish(ExperimentCreated(experiment.to_dict()))
         _LOGGER.info("Created experiment %s with status %s.", experiment.id, experiment.status.value)
         return experiment
 
+    def artifact_path(self, path: Path | str) -> Path:
+        """Resolve an artifact for filesystem access within the project root."""
+        return self._paths.resolve(path)
+
+    def read_artifact(self, path: Path | None) -> str | None:
+        """Read a report or plan after checking its project boundary."""
+        return file_read_no_fail(None if path is None else self.artifact_path(path))
+
+    def _normalize_paths(self, experiment: Experiment) -> Experiment:
+        """Normalize known artifact fields without interpreting prose as paths."""
+        data = experiment.model_dump()
+        for name in ("plan_md_path", "src_dir_path", "run_dir_path", "report_md_path"):
+            path = data[name]
+            if path is not None:
+                data[name] = self._paths.relative(path)
+        return Experiment.model_validate(data)
+
     def get(self, experiment_id: str) -> Experiment:
         """Return an experiment by id."""
         experiment = self._registry.get(experiment_id)
         if experiment is None:
             raise ExperimentNotFoundError(experiment_id)
-        return experiment
+        return self._normalize_paths(experiment)
 
     def delete(self, experiment_id: str) -> Experiment:
         """Remove an idle experiment record while preserving all artifacts."""
@@ -204,7 +228,7 @@ class ExperimentService(ApplicationService):
 
     def list_all(self) -> list[Experiment]:
         """Return all experiments."""
-        return self._registry.list_all()
+        return [self._normalize_paths(record) for record in self._registry.list_all()]
 
     def update(
         self,
@@ -257,10 +281,10 @@ class ExperimentService(ApplicationService):
         plan = markdown.strip()
         if not plan:
             raise ExperimentActionRejectedError("Experiment plan must not be empty.")
-        if file_read_no_fail(current.plan_md_path) == plan:
+        if self.read_artifact(current.plan_md_path) == plan:
             return current
 
-        current.plan_md_path.write_text(f"{plan}\n", encoding="utf-8")
+        self.artifact_path(current.plan_md_path).write_text(f"{plan}\n", encoding="utf-8")
         current.updated_at = datetime.now(UTC)
         self._registry.save(current)
         self._publish(ExperimentUpdated(current.to_dict()))
@@ -326,7 +350,7 @@ class ExperimentService(ApplicationService):
         metrics = metrics or {}
         if current.report_md_path is None:
             raise ExperimentActionRejectedError("Experiment has no report path.")
-        report = (file_read_no_fail(current.report_md_path) or "").strip()
+        report = (self.read_artifact(current.report_md_path) or "").strip()
         if (
             current.status in TERMINAL_EXPERIMENT_STATUSES
             and current.status is status
@@ -416,7 +440,7 @@ class ExperimentService(ApplicationService):
             return current
         if current.report_md_path is None:
             raise ExperimentActionRejectedError("Experiment has no report path.")
-        current.report_md_path.write_text(f"{_CANCELLATION_REPORT}\n", encoding="utf-8")
+        self.artifact_path(current.report_md_path).write_text(f"{_CANCELLATION_REPORT}\n", encoding="utf-8")
         return self.finalize(
             experiment_id,
             status=ExperimentStatus.FAIL,

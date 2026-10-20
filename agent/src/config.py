@@ -547,9 +547,9 @@ def _repo_key(repo_root: Path) -> str:
 
 
 REPO_KEY = _repo_key(REPO_ROOT)
-PROJECT_STATE_ROOT = AGENT_ROOT / "projects" / REPO_KEY
-PROJECT_STATE_ROOT.mkdir(mode=0o700, parents=True, exist_ok=True)
-ARENA_PID = PROJECT_STATE_ROOT / ARENA_PID_DEFAULT
+LEGACY_PROJECT_STATE_ROOT = AGENT_ROOT / "projects" / REPO_KEY
+PROJECT_STATE_ROOT = REPO_ROOT / ".arena"
+ARENA_PID = LEGACY_PROJECT_STATE_ROOT / ARENA_PID_DEFAULT
 
 
 # Calculate paths to locations in their owning roots
@@ -559,14 +559,18 @@ def _get_path(
     kind: _PathKind = "file",
     *,
     root: Path = AGENT_ROOT,
+    create: bool = True,
 ) -> Path:
     """Return a configured path under its default root."""
     # recall path from either default or env var override
     path = Path(os.environ.get(env_var, str(root / default_name))).expanduser()
+    if root == PROJECT_STATE_ROOT and not path.is_absolute():
+        path = (REPO_ROOT / path).resolve()
 
     # ensure parent directories exist
     parent = path if kind == "dir" else path.parent
-    parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+    if create:
+        parent.mkdir(mode=0o700, parents=True, exist_ok=True)
 
     # update the env var for consistency and return
     os.environ[env_var] = str(path)
@@ -575,13 +579,18 @@ def _get_path(
 
 ENV_FILE = _get_path(ENV_FILE_DEFAULT, ENV_FILE_ENV_VAR, kind="file")
 CONFIG_FILE = _get_path(CONFIG_FILE_DEFAULT, CONFIG_FILE_ENV_VAR, kind="file")
-SUBAGENT_STORE = _get_path(SUBAGENT_STORE_DEFAULT, SUBAGENT_STORE_ENV_VAR, kind="dir", root=PROJECT_STATE_ROOT)
-EXPERIMENT_STORE = _get_path(EXPERIMENT_STORE_DEFAULT, EXPERIMENT_STORE_ENV_VAR, kind="dir", root=PROJECT_STATE_ROOT)
+SUBAGENT_STORE = _get_path(
+    SUBAGENT_STORE_DEFAULT, SUBAGENT_STORE_ENV_VAR, kind="dir", root=PROJECT_STATE_ROOT, create=False
+)
+EXPERIMENT_STORE = _get_path(
+    EXPERIMENT_STORE_DEFAULT, EXPERIMENT_STORE_ENV_VAR, kind="dir", root=PROJECT_STATE_ROOT, create=False
+)
 JUDGE_INBOX_STORE = _get_path(
     JUDGE_INBOX_STORE_DEFAULT,
     JUDGE_INBOX_STORE_ENV_VAR,
     kind="dir",
     root=PROJECT_STATE_ROOT,
+    create=False,
 )
 LOG_DIR = _get_path(LOG_DIR_DEFAULT, LOG_DIR_ENV_VAR, kind="dir")
 

@@ -13,6 +13,7 @@ from typing import Self
 
 from . import config
 from .agent import build_judge_graph
+from .project_state import migrate_project_state
 from .services.api.service import APIService
 from .services.eventbus import EventBus, Shutdown
 from .services.experiments import ExperimentService
@@ -41,6 +42,16 @@ class Application:
         """Construct the Inventory Agent service runtime."""
         _LOGGER.info("Bootstrapping application.")
         runtime_config = config.get_config()
+        migrate_project_state(
+            config.REPO_ROOT,
+            config.LEGACY_PROJECT_STATE_ROOT,
+            {
+                "experiments": config.EXPERIMENT_STORE,
+                "subagents": config.SUBAGENT_STORE,
+                "judge_inbox": config.JUDGE_INBOX_STORE,
+            },
+            config.ARENA_PID,
+        )
         event_bus = EventBus()
         subagent_service = SubagentService.from_config(runtime_config.subagents, event_bus=event_bus)
         experiment_service = ExperimentService.from_config(

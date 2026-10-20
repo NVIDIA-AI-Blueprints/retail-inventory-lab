@@ -9,7 +9,7 @@ from typing import TYPE_CHECKING
 
 from pydantic import BaseModel, Field
 
-from ...helpers import file_read_no_fail, tool_response_json
+from ...helpers import tool_response_json
 from ..errors import OperationError
 from ..subagents import (
     SubagentJob,
@@ -112,8 +112,8 @@ class ExperimentOperations:
                 ),
             },
             "developer_jobs": [job.model_dump(mode="json") for job in jobs if job.experiment_role == "developer"],
-            "plan_markdown": file_read_no_fail(experiment.plan_md_path),
-            "report_markdown": file_read_no_fail(experiment.report_md_path),
+            "plan_markdown": self._experiments.read_artifact(experiment.plan_md_path),
+            "report_markdown": self._experiments.read_artifact(experiment.report_md_path),
         }
         return tool_response_json(payload)
 

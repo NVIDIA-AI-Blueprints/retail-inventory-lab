@@ -108,6 +108,7 @@ def test_sync_excludes_dotenv_and_preserves_example(tmp_path: Path) -> None:
     assert ".env" in arguments
     assert ".env.*" in arguments
     assert ".envrc" in arguments
+    assert ".arena" in arguments
     assert arguments.index(".env.example") < arguments.index(".env.*")
     assert "--dry-run" in arguments
     assert arguments[-1] == "cluster:/remote/project\\ with\\ spaces/"

@@ -21,7 +21,6 @@ from fastmcp import FastMCP
 from typing_extensions import override
 
 from ...config import APIConfig, MetricDefinition
-from ...helpers import file_read_no_fail
 from ..eventbus import ApplicationService, AssistantEvent, EventBus
 from ..experiments import Experiment, ExperimentNotFoundError, ExperimentService, ExperimentStatusDetail
 from ..experiments.service import EXPERIMENT_ID_METADATA_KEY
@@ -237,8 +236,8 @@ class APIService(ApplicationService):
                 experiment=summary,
                 developer_jobs=[job for job in jobs if job.experiment_role == "developer"],
                 blocked_judge_items=self._judge_inbox.list_blocked(experiment_id),
-                plan_markdown=file_read_no_fail(experiment.plan_md_path),
-                report_markdown=file_read_no_fail(experiment.report_md_path),
+                plan_markdown=self._experiments.read_artifact(experiment.plan_md_path),
+                report_markdown=self._experiments.read_artifact(experiment.report_md_path),
             )
 
         @app.post("/api/experiments/{experiment_id}/cancel", response_model=Experiment)
