@@ -75,18 +75,3 @@ Open an experiment to inspect its plan, linked jobs, and reports.
 Each experiment retains policy code, evaluation reports, reproduction scripts,
 and trained weights when applicable. Follow the [experiment guide](docs/arena/experiments.md)
 to run your first discovery workflow.
-
-## Software and Terms
-
-PyTorch, Gymnasium, and optional TorchRL support simulation and policy training.
-Arena connects external coding agents through MCP and manages ACP-compatible
-developer workers. Project initialization installs NVIDIA cuOpt workflow skills;
-solver packages and services are configured separately. Custom policies can
-bring other model architectures and training integrations.
-
-Use of the source software is governed by [Apache License 2.0](LICENSE).
-NVIDIA components, models, third-party software, and hosted services remain
-subject to their respective licenses and terms. External model services and
-agent clients require their own credentials. See [COMPONENTS.md](COMPONENTS.md)
-for the component inventory and license links, and [SECURITY.md](SECURITY.md)
-for reporting security issues.
