@@ -7,18 +7,9 @@ from __future__ import annotations
 
 import json
 from collections.abc import Mapping
-from pathlib import Path
 from typing import TypeVar, cast
 
 _Key = TypeVar("_Key")
-
-
-def file_read_no_fail(path: Path | None) -> str | None:
-    """Return stripped file content when the path exists."""
-    if path is None or not path.is_file():
-        return None
-    content = path.read_text(encoding="utf-8").strip()
-    return content or None
 
 
 def nested_get(dict_obj: Mapping[_Key, object] | None, keys: tuple[_Key, ...]) -> object | None:

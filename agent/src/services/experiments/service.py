@@ -14,7 +14,6 @@ from typing import TYPE_CHECKING, ClassVar
 from typing_extensions import override
 
 from ...config import EXPERIMENT_STORE, REPO_ROOT, ExperimentConfig, MetricCatalog, MetricDefinition
-from ...helpers import file_read_no_fail
 from ...project_paths import ProjectPaths
 from ..eventbus import ApplicationService, EventBus
 from ..registry import Registry
@@ -190,7 +189,12 @@ class ExperimentService(ApplicationService):
 
     def read_artifact(self, path: Path | None) -> str | None:
         """Read a report or plan after checking its project boundary."""
-        return file_read_no_fail(None if path is None else self.artifact_path(path))
+        if path is None:
+            return None
+        resolved = self.artifact_path(path)
+        if not resolved.is_file():
+            return None
+        return resolved.read_text(encoding="utf-8").strip() or None
 
     def _normalize_paths(self, experiment: Experiment) -> Experiment:
         """Normalize known artifact fields without interpreting prose as paths."""
