@@ -17,7 +17,7 @@ from typing import ClassVar
 from typing_extensions import override
 
 from ...config import REPO_ROOT, SUBAGENT_STORE, SubagentsConfig
-from ...project_paths import ProjectPaths
+from ...helpers import resolve_project_path
 from ..eventbus import ApplicationService, EventBus
 from ..registry import Registry
 from .backends import (
@@ -85,8 +85,8 @@ class SubagentService(ApplicationService):
         workspace_root: Path | str = REPO_ROOT,
     ) -> None:
         super().__init__(event_bus=event_bus)
-        resolved_workspace_root = Path(workspace_root).expanduser().resolve()
-        self._paths = ProjectPaths(resolved_workspace_root)
+        root = Path(workspace_root).expanduser().resolve()
+        self._workspace_root = root
         self._backends: dict[str, SubagentBackend] = dict(backends)
         self._registry: Registry[SubagentJob] = registry
         self._task_manager: RunTaskManager = RunTaskManager()
@@ -100,23 +100,23 @@ class SubagentService(ApplicationService):
         # Reject external cache destinations before starting any backend.
         for backend in self._backends.values():
             if backend.response_cache is not None:
-                self._paths.resolve(backend.response_cache)
+                resolve_project_path(root, backend.response_cache)
         normalized = []
         for job in registry.list_all():
             if job.response_path is not None:
-                job.response_path = self._paths.relative(job.response_path).as_posix()
+                job.response_path = resolve_project_path(root, job.response_path).relative_to(root).as_posix()
             normalized.append(job)
         for job in normalized:
             if job != registry.get(job.run_id):
                 registry.save(job)
         for subagent_name, backend in self._backends.items():
-            backend.set_workspace_root(resolved_workspace_root)
+            backend.set_workspace_root(root)
             backend.set_activity_sink(partial(self._record_activity, subagent_name))
         self._runner: SubagentJobRunner = SubagentJobRunner(
             get_job=self.get_job,
             update_lifecycle=self._update_lifecycle,
             max_concurrent=max_concurrent,
-            workspace_root=resolved_workspace_root,
+            workspace_root=root,
         )
         self._reconciler: SubagentServiceReconciler = SubagentServiceReconciler(
             backends=self._backends,
@@ -393,6 +393,7 @@ class SubagentService(ApplicationService):
 
     def _update_lifecycle(self, run_id: str, update: SubagentLifecycleUpdate) -> SubagentJob:
         """Persist one lifecycle update and publish its resulting event."""
+        root = self._workspace_root
         job = self.get_job(run_id)
         if job.thread_id is not None and job.status not in TERMINAL_SUBAGENT_JOB_STATUSES:
             self._active_runs_by_thread[(job.subagent, job.thread_id)] = run_id
@@ -402,7 +403,11 @@ class SubagentService(ApplicationService):
                 now = datetime.now(UTC)
                 job.response = job.response or update.response
                 response_path = job.response_path or update.response_path
-                job.response_path = None if response_path is None else self._paths.relative(response_path).as_posix()
+                job.response_path = (
+                    None
+                    if response_path is None
+                    else resolve_project_path(root, response_path).relative_to(root).as_posix()
+                )
                 job.updated_at = now
                 job.finished_at = job.finished_at or now
                 self._registry.save(job)
@@ -429,7 +434,9 @@ class SubagentService(ApplicationService):
             job.status = _job_status_from_turn_state(update.result.state)
             job.response = update.response
             job.response_path = (
-                None if update.response_path is None else self._paths.relative(update.response_path).as_posix()
+                None
+                if update.response_path is None
+                else resolve_project_path(root, update.response_path).relative_to(root).as_posix()
             )
             job.updated_at = now
             job.finished_at = now

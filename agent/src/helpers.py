@@ -7,9 +7,19 @@ from __future__ import annotations
 
 import json
 from collections.abc import Mapping
+from pathlib import Path
 from typing import TypeVar, cast
 
 _Key = TypeVar("_Key")
+
+
+def resolve_project_path(root: Path, path: Path | str) -> Path:
+    """Resolve a project path, rejecting traversal and symlink escapes."""
+    root = root.expanduser().resolve()
+    resolved = (root / Path(path).expanduser()).resolve()
+    if not resolved.is_relative_to(root):
+        raise ValueError(f"Path {path} is outside the project root {root}")
+    return resolved
 
 
 def nested_get(dict_obj: Mapping[_Key, object] | None, keys: tuple[_Key, ...]) -> object | None:

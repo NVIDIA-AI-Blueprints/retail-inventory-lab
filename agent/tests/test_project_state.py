@@ -15,7 +15,7 @@ from pathlib import Path
 import pytest
 
 from inventory_agent.config import _repo_key
-from inventory_agent.project_paths import ProjectPaths
+from inventory_agent.helpers import resolve_project_path
 from inventory_agent.project_state import migrate_project_state
 from inventory_agent.services.experiments.models import Experiment
 from inventory_agent.services.experiments.service import ExperimentService
@@ -34,11 +34,11 @@ def test_project_paths_normalize_input_from_nested_cwd(
     nested = tmp_path / "nested"
     nested.mkdir()
     monkeypatch.chdir(nested)
-    paths = ProjectPaths(tmp_path)
     path = tmp_path / "plans/experiment.md" if absolute else Path("plans/experiment.md")
 
-    assert paths.relative(path) == Path("plans/experiment.md")
-    assert paths.resolve(path) == tmp_path / "plans/experiment.md"
+    resolved = resolve_project_path(tmp_path, path)
+    assert resolved.relative_to(tmp_path) == Path("plans/experiment.md")
+    assert resolved == tmp_path / "plans/experiment.md"
 
 
 def test_project_paths_reject_external_paths_and_symlinks(tmp_path: Path) -> None:
@@ -48,11 +48,10 @@ def test_project_paths_reject_external_paths_and_symlinks(tmp_path: Path) -> Non
     outside = tmp_path / "outside"
     outside.mkdir()
     (root / "escape").symlink_to(outside, target_is_directory=True)
-    paths = ProjectPaths(root)
 
     for path in (outside / "report.md", Path("../outside/report.md"), Path("escape/new/report.md")):
         with pytest.raises(ValueError, match="outside the project root"):
-            paths.resolve(path)
+            resolve_project_path(root, path)
 
 
 def test_experiment_state_survives_relocation_and_nested_startup(

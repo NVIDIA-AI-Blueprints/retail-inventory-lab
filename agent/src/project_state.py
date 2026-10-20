@@ -14,7 +14,7 @@ from urllib.parse import quote
 
 from pydantic import BaseModel
 
-from .project_paths import ProjectPaths
+from .helpers import resolve_project_path
 from .services.experiments.models import Experiment
 from .services.inbox.models import JudgeInboxItem
 from .services.subagents.models import SubagentJob
@@ -27,10 +27,10 @@ _RECORD_TYPES: dict[str, tuple[type[BaseModel], str]] = {
 }
 
 
-def _normalize_state_paths(value: object, paths: ProjectPaths) -> object:
+def _normalize_state_paths(value: object, root: Path) -> object:
     """Normalize typed artifact fields, including copies in persisted event payloads."""
     if isinstance(value, list):
-        return [_normalize_state_paths(item, paths) for item in value]
+        return [_normalize_state_paths(item, root) for item in value]
     if not isinstance(value, dict):
         return value
     normalized: dict[str, object] = {}
@@ -38,20 +38,20 @@ def _normalize_state_paths(value: object, paths: ProjectPaths) -> object:
         if not isinstance(key, str):
             raise ValueError("State record keys must be strings")
         if key in _ARTIFACT_PATH_FIELDS and isinstance(item, str):
-            normalized[key] = paths.relative(item).as_posix()
+            normalized[key] = resolve_project_path(root, item).relative_to(root).as_posix()
         else:
-            normalized[key] = _normalize_state_paths(item, paths)
+            normalized[key] = _normalize_state_paths(item, root)
     return normalized
 
 
 def migrate_project_state(repo_root: Path, legacy_root: Path, stores: dict[str, Path], pid_file: Path) -> None:
     """Import legacy JSON registries atomically without merging divergent state."""
     # Only migrate defaults; explicit store overrides remain operator-owned.
-    paths = ProjectPaths(repo_root)
-    destination = paths.resolve(".arena")
+    repo_root = repo_root.expanduser().resolve()
+    destination = resolve_project_path(repo_root, ".arena")
     for store in stores.values():
         if store.is_relative_to(repo_root / ".arena"):
-            paths.resolve(store)
+            resolve_project_path(repo_root, store)
     selected = [name for name in _RECORD_TYPES if stores[name].resolve() == destination / name]
     sources = [name for name in selected if (legacy_root / name).exists()]
     if not sources:
@@ -84,8 +84,7 @@ def migrate_project_state(repo_root: Path, legacy_root: Path, stores: dict[str, 
             existing = destination / name
             if existing.exists():
                 if existing.is_symlink() or any(
-                    entry.is_symlink() or not entry.is_file() or entry.suffix != ".json"
-                    for entry in existing.iterdir()
+                    entry.is_symlink() or not entry.is_file() or entry.suffix != ".json" for entry in existing.iterdir()
                 ):
                     raise ValueError(f"Unexpected project registry entry in {existing}")
                 shutil.copytree(existing, target)
@@ -97,7 +96,7 @@ def migrate_project_state(repo_root: Path, legacy_root: Path, stores: dict[str, 
                 data = json.loads(record.read_text(encoding="utf-8"))
                 if not isinstance(data, dict):
                     raise ValueError(f"Registry record must be an object: {record}")
-                normalized = _normalize_state_paths(data, paths)
+                normalized = _normalize_state_paths(data, repo_root)
                 model, key = _RECORD_TYPES[name]
                 validated = model.model_validate(normalized)
                 record_id = validated.model_dump()[key]

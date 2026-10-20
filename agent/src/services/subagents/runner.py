@@ -13,7 +13,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import TypeAlias
 
-from ...project_paths import ProjectPaths
+from ...helpers import resolve_project_path
 from .backends import SubagentBackend, SubagentTurnResult
 from .models import TERMINAL_SUBAGENT_JOB_STATUSES, SubagentJob, SubagentJobStatus
 
@@ -76,7 +76,7 @@ class SubagentJobRunner:
         self._get_job: GetSubagentJob = get_job
         self._update_lifecycle: UpdateSubagentLifecycle = update_lifecycle
         self._capacity: asyncio.Semaphore = asyncio.Semaphore(max_concurrent)
-        self._workspace_root: Path = workspace_root
+        self._workspace_root: Path = workspace_root.expanduser().resolve()
 
     async def run_job(self, run_id: str, backend: SubagentBackend, thread_id: str, prompt: str) -> None:
         """Run a subagent prompt and keep the persisted job status updated."""
@@ -174,7 +174,11 @@ class SubagentJobRunner:
                 response_file = _response_path(self._workspace_root, cache_path, job, turn_result.output)
                 response_file.parent.mkdir(parents=True, exist_ok=True)
                 response_file.write_text(turn_result.output, encoding="utf-8")
-                response_path = ProjectPaths(self._workspace_root).relative(response_file).as_posix()
+                response_path = (
+                    resolve_project_path(self._workspace_root, response_file)
+                    .relative_to(self._workspace_root)
+                    .as_posix()
+                )
                 result = f"Subagent result saved to {response_path}."
             except ValueError as exc:
                 _ = self._update_lifecycle(run_id, BackendObserved(status=SubagentJobStatus.FAIL, response=str(exc)))
@@ -210,10 +214,9 @@ def _response_path(
     output: str,
 ) -> Path:
     """Return a deterministic cache path for a completed subagent response."""
-    paths = ProjectPaths(workspace_root)
-    cache_root = paths.resolve(cache_path)
-    return paths.resolve(
-        cache_root / f"{_response_slug(job, output)}-{job.run_id.removeprefix('subagent-run-')[:8]}.md"
+    cache_root = resolve_project_path(workspace_root, cache_path)
+    return resolve_project_path(
+        workspace_root, cache_root / f"{_response_slug(job, output)}-{job.run_id.removeprefix('subagent-run-')[:8]}.md"
     )
 
 

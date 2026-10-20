@@ -14,7 +14,7 @@ from typing import TYPE_CHECKING, ClassVar
 from typing_extensions import override
 
 from ...config import EXPERIMENT_STORE, REPO_ROOT, ExperimentConfig, MetricCatalog, MetricDefinition
-from ...project_paths import ProjectPaths
+from ...helpers import resolve_project_path
 from ..eventbus import ApplicationService, EventBus
 from ..registry import Registry
 from ..subagents.models import EXPERIMENT_JOB_ROLE_METADATA_KEY, SubagentJob
@@ -96,7 +96,6 @@ class ExperimentService(ApplicationService):
         super().__init__(event_bus=event_bus)
         self._registry: Registry[Experiment] = registry
         self._repo_root: Path = repo_root.expanduser().resolve()
-        self._paths = ProjectPaths(self._repo_root)
         self._metric_definitions: tuple[MetricDefinition, ...] = tuple(
             (metric_catalog or MetricCatalog()).model_copy(deep=True).metrics
         )
@@ -150,10 +149,10 @@ class ExperimentService(ApplicationService):
             raise ValueError("Experiment slug must be one non-empty relative path segment.")
 
         root = self._repo_root
-        src_dir_path = self._paths.resolve(root / "src" / slug)
-        plan_md_path = self._paths.resolve(root / "plans" / f"{slug}.md")
-        run_dir_path = self._paths.resolve(root / "runs" / slug)
-        report_md_path = self._paths.resolve(src_dir_path / "README.md")
+        src_dir_path = resolve_project_path(root, root / "src" / slug)
+        plan_md_path = resolve_project_path(root, root / "plans" / f"{slug}.md")
+        run_dir_path = resolve_project_path(root, root / "runs" / slug)
+        report_md_path = resolve_project_path(root, src_dir_path / "README.md")
 
         artifact_paths = (src_dir_path, plan_md_path, run_dir_path, report_md_path)
         existing_paths = [path for path in artifact_paths if path.exists()]
@@ -173,10 +172,10 @@ class ExperimentService(ApplicationService):
             created_at=now,
             updated_at=now,
             parent_id=parent_id,
-            plan_md_path=self._paths.relative(plan_md_path),
-            src_dir_path=self._paths.relative(src_dir_path),
-            run_dir_path=self._paths.relative(run_dir_path),
-            report_md_path=self._paths.relative(report_md_path),
+            plan_md_path=plan_md_path.relative_to(root),
+            src_dir_path=src_dir_path.relative_to(root),
+            run_dir_path=run_dir_path.relative_to(root),
+            report_md_path=report_md_path.relative_to(root),
         )
         self._registry.save(experiment)
         self._publish(ExperimentCreated(experiment.to_dict()))
@@ -185,7 +184,7 @@ class ExperimentService(ApplicationService):
 
     def artifact_path(self, path: Path | str) -> Path:
         """Resolve an artifact for filesystem access within the project root."""
-        return self._paths.resolve(path)
+        return resolve_project_path(self._repo_root, path)
 
     def read_artifact(self, path: Path | None) -> str | None:
         """Read a report or plan after checking its project boundary."""
@@ -202,7 +201,7 @@ class ExperimentService(ApplicationService):
         for name in ("plan_md_path", "src_dir_path", "run_dir_path", "report_md_path"):
             path = data[name]
             if path is not None:
-                data[name] = self._paths.relative(path)
+                data[name] = resolve_project_path(self._repo_root, path).relative_to(self._repo_root)
         return Experiment.model_validate(data)
 
     def get(self, experiment_id: str) -> Experiment:
