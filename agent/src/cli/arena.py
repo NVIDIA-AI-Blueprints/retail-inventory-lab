@@ -186,5 +186,6 @@ def _read_process() -> _ArenaProcess | None:
 
 def _write_process(process: _ArenaProcess) -> None:
     """Persist Arena process metadata for later CLI commands."""
+    _PID_FILE.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
     _PID_FILE.write_text(json.dumps(asdict(process)), encoding="utf-8")
     _PID_FILE.chmod(0o600)

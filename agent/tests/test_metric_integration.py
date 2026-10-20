@@ -76,7 +76,7 @@ subagents:
     experiment = experiments.create(name="Custom policy", slug="custom-policy")
     experiments.set_status(experiment.id, ExperimentStatus.DEVELOP)
     assert experiment.report_md_path is not None
-    experiment.report_md_path.write_text("# Custom policy report\n", encoding="utf-8")
+    (tmp_path / experiment.report_md_path).write_text("# Custom policy report\n", encoding="utf-8")
     experiments.finalize(
         experiment.id,
         status=ExperimentStatus.SUCCESS,

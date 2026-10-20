@@ -54,12 +54,16 @@ boundaries.
 - `src/`: experiment implementations.
 - `runs/`: generated training and evaluation artifacts.
 - `.agents/skills/`: reusable project workflows and references.
+- `.arena/`: project-local Arena JSON state; keep it in project history when
+  committing experiment state. Slurm synchronization excludes it.
 
 For an Arena experiment with slug `<slug>`:
 
 - Read the approved plan from `plans/<slug>.md`.
 - Keep implementation files under `src/<slug>/`.
 - Write the experiment report and final results to `src/<slug>/README.md`.
+- Resolve Arena artifact paths from the project root; external artifact paths
+  are rejected even when supplied as absolute paths or symlinks.
 
 Maintained upstream resources:
 

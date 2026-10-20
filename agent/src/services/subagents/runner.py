@@ -13,6 +13,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import TypeAlias
 
+from ...helpers import resolve_project_path
 from .backends import SubagentBackend, SubagentTurnResult
 from .models import TERMINAL_SUBAGENT_JOB_STATUSES, SubagentJob, SubagentJobStatus
 
@@ -75,7 +76,7 @@ class SubagentJobRunner:
         self._get_job: GetSubagentJob = get_job
         self._update_lifecycle: UpdateSubagentLifecycle = update_lifecycle
         self._capacity: asyncio.Semaphore = asyncio.Semaphore(max_concurrent)
-        self._workspace_root: Path = workspace_root
+        self._workspace_root: Path = workspace_root.expanduser().resolve()
 
     async def run_job(self, run_id: str, backend: SubagentBackend, thread_id: str, prompt: str) -> None:
         """Run a subagent prompt and keep the persisted job status updated."""
@@ -169,16 +170,19 @@ class SubagentJobRunner:
         cache_path = backend.response_cache
         # Cache configured responses, but do not fail a completed job if the write fails.
         if cache_path is not None and turn_result.state == "completed" and turn_result.output.strip():
-            response_file = _response_path(self._workspace_root, cache_path, job, turn_result.output)
             try:
+                response_file = _response_path(self._workspace_root, cache_path, job, turn_result.output)
                 response_file.parent.mkdir(parents=True, exist_ok=True)
                 response_file.write_text(turn_result.output, encoding="utf-8")
                 response_path = (
-                    response_file.relative_to(self._workspace_root).as_posix()
-                    if response_file.is_relative_to(self._workspace_root)
-                    else response_file.as_posix()
+                    resolve_project_path(self._workspace_root, response_file)
+                    .relative_to(self._workspace_root)
+                    .as_posix()
                 )
                 result = f"Subagent result saved to {response_path}."
+            except ValueError as exc:
+                _ = self._update_lifecycle(run_id, BackendObserved(status=SubagentJobStatus.FAIL, response=str(exc)))
+                return
             except OSError:
                 _LOGGER.warning("Unable to cache response for subagent job %s.", run_id, exc_info=True)
         _ = self._update_lifecycle(
@@ -210,8 +214,10 @@ def _response_path(
     output: str,
 ) -> Path:
     """Return a deterministic cache path for a completed subagent response."""
-    cache_root = cache_path if cache_path.is_absolute() else workspace_root / cache_path
-    return cache_root / f"{_response_slug(job, output)}-{job.run_id.removeprefix('subagent-run-')[:8]}.md"
+    cache_root = resolve_project_path(workspace_root, cache_path)
+    return resolve_project_path(
+        workspace_root, cache_root / f"{_response_slug(job, output)}-{job.run_id.removeprefix('subagent-run-')[:8]}.md"
+    )
 
 
 def _response_slug(job: SubagentJob, output: str) -> str:

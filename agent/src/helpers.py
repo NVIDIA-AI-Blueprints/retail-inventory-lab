@@ -13,12 +13,13 @@ from typing import TypeVar, cast
 _Key = TypeVar("_Key")
 
 
-def file_read_no_fail(path: Path | None) -> str | None:
-    """Return stripped file content when the path exists."""
-    if path is None or not path.is_file():
-        return None
-    content = path.read_text(encoding="utf-8").strip()
-    return content or None
+def resolve_project_path(root: Path, path: Path | str) -> Path:
+    """Resolve a project path, rejecting traversal and symlink escapes."""
+    root = root.expanduser().resolve()
+    resolved = (root / Path(path).expanduser()).resolve()
+    if not resolved.is_relative_to(root):
+        raise ValueError(f"Path {path} is outside the project root {root}")
+    return resolved
 
 
 def nested_get(dict_obj: Mapping[_Key, object] | None, keys: tuple[_Key, ...]) -> object | None:

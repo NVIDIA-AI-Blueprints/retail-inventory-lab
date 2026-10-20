@@ -874,7 +874,10 @@ def test_project_clear_removes_only_current_project_state(
     shared_marker = agent_root / "keep.txt"
     shared_marker.parent.mkdir()
     shared_marker.write_text("shared state", encoding="utf-8")
-    project_state = agent_root / "projects" / "repository-key"
+    pid_file = agent_root / "projects/repository-key/arena.pid"
+    pid_file.parent.mkdir(parents=True)
+    pid_file.write_text("machine-local PID metadata", encoding="utf-8")
+    project_state = repository / ".arena"
     project_state.mkdir(parents=True)
     for relative_path in (
         Path("experiments/experiment-one.json"),
@@ -894,6 +897,7 @@ def test_project_clear_removes_only_current_project_state(
     assert not project_state.exists()
     assert repository_marker.read_text(encoding="utf-8") == "keep"
     assert shared_marker.read_text(encoding="utf-8") == "shared state"
+    assert pid_file.read_text(encoding="utf-8") == "machine-local PID metadata"
     assert f"Cleared Inventory Agent project state for {repository}" in result.output
     assert f"Removed {project_state}" in result.output
 
@@ -904,12 +908,13 @@ def test_project_clear_requires_confirmation(
 ) -> None:
     """Declining project-state deletion leaves every file intact."""
     agent_root = tmp_path / "agent-root"
-    project_state = agent_root / "projects" / "repository-key"
+    project_state = tmp_path / ".arena"
     project_state.mkdir(parents=True)
     marker = project_state / "experiments" / "experiment-one.json"
     marker.parent.mkdir()
     marker.write_text("state", encoding="utf-8")
     monkeypatch.setattr(project_cli.config, "AGENT_ROOT", agent_root)
+    monkeypatch.setattr(project_cli.config, "REPO_ROOT", tmp_path)
     monkeypatch.setattr(project_cli.config, "PROJECT_STATE_ROOT", project_state)
 
     result = CliRunner().invoke(main, ["project", "clear"], input="n\n")

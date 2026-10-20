@@ -215,7 +215,8 @@ def project_clear(yes: bool) -> None:
     if not yes:
         click.confirm(
             "Permanently delete this project's experiments, subagent jobs, and judge state? "
-            "Repository files and shared Inventory Agent configuration, secrets, and logs are preserved. "
+            "Other repository files and shared Inventory Agent configuration, secrets, logs, "
+            "and PID metadata are preserved. "
             "Stop running Inventory Agent processes for this project before continuing.",
             abort=True,
         )
@@ -229,12 +230,12 @@ def project_clear(yes: bool) -> None:
 
 def _validated_project_state_root() -> Path:
     """Return the current project state after enforcing its deletion boundary."""
-    projects_root = (config.AGENT_ROOT / "projects").expanduser().resolve()
+    repo_root = config.REPO_ROOT.expanduser().resolve()
     project_state_root = config.PROJECT_STATE_ROOT.expanduser().resolve()
-    if project_state_root == projects_root or project_state_root.parent != projects_root:
+    if project_state_root != repo_root / ".arena":
         raise click.ClickException(
             f"refusing to clear unsafe project state path {project_state_root}; "
-            f"expected one direct child of {projects_root}"
+            f"expected {repo_root / '.arena'}"
         )
     return project_state_root
 

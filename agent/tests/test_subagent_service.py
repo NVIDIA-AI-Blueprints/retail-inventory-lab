@@ -636,6 +636,21 @@ def test_subagent_service_passes_workspace_root_to_backend(tmp_path: Path) -> No
     asyncio.run(run_dispatch())
 
 
+@pytest.mark.parametrize("absolute", [False, True])
+def test_subagent_service_rejects_external_response_cache(tmp_path: Path, absolute: bool) -> None:
+    """A configured cache cannot write outside the project workspace."""
+    workspace = tmp_path / "workspace"
+    workspace.mkdir()
+    backend = _FakeBackend()
+    backend.response_cache = tmp_path / "outside" if absolute else Path("../outside")
+
+    with pytest.raises(ValueError, match="outside the project root"):
+        SubagentService(
+            backends={"developer": backend}, registry=_registry(tmp_path / "jobs"), workspace_root=workspace,
+        )
+    assert not (tmp_path / "outside").exists()
+
+
 def test_subagent_service_caches_configured_response(tmp_path: Path) -> None:
     """SubagentService caches completed results for any configured backend."""
 

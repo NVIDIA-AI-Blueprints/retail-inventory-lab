@@ -106,12 +106,15 @@ secrets, and external deployments are not deleted by the upgrade.
 ## Paths
 
 `AGENT_ROOT` defaults to `~/.inventory-agent`. Global configuration, secrets,
-and logs live there. Repository-specific state lives under
-`$AGENT_ROOT/projects/<repo-key>/`, where `<repo-key>` combines the repository
-directory name with the first 16 hexadecimal characters of the SHA-256 digest
-of its resolved path. That directory contains `judge_inbox/`, `experiments/`,
-and `subagents/`. `AGENT_EXPERIMENT_STORE`, `AGENT_JUDGE_INBOX_STORE`, and
-`AGENT_SUBAGENT_STORE` may override the registry locations. `AGENT_CONFIG` may
+and logs live there. Repository-specific state lives in `<repo-root>/.arena/`,
+containing `judge_inbox/`, `experiments/`, and `subagents/`. The nearest Git root
+determines the project even when Arena starts from a nested directory.
+PID metadata stays at `$AGENT_ROOT/projects/<repo-key>/arena.pid`; the key still
+combines the checkout name and a hash of its resolved absolute path.
+`AGENT_EXPERIMENT_STORE`, `AGENT_JUDGE_INBOX_STORE`, and
+`AGENT_SUBAGENT_STORE` may override the registry locations; relative overrides
+are resolved from the project root. These operator overrides also allow tests
+to isolate stores without writing into the checkout. `AGENT_CONFIG` may
 select another configuration file, and `AGENT_ENV_FILE` may select another
 dotenv secrets file. Application logs are written to
 `$AGENT_ROOT/logs/arena.log`; Uvicorn server, error, and access logs use
@@ -122,9 +125,9 @@ decisions, and failures. Prompts, model responses, secrets, and complete
 configuration payloads are not intentionally logged.
 
 Run `inventory-arena project clear` from a repository to delete its entire
-project-state directory after confirmation. This removes experiments, subagent
-jobs, and judge inbox state. It preserves repository files, user-scoped
-configuration, secrets, and logs. Stop Inventory Agent processes for that
+`.arena/` directory after confirmation. This removes experiments, subagent
+jobs, and judge inbox state. It preserves other repository files, user-scoped
+configuration, secrets, logs, and PID metadata. Stop Inventory Agent processes for that
 project before clearing it.
 
 Registries store one JSON file per record in the existing `experiments/`,
@@ -132,8 +135,27 @@ Registries store one JSON file per record in the existing `experiments/`,
 saves atomically replace the corresponding file before updating memory. Use one
 writer process per project, and stop Arena before editing these files externally.
 Restart to load external changes. Existing DiskCache databases are not read or
-migrated; this version starts with empty registries unless JSON records exist.
+migrated.
 Use `--yes` only for deliberate noninteractive cleanup.
+
+Experiment artifact paths and cached response paths are stored and exposed
+relative to the project root. Absolute inputs inside that root are normalized;
+relative inputs are interpreted from the root, never the process working
+directory. Traversal and symlinks resolving outside the root raise errors.
+This applies to configured response-cache directories as well. Paths embedded
+in free-form prompts or responses are historical text and are not rewritten.
+
+Earlier prerelease registries under `$AGENT_ROOT/projects/<repo-key>/` are not
+imported automatically. Arena uses `.arena/` by default and leaves old state
+untouched; copy it manually if you need that history.
+
+`.arena/` is intentionally Git-trackable; commit its JSON records when preserving
+project history. It contains worker prompts, responses, and pending orchestration
+state. Branch switches retain the checkout's state unless Git changes those
+tracked files; each worktree has its own `.arena/`. Stop Arena before checking out
+different state, and use one writer per checkout. Starting a copied checkout can
+resume pending judge work; external worker sessions remain backend-specific.
+The Slurm sync script excludes `.arena/`.
 
 ## MCP Tool Access
 

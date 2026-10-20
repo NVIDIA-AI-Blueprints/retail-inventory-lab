@@ -139,6 +139,7 @@ if [[ "$delete_requested" -eq 1 ]]; then
 fi
 rsync_args+=(
   --exclude ".git"
+  --exclude ".arena"
   --exclude ".venv"
   --exclude "venv"
   --exclude "__pycache__"
