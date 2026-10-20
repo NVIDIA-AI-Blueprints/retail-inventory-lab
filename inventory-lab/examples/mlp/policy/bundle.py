@@ -121,7 +121,7 @@ def _digest_frame(tag: bytes, payload: bytes) -> bytes:
 
 
 def _canonical_bundle_value(value: Any) -> bytes:
-    """Encode digest schema 1; see docs/config_schema.md for the byte contract."""
+    """Encode digest schema 1; see docs/lab/reference.md for the byte contract."""
     scalar_tags = {type(None): b"n", bool: b"b", int: b"i", float: b"f", str: b"s"}
     if type(value) in scalar_tags:
         payload = json.dumps(

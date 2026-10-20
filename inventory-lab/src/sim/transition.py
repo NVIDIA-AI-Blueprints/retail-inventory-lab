@@ -3,7 +3,7 @@
 
 """Transition kernel for the multi-echelon inventory MDP.
 
-Implements the 10-step transition function from docs/math_appendix.md A.5 as a
+Implements the 10-step transition function from docs/lab/mathematics.md A.5 as a
 single batched GPU function operating on (B, ...) tensors.
 
 The ten steps in order:
@@ -78,7 +78,7 @@ def step(
 ) -> Tensor | tuple[Tensor, Tensor]:
     """Execute one period of the inventory MDP transition in-place on *state*.
 
-    Implements the 10-step contract from docs/math_appendix.md A.5.
+    Implements the 10-step contract from docs/lab/mathematics.md A.5.
     State tensors are updated in-place; the function also returns the scalar
     reward ``r_t = -total_cost_t``.
 

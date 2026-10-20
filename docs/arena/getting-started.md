@@ -1,0 +1,86 @@
+# Get Started With Arena
+
+Arena coordinates AI agents that design, implement, and evaluate inventory
+policies. An external manager works with you on a plan; Arena runs developer
+workers and an automated judge, and records results in the Dashboard.
+
+## Requirements
+
+- macOS, Linux, or Windows with WSL2.
+- Git, `curl`, and access to GitHub.
+- Python 3.11–3.13 and `uv` for the Python environment.
+- Node.js/npm with `npx` for project initialization and developer integrations.
+- A supported external manager and its credentials, plus credentials for the judge endpoint.
+
+A CPU supports small simulator checks. Use an NVIDIA GPU for larger batched
+rollouts and training. Memory needs depend on the scenario, batch, horizon,
+and policy. Simulation jobs can also run remotely or on Slurm.
+
+## Install
+
+```bash
+curl -LsSf https://raw.githubusercontent.com/NVIDIA-AI-Blueprints/retail-inventory-lab/refs/heads/main/install.sh | bash
+inventory-arena --version
+```
+
+The installer uses `uv tool install` for the `inventory-agent` package. It asks
+before installing missing `uv` or Node.js/npm through nvm; prompts default to
+no. Unattended runs require these tools preinstalled. Restart your terminal if
+the installer updates `PATH`. A private repository requires GitHub authentication;
+if raw download access is unavailable, download `install.sh` through GitHub and
+run it locally.
+
+## Configure the Judge and Developer
+
+```bash
+inventory-arena edit config
+inventory-arena edit secrets
+```
+
+The editors create missing files, validate a private draft, and save only valid
+content. They use `$EDITOR`, defaulting to `vim`. Enter credentials in the
+secret editor. Default paths are `~/.inventory-agent/config.yaml` and
+`~/.inventory-agent/.env`.
+
+Choose the judge model endpoint and developer backend in the configuration.
+`judge.model` configures the internal judge; external managers and coding
+agents use their own model settings. See the [Arena reference](reference.md)
+for configuration fields and [custom endpoints](reference.md#custom-model-endpoints).
+
+## Initialize a Project
+
+For a Codex manager, run:
+
+```bash
+inventory-arena project init codex ~/inventory-discovery
+cd ~/inventory-discovery
+```
+
+Replace `codex` with your supported manager type, or select several types.
+Initialization creates a standalone uv project, installs `inventory-lab` from
+GitHub, and adds manager MCP configuration and shared project skills. It also
+installs NVIDIA cuOpt workflow skills from the upstream repository through
+`npx`; network access to GitHub and npm is required. It does not install the
+cuOpt solver itself. Run project Python commands with `uv run`.
+
+Existing files and conflicting configuration values are preserved during init.
+For details, see [project initialization](reference.md#project-initialization).
+
+## Start Arena and Your Manager
+
+From the initialized project, run:
+
+```bash
+inventory-arena start
+inventory-arena status
+codex
+```
+
+Launch your chosen manager normally if you selected another client. Arena
+serves the [Dashboard](http://127.0.0.1:57341/) and MCP tools at
+`http://127.0.0.1:57341/mcp` by default. `start` waits up to 45 seconds for API
+health and judge readiness. If startup fails or times out, follow the
+[operations guide](operations.md#startup-and-diagnostics).
+
+Continue with [run experiments](experiments.md) to draft and dispatch your first
+policy experiment.

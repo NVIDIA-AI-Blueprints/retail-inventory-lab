@@ -1,0 +1,93 @@
+# Operate Arena
+
+Run service commands from the initialized project. One Arena process owns one
+project. External managers connect to that process through MCP.
+
+## Startup and Diagnostics
+
+```bash
+inventory-arena start
+inventory-arena status
+inventory-arena logs --tail 100
+inventory-arena logs -f
+```
+
+`start` and `restart` wait up to 45 seconds for API health and judge readiness.
+An initialization exit returns an error with the log path. On readiness timeout,
+the process remains recorded: use `status` and `logs` to inspect it or `stop`
+to stop it. `status --json` emits structured health and readiness information.
+
+Use `inventory-arena run` to see startup errors in the foreground. A successful
+startup verifies service readiness; a completed job reaching the judge provides
+the end-to-end model check. For model errors, check the endpoint, model ID,
+credential-variable name, and streaming/tool-calling support in the
+[model reference](reference.md#custom-model-endpoints).
+
+```bash
+inventory-arena restart
+inventory-arena stop
+```
+
+Restart after changing secrets or developer configuration. If the executable
+is missing, restart your shell and inspect `uv tool dir --bin`.
+
+## Dashboard Access
+
+The default address is `http://127.0.0.1:57341/`. In remote VS Code, forward the
+configured port from the **Ports** view and choose **Open in Browser** or
+**Open in Preview**. The Dashboard supports forwarded subpaths such as
+`/proxy/57341/`. Keep forwarded ports private: Arena exposes unauthenticated
+mutation tools. Keep `api.port` and the manager MCP URL aligned.
+
+## Permissions and Recovery
+
+Codex and Claude Code developer presets default to asking for tool permissions.
+A pending request pauses the job with **WAITING** status. Open its Dashboard
+job dialog and choose one of the adapter's offered options. Resolving it returns
+the job to **RUNNING**. See [configuration fields](reference.md#configuration-fields)
+for permission policies.
+
+If judging blocks, open the experiment drawer, inspect the reason, and resolve
+the underlying cause. Then choose **Rerun judge** to clear the durable block and
+requeue judging. Your manager can also coordinate explicit recovery through MCP.
+An interrupted developer job can be continued through the manager's recovery
+workflow; pending or running jobs should be left to Arena.
+
+To end active work, choose **Stop experiment** in the experiment drawer and
+confirm. Arena cancels linked active subagents and moves the experiment to
+**Fail**. Ask the manager to pause when you want active jobs stopped and the
+experiment returned to **Draft**.
+
+## Logs and State
+
+Application logs use `$AGENT_ROOT/logs/arena.log` by default. API logs use
+`api.log`, `api.error.log`, and `api.access.log` in the same directory.
+`AGENT_LOGS` overrides the directory. Application records include lifecycle
+changes, job/experiment IDs, recovery decisions, and failures; they do not
+intentionally log prompts, model responses, secrets, or full configuration.
+
+Logs rotate at `logging.max_bytes`, retaining `logging.backup_count` backups
+per file. Process-safe locks coordinate writers. Follow the stable base filename
+with `tail -F`; do not also rotate these files with `logrotate`.
+
+Registries persist JSON records and load them at startup. Use one writer per
+project, and use supported CLI/MCP operations for changes. Stop Arena before
+external state maintenance and restart it to load external changes. See
+[paths](reference.md#paths-and-environment-variables) for storage locations.
+
+## Update or Remove
+
+Rerun the [installer](getting-started.md#install) to update the CLI from `main`.
+Then run `inventory-arena project update` in existing projects. It replaces
+bundled skill directories and root `AGENTS.md`, preserves custom sibling skills,
+and verifies detected manager MCP configurations. Review local guidance before
+updating. Refresh upstream cuOpt skills separately with `npx skills update`.
+
+Remove the CLI with `uv tool uninstall inventory-agent`. Configuration, secrets,
+logs, and project state remain on disk.
+
+To deliberately discard project workflow state, stop Arena and run
+`inventory-arena project clear`. It asks for confirmation and deletes the
+project's experiment, subagent, and judge-inbox records. Repository artifacts,
+global configuration, secrets, and logs remain. Use `-y` only for deliberate
+noninteractive cleanup.

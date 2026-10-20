@@ -1,36 +1,27 @@
-# Inventory Agent Architecture
+# Architecture
 
-Inventory Agent provides Arena, a project-scoped service runtime for external
-manager agents. Arena owns durable experiment workflow state, managed workers,
-judge automation, the Dashboard, API, and MCP tools. The manager itself runs in
-Codex, Claude Code, Zed, or another supported client.
+The workspace has two packages. Inventory Lab owns simulation and evaluation;
+Inventory Agent provides Arena, the service runtime for external manager agents.
+The [project overview](../../README.md) shows the simulator stack and agent
+workflow with architecture diagrams.
 
-```mermaid
-flowchart LR
-    User([User]) --> Manager((External manager))
-    User --> Dashboard
+## Package Boundaries
 
-    subgraph Arena
-        MCP[MCP endpoint]
-        API[API and Dashboard]
-        Experiments[Experiment service]
-        Subagents[Subagent service]
-        Inbox[Judge inbox]
-        Judge((Judge))
-        Bus[Event bus]
-    end
+| Package area | Responsibility |
+| --- | --- |
+| `inventory-lab/src/sim/` | State, demand, lead times, feasibility, transitions, costs, rewards, and KPIs |
+| `inventory-lab/src/graph/` and `src/config/` | Compiled topology and validated scenario/caller inputs |
+| `inventory-lab/src/envs/` | Thin Gymnasium and TorchRL adapters |
+| `inventory-lab/src/evaluation/` | Monte Carlo execution, provenance, and result persistence |
+| `inventory-lab/src/training/` and `src/tracking/` | Reusable policy utilities, transforms, and tracking |
+| `agent/src/services/` | Experiments, workers, judge inbox, API, MCP, registries, and events |
+| `agent/src/agent/` | Embedded judge, model, prompt, and middleware |
+| `agent/src/cli/` | Installation-facing configuration and project/service commands |
+| `agent/src/project_template/` | Consumer project guidance, agent skills, and manager configuration |
 
-    Manager --> MCP
-    MCP --> Experiments & Subagents & Inbox
-    Dashboard --> API
-    API --> Experiments & Subagents & Inbox
-    Experiments --> Subagents
-    Experiments & Subagents --> Bus
-    Bus --> Inbox & API
-    Inbox --> Judge
-    Judge --> MCP
-    Subagents --> Developers((Developers))
-```
+Simulator semantics stay in the simulator. Adapters, policies, training loops,
+and Arena consume its contracts. Project skills own agent operating instructions;
+user documentation explains workflows without duplicating those instructions.
 
 ## Runtime Ownership
 

@@ -4,7 +4,7 @@
 """SimState: flat dataclass of tensors representing batched simulator state.
 
 All tensors are placed on the device specified at construction time.
-Shapes follow docs/lab/math_appendix.md A.2 and A.9.
+Shapes follow docs/lab/mathematics.md A.2 and A.9.
 
 Dimensions:
     B       -- number of parallel environments (batch size)

@@ -13,7 +13,7 @@ NOT enforce those constraints.
 
 Integer rounding (``round_to_int=True``) projects actions to the nearest
 integer via ``torch.round``, matching the integer projection applied to demand
-(equation D in ``docs/lab/math_appendix.md``) and lead times. The output remains
+(equation D in ``docs/lab/mathematics.md``) and lead times. The output remains
 float32 so downstream tensor ops are unaffected.
 
 Design rules (from skills/inventory-policy-development/references/policy-design.md):

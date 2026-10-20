@@ -1,35 +1,33 @@
 # Documentation
 
-Inventory Lab is organized around agent-driven policy discovery. Agents bring or
-generate a supply-chain topology, Inventory Lab compiles it into a Network Graph
-and simulator, TorchRL supplies the training framework, and policies are
-evaluated against simulator-owned costs, rewards, and KPIs.
+Start with the [project overview](../README.md) to see how coordinated agents
+and reproducible simulation support algorithmic discovery.
 
-Start with the top-level [`README.md`](../README.md) for the project overview
-and shared responsibility model.
+## Discover Policies With Arena
 
-## Inventory Lab
+1. [Get started](arena/getting-started.md): install, configure, and start Arena.
+2. [Run experiments](arena/experiments.md): plan, dispatch, review, and compare policies.
+3. [Operate Arena](arena/operations.md): services, permissions, failures, and recovery.
+4. [Arena reference](arena/reference.md): CLI commands, configuration, model endpoints, and MCP tools.
 
-- [Lab documentation](lab/README.md) - installation, direct environment use,
-  networks, scenarios, configuration, and simulator semantics.
+## Use Inventory Lab Directly
 
-## Inventory Agent
+1. [Get started](lab/getting-started.md): install and evaluate a baseline.
+2. [Use the environment](lab/environment.md): observations, actions, rewards, and episode boundaries.
+3. [Implement a policy](lab/policies.md): heuristics, trusted local code, and decision inputs.
+4. [Train with TorchRL](lab/training.md): training, checkpoints, and tracking.
+5. [Evaluate policies](lab/evaluation.md): protocols, metrics, reproducibility, and artifacts.
+6. [Create a scenario](lab/scenarios.md): bundles, network topology, and operating conditions.
+7. [Library reference](lab/reference.md): public APIs, configuration models, and provenance contracts.
+8. [Simulator mathematics](lab/mathematics.md): state, transition order, constraints, costs, and KPIs.
 
-- [Inventory Agent documentation](agent/README.md) - installation, Arena CLI,
-  manager MCP setup, configuration, architecture, and experiment lifecycle.
+## Contribute
 
-## Policy Discovery
+- [Contributing](../CONTRIBUTING.md): workspace setup, checks, and pull requests.
+- [Architecture](development/architecture.md): package and service ownership.
+- [Testing](../inventory-lab/tests/README.md): simulator validation and acceptance criteria.
+- [Performance](development/performance.md): reproducible profiling and memory measurement.
 
-- [Inventory Agent manager skill](../agent/src/project_template/.agents/skills/inventory-agent-manager/SKILL.md) -
-  manager role, delegation boundaries, task routing, and Arena lifecycle and
-  recovery procedures.
-- [Inventory policy development skill](../agent/src/project_template/.agents/skills/inventory-policy-development/SKILL.md) -
-  agent-facing policy design, training, portability, validation, and comparison
-  standards.
-- [Sequential decision analytics skill](../agent/src/project_template/.agents/skills/sequential-decision-analytics/SKILL.md) -
-  concepts, algorithms, and graph navigation for experiment design.
-
-## Testing
-
-- [`../inventory-lab/tests/README.md`](../inventory-lab/tests/README.md) - test tiers, acceptance groups,
-  simulator invariants, and closeout guidance for agents changing behavior.
+Coding-agent instructions live in the root and package `AGENTS.md` files.
+The [project skills](../agent/src/project_template/.agents/skills/) own the
+manager and policy-development operating instructions installed by Arena.

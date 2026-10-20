@@ -139,9 +139,6 @@ command. Check competing GPU processes before timing and wait for occupied or
 uncoordinated resources. Record actual device, versions, source import, workload,
 pass/skip counts and limitations with release evidence.
 
-The assertion disposition map and release evidence live in
-[simulator-test-cleanup.md](../../docs/simulator-test-cleanup.md).
-
 ## GPU benchmark and bounded trajectory contracts
 
 ### CPU/GPU acceleration benchmark
@@ -184,7 +181,7 @@ external measurement because it excludes setup. Do not assert a
 hardware-specific speedup in CI.
 
 The maintained GPU benchmark CLI and its measurement boundaries are documented
-in [GPU simulator performance](../../docs/gpu_simulator_performance.md).
+in [GPU simulator performance](../../docs/development/performance.md).
 `test_gpu_benchmark_*` in `regression/test_gpu_improvement_contracts.py` protects fixed-work scaling,
 summary statistics, explicit lead-time modes, multi-cycle reset and seeded replay.
 

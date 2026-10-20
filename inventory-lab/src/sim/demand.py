@@ -5,7 +5,7 @@
 
 GPU-side stochastic sampler for exogenous retail demand.
 
-Normal sampling implements equation (D) from docs/math_appendix.md A.4:
+Normal sampling implements equation (D) from docs/lab/mathematics.md A.4:
 
     D_{n,k,t} = max(0, round(Normal(mu, sigma)))
 
@@ -125,7 +125,7 @@ class DemandSampler:
         self._K = K
 
         # Warn if integer projection deviates from the canonical contract
-        # (math_appendix.md equation D specifies nearest-integer rounding).
+        # (mathematics.md equation D specifies nearest-integer rounding).
         if config.integer_projection != "round":
             logger.warning(
                 "Demand integer_projection='%s' deviates from the canonical "

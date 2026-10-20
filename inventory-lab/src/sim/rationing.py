@@ -4,7 +4,7 @@
 """Proportional rationing module.
 
 Implements Step 4 of the 10-step transition (equation T6a in
-docs/lab/math_appendix.md A.5).
+docs/lab/mathematics.md A.5).
 
 For each source node n and SKU k, if total outbound requests exceed available
 on-hand inventory, each request is scaled proportionally so that the total
@@ -40,7 +40,7 @@ def proportional_rationing(
 ) -> Tensor:
     """Apply proportional rationing then edge-bound and capacity-pool enforcement.
 
-    Implements equations (T6a) and (T6b) from docs/lab/math_appendix.md A.5.
+    Implements equations (T6a) and (T6b) from docs/lab/mathematics.md A.5.
 
     Parameters
     ----------
