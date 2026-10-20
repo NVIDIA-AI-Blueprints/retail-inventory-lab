@@ -22,6 +22,8 @@ from pydantic import (
     model_validator,
 )
 
+from .helpers import resolve_project_path
+
 AGENT_ROOT_DEFAULT = "~/.inventory-agent"
 AGENT_ROOT_ENV_VAR = "AGENT_ROOT"
 ARENA_PID_DEFAULT = "arena.pid"
@@ -547,9 +549,8 @@ def _repo_key(repo_root: Path) -> str:
 
 
 REPO_KEY = _repo_key(REPO_ROOT)
-LEGACY_PROJECT_STATE_ROOT = AGENT_ROOT / "projects" / REPO_KEY
 PROJECT_STATE_ROOT = REPO_ROOT / ".arena"
-ARENA_PID = LEGACY_PROJECT_STATE_ROOT / ARENA_PID_DEFAULT
+ARENA_PID = AGENT_ROOT / "projects" / REPO_KEY / ARENA_PID_DEFAULT
 
 
 # Calculate paths to locations in their owning roots
@@ -564,8 +565,15 @@ def _get_path(
     """Return a configured path under its default root."""
     # recall path from either default or env var override
     path = Path(os.environ.get(env_var, str(root / default_name))).expanduser()
-    if root == PROJECT_STATE_ROOT and not path.is_absolute():
-        path = (REPO_ROOT / path).resolve()
+    if root == PROJECT_STATE_ROOT:
+        if not path.is_absolute():
+            path = REPO_ROOT / path
+        # Confine default stores while retaining explicit operator overrides.
+        path = (
+            resolve_project_path(REPO_ROOT, path)
+            if path.is_relative_to(PROJECT_STATE_ROOT)
+            else path.resolve()
+        )
 
     # ensure parent directories exist
     parent = path if kind == "dir" else path.parent

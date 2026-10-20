@@ -51,10 +51,8 @@ supported CLI commands.
 Artifact paths are project-relative. Absolute inputs inside the root are
 normalized; traversal and symlinks escaping it are rejected. Resolve relative
 paths from the project root even when the current directory is nested.
-Startup migrates legacy JSON registries for the current checkout before loading
-services. Stop the old daemon first; conflicts or invalid records stop migration
-without deleting legacy data. Explicit store overrides are left alone. Migrate
-before moving an old checkout. Copied pending judge work can resume on startup;
+Old prerelease registries are not imported automatically. Arena leaves them
+untouched and uses `.arena/` by default. Copied pending judge work can resume on startup;
 external worker sessions are not made portable by copying state.
 
 ## Path Overrides

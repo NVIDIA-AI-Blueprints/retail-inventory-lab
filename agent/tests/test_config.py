@@ -88,6 +88,30 @@ def test_find_repo_root_uses_nearest_git_directory(tmp_path: Path) -> None:
     assert inventory_config._find_repo_root(nested) == repo_root
 
 
+@pytest.mark.parametrize("escape", ["state_root", "store"])
+def test_project_store_rejects_symlink_escape(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, escape: str,
+) -> None:
+    """Default stores cannot redirect project state outside the checkout."""
+    root = tmp_path / "repo"
+    root.mkdir()
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    state = root / ".arena"
+    if escape == "state_root":
+        state.symlink_to(outside, target_is_directory=True)
+    else:
+        state.mkdir()
+        (state / "experiments").symlink_to(outside, target_is_directory=True)
+    monkeypatch.setattr(inventory_config, "REPO_ROOT", root)
+    monkeypatch.setattr(inventory_config, "PROJECT_STATE_ROOT", state)
+    monkeypatch.delenv("TEST_DEFAULT_STORE", raising=False)
+
+    with pytest.raises(ValueError, match="outside the project root"):
+        inventory_config._get_path("experiments", "TEST_DEFAULT_STORE", kind="dir", root=state, create=False)
+    assert not list(outside.iterdir())
+
+
 def test_repo_key_is_readable_and_path_specific(tmp_path: Path) -> None:
     """Repository keys combine a readable name with a stable path digest."""
     first = tmp_path / "Inventory Lab"

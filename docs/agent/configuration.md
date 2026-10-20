@@ -145,14 +145,9 @@ directory. Traversal and symlinks resolving outside the root raise errors.
 This applies to configured response-cache directories as well. Paths embedded
 in free-form prompts or responses are historical text and are not rewritten.
 
-At startup, Arena validates and migrates legacy JSON registries from the
-current checkout's `$AGENT_ROOT/projects/<repo-key>/` into `.arena/`, converting
-artifact paths to relative paths and preserving IDs and pending work. Stop the
-old daemon first. Invalid records, external paths, and conflicting destination
-histories stop startup without deleting the legacy state. Successful imports
-remove the old registry directories and leave the PID file in place. Explicit
-store overrides are not migrated. Start the upgraded Arena before relocating
-an older checkout so its path-keyed legacy state can be found.
+Earlier prerelease registries under `$AGENT_ROOT/projects/<repo-key>/` are not
+imported automatically. Arena uses `.arena/` by default and leaves old state
+untouched; copy it manually if you need that history.
 
 `.arena/` is intentionally Git-trackable; commit its JSON records when preserving
 project history. It contains worker prompts, responses, and pending orchestration

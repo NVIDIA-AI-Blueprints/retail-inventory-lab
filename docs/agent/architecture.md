@@ -94,8 +94,7 @@ defaults to `~/.inventory-agent`. Repository-specific state lives under:
 
 Artifact references are project-relative, so moving a checkout preserves its
 local state and artifact relationships. Machine-local PID metadata remains in
-`$AGENT_ROOT/projects/<repo-key>/arena.pid`, keyed by the checkout path. Startup
-migrates legacy registries before services load them. Do not edit
+`$AGENT_ROOT/projects/<repo-key>/arena.pid`, keyed by the checkout path. Do not edit
 registry files directly; use Arena services, MCP tools, or supported CLI
 commands.
 
