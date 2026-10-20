@@ -60,6 +60,10 @@ See [architecture](docs/development/architecture.md) for service boundaries.
 
 ## Experiment Dashboard
 
+![Arena Dashboard showing illustrative inventory-policy experiments across Draft, Develop, Success, and Fail, with activity indicators and evaluation metrics.](docs/assets/arena-dashboard.png)
+
+*Example Dashboard with illustrative experiments and metrics.*
+
 Use the Arena Dashboard to manage swarms of specialist subagents at scale for
 algorithmic discovery in inventory optimization. Track parallel experiments,
 monitor subagent activity, compare outcomes, and identify work that needs human
