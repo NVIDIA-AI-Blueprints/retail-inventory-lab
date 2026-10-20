@@ -35,6 +35,9 @@ one initial developer job, then return control to the user. Include the
 approved plan path, experiment source directory, and report path from the
 experiment record. Request the full lab report at `report_md_path`, normally
 `src/<slug>/README.md`.
+Direct the developer to the final-report guidance in
+[inventory-policy-development](../../inventory-policy-development/references/experiment-report.md).
+That reference owns the report layout and evidence requirements.
 
 Use Arena's experiment tools so every worker job remains linked to its
 experiment. Never call a worker backend directly. For requested follow-up work,

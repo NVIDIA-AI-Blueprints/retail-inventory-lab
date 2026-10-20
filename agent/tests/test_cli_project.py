@@ -193,6 +193,7 @@ def test_project_init_creates_and_commits_project(tmp_path: Path) -> None:
         Path(".agents/skills/inventory-agent-manager/references/configuration-and-scope.md"),
         Path(".agents/skills/inventory-agent-manager/references/dashboard-and-logs.md"),
         Path(".agents/skills/inventory-policy-development/references/configuration.md"),
+        Path(".agents/skills/inventory-policy-development/references/experiment-report.md"),
         Path(".agents/skills/python-development/SKILL.md"),
         Path(".agents/skills/python-development/agents/openai.yaml"),
         Path(".agents/skills/run-slurm-cluster/SKILL.md"),
