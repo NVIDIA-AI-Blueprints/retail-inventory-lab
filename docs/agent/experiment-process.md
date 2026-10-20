@@ -176,3 +176,10 @@ Experiment plans belong under `plans/`, implementation and lab reports under
 Reports are written for both success and failure, and finalization preserves the
 plan file. A failed experiment is still complete when it records what was
 tried, why the goal is unlikely, and what evidence supports that conclusion.
+
+The `inventory-policy-development` skill owns final report authoring through its
+[experiment report reference](../../agent/src/project_template/.agents/skills/inventory-policy-development/references/experiment-report.md).
+Reports use Abstract, Method, Results (KPIs), Learnings, Conclusions, and
+References, in that order. The guidance covers reproducibility, comparable KPI
+tables with evidence links, missing results, and supported next decisions.
+It is installed with the skill during `project init` and refreshed by `project update`.

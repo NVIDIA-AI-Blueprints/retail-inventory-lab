@@ -1,6 +1,6 @@
 ---
 name: inventory-policy-development
-description: Developer guidance for implementing, reviewing, training, and evaluating inventory policies with Inventory Lab. Use for policy hypotheses, observation/action/model design, TorchRL integration, experiment configuration and native API usage, portable policy bundles, proof-of-life validation, or fair comparison with parent and baseline policies. Do not use for installing Inventory Lab or managing experiment lifecycle and orchestration.
+description: Developer guidance for implementing, reviewing, training, and evaluating inventory policies with Inventory Lab, and writing final experiment reports. Use for policy hypotheses, observation/action/model design, TorchRL integration, experiment configuration and native API usage, portable policy bundles, proof-of-life validation, fair comparison with parent and baseline policies, or documenting completed and failed experiments. Do not use for installing Inventory Lab or managing experiment lifecycle and orchestration.
 ---
 
 # Inventory Policy Development
@@ -65,20 +65,18 @@ Keep implementation under `src/<slug>/` and generated evaluation artifacts
 under `runs/<slug>/`. For refactors, report the affected checks and their limits
 without implying that a new training run or policy comparison occurred.
 
-The completed experiment report must identify:
-
-- the hypothesis and exact mutation from the parent;
-- observation, action, graph, and device contracts;
-- commands and configuration used for each validation tier;
-- bundle export/reload evidence;
-- matched evaluation context, seeds, and KPI comparison;
-- failures, limitations, and the recommended next decision.
+Read [experiment-report.md](references/experiment-report.md) before writing or
+reviewing a final experiment report. It owns the report layout and evidence
+requirements: Abstract, Method, Results (KPIs), Learnings, Conclusions, and
+References, in that order. Use it for both successful and failed experiments.
 
 Local smoke and launch readiness are not proof of life. Proof of life requires a
 completed serious run and comparable evaluation results.
 
 ## References
 
+- Read [experiment-report.md](references/experiment-report.md) for final report
+  structure, KPI tables, evidence links, and conclusions.
 - Read [configuration.md](references/configuration.md) for configuration ownership,
   loading, runtime setup, simulation-day units, and common commands.
 - Read `references/policy-design.md` when changing observations, actions, model
