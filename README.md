@@ -13,7 +13,7 @@ operational constraints. The goal is to show how coordinated agents and
 reproducible simulation can work together to discover and evaluate solutions
 before real-world deployment.
 
-## Install or Update Arena
+## Quick Start
 
 Install Arena, or rerun this command to update the CLI:
 
