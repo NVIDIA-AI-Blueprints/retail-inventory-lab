@@ -1,7 +1,7 @@
 # SPDX-FileCopyrightText: Copyright (c) 2026-2026, NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 # SPDX-License-Identifier: Apache-2.0
 
-"""Require author DCO sign-offs on every commit introduced by a PR."""
+"""Require author DCO sign-offs on PR commits, except Dependabot's own commits."""
 
 from __future__ import annotations
 
@@ -14,6 +14,7 @@ def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("base", help="PR base commit or local base ref")
     parser.add_argument("head", help="PR head commit or local head ref")
+    parser.add_argument("--pr-author", help="GitHub login of the PR author, supplied by the workflow")
     args = parser.parse_args()
 
     # Resolve refs first so invalid or missing history fails instead of passing silently.
@@ -43,6 +44,11 @@ def main() -> int:
         )
         name, email, trailers = result.stdout.split("\0", 2)
         author = f"{name} <{email}>"
+        # Commit metadata alone is forgeable, so the bot exemption also requires GitHub's PR author.
+        if args.pr_author == "dependabot[bot]" and author == (
+            "dependabot[bot] <49699333+dependabot[bot]@users.noreply.github.com>"
+        ):
+            continue
         if author.casefold() not in {line.strip().casefold() for line in trailers.splitlines()}:
             print(f"{revision[:12]}: missing Signed-off-by: {author}")
             failures += 1
@@ -59,7 +65,7 @@ def main() -> int:
             "For future commits, use git commit -s. See CONTRIBUTING.md."
         )
         return 1
-    print(f"DCO sign-offs verified in {len(revisions)} PR commits.")
+    print(f"DCO requirements verified in {len(revisions)} PR commits.")
     return 0
 
 
