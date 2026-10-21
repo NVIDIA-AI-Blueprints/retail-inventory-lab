@@ -17,11 +17,11 @@ before real-world deployment.
 
 | Goal | Start here |
 | --- | --- |
-| Coordinate policy discovery with AI agents | [Get started with Arena](docs/arena/getting-started.md) |
-| Use the simulator and evaluation library directly | [Get started with Inventory Lab](docs/lab/getting-started.md) |
-| Explore Documentation | [Documentation](docs/README.md) |
-| Deploy a preconfigured environment | [Nebius](docs/deployment/nebius.md) |
-| Develop this project | [Contributing](CONTRIBUTING.md) |
+| 🤖 Coordinate policy discovery with AI agents | [Get started with Arena](docs/arena/getting-started.md) |
+| 🧪 Use the simulator and evaluation library directly | [Get started with Inventory Lab](docs/lab/getting-started.md) |
+| 📚 Explore Documentation | [Documentation](docs/README.md) |
+| 🚀 Deploy a preconfigured environment | [Nebius](docs/deployment/nebius.md) |
+| 🛠️ Develop this project | [Contributing](CONTRIBUTING.md) |
 
 ## Simulator Software Stack
 
