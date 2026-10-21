@@ -13,7 +13,7 @@ install the TorchRL extra:
 uv sync --directory inventory-lab --extra torchrl
 ```
 
-Follow the commands in the [examples guide](../../inventory-lab/examples/README.md#train-and-evaluate-an-mlp)
+Follow the commands in the [examples guide](../../examples/README.md#train-and-evaluate-an-mlp)
 to train a small policy and evaluate its saved bundle. The example scripts and
 caller-owned YAML inputs are the runnable source of truth. Their CPU smoke
 settings validate the workflow; choose a scientific training and evaluation

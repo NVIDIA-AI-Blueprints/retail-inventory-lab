@@ -13,8 +13,8 @@ protocols, tracking, and output paths are separate caller inputs.
 | `retail_18n_100sku_v1` | Four-echelon network, 18 locations, 100 SKUs, 32 lanes, 2,800 actions |
 | `retail_10n_2000sku_v1` | Three-tier network, 10 locations, 2,000 SKUs, 16 lanes, 24,000 actions |
 
-See the packaged [18-node assumptions](../../inventory-lab/src/scenarios/retail_18n_100sku_v1/README.md)
-and [2,000-SKU assumptions](../../inventory-lab/src/scenarios/retail_10n_2000sku_v1/README.md)
+See the packaged [18-node assumptions](../../inventory-lab/inventory_lab/scenarios/retail_18n_100sku_v1/README.md)
+and [2,000-SKU assumptions](../../inventory-lab/inventory_lab/scenarios/retail_10n_2000sku_v1/README.md)
 for demand laws, lead times, initial inventory, sourcing, costs, and suggested
 evaluation commands. These synthetic bundles make no guarantee that learning
 improves on the baseline. The built-in SS policy uses primary routes only.
@@ -25,7 +25,7 @@ From the repository root, create a workspace scenario:
 
 ```bash
 mkdir -p scenarios
-cp -R inventory-lab/src/scenarios/baseline scenarios/my-scenario
+cp -R inventory-lab/inventory_lab/scenarios/baseline scenarios/my-scenario
 ```
 
 A schema-version-1 `scenario.yaml` references exactly these components:

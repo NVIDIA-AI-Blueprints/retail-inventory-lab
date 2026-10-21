@@ -25,12 +25,12 @@ uv run --no-project python .github/scripts/check_source_headers.py
 
 Inventory Lab is a `uv` workspace with two primary projects:
 
-- `agent/` contains Inventory Agent and its frontends, services,
-  subagent orchestration, and bundled skills.
+- `inventory-arena/` contains Arena services, the judge, Dashboard, and bundled skills.
 - `inventory-lab/` contains the simulator, Gymnasium and TorchRL adapters,
-  evaluation utilities, training support, examples, and configuration.
+  evaluation utilities, training support, and configuration. Root `examples/`
+  contains runnable library workflows.
 
-Keep simulator semantics in `inventory-lab/src/sim/`. Assistant code,
+Keep simulator semantics in `inventory-lab/inventory_lab/sim/`. Assistant code,
 environment adapters, policies, and examples should consume those semantics
 rather than redefining transitions, costs, rewards, feasibility, demand, lead
 times, or KPIs.
@@ -60,8 +60,8 @@ or local secrets.
 Run the package checks from the repository root:
 
 ```bash
-uv run --directory inventory-lab --extra dev python -m ruff check src tests examples
-uv run --directory inventory-lab --extra dev python -m mypy src
+uv run --directory inventory-lab --extra dev python -m ruff check inventory_lab tests scripts ../examples
+uv run --python 3.11 --directory inventory-lab --extra dev python -m mypy inventory_lab
 uv run --directory inventory-lab --extra dev python -m pytest --collect-only -q
 uv run --directory inventory-lab --extra dev python -m pytest tests/unit -q
 ```
@@ -75,9 +75,9 @@ matching hardware or services and may be expensive.
 Run:
 
 ```bash
-uv run --directory agent python -m ruff check src tests
-uv run --directory agent python -m mypy src
-uv run --directory agent python -m pytest
+uv run --directory inventory-arena python -m ruff check inventory_arena tests
+uv run --directory inventory-arena python -m mypy inventory_arena
+uv run --directory inventory-arena python -m pytest
 ```
 
 Changes to commands, configuration, frontends, services, subagents, skills, or
@@ -89,7 +89,7 @@ For changes spanning both projects, run the shared lint command in addition to
 the package-specific checks:
 
 ```bash
-uv run ruff check inventory-lab/src inventory-lab/tests inventory-lab/examples agent/src agent/tests
+uv run ruff check inventory-lab/inventory_lab inventory-lab/tests examples inventory-arena/inventory_arena inventory-arena/tests
 ```
 
 ## Submit a Pull Request

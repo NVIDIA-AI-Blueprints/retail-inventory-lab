@@ -14,7 +14,7 @@ from types import SimpleNamespace
 import pytest
 import torch
 
-EXAMPLE_MODEL = Path(__file__).resolve().parents[2] / "examples" / "mlp" / "policy" / "model.py"
+EXAMPLE_MODEL = Path(__file__).resolve().parents[3] / "examples" / "mlp" / "policy" / "model.py"
 EXAMPLE_MLP_ROOT = EXAMPLE_MODEL.parents[1]
 
 

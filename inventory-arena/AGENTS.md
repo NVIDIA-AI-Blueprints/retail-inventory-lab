@@ -1,0 +1,50 @@
+# AGENTS.md
+
+Guidance for coding agents working in `inventory-arena/`.
+
+The package provides Arena, the service runtime used by external manager
+agents. Arena owns experiment and subagent services, judge automation, the
+Dashboard, API, event bus, and manager-facing MCP tools. It does not contain an
+interactive manager, chat frontend, or manager sandbox.
+
+## Architecture
+
+- `inventory_arena/agent/`: the isolated DeepAgents judge, its prompt, model, and middleware.
+- `inventory_arena/services/`: experiment, subagent, judge-inbox, API, MCP, registry, and event-bus boundaries.
+- `inventory_arena/cli/`: Click commands for Arena operation, project initialization, diagnostics, and configuration.
+- `inventory_arena/project_template/`: repository guidance, skills, and agent-specific MCP configuration installed into projects.
+- `tests/`: focused unit and service tests.
+
+External managers connect to Arena through `/mcp`. The repository-installed
+`inventory-agent-manager` skill owns the manager contract. Developer agents run
+as managed ACP subprocesses.
+
+The judge is isolated from manager conversations. It reviews completed jobs,
+reads experiment artifacts, and calls one lifecycle tool discovered through
+Arena's in-process MCP client. The judge inbox queues work and persists recovery
+boundaries.
+
+Services backed by registries must keep those registries private. Other
+components use service methods. Services that own durable or external work
+must provide explicit startup, reconciliation, and shutdown behavior.
+
+## Local Development
+
+Run from the repository root:
+
+```bash
+uv sync --directory inventory-arena --extra dev
+uv run --directory inventory-arena python -m ruff check inventory_arena tests
+uv run --directory inventory-arena python -m mypy inventory_arena
+uv run --directory inventory-arena python -m pytest
+```
+
+Use focused tests while iterating.
+
+## Working Rules
+
+- Keep orchestration services in `inventory-arena/` and simulator semantics in `inventory-lab/`.
+- Route experiment and subagent state changes through their owning services.
+- Route external worker execution through `SubagentService`.
+- Keep the event bus decoupled: publishers report lifecycle changes and consumers decide how to react.
+- Update focused tests and documentation when changing public commands, configuration, MCP tools, service behavior, or project initialization.

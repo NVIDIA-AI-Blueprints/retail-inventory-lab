@@ -28,7 +28,7 @@ from inventory_lab.sim.policy_inputs import PolicyInputs
 from inventory_lab.sim.state import SimState
 from inventory_lab.sim.transition import step
 
-BASELINE_CSV_DIR = Path(__file__).resolve().parents[2] / "src" / "scenarios" / "baseline" / "graph"
+BASELINE_CSV_DIR = Path(__file__).resolve().parents[2] / "inventory_lab" / "scenarios" / "baseline" / "graph"
 CONFIGS_DIR = Path(__file__).resolve().parents[2] / "tests" / "fixtures" / "configs"
 
 

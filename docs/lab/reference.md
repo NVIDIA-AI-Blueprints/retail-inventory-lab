@@ -20,15 +20,15 @@ composite experiment configuration or separate YAML topology loader.
 | `inventory_lab.evaluation.save_results` | Persist result artifacts |
 
 Full signatures live in the
-[environment constructors](../../inventory-lab/src/envs/factory.py),
-[policy exports](../../inventory-lab/src/policies/__init__.py), and
-[evaluation exports](../../inventory-lab/src/evaluation/__init__.py).
+[environment constructors](../../inventory-lab/inventory_lab/envs/factory.py),
+[policy exports](../../inventory-lab/inventory_lab/policies/__init__.py), and
+[evaluation exports](../../inventory-lab/inventory_lab/evaluation/__init__.py).
 
 ## Configuration Models
 
-Executable schemas live in [`inventory-lab/src/config/`](../../inventory-lab/src/config/).
+Executable schemas live in [`inventory-lab/inventory_lab/config/`](../../inventory-lab/inventory_lab/config/).
 They reject unknown fields and validate before simulation allocation. Copyable
-caller inputs live in [`examples/configs/`](../../inventory-lab/examples/configs/).
+caller inputs live in [`examples/configs/`](../../examples/configs/).
 
 - `RuntimeConfig` owns device, global environment batch, and world size.
   Authored `device="cuda"` intent is retained by the pure launcher resolver.
@@ -198,4 +198,4 @@ content identity, not a promise of replay across execution topologies, devices,
 runtime versions or arbitrary policy RNG configurations.
 
 The encoding is owned by the
-[MLP bundle implementation](../../inventory-lab/examples/mlp/policy/bundle.py).
+[MLP bundle implementation](../../examples/mlp/policy/bundle.py).

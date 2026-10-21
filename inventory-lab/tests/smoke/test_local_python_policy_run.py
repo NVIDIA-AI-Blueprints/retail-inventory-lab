@@ -27,8 +27,8 @@ from inventory_lab.config import (
 from inventory_lab.distributed import DistInfo
 
 INVENTORY_LAB_ROOT = Path(__file__).resolve().parents[2]
-EXAMPLE_ROOT = INVENTORY_LAB_ROOT / "examples" / "policy"
-PROTOCOL = INVENTORY_LAB_ROOT / "examples" / "configs" / "evaluation" / "cpu_smoke.yaml"
+EXAMPLE_ROOT = INVENTORY_LAB_ROOT.parent / "examples" / "policy"
+PROTOCOL = INVENTORY_LAB_ROOT.parent / "examples" / "configs" / "evaluation" / "cpu_smoke.yaml"
 
 
 def _load_example_module() -> ModuleType:

@@ -6,7 +6,7 @@
 
 ### Source
 
-- [inventory-agent](https://github.com/NVIDIA-AI-Blueprints/retail-inventory-lab/tree/main/agent) ([Apache-2.0](https://github.com/NVIDIA-AI-Blueprints/retail-inventory-lab/blob/main/agent/pyproject.toml))
+- [inventory-arena](https://github.com/NVIDIA-AI-Blueprints/retail-inventory-lab/tree/main/inventory-arena) ([Apache-2.0](https://github.com/NVIDIA-AI-Blueprints/retail-inventory-lab/blob/main/inventory-arena/pyproject.toml))
 - [inventory-lab](https://github.com/NVIDIA-AI-Blueprints/retail-inventory-lab/tree/main/inventory-lab) ([Apache-2.0](https://github.com/NVIDIA-AI-Blueprints/retail-inventory-lab/blob/main/inventory-lab/pyproject.toml))
 
 ### GitHub

@@ -1,7 +1,7 @@
 # SPDX-FileCopyrightText: Copyright (c) 2026-2026, NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 # SPDX-License-Identifier: Apache-2.0
 
-"""Tests for LeadTimeModule (src/sim/lead_time.py).
+"""Tests for LeadTimeModule (inventory_lab/sim/lead_time.py).
 
 Covers:
 - L_max computation from resolved float32 edge means

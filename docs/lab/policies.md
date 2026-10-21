@@ -15,8 +15,8 @@ different inputs; a state-based policy is not automatically equivalent to a
 partially observable learned policy.
 
 Start from the maintained
-[local policy source](../../inventory-lab/examples/policy/example_policy.py)
-and [policy configuration](../../inventory-lab/examples/policy/policy.yaml).
+[local policy source](../../examples/policy/example_policy.py)
+and [policy configuration](../../examples/policy/policy.yaml).
 Keep the factory and requested-action contract below, and replace the decision
 logic with your own algorithm. For a learned policy, follow [training](training.md).
 

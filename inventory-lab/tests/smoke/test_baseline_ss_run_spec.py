@@ -18,7 +18,7 @@ from inventory_lab.config import (
 from inventory_lab.evaluation import build_scenario_manifest, run_scenario_evaluation, save_results
 from inventory_lab.policies import build_policy
 
-EXAMPLES = Path(__file__).resolve().parents[2] / "examples" / "configs"
+EXAMPLES = Path(__file__).resolve().parents[3] / "examples" / "configs"
 
 
 def test_baseline_ss_standalone_inputs_execute_and_write_manifest(tmp_path: Path) -> None:

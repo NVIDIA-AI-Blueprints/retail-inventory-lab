@@ -41,7 +41,7 @@ def _load(path: Path) -> dict[str, Any]:
 
 def _rollout(lead_scale: float | None):
     graph = compile_graph(
-        Path(__file__).resolve().parents[2] / "src" / "scenarios" / "baseline" / "graph",
+        Path(__file__).resolve().parents[2] / "inventory_lab" / "scenarios" / "baseline" / "graph",
         device="cpu",
     )
     demand = DemandSampler(

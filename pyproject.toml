@@ -1,5 +1,5 @@
 [tool.uv.workspace]
-members = ["inventory-lab", "agent"]
+members = ["inventory-lab", "inventory-arena"]
 
 [tool.uv]
 required-environments = [
@@ -9,7 +9,7 @@ required-environments = [
 [tool.ruff]
 target-version = "py311"
 line-length = 120
-src = ["inventory-lab/src", "inventory-lab/tests", "inventory-lab/examples", "agent/src", "agent/tests"]
+src = ["inventory-lab/inventory_lab", "inventory-lab/tests", "examples", "inventory-arena/inventory_arena", "inventory-arena/tests"]
 
 [tool.ruff.lint]
 select = [
@@ -24,7 +24,7 @@ select = [
 ]
 
 [tool.ruff.lint.isort]
-known-first-party = ["inventory_lab", "inventory_agent"]
+known-first-party = ["inventory_lab", "inventory_arena"]
 
 [tool.mypy]
 python_version = "3.11"
@@ -32,7 +32,7 @@ strict = true
 warn_return_any = true
 warn_unused_configs = true
 disallow_untyped_defs = true
-files = ["src/*.py", "src/agent/*.py", "src/cli/*.py", "src/services/*.py", "src/services/api/*.py", "src/services/experiments/*.py", "src/services/inbox/*.py", "src/services/subagents/*.py", "src/services/subagents/backends/*.py"]
+packages = ["inventory_arena"]
 mypy_path = "."
 
 [tool.pyright]

@@ -182,7 +182,7 @@ def test_public_evaluation_and_gym_replay(retail):
 
 
 def test_evaluation_protocol():
-    path = Path(__file__).resolve().parents[2] / "examples/configs/evaluation/retail_10n_2000sku.yaml"
+    path = Path(__file__).resolve().parents[3] / "examples/configs/evaluation/retail_10n_2000sku.yaml"
     protocol = EvaluationProtocol.model_validate(yaml.safe_load(path.read_text()))
     assert protocol.warmup_steps == 60 and protocol.measurement_steps == 365
     assert len(protocol.episode_seeds) == 16

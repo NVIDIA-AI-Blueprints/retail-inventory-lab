@@ -48,29 +48,9 @@ torchrl = [
     "torchrl>=0.14.1,<0.15",
 ]
 
-[tool.setuptools]
-packages = [
-    "inventory_lab",
-    "inventory_lab.config",
-    "inventory_lab.envs",
-    "inventory_lab.evaluation",
-    "inventory_lab.graph",
-    "inventory_lab.policies",
-    "inventory_lab.sim",
-    "inventory_lab.tracking",
-    "inventory_lab.training",
-]
-
-[tool.setuptools.package-dir]
-inventory_lab = "src"
-"inventory_lab.config" = "src/config"
-"inventory_lab.envs" = "src/envs"
-"inventory_lab.evaluation" = "src/evaluation"
-"inventory_lab.graph" = "src/graph"
-"inventory_lab.policies" = "src/policies"
-"inventory_lab.sim" = "src/sim"
-"inventory_lab.tracking" = "src/tracking"
-"inventory_lab.training" = "src/training"
+[tool.setuptools.packages.find]
+include = ["inventory_lab*"]
+namespaces = false
 
 [tool.setuptools.package-data]
 inventory_lab = ["py.typed", "scenarios/**/*.yaml", "scenarios/**/*.csv", "scenarios/**/README.md"]

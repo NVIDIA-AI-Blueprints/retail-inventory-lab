@@ -35,7 +35,7 @@ from inventory_lab.config.scenario import (
 )
 from inventory_lab.sim.state import build_scenario_initial_inventory_template
 
-SCENARIO_ROOT = Path(__file__).resolve().parents[2] / "src" / "scenarios"
+SCENARIO_ROOT = Path(__file__).resolve().parents[2] / "inventory_lab" / "scenarios"
 
 
 @pytest.mark.parametrize(

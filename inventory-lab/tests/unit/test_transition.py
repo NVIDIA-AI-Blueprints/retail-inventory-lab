@@ -46,7 +46,7 @@ from inventory_lab.sim.policy_inputs import PolicyInputs
 from inventory_lab.sim.state import SimState
 from inventory_lab.sim.transition import step
 
-BASELINE_CSV_DIR = Path(__file__).resolve().parents[2] / "src" / "scenarios" / "baseline" / "graph"
+BASELINE_CSV_DIR = Path(__file__).resolve().parents[2] / "inventory_lab" / "scenarios" / "baseline" / "graph"
 CONFIGS_DIR = Path(__file__).resolve().parents[2] / "tests" / "fixtures" / "configs"
 
 pytestmark = pytest.mark.filterwarnings("ignore:transition\\.step\\(\\) called without a CostModule.*:RuntimeWarning")
@@ -396,7 +396,7 @@ class TestInventoryDeduction:
         """Configured production capacity, not sentinel on-hand, limits supply."""
         bundle = tmp_path / "scenario"
         shutil.copytree(
-            Path(__file__).resolve().parents[2] / "src" / "scenarios" / "baseline",
+            Path(__file__).resolve().parents[2] / "inventory_lab" / "scenarios" / "baseline",
             bundle,
         )
         (bundle / "supplier.yaml").write_text(

@@ -15,7 +15,7 @@ required-markers = [
 
 [manifest]
 members = [
-    "inventory-agent",
+    "inventory-arena",
     "inventory-lab",
 ]
 
@@ -1638,9 +1638,9 @@ wheels = [
 ]
 
 [[package]]
-name = "inventory-agent"
+name = "inventory-arena"
 version = "0.1.0"
-source = { editable = "agent" }
+source = { editable = "inventory-arena" }
 dependencies = [
     { name = "agent-client-protocol" },
     { name = "click" },
