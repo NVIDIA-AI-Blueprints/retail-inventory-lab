@@ -23,8 +23,9 @@ and reproducible simulation support algorithmic discovery.
 4. [Train with TorchRL](lab/training.md): training, checkpoints, and tracking.
 5. [Evaluate policies](lab/evaluation.md): protocols, metrics, reproducibility, and artifacts.
 6. [Create a scenario](lab/scenarios.md): bundles, network topology, and operating conditions.
-7. [Library reference](lab/reference.md): public APIs, configuration models, and provenance contracts.
-8. [Simulator mathematics](lab/mathematics.md): state, transition order, constraints, costs, and KPIs.
+7. [Edit a network](lab/network-editing.md): locations, lanes, SKU eligibility, and capacity pools.
+8. [Library reference](lab/reference.md): public APIs, configuration models, and provenance contracts.
+9. [Simulator mathematics](lab/mathematics.md): state, transition order, constraints, costs, and KPIs.
 
 ## Contribute
 

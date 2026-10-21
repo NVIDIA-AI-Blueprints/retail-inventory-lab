@@ -31,6 +31,12 @@ architecture, observation construction, normalization and clipping state,
 action decoding, feature layout, and graph contract. The saved bundle owns
 inference construction. Schema version 3 is rejected rather than migrated.
 
+Loading a saved bundle restores its normalization statistics as recorded; it
+does not recompute historical means or variances. Frozen inference uses those
+saved statistics. If training resumes with running normalization enabled, new
+samples update the restored statistics using the current centered-moment
+calculation and cumulative merge.
+
 Standalone evaluation defaults to stochastic actions; `--deterministic` selects
 the actor mean. Evaluation records the bundle content digest, exploration mode,
 base seed, and rank seed stride. See [policy provenance](reference.md#mlp-evaluation-provenance)

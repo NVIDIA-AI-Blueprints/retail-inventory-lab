@@ -67,6 +67,8 @@ See [scenario identity](reference.md#scenario-identity).
 
 ## Compiled Graph Contract
 
+For practical editing steps, see [Edit a supply chain network](network-editing.md).
+
 A compiled graph directory contains exactly six semantic CSV inputs. Their
 headers are exact and ordered; missing, extra, reordered, or duplicate columns
 are invalid:
