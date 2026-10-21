@@ -121,7 +121,11 @@ def configured_harnesses(project_root: Path) -> tuple[str, ...]:
 
 
 def write_mcp_config(project_root: Path, agent_type: str) -> None:
-    """Merge and verify one harness's repository-scoped Arena configuration."""
+    """Configure one manager harness's MCP access and skill discovery."""
+    # Claude-compatible harnesses discover the shared skills through their own path.
+    if agent_type in ("claude-code", "dcode"):
+        _link_claude_skills(project_root)
+
     permission_path: Path | None
     permission_data: dict[str, object] | None
     if agent_type == "codex":
@@ -195,6 +199,26 @@ def write_mcp_config(project_root: Path, agent_type: str) -> None:
         _merge_json_file(project_root / permission_path, permission_data)
 
 
+def _link_claude_skills(project_root: Path) -> None:
+    """Expose shared project skills without replacing existing Claude skills."""
+    shared_skills = project_root / ".agents" / "skills"
+    claude_skills = project_root / ".claude" / "skills"
+
+    # Reuse a correct alias and reject conflicts, including dangling links.
+    if claude_skills.is_symlink() and claude_skills.resolve() == shared_skills.resolve():
+        return
+    if claude_skills.exists() or claude_skills.is_symlink():
+        raise click.ClickException(
+            f"unable to link {claude_skills}: existing path does not link to {shared_skills}. "
+            "Preserve any custom skills in .agents/skills and move the conflicting path before retrying."
+        )
+
+    # A relative target keeps discovery working when the project directory moves.
+    shared_skills.mkdir(parents=True, exist_ok=True)
+    claude_skills.parent.mkdir(parents=True, exist_ok=True)
+    claude_skills.symlink_to(Path("..") / ".agents" / "skills", target_is_directory=True)
+
+
 def _merge_codex_mcp_config(target: Path) -> None:
     """Append Arena to Codex TOML without replacing existing configuration."""
     content = target.read_text(encoding="utf-8") if target.exists() else ""
@@ -228,8 +252,7 @@ def _merge_codex_mcp_config(target: Path) -> None:
     else:
         separator = "\n\n"
     merged = (
-        f'{content}{separator}[mcp_servers.arena]\nurl = "{_ARENA_MCP_URL}"\n'
-        'default_tools_approval_mode = "writes"\n'
+        f'{content}{separator}[mcp_servers.arena]\nurl = "{_ARENA_MCP_URL}"\ndefault_tools_approval_mode = "writes"\n'
     )
     _write_text_if_changed(target, merged)
     _verify_codex_mcp_config(target)
@@ -275,10 +298,13 @@ def _merge_missing_values(existing: dict[str, object], additions: dict[str, obje
     for key, addition in additions.items():
         current = existing.get(key)
         if isinstance(current, dict) and isinstance(addition, dict):
-            changed = _merge_missing_values(
-                cast(dict[str, object], current),
-                cast(dict[str, object], addition),
-            ) or changed
+            changed = (
+                _merge_missing_values(
+                    cast(dict[str, object], current),
+                    cast(dict[str, object], addition),
+                )
+                or changed
+            )
         elif isinstance(current, list) and isinstance(addition, list):
             current_items = cast(list[object], current)
             addition_items = cast(list[object], addition)

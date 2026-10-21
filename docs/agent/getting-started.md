@@ -74,6 +74,14 @@ in `inventory-agent-manager`; the generated `AGENTS.md` defaults unspecified
 sessions to that manager skill while keeping the detailed contract out of
 always-loaded guidance.
 
+The `.agents/skills/` directory is installed for every selected manager. For
+`claude-code` and its `dcode` alias, initialization also creates
+`.claude/skills -> ../.agents/skills` so Claude discovers the same skills.
+The relative link remains valid when the project moves. Existing files,
+directories, or links at `.claude/skills` that point elsewhere are preserved;
+initialization reports a conflict rather than replacing them. Preserve custom
+skills in `.agents/skills` and move the conflicting path before retrying.
+
 Initialization also installs six NVIDIA cuOpt workflow skills directly from
 [NVIDIA/cuopt](https://github.com/NVIDIA/cuopt/tree/main/skills) using
 `npx --yes skills@latest add NVIDIA/cuopt --skill ... --agent ... --yes`.
@@ -206,6 +214,9 @@ Run `inventory-arena project update` from an existing project after upgrading
 the CLI. It replaces Inventory Agent's bundled skill directories and root
 `AGENTS.md`, preserves custom sibling skills, and verifies every supported
 harness configuration it detects.
+
+Updates also create a missing `.claude/skills` link when a Claude-compatible
+harness is detected, using the same conflict checks as initialization.
 
 For source development in VS Code, install the workspace and launch the module
 from the integrated terminal:

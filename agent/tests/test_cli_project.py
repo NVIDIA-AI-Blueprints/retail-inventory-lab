@@ -120,6 +120,7 @@ def test_project_init_installs_upstream_cuopt_skills(tmp_path: Path, fake_npx: P
     result = CliRunner().invoke(main, ["project", "init", agent_type, str(project)])
 
     assert result.exit_code == 0, result.output
+    assert (project / ".agents" / "skills" / "inventory-agent-manager" / "SKILL.md").is_file()
     command = json.loads(fake_npx.read_text(encoding="utf-8"))
     target = {"dcode": "claude-code", "vscode-copilot": "github-copilot"}.get(agent_type, agent_type)
     assert command == {
@@ -142,6 +143,96 @@ def test_project_init_installs_upstream_cuopt_skills(tmp_path: Path, fake_npx: P
         ],
     }
     assert _git(project, "ls-files", "skills-lock.json") == "skills-lock.json"
+
+
+@pytest.mark.parametrize("agent_types", [("claude-code",), ("dcode",), ("codex", "claude-code")])
+def test_project_init_shares_skills_with_claude(tmp_path: Path, agent_types: tuple[str, ...]) -> None:
+    """Claude discovers shared skills after repeated initialization and relocation."""
+    project = tmp_path / "shared-skills-project"
+    runner = CliRunner()
+    for _ in range(2):
+        result = runner.invoke(main, ["project", "init", *agent_types, str(project)])
+        assert result.exit_code == 0, result.output
+
+    # Both harness paths expose the same files, including future custom skills.
+    shared_skills = project / ".agents" / "skills"
+    claude_skills = project / ".claude" / "skills"
+    custom_skill = shared_skills / "custom" / "SKILL.md"
+    custom_skill.parent.mkdir()
+    custom_skill.write_text("custom workflow\n", encoding="utf-8")
+    assert claude_skills.is_symlink()
+    assert not claude_skills.readlink().is_absolute()
+    assert (claude_skills / "custom" / "SKILL.md").samefile(custom_skill)
+    assert (claude_skills / "inventory-agent-manager" / "SKILL.md").is_file()
+
+    # Relative links remain usable when the complete project moves.
+    moved_project = project.rename(tmp_path / "moved-project")
+    assert (moved_project / ".claude" / "skills" / "custom" / "SKILL.md").read_text(
+        encoding="utf-8"
+    ) == "custom workflow\n"
+
+
+@pytest.mark.parametrize("existing_kind", ["directory", "file", "symlink", "dangling_symlink"])
+def test_project_init_preserves_conflicting_claude_skills(
+    tmp_path: Path,
+    fake_npx: Path,
+    existing_kind: str,
+) -> None:
+    """Conflicting Claude skill paths survive initialization with an actionable error."""
+    project = tmp_path / "existing-skills-project"
+    claude_skills = project / ".claude" / "skills"
+    claude_skills.parent.mkdir(parents=True)
+    external_skills = tmp_path / "external-skills"
+    if existing_kind == "directory":
+        claude_skills.mkdir()
+        (claude_skills / "custom.md").write_text("custom workflow\n", encoding="utf-8")
+    elif existing_kind == "file":
+        claude_skills.write_text("custom workflow\n", encoding="utf-8")
+    else:
+        if existing_kind == "symlink":
+            external_skills.mkdir()
+            (external_skills / "custom.md").write_text("custom workflow\n", encoding="utf-8")
+        claude_skills.symlink_to(external_skills, target_is_directory=True)
+
+    result = CliRunner().invoke(main, ["project", "init", "claude-code", str(project)])
+
+    assert result.exit_code != 0
+    assert "existing path does not link to" in result.output
+    assert ".agents/skills" in result.output
+    assert not fake_npx.exists()
+    if existing_kind == "file":
+        assert claude_skills.read_text(encoding="utf-8") == "custom workflow\n"
+    elif existing_kind == "dangling_symlink":
+        assert claude_skills.is_symlink()
+        assert claude_skills.readlink() == external_skills
+        assert not external_skills.exists()
+    else:
+        assert (claude_skills / "custom.md").read_text(encoding="utf-8") == "custom workflow\n"
+        if existing_kind == "symlink":
+            assert claude_skills.readlink() == external_skills
+
+
+def test_project_update_restores_claude_skill_discovery(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Updating an older Claude project adds the alias and retains custom shared skills."""
+    project = tmp_path / "legacy-claude-project"
+    runner = CliRunner()
+    initialized = runner.invoke(main, ["project", "init", "claude-code", str(project)])
+    assert initialized.exit_code == 0, initialized.output
+
+    # Older projects installed shared skills without a Claude discovery path.
+    claude_skills = project / ".claude" / "skills"
+    claude_skills.unlink()
+    custom_skill = project / ".agents" / "skills" / "custom" / "SKILL.md"
+    custom_skill.parent.mkdir()
+    custom_skill.write_text("custom workflow\n", encoding="utf-8")
+    monkeypatch.setattr(project_cli.config, "REPO_ROOT", project)
+    for _ in range(2):
+        updated = runner.invoke(main, ["project", "update"])
+        assert updated.exit_code == 0, updated.output
+
+    assert claude_skills.is_symlink()
+    assert (claude_skills / "custom" / "SKILL.md").samefile(custom_skill)
+    assert (claude_skills / "inventory-agent-manager" / "SKILL.md").is_file()
 
 
 def test_project_init_requires_npx_before_creating_target(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -325,9 +416,7 @@ def test_project_update_reinstalls_guidance_and_verifies_detected_harnesses(
     assert (project / "AGENTS.md").read_text(encoding="utf-8") == project_setup._PROJECT_TEMPLATE.joinpath(
         "AGENTS.md"
     ).read_text(encoding="utf-8")
-    assert manager_skill.joinpath("SKILL.md").read_text(
-        encoding="utf-8"
-    ) == project_setup._PROJECT_TEMPLATE.joinpath(
+    assert manager_skill.joinpath("SKILL.md").read_text(encoding="utf-8") == project_setup._PROJECT_TEMPLATE.joinpath(
         ".agents", "skills", "inventory-agent-manager", "SKILL.md"
     ).read_text(encoding="utf-8")
     assert not (manager_skill / "obsolete.md").exists()
@@ -537,18 +626,10 @@ def test_project_init_is_idempotent(tmp_path: Path, fake_uv: Path) -> None:
 
     first = runner.invoke(main, ["project", "init", "codex", str(project)])
     assert first.exit_code == 0, first.output
-    first_files = {
-        path.relative_to(project): path.read_bytes()
-        for path in _project_paths(project)
-        if path.is_file()
-    }
+    first_files = {path.relative_to(project): path.read_bytes() for path in _project_paths(project) if path.is_file()}
     second = runner.invoke(main, ["project", "init", "codex", str(project)])
     assert second.exit_code == 0, second.output
-    second_files = {
-        path.relative_to(project): path.read_bytes()
-        for path in _project_paths(project)
-        if path.is_file()
-    }
+    second_files = {path.relative_to(project): path.read_bytes() for path in _project_paths(project) if path.is_file()}
 
     assert second_files == first_files
     assert _git(project, "status", "--porcelain") == ""
@@ -757,9 +838,7 @@ def test_project_init_writes_selected_agent_mcp_config(
     if agent_type == "claude-code":
         settings = json.loads((project / ".claude" / "settings.json").read_text(encoding="utf-8"))
         assert settings == {
-            "permissions": {
-                "allow": [f"mcp__arena__{tool_name}" for tool_name in project_setup._READ_ONLY_ARENA_TOOLS]
-            }
+            "permissions": {"allow": [f"mcp__arena__{tool_name}" for tool_name in project_setup._READ_ONLY_ARENA_TOOLS]}
         }
     elif agent_type == "cursor":
         permissions = json.loads((project / ".cursor" / "permissions.json").read_text(encoding="utf-8"))
