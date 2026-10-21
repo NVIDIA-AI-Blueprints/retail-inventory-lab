@@ -1,5 +1,7 @@
 # NVIDIA AI Blueprint for Retail Inventory Lab
 
+<img src="docs/assets/inventory-agent-learning-loop.gif" alt="A coordinated team of AI agents optimizing a supply chain through a digital twin" width="100%">
+
 This NVIDIA AI Blueprint demonstrates how swarms of AI agents can tackle hard
 decision problems under uncertainty through algorithmic discovery. A simulator
 grounds the process: agents propose solutions, test them under controlled
