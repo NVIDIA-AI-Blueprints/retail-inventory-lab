@@ -1,131 +1,63 @@
 # Get Started With Inventory Lab
 
-Inventory Lab is a torch-native simulator and Gymnasium-compatible environment
-for multi-echelon, multi-SKU inventory control. Use it to evaluate heuristics,
-train new policies, or connect a custom policy-discovery workflow while keeping
-supply-chain transitions, costs, rewards, feasibility, and KPIs in one source
-of truth.
+Inventory Lab provides a multi-echelon, multi-SKU supply chain simulator,
+Gymnasium-compatible environments, and Monte Carlo evaluation. Use it directly
+to evaluate heuristics, train policies, or build your own discovery workflow.
+Arena is optional for library users.
 
 ## Requirements
 
-- Python 3.11 through 3.13.
-- CPU for small checks and unit tests.
-- An NVIDIA GPU for medium or large batched rollouts and training.
-- `uv` for repository development, or `pip` for package consumption.
+Use Python 3.11–3.13 and Git. A CPU supports small checks; use an NVIDIA GPU for
+larger batches and training. Repository examples use `uv`. Package consumers can
+install with `pip`.
 
-## Set Up a Repository Checkout
+## Install the Library
 
-The maintained examples and experiment configurations live in the repository:
+```bash
+python -m pip install \
+  "inventory-lab @ git+https://github.com/NVIDIA-AI-Blueprints/retail-inventory-lab.git#subdirectory=inventory-lab"
+```
+
+Use `inventory-lab[torchrl]` for TorchRL integration or `inventory-lab[mlflow]`
+for optional MLflow tracking. Packaged scenario bundles are included in the
+library; the example scripts live in the repository.
+
+## Run a Baseline From a Checkout
 
 ```bash
 git clone https://github.com/NVIDIA-AI-Blueprints/retail-inventory-lab.git
 cd retail-inventory-lab
 uv python install 3.11
 uv sync --directory inventory-lab
-```
 
-Verify the package:
-
-```bash
-uv run --directory inventory-lab python -c \
-  "import inventory_lab; print(inventory_lab.__version__)"
-```
-
-## Install as a Package
-
-Install directly from GitHub:
-
-```bash
-python -m pip install \
-  "inventory-lab @ git+https://github.com/NVIDIA-AI-Blueprints/retail-inventory-lab.git"
-```
-
-Add the TorchRL integration when needed:
-
-```bash
-python -m pip install \
-  "inventory-lab[torchrl] @ git+https://github.com/NVIDIA-AI-Blueprints/retail-inventory-lab.git"
-```
-
-Package installations provide the Python library. Supply your own experiment
-manifest and referenced scenario files, or use a repository checkout for the
-maintained configurations.
-
-## Run the Framework-Free Baseline
-
-The maintained `(s, S)` example evaluates a heuristic policy with Monte Carlo
-rollouts and does not require TorchRL:
-
-```bash
 uv run --directory inventory-lab python examples/ss/evaluate.py \
-  --experiment configs/experiments/baseline_experiment.yaml \
-  --output-dir artifacts/ss_eval
+  --scenario baseline \
+  --policy-config examples/configs/policies/baseline_ss_cpu_smoke.yaml \
+  --device cpu --num-envs 2 --world-size 1 --horizon 2 --base-seed 42 \
+  --evaluation-protocol examples/configs/evaluation/cpu_smoke.yaml \
+  --output-dir /tmp/inventory-lab-ss
 ```
 
-Use this path first to verify the selected network, demand, lead times, costs,
-and evaluation settings.
+This small `(s, S)` heuristic run checks the installation without TorchRL.
+The `cpu_smoke.yaml` inputs are bounded validation settings, not scientific
+reference protocols. Run repository commands from the repository root;
+`uv run --directory inventory-lab` runs Python inside that package directory.
 
-## Use the Environment Directly
+## Inspect the Results
 
-Create the batched Gymnasium-compatible environment with `make_vec_env(...)`:
+The command prints summary metrics and writes a timestamped run directory under
+`/tmp/inventory-lab-ss/`. Open `summary.json` for aggregate results,
+`episodes.parquet` for per-episode metrics, and `manifest.json` and
+`execution_identity.json` for the evaluated scenario and execution inputs.
+See [evaluation](evaluation.md) before comparing candidate policies.
 
-```python
-from inventory_lab import make_vec_env
+## Choose Your Next Step
 
-env = make_vec_env(
-    experiment="inventory-lab/configs/experiments/baseline_experiment.yaml",
-    num_envs=8,
-    episode_length=30,
-    device="cpu",
-    seed=42,
-)
+- [Use the environment](environment.md) for a direct batched policy loop.
+- [Implement a policy](policies.md) for a heuristic, model, or solver.
+- [Train with TorchRL](training.md) for the maintained learned-policy workflow.
+- [Create a scenario](scenarios.md) for a different network or operating conditions.
 
-try:
-    obs, info = env.reset()
-finally:
-    env.close()
-```
-
-Continue with [Use the Inventory Lab Environment Directly](using-the-environment-directly.md)
-for observations, actions, rewards, terminal KPIs, auto-reset behavior, and a
-complete policy loop.
-
-## Train With TorchRL
-
-Install the extra and run the maintained PPO example:
-
-```bash
-uv sync --directory inventory-lab --extra torchrl
-
-uv run --directory inventory-lab --extra torchrl python examples/mlp/train.py \
-  --experiment configs/experiments/baseline_experiment.yaml \
-  --output-dir runs/mlp_demo
-```
-
-Evaluate the saved policy bundle:
-
-```bash
-uv run --directory inventory-lab --extra torchrl python examples/mlp/evaluate.py \
-  --experiment configs/experiments/baseline_experiment.yaml \
-  --checkpoint runs/mlp_demo/torchrl_native_mlp_policy_bundle.pt \
-  --output-dir artifacts/mlp_eval
-```
-
-TorchRL is the maintained training integration, but `make_vec_env(...)` remains
-the base environment boundary for other workflows.
-
-## Customize the Scenario
-
-An experiment manifest composes the Network Graph, compute device, demand,
-lead-time, cost, policy, simulator, training, evaluation, and tracking
-configuration. Start from a maintained experiment and change one modeling
-assumption at a time.
-
-Read [Customize an Inventory Network and Scenario](customizing-inventory-networks.md)
-to add locations, lanes, SKUs, capacities, or new stochastic behavior. Use the
-[Configuration Schema](config_schema.md) as the complete configuration map.
-
-## Validate Changes
-
-See [CONTRIBUTING.md](../../CONTRIBUTING.md) for lint, type-check, unit-test,
-GPU-test, and pull request guidance.
+A scenario owns simulator truth. Runtime, policy, protocols, tracking, and output
+paths remain separate caller inputs. The [library reference](reference.md)
+describes those public contracts.

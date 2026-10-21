@@ -1,0 +1,90 @@
+# Run Policy Discovery Experiments
+
+An external manager agent turns your inventory strategy into an experiment plan
+and dispatches a developer through Arena’s MCP tools. Developers implement
+policy code, run simulator evaluations, and train models when needed. Arena
+manages experiment state, worker execution, permissions, and artifacts.
+
+## Draft Your First Experiment
+
+Start from an [initialized project with Arena running](getting-started.md).
+Ask your manager to inspect existing experiments and reports, then draft a
+falsifiable experiment. For example:
+
+> Draft an experiment comparing a new replenishment policy with the baseline
+> on the same scenario and evaluation protocol. Define the cost and service
+> criteria, compute budget, and artifacts before starting development.
+
+Review the goal, constraints, proposed approach, evaluation criteria, expected
+artifacts, and open questions. The experiment stays in **Draft** until you
+approve proceeding. The manager dispatches one initial developer job through
+Arena and returns control to you. The judge reviews completed jobs and requests
+follow-up work, records success or failure, or pauses for human intervention.
+
+## Follow Activity in the Dashboard
+
+Open the [Dashboard](http://127.0.0.1:57341/) at your configured address.
+
+| View | Use it to |
+| --- | --- |
+| **Board** | Track experiments across Draft, Develop, Success, and Fail |
+| **Leaderboard** | Compare promoted evaluation results |
+| **Lineage** | Follow parent/child experiment history |
+| **Metrics** | Explore experiment performance over time |
+
+Cards show current activity and the configured evaluation metrics. The default
+catalog covers mean total cost, fill rate, service level, cost variability, and
+conditional value at risk (CVaR). Workflow status and activity are separate:
+judging is activity, rather than an additional Board column.
+
+Open an experiment to read its plan, linked jobs, and report. Each linked job
+opens a detail dialog with its prompt, execution identifiers, timestamps,
+response, and judge outcome. A **WAITING** job may need your permission decision;
+see [permissions and recovery](operations.md#permissions-and-recovery).
+
+## Review Results
+
+Shared scenarios, deterministic seeds, and consistent KPI definitions support
+reproducible comparisons. Compare policies with the same evaluation protocol,
+batching, execution topology, and runtime. Read the evaluation report and its
+provenance before interpreting a lower cost as an improvement.
+
+The judge discovers the configured metric catalog and verifies the persisted
+report before promoting results. A failed developer job does not automatically
+make an experiment **Fail**: the judge decides whether to request more work,
+block for intervention, or end it. Reports record both successful and failed
+experiments, including what was tried and the supporting evidence.
+
+Final report authoring is defined by the policy-development skill's
+[experiment report reference](../../agent/src/project_template/.agents/skills/inventory-policy-development/references/experiment-report.md).
+Reports use Abstract, Method, Results (KPIs), Learnings, Conclusions, and
+References, in that order. The reference covers reproducibility, comparable
+KPI tables, evidence links, and missing results. It is installed by `project init`
+and refreshed by `project update`.
+
+## Find Experiment Artifacts
+
+Arena creates these paths under the initialized project:
+
+```text
+plans/<slug>.md           # Goal, constraints, approach, and evaluation criteria
+src/<slug>/              # Policy code and reproduction scripts
+src/<slug>/README.md     # Final experiment report
+runs/<slug>/             # Evaluation outputs and trained weights, when applicable
+```
+
+Slugs must be unique; creation rejects existing artifact paths. The first
+experiment may omit its parent; subsequent experiments reference an existing
+parent so lineage remains traceable. Finalization preserves the plan.
+
+Simulation and training jobs can run locally, remotely, or on Slurm. The
+installed policy-development and Slurm skills guide agents through those
+workflows. The simulator remains the source of truth for transitions,
+feasibility, costs, rewards, and KPIs.
+
+For cluster access requirements and a setup prompt to give your manager, see
+[Configure Slurm connections](slurm.md).
+
+Use the [operations guide](operations.md) for stopping work and recovering
+blocked experiments. Agent procedures belong to the
+[manager skill](../../agent/src/project_template/.agents/skills/inventory-agent-manager/SKILL.md).

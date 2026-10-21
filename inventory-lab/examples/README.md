@@ -52,7 +52,7 @@ does not use them. Equal loaded content has the same identity across paths,
 mapping order and tensor devices. The digest covers every bundle field,
 including actor weights, normalization and clipping state, action settings,
 observation construction, feature layout and graph contract. See the
-[exact encoding](../../docs/lab/config_schema.md#mlp-evaluation-provenance).
+[exact encoding](../../docs/lab/reference.md#mlp-evaluation-provenance).
 
 Policy provenance is additive caller metadata, separate from scenario execution
 identity. Older manifests still load but lack this provenance; their evaluated

@@ -1,7 +1,7 @@
 # SPDX-FileCopyrightText: Copyright (c) 2026-2026, NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 # SPDX-License-Identifier: Apache-2.0
 
-"""Cost module: 5-component decomposed cost per docs/lab/math_appendix.md A.6.
+"""Cost module: 5-component decomposed cost per docs/lab/mathematics.md A.6.
 
 One-period cost equation (C):
 
@@ -229,7 +229,7 @@ class CostModule:
     ) -> Tensor:
         """Compute the 5-component cost tensor for one period.
 
-        Implements equation (C) from docs/lab/math_appendix.md A.6.
+        Implements equation (C) from docs/lab/mathematics.md A.6.
         All operations are batched over B environments with no Python loops.
 
         Parameters

@@ -35,6 +35,13 @@ environment adapters, policies, and examples should consume those semantics
 rather than redefining transitions, costs, rewards, feasibility, demand, lead
 times, or KPIs.
 
+## Development Documentation
+
+See [architecture](docs/development/architecture.md), the
+[simulator testing guide](inventory-lab/tests/README.md), and
+[performance measurement](docs/development/performance.md). Consumer workflows
+start in the [documentation index](docs/README.md).
+
 ## Set Up the Workspace
 
 From the repository root:

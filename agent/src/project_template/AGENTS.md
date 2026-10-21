@@ -68,7 +68,7 @@ For an Arena experiment with slug `<slug>`:
 Maintained upstream resources:
 
 - Repository: https://github.com/NVIDIA-AI-Blueprints/retail-inventory-lab
-- Documentation: https://github.com/NVIDIA-AI-Blueprints/retail-inventory-lab/tree/main/docs/lab
+- Documentation: https://github.com/NVIDIA-AI-Blueprints/retail-inventory-lab/tree/main/docs/lab/getting-started.md
 - Example experiments: https://github.com/NVIDIA-AI-Blueprints/retail-inventory-lab/tree/main/inventory-lab/examples
 - Example configurations: https://github.com/NVIDIA-AI-Blueprints/retail-inventory-lab/tree/main/inventory-lab/configs/experiments
 
