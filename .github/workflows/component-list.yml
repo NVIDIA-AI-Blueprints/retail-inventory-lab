@@ -27,7 +27,7 @@ jobs:
       - name: Generate component inventory
         run: python .github/scripts/scan_components.py
       - name: Save inventory for release review
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: component-inventory
           path: COMPONENTS.md
