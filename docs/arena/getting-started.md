@@ -90,3 +90,9 @@ health and judge readiness. If startup fails or times out, follow the
 
 Continue with [run experiments](experiments.md) to draft and dispatch your first
 policy experiment.
+
+## Optional: Set Up Slurm
+
+To run training or evaluation on a Slurm cluster, follow
+[Configure Slurm connections](slurm.md) for requirements and a setup prompt
+to give your manager agent.
