@@ -23,6 +23,10 @@ topology schema participates in simulator construction.
 \mathcal{N} = \mathcal{N}^{\text{sup}} \cup \mathcal{N}^{\text{wh}} \cup \mathcal{N}^{\text{ret}}
 ```
 
+Every location belongs to a supply-chain role: a source of goods, an intermediate
+storage location, or a retailer serving demand. The network includes all of these
+locations.
+
 where $`\mathcal{N}^{\text{sup}}`$ are suppliers, $`\mathcal{N}^{\text{wh}}`$ are warehouses, and
 $`\mathcal{N}^{\text{ret}}`$ are retailers (demand-bearing nodes). Let $`N = \vert \mathcal{N}\vert `$,
 $`K = \vert \mathcal{K}\vert `$.
@@ -42,6 +46,9 @@ Let $`E = \vert \mathcal{E}\vert `$.
 \mathcal{F} = \{(e, k) : e \in \mathcal{E},\; k \in \mathcal{A}_e\}
 ```
 
+An action exists only for a product that is allowed to move along a particular lane. The
+policy chooses quantities for those allowed lane/product combinations.
+
 This is a strict subset of $`\mathcal{E} \times \mathcal{K}`$. For the baseline\_structure
 network, $`\vert \mathcal{F}\vert  = 37`$ versus $`\vert \mathcal{E}\vert  \times \vert \mathcal{K}\vert  = 70`$.
 
@@ -51,6 +58,9 @@ network, $`\vert \mathcal{F}\vert  = 37`$ versus $`\vert \mathcal{E}\vert  \time
 \mathcal{E}^{\text{in}}(n) = \{e \in \mathcal{E} : \text{dst}(e) = n\}, \qquad
 \mathcal{E}^{\text{out}}(n) = \{e \in \mathcal{E} : \text{src}(e) = n\}
 ```
+
+For each location, the inbound set lists lanes that deliver to it; the outbound set
+lists lanes that ship from it.
 
 ---
 
@@ -63,6 +73,9 @@ The hidden physical Markov state at the end of period $`t`$ is:
 ```math
 S_t = \bigl(\mathbf{I}_t,\; \mathbf{P}_t,\; t\bigr) \tag{S}
 ```
+
+The physical state records the stock at each location, shipments still in transit, and
+the current period. Together these describe where goods are and when they can arrive.
 
 **On-hand inventory.** $`\mathbf{I}_t \in \mathbb{R}_{\geq 0}^{N \times K}`$, where $`I_{n,k,t}`$
 is the on-hand stock of SKU $`k`$ at node $`n`$ after all period-$`t`$ events.
@@ -92,6 +105,9 @@ or alternate physical order is exposed. This implementation leaves (T8) unchange
 \sum_{\tau=1}^{L_{\max}} P_{e,k,t,\tau} \tag{IP}
 ```
 
+Inventory position is stock already on hand plus all incoming shipments of that product,
+regardless of how far away their arrivals are.
+
 `SimState` also retains the most recent transition outputs and KPI accumulators
 (for example, demand, lost sales, costs, cumulative cost, and cumulative
 demand). These support observations and reporting but are not part of the
@@ -109,6 +125,10 @@ period $`t-1`$, plus the current decision snapshot $`X_t`$:
 O_t = g(S_{t-1},\; \text{lost}_{t-1},\; X_t). \tag{OBS}
 ```
 
+The policy sees a summary built from the previous period’s state, recent unmet demand,
+and the current forecasts and costs. This summary is what the policy uses to choose
+shipments.
+
 In addition to on-hand inventory, recent lost sales, time, and the features in
 $`X_t`$, the function exposes only destination/SKU pipeline totals
 
@@ -117,6 +137,9 @@ $`X_t`$, the function exposes only destination/SKU pipeline totals
 \sum_{e \in \mathcal{E}^{\text{in}}(n)}
 \sum_{\tau=1}^{L_{\max}} P_{e,k,t-1,\tau}. \tag{OBS-P}
 ```
+
+For each destination and product, add all incoming shipments into one total. The policy
+can see that total without seeing which lane or arrival bucket holds each shipment.
 
 Thus the observation aggregates over both inbound edges and realized
 remaining-time buckets. The edge identity and the bucket holding the next
@@ -137,6 +160,10 @@ At each period $`t`$, the controller chooses a shipment quantity for every eligi
 ```math
 \mathbf{a}_t = \{a_{e,k,t}\}_{(e,k) \in \mathcal{F}}, \qquad a_{e,k,t} \geq 0 \tag{A}
 ```
+
+The policy submits a nonnegative shipment request for each allowed lane/product pair.
+These are requested quantities; the simulator may reduce them to satisfy physical
+constraints.
 
 where $`a_{e,k,t}`$ is the requested shipment of SKU $`k`$ along edge $`e`$.
 
@@ -159,6 +186,9 @@ Two stochastic processes are realized each period.
 D_{n,k,t} = \max\!\bigl(0,\; \lfloor \tilde{D}_{n,k,t} \rceil\bigr) \tag{D}
 ```
 
+Draw demand around its configured average with the configured variability, round it to
+whole units, and replace negative values with zero.
+
 where $`\lfloor \cdot \rceil`$ denotes rounding to the nearest integer. For
 $`n \notin \mathcal{N}^{\text{ret}}`$, $`D_{n,k,t} = 0`$. Normal demand retains
 this projection. The alternative `negative_binomial` family uses authored mean
@@ -169,6 +199,10 @@ r=\frac{\mu^2}{v-\mu},\qquad \theta=\frac{v-\mu}{\mu},\qquad
 \Lambda\sim\mathrm{Gamma}(r,\text{scale}=\theta),\qquad
 D\mid\Lambda\sim\mathrm{Poisson}(\Lambda).
 ```
+
+Convert the desired demand average and variance into Gamma parameters. Draw a random
+demand rate from that Gamma distribution, then draw a whole-unit Poisson demand count
+using that rate. This produces the configured negative-binomial demand.
 
 Thus $`E[D]=\mu`$ and $`\mathrm{Var}(D)=\mu+\mu^2/r=v`$.
 The integer counts need no clipping or projection. Draws are independent
@@ -182,6 +216,9 @@ period $`t`$:
 L_{e,k,t} = \mathrm{clip}_{[L_{\min},L_{\max}]}
 \!\left(\Pi(\tilde{L}_{e,k,t})\right) \tag{L}
 ```
+
+Draw a transit delay around the configured average, convert it to a whole number of
+periods, and keep it within the scenario’s minimum and maximum delay.
 
 where $`\Pi`$ is the configured floor, round, or ceiling projection. Stochastic
 models author the inclusive integer support $`[L_{\min},L_{\max}]`$ explicitly;
@@ -204,6 +241,10 @@ the resulting probabilities $`p_{e,\ell}`$, expose
 E[L_e]=\sum_\ell \ell p_{e,\ell},\qquad
 \mathrm{Var}(L_e)=\sum_\ell (\ell-E[L_e])^2p_{e,\ell}.
 ```
+
+Multiply each possible transit delay by its probability and add the results to obtain
+the average. The variance is the probability-weighted average squared distance from that
+average delay.
 
 Each independent edge/day draw is shared across dispatched SKUs. The sampled
 day enters the existing arrival bucket directly; there is no rounding or
@@ -238,6 +279,9 @@ remaining period are delivered:
 R_{n,k,t} = \sum_{e \in \mathcal{E}^{\text{in}}(n)} P_{e,k,t-1,1} \tag{T1}
 ```
 
+Add the shipments due now across every incoming lane to find how much of each product
+arrives at a location this period.
+
 **Step 2. Realize available inventory.** Arrivals and (for supplier nodes) exogenous
 production are added to on-hand:
 
@@ -249,6 +293,10 @@ I_{n,k,t-1} + R_{n,k,t} & \text{otherwise}
 \end{cases}
 \tag{T2}
 ```
+
+Available stock is the previous period’s stock plus arrivals, with an additional
+production term for suppliers in this general formulation. The implementation note below
+explains how the current simulator represents suppliers as external sources.
 
 where $`Y_{n,k,t} \geq 0`$ is the exogenous production quantity at supplier $`n`$, subject to
 supply capacity (see A.7).
@@ -279,6 +327,9 @@ O_{n,k,t} = \sum_{\substack{e \in \mathcal{E}^{\text{out}}(n) \\ k \in \mathcal{
 a_{e,k,t}
 ```
 
+Add all requests for the same product leaving a location. This total determines whether
+the available stock can cover the requests.
+
 If $`O_{n,k,t} > \tilde{I}_{n,k,t}`$, each request is scaled proportionally:
 
 ```math
@@ -291,6 +342,10 @@ a_{e,k,t} & \text{otherwise}
 \tag{T6a}
 ```
 
+When requests exceed available stock, reduce every request by the same fraction so their
+total fits the stock available. Otherwise leave the requests unchanged. Supplier sources
+use the separate production-capacity rule described above.
+
 *Stage 2: Edge and capacity constraints.* After rationing, enforce per-edge shipment bounds
 and capacity pool limits (see A.7) to produce the final realized shipment
 $`\bar{a}_{e,k,t}`$. If the rationed quantity falls below the edge minimum, the shipment is
@@ -300,6 +355,9 @@ cancelled:
 \bar{a}_{e,k,t} \in \{0\} \cup \bigl[\underline{q}_e,\; \bar{q}_e\bigr] \tag{T6b}
 ```
 
+A shipment must either be cancelled or fall between its lane’s minimum and maximum
+quantities. A positive quantity below the minimum is not a valid shipment.
+
 **Step 5. Deduct shipments from source inventory.** The post-shipment on-hand at each node
 before demand is:
 
@@ -307,6 +365,10 @@ before demand is:
 I'_{n,k,t} = \tilde{I}_{n,k,t} - \sum_{\substack{e \in \mathcal{E}^{\text{out}}(n) \\
 k \in \mathcal{A}_e}} \bar{a}_{e,k,t} \tag{T7}
 ```
+
+Subtract the shipments that actually leave from the stock available after arrivals. This
+leaves the stock that can serve local demand; supplier stock deduction is bypassed in
+the current implementation.
 
 By construction of the rationing step, $`I'_{n,k,t} \geq 0`$.
 
@@ -326,6 +388,9 @@ P_{e,k,t-1,\tau+1}
 \tag{T8}
 ```
 
+Move existing shipments one period closer to arrival, then add newly dispatched goods to
+the bucket matching their sampled transit delay.
+
 An order placed at period $`t`$ with realized lead time $`L_{e,k,t}`$ enters bucket
 $`L_{e,k,t}`$. It shifts down by one each subsequent period and arrives (enters Step 1) at
 period $`t + L_{e,k,t}`$.
@@ -340,13 +405,21 @@ satisfies demand up to what is on hand:
 \text{sales}_{n,k,t} = \min\!\bigl(I'_{n,k,t},\; D_{n,k,t}\bigr) \tag{T4a}
 ```
 
+Sales are the smaller of customer demand and available stock. A location cannot sell
+more than it has or more than customers request.
+
 ```math
 \text{lost}_{n,k,t} = D_{n,k,t} - \text{sales}_{n,k,t} \tag{T4b}
 ```
 
+Lost sales are the demand left after available stock has been sold. Unfilled demand is
+recorded as a loss rather than carried into a later period.
+
 ```math
 I_{n,k,t} = I'_{n,k,t} - \text{sales}_{n,k,t} \tag{T4c}
 ```
+
+End-of-period stock is the stock left after outbound shipments and customer sales.
 
 For non-demand nodes: $`I_{n,k,t} = I'_{n,k,t}`$.
 
@@ -374,12 +447,18 @@ c(S_t, \mathbf{a}_t) = c^{\text{hold}}_t + c^{\text{lost}}_t + c^{\text{fixed}}_
 + c^{\text{var}}_t + c^{\text{ship}}_t \tag{C}
 ```
 
+The period’s total cost adds inventory holding, unmet-demand penalties, fixed ordering
+charges, per-unit ordering charges, and shipping charges.
+
 **Holding cost** (charged on end-of-period on-hand):
 
 ```math
 c^{\text{hold}}_t = \sum_{n \in \mathcal{N}} \sum_{k \in \mathcal{K}}
 h_{n,k} \cdot I_{n,k,t}
 ```
+
+Multiply the stock left at each location by its per-unit holding cost, then add across
+locations and products.
 
 **Lost-sales penalty:**
 
@@ -388,6 +467,9 @@ c^{\text{lost}}_t = \sum_{n \in \mathcal{N}^{\text{ret}}} \sum_{k \in \mathcal{K
 p_{n,k} \cdot \text{lost}_{n,k,t}
 ```
 
+Multiply each unit of unmet retail demand by its lost-sales penalty, then add across
+retailers and products.
+
 **Fixed ordering cost** (charged per SKU activation on each edge):
 
 ```math
@@ -395,17 +477,27 @@ c^{\text{fixed}}_t = \sum_{(e,k) \in \mathcal{F}} K_e \cdot
 \mathbb{1}\!\left[\bar{a}_{e,k,t} > 0\right]
 ```
 
+Charge the lane’s fixed ordering fee once for each product with a positive realized
+shipment. Shipping two products on one lane activates two such charges, even in the same
+period.
+
 **Variable ordering cost:**
 
 ```math
 c^{\text{var}}_t = \sum_{(e,k) \in \mathcal{F}} c^v_{e,k} \cdot \bar{a}_{e,k,t}
 ```
 
+Multiply each realized shipment quantity by its per-unit ordering cost, then add across
+allowed lane/product pairs.
+
 **Shipping cost:**
 
 ```math
 c^{\text{ship}}_t = \sum_{(e,k) \in \mathcal{F}} c^s_{e,k} \cdot \bar{a}_{e,k,t}
 ```
+
+Multiply each realized shipment quantity by its per-unit shipping cost, then add across
+allowed lane/product pairs.
 
 Scalar reward is $`r_t = -c(S_t, \mathbf{a}_t)`$. Cost decomposition is always preserved
 alongside the scalar.
@@ -427,6 +519,9 @@ parameters used to compute costs, rewards, or KPIs.
 \tag{X1}
 ```
 
+Add all products shipped from a supplier across its outgoing lanes. Their combined
+quantity cannot exceed that supplier’s production capacity for the period.
+
 The uncapacitated supplier is the special case $`C^{\text{sup}}_{n,t} = \infty`$.
 In capacitated mode, $`C^{\text{sup}}_{n,t}`$ remains finite and strictly positive
 in the simulator's float32 execution dtype and acts as an outbound-production
@@ -441,6 +536,9 @@ deplete supplier inventory.
 \qquad \forall\, (e,k) \in \mathcal{F} \tag{X2}
 ```
 
+For every allowed lane/product pair, send nothing or send a quantity within the lane’s
+shipment limits.
+
 **Shared capacity pools.** For each capacity pool $`p`$ with member edge set $`\mathcal{M}_p`$,
 consumption coefficient $`\alpha^p_e`$, and time-bucketed capacity $`C^p_t`$:
 
@@ -449,11 +547,18 @@ consumption coefficient $`\alpha^p_e`$, and time-bucketed capacity $`C^p_t`$:
 \bar{a}_{e,k,t} \leq C^p_t \tag{X3}
 ```
 
+For each shared pool, multiply lane shipments by their capacity-consumption coefficients
+and add them. The combined use must fit the capacity available in the current time
+bucket.
+
 **Inventory nonnegativity** (guaranteed by rationing):
 
 ```math
 I_{n,k,t} \geq 0 \qquad \forall\, n, k \tag{X4}
 ```
+
+Every location’s product stock must stay at zero or above. Rationing prevents outbound
+shipments from making inventory negative.
 
 ---
 
@@ -466,6 +571,10 @@ The optimal policy minimizes expected discounted cost, generalizing equation (1)
 \mathbb{E}_{\pi}\!\left[\sum_{t=1}^{T} \gamma^{t-1}\, c(S_t, \mathbf{a}_t)\right] \tag{O}
 ```
 
+Choose the policy with the lowest expected total cost over the episode. The discount
+factor controls how strongly future costs count relative to earlier costs; a factor of
+one gives every period equal weight.
+
 or equivalently maximizes discounted reward $`r_t = -c(S_t, \mathbf{a}_t)`$. The Bellman
 equation is:
 
@@ -474,6 +583,9 @@ V^{\star}(s) = \min_{\mathbf{a} \in \mathcal{A}(s)}
 \Bigl\{ c(s, \mathbf{a}) + \gamma\, \mathbb{E}\bigl[V^{\star}(S_{t+1})
 \mid S_t = s,\, \mathbf{a}_t = \mathbf{a}\bigr] \Bigr\}
 ```
+
+For each feasible action, combine its immediate cost with the expected best future cost
+from the next state. The best action is the one with the smallest combined cost.
 
 ### Empirical tail risk
 
@@ -485,6 +597,9 @@ For $`0<\alpha<1`$, expected shortfall (CVaR) is
 \mathrm{CVaR}_\alpha
 = v + \frac{1}{B(1-\alpha)}\sum_{i=1}^{B}\max(x_i-v,0).
 ```
+
+CVaR measures the average cost in the worst fraction of episodes. Start at the VaR
+threshold and add the excess costs above it, scaled to the selected tail probability.
 
 This averages exactly the upper $`1-\alpha`$ probability mass, taking only
 the required fraction of the boundary atom. It is generally different from
@@ -516,6 +631,9 @@ evaluation alias are identical:
   \mathbb{1}\!\left[\text{lost}_{n,k,t} > 0\right].
 ```
 
+Count one stockout for each retailer, product, and measured period with any unmet
+demand. The count measures affected cells, not the number of units lost.
+
 Service level remains a normalized metric with different units:
 
 ```math
@@ -523,6 +641,10 @@ Service level remains a normalized metric with different units:
 = 1 - \frac{\text{stockout\_events}}
 {T_{\mathrm{measured}}\,|\mathcal{N}^{\mathrm{ret}}|\,|\mathcal{K}|}.
 ```
+
+Service level is the fraction of measured retailer/product/period cells without a
+stockout. Each cell has equal weight, including cells with no demand; this differs from
+the fraction of demand units fulfilled.
 
 The denominator contains every compiled retailer/SKU cell in every measured
 period, including cells with no positive demand or lost sales. Consequently,
@@ -601,6 +723,10 @@ X_t = \left(
 \right).
 ```
 
+The decision snapshot groups demand and transit-delay forecasts with the cost
+information visible to the policy. It supplies all these inputs together for one
+decision without revealing future random outcomes.
+
 For a batch of $`B`$ synchronized environments, demand moments have shape
 $`(B,N_{\mathrm{ret}},K)`$ and lead-time moments have shape $`(B,E)`$. Costs are
 shared across batch rows: holding has shape $`(N,K)`$, lost-sales penalty
@@ -676,6 +802,10 @@ q_0 = \sqrt{\frac{2K\mu_d}{h}},
 \frac{p\mu_d}{p\mu_d+hq_0},
 ```
 
+The initial order-size estimate balances the fixed ordering fee against the cost of
+holding inventory. The target probability balances the penalty for unmet demand against
+holding cost at that order size.
+
 ```math
 \alpha =
 \mathrm{clamp}\!\left(
@@ -686,6 +816,10 @@ q_0 = \sqrt{\frac{2K\mu_d}{h}},
 \qquad Q=\lceil q_0\rceil,
 ```
 
+Keep the target probability away from zero and one so the Normal quantile remains
+numerically usable. Round the initial order-size estimate up to a whole-unit order
+quantity.
+
 ```math
 \mu_{\mathrm{LD}}=\mu_d\mu_l,
 \qquad
@@ -695,12 +829,20 @@ q_0 = \sqrt{\frac{2K\mu_d}{h}},
 \sigma_{\mathrm{LD,proxy}}=\sigma_d\sqrt{\mu_l},
 ```
 
+Expected demand during transit is average demand per period times average transit time.
+The variability estimate scales per-period demand variance by average transit time; it
+deliberately leaves out variation in transit time itself.
+
 ```math
 s=\left\lceil
 \mu_{\mathrm{LD}}+\Phi^{-1}(\alpha)\sigma_{\mathrm{LD,proxy}}
 \right\rceil,
 \qquad S=s+Q.
 ```
+
+The reorder threshold is expected demand during transit plus a safety allowance based on
+the target probability. Round it up to whole units, then add the order quantity to
+obtain the stock target.
 
 The lead-time-demand variance above is deliberately a
 constant-mean-lead-time heuristic proxy, not the general variance of demand
