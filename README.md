@@ -19,8 +19,8 @@ before real-world deployment.
 | --- | --- |
 | Coordinate policy discovery with AI agents | [Get started with Arena](docs/arena/getting-started.md) |
 | Use the simulator and evaluation library directly | [Get started with Inventory Lab](docs/lab/getting-started.md) |
-| Deploy a preconfigured environment | [Deployment examples](docs/README.md#deployment) |
-| Find a guide or reference | [Documentation](docs/README.md) |
+| Explore Documentation | [Documentation](docs/README.md) |
+| Deploy a preconfigured environment | [Nebius](docs/deployment/nebius.md) |
 | Develop this project | [Contributing](CONTRIBUTING.md) |
 
 ## Simulator Software Stack
