@@ -1,5 +1,5 @@
 [build-system]
-requires = ["setuptools>=84.0.0"]
+requires = ["setuptools>=84.2.1,<85"]
 build-backend = "setuptools.build_meta"
 
 [project]
@@ -11,31 +11,33 @@ requires-python = ">=3.11,<3.14"
 license = "Apache-2.0"
 authors = [{ name = "Jeremy Coupe" }, { name = "Ryan Kraus" }]
 dependencies = [
-    "deepagents>=0.7.21",
-    "langchain-openai>=1.6.2",
-    "langchain-mcp-adapters>=0.3.2",
-    "fastapi>=0.141.1",
-    "agent-client-protocol>=0.12.1",
-    "click>=8.5.0",
-    "python-dotenv>=1.2.3",
-    "pydantic>=2.13.5",
-    "pyyaml>=6.0.3",
-    "rich>=15.0.0",
-    "typing-extensions>=4.16.0",
-    "uvicorn>=0.53.0",
-    "concurrent-log-handler>=0.9.29",
-    # uv.lock keeps FastMCP 3.x because langchain-mcp-adapters 0.3.2 requires MCP <2.
-    # FastMCP 4.x requires MCP >=2; upgrade together when the adapter supports MCP 2.
-    "fastmcp>=3.4.7",
+    # Deep Agents is pre-1.0; minor releases may change its API.
+    "deepagents>=0.7.29,<0.8",
+    "langgraph>=1.2.16,<1.3",
+    "langchain-openai>=1.7.2,<2",
+    # The archived adapter requires MCP 1.x; FastMCP 4 requires MCP 2.x.
+    "langchain-mcp-adapters==0.3.2",
+    "fastmcp>=3.4.11,<4",
+    # FastAPI 0.x reserves compatibility for patch releases.
+    "fastapi>=0.158.2,<0.159",
+    "agent-client-protocol>=0.12.1,<0.13",
+    "click>=8.5.0,<9",
+    "python-dotenv>=1.2.4,<2",
+    "pydantic>=2.14.1,<3",
+    "pyyaml>=6.0.3,<7",
+    "rich>=15.0.0,<16",
+    "typing-extensions>=4.16.0,<5",
+    "uvicorn>=0.54.0,<0.55",
+    "concurrent-log-handler>=0.9.30,<0.10",
 ]
 
 [project.optional-dependencies]
 dev = [
-    "httpx>=0.28.1",
-    "pytest>=9.1.1",
-    "ruff>=0.16.8",
-    "mypy>=2.3.1",
-    "types-PyYAML>=6.0.12.20260906",
+    "httpx>=0.28.1,<0.29",
+    "pytest>=9.1.1,<10",
+    "ruff>=0.17.1,<0.18",
+    "mypy>=2.4.0,<3",
+    "types-PyYAML>=6.0.12.20260906,<7",
 ]
 
 [project.scripts]
