@@ -79,21 +79,21 @@ def test_mcp_lists_stable_tool_surface_tags_and_annotations() -> None:
         assert tags["resolve_subagent_permission"] == {"mutation"}
         for item in tools:
             assert item.annotations is not None
-            assert item.annotations.readOnlyHint == (tags[item.name] == {"query"})
+            assert item.annotations.read_only_hint == (tags[item.name] == {"query"})
         assert set(project_setup._READ_ONLY_ARENA_TOOLS) == {
-            item.name for item in tools if item.annotations and item.annotations.readOnlyHint
+            item.name for item in tools if item.annotations and item.annotations.read_only_hint
         }
         assert set(project_setup._MUTATING_ARENA_TOOLS) == {
-            item.name for item in tools if item.annotations and not item.annotations.readOnlyHint
+            item.name for item in tools if item.annotations and not item.annotations.read_only_hint
         }
         dispatch = next(item for item in tools if item.name == "dispatch_experiment_development")
-        assert set(dispatch.inputSchema["properties"]) == {
+        assert set(dispatch.input_schema["properties"]) == {
             "experiment_id",
             "prompt",
             "thread_id",
         }
         finish = next(item for item in tools if item.name == "finish_experiment")
-        assert set(finish.inputSchema["properties"]) == {
+        assert set(finish.input_schema["properties"]) == {
             "experiment_id",
             "metrics",
         }
