@@ -19,9 +19,11 @@ flowchart LR
     ManagerAgent(("Manager Agent"))
 
     subgraph ArenaApplication["Arena Application"]
-        APIService["API Service"]
-        ExperimentService["Experiment Service"]
-        SubAgentService["Subagent Service"]
+        APIService["API Service<br>Dashboard · REST · MCP"]
+        ExperimentService["Experiment Service"] --> ExperimentRegistry[("Experiment Registry")]
+        SubAgentService["Subagent Service"] --> SubAgentRegistry[("Subagent Registry")]
+        JudgeInbox["Judge Inbox Service"]
+        InboxRegistry[("Judge State Registry")]
         JudgeAgent(("Judge Agent"))
         EventBus@{ shape: das, label: "Event Bus" }
     end
@@ -30,21 +32,106 @@ flowchart LR
         Developers(("Developer<br>Agents"))
     end
 
-    User --> ManagerAgent & APIService
-    ManagerAgent --> APIService
+    User --> ManagerAgent
+    User -->|Dashboard| APIService
+    ManagerAgent -->|MCP| APIService
 
-    APIService --> ExperimentService & SubAgentService & JudgeAgent
+    APIService --> JudgeInbox & ExperimentService & SubAgentService
     ExperimentService --> SubAgentService
 
-    ExperimentService & SubAgentService -.- EventBus -.- JudgeAgent & APIService
-    JudgeAgent --> ExperimentService & SubAgentService
+    ExperimentService & SubAgentService -. publish .-> EventBus
+    EventBus -. completed jobs .-> JudgeInbox
+    EventBus -. activity updates .-> APIService
 
-    SubAgentService --> Developers
+    JudgeInbox --> InboxRegistry
+    JudgeInbox -->|Invoke| JudgeAgent
+    JudgeAgent -->|MCP| APIService
+
+    Developers <-->|ACP| SubAgentService
 ```
 
-The diagram shows the manager, Arena services, event bus, judge, and external
-developers. The runtime ownership sections below describe the MCP endpoint and
-durable judge inbox within these service boundaries.
+The diagram shows service and registry ownership, durable judge processing, and
+the MCP and ACP connections between agents and Arena.
+
+## Simulator Architecture
+
+Both execution paths share the same simulator core. Arrows show calls or
+dependencies. Training loops and Monte Carlo evaluation are callers of the core;
+the Monte Carlo evaluation implementation belongs to `inventory-lab/src/evaluation/`.
+
+```mermaid
+---
+config:
+  theme: neo
+  look: neo
+  layout: elk
+---
+flowchart LR
+    Evaluation["Monte Carlo Evaluation"]
+    Training["Training Loop<br>TorchRL or Custom"]
+    Policy(("Policy"))
+
+    ScenarioBundle[("Scenario Bundle<br>Graph · Demand · Lead Times<br>Costs · Suppliers · Initial State")]
+    Runtime["Runtime Configuration<br>Device · Batch Size · Horizon · Seeds"]
+    Artifacts[("Evaluation Artifacts<br>Metrics · Reports · Trajectories")]
+
+    subgraph InventoryLab["Inventory Lab"]
+        ScenarioLoader["Scenario Loader<br>Validation and Identity"]
+        GraphCompiler["Graph Compiler"]
+        CompiledGraph["Compiled Graph<br>Topology · Eligibility · Constraints"]
+
+        subgraph Execution["Execution Interfaces"]
+            Rollout["Batched Rollout Runner"]
+            TorchRL["TorchRL Adapter"]
+            GymEnv["Gymnasium Vector Environment"]
+            Observation["Observation Builder"]
+            ActionDecoder["Action Decoder"]
+        end
+
+        subgraph Simulator["Simulator Core · PyTorch · CPU / GPU"]
+            Transition["Transition Kernel"]
+            State[("Batched Simulation State<br>Inventory · Pipeline · Episode Totals")]
+            Rationing["Constraint Enforcement<br>Inventory · Lane Bounds · Capacity"]
+            Demand["Demand Sampler"]
+            LeadTime["Lead-Time Module"]
+            Costs["Cost Module<br>Reward = Negative Total Cost"]
+            Randomness["Seeded Random Streams"]
+            KPIs["Episode KPI Computation"]
+        end
+    end
+
+    ScenarioLoader -->|read and validate| ScenarioBundle
+    ScenarioLoader --> GraphCompiler
+    GraphCompiler --> CompiledGraph
+
+    Evaluation --> ScenarioLoader & Rollout
+    Evaluation -->|write| Artifacts
+    Training --> TorchRL
+    TorchRL --> GymEnv
+
+    Rollout & GymEnv --> Runtime
+    Rollout & GymEnv --> Transition
+    Rollout & GymEnv --> State
+    Rollout & GymEnv --> KPIs
+
+    Rollout -->|request shipments| Policy
+    Training -->|optimize| Policy
+    GymEnv --> Observation & ActionDecoder
+    Observation --> State & CompiledGraph
+    ActionDecoder --> CompiledGraph
+
+    Transition -->|update| State
+    Transition --> CompiledGraph
+    Transition --> Rationing & Demand & LeadTime & Costs
+    Demand & LeadTime --> Randomness
+    KPIs --> State & CompiledGraph
+```
+
+Policies supply shipment requests; the transition kernel owns feasibility,
+inventory evolution, costs, and rewards. Scenario configuration stays separate
+from runtime and evaluation settings. The core modules map to `src/sim/`, the
+environment adapters to `src/envs/`, and scenario loading and graph compilation
+to `src/config/` and `src/graph/` within `inventory-lab/`.
 
 ## Package Boundaries
 
