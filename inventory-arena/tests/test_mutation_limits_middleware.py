@@ -8,7 +8,9 @@ from __future__ import annotations
 import asyncio
 
 import pytest
+from fastmcp import FastMCP
 from langchain.agents.middleware import ModelRequest, ModelResponse
+from langchain.mcp import MCPAdapter
 from langchain_core.messages import AIMessage, ToolMessage
 from langchain_core.tools import BaseTool, StructuredTool
 
@@ -26,8 +28,23 @@ def _tool(name: str, *tags: str) -> BaseTool:
         func=invoke,
         name=name,
         description="Test tool.",
-        metadata={"_meta": {"fastmcp": {"tags": list(tags)}}},
+        metadata={"mcp": {"tool": {"_meta": {"fastmcp": {"tags": list(tags)}}}}},
     )
+
+
+def test_mutation_tags_survive_real_mcp_adapter() -> None:
+    """The new adapter preserves the FastMCP tags used to limit mutations."""
+    server = FastMCP("test")
+
+    @server.tool(tags={"mutation"})
+    def finish_experiment(experiment_id: str) -> str:
+        """Finish an experiment."""
+        return experiment_id
+
+    tools = asyncio.run(MCPAdapter(server).list_tools())
+
+    middleware = MutationLimitsMiddleware(tools)
+    assert middleware._mutation_tool_names == frozenset({"finish_experiment"})
 
 
 def _message(*tool_names: str, start: int = 0) -> AIMessage:

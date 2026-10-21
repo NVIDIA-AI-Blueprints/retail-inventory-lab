@@ -11,9 +11,9 @@ from unittest.mock import AsyncMock, MagicMock
 
 import pytest
 from fastmcp import Client
+from langchain.mcp import MCPAdapter
 from langchain_core.messages import AIMessage, ToolMessage
 from langchain_core.runnables import RunnableLambda
-from langchain_mcp_adapters.tools import load_mcp_tools
 
 from inventory_arena.agent import judge
 from inventory_arena.services.api.mcp import build_mcp_server
@@ -127,11 +127,10 @@ def test_judge_receives_mcp_error_and_corrects_call(monkeypatch, tmp_path) -> No
 
     async def run():
         async with Client(build_mcp_server(experiments, subagents, inbox)) as client:
-            tools = await load_mcp_tools(client.session)
             monkeypatch.setattr(
                 judge,
-                "MultiServerMCPClient",
-                lambda *args, **kwargs: MagicMock(get_tools=AsyncMock(return_value=tools)),
+                "MCPAdapter",
+                lambda server_url: MCPAdapter(client),
             )
             graph = await judge.build_judge_graph("http://unused/mcp")
             return await graph.ainvoke({"messages": [{"role": "user", "content": "Evaluate."}]})

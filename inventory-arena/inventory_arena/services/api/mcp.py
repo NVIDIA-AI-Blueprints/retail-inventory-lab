@@ -46,8 +46,8 @@ PermissionOptionId = Annotated[str, Field(description="Option ID offered by the 
 SubagentName = Annotated[str, Field(description="Configured subagent name.")]
 EventId = Annotated[str, Field(description="Persisted judge inbox event ID.")]
 
-_QUERY_ANNOTATIONS = ToolAnnotations(readOnlyHint=True)
-_MUTATION_ANNOTATIONS = ToolAnnotations(readOnlyHint=False)
+_QUERY_ANNOTATIONS = ToolAnnotations(read_only_hint=True)
+_MUTATION_ANNOTATIONS = ToolAnnotations(read_only_hint=False)
 
 _P = ParamSpec("_P")
 _R = TypeVar("_R")

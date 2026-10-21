@@ -17,7 +17,7 @@ from deepagents import (
 from deepagents.backends.filesystem import FilesystemBackend
 from langchain.agents.middleware import ToolCallLimitMiddleware
 from langchain.agents.middleware.types import AgentState, InputAgentState, OutputAgentState
-from langchain_mcp_adapters.client import MultiServerMCPClient
+from langchain.mcp import MCPAdapter
 from langchain_openai import ChatOpenAI
 from langgraph.graph.state import CompiledStateGraph  # pyright: ignore[reportMissingTypeStubs]
 from openai import DefaultAsyncHttpxClient, DefaultHttpxClient
@@ -79,15 +79,7 @@ async def build_judge_graph(
     runtime_config = config.get_config()
 
     # Discover all Arena tools and constrain model visibility separately.
-    mcp_client = MultiServerMCPClient(
-        {
-            "arena": {
-                "transport": "streamable_http",
-                "url": mcp_server_url,
-            }
-        }
-    )
-    tools = await mcp_client.get_tools(server_name="arena")
+    tools = await MCPAdapter(mcp_server_url).list_tools()
 
     # Load the model.
     model_config = runtime_config.judge.model

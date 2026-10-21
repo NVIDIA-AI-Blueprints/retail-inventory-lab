@@ -20,22 +20,18 @@ from inventory_arena.agent import judge
 from inventory_arena.agent.middleware import MutationLimitError, MutationLimitsMiddleware, ToolFilterMiddleware
 
 
-def _mcp_client_factory(tools: list[BaseTool], captured: dict[str, object] | None = None) -> type:
-    """Build an MCP client test double returning the selected tools."""
-    client_state = captured if captured is not None else {}
+def _mcp_adapter_factory(tools: list[BaseTool], captured: dict[str, object] | None = None) -> type:
+    """Build an MCP adapter test double returning the selected tools."""
+    adapter_state = captured if captured is not None else {}
 
-    class FakeMCPClient:
-        def __init__(
-            self,
-            connections: dict[str, object],
-        ) -> None:
-            client_state["connections"] = connections
+    class FakeMCPAdapter:
+        def __init__(self, server_url: str) -> None:
+            adapter_state["server_url"] = server_url
 
-        async def get_tools(self, *, server_name: str | None = None) -> list[BaseTool]:
-            client_state["server_name"] = server_name
+        async def list_tools(self) -> list[BaseTool]:
             return tools
 
-    return FakeMCPClient
+    return FakeMCPAdapter
 
 
 def test_build_judge_graph_accepts_discovered_lifecycle_tools() -> None:
@@ -58,7 +54,7 @@ def test_build_judge_graph_uses_tools_without_structured_output(monkeypatch) -> 
     monkeypatch.setattr(judge, "ChatOpenAI", lambda **kwargs: built_models.append(kwargs) or object())
     monkeypatch.setattr(judge, "create_deep_agent", lambda **kwargs: captured.update(kwargs) or graph)
 
-    monkeypatch.setattr(judge, "MultiServerMCPClient", _mcp_client_factory([]))
+    monkeypatch.setattr(judge, "MCPAdapter", _mcp_adapter_factory([], captured))
     monkeypatch.setattr(
         judge,
         "register_harness_profile",
@@ -66,6 +62,7 @@ def test_build_judge_graph_uses_tools_without_structured_output(monkeypatch) -> 
     )
 
     assert asyncio.run(judge.build_judge_graph("http://127.0.0.1:57341/mcp")) is graph
+    assert captured["server_url"] == "http://127.0.0.1:57341/mcp"
     assert registered_profiles[0][0] == "openai"
     profile = registered_profiles[0][1]
     assert isinstance(profile, judge.HarnessProfile)
@@ -118,8 +115,8 @@ def test_build_judge_graph_configures_discovered_lifecycle_tools(monkeypatch) ->
 
     monkeypatch.setattr(
         judge,
-        "MultiServerMCPClient",
-        _mcp_client_factory([finish_experiment, delete_experiment]),
+        "MCPAdapter",
+        _mcp_adapter_factory([finish_experiment, delete_experiment]),
     )
 
     asyncio.run(judge.build_judge_graph("http://127.0.0.1:57341/mcp"))
@@ -139,7 +136,7 @@ def test_build_judge_graph_mounts_full_project_paths(monkeypatch, tmp_path: Path
     monkeypatch.setattr(judge, "ChatOpenAI", lambda **kwargs: object())
     monkeypatch.setattr(judge, "create_deep_agent", lambda **kwargs: captured.update(kwargs) or object())
 
-    monkeypatch.setattr(judge, "MultiServerMCPClient", _mcp_client_factory([]))
+    monkeypatch.setattr(judge, "MCPAdapter", _mcp_adapter_factory([]))
 
     asyncio.run(judge.build_judge_graph("http://127.0.0.1:57341/mcp"))
 
@@ -164,7 +161,7 @@ def test_build_judge_graph_with_real_deepagents(
         completed.append(experiment_id)
         return experiment_id
 
-    finish_experiment.metadata = {"_meta": {"fastmcp": {"tags": ["mutation"]}}}
+    finish_experiment.metadata = {"mcp": {"tool": {"_meta": {"fastmcp": {"tags": ["mutation"]}}}}}
 
     @tool
     def delete_experiment(experiment_id: str) -> str:
@@ -211,7 +208,7 @@ def test_build_judge_graph_with_real_deepagents(
 
     monkeypatch.setattr(judge.ChatOpenAI, "bind_tools", bind_tools)
     monkeypatch.setattr(judge.config, "REPO_ROOT", tmp_path)
-    monkeypatch.setattr(judge, "MultiServerMCPClient", _mcp_client_factory([finish_experiment, delete_experiment]))
+    monkeypatch.setattr(judge, "MCPAdapter", _mcp_adapter_factory([finish_experiment, delete_experiment]))
 
     async def run():
         graph = await judge.build_judge_graph("http://127.0.0.1:57341/mcp")

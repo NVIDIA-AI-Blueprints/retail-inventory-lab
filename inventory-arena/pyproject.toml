@@ -14,10 +14,9 @@ dependencies = [
     # Deep Agents is pre-1.0; minor releases may change its API.
     "deepagents>=0.7.29,<0.8",
     "langgraph>=1.2.16,<1.3",
+    "langchain[mcp]>=1.4.6,<1.5",
     "langchain-openai>=1.7.2,<2",
-    # The archived adapter requires MCP 1.x; FastMCP 4 requires MCP 2.x.
-    "langchain-mcp-adapters==0.3.2",
-    "fastmcp>=3.4.11,<4",
+    "fastmcp>=4.0.1,<4.1",
     # FastAPI 0.x reserves compatibility for patch releases.
     "fastapi>=0.158.2,<0.159",
     "agent-client-protocol>=0.12.1,<0.13",
