@@ -64,7 +64,9 @@ Initialization creates a standalone uv project, installs `inventory-lab` from
 GitHub, and adds manager MCP configuration and shared project skills. It also
 installs NVIDIA cuOpt workflow skills from the upstream repository through
 `npx`; network access to GitHub and npm is required. It does not install the
-cuOpt solver itself. Run project Python commands with `uv run`.
+cuOpt solver itself. Bundled and cuOpt skills live in `.agents/skills/` for every
+manager; selecting `claude-code` also creates a `.claude/skills` link to that
+shared directory. Run project Python commands with `uv run`.
 
 Existing files and conflicting configuration values are preserved during init.
 For details, see [project initialization](reference.md#project-initialization).

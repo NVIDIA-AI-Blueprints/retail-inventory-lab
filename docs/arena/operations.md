@@ -75,6 +75,13 @@ project, and use supported CLI/MCP operations for changes. Stop Arena before
 external state maintenance and restart it to load external changes. See
 [paths](reference.md#paths-and-environment-variables) for storage locations.
 
+`.arena/` is Git-trackable and contains prompts, responses, and pending workflow
+state. Each worktree has its own copy. Stop Arena before switching tracked state;
+starting a copied checkout can resume pending judge work, while external worker
+sessions remain backend-specific. The Slurm sync script excludes `.arena/`.
+Earlier prerelease registries outside the project are not imported automatically;
+Arena leaves them untouched. Legacy DiskCache databases are not read or migrated.
+
 ## Update or Remove
 
 Rerun the [installer](getting-started.md#install) to update the CLI from `main`.
@@ -88,6 +95,6 @@ logs, and project state remain on disk.
 
 To deliberately discard project workflow state, stop Arena and run
 `inventory-arena project clear`. It asks for confirmation and deletes the
-project's experiment, subagent, and judge-inbox records. Repository artifacts,
-global configuration, secrets, and logs remain. Use `-y` only for deliberate
+project's entire `.arena/` directory. Other repository artifacts, global
+configuration, secrets, logs, and PID metadata remain. Use `-y` only for deliberate
 noninteractive cleanup.

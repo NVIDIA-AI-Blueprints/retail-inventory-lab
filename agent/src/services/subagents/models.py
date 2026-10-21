@@ -78,7 +78,9 @@ class SubagentJob(BaseModel):
     parent_run_id: str | None = Field(default=None, min_length=1)
     resolution_run_id: str | None = Field(default=None, min_length=1)
     remote_job_id: str | None = Field(default=None, min_length=1)
-    response_path: str | None = Field(default=None, min_length=1)
+    response_path: str | None = Field(
+        default=None, min_length=1, description="Cached response path relative to the project root."
+    )
 
     @property
     def experiment_role(self) -> ExperimentJobRole:

@@ -200,7 +200,7 @@ supported model settings.
 
 | Variable | Default or purpose |
 | --- | --- |
-| `AGENT_ROOT` | `~/.inventory-agent`; global configuration, secrets, logs, and project state |
+| `AGENT_ROOT` | `~/.inventory-agent`; global configuration, secrets, logs, and machine-local PID metadata |
 | `AGENT_CONFIG` | `$AGENT_ROOT/config.yaml` |
 | `AGENT_ENV_FILE` | `$AGENT_ROOT/.env` |
 | `AGENT_LOGS` | `$AGENT_ROOT/logs` |
@@ -208,11 +208,22 @@ supported model settings.
 | `AGENT_JUDGE_INBOX_STORE` | Override judge inbox registry location |
 | `AGENT_SUBAGENT_STORE` | Override subagent registry location |
 
-Project state lives under `$AGENT_ROOT/projects/<repo-key>/` with `experiments/`,
-`subagents/`, and `judge_inbox/` directories. The key combines the repository name
-with the first 16 hexadecimal characters of the SHA-256 digest of its resolved
-path. Moving a project changes its state key. One Arena process owns one project;
-the nearest Git root at startup determines that project.
+Project state lives in `<repo-root>/.arena/`, with `experiments/`, `subagents/`,
+and `judge_inbox/` directories. The nearest Git root determines the project,
+even when Arena starts from a nested directory. One Arena process owns one
+project. Relative registry overrides resolve from the project root.
+
+Machine-local PID metadata stays at
+`$AGENT_ROOT/projects/<repo-key>/arena.pid`. The key combines the checkout name
+with a hash of its resolved absolute path. Moving a checkout preserves its
+`.arena/` state and relative artifact references, but changes its PID key.
+
+Experiment artifact paths and cached response paths are stored and exposed
+relative to the project root. Absolute inputs inside that root are normalized;
+relative inputs are interpreted from the root, not the process working
+directory. Traversal and symlinks resolving outside the root are rejected,
+including for response-cache directories. Free-form prompt and response text
+is not rewritten.
 
 ## Project Initialization
 
@@ -238,12 +249,13 @@ always-loaded guidance.
 
 Initialization also installs six NVIDIA cuOpt workflow skills directly from
 [NVIDIA/cuopt](https://github.com/NVIDIA/cuopt/tree/main/skills) using
-`npx --yes skills@latest add NVIDIA/cuopt --skill ... --agent ... --yes`.
+`npx --yes skills@latest add NVIDIA/cuopt --skill ... --agent universal --yes`.
 The skills cover installation, multi-objective exploration, numerical optimization
-APIs and formulation, routing, and server APIs. Installation is project-scoped,
-targets the selected harnesses, and uses the CLI's default symlinks to share skill
-files between harnesses. No cuOpt skill contents are bundled in Inventory Agent.
-`dcode` uses the `claude-code` skill target; `vscode-copilot` uses `github-copilot`.
+APIs and formulation, routing, and server APIs. Installation always targets the
+shared `.agents/skills/` directory, regardless of the selected manager. Only
+`claude-code` gets `.claude/skills -> ../.agents/skills` for native discovery;
+`dcode` needs no Claude mapping. Existing conflicting paths are preserved and
+reported as errors. No cuOpt skill contents are bundled in Inventory Agent.
 Network access to npm and GitHub is required. An installer failure stops init
 before staging or committing files. Run `npx skills update` from the generated
 project to refresh installed upstream skills.

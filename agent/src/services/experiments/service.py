@@ -14,7 +14,7 @@ from typing import TYPE_CHECKING, ClassVar
 from typing_extensions import override
 
 from ...config import EXPERIMENT_STORE, REPO_ROOT, ExperimentConfig, MetricCatalog, MetricDefinition
-from ...helpers import file_read_no_fail
+from ...helpers import resolve_project_path
 from ..eventbus import ApplicationService, EventBus
 from ..registry import Registry
 from ..subagents.models import EXPERIMENT_JOB_ROLE_METADATA_KEY, SubagentJob
@@ -101,6 +101,11 @@ class ExperimentService(ApplicationService):
         )
         self._subagents: SubagentService | None = subagents
         self._dispatch_locks: dict[str, asyncio.Lock] = {}
+        # Validate the whole loaded registry before rewriting legacy absolute paths.
+        normalized = [self._normalize_paths(record) for record in registry.list_all()]
+        for record in normalized:
+            if record != registry.get(record.id):
+                registry.save(record)
 
     @classmethod
     @override
@@ -144,10 +149,10 @@ class ExperimentService(ApplicationService):
             raise ValueError("Experiment slug must be one non-empty relative path segment.")
 
         root = self._repo_root
-        src_dir_path = root / "src" / slug
-        plan_md_path = root / "plans" / f"{slug}.md"
-        run_dir_path = root / "runs" / slug
-        report_md_path = src_dir_path / "README.md"
+        src_dir_path = resolve_project_path(root, root / "src" / slug)
+        plan_md_path = resolve_project_path(root, root / "plans" / f"{slug}.md")
+        run_dir_path = resolve_project_path(root, root / "runs" / slug)
+        report_md_path = resolve_project_path(root, src_dir_path / "README.md")
 
         artifact_paths = (src_dir_path, plan_md_path, run_dir_path, report_md_path)
         existing_paths = [path for path in artifact_paths if path.exists()]
@@ -167,22 +172,44 @@ class ExperimentService(ApplicationService):
             created_at=now,
             updated_at=now,
             parent_id=parent_id,
-            plan_md_path=plan_md_path,
-            src_dir_path=src_dir_path,
-            run_dir_path=run_dir_path,
-            report_md_path=report_md_path,
+            plan_md_path=plan_md_path.relative_to(root),
+            src_dir_path=src_dir_path.relative_to(root),
+            run_dir_path=run_dir_path.relative_to(root),
+            report_md_path=report_md_path.relative_to(root),
         )
         self._registry.save(experiment)
         self._publish(ExperimentCreated(experiment.to_dict()))
         _LOGGER.info("Created experiment %s with status %s.", experiment.id, experiment.status.value)
         return experiment
 
+    def artifact_path(self, path: Path | str) -> Path:
+        """Resolve an artifact for filesystem access within the project root."""
+        return resolve_project_path(self._repo_root, path)
+
+    def read_artifact(self, path: Path | None) -> str | None:
+        """Read a report or plan after checking its project boundary."""
+        if path is None:
+            return None
+        resolved = self.artifact_path(path)
+        if not resolved.is_file():
+            return None
+        return resolved.read_text(encoding="utf-8").strip() or None
+
+    def _normalize_paths(self, experiment: Experiment) -> Experiment:
+        """Normalize known artifact fields without interpreting prose as paths."""
+        data = experiment.model_dump()
+        for name in ("plan_md_path", "src_dir_path", "run_dir_path", "report_md_path"):
+            path = data[name]
+            if path is not None:
+                data[name] = resolve_project_path(self._repo_root, path).relative_to(self._repo_root)
+        return Experiment.model_validate(data)
+
     def get(self, experiment_id: str) -> Experiment:
         """Return an experiment by id."""
         experiment = self._registry.get(experiment_id)
         if experiment is None:
             raise ExperimentNotFoundError(experiment_id)
-        return experiment
+        return self._normalize_paths(experiment)
 
     def delete(self, experiment_id: str) -> Experiment:
         """Remove an idle experiment record while preserving all artifacts."""
@@ -204,7 +231,7 @@ class ExperimentService(ApplicationService):
 
     def list_all(self) -> list[Experiment]:
         """Return all experiments."""
-        return self._registry.list_all()
+        return [self._normalize_paths(record) for record in self._registry.list_all()]
 
     def update(
         self,
@@ -257,10 +284,10 @@ class ExperimentService(ApplicationService):
         plan = markdown.strip()
         if not plan:
             raise ExperimentActionRejectedError("Experiment plan must not be empty.")
-        if file_read_no_fail(current.plan_md_path) == plan:
+        if self.read_artifact(current.plan_md_path) == plan:
             return current
 
-        current.plan_md_path.write_text(f"{plan}\n", encoding="utf-8")
+        self.artifact_path(current.plan_md_path).write_text(f"{plan}\n", encoding="utf-8")
         current.updated_at = datetime.now(UTC)
         self._registry.save(current)
         self._publish(ExperimentUpdated(current.to_dict()))
@@ -326,7 +353,7 @@ class ExperimentService(ApplicationService):
         metrics = metrics or {}
         if current.report_md_path is None:
             raise ExperimentActionRejectedError("Experiment has no report path.")
-        report = (file_read_no_fail(current.report_md_path) or "").strip()
+        report = (self.read_artifact(current.report_md_path) or "").strip()
         if (
             current.status in TERMINAL_EXPERIMENT_STATUSES
             and current.status is status
@@ -416,7 +443,7 @@ class ExperimentService(ApplicationService):
             return current
         if current.report_md_path is None:
             raise ExperimentActionRejectedError("Experiment has no report path.")
-        current.report_md_path.write_text(f"{_CANCELLATION_REPORT}\n", encoding="utf-8")
+        self.artifact_path(current.report_md_path).write_text(f"{_CANCELLATION_REPORT}\n", encoding="utf-8")
         return self.finalize(
             experiment_id,
             status=ExperimentStatus.FAIL,

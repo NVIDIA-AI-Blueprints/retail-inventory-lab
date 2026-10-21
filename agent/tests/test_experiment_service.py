@@ -284,7 +284,7 @@ def test_restart_returns_terminal_experiment_to_clean_draft(tmp_path: Path) -> N
 
         assert restarted.status is ExperimentStatus.DRAFT
         assert restarted.metrics == {}
-        assert restarted.plan_md_path == tmp_path / "plans" / "policy-search.md"
+        assert restarted.plan_md_path == Path("plans/policy-search.md")
         assert restarted.plan_md_path.exists()
         assert restarted.plan_md_path.read_text(encoding="utf-8") == "# Approved plan\n"
         assert restarted.report_md_path == experiment.report_md_path
@@ -436,10 +436,10 @@ def test_service_creates_standard_artifacts(tmp_path: Path) -> None:
     service = _service(tmp_path)
     created = service.create(name="Policy search", slug="policy-search")
 
-    assert created.src_dir_path == tmp_path / "src" / "policy-search"
-    assert created.plan_md_path == tmp_path / "plans" / "policy-search.md"
-    assert created.run_dir_path == tmp_path / "runs" / "policy-search"
-    assert created.report_md_path == tmp_path / "src" / "policy-search" / "README.md"
+    assert created.src_dir_path == Path("src") / "policy-search"
+    assert created.plan_md_path == Path("plans") / "policy-search.md"
+    assert created.run_dir_path == Path("runs") / "policy-search"
+    assert created.report_md_path == Path("src") / "policy-search" / "README.md"
     assert created.src_dir_path.is_dir()
     assert created.plan_md_path.is_file()
     assert created.run_dir_path.is_dir()
@@ -473,7 +473,7 @@ def test_service_uses_configured_repository_root(tmp_path: Path, monkeypatch: py
 
     created = service.create(name="Nested", slug="nested")
 
-    assert created.src_dir_path == tmp_path / "src" / "nested"
+    assert created.src_dir_path == Path("src/nested")
 
 
 @pytest.mark.parametrize("slug", ["", ".", "..", "nested/experiment"])

@@ -121,7 +121,7 @@ def project_init(arguments: tuple[str, ...]) -> None:
     )
 
     # Fetch upstream skills rather than maintaining copies in the project template.
-    _install_cuopt_skills(npx, project_root, agent_types)
+    _install_cuopt_skills(npx, project_root)
 
     # Stage new projects and commit only when Git has a complete identity.
     if not existing_git_repository and not populated_without_git:
@@ -215,7 +215,8 @@ def project_clear(yes: bool) -> None:
     if not yes:
         click.confirm(
             "Permanently delete this project's experiments, subagent jobs, and judge state? "
-            "Repository files and shared Inventory Agent configuration, secrets, and logs are preserved. "
+            "Other repository files and shared Inventory Agent configuration, secrets, logs, "
+            "and PID metadata are preserved. "
             "Stop running Inventory Agent processes for this project before continuing.",
             abort=True,
         )
@@ -229,12 +230,11 @@ def project_clear(yes: bool) -> None:
 
 def _validated_project_state_root() -> Path:
     """Return the current project state after enforcing its deletion boundary."""
-    projects_root = (config.AGENT_ROOT / "projects").expanduser().resolve()
+    repo_root = config.REPO_ROOT.expanduser().resolve()
     project_state_root = config.PROJECT_STATE_ROOT.expanduser().resolve()
-    if project_state_root == projects_root or project_state_root.parent != projects_root:
+    if project_state_root != repo_root / ".arena":
         raise click.ClickException(
-            f"refusing to clear unsafe project state path {project_state_root}; "
-            f"expected one direct child of {projects_root}"
+            f"refusing to clear unsafe project state path {project_state_root}; expected {repo_root / '.arena'}"
         )
     return project_state_root
 
@@ -375,15 +375,21 @@ def _run_git(git: str, project_root: Path, *args: str) -> None:
     raise click.ClickException(f"git {' '.join(args)} failed: {detail}")
 
 
-def _install_cuopt_skills(npx: str, project_root: Path, agent_types: tuple[str, ...]) -> None:
-    """Install NVIDIA's cuOpt skills into the selected project harnesses."""
-    # dcode shares Claude's project configuration; Copilot uses its upstream CLI name.
-    aliases = {"dcode": "claude-code", "vscode-copilot": "github-copilot"}
-    targets = dict.fromkeys(aliases.get(agent_type, agent_type) for agent_type in agent_types)
-    command = [npx, "--yes", "skills@latest", "add", "NVIDIA/cuopt", "--skill", *_CUOPT_SKILLS]
-    for target in targets:
-        command.extend(("--agent", target))
-    command.append("--yes")
+def _install_cuopt_skills(npx: str, project_root: Path) -> None:
+    """Install NVIDIA's cuOpt skills into the shared project skill directory."""
+    # Keep upstream skills in .agents/skills regardless of the selected manager.
+    command = [
+        npx,
+        "--yes",
+        "skills@latest",
+        "add",
+        "NVIDIA/cuopt",
+        "--skill",
+        *_CUOPT_SKILLS,
+        "--agent",
+        "universal",
+        "--yes",
+    ]
 
     # Keep upstream progress visible and fail before staging an incomplete project.
     try:

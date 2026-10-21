@@ -118,14 +118,15 @@ Global configuration, secrets, and logs live under `$AGENT_ROOT`, which
 defaults to `~/.inventory-agent`. Repository-specific state lives under:
 
 ```text
-$AGENT_ROOT/projects/<repo-key>/
+<repo-root>/.arena/
 ├── experiments/
 ├── judge_inbox/
 └── subagents/
 ```
 
-The repository key combines the nearest Git root's name with a hash of its
-resolved path. Moving a checkout creates a different state root. Do not edit
+Artifact references are project-relative, so moving a checkout preserves its
+local state and artifact relationships. Machine-local PID metadata remains in
+`$AGENT_ROOT/projects/<repo-key>/arena.pid`, keyed by the checkout path. Do not edit
 registry files directly; use Arena services, MCP tools, or supported CLI
 commands.
 

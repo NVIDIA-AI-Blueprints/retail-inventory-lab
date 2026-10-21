@@ -27,14 +27,16 @@ from inventory_agent.config import (
 )
 
 
-def test_repository_state_defaults_to_user_project_root() -> None:
-    """Repository-specific state stays in the user's keyed project directory."""
-    expected_root = inventory_config.AGENT_ROOT / "projects" / inventory_config.REPO_KEY
+def test_repository_state_defaults_to_repository_root() -> None:
+    """Project state belongs to the checkout while PID metadata stays machine-local."""
+    expected_root = inventory_config.REPO_ROOT / ".arena"
 
     assert expected_root == inventory_config.PROJECT_STATE_ROOT
-    assert expected_root / "experiments" == inventory_config.EXPERIMENT_STORE
-    assert expected_root / "judge_inbox" == inventory_config.JUDGE_INBOX_STORE
-    assert expected_root / "subagents" == inventory_config.SUBAGENT_STORE
+    assert Path(os.environ["AGENT_EXPERIMENT_STORE"]) == inventory_config.EXPERIMENT_STORE
+    assert Path(os.environ["AGENT_JUDGE_INBOX_STORE"]) == inventory_config.JUDGE_INBOX_STORE
+    assert Path(os.environ["AGENT_SUBAGENT_STORE"]) == inventory_config.SUBAGENT_STORE
+    pid_root = inventory_config.AGENT_ROOT / "projects" / inventory_config.REPO_KEY
+    assert pid_root / "arena.pid" == inventory_config.ARENA_PID
     assert inventory_config.LOG_DIR == inventory_config.AGENT_ROOT / "logs"
 
 
@@ -58,6 +60,24 @@ def test_get_path_exports_selected_path(monkeypatch: pytest.MonkeyPatch, tmp_pat
     assert override_path.parent.is_dir()
 
 
+def test_relative_store_override_uses_project_root(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Relative state overrides use the project root without creating stores at import."""
+    root = tmp_path / "repo"
+    nested = root / "nested"
+    nested.mkdir(parents=True)
+    monkeypatch.chdir(nested)
+    monkeypatch.setattr(inventory_config, "REPO_ROOT", root)
+    monkeypatch.setattr(inventory_config, "PROJECT_STATE_ROOT", root / ".arena")
+    monkeypatch.setenv("TEST_PROJECT_STORE", ".arena/custom")
+
+    selected = inventory_config._get_path(
+        "experiments", "TEST_PROJECT_STORE", kind="dir", root=root / ".arena", create=False,
+    )
+
+    assert selected == root / ".arena/custom"
+    assert not selected.exists()
+
+
 def test_find_repo_root_uses_nearest_git_directory(tmp_path: Path) -> None:
     """Repository discovery works from a nested project directory."""
     repo_root = tmp_path / "repo"
@@ -66,6 +86,30 @@ def test_find_repo_root_uses_nearest_git_directory(tmp_path: Path) -> None:
     (repo_root / ".git").touch()
 
     assert inventory_config._find_repo_root(nested) == repo_root
+
+
+@pytest.mark.parametrize("escape", ["state_root", "store"])
+def test_project_store_rejects_symlink_escape(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, escape: str,
+) -> None:
+    """Default stores cannot redirect project state outside the checkout."""
+    root = tmp_path / "repo"
+    root.mkdir()
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    state = root / ".arena"
+    if escape == "state_root":
+        state.symlink_to(outside, target_is_directory=True)
+    else:
+        state.mkdir()
+        (state / "experiments").symlink_to(outside, target_is_directory=True)
+    monkeypatch.setattr(inventory_config, "REPO_ROOT", root)
+    monkeypatch.setattr(inventory_config, "PROJECT_STATE_ROOT", state)
+    monkeypatch.delenv("TEST_DEFAULT_STORE", raising=False)
+
+    with pytest.raises(ValueError, match="outside the project root"):
+        inventory_config._get_path("experiments", "TEST_DEFAULT_STORE", kind="dir", root=state, create=False)
+    assert not list(outside.iterdir())
 
 
 def test_repo_key_is_readable_and_path_specific(tmp_path: Path) -> None:

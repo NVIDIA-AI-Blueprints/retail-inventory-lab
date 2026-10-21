@@ -72,10 +72,10 @@ class Experiment(BaseModel):
     created_at: datetime = Field(default_factory=lambda: datetime.now(UTC))
     updated_at: datetime = Field(default_factory=lambda: datetime.now(UTC))
     parent_id: str | None = Field(default=None, min_length=1)
-    plan_md_path: Path | None = None
-    src_dir_path: Path | None = None
-    run_dir_path: Path | None = None
-    report_md_path: Path | None = None
+    plan_md_path: Path | None = Field(default=None, description="Plan path relative to the project root.")
+    src_dir_path: Path | None = Field(default=None, description="Source directory relative to the project root.")
+    run_dir_path: Path | None = Field(default=None, description="Run directory relative to the project root.")
+    report_md_path: Path | None = Field(default=None, description="Report path relative to the project root.")
     metrics: dict[str, MetricValue] = Field(default_factory=dict)
 
     def to_dict(self) -> dict[str, object]:
