@@ -68,6 +68,8 @@ jobs:
     env:
       PYTHONUNBUFFERED: "1"
       UV_NO_PROGRESS: "1"
+      # Keep uv on the matrix interpreter instead of the repository's default pin.
+      UV_PYTHON: ${{ matrix.python-version }}
 
     steps:
       - name: Check out repository
