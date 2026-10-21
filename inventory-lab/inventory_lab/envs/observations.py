@@ -15,7 +15,7 @@ Feature layout (baseline scenario N=5, E=7, K=10, N_ret=2, |F|=37):
     ---
     total:                           = 392 features
 
-Design rules (from skills/inventory-policy-development/references/policy-design.md):
+Design rules (from the bundled inventory-policy-development skill):
 - Every feature has clear business meaning
 - Features reproducible from simulator state
 - Normalization is explicit and configurable

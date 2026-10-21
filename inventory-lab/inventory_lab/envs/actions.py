@@ -16,7 +16,7 @@ integer via ``torch.round``, matching the integer projection applied to demand
 (equation D in ``docs/lab/mathematics.md``) and lead times. The output remains
 float32 so downstream tensor ops are unaffected.
 
-Design rules (from skills/inventory-policy-development/references/policy-design.md):
+Design rules (from the bundled inventory-policy-development skill):
 - Action space maps directly to replenishment/shipment control variables
 - Clipping and feasibility enforcement must be explicit
 - Action postprocessing must not silently rewrite policy intent
