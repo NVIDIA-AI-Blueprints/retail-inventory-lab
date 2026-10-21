@@ -70,8 +70,10 @@ lists lanes that ship from it.
 
 The hidden physical Markov state at the end of period $`t`$ is:
 
+**Equation (S).**
+
 ```math
-S_t = \bigl(\mathbf{I}_t,\; \mathbf{P}_t,\; t\bigr) \tag{S}
+S_t = \bigl(\mathbf{I}_t,\; \mathbf{P}_t,\; t\bigr)
 ```
 
 The physical state records the stock at each location, shipments still in transit, and
@@ -100,9 +102,11 @@ or alternate physical order is exposed. This implementation leaves (T8) unchange
 
 **Inventory position** (derived, not stored separately):
 
+**Equation (IP).**
+
 ```math
 \text{IP}_{n,k,t} = I_{n,k,t} + \sum_{e \in \mathcal{E}^{\text{in}}(n)}
-\sum_{\tau=1}^{L_{\max}} P_{e,k,t,\tau} \tag{IP}
+\sum_{\tau=1}^{L_{\max}} P_{e,k,t,\tau}
 ```
 
 Inventory position is stock already on hand plus all incoming shipments of that product,
@@ -121,8 +125,10 @@ The flat policy interface is a partially observable Markov decision process
 observation function to the end-of-period state and lost-sales output from
 period $`t-1`$, plus the current decision snapshot $`X_t`$:
 
+**Equation (OBS).**
+
 ```math
-O_t = g(S_{t-1},\; \text{lost}_{t-1},\; X_t). \tag{OBS}
+O_t = g(S_{t-1},\; \text{lost}_{t-1},\; X_t).
 ```
 
 The policy sees a summary built from the previous period’s state, recent unmet demand,
@@ -132,10 +138,12 @@ shipments.
 In addition to on-hand inventory, recent lost sales, time, and the features in
 $`X_t`$, the function exposes only destination/SKU pipeline totals
 
+**Equation (OBS-P).**
+
 ```math
 \widehat{P}^{\mathrm{obs}}_{n,k,t} =
 \sum_{e \in \mathcal{E}^{\text{in}}(n)}
-\sum_{\tau=1}^{L_{\max}} P_{e,k,t-1,\tau}. \tag{OBS-P}
+\sum_{\tau=1}^{L_{\max}} P_{e,k,t-1,\tau}.
 ```
 
 For each destination and product, add all incoming shipments into one total. The policy
@@ -157,8 +165,10 @@ times or future arrival buckets. This is the no-future-arrival-leak contract.
 At each period $`t`$, the controller chooses a shipment quantity for every eligible
 (edge, SKU) pair:
 
+**Equation (A).**
+
 ```math
-\mathbf{a}_t = \{a_{e,k,t}\}_{(e,k) \in \mathcal{F}}, \qquad a_{e,k,t} \geq 0 \tag{A}
+\mathbf{a}_t = \{a_{e,k,t}\}_{(e,k) \in \mathcal{F}}, \qquad a_{e,k,t} \geq 0
 ```
 
 The policy submits a nonnegative shipment request for each allowed lane/product pair.
@@ -181,9 +191,11 @@ Two stochastic processes are realized each period.
 
 **Demand.** For each demand node $`n \in \mathcal{N}^{\text{ret}}`$ and SKU $`k \in \mathcal{K}`$:
 
+**Equation (D).**
+
 ```math
 \tilde{D}_{n,k,t} \sim \text{Normal}\bigl(\mu^D_{n,k},\; \sigma^D_{n,k}\bigr), \qquad
-D_{n,k,t} = \max\!\bigl(0,\; \lfloor \tilde{D}_{n,k,t} \rceil\bigr) \tag{D}
+D_{n,k,t} = \max\!\bigl(0,\; \lfloor \tilde{D}_{n,k,t} \rceil\bigr)
 ```
 
 Draw demand around its configured average with the configured variability, round it to
@@ -211,10 +223,12 @@ across retailer/SKU pairs and periods; omitted pairs have zero demand.
 **Lead times.** For each edge $`e`$ and SKU $`k \in \mathcal{A}_e`$, when an order is placed in
 period $`t`$:
 
+**Equation (L).**
+
 ```math
 \tilde{L}_{e,k,t} \sim \text{Normal}\bigl(\mu^L_{e,k},\; \sigma^L_{e,k}\bigr), \qquad
 L_{e,k,t} = \mathrm{clip}_{[L_{\min},L_{\max}]}
-\!\left(\Pi(\tilde{L}_{e,k,t})\right) \tag{L}
+\!\left(\Pi(\tilde{L}_{e,k,t})\right)
 ```
 
 Draw a transit delay around the configured average, convert it to a whole number of
@@ -275,8 +289,10 @@ simulator contract in this appendix.
 **Step 1. Receive arrivals.** For each node $`n`$ and SKU $`k`$, pipeline orders with one
 remaining period are delivered:
 
+**Equation (T1).**
+
 ```math
-R_{n,k,t} = \sum_{e \in \mathcal{E}^{\text{in}}(n)} P_{e,k,t-1,1} \tag{T1}
+R_{n,k,t} = \sum_{e \in \mathcal{E}^{\text{in}}(n)} P_{e,k,t-1,1}
 ```
 
 Add the shipments due now across every incoming lane to find how much of each product
@@ -285,13 +301,14 @@ arrives at a location this period.
 **Step 2. Realize available inventory.** Arrivals and (for supplier nodes) exogenous
 production are added to on-hand:
 
+**Equation (T2).**
+
 ```math
 \tilde{I}_{n,k,t} =
 \begin{cases}
 I_{n,k,t-1} + R_{n,k,t} + Y_{n,k,t} & \text{if } n \in \mathcal{N}^{\text{sup}} \\
 I_{n,k,t-1} + R_{n,k,t} & \text{otherwise}
 \end{cases}
-\tag{T2}
 ```
 
 Available stock is the previous period’s stock plus arrivals, with an additional
@@ -332,6 +349,8 @@ the available stock can cover the requests.
 
 If $`O_{n,k,t} > \tilde{I}_{n,k,t}`$, each request is scaled proportionally:
 
+**Equation (T6a).**
+
 ```math
 \bar{a}_{e,k,t}^{\text{(rat)}} =
 \begin{cases}
@@ -339,7 +358,6 @@ a_{e,k,t} \cdot \dfrac{\tilde{I}_{n,k,t}}{O_{n,k,t}}
   & \text{if } O_{n,k,t} > \tilde{I}_{n,k,t},\; n = \text{src}(e) \\[6pt]
 a_{e,k,t} & \text{otherwise}
 \end{cases}
-\tag{T6a}
 ```
 
 When requests exceed available stock, reduce every request by the same fraction so their
@@ -351,8 +369,10 @@ and capacity pool limits (see A.7) to produce the final realized shipment
 $`\bar{a}_{e,k,t}`$. If the rationed quantity falls below the edge minimum, the shipment is
 cancelled:
 
+**Equation (T6b).**
+
 ```math
-\bar{a}_{e,k,t} \in \{0\} \cup \bigl[\underline{q}_e,\; \bar{q}_e\bigr] \tag{T6b}
+\bar{a}_{e,k,t} \in \{0\} \cup \bigl[\underline{q}_e,\; \bar{q}_e\bigr]
 ```
 
 A shipment must either be cancelled or fall between its lane’s minimum and maximum
@@ -361,9 +381,11 @@ quantities. A positive quantity below the minimum is not a valid shipment.
 **Step 5. Deduct shipments from source inventory.** The post-shipment on-hand at each node
 before demand is:
 
+**Equation (T7).**
+
 ```math
 I'_{n,k,t} = \tilde{I}_{n,k,t} - \sum_{\substack{e \in \mathcal{E}^{\text{out}}(n) \\
-k \in \mathcal{A}_e}} \bar{a}_{e,k,t} \tag{T7}
+k \in \mathcal{A}_e}} \bar{a}_{e,k,t}
 ```
 
 Subtract the shipments that actually leave from the stock available after arrivals. This
@@ -375,6 +397,8 @@ By construction of the rationing step, $`I'_{n,k,t} \geq 0`$.
 **Step 6. Pipeline shift and new entries.** First, age all in-transit inventory by one
 period. Then insert new shipments at the realized lead-time bucket:
 
+**Equation (T8).**
+
 ```math
 P_{e,k,t,\tau} =
 \begin{cases}
@@ -385,7 +409,6 @@ P_{e,k,t-1,\tau+1}
 0
   & \text{if } \tau = L_{\max} \text{ and } L_{e,k,t} \neq L_{\max}
 \end{cases}
-\tag{T8}
 ```
 
 Move existing shipments one period closer to arrival, then add newly dispatched goods to
@@ -401,22 +424,28 @@ $`n \in \mathcal{N}^{\text{ret}},\; k \in \mathcal{K}`$.
 **Step 8. Fulfillment and lost sales.** At each demand node, post-shipment inventory
 satisfies demand up to what is on hand:
 
+**Equation (T4a).**
+
 ```math
-\text{sales}_{n,k,t} = \min\!\bigl(I'_{n,k,t},\; D_{n,k,t}\bigr) \tag{T4a}
+\text{sales}_{n,k,t} = \min\!\bigl(I'_{n,k,t},\; D_{n,k,t}\bigr)
 ```
 
 Sales are the smaller of customer demand and available stock. A location cannot sell
 more than it has or more than customers request.
 
+**Equation (T4b).**
+
 ```math
-\text{lost}_{n,k,t} = D_{n,k,t} - \text{sales}_{n,k,t} \tag{T4b}
+\text{lost}_{n,k,t} = D_{n,k,t} - \text{sales}_{n,k,t}
 ```
 
 Lost sales are the demand left after available stock has been sold. Unfilled demand is
 recorded as a loss rather than carried into a later period.
 
+**Equation (T4c).**
+
 ```math
-I_{n,k,t} = I'_{n,k,t} - \text{sales}_{n,k,t} \tag{T4c}
+I_{n,k,t} = I'_{n,k,t} - \text{sales}_{n,k,t}
 ```
 
 End-of-period stock is the stock left after outbound shipments and customer sales.
@@ -442,9 +471,11 @@ reaches $`t \geq T`$.
 
 The one-period cost decomposes into five components, generalizing equation (6):
 
+**Equation (C).**
+
 ```math
 c(S_t, \mathbf{a}_t) = c^{\text{hold}}_t + c^{\text{lost}}_t + c^{\text{fixed}}_t
-+ c^{\text{var}}_t + c^{\text{ship}}_t \tag{C}
++ c^{\text{var}}_t + c^{\text{ship}}_t
 ```
 
 The period’s total cost adds inventory holding, unmet-demand penalties, fixed ordering
@@ -513,10 +544,11 @@ parameters used to compute costs, rewards, or KPIs.
 
 **Supply capacity.** Total outbound flow from each supplier is bounded per period:
 
+**Equation (X1).**
+
 ```math
 \sum_{\substack{e \in \mathcal{E}^{\text{out}}(n) \\ k \in \mathcal{A}_e}}
 \bar{a}_{e,k,t} \leq C^{\text{sup}}_{n,t} \qquad \forall\, n \in \mathcal{N}^{\text{sup}}
-\tag{X1}
 ```
 
 Add all products shipped from a supplier across its outgoing lanes. Their combined
@@ -531,9 +563,11 @@ deplete supplier inventory.
 
 **Edge shipment bounds.** Each shipment is either zero or within the per-edge band:
 
+**Equation (X2).**
+
 ```math
 \bar{a}_{e,k,t} \in \{0\} \cup [\underline{q}_e,\; \bar{q}_e]
-\qquad \forall\, (e,k) \in \mathcal{F} \tag{X2}
+\qquad \forall\, (e,k) \in \mathcal{F}
 ```
 
 For every allowed lane/product pair, send nothing or send a quantity within the lane’s
@@ -542,9 +576,11 @@ shipment limits.
 **Shared capacity pools.** For each capacity pool $`p`$ with member edge set $`\mathcal{M}_p`$,
 consumption coefficient $`\alpha^p_e`$, and time-bucketed capacity $`C^p_t`$:
 
+**Equation (X3).**
+
 ```math
 \sum_{e \in \mathcal{M}_p} \alpha^p_e \sum_{k \in \mathcal{A}_e}
-\bar{a}_{e,k,t} \leq C^p_t \tag{X3}
+\bar{a}_{e,k,t} \leq C^p_t
 ```
 
 For each shared pool, multiply lane shipments by their capacity-consumption coefficients
@@ -553,8 +589,10 @@ bucket.
 
 **Inventory nonnegativity** (guaranteed by rationing):
 
+**Equation (X4).**
+
 ```math
-I_{n,k,t} \geq 0 \qquad \forall\, n, k \tag{X4}
+I_{n,k,t} \geq 0 \qquad \forall\, n, k
 ```
 
 Every location’s product stock must stay at zero or above. Rationing prevents outbound
@@ -566,9 +604,11 @@ shipments from making inventory negative.
 
 The optimal policy minimizes expected discounted cost, generalizing equation (1):
 
+**Equation (O).**
+
 ```math
 \pi^{\star} \in \arg\min_{\pi} \;
-\mathbb{E}_{\pi}\!\left[\sum_{t=1}^{T} \gamma^{t-1}\, c(S_t, \mathbf{a}_t)\right] \tag{O}
+\mathbb{E}_{\pi}\!\left[\sum_{t=1}^{T} \gamma^{t-1}\, c(S_t, \mathbf{a}_t)\right]
 ```
 
 Choose the policy with the lowest expected total cost over the episode. The discount
