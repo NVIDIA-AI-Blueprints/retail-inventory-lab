@@ -114,7 +114,7 @@ if os.environ.get("FAKE_NPX_FAIL"):
 
 @pytest.mark.parametrize("agent_type", project_setup.AGENT_TYPES)
 def test_project_init_installs_upstream_cuopt_skills(tmp_path: Path, fake_npx: Path, agent_type: str) -> None:
-    """Each supported harness receives project-scoped skills from NVIDIA's repository."""
+    """Every manager installs upstream skills into the shared project directory."""
     project = tmp_path / "cuopt-project"
 
     result = CliRunner().invoke(main, ["project", "init", agent_type, str(project)])
@@ -122,7 +122,6 @@ def test_project_init_installs_upstream_cuopt_skills(tmp_path: Path, fake_npx: P
     assert result.exit_code == 0, result.output
     assert (project / ".agents" / "skills" / "inventory-agent-manager" / "SKILL.md").is_file()
     command = json.loads(fake_npx.read_text(encoding="utf-8"))
-    target = {"dcode": "claude-code", "vscode-copilot": "github-copilot"}.get(agent_type, agent_type)
     assert command == {
         "cwd": str(project),
         "args": [
@@ -138,14 +137,16 @@ def test_project_init_installs_upstream_cuopt_skills(tmp_path: Path, fake_npx: P
             "cuopt-routing-api-python",
             "cuopt-server-api-python",
             "--agent",
-            target,
+            "universal",
             "--yes",
         ],
     }
     assert _git(project, "ls-files", "skills-lock.json") == "skills-lock.json"
+    if agent_type != "claude-code":
+        assert not (project / ".claude").exists()
 
 
-@pytest.mark.parametrize("agent_types", [("claude-code",), ("dcode",), ("codex", "claude-code")])
+@pytest.mark.parametrize("agent_types", [("claude-code",), ("codex", "claude-code")])
 def test_project_init_shares_skills_with_claude(tmp_path: Path, agent_types: tuple[str, ...]) -> None:
     """Claude discovers shared skills after repeated initialization and relocation."""
     project = tmp_path / "shared-skills-project"
@@ -233,6 +234,30 @@ def test_project_update_restores_claude_skill_discovery(tmp_path: Path, monkeypa
     assert claude_skills.is_symlink()
     assert (claude_skills / "custom" / "SKILL.md").samefile(custom_skill)
     assert (claude_skills / "inventory-agent-manager" / "SKILL.md").is_file()
+
+
+@pytest.mark.parametrize("agent_types", [("dcode",), ("codex", "dcode")])
+def test_dcode_project_update_does_not_create_claude_skills(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    agent_types: tuple[str, ...],
+) -> None:
+    """A shared MCP filename does not turn dcode projects into Claude projects."""
+    project = tmp_path / "dcode-project"
+    runner = CliRunner()
+    initialized = runner.invoke(main, ["project", "init", *agent_types, str(project)])
+    assert initialized.exit_code == 0, initialized.output
+    assert not (project / ".claude").exists()
+
+    # Repeated updates must retain dcode's own harness identity and shared skills.
+    monkeypatch.setattr(project_cli.config, "REPO_ROOT", project)
+    for _ in range(2):
+        updated = runner.invoke(main, ["project", "update"])
+        assert updated.exit_code == 0, updated.output
+        assert "dcode" in updated.output
+        assert "claude-code" not in updated.output
+        assert not (project / ".claude").exists()
+        assert (project / ".agents" / "skills" / "inventory-agent-manager" / "SKILL.md").is_file()
 
 
 def test_project_init_requires_npx_before_creating_target(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:

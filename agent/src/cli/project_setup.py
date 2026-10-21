@@ -113,6 +113,9 @@ def configured_harnesses(project_root: Path) -> tuple[str, ...]:
         permission_path = _HARNESS_PERMISSION_PATHS.get(agent_type)
         has_mcp_config = (project_root / relative_path).exists()
         has_permission_config = permission_path is not None and (project_root / permission_path).exists()
+        # The shared .mcp.json alone does not identify a Claude Code project.
+        if agent_type == "claude-code" and not has_permission_config:
+            continue
         if has_mcp_config or has_permission_config:
             detected.append(agent_type)
     if "claude-code" in detected and "dcode" in detected:
@@ -122,8 +125,8 @@ def configured_harnesses(project_root: Path) -> tuple[str, ...]:
 
 def write_mcp_config(project_root: Path, agent_type: str) -> None:
     """Configure one manager harness's MCP access and skill discovery."""
-    # Claude-compatible harnesses discover the shared skills through their own path.
-    if agent_type in ("claude-code", "dcode"):
+    # Only Claude Code needs its own discovery path into the shared skills.
+    if agent_type == "claude-code":
         _link_claude_skills(project_root)
 
     permission_path: Path | None
