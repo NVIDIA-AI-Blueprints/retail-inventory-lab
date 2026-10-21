@@ -119,7 +119,8 @@ This is a DCO certification, separate from cryptographic commit signing (`-S`).
 The `DCO sign-offs` PR check requires a `Signed-off-by` trailer matching each
 commit author's name and email. It checks every commit introduced by the PR,
 including merge commits, but excludes existing base history and GitHub's
-synthetic test merge. Run it locally with:
+synthetic test merge. Dependabot-authored commits in Dependabot PRs are exempt;
+human-authored commits in those PRs still require sign-offs. Run it locally with:
 
 ```bash
 uv run --no-project python .github/scripts/check_signoffs.py origin/main HEAD
