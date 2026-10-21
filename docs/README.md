@@ -7,8 +7,9 @@ and reproducible simulation support algorithmic discovery.
 
 1. [Get started](arena/getting-started.md): install, configure, and start Arena.
 2. [Run experiments](arena/experiments.md): plan, dispatch, review, and compare policies.
-3. [Operate Arena](arena/operations.md): services, permissions, failures, and recovery.
-4. [Arena reference](arena/reference.md): CLI commands, configuration, model endpoints, and MCP tools.
+3. [Configure Slurm connections](arena/slurm.md): access requirements and a manager-agent setup prompt.
+4. [Operate Arena](arena/operations.md): services, tracing, permissions, failures, and recovery.
+5. [Arena reference](arena/reference.md): CLI commands, configuration, model endpoints, and MCP tools.
 
 ## Deployment
 

@@ -58,6 +58,25 @@ confirm. Arena cancels linked active subagents and moves the experiment to
 **Fail**. Ask the manager to pause when you want active jobs stopped and the
 experiment returned to **Draft**.
 
+## LangSmith Tracing
+
+To trace Arena's embedded judge, open `inventory-arena edit secrets` and add the
+following values to the active secrets file (`~/.inventory-agent/.env` by
+default, or the path selected by `AGENT_ENV_FILE`). Enter your LangSmith API key
+in the editor, then run `inventory-arena restart` from the project. Arena loads
+these variables at startup. When a completed job reaches the judge, inspect
+its model and tool calls in the `inventory-arena` LangSmith project. External
+managers and developer clients use their own tracing integrations. Set
+`LANGSMITH_ENDPOINT` to your account's regional or self-hosted API URL if needed;
+set `LANGSMITH_WORKSPACE_ID` when your key requires an explicit workspace.
+See [LangSmith tracing setup](https://docs.langchain.com/langsmith/trace-with-langchain).
+
+```dotenv
+LANGSMITH_TRACING=true
+LANGSMITH_API_KEY=<your-langsmith-api-key>
+LANGSMITH_PROJECT=inventory-arena
+```
+
 ## Logs and State
 
 Application logs use `$AGENT_ROOT/logs/arena.log` by default. API logs use

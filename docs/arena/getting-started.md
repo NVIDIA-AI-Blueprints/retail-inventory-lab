@@ -49,6 +49,7 @@ Choose the judge model endpoint and developer backend in the configuration.
 `judge.model` configures the internal judge; external managers and coding
 agents use their own model settings. See the [Arena reference](reference.md)
 for configuration fields and [custom endpoints](reference.md#custom-model-endpoints).
+For optional judge tracing, see [LangSmith tracing](operations.md#langsmith-tracing).
 
 ## Initialize a Project
 

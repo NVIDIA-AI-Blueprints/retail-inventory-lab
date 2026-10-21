@@ -82,6 +82,9 @@ installed policy-development and Slurm skills guide agents through those
 workflows. The simulator remains the source of truth for transitions,
 feasibility, costs, rewards, and KPIs.
 
+For cluster access requirements and a setup prompt to give your manager, see
+[Configure Slurm connections](slurm.md).
+
 Use the [operations guide](operations.md) for stopping work and recovering
 blocked experiments. Agent procedures belong to the
 [manager skill](../../agent/src/project_template/.agents/skills/inventory-agent-manager/SKILL.md).

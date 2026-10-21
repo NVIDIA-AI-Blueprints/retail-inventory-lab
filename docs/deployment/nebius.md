@@ -202,9 +202,7 @@ If the template already occupies Arena's default port, choose another local
 manager's MCP configuration. Start Arena from the project and open its Dashboard
 through code-server's private port preview. See [Dashboard access](../arena/operations.md#dashboard-access).
 
-Continue with [Run experiments](../arena/experiments.md). Tell the manager the
-SSH alias `soperator-login`, the approved cluster working directory, and the
-resource/time budget. Have it include Slurm setup through the installed
-`run-slurm-cluster` skill in the development plan. The developer verifies the
-site and records its settings in the project-local `my-slurm-cluster` skill
-before scaling up experiments.
+Continue with [Run experiments](../arena/experiments.md). For Slurm execution,
+follow [Configure Slurm connections](../arena/slurm.md) and give your manager
+the setup prompt using `soperator-login` as the SSH alias. The developer verifies
+the cluster and records its settings before scaling up experiments.
