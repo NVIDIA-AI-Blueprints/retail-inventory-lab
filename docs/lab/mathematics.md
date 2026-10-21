@@ -268,12 +268,15 @@ D\mid\Lambda\sim\mathrm{Poisson}(\Lambda).
 <details>
 <summary>In plain English</summary>
 
-```text
-Gamma shape = mean demand squared / (demand variance - mean demand)
-Gamma scale = (demand variance - mean demand) / mean demand
-random demand rate = Gamma draw using that shape and scale
-demand = Poisson draw using the random demand rate
-```
+1. Start with the desired average demand and demand variance. Convert them
+   into the Gamma distribution’s shape and scale using the formulas above.
+2. Use that Gamma distribution to pick a random demand rate: the expected
+   number of units for this particular draw.
+3. Use a Poisson distribution with that rate to draw the actual demand as a
+   whole number of units.
+
+The first draw varies the demand rate; the second turns that rate into a
+unit count.
 
 </details>
 
