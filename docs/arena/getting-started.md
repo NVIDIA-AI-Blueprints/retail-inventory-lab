@@ -33,6 +33,20 @@ the installer updates `PATH`. A private repository requires GitHub authenticatio
 if raw download access is unavailable, download `install.sh` through GitHub and
 run it locally.
 
+## Update an Existing Installation
+
+Rerun the installer to update the Arena CLI. Then, from each existing Arena
+project, refresh its bundled skills and project guidance:
+
+```bash
+curl -LsSf https://raw.githubusercontent.com/NVIDIA-AI-Blueprints/retail-inventory-lab/refs/heads/main/install.sh | bash
+cd /path/to/your/project
+inventory-arena project update
+```
+
+See [update details](operations.md#update-or-remove) for what the project
+update replaces and preserves.
+
 ## Configure the Judge and Developer
 
 ```bash

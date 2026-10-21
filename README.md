@@ -13,6 +13,16 @@ operational constraints. The goal is to show how coordinated agents and
 reproducible simulation can work together to discover and evaluate solutions
 before real-world deployment.
 
+## Install or Update Arena
+
+Install Arena, or rerun this command to update the CLI:
+
+```bash
+curl -LsSf https://raw.githubusercontent.com/NVIDIA-AI-Blueprints/retail-inventory-lab/refs/heads/main/install.sh | bash
+```
+
+See [Arena getting started](docs/arena/getting-started.md) for the full setup.
+
 ## Choose Your Path
 
 | Goal | Start here |
