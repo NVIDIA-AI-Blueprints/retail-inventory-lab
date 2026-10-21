@@ -10,6 +10,10 @@ and reproducible simulation support algorithmic discovery.
 3. [Operate Arena](arena/operations.md): services, permissions, failures, and recovery.
 4. [Arena reference](arena/reference.md): CLI commands, configuration, model endpoints, and MCP tools.
 
+## Deployment
+
+- [Nebius](deployment/nebius.md): Soperator compute, a Serverless AI Devlab, and cluster-user access.
+
 ## Use Inventory Lab Directly
 
 1. [Get started](lab/getting-started.md): install and evaluate a baseline.

@@ -4,6 +4,9 @@ Arena coordinates AI agents that design, implement, and evaluate inventory
 policies. An external manager works with you on a plan; Arena runs developer
 workers and an automated judge, and records results in the Dashboard.
 
+For a hosted development environment with Slurm compute, start with
+[Deploy on Nebius](../deployment/nebius.md).
+
 ## Requirements
 
 - macOS, Linux, or Windows with WSL2.
