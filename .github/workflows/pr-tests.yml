@@ -32,7 +32,8 @@ jobs:
         env:
           PR_BASE_SHA: ${{ github.event.pull_request.base.sha }}
           PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
-        run: python .github/scripts/check_signoffs.py "$PR_BASE_SHA" "$PR_HEAD_SHA"
+          PR_AUTHOR_LOGIN: ${{ github.event.pull_request.user.login }}
+        run: python .github/scripts/check_signoffs.py "$PR_BASE_SHA" "$PR_HEAD_SHA" --pr-author "$PR_AUTHOR_LOGIN"
 
   source-headers:
     name: Source headers
