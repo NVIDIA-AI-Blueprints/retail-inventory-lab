@@ -15,23 +15,23 @@ import pytest
 import torch
 
 EXAMPLE_PPO = (
-    Path(__file__).resolve().parents[2] / "examples" / "mlp" / "ppo.py"
+    Path(__file__).resolve().parents[3] / "examples" / "mlp" / "ppo.py"
 )
 EXAMPLE_EVALUATE = (
-    Path(__file__).resolve().parents[2]
+    Path(__file__).resolve().parents[3]
     / "examples"
     / "mlp"
     / "evaluate.py"
 )
 EXAMPLE_POLICY = (
-    Path(__file__).resolve().parents[2]
+    Path(__file__).resolve().parents[3]
     / "examples"
     / "mlp"
     / "policy"
     / "policy.py"
 )
 EXAMPLE_BUNDLE = (
-    Path(__file__).resolve().parents[2]
+    Path(__file__).resolve().parents[3]
     / "examples"
     / "mlp"
     / "policy"

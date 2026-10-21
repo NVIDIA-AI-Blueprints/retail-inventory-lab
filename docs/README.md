@@ -35,5 +35,5 @@ and reproducible simulation support algorithmic discovery.
 - [Performance](development/performance.md): reproducible profiling and memory measurement.
 
 Coding-agent instructions live in the root and package `AGENTS.md` files.
-The [project skills](../agent/src/project_template/.agents/skills/) own the
+The [project skills](../inventory-arena/inventory_arena/project_template/.agents/skills/) own the
 manager and policy-development operating instructions installed by Arena.

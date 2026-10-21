@@ -263,7 +263,7 @@ def test_public_evaluation_replays_and_saves_identity(retail, tmp_path):
 
 
 def test_suggested_protocol_uses_a_year_after_warmup():
-    path = Path(__file__).resolve().parents[2] / "examples/configs/evaluation/retail_18n_100sku.yaml"
+    path = Path(__file__).resolve().parents[3] / "examples/configs/evaluation/retail_18n_100sku.yaml"
     protocol = EvaluationProtocol.model_validate(yaml.safe_load(path.read_text()))
     assert protocol.warmup_steps == 60 and protocol.measurement_steps == 365
     assert len(protocol.episode_seeds) == 16

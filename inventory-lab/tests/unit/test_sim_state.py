@@ -22,7 +22,7 @@ from inventory_lab.graph import compile_graph
 from inventory_lab.sim import CostParameters, ForecastMoments, PolicyInputs, SimState
 from inventory_lab.sim.state import build_scenario_initial_inventory_template
 
-BASELINE_CSV_DIR = Path(__file__).resolve().parents[2] / "src" / "scenarios" / "baseline" / "graph"
+BASELINE_CSV_DIR = Path(__file__).resolve().parents[2] / "inventory_lab" / "scenarios" / "baseline" / "graph"
 BASELINE_L_MAX = 5  # determined by lead-time config; max lead time = 5 (E-2)
 
 

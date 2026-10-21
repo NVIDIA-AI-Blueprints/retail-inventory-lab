@@ -1,0 +1,1083 @@
+# SPDX-FileCopyrightText: Copyright (c) 2026-2026, NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+# SPDX-License-Identifier: Apache-2.0
+
+"""Tests for Inventory Agent project commands."""
+
+from __future__ import annotations
+
+import json
+import os
+import shutil
+import subprocess
+import tomllib
+from collections.abc import Iterator
+from datetime import UTC, datetime
+from pathlib import Path
+
+import pytest
+from click.testing import CliRunner
+
+from inventory_arena.cli import project as project_cli
+from inventory_arena.cli import project_setup
+from inventory_arena.cli.runtime import main
+from inventory_arena.services.experiments.models import Experiment, ExperimentStatus
+from inventory_arena.services.experiments.service import ExperimentService
+from inventory_arena.services.registry import Registry
+
+
+@pytest.fixture(autouse=True)
+def isolated_git_config(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Keep project initialization independent of developer Git settings."""
+    monkeypatch.setenv("GIT_CONFIG_GLOBAL", str(tmp_path / "gitconfig"))
+    monkeypatch.setenv("GIT_CONFIG_NOSYSTEM", "1")
+
+
+@pytest.fixture(autouse=True)
+def fake_uv(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+    """Provide an offline uv subprocess that materializes representative files."""
+    bin_dir = tmp_path / "bin"
+    bin_dir.mkdir()
+    executable = bin_dir / "uv"
+    executable.write_text(
+        """#!/usr/bin/env python3
+import json
+import os
+from pathlib import Path
+import sys
+
+args = sys.argv[1:]
+with Path(os.environ["FAKE_UV_LOG"]).open("a", encoding="utf-8") as log:
+    log.write(json.dumps(args) + "\\n")
+
+if os.environ.get("FAKE_UV_FAIL") == args[0]:
+    print(f"simulated uv {args[0]} failure", file=sys.stderr)
+    raise SystemExit(17)
+
+root = Path.cwd()
+if args[0] == "init":
+    (root / "pyproject.toml").write_text(
+        '[project]\\nname = "inventory-project"\\nversion = "0.1.0"\\n'
+        'requires-python = ">=3.11"\\ndependencies = []\\n',
+        encoding="utf-8",
+    )
+elif args[0] == "add":
+    requirement = args[-1]
+    project_file = root / "pyproject.toml"
+    project_content = project_file.read_text(encoding="utf-8")
+    if requirement not in project_content:
+        project_content = project_content.replace(
+            "dependencies = []",
+            f"dependencies = [{json.dumps(requirement)}]",
+        )
+        project_file.write_text(project_content, encoding="utf-8")
+    (root / "uv.lock").write_text("version = 1\\n", encoding="utf-8")
+    environment = root / ".venv"
+    environment.mkdir(exist_ok=True)
+    (environment / "installed-from-remote").touch()
+else:
+    raise SystemExit(f"unexpected uv command: {args}")
+""",
+        encoding="utf-8",
+    )
+    executable.chmod(0o755)
+    log_path = tmp_path / "uv-commands.jsonl"
+    monkeypatch.setenv("FAKE_UV_LOG", str(log_path))
+    monkeypatch.setenv("PATH", f"{bin_dir}{os.pathsep}{os.environ['PATH']}")
+    return log_path
+
+
+@pytest.fixture(autouse=True)
+def fake_npx(tmp_path: Path, fake_uv: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+    """Keep upstream skill installation offline while recording its project scope."""
+    executable = tmp_path / "bin" / "npx"
+    executable.write_text(
+        """#!/usr/bin/env python3
+import json
+import os
+from pathlib import Path
+import sys
+
+root = Path.cwd()
+Path(os.environ["FAKE_NPX_LOG"]).write_text(json.dumps({"cwd": str(root), "args": sys.argv[1:]}))
+if os.environ.get("FAKE_NPX_FAIL"):
+    print("simulated skills failure", file=sys.stderr)
+    raise SystemExit(19)
+(root / "skills-lock.json").write_text('{"version": 1}\\n')
+""",
+        encoding="utf-8",
+    )
+    executable.chmod(0o755)
+    log_path = tmp_path / "npx-command.json"
+    monkeypatch.setenv("FAKE_NPX_LOG", str(log_path))
+    return log_path
+
+
+@pytest.mark.parametrize("agent_type", project_setup.AGENT_TYPES)
+def test_project_init_installs_upstream_cuopt_skills(tmp_path: Path, fake_npx: Path, agent_type: str) -> None:
+    """Every manager installs upstream skills into the shared project directory."""
+    project = tmp_path / "cuopt-project"
+
+    result = CliRunner().invoke(main, ["project", "init", agent_type, str(project)])
+
+    assert result.exit_code == 0, result.output
+    assert (project / ".agents" / "skills" / "inventory-agent-manager" / "SKILL.md").is_file()
+    command = json.loads(fake_npx.read_text(encoding="utf-8"))
+    assert command == {
+        "cwd": str(project),
+        "args": [
+            "--yes",
+            "skills@latest",
+            "add",
+            "NVIDIA/cuopt",
+            "--skill",
+            "cuopt-install",
+            "cuopt-multi-objective-exploration",
+            "cuopt-numerical-optimization-api",
+            "cuopt-numerical-optimization-formulation",
+            "cuopt-routing-api-python",
+            "cuopt-server-api-python",
+            "--agent",
+            "universal",
+            "--yes",
+        ],
+    }
+    assert _git(project, "ls-files", "skills-lock.json") == "skills-lock.json"
+    if agent_type != "claude-code":
+        assert not (project / ".claude").exists()
+
+
+@pytest.mark.parametrize("agent_types", [("claude-code",), ("codex", "claude-code")])
+def test_project_init_shares_skills_with_claude(tmp_path: Path, agent_types: tuple[str, ...]) -> None:
+    """Claude discovers shared skills after repeated initialization and relocation."""
+    project = tmp_path / "shared-skills-project"
+    runner = CliRunner()
+    for _ in range(2):
+        result = runner.invoke(main, ["project", "init", *agent_types, str(project)])
+        assert result.exit_code == 0, result.output
+
+    # Both harness paths expose the same files, including future custom skills.
+    shared_skills = project / ".agents" / "skills"
+    claude_skills = project / ".claude" / "skills"
+    custom_skill = shared_skills / "custom" / "SKILL.md"
+    custom_skill.parent.mkdir()
+    custom_skill.write_text("custom workflow\n", encoding="utf-8")
+    assert claude_skills.is_symlink()
+    assert not claude_skills.readlink().is_absolute()
+    assert (claude_skills / "custom" / "SKILL.md").samefile(custom_skill)
+    assert (claude_skills / "inventory-agent-manager" / "SKILL.md").is_file()
+
+    # Relative links remain usable when the complete project moves.
+    moved_project = project.rename(tmp_path / "moved-project")
+    assert (moved_project / ".claude" / "skills" / "custom" / "SKILL.md").read_text(
+        encoding="utf-8"
+    ) == "custom workflow\n"
+
+
+@pytest.mark.parametrize("existing_kind", ["directory", "file", "symlink", "dangling_symlink"])
+def test_project_init_preserves_conflicting_claude_skills(
+    tmp_path: Path,
+    fake_npx: Path,
+    existing_kind: str,
+) -> None:
+    """Conflicting Claude skill paths survive initialization with an actionable error."""
+    project = tmp_path / "existing-skills-project"
+    claude_skills = project / ".claude" / "skills"
+    claude_skills.parent.mkdir(parents=True)
+    external_skills = tmp_path / "external-skills"
+    if existing_kind == "directory":
+        claude_skills.mkdir()
+        (claude_skills / "custom.md").write_text("custom workflow\n", encoding="utf-8")
+    elif existing_kind == "file":
+        claude_skills.write_text("custom workflow\n", encoding="utf-8")
+    else:
+        if existing_kind == "symlink":
+            external_skills.mkdir()
+            (external_skills / "custom.md").write_text("custom workflow\n", encoding="utf-8")
+        claude_skills.symlink_to(external_skills, target_is_directory=True)
+
+    result = CliRunner().invoke(main, ["project", "init", "claude-code", str(project)])
+
+    assert result.exit_code != 0
+    assert "existing path does not link to" in result.output
+    assert ".agents/skills" in result.output
+    assert not fake_npx.exists()
+    if existing_kind == "file":
+        assert claude_skills.read_text(encoding="utf-8") == "custom workflow\n"
+    elif existing_kind == "dangling_symlink":
+        assert claude_skills.is_symlink()
+        assert claude_skills.readlink() == external_skills
+        assert not external_skills.exists()
+    else:
+        assert (claude_skills / "custom.md").read_text(encoding="utf-8") == "custom workflow\n"
+        if existing_kind == "symlink":
+            assert claude_skills.readlink() == external_skills
+
+
+def test_project_update_restores_claude_skill_discovery(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Updating an older Claude project adds the alias and retains custom shared skills."""
+    project = tmp_path / "legacy-claude-project"
+    runner = CliRunner()
+    initialized = runner.invoke(main, ["project", "init", "claude-code", str(project)])
+    assert initialized.exit_code == 0, initialized.output
+
+    # Older projects installed shared skills without a Claude discovery path.
+    claude_skills = project / ".claude" / "skills"
+    claude_skills.unlink()
+    custom_skill = project / ".agents" / "skills" / "custom" / "SKILL.md"
+    custom_skill.parent.mkdir()
+    custom_skill.write_text("custom workflow\n", encoding="utf-8")
+    monkeypatch.setattr(project_cli.config, "REPO_ROOT", project)
+    for _ in range(2):
+        updated = runner.invoke(main, ["project", "update"])
+        assert updated.exit_code == 0, updated.output
+
+    assert claude_skills.is_symlink()
+    assert (claude_skills / "custom" / "SKILL.md").samefile(custom_skill)
+    assert (claude_skills / "inventory-agent-manager" / "SKILL.md").is_file()
+
+
+@pytest.mark.parametrize("agent_types", [("dcode",), ("codex", "dcode")])
+def test_dcode_project_update_does_not_create_claude_skills(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    agent_types: tuple[str, ...],
+) -> None:
+    """A shared MCP filename does not turn dcode projects into Claude projects."""
+    project = tmp_path / "dcode-project"
+    runner = CliRunner()
+    initialized = runner.invoke(main, ["project", "init", *agent_types, str(project)])
+    assert initialized.exit_code == 0, initialized.output
+    assert not (project / ".claude").exists()
+
+    # Repeated updates must retain dcode's own harness identity and shared skills.
+    monkeypatch.setattr(project_cli.config, "REPO_ROOT", project)
+    for _ in range(2):
+        updated = runner.invoke(main, ["project", "update"])
+        assert updated.exit_code == 0, updated.output
+        assert "dcode" in updated.output
+        assert "claude-code" not in updated.output
+        assert not (project / ".claude").exists()
+        assert (project / ".agents" / "skills" / "inventory-agent-manager" / "SKILL.md").is_file()
+
+
+def test_project_init_requires_npx_before_creating_target(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """A missing skills installer fails before creating project files."""
+    project = tmp_path / "missing-npx"
+    which = project_cli.shutil.which
+    monkeypatch.setattr(project_cli.shutil, "which", lambda name: None if name == "npx" else which(name))
+
+    result = CliRunner().invoke(main, ["project", "init", "codex", str(project)])
+
+    assert result.exit_code == 1
+    assert "npx (Node.js and npm) is required" in result.output
+    assert not project.exists()
+
+
+def test_project_init_skills_failure_prevents_initial_commit(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capfd: pytest.CaptureFixture[str],
+) -> None:
+    """Upstream installer errors remain visible and prevent an initial commit."""
+    project = tmp_path / "failed-skills"
+    monkeypatch.setenv("FAKE_NPX_FAIL", "1")
+
+    result = CliRunner().invoke(main, ["project", "init", "codex", str(project)])
+
+    assert result.exit_code == 1
+    assert "cuOpt skills installation failed with exit status 19" in result.output
+    assert "simulated skills failure" in capfd.readouterr().err
+    assert subprocess.run(["git", "rev-parse", "--verify", "HEAD"], cwd=project, capture_output=True).returncode != 0
+
+
+def test_project_init_creates_and_commits_project(tmp_path: Path) -> None:
+    """Project initialization creates the complete skeleton and first commit."""
+    subprocess.run(["git", "config", "--global", "user.name", "Inventory Agent Test"], check=True)
+    subprocess.run(["git", "config", "--global", "user.email", "inventory-agent@example.com"], check=True)
+    project = tmp_path / "inventory-project"
+
+    result = CliRunner().invoke(main, ["project", "init", "codex", str(project)])
+
+    assert result.exit_code == 0, result.output
+    assert {path.relative_to(project) for path in _project_paths(project)} >= {
+        Path(".agents"),
+        Path(".agents/skills"),
+        Path(".agents/skills/inventory-policy-development/SKILL.md"),
+        Path(".agents/skills/inventory-agent-manager/SKILL.md"),
+        Path(".agents/skills/inventory-agent-manager/references/arena-lifecycle.md"),
+        Path(".agents/skills/inventory-agent-manager/references/cli-and-projects.md"),
+        Path(".agents/skills/inventory-agent-manager/references/configuration-and-scope.md"),
+        Path(".agents/skills/inventory-agent-manager/references/dashboard-and-logs.md"),
+        Path(".agents/skills/inventory-policy-development/references/configuration.md"),
+        Path(".agents/skills/inventory-policy-development/references/experiment-report.md"),
+        Path(".agents/skills/python-development/SKILL.md"),
+        Path(".agents/skills/python-development/agents/openai.yaml"),
+        Path(".agents/skills/run-slurm-cluster/SKILL.md"),
+        Path(".agents/skills/run-slurm-cluster/references/cluster-setup.md"),
+        Path(".agents/skills/run-slurm-cluster/scripts/submit_slurm_job.sh"),
+        Path(".agents/skills/run-slurm-cluster/scripts/sync_to_cluster.sh"),
+        Path(".agents/skills/sequential-decision-analytics/SKILL.md"),
+        Path(".agents/skills/sequential-decision-analytics/scripts/compile_decision_graph.py"),
+        Path(".agents/skills/sequential-decision-analytics/scripts/render_decision_graph_html.py"),
+        Path(".codex/config.toml"),
+        Path("configs"),
+        Path("configs/.gitkeep"),
+        Path("plans"),
+        Path("plans/.gitkeep"),
+        Path("runs"),
+        Path("runs/.gitkeep"),
+        Path("src"),
+        Path("src/.gitkeep"),
+        Path("AGENTS.md"),
+        Path(".gitignore"),
+        Path("pyproject.toml"),
+        Path("uv.lock"),
+        Path(".venv"),
+    }
+    assert not (project / ".vscode").exists()
+    assert not (project / "reports").exists()
+    assert not (project / "research").exists()
+    assert (project / ".codex" / "config.toml").read_text(encoding="utf-8") == (
+        '[mcp_servers.arena]\nurl = "http://127.0.0.1:57341/mcp"\ndefault_tools_approval_mode = "writes"\n'
+    )
+    assert ".venv/" in (project / ".gitignore").read_text(encoding="utf-8")
+    agents_content = (project / "AGENTS.md").read_text(encoding="utf-8")
+    assert agents_content.startswith("# Inventory Agent Project")
+    assert "## Experiment Workflow" not in agents_content
+    assert "Dispatch exactly one initial job" not in agents_content
+    assert "Unless the current session is explicitly identified" in agents_content
+    assert ".agents/skills/inventory-agent-manager/SKILL.md" in agents_content
+    assert "## Manager Configuration Ownership" in agents_content
+    assert "without creating an Arena experiment or dispatching a worker job" in " ".join(agents_content.split())
+    assert "## Policy and Evidence Standards" in agents_content
+    assert "## Project Layout" in agents_content
+    assert "plans/<slug>.md" in agents_content
+    assert "src/<slug>/" in agents_content
+    assert "src/<slug>/README.md" in agents_content
+    assert "retail-inventory-lab/tree/main/docs/lab" in agents_content
+    assert "retail-inventory-lab/tree/main/examples" in agents_content
+    assert "retail-inventory-lab/tree/main/inventory-lab/configs/experiments" in agents_content
+    skills_root = project / ".agents" / "skills"
+    expected_skills = {
+        "inventory-agent-manager",
+        "inventory-policy-development",
+        "python-development",
+        "run-slurm-cluster",
+        "sequential-decision-analytics",
+    }
+    assert {path.name for path in skills_root.iterdir()} == expected_skills
+    for installed_file in skills_root.rglob("*"):
+        if installed_file.is_file():
+            packaged_file = project_setup._PROJECT_TEMPLATE.joinpath(
+                ".agents", "skills", *installed_file.relative_to(skills_root).parts
+            )
+            assert installed_file.read_bytes() == packaged_file.read_bytes()
+    arena_lifecycle = (
+        project / ".agents" / "skills" / "inventory-agent-manager" / "references" / "arena-lifecycle.md"
+    ).read_text(encoding="utf-8")
+    assert "dispatch_experiment_development" in arena_lifecycle
+    assert "restart_experiment" in arena_lifecycle
+    assert "delete_experiment" in arena_lifecycle
+    assert "resume_judge_item" in arena_lifecycle
+    assert os.access(
+        project / ".agents" / "skills" / "run-slurm-cluster" / "scripts" / "submit_slurm_job.sh",
+        os.X_OK,
+    )
+    assert _git(project, "log", "-1", "--pretty=%s") == "Initialize Inventory Agent project"
+    assert _git(project, "branch", "--show-current") == "main"
+    assert _git(project, "status", "--porcelain") == ""
+    assert _git(project, "ls-files", ".venv") == ""
+    project_data = tomllib.loads((project / "pyproject.toml").read_text(encoding="utf-8"))
+    assert project_data["project"]["dependencies"] == [project_cli._INVENTORY_LAB_REQUIREMENT]
+    assert "build-system" not in project_data
+    assert "tool" not in project_data
+    assert "\n\nNext steps:\n\n" in result.output
+    assert f"Configured Inventory Agent project in {project}" in result.output
+    assert f"cd {project}" in result.output
+    assert "inventory-arena start" in result.output
+    assert "codex  # Launch the selected manager" in result.output
+    assert "uv run python" not in result.output
+
+
+@pytest.mark.parametrize("retired_skill_kind", ["directory", "symlink"])
+def test_project_update_reinstalls_guidance_and_verifies_detected_harnesses(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    fake_uv: Path,
+    retired_skill_kind: str,
+) -> None:
+    """Project updates replace bundled guidance while preserving custom skills."""
+    project = tmp_path / "existing-project"
+    initialized = CliRunner().invoke(main, ["project", "init", "codex", str(project)])
+    assert initialized.exit_code == 0, initialized.output
+
+    # Simulate locally stale managed guidance alongside a project-owned custom skill.
+    (project / "AGENTS.md").write_text("stale guidance\n", encoding="utf-8")
+    manager_skill = project / ".agents" / "skills" / "inventory-agent-manager"
+    (manager_skill / "SKILL.md").write_text("stale manager skill\n", encoding="utf-8")
+    (manager_skill / "obsolete.md").write_text("obsolete\n", encoding="utf-8")
+    custom_skill = project / ".agents" / "skills" / "custom-project-skill" / "SKILL.md"
+    custom_skill.parent.mkdir()
+    custom_skill.write_text("custom\n", encoding="utf-8")
+    python_skill = project / ".agents" / "skills" / "python-development"
+    shutil.rmtree(python_skill)
+    retired_skill = project / ".agents" / "skills" / "operate-inventory-agent"
+    if retired_skill_kind == "symlink":
+        retired_skill.symlink_to(custom_skill.parent, target_is_directory=True)
+    else:
+        retired_skill.mkdir()
+        (retired_skill / "SKILL.md").write_text("old operations skill\n", encoding="utf-8")
+
+    # A second supported harness config should be detected and repaired in the same update.
+    gemini_config = project / ".gemini" / "settings.json"
+    gemini_config.parent.mkdir()
+    gemini_config.write_text(json.dumps({"theme": "dark"}), encoding="utf-8")
+    monkeypatch.setattr(project_cli.config, "REPO_ROOT", project)
+
+    result = CliRunner().invoke(main, ["project", "update"])
+
+    assert result.exit_code == 0, result.output
+    assert "Verified harness MCP configuration: codex, gemini-cli" in result.output
+    assert (project / "AGENTS.md").read_text(encoding="utf-8") == project_setup._PROJECT_TEMPLATE.joinpath(
+        "AGENTS.md"
+    ).read_text(encoding="utf-8")
+    assert manager_skill.joinpath("SKILL.md").read_text(encoding="utf-8") == project_setup._PROJECT_TEMPLATE.joinpath(
+        ".agents", "skills", "inventory-agent-manager", "SKILL.md"
+    ).read_text(encoding="utf-8")
+    assert not (manager_skill / "obsolete.md").exists()
+    assert not retired_skill.exists()
+    assert not retired_skill.is_symlink()
+    assert custom_skill.read_text(encoding="utf-8") == "custom\n"
+    assert (python_skill / "SKILL.md").read_text(encoding="utf-8") == project_setup._PROJECT_TEMPLATE.joinpath(
+        ".agents", "skills", "python-development", "SKILL.md"
+    ).read_text(encoding="utf-8")
+    for reference in ("cli-and-projects.md", "configuration-and-scope.md", "dashboard-and-logs.md"):
+        assert (manager_skill / "references" / reference).read_bytes() == project_setup._PROJECT_TEMPLATE.joinpath(
+            ".agents", "skills", "inventory-agent-manager", "references", reference
+        ).read_bytes()
+    assert json.loads(gemini_config.read_text(encoding="utf-8")) == {
+        "theme": "dark",
+        "mcpServers": {"arena": {"httpUrl": "http://127.0.0.1:57341/mcp"}},
+    }
+    assert set(project_setup._HARNESS_MCP_CONFIG_PATHS) == set(project_cli.AGENT_TYPES)
+    commands = [json.loads(line) for line in fake_uv.read_text(encoding="utf-8").splitlines()]
+    assert [command[0] for command in commands] == ["init", "add"]
+
+
+def test_project_update_rejects_conflicting_mcp_configuration(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Project updates report an existing Arena endpoint conflict."""
+    project = tmp_path / "conflicting-project"
+    project.mkdir()
+    subprocess.run(["git", "init", "--quiet"], cwd=project, check=True)
+    codex_config = project / ".codex" / "config.toml"
+    codex_config.parent.mkdir()
+    codex_config.write_text(
+        '[mcp_servers.arena]\nurl = "http://example.test/mcp"\ndefault_tools_approval_mode = "writes"\n',
+        encoding="utf-8",
+    )
+    monkeypatch.setattr(project_cli.config, "REPO_ROOT", project)
+
+    result = CliRunner().invoke(main, ["project", "update"])
+
+    assert result.exit_code == 1
+    assert "conflicts with the required project settings" in result.output
+
+
+def test_project_init_defaults_to_current_empty_directory() -> None:
+    """The default project path is the current directory."""
+    runner = CliRunner()
+    with runner.isolated_filesystem():
+        result = runner.invoke(main, ["project", "init", "codex"])
+        root = Path.cwd()
+
+        assert result.exit_code == 0, result.output
+        assert (root / ".git").is_dir()
+        assert (root / ".codex" / "config.toml").is_file()
+
+
+def test_project_init_preserves_populated_directory(tmp_path: Path, fake_uv: Path) -> None:
+    """Project initialization adds missing files without replacing existing content."""
+    existing = tmp_path / "existing"
+    existing.mkdir()
+    marker = existing / "keep.txt"
+    marker.write_text("keep", encoding="utf-8")
+    (existing / "pyproject.toml").write_text(
+        '[project]\nname = "existing-project"\nversion = "1.2.3"\n'
+        'requires-python = ">=3.11"\ndependencies = []\n\n'
+        '[tool.existing]\nvalue = "preserve"\n',
+        encoding="utf-8",
+    )
+    (existing / ".gitignore").write_text("custom-output/\n", encoding="utf-8")
+    (existing / "AGENTS.md").write_text("custom instructions\n", encoding="utf-8")
+    existing_skill = existing / ".agents" / "skills" / "inventory-policy-development" / "SKILL.md"
+    existing_skill.parent.mkdir(parents=True)
+    existing_skill.write_text("custom skill\n", encoding="utf-8")
+
+    result = CliRunner().invoke(main, ["project", "init", "codex", str(existing)])
+
+    assert result.exit_code == 0, result.output
+    assert marker.read_text(encoding="utf-8") == "keep"
+    assert (existing / "AGENTS.md").read_text(encoding="utf-8") == "custom instructions\n"
+    assert existing_skill.read_text(encoding="utf-8") == "custom skill\n"
+    assert (existing / ".git").is_dir()
+    assert (existing / ".gitignore").read_text(encoding="utf-8") == "custom-output/\n"
+    project_data = tomllib.loads((existing / "pyproject.toml").read_text(encoding="utf-8"))
+    assert project_data["project"]["name"] == "existing-project"
+    assert project_data["tool"]["existing"]["value"] == "preserve"
+    assert project_data["project"]["dependencies"] == [project_cli._INVENTORY_LAB_REQUIREMENT]
+    commands = [json.loads(line) for line in fake_uv.read_text(encoding="utf-8").splitlines()]
+    assert [command[0] for command in commands] == ["add"]
+    assert "were not staged or committed" in result.output
+    assert _git(existing, "status", "--porcelain")
+    head = subprocess.run(
+        ["git", "rev-parse", "--verify", "HEAD"],
+        cwd=existing,
+        capture_output=True,
+        check=False,
+        text=True,
+    )
+    assert head.returncode != 0
+
+
+def test_project_init_requires_uv_before_creating_target(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A missing uv executable fails before creating a new project."""
+    project = tmp_path / "missing-uv"
+    git = project_cli.shutil.which("git")
+    monkeypatch.setattr(project_cli.shutil, "which", lambda name: git if name == "git" else None)
+
+    result = CliRunner().invoke(main, ["project", "init", "codex", str(project)])
+
+    assert result.exit_code == 1
+    assert "uv is required" in result.output
+    assert not project.exists()
+
+
+def test_project_init_uses_standalone_remote_only_uv_commands(tmp_path: Path, fake_uv: Path) -> None:
+    """uv initialization cannot discover or install local workspace packages."""
+    project = tmp_path / "uv-command-project"
+
+    result = CliRunner().invoke(main, ["project", "init", "codex", str(project)])
+
+    assert result.exit_code == 0, result.output
+    commands = [json.loads(line) for line in fake_uv.read_text(encoding="utf-8").splitlines()]
+    assert commands == [
+        ["init", "--bare", "--no-workspace", "--vcs", "none", "."],
+        [
+            "add",
+            "--raw",
+            "--no-workspace",
+            "--no-install-project",
+            "--no-install-workspace",
+            "--no-install-local",
+            project_cli._INVENTORY_LAB_REQUIREMENT,
+        ],
+    ]
+    serialized_commands = json.dumps(commands)
+    assert str(Path(__file__).parents[2] / "inventory-lab") not in serialized_commands
+    assert "path =" not in (project / "pyproject.toml").read_text(encoding="utf-8")
+
+
+def test_project_init_uv_failure_prevents_initial_commit(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capfd: pytest.CaptureFixture[str],
+) -> None:
+    """A failed dependency installation surfaces uv's error without committing."""
+    project = tmp_path / "failed-uv-project"
+    monkeypatch.setenv("FAKE_UV_FAIL", "add")
+
+    result = CliRunner().invoke(main, ["project", "init", "codex", str(project)])
+
+    assert result.exit_code == 1
+    assert "uv add" in result.output
+    assert "exit status 17" in result.output
+    assert "simulated uv add failure" in capfd.readouterr().err
+    head = subprocess.run(
+        ["git", "rev-parse", "--verify", "HEAD"],
+        cwd=project,
+        capture_output=True,
+        check=False,
+        text=True,
+    )
+    assert head.returncode != 0
+
+
+def test_run_uv_streams_stdout_and_stderr(tmp_path: Path, capfd: pytest.CaptureFixture[str]) -> None:
+    """uv progress and diagnostics remain attached to the invoking terminal."""
+    uv = tmp_path / "uv"
+    uv.write_text(
+        "#!/usr/bin/env bash\nprintf 'uv stdout\\n'\nprintf 'uv stderr\\n' >&2\n",
+        encoding="utf-8",
+    )
+    uv.chmod(0o755)
+
+    project_cli._run_uv(str(uv), tmp_path, "sync")
+
+    captured = capfd.readouterr()
+    assert captured.out == "uv stdout\n"
+    assert captured.err == "uv stderr\n"
+
+
+def test_project_init_adds_files_without_modifying_existing_git_repository(tmp_path: Path) -> None:
+    """An existing empty Git repository receives files without Git commands."""
+    project = tmp_path / "existing-repository"
+    project.mkdir()
+    subprocess.run(["git", "init", "--quiet"], cwd=project, check=True)
+
+    result = CliRunner().invoke(main, ["project", "init", "codex", str(project)])
+
+    assert result.exit_code == 0, result.output
+    assert (project / ".codex" / "config.toml").is_file()
+    assert (project / "pyproject.toml").is_file()
+    assert (project / "uv.lock").is_file()
+    status = _git(project, "status", "--porcelain")
+    assert "?? .codex/" in status
+    assert "?? pyproject.toml" in status
+    assert all(line.startswith("??") for line in status.splitlines())
+
+
+def test_project_init_is_idempotent(tmp_path: Path, fake_uv: Path) -> None:
+    """Running initialization twice produces no second repository change or commit."""
+    subprocess.run(["git", "config", "--global", "user.name", "Inventory Agent Test"], check=True)
+    subprocess.run(["git", "config", "--global", "user.email", "inventory-agent@example.com"], check=True)
+    project = tmp_path / "repeatable-project"
+    runner = CliRunner()
+
+    first = runner.invoke(main, ["project", "init", "codex", str(project)])
+    assert first.exit_code == 0, first.output
+    first_files = {path.relative_to(project): path.read_bytes() for path in _project_paths(project) if path.is_file()}
+    second = runner.invoke(main, ["project", "init", "codex", str(project)])
+    assert second.exit_code == 0, second.output
+    second_files = {path.relative_to(project): path.read_bytes() for path in _project_paths(project) if path.is_file()}
+
+    assert second_files == first_files
+    assert _git(project, "status", "--porcelain") == ""
+    assert _git(project, "rev-list", "--count", "HEAD") == "1"
+    commands = [json.loads(line) for line in fake_uv.read_text(encoding="utf-8").splitlines()]
+    assert [command[0] for command in commands] == ["init", "add", "add"]
+
+
+def test_project_init_merges_existing_codex_configuration(tmp_path: Path) -> None:
+    """Codex initialization appends Arena without replacing other project settings."""
+    project = tmp_path / "codex-project"
+    project.mkdir()
+    subprocess.run(["git", "init", "--quiet"], cwd=project, check=True)
+    codex_config = project / ".codex" / "config.toml"
+    codex_config.parent.mkdir()
+    codex_config.write_text(
+        'model = "gpt-existing"\n\n[mcp_servers.other]\nurl = "http://example.test/mcp"\n',
+        encoding="utf-8",
+    )
+
+    first = CliRunner().invoke(main, ["project", "init", "codex", str(project)])
+    second = CliRunner().invoke(main, ["project", "init", "codex", str(project)])
+
+    assert first.exit_code == 0, first.output
+    assert second.exit_code == 0, second.output
+    content = codex_config.read_text(encoding="utf-8")
+    config_data = tomllib.loads(content)
+    assert config_data["model"] == "gpt-existing"
+    assert config_data["mcp_servers"]["other"]["url"] == "http://example.test/mcp"
+    assert config_data["mcp_servers"]["arena"]["url"] == "http://127.0.0.1:57341/mcp"
+    assert config_data["mcp_servers"]["arena"]["default_tools_approval_mode"] == "writes"
+    assert content.count("[mcp_servers.arena]") == 1
+
+
+def test_project_init_adds_policy_to_existing_codex_arena_configuration(tmp_path: Path) -> None:
+    """Codex initialization adds the write policy to an existing Arena table."""
+    project = tmp_path / "codex-arena-project"
+    project.mkdir()
+    subprocess.run(["git", "init", "--quiet"], cwd=project, check=True)
+    codex_config = project / ".codex" / "config.toml"
+    codex_config.parent.mkdir()
+    codex_config.write_text(
+        '[mcp_servers.arena]\nurl = "http://127.0.0.1:57341/mcp"\n',
+        encoding="utf-8",
+    )
+
+    result = CliRunner().invoke(main, ["project", "init", "codex", str(project)])
+
+    assert result.exit_code == 0, result.output
+    config_data = tomllib.loads(codex_config.read_text(encoding="utf-8"))
+    assert config_data["mcp_servers"]["arena"]["default_tools_approval_mode"] == "writes"
+
+
+def test_project_init_merges_existing_vscode_mcp_configuration(tmp_path: Path) -> None:
+    """VS Code initialization preserves existing files and MCP servers."""
+    project = tmp_path / "vscode-project"
+    project.mkdir()
+    subprocess.run(["git", "init", "--quiet"], cwd=project, check=True)
+    vscode = project / ".vscode"
+    vscode.mkdir()
+    (vscode / "extensions.json").write_text(
+        json.dumps({"recommendations": ["existing.extension"]}),
+        encoding="utf-8",
+    )
+    (vscode / "settings.json").write_text(
+        json.dumps({"editor.fontSize": 14}),
+        encoding="utf-8",
+    )
+    (vscode / "mcp.json").write_text(
+        json.dumps({"servers": {"other": {"url": "http://example.test/mcp"}}}),
+        encoding="utf-8",
+    )
+
+    result = CliRunner().invoke(main, ["project", "init", "vscode-copilot", str(project)])
+
+    assert result.exit_code == 0, result.output
+    extensions = json.loads((vscode / "extensions.json").read_text(encoding="utf-8"))
+    settings = json.loads((vscode / "settings.json").read_text(encoding="utf-8"))
+    mcp = json.loads((vscode / "mcp.json").read_text(encoding="utf-8"))
+    assert extensions["recommendations"] == ["existing.extension"]
+    assert settings["editor.fontSize"] == 14
+    assert "acp.agents" not in settings
+    assert mcp["servers"]["other"]["url"] == "http://example.test/mcp"
+    assert mcp["servers"]["arena"] == {
+        "type": "http",
+        "url": "http://127.0.0.1:57341/mcp",
+    }
+
+
+def test_project_init_skips_commit_when_git_identity_is_missing(tmp_path: Path) -> None:
+    """Missing Git identity leaves generated files staged with a warning."""
+    project = tmp_path / "uncommitted-project"
+
+    result = CliRunner().invoke(main, ["project", "init", "codex", str(project)])
+
+    assert result.exit_code == 0, result.output
+    assert "initial commit skipped" in result.output
+    assert f"git -C {project} config --local user.name 'Your Name'" in result.output
+    assert f"git -C {project} config --local user.email you@example.com" in result.output
+    assert f"git -C {project} commit -m 'Initialize Inventory Agent project'" in result.output
+    assert all(line.startswith("A ") for line in _git(project, "status", "--porcelain").splitlines())
+
+
+def test_project_init_returns_only_the_missing_identity_command(tmp_path: Path) -> None:
+    """The warning omits setup commands for configured identity values."""
+    subprocess.run(["git", "config", "--global", "user.name", "Configured User"], check=True)
+    project = tmp_path / "missing-email-project"
+
+    result = CliRunner().invoke(main, ["project", "init", "codex", str(project)])
+
+    assert result.exit_code == 0, result.output
+    assert "config --local user.name" not in result.output
+    assert f"git -C {project} config --local user.email you@example.com" in result.output
+
+
+@pytest.mark.parametrize(
+    ("agent_type", "config_path", "expected", "launch_command"),
+    [
+        (
+            "claude-code",
+            ".mcp.json",
+            {"mcpServers": {"arena": {"type": "http", "url": "http://127.0.0.1:57341/mcp"}}},
+            "claude",
+        ),
+        (
+            "dcode",
+            ".mcp.json",
+            {"mcpServers": {"arena": {"type": "http", "url": "http://127.0.0.1:57341/mcp"}}},
+            "dcode",
+        ),
+        (
+            "opencode",
+            "opencode.json",
+            {
+                "$schema": "https://opencode.ai/config.json",
+                "mcp": {"arena": {"type": "remote", "url": "http://127.0.0.1:57341/mcp", "enabled": True}},
+                "permissions": [
+                    *(
+                        {"action": f"arena_{tool_name}", "resource": "*", "effect": "allow"}
+                        for tool_name in project_setup._READ_ONLY_ARENA_TOOLS
+                    ),
+                    *(
+                        {"action": f"arena_{tool_name}", "resource": "*", "effect": "ask"}
+                        for tool_name in project_setup._MUTATING_ARENA_TOOLS
+                    ),
+                ],
+            },
+            "opencode",
+        ),
+        (
+            "zed",
+            ".zed/settings.json",
+            {
+                "context_servers": {"arena": {"url": "http://127.0.0.1:57341/mcp"}},
+                "agent": {
+                    "tool_permissions": {
+                        "tools": {
+                            **{
+                                f"mcp:arena:{tool_name}": {"default": "allow"}
+                                for tool_name in project_setup._READ_ONLY_ARENA_TOOLS
+                            },
+                            **{
+                                f"mcp:arena:{tool_name}": {"default": "confirm"}
+                                for tool_name in project_setup._MUTATING_ARENA_TOOLS
+                            },
+                        }
+                    }
+                },
+            },
+            "zed .",
+        ),
+        (
+            "cursor",
+            ".cursor/mcp.json",
+            {"mcpServers": {"arena": {"url": "http://127.0.0.1:57341/mcp"}}},
+            "cursor .",
+        ),
+        (
+            "gemini-cli",
+            ".gemini/settings.json",
+            {"mcpServers": {"arena": {"httpUrl": "http://127.0.0.1:57341/mcp"}}},
+            "gemini",
+        ),
+        (
+            "vscode-copilot",
+            ".vscode/mcp.json",
+            {"servers": {"arena": {"type": "http", "url": "http://127.0.0.1:57341/mcp"}}},
+            "code .",
+        ),
+    ],
+)
+def test_project_init_writes_selected_agent_mcp_config(
+    tmp_path: Path,
+    agent_type: str,
+    config_path: str,
+    expected: dict[str, object],
+    launch_command: str,
+) -> None:
+    """Project initialization writes the selected client's native MCP shape."""
+    project = tmp_path / agent_type
+
+    result = CliRunner().invoke(main, ["project", "init", agent_type, str(project)])
+
+    assert result.exit_code == 0, result.output
+    assert json.loads((project / config_path).read_text(encoding="utf-8")) == expected
+    if agent_type == "claude-code":
+        settings = json.loads((project / ".claude" / "settings.json").read_text(encoding="utf-8"))
+        assert settings == {
+            "permissions": {"allow": [f"mcp__arena__{tool_name}" for tool_name in project_setup._READ_ONLY_ARENA_TOOLS]}
+        }
+    elif agent_type == "cursor":
+        permissions = json.loads((project / ".cursor" / "permissions.json").read_text(encoding="utf-8"))
+        assert permissions == {
+            "mcpAllowlist": [f"arena:{tool_name}" for tool_name in project_setup._READ_ONLY_ARENA_TOOLS]
+        }
+    assert f"{launch_command}  # Launch the selected manager" in result.output
+
+
+def test_project_init_configures_multiple_manager_harnesses(tmp_path: Path) -> None:
+    """Project initialization installs every selected harness configuration."""
+    project = tmp_path / "multiple-harnesses"
+
+    result = CliRunner().invoke(
+        main,
+        ["project", "init", "codex", "gemini-cli", str(project)],
+    )
+
+    assert result.exit_code == 0, result.output
+    codex_config = tomllib.loads((project / ".codex" / "config.toml").read_text(encoding="utf-8"))
+    assert codex_config["mcp_servers"]["arena"]["url"] == "http://127.0.0.1:57341/mcp"
+    gemini_config = json.loads((project / ".gemini" / "settings.json").read_text(encoding="utf-8"))
+    assert gemini_config["mcpServers"]["arena"]["httpUrl"] == "http://127.0.0.1:57341/mcp"
+    assert "codex  # Launch codex" in result.output
+    assert "gemini  # Launch gemini-cli" in result.output
+
+
+def test_project_init_requires_supported_agent_type() -> None:
+    """Project initialization requires an explicit supported client selector."""
+    result = CliRunner().invoke(main, ["project", "init"])
+
+    assert result.exit_code == 2
+    assert "AGENT_TYPE" in result.output
+    assert "vscode-copilot" in result.output
+
+
+def test_project_status_prints_static_ascii_kanban(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Project status prints persisted experiments in lifecycle columns."""
+    service, registry = _experiment_service(tmp_path)
+    registry.save(
+        Experiment(
+            id="experiment-draft",
+            name="Draft policy",
+            status=ExperimentStatus.DRAFT,
+        )
+    )
+    registry.save(
+        Experiment(
+            id="experiment-develop",
+            name="Develop policy",
+            status=ExperimentStatus.DEVELOP,
+        )
+    )
+    monkeypatch.setattr(ExperimentService, "from_config", lambda: service)
+
+    result = CliRunner().invoke(main, ["project", "status"])
+
+    assert result.exit_code == 0, result.output
+    assert "Experiment Kanban" in result.output
+    assert "+" in result.output
+    assert "Draft (1)" in result.output
+    assert "Develop (1)" in result.output
+    assert "Draft policy" in result.output
+    assert "Develop policy" in result.output
+
+
+def test_project_status_json_preserves_columns_and_orders_recent_first(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """JSON output is an ordered machine-readable board snapshot."""
+    service, registry = _experiment_service(tmp_path)
+    for experiment in (
+        Experiment(
+            id="experiment-older",
+            name="Older",
+            updated_at=datetime(2026, 1, 1, tzinfo=UTC),
+        ),
+        Experiment(
+            id="experiment-newer",
+            name="Newer",
+            updated_at=datetime(2026, 1, 2, tzinfo=UTC),
+        ),
+    ):
+        registry.save(experiment)
+    monkeypatch.setattr(ExperimentService, "from_config", lambda: service)
+
+    result = CliRunner().invoke(main, ["project", "status", "--json"])
+
+    assert result.exit_code == 0, result.output
+    columns = json.loads(result.output)["columns"]
+    assert [column["status"] for column in columns] == [status.value for status in ExperimentStatus]
+    assert [experiment["id"] for experiment in columns[0]["experiments"]] == [
+        "experiment-newer",
+        "experiment-older",
+    ]
+
+
+def test_project_clear_removes_only_current_project_state(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Project clear deletes scoped Arena state without touching repository or shared files."""
+    repository = tmp_path / "repository"
+    repository.mkdir()
+    repository_marker = repository / "keep.txt"
+    repository_marker.write_text("keep", encoding="utf-8")
+    agent_root = tmp_path / "agent-root"
+    shared_marker = agent_root / "keep.txt"
+    shared_marker.parent.mkdir()
+    shared_marker.write_text("shared state", encoding="utf-8")
+    pid_file = agent_root / "projects/repository-key/arena.pid"
+    pid_file.parent.mkdir(parents=True)
+    pid_file.write_text("machine-local PID metadata", encoding="utf-8")
+    project_state = repository / ".arena"
+    project_state.mkdir(parents=True)
+    for relative_path in (
+        Path("experiments/experiment-one.json"),
+        Path("subagents/subagent-run-one.json"),
+        Path("judge_inbox/event-one.json"),
+    ):
+        target = project_state / relative_path
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_text("state", encoding="utf-8")
+    monkeypatch.setattr(project_cli.config, "AGENT_ROOT", agent_root)
+    monkeypatch.setattr(project_cli.config, "PROJECT_STATE_ROOT", project_state)
+    monkeypatch.setattr(project_cli.config, "REPO_ROOT", repository)
+
+    result = CliRunner().invoke(main, ["project", "clear", "--yes"])
+
+    assert result.exit_code == 0, result.output
+    assert not project_state.exists()
+    assert repository_marker.read_text(encoding="utf-8") == "keep"
+    assert shared_marker.read_text(encoding="utf-8") == "shared state"
+    assert pid_file.read_text(encoding="utf-8") == "machine-local PID metadata"
+    assert f"Cleared Inventory Agent project state for {repository}" in result.output
+    assert f"Removed {project_state}" in result.output
+
+
+def test_project_clear_requires_confirmation(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Declining project-state deletion leaves every file intact."""
+    agent_root = tmp_path / "agent-root"
+    project_state = tmp_path / ".arena"
+    project_state.mkdir(parents=True)
+    marker = project_state / "experiments" / "experiment-one.json"
+    marker.parent.mkdir()
+    marker.write_text("state", encoding="utf-8")
+    monkeypatch.setattr(project_cli.config, "AGENT_ROOT", agent_root)
+    monkeypatch.setattr(project_cli.config, "REPO_ROOT", tmp_path)
+    monkeypatch.setattr(project_cli.config, "PROJECT_STATE_ROOT", project_state)
+
+    result = CliRunner().invoke(main, ["project", "clear"], input="n\n")
+
+    assert result.exit_code == 1
+    assert marker.read_text(encoding="utf-8") == "state"
+
+
+def test_project_clear_rejects_unsafe_state_root(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Project clear cannot delete the shared projects directory."""
+    agent_root = tmp_path / "agent-root"
+    projects_root = agent_root / "projects"
+    projects_root.mkdir(parents=True)
+    marker = projects_root / "keep.txt"
+    marker.write_text("keep", encoding="utf-8")
+    monkeypatch.setattr(project_cli.config, "AGENT_ROOT", agent_root)
+    monkeypatch.setattr(project_cli.config, "PROJECT_STATE_ROOT", projects_root)
+
+    result = CliRunner().invoke(main, ["project", "clear", "--yes"])
+
+    assert result.exit_code == 1
+    assert "refusing to clear unsafe project state path" in result.output
+    assert marker.read_text(encoding="utf-8") == "keep"
+
+
+def _experiment_service(tmp_path: Path) -> tuple[ExperimentService, Registry[Experiment]]:
+    """Build an isolated experiment service for project command tests."""
+    registry = Registry(
+        tmp_path / "experiments",
+        record_type=Experiment,
+        key=lambda experiment: experiment.id,
+    )
+    service = ExperimentService(
+        registry=registry,
+        repo_root=tmp_path,
+    )
+    return service, registry
+
+
+def _project_paths(project: Path) -> Iterator[Path]:
+    """Enumerate project paths without entering Git's changing internal storage."""
+    for entry in project.iterdir():
+        # Filter before recursion so background Git maintenance cannot race the scan.
+        if entry.name == ".git":
+            continue
+        yield entry
+        if entry.is_dir():
+            yield from entry.rglob("*")
+
+
+def _git(project: Path, *args: str) -> str:
+    """Run a read-only Git assertion command."""
+    return subprocess.run(
+        ["git", *args],
+        cwd=project,
+        capture_output=True,
+        check=True,
+        text=True,
+    ).stdout.strip()

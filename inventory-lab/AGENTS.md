@@ -8,7 +8,7 @@ Monte Carlo evaluation utilities. It is meant to be used with training
 frameworks to create and evaluate novel inventory-control policies. TorchRL is
 the favored training-framework integration path in this repo.
 
-The simulator is the source of truth. Code in `src/sim/` owns state, demand,
+The simulator is the source of truth. Code in `inventory_lab/sim/` owns state, demand,
 lead times, transition order, feasibility, costs, rewards, and KPIs.
 Environment adapters, policies, training loops, and examples should call into
 the simulator instead of duplicating simulator behavior.
@@ -31,7 +31,7 @@ python -m pip install "inventory-lab[torchrl] @ git+https://github.com/NVIDIA-AI
 
 Users who install `inventory-lab` from GitHub and want an agent to build
 inventory-policy experiments should also install the portable skills in
-`../agent/src/project_template/.agents/skills/` into their agent harness's skill directory. Start with
+`../inventory-arena/inventory_arena/project_template/.agents/skills/` into their agent harness's skill directory. Start with
 `inventory-policy-development`; use the supporting Slurm and
 sequential-decision analytics skills when relevant. Experiment lifecycle and
 worker delegation belong to the assistant's experiment service and subagent
@@ -55,8 +55,8 @@ uv run --directory inventory-lab python -c "import inventory_lab; print(inventor
 Run checks before finishing library code changes:
 
 ```bash
-uv run --directory inventory-lab python -m ruff check src tests examples scripts
-uv run --directory inventory-lab python scripts/run_mypy.py
+uv run --directory inventory-lab python -m ruff check inventory_lab tests scripts ../examples
+uv run --python 3.11 --directory inventory-lab python -m mypy inventory_lab
 uv run --directory inventory-lab python -m pytest
 ```
 
@@ -74,13 +74,13 @@ uv run --directory inventory-lab python -m pytest --collect-only -q
 Run examples from the repository root:
 
 ```bash
-uv run --directory inventory-lab python examples/ss/evaluate.py \
+uv run --package inventory-lab python examples/ss/evaluate.py \
   --scenario baseline --policy-config examples/configs/policies/baseline_ss_cpu_smoke.yaml \
   --device cpu --num-envs 2 --world-size 1 --horizon 2 --base-seed 42 \
   --evaluation-protocol examples/configs/evaluation/cpu_smoke.yaml \
   --output-dir artifacts/ss_eval
 
-uv run --directory inventory-lab --extra torchrl python examples/mlp/train.py \
+uv run --package inventory-lab --extra torchrl python examples/mlp/train.py \
   --scenario baseline --policy-config examples/configs/policies/mlp_cpu_smoke.yaml \
   --device cpu --num-envs 2 --world-size 1 --horizon 2 --base-seed 42 \
   --training-protocol examples/configs/training/cpu_smoke.yaml \
@@ -92,7 +92,7 @@ Evaluate the included trusted local Python policy with the same standalone
 scenario, runtime, and evaluation APIs:
 
 ```bash
-uv run --directory inventory-lab python examples/policy/evaluate.py \
+uv run --package inventory-lab python examples/policy/evaluate.py \
   --scenario baseline --policy-config examples/policy/policy.yaml \
   --device cpu --num-envs 2 --world-size 1 --horizon 2 --base-seed 42 \
   --evaluation-protocol examples/configs/evaluation/cpu_smoke.yaml \
@@ -108,44 +108,44 @@ GPU, multi-GPU, multi-node, performance, and live-service tests require the
 matching runtime and may be expensive. Do not run those broad checks unless the
 task calls for them or the environment clearly supports them.
 
-## `src/**` Layout
+## `inventory_lab/**` Layout
 
-- `src/` is the importable package root for the library project. Public
+- `inventory_lab/` is the importable package root for the library project. Public
   convenience exports live here, and shared package modules should stay under
   this tree.
-- `src/config/` contains validated configuration models for experiments,
+- `inventory_lab/config/` contains validated configuration models for experiments,
   simulator settings, policies, costs, demand, lead times, training, tracking,
   and runtime compute.
-- `src/sim/` contains the simulator core and should remain the source of truth
+- `inventory_lab/sim/` contains the simulator core and should remain the source of truth
   for inventory state, transitions, stochastic processes, feasibility, costs,
   rewards, and KPIs.
-- `src/graph/` compiles network structure inputs into the graph representation
+- `inventory_lab/graph/` compiles network structure inputs into the graph representation
   consumed by the simulator and environments.
-- `src/envs/` contains Gym/vector and TorchRL environment adapters. These
+- `inventory_lab/envs/` contains Gym/vector and TorchRL environment adapters. These
   should stay thin and delegate simulator semantics to `sim/`.
-- `src/evaluation/` owns Monte Carlo evaluation, evaluation runners, manifests,
+- `inventory_lab/evaluation/` owns Monte Carlo evaluation, evaluation runners, manifests,
   and report/artifact generation.
-- `src/training/` contains reusable training utilities such as networks,
+- `inventory_lab/training/` contains reusable training utilities such as networks,
   normalization, and policy adapters.
-- `src/tracking/` provides TensorBoard, MLflow, TorchRL, and composite tracking
+- `inventory_lab/tracking/` provides TensorBoard, MLflow, TorchRL, and composite tracking
   integrations.
 
-## `examples/**` Layout
+## `../examples/**` Layout
 
-- `examples/` contains supported user-facing workflows. Keep these scripts
+- `../examples/` contains supported user-facing workflows. Keep these scripts
   readable and copyable rather than hiding behavior behind a custom CLI.
-- `examples/ss/` is the config-defined heuristic `(s, S)` policy path. Use it
+- `../examples/ss/` is the config-defined heuristic `(s, S)` policy path. Use it
   for quick Monte Carlo evaluation without neural-network training.
-- `examples/mlp/` is the TorchRL-native PPO training and evaluation path. It
+- `../examples/mlp/` is the TorchRL-native PPO training and evaluation path. It
   keeps the actor, critic, rollout, loss, tracking, checkpoint, and inference
   flow visible for users and agents to modify.
-- `examples/mlp/policy/` contains the example policy implementation and bundle
-  format for the MLP workflow. Move reusable library behavior into `src/` when
+- `../examples/mlp/policy/` contains the example policy implementation and bundle
+  format for the MLP workflow. Move reusable library behavior into `inventory_lab/` when
   it becomes shared.
 
 ## Working Rules
 
-- Keep simulator semantics in `src/sim/`; do not reimplement costs, rewards,
+- Keep simulator semantics in `inventory_lab/sim/`; do not reimplement costs, rewards,
   feasibility, transition order, demand, lead times, or KPI accumulation in
   examples, adapters, or assistant code.
 - Keep simulator truth in immutable scenario bundles. Callers pass runtime,

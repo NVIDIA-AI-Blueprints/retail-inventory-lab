@@ -26,7 +26,7 @@ curl -LsSf https://raw.githubusercontent.com/NVIDIA-AI-Blueprints/retail-invento
 inventory-arena --version
 ```
 
-The installer uses `uv tool install` for the `inventory-agent` package. It asks
+The installer uses `uv tool install` for the `inventory-arena` package. It asks
 before installing missing `uv` or Node.js/npm through nvm; prompts default to
 no. Unattended runs require these tools preinstalled. Restart your terminal if
 the installer updates `PATH`. A private repository requires GitHub authentication;

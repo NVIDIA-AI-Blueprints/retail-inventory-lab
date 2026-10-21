@@ -13,7 +13,7 @@ from inventory_lab.graph.types import CapacityPools
 from inventory_lab.sim.buffers import StepBuffers
 from inventory_lab.sim.rationing import proportional_rationing
 
-BASELINE = Path(__file__).resolve().parents[2] / "src/scenarios/baseline/graph"
+BASELINE = Path(__file__).resolve().parents[2] / "inventory_lab/scenarios/baseline/graph"
 
 
 @pytest.fixture

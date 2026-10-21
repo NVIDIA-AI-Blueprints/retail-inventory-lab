@@ -430,11 +430,11 @@ def test_ambiguous_lost_sales_selector_is_rejected() -> None:
 def test_maintained_sources_and_protocols_drop_ambiguous_lost_sales_token() -> None:
     repository_root = Path(__file__).resolve().parents[3]
     checked_paths = [
-        repository_root / "inventory-lab/src/config/evaluation.py",
-        repository_root / "inventory-lab/src/evaluation/monte_carlo.py",
-        repository_root / "inventory-lab/src/evaluation/reporting.py",
+        repository_root / "inventory-lab/inventory_lab/config/evaluation.py",
+        repository_root / "inventory-lab/inventory_lab/evaluation/monte_carlo.py",
+        repository_root / "inventory-lab/inventory_lab/evaluation/reporting.py",
         *sorted(
-            (repository_root / "inventory-lab/examples/configs/evaluation").glob(
+            (repository_root / "examples/configs/evaluation").glob(
                 "**/*.yaml"
             )
         ),

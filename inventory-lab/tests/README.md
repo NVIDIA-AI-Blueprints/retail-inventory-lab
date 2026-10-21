@@ -2,7 +2,7 @@
 
 Tests establish simulator arithmetic, configuration boundaries, reproducibility,
 and GPU execution behavior. A learning curve or execution coverage percentage
-alone does not establish correctness. Simulator semantics belong to `src/sim`;
+alone does not establish correctness. Simulator semantics belong to `inventory_lab/sim`;
 adapters and examples should delegate to it.
 
 ## Layout and ownership
@@ -83,12 +83,12 @@ library-only release selections are:
 ```bash
 uv run --directory inventory-lab --extra dev --extra torchrl python -m pytest -p no:cacheprovider -m "not gpu and not slow and not performance and not multi_gpu and not live" --durations=15
 uv run --directory inventory-lab --extra dev --extra torchrl python -m pytest -p no:cacheprovider -m "gpu and not slow and not multi_gpu and not live"
-uv run --directory inventory-lab --extra dev --extra torchrl python -m ruff check src tests examples scripts
-uv run --directory inventory-lab --extra dev --extra torchrl python scripts/run_mypy.py
+uv run --directory inventory-lab --extra dev --extra torchrl python -m ruff check inventory_lab tests scripts ../examples
+uv run --python 3.11 --directory inventory-lab --extra dev --extra torchrl python -m mypy inventory_lab
 ```
 
-For final coverage, append `--cov=src/sim --cov=src/config --cov=src/graph
---cov=src/envs --cov-branch --cov-report=json:OUTPUT` to the CPU command and set
+For final coverage, append `--cov=inventory_lab/sim --cov=inventory_lab/config --cov=inventory_lab/graph
+--cov=inventory_lab/envs --cov-branch --cov-report=json:OUTPUT` to the CPU command and set
 `COVERAGE_FILE` to an external run directory. Report branch coverage separately
 from independent assertion coverage. Do not add tests only to execute defensive
 or unreachable code.

@@ -56,6 +56,6 @@ than guessing. Stop after setup; training and policy experiments come later.
 ```
 
 The manager delegates execution through Arena. The developer uses
-[`run-slurm-cluster`](../../agent/src/project_template/.agents/skills/run-slurm-cluster/SKILL.md)
+[`run-slurm-cluster`](../../inventory-arena/inventory_arena/project_template/.agents/skills/run-slurm-cluster/SKILL.md)
 for reusable procedures and records site details in `my-slurm-cluster` for
 future experiments. Successful SSH access alone does not verify a GPU job.

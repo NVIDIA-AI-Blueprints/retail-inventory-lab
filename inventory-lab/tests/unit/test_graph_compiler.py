@@ -37,8 +37,8 @@ from tests.scenario_cases import SCENARIO_CASES
 # Fixtures
 # ---------------------------------------------------------------------------
 
-BASELINE_CSV_DIR = Path(__file__).resolve().parents[2] / "src" / "scenarios" / "baseline" / "graph"
-RETAIL_CSV_DIR = Path(__file__).resolve().parents[2] / "src" / "scenarios" / "retail_18n_100sku_v1" / "graph"
+BASELINE_CSV_DIR = Path(__file__).resolve().parents[2] / "inventory_lab" / "scenarios" / "baseline" / "graph"
+RETAIL_CSV_DIR = Path(__file__).resolve().parents[2] / "inventory_lab" / "scenarios" / "retail_18n_100sku_v1" / "graph"
 
 
 def _copy_baseline_graph(tmp_path: Path) -> Path:

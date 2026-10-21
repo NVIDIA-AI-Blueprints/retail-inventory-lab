@@ -1,7 +1,7 @@
 # SPDX-FileCopyrightText: Copyright (c) 2026-2026, NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 # SPDX-License-Identifier: Apache-2.0
 
-"""Tests for DemandSampler (src/sim/demand.py).
+"""Tests for DemandSampler (inventory_lab/sim/demand.py).
 
 Covers:
 - mu/sigma tensor shapes
