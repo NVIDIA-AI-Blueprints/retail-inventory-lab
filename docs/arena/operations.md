@@ -39,6 +39,39 @@ configured port from the **Ports** view and choose **Open in Browser** or
 `/proxy/57341/`. Keep forwarded ports private: Arena exposes unauthenticated
 mutation tools. Keep `api.port` and the manager MCP URL aligned.
 
+## Change the Port
+
+Update both Arena's configuration and your manager's MCP configuration. For
+example, to move from port `57341` to `57342`:
+
+1. Run `inventory-arena stop` from the project.
+2. Run `inventory-arena edit config` and change `api.port` in the existing
+   configuration (`~/.inventory-agent/config.yaml` by default, or `AGENT_CONFIG`):
+
+   ```yaml
+   api:
+     host: 127.0.0.1
+     port: 57342
+   ```
+
+3. Edit the project's manager MCP configuration below. Change the existing
+   Arena server URL to `http://127.0.0.1:57342/mcp`, keeping the `/mcp` path.
+   Update each manager configuration you use.
+
+   | Manager | MCP configuration file |
+   | --- | --- |
+   | Codex | `.codex/config.toml` |
+   | Claude Code / dcode | `.mcp.json` |
+   | OpenCode | `opencode.json` |
+   | Zed | `.zed/settings.json` |
+   | Cursor | `.cursor/mcp.json` |
+   | Gemini CLI | `.gemini/settings.json` |
+   | VS Code Copilot | `.vscode/mcp.json` |
+
+4. Run `inventory-arena start`, then `inventory-arena status` to check the new
+   address. Reconnect or restart your manager so it reloads its MCP configuration.
+   Open `http://127.0.0.1:57342/` for the Dashboard and update any port forwarding.
+
 ## Permissions and Recovery
 
 Codex and Claude Code developer presets default to asking for tool permissions.
