@@ -225,11 +225,19 @@ def _tool_has_tag(tool: BaseTool, tag: str) -> bool:
     """Return whether a LangChain MCP tool contains a FastMCP tag."""
     if tool.metadata is None:
         return False
-    mcp_meta_value = tool.metadata.get("_meta")
+    mcp_meta_value = tool.metadata.get("mcp")
     if not isinstance(mcp_meta_value, Mapping):
         return False
     mcp_meta = cast(Mapping[str, object], mcp_meta_value)
-    fastmcp_meta_value = mcp_meta.get("fastmcp")
+    tool_meta_value = mcp_meta.get("tool")
+    if not isinstance(tool_meta_value, Mapping):
+        return False
+    tool_meta = cast(Mapping[str, object], tool_meta_value)
+    protocol_meta_value = tool_meta.get("_meta")
+    if not isinstance(protocol_meta_value, Mapping):
+        return False
+    protocol_meta = cast(Mapping[str, object], protocol_meta_value)
+    fastmcp_meta_value = protocol_meta.get("fastmcp")
     if not isinstance(fastmcp_meta_value, Mapping):
         return False
     fastmcp_meta = cast(Mapping[str, object], fastmcp_meta_value)
