@@ -83,6 +83,47 @@ class SignoffTests(unittest.TestCase):
             )
             self.assertNotEqual(result.returncode, 0)
 
+    def test_only_dependabot_commits_in_dependabot_prs_are_exempt(self) -> None:
+        """A bot PR cannot exempt a human commit or a forged bot author email."""
+        with tempfile.TemporaryDirectory() as directory:
+            env = dict(os.environ)
+            env.update(GIT_COMMITTER_NAME="Example Committer", GIT_COMMITTER_EMAIL="committer@example.com")
+
+            def git(*args: str) -> str:
+                result = subprocess.run(
+                    ["git", "-c", "commit.gpgsign=false", *args],
+                    cwd=directory,
+                    env=env,
+                    check=True,
+                    capture_output=True,
+                    text=True,
+                )
+                return result.stdout.strip()
+
+            git("init", "--quiet")
+            env.update(GIT_AUTHOR_NAME="Example Author", GIT_AUTHOR_EMAIL="author@example.com")
+            git("commit", "--allow-empty", "-m", "Unsigned existing base")
+            base = git("rev-parse", "HEAD")
+            cases = [
+                ("dependabot[bot]", "49699333+dependabot[bot]@users.noreply.github.com", "dependabot[bot]", 0),
+                ("dependabot[bot]", "49699333+dependabot[bot]@users.noreply.github.com", "human", 1),
+                ("dependabot[bot]", "attacker@example.com", "dependabot[bot]", 1),
+                ("Example Author", "author@example.com", "dependabot[bot]", 1),
+            ]
+            for name, email, pr_author, expected in cases:
+                with self.subTest(name=name, email=email, pr_author=pr_author):
+                    git("checkout", "--detach", base)
+                    env.update(GIT_AUTHOR_NAME=name, GIT_AUTHOR_EMAIL=email)
+                    git("commit", "--allow-empty", "-m", "Unsigned")
+                    head = git("rev-parse", "HEAD")
+                    result = subprocess.run(
+                        [sys.executable, str(_CHECKER), base, head, "--pr-author", pr_author],
+                        cwd=directory,
+                        capture_output=True,
+                        text=True,
+                    )
+                    self.assertEqual(result.returncode, expected, result.stdout + result.stderr)
+
 
 if __name__ == "__main__":
     unittest.main()
