@@ -120,11 +120,11 @@ on each leg. Supplier holding is zero. Reward is negative total cost.
 
 ## Evaluation and interpretation
 
-From a repository checkout, run the existing heuristic with separate caller
+From the repository root, run the existing heuristic with separate caller
 inputs (60 warm-up days plus 365 measurement days; fixed episode seeds):
 
 ```bash
-uv run --directory inventory-lab python examples/ss/evaluate.py \
+uv run --package inventory-lab python examples/ss/evaluate.py \
   --scenario retail_18n_100sku_v1 \
   --policy-config examples/configs/policies/baseline_ss_cpu_smoke.yaml \
   --device cpu --num-envs 2 --world-size 1 --horizon 425 --base-seed 42 \

@@ -25,7 +25,7 @@ logic with your own algorithm. For a learned policy, follow [training](training.
 Run the maintained local-policy example from the repository root:
 
 ```bash
-uv run --directory inventory-lab python examples/policy/evaluate.py \
+uv run --package inventory-lab python examples/policy/evaluate.py \
   --scenario baseline --policy-config examples/policy/policy.yaml \
   --device cpu --num-envs 2 --world-size 1 --horizon 2 --base-seed 42 \
   --evaluation-protocol examples/configs/evaluation/cpu_smoke.yaml \

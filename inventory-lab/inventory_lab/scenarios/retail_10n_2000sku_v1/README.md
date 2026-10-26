@@ -103,7 +103,7 @@ legs. Supplier holding is zero; reward is negative total cost.
 From the repository root:
 
 ```bash
-uv run --directory inventory-lab python examples/ss/evaluate.py \
+uv run --package inventory-lab python examples/ss/evaluate.py \
   --scenario retail_10n_2000sku_v1 \
   --policy-config examples/configs/policies/baseline_ss_cpu_smoke.yaml \
   --device cpu --num-envs 2 --world-size 1 --horizon 425 --base-seed 42 \
