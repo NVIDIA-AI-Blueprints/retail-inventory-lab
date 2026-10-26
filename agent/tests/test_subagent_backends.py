@@ -13,6 +13,7 @@ from acp import text_block
 from acp.exceptions import RequestError
 from acp.schema import (
     AgentMessageChunk,
+    HttpMcpServer,
     PermissionOption,
     ToolCallLocation,
     ToolCallProgress,
@@ -484,7 +485,7 @@ def test_acp_backend_launches_through_mocked_process(monkeypatch: pytest.MonkeyP
             """Record ACP initialization."""
             self.initialized = True
 
-        async def new_session(self, *, cwd: str) -> object:
+        async def new_session(self, *, cwd: str, **kwargs: object) -> object:
             """Return a synthetic ACP session."""
             return SimpleNamespace(session_id="session-1")
 
@@ -627,15 +628,18 @@ def test_acp_backend_applies_session_mode_to_new_and_loaded_sessions() -> None:
 
         def __init__(self) -> None:
             self.requests: list[tuple[str, str]] = []
+            self.options: list[dict[str, object]] = []
 
-        async def new_session(self, *, cwd: str) -> object:
+        async def new_session(self, *, cwd: str, **kwargs: object) -> object:
             """Create a synthetic session."""
             self.requests.append(("new", cwd))
+            self.options.append(kwargs)
             return SimpleNamespace(session_id="session-1")
 
-        async def load_session(self, *, cwd: str, session_id: str) -> object:
+        async def load_session(self, *, cwd: str, session_id: str, **kwargs: object) -> object:
             """Load a synthetic session."""
             self.requests.append(("load", session_id))
+            self.options.append(kwargs)
             return object()
 
         async def set_session_mode(self, **kwargs: str) -> object:
@@ -643,6 +647,7 @@ def test_acp_backend_applies_session_mode_to_new_and_loaded_sessions() -> None:
             self.requests.append((kwargs["session_id"], kwargs["mode_id"]))
             return object()
 
+    mcp_server = HttpMcpServer(type="http", name="arena_judge", url="http://127.0.0.1:57341/mcp-judge/", headers=[])
     backend = ACPSubagentBackend(
         name="developer",
         config=ACPSubagentConfig(
@@ -651,6 +656,8 @@ def test_acp_backend_applies_session_mode_to_new_and_loaded_sessions() -> None:
             session_mode="auto",
         ),
         description="Developer agent",
+        mcp_servers=[mcp_server],
+        session_meta={"claudeCode": {"options": {"strictMcpConfig": True}}},
     )
     connection = FakeConnection()
     backend._conn = connection  # type: ignore[assignment]
@@ -667,3 +674,4 @@ def test_acp_backend_applies_session_mode_to_new_and_loaded_sessions() -> None:
         ("load", "session-2"),
         ("session-2", "auto"),
     ]
+    assert connection.options == [{"mcp_servers": [mcp_server], **backend.session_meta}] * 2

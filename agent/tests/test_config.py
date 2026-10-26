@@ -361,6 +361,7 @@ def test_inventory_agent_config_parses_judge_settings(tmp_path: Path) -> None:
     path.write_text(
         """
 judge:
+  type: deepagents
   model:
     url: http://judge.example/v1
     name: judge-model
@@ -377,10 +378,24 @@ subagents:
 
     parsed = InventoryAgentConfig.from_yaml_file(path)
 
+    assert parsed.judge.model is not None
     assert parsed.judge.model.name == "judge-model"
     assert parsed.judge.model.temperature == 0.2
     assert parsed.judge.tool_call_limit == 20
     assert parsed.judge.max_concurrent == 2
+
+
+@pytest.mark.parametrize(
+    ("data", "message"),
+    [
+        ({"subagents": {"developer": {"type": "acp", "command": "npx"}}}, "needs a codex or claude-code developer"),
+        ({"judge": {"type": "deepagents"}, "subagents": {"developer": {"type": "codex"}}}, "requires judge.model"),
+    ],
+)
+def test_judge_type_requires_supported_runtime(data: dict[str, object], message: str) -> None:
+    """ACP judges need a harness with documented MCP isolation, and DeepAgents judges need a model."""
+    with pytest.raises(ValidationError, match=message):
+        InventoryAgentConfig.model_validate(data)
 
 
 def test_judge_config_rejects_thread_tool_call_limits() -> None:

@@ -93,7 +93,7 @@ experiment returned to **Draft**.
 
 ## LangSmith Tracing
 
-To trace Arena's embedded judge, open `inventory-arena edit secrets` and add the
+To trace the `judge.type: deepagents` judge, open `inventory-arena edit secrets` and add the
 following values to the active secrets file (`~/.inventory-agent/.env` by
 default, or the path selected by `AGENT_ENV_FILE`). Enter your LangSmith API key
 in the editor, then run `inventory-arena restart` from the project. Arena loads

@@ -1,12 +1,12 @@
 # SPDX-FileCopyrightText: Copyright (c) 2026-2026, NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 # SPDX-License-Identifier: Apache-2.0
 
-"""Build the isolated DeepAgents judge for experiment progression decisions."""
+"""Build the isolated judges for experiment progression decisions."""
 
 from __future__ import annotations
 
 from pathlib import Path
-from typing import Any, TypeAlias
+from typing import Any, TypeAlias, cast
 
 from deepagents import (
     GeneralPurposeSubagentProfile,
@@ -23,6 +23,7 @@ from langgraph.graph.state import CompiledStateGraph  # pyright: ignore[reportMi
 from openai import DefaultAsyncHttpxClient, DefaultHttpxClient
 
 from .. import config
+from ..services.subagents import SubagentJobStatus, SubagentService
 from .middleware import DateTimeMiddleware, MutationLimitsMiddleware, ToolFilterMiddleware
 from .prompts import build_judge_system_prompt
 
@@ -82,7 +83,7 @@ async def build_judge_graph(
     tools = await MCPAdapter(mcp_server_url).list_tools()
 
     # Load the model.
-    model_config = runtime_config.judge.model
+    model_config = cast(config.ModelConfig, runtime_config.judge.model)
     model = ChatOpenAI(
         model=model_config.name,
         api_key=model_config.api_key_never_null,
@@ -120,3 +121,20 @@ async def build_judge_graph(
         subagents=[],
         name="inventory_judge",
     )
+
+
+class ACPJudge:
+    """Review each judge item in a fresh session of the ACP judge backend."""
+
+    def __init__(self, subagents: SubagentService) -> None:
+        self._subagents: SubagentService = subagents
+
+    async def review(self, prompt: str) -> str:
+        """Run one review and return the judge's final response."""
+        instructions = build_judge_system_prompt(config.REPO_ROOT, config.get_config().subagents)
+        # Without experiment routing metadata, review completions do not enqueue more reviews.
+        job = await self._subagents.dispatch("judge", f"{instructions}\n\n{prompt}")
+        job = await self._subagents.wait_for_job(job.run_id)
+        if job.status is not SubagentJobStatus.DONE:
+            raise RuntimeError(f"ACP judge job {job.run_id} ended with {job.status.value}: {job.response or ''}")
+        return job.response or ""

@@ -21,7 +21,7 @@ as managed ACP subprocesses.
 
 The judge is isolated from manager conversations. It reviews completed jobs,
 reads experiment artifacts, and calls one lifecycle tool discovered through
-Arena's in-process MCP client. The judge inbox queues work and persists recovery
+Arena's MCP server. The judge inbox queues work and persists recovery
 boundaries.
 
 Services backed by registries must keep those registries private. Other

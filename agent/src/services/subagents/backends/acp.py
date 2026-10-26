@@ -11,7 +11,7 @@ import os
 from contextlib import AbstractAsyncContextManager
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import TYPE_CHECKING, Literal
+from typing import TYPE_CHECKING, Any, Literal
 from uuid import uuid4
 
 from acp import PROTOCOL_VERSION, text_block
@@ -26,6 +26,7 @@ from acp.schema import (
     DeniedOutcome,
     ElicitationMode,
     EnvVariable,
+    HttpMcpServer,
     Implementation,
     KillTerminalResponse,
     PermissionOption,
@@ -389,6 +390,10 @@ class ACPSubagentBackend:
     name: str
     config: ACPBackendConfig
     description: str
+    # Judge isolation: a fixed process and session directory, session MCP servers, and session `_meta`.
+    session_root: Path | None = None
+    mcp_servers: list[HttpMcpServer] = field(default_factory=list)
+    session_meta: dict[str, Any] = field(default_factory=dict)  # pyright: ignore[reportExplicitAny]
     _client: _ACPBackendClient = field(init=False)
     _process_context: AbstractAsyncContextManager[tuple[ClientSideConnection, object]] | None = None
     _conn: ClientSideConnection | None = None
@@ -451,7 +456,9 @@ class ACPSubagentBackend:
     async def new(self) -> str:
         """Start a new ACP session and return its thread ID."""
         conn = await self._ensure_connected()
-        session = await conn.new_session(cwd=str(self._workspace_root))
+        session = await conn.new_session(
+            cwd=str(self._workspace_root), mcp_servers=[*self.mcp_servers], **self.session_meta
+        )
         await self._configure_session_mode(conn, session.session_id)
         await self._configure_model(conn, session.session_id)
         self._known_threads.add(session.session_id)
@@ -461,7 +468,12 @@ class ACPSubagentBackend:
         """Resume an ACP session and return its thread ID."""
         if thread_id not in self._known_threads:
             conn = await self._ensure_connected()
-            await conn.load_session(cwd=str(self._workspace_root), session_id=thread_id)
+            await conn.load_session(
+                cwd=str(self._workspace_root),
+                session_id=thread_id,
+                mcp_servers=[*self.mcp_servers],
+                **self.session_meta,
+            )
             await self._configure_session_mode(conn, thread_id)
             await self._configure_model(conn, thread_id)
             self._known_threads.add(thread_id)
@@ -608,7 +620,7 @@ class ACPSubagentBackend:
 
     def set_workspace_root(self, workspace_root: Path) -> None:
         """Set the root directory used for ACP process and session operations."""
-        self._workspace_root = workspace_root
+        self._workspace_root = self.session_root or workspace_root
 
     def set_activity_sink(self, sink: SubagentActivitySink | None) -> None:
         """Set the callback for live ACP activity."""

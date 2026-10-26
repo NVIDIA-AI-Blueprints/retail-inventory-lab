@@ -12,15 +12,17 @@ from collections.abc import Mapping
 from datetime import UTC, datetime
 from functools import partial
 from pathlib import Path
-from typing import ClassVar
+from typing import Any, ClassVar
 
+from acp.schema import HttpMcpServer
 from typing_extensions import override
 
-from ...config import REPO_ROOT, SUBAGENT_STORE, SubagentsConfig
+from ...config import AGENT_ROOT, REPO_KEY, REPO_ROOT, SUBAGENT_STORE, ACPBackendConfig, SubagentsConfig
 from ...helpers import resolve_project_path
 from ..eventbus import ApplicationService, EventBus
 from ..registry import Registry
 from .backends import (
+    ACPSubagentBackend,
     SubagentActivityUpdate,
     SubagentBackend,
     SubagentPermissionError,
@@ -136,10 +138,14 @@ class SubagentService(ApplicationService):
         registry_path: Path | str | None = None,
         max_concurrent: int | None = None,
         event_bus: EventBus | None = None,
+        judge_mcp_url: str | None = None,
     ) -> SubagentService:
         """Build a service from subagent config and a registry path."""
+        backends = build_subagent_backends(config.backend_configs(), config.backend_descriptions())
+        if judge_mcp_url is not None:
+            backends["judge"] = _judge_backend(config.developer, judge_mcp_url)
         return cls(
-            backends=build_subagent_backends(config.backend_configs(), config.backend_descriptions()),
+            backends=backends,
             registry=Registry(
                 SUBAGENT_STORE if registry_path is None else registry_path,
                 record_type=SubagentJob,
@@ -216,6 +222,12 @@ class SubagentService(ApplicationService):
         if job is None:
             raise KeyError(run_id)
         return job
+
+    async def wait_for_job(self, run_id: str) -> SubagentJob:
+        """Wait for a job to finish without cancelling it when the caller is cancelled."""
+        if self._task_manager.owns(run_id):
+            await asyncio.wait({self._task_manager[run_id]})
+        return self.get_job(run_id)
 
     def list_job_activity(self, run_id: str) -> list[SubagentActivity]:
         """Return the bounded in-memory activity snapshot for one job."""
@@ -646,3 +658,29 @@ def _bounded_activity_message(message: str) -> str:
     if len(message) <= _MAX_ACTIVITY_MESSAGE_CHARS:
         return message
     return f"…{message[-(_MAX_ACTIVITY_MESSAGE_CHARS - 1):]}"
+
+
+def _judge_backend(developer: ACPBackendConfig, mcp_url: str) -> ACPSubagentBackend:
+    """Run the judge in the developer harness with documented options that load no manager MCP configuration."""
+    # Keep the review text in the job response, and never wait on approvals the Dashboard cannot show.
+    config = developer.model_copy(update={"response_cache": None, "permission_policy": "deny"})
+    session_root = None
+    session_meta: dict[str, Any] = {}  # pyright: ignore[reportExplicitAny]
+    if developer.type == "codex":
+        # Codex reads project config only between the git root and the session cwd, so run outside the project.
+        session_root = (AGENT_ROOT / "projects" / REPO_KEY / "judge").resolve()
+        if session_root.is_relative_to(REPO_ROOT.resolve()):
+            raise ValueError(f"The Codex judge directory {session_root} must be outside the project {REPO_ROOT}.")
+        session_root.mkdir(parents=True, exist_ok=True)
+    else:
+        # Config validation leaves Claude Code here: load only session MCP servers and allow only the judge tools.
+        session_meta = {"claudeCode": {"options": {"strictMcpConfig": True, "allowedTools": ["mcp__arena_judge"]}}}
+        config = config.model_copy(update={"session_mode": "default"})
+    return ACPSubagentBackend(
+        "judge",
+        config,
+        "Independent experiment evidence reviewer.",
+        session_root=session_root,
+        mcp_servers=[HttpMcpServer(type="http", name="arena_judge", url=mcp_url, headers=[])],
+        session_meta=session_meta,
+    )

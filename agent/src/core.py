@@ -13,6 +13,7 @@ from typing import Self
 
 from . import config
 from .agent import build_judge_graph
+from .agent.judge import ACPJudge
 from .services.api.service import APIService
 from .services.eventbus import EventBus, Shutdown
 from .services.experiments import ExperimentService
@@ -42,7 +43,13 @@ class Application:
         _LOGGER.info("Bootstrapping application.")
         runtime_config = config.get_config()
         event_bus = EventBus()
-        subagent_service = SubagentService.from_config(runtime_config.subagents, event_bus=event_bus)
+        mcp_host = "127.0.0.1" if runtime_config.api.host in {"0.0.0.0", "::"} else runtime_config.api.host
+        judge_mcp_url = f"http://{mcp_host}:{runtime_config.api.port}/mcp-judge/"
+        subagent_service = SubagentService.from_config(
+            runtime_config.subagents,
+            event_bus=event_bus,
+            judge_mcp_url=judge_mcp_url if runtime_config.judge.type == "acp" else None,
+        )
         experiment_service = ExperimentService.from_config(
             experiment_config=runtime_config.experiments,
             subagents=subagent_service,
@@ -60,7 +67,6 @@ class Application:
             judge_inbox=judge_inbox_service,
             event_bus=event_bus,
         )
-        mcp_host = "127.0.0.1" if runtime_config.api.host in {"0.0.0.0", "::"} else runtime_config.api.host
 
         application = cls(
             event_bus=event_bus,
@@ -87,11 +93,10 @@ class Application:
         await self.api_service.start()
 
         # Build the judge against Arena's live MCP endpoint.
-        judge_graph = await build_judge_graph(
-            self.mcp_server_url,
-            cwd=config.REPO_ROOT,
-        )
-        self.judge_inbox_service.set_graph(judge_graph)
+        if config.get_config().judge.type == "acp":
+            self.judge_inbox_service.set_graph(ACPJudge(self.subagent_service))
+        else:
+            self.judge_inbox_service.set_graph(await build_judge_graph(self.mcp_server_url, cwd=config.REPO_ROOT))
         await self.judge_inbox_service.start()
         object.__setattr__(self, "_started", True)
         _LOGGER.info("Services started.")

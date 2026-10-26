@@ -8,13 +8,17 @@ from __future__ import annotations
 import asyncio
 from pathlib import Path
 from typing import cast
+from unittest.mock import AsyncMock, MagicMock
 
+import pytest
 from langchain_core.messages import AIMessage
 
 from eventbus_test_utils import wait_for_callbacks
+from inventory_agent.agent.judge import ACPJudge
 from inventory_agent.services.eventbus import EventBus
 from inventory_agent.services.experiments.models import Experiment
 from inventory_agent.services.inbox import JudgeInboxItem, JudgeInboxService
+from inventory_agent.services.subagents import SubagentJobStatus
 from inventory_agent.services.subagents.events import JobCancelled, JobEnd
 
 
@@ -286,3 +290,48 @@ def test_cancelled_job_does_not_trigger_judge(tmp_path: Path) -> None:
             await service.close()
 
     asyncio.run(run())
+
+
+@pytest.mark.parametrize(
+    ("acted", "status", "error"),
+    [
+        (True, SubagentJobStatus.DONE, None),
+        (False, SubagentJobStatus.DONE, "without a successful lifecycle tool call"),
+        (True, SubagentJobStatus.CANCELLED, "ACP judge job judge-1 ended with"),
+    ],
+)
+def test_acp_judge_consumes_only_completed_reviews_with_a_lifecycle_action(
+    tmp_path: Path, acted: bool, status: SubagentJobStatus, error: str | None
+) -> None:
+    """An ACP review blocks its item unless its judge job completes after a lifecycle action in this review."""
+    subagents, event_bus = MagicMock(), EventBus()
+    service = _service(tmp_path, ACPJudge(subagents), event_bus)  # type: ignore[arg-type]
+    # An action recorded by an earlier review must not count for this one.
+    service.judge_actions.add("experiment-1")
+    job = MagicMock(run_id="judge-1", status=status, response="Review complete.")
+
+    async def dispatch(subagent: str, task: str) -> MagicMock:
+        if acted:
+            service.judge_actions.add("experiment-1")
+        return MagicMock(run_id=job.run_id)
+
+    subagents.dispatch = AsyncMock(side_effect=dispatch)
+    subagents.wait_for_job = AsyncMock(return_value=job)
+
+    async def scenario() -> None:
+        await service.start()
+        _job_end("run-1").publish(event_bus)
+        await wait_for_callbacks(event_bus)
+        await _wait_for_inbox(service)
+        await service.close()
+
+    asyncio.run(scenario())
+
+    item = service.get("run-1")
+    subagent, task = subagents.dispatch.await_args.args
+    assert item is not None and subagent == "judge" and "project filesystem is rooted" in task
+    if error is None:
+        assert item.consumed_at is not None and item.output == "Review complete."
+    else:
+        assert item.consumed_at is None and item.block is not None and item.block.kind == "judge_error"
+        assert error in (item.error or "")

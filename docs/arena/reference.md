@@ -28,6 +28,7 @@ use the default Inventory Lab metrics.
 
 ```yaml
 judge:
+  type: deepagents
   model:
     url: https://openrouter.ai/api/v1
     name: nvidia/nemotron-3-super-120b-a12b:free
@@ -69,8 +70,12 @@ subagents:
 
 ### Configuration fields
 
-- `judge` (required): configures the internal experiment judge.
-  `judge.model.url` and `judge.model.name` are required. `api_key_var` is optional;
+- `judge` (optional): configures the internal experiment judge. `judge.type`
+  defaults to `acp`, which reviews each completed job in a fresh session of the
+  `codex` or `claude-code` developer harness through Arena's `/mcp-judge/`
+  endpoint; a custom `acp` developer requires `type: deepagents`. Set
+  `type: deepagents` to use the embedded DeepAgents judge, which requires
+  `judge.model.url` and `judge.model.name`. `api_key_var` is optional;
   `temperature` accepts values from `0` through `2` and defaults to `0`;
   `max_retries` defaults to `3`; `timeout` defaults to `120` seconds.
   `judge.tool_call_limit` defaults to `100`, and `judge.max_concurrent` defaults
@@ -128,6 +133,7 @@ Configure the judge model:
 
 ```yaml
 judge:
+  type: deepagents
   model:
     url: https://models.example.com/v1
     name: provider/model-name
@@ -166,6 +172,7 @@ omit `api_key_var` or set it to `null`:
 
 ```yaml
 judge:
+  type: deepagents
   model:
     url: http://localhost:11434/v1
     name: local-model

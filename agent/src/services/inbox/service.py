@@ -17,7 +17,7 @@ from langchain_core.messages import AIMessage
 from langsmith import tracing_context
 from typing_extensions import override
 
-from ...agent.judge import JudgeGraph
+from ...agent.judge import ACPJudge, JudgeGraph
 from ...config import JUDGE_INBOX_STORE
 from ...helpers import nested_get
 from ..eventbus import ApplicationService, AssistantEvent, EventBus
@@ -47,11 +47,13 @@ class JudgeInboxService(ApplicationService):
     ) -> None:
         super().__init__(event_bus=event_bus)
         self._registry: Registry[JudgeInboxItem] = registry
-        self._graph: JudgeGraph | None = graph
+        self._graph: JudgeGraph | ACPJudge | None = graph
         self._experiments: ExperimentService = experiments
         self._judge_slots: asyncio.Semaphore = asyncio.Semaphore(max_concurrent)
         self._experiment_tasks: dict[str, asyncio.Task[None]] = {}
         self._stopping: bool = False
+        # Experiments whose running review applied a lifecycle action through the judge MCP endpoint.
+        self.judge_actions: set[str] = set()
 
     @classmethod
     @override
@@ -77,7 +79,7 @@ class JudgeInboxService(ApplicationService):
             max_concurrent=max_concurrent,
         )
 
-    def set_graph(self, graph: JudgeGraph) -> None:
+    def set_graph(self, graph: JudgeGraph | ACPJudge) -> None:
         """Attach the judge graph before inbox processing starts."""
         if self._started:
             raise RuntimeError("Judge graph cannot be changed after the inbox starts.")
@@ -244,6 +246,7 @@ class JudgeInboxService(ApplicationService):
         """Let the isolated judge apply one lifecycle action through its tools."""
         if self._graph is None:
             raise RuntimeError("Judge graph is not configured.")
+        self.judge_actions.discard(item.experiment_id)
         thread_id = f"judge:{item.experiment_id}:{item.event_id}:{item.decision_revision}"
         experiment = self._experiments.get(item.experiment_id)
         completed_job = dict(item.payload)
@@ -271,6 +274,11 @@ class JudgeInboxService(ApplicationService):
             "the initial plan at `experiment.plan_md_path` for the necessary context.\n\n"
             f"{json.dumps(snapshot, sort_keys=True)}"
         )
+        if isinstance(self._graph, ACPJudge):
+            output = await self._graph.review(prompt)
+            if item.experiment_id not in self.judge_actions:
+                raise RuntimeError("ACP judge review ended without a successful lifecycle tool call.")
+            return output
         with tracing_context(
             parent=False,
             tags=["judge"],

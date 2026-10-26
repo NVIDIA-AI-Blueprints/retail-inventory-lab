@@ -12,9 +12,11 @@ from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
+from acp.schema import HttpMcpServer
 
 from eventbus_test_utils import wait_for_callbacks
-from inventory_agent.config import ACPSubagentConfig, SubagentsConfig
+from inventory_agent import config
+from inventory_agent.config import ACPSubagentConfig, ClaudeCodeSubagentConfig, CodexSubagentConfig, SubagentsConfig
 from inventory_agent.services.eventbus import AssistantEvent, EventBus
 from inventory_agent.services.registry import Registry
 from inventory_agent.services.subagents import (
@@ -362,8 +364,7 @@ def test_subagent_service_dispatch_records_success(tmp_path: Path, caplog: pytes
 
         job = await service.dispatch("developer", "implement the plan")
         assert job.status is SubagentJobStatus.PENDING
-        await _wait_for_job(service, job.run_id)
-        finished_job = service.get_job(job.run_id)
+        finished_job = await service.wait_for_job(job.run_id)
 
         assert finished_job.status is SubagentJobStatus.DONE
         assert finished_job.started_at is not None
@@ -1325,3 +1326,28 @@ def test_subagent_service_from_config_uses_configured_descriptions(tmp_path: Pat
             "description": "Custom developer description.",
         },
     ]
+
+
+def test_subagent_service_from_config_isolates_acp_judge(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """The ACP judge reuses the developer harness with only the judge MCP server and no manager MCP config."""
+    url = "http://127.0.0.1:57341/mcp-judge/"
+
+    def judge(developer: CodexSubagentConfig | ClaudeCodeSubagentConfig) -> ACPSubagentBackend:
+        subagents = SubagentsConfig(developer=developer)
+        service = SubagentService.from_config(subagents, registry_path=tmp_path / "jobs", judge_mcp_url=url)
+        backend = service._get_backend("judge")
+        assert isinstance(backend, ACPSubagentBackend)
+        assert backend.mcp_servers == [HttpMcpServer(type="http", name="arena_judge", url=url, headers=[])]
+        assert backend.config.permission_policy == "deny" and backend.response_cache is None
+        return backend
+
+    codex = judge(CodexSubagentConfig(response_cache=Path("responses")))
+    assert codex._workspace_root == (config.AGENT_ROOT / "projects" / config.REPO_KEY / "judge").resolve()
+    assert codex._workspace_root.is_dir()
+    claude = judge(ClaudeCodeSubagentConfig())
+    options = {"strictMcpConfig": True, "allowedTools": ["mcp__arena_judge"]}
+    assert claude.session_meta == {"claudeCode": {"options": options}}
+    assert claude.session_mode == "default"
+    monkeypatch.setattr("inventory_agent.services.subagents.service.REPO_ROOT", config.AGENT_ROOT)
+    with pytest.raises(ValueError, match="must be outside the project"):
+        judge(CodexSubagentConfig())

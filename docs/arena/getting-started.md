@@ -13,7 +13,7 @@ For a hosted development environment with Slurm compute, start with
 - Git, `curl`, and access to GitHub.
 - Python 3.11–3.13 and `uv` for the Python environment.
 - Node.js/npm with `npx` for project initialization and developer integrations.
-- A supported external manager and its credentials, plus credentials for the judge endpoint.
+- A supported external manager and developer harness, with their credentials.
 
 A CPU supports small simulator checks. Use an NVIDIA GPU for larger batched
 rollouts and training. Memory needs depend on the scenario, batch, horizon,
@@ -59,8 +59,8 @@ content. They use `$EDITOR`, defaulting to `vim`. Enter credentials in the
 secret editor. Default paths are `~/.inventory-agent/config.yaml` and
 `~/.inventory-agent/.env`.
 
-Choose the judge model endpoint and developer backend in the configuration.
-`judge.model` configures the internal judge; external managers and coding
+Choose the developer backend in the configuration; the default judge reuses it.
+`judge.model` applies only with `judge.type: deepagents`; managers and coding
 agents use their own model settings. See the [Arena reference](reference.md)
 for configuration fields and [custom endpoints](reference.md#custom-model-endpoints).
 For optional judge tracing, see [LangSmith tracing](operations.md#langsmith-tracing).

@@ -15,6 +15,7 @@ _AGENT_CONFIG = _AGENT_TEST_ROOT / "config.yaml"
 _AGENT_CONFIG.write_text(
     """
 judge:
+  type: deepagents
   model:
     url: http://localhost:11434/v1
     name: test-model

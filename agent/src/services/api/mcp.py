@@ -11,9 +11,13 @@ from typing import Annotated, ParamSpec, TypeVar
 
 from fastmcp import FastMCP
 from fastmcp.exceptions import ToolError
-from mcp.types import ToolAnnotations
+from fastmcp.server.middleware import CallNext, Middleware, MiddlewareContext
+from fastmcp.tools import ToolResult
+from mcp.types import CallToolRequestParams, ToolAnnotations
 from pydantic import Field
+from typing_extensions import override
 
+from ...agent.judge import JUDGE_LIFECYCLE_TOOL_NAMES
 from ...helpers import tool_response_json
 from ..errors import OperationError
 from ..experiments import ExperimentService
@@ -64,6 +68,34 @@ def _tool_errors(function: Callable[_P, Awaitable[_R]]) -> Callable[_P, Awaitabl
             raise ToolError(tool_response_json(error.details)) from error
 
     return wrapped
+
+
+class _JudgeActions(Middleware):
+    """Allow one successful lifecycle action per review on the judge MCP server."""
+
+    def __init__(self, inbox: JudgeInboxService) -> None:
+        self._inbox: JudgeInboxService = inbox
+        self._applying: set[str] = set()
+
+    @override
+    async def on_call_tool(
+        self,
+        context: MiddlewareContext[CallToolRequestParams],
+        call_next: CallNext[CallToolRequestParams, ToolResult],
+    ) -> ToolResult:
+        if context.message.name not in JUDGE_LIFECYCLE_TOOL_NAMES:
+            return await call_next(context)
+        experiment_id = (context.message.arguments or {}).get("experiment_id", "")
+        if experiment_id in self._applying | self._inbox.judge_actions or not self._inbox.is_judging(experiment_id):
+            raise ToolError("This review already applied a lifecycle action or the experiment is not under review.")
+        # Hold off overlapping calls while applying; only a call that returns counts as the review's action.
+        self._applying.add(experiment_id)
+        try:
+            result = await call_next(context)
+        finally:
+            self._applying.discard(experiment_id)
+        self._inbox.judge_actions.add(experiment_id)
+        return result
 
 
 def build_mcp_server(
@@ -257,3 +289,11 @@ def build_mcp_server(
         return "success"
 
     return server
+
+
+def build_judge_mcp_server(server: FastMCP, judge_inbox: JudgeInboxService) -> FastMCP:
+    """Expose only judge tools and allow one lifecycle action per review."""
+    judge = FastMCP("Inventory Agent Judge Tools", middleware=[_JudgeActions(judge_inbox)])
+    judge.mount(server)
+    judge.enable(names={*JUDGE_LIFECYCLE_TOOL_NAMES, "list_experiment_metrics"}, only=True)
+    return judge

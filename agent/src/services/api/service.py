@@ -18,6 +18,7 @@ from fastapi import FastAPI, HTTPException, Request, Response, status
 from fastapi.responses import FileResponse, JSONResponse, RedirectResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from fastmcp import FastMCP
+from fastmcp.utilities.lifespan import combine_lifespans
 from typing_extensions import override
 
 from ...config import APIConfig, MetricDefinition
@@ -26,7 +27,7 @@ from ..experiments import Experiment, ExperimentNotFoundError, ExperimentService
 from ..experiments.service import EXPERIMENT_ID_METADATA_KEY
 from ..inbox import JudgeInboxItem, JudgeInboxService
 from ..subagents import SubagentJobStatus, SubagentNotConnectedError, SubagentPermissionError, SubagentService
-from .mcp import build_mcp_server
+from .mcp import build_judge_mcp_server, build_mcp_server
 from .models import (
     ExperimentActivity,
     ExperimentSummary,
@@ -161,9 +162,10 @@ class APIService(ApplicationService):
 
     def _build_app(self) -> FastAPI:
         mcp_app = self._mcp_server.http_app(path="/")
+        judge_mcp_app = build_judge_mcp_server(self._mcp_server, self._judge_inbox).http_app(path="/")
         app = FastAPI(
             title="Inventory Agent API",
-            lifespan=mcp_app.lifespan,
+            lifespan=combine_lifespans(mcp_app.lifespan, judge_mcp_app.lifespan),
         )
 
         @app.exception_handler(SubagentNotConnectedError)
@@ -366,6 +368,7 @@ class APIService(ApplicationService):
             return RedirectResponse(f"{_MCP_PATH}/", status_code=307)
 
         app.mount(_MCP_PATH, mcp_app, name="mcp")
+        app.mount("/mcp-judge", judge_mcp_app, name="mcp-judge")
         app.mount("/", StaticFiles(directory=_STATIC_DIR, html=True), name="dashboard")
         return app
 

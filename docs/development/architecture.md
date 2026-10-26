@@ -90,7 +90,7 @@ state. Each service is the only runtime owner of its private registry.
 The event bus carries lifecycle notifications without becoming durable state.
 The judge inbox consumes completed experiment-job events, persists work FIFO by
 experiment, and invokes the judge. The judge discovers and calls lifecycle tools
-through an in-process MCP client, so manager and judge mutations use the same
+through Arena's MCP server, so manager and judge mutations use the same
 transport contract. Durable blocks wait for explicit manager recovery through
 Arena.
 
@@ -109,6 +109,14 @@ Pending ACP permissions appear in the Dashboard and through MCP; jobs report
 `WAITING` until the request is resolved.
 
 ### Judge Boundary
+
+By default (`judge.type: acp`), each review runs in a fresh ACP session of the
+Codex or Claude Code developer harness whose only MCP server is `/mcp-judge/`,
+which exposes the lifecycle tools and `list_experiment_metrics` and accepts one
+successful lifecycle action per experiment under review; a review without one
+blocks its item with `judge_error`. Codex runs outside the repository and Claude
+Code uses a strict MCP configuration, so neither loads the manager MCP
+configuration. `judge.type: deepagents` selects the embedded judge below.
 
 The judge is the only embedded agent. It uses DeepAgents for one lifecycle tool
 call at a time, has no checkpointer or subagents, and does not share manager

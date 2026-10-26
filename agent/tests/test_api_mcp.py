@@ -11,9 +11,11 @@ from unittest.mock import AsyncMock, MagicMock
 
 import pytest
 from fastmcp import Client
+from fastmcp.exceptions import ToolError
 
+from inventory_agent.agent.judge import JUDGE_LIFECYCLE_TOOL_NAMES
 from inventory_agent.cli import project_setup
-from inventory_agent.services.api.mcp import build_mcp_server
+from inventory_agent.services.api.mcp import build_judge_mcp_server, build_mcp_server
 from inventory_agent.services.experiments.operations import ExperimentOperations
 from inventory_agent.services.subagents import SubagentNotConnectedError
 
@@ -390,3 +392,41 @@ def test_lifecycle_actions_clear_judge_blocks_only_after_success(tool_name: str,
         clear.assert_not_called()
     else:
         clear.assert_called_once_with(identifier)
+
+
+def test_judge_mcp_allows_only_judge_tools_and_one_lifecycle_action_under_review() -> None:
+    """The judge endpoint hides manager tools and applies one lifecycle action per experiment under review."""
+    experiments, subagents, judge_inbox = _services()
+
+    async def cancel(*_: object) -> MagicMock:
+        if experiments.cancel.await_count == 1:
+            raise ValueError("Cannot cancel yet.")
+        with pytest.raises(ToolError, match="already applied"):  # Overlapping actions are rejected while applying.
+            await server.call_tool("block_experiment", {**arguments, "message": "Overlapping action."})
+        assert judge_inbox.judge_actions == set()  # Only a returned call counts as the review's action.
+        return MagicMock()
+
+    experiments.cancel = AsyncMock(side_effect=cancel)
+    judge_inbox.judge_actions = set()
+    judge_inbox.is_judging.side_effect = lambda experiment_id: experiment_id == "experiment-1"
+    arguments = {"experiment_id": "experiment-1"}
+    calls = [
+        ("list_experiments", {}),
+        ("list_experiment_metrics", {}),
+        ("cancel_experiment", {"experiment_id": "experiment-2"}),
+        ("cancel_experiment", arguments),
+        ("cancel_experiment", arguments),
+        ("block_experiment", {**arguments, "message": "Second action."}),
+    ]
+    server = build_judge_mcp_server(build_mcp_server(experiments, subagents, judge_inbox), judge_inbox)
+
+    async def call_tools() -> list[bool]:
+        async with Client(server) as client:
+            tools = await client.list_tools()
+            assert {tool.name for tool in tools} == JUDGE_LIFECYCLE_TOOL_NAMES | {"list_experiment_metrics"}
+            return [(await client.call_tool(name, args, raise_on_error=False)).is_error for name, args in calls]
+
+    # Hidden tool, metrics query, experiment not under review, failed action (released), applied action, second action.
+    assert asyncio.run(call_tools()) == [True, False, True, True, False, True]
+    assert experiments.cancel.await_count == 2
+    judge_inbox.block_experiment.assert_not_called()

@@ -273,6 +273,9 @@ def test_api_serves_dashboard_experiment_queries_and_checks(tmp_path: Path, monk
                 },
             },
         )
+        judge_mcp_initialize = client.post(
+            "/mcp-judge/", headers=mcp_initialize.request.headers, content=mcp_initialize.request.content
+        )
 
         assert dashboard.status_code == 200
         assert "Inventory Lab Experiments" in dashboard.text
@@ -443,6 +446,7 @@ def test_api_serves_dashboard_experiment_queries_and_checks(tmp_path: Path, monk
         assert "/mcp" in mounts
         assert mcp_initialize.status_code == 200
         assert '"name":"Inventory Agent Tools"' in mcp_initialize.text
+        assert '"name":"Inventory Agent Judge Tools"' in judge_mcp_initialize.text
 
 
 def test_api_marks_experiments_awaiting_subagent_approval(tmp_path: Path, monkeypatch) -> None:

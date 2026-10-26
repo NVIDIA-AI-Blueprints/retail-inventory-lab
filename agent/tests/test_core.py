@@ -10,6 +10,7 @@ import asyncio
 import pytest
 
 from inventory_agent import core
+from inventory_agent.agent.judge import ACPJudge
 from inventory_agent.services.eventbus import AssistantEvent, EventBus
 
 
@@ -81,8 +82,10 @@ def _register_shutdown_handlers(application: core.Application) -> None:
         )
 
 
-def test_bootstrap_constructs_services_before_judge_startup(monkeypatch) -> None:
+@pytest.mark.parametrize("judge_type", ["acp", "deepagents"])
+def test_bootstrap_constructs_services_before_judge_startup(monkeypatch, judge_type: str) -> None:
     """Bootstrap composes services without opening an event-loop-bound MCP client."""
+    monkeypatch.setattr(core.config.get_config().judge, "type", judge_type)
     services = {
         "subagents": _FakeService("subagents"),
         "experiments": _FakeService("experiments"),
@@ -91,8 +94,9 @@ def test_bootstrap_constructs_services_before_judge_startup(monkeypatch) -> None
     }
     captured: dict[str, object] = {}
 
-    def fake_subagents(config: object, *, event_bus: EventBus) -> _FakeService:
+    def fake_subagents(config: object, *, event_bus: EventBus, judge_mcp_url: str | None) -> _FakeService:
         captured["subagent_bus"] = event_bus
+        captured["judge_mcp_url"] = judge_mcp_url
         return services["subagents"]
 
     def fake_experiments(*, experiment_config: object, subagents: object, event_bus: EventBus) -> _FakeService:
@@ -126,14 +130,17 @@ def test_bootstrap_constructs_services_before_judge_startup(monkeypatch) -> None
 
     assert application.judge_inbox_service.graph is None  # type: ignore[attr-defined]
     assert application.mcp_server_url == "http://127.0.0.1:57341/mcp"
+    assert captured["judge_mcp_url"] == ("http://127.0.0.1:57341/mcp-judge/" if judge_type == "acp" else None)
     assert captured["api_experiments"] is application.experiment_service
     assert captured["api_subagents"] is application.subagent_service
     assert captured["api_judge_inbox"] is application.judge_inbox_service
     assert all(not service.started for service in services.values())
 
 
-def test_start_starts_all_services(monkeypatch: pytest.MonkeyPatch) -> None:
+@pytest.mark.parametrize("judge_type", ["acp", "deepagents"])
+def test_start_starts_all_services(monkeypatch: pytest.MonkeyPatch, judge_type: str) -> None:
     """The application starts workflow services and the judge inbox."""
+    monkeypatch.setattr(core.config.get_config().judge, "type", judge_type)
     application = _application()
     graph, urls = _configure_judge_runtime(monkeypatch)
 
@@ -142,9 +149,10 @@ def test_start_starts_all_services(monkeypatch: pytest.MonkeyPatch) -> None:
     assert application.subagent_service.started is True  # type: ignore[attr-defined]
     assert application.experiment_service.started is True  # type: ignore[attr-defined]
     assert application.judge_inbox_service.started is True  # type: ignore[attr-defined]
-    assert application.judge_inbox_service.graph is graph  # type: ignore[attr-defined]
+    judge = application.judge_inbox_service.graph  # type: ignore[attr-defined]
+    assert isinstance(judge, ACPJudge) if judge_type == "acp" else judge is graph
     assert application.api_service.started is True  # type: ignore[attr-defined]
-    assert urls == [application.mcp_server_url]
+    assert urls == ([] if judge_type == "acp" else [application.mcp_server_url])
 
 
 def test_serve_runs_until_api_stops(monkeypatch: pytest.MonkeyPatch) -> None:

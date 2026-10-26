@@ -430,7 +430,9 @@ class JudgeConfig(BaseModel):
 
     model_config: ClassVar[ConfigDict] = ConfigDict(extra="forbid")
 
-    model: ModelConfig = Field(
+    type: Literal["acp", "deepagents"] = "acp"
+    model: ModelConfig | None = Field(
+        default=None,
         description="OpenAI-compatible model used for judge evaluations.",
     )
     tool_call_limit: int = Field(
@@ -493,11 +495,19 @@ class InventoryAgentConfig(BaseModel):
 
     model_config: ClassVar[ConfigDict] = ConfigDict(extra="forbid")
 
-    judge: JudgeConfig
+    judge: JudgeConfig = Field(default_factory=JudgeConfig)
     experiments: ExperimentConfig = Field(default_factory=ExperimentConfig)
     api: APIConfig = Field(default_factory=APIConfig)
     logging: LoggingConfig = Field(default_factory=LoggingConfig)
     subagents: SubagentsConfig
+
+    @model_validator(mode="after")
+    def _validate_judge(self) -> Self:
+        if self.judge.type == "deepagents" and self.judge.model is None:
+            raise ValueError("judge.type 'deepagents' requires judge.model.")
+        if self.judge.type == "acp" and self.subagents.developer.type == "acp":
+            raise ValueError("judge.type 'acp' needs a codex or claude-code developer; use 'deepagents' instead.")
+        return self
 
     @classmethod
     def from_yaml_file(cls, path: Path) -> InventoryAgentConfig:
