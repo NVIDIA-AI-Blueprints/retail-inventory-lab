@@ -23,7 +23,15 @@ from .protocol import (
 
 def build_subagent_backend(name: str, config: SubagentConfig, description: str) -> SubagentBackend:
     """Create a backend object for one configured subagent."""
-    return ACPSubagentBackend(name=name, config=config, description=description)
+    backend = ACPSubagentBackend(name=name, config=config, description=description)
+    if name == "developer" and config.type == "codex":
+        # Codex requires a transport even for a disabled server when no project entry exists.
+        backend.env_overrides["CODEX_CONFIG"] = (
+            '{"mcp_servers.arena": {"url": "http://127.0.0.1:57341/mcp", "enabled": false}}'
+        )
+    elif name == "developer" and config.type == "claude-code":
+        backend.session_meta = {"claudeCode": {"options": {"strictMcpConfig": True}}}
+    return backend
 
 
 def build_subagent_backends(

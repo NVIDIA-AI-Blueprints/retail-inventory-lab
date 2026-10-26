@@ -6,6 +6,7 @@
 from __future__ import annotations
 
 import asyncio
+import json
 from types import SimpleNamespace
 
 import pytest
@@ -66,6 +67,8 @@ def test_build_subagent_backend_creates_acp_backend() -> None:
     assert backend.model == "gpt-5.4"
     assert backend.model_config_id == "codex_model"
     assert backend.session_mode == "auto"
+    assert backend.env_overrides == {}
+    assert backend.session_meta == {}
 
 
 def test_acp_environment_names_are_optional_pass_throughs(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -441,6 +444,11 @@ def test_build_subagent_backend_creates_codex_acp_backend() -> None:
     assert backend.args == ("-y", "@agentclientprotocol/codex-acp@latest")
     assert backend.model == "gpt-5.4"
 
+    assert json.loads(backend.env_overrides["CODEX_CONFIG"]) == {
+        "mcp_servers.arena": {"url": "http://127.0.0.1:57341/mcp", "enabled": False},
+    }
+    assert backend.mcp_servers == []
+
 
 def test_build_subagent_backend_creates_claude_code_acp_backend() -> None:
     """Claude Code presets build the shared ACP backend."""
@@ -455,6 +463,8 @@ def test_build_subagent_backend_creates_claude_code_acp_backend() -> None:
     assert backend.command == "npx"
     assert backend.args == ("-y", "@agentclientprotocol/claude-agent-acp@latest")
     assert backend.model == "claude-opus-4-6"
+    assert backend.session_meta == {"claudeCode": {"options": {"strictMcpConfig": True}}}
+    assert backend.mcp_servers == []
 
 
 def test_build_subagent_backends_preserves_names() -> None:
@@ -503,11 +513,19 @@ def test_acp_backend_launches_through_mocked_process(monkeypatch: pytest.MonkeyP
             self.exited = True
 
     process_context = FakeProcessContext()
-    monkeypatch.setattr(acp_backend_module, "spawn_isolated_agent_process", lambda *args, **kwargs: process_context)
+    launched_env: dict[str, str] = {}
+
+    def spawn_process(*args: object, env: dict[str, str], **kwargs: object) -> FakeProcessContext:
+        launched_env.update(env)
+        return process_context
+
+    monkeypatch.setenv("CODEX_CONFIG", "parent-config")
+    monkeypatch.setattr(acp_backend_module, "spawn_isolated_agent_process", spawn_process)
     backend = ACPSubagentBackend(
         name="developer",
-        config=ACPSubagentConfig(type="acp", command="npx"),
+        config=ACPSubagentConfig(type="acp", command="npx", env=["CODEX_CONFIG"]),
         description="Developer agent",
+        env_overrides={"CODEX_CONFIG": "developer-config"},
     )
 
     async def run_backend() -> None:
@@ -520,6 +538,8 @@ def test_acp_backend_launches_through_mocked_process(monkeypatch: pytest.MonkeyP
     assert process_context.exited
     assert backend._process_context is None
     assert backend._conn is None
+    assert launched_env["CODEX_CONFIG"] == "developer-config"
+    assert acp_backend_module._subprocess_env(("CODEX_CONFIG",))["CODEX_CONFIG"] == "parent-config"
 
 
 def test_acp_backend_closes_process_when_initialization_fails(monkeypatch: pytest.MonkeyPatch) -> None:

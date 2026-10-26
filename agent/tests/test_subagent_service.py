@@ -1339,6 +1339,7 @@ def test_subagent_service_from_config_isolates_acp_judge(tmp_path: Path, monkeyp
         assert isinstance(backend, ACPSubagentBackend)
         assert backend.mcp_servers == [HttpMcpServer(type="http", name="arena_judge", url=url, headers=[])]
         assert backend.config.permission_policy == "deny" and backend.response_cache is None
+        assert backend.env_overrides == {}
         return backend
 
     codex = judge(CodexSubagentConfig(response_cache=Path("responses")))

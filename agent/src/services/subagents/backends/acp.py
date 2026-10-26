@@ -390,10 +390,11 @@ class ACPSubagentBackend:
     name: str
     config: ACPBackendConfig
     description: str
-    # Judge isolation: a fixed process and session directory, session MCP servers, and session `_meta`.
+    # Per-backend process and session settings.
     session_root: Path | None = None
     mcp_servers: list[HttpMcpServer] = field(default_factory=list)
     session_meta: dict[str, Any] = field(default_factory=dict)  # pyright: ignore[reportExplicitAny]
+    env_overrides: dict[str, str] = field(default_factory=dict)
     _client: _ACPBackendClient = field(init=False)
     _process_context: AbstractAsyncContextManager[tuple[ClientSideConnection, object]] | None = None
     _conn: ClientSideConnection | None = None
@@ -639,7 +640,7 @@ class ACPSubagentBackend:
             self._client,
             self.command,
             *self.args,
-            env=_subprocess_env(self.env),
+            env={**_subprocess_env(self.env), **self.env_overrides},
             cwd=self._workspace_root,
         )
         conn, process = await process_context.__aenter__()
