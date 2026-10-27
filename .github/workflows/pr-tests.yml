@@ -74,53 +74,87 @@ jobs:
     steps:
       - name: Check out repository
         uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+
+      - name: Check package paths
+        id: package_paths
+        env:
+          PACKAGE_NAME: ${{ matrix.package }}
+          PR_BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          # Keep every required matrix check present, but skip its expensive steps
+          # when the PR does not affect that package or shared test inputs.
+          set -euo pipefail
+
+          if [[ "$GITHUB_EVENT_NAME" != "pull_request" ]]; then
+            echo "changed=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+
+          case "$PACKAGE_NAME" in
+            inventory-lab) package_paths=(inventory-lab/ examples/) ;;
+            inventory-arena) package_paths=(inventory-arena/) ;;
+            *) echo "Unknown package: $PACKAGE_NAME" >&2; exit 1 ;;
+          esac
+
+          # A diff error also runs the tests, so path detection cannot bypass CI.
+          if git diff --quiet "$PR_BASE_SHA" "$PR_HEAD_SHA" -- \
+            "${package_paths[@]}" pyproject.toml uv.lock .github/workflows/pr-tests.yml; then
+            echo "changed=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "changed=true" >> "$GITHUB_OUTPUT"
+          fi
 
       - name: Set up Python
+        if: steps.package_paths.outputs.changed == 'true'
         uses: actions/setup-python@v7
         with:
           python-version: ${{ matrix.python-version }}
           cache: pip
 
       - name: Install uv
+        if: steps.package_paths.outputs.changed == 'true'
         run: python -m pip install --upgrade pip uv
 
       - name: Install inventory-lab dependencies
         id: install
-        if: ${{ matrix.package == 'inventory-lab' }}
+        if: ${{ matrix.package == 'inventory-lab' && steps.package_paths.outputs.changed == 'true' }}
         run: |
           uv venv --python "${{ matrix.python-version }}"
           uv pip install -e "inventory-lab[dev,torchrl,mlflow]"
 
       - name: Install inventory-arena dependencies
-        if: ${{ matrix.package == 'inventory-arena' }}
+        if: ${{ matrix.package == 'inventory-arena' && steps.package_paths.outputs.changed == 'true' }}
         run: uv sync --package inventory-arena --extra dev
 
       - name: Lint inventory-lab
-        if: ${{ matrix.package == 'inventory-lab' }}
+        if: ${{ matrix.package == 'inventory-lab' && steps.package_paths.outputs.changed == 'true' }}
         run: uv run --no-project python -m ruff check inventory-lab/inventory_lab inventory-lab/tests examples
 
       - name: Run inventory-lab tests
-        if: ${{ matrix.package == 'inventory-lab' }}
+        if: ${{ matrix.package == 'inventory-lab' && steps.package_paths.outputs.changed == 'true' }}
         working-directory: inventory-lab
         run: |
           uv run --no-project python -c "import torchrl, tensordict"
           uv run --no-project python -m pytest -m "not gpu and not slow and not live"
 
       - name: Check library minimal wheel and TorchRL endpoints
-        if: ${{ matrix.package == 'inventory-lab' && matrix.python-version == '3.11' }}
+        if: ${{ matrix.package == 'inventory-lab' && matrix.python-version == '3.11' && steps.package_paths.outputs.changed == 'true' }}
         run: |
           uv run --no-project python inventory-lab/scripts/check_release_dependencies.py --mode minimal --output-dir "${RUNNER_TEMP}/inventory-minimal"
           uv run --no-project python inventory-lab/scripts/check_release_dependencies.py --mode torchrl-bounds --output-dir "${RUNNER_TEMP}/inventory-torchrl"
 
       - name: Lint inventory-arena
-        if: ${{ matrix.package == 'inventory-arena' }}
+        if: ${{ matrix.package == 'inventory-arena' && steps.package_paths.outputs.changed == 'true' }}
         run: uv run --package inventory-arena python -m ruff check inventory-arena/inventory_arena inventory-arena/tests
 
       - name: Type check inventory-arena
-        if: ${{ matrix.package == 'inventory-arena' }}
+        if: ${{ matrix.package == 'inventory-arena' && steps.package_paths.outputs.changed == 'true' }}
         working-directory: inventory-arena
         run: uv run --package inventory-arena python -m mypy
 
       - name: Run inventory-arena tests
-        if: ${{ matrix.package == 'inventory-arena' }}
+        if: ${{ matrix.package == 'inventory-arena' && steps.package_paths.outputs.changed == 'true' }}
         run: uv run --package inventory-arena python -m pytest inventory-arena/tests
