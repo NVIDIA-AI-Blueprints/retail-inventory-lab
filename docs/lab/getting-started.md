@@ -30,7 +30,7 @@ cd retail-inventory-lab
 uv python install 3.11
 uv sync --directory inventory-lab
 
-uv run --directory inventory-lab python examples/ss/evaluate.py \
+uv run --package inventory-lab python examples/ss/evaluate.py \
   --scenario baseline \
   --policy-config examples/configs/policies/baseline_ss_cpu_smoke.yaml \
   --device cpu --num-envs 2 --world-size 1 --horizon 2 --base-seed 42 \
@@ -40,8 +40,8 @@ uv run --directory inventory-lab python examples/ss/evaluate.py \
 
 This small `(s, S)` heuristic run checks the installation without TorchRL.
 The `cpu_smoke.yaml` inputs are bounded validation settings, not scientific
-reference protocols. Run repository commands from the repository root;
-`uv run --directory inventory-lab` runs Python inside that package directory.
+reference protocols. Run repository examples from the repository root with
+`uv run --package inventory-lab` so their paths resolve correctly.
 
 ## Inspect the Results
 

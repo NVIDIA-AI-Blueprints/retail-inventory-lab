@@ -63,7 +63,7 @@ jobs:
           - "3.13"
         package:
           - inventory-lab
-          - inventory-agent
+          - inventory-arena
 
     env:
       PYTHONUNBUFFERED: "1"
@@ -91,13 +91,13 @@ jobs:
           uv venv --python "${{ matrix.python-version }}"
           uv pip install -e "inventory-lab[dev,torchrl,mlflow]"
 
-      - name: Install inventory-agent dependencies
-        if: ${{ matrix.package == 'inventory-agent' }}
-        run: uv sync --package inventory-agent --extra dev
+      - name: Install inventory-arena dependencies
+        if: ${{ matrix.package == 'inventory-arena' }}
+        run: uv sync --package inventory-arena --extra dev
 
       - name: Lint inventory-lab
         if: ${{ matrix.package == 'inventory-lab' }}
-        run: uv run --no-project python -m ruff check inventory-lab/src inventory-lab/tests inventory-lab/examples
+        run: uv run --no-project python -m ruff check inventory-lab/inventory_lab inventory-lab/tests examples
 
       - name: Run inventory-lab tests
         if: ${{ matrix.package == 'inventory-lab' }}
@@ -112,15 +112,15 @@ jobs:
           uv run --no-project python inventory-lab/scripts/check_release_dependencies.py --mode minimal --output-dir "${RUNNER_TEMP}/inventory-minimal"
           uv run --no-project python inventory-lab/scripts/check_release_dependencies.py --mode torchrl-bounds --output-dir "${RUNNER_TEMP}/inventory-torchrl"
 
-      - name: Lint inventory-agent
-        if: ${{ matrix.package == 'inventory-agent' }}
-        run: uv run --package inventory-agent python -m ruff check agent/src agent/tests
+      - name: Lint inventory-arena
+        if: ${{ matrix.package == 'inventory-arena' }}
+        run: uv run --package inventory-arena python -m ruff check inventory-arena/inventory_arena inventory-arena/tests
 
-      - name: Type check inventory-agent
-        if: ${{ matrix.package == 'inventory-agent' }}
-        working-directory: agent
-        run: uv run --package inventory-agent python -m mypy
+      - name: Type check inventory-arena
+        if: ${{ matrix.package == 'inventory-arena' }}
+        working-directory: inventory-arena
+        run: uv run --package inventory-arena python -m mypy
 
-      - name: Run inventory-agent tests
-        if: ${{ matrix.package == 'inventory-agent' }}
-        run: uv run --package inventory-agent python -m pytest agent/tests
+      - name: Run inventory-arena tests
+        if: ${{ matrix.package == 'inventory-arena' }}
+        run: uv run --package inventory-arena python -m pytest inventory-arena/tests

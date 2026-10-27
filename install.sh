@@ -9,7 +9,7 @@ set -euo pipefail
 
 readonly UV_INSTALLER_URL="https://astral.sh/uv/install.sh"
 readonly NVM_INSTALLER_URL="https://raw.githubusercontent.com/nvm-sh/nvm/v0.40.3/install.sh"
-readonly DEFAULT_PACKAGE_SPEC="git+https://github.com/NVIDIA-AI-Blueprints/retail-inventory-lab.git@main#subdirectory=agent"
+readonly DEFAULT_PACKAGE_SPEC="git+https://github.com/NVIDIA-AI-Blueprints/retail-inventory-lab.git@main#subdirectory=inventory-arena"
 readonly PACKAGE_SPEC="${INVENTORY_AGENT_PACKAGE:-$DEFAULT_PACKAGE_SPEC}"
 
 info() {

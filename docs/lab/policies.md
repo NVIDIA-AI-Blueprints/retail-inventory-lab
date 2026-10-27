@@ -15,8 +15,8 @@ different inputs; a state-based policy is not automatically equivalent to a
 partially observable learned policy.
 
 Start from the maintained
-[local policy source](../../inventory-lab/examples/policy/example_policy.py)
-and [policy configuration](../../inventory-lab/examples/policy/policy.yaml).
+[local policy source](../../examples/policy/example_policy.py)
+and [policy configuration](../../examples/policy/policy.yaml).
 Keep the factory and requested-action contract below, and replace the decision
 logic with your own algorithm. For a learned policy, follow [training](training.md).
 
@@ -25,7 +25,7 @@ logic with your own algorithm. For a learned policy, follow [training](training.
 Run the maintained local-policy example from the repository root:
 
 ```bash
-uv run --directory inventory-lab python examples/policy/evaluate.py \
+uv run --package inventory-lab python examples/policy/evaluate.py \
   --scenario baseline --policy-config examples/policy/policy.yaml \
   --device cpu --num-envs 2 --world-size 1 --horizon 2 --base-seed 42 \
   --evaluation-protocol examples/configs/evaluation/cpu_smoke.yaml \

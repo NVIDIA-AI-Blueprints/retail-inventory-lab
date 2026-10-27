@@ -25,7 +25,7 @@ def test_package_resources_contain_only_selected_catalog_bundles() -> None:
 
 
 def test_fresh_process_loads_resources_without_repository_configs(tmp_path: Path) -> None:
-    source_root = Path(__file__).resolve().parents[2] / "src"
+    source_root = Path(__file__).resolve().parents[2]
     environment = os.environ.copy()
     environment["PYTHONPATH"] = os.pathsep.join(
         [str(source_root), environment.get("PYTHONPATH", "")]
@@ -51,7 +51,7 @@ def test_fresh_process_loads_resources_without_repository_configs(tmp_path: Path
 def test_built_wheel_installs_and_loads_all_scenarios(tmp_path: Path) -> None:
     project_root = Path(__file__).resolve().parents[2]
     build_root = tmp_path / "project"
-    shutil.copytree(project_root / "src", build_root / "src")
+    shutil.copytree(project_root / "inventory_lab", build_root / "inventory_lab")
     shutil.copy2(project_root / "pyproject.toml", build_root / "pyproject.toml")
     shutil.copy2(project_root / "README.md", build_root / "README.md")
     wheel_dir = tmp_path / "wheels"

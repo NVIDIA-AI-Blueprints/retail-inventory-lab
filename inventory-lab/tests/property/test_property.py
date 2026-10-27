@@ -32,7 +32,7 @@ from inventory_lab.sim.demand import DemandSampler
 from inventory_lab.sim.lead_time import LeadTimeModule
 from tests.property.rollout_helpers import small_rollout
 
-BASELINE_CSV_DIR = Path(__file__).resolve().parents[2] / "src" / "scenarios" / "baseline" / "graph"
+BASELINE_CSV_DIR = Path(__file__).resolve().parents[2] / "inventory_lab" / "scenarios" / "baseline" / "graph"
 CONFIGS_DIR = Path(__file__).resolve().parents[2] / "tests" / "fixtures" / "configs"
 
 pytestmark = pytest.mark.filterwarnings("ignore:transition\\.step\\(\\) called without a CostModule.*:RuntimeWarning")

@@ -39,7 +39,7 @@ from tests.rollout_fixtures import graph as graph
 from tests.rollout_fixtures import lead_time_module as lead_time_module
 from tests.rollout_fixtures import policy as policy
 
-BASELINE_CSV_DIR = Path(__file__).resolve().parents[2] / "src" / "scenarios" / "baseline" / "graph"
+BASELINE_CSV_DIR = Path(__file__).resolve().parents[2] / "inventory_lab" / "scenarios" / "baseline" / "graph"
 
 
 CONFIGS_DIR = Path(__file__).resolve().parents[2] / "tests" / "fixtures" / "configs"

@@ -4,14 +4,14 @@ Guidance for coding agents working at the repository root.
 
 This repository is a `uv` workspace with two primary projects:
 
-- `agent/`: the Inventory Agent, including ACP/TUI/LangGraph
-  frontends, the DeepAgents manager loop, services, registries, external
-  subagent orchestration, and reusable assistant skills.
+- `inventory-arena/`: the Arena service, including experiment and subagent
+  services, the judge, API, Dashboard, registries, and reusable project skills.
 - `inventory-lab/`: the Python package for the multi-echelon, multi-SKU
   inventory simulator, Gymnasium/TorchRL environment adapters, training
-  utilities, tracking, examples, and Monte Carlo evaluation.
+  utilities, tracking, and Monte Carlo evaluation. Root `examples/` contains
+  runnable library workflows.
 
-When editing files under `agent/`, read and follow `agent/AGENTS.md`.
+When editing files under `inventory-arena/`, read and follow `inventory-arena/AGENTS.md`.
 When editing files under `inventory-lab/`, read and follow
 `inventory-lab/AGENTS.md`.
 
@@ -47,10 +47,10 @@ uv sync --all-extras
 Run broad formatting and lint checks from the repository root:
 
 ```bash
-uv run ruff check inventory-lab/src inventory-lab/tests inventory-lab/examples agent/src agent/tests
+uv run ruff check inventory-lab/inventory_lab inventory-lab/tests examples inventory-arena/inventory_arena inventory-arena/tests
 ```
 
-Use the package-specific commands in `agent/AGENTS.md` and
+Use the package-specific commands in `inventory-arena/AGENTS.md` and
 `inventory-lab/AGENTS.md` for type checks, tests, examples, and focused
 validation.
 

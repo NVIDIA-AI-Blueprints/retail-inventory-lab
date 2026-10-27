@@ -14,7 +14,7 @@ from inventory_lab.config import ScenarioReference, load_scenario, load_scenario
 from inventory_lab.config.scenario import ScenarioCatalog
 from tests.scenario_cases import SCENARIO_CASES
 
-PACKAGE_ROOT = Path(__file__).resolve().parents[2] / "src" / "scenarios"
+PACKAGE_ROOT = Path(__file__).resolve().parents[2] / "inventory_lab" / "scenarios"
 
 
 def test_catalog_contains_selected_scenarios() -> None:

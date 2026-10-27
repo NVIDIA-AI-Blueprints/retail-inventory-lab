@@ -64,7 +64,7 @@ def lead_config(pmf=None, **changes):
 def components(tmp_path, device):
     # Exercise YAML parsing, consistency checks, construction and identity as a
     # consumer does, without shipping a second example scenario in Phase 1.
-    source = Path(__file__).resolve().parents[2] / "src/scenarios/baseline"
+    source = Path(__file__).resolve().parents[2] / "inventory_lab/scenarios/baseline"
     bundle = tmp_path / "new-families"
     shutil.copytree(source, bundle)
     raw = yaml.safe_load((bundle / "demand.yaml").read_text())

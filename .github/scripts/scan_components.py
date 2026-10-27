@@ -138,7 +138,7 @@ def _discover(root: Path) -> tuple[list[dict], dict[str, list[str]], dict[tuple[
                     if name:
                         normalized = re.sub(r"[-_.]+", "-", name.group()).lower()
                         direct.setdefault(normalized, []).append(f"{path}: {group} ({requirement})")
-        if path.startswith("agent/src/") and file.suffix in {".html", ".py"}:
+        if path.startswith("inventory-arena/inventory_arena/") and file.suffix in {".html", ".py"}:
             for name, selector in _NPM_REFERENCE.findall(file.read_text()):
                 node.setdefault((name, selector), []).append(path)
 

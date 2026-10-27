@@ -62,10 +62,10 @@ the MCP and ACP connections between agents and Arena.
 
 | Package area | Responsibility |
 | --- | --- |
-| `agent/src/services/` | Experiments, workers, judge inbox, API, MCP, registries, and events |
-| `agent/src/agent/` | Embedded judge, model, prompt, and middleware |
-| `agent/src/cli/` | Installation-facing configuration and project/service commands |
-| `agent/src/project_template/` | Consumer project guidance, agent skills, and manager configuration |
+| `inventory-arena/inventory_arena/services/` | Experiments, workers, judge inbox, API, MCP, registries, and events |
+| `inventory-arena/inventory_arena/agent/` | Embedded judge, model, prompt, and middleware |
+| `inventory-arena/inventory_arena/cli/` | Installation-facing configuration and project/service commands |
+| `inventory-arena/inventory_arena/project_template/` | Consumer project guidance, agent skills, and manager configuration |
 
 Project skills own agent operating instructions; user documentation explains
 workflows without duplicating those instructions.
@@ -153,7 +153,7 @@ bypass service ownership.
 
 Both execution paths share the same simulator core. Arrows show calls or
 dependencies. Training loops and Monte Carlo evaluation are callers of the core;
-the Monte Carlo evaluation implementation belongs to `inventory-lab/src/evaluation/`.
+the Monte Carlo evaluation implementation belongs to `inventory-lab/inventory_lab/evaluation/`.
 
 ```mermaid
 ---
@@ -225,16 +225,16 @@ flowchart LR
 
 Policies supply shipment requests; the transition kernel owns feasibility,
 inventory evolution, costs, and rewards. Scenario configuration stays separate
-from runtime and evaluation settings. The core modules map to `src/sim/`, the
-environment adapters to `src/envs/`, and scenario loading and graph compilation
-to `src/config/` and `src/graph/` within `inventory-lab/`.
+from runtime and evaluation settings. The core modules map to `inventory_lab/sim/`,
+the environment adapters to `inventory_lab/envs/`, and scenario loading and graph
+compilation to `inventory_lab/config/` and `inventory_lab/graph/`.
 
 ### Code Organization
 
 | Package area | Responsibility |
 | --- | --- |
-| `inventory-lab/src/sim/` | State, demand, lead times, feasibility, transitions, costs, rewards, and KPIs |
-| `inventory-lab/src/graph/` and `src/config/` | Compiled topology and validated scenario/caller inputs |
-| `inventory-lab/src/envs/` | Thin Gymnasium and TorchRL adapters |
-| `inventory-lab/src/evaluation/` | Monte Carlo execution, provenance, and result persistence |
-| `inventory-lab/src/training/` and `src/tracking/` | Reusable policy utilities, transforms, and tracking |
+| `inventory-lab/inventory_lab/sim/` | State, demand, lead times, feasibility, transitions, costs, rewards, and KPIs |
+| `inventory-lab/inventory_lab/graph/` and `inventory-lab/inventory_lab/config/` | Compiled topology and validated scenario/caller inputs |
+| `inventory-lab/inventory_lab/envs/` | Thin Gymnasium and TorchRL adapters |
+| `inventory-lab/inventory_lab/evaluation/` | Monte Carlo execution, provenance, and result persistence |
+| `inventory-lab/inventory_lab/training/` and `inventory-lab/inventory_lab/tracking/` | Reusable policy utilities, transforms, and tracking |

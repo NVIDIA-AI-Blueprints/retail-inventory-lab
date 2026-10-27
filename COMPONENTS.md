@@ -6,7 +6,7 @@
 
 ### Source
 
-- [inventory-agent](https://github.com/NVIDIA-AI-Blueprints/retail-inventory-lab/tree/main/agent) ([Apache-2.0](https://github.com/NVIDIA-AI-Blueprints/retail-inventory-lab/blob/main/agent/pyproject.toml))
+- [inventory-arena](https://github.com/NVIDIA-AI-Blueprints/retail-inventory-lab/tree/main/inventory-arena) ([Apache-2.0](https://github.com/NVIDIA-AI-Blueprints/retail-inventory-lab/blob/main/inventory-arena/pyproject.toml))
 - [inventory-lab](https://github.com/NVIDIA-AI-Blueprints/retail-inventory-lab/tree/main/inventory-lab) ([Apache-2.0](https://github.com/NVIDIA-AI-Blueprints/retail-inventory-lab/blob/main/inventory-lab/pyproject.toml))
 
 ### GitHub
@@ -294,8 +294,8 @@
 
 ### Node.js
 
-- [@agentclientprotocol/claude-agent-acp](https://www.npmjs.com/package/@agentclientprotocol/claude-agent-acp/v/0.94.0) ([Apache-2.0](https://registry.npmjs.org/%40agentclientprotocol%2Fclaude-agent-acp/0.94.0))
-- [@agentclientprotocol/codex-acp](https://www.npmjs.com/package/@agentclientprotocol/codex-acp/v/2.2.2) ([Apache-2.0](https://registry.npmjs.org/%40agentclientprotocol%2Fcodex-acp/2.2.2))
+- [@agentclientprotocol/claude-agent-acp](https://www.npmjs.com/package/@agentclientprotocol/claude-agent-acp/v/0.97.0) ([Apache-2.0](https://registry.npmjs.org/%40agentclientprotocol%2Fclaude-agent-acp/0.97.0))
+- [@agentclientprotocol/codex-acp](https://www.npmjs.com/package/@agentclientprotocol/codex-acp/v/2.3.0) ([Apache-2.0](https://registry.npmjs.org/%40agentclientprotocol%2Fcodex-acp/2.3.0))
 - [@awesome.me/webawesome](https://www.npmjs.com/package/@awesome.me/webawesome/v/3.2.1) ([MIT](https://registry.npmjs.org/%40awesome.me%2Fwebawesome/3.2.1))
 - [@tailwindcss/browser](https://www.npmjs.com/package/@tailwindcss/browser/v/4.3.3) ([MIT](https://registry.npmjs.org/%40tailwindcss%2Fbrowser/4.3.3))
 - [cytoscape](https://www.npmjs.com/package/cytoscape/v/3.34.0) ([MIT](https://registry.npmjs.org/cytoscape/3.34.0))

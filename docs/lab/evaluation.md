@@ -8,9 +8,9 @@ comparisons before real-world deployment.
 ## Run an Evaluation
 
 Start with the [baseline evaluation](getting-started.md#run-a-baseline-from-a-checkout).
-For local code, use `inventory-lab/examples/policy/evaluate.py`; for a saved
-MLP bundle, use `inventory-lab/examples/mlp/evaluate.py`. The
-[examples guide](../../inventory-lab/examples/README.md) owns runnable commands.
+For local code, use `examples/policy/evaluate.py`; for a saved
+MLP bundle, use `examples/mlp/evaluate.py`. The
+[examples guide](../../examples/README.md) owns runnable commands.
 
 Python callers load `ScenarioComponents`, construct a callable policy, and pass
 it with `RuntimeConfig`, `EvaluationProtocol`, and an explicit horizon to

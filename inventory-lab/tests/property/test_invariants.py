@@ -37,7 +37,7 @@ from inventory_lab.sim.transition import step
 from tests.property.rollout_helpers import publish_zero_policy_inputs as _publish_zero_policy_inputs
 from tests.property.rollout_helpers import small_rollout
 
-BASELINE_CSV_DIR = Path(__file__).resolve().parents[2] / "src" / "scenarios" / "baseline" / "graph"
+BASELINE_CSV_DIR = Path(__file__).resolve().parents[2] / "inventory_lab" / "scenarios" / "baseline" / "graph"
 CONFIGS_DIR = Path(__file__).resolve().parents[2] / "tests" / "fixtures" / "configs"
 
 pytestmark = pytest.mark.filterwarnings("ignore:transition\\.step\\(\\) called without a CostModule.*:RuntimeWarning")

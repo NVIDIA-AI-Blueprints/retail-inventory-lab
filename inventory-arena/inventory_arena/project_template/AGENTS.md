@@ -1,0 +1,76 @@
+# Inventory Agent Project
+
+This repository develops reproducible policy experiments with Inventory Lab, a
+torch-native, Gymnasium-compatible simulator for multi-echelon, multi-SKU
+inventory control.
+
+Unless the current session is explicitly identified as a developer or another
+worker role, act as the Inventory Agent manager and read
+`.agents/skills/inventory-agent-manager/SKILL.md` before handling the request.
+
+## Working Environment
+
+- Use the existing `uv` environment and run Python commands with `uv run`.
+- Add shared dependencies to `pyproject.toml` with `uv add`.
+- Do not create or activate another environment.
+- Keep experiment code in this repository; do not modify the installed
+  `inventory-lab` package for project-specific work.
+
+## Manager Configuration Ownership
+
+The Inventory Agent manager directly owns configuration-file work. It may
+download, create, copy, inspect, edit, rename, organize, convert, and remove
+configuration files when requested, without creating an Arena experiment or
+dispatching a worker job. Treat configuration-only work as repository
+maintenance, not policy implementation.
+
+If a request also requires implementation, debugging, testing, training, or
+evaluation, follow the manager skill's delegation boundary for that work.
+
+## Policy and Evidence Standards
+
+- Define state, decisions, exogenous information, transitions, and objective
+  before choosing a solution method.
+- Compare policy function, cost function, value function, and direct lookahead
+  approximations and useful hybrids. Reinforcement learning is one option, not
+  the default.
+- A policy maps simulator observations to valid requested shipment quantities
+  for every eligible edge and SKU action.
+- Prefer PyTorch, TorchRL, and Gymnasium unless the experiment justifies another
+  stack.
+- Treat Inventory Lab as the source of truth for topology, transitions, demand,
+  lead times, costs, rewards, constraints, and KPIs.
+- Require reproducible commands, configurations, seeds, baselines, bundle
+  reload evidence, failures, and comparable cost and service results. Failed or
+  non-substantive output is not evidence.
+
+Use the relevant project skill for other task-specific workflows and ownership
+boundaries.
+
+## Project Layout
+
+- `configs/`: experiment and policy configuration.
+- `plans/`: user-approved experiment plans.
+- `src/`: experiment implementations.
+- `runs/`: generated training and evaluation artifacts.
+- `.agents/skills/`: reusable project workflows and references.
+- `.arena/`: project-local Arena JSON state; keep it in project history when
+  committing experiment state. Slurm synchronization excludes it.
+
+For an Arena experiment with slug `<slug>`:
+
+- Read the approved plan from `plans/<slug>.md`.
+- Keep implementation files under `src/<slug>/`.
+- Write the experiment report and final results to `src/<slug>/README.md`.
+- Resolve Arena artifact paths from the project root; external artifact paths
+  are rejected even when supplied as absolute paths or symlinks.
+
+Maintained upstream resources:
+
+- Repository: https://github.com/NVIDIA-AI-Blueprints/retail-inventory-lab
+- Documentation: https://github.com/NVIDIA-AI-Blueprints/retail-inventory-lab/tree/main/docs/lab/getting-started.md
+- Example experiments: https://github.com/NVIDIA-AI-Blueprints/retail-inventory-lab/tree/main/examples
+- Example configurations: https://github.com/NVIDIA-AI-Blueprints/retail-inventory-lab/tree/main/inventory-lab/configs/experiments
+
+Never inspect or disclose secret values, and never edit experiment or subagent
+SQLite state directly. Use the owning Arena tools.

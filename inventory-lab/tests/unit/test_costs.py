@@ -1,7 +1,7 @@
 # SPDX-FileCopyrightText: Copyright (c) 2026-2026, NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 # SPDX-License-Identifier: Apache-2.0
 
-"""Tests for the cost module (src/sim/costs.py).
+"""Tests for the cost module (inventory_lab/sim/costs.py).
 
 Acceptance criteria:
 - Decomposed costs match hand-computed values on a toy 2-node scenario.
@@ -41,7 +41,7 @@ from inventory_lab.sim.costs import (
     CostParameters,
 )
 
-BASELINE_CSV_DIR = Path(__file__).resolve().parents[2] / "src" / "scenarios" / "baseline" / "graph"
+BASELINE_CSV_DIR = Path(__file__).resolve().parents[2] / "inventory_lab" / "scenarios" / "baseline" / "graph"
 CONFIGS_DIR = Path(__file__).resolve().parents[2] / "tests" / "fixtures" / "configs"
 
 

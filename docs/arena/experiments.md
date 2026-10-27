@@ -56,7 +56,7 @@ block for intervention, or end it. Reports record both successful and failed
 experiments, including what was tried and the supporting evidence.
 
 Final report authoring is defined by the policy-development skill's
-[experiment report reference](../../agent/src/project_template/.agents/skills/inventory-policy-development/references/experiment-report.md).
+[experiment report reference](../../inventory-arena/inventory_arena/project_template/.agents/skills/inventory-policy-development/references/experiment-report.md).
 Reports use Abstract, Method, Results (KPIs), Learnings, Conclusions, and
 References, in that order. The reference covers reproducibility, comparable
 KPI tables, evidence links, and missing results. It is installed by `project init`
@@ -87,4 +87,4 @@ For cluster access requirements and a setup prompt to give your manager, see
 
 Use the [operations guide](operations.md) for stopping work and recovering
 blocked experiments. Agent procedures belong to the
-[manager skill](../../agent/src/project_template/.agents/skills/inventory-agent-manager/SKILL.md).
+[manager skill](../../inventory-arena/inventory_arena/project_template/.agents/skills/inventory-agent-manager/SKILL.md).

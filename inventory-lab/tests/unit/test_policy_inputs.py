@@ -38,7 +38,7 @@ def _load(path: Path) -> dict:
 @pytest.fixture
 def components():
     graph = compile_graph(
-        Path(__file__).resolve().parents[2] / "src" / "scenarios" / "baseline" / "graph",
+        Path(__file__).resolve().parents[2] / "inventory_lab" / "scenarios" / "baseline" / "graph",
         device="cpu",
     )
     demand = DemandSampler(

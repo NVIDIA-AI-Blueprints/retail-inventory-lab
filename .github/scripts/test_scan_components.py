@@ -62,6 +62,23 @@ class ComponentInventoryTests(unittest.TestCase):
         )
         self.assertEqual(references, [("@tailwindcss/browser", "4"), ("@agentclientprotocol/codex-acp", "latest")])
 
+    def test_discovery_scans_arena_package_for_npm_references(self) -> None:
+        """Keep browser and ACP references visible after the package move."""
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            source = root / "inventory-arena/inventory_arena/services/api/static/index.html"
+            source.parent.mkdir(parents=True)
+            source.write_text('<script src="https://cdn.jsdelivr.net/npm/@tailwindcss/browser@4"></script>')
+            (root / "uv.lock").write_text("package = []\n")
+            tracked = f"{source.relative_to(root)}\0uv.lock\0".encode()
+
+            with patch.object(scanner.subprocess, "check_output", return_value=tracked):
+                packages, direct, node = scanner._discover(root)
+
+            self.assertEqual(packages, [])
+            self.assertEqual(direct, {})
+            self.assertEqual(node, {("@tailwindcss/browser", "4"): [str(source.relative_to(root))]})
+
     def test_python_license_override_is_version_specific(self) -> None:
         """Preserve reviewed evidence without applying it to an unreviewed upgrade."""
         package = {"name": "nvidia-example", "version": "1", "source": {"registry": "https://pypi.org/simple"}}

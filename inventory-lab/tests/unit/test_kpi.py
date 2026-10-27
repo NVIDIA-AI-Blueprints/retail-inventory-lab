@@ -1,7 +1,7 @@
 # SPDX-FileCopyrightText: Copyright (c) 2026-2026, NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 # SPDX-License-Identifier: Apache-2.0
 
-"""Tests for the KPI module (src/sim/kpi.py).
+"""Tests for the KPI module (inventory_lab/sim/kpi.py).
 
 Acceptance criteria:
 - fill_rate, service_level correct on hand-computed scenarios.
@@ -24,7 +24,7 @@ from inventory_lab.sim.costs import CostModule
 from inventory_lab.sim.kpi import _var_cvar, compute_episode_kpis
 from inventory_lab.sim.state import SimState
 
-BASELINE_CSV_DIR = Path(__file__).resolve().parents[2] / "src" / "scenarios" / "baseline" / "graph"
+BASELINE_CSV_DIR = Path(__file__).resolve().parents[2] / "inventory_lab" / "scenarios" / "baseline" / "graph"
 CONFIGS_DIR = Path(__file__).resolve().parents[2] / "tests" / "fixtures" / "configs"
 
 # Expected KPI keys.

@@ -1,0 +1,62 @@
+[build-system]
+requires = ["setuptools>=84.2.1,<85"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "inventory-arena"
+version = "0.1.0"
+description = "Arena service for inventory-lab experiments"
+readme = "README.md"
+requires-python = ">=3.11,<3.14"
+license = "Apache-2.0"
+authors = [{ name = "Jeremy Coupe" }, { name = "Ryan Kraus" }]
+dependencies = [
+    # Deep Agents is pre-1.0; minor releases may change its API.
+    "deepagents>=0.7.29,<0.8",
+    "langgraph>=1.2.16,<1.3",
+    "langchain[mcp]>=1.4.6,<1.5",
+    "langchain-openai>=1.7.2,<2",
+    "fastmcp>=4.0.1,<4.1",
+    # FastAPI 0.x reserves compatibility for patch releases.
+    "fastapi>=0.158.2,<0.159",
+    "agent-client-protocol>=0.12.1,<0.13",
+    "click>=8.5.0,<9",
+    "python-dotenv>=1.2.4,<2",
+    "pydantic>=2.14.1,<3",
+    "pyyaml>=6.0.3,<7",
+    "rich>=15.0.0,<16",
+    "typing-extensions>=4.16.0,<5",
+    "uvicorn>=0.54.0,<0.55",
+    "concurrent-log-handler>=0.9.30,<0.10",
+]
+
+[project.optional-dependencies]
+dev = [
+    "httpx>=0.28.1,<0.29",
+    "pytest>=9.1.1,<10",
+    "ruff>=0.17.1,<0.18",
+    "mypy>=2.4.0,<3",
+    "types-PyYAML>=6.0.12.20260906,<7",
+]
+
+[project.scripts]
+inventory-arena = "inventory_arena.cli:main"
+
+[tool.uv.sources]
+inventory-lab = { workspace = true }
+
+[tool.setuptools.packages.find]
+include = ["inventory_arena*"]
+namespaces = false
+
+[tool.setuptools.package-data]
+inventory_arena = [
+    "project_template/AGENTS.md",
+    "project_template/.agents/skills/**/*",
+    "project_template/.gitignore",
+    "project_template/*/.gitkeep",
+    "services/api/static/*",
+]
+
+[tool.setuptools.exclude-package-data]
+"*" = ["**/__pycache__/*", "**/*.pyc"]

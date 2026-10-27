@@ -110,7 +110,7 @@ subagents:
   `RUNNING` after the permission is resolved.
 
 The executable schema and defaults live in
-[`agent/src/config.py`](../../agent/src/config.py).
+[`inventory-arena/inventory_arena/config.py`](../../inventory-arena/inventory_arena/config.py).
 
 ## Custom Model Endpoints
 
@@ -291,7 +291,7 @@ entry is:
 ```json
 {
   "mcpServers": {
-    "inventory-agent": {
+    "arena": {
       "url": "http://127.0.0.1:57341/mcp"
     }
   }
@@ -305,6 +305,6 @@ subagent activity and permissions, and blocked-judge recovery. Call
 user's selected permission option. Query and mutation tools retain `query`
 and `mutation` tags. Expected domain errors return MCP tool errors.
 
-The [installed manager skill](../../agent/src/project_template/.agents/skills/inventory-agent-manager/SKILL.md)
+The [installed manager skill](../../inventory-arena/inventory_arena/project_template/.agents/skills/inventory-agent-manager/SKILL.md)
 is the authoritative agent operating contract, including dispatch and recovery
 procedures. Use services and MCP tools rather than editing registry files.

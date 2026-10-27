@@ -142,7 +142,7 @@ bundled skill directories and root `AGENTS.md`, preserves custom sibling skills,
 and verifies detected manager MCP configurations. Review local guidance before
 updating. Refresh upstream cuOpt skills separately with `npx skills update`.
 
-Remove the CLI with `uv tool uninstall inventory-agent`. Configuration, secrets,
+Remove the CLI with `uv tool uninstall inventory-arena`. Configuration, secrets,
 logs, and project state remain on disk.
 
 To deliberately discard project workflow state, stop Arena and run
