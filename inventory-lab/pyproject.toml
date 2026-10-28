@@ -36,9 +36,6 @@ dev = [
 analysis = [
     "matplotlib>=3.11.2,<4",
 ]
-jupyter = [
-    "ipykernel>=7.4.0,<8",
-]
 torchrl = [
     "torchrl>=0.14.1,<0.15",
 ]
