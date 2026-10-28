@@ -31,7 +31,6 @@ from inventory_lab.config.policy import FreshMLPPolicyConfig
 from inventory_lab.config.runtime import ResolvedRuntime, RuntimeConfig, resolve_launcher_runtime
 from inventory_lab.config.scenario import ScenarioComponents, load_scenario_components
 from inventory_lab.config.tracking import (
-    MLflowConfig,
     TensorBoardConfig,
     TrackingConfig,
     TrackingProtocol,
@@ -239,21 +238,10 @@ def train_scenario(
 
 def _tracking_config(protocol: TrackingProtocol | None) -> TrackingConfig:
     tensorboard = TensorBoardConfig(enabled=False)
-    mlflow = MLflowConfig(enabled=False)
     if protocol is not None:
         for backend in protocol.backends:
-            if backend.kind == "tensorboard":
-                tensorboard = TensorBoardConfig(enabled=True, log_dir=backend.log_dir)
-            else:
-                mlflow = MLflowConfig(
-                    enabled=True,
-                    tracking_uri=backend.tracking_uri,
-                    artifact_location=backend.artifact_location,
-                    experiment_name=backend.experiment_name,
-                    run_name=backend.run_name,
-                    tags=backend.tags,
-                )
-    return TrackingConfig(tensorboard=tensorboard, mlflow=mlflow)
+            tensorboard = TensorBoardConfig(enabled=True, log_dir=backend.log_dir)
+    return TrackingConfig(tensorboard=tensorboard)
 
 
 def _load_model(path: str, model: type[ModelT]) -> ModelT:

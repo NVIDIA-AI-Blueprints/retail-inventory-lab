@@ -127,7 +127,7 @@ task calls for them or the environment clearly supports them.
   and report/artifact generation.
 - `inventory_lab/training/` contains reusable training utilities such as networks,
   normalization, and policy adapters.
-- `inventory_lab/tracking/` provides TensorBoard, MLflow, TorchRL, and composite tracking
+- `inventory_lab/tracking/` provides TensorBoard, TorchRL, and composite tracking
   integrations.
 
 ## `../examples/**` Layout
@@ -155,7 +155,7 @@ task calls for them or the environment clearly supports them.
   `.cpu()`, `.numpy()`, `.tolist()`, and `.item()` inside per-step or
   per-environment loops.
 - In distributed runs, rank 0 should own user-facing output, filesystem writes,
-  TensorBoard writes, and MLflow writes unless an existing helper says
+  TensorBoard writes unless an existing helper says
   otherwise.
 - Add or update tests when changing simulator semantics, config validation,
   environment adapters, evaluation, tracking, training, or examples.

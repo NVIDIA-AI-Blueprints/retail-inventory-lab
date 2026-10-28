@@ -1,7 +1,7 @@
 # SPDX-FileCopyrightText: Copyright (c) 2026-2026, NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 # SPDX-License-Identifier: Apache-2.0
 
-"""Experiment tracking: unified logging to TensorBoard and MLflow."""
+"""TensorBoard experiment tracking."""
 
 from .tracker import CompositeTracker, Tracker, create_tracker
 

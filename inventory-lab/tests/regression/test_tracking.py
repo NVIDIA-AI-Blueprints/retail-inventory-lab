@@ -8,7 +8,6 @@ Covers:
 - Tracker protocol: structural subtyping check
 - CompositeTracker: fan-out, error isolation
 - TensorBoardTracker: scalars, hparams, summary logging
-- MLflowTracker: mocked calls with real MLflow schemas (requires the mlflow extra)
 - Factory: create_tracker produces correct backends
 - Tracking configuration and scenario-native reporting integration
 """
@@ -17,27 +16,19 @@ from __future__ import annotations
 
 import json
 from pathlib import Path
-from typing import TYPE_CHECKING, Any
-from unittest.mock import MagicMock
+from typing import Any
 
 import pytest
 
 from inventory_lab.config.tracking import (
-    MLflowConfig,
     TensorBoardConfig,
     TrackingConfig,
+    TrackingProtocol,
 )
 from inventory_lab.tracking.tracker import (
     CompositeTracker,
     Tracker,
     create_tracker,
-)
-
-if TYPE_CHECKING:
-    from types import ModuleType
-
-pytestmark = pytest.mark.filterwarnings(
-    "ignore:The filesystem tracking backend.*:FutureWarning:mlflow.tracking._tracking_service.utils"
 )
 
 # ---------------------------------------------------------------------------
@@ -52,39 +43,20 @@ class TestTrackingConfig:
         cfg = TrackingConfig()
         assert cfg.tensorboard.enabled is True
         assert cfg.tensorboard.log_dir == "runs"
-        assert cfg.mlflow.enabled is False
-        # SQLite default — see ``MLflowConfig.tracking_uri`` docstring.
-        # The prior ``mlruns`` filesystem store is deprecated upstream.
-        assert cfg.mlflow.tracking_uri == "sqlite:///mlflow.db"
 
     def test_tensorboard_only(self) -> None:
         cfg = TrackingConfig(
             tensorboard=TensorBoardConfig(enabled=True, log_dir="/tmp/tb"),
-            mlflow=MLflowConfig(enabled=False),
         )
         assert cfg.tensorboard.log_dir == "/tmp/tb"
-        assert cfg.mlflow.enabled is False
-
-    def test_both_enabled(self) -> None:
-        cfg = TrackingConfig(
-            tensorboard=TensorBoardConfig(enabled=True),
-            mlflow=MLflowConfig(
-                enabled=True,
-                tracking_uri="http://mlflow:5000",
-                experiment_name="test-exp",
-            ),
-        )
-        assert cfg.tensorboard.enabled is True
-        assert cfg.mlflow.enabled is True
-        assert cfg.mlflow.experiment_name == "test-exp"
-
-    def test_mlflow_tags(self) -> None:
-        cfg = MLflowConfig(enabled=True, tags={"env": "dev", "team": "sim"})
-        assert cfg.tags == {"env": "dev", "team": "sim"}
 
     def test_extra_fields_rejected(self) -> None:
         with pytest.raises(ValueError):
             TrackingConfig(unknown_field="bad")  # type: ignore[call-arg]
+
+    def test_removed_mlflow_backend_is_rejected(self) -> None:
+        with pytest.raises(ValueError):
+            TrackingProtocol.model_validate({"backends": [{"kind": "mlflow", "tracking_uri": "sqlite:///mlflow.db"}]})
 
 
 # ---------------------------------------------------------------------------
@@ -130,13 +102,12 @@ class _FakeTracker:
         run_name: str | None = None,
         params: dict[str, Any] | None = None,
         log_dir: str | None = None,
-        tags: dict[str, str] | None = None,
     ) -> None:
         self.calls.append(
             (
                 "start_run",
                 (run_name,),
-                {"params": params, "log_dir": log_dir, "tags": tags},
+                {"params": params, "log_dir": log_dir},
             )
         )
 
@@ -148,20 +119,6 @@ class _FakeTracker:
 
     def log_artifact(self, local_path: str | Path) -> None:
         self.calls.append(("log_artifact", (local_path,), {}))
-
-    def log_model(
-        self,
-        model: Any,
-        artifact_path: str = "policy",
-        extra_state: dict[str, Any] | None = None,
-    ) -> None:
-        self.calls.append(
-            (
-                "log_model",
-                (model,),
-                {"artifact_path": artifact_path, "extra_state": extra_state},
-            )
-        )
 
     def log_summary(self, summary: dict[str, dict[str, float]]) -> None:
         self.calls.append(("log_summary", (summary,), {}))
@@ -296,213 +253,6 @@ class TestTensorBoardTracker:
 
 
 # ---------------------------------------------------------------------------
-# MLflowTracker (mock-based)
-# ---------------------------------------------------------------------------
-
-
-def _get_mlflow_tracker_module() -> ModuleType:
-    """Load the optional tracker only when its MLflow dependency is installed."""
-    # Model logging uses real MLflow schema classes even when API calls are mocked.
-    pytest.importorskip("mlflow")
-    from inventory_lab.tracking import mlflow_tracker
-
-    return mlflow_tracker
-
-
-class TestMLflowTracker:
-    """MLflow tracker tests with mocked API calls and the optional dependency installed."""
-
-    @pytest.fixture(autouse=True)
-    def _fresh_mock(self):
-        """Replace the mlflow module-level binding with a fresh mock per test."""
-        mod = _get_mlflow_tracker_module()
-        self._mod = mod
-        self._mock = MagicMock()
-        self._orig = mod.mlflow
-        mod.mlflow = self._mock
-        yield
-        mod.mlflow = self._orig
-
-    def test_start_run(self) -> None:
-        cfg = MLflowConfig(
-            enabled=True,
-            tracking_uri="http://test:5000",
-            experiment_name="test-exp",
-            run_name="run-1",
-            tags={"env": "test"},
-        )
-        tracker = self._mod.MLflowTracker(cfg)
-        self._mock.set_tracking_uri.assert_called_with("http://test:5000")
-        self._mock.set_experiment.assert_called_with("test-exp")
-
-        tracker.start_run(run_name="custom-run")
-        self._mock.start_run.assert_called_once_with(run_name="custom-run", tags={"env": "test"})
-
-    def test_log_params(self) -> None:
-        cfg = MLflowConfig(enabled=True)
-        tracker = self._mod.MLflowTracker(cfg)
-        tracker.log_params({"lr": 0.001, "batch_size": 32})
-        self._mock.log_params.assert_called_once()
-
-    def test_log_metrics(self) -> None:
-        cfg = MLflowConfig(enabled=True)
-        tracker = self._mod.MLflowTracker(cfg)
-        tracker.log_metrics({"loss": 0.5}, step=10)
-        self._mock.log_metrics.assert_called_once_with({"loss": 0.5}, step=10)
-
-    def test_log_artifact(self) -> None:
-        cfg = MLflowConfig(enabled=True)
-        tracker = self._mod.MLflowTracker(cfg)
-        tracker.log_artifact("/tmp/model.pt")
-        self._mock.log_artifact.assert_called_once_with("/tmp/model.pt")
-
-    def test_log_summary(self) -> None:
-        cfg = MLflowConfig(enabled=True)
-        tracker = self._mod.MLflowTracker(cfg)
-        tracker.log_summary(
-            {
-                "total_cost": {"mean": 100.0, "std": 5.0},
-                "var_95": {"value": 120.0},
-            }
-        )
-        call_args = self._mock.log_metrics.call_args
-        logged = call_args[0][0]
-        assert "eval_total_cost_mean" in logged
-        assert "eval_var_95" in logged
-
-    def test_end_run(self) -> None:
-        cfg = MLflowConfig(enabled=True)
-        tracker = self._mod.MLflowTracker(cfg)
-        tracker._run = MagicMock()
-        tracker.end_run()
-        self._mock.end_run.assert_called_once()
-        assert tracker._run is None
-
-    def test_tracking_uri_env_var_overrides_yaml(
-        self,
-        monkeypatch: pytest.MonkeyPatch,
-    ) -> None:
-        """``MLFLOW_TRACKING_URI`` (snapshotted at module import)
-        overrides ``MLflowConfig.tracking_uri`` at construction.
-
-        The snapshot pattern (see ``mlflow_tracker._INITIAL_TRACKING_URI``)
-        exists because ``mlflow.set_tracking_uri`` mutates the env var as a
-        side effect — re-reading ``os.environ`` per construction would
-        clobber YAML defaults for any tracker built after the first one.
-        Tests simulate the user-set override by patching the snapshot.
-        """
-        monkeypatch.setattr(
-            self._mod,
-            "_INITIAL_TRACKING_URI",
-            "http://team-server:5000",
-        )
-        cfg = MLflowConfig(enabled=True, tracking_uri="mlruns")
-        tracker = self._mod.MLflowTracker(cfg)
-        assert tracker.tracking_uri == "http://team-server:5000"
-        self._mock.set_tracking_uri.assert_called_with("http://team-server:5000")
-
-    def test_tracking_uri_yaml_used_when_env_unset(
-        self,
-        monkeypatch: pytest.MonkeyPatch,
-    ) -> None:
-        """YAML default is honored when no env override is present."""
-        monkeypatch.setattr(self._mod, "_INITIAL_TRACKING_URI", None)
-        cfg = MLflowConfig(enabled=True, tracking_uri="mlruns")
-        tracker = self._mod.MLflowTracker(cfg)
-        assert tracker.tracking_uri == "mlruns"
-        self._mock.set_tracking_uri.assert_called_with("mlruns")
-
-    def test_subsequent_tracker_yaml_default_survives_prior_set_uri(
-        self,
-        monkeypatch: pytest.MonkeyPatch,
-    ) -> None:
-        """Constructing one tracker must not turn its tracking URI into a
-        de facto override for the next tracker.
-
-        Regression guard: ``mlflow.set_tracking_uri`` writes
-        ``MLFLOW_TRACKING_URI`` as a side effect, so a naive
-        ``os.environ.get`` per construction would observe the first
-        tracker's URI and clobber the second tracker's YAML default.
-        """
-        monkeypatch.setattr(self._mod, "_INITIAL_TRACKING_URI", None)
-        # First tracker pins the (mocked) global URI.
-        first = self._mod.MLflowTracker(
-            MLflowConfig(enabled=True, tracking_uri="mlruns"),
-        )
-        assert first.tracking_uri == "mlruns"
-        # Second tracker must still resolve to its own YAML default.
-        second = self._mod.MLflowTracker(
-            MLflowConfig(enabled=True, tracking_uri="sqlite:///x.db"),
-        )
-        assert second.tracking_uri == "sqlite:///x.db"
-
-    def test_artifact_uri_env_var_creates_experiment_with_location(
-        self,
-        monkeypatch: pytest.MonkeyPatch,
-    ) -> None:
-        """``MLFLOW_ARTIFACT_URI`` is passed to ``create_experiment`` when the
-        experiment doesn't already exist."""
-        monkeypatch.setattr(
-            self._mod,
-            "_INITIAL_ARTIFACT_URI",
-            "s3://bucket/artifacts",
-        )
-        self._mock.get_experiment_by_name.return_value = None
-        cfg = MLflowConfig(
-            enabled=True,
-            tracking_uri="http://team:5000",
-            experiment_name="tracking-exp",
-        )
-        tracker = self._mod.MLflowTracker(cfg)
-        assert tracker.artifact_location == "s3://bucket/artifacts"
-        self._mock.create_experiment.assert_called_once_with(
-            "tracking-exp",
-            artifact_location="s3://bucket/artifacts",
-        )
-        self._mock.set_experiment.assert_called_with("tracking-exp")
-
-    def test_artifact_uri_skips_create_when_experiment_exists(
-        self,
-        monkeypatch: pytest.MonkeyPatch,
-    ) -> None:
-        """Existing experiments keep their original artifact root — MLflow
-        pins ``artifact_location`` at creation."""
-        monkeypatch.setattr(
-            self._mod,
-            "_INITIAL_ARTIFACT_URI",
-            "s3://bucket/artifacts",
-        )
-        self._mock.get_experiment_by_name.return_value = MagicMock()
-        cfg = MLflowConfig(
-            enabled=True,
-            tracking_uri="http://team:5000",
-            experiment_name="tracking-exp",
-        )
-        self._mod.MLflowTracker(cfg)
-        self._mock.create_experiment.assert_not_called()
-        self._mock.set_experiment.assert_called_with("tracking-exp")
-
-    def test_artifact_location_yaml_default(
-        self,
-        monkeypatch: pytest.MonkeyPatch,
-    ) -> None:
-        """YAML ``artifact_location`` is honored when no env override exists."""
-        monkeypatch.setattr(self._mod, "_INITIAL_ARTIFACT_URI", None)
-        self._mock.get_experiment_by_name.return_value = None
-        cfg = MLflowConfig(
-            enabled=True,
-            experiment_name="yaml-exp",
-            artifact_location="/var/mlflow/artifacts",
-        )
-        tracker = self._mod.MLflowTracker(cfg)
-        assert tracker.artifact_location == "/var/mlflow/artifacts"
-        self._mock.create_experiment.assert_called_once_with(
-            "yaml-exp",
-            artifact_location="/var/mlflow/artifacts",
-        )
-
-
-# ---------------------------------------------------------------------------
 # Factory
 # ---------------------------------------------------------------------------
 
@@ -524,33 +274,9 @@ class TestCreateTracker:
     def test_both_disabled_creates_empty(self) -> None:
         cfg = TrackingConfig(
             tensorboard=TensorBoardConfig(enabled=False),
-            mlflow=MLflowConfig(enabled=False),
         )
         ct = create_tracker(cfg)
         assert len(ct.trackers) == 0
-
-    def test_mlflow_enabled_but_missing_package(self) -> None:
-        import sys
-
-        cfg = TrackingConfig(
-            tensorboard=TensorBoardConfig(enabled=False),
-            mlflow=MLflowConfig(enabled=True),
-        )
-        # Remove mlflow and mlflow_tracker from sys.modules to simulate missing package
-        saved = {}
-        to_remove = [k for k in sys.modules if k == "mlflow" or k.startswith("mlflow.")]
-        to_remove.append("inventory_lab.tracking.mlflow_tracker")
-        for key in to_remove:
-            if key in sys.modules:
-                saved[key] = sys.modules.pop(key)
-        # Set mlflow to None so import raises ImportError
-        sys.modules["mlflow"] = None  # type: ignore[assignment]
-        try:
-            ct = create_tracker(cfg)
-            assert len(ct.trackers) == 0
-        finally:
-            sys.modules.pop("mlflow", None)
-            sys.modules.update(saved)
 
 
 # ---------------------------------------------------------------------------
@@ -838,218 +564,3 @@ class TestReportingLogToTensorboard:
         tb_dir = tmp_path / "tb_reporting"
         log_to_tensorboard(result, log_dir=tb_dir)
         assert list(tb_dir.rglob("events.out.tfevents.*"))
-
-
-# ---------------------------------------------------------------------------
-# Model Registry
-# ---------------------------------------------------------------------------
-
-
-class TestModelRegistry:
-    """``mlflow.pytorch.log_model`` tracker integration."""
-
-    def test_mlflow_log_model_invokes_pytorch_log_model(self) -> None:
-        """``MLflowTracker.log_model`` forwards to ``mlflow.pytorch.log_model``
-        without ``extra_files`` when no extra state is supplied, and
-        synthesizes an ``input_example`` from ``model.obs_dim`` so the
-        ``pt2`` traced-graph format can capture the forward pass."""
-        import torch
-        from torch import nn
-
-        mod = _get_mlflow_tracker_module()
-        mock = MagicMock()
-        orig = mod.mlflow
-        mod.mlflow = mock
-        try:
-            tracker = mod.MLflowTracker(MLflowConfig(enabled=True))
-            model = nn.Linear(7, 3)
-            model.obs_dim = 7  # type: ignore[assignment]
-            tracker.log_model(model)
-            mock.pytorch.log_model.assert_called_once()
-            kwargs = mock.pytorch.log_model.call_args.kwargs
-            assert kwargs["pytorch_model"] is model
-            assert kwargs["name"] == "policy"
-            assert kwargs["serialization_format"] == "pt2"
-            example = kwargs["input_example"]
-            assert isinstance(example, torch.Tensor)
-            assert example.shape == (2, 7)
-            assert example.dtype == torch.float32
-            from mlflow.models import ModelSignature
-            from mlflow.types.schema import TensorSpec
-
-            signature = kwargs["signature"]
-            assert isinstance(signature, ModelSignature)
-            assert signature.inputs.is_tensor_spec()
-            (input_spec,) = signature.inputs.inputs
-            assert isinstance(input_spec, TensorSpec)
-            assert input_spec.shape == (-1, 7)
-        finally:
-            mod.mlflow = orig
-
-    def test_mlflow_log_model_falls_back_without_obs_dim(self) -> None:
-        """When the model exposes no ``obs_dim`` attribute, ``log_model``
-        cannot synthesize an ``input_example`` for ``pt2`` tracing, so it
-        falls back to MLflow's default cloudpickle serialization (no
-        ``serialization_format`` and no ``input_example`` kwarg)."""
-        mod = _get_mlflow_tracker_module()
-        mock = MagicMock()
-        orig = mod.mlflow
-        mod.mlflow = mock
-        try:
-            tracker = mod.MLflowTracker(MLflowConfig(enabled=True))
-            sentinel = MagicMock(name="model", spec=[])
-            tracker.log_model(sentinel)
-            mock.pytorch.log_model.assert_called_once()
-            kwargs = mock.pytorch.log_model.call_args.kwargs
-            assert kwargs["pytorch_model"] is sentinel
-            assert kwargs["name"] == "policy"
-            assert "serialization_format" not in kwargs
-            assert "input_example" not in kwargs
-            assert "signature" not in kwargs
-        finally:
-            mod.mlflow = orig
-
-    def test_mlflow_log_model_attaches_extra_state(
-        self,
-        tmp_path: Path,
-    ) -> None:
-        """Extra state is serialized to ``policy_state.pt`` and forwarded via
-        ``extra_files`` so registry loaders can recover obs normalizer state."""
-        import torch
-
-        mod = _get_mlflow_tracker_module()
-        mock = MagicMock()
-        orig = mod.mlflow
-        mod.mlflow = mock
-
-        from torch import nn
-
-        captured_extras: list[Path] = []
-
-        def fake_log_model(
-            *,
-            pytorch_model: Any,
-            name: str,
-            extra_files: list[str],
-            serialization_format: str,
-            input_example: torch.Tensor,
-            signature: Any,
-        ) -> None:
-            from mlflow.models import ModelSignature
-
-            assert pytorch_model is sentinel
-            assert name == "policy"
-            assert serialization_format == "pt2"
-            assert isinstance(input_example, torch.Tensor)
-            assert input_example.shape == (2, 5)
-            assert isinstance(signature, ModelSignature)
-            assert signature.inputs.is_tensor_spec()
-            assert len(extra_files) == 1
-            extra = Path(extra_files[0])
-            persisted = tmp_path / "captured_state.pt"
-            persisted.write_bytes(extra.read_bytes())
-            captured_extras.append(persisted)
-
-        mock.pytorch.log_model.side_effect = fake_log_model
-        sentinel = nn.Linear(5, 2)
-        sentinel.obs_dim = 5  # type: ignore[assignment]
-        try:
-            tracker = mod.MLflowTracker(MLflowConfig(enabled=True))
-            tracker.log_model(
-                sentinel,
-                extra_state={"obs_normalizer": {"mean": torch.zeros(3)}},
-            )
-        finally:
-            mod.mlflow = orig
-
-        assert captured_extras, "log_model must forward extras via extra_files"
-        loaded = torch.load(
-            captured_extras[0],
-            map_location="cpu",
-            weights_only=False,
-        )
-        assert "obs_normalizer" in loaded
-
-# ---------------------------------------------------------------------------
-# Sweeps and nested runs
-# ---------------------------------------------------------------------------
-
-
-class TestNestedRunTags:
-    """Trackers accept nested-run tags without requiring sweep orchestration."""
-
-    def test_tensorboard_start_run_accepts_tags(self, tmp_path: Path) -> None:
-        """TB tracker accepts the ``tags`` kwarg for protocol compatibility
-        and ignores it (no native tag concept)."""
-        from inventory_lab.tracking.tensorboard_tracker import TensorBoardTracker
-
-        cfg = TensorBoardConfig(log_dir=str(tmp_path / "tb"))
-        tracker = TensorBoardTracker(cfg)
-        # Must not raise even though tags are MLflow-specific.
-        tracker.start_run(
-            run_name="run1",
-            params={"lr": 0.001},
-            tags={"mlflow.parentRunId": "abc123"},
-        )
-        assert tracker._writer is not None
-        tracker.end_run()
-
-    def test_composite_forwards_tags_to_all_backends(self) -> None:
-        t1, t2 = _FakeTracker(), _FakeTracker()
-        ct = CompositeTracker([t1, t2])
-        ct.start_run(
-            run_name="r",
-            tags={"mlflow.parentRunId": "p-1", "sweep": "child"},
-        )
-        for t in (t1, t2):
-            assert t.calls[0][2]["tags"] == {
-                "mlflow.parentRunId": "p-1",
-                "sweep": "child",
-            }
-
-    def test_mlflow_start_run_merges_per_call_tags(self) -> None:
-        """Per-call ``tags`` merge into ``MLflowConfig.tags`` so the parent
-        link can be added without losing project tags from YAML."""
-        mod = _get_mlflow_tracker_module()
-        mock = MagicMock()
-        orig = mod.mlflow
-        mod.mlflow = mock
-        try:
-            tracker = mod.MLflowTracker(
-                MLflowConfig(enabled=True, tags={"project": "inventory-lab"}),
-            )
-            tracker.start_run(
-                run_name="trial-0",
-                tags={"mlflow.parentRunId": "parent-xyz", "sweep": "child"},
-            )
-            mock.start_run.assert_called_once_with(
-                run_name="trial-0",
-                tags={
-                    "project": "inventory-lab",
-                    "mlflow.parentRunId": "parent-xyz",
-                    "sweep": "child",
-                },
-            )
-        finally:
-            mod.mlflow = orig
-
-    def test_mlflow_active_run_id_property(self) -> None:
-        """``active_run_id`` exposes the MLflow run id so the sweep
-        orchestrator can capture the parent and propagate it to children."""
-        mod = _get_mlflow_tracker_module()
-        mock = MagicMock()
-        orig = mod.mlflow
-        mod.mlflow = mock
-        try:
-            run_obj = MagicMock()
-            run_obj.info.run_id = "parent-run-id-42"
-            mock.start_run.return_value = run_obj
-
-            tracker = mod.MLflowTracker(MLflowConfig(enabled=True))
-            assert tracker.active_run_id is None
-            tracker.start_run(run_name="parent")
-            assert tracker.active_run_id == "parent-run-id-42"
-            tracker.end_run()
-            assert tracker.active_run_id is None
-        finally:
-            mod.mlflow = orig

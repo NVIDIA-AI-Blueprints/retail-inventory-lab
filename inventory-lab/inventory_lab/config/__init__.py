@@ -47,8 +47,6 @@ from .scenario import (
 )
 from .simulator import InitialStateConfig, SupplierModelConfig
 from .tracking import (
-    MLflowConfig,
-    MLflowTrackingConfig,
     TensorBoardConfig,
     TensorBoardTrackingConfig,
     TrackingConfig,
@@ -77,8 +75,6 @@ __all__ = [
     "InitialStateConfig",
     "LoadedScenario",
     "LocalPythonPolicyConfig",
-    "MLflowConfig",
-    "MLflowTrackingConfig",
     "ObjectiveConfig",
     "ObservationConstructionConfig",
     "OptimizerConfig",

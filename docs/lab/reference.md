@@ -45,11 +45,7 @@ caller inputs live in [`examples/configs/`](../../examples/configs/).
 - `EvaluationProtocol` owns explicit per-episode seeds, measurement windows,
   and metrics.
 - `TrainingProtocol` owns PPO optimization and update settings.
-- `TrackingProtocol` owns optional TensorBoard and MLflow destinations.
-  Standalone MLflow use requires `inventory-lab[mlflow]`; repository users run
-  `uv sync --directory inventory-lab --extra mlflow`. Tracking models and
-  defaults are unchanged; the tracker factory warns and skips MLflow if its
-  package is absent.
+- `TrackingProtocol` owns optional TensorBoard destinations.
 
 For authoring, see [scenarios](scenarios.md), [policies](policies.md),
 [training](training.md), and [evaluation](evaluation.md).

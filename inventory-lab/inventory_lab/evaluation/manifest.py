@@ -6,8 +6,8 @@
 An ``ExperimentManifest`` captures everything needed to reconstruct or
 understand a completed experiment run: the full config snapshot, code
 revision, runtime environment, seeds, device, wall-clock timestamps,
-and pointers to tracking backends (MLflow run ID, TensorBoard log
-directory, Ray Tune experiment ID).
+and pointers to tracking backends (TensorBoard log directory and Ray Tune
+experiment ID).
 
 The manifest is saved as ``manifest.json`` alongside other result
 artifacts (``summary.json``, ``episodes.parquet``, etc.).
@@ -129,10 +129,6 @@ class ExperimentManifest:
         ISO-8601 UTC timestamp when the run completed (set by ``finalize``).
     wall_clock_seconds:
         Elapsed wall time in seconds (set by ``finalize``).
-    mlflow_run_id:
-        MLflow run ID if MLflow tracking was active, else ``None``.
-    mlflow_experiment_name:
-        MLflow experiment name if MLflow tracking was active, else ``None``.
     tensorboard_log_dir:
         TensorBoard log directory path, or ``None``.
     ray_tune_experiment_id:
@@ -156,8 +152,6 @@ class ExperimentManifest:
     start_time: str = ""
     end_time: str = ""
     wall_clock_seconds: float = 0.0
-    mlflow_run_id: str | None = None
-    mlflow_experiment_name: str | None = None
     tensorboard_log_dir: str | None = None
     ray_tune_experiment_id: str | None = None
     ray_tune_trial_id: str | None = None
@@ -257,14 +251,8 @@ def _get_git_info() -> tuple[str, bool]:
 
 
 def _extract_tracker_metadata(tracker: Any) -> dict[str, str | None]:
-    """Extract MLflow run ID and TensorBoard log dir from a CompositeTracker.
-
-    Returns a dict with keys ``mlflow_run_id``, ``mlflow_experiment_name``,
-    and ``tensorboard_log_dir``.
-    """
+    """Extract the TensorBoard log directory from a CompositeTracker."""
     result: dict[str, str | None] = {
-        "mlflow_run_id": None,
-        "mlflow_experiment_name": None,
         "tensorboard_log_dir": None,
     }
 
@@ -272,17 +260,7 @@ def _extract_tracker_metadata(tracker: Any) -> dict[str, str | None]:
     for backend in backends:
         cls_name = type(backend).__name__
 
-        if cls_name == "MLflowTracker":
-            run = getattr(backend, "_run", None)
-            if run is not None:
-                info = getattr(run, "info", None)
-                if info is not None:
-                    result["mlflow_run_id"] = getattr(info, "run_id", None)
-            cfg = getattr(backend, "_config", None)
-            if cfg is not None:
-                result["mlflow_experiment_name"] = getattr(cfg, "experiment_name", None)
-
-        elif cls_name == "TensorBoardTracker":
+        if cls_name == "TensorBoardTracker":
             writer = getattr(backend, "_writer", None)
             if writer is not None:
                 result["tensorboard_log_dir"] = getattr(writer, "log_dir", None)
@@ -311,8 +289,6 @@ def build_scenario_manifest(
     )
     git_sha, git_dirty = _get_git_info()
     tracker_meta = _extract_tracker_metadata(tracker) if tracker is not None else {
-        "mlflow_run_id": None,
-        "mlflow_experiment_name": None,
         "tensorboard_log_dir": None,
     }
     identity = (
@@ -345,8 +321,6 @@ def build_scenario_manifest(
         seeds=[base_seed, *[seed for seed in evaluation_protocol.episode_seeds if seed != base_seed]],
         device=runtime.device,
         start_time=datetime.now(UTC).isoformat(),
-        mlflow_run_id=tracker_meta["mlflow_run_id"],
-        mlflow_experiment_name=tracker_meta["mlflow_experiment_name"],
         tensorboard_log_dir=tracker_meta["tensorboard_log_dir"],
         extra=extra or {},
     )

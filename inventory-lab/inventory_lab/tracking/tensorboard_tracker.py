@@ -37,12 +37,7 @@ class TensorBoardTracker:
         run_name: str | None = None,
         params: dict[str, Any] | None = None,
         log_dir: str | None = None,
-        tags: dict[str, str] | None = None,
     ) -> None:
-        # ``tags`` are MLflow-specific; TensorBoard has no native tag
-        # concept. Accepted for protocol compatibility (CompositeTracker
-        # fan-out) and intentionally ignored here.
-        del tags
         if log_dir is not None:
             resolved_dir = log_dir
         elif run_name:
@@ -69,22 +64,6 @@ class TensorBoardTracker:
         # log the path as text for reference.
         writer = self._ensure_writer()
         writer.add_text("artifacts", str(local_path))
-        writer.flush()
-
-    def log_model(
-        self,
-        model: Any,
-        artifact_path: str = "policy",
-        extra_state: dict[str, Any] | None = None,
-    ) -> None:
-        # TensorBoard has no native model-logging concept; the registry
-        # lives only in MLflow. Record the request as text for traceability
-        # without attempting to serialize the model.
-        writer = self._ensure_writer()
-        writer.add_text(
-            "model",
-            f"log_model(artifact_path={artifact_path!r}, class={type(model).__name__})",
-        )
         writer.flush()
 
     def log_summary(self, summary: dict[str, dict[str, float]]) -> None:

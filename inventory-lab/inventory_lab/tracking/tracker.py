@@ -12,12 +12,9 @@ from __future__ import annotations
 
 import logging
 from pathlib import Path
-from typing import TYPE_CHECKING, Any, Protocol, runtime_checkable
+from typing import Any, Protocol, runtime_checkable
 
 from inventory_lab.config.tracking import TrackingConfig
-
-if TYPE_CHECKING:
-    import torch.nn as nn
 
 _log = logging.getLogger(__name__)
 
@@ -26,7 +23,7 @@ _log = logging.getLogger(__name__)
 class Tracker(Protocol):
     """Experiment tracking protocol.
 
-    All backends (TensorBoard, MLflow, etc.) implement this interface.
+    TensorBoard implements this interface.
     """
 
     def start_run(
@@ -34,18 +31,8 @@ class Tracker(Protocol):
         run_name: str | None = None,
         params: dict[str, Any] | None = None,
         log_dir: str | None = None,
-        tags: dict[str, str] | None = None,
     ) -> None:
-        """Start a tracking run, optionally logging initial parameters.
-
-        ``tags`` is forwarded to backends that support tagging (e.g.
-        MLflow). Backends without a native tag concept (e.g. TensorBoard)
-        accept the argument and ignore it. The reserved MLflow tag
-        ``"mlflow.parentRunId"`` is honored to express parent/child run
-        relationships across processes. The Ray Tune sweep orchestrator
-        uses this so each trial appears as a nested run
-        under a single parent sweep run.
-        """
+        """Start a tracking run, optionally logging initial parameters."""
         ...
 
     def log_params(self, params: dict[str, Any]) -> None:
@@ -58,22 +45,6 @@ class Tracker(Protocol):
 
     def log_artifact(self, local_path: str | Path) -> None:
         """Log a file artifact (e.g. checkpoint, summary JSON)."""
-        ...
-
-    def log_model(
-        self,
-        model: nn.Module,
-        artifact_path: str = "policy",
-        extra_state: dict[str, Any] | None = None,
-    ) -> None:
-        """Log a PyTorch model so it is loadable as ``runs:/<id>/<artifact_path>``.
-
-        Backends that have no native model-logging concept (e.g. TensorBoard)
-        should treat this as a no-op. Optional ``extra_state`` is serialized
-        via ``torch.save`` and attached alongside the model so callers can
-        recover auxiliary objects (observation/reward normalizer state,
-        action-decoder settings) that are not part of ``state_dict``.
-        """
         ...
 
     def log_summary(self, summary: dict[str, dict[str, float]]) -> None:
@@ -100,7 +71,6 @@ class CompositeTracker:
         run_name: str | None = None,
         params: dict[str, Any] | None = None,
         log_dir: str | None = None,
-        tags: dict[str, str] | None = None,
     ) -> None:
         for t in self._trackers:
             try:
@@ -108,7 +78,6 @@ class CompositeTracker:
                     run_name=run_name,
                     params=params,
                     log_dir=log_dir,
-                    tags=tags,
                 )
             except Exception:
                 _log.warning("Tracker %s failed on start_run", type(t).__name__, exc_info=True)
@@ -133,25 +102,6 @@ class CompositeTracker:
                 t.log_artifact(local_path)
             except Exception:
                 _log.warning("Tracker %s failed on log_artifact", type(t).__name__, exc_info=True)
-
-    def log_model(
-        self,
-        model: nn.Module,
-        artifact_path: str = "policy",
-        extra_state: dict[str, Any] | None = None,
-    ) -> None:
-        for t in self._trackers:
-            log_model = getattr(t, "log_model", None)
-            if log_model is None:
-                continue
-            try:
-                log_model(model, artifact_path=artifact_path, extra_state=extra_state)
-            except Exception:
-                _log.warning(
-                    "Tracker %s failed on log_model",
-                    type(t).__name__,
-                    exc_info=True,
-                )
 
     def log_summary(self, summary: dict[str, dict[str, float]]) -> None:
         for t in self._trackers:
@@ -180,7 +130,7 @@ def create_tracker(config: TrackingConfig | None = None) -> CompositeTracker:
     ----------
     config:
         Tracking configuration. If ``None``, returns a TensorBoard-only
-        tracker with default settings (backward compatible).
+        tracker with default settings.
 
     Returns
     -------
@@ -196,26 +146,6 @@ def create_tracker(config: TrackingConfig | None = None) -> CompositeTracker:
 
         backends.append(TensorBoardTracker(config.tensorboard))
         _log.info("TensorBoard tracker enabled (log_dir=%s)", config.tensorboard.log_dir)
-
-    if config.mlflow.enabled:
-        try:
-            from inventory_lab.tracking.mlflow_tracker import MLflowTracker
-
-            mlflow_tracker = MLflowTracker(config.mlflow)
-            backends.append(mlflow_tracker)
-            _log.info(
-                "MLflow tracker enabled (uri=%s, experiment=%s, artifact_location=%s)",
-                mlflow_tracker.tracking_uri,
-                config.mlflow.experiment_name,
-                mlflow_tracker.artifact_location,
-            )
-        except ImportError:
-            _log.warning(
-                "MLflow tracking is enabled in config but the 'mlflow' package "
-                "is not installed. Skipping MLflow backend. "
-                "Install inventory-lab[mlflow] (package consumers), or run: "
-                "uv sync --directory inventory-lab --extra mlflow"
-            )
 
     return CompositeTracker(backends)
 

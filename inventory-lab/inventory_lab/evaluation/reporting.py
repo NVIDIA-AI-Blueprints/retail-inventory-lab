@@ -128,7 +128,7 @@ def save_results(
         (if present) ``manifest.json`` are propagated as artifacts after
         the local writes complete.  Per-backend failures are isolated by
         :class:`~inventory_lab.tracking.tracker.CompositeTracker` so a
-        broken MLflow backend cannot affect local-disk persistence.
+        broken tracking backend cannot affect local-disk persistence.
     """
     if output_dir is None:
         _log.info("No output_dir specified; skipping result serialization.")
