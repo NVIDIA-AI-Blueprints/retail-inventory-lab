@@ -1,0 +1,21 @@
+{
+  "created_at": "2026-10-25T12:52:18.553333Z",
+  "finished_at": "2026-10-25T13:57:31.405642Z",
+  "launch_metadata": {
+    "experiment_id": "experiment-fc54f756-1594-4199-8ae6-f9cf5e5635f0",
+    "experiment_job_role": "developer"
+  },
+  "parent_run_id": null,
+  "prompt": "The user explicitly requests dispatch and authorizes execution of the approved hybrid experiment. Read and execute plans/hybrid-retailer-ss-upstream-ppo.md in full, with its supporting review plans/hybrid-retailer-ss-upstream-ppo-literature.md. Experiment experiment-fc54f756-1594-4199-8ae6-f9cf5e5635f0; parent experiment-de15a62a-43de-4e8a-be6a-b81c8e7fa773. Source directory src/hybrid-retailer-ss-upstream-ppo/; run evidence runs/hybrid-retailer-ss-upstream-ppo/; full lab report src/hybrid-retailer-ss-upstream-ppo/README.md. Follow repository AGENTS.md, inventory-policy-development and python-development; use run-slurm-cluster and my-slurm-cluster-connection for developer-owned GPU execution. Existing uv environment and native public Inventory Lab APIs are authoritative. Implement and verify the hybrid, tune eight retailer scalars jointly against total network cost under native upstream control, freeze them once, then train MLP-PPO for replenishment into both DCs. Retailer incoming actions remain exclusively under the frozen (s,S) rules; supplier/transition/allocation semantics remain native. Cost is the ONLY optimized business metric: NO 97% constraint, fill/service eligibility filter, KPI reward, service-driven stopping, or inherited service gate. Other KPIs are informative. Preserve native cost accounting and verify the proposed per-SKU factorization before PPO. Keep frozen retailer hashes unchanged through training and final confirmation. Use the approved 425-day finite-horizon training/evaluation objective (60 warmup plus365 measurement), observation boundaries, action likelihood contract, pilot gates, fresh disjoint seed manifests and deterministic deployment decoder. Assume all 16 GPUs available: parallel retailer vectors, then four PPO settings x four independent seeds on one GPU each, within the total16 concurrent cap including auxiliary jobs and the declared resource envelope. Freeze the execution predeclaration before data collection; record actual throughput, memory and GPU use. Follow the validation ladder and complete serious proof of life before the main search matrix. Preserve required comparisons B0 native, B1 frozen retailers/native upstream, B2 frozen retailers/cost-tuned upstream (s,S), and H hybrid on the fresh1000-episode paired confirmation set. Use development data only for all tuning/checkpoint selection; publish failed and successful runs and training-seed variability honestly. Export/reload the full portable hybrid and report exactly the five configured metric keys from the preselected deployable policy's canonical final evaluation, with paired cost evidence and diagnostic KPIs. Account for limited local disk and retain large evidence on shared storage via the project skills. Do not modify historical details.pt.gz archives, unrelated readers/direct links, parent artifacts or other experiments. Complete authorized implementation, fixes, validation, tuning, PPO training, final evaluation and reporting autonomously within the plan. A failed or inconclusive hypothesis must be reported accurately; do not substitute baseline fallbacks or partial runs for successful trained results.\n\nWrite the full Inventory Lab experiment report to src/hybrid-retailer-ss-upstream-ppo/README.md.",
+  "remote_job_id": "01a1731e-72c6-7570-b2bf-593e0dc303c3",
+  "resolution_run_id": null,
+  "response": "cancelled by stop_subagent for 01a1731e-72c6-7570-b2bf-593e0dc303c3",
+  "response_path": null,
+  "run_id": "subagent-run-92bc3618-8f44-48cf-b2b4-ee32f6d18e31",
+  "started_at": "2026-10-25T12:52:18.568680Z",
+  "status": "CANCELLED",
+  "subagent": "developer",
+  "submission_started": true,
+  "thread_id": "01a1731e-72c6-7570-b2bf-593e0dc303c3",
+  "updated_at": "2026-10-25T13:57:31.405642Z"
+}

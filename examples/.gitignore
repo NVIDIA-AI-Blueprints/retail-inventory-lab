@@ -49,9 +49,6 @@ htmlcov/
 # Curated run files are allowlisted in runs/.gitignore.
 # Newly generated run artifacts remain ignored by that file.
 
-# Arena project runtime state
-/.arena/
-
 # Consolidated skills and checked-in tool configuration
 # .agents/, .codex/, and .vscode/ are intentionally versionable.
 /.agent/

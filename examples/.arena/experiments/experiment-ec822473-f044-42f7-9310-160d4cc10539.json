@@ -1,0 +1,19 @@
+{
+  "created_at": "2026-10-15T22:04:45.133734Z",
+  "id": "experiment-ec822473-f044-42f7-9310-160d4cc10539",
+  "metrics": {
+    "cvar_95_total_cost": 16165986.625,
+    "mean_fill_rate_percentage": 99.73971461877227,
+    "mean_service_level_percentage": 99.67436045408249,
+    "mean_total_cost": 16071950.984375,
+    "total_cost_std": 45019.49188415712
+  },
+  "name": "cuOpt rolling-horizon LP inventory policy",
+  "parent_id": "experiment-de15a62a-43de-4e8a-be6a-b81c8e7fa773",
+  "plan_md_path": "plans/cuopt-lp.md",
+  "report_md_path": "src/cuopt-lp/README.md",
+  "run_dir_path": "runs/cuopt-lp",
+  "src_dir_path": "src/cuopt-lp",
+  "status": "SUCCESS",
+  "updated_at": "2026-10-18T00:09:42.195788Z"
+}

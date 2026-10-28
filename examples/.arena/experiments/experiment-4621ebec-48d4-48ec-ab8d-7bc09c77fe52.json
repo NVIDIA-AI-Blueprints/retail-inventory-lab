@@ -1,0 +1,19 @@
+{
+  "created_at": "2026-10-25T11:37:25.045049Z",
+  "id": "experiment-4621ebec-48d4-48ec-ab8d-7bc09c77fe52",
+  "metrics": {
+    "cvar_95_total_cost": 16159345.375,
+    "mean_fill_rate_percentage": 99.76170444861054,
+    "mean_service_level_percentage": 99.68433640897274,
+    "mean_total_cost": 16121494.0625,
+    "total_cost_std": 18162.808987419652
+  },
+  "name": "(s,S) policy tuned for 97% service",
+  "parent_id": "experiment-de15a62a-43de-4e8a-be6a-b81c8e7fa773",
+  "plan_md_path": "plans/s-s-service-97.md",
+  "report_md_path": "src/s-s-service-97/README.md",
+  "run_dir_path": "runs/s-s-service-97",
+  "src_dir_path": "src/s-s-service-97",
+  "status": "SUCCESS",
+  "updated_at": "2026-10-25T12:20:51.557169Z"
+}

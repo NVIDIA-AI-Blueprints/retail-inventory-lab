@@ -1,0 +1,21 @@
+{
+  "created_at": "2026-10-25T11:40:22.703832Z",
+  "finished_at": "2026-10-25T11:49:55.343713Z",
+  "launch_metadata": {
+    "experiment_id": "experiment-4621ebec-48d4-48ec-ab8d-7bc09c77fe52",
+    "experiment_job_role": "developer"
+  },
+  "parent_run_id": null,
+  "prompt": "The user explicitly authorized dispatch of this experiment. Execute the approved plan at plans/s-s-service-97.md in full. Experiment: experiment-4621ebec-48d4-48ec-ab8d-7bc09c77fe52; parent: experiment-de15a62a-43de-4e8a-be6a-b81c8e7fa773. Source directory: src/s-s-service-97/. Run directory: runs/s-s-service-97/. Full lab report: src/s-s-service-97/README.md. Read the parent report src/s-s/README.md and relevant handoff evidence. Use inventory-policy-development and applicable developer execution skills; follow repository AGENTS.md and the existing uv environment. Implement, validate, tune, freeze, evaluate and report an (s,S) policy for retail_10n_2000sku_v1 targeting native mean_service_level_percentage >=97.0. Minimize development mean cost among qualifying settings. Preserve native simulator/KPI definitions and the parent's matched evaluation protocol. Predeclare an interpretable bounded search, use development streams only for selection, and never retune on confirmation. Report achieved service and uncertainty, fill separately, matched parent cost/service differences, subgroup and late-window diagnostics, complete native evidence, and reproducible export/reload. Use the exact five Arena metric keys listed in the plan from the canonical final evaluation. Do not claim success if the target or verification fails. Preserve other experiments and their paused state; do not resume unrelated work. Local details.pt artifacts were intentionally losslessly compressed to details.pt.gz; do not update unrelated readers/direct links or modify historical archives. Account for limited local storage and use project execution/storage skills for large evidence. Complete authorized work autonomously and persist the full report and evidence at the specified paths.\n\nWrite the full Inventory Lab experiment report to src/s-s-service-97/README.md.",
+  "remote_job_id": "01a172dc-9851-7611-b07e-b3192aa37c5b",
+  "resolution_run_id": null,
+  "response": "cancelled by stop_subagent for 01a172dc-9851-7611-b07e-b3192aa37c5b",
+  "response_path": null,
+  "run_id": "subagent-run-2a94e3b3-6e66-4617-b2fa-bb2a55621d74",
+  "started_at": "2026-10-25T11:40:22.720163Z",
+  "status": "CANCELLED",
+  "subagent": "developer",
+  "submission_started": true,
+  "thread_id": "01a172dc-9851-7611-b07e-b3192aa37c5b",
+  "updated_at": "2026-10-25T11:49:55.343713Z"
+}

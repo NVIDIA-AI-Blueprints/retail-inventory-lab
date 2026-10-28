@@ -1,0 +1,19 @@
+{
+  "created_at": "2026-10-15T14:40:07.101213Z",
+  "id": "experiment-98aff5c9-d9e0-4026-be30-34bead676b36",
+  "metrics": {
+    "cvar_95_total_cost": 16229857.76,
+    "mean_fill_rate_percentage": 98.95305601358415,
+    "mean_service_level_percentage": 98.70360160470008,
+    "mean_total_cost": 16032339.365,
+    "total_cost_std": 92080.58059622951
+  },
+  "name": "PPO training",
+  "parent_id": "experiment-ec9d6b20-f19d-4f69-ae4f-7ce152a4be34",
+  "plan_md_path": "plans/baseline-ppo.md",
+  "report_md_path": "src/ppo/README.md",
+  "run_dir_path": "runs/baseline-ppo",
+  "src_dir_path": "src/ppo",
+  "status": "SUCCESS",
+  "updated_at": "2026-10-17T06:39:35.631821Z"
+}

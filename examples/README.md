@@ -11,6 +11,9 @@ Reusable example plans: [imitation learning](plans/baseline-imitation.md) and
 [PPO training](plans/baseline-ppo.md). They explain configuration, validation,
 artifact handoffs, and adaptation to other scenarios.
 
+The [Arena registry](.arena/experiments/) preserves the exported experiment
+records and their associated subagent and judge history.
+
 ## Setup and CPU smoke
 
 From the repository root, enter `examples/`. Use Python 3.13 and the locked
