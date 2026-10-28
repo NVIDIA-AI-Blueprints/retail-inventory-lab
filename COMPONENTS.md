@@ -47,7 +47,6 @@
 
 ### Python
 
-- [absl-py](https://pypi.org/project/absl-py/2.5.1/) ([Apache-2.0](https://pypi.org/pypi/absl-py/2.5.1/json))
 - [agent-client-protocol](https://pypi.org/project/agent-client-protocol/0.12.1/) ([Apache-2.0](https://files.pythonhosted.org/packages/21/61/0a2186c8ca53cf464767d4c4fb7fd9e23f48ce4547c2fa0d1c83a4d52410/agent_client_protocol-0.12.1-py3-none-any.whl))
 - [aiofile](https://pypi.org/project/aiofile/3.12.3/) ([Apache-2.0](https://pypi.org/pypi/aiofile/3.12.3/json))
 - [annotated-doc](https://pypi.org/project/annotated-doc/0.0.5/) ([MIT](https://pypi.org/pypi/annotated-doc/0.0.5/json))
@@ -100,7 +99,6 @@
 - [google-auth](https://pypi.org/project/google-auth/2.62.0/) ([Apache 2.0](https://pypi.org/pypi/google-auth/2.62.0/json))
 - [google-genai](https://pypi.org/project/google-genai/2.32.0/) ([Apache-2.0](https://pypi.org/pypi/google-genai/2.32.0/json))
 - [griffelib](https://pypi.org/project/griffelib/2.4.0/) ([ISC](https://pypi.org/pypi/griffelib/2.4.0/json))
-- [grpcio](https://pypi.org/project/grpcio/1.84.0/) ([Apache-2.0](https://pypi.org/pypi/grpcio/1.84.0/json))
 - [gymnasium](https://pypi.org/project/gymnasium/1.4.0/) ([MIT License](https://pypi.org/pypi/gymnasium/1.4.0/json))
 - [h11](https://pypi.org/project/h11/0.16.0/) ([MIT](https://pypi.org/pypi/h11/0.16.0/json))
 - [hoptorch](https://pypi.org/project/hoptorch/0.1.4/) ([MIT](https://pypi.org/pypi/hoptorch/0.1.4/json))
@@ -146,7 +144,6 @@
 - [langgraph-sdk](https://pypi.org/project/langgraph-sdk/0.4.8/) ([MIT](https://pypi.org/pypi/langgraph-sdk/0.4.8/json))
 - [langsmith](https://pypi.org/project/langsmith/0.14.11/) ([MIT](https://pypi.org/pypi/langsmith/0.14.11/json))
 - [librt](https://pypi.org/project/librt/0.16.0/) ([MIT](https://pypi.org/pypi/librt/0.16.0/json))
-- [markdown](https://pypi.org/project/markdown/3.11.2/) ([BSD-3-Clause](https://pypi.org/pypi/markdown/3.11.2/json))
 - [markdown-it-py](https://pypi.org/project/markdown-it-py/4.2.0/) ([MIT License](https://pypi.org/pypi/markdown-it-py/4.2.0/json))
 - [markupsafe](https://pypi.org/project/markupsafe/3.0.4/) ([BSD-3-Clause](https://pypi.org/pypi/markupsafe/3.0.4/json))
 - [matplotlib](https://pypi.org/project/matplotlib/3.11.2/) ([Python Software Foundation License](https://pypi.org/pypi/matplotlib/3.11.2/json))
@@ -179,7 +176,6 @@
 - [pluggy](https://pypi.org/project/pluggy/1.7.0/) ([MIT](https://pypi.org/pypi/pluggy/1.7.0/json))
 - [portalocker](https://pypi.org/project/portalocker/4.4.1/) ([BSD-3-Clause](https://pypi.org/pypi/portalocker/4.4.1/json))
 - [prompt-toolkit](https://pypi.org/project/prompt-toolkit/3.0.53/) ([BSD License](https://pypi.org/pypi/prompt-toolkit/3.0.53/json))
-- [protobuf](https://pypi.org/project/protobuf/7.36.2/) ([3-Clause BSD License](https://pypi.org/pypi/protobuf/7.36.2/json))
 - [psutil](https://pypi.org/project/psutil/7.2.2/) ([BSD-3-Clause](https://pypi.org/pypi/psutil/7.2.2/json))
 - [ptyprocess](https://pypi.org/project/ptyprocess/0.7.0/) ([ISC License (ISCL)](https://pypi.org/pypi/ptyprocess/0.7.0/json))
 - [pure-eval](https://pypi.org/project/pure-eval/0.2.4/) ([MIT](https://pypi.org/pypi/pure-eval/0.2.4/json))
@@ -224,8 +220,6 @@
 - [starlette](https://pypi.org/project/starlette/1.9.0/) ([BSD-3-Clause](https://pypi.org/pypi/starlette/1.9.0/json))
 - [sympy](https://pypi.org/project/sympy/1.14.0/) ([BSD](https://pypi.org/pypi/sympy/1.14.0/json))
 - [tenacity](https://pypi.org/project/tenacity/9.1.4/) ([Apache 2.0](https://pypi.org/pypi/tenacity/9.1.4/json))
-- [tensorboard](https://pypi.org/project/tensorboard/2.21.0/) ([Apache 2.0](https://pypi.org/pypi/tensorboard/2.21.0/json))
-- [tensorboard-data-server](https://pypi.org/project/tensorboard-data-server/0.7.2/) ([Apache 2.0](https://pypi.org/pypi/tensorboard-data-server/0.7.2/json))
 - [tensordict](https://pypi.org/project/tensordict/0.14.3/) ([BSD](https://pypi.org/pypi/tensordict/0.14.3/json))
 - [tiktoken](https://pypi.org/project/tiktoken/0.14.0/) ([See project page](https://pypi.org/pypi/tiktoken/0.14.0/json))
 - [tomli](https://pypi.org/project/tomli/2.5.0/) ([MIT](https://pypi.org/pypi/tomli/2.5.0/json))
@@ -247,7 +241,6 @@
 - [wcmatch](https://pypi.org/project/wcmatch/11.1/) ([MIT](https://pypi.org/pypi/wcmatch/11.1/json))
 - [wcwidth](https://pypi.org/project/wcwidth/0.9.3/) ([MIT License](https://pypi.org/pypi/wcwidth/0.9.3/json))
 - [websockets](https://pypi.org/project/websockets/16.1.1/) ([BSD-3-Clause](https://pypi.org/pypi/websockets/16.1.1/json))
-- [werkzeug](https://pypi.org/project/werkzeug/3.1.9/) ([BSD-3-Clause](https://pypi.org/pypi/werkzeug/3.1.9/json))
 - [xxhash](https://pypi.org/project/xxhash/4.0.2/) ([BSD-2-Clause](https://pypi.org/pypi/xxhash/4.0.2/json))
 - [zipp](https://pypi.org/project/zipp/4.1.2/) ([MIT](https://pypi.org/pypi/zipp/4.1.2/json))
 - [zstandard](https://pypi.org/project/zstandard/0.25.0/) ([BSD-3-Clause](https://pypi.org/pypi/zstandard/0.25.0/json))

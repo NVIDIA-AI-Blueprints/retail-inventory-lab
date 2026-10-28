@@ -44,8 +44,8 @@ and [reproducibility](evaluation.md#reproducibility).
 
 ## Tracking
 
-Base installations include TensorBoard for evaluation summaries. The MLP
-training example owns its optional TensorBoard tracking configuration.
+Inventory Lab does not install TensorBoard. Experiments that use it install
+TensorBoard separately; the MLP example owns its tracking configuration.
 
 ## Episode Randomness
 

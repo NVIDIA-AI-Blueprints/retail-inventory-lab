@@ -1,7 +1,7 @@
 # SPDX-FileCopyrightText: Copyright (c) 2026-2026, NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 # SPDX-License-Identifier: Apache-2.0
 
-"""Evaluation reporting: Rich console tables, TensorBoard logging, disk serialization.
+"""Evaluation reporting: Rich console tables and disk serialization.
 
 Produces:
   - ``summary.json`` — aggregate KPI statistics
@@ -392,37 +392,6 @@ def print_summary_table(result: Any) -> None:
     console.print()
 
 
-def log_to_tensorboard(
-    result: Any,
-    log_dir: str | Path,
-    global_step: int = 0,
-) -> None:
-    """Log aggregated KPIs to TensorBoard.
-
-    Parameters
-    ----------
-    result:
-        :class:`~inventory_lab.evaluation.monte_carlo.MonteCarloResult`.
-    log_dir:
-        TensorBoard log directory.
-    global_step:
-        Step index for TensorBoard (useful for tracking across evaluations).
-    """
-    from torch.utils.tensorboard.writer import SummaryWriter
-
-    writer = SummaryWriter(log_dir=str(log_dir))
-    try:
-        for metric, stats in result.summary.items():
-            if "value" in stats:
-                writer.add_scalar(f"eval/{metric}", stats["value"], global_step=global_step)
-            else:
-                for stat_name, value in stats.items():
-                    writer.add_scalar(f"eval/{metric}/{stat_name}", value, global_step=global_step)
-    finally:
-        writer.close()
-    _log.info("Logged KPIs to TensorBoard at %s", log_dir)
-
-
 def _fmt(value: float | None) -> str:
     """Format a float for table display."""
     if value is None:
@@ -440,7 +409,6 @@ def _result_name(result: Any) -> str:
 
 
 __all__ = [
-    "log_to_tensorboard",
     "print_summary_table",
     "save_results",
 ]

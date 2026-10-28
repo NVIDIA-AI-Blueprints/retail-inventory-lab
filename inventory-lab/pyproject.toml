@@ -19,8 +19,6 @@ dependencies = [
     "pyyaml>=6.0.3,<7",
     "gymnasium>=1.4.0,<1.5",
     "rich>=15.0.0,<16",
-    "tensorboard>=2.21.0,<3",
-    "protobuf>=7.36.2,<8",
     "pandas>=3.0.6,<4",
     "pyarrow>=25.0.1,<26",
 ]
@@ -67,7 +65,6 @@ module = [
     "torchrl.*",
     "tensordict",
     "gymnasium.*",
-    "tensorboard.*",
     "pandas.*",
     "pyarrow.*",
 ]

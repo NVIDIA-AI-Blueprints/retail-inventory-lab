@@ -786,6 +786,7 @@ def test_scenario_training_keeps_tracking_and_artifact_destinations_separate(
 
 
 def test_example_tracking_stays_on_rank_zero(tmp_path: Path) -> None:
+    pytest.importorskip("tensorboard")
     train_module = _load_train_module()
     config = train_module.TrackingProtocol.model_validate(
         {"backends": [{"kind": "tensorboard", "log_dir": str(tmp_path / "tracking")}]}

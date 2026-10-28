@@ -1,7 +1,7 @@
 # SPDX-FileCopyrightText: Copyright (c) 2026-2026, NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 # SPDX-License-Identifier: Apache-2.0
 
-"""Regression tests for evaluation artifact persistence and TensorBoard summaries."""
+"""Regression tests for evaluation artifact persistence."""
 
 from __future__ import annotations
 
@@ -296,13 +296,3 @@ class TestArtifactPropagation:
             "actual_lead_time_seed",
         ):
             assert pd.api.types.is_integer_dtype(episodes[column].dtype)
-
-
-class TestReportingLogToTensorboard:
-    def test_log_to_tensorboard_creates_events(self, tmp_path: Path) -> None:
-        from inventory_lab.evaluation.reporting import log_to_tensorboard
-
-        result = _run_scenario_monte_carlo()
-        tb_dir = tmp_path / "tb_reporting"
-        log_to_tensorboard(result, log_dir=tb_dir)
-        assert list(tb_dir.rglob("events.out.tfevents.*"))
