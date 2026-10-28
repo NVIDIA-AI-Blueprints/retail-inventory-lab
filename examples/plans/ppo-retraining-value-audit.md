@@ -109,8 +109,8 @@ is insufficient or budget cannot support a fair pilot, omit it with a precise re
 
 ## Resources and stopping
 
-Use applicable inventory-policy-development, python-development,
-my-slurm-cluster-connection and run-slurm-cluster skills. Work is developer-owned
+Use applicable inventory-policy-development, python-development, and
+run-slurm-cluster skills. Work is developer-owned
 via Arena. Use uv, portable entry points/configuration and shared /data/nvidia for
 bulk artifacts according to local cluster skills; keep site details out of example
 interfaces. Do not write duplicated full trajectory tensors by default: retain

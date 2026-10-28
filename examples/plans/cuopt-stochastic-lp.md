@@ -470,7 +470,7 @@ Required bounded diagnostics:
 ## 8. Validation and native evaluation
 
 Apply inventory-policy-development, python-development and cuOpt formulation/API
-skills; use run-slurm-cluster with my-slurm-cluster-connection for developer-owned
+skills; use run-slurm-cluster for developer-owned
 cluster execution. Use the locked `uv` environment and public native readers.
 Do not modify installed Inventory Lab or parent code/artifacts.
 

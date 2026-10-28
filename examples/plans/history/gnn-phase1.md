@@ -7,8 +7,8 @@ unvalidated.
 
 The user authorized this conditional dispatch on 2026-10-15. The dependency is
 `experiment-ec822473-f044-42f7-9310-160d4cc10539`; this GNN experiment is
-`experiment-8a7533b6-b093-4501-b7a2-a9bd737576ff`. Use the compute authorization in
-the local `my-slurm-cluster-connection` skill and developer dispatch. No renewed
+`experiment-8a7533b6-b093-4501-b7a2-a9bd737576ff`. Use developer dispatch
+under current compute authorization. No renewed
 approval is needed to begin once the dependency is satisfied.
 
 ## Question and hypothesis

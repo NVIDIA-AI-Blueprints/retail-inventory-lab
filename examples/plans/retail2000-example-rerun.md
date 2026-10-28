@@ -43,7 +43,7 @@ or modify GNN work. This override does not authorize dispatching or training PPO
 Do not retain a GPU allocation merely while waiting for an upstream handoff.
 
 Apply the inventory-policy-development and python-development skills, and use
-run-slurm-cluster with my-slurm-cluster-connection for developer-owned execution.
+run-slurm-cluster for developer-owned execution.
 Run cluster workloads in dedicated run directories under shared storage. Measure
 throughput and peak memory with a small target-shape probe; declare finite training
 and evaluation budgets before scaling. Do not silently truncate a serious run to

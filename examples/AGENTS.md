@@ -10,8 +10,7 @@ compare inventory policies. Run example commands from `examples/`.
 - Avoid site-specific paths, hostnames, scheduler requirements, and cluster
   assumptions. GPU acceleration and distributed training are welcome when useful;
   expose them through ordinary configuration and runnable Python entry points.
-- Keep infrastructure-specific execution guidance in local skills. The existing
-  `my-slurm-cluster-connection` skill may remain.
+- Keep infrastructure-specific execution guidance in local skills.
 - Use Inventory Lab's public APIs and configuration readers. Treat its simulator
   and metrics as authoritative; do not modify the installed package for examples.
 - Preserve verified policy behavior and reproducible results. Record commands,
