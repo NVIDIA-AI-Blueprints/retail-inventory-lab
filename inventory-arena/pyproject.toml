@@ -27,7 +27,7 @@ dependencies = [
     "rich>=15.0.0,<16",
     "typing-extensions>=4.16.0,<5",
     "uvicorn>=0.54.0,<0.55",
-    "concurrent-log-handler>=0.9.30,<0.10",
+    "concurrent-log-handler>=0.9.31,<0.10",
 ]
 
 [project.optional-dependencies]
