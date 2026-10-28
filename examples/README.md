@@ -1,18 +1,86 @@
 # Inventory Lab policy examples
 
-Learn a three-stage workflow using Inventory Lab's native simulator, scenario
-readers, and economic/service metrics:
+These examples use Inventory Lab's multi-echelon simulator to compare inventory
+policies under uncertain demand and shipment delays. Start with a native
+`(s, S)` reference, learn from its requested actions, then improve policies
+through PPO, graph models, or cuOpt optimization. The simulator owns physical
+shipments, costs, and service metrics; the examples own policy choices, training,
+evaluation protocols, and result bundles.
 
-1. [Native untuned (s,S)](src/s-s/README.md): establish the reference and retain paired evaluation streams.
-2. [Imitation learning](src/imitation/README.md): train and export a standalone gated policy from native requested actions.
-3. [PPO training](src/ppo/README.md): load that explicit imitation parent, optimize through native interaction, and select on development episodes.
+Three checked-in [scenario bundles](configs/scenarios/) are available:
 
-Reusable example plans: [imitation learning](plans/baseline-imitation.md) and
-[PPO training](plans/baseline-ppo.md). They explain configuration, validation,
-artifact handoffs, and adaptation to other scenarios.
+| Scenario | Supply chain | Use |
+| --- | --- | --- |
+| `baseline` | 1 supplier → 2 warehouses → 2 stores, with a warehouse transfer; 10 SKUs | Fast CPU checks |
+| `retail_18n_100sku_v1` | 4 suppliers → 2 DCs → 4 warehouses → 8 stores; 100 SKUs | Four-echelon policy experiments |
+| `retail_10n_2000sku_v1` | 4 suppliers → 2 DCs → 4 stores; 2,000 SKUs | Main experiment campaign |
 
-The [Arena registry](.arena/experiments/) preserves the exported experiment
-records and their associated subagent and judge history.
+The main campaign models the following network. Each supplier serves both DCs
+for its assigned SKUs; each DC can serve all four stores. Solid arrows show
+primary sourcing and dashed arrows show alternate sourcing. Demand occurs at
+stores, and shipments incur uncertain lead times and route-specific costs.
+
+```mermaid
+flowchart LR
+    subgraph Suppliers
+        S0["Supplier 0<br/>SKUs 1–1,000"]
+        S1["Supplier 1<br/>SKUs 1–1,000"]
+        S2["Supplier 2<br/>SKUs 1,001–2,000"]
+        S3["Supplier 3<br/>SKUs 1,001–2,000"]
+    end
+    subgraph Distribution
+        D0["DC 0<br/>Region A"]
+        D1["DC 1<br/>Region B"]
+    end
+    subgraph Stores
+        R0["Store 0<br/>Region A"]
+        R1["Store 1<br/>Region A"]
+        R2["Store 2<br/>Region B"]
+        R3["Store 3<br/>Region B"]
+    end
+    S0 --> D0
+    S0 --> D1
+    S1 -.-> D0
+    S1 -.-> D1
+    S2 --> D0
+    S2 --> D1
+    S3 -.-> D0
+    S3 -.-> D1
+    D0 --> R0
+    D0 --> R1
+    D0 -.-> R2
+    D0 -.-> R3
+    D1 -.-> R0
+    D1 -.-> R1
+    D1 --> R2
+    D1 --> R3
+```
+
+## Experiments and expected results
+
+Each experiment has a [plan](plans/), a report under `src/`, and a record in
+the [Arena registry](.arena/experiments/). A successful run writes a policy or
+evaluation bundle under `runs/` with native cost, fill-rate, and service
+metrics. The table shows the intended outcome and the archived result for the
+10-node, 2,000-SKU scenario. Cost is in synthetic currency units (CU); the
+figures come from different confirmation protocols, so use each report's paired
+comparison before drawing conclusions between policies.
+
+| Experiment | Expected outcome | Archived mean cost; fill; service |
+| --- | --- | --- |
+| [Untuned `(s, S)`](src/s-s/README.md) | Reproducible, untrained reference for comparisons. | 21.11M CU; 94.83%; 95.77% |
+| [Imitation learning](src/imitation/README.md) | Reloadable policy that tracks the native reference within fidelity gates. | 21.15M CU; 94.80%; 95.32% |
+| [PPO training](src/ppo/README.md) | Refine an imitation parent and reduce cost while meeting service gates. | 16.03M CU; 98.95%; 98.70% |
+| [cuOpt rolling-horizon LP](src/cuopt-lp/README.md) | Optimize daily sourcing and replenishment against the native simulator. | 16.07M CU; 99.74%; 99.67% |
+| [cuGraph GNN](src/gnn/README.md) | Learn route-aware decisions that improve on the untuned reference. | 18.09M CU; 97.24%; 97.47% |
+| [GNN-PPO refinement](src/gnn-ppo-challenger/README.md) | Distill and refine a PPO teacher, then beat its matched cost. | 15.51M CU; 99.55%; 99.29% |
+| [Tuned `(s, S)`](src/s-s-service-97/README.md) | Meet at least 97% service with lower cost than the untuned reference. | 16.12M CU; 99.76%; 99.68% |
+| [Hybrid retailer rules and upstream PPO](src/hybrid-retailer-ss-upstream-ppo/README.md) | Keep retailer rules fixed and improve upstream ordering over the tuned parent. | 15.68M CU; 99.81%; 99.77% |
+
+The [imitation](plans/baseline-imitation.md) and [PPO](plans/baseline-ppo.md)
+plans provide reusable training workflows. Reports give seeds, episode counts,
+uncertainty, qualification gates, and bundle paths. The archived results show
+what was measured for these configurations, not a guarantee for a new run.
 
 ## Setup and CPU smoke
 
@@ -34,9 +102,12 @@ Run commands from `examples/` and choose unused output directories.
 These commands work from source and checked-in configs alone. This directory includes
 a curated `runs/` snapshot of deployment bundles and archival evidence; new generated
 outputs remain ignored. See [the archive guide](runs/README.md) for results,
-bundle locations, and limitations. These artifacts are not required to run from scratch. A smoke policy is only an
-execution check, not a fidelity-qualified parent for serious PPO. These smoke
-commands use eight simulated days per episode.
+bundle locations, and limitations. These artifacts are not required to run from
+scratch. Expect `policy.pt` from each training stage and `summary.json`,
+`episodes.parquet`, and `manifest.json` from each evaluation. These smoke
+commands use the small `baseline` scenario and eight simulated days per episode;
+their metrics will not match the retail campaign table. A smoke policy is only an
+execution check, not a fidelity-qualified parent for serious PPO.
 
 ## Full baseline reproduction
 
@@ -113,13 +184,10 @@ preserve independently seeded teacher batches, rank partitioning, device class,
 and runtime in addition to episode labels.
 
 The detailed reports contain seeds, commands, cost components, uncertainty,
-subgroup exceptions, and validation evidence. Historical machine-readable handoffs:
-
-- [Native reference](runs/baseline-s-s/20261015-reference/handoff.json).
-- [Both qualified imitation parents](runs/baseline-imitation/20261015-reproduction/handoff.json).
-- [Selected PPO bundles and comparisons](runs/baseline-ppo/20261015-reproduction/handoff.json).
-
-These dated files are generated evidence and may be absent in a clean checkout.
+subgroup exceptions, and validation evidence. The curated snapshot includes
+machine-readable [native reference](runs/baseline-s-s/20261016-retail2000-restart/results.csv),
+[imitation](runs/baseline-imitation/20261016-retail2000-restart/results.csv), and
+[PPO](runs/baseline-ppo/20261017-techblog-reproduction/results.csv) results.
 The commands above generate new artifacts with explicit paths. Native seed labels
 alone do not guarantee pairing: the verifier compares actual demand and lead-time
 tensors and runtime grouping. Smoke results do not establish policy quality.
