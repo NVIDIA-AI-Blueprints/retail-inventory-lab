@@ -104,7 +104,6 @@ def main() -> None:
         mlp / "kl_rejections.json",
         mlp / "selection.json",
         gnn / "recovery-v1/training/curves.json",
-        Path("plans/ppo-retraining-value-audit.md"),
         Path("uv.lock"),
     ):
         _copy(

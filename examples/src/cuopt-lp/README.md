@@ -465,7 +465,7 @@ acceptance, realized costs and KPIs.
 
 **Implementation, optimization and matched confirmation are complete.** The frozen 28-day policy has mean native cost 1,401,451.01 on 1,000 episodes, 11.65% below native untuned (s,S) and 3.05% below the PPO seed-42 comparator. Fill is 98.3464% and service is 97.7834%. The paired cost intervals and aggregate/late service checks below determine the scientific outcome. The initial mean-only LP failed; the documented LP-compatible refinements produced the retained policy. All selection used development data, and the [source/configuration freeze](../../runs/cuopt-lp/20261015-development/frozen-best/freeze.json) predates confirmation. The comparison is limited to this baseline scenario and fixed historical evaluation set.
 
-The approved scope is in [the plan](../../plans/history/cuopt-lp-baseline-20261015.md). The experiment is
+The current scope is in [the Arena plan](../../plans/cuopt-lp.md). The experiment is
 `experiment-ec822473-f044-42f7-9310-160d4cc10539`, with persisted developer job
 `subagent-run-85cfa47e-d7eb-4d9a-9b14-77c1204c557b`.
 

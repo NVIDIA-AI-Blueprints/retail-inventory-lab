@@ -8,7 +8,7 @@ normalization/route-distinction defect, and focusing on
 `retail_10n_2000sku_v1`. Dispatch immediately through Arena. The old cuOpt
 completion dependency has been satisfied and no longer gates execution.
 
-This plan supersedes the [first-phase plan](history/gnn-phase1.md). Preserve its
+This plan supersedes the first-phase plan. Preserve its
 report, bundles, immutable configurations and evidence under
 `runs/gnn/20261016-gnn/`. Before editing the existing report, archive its exact
 contents in the new run directory. Implementation remains in `src/gnn/`, configs

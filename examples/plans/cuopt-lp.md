@@ -218,7 +218,6 @@ bundle: export a new bundle against the target graph.
 - New policy config: `configs/policies/retail2000_cuopt_lp.yaml`.
 - New evidence: `runs/cuopt-lp/20261016-retail2000-restart/`, with unique attempt
   subdirectories and immutable inputs while jobs run.
-- Historical plan: `plans/history/cuopt-lp-baseline-20261015.md`.
 - Historical evidence: `runs/cuopt-lp/20261015-development/`, including the frozen
   policy, source archive, final native evaluation, metrics and handoff.
 
@@ -345,7 +344,7 @@ family or switching to MILP remains a separate scope change.
 Use the current target campaign reference produced by experiment
 `experiment-de15a62a-43de-4e8a-be6a-b81c8e7fa773`, with authoritative completion
 handoff at `runs/baseline-s-s/20261016-retail2000-restart/handoff.json`.
-Read `plans/retail2000-example-rerun.md` for its protocol ownership and conventions.
+Use the protocol ownership and conventions in this plan.
 The target PPO handoff, when complete, is
 `runs/baseline-ppo/20261016-retail2000-restart/handoff.json`.
 

@@ -6,8 +6,7 @@ Arena experiment: `experiment-7393a6e3-4a6c-4229-8f95-f073bd577258`.
 The user requested one final policy, training on **one node with eight H100 GPUs**,
 and a small hyperparameter selection phase focused on useful throughput and
 stable learning. The selected total budget is **128 GPU-hours / 16 eight-GPU
-node-hours**. This revision supersedes the single-GPU draft preserved in
-[`history/gnn-ppo-challenger-single-gpu-20261021.md`](history/gnn-ppo-challenger-single-gpu-20261021.md).
+node-hours**. This revision supersedes the earlier single-GPU draft.
 The earlier broad multi-network proposal remains historical. The user has now
 explicitly authorized dispatch of this experiment for development and execution
 under the scope, qualification gates, and resource ceilings below.

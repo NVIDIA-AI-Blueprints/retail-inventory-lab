@@ -9,8 +9,7 @@ this plan and restarting on all16GPUs with up to400 NEW updates per trial.
 The user also asked for training diversity across GPUs; use the explicit four
 settings by four continuation seeds below. This active plan supersedes the old
 600-cumulative-update limit and previous parallel continuation recipe. Preserve
-[the preceding plan](history/hybrid-retailer-ss-upstream-ppo-before-diagnosis-repair-20261025.md)
-and all earlier artifacts as historical evidence.
+the earlier artifacts as historical evidence.
 
 ## Latest authorized decision: finish at update 160 and confirm
 

@@ -195,7 +195,6 @@ def main() -> None:
             str(p): hashlib.sha256(p.read_bytes()).hexdigest()
             for p in [
                 Path("plans/hybrid-retailer-ss-upstream-ppo.md"),
-                Path("plans/hybrid-retailer-ss-upstream-ppo-literature.md"),
             ]
         },
         "input_hashes": {

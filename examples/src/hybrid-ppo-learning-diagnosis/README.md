@@ -12,7 +12,7 @@ No reward-sign, SKU-index, likelihood/Jacobian, snapshot-aliasing, GAE-mask, or 
 
 ## Design and immutable evidence
 
-The investigation executed the five stages in [the requested plan](../../plans/hybrid-ppo-learning-diagnosis.md): freeze and audit; numerical/data-flow checks; sampled versus deployed replay; independent value/advantage checks; controlled interventions. No final-confirmation file or result was read. Reads were explicitly restricted to source snapshots, training manifests/histories, named development checkpoints, and complete `validation-*` records.
+The investigation executed five stages: freeze and audit; numerical/data-flow checks; sampled versus deployed replay; independent value/advantage checks; controlled interventions. No final-confirmation file or result was read. Reads were explicitly restricted to source snapshots, training manifests/histories, named development checkpoints, and complete `validation-*` records.
 
 The [freeze manifest](../../runs/hybrid-ppo-learning-diagnosis/frozen/manifest.json) records source paths, SHA-256 and byte counts for 601 copied artifacts. Files were read twice and rejected if changing. Checkpoint selection was diagnostic and fixed before new comparisons:
 

@@ -1,6 +1,6 @@
 # Baseline (s,S) policy
 
-> Active Arena assignment (2026-10-16): [ordered 10-node/2,000-SKU rerun](retail2000-example-rerun.md).
+> Active Arena assignment (2026-10-16): ordered 10-node/2,000-SKU rerun.
 > Its scenario, stage dependencies, minimal-change scope, and eight-GPU total
 > concurrency limit override historical baseline reproduction settings below.
 
