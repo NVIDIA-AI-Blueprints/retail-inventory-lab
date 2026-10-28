@@ -42,11 +42,6 @@ the actor mean. Evaluation records the bundle content digest, exploration mode,
 base seed, and rank seed stride. See [policy provenance](reference.md#mlp-evaluation-provenance)
 and [reproducibility](evaluation.md#reproducibility).
 
-## Tracking
-
-Inventory Lab does not install TensorBoard. Experiments that use it install
-TensorBoard separately; the MLP example owns its tracking configuration.
-
 ## Episode Randomness
 
 TorchRL environments apply their constructor seed on the first reset.
