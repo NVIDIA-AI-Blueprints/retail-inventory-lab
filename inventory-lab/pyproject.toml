@@ -28,7 +28,6 @@ dev = [
     "pytest>=9.1.1,<10",
     "pytest-cov>=7.1.0,<8",
     "pytest-xdist>=3.8.0,<4",
-    "hypothesis>=6.170.5,<7",
     "ruff>=0.17.1,<0.18",
     "mypy>=2.4.0,<3",
     "types-PyYAML>=6.0.12.20260906,<7",

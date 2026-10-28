@@ -1,12 +1,11 @@
 # SPDX-FileCopyrightText: Copyright (c) 2026-2026, NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 # SPDX-License-Identifier: Apache-2.0
 
-"""Hypothesis-driven property tests for simulator invariants.
+"""Seeded property tests for simulator invariants.
 
-Uses hypothesis to generate randomized inputs and verify that core simulator
-invariants hold across a wide range of scenarios. This file focuses on the
-fuzzed checks that add distinct value beyond the manually constructed tests in
-test_invariants.py and test_sim_state.py.
+Uses repeatable randomized inputs to verify that core simulator invariants
+hold across a range of scenarios. These checks complement the manually
+constructed tests in test_invariants.py and test_sim_state.py.
 
 Required invariants (from tests/README.md):
 1. Inventory never negative
@@ -15,13 +14,12 @@ Required invariants (from tests/README.md):
 
 from __future__ import annotations
 
+import random
 from pathlib import Path
 
 import pytest
 import torch
 import yaml
-from hypothesis import HealthCheck, given, note, settings
-from hypothesis import strategies as st
 
 from inventory_lab.config.cost import ObjectiveConfig
 from inventory_lab.config.demand import ActualDemandConfig
@@ -74,48 +72,38 @@ def cost_module(graph):
     return CostModule(config, graph, device=str(_dev(graph)))
 
 
-# ---------------------------------------------------------------------------
-# Strategies
-# ---------------------------------------------------------------------------
+def _rollout_cases() -> list[tuple[int, int, float, int, float]]:
+    """Cover boundary inputs and replayable randomized rollout combinations."""
+    rng = random.Random(0xC0FFEE)
+    cases = [
+        (0, 1, 0.0, 1, 0.0),
+        (2**31 - 1, 16, 1000.0, 15, 100.0),
+    ]
 
-# Batch sizes from small to moderate
-batch_sizes = st.sampled_from([1, 2, 4, 8, 16])
-
-# Seeds for reproducibility variation
-seeds = st.integers(min_value=0, max_value=2**31 - 1)
-
-# Initial inventory levels including edge cases
-init_inventory = st.sampled_from([0.0, 1.0, 5.0, 50.0, 200.0, 1000.0])
-
-# Number of rollout steps
-num_steps = st.integers(min_value=1, max_value=15)
-
-# Action scale factors
-action_scales = st.sampled_from([0.0, 0.1, 1.0, 10.0, 100.0])
-
-
-# ---------------------------------------------------------------------------
-# Invariant 1: Inventory nonnegativity
-# ---------------------------------------------------------------------------
-
-
-# ---------------------------------------------------------------------------
-# Invariant 2: Cost components finite when inputs finite
-# ---------------------------------------------------------------------------
+    # Keep varied cases stable so a failing rollout can be rerun directly.
+    cases.extend(
+        (
+            rng.randrange(2**31),
+            rng.choice((1, 2, 4, 8, 16)),
+            rng.choice((0.0, 1.0, 5.0, 50.0, 200.0, 1000.0)),
+            rng.randint(1, 15),
+            rng.choice((0.0, 0.1, 1.0, 10.0, 100.0)),
+        )
+        for _ in range(30)
+    )
+    return cases
 
 
 @pytest.mark.property
-@settings(max_examples=30, deadline=None, suppress_health_check=[HealthCheck.function_scoped_fixture])
-@given(seed=seeds, B=batch_sizes, inv_level=init_inventory, steps=num_steps, scale=action_scales)
+@pytest.mark.parametrize(("seed", "batch", "inv_level", "steps", "scale"), _rollout_cases())
 def test_random_rollout_inventory_and_costs(
-    graph, lead_time_module, demand_sampler, cost_module, seed, B, inv_level, steps, scale
+    graph, lead_time_module, demand_sampler, cost_module, seed, batch, inv_level, steps, scale
 ):
-    note(f"process_seed={seed}, action_seed={seed ^ 0xA571}, initial_inventory={inv_level}")
     for state in small_rollout(
         graph,
         lead_time_module,
         demand_sampler,
-        batch=B,
+        batch=batch,
         seed=seed,
         steps=steps,
         inventory=inv_level,
