@@ -1,282 +1,24 @@
 # SPDX-FileCopyrightText: Copyright (c) 2026-2026, NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 # SPDX-License-Identifier: Apache-2.0
 
-"""Tests for experiment tracking.
-
-Covers:
-- TrackingConfig: Pydantic validation, defaults
-- Tracker protocol: structural subtyping check
-- CompositeTracker: fan-out, error isolation
-- TensorBoardTracker: scalars, hparams, summary logging
-- Factory: create_tracker produces correct backends
-- Tracking configuration and scenario-native reporting integration
-"""
+"""Regression tests for evaluation artifact persistence and TensorBoard summaries."""
 
 from __future__ import annotations
 
 import json
 from pathlib import Path
-from typing import Any
 
 import pytest
 
-from inventory_lab.config.tracking import (
-    TensorBoardConfig,
-    TrackingConfig,
-    TrackingProtocol,
-)
-from inventory_lab.tracking.tracker import (
-    CompositeTracker,
-    Tracker,
-    create_tracker,
-)
 
-# ---------------------------------------------------------------------------
-# TrackingConfig
-# ---------------------------------------------------------------------------
-
-
-class TestTrackingConfig:
-    """TrackingConfig Pydantic validation."""
-
-    def test_defaults(self) -> None:
-        cfg = TrackingConfig()
-        assert cfg.tensorboard.enabled is True
-        assert cfg.tensorboard.log_dir == "runs"
-
-    def test_tensorboard_only(self) -> None:
-        cfg = TrackingConfig(
-            tensorboard=TensorBoardConfig(enabled=True, log_dir="/tmp/tb"),
-        )
-        assert cfg.tensorboard.log_dir == "/tmp/tb"
-
-    def test_extra_fields_rejected(self) -> None:
-        with pytest.raises(ValueError):
-            TrackingConfig(unknown_field="bad")  # type: ignore[call-arg]
-
-    def test_removed_mlflow_backend_is_rejected(self) -> None:
-        with pytest.raises(ValueError):
-            TrackingProtocol.model_validate({"backends": [{"kind": "mlflow", "tracking_uri": "sqlite:///mlflow.db"}]})
-
-
-# ---------------------------------------------------------------------------
-# Tracker protocol
-# ---------------------------------------------------------------------------
-
-
-class TestTrackerProtocol:
-    """Tracker protocol structural subtyping."""
-
-    def test_tensorboard_is_tracker(self) -> None:
-        from inventory_lab.tracking.tensorboard_tracker import TensorBoardTracker
-
-        tracker = TensorBoardTracker(TensorBoardConfig())
-        assert isinstance(tracker, Tracker)
-
-    def test_composite_has_tracker_methods(self) -> None:
-        ct = CompositeTracker([])
-        for method in (
-            "start_run",
-            "log_params",
-            "log_metrics",
-            "log_artifact",
-            "log_summary",
-            "end_run",
-        ):
-            assert hasattr(ct, method)
-
-
-# ---------------------------------------------------------------------------
-# CompositeTracker
-# ---------------------------------------------------------------------------
-
-
-class _FakeTracker:
-    """Minimal tracker for testing fan-out."""
+class _ArtifactSpy:
+    """Record paths sent to a caller-owned artifact sink."""
 
     def __init__(self) -> None:
-        self.calls: list[tuple[str, tuple[Any, ...], dict[str, Any]]] = []
-
-    def start_run(
-        self,
-        run_name: str | None = None,
-        params: dict[str, Any] | None = None,
-        log_dir: str | None = None,
-    ) -> None:
-        self.calls.append(
-            (
-                "start_run",
-                (run_name,),
-                {"params": params, "log_dir": log_dir},
-            )
-        )
-
-    def log_params(self, params: dict[str, Any]) -> None:
-        self.calls.append(("log_params", (params,), {}))
-
-    def log_metrics(self, metrics: dict[str, float], step: int | None = None) -> None:
-        self.calls.append(("log_metrics", (metrics,), {"step": step}))
+        self.paths: list[Path] = []
 
     def log_artifact(self, local_path: str | Path) -> None:
-        self.calls.append(("log_artifact", (local_path,), {}))
-
-    def log_summary(self, summary: dict[str, dict[str, float]]) -> None:
-        self.calls.append(("log_summary", (summary,), {}))
-
-    def end_run(self) -> None:
-        self.calls.append(("end_run", (), {}))
-
-
-class _FailingTracker(_FakeTracker):
-    """Tracker that raises on every call."""
-
-    def log_metrics(self, metrics: dict[str, float], step: int | None = None) -> None:
-        raise RuntimeError("intentional failure")
-
-
-class TestCompositeTracker:
-    """CompositeTracker fans out and isolates errors."""
-
-    def test_fan_out_to_two_backends(self) -> None:
-        t1, t2 = _FakeTracker(), _FakeTracker()
-        ct = CompositeTracker([t1, t2])
-        ct.start_run(run_name="test")
-        ct.log_params({"lr": 0.001})
-        ct.log_metrics({"loss": 0.5}, step=1)
-        ct.log_summary({"total_cost": {"mean": 100.0}})
-        ct.log_artifact("/tmp/model.pt")
-        ct.end_run()
-
-        for t in (t1, t2):
-            method_names = [c[0] for c in t.calls]
-            assert method_names == [
-                "start_run",
-                "log_params",
-                "log_metrics",
-                "log_summary",
-                "log_artifact",
-                "end_run",
-            ]
-
-    def test_error_isolation(self) -> None:
-        good = _FakeTracker()
-        bad = _FailingTracker()
-        ct = CompositeTracker([bad, good])
-        # Should not raise — bad tracker's error is caught
-        ct.log_metrics({"loss": 0.5}, step=1)
-        # good tracker still received the call
-        assert len(good.calls) == 1
-        assert good.calls[0][0] == "log_metrics"
-
-    def test_empty_composite(self) -> None:
-        ct = CompositeTracker([])
-        # Should not raise
-        ct.start_run()
-        ct.log_params({})
-        ct.log_metrics({})
-        ct.log_summary({})
-        ct.log_artifact("/tmp/x")
-        ct.end_run()
-
-    def test_trackers_property(self) -> None:
-        t1 = _FakeTracker()
-        ct = CompositeTracker([t1])
-        assert len(ct.trackers) == 1
-
-
-# ---------------------------------------------------------------------------
-# TensorBoardTracker
-# ---------------------------------------------------------------------------
-
-
-class TestTensorBoardTracker:
-    """TensorBoard tracker logs scalars and summaries."""
-
-    def test_start_run_creates_writer(self, tmp_path: Path) -> None:
-        from inventory_lab.tracking.tensorboard_tracker import TensorBoardTracker
-
-        cfg = TensorBoardConfig(log_dir=str(tmp_path / "tb"))
-        tracker = TensorBoardTracker(cfg)
-        tracker.start_run(run_name="run1", params={"lr": 0.001})
-        assert tracker._writer is not None
-        tracker.end_run()
-        assert tracker._writer is None
-
-    def test_log_metrics_writes_scalars(self, tmp_path: Path) -> None:
-        from inventory_lab.tracking.tensorboard_tracker import TensorBoardTracker
-
-        cfg = TensorBoardConfig(log_dir=str(tmp_path / "tb"))
-        tracker = TensorBoardTracker(cfg)
-        tracker.start_run()
-        tracker.log_metrics({"train/loss": 0.5, "train/reward": -100.0}, step=10)
-        tracker.end_run()
-        # Verify event files were created
-        tb_dir = tmp_path / "tb"
-        assert tb_dir.exists()
-        event_files = list(tb_dir.rglob("events.out.tfevents.*"))
-        assert len(event_files) > 0
-
-    def test_log_summary_writes_eval_scalars(self, tmp_path: Path) -> None:
-        from inventory_lab.tracking.tensorboard_tracker import TensorBoardTracker
-
-        cfg = TensorBoardConfig(log_dir=str(tmp_path / "tb"))
-        tracker = TensorBoardTracker(cfg)
-        tracker.start_run()
-        tracker.log_summary(
-            {
-                "total_cost": {"mean": 1000.0, "std": 50.0},
-                "var_95": {"value": 1200.0},
-            }
-        )
-        tracker.end_run()
-        event_files = list((tmp_path / "tb").rglob("events.out.tfevents.*"))
-        assert len(event_files) > 0
-
-    def test_log_artifact_adds_text(self, tmp_path: Path) -> None:
-        from inventory_lab.tracking.tensorboard_tracker import TensorBoardTracker
-
-        cfg = TensorBoardConfig(log_dir=str(tmp_path / "tb"))
-        tracker = TensorBoardTracker(cfg)
-        tracker.start_run()
-        tracker.log_artifact("/tmp/summary.json")
-        tracker.end_run()
-
-    def test_ensure_writer_lazy_creates(self, tmp_path: Path) -> None:
-        from inventory_lab.tracking.tensorboard_tracker import TensorBoardTracker
-
-        cfg = TensorBoardConfig(log_dir=str(tmp_path / "tb"))
-        tracker = TensorBoardTracker(cfg)
-        # Don't call start_run — _ensure_writer should create one
-        tracker.log_metrics({"x": 1.0})
-        assert tracker._writer is not None
-        tracker.end_run()
-
-
-# ---------------------------------------------------------------------------
-# Factory
-# ---------------------------------------------------------------------------
-
-
-class TestCreateTracker:
-    """create_tracker factory tests."""
-
-    def test_default_config_creates_tensorboard_only(self) -> None:
-        ct = create_tracker()
-        assert len(ct.trackers) == 1
-        from inventory_lab.tracking.tensorboard_tracker import TensorBoardTracker
-
-        assert isinstance(ct.trackers[0], TensorBoardTracker)
-
-    def test_none_config_creates_tensorboard_only(self) -> None:
-        ct = create_tracker(None)
-        assert len(ct.trackers) == 1
-
-    def test_both_disabled_creates_empty(self) -> None:
-        cfg = TrackingConfig(
-            tensorboard=TensorBoardConfig(enabled=False),
-        )
-        ct = create_tracker(cfg)
-        assert len(ct.trackers) == 0
+        self.paths.append(Path(local_path))
 
 
 # ---------------------------------------------------------------------------
@@ -314,12 +56,12 @@ class TestArtifactPropagation:
         from inventory_lab.evaluation.reporting import save_results
 
         result = _run_scenario_monte_carlo()
-        spy = _FakeTracker()
+        spy = _ArtifactSpy()
         run_dir = save_results(result, output_dir=tmp_path, tracker=spy)
         assert run_dir is not None
         summary_path = run_dir / "summary.json"
         assert summary_path.exists()
-        assert summary_path in [c[1][0] for c in spy.calls if c[0] == "log_artifact"]
+        assert summary_path in spy.paths
         assert not (run_dir / "trajectories").exists()
 
     def test_saved_trajectory_schema_exactly_describes_reloadable_tensors(
@@ -418,10 +160,10 @@ class TestArtifactPropagation:
             horizon=2,
         )
         manifest.finalize(wall_clock_seconds=result.wall_clock_seconds)
-        spy = _FakeTracker()
+        spy = _ArtifactSpy()
         run_dir = save_results(result, output_dir=tmp_path, manifest=manifest, tracker=spy)
         assert run_dir is not None
-        artifact_paths = [c[1][0] for c in spy.calls if c[0] == "log_artifact"]
+        artifact_paths = spy.paths
         assert (run_dir / "summary.json") in artifact_paths
         assert (run_dir / "execution_identity.json") in artifact_paths
         assert (run_dir / "manifest.json") in artifact_paths

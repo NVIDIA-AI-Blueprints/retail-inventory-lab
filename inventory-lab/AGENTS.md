@@ -114,8 +114,8 @@ task calls for them or the environment clearly supports them.
   convenience exports live here, and shared package modules should stay under
   this tree.
 - `inventory_lab/config/` contains validated configuration models for experiments,
-  simulator settings, policies, costs, demand, lead times, training, tracking,
-  and runtime compute.
+  simulator settings, policies, costs, demand, lead times, training, and
+  runtime compute.
 - `inventory_lab/sim/` contains the simulator core and should remain the source of truth
   for inventory state, transitions, stochastic processes, feasibility, costs,
   rewards, and KPIs.
@@ -127,8 +127,6 @@ task calls for them or the environment clearly supports them.
   and report/artifact generation.
 - `inventory_lab/training/` contains reusable training utilities such as networks,
   normalization, and policy adapters.
-- `inventory_lab/tracking/` provides TensorBoard, TorchRL, and composite tracking
-  integrations.
 
 ## `../examples/**` Layout
 
@@ -155,9 +153,8 @@ task calls for them or the environment clearly supports them.
   `.cpu()`, `.numpy()`, `.tolist()`, and `.item()` inside per-step or
   per-environment loops.
 - In distributed runs, rank 0 should own user-facing output, filesystem writes,
-  TensorBoard writes unless an existing helper says
-  otherwise.
+  and TensorBoard writes unless an existing helper says otherwise.
 - Add or update tests when changing simulator semantics, config validation,
-  environment adapters, evaluation, tracking, training, or examples.
+  environment adapters, evaluation, training, or examples.
 - Update documentation when a public command, config shape, example workflow,
   or library API changes.

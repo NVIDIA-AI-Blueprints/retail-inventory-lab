@@ -15,7 +15,7 @@ adapters and examples should delegate to it.
   remain in test bodies. Process and action generators have separate replayable
   seeds. Every rollout creates a fresh state.
 - `regression/`: rollout/trajectory/replay contracts, retail topology and configured
-  rollout correctness, evaluation, artifacts, installed packaging, tracking,
+  rollout correctness, evaluation, artifacts, installed packaging,
   and distributed runtime helpers.
 - `smoke/`: standalone CLI and local-policy workflows. This directory exists;
   smoke markers can additionally identify short checks in other directories.

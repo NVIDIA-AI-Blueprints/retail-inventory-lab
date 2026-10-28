@@ -1,37 +1,18 @@
 # SPDX-FileCopyrightText: Copyright (c) 2026-2026, NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 # SPDX-License-Identifier: Apache-2.0
 
-"""Experiment tracking configuration.
-
-Defines TensorBoard tracking settings for direct callers and examples.
-"""
+"""Caller-owned TensorBoard configuration for the MLP training example."""
 
 from __future__ import annotations
 
 from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
-
-
-class TensorBoardConfig(BaseModel):
-    """TensorBoard backend settings."""
-
-    model_config = ConfigDict(extra="forbid")
-
-    enabled: bool = True
-    log_dir: str = "runs"
-
-
-class TrackingConfig(BaseModel):
-    """Unified tracking configuration for direct library callers."""
-
-    model_config = ConfigDict(extra="forbid")
-
-    tensorboard: TensorBoardConfig = TensorBoardConfig()
+from torchrl.record.loggers import Logger, TensorboardLogger
 
 
 class TensorBoardTrackingConfig(BaseModel):
-    """Explicit caller-owned TensorBoard destination."""
+    """TensorBoard destination selected by the training caller."""
 
     model_config = ConfigDict(extra="forbid", frozen=True)
 
@@ -40,7 +21,7 @@ class TensorBoardTrackingConfig(BaseModel):
 
 
 class TrackingProtocol(BaseModel):
-    """Opt-in caller-owned tracking selection with no implicit destination."""
+    """Explicit tracking destinations for the MLP training example."""
 
     model_config = ConfigDict(extra="forbid", frozen=True)
 
@@ -48,15 +29,24 @@ class TrackingProtocol(BaseModel):
 
     @model_validator(mode="after")
     def backend_kinds_are_unique(self) -> TrackingProtocol:
+        """Reject duplicate TensorBoard destinations."""
         kinds = [backend.kind for backend in self.backends]
         if len(kinds) != len(set(kinds)):
             raise ValueError("tracking backend kinds must be unique")
         return self
 
 
-__all__ = [
-    "TensorBoardConfig",
-    "TensorBoardTrackingConfig",
-    "TrackingConfig",
-    "TrackingProtocol",
-]
+def create_torchrl_logger(
+    *,
+    config: TrackingProtocol | None,
+    run_name: str,
+    rank: int = 0,
+) -> Logger | None:
+    """Create a TensorBoard logger on rank zero when requested."""
+    if rank != 0 or config is None or not config.backends:
+        return None
+
+    return TensorboardLogger(
+        exp_name=run_name,
+        log_dir=config.backends[0].log_dir,
+    )

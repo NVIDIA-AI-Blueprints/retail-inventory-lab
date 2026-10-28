@@ -44,8 +44,8 @@ and [reproducibility](evaluation.md#reproducibility).
 
 ## Tracking
 
-Base installations include TensorBoard. Pass a separate TensorBoard tracking
-configuration to the training example.
+Base installations include TensorBoard for evaluation summaries. The MLP
+training example owns its optional TensorBoard tracking configuration.
 
 ## Episode Randomness
 

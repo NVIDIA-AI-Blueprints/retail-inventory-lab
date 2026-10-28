@@ -19,12 +19,17 @@ import logging
 from collections.abc import Mapping
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import TYPE_CHECKING, Any
-
-if TYPE_CHECKING:
-    from inventory_lab.tracking.tracker import Tracker
+from typing import Any, Protocol
 
 _log = logging.getLogger(__name__)
+
+
+class ArtifactTracker(Protocol):
+    """Caller-owned sink for saved evaluation artifacts."""
+
+    def log_artifact(self, local_path: str | Path) -> None:
+        """Record a saved artifact."""
+        ...
 
 
 _LOST_SALES_TRAJECTORY = "lost_" + "sales"
@@ -110,7 +115,7 @@ def save_results(
     result: Any,
     output_dir: str | Path | None = None,
     manifest: Any | None = None,
-    tracker: Tracker | None = None,
+    tracker: ArtifactTracker | None = None,
 ) -> Path | None:
     """Serialize evaluation results to disk.
 
@@ -124,11 +129,8 @@ def save_results(
         Optional :class:`~inventory_lab.evaluation.manifest.ExperimentManifest`.
         If provided, saved as ``manifest.json`` in the run directory.
     tracker:
-        Optional experiment tracker.  When provided, ``summary.json`` and
-        (if present) ``manifest.json`` are propagated as artifacts after
-        the local writes complete.  Per-backend failures are isolated by
-        :class:`~inventory_lab.tracking.tracker.CompositeTracker` so a
-        broken tracking backend cannot affect local-disk persistence.
+        Optional caller-owned artifact sink. When provided, saved summary,
+        identity, and manifest paths are passed to ``log_artifact``.
     """
     if output_dir is None:
         _log.info("No output_dir specified; skipping result serialization.")
@@ -397,9 +399,6 @@ def log_to_tensorboard(
 ) -> None:
     """Log aggregated KPIs to TensorBoard.
 
-    Delegates to :class:`~inventory_lab.tracking.tensorboard_tracker.TensorBoardTracker`
-    for consistency with the unified tracking system.
-
     Parameters
     ----------
     result:
@@ -409,13 +408,18 @@ def log_to_tensorboard(
     global_step:
         Step index for TensorBoard (useful for tracking across evaluations).
     """
-    from inventory_lab.config.tracking import TensorBoardConfig
-    from inventory_lab.tracking.tensorboard_tracker import TensorBoardTracker
+    from torch.utils.tensorboard.writer import SummaryWriter
 
-    tracker = TensorBoardTracker(TensorBoardConfig(log_dir=str(log_dir)))
-    tracker.start_run()
-    tracker.log_summary(result.summary)
-    tracker.end_run()
+    writer = SummaryWriter(log_dir=str(log_dir))
+    try:
+        for metric, stats in result.summary.items():
+            if "value" in stats:
+                writer.add_scalar(f"eval/{metric}", stats["value"], global_step=global_step)
+            else:
+                for stat_name, value in stats.items():
+                    writer.add_scalar(f"eval/{metric}/{stat_name}", value, global_step=global_step)
+    finally:
+        writer.close()
     _log.info("Logged KPIs to TensorBoard at %s", log_dir)
 
 

@@ -6,8 +6,7 @@
 An ``ExperimentManifest`` captures everything needed to reconstruct or
 understand a completed experiment run: the full config snapshot, code
 revision, runtime environment, seeds, device, wall-clock timestamps,
-and pointers to tracking backends (TensorBoard log directory and Ray Tune
-experiment ID).
+and pointers to downstream sweep experiments.
 
 The manifest is saved as ``manifest.json`` alongside other result
 artifacts (``summary.json``, ``episodes.parquet``, etc.).
@@ -129,8 +128,6 @@ class ExperimentManifest:
         ISO-8601 UTC timestamp when the run completed (set by ``finalize``).
     wall_clock_seconds:
         Elapsed wall time in seconds (set by ``finalize``).
-    tensorboard_log_dir:
-        TensorBoard log directory path, or ``None``.
     ray_tune_experiment_id:
         Ray Tune experiment name/ID for sweep runs, or ``None``.
     ray_tune_trial_id:
@@ -152,7 +149,6 @@ class ExperimentManifest:
     start_time: str = ""
     end_time: str = ""
     wall_clock_seconds: float = 0.0
-    tensorboard_log_dir: str | None = None
     ray_tune_experiment_id: str | None = None
     ray_tune_trial_id: str | None = None
     extra: dict[str, Any] = field(default_factory=dict)
@@ -250,28 +246,6 @@ def _get_git_info() -> tuple[str, bool]:
     return sha, dirty
 
 
-def _extract_tracker_metadata(tracker: Any) -> dict[str, str | None]:
-    """Extract the TensorBoard log directory from a CompositeTracker."""
-    result: dict[str, str | None] = {
-        "tensorboard_log_dir": None,
-    }
-
-    backends = getattr(tracker, "trackers", [])
-    for backend in backends:
-        cls_name = type(backend).__name__
-
-        if cls_name == "TensorBoardTracker":
-            writer = getattr(backend, "_writer", None)
-            if writer is not None:
-                result["tensorboard_log_dir"] = getattr(writer, "log_dir", None)
-            else:
-                cfg = getattr(backend, "_config", None)
-                if cfg is not None:
-                    result["tensorboard_log_dir"] = getattr(cfg, "log_dir", None)
-
-    return result
-
-
 def build_scenario_manifest(
     *,
     scenario_components: ScenarioComponents,
@@ -280,7 +254,6 @@ def build_scenario_manifest(
     evaluation_protocol: EvaluationProtocol,
     base_seed: int,
     horizon: int,
-    tracker: Any | None = None,
     extra: dict[str, Any] | None = None,
 ) -> ExperimentManifest:
     """Build a standalone evaluation manifest from the public model boundary."""
@@ -288,9 +261,6 @@ def build_scenario_manifest(
         horizon=horizon, world_size=runtime.world_size
     )
     git_sha, git_dirty = _get_git_info()
-    tracker_meta = _extract_tracker_metadata(tracker) if tracker is not None else {
-        "tensorboard_log_dir": None,
-    }
     identity = (
         execution_identity
         if isinstance(execution_identity, ExecutionIdentity)
@@ -321,7 +291,6 @@ def build_scenario_manifest(
         seeds=[base_seed, *[seed for seed in evaluation_protocol.episode_seeds if seed != base_seed]],
         device=runtime.device,
         start_time=datetime.now(UTC).isoformat(),
-        tensorboard_log_dir=tracker_meta["tensorboard_log_dir"],
         extra=extra or {},
     )
 

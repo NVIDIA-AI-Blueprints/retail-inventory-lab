@@ -73,12 +73,6 @@ module = [
 ]
 ignore_missing_imports = true
 
-[[tool.mypy.overrides]]
-module = [
-    "inventory_lab.tracking.tensorboard_tracker",
-]
-disallow_untyped_calls = false
-
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 addopts = "-v --tb=short"

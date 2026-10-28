@@ -1,7 +1,8 @@
 # Inventory Lab Reference
 
 Scenario bundles own simulator truth. Callers supply runtime, policy, training
-or evaluation protocol, tracking, and output inputs separately. There is no
+or evaluation protocol, and output inputs separately; the MLP example also owns
+its optional tracking input. There is no
 composite experiment configuration or separate YAML topology loader.
 
 ## Public API Entry Points
@@ -45,7 +46,7 @@ caller inputs live in [`examples/configs/`](../../examples/configs/).
 - `EvaluationProtocol` owns explicit per-episode seeds, measurement windows,
   and metrics.
 - `TrainingProtocol` owns PPO optimization and update settings.
-- `TrackingProtocol` owns optional TensorBoard destinations.
+- The maintained MLP example owns its optional TensorBoard tracking configuration.
 
 For authoring, see [scenarios](scenarios.md), [policies](policies.md),
 [training](training.md), and [evaluation](evaluation.md).
