@@ -29,6 +29,7 @@ See [Arena getting started](docs/arena/getting-started.md) for the full setup.
 | --- | --- |
 | 🤖 Coordinate policy discovery with AI agents | [Get started with Arena](docs/arena/getting-started.md) |
 | 🧪 Use the simulator and evaluation library directly | [Get started with Inventory Lab](docs/lab/getting-started.md) |
+| 📈 Run reference, imitation, PPO, and solver examples | [Explore policy examples](examples/README.md) |
 | 📚 Explore Documentation | [Documentation](docs/README.md) |
 | 🚀 Deploy a preconfigured environment | [Nebius](docs/deployment/nebius.md) |
 | 🛠️ Develop this project | [Contributing](CONTRIBUTING.md) |
@@ -45,8 +46,9 @@ actions, rewards, and episode results through Gymnasium-compatible environments.
 The simulator enforces inventory, lane, storage, and capacity constraints,
 advances shipments, samples demand, and computes holding, lost-sales, ordering,
 and shipping costs. Rewards are the negative total cost. Heuristic policies run
-directly; learned policies train through TorchRL. Custom optimization policies
-can use NVIDIA cuOpt through the same policy interface.
+directly; learned policies can train with PyTorch or TorchRL. The
+[examples project](examples/README.md) demonstrates imitation learning, PPO,
+and NVIDIA cuOpt policies against native simulator evaluations.
 
 GPU execution accelerates larger batches and Monte Carlo rollouts. Shared
 scenarios, deterministic seeds, and consistent KPI definitions support

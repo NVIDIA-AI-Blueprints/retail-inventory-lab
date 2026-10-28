@@ -49,6 +49,32 @@ jobs:
       - name: Check source headers
         run: python .github/scripts/check_source_headers.py
 
+  examples:
+    name: Policy examples / Python 3.13
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      UV_PYTHON: "3.13"
+      UV_NO_PROGRESS: "1"
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.13"
+      - name: Install uv
+        run: python -m pip install --upgrade pip uv
+      - name: Install examples
+        run: uv sync --directory examples --frozen
+      - name: Check example source
+        run: |
+          uv run --directory examples --frozen ruff format --check src
+          uv run --directory examples --frozen ruff check src
+      - name: Evaluate baseline smoke
+        run: |
+          uv run --directory examples --frozen python src/s-s/evaluate.py \
+            --evaluation configs/evaluation/baseline_smoke.yaml \
+            --output "${RUNNER_TEMP}/inventory-lab-example-smoke"
+
   tests:
     name: ${{ matrix.package }} / Python ${{ matrix.python-version }}
     runs-on: ubuntu-latest
@@ -131,7 +157,7 @@ jobs:
 
       - name: Lint inventory-lab
         if: ${{ matrix.package == 'inventory-lab' && steps.package_paths.outputs.changed == 'true' }}
-        run: uv run --no-project python -m ruff check inventory-lab/inventory_lab inventory-lab/tests examples
+        run: uv run --no-project python -m ruff check inventory-lab/inventory_lab inventory-lab/tests
 
       - name: Run inventory-lab tests
         if: ${{ matrix.package == 'inventory-lab' && steps.package_paths.outputs.changed == 'true' }}

@@ -1,7 +1,0 @@
-kind: local_python_policy
-source_path: example_policy.py
-parameters:
-  reorder_point: 5.0
-  request_quantity: 25.0
-asset_paths:
-  selection: selection.json

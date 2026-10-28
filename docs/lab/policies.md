@@ -1,6 +1,6 @@
 # Implement a Policy
 
-Heuristic policies run directly; learned policies train through TorchRL.
+Heuristic policies run directly; learned policies can train with PyTorch or TorchRL.
 Optimization policies can use NVIDIA cuOpt or another solver. All policies
 request shipments while the simulator enforces feasibility and computes costs,
 rewards, and KPIs.
@@ -14,27 +14,23 @@ solvers, or trusted local policy implementations. These interfaces expose
 different inputs; a state-based policy is not automatically equivalent to a
 partially observable learned policy.
 
-Start from the maintained
-[local policy source](../../examples/policy/example_policy.py)
-and [policy configuration](../../examples/policy/policy.yaml).
-Keep the factory and requested-action contract below, and replace the decision
-logic with your own algorithm. For a learned policy, follow [training](training.md).
+Start with the [native `(s, S)` evaluator](../../examples/src/s-s/evaluate.py)
+or the [cuOpt policy example](../../examples/src/cuopt-lp/README.md). For a
+learned policy, follow [training](training.md). The trusted local Python policy
+contract below remains available to custom callers.
 
-## Evaluate Local Code
+## Evaluate an Example Policy
 
-Run the maintained local-policy example from the repository root:
+Run the native reference from the `examples/` directory:
 
 ```bash
-uv run --package inventory-lab python examples/policy/evaluate.py \
-  --scenario baseline --policy-config examples/policy/policy.yaml \
-  --device cpu --num-envs 2 --world-size 1 --horizon 2 --base-seed 42 \
-  --evaluation-protocol examples/configs/evaluation/cpu_smoke.yaml \
-  --output-dir /tmp/inventory-lab-local-policy --trajectories
+uv run --frozen python src/s-s/evaluate.py \
+  --evaluation configs/evaluation/baseline_smoke.yaml \
+  --output /tmp/inventory-lab-ss
 ```
 
-Copy the policy source, YAML, and declared assets together when starting your
-own implementation. Source and asset paths resolve from the policy YAML's
-parent directory. Add `--validate-only` to check construction before rollout.
+The [examples guide](../../examples/README.md) covers imitation, PPO, and
+other policy families. Choose a new output directory for each run.
 
 ## Trusted Local Python Policy Contract
 
@@ -42,10 +38,8 @@ parent directory. Add `--validate-only` to check construction before rollout.
 the fixed `kind: local_python_policy` contract. It contains only
 `source_path`, canonical finite-JSON `parameters`, and an `asset_paths` mapping
 from safe unique names to unique files. Source and asset paths must be safe,
-non-empty POSIX-relative paths. The standalone caller supplies the policy
-config file's parent directory as the policy root; assistant-managed callers
-supply the experiment workspace and separately bind every input by SHA-256.
-The shared builder never infers a root.
+non-empty POSIX-relative paths. The caller supplies the policy root; the shared
+builder never infers one.
 
 Resolution rejects absolute paths, backslashes, `.` paths, `..` traversal,
 symlinks, directories, missing files, duplicate asset paths, and anything that
@@ -78,21 +72,10 @@ times, transition order, feasibility, charged costs, rewards, and KPIs. A
 local policy only requests actions; mutable policy code receives policy-side
 scenario components loaded independently from execution-owned components.
 
-`--validate-only` performs config, path, asset, scenario-component, factory,
-runtime, and evaluation-protocol validation without initializing rollout or
-writing output. Standalone source and asset paths resolve only relative to the
-policy config file's parent; there is no policy-root CLI override. Rank-zero
-results use the completed execution identity and the existing result artifact
-schemas. `manifest.extra.local_policy` contains the exact validated policy
-config, the SHA-256 of the source bytes that were compiled and executed, and a
-name-sorted mapping of asset SHA-256 values, but never the absolute policy root.
-The builder hashes every resolved asset before invoking the factory, verifies
-source and asset bytes immediately after construction, and the standalone
-evaluator verifies them again on every rank after evaluation before any rank
-returns or rank zero prints or persists output. A mutation observed at either
-boundary fails closed. Trusted code that changes and restores identical bytes
-entirely between verification boundaries is excluded from this guarantee. This
-policy identity is separate from the resolved simulator execution identity.
+The builder hashes every resolved asset before invoking the factory and verifies
+source and asset bytes immediately after construction. Callers own any later
+verification and manifest metadata. Policy identity remains separate from the
+resolved simulator execution identity.
 
 Local policy internals may use rules, models, solvers, search, or any other
 trusted implementation. Only the implementation-neutral construction and
@@ -143,13 +126,11 @@ or service metrics.
 
 ### Custom decision contexts
 
-The maintained copyable driver at
-`examples/ss/dynamic_policy_inputs_driver.py` demonstrates a trusted-local
-decision-context treatment. Its time-indexed scale schedules can vary demand
-moments, lead-time moments, or any shared cost tensor while omitted fields reuse
-configured defaults. Python callers can use the returned
-`policy_input_provider`, `action_metric_mask`, and metadata with the public
-evaluation APIs; Inventory Lab does not load arbitrary drivers through its CLI.
+Python callers can implement a trusted-local decision-context treatment through
+`policy_input_provider`, `action_metric_mask`, and evaluation metadata. The
+provider may vary demand moments, lead-time moments, or shared cost tensors;
+omitted fields can reuse configured defaults. Inventory Lab does not load
+arbitrary drivers through a CLI.
 
 The [mathematical contract](mathematics.md#a12-dynamic-policy-input-snapshot-and-baseline-ss-policy)
 defines snapshot timing and the built-in SS calculation. Use [evaluation](evaluation.md)

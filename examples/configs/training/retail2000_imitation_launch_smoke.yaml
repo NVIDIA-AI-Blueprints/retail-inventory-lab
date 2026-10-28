@@ -1,0 +1,25 @@
+# Ordered retail2000 campaign; execute only after the completed reference handoff.
+scenario: retail_10n_2000sku_v1
+seed: 42
+horizon: 8
+model:
+  hidden_sizes:
+  - 128
+  - 128
+  quantity_std: 0.1
+  bound_multiplier: 4.0
+  unsupported_gate_floor: 0.005
+  family: per_sku_gated_mlp
+imitation:
+  train_episodes: 64
+  validation_episodes: 16
+  epochs: 2
+  minibatch_size: 2048000
+  lr: 0.0003
+  weight_decay: 0.0001
+  validate_every: 1
+  max_grad_norm: 1.0
+runtime:
+  device: cpu
+  num_envs: 32
+  world_size: 1

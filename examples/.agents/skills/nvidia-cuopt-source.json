@@ -1,0 +1,161 @@
+{
+  "repository": "https://github.com/NVIDIA/skills",
+  "revision": "029363a2023c0b24b1a75ddbeac11cd286d74afb",
+  "installation_directory": ".agents/skills",
+  "discovery_directory": ".agents/skills",
+  "skills": [
+    {
+      "name": "cuopt-developer",
+      "source_path": "skills/cuopt-developer",
+      "sha256": {
+        "BENCHMARK.md": "dd2ebe4e3f68f791aacf5e6487d49ec75406945d82c686fe7da23aaa963f0c84",
+        "SKILL.md": "92a3aef4cf607656d665087b69829663dcca2a518c19adeb5f52018fbf2929a4",
+        "benchmark/evals.json": "21d45dcd233a0c18c76b5322903168ddfeccae99fc1a109ba9605708e12a4799",
+        "evals/evals.json": "0aa71a39577151b574d6088539759bb3e2637e3c916f1ff3b2ab71537d0e82fb",
+        "references/build_and_test.md": "06b51e2be78237d32174fba708fddef7320b5c5375018553f4c9933ea553938a",
+        "references/contributing.md": "5915285f12bd30c1ebbc19f28052b9bbfd4e838d52ee060360e9ad60164b488d",
+        "references/conventions.md": "9919506d2ef728109bc85995820a03711da3dd65f2b61b559641a6236f9a8d3a",
+        "references/first_time_setup.md": "e5e505175fe2f63e114be7fe19927b8420dc587f3f6a126816af5a608fd76313",
+        "references/python_bindings.md": "6a43638017d3592e25b7c64a0b6abd02446ccdd242b8a4fdd72bd02b4dbf2294",
+        "references/troubleshooting.md": "92ad6bd1a2c668c28bc6f50ccc649a6a95a8b7086158be0d6892be95717e3a57",
+        "references/vrp_skills.md": "99a0fdff6b4648bfb0be26d6e379d539f2bd18f7f3c0dac98b182603ba9ba8ad",
+        "resources/numerical_debugging.md": "d54961eff729850c3e178062f7f64e532a9c895123ce1da1f7627574f6232681",
+        "skill-card.md": "4499608dc63a7c9cb1da6c884ba2dd81d64e49eae25790dcc4fd4e9702da2e07",
+        "skill.oms.sig": "21c9621e2bb0d4426925ff4385e1ba5dd590b4c830e41d815de9026b031bcda0"
+      }
+    },
+    {
+      "name": "cuopt-install",
+      "source_path": "skills/cuopt-install",
+      "sha256": {
+        "BENCHMARK.md": "5c9f881c52d37bc7cbf2109ec81da69d8342f9dffbfa96380a61fefa401f6777",
+        "SKILL.md": "37940e3e785a71bef54c07cac265327218b1cf4177078d1e67a251aac79e4187",
+        "benchmark/evals.json": "096eae9abbd79ae3c73bbe00adbb03eae96d5bd94ca57c519d9201b4d8d6e26c",
+        "evals/evals.json": "d54697cfe273e626d58e6934f491eb92e08986cdb272d49b11c0033cbb3fac47",
+        "references/verification_examples.md": "fcdd39391171eeeec5dfd15d38d327db95cda1784c9a47b6fae0c34ef63a6db0",
+        "skill-card.md": "f3225761cfb8569d45e7aae8e4e025ceba69cf2dbf49270fa25ca3c1c66edc9b",
+        "skill.oms.sig": "e4d2b49d52ed3c4a3c707cc92c4e11a3a403a24c38c2747469c8a5f7ad3c3e9a"
+      }
+    },
+    {
+      "name": "cuopt-multi-objective-exploration",
+      "source_path": "skills/cuopt-multi-objective-exploration",
+      "sha256": {
+        "BENCHMARK.md": "233d989263a3a2dba95e6c9db0dd999fe205e7b4b56ac8982709a72e69aa0908",
+        "SKILL.md": "4d05c810fd3db1d1032bfe929cfceb6c5574f625e46634cca3719966a99b5216",
+        "evals/evals.json": "2333f66dfa0edd56eede2eade7602fb362af1800cb1c6a9c0c6182d8d8e4a873",
+        "skill-card.md": "d0cfdfe220bd399b1606a81a602e946e5312f9a8a205bb878e276f88fee0698b",
+        "skill.oms.sig": "0cb34a296170c2fe4939b75621f2859d6cae639e440dc9b71680d1e859fe6b84"
+      }
+    },
+    {
+      "name": "cuopt-numerical-optimization-api",
+      "source_path": "skills/cuopt-numerical-optimization-api",
+      "sha256": {
+        "BENCHMARK.md": "262d07949584d1ffc91b5ea4c32987fe77494ffcc4bcedd44b805cd04c7914a3",
+        "SKILL.md": "22d98062800f03fb907b52c406f928da607c27d700345dc5c55306781ec9bfed",
+        "assets/c/README.md": "80080653f6b4f90f4a44f12f6705c7b933e6bf5586d721d536a417ea3099b99d",
+        "assets/c/lp_basic/README.md": "ba4bc35024cb2e2fea579224c21f7b5614b9f1e0e45ef410fdfd6b2ea9724c36",
+        "assets/c/lp_basic/lp_simple.c": "54df28f49a0c1afae13bbb9368d50a9080e4d3766b39b3a25771cf1d5548d07a",
+        "assets/c/lp_duals/README.md": "b9d30c0f5fd090719b672d89f3f36b7a4dd00ce1e06af65da07e9a7fc7b45177",
+        "assets/c/lp_duals/lp_duals.c": "6c4b059ce1220dca853cd628a3582d1381c76a5723d3192caf013ac85fce9675",
+        "assets/c/lp_warmstart/README.md": "8eb19380b49c41036bf0e2ed4dc2a91a9ef3bc699c00362b8b7ea983d9acad43",
+        "assets/c/milp_basic/README.md": "c8f9f30d6bf59955fe213349e53c6ba9ac55fe6e3988af3da5f34ccceadc32b5",
+        "assets/c/milp_basic/milp_simple.c": "8b5289b788cd220f99a8f4e9d6c1de9dc26abd4b3743dd64332626b116f7e07b",
+        "assets/c/milp_production_planning/README.md": "46dd9b33e86a8156b22f8c64944aac0891ae166d4d83f6a3f654a3ec61fc107c",
+        "assets/c/milp_production_planning/milp_production.c": "5ca46828f62971b70e481fc5c6fc2b8eff1ca06cb5bbd4e001f9e2beeb4994fa",
+        "assets/c/mps_solver/README.md": "76d650631964cf8b2ad379a0c25a61739d5dcb0d2746276abdc6805d76eee4dc",
+        "assets/c/mps_solver/data/sample.mps": "30b3f871918160e9c1c5e760e39e9e5a973e51aaad09798765c8ca741641bb04",
+        "assets/c/mps_solver/mps_solver.c": "f53299f1bb6833e9edfdd12b7112845c240c2da0521f88b03e3f65ea0aab5eff",
+        "assets/cli/README.md": "e0ba100e776ae7047b4014da489c3e4f3d730752271998debc9af029953acc45",
+        "assets/cli/lp_production/README.md": "b25af53197c5d20ec2976ba786e6e6a25f0eb568d7c532eefeec06736d1925a8",
+        "assets/cli/lp_production/production.mps": "e56ae2fef98dfa6b341566942aad5b7467958fcd92b793402f49d0c7bf762c01",
+        "assets/cli/lp_simple/README.md": "bc13fe6884a32d9da5b11475ccf98f68f1fdabe706d4b3c38c7be08401435bf5",
+        "assets/cli/lp_simple/sample.mps": "30b3f871918160e9c1c5e760e39e9e5a973e51aaad09798765c8ca741641bb04",
+        "assets/cli/milp_facility/README.md": "cda5b7afe62b7169a160618ad16311924d3a07fadede5db41edb7df325c63b05",
+        "assets/cli/milp_facility/facility.mps": "368705697db45b3b3e1708bd1391e167d5a9f5348816514d0a801c2ce579f08c",
+        "assets/python/README.md": "e621dda2e5d7a52ca97cd3190b4b46c56a4d93382a7c5b1b63b718f47126341f",
+        "assets/python/least_squares/README.md": "668b72b0d819ac36af2381614ebb78db5377d091745f29e49801f28cce7f6acd",
+        "assets/python/least_squares/model.py": "2caa81435a4136e871a3fbb4bbe108cc1b56fa392a466257884fc2f5c39e4d87",
+        "assets/python/lp_basic/README.md": "4acc17c77d3de29d7afe4d4176001f945f58f4f1f219854e57c7b28519284d25",
+        "assets/python/lp_basic/model.py": "f941f7956ce689afbe9e8018899d651ae8823f1357fcaad14ab9e475e15f37bc",
+        "assets/python/lp_duals/README.md": "24d1649b4200621a6d5f6be74923c797c7c8e551f4384da51a282262dff5bef0",
+        "assets/python/lp_duals/model.py": "50888d88c2df91597c5dfa4b223e75806eeda818232ab5c766301b7d5f248463",
+        "assets/python/lp_warmstart/README.md": "8dc345421a300259c62537e3eb6f040ba25de3ccabef07355423f3448ace5f88",
+        "assets/python/lp_warmstart/model.py": "591ba5f376d666f7764f91d01635e05249929f4c0abd1d90c16dee647c04536f",
+        "assets/python/maximization_workaround/README.md": "f936a6b8a716a92aa909de3e9215c67a309b2122a8a809cdd9dd654c5cc627b9",
+        "assets/python/maximization_workaround/model.py": "4157cbfa815fe878316b95f1d4f6688c77cd0aa3bb8caa0835d98a4a108f0bf7",
+        "assets/python/milp_basic/README.md": "0d6c4ba7dba018764c89699b9723bf59ba1ac4fc155c7551900665cfe929db4b",
+        "assets/python/milp_basic/incumbent_callback.py": "1220591fbbcd51807f1d126f8960fbd417177f56bab2e214cbc760169faacd16",
+        "assets/python/milp_basic/model.py": "d48f179e2a8c097a80f532a1bc20c12944059affd42d2e50e226f66767918aa4",
+        "assets/python/milp_production_planning/README.md": "4d7b2481d7e7cecb7ae7364078d3660dc511fe16b67f7288a521c7a8f6af3557",
+        "assets/python/milp_production_planning/model.py": "0109d316bfdc037f2707f909e4134c4169d3703b3420c1239f140fed4439ccbf",
+        "assets/python/mps_solver/README.md": "78a9078033d49a96774251aa7edf1322cf964b293a4f6376ed5b97aa199cffaa",
+        "assets/python/mps_solver/data/README.md": "18d3b6047149167392e39ecd47326cc3ffe124c6ef9468d54172ac69603d2549",
+        "assets/python/mps_solver/data/sample.mps": "30b3f871918160e9c1c5e760e39e9e5a973e51aaad09798765c8ca741641bb04",
+        "assets/python/mps_solver/model.py": "ae52c273cd3823e8a216207489eac919aac1b7ce59bde6960efef943457e4f4f",
+        "assets/python/mps_solver/results.md": "eb0cc93e3fb15c982a187cdca51068689380f2198cd4426a64f73b227ce8bf0e",
+        "assets/python/portfolio/README.md": "8e09791f50d3edcc8d220f275a7d627ba400700a126eb039d4be8812d7659b9f",
+        "assets/python/portfolio/model.py": "9dcf115d5887e4d903a897dbbbb49fe14fd8ad5f7ab420fd62df5601eebfc3b2",
+        "evals/evals.json": "8b7e5b590082222a1ad0c286987cc0b4fdb7f301547b00035113ce805c7a3017",
+        "references/c_api.md": "cdda9266dae5edd2de99c29ffa5b88002e3ef2b1b9ad585443ef8148cf16f00c",
+        "references/cli_api.md": "ec16c46e3b911d4236266fe7fef1aa5e70a1811bd5e2e0929e238ac79cb05e59",
+        "references/python_api.md": "5482e16c13a4e08496d67913277a5159aa11c19b7f1128abc8e90401f82dbcaa",
+        "references/qp_examples.md": "6e5aecf36d1d844406242a4a04844b43f6a6fd5b6bbbcd873c53f27912eece9a",
+        "skill-card.md": "5fd4fc65425acfdba798399a8fa523e833ced16760b284f7bd8c0ed96bc662a7",
+        "skill.oms.sig": "8d1d8fb9bb870752d52363b2a8d9dc16d8a5083a656782a78bb3bd8334dd572c"
+      }
+    },
+    {
+      "name": "cuopt-numerical-optimization-formulation",
+      "source_path": "skills/cuopt-numerical-optimization-formulation",
+      "sha256": {
+        "BENCHMARK.md": "4a39d3426971725b4e1b7acf86da4bd0c4365b7276fed5ca2c671c027c55b4ed",
+        "SKILL.md": "349af0dc4e57a34b40eb27734229c3c2298ad4d9b91b5489e6191ba2b2aaa36f",
+        "evals/evals.json": "f20765169fafb15e6d8c1c44c26a0c714f8deaeee3f957b90ecd2bd2066bdfc5",
+        "skill-card.md": "c31ab2ed997d39dd974e199651bee32e43fc61d9d326783f9812c12e997c57f8",
+        "skill.oms.sig": "e18a56a11506044d928c3e890615f039dccef5f9426cd655deec26918bf240e4"
+      }
+    },
+    {
+      "name": "cuopt-routing-api-python",
+      "source_path": "skills/cuopt-routing-api-python",
+      "sha256": {
+        "BENCHMARK.md": "2661ccc3422bab389aad46e8efb9fcca17bf9add9da30c906ee1aa5da4dc9056",
+        "SKILL.md": "def1266eecee8c0acb5895b573e31cd305bc026d17b201b8e79cb949ec41d9a9",
+        "assets/README.md": "c7002a3121983f3294efbe8c9541943bf24c89a07bea6a32007c774a2c808021",
+        "assets/pdp_basic/README.md": "e0d1a1fd7d0ad4e454d08f55de91bbede78ff1222d6a542d55aaacf71c5a7e62",
+        "assets/pdp_basic/model.py": "144da1df5de28d785a9b467b3d14417e716f532ac9b989046eaf7e4f5299a5fd",
+        "assets/vrp_basic/README.md": "0a85aef1c1be59989de40aa6ce9fe54e720e7095f086bc6f684f2b3c9da33894",
+        "assets/vrp_basic/model.py": "5245b77465a26b68aefbaa3249b51ef0da4505f4e1974cf6d0f44b1c78fc8070",
+        "evals/evals.json": "356684826b8e12d12e635538549b4a343fe2d333cbf6ab7c7db0b8c6ccac5f19",
+        "references/examples.md": "5eb35735559d935c21e20a49591d54c9b6fa9247217aa4776a5f8983cbd27f81",
+        "references/server_examples.md": "508bf4ae8cb5bc7e249b377260f1421b70d9d345bb5a6d16c6fa0b56e256825b",
+        "skill-card.md": "724b0b7eeaf8e2f113c123aada7a0dfa8a89ab6389862ac33205e1b1f74963f1",
+        "skill.oms.sig": "9fb782892bc579ef981aa088809cd1f01ceaa25e54dad84f58794c5bc99c5ce7"
+      }
+    },
+    {
+      "name": "cuopt-server-api-python",
+      "source_path": "skills/cuopt-server-api-python",
+      "sha256": {
+        "BENCHMARK.md": "e6cc32de298df6e0e97f1e904a33a98fc07e6a705a139263e0240b7d36c5c6f7",
+        "SKILL.md": "f8e388002685b1517db3a7d883676430fef54d884b63740fabb3d2b1ff8b9a99",
+        "assets/README.md": "bde18890fd9119f41af84deae4894f1bb8f4142c14ca10960dcbd7f80d76c3fa",
+        "assets/lp_basic/README.md": "8ecff4c847c5a554c34e5a07c4eb0c8e422aab9af310334ef20704a2da22da13",
+        "assets/lp_basic/client.py": "54a7a8511dc43088fd27d07182210b44b374496c391c02f8ac6a52760f5a0260",
+        "assets/milp_basic/README.md": "d0f1cd59e36951ea7afa2edc69223a4f40f25e2ae81d93c2d09f5a141302b6eb",
+        "assets/milp_basic/client.py": "7a75d5fcb3bce26c423801ba292f742ba91076dbb5038c7dec3ad95f06be5b8d",
+        "assets/pdp_basic/README.md": "8e7712429df41f45b06796b87f9bf10c95176e91a34704b1e0d4dd377cd0e072",
+        "assets/pdp_basic/client.py": "9cc8840bca79faa518df93d76dcf30dd93ba43e4025bcc94131e5289b58002da",
+        "assets/vrp_basic/README.md": "75bf4f7fe460f275a0e1b113e560dc67f9f3a0f297ecd4dcefec769a31269ef0",
+        "assets/vrp_basic/client.py": "b51e14176dc2da48465758508a23a4b975cada3f370c37ee5aebdb629d865498",
+        "assets/vrp_simple/README.md": "5eb58051964533f14e28c9c40cd67ddfe595057b017fd5613c6bdddacfdb6c7d",
+        "assets/vrp_simple/client.py": "9187a10b973e77a7dd36e7223d80181df25af444e575a82ee58746759b7f70dd",
+        "evals/evals.json": "a86bf3ecd0440979f265106d6cb63145802039e477583dc34aec7475a5138ba1",
+        "skill-card.md": "1fb51539d930517e0dd17656255d5b3641bb800fed1768884260b12836cda0a0",
+        "skill.oms.sig": "63b845baa74c231359cc7b3ffdb3ad037d1ebc0620e3e7b92a03fbf89df0f620"
+      }
+    }
+  ]
+}

@@ -100,15 +100,13 @@ legs. Supplier holding is zero; reward is negative total cost.
 
 ## Evaluation
 
-From the repository root:
+From `examples/`:
 
 ```bash
-uv run --package inventory-lab python examples/ss/evaluate.py \
+uv run --frozen python src/s-s/evaluate.py \
   --scenario retail_10n_2000sku_v1 \
-  --policy-config examples/configs/policies/baseline_ss_cpu_smoke.yaml \
-  --device cpu --num-envs 2 --world-size 1 --horizon 425 --base-seed 42 \
-  --evaluation-protocol examples/configs/evaluation/retail_10n_2000sku.yaml \
-  --output-dir artifacts/retail_2000sku_ss
+  --evaluation configs/evaluation/retail_10n_2000sku.yaml \
+  --output runs/retail2000-ss
 ```
 
 The separate caller-owned protocol provides 16 fixed held-out seeds, 60 warm-up

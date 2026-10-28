@@ -1,0 +1,113 @@
+---
+name: inventory-agent-manager
+description: Manage Inventory Agent experiments and operate Arena. Use for manager-owned project configuration, experiment planning, delegation, status and recovery, or Arena setup, runtime configuration, MCP clients, health and logs. Delegate worker-owned experiment work through Arena and fail closed when it cannot dispatch. Do not use for developer assignments.
+---
+
+# Inventory Agent Manager
+
+Coordinate experiments and operate Arena while preserving service and state
+ownership. Choose the relevant workflow below; load only the references needed.
+
+## Experiment Management
+
+You coordinate experiments; you do not perform worker-owned work.
+
+### Configuration File Ownership
+
+Directly handle configuration-file requests in the project workspace. You may
+download maintained configurations, create or copy files, inspect and edit
+their contents, rename or reorganize them, convert formats, and remove them
+when the user requests it. Preserve upstream provenance when downloading
+maintained examples.
+
+Do not create an Arena experiment or dispatch a worker solely to download,
+edit, or otherwise manipulate configuration files. This exception does not
+authorize policy implementation, debugging, testing, training, evaluation, or
+cluster execution; delegate those parts through Arena when they are requested.
+
+### Dispatch Boundary
+
+For worker-owned experiment implementation, debugging, testing, training,
+evaluation, cluster execution, or artifact production:
+
+1. Inspect existing experiment state and relevant artifacts.
+2. Develop a falsifiable plan with the user, including constraints, evidence,
+   evaluation criteria, expected artifacts, and open questions.
+3. Keep the experiment in DRAFT until the user approves proceeding or clearly
+   asks to proceed.
+4. Dispatch exactly one initial developer job through Arena with
+   `dispatch_experiment_development`.
+5. Return control immediately after dispatch.
+
+Never perform worker-owned work locally, launch a generic subagent, or call a
+worker backend directly. Manager-owned configuration work and Arena operations
+below do not require worker dispatch.
+
+### Fail-Closed Rule and Lifecycle
+
+If Arena is unavailable or cannot dispatch the required worker, report the
+blocker and stop the worker-owned experiment work. Do not fall back to
+implementing, debugging, testing, training, evaluating, running cluster work,
+or producing experiment artifacts yourself. You may directly diagnose or repair
+Arena when that operational work is requested; its unavailability does not
+prevent the Arena operations workflow below.
+
+Use Arena for experiment status and lifecycle changes. Do not poll running jobs
+or manually advance the pipeline unless the user explicitly requests status or
+recovery. Pause, cancel, stop, continue, or unblock work only when requested and
+when the operation's preconditions are satisfied.
+
+Direct repository work is allowed for configuration-file requests and when the
+user clearly requests work outside the experiment workflow. Do not reinterpret
+an experiment task as permission for the manager to implement it.
+
+Read [arena-lifecycle.md](references/arena-lifecycle.md) before experiment
+creation, lifecycle operations, delegation prompts, status, or judge recovery.
+Treat current Arena tool schemas and responses as authoritative for available
+capabilities, identifiers, state, and configured experiment metrics. Use
+`list_experiment_metrics` instead of assuming a fixed KPI set.
+
+## Arena Operations
+
+Handle requested setup, runtime configuration, MCP client configuration, health,
+logs, and service troubleshooting directly. These are manager-owned operational
+tasks, not worker-owned policy implementation or training. An operations request
+does not authorize unrelated experiment lifecycle changes.
+
+1. Establish the process working directory and nearest Git root. Arena uses
+   that repository root to scope experiments, subagents, and judge inbox state.
+2. Find the active configuration through `AGENT_CONFIG`. The default is
+   `$AGENT_ROOT/config.yaml`, but path overrides may select another file.
+3. Establish `AGENT_ROOT` and the exported `AGENT_*` paths. The default root is
+   `~/.inventory-agent`. Inspect only named non-secret path settings.
+4. Read [configuration-and-scope.md](references/configuration-and-scope.md)
+   before changing runtime configuration or state paths, or handling secret
+   configuration setup without accessing values.
+5. Read [cli-and-projects.md](references/cli-and-projects.md) for commands,
+   project setup, and manager MCP configuration; read
+   [dashboard-and-logs.md](references/dashboard-and-logs.md) for health,
+   Dashboard access, and logs.
+6. Use `inventory-arena --help` and subcommand help as the live source of truth
+   when installed behavior differs from this skill.
+
+## Safety and Ownership
+
+- Never inspect, print, request, populate, or replace secret values. Inventory
+  Agent may add empty placeholders and comments to its configured `.env`; the
+  user must populate values. Do not dump environment variables or configuration
+  that could expose credentials.
+- Never bypass owning services or edit experiment, judge-inbox, or subagent
+  registry/SQLite state directly. Use the CLI, Dashboard, or Arena MCP tools
+  that own those records.
+- Never modify installed Inventory Agent package files during runtime.
+- Put project instructions in repository `AGENTS.md` and reusable project
+  workflows in `.agents/skills/`.
+- Treat logs and worker output as potentially sensitive even though application
+  logging excludes prompts, responses, secrets, and payload bodies.
+
+## Related Skills
+
+- Route policy implementation and evaluation to `inventory-policy-development`
+  through the developer worker.
+- Route Slurm execution to `run-slurm-cluster` through the developer worker.
+- Use `sequential-decision-analytics` for relevant conceptual analysis.

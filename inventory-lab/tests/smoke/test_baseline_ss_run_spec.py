@@ -23,10 +23,10 @@ EXAMPLES = Path(__file__).resolve().parents[3] / "examples" / "configs"
 
 def test_baseline_ss_standalone_inputs_execute_and_write_manifest(tmp_path: Path) -> None:
     policy_config = BaselineSSPolicyConfig.model_validate(
-        yaml.safe_load((EXAMPLES / "policies/baseline_ss_cpu_smoke.yaml").read_text())
+        yaml.safe_load((EXAMPLES / "policies/baseline_ss.yaml").read_text())
     )
     protocol = EvaluationProtocol.model_validate(
-        yaml.safe_load((EXAMPLES / "evaluation/cpu_smoke.yaml").read_text())
+        yaml.safe_load((EXAMPLES / "evaluation/baseline_smoke.yaml").read_text())
     )
     runtime = RuntimeConfig(device="cpu", num_envs=2, world_size=1)
     components = load_scenario_components("baseline", device="cpu")
@@ -35,7 +35,7 @@ def test_baseline_ss_standalone_inputs_execute_and_write_manifest(tmp_path: Path
         policy=build_policy(policy_config, components.graph),
         runtime=runtime,
         evaluation_protocol=protocol,
-        horizon=2,
+        horizon=8,
         retain_rollout_results=False,
     )
     output = save_results(
@@ -47,7 +47,7 @@ def test_baseline_ss_standalone_inputs_execute_and_write_manifest(tmp_path: Path
             runtime=runtime,
             evaluation_protocol=protocol,
             base_seed=42,
-            horizon=2,
+            horizon=8,
         ),
     )
     assert output is not None

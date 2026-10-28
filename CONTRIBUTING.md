@@ -1,7 +1,7 @@
 # Contributing
 
-All Python, shell, JavaScript (`.js` and `.cjs`), and HTML source files,
-including tests and examples, must start with the two-line SPDX header from
+All maintained Python, shell, JavaScript (`.js` and `.cjs`), and HTML source
+files, including tests and `examples/src/`, must start with the two-line SPDX header from
 [NVIDIA's Apache2 guidance](https://nvidia.atlassian.net/wiki/spaces/OSS/pages/3205043483/Apache2+License):
 
 ```python
@@ -17,7 +17,8 @@ unchanged files annually. The header check accepts a four-digit year or an
 ordered range, including an equal-year range such as `2026-2026`.
 The complete license text belongs in `LICENSE`. Keep shell and Python
 shebangs on the first line, before the header. PR CI checks tracked source
-files; run the same check locally with:
+files. Imported skill assets in `examples/.agents/` and immutable evidence in
+`examples/runs/` are excluded from automated header insertion. Run the check locally with:
 
 ```bash
 uv run --no-project python .github/scripts/check_source_headers.py
@@ -27,8 +28,10 @@ Inventory Lab is a `uv` workspace with two primary projects:
 
 - `inventory-arena/` contains Arena services, the judge, Dashboard, and bundled skills.
 - `inventory-lab/` contains the simulator, Gymnasium and TorchRL adapters,
-  evaluation utilities, training support, and configuration. Root `examples/`
-  contains runnable library workflows.
+  evaluation utilities, training support, and configuration.
+- `examples/` is a separate Python 3.13 project with runnable policy workflows,
+  configurations, and curated evidence. Its `uv` environment uses the local
+  Inventory Lab checkout.
 
 Keep simulator semantics in `inventory-lab/inventory_lab/sim/`. Assistant code,
 environment adapters, policies, and examples should consume those semantics
@@ -60,7 +63,7 @@ or local secrets.
 Run the package checks from the repository root:
 
 ```bash
-uv run --directory inventory-lab --extra dev python -m ruff check inventory_lab tests scripts ../examples
+uv run --directory inventory-lab --extra dev python -m ruff check inventory_lab tests scripts
 uv run --python 3.11 --directory inventory-lab --extra dev python -m mypy inventory_lab
 uv run --directory inventory-lab --extra dev python -m pytest --collect-only -q
 uv run --directory inventory-lab --extra dev python -m pytest tests/unit -q
@@ -69,6 +72,21 @@ uv run --directory inventory-lab --extra dev python -m pytest tests/unit -q
 Use focused tests while iterating, then run the package-level checks relevant to
 the final change. GPU, multi-GPU, performance, and live-service tests require
 matching hardware or services and may be expensive.
+
+## Validate Examples
+
+Run from the repository root:
+
+```bash
+uv sync --directory examples --frozen
+uv run --directory examples --frozen ruff format --check src
+uv run --directory examples --frozen ruff check src
+uv run --directory examples --frozen python src/s-s/evaluate.py \
+  --evaluation configs/evaluation/baseline_smoke.yaml \
+  --output /tmp/inventory-lab-example-smoke
+```
+
+Choose an unused output directory for each evaluation.
 
 ## Validate Inventory Agent
 
@@ -89,7 +107,7 @@ For changes spanning both projects, run the shared lint command in addition to
 the package-specific checks:
 
 ```bash
-uv run ruff check inventory-lab/inventory_lab inventory-lab/tests examples inventory-arena/inventory_arena inventory-arena/tests
+uv run ruff check inventory-lab/inventory_lab inventory-lab/tests inventory-arena/inventory_arena inventory-arena/tests
 ```
 
 ## Submit a Pull Request

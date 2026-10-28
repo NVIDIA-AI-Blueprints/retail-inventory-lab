@@ -1,0 +1,28 @@
+reward_mode: negative_total_cost
+holding_cost:
+  supplier_0: 0
+  supplier_1: 0
+  supplier_2: 0
+  supplier_3: 0
+  dc_0: 0.01
+  dc_1: 0.01
+  retailer_0: 0.04
+  retailer_1: 0.04
+  retailer_2: 0.04
+  retailer_3: 0.04
+lost_sales_penalty:
+  retailer_0: 10.0
+  retailer_1: 10.0
+  retailer_2: 10.0
+  retailer_3: 10.0
+fixed_order_cost:
+  dc_0: 2.0
+  dc_1: 2.0
+  retailer_0: 0.5
+  retailer_1: 0.5
+  retailer_2: 0.5
+  retailer_3: 0.5
+variable_order_cost:
+  default_per_unit: 0.0
+shipping_cost:
+  default_per_unit: 0.0
