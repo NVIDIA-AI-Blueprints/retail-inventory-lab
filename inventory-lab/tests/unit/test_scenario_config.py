@@ -281,7 +281,9 @@ def test_nonexecutable_scenario_numbers_reject_before_graph_compilation(
         load_scenario_components(ScenarioReference(path="scenario"), workspace_root=tmp_path)
 
 
-@pytest.mark.parametrize("scenario_id", ["baseline", "retail_18n_100sku_v1", "retail_10n_2000sku_v1"])
+@pytest.mark.parametrize("scenario_id", [
+    "baseline", "retail_18n_100sku_v1", "retail_10n_2000sku_v1", "retail_10n_2000sku_constrained_v1",
+])
 def test_packaged_supplier_models_validate(scenario_id: str) -> None:
     supplier = load_scenario(scenario_id).supplier
     assert supplier.mode == "uncapacitated"
@@ -401,7 +403,9 @@ def test_unsafe_builtin_ids_are_rejected_before_lookup(scenario_id: str) -> None
 def test_safe_future_id_parses_before_catalog_resolution() -> None:
     reference = ScenarioReference(id="future_network-2")
     assert reference.id == "future_network-2"
-    with pytest.raises(ValueError, match="Available IDs: baseline, retail_10n_2000sku_v1, retail_18n_100sku_v1"):
+    with pytest.raises(ValueError, match=(
+        "Available IDs: baseline, retail_10n_2000sku_constrained_v1, retail_10n_2000sku_v1, retail_18n_100sku_v1"
+    )):
         load_scenario(reference)
 
 
