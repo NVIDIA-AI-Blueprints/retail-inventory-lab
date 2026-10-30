@@ -12,12 +12,18 @@ protocols, tracking, and output paths are separate caller inputs.
 | `baseline` | Small scenario for checks and initial policy development |
 | `retail_18n_100sku_v1` | Four-echelon network, 18 locations, 100 SKUs, 32 lanes, 2,800 actions |
 | `retail_10n_2000sku_v1` | Three-tier network, 10 locations, 2,000 SKUs, 16 lanes, 24,000 actions |
+| `retail_10n_2000sku_constrained_v1` | Same three-tier network with shared supplier/DC dispatch limits and a weekly capacity cycle |
 
 See the packaged [18-node assumptions](../../inventory-lab/inventory_lab/scenarios/retail_18n_100sku_v1/README.md)
 and [2,000-SKU assumptions](../../inventory-lab/inventory_lab/scenarios/retail_10n_2000sku_v1/README.md)
 for demand laws, lead times, initial inventory, sourcing, costs, and suggested
 evaluation commands. These synthetic bundles make no guarantee that learning
 improves on the baseline. The built-in SS policy uses primary routes only.
+
+The [constrained 2,000-SKU assumptions](../../inventory-lab/inventory_lab/scenarios/retail_10n_2000sku_constrained_v1/README.md)
+preserve the original demand, lead times, inventory, and costs while adding six
+shared capacity pools. See the [constrained retail benchmark](constrained-retail-benchmark.md)
+for evaluation protocols and controlled workspace variants.
 
 ## Copy a Bundle
 

@@ -45,13 +45,19 @@ fixed/Normal variants inline. Do not substitute one for the other.
 | Packaged `baseline` scenario | 5 / 7 / 10 / 37 | 11 |
 | Packaged `retail_18n_100sku_v1` scenario | 18 / 32 / 100 / 2,800 | 14 |
 | Packaged `retail_10n_2000sku_v1` scenario | 10 / 16 / 2,000 / 24,000 | 14 |
+| Packaged `retail_10n_2000sku_constrained_v1` scenario | 10 / 16 / 2,000 / 24,000 | 14 |
 
 Explicit edge-day support and projection cases author other depths to verify
 configuration changes propagate. The obsolete composite simulator/training YAML
-fixtures are removed. Baseline and both retail bundles are maintained packaged scenarios.
+fixtures are removed. Baseline and all three retail bundles are maintained packaged scenarios.
 `regression/test_retail_2000sku_scenario.py` checks the three-tier assortment,
 all authored demand/inventory values, lane laws, actual shipments/costs, public
 evaluation and Gym replay.
+`regression/test_retail_constrained_scenario.py` checks inheritance from retail
+v1, the six shared dispatch pools, weekly boundaries, allocation across SKUs and
+destinations, stock-before-capacity rationing, evaluation protocols, and measured
+cost reconciliation/replay. Synthetic requests prove every pool binds without
+depending on the native primary-only heuristic to exercise alternate suppliers.
 `regression/test_retail_network_scenario.py` independently checks retail v1
 routing, assortment, moments, initial-inventory and cost arithmetic, primary
 and alternate shipment flow, and reproducible public evaluation. Legacy
