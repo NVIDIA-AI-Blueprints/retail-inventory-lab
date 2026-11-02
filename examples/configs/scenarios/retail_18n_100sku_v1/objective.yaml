@@ -1,32 +1,59 @@
+# Holding: CU/unit/day; lost sales: CU/unfilled unit.
 reward_mode: negative_total_cost
 holding_cost:
-  supplier_0: 0
-  supplier_1: 0
-  supplier_2: 0
-  supplier_3: 0
-  dc_0: 0.01
-  dc_1: 0.01
-  warehouse_0: 0.02
-  warehouse_1: 0.02
-  warehouse_2: 0.02
-  warehouse_3: 0.02
-  retailer_0: 0.04
-  retailer_1: 0.04
-  retailer_2: 0.04
-  retailer_3: 0.04
-  retailer_4: 0.04
-  retailer_5: 0.04
-  retailer_6: 0.04
-  retailer_7: 0.04
+  supplier_0:
+    default: 0
+  supplier_1:
+    default: 0
+  supplier_2:
+    default: 0
+  supplier_3:
+    default: 0
+  dc_0:
+    default: 0.01
+  dc_1:
+    default: 0.01
+  warehouse_0:
+    default: 0.02
+  warehouse_1:
+    default: 0.02
+  warehouse_2:
+    default: 0.02
+  warehouse_3:
+    default: 0.02
+  retailer_0:
+    default: 0.04
+  retailer_1:
+    default: 0.04
+  retailer_2:
+    default: 0.04
+  retailer_3:
+    default: 0.04
+  retailer_4:
+    default: 0.04
+  retailer_5:
+    default: 0.04
+  retailer_6:
+    default: 0.04
+  retailer_7:
+    default: 0.04
 lost_sales_penalty:
-  retailer_0: 10.0
-  retailer_1: 10.0
-  retailer_2: 10.0
-  retailer_3: 10.0
-  retailer_4: 10.0
-  retailer_5: 10.0
-  retailer_6: 10.0
-  retailer_7: 10.0
+  retailer_0:
+    default: 10.0
+  retailer_1:
+    default: 10.0
+  retailer_2:
+    default: 10.0
+  retailer_3:
+    default: 10.0
+  retailer_4:
+    default: 10.0
+  retailer_5:
+    default: 10.0
+  retailer_6:
+    default: 10.0
+  retailer_7:
+    default: 10.0
 fixed_order_cost:
   dc_0: 2.0
   dc_1: 2.0

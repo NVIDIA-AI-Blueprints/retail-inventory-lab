@@ -605,6 +605,12 @@ def validate_scenario_consistency(scenario: LoadedScenario, graph: CompiledGraph
             if name not in node_names:
                 errors.append(f"Objective {field_name} node '{name}' not in graph nodes")
 
+    for field_name in ("holding_cost", "lost_sales_penalty"):
+        for name, rates in getattr(scenario.objective, field_name).items():
+            unknown = set(rates.per_sku) - sku_ids
+            if unknown:
+                errors.append(f"Objective {field_name} node '{name}' has unknown SKU IDs {sorted(unknown)}")
+
     edge_ids = set(graph.edge_id_to_idx)
     for edge_id in scenario.lead_time.edge_overrides:
         if edge_id not in edge_ids:

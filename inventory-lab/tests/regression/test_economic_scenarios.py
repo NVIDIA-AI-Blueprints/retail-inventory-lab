@@ -1,0 +1,127 @@
+# SPDX-FileCopyrightText: Copyright (c) 2026-2026, NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+# SPDX-License-Identifier: Apache-2.0
+
+"""Economic workspace bundles preserve physics and change only authored rates."""
+
+import math
+import runpy
+from pathlib import Path
+
+import pytest
+import torch
+import yaml
+
+from inventory_lab.config import (
+    EvaluationProtocol,
+    RuntimeConfig,
+    ScenarioReference,
+    load_scenario_components,
+)
+from inventory_lab.evaluation import run_scenario_evaluation
+from inventory_lab.policies import BaselineSSPolicy
+
+REPO_ROOT = Path(__file__).resolve().parents[3]
+SOURCE = REPO_ROOT / 'inventory-lab/inventory_lab/scenarios/retail_10n_2000sku_constrained_v1'
+VARIANTS = [
+    ('constrained_holding_2x', (0.02, 0.08, 10.0)),
+    ('constrained_economic_balanced', (0.02, 0.08, 5.0)),
+    ('constrained_economic_strong', (0.04, 0.16, 5.0)),
+    ('constrained_economic_sku_classes', None),
+]
+
+
+@pytest.fixture(scope='module')
+def bundles(tmp_path_factory):
+    prepare = runpy.run_path(str(REPO_ROOT / 'inventory-lab/scripts/prepare_economic_scenarios.py'))['prepare']
+    output = tmp_path_factory.mktemp('economic-scenarios')
+    prepare(REPO_ROOT / 'scenarios/economic_variants.yaml', output)
+    return output
+
+
+@pytest.fixture(scope='module', params=VARIANTS, ids=[item[0] for item in VARIANTS])
+def variant(request, bundles):
+    name, rates = request.param
+    components = load_scenario_components(
+        ScenarioReference(path=name), workspace_root=bundles, device='cpu',
+    )
+    return components, rates
+
+
+def test_only_objective_rates_differ_from_reference(variant):
+    components, _ = variant
+    bundle = components.scenario.bundle_root
+    for path in SOURCE.rglob('*'):
+        if path.suffix in {'.yaml', '.csv'} and path.name != 'objective.yaml':
+            assert (bundle / path.relative_to(SOURCE)).read_bytes() == path.read_bytes()
+    source = yaml.safe_load((SOURCE / 'objective.yaml').read_text())
+    objective = components.scenario.objective.model_dump()
+    for field in ('reward_mode', 'fixed_order_cost', 'variable_order_cost', 'shipping_cost'):
+        assert objective[field] == source[field]
+    assert components.graph.num_actions == 24000
+    assert components.graph.capacity_pools.cycle_length == 7
+
+
+def test_economic_rates_and_class_mix(variant):
+    components, uniform = variant
+    graph = components.graph
+    # Independent residue sets define the expected classes in each ten-SKU block.
+    expected = torch.tensor([
+        uniform if uniform is not None else
+        (0.01, 0.04, 7.5) if sku % 10 in (1, 0) else
+        (0.03, 0.12, 2.5) if sku % 10 in (2, 9) else
+        (0.02, 0.08, 5.0)
+        for sku in sorted(graph.sku_id_to_idx, key=graph.sku_id_to_idx.__getitem__)
+    ])
+    costs = components.cost_module.actual_parameters
+    for node, index in graph.node_name_to_idx.items():
+        if node.startswith('supplier'):
+            assert (costs.holding[index] == 0).all()
+        else:
+            torch.testing.assert_close(costs.holding[index], expected[:, 0 if node.startswith('dc') else 1])
+    torch.testing.assert_close(costs.lost_sales_penalty, expected[:, 2].expand(4, -1))
+    if uniform is None:
+        for offset in (0, 1000):
+            for start, stop in ((1, 201), (201, 701), (701, 1001)):
+                indices = [graph.sku_id_to_idx[sku + offset] for sku in range(start, stop)]
+                penalties = costs.lost_sales_penalty[0, indices]
+                count = stop - start
+                assert (penalties == 7.5).sum().item() == count // 5
+                assert (penalties == 5.0).sum().item() == count * 3 // 5
+                assert (penalties == 2.5).sum().item() == count // 5
+        # Count-weighted coefficients match the uniform balanced variant.
+        torch.testing.assert_close(expected.mean(0), torch.tensor([0.02, 0.08, 5.0]))
+
+
+def test_economic_smoke_replays_and_reconciles_costs(variant):
+    components, _ = variant
+    protocol = EvaluationProtocol.model_validate(yaml.safe_load((
+        REPO_ROOT / 'examples/configs/evaluation/retail_10n_2000sku_constrained_smoke.yaml'
+    ).read_text()))
+
+    def evaluate():
+        return run_scenario_evaluation(
+            scenario_components=components, policy=BaselineSSPolicy(components.graph),
+            runtime=RuntimeConfig(device='cpu', num_envs=2), evaluation_protocol=protocol,
+            horizon=21, include_node_sku_records=False,
+        )
+
+    first, replay = evaluate(), evaluate()
+    assert first.episode_records == replay.episode_records
+    assert len(first.episode_records) == 2
+    for record in first.episode_records:
+        costs = [record[key] for key in ('holding_cost', 'lost_sales_cost', 'fixed_cost',
+                                        'variable_cost', 'shipping_cost')]
+        assert all(math.isfinite(value) and value >= 0 for value in costs)
+        assert record['total_cost'] == pytest.approx(sum(costs), rel=1e-6)
+        assert 0 <= record['fill_rate'] <= 1
+        assert 0 <= record['service_level'] <= 1
+
+
+def test_economic_bundles_have_distinct_repeatable_digests(bundles, tmp_path):
+    from inventory_lab.config.scenario import scenario_bundle_digest
+
+    roots = [SOURCE] + [bundles / name for name, _ in VARIANTS]
+    assert len({scenario_bundle_digest(root) for root in roots}) == len(roots)
+    prepare = runpy.run_path(str(REPO_ROOT / 'inventory-lab/scripts/prepare_economic_scenarios.py'))['prepare']
+    for regenerated in prepare(REPO_ROOT / 'scenarios/economic_variants.yaml', tmp_path):
+        assert scenario_bundle_digest(regenerated) == scenario_bundle_digest(bundles / regenerated.name)

@@ -1,25 +1,27 @@
+# Holding: CU/unit/day; lost sales: CU/unfilled unit.
 reward_mode: negative_total_cost
-
-
 holding_cost:
-  supplier_0: 0.0
-  warehouse_0: 0.50
-  warehouse_1: 0.50
-  retailer_0: 1.00
-  retailer_1: 1.00
-
+  supplier_0:
+    default: 0.0
+  warehouse_0:
+    default: 0.5
+  warehouse_1:
+    default: 0.5
+  retailer_0:
+    default: 1.0
+  retailer_1:
+    default: 1.0
 lost_sales_penalty:
-  retailer_0: 50.0 #22.0
-  retailer_1: 50.0 #22.0
-
+  retailer_0:
+    default: 50.0
+  retailer_1:
+    default: 50.0
 fixed_order_cost:
   warehouse_0: 100.0
   warehouse_1: 150.0
   retailer_0: 50.0
   retailer_1: 40.0
-
 variable_order_cost:
   default_per_unit: 1.0
-
 shipping_cost:
   default_per_unit: 0.5

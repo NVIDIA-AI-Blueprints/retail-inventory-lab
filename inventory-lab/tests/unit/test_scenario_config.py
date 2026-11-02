@@ -269,7 +269,7 @@ def test_nonexecutable_scenario_numbers_reject_before_graph_compilation(
     elif child_name == "lead_time":
         raw["edge_groups"]["INBOUND"]["mean"] = 1e100
     else:
-        raw["holding_cost"]["warehouse_0"] = 1e100
+        raw["holding_cost"]["warehouse_0"]["default"] = 1e100
     child_path.write_text(yaml.safe_dump(raw, sort_keys=False), encoding="utf-8")
 
     def fail_if_called(*args: object, **kwargs: object) -> None:
@@ -326,7 +326,7 @@ def test_packaged_execution_tensors_remain_unchanged(scenario_id: str, expected_
     [
         (
             "baseline",
-            "79d8ab8fa2b2736ef8ad5aa95ca0aa588607475fd8b57416e5ac1ede71b82d9c",
+            "f2638aa5db0cb7ae1875cbd44c19d9ac0296c42a64c7955baef2b6e3a1be1f12",
         ),
     ],
 )
@@ -557,8 +557,16 @@ def test_noncanonical_lead_time_groups_fail_before_component_construction(
         ("initial_state", ("inventory", "retailer_0"), {9999: 4.0}, "unknown sku_id"),
         ("initial_state", ("inventory", "retailer_0"), {1010: 4.0}, "no inbound supply path"),
         ("initial_state", ("inventory", "retailer_0"), 4.0, "scalar for a partial assortment"),
-        ("objective", ("holding_cost", "missing_node"), 4.0, "Objective holding_cost node"),
-        ("objective", ("lost_sales_penalty", "missing_node"), 4.0, "Objective lost_sales_penalty node"),
+        (
+            "objective", ("holding_cost", "missing_node"),
+            {"default": 4.0}, "Objective holding_cost node",
+        ),
+        (
+            "objective", ("lost_sales_penalty", "missing_node"),
+            {"default": 4.0}, "Objective lost_sales_penalty node",
+        ),
+        ("objective", ("holding_cost", "warehouse_0", "per_sku"), {9999: 4.0}, "unknown SKU IDs"),
+        ("objective", ("lost_sales_penalty", "retailer_0", "per_sku"), {9999: 4.0}, "unknown SKU IDs"),
         ("objective", ("fixed_order_cost", "missing_node"), 4.0, "Objective fixed_order_cost node"),
         ("lead_time", ("edge_overrides", "MISSING"), {"mean": 2.0}, "not in graph edges"),
         ("lead_time", ("edge_groups", "MISSING"), {"mean": 2.0, "std": 1.0}, "not a known lane_type"),
@@ -677,8 +685,14 @@ def test_configured_numeric_costs_are_assembled_from_bundle(tmp_path):
     shutil.copytree(SCENARIO_ROOT / "baseline", bundle)
     objective = yaml.safe_load((bundle / "objective.yaml").read_text())
     objective.update(
-        holding_cost={"warehouse_0": 2.25, "retailer_0": 3.5},
-        lost_sales_penalty={"retailer_0": 17.0, "retailer_1": 29.0},
+        holding_cost={
+            "warehouse_0": {"default": 2.25},
+            "retailer_0": {"default": 3.5},
+        },
+        lost_sales_penalty={
+            "retailer_0": {"default": 17.0},
+            "retailer_1": {"default": 29.0},
+        },
         fixed_order_cost={"retailer_0": 11.0},
         variable_order_cost={"default_per_unit": 4.5},
         shipping_cost={"default_per_unit": 2.75},

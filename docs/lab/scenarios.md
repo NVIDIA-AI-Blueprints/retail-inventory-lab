@@ -103,6 +103,40 @@ are invalid. The compiler validates the complete schema and all identities,
 relations, numeric bounds, calendars, and memberships before allocating graph
 tensors.
 
+## Holding and lost-sales rates
+
+In `objective.yaml`, `holding_cost` and `lost_sales_penalty` map node names to
+one format: a required `default` rate and optional `per_sku` overrides. For example:
+
+```yaml
+holding_cost:
+  dc_0:
+    default: 0.02
+    per_sku: {101: 0.01, 205: 0.03}
+  retailer_0:
+    default: 0.08
+lost_sales_penalty:
+  retailer_0:
+    default: 5.0
+    per_sku: {101: 7.5, 205: 2.5}
+```
+
+The default applies to every compiled SKU without an override. Explicit zero
+rates are supported. All rates must be nonnegative and finite in float32;
+unknown override SKU IDs are rejected. Scalar node values and bare SKU mappings
+are not accepted. Fixed ordering costs remain node scalars.
+
+Holding is charged per on-hand unit per day, and lost sales per unfilled unit.
+Omitted nodes retain zero rates; supplier holding remains zero. Overrides resolve
+through graph SKU IDs, not YAML insertion order. Policies receive the resolved
+rates through existing cost tensors; there is no economic-class runtime object.
+
+The [economic scenario recipe](../../scenarios/README.md) creates complete,
+standalone experiment bundles under ignored output directories. Only its compact
+recipe and preparation script are tracked, avoiding duplicate physical inputs.
+Changing authored configuration changes source digests even when resolved rates
+remain identical.
+
 ## Supplier Model
 
 The supplier model represents an external production source, not a finite

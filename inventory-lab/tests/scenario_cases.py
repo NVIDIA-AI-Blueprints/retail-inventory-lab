@@ -10,7 +10,7 @@ SCENARIO_CASES = (
         (5, 7, 10, 37),
         2,
         11,
-        "0938f40da5dcb289d13977eef94e068925dce38c9f1e5825f59cb25f9561af14",
+        "5461067c6b2e4093742b1ec09b408bf3e10e4dac9585f26e8b50dbc34c9de74c",
         30.0,
     ),
 )

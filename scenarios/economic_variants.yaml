@@ -1,0 +1,32 @@
+# Paths are relative to this recipe. Rates: holding CU/unit/day; lost sales CU/unit.
+source: ../inventory-lab/inventory_lab/scenarios/retail_10n_2000sku_constrained_v1
+variants:
+  constrained_holding_2x:
+    dc_holding: 0.02
+    store_holding: 0.08
+    lost_sales: 10.0
+  constrained_economic_balanced:
+    dc_holding: 0.02
+    store_holding: 0.08
+    lost_sales: 5.0
+  constrained_economic_strong:
+    dc_holding: 0.04
+    store_holding: 0.16
+    lost_sales: 5.0
+  constrained_economic_sku_classes:
+    dc_holding: 0.02
+    store_holding: 0.08
+    lost_sales: 5.0
+    # Positions repeat within each consecutive block of ten SKU IDs.
+    # The remaining 60% use the standard rates above.
+    classes:
+      availability_sensitive:
+        positions: [1, 10]
+        dc_holding: 0.01
+        store_holding: 0.04
+        lost_sales: 7.5
+      inventory_sensitive:
+        positions: [2, 9]
+        dc_holding: 0.03
+        store_holding: 0.12
+        lost_sales: 2.5
