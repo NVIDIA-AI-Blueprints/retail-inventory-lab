@@ -1,10 +1,14 @@
 # Economic workspace scenarios
 
-The compact [recipe](economic_variants.yaml) generates four self-contained bundles with the physics of
-`retail_10n_2000sku_constrained_v1` and change only holding and lost-sales rates.
-They are synthetic research scenarios, selected by path rather than packaged ID.
-The packaged scenario retains its original economics as the reference. Generated
-bundles live under ignored `artifacts/`; their copied inputs are not checked in.
+The compact [recipe](economic_variants.yaml) starts from the packaged
+`retail_10n_2000sku_v1`. Preparation applies the two CSVs in
+[constrained_capacity](constrained_capacity/README.md) to generate a constrained
+reference, then creates four economic variants with different holding and
+lost-sales rates. The reference preserves the original economics.
+
+These are synthetic research scenarios selected by path, not packaged ID.
+Generated bundles live under ignored `artifacts/retail_scenarios/`; copied demand,
+inventory, and graph inputs are not checked in.
 
 | Bundle | DC holding, CU/unit/day | Store holding, CU/unit/day | Lost sales, CU/unit |
 | --- | ---: | ---: | ---: |
@@ -49,8 +53,9 @@ From the repository root:
 uv run --package inventory-lab python inventory-lab/scripts/prepare_economic_scenarios.py
 ```
 
-The script reads `scenarios/economic_variants.yaml`, copies the reference bundle,
-changes only objective rates, validates each result with the public loader, and
+The script reads `scenarios/economic_variants.yaml`, builds the constrained
+reference from the existing unconstrained bundle and capacity CSVs, then changes
+only objective rates for its four variants. It validates all five bundles and
 prints each path and digest. Existing destinations are not overwritten; select a
 fresh output directory with `--output-dir` for another experiment. `--recipe`
 selects an edited recipe; its source path is relative to the recipe file.
@@ -72,7 +77,7 @@ from inventory_lab.policies import BaselineSSPolicy
 
 root = Path.cwd()
 scenario = load_scenario_components(
-    ScenarioReference(path="artifacts/economic_scenarios/constrained_economic_sku_classes"),
+    ScenarioReference(path="artifacts/retail_scenarios/constrained_economic_sku_classes"),
     workspace_root=root,
     device="cpu",
 )

@@ -1,5 +1,8 @@
 # Paths are relative to this recipe. Rates: holding CU/unit/day; lost sales CU/unit.
-source: ../inventory-lab/inventory_lab/scenarios/retail_10n_2000sku_constrained_v1
+source: ../inventory-lab/inventory_lab/scenarios/retail_10n_2000sku_v1
+reference: retail_10n_2000sku_constrained_v1
+graph_name: Retail 10 nodes 2000 SKUs with shared capacity
+capacity_config: constrained_capacity
 variants:
   constrained_holding_2x:
     dc_holding: 0.02

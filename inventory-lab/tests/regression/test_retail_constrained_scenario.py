@@ -12,7 +12,7 @@ import pytest
 import torch
 import yaml
 
-from inventory_lab.config import EvaluationProtocol, RuntimeConfig, load_scenario_components
+from inventory_lab.config import EvaluationProtocol, RuntimeConfig, ScenarioReference, load_scenario_components
 from inventory_lab.evaluation import run_scenario_evaluation
 from inventory_lab.policies import BaselineSSPolicy
 from inventory_lab.sim.buffers import StepBuffers
@@ -29,8 +29,10 @@ LANES = [(1, 2), (3, 4), (5, 6), (7, 8), (9, 10, 11, 12), (13, 14, 15, 16)]
 
 
 @pytest.fixture(scope="module")
-def retail():
-    return load_scenario_components(SCENARIO, device="cpu")
+def retail(economic_scenarios):
+    return load_scenario_components(
+        ScenarioReference(path=SCENARIO), workspace_root=economic_scenarios, device="cpu",
+    )
 
 
 def test_original_semantics_and_action_identities_are_preserved(retail):
@@ -173,7 +175,7 @@ def test_public_smoke_evaluation_replays_and_reconciles_measured_cost(retail):
     first, replay = evaluate(), evaluate()
     assert first.episode_records == replay.episode_records
     assert len(first.episode_records) == 2
-    assert first.metadata["scenario_reference"] == {"id": SCENARIO}
+    assert first.metadata["scenario_reference"] == {"path": SCENARIO}
     assert first.metadata["execution_identity"]["source_scenario_digest"] == retail.scenario.digest
     for record in first.episode_records:
         costs = [record[key] for key in ("holding_cost", "lost_sales_cost", "fixed_cost",

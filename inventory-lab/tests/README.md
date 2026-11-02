@@ -45,11 +45,13 @@ fixed/Normal variants inline. Do not substitute one for the other.
 | Packaged `baseline` scenario | 5 / 7 / 10 / 37 | 11 |
 | Packaged `retail_18n_100sku_v1` scenario | 18 / 32 / 100 / 2,800 | 14 |
 | Packaged `retail_10n_2000sku_v1` scenario | 10 / 16 / 2,000 / 24,000 | 14 |
-| Packaged `retail_10n_2000sku_constrained_v1` scenario | 10 / 16 / 2,000 / 24,000 | 14 |
+| Generated `retail_10n_2000sku_constrained_v1` workspace scenario | 10 / 16 / 2,000 / 24,000 | 14 |
 
 Explicit edge-day support and projection cases author other depths to verify
 configuration changes propagate. The obsolete composite simulator/training YAML
-fixtures are removed. Baseline and all three retail bundles are maintained packaged scenarios.
+fixtures are removed. Baseline and two retail bundles are maintained packaged scenarios. The shared
+`economic_scenarios` fixture prepares the constrained reference and economic
+variants in temporary output directories.
 `regression/test_retail_2000sku_scenario.py` checks the three-tier assortment,
 all authored demand/inventory values, lane laws, actual shipments/costs, public
 evaluation and Gym replay.

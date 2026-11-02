@@ -1,8 +1,8 @@
 # Evaluate constrained retail policies
 
-Use `retail_10n_2000sku_constrained_v1` to test the value of coordinated sourcing,
+Generate the workspace bundle `retail_10n_2000sku_constrained_v1` to test the value of coordinated sourcing,
 allocation, and replenishment under shared throughput limits. Its
-[scenario assumptions](../../inventory-lab/inventory_lab/scenarios/retail_10n_2000sku_constrained_v1/README.md)
+[scenario assumptions](../../scenarios/constrained_capacity/README.md)
 define the capacities and inherited operating economics. A larger benefit for
 RL or optimization is a hypothesis to test, not a scenario acceptance criterion.
 
@@ -20,23 +20,23 @@ measured days, horizon 545. Warmup evolves the full physical state and RNG;
 only metrics reset. Measurement starts at cycle day 5, and the last measured
 day is also phase 5. Freeze this calendar alignment for all policies.
 
-The following is the short mechanics check, run from the repository root:
+Prepare the reference and economic variants from the repository root:
 
 ```bash
-uv run --package inventory-lab python examples/ss/evaluate.py \
-  --scenario retail_10n_2000sku_constrained_v1 \
-  --policy-config examples/configs/policies/baseline_ss_cpu_smoke.yaml \
-  --device cpu --num-envs 2 --world-size 1 --horizon 21 --base-seed 42 \
-  --evaluation-protocol examples/configs/evaluation/retail_10n_2000sku_constrained_smoke.yaml \
-  --output-dir artifacts/constrained_retail_smoke
+uv run --package inventory-lab python inventory-lab/scripts/prepare_economic_scenarios.py
 ```
+
+Use the [public API smoke example](../../scenarios/README.md) with
+`ScenarioReference(path="artifacts/retail_scenarios/retail_10n_2000sku_constrained_v1")`
+for the short mechanics check. The generated bundle is selected by workspace
+path, not a packaged ID.
 
 For development use the `dev` protocol, horizon 545, and 16 environments on a
 suitable device; for the final comparison use the `final` protocol, horizon
 545, and 32 environments. Keep world size one unless a distinct distributed
 experiment is declared. Do not launch the full protocols just to install or
 validate a scenario. Pass the appropriate policy config and a separate output
-directory for each policy; local Python policies use `examples/policy/evaluate.py`.
+directory for each policy through the existing evaluation API.
 Runtime choices do not belong in the scenario or protocol YAML.
 
 Freeze software revision, source/scenario and resolved-component digests,
@@ -135,9 +135,9 @@ from pathlib import Path
 
 from inventory_lab.config import ScenarioReference, load_scenario_components
 
-source = Path("inventory-lab/inventory_lab/scenarios/retail_10n_2000sku_constrained_v1")
+source = Path("artifacts/retail_scenarios/retail_10n_2000sku_constrained_v1")
 for name in ("constrained_supplier_only", "constrained_dc_only", "constrained_constant_dc"):
-    target = Path("scenarios") / name
+    target = Path("artifacts/retail_scenarios") / name
     shutil.copytree(source, target)
     graph = target / "graph"
     tables = {}
@@ -181,8 +181,8 @@ PY
 Evaluate each workspace bundle through `load_scenario_components` with a
 `ScenarioReference(path=...)`, then pass the resolved components to the existing
 `run_scenario_evaluation` API with the same policy, runtime, and protocol inputs.
-The maintained example CLIs take packaged IDs; do not pass workspace paths as
-built-in IDs or add runtime semantic overrides. The existing uncapacitated
+Keep complete generated bundles in ignored output directories; no runtime
+semantic overrides are needed. The existing uncapacitated
 `retail_10n_2000sku_v1` is the unconstrained reference. Keep these mechanism
 comparisons on development seeds; evaluate frozen policies on final seeds once
 selection is complete.

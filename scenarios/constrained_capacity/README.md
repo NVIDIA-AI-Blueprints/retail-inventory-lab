@@ -1,9 +1,12 @@
 # Constrained retail network with 10 nodes and 2000 SKUs
 
-Select `retail_10n_2000sku_constrained_v1` through the public scenario loader or
-`--scenario`. This packaged bundle adds shared supplier dispatch limits and a
-weekly DC dispatch calendar to
-[`retail_10n_2000sku_v1`](../retail_10n_2000sku_v1/README.md).
+Generate `retail_10n_2000sku_constrained_v1` using the
+[scenario recipe](../README.md). This workspace bundle adds shared supplier
+dispatch limits and a weekly DC dispatch calendar to the existing packaged
+[`retail_10n_2000sku_v1`](../../inventory-lab/inventory_lab/scenarios/retail_10n_2000sku_v1/README.md).
+Only the two capacity CSVs in this directory are tracked; the preparation script
+copies the other inputs into ignored output storage. Select the result by path,
+not by packaged ID.
 All assumptions are synthetic, not retailer-calibrated data.
 
 ## Network and inherited assumptions
@@ -87,34 +90,34 @@ Fixed charges apply separately to each SKU with positive realized flow, not
 to a consolidated truck. Capacity does not change cost accounting, create a
 hard service requirement, or limit stock held at DCs and stores.
 
-## Load and validate
+## Prepare and load
+
+From the repository root:
+
+```bash
+uv run --package inventory-lab python inventory-lab/scripts/prepare_economic_scenarios.py
+```
+
+This generates the constrained reference and four economic variants under
+`artifacts/retail_scenarios/`. Use a fresh `--output-dir` if results already exist.
+Load the reference through the existing public API:
 
 ```python
-from inventory_lab.config import load_scenario_components
+from inventory_lab.config import ScenarioReference, load_scenario_components
 
-components = load_scenario_components("retail_10n_2000sku_constrained_v1", device="cpu")
+components = load_scenario_components(
+    ScenarioReference(path="artifacts/retail_scenarios/retail_10n_2000sku_constrained_v1"),
+    workspace_root=".", device="cpu",
+)
 assert components.graph.num_actions == 24000
 assert components.graph.capacity_pools.cycle_length == 7
 print(components.scenario.digest)
-print(components.graph.capacity_pools.pool_bucket_daily_caps)
 ```
 
-From the repository root, validate without evaluating:
-
-```bash
-uv run --package inventory-lab python examples/ss/evaluate.py \
-  --scenario retail_10n_2000sku_constrained_v1 \
-  --policy-config examples/configs/policies/baseline_ss_cpu_smoke.yaml \
-  --device cpu --num-envs 2 --world-size 1 --horizon 21 --base-seed 42 \
-  --evaluation-protocol examples/configs/evaluation/retail_10n_2000sku_constrained_smoke.yaml \
-  --output-dir artifacts/constrained_retail_smoke --validate-only
-```
-
-Remove `--validate-only` to run the two-episode baseline smoke evaluation.
-It has seven warmup days plus fourteen measured days, covering two complete
-capacity cycles after warmup. This is a mechanics check, not a benchmark of
-long-run policy quality. The native baseline uses primary routes only and has
-no capacity-aware allocator or automatic alternate sourcing.
+For a two-episode mechanics check, use the [evaluation example](../README.md)
+with this reference path. It has seven warmup days plus fourteen measured days,
+covering two complete capacity cycles after warmup. The native baseline uses
+primary routes only and has no capacity-aware allocator or automatic alternate sourcing.
 
 ## Evaluation and comparison
 
@@ -137,7 +140,7 @@ Mean measured total cost is the primary objective. Protocols select existing
 metric keys; fixed, variable, and shipping costs are already retained in native
 per-episode records, although they are not selectable protocol metric keys.
 Compute their means from those records. See the
-[benchmark and controlled-comparison instructions](../../../../docs/lab/constrained-retail-benchmark.md)
+[benchmark and controlled-comparison instructions](../../docs/lab/constrained-retail-benchmark.md)
 for fair baselines, resource diagnostics, reserved seeds, and complete workspace
 variants that isolate the mechanisms. Full development/final runs and training
 are separate experiments; the scenario establishes no policy ranking.

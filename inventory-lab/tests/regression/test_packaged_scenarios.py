@@ -17,9 +17,7 @@ from pathlib import Path
 def test_package_resources_contain_only_selected_catalog_bundles() -> None:
     root = resources.files("inventory_lab").joinpath("scenarios")
     names = {entry.name for entry in root.iterdir() if entry.is_dir()}
-    assert names == {
-        "baseline", "retail_18n_100sku_v1", "retail_10n_2000sku_v1", "retail_10n_2000sku_constrained_v1",
-    }
+    assert names == {"baseline", "retail_18n_100sku_v1", "retail_10n_2000sku_v1"}
     for scenario_id in names:
         bundle = root.joinpath(scenario_id)
         assert bundle.joinpath("scenario.yaml").is_file()
@@ -39,8 +37,7 @@ def test_fresh_process_loads_resources_without_repository_configs(tmp_path: Path
             "from inventory_lab.config import load_scenario_components; "
             "assert load_scenario_components('baseline').scenario.digest; "
             "assert load_scenario_components('retail_18n_100sku_v1').scenario.digest; "
-            "assert load_scenario_components('retail_10n_2000sku_v1').scenario.digest; "
-            "assert load_scenario_components('retail_10n_2000sku_constrained_v1').scenario.digest",
+            "assert load_scenario_components('retail_10n_2000sku_v1').scenario.digest",
         ],
         cwd=tmp_path,
         env=environment,
@@ -78,8 +75,6 @@ def test_built_wheel_installs_and_loads_all_scenarios(tmp_path: Path) -> None:
     assert "inventory_lab/scenarios/retail_18n_100sku_v1/README.md" in names
     assert "inventory_lab/scenarios/retail_10n_2000sku_v1/scenario.yaml" in names
     assert "inventory_lab/scenarios/retail_10n_2000sku_v1/README.md" in names
-    assert "inventory_lab/scenarios/retail_10n_2000sku_constrained_v1/scenario.yaml" in names
-    assert "inventory_lab/scenarios/retail_10n_2000sku_constrained_v1/README.md" in names
     assert not any("/scenarios/ts1/" in name or "ts2" in name for name in names)
 
     target = tmp_path / "installed"
@@ -110,8 +105,7 @@ def test_built_wheel_installs_and_loads_all_scenarios(tmp_path: Path) -> None:
             "from inventory_lab.config import load_scenario_components; "
             "assert load_scenario_components('baseline').scenario.digest; "
             "assert load_scenario_components('retail_18n_100sku_v1').scenario.digest; "
-            "assert load_scenario_components('retail_10n_2000sku_v1').scenario.digest; "
-            "assert load_scenario_components('retail_10n_2000sku_constrained_v1').scenario.digest",
+            "assert load_scenario_components('retail_10n_2000sku_v1').scenario.digest",
         ],
         cwd=tmp_path,
         text=True,

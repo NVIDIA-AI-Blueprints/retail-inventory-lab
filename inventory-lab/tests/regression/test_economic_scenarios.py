@@ -21,7 +21,7 @@ from inventory_lab.evaluation import run_scenario_evaluation
 from inventory_lab.policies import BaselineSSPolicy
 
 REPO_ROOT = Path(__file__).resolve().parents[3]
-SOURCE = REPO_ROOT / 'inventory-lab/inventory_lab/scenarios/retail_10n_2000sku_constrained_v1'
+REFERENCE = 'retail_10n_2000sku_constrained_v1'
 VARIANTS = [
     ('constrained_holding_2x', (0.02, 0.08, 10.0)),
     ('constrained_economic_balanced', (0.02, 0.08, 5.0)),
@@ -30,33 +30,26 @@ VARIANTS = [
 ]
 
 
-@pytest.fixture(scope='module')
-def bundles(tmp_path_factory):
-    prepare = runpy.run_path(str(REPO_ROOT / 'inventory-lab/scripts/prepare_economic_scenarios.py'))['prepare']
-    output = tmp_path_factory.mktemp('economic-scenarios')
-    prepare(REPO_ROOT / 'scenarios/economic_variants.yaml', output)
-    return output
-
-
 @pytest.fixture(scope='module', params=VARIANTS, ids=[item[0] for item in VARIANTS])
-def variant(request, bundles):
+def variant(request, economic_scenarios):
     name, rates = request.param
     components = load_scenario_components(
-        ScenarioReference(path=name), workspace_root=bundles, device='cpu',
+        ScenarioReference(path=name), workspace_root=economic_scenarios, device='cpu',
     )
     return components, rates
 
 
-def test_only_objective_rates_differ_from_reference(variant):
+def test_only_objective_rates_differ_from_reference(variant, economic_scenarios):
     components, _ = variant
     bundle = components.scenario.bundle_root
-    for path in SOURCE.rglob('*'):
+    source = economic_scenarios / REFERENCE
+    for path in source.rglob('*'):
         if path.suffix in {'.yaml', '.csv'} and path.name != 'objective.yaml':
-            assert (bundle / path.relative_to(SOURCE)).read_bytes() == path.read_bytes()
-    source = yaml.safe_load((SOURCE / 'objective.yaml').read_text())
+            assert (bundle / path.relative_to(source)).read_bytes() == path.read_bytes()
+    source_objective = yaml.safe_load((source / 'objective.yaml').read_text())
     objective = components.scenario.objective.model_dump()
     for field in ('reward_mode', 'fixed_order_cost', 'variable_order_cost', 'shipping_cost'):
-        assert objective[field] == source[field]
+        assert objective[field] == source_objective[field]
     assert components.graph.num_actions == 24000
     assert components.graph.capacity_pools.cycle_length == 7
 
@@ -117,11 +110,11 @@ def test_economic_smoke_replays_and_reconciles_costs(variant):
         assert 0 <= record['service_level'] <= 1
 
 
-def test_economic_bundles_have_distinct_repeatable_digests(bundles, tmp_path):
+def test_economic_bundles_have_distinct_repeatable_digests(economic_scenarios, tmp_path):
     from inventory_lab.config.scenario import scenario_bundle_digest
 
-    roots = [SOURCE] + [bundles / name for name, _ in VARIANTS]
+    roots = [economic_scenarios / REFERENCE] + [economic_scenarios / name for name, _ in VARIANTS]
     assert len({scenario_bundle_digest(root) for root in roots}) == len(roots)
     prepare = runpy.run_path(str(REPO_ROOT / 'inventory-lab/scripts/prepare_economic_scenarios.py'))['prepare']
     for regenerated in prepare(REPO_ROOT / 'scenarios/economic_variants.yaml', tmp_path):
-        assert scenario_bundle_digest(regenerated) == scenario_bundle_digest(bundles / regenerated.name)
+        assert scenario_bundle_digest(regenerated) == scenario_bundle_digest(economic_scenarios / regenerated.name)

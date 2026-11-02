@@ -21,10 +21,32 @@ REPO_ROOT = Path(__file__).resolve().parents[2]
 def prepare(recipe_path: Path, output_dir: Path) -> list[Path]:
     recipe = yaml.safe_load(recipe_path.read_text())
     source = (recipe_path.parent / recipe["source"]).resolve()
+    reference = output_dir / recipe["reference"]
+    shutil.copytree(source, reference, ignore=shutil.ignore_patterns("README.md"))
+    for path in (recipe_path.parent / recipe["capacity_config"]).glob("*.csv"):
+        shutil.copy2(path, reference / "graph" / path.name)
+    # Preserve the constrained graph identity without tracking duplicate graph rows.
+    for path in (reference / "graph").glob("*.csv"):
+        with path.open(newline="") as stream:
+            reader = csv.DictReader(stream)
+            headers, rows = reader.fieldnames, list(reader)
+        for row in rows:
+            row["compiled_graph_id"] = reference.name
+            if "graph_name" in row:
+                row["graph_name"] = recipe["graph_name"]
+        with path.open("w", newline="") as stream:
+            writer = csv.DictWriter(stream, fieldnames=headers, lineterminator="\n")
+            writer.writeheader()
+            writer.writerows(rows)
+    components = load_scenario_components(
+        ScenarioReference(path=reference.name), workspace_root=output_dir, device="cpu",
+    )
+    print(f"{reference}: {components.scenario.digest}")
+    source = reference
     objective = yaml.safe_load((source / "objective.yaml").read_text())
     with (source / "graph/compiled_edge_skus.csv").open() as stream:
         sku_ids = sorted({int(row["sku_id"]) for row in csv.DictReader(stream)})
-    bundles = []
+    bundles = [reference]
     for name, variant in recipe["variants"].items():
         target = output_dir / name
         # copytree refuses existing destinations, preserving earlier experiments.
@@ -59,7 +81,7 @@ def prepare(recipe_path: Path, output_dir: Path) -> list[Path]:
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--recipe", type=Path, default=REPO_ROOT / "scenarios/economic_variants.yaml")
-    parser.add_argument("--output-dir", type=Path, default=REPO_ROOT / "artifacts/economic_scenarios")
+    parser.add_argument("--output-dir", type=Path, default=REPO_ROOT / "artifacts/retail_scenarios")
     args = parser.parse_args()
     prepare(args.recipe.resolve(), args.output_dir.resolve())
 

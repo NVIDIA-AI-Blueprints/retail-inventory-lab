@@ -21,18 +21,14 @@ def test_catalog_contains_selected_scenarios() -> None:
     raw = yaml.safe_load((PACKAGE_ROOT / "catalog.yaml").read_text())
     catalog = ScenarioCatalog.model_validate(raw)
     assert catalog.schema_version == 1
-    assert set(catalog.scenarios) == {
-        "baseline", "retail_18n_100sku_v1", "retail_10n_2000sku_v1", "retail_10n_2000sku_constrained_v1",
-    }
+    assert set(catalog.scenarios) == {"baseline", "retail_18n_100sku_v1", "retail_10n_2000sku_v1"}
     assert load_scenario("baseline").digest == load_scenario("baseline").digest
 
 
 @pytest.mark.parametrize(
     ("scenario_id", "compiled_graph_id"),
     [(case[0], case[1]) for case in SCENARIO_CASES]
-    + [(name, name) for name in (
-        "retail_18n_100sku_v1", "retail_10n_2000sku_v1", "retail_10n_2000sku_constrained_v1",
-    )],
+    + [(name, name) for name in ("retail_18n_100sku_v1", "retail_10n_2000sku_v1")],
 )
 def test_public_loader_compiles_packaged_graph_csvs(scenario_id: str, compiled_graph_id: str) -> None:
     loaded = load_scenario(scenario_id)
