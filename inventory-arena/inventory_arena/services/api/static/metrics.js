@@ -24,7 +24,7 @@
 
   function formatMetric(value, definition, locale) {
     if (typeof value !== "number" || !Number.isFinite(value)) return "—";
-    const number = new Intl.NumberFormat(locale, { maximumFractionDigits: 2 }).format(value);
+    const number = new Intl.NumberFormat(locale, { minimumFractionDigits: 2, maximumFractionDigits: 2 }).format(value);
     if (definition.format === "percentage") return `${number}%`;
     return `${number}${definition.unit ? ` ${definition.unit}` : ""}`;
   }

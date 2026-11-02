@@ -390,10 +390,10 @@ function renderLeaderboard() {
     const status = state.statuses.find((item) => item.status === experiment.status);
     return `
       <tr data-experiment-id="${escapeHtml(experiment.id)}" tabindex="0" class="cursor-pointer border-t border-slate-100 transition hover:bg-slate-50 dark:border-white/10 dark:hover:bg-white/5">
-        <td class="px-5 py-4 text-sm font-semibold text-slate-400">${rank === 1 ? '<span aria-label="Winner">🏆</span> ' : ""}${rank}</td>
+        <td class="px-5 py-4 text-right tabular-nums text-sm font-semibold text-slate-400">${rank === 1 ? '<span aria-label="Winner">🏆</span> ' : ""}${rank}</td>
         <td class="px-5 py-4"><span class="block text-sm font-medium">${escapeHtml(experiment.name)}</span><span class="mt-1 block font-mono text-[11px] text-slate-400">${escapeHtml(experiment.id)}</span></td>
         <td class="px-5 py-4">${status ? statusPill(status) : escapeHtml(experiment.status)}</td>
-        ${state.definitions.map((definition) => `<td class="px-5 py-4 text-right text-sm font-medium">${escapeHtml(metrics.formatMetric(experiment.metrics[definition.key], definition))}</td>`).join("")}
+        ${state.definitions.map((definition) => `<td class="px-5 py-4 text-right tabular-nums text-sm font-medium">${escapeHtml(metrics.formatMetric(experiment.metrics[definition.key], definition))}</td>`).join("")}
       </tr>`;
   }).join("");
 
@@ -404,7 +404,7 @@ function renderLeaderboard() {
         <table class="w-full border-collapse">
           <thead class="bg-slate-50 text-left text-xs font-semibold uppercase tracking-wider text-slate-400 dark:bg-white/5">
             <tr>
-              ${leaderboardSortHeader("Rank", "rank")}
+              ${leaderboardSortHeader("Rank", "rank", "right")}
               ${leaderboardSortHeader("Experiment", "name")}
               ${leaderboardSortHeader("Status", "status")}
               ${state.definitions.map((definition) => definition.leaderboard_priority == null
