@@ -19,9 +19,9 @@ for demand laws, lead times, initial inventory, sourcing, costs, and suggested
 evaluation commands. These synthetic bundles make no guarantee that learning
 improves on the baseline. The built-in SS policy uses primary routes only.
 
-The [generated constrained scenario](../../scenarios/README.md)
+The [generated constrained scenario](constrained-retail-benchmark.md)
 preserves demand, lead times, inventory, and costs while adding six shared
-capacity pools. Prepare it with the [workspace recipe](../../scenarios/README.md)
+capacity pools. Prepare it with the [workspace recipe](constrained-retail-benchmark.md)
 and load it by path; it is not a packaged scenario ID. The same guide covers
 evaluation protocols and controlled workspace variants.
 
@@ -131,7 +131,7 @@ Omitted nodes retain zero rates; supplier holding remains zero. Overrides resolv
 through graph SKU IDs, not YAML insertion order. Policies receive the resolved
 rates through existing cost tensors; there is no economic-class runtime object.
 
-The [economic scenario recipe](../../scenarios/README.md) creates complete,
+The [economic scenario recipe](constrained-retail-benchmark.md) creates complete,
 standalone experiment bundles under ignored output directories. Only its compact
 recipe and preparation script are tracked, avoiding duplicate physical inputs.
 Changing authored configuration changes source digests even when resolved rates

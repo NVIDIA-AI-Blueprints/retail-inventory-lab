@@ -91,7 +91,7 @@ def prepare(recipe_path: Path, output_dir: Path) -> list[Path]:
 
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--recipe", type=Path, default=REPO_ROOT / "scenarios/economic_variants.yaml")
+    parser.add_argument("--recipe", type=Path, default=Path(__file__).parent / "scenario_inputs/economic_variants.yaml")
     parser.add_argument("--output-dir", type=Path, default=REPO_ROOT / "artifacts/retail_scenarios")
     args = parser.parse_args()
     prepare(args.recipe.resolve(), args.output_dir.resolve())

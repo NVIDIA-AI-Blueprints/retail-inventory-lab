@@ -24,7 +24,7 @@ RETAIL_NETWORK_DIR = REPO_ROOT / "inventory_lab" / "scenarios" / "retail_18n_100
 def economic_scenarios(tmp_path_factory) -> Path:
     output = tmp_path_factory.mktemp("economic-scenarios")
     prepare = runpy.run_path(str(REPO_ROOT / "scripts/prepare_economic_scenarios.py"))["prepare"]
-    prepare(REPO_ROOT.parent / "scenarios/economic_variants.yaml", output)
+    prepare(REPO_ROOT / "scripts/scenario_inputs/economic_variants.yaml", output)
     return output
 
 

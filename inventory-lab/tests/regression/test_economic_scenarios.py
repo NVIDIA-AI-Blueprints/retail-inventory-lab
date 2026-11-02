@@ -116,5 +116,5 @@ def test_economic_bundles_have_distinct_repeatable_digests(economic_scenarios, t
     roots = [economic_scenarios / REFERENCE] + [economic_scenarios / name for name, _ in VARIANTS]
     assert len({scenario_bundle_digest(root) for root in roots}) == len(roots)
     prepare = runpy.run_path(str(REPO_ROOT / 'inventory-lab/scripts/prepare_economic_scenarios.py'))['prepare']
-    for regenerated in prepare(REPO_ROOT / 'scenarios/economic_variants.yaml', tmp_path):
+    for regenerated in prepare(REPO_ROOT / 'inventory-lab/scripts/scenario_inputs/economic_variants.yaml', tmp_path):
         assert scenario_bundle_digest(regenerated) == scenario_bundle_digest(economic_scenarios / regenerated.name)
