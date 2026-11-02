@@ -15,10 +15,15 @@ before real-world deployment.
 
 ## Quick Start
 
-Install Arena and configure its judge and developer credentials:
+Install Arena:
 
 ```bash
 curl -LsSf https://raw.githubusercontent.com/NVIDIA-AI-Blueprints/retail-inventory-lab/refs/heads/main/install.sh | bash
+```
+
+Configure its judge and developer credentials:
+
+```bash
 inventory-arena edit config
 inventory-arena edit secrets
 ```
@@ -32,6 +37,8 @@ uv sync --python 3.13 --frozen
 inventory-arena start
 codex
 ```
+
+Open [http://localhost:57341](http://localhost:57341) to monitor projects with the Arena.
 
 See [Arena getting started](docs/arena/getting-started.md) for configuration details and the
 [examples guide](examples/README.md) for the included experiments.
