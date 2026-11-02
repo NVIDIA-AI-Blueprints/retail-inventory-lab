@@ -15,27 +15,27 @@ before real-world deployment.
 
 ## Quick Start
 
-Install Arena, or rerun this command to update the CLI:
+Install Arena and configure its judge and developer credentials:
 
 ```bash
 curl -LsSf https://raw.githubusercontent.com/NVIDIA-AI-Blueprints/retail-inventory-lab/refs/heads/main/install.sh | bash
+inventory-arena edit config
+inventory-arena edit secrets
 ```
 
-See [Arena getting started](docs/arena/getting-started.md) for the full setup.
-
-To run a policy example, clone the repository and evaluate the small CPU baseline:
+Download the example project, connect Codex to Arena, and start both from `examples/`:
 
 ```bash
 git clone https://github.com/NVIDIA-AI-Blueprints/retail-inventory-lab.git
 cd retail-inventory-lab/examples
-uv python install 3.13
 uv sync --python 3.13 --frozen
-uv run --frozen python src/s-s/evaluate.py \
-  --evaluation configs/evaluation/baseline_smoke.yaml \
-  --output runs/baseline-smoke
+codex mcp add arena --url http://127.0.0.1:57341/mcp
+inventory-arena start
+codex
 ```
 
-See the [examples guide](examples/README.md) for imitation learning, PPO, and other policies.
+See [Arena getting started](docs/arena/getting-started.md) for configuration details and the
+[examples guide](examples/README.md) for the included experiments.
 
 ## Choose Your Path
 
