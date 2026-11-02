@@ -23,13 +23,12 @@ inventory-arena edit config
 inventory-arena edit secrets
 ```
 
-Download the example project, connect Codex to Arena, and start both from `examples/`:
+Download the example project, then start Arena and Codex from `examples/`:
 
 ```bash
 git clone https://github.com/NVIDIA-AI-Blueprints/retail-inventory-lab.git
 cd retail-inventory-lab/examples
 uv sync --python 3.13 --frozen
-codex mcp add arena --url http://127.0.0.1:57341/mcp
 inventory-arena start
 codex
 ```

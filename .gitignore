@@ -36,6 +36,7 @@ env/
 .claude/
 .claudeignore
 .codex/
+!examples/.codex/
 .cursor/
 .githooks/
 
