@@ -10,12 +10,12 @@ adapters and examples should delegate to it.
 - `unit/`: state/buffer contracts, graph compilation, demand and lead-time
   samplers, rationing, costs, KPIs, actions, observations, environment adapters,
   configuration, and serialized policy validation.
-- `property/`: explicit seeded invariant rollouts and Hypothesis examples.
+- `property/`: explicit seeded invariant rollouts and repeatable randomized cases.
   `rollout_helpers.py` shares construction and iteration; conservation oracles
   remain in test bodies. Process and action generators have separate replayable
   seeds. Every rollout creates a fresh state.
 - `regression/`: rollout/trajectory/replay contracts, retail topology and configured
-  rollout correctness, evaluation, artifacts, installed packaging, tracking,
+  rollout correctness, evaluation, artifacts, installed packaging,
   and distributed runtime helpers.
 - `smoke/`: library and trusted local-policy workflows. This directory exists;
   smoke markers can additionally identify short checks in other directories.
@@ -66,16 +66,12 @@ both development and TorchRL dependencies for release validation:
 uv sync --directory inventory-lab --extra dev --extra torchrl
 ```
 
-Add `--extra mlflow` to both sync and run commands to exercise MLflow tracking
-and model-schema tests. CI installs this extra; those tests skip when it is
-absent. Tracking calls are mocked and do not require an MLflow server.
-
 For an isolated plan run, set `UV_PROJECT_ENVIRONMENT` to its private environment
 before every `uv` command. The shared `device` fixture always collects CPU and
 explicitly `gpu`-marked CUDA parameters. CPU selection never silently switches to
 CUDA. Missing CUDA skips GPU-marked cases; an all-skipped GPU run is not release
-evidence. Hypothesis is part of `dev`; TorchRL is optional for package consumers
-but required for this release gate.
+evidence. TorchRL is optional for package consumers but required for this
+release gate.
 
 Focused diagnostics should cover changed contracts first. The bounded
 library-only release selections are:

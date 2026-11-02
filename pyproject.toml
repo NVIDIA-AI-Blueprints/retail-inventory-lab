@@ -24,7 +24,7 @@ select = [
 ]
 
 [tool.ruff.lint.isort]
-known-first-party = ["inventory_lab", "inventory_arena"]
+known-first-party = ["inventory_lab", "inventory_arena", "tracking"]
 
 [tool.mypy]
 python_version = "3.11"
