@@ -14,7 +14,7 @@ cuopt = [
 ]
 
 [build-system]
-requires = ["setuptools>=84"]
+requires = ["setuptools>=84.1.0"]
 build-backend = "setuptools.build_meta"
 
 [tool.uv.sources]
