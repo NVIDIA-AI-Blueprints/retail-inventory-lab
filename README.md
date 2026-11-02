@@ -23,6 +23,20 @@ curl -LsSf https://raw.githubusercontent.com/NVIDIA-AI-Blueprints/retail-invento
 
 See [Arena getting started](docs/arena/getting-started.md) for the full setup.
 
+To run a policy example, clone the repository and evaluate the small CPU baseline:
+
+```bash
+git clone https://github.com/NVIDIA-AI-Blueprints/retail-inventory-lab.git
+cd retail-inventory-lab/examples
+uv python install 3.13
+uv sync --python 3.13 --frozen
+uv run --frozen python src/s-s/evaluate.py \
+  --evaluation configs/evaluation/baseline_smoke.yaml \
+  --output runs/baseline-smoke
+```
+
+See the [examples guide](examples/README.md) for imitation learning, PPO, and other policies.
+
 ## Choose Your Path
 
 | Goal | Start here |
