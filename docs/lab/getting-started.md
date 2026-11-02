@@ -18,9 +18,8 @@ python -m pip install \
   "inventory-lab @ git+https://github.com/NVIDIA-AI-Blueprints/retail-inventory-lab.git#subdirectory=inventory-lab"
 ```
 
-Use `inventory-lab[torchrl]` for TorchRL integration or `inventory-lab[mlflow]`
-for optional MLflow tracking. Packaged scenario bundles are included in the
-library; the example scripts live in the repository.
+Use `inventory-lab[torchrl]` for TorchRL integration. Packaged scenario bundles
+are included in the library; the example scripts live in the repository.
 
 ## Run a Baseline From a Checkout
 

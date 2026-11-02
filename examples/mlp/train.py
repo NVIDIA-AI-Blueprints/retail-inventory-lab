@@ -30,12 +30,6 @@ from inventory_lab.config.evaluation import EvaluationProtocol
 from inventory_lab.config.policy import FreshMLPPolicyConfig
 from inventory_lab.config.runtime import ResolvedRuntime, RuntimeConfig, resolve_launcher_runtime
 from inventory_lab.config.scenario import ScenarioComponents, load_scenario_components
-from inventory_lab.config.tracking import (
-    MLflowConfig,
-    TensorBoardConfig,
-    TrackingConfig,
-    TrackingProtocol,
-)
 from inventory_lab.config.training import TrainingProtocol
 from inventory_lab.distributed import (
     SEED_STRIDE,
@@ -47,7 +41,7 @@ from inventory_lab.envs import (
     make_scenario_torchrl_env,
     transform_torchrl_training_env,
 )
-from inventory_lab.tracking.torchrl import create_torchrl_logger
+from tracking import TrackingProtocol, create_torchrl_logger
 
 TRAINER_CHECKPOINT_NAME = "torchrl_native_mlp_trainer.pt"
 POLICY_BUNDLE_NAME = "torchrl_native_mlp_policy_bundle.pt"
@@ -143,7 +137,7 @@ def train_scenario(
     local_frames_per_batch = resolved.local_num_envs * training.rollout_length
     local_total_frames = updates * local_frames_per_batch
     logger = create_torchrl_logger(
-        config=_tracking_config(tracking),
+        config=tracking,
         run_name="torchrl_native_mlp_scenario",
         rank=resolved.rank,
     )
@@ -235,25 +229,6 @@ def train_scenario(
     finally:
         env.close()
         barrier()
-
-
-def _tracking_config(protocol: TrackingProtocol | None) -> TrackingConfig:
-    tensorboard = TensorBoardConfig(enabled=False)
-    mlflow = MLflowConfig(enabled=False)
-    if protocol is not None:
-        for backend in protocol.backends:
-            if backend.kind == "tensorboard":
-                tensorboard = TensorBoardConfig(enabled=True, log_dir=backend.log_dir)
-            else:
-                mlflow = MLflowConfig(
-                    enabled=True,
-                    tracking_uri=backend.tracking_uri,
-                    artifact_location=backend.artifact_location,
-                    experiment_name=backend.experiment_name,
-                    run_name=backend.run_name,
-                    tags=backend.tags,
-                )
-    return TrackingConfig(tensorboard=tensorboard, mlflow=mlflow)
 
 
 def _load_model(path: str, model: type[ModelT]) -> ModelT:

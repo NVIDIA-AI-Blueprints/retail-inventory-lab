@@ -19,30 +19,18 @@ dependencies = [
     "pyyaml>=6.0.3,<7",
     "gymnasium>=1.4.0,<1.5",
     "rich>=15.0.0,<16",
-    "tensorboard>=2.21.0,<3",
-    "protobuf>=7.36.2,<8",
     "pandas>=3.0.6,<4",
     "pyarrow>=25.0.1,<26",
 ]
 
 [project.optional-dependencies]
-mlflow = [
-    "mlflow>=3.17.2,<4",
-]
 dev = [
     "pytest>=9.1.1,<10",
     "pytest-cov>=7.1.0,<8",
     "pytest-xdist>=3.8.0,<4",
-    "hypothesis>=6.170.9,<7",
     "ruff>=0.17.1,<0.18",
     "mypy>=2.4.0,<3",
     "types-PyYAML>=6.0.12.20260906,<7",
-]
-analysis = [
-    "matplotlib>=3.11.2,<4",
-]
-jupyter = [
-    "ipykernel>=7.4.0,<8",
 ]
 torchrl = [
     "torchrl>=0.14.1,<0.15",
@@ -70,19 +58,10 @@ module = [
     "torchrl.*",
     "tensordict",
     "gymnasium.*",
-    "tensorboard.*",
     "pandas.*",
     "pyarrow.*",
-    "mlflow",
-    "mlflow.*",
 ]
 ignore_missing_imports = true
-
-[[tool.mypy.overrides]]
-module = [
-    "inventory_lab.tracking.tensorboard_tracker",
-]
-disallow_untyped_calls = false
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

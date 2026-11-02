@@ -14,7 +14,6 @@ from inventory_lab.evaluation.monte_carlo import (
     run_scenario_evaluation,
 )
 from inventory_lab.evaluation.reporting import (
-    log_to_tensorboard,
     print_summary_table,
     save_results,
 )
@@ -24,7 +23,6 @@ __all__ = [
     "MonteCarloResult",
     "build_scenario_manifest",
     "episode_records_from_kpi_batch_row",
-    "log_to_tensorboard",
     "print_summary_table",
     "run_monte_carlo_evaluation",
     "run_scenario_evaluation",

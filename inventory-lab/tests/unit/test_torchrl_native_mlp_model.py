@@ -729,10 +729,6 @@ def test_scenario_training_keeps_tracking_and_artifact_destinations_separate(
     )
     from inventory_lab.config.runtime import RuntimeConfig, resolve_launcher_runtime
     from inventory_lab.config.scenario import load_scenario_components
-    from inventory_lab.config.tracking import (
-        TensorBoardTrackingConfig,
-        TrackingProtocol,
-    )
     from inventory_lab.config.training import (
         OptimizerConfig,
         PolicyArchConfig,
@@ -776,7 +772,9 @@ def test_scenario_training_keeps_tracking_and_artifact_destinations_separate(
         horizon=2,
         policy=policy,
         training_protocol=protocol,
-        tracking=TrackingProtocol(backends=[TensorBoardTrackingConfig(log_dir=str(tmp_path / "tracking"))]),
+        tracking=train_module.TrackingProtocol.model_validate(
+            {"backends": [{"kind": "tensorboard", "log_dir": str(tmp_path / "tracking")}]}
+        ),
         output_dir=str(tmp_path / "artifacts"),
     )
 
@@ -784,7 +782,30 @@ def test_scenario_training_keeps_tracking_and_artifact_destinations_separate(
     assert logger_calls[0]["rank"] == 0
     assert "log_dir" not in logger_calls[0]
     tracking_config = logger_calls[0]["config"]
-    assert tracking_config.tensorboard.log_dir == str(tmp_path / "tracking")
+    assert tracking_config.backends[0].log_dir == str(tmp_path / "tracking")
+
+
+def test_example_tracking_stays_on_rank_zero(tmp_path: Path) -> None:
+    pytest.importorskip("tensorboard")
+    train_module = _load_train_module()
+    config = train_module.TrackingProtocol.model_validate(
+        {"backends": [{"kind": "tensorboard", "log_dir": str(tmp_path / "tracking")}]}
+    )
+    assert train_module.create_torchrl_logger(config=config, run_name="test", rank=1) is None
+
+    logger = train_module.create_torchrl_logger(config=config, run_name="test", rank=0)
+    assert logger is not None
+    logger.log_scalar("reward", 1.0, step=1)
+    logger.close()
+    assert list(tmp_path.rglob("events.out.tfevents.*"))
+
+
+def test_example_tracking_rejects_removed_backend() -> None:
+    train_module = _load_train_module()
+    with pytest.raises(ValueError):
+        train_module.TrackingProtocol.model_validate(
+            {"backends": [{"kind": "mlflow", "tracking_uri": "sqlite:///mlflow.db"}]}
+        )
 
 
 def test_serialized_scenario_evaluation_validates_bundle_then_executes() -> None:

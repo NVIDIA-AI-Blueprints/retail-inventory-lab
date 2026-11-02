@@ -123,7 +123,7 @@ jobs:
         if: ${{ matrix.package == 'inventory-lab' && steps.package_paths.outputs.changed == 'true' }}
         run: |
           uv venv --python "${{ matrix.python-version }}"
-          uv pip install -e "inventory-lab[dev,torchrl,mlflow]"
+          uv pip install -e "inventory-lab[dev,torchrl]"
 
       - name: Install inventory-arena dependencies
         if: ${{ matrix.package == 'inventory-arena' && steps.package_paths.outputs.changed == 'true' }}

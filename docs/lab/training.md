@@ -42,18 +42,6 @@ the actor mean. Evaluation records the bundle content digest, exploration mode,
 base seed, and rank seed stride. See [policy provenance](reference.md#mlp-evaluation-provenance)
 and [reproducibility](evaluation.md#reproducibility).
 
-## Tracking
-
-Base installations include TensorBoard. MLflow is optional:
-
-```bash
-uv sync --directory inventory-lab --extra torchrl --extra mlflow
-```
-
-Pass a separate tracking configuration to the training example. Package
-consumers install `inventory-lab[torchrl,mlflow]`. If MLflow is requested without
-its extra, the tracker factory warns and skips that backend.
-
 ## Episode Randomness
 
 TorchRL environments apply their constructor seed on the first reset.
