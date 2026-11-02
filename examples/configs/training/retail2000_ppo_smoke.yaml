@@ -1,0 +1,31 @@
+horizon: 8
+scenario: retail_10n_2000sku_v1
+seed: 42
+runtime:
+  device: cpu
+  num_envs: 2
+  world_size: 1
+protocol:
+  optimizer:
+    name: adam
+    lr: 3.0e-05
+    eps: 1.0e-08
+  checkpoint_every_updates: 1
+  training:
+    clip_ratio: 0.1
+    gae_lambda: 0.95
+    gamma: 0.999
+    max_grad_norm: 0.5
+    minibatch_size: 16000
+    rollout_length: 8
+    target_kl: 0.02
+    total_steps: 32
+    update_epochs: 2
+    value_loss_coef: 0.5
+    entropy_coef: 0.001
+critic_optimizer:
+  name: adam
+  lr: 0.0003
+  eps: 1.0e-08
+critic_warmup_rollouts: 2
+reward_scale: 100.0

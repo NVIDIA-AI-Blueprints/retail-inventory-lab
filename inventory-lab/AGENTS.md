@@ -55,7 +55,7 @@ uv run --directory inventory-lab python -c "import inventory_lab; print(inventor
 Run checks before finishing library code changes:
 
 ```bash
-uv run --directory inventory-lab python -m ruff check inventory_lab tests scripts ../examples
+uv run --directory inventory-lab python -m ruff check inventory_lab tests scripts
 uv run --python 3.11 --directory inventory-lab python -m mypy inventory_lab
 uv run --directory inventory-lab python -m pytest
 ```
@@ -71,38 +71,19 @@ uv run --directory inventory-lab python -m pytest tests/unit/test_vec_env.py -q
 uv run --directory inventory-lab python -m pytest --collect-only -q
 ```
 
-Run examples from the repository root:
+Run the separate Python 3.13 examples project from `examples/`:
 
 ```bash
-uv run --package inventory-lab python examples/ss/evaluate.py \
-  --scenario baseline --policy-config examples/configs/policies/baseline_ss_cpu_smoke.yaml \
-  --device cpu --num-envs 2 --world-size 1 --horizon 2 --base-seed 42 \
-  --evaluation-protocol examples/configs/evaluation/cpu_smoke.yaml \
-  --output-dir artifacts/ss_eval
-
-uv run --package inventory-lab --extra torchrl python examples/mlp/train.py \
-  --scenario baseline --policy-config examples/configs/policies/mlp_cpu_smoke.yaml \
-  --device cpu --num-envs 2 --world-size 1 --horizon 2 --base-seed 42 \
-  --training-protocol examples/configs/training/cpu_smoke.yaml \
-  --post-training-evaluation-protocol examples/configs/evaluation/cpu_smoke.yaml \
-  --output-dir runs/mlp_demo
+cd examples
+uv sync --frozen
+uv run --frozen python src/s-s/evaluate.py \
+  --evaluation configs/evaluation/baseline_smoke.yaml \
+  --output runs/baseline-smoke
 ```
 
-Evaluate the included trusted local Python policy with the same standalone
-scenario, runtime, and evaluation APIs:
-
-```bash
-uv run --package inventory-lab python examples/policy/evaluate.py \
-  --scenario baseline --policy-config examples/policy/policy.yaml \
-  --device cpu --num-envs 2 --world-size 1 --horizon 2 --base-seed 42 \
-  --evaluation-protocol examples/configs/evaluation/cpu_smoke.yaml \
-  --output-dir artifacts/local_policy_eval --trajectories
-```
-
-The policy config's parent directory is its policy root. Local source code is
-trusted and unrestricted internally, while Inventory Lab strictly validates
-its fixed construction signature, declared source and asset paths, and every
-requested-action tensor before the simulator applies feasibility and costs.
+See `../examples/README.md` for imitation, PPO, solver policies, and artifact
+handoffs. The examples project uses the local Inventory Lab checkout and owns
+its configurations, source, and curated evidence separately from the library.
 
 GPU, multi-GPU, multi-node, performance, and live-service tests require the
 matching runtime and may be expensive. Do not run those broad checks unless the
@@ -130,16 +111,12 @@ task calls for them or the environment clearly supports them.
 
 ## `../examples/**` Layout
 
-- `../examples/` contains supported user-facing workflows. Keep these scripts
-  readable and copyable rather than hiding behavior behind a custom CLI.
-- `../examples/ss/` is the config-defined heuristic `(s, S)` policy path. Use it
-  for quick Monte Carlo evaluation without neural-network training.
-- `../examples/mlp/` is the TorchRL-native PPO training and evaluation path. It
-  keeps the actor, critic, rollout, loss, tracking, checkpoint, and inference
-  flow visible for users and agents to modify.
-- `../examples/mlp/policy/` contains the example policy implementation and bundle
-  format for the MLP workflow. Move reusable library behavior into `inventory_lab/` when
-  it becomes shared.
+- `../examples/src/` contains copyable `(s, S)`, imitation, PPO, GNN, and
+  cuOpt policy workflows plus shared evaluation and bundle code.
+- `../examples/configs/` contains scenario, policy, training, and evaluation
+  inputs owned by those workflows.
+- `../examples/runs/` contains curated results and bundles; new run output is
+  ignored by its local `.gitignore`.
 
 ## Working Rules
 
@@ -152,8 +129,8 @@ task calls for them or the environment clearly supports them.
 - Keep hot-path rollout logic tensorized on the selected device. Avoid
   `.cpu()`, `.numpy()`, `.tolist()`, and `.item()` inside per-step or
   per-environment loops.
-- In distributed runs, rank 0 should own user-facing output, filesystem writes,
-  and TensorBoard writes unless an existing helper says otherwise.
+- In distributed runs, rank 0 should own user-facing output and filesystem
+  writes unless an existing helper says otherwise.
 - Add or update tests when changing simulator semantics, config validation,
   environment adapters, evaluation, training, or examples.
 - Update documentation when a public command, config shape, example workflow,

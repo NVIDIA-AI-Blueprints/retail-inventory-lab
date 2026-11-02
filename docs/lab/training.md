@@ -1,48 +1,40 @@
-# Train Policies With TorchRL
+# Train Inventory Policies
 
-Learned policies train through TorchRL using Inventory Lab's batched environments.
-The maintained MLP example exposes the actor, critic, rollout, loss, tracking,
-and checkpoint flow so users and agents can modify it.
+The [examples project](../../examples/README.md) shows a three-stage path:
+evaluate an untuned `(s, S)` reference, train an imitation policy from native
+requested actions, then optimize it with proximal policy optimization (PPO).
+The scripts keep policy code, training settings, evaluation protocols, and
+saved bundles visible for adaptation.
 
-## Run the Maintained Workflow
+## Run the Examples
 
 From a [repository checkout](getting-started.md#run-a-baseline-from-a-checkout),
-install the TorchRL extra:
+run the examples in their Python 3.13 environment:
 
 ```bash
-uv sync --directory inventory-lab --extra torchrl
+cd examples
+uv sync --frozen
+uv run --frozen python src/imitation/train.py \
+  --config configs/training/baseline_imitation_smoke.yaml \
+  --prepare-data --output runs/teacher-data
 ```
 
-Follow the commands in the [examples guide](../../examples/README.md#train-and-evaluate-an-mlp)
-to train a small policy and evaluate its saved bundle. The example scripts and
-caller-owned YAML inputs are the runnable source of truth. Their CPU smoke
-settings validate the workflow; choose a scientific training and evaluation
-budget for actual comparisons.
+Follow the [CPU smoke workflow](../../examples/README.md#setup-and-cpu-smoke)
+to train, evaluate, and hand an imitation bundle to PPO. Smoke settings check
+execution; use the documented development and confirmation protocols for
+policy comparisons. The example [imitation](../../examples/src/imitation/README.md)
+and [PPO](../../examples/src/ppo/README.md) guides describe bundle handoffs,
+selection, and measured results.
 
-For a custom loop, use `make_scenario_torchrl_env` with explicit scenario,
-runtime, horizon, base seed, observation, and action-decoder inputs. Use
-`transform_torchrl_training_env` for configured observation/reward transforms.
-See [API entry points](reference.md#public-api-entry-points).
+## Use TorchRL in a Custom Loop
 
-## Checkpoints and Inference
+Inventory Lab also exposes a TorchRL environment adapter. Install
+`inventory-lab[torchrl]`, then use `make_scenario_torchrl_env` with explicit
+scenario, runtime, horizon, seed, observation, and action-decoder inputs. Use
+`transform_torchrl_training_env` for configured observation and reward
+transforms. See [API entry points](reference.md#public-api-entry-points).
 
-Native MLP policy bundles use schema version 4. They save actor weights,
-architecture, observation construction, normalization and clipping state,
-action decoding, feature layout, and graph contract. The saved bundle owns
-inference construction. Schema version 3 is rejected rather than migrated.
-
-Loading a saved bundle restores its normalization statistics as recorded; it
-does not recompute historical means or variances. Frozen inference uses those
-saved statistics. If training resumes with running normalization enabled, new
-samples update the restored statistics using the current centered-moment
-calculation and cumulative merge.
-
-Standalone evaluation defaults to stochastic actions; `--deterministic` selects
-the actor mean. Evaluation records the bundle content digest, exploration mode,
-base seed, and rank seed stride. See [policy provenance](reference.md#mlp-evaluation-provenance)
-and [reproducibility](evaluation.md#reproducibility).
-
-## Episode Randomness
+## TorchRL Episode Randomness
 
 TorchRL environments apply their constructor seed on the first reset.
 Ordinary `reset()` calls and Collector episode boundaries reset physical and
@@ -71,7 +63,7 @@ across devices, batch sizes, ranks, runtime versions, or arbitrary policy RNG
 setups.
 The [Monte Carlo randomness contract](evaluation.md#reproducibility) is separate.
 
-## Normalization
+## TorchRL Normalization
 
 Observation and reward running normalization compute population variance from
 centered squared deviations around the count-weighted global batch mean, then

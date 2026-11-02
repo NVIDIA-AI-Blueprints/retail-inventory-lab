@@ -11,6 +11,7 @@ from pathlib import Path
 
 _ROOT = Path(__file__).resolve().parents[2]
 _COMMENT_PREFIXES = {".py": "#", ".sh": "#", ".js": "//", ".cjs": "//", ".html": ""}
+_PRESERVED_ASSET_DIRS = (Path("examples/.agents"), Path("examples/runs"))
 _LICENSE_PATTERN = (
     r"SPDX-FileCopyrightText: Copyright \(c\) (?P<start>[1-9][0-9]{3})(?:-(?P<end>[1-9][0-9]{3}))?, "
     r"NVIDIA CORPORATION & AFFILIATES\. All rights reserved\."
@@ -45,7 +46,13 @@ def main() -> int:
     # Git defines the scope so local notes and generated files are not scanned.
     result = subprocess.run(["git", "ls-files", "-z"], cwd=_ROOT, check=True, capture_output=True)
     paths = [Path(name.decode()) for name in result.stdout.split(b"\0") if name]
-    sources = [path for path in paths if path.suffix in _COMMENT_PREFIXES]
+    # Imported skill assets and frozen run evidence retain their original bytes.
+    sources = [
+        path
+        for path in paths
+        if path.suffix in _COMMENT_PREFIXES
+        and not any(path.is_relative_to(directory) for directory in _PRESERVED_ASSET_DIRS)
+    ]
     missing = [path for path in sources if not _has_header(_ROOT / path)]
     for path in missing:
         print(f"Missing or incorrect NVIDIA source header: {path}")

@@ -1,0 +1,7 @@
+schema_version: 1
+compiled_graph: graph
+demand: demand.yaml
+lead_time: lead_time.yaml
+objective: objective.yaml
+initial_state: initial_state.yaml
+supplier: supplier.yaml

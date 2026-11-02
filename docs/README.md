@@ -20,7 +20,7 @@ and reproducible simulation support algorithmic discovery.
 1. [Get started](lab/getting-started.md): install and evaluate a baseline.
 2. [Use the environment](lab/environment.md): observations, actions, rewards, and episode boundaries.
 3. [Implement a policy](lab/policies.md): heuristics, trusted local code, and decision inputs.
-4. [Train with TorchRL](lab/training.md): training, checkpoints, and tracking.
+4. [Train a policy](lab/training.md): imitation learning, PPO, and TorchRL integration.
 5. [Evaluate policies](lab/evaluation.md): protocols, metrics, reproducibility, and artifacts.
 6. [Create a scenario](lab/scenarios.md): bundles, network topology, and operating conditions.
 7. [Edit a network](lab/network-editing.md): locations, lanes, SKU eligibility, and capacity pools.

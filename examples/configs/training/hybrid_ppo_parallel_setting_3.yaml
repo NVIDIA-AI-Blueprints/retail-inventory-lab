@@ -1,0 +1,31 @@
+critic_optimizer:
+  eps: 1.0e-08
+  lr: 0.0003
+  name: adam
+horizon: 425
+protocol:
+  checkpoint_every_updates: 16
+  log_every_updates: 1
+  optimizer:
+    eps: 1.0e-08
+    lr: 3.0e-06
+    name: adam
+  training:
+    clip_ratio: 0.2
+    entropy_coef: 0.001
+    gae_lambda: 0.95
+    gamma: 1.0
+    max_grad_norm: 0.5
+    minibatch_size: 8192
+    rollout_length: 128
+    target_kl: 0.02
+    total_steps: 2457600
+    update_epochs: 4
+    value_loss_coef: 0.5
+reward_scale: 100
+runtime:
+  device: cuda
+  num_envs: 32
+  world_size: 1
+scenario: retail_10n_2000sku_v1
+warmup: 60

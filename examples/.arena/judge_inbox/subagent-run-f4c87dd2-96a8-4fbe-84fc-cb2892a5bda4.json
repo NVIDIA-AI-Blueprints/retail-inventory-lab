@@ -1,0 +1,26 @@
+{
+  "block": null,
+  "consumed_at": "2026-10-25T12:20:55.389491Z",
+  "decision_revision": 0,
+  "error": null,
+  "event_id": "subagent-run-f4c87dd2-96a8-4fbe-84fc-cb2892a5bda4",
+  "experiment_id": "experiment-4621ebec-48d4-48ec-ab8d-7bc09c77fe52",
+  "output": "\nThe experiment snapshot has been evaluated and the final metrics have been recorded. The frozen (s,S) policy achieved\u202f99.68\u202f% native service and\u202f99.76\u202f% fill, exceeding the 97\u202f% target, with a mean total cost of\u202f16,121,494.06. All configured metrics (mean_total_cost, mean_fill_rate_percentage, mean_service_level_percentage, total_cost_std, cvar_95_total_cost) have been extracted from the report and passed to `finish_experiment`. The experiment is now complete; no further actions are required.",
+  "payload": {
+    "launch_metadata": {
+      "experiment_id": "experiment-4621ebec-48d4-48ec-ab8d-7bc09c77fe52",
+      "experiment_job_role": "developer"
+    },
+    "parent_run_id": null,
+    "remote_job_id": "01a172dc-9851-7611-b07e-b3192aa37c5b",
+    "resolution_run_id": null,
+    "response": "I\u2019ll reconcile the current CUDA job, preserve any verified results, and move the remaining grid to independent processes across up to eight GPUs. I\u2019ll require the full coarse grid before choosing the refinement center, so completion order cannot affect selection.\n\nThe GPU parent development run completed and passed verification: 32 episodes, 95.8210% native service, and mean cost 20,999,229.44. I canceled sequential job 3355 after preserving that result; its partial control run will remain separate.\n\nPeak host memory was about 28 GiB. I\u2019ll request eight GPUs, 32 CPUs, and 384 GiB for isolated workers, each retaining the same two-environment protocol.\n\nParallel job 3356 is running with eight GPUs; the prior one-GPU allocation is closed. It will first verify exact replay across eight separately bound CUDA smoke runs, then evaluate the 12 coarse settings with up to eight workers. The amended budget is saved, and a failed or incomplete stage cannot produce a selection.\n\nAll eight GPU smoke runs reproduced the same nine trajectory tensors exactly, and live-device audits passed. The first eight coarse settings are now completing their full 32-episode evaluations. Telemetry confirms simultaneous work on all eight GPUs; each candidate still uses two environments and the fixed seed labels.\n\nEight coarse settings have completed and verified. The unit control exactly reproduced the GPU parent. Among those finished, `(1.5, 0.5)` has the lowest cost: 16.174 million with 99.686% native service. Four coarse settings remain; the refinement center will be chosen only after all 12 verify.\n\nAll 12 coarse settings completed and verified. The declared rule selected `(1.5, 0.5)` as the refinement center. Five unique refinement points are now running in parallel; clipping at the lower gap bound removes the other duplicates. This is the final development search stage.\n\nAll 17 development settings completed and verified. The frozen choice is `reorder_scale=1.5`, `gap_scale=0.75`: development cost 16,122,338.00, native service 99.6838%, and fill 99.7613%.\n\nThe fresh-process 425-day replay and matched 64-episode GPU confirmation are next. The configuration is now fixed.\n\nThe frozen policy passed CUDA confirmation: **99.6843% native service**, **99.7617% fill**, and mean cost **16,121,494.06**. Cost was **23.26% lower** than the matched GPU parent. The trajectory-level 95% service interval is **99.6803\u201399.6883%**, entirely above 97%.\n\nBoth 64-episode runs passed native reconciliation and exact exogenous-stream pairing. The frozen policy also replayed all nine tensors exactly over 425 days. I\u2019m completing the report, artifact inventory, and resource accounting.\n\nThe final subgroup review supports the aggregate result but shows its limits: all 8,000 SKU/node means exceeded 97%, while a small number of individual episode/SKU windows fell below it. The report includes those tails and both trajectory- and rollout-pair confidence intervals.\n\nAll allocations are closed. Including failed probes and superseded jobs, recorded usage was 1.4261 GPU-hours; the eight-GPU campaign completed in 617 seconds.\n\nCompleted the 17-setting parallel CUDA search and verified confirmation.\n\n- Service: **99.6843%** (95% CI: **99.6803\u201399.6883%**)\n- Fill: **99.7617%**\n- Mean cost: **16,121,494.06**, **23.26% below** the matched GPU parent\n- Stream pairing and exact policy reload passed.\n\n[Full report](/home/coder/inventory-lab-examples/src/s-s-service-97/README.md) \u00b7 [Canonical metrics](/home/coder/inventory-lab-examples/runs/s-s-service-97/final-metrics.json) \u00b7 [Handoff](/home/coder/inventory-lab-examples/runs/s-s-service-97/handoff.json)",
+    "response_path": null,
+    "run_id": "subagent-run-f4c87dd2-96a8-4fbe-84fc-cb2892a5bda4",
+    "status": "DONE",
+    "subagent": "developer",
+    "thread_id": "01a172dc-9851-7611-b07e-b3192aa37c5b"
+  },
+  "queued_at": "2026-10-25T12:20:29.485468Z",
+  "sequence": 26
+}

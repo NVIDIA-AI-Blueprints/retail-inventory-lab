@@ -1,0 +1,4 @@
+interface:
+  display_name: "Python Development"
+  short_description: "Readable, verified Python for Inventory Lab examples"
+  default_prompt: "Use $python-development to implement or clean up this project's Python code and verify the affected behavior."

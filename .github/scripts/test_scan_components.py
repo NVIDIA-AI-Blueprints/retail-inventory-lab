@@ -39,6 +39,30 @@ class ComponentInventoryTests(unittest.TestCase):
             self.assertIn("build", direct["builder"][0])
             self.assertEqual(node, {})
 
+    def test_discovery_includes_separate_examples_lock(self) -> None:
+        """Record dependencies from the integrated examples project."""
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            examples = root / "examples"
+            examples.mkdir()
+            (root / "uv.lock").write_text(
+                '[[package]]\nname = "shared"\nversion = "1"\nsource = {registry = "pypi"}\n'
+            )
+            (examples / "pyproject.toml").write_text('[project]\ndependencies = ["extra"]\n')
+            (examples / "uv.lock").write_text(
+                '[[package]]\nname = "shared"\nversion = "1"\nsource = {registry = "pypi"}\n'
+                '[[package]]\nname = "extra"\nversion = "2"\nsource = {registry = "pypi"}\n'
+                '[[package]]\nname = "local-tool"\nversion = "0.1"\nsource = {virtual = "."}\n'
+            )
+            tracked = b"uv.lock\0examples/pyproject.toml\0examples/uv.lock\0"
+
+            with patch.object(scanner.subprocess, "check_output", return_value=tracked):
+                packages, direct, node = scanner._discover(root)
+
+            self.assertEqual({(package["name"], package["version"]) for package in packages}, {("shared", "1"), ("extra", "2")})
+            self.assertIn("runtime", direct["extra"][0])
+            self.assertEqual(node, {})
+
     def test_licenses_preserve_compound_and_ambiguous_metadata(self) -> None:
         """Never turn a compound expression or unspecified BSD license into plain MIT/BSD-3."""
         expression = "MIT AND Apache-2.0 WITH LLVM-exception"

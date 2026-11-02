@@ -120,16 +120,14 @@ on each leg. Supplier holding is zero. Reward is negative total cost.
 
 ## Evaluation and interpretation
 
-From the repository root, run the existing heuristic with separate caller
-inputs (60 warm-up days plus 365 measurement days; fixed episode seeds):
+From `examples/`, run the native heuristic with a fixed 16-episode protocol
+(60 warm-up days plus 365 measurement days):
 
 ```bash
-uv run --package inventory-lab python examples/ss/evaluate.py \
+uv run --frozen python src/s-s/evaluate.py \
   --scenario retail_18n_100sku_v1 \
-  --policy-config examples/configs/policies/baseline_ss_cpu_smoke.yaml \
-  --device cpu --num-envs 2 --world-size 1 --horizon 425 --base-seed 42 \
-  --evaluation-protocol examples/configs/evaluation/retail_18n_100sku.yaml \
-  --output-dir artifacts/retail_ss
+  --evaluation configs/evaluation/gnn_retail18_confirmation.yaml \
+  --output runs/retail18-ss
 ```
 
 Installed users can call `load_scenario_components("retail_18n_100sku_v1")`

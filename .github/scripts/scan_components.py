@@ -68,7 +68,7 @@ def _python_component(
     # Query the locked release, never the latest package release.
     name, version = package["name"], package["version"]
     metadata = f"https://pypi.org/pypi/{name}/{version}/json"
-    usage = "; ".join(direct.get(name, ["Transitive dependency in uv.lock"]))
+    usage = "; ".join(direct.get(name, ["Transitive dependency in a project uv.lock"]))
     try:
         info = _get_json(metadata)["info"]
         license_name = _license(info)
@@ -142,10 +142,19 @@ def _discover(root: Path) -> tuple[list[dict], dict[str, list[str]], dict[tuple[
             for name, selector in _NPM_REFERENCE.findall(file.read_text()):
                 node.setdefault((name, selector), []).append(path)
 
-    # Preserve alternate versions for platform/Python markers and all optional dependency groups.
-    lock = tomllib.loads((root / "uv.lock").read_text())
-    packages = [package for package in lock["package"] if "editable" not in package["source"]]
-    missing = set(direct) - {package["name"] for package in packages}
+    # Include every tracked examples environment and preserve alternate package versions.
+    locked: dict[tuple[str, str, str], dict] = {}
+    locked_names: set[str] = set()
+    lock_paths = ["uv.lock", *sorted(path for path in tracked if path.startswith("examples/") and path.endswith("/uv.lock"))]
+    for lock_path in lock_paths:
+        lock = tomllib.loads((root / lock_path).read_text())
+        for package in lock["package"]:
+            locked_names.add(package["name"])
+            if not {"editable", "virtual"}.intersection(package["source"]):
+                key = (package["name"], package["version"], json.dumps(package["source"], sort_keys=True))
+                locked[key] = package
+    packages = list(locked.values())
+    missing = set(direct) - locked_names
     if missing:
         raise ValueError(f"Declared dependencies missing from uv.lock: {sorted(missing)}")
     return packages, direct, node
@@ -184,7 +193,8 @@ def _main() -> None:
     packages, direct, node = _discover(_ROOT)
 
     # Read NVIDIA source versions and license declarations from the manifests on every run.
-    for member in tomllib.loads((_ROOT / "pyproject.toml").read_text())["tool"]["uv"]["workspace"]["members"]:
+    members = tomllib.loads((_ROOT / "pyproject.toml").read_text())["tool"]["uv"]["workspace"]["members"]
+    for member in [*members, "examples"]:
         project = tomllib.loads((_ROOT / member / "pyproject.toml").read_text())["project"]
         license_name = project["license"]
         if isinstance(license_name, dict):

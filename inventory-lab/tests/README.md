@@ -17,7 +17,7 @@ adapters and examples should delegate to it.
 - `regression/`: rollout/trajectory/replay contracts, retail topology and configured
   rollout correctness, evaluation, artifacts, installed packaging,
   and distributed runtime helpers.
-- `smoke/`: standalone CLI and local-policy workflows. This directory exists;
+- `smoke/`: library and trusted local-policy workflows. This directory exists;
   smoke markers can additionally identify short checks in other directories.
 - `performance/`: actual CUDA profiling, retail batch scaling, and explicitly slow
   large-scale stress. Ordinary rollout and retail correctness moved to
@@ -79,7 +79,7 @@ library-only release selections are:
 ```bash
 uv run --directory inventory-lab --extra dev --extra torchrl python -m pytest -p no:cacheprovider -m "not gpu and not slow and not performance and not multi_gpu and not live" --durations=15
 uv run --directory inventory-lab --extra dev --extra torchrl python -m pytest -p no:cacheprovider -m "gpu and not slow and not multi_gpu and not live"
-uv run --directory inventory-lab --extra dev --extra torchrl python -m ruff check inventory_lab tests scripts ../examples
+uv run --directory inventory-lab --extra dev --extra torchrl python -m ruff check inventory_lab tests scripts
 uv run --python 3.11 --directory inventory-lab --extra dev --extra torchrl python -m mypy inventory_lab
 ```
 

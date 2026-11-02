@@ -1,0 +1,19 @@
+{
+  "created_at": "2026-10-15T14:40:05.171138Z",
+  "id": "experiment-ec9d6b20-f19d-4f69-ae4f-7ce152a4be34",
+  "metrics": {
+    "cvar_95_total_cost": 21609689.375,
+    "mean_fill_rate_percentage": 94.80284620076418,
+    "mean_service_level_percentage": 95.32376565039158,
+    "mean_total_cost": 21146032.5,
+    "total_cost_std": 280414.9804195249
+  },
+  "name": "Imitation learning",
+  "parent_id": "experiment-de15a62a-43de-4e8a-be6a-b81c8e7fa773",
+  "plan_md_path": "plans/baseline-imitation.md",
+  "report_md_path": "src/imitation/README.md",
+  "run_dir_path": "runs/baseline-imitation",
+  "src_dir_path": "src/imitation",
+  "status": "SUCCESS",
+  "updated_at": "2026-10-16T17:16:02.943886Z"
+}

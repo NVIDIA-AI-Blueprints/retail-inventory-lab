@@ -1,0 +1,21 @@
+{
+  "created_at": "2026-10-25T18:49:24.928303Z",
+  "finished_at": "2026-10-25T22:35:41.087942Z",
+  "launch_metadata": {
+    "experiment_id": "experiment-964a1a97-e2b4-4556-a1eb-340b37fc6a2e",
+    "experiment_job_role": "developer"
+  },
+  "parent_run_id": null,
+  "prompt": "Execute the user-authorized comparative audit in plans/ppo-retraining-value-audit.md. Read and follow that full plan and applicable repository/skills instructions. Audit both completed MLP-PPO experiment-98aff5c9-d9e0-4026-be30-34bead676b36 and GNN-PPO experiment-7393a6e3-4a6c-4229-8f95-f073bd577258 to determine whether retraining is worthwhile. Work in src/ppo-retraining-value-audit/ and runs/ppo-retraining-value-audit/; full report MUST be src/ppo-retraining-value-audit/README.md. Preserve original successful experiments and ongoing hybrid experiment. Compare registered early/selected/late frozen checkpoints on matched new exogenous streams under sampled and deterministic actions, reciprocal gate/quantity swaps and independent return diagnostics appropriate to discounted continuing training. Prior hybrid diagnosis source is src/hybrid-ppo-learning-diagnosis/README.md: transfer hypotheses, not conclusions. No time/phase/remaining-horizon features in actor or critic and no production phase corrections. Conditional bounded control-versus-repair pilots only as permitted in plan, no full retraining. 16 allocated GPU-hours total, maximum four concurrent GPUs, reserve four GPU-hours confirmation; queue behind ongoing hybrid training rather than compete/preempt. Report separate evidence-based retraining recommendations, benefit/uncertainty/compute, actionable changes and honest limitations, including inconclusive findings if applicable. Preserve and verify artifact hashes/reload/streams and avoid large duplicated details tensors. Do not mutate Arena lifecycle or submit fabricated policy metrics for this diagnostic audit. Carry out authorized work through completion within budget and return persisted report/evidence locations and findings.\n\nWrite the full Inventory Lab experiment report to src/ppo-retraining-value-audit/README.md.",
+  "remote_job_id": "01a17465-6384-7090-a6b9-80d83e7e225d",
+  "resolution_run_id": null,
+  "response": "cancelled by stop_subagent for 01a17465-6384-7090-a6b9-80d83e7e225d",
+  "response_path": null,
+  "run_id": "subagent-run-71c7c6d7-eb5a-489f-8d16-d25081988611",
+  "started_at": "2026-10-25T18:49:24.946863Z",
+  "status": "CANCELLED",
+  "subagent": "developer",
+  "submission_started": true,
+  "thread_id": "01a17465-6384-7090-a6b9-80d83e7e225d",
+  "updated_at": "2026-10-25T22:35:41.087942Z"
+}

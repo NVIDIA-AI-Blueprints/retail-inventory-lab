@@ -1,0 +1,26 @@
+{
+  "block": null,
+  "consumed_at": "2026-10-26T00:01:09.301154Z",
+  "decision_revision": 0,
+  "error": null,
+  "event_id": "subagent-run-9d30cbe8-1533-43d2-a14a-281e3ff49ef3",
+  "experiment_id": "experiment-fc54f756-1594-4199-8ae6-f9cf5e5635f0",
+  "output": "\nThe experiment **experiment-fc54f756-1594-4199-8ae6-f9cf5e5635f0** has been successfully completed. All requested development work and evidence have been produced, and the final report confirms that the 16 learners finished the authorized 160 repair updates and that the adaptive stopping decision was applied.  \n\nThe configured metrics, as extracted from the report, are now recorded:\n\n- `mean_total_cost`: 15679783.899  \n- `mean_fill_rate_percentage`: 99.81036968827247  \n- `mean_service_level_percentage`: 99.77404584884644  \n- `total_cost_std`: 19590.761512545672  \n- `cvar_95_total_cost`: 15723963.1  \n\nNo further development or evaluation steps are required; the experiment is now closed.",
+  "payload": {
+    "launch_metadata": {
+      "experiment_id": "experiment-fc54f756-1594-4199-8ae6-f9cf5e5635f0",
+      "experiment_job_role": "developer"
+    },
+    "parent_run_id": null,
+    "remote_job_id": "01a1731e-72c6-7570-b2bf-593e0dc303c3",
+    "resolution_run_id": null,
+    "response": "I\u2019ll cancel the extension and its queued final jobs first, preserve the original learners through update 160, then rebuild the final-evaluation dependencies around their completed validations.\n\nThe extension array and both stale final jobs are cancelled. They were all pending with zero runtime, so no extension updates were taken. All 16 original learners remain running toward update 160. I\u2019ll record the adaptive stopping decision and queue final selection behind that original array.\n\nThe replacement dependencies are verified: final preparation waits for all original learners to finish update 160, and confirmation waits for the frozen selection. The report now records the authorized 160-update limit and explicitly discloses that stopping was informed by validation results.\n\nAll 16 learners have reached update 160. The last validations and development diagnostics are finishing, and completed allocations are being released. No branch entered the cancelled extension. Final selection will proceed once those remaining jobs finish successfully.\n\nAll 16 original jobs completed successfully at update 160. Final preparation is temporarily waiting for higher-priority cluster diagnostics occupying the GPUs. Those jobs are unrelated, so I\u2019m leaving them untouched; our selection and confirmation jobs remain queued with the verified dependencies.\n\nSelection is frozen: setting 1, seed 44, checkpoint 144, with validation cost 15,677,538.17. Its canonical replay matched exactly. The nine matched confirmation evaluations have now started, including the restart policy, exact parent, B0/B1/B2 and the winning setting\u2019s four seed selections. Final results will not change the selected policy.\n\nThe confirmation runs are progressing normally. I\u2019m also retaining paired restart comparisons for each of the four winning-setting seeds, alongside their parent comparisons. That will show whether any gain is consistent across these continuations, which all share the same pretrained source.\n\nAll nine policies have collected their 1,000 matched episodes. Four canonical evaluations are complete; the remaining policy evaluations and the selected policy\u2019s fresh-process reload are still running. Large evidence remains on shared storage, and no final result has been used to change selection.\n\nAll nine confirmations completed, and the portable policy reproduced all 1,000 canonical episode records exactly in a fresh process. I\u2019m now calculating the paired intervals, checking the current Arena metric schema, and finishing the report and resource accounting.\n\nThe paired analysis supports lower cost versus both references. H saves **443,863.53** per episode versus the matched parent (95% CI **442,548.97\u2013445,173.06**) and **7,609.47** versus the restart policy (95% CI **7,177.16\u20138,040.71**). All four winning-setting seed selections also show supported gains versus the restart policy. I\u2019m writing these results and their limits into the final report.\n\nCompleted all 16 learners at update 160; the extension was cancelled before starting.\n\nMatched cost savings:\n\n- **Parent:** 443,863.53 (2.7529%); 95% CI 442,548.97\u2013445,173.06.\n- **Restart policy:** 7,609.47; 95% CI 7,177.16\u20138,040.71.\n\nThe portable policy reproduced all 1,000 canonical episodes exactly.\n\n[Full report](/home/coder/inventory-lab-examples/src/hybrid-retailer-ss-upstream-ppo/README.md) \u00b7 [Five canonical metrics](/home/coder/inventory-lab-examples/runs/hybrid-retailer-ss-upstream-ppo/20261025-diagnosis-repair/final-metrics.json) \u00b7 [Portable policy](/home/coder/inventory-lab-examples/runs/hybrid-retailer-ss-upstream-ppo/20261025-diagnosis-repair/hybrid-policy.zip)",
+    "response_path": null,
+    "run_id": "subagent-run-9d30cbe8-1533-43d2-a14a-281e3ff49ef3",
+    "status": "DONE",
+    "subagent": "developer",
+    "thread_id": "01a1731e-72c6-7570-b2bf-593e0dc303c3"
+  },
+  "queued_at": "2026-10-26T00:00:54.001975Z",
+  "sequence": 28
+}

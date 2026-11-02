@@ -1,0 +1,83 @@
+# Arena Experiment Lifecycle
+
+Use Arena tool schemas and responses as the source of truth for identifiers,
+configured workers, capabilities, status, resumability, and errors.
+Use `list_subagents` when worker availability matters. Never infer runtime state
+from this reference or edit persisted state directly.
+
+## States and Inspection
+
+Experiment statuses are:
+
+- `DRAFT`: planning and approval;
+- `DEVELOP`: implementation or training;
+- `SUCCESS`: terminal success with a final report;
+- `FAIL`: terminal failure with a final report.
+
+Subagent job statuses are `PENDING`, `RUNNING`, `WAITING`, `INTERRUPTED`, `CANCELLED`,
+`DONE`, and `FAIL`.
+
+- Use `list_experiments` to establish existing work and lineage.
+- Use `list_experiment_metrics` to discover the configured result keys, bounds,
+  display formats, optimization directions, and leaderboard priorities.
+- Use `get_experiment` for one persisted experiment record.
+- Use `get_experiment_activity` when linked worker jobs or results matter.
+- Review relevant plans and reports before proposing related work.
+
+If any experiment exists, a new experiment must have an existing `parent_id`.
+Use `create_experiment` to create its DRAFT record and standard artifact paths.
+Use `update_experiment` only for editable metadata such as name or parent.
+
+## Delegation
+
+After the plan is approved, use `dispatch_experiment_development` for exactly
+one initial developer job, then return control to the user. Include the
+approved plan path, experiment source directory, and report path from the
+experiment record. Request the full lab report at `report_md_path`, normally
+`src/<slug>/README.md`.
+
+Use Arena's experiment tools so every worker job remains linked to its
+experiment. Never call a worker backend directly. For requested follow-up work,
+reuse the developer's `thread_id` when continuing the same context is
+appropriate; otherwise start a new thread.
+
+## Status and Recovery
+
+For an explicit status, result, or recovery request:
+
+- Use `list_subagent_jobs`, optionally with `alive_only=true`, for a job list.
+- Use `get_subagent_job` for one persisted job and its result.
+- Use `get_subagent_status` for a configured backend's runtime status.
+- Use `stop_subagent` only when the user asks to stop active work.
+- Use `continue_experiment_job` only for an `INTERRUPTED` linked job. Preserve
+  the experiment and worker continuity reported by Arena.
+
+Do not repeatedly query a running job.
+
+- Use `pause_experiment` only when the user asks. It stops active workers and
+  returns the experiment to DRAFT.
+- Use `restart_experiment` only when the user asks to reopen a SUCCESS or FAIL
+  experiment. It returns the experiment to DRAFT, clears its metrics, restores its
+  plan path, and preserves its implementation, run, and report artifacts.
+- Use `delete_experiment` only when the user asks to remove an idle experiment
+  from Arena. It removes only the experiment record; project artifacts and job
+  history remain available.
+- Use `cancel_experiment` only when the user asks. It stops active workers and
+  terminates the experiment as FAIL.
+- Before `finish_experiment`, call `list_experiment_metrics`; do not assume the
+  default Inventory Lab catalog. Submit exactly the configured metric keys with
+  finite JSON numbers read from the persisted experiment report. Respect the
+  configured bounds and percentage-point units.
+- Use `block_experiment` to attach an actionable intervention reason to an
+  experiment's pending judge item.
+- Use `list_blocked_judge_items` to inspect judge-requested blocks and judge
+  processing errors. A blocked item does not necessarily mean the whole
+  experiment failed.
+- Help the user identify the intervention required by a blocked item, but do
+  not perform that remediation unless requested.
+- Use `resume_judge_item` only after the reported cause is resolved. Error
+  blocks retry the interrupted boundary; judge-requested blocks return to the
+  judge for a fresh decision.
+
+The Dashboard provides a visual overview, comparisons, activity, and explicit
+recovery controls. Manager agents use Arena tools for mutations.

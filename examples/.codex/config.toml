@@ -1,0 +1,3 @@
+[mcp_servers.arena]
+url = "http://127.0.0.1:57341/mcp"
+default_tools_approval_mode = "writes"

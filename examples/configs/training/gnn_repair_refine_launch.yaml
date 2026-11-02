@@ -1,0 +1,27 @@
+horizon: 425
+imitation:
+  epochs: 3
+  lr: 3.0e-05
+  max_grad_norm: 1.0
+  minibatch_size: 2048000
+  train_episodes: 64
+  validate_every: 3
+  validation_episodes: 16
+  weight_decay: 0.0001
+model:
+  actor_normalization: semantic_v2
+  backend: pyg
+  bound_multiplier: 4.0
+  family: per_sku_gated_gnn
+  hidden_sizes:
+  - 128
+  - 128
+  message_aggregation: edge_gated_mean
+  quantity_std: 0.1
+  unsupported_gate_floor: 0.005
+runtime:
+  device: cpu
+  num_envs: 32
+  world_size: 1
+scenario: retail_10n_2000sku_v1
+seed: 42

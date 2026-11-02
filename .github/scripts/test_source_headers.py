@@ -47,6 +47,26 @@ class SourceHeaderTests(unittest.TestCase):
                 source.write_text(_header(".py") + "print('hello')\n", encoding="utf-8")
                 self.assertEqual(check_source_headers.main(), 0)
 
+    def test_preserved_example_assets_keep_original_bytes(self) -> None:
+        """Exclude frozen evidence and imported skills while checking maintained examples."""
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            subprocess.run(["git", "init", "--quiet", directory], check=True)
+            for relative in (
+                "examples/.agents/skills/tool.py",
+                "examples/runs/frozen/policy.py",
+                "examples/src/policy.py",
+            ):
+                path = root / relative
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.write_text("print('example')\n", encoding="utf-8")
+            subprocess.run(["git", "add", "examples"], cwd=root, check=True)
+            with patch.object(check_source_headers, "_ROOT", root), contextlib.redirect_stdout(io.StringIO()):
+                self.assertEqual(check_source_headers.main(), 1)
+                maintained = root / "examples/src/policy.py"
+                maintained.write_text(_header(".py") + maintained.read_text(), encoding="utf-8")
+                self.assertEqual(check_source_headers.main(), 0)
+
     def test_headers(self) -> None:
         """Validate SPDX notices for every supported source language."""
         with tempfile.TemporaryDirectory() as directory:

@@ -8,9 +8,11 @@ comparisons before real-world deployment.
 ## Run an Evaluation
 
 Start with the [baseline evaluation](getting-started.md#run-a-baseline-from-a-checkout).
-For local code, use `examples/policy/evaluate.py`; for a saved
-MLP bundle, use `examples/mlp/evaluate.py`. The
-[examples guide](../../examples/README.md) owns runnable commands.
+The examples provide evaluators for the native `(s, S)` reference,
+[imitation bundles](../../examples/src/imitation/evaluate.py), and
+[PPO bundles](../../examples/src/ppo/evaluate.py). Run them from `examples/`
+with the checked-in protocols. The [examples guide](../../examples/README.md)
+owns runnable commands.
 
 Python callers load `ScenarioComponents`, construct a callable policy, and pass
 it with `RuntimeConfig`, `EvaluationProtocol`, and an explicit horizon to
@@ -25,7 +27,7 @@ policy parameters, assets, checkpoint identity, and exploration mode separately.
 
 `EvaluationProtocol` owns explicit per-episode seeds, measurement windows, and
 metric selectors. The retail scenario READMEs link year-long protocols;
-`cpu_smoke.yaml` inputs are small workflow checks. Seeds must be unique Python
+`baseline_smoke.yaml` is a small workflow check. Seeds must be unique Python
 integers in `0 <= seed <= 2**63 - 1`. Booleans, floats, strings, duplicates,
 and out-of-range values fail validation before rollout allocation.
 
@@ -53,8 +55,8 @@ Each saved run has its own timestamped directory under the chosen output root:
 Scenario source identity and resolved execution identity are separate. Evaluation
 checks materialized components before and after rollout; persistence validates
 available identity copies before creating the run directory. See the
-[identity contracts](reference.md#scenario-identity) and
-[MLP provenance](reference.md#mlp-evaluation-provenance).
+[identity contracts](reference.md#scenario-identity) and the examples'
+[evaluation provenance](../../examples/src/common/evaluation.py).
 
 ## Reproducibility
 

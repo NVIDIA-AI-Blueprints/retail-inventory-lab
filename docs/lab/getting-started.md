@@ -7,9 +7,9 @@ Arena is optional for library users.
 
 ## Requirements
 
-Use Python 3.11–3.13 and Git. A CPU supports small checks; use an NVIDIA GPU for
-larger batches and training. Repository examples use `uv`. Package consumers can
-install with `pip`.
+Use Python 3.11–3.13 and Git for the library. The repository examples require
+Python 3.13. A CPU supports small checks; use an NVIDIA GPU for larger batches
+and training. Examples use `uv`; package consumers can install with `pip`.
 
 ## Install the Library
 
@@ -26,35 +26,33 @@ are included in the library; the example scripts live in the repository.
 ```bash
 git clone https://github.com/NVIDIA-AI-Blueprints/retail-inventory-lab.git
 cd retail-inventory-lab
-uv python install 3.11
-uv sync --directory inventory-lab
-
-uv run --package inventory-lab python examples/ss/evaluate.py \
-  --scenario baseline \
-  --policy-config examples/configs/policies/baseline_ss_cpu_smoke.yaml \
-  --device cpu --num-envs 2 --world-size 1 --horizon 2 --base-seed 42 \
-  --evaluation-protocol examples/configs/evaluation/cpu_smoke.yaml \
-  --output-dir /tmp/inventory-lab-ss
+cd examples
+uv python install 3.13
+uv sync --frozen
+uv run --frozen python src/s-s/evaluate.py \
+  --evaluation configs/evaluation/baseline_smoke.yaml \
+  --output /tmp/inventory-lab-ss
 ```
 
-This small `(s, S)` heuristic run checks the installation without TorchRL.
-The `cpu_smoke.yaml` inputs are bounded validation settings, not scientific
-reference protocols. Run repository examples from the repository root with
-`uv run --package inventory-lab` so their paths resolve correctly.
+This untuned `(s, S)` run checks the installation without TorchRL.
+`baseline_smoke.yaml` runs two eight-day episodes; it is a workflow check,
+not a scientific comparison. Run example commands from `examples/` so their
+relative paths resolve correctly. See the [examples guide](../../examples/README.md)
+for imitation learning and PPO workflows.
 
 ## Inspect the Results
 
-The command prints summary metrics and writes a timestamped run directory under
-`/tmp/inventory-lab-ss/`. Open `summary.json` for aggregate results,
-`episodes.parquet` for per-episode metrics, and `manifest.json` and
-`execution_identity.json` for the evaluated scenario and execution inputs.
+The command prints metrics and writes `metrics.json`, `provenance.json`, and
+`completion.json` under `/tmp/inventory-lab-ss/`. Native evaluation results
+are saved below that directory. Open `summary.json` for aggregate results and
+`episodes.parquet` for per-episode metrics.
 See [evaluation](evaluation.md) before comparing candidate policies.
 
 ## Choose Your Next Step
 
 - [Use the environment](environment.md) for a direct batched policy loop.
 - [Implement a policy](policies.md) for a heuristic, model, or solver.
-- [Train with TorchRL](training.md) for the maintained learned-policy workflow.
+- [Train a policy](training.md) with imitation learning and PPO.
 - [Create a scenario](scenarios.md) for a different network or operating conditions.
 
 A scenario owns simulator truth. Runtime, policy, protocols, tracking, and output

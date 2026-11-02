@@ -1,9 +1,8 @@
 # Inventory Lab Reference
 
 Scenario bundles own simulator truth. Callers supply runtime, policy, training
-or evaluation protocol, and output inputs separately; the MLP example also owns
-its optional tracking input. There is no
-composite experiment configuration or separate YAML topology loader.
+or evaluation protocol, and output inputs separately. There is no composite
+experiment configuration or separate YAML topology loader.
 
 ## Public API Entry Points
 
@@ -46,7 +45,6 @@ caller inputs live in [`examples/configs/`](../../examples/configs/).
 - `EvaluationProtocol` owns explicit per-episode seeds, measurement windows,
   and metrics.
 - `TrainingProtocol` owns PPO optimization and update settings.
-- The maintained MLP example owns its optional TensorBoard tracking configuration.
 
 For authoring, see [scenarios](scenarios.md), [policies](policies.md),
 [training](training.md), and [evaluation](evaluation.md).
@@ -127,72 +125,10 @@ before result persistence. The completed schema-1 identity contains exactly
 `execution_identity.json`. Persistence validates all available copies before
 creating the output run directory.
 
-## MLP Evaluation Provenance
+## Example Policy Bundles
 
-Standalone MLP evaluation, including the post-training evaluation caller, saves
-exactly these fields under `manifest.extra.policy_evaluation` on rank zero:
-
-```json
-{
-  "schema_version": 1,
-  "policy_family": "torchrl_native_mlp",
-  "bundle_schema_version": 4,
-  "bundle_digest_algorithm": "sha256",
-  "bundle_digest_schema_version": 1,
-  "bundle_digest": "<64 lowercase hexadecimal characters>",
-  "stochastic": true,
-  "base_seed": 42,
-  "rank_seed_stride": 10000
-}
-```
-
-`stochastic` records the actual evaluation argument. Stochastic actions retain
-`torch.manual_seed(base_seed + rank * SEED_STRIDE)` after actor construction;
-deterministic evaluation records the integer seed inputs without using them.
-JSON preserves the exact integer base seed, including values above `2**53`.
-Neither exploration mode nor seed inputs enter the bundle content digest.
-This metadata does not change source/resolved scenario digests, schema-4 policy
-bundles, Monte Carlo randomness version 4, or existing manifest loading. Old
-artifacts lack this information and are not rewritten.
-
-Digest schema 1 is owned by `examples/mlp/policy/bundle.py`. SHA-256 consumes
-ASCII `inventory-lab/mlp-bundle` followed by a NUL byte, the encoded integer `1`,
-and the encoded complete validated loaded bundle. Validation and hashing precede
-actor/rollout allocation; that same loaded mapping goes to policy construction.
-Files are not reread to compute identity, and raw `torch.save` bytes and paths
-are excluded. Every accepted bundle field participates, including weights,
-model/observation/action configurations, normalization and clip state, feature
-layout and graph metadata.
-
-The recursive byte encoding is defined as follows:
-
-- Every value is framed as one ASCII type-tag byte, unsigned eight-byte
-  big-endian payload byte length, then the payload.
-- Scalar tags are `n` (null), `b` (Boolean), `i` (integer), `f` (float), and
-  `s` (string). Payloads are Python canonical JSON scalar spellings from
-  `json.dumps(value, ensure_ascii=False, allow_nan=False, separators=(",", ":"))`,
-  encoded as UTF-8. Integers remain integers; `1`, `1.0`, `true` and `"1"`
-  are distinct. Nonfinite JSON scalars are rejected.
-- A mapping uses tag `m`. Its payload concatenates each encoded scalar key
-  followed by its encoded value, sorting entries lexicographically by the
-  complete encoded key bytes (therefore including the key type and length).
-  Container keys are rejected. Mapping insertion order is irrelevant.
-- Lists and tuples share tag `q`; the payload concatenates encoded elements
-  in sequence order. Empty containers have zero-length payloads.
-- A tensor uses tag `t`. Its payload concatenates the encoded dtype string
-  (canonical PyTorch name with `torch.` removed), encoded shape as a `q`
-  sequence of integer dimensions, and a raw-byte frame with tag `r`.
-  Raw storage is detached, conjugate/negative view bits resolved, contiguous
-  CPU C-order little-endian bytes, flattened before reinterpretation as uint8.
-  Scalar shapes are empty sequences; empty tensors have empty raw bytes.
-  Shape and dtype remain part of identity, while device, strides, storage
-  offsets, gradient state and clone identity do not. Sparse, quantized and meta
-  tensors are unsupported; big-endian tensor hosts are rejected explicitly.
-
-Unsupported value types are rejected before persistence; no `repr`, pickle,
-object address, or serialization-container identity is used. The encoding is
-content identity, not a promise of replay across execution topologies, devices,
-runtime versions or arbitrary policy RNG configurations.
-
-The encoding is owned by the
-[MLP bundle implementation](../../examples/mlp/policy/bundle.py).
+The [examples project](../../examples/README.md) owns its imitation and PPO
+policy bundles, evaluators, and provenance records. See the
+[shared bundle implementation](../../examples/src/common/policy_bundle.py) and
+strategy guides for their current formats. These example artifacts are separate
+from Inventory Lab's scenario and resolved execution identities.

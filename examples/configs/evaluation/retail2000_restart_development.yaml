@@ -1,0 +1,51 @@
+num_episodes: 32
+episode_seeds:
+- 21640001
+- 21640002
+- 21640003
+- 21640004
+- 21640005
+- 21640006
+- 21640007
+- 21640008
+- 21640009
+- 21640010
+- 21640011
+- 21640012
+- 21640013
+- 21640014
+- 21640015
+- 21640016
+- 21640017
+- 21640018
+- 21640019
+- 21640020
+- 21640021
+- 21640022
+- 21640023
+- 21640024
+- 21640025
+- 21640026
+- 21640027
+- 21640028
+- 21640029
+- 21640030
+- 21640031
+- 21640032
+warmup_steps: 60
+measurement_steps: 365
+metrics:
+- total_cost
+- holding_cost
+- fill_rate
+- lost_sales_units
+- lost_sales_cost
+- service_level
+- cvar_95
+aggregation:
+  compute_mean: true
+  compute_std: true
+  compute_quantiles:
+  - 0.05
+  - 0.5
+  - 0.95

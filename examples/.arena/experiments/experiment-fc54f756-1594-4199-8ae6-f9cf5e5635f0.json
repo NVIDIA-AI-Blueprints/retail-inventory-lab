@@ -1,0 +1,19 @@
+{
+  "created_at": "2026-10-25T12:42:28.310065Z",
+  "id": "experiment-fc54f756-1594-4199-8ae6-f9cf5e5635f0",
+  "metrics": {
+    "cvar_95_total_cost": 15723963.1,
+    "mean_fill_rate_percentage": 99.81036968827247,
+    "mean_service_level_percentage": 99.77404584884644,
+    "mean_total_cost": 15679783.899,
+    "total_cost_std": 19590.761512545672
+  },
+  "name": "Hybrid retailer (s,S) and upstream MLP-PPO",
+  "parent_id": "experiment-4621ebec-48d4-48ec-ab8d-7bc09c77fe52",
+  "plan_md_path": "plans/hybrid-retailer-ss-upstream-ppo.md",
+  "report_md_path": "src/hybrid-retailer-ss-upstream-ppo/README.md",
+  "run_dir_path": "runs/hybrid-retailer-ss-upstream-ppo",
+  "src_dir_path": "src/hybrid-retailer-ss-upstream-ppo",
+  "status": "SUCCESS",
+  "updated_at": "2026-10-26T00:01:05.875750Z"
+}

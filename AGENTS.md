@@ -47,7 +47,7 @@ uv sync --all-extras
 Run broad formatting and lint checks from the repository root:
 
 ```bash
-uv run ruff check inventory-lab/inventory_lab inventory-lab/tests examples inventory-arena/inventory_arena inventory-arena/tests
+uv run ruff check inventory-lab/inventory_lab inventory-lab/tests inventory-arena/inventory_arena inventory-arena/tests
 ```
 
 Use the package-specific commands in `inventory-arena/AGENTS.md` and

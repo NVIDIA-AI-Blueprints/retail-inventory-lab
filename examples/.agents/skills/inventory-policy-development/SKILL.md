@@ -1,0 +1,86 @@
+---
+name: inventory-policy-development
+description: Developer guidance for implementing, reviewing, training, and evaluating inventory policies with Inventory Lab. Use for policy hypotheses, observation/action/model design, TorchRL integration, experiment configuration and native API usage, portable policy bundles, proof-of-life validation, or fair comparison with parent and baseline policies. Do not use for installing Inventory Lab or managing experiment lifecycle and orchestration.
+---
+
+# Inventory Policy Development
+
+Develop policy candidates without duplicating simulator semantics or experiment
+orchestration. Use the execution context requested by the user; this skill does
+not require Arena for direct developer work.
+
+## Configuration and Common Operations
+
+Read [configuration.md](references/configuration.md) when setting up a run or
+changing configuration. It documents the checked-in scenario, policy, training,
+and evaluation files; native readers and schema validation; runtime resolution;
+and the current CLI entry points. Use public Inventory Lab APIs where their
+behavior fits instead of duplicating their schemas or simulator semantics.
+
+Before launching, explicitly provide the number of days to simulate. State the
+training episode horizon and, when evaluating, warmup plus measurement days.
+Keep episode days distinct from rollout length and total training transitions,
+and record the effective values with the run evidence.
+
+For Python implementation and readability work, also use
+[python-development](../python-development/SKILL.md). Keep custom training code
+with its experiment and only genuinely useful shared code in
+`src/common/`.
+
+## Ownership Boundary
+
+- Inventory Lab owns topology, state transitions, demand, lead times, costs,
+  rewards, constraints, and KPIs.
+- Policy code owns the mapping from observations to valid actions.
+- The training framework owns collection, losses, optimization, and checkpoints.
+- The developer owns policy implementation, technical investigation,
+  validation, and artifact production.
+- When Arena is used, it owns experiment and worker lifecycle state. Do not
+  recreate that lifecycle in policy code. Direct local development and checks
+  remain valid when requested; recording validation evidence is not Arena state.
+
+## Workflow
+
+1. Inspect the parent policy, its evaluation context, and the closest maintained
+   example under `inventory-lab/examples/`.
+2. For a new policy or numerical change, state one falsifiable hypothesis and
+   the expected operational effect. For a refactor, identify the existing behavior
+   that must be preserved rather than inventing a new policy hypothesis.
+3. Implement the smallest candidate that tests it using public Inventory Lab
+   APIs. Keep simulator semantics in the library.
+4. Match validation to the change. New numerical recipes progress through
+   focused checks, CPU smoke, production-shape launch smoke, and a serious run.
+   A readability refactor can use focused checks, local smoke, and comparison
+   with pre-change artifacts; do not require full retraining merely for cleanup.
+5. Export and reload the deployable policy bundle before evaluation.
+6. Evaluate the candidate under the parent's evaluation context and compare it
+   with both its parent and an appropriate heuristic baseline.
+7. Tune only after the candidate demonstrates full-run proof of life.
+
+## Required Evidence
+
+Write the experiment report to the user-specified path or the path supplied in
+an Arena developer prompt; otherwise use `src/<slug>/README.md`. Keep implementation under
+`src/<slug>/` and generated evaluation artifacts under `runs/<slug>/`.
+
+The completed experiment report must identify:
+
+- the hypothesis and exact mutation from the parent;
+- observation, action, graph, and device contracts;
+- commands and configuration used for each validation tier;
+- bundle export/reload evidence;
+- matched evaluation context, seeds, and KPI comparison;
+- failures, limitations, and the recommended next decision.
+
+Local smoke and launch readiness are not proof of life. Proof of life requires a
+completed serious run and comparable evaluation results.
+
+## References
+
+- Read [configuration.md](references/configuration.md) for config inventory,
+  loading, runtime setup, simulation-day units, and common commands.
+- Read `references/policy-design.md` when changing observations, actions, model
+  structure, graph handling, or training integration.
+- Read `references/validation-and-evaluation.md` when testing, exporting,
+  evaluating, comparing, or deciding whether to tune a candidate.
+- Use the separate `run-slurm-cluster` skill for remote Slurm execution.
