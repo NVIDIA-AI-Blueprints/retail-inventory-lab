@@ -19,11 +19,11 @@ for demand laws, lead times, initial inventory, sourcing, costs, and suggested
 evaluation commands. These synthetic bundles make no guarantee that learning
 improves on the baseline. The built-in SS policy uses primary routes only.
 
-The [generated constrained scenario](../../scenarios/constrained_capacity/README.md)
+The [generated constrained scenario](../../scenarios/README.md)
 preserves demand, lead times, inventory, and costs while adding six shared
 capacity pools. Prepare it with the [workspace recipe](../../scenarios/README.md)
-and load it by path; it is not a packaged scenario ID. See the [constrained retail benchmark](constrained-retail-benchmark.md)
-for evaluation protocols and controlled workspace variants.
+and load it by path; it is not a packaged scenario ID. The same guide covers
+evaluation protocols and controlled workspace variants.
 
 ## Copy a Bundle
 

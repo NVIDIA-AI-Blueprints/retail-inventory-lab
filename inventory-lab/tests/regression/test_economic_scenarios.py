@@ -85,10 +85,10 @@ def test_economic_rates_and_class_mix(variant):
         torch.testing.assert_close(expected.mean(0), torch.tensor([0.02, 0.08, 5.0]))
 
 
-def test_economic_smoke_replays_and_reconciles_costs(variant):
+def test_economic_smoke_replays_and_reconciles_costs(variant, economic_scenarios):
     components, _ = variant
     protocol = EvaluationProtocol.model_validate(yaml.safe_load((
-        REPO_ROOT / 'examples/configs/evaluation/retail_10n_2000sku_constrained_smoke.yaml'
+        economic_scenarios / 'evaluation/smoke.yaml'
     ).read_text()))
 
     def evaluate():

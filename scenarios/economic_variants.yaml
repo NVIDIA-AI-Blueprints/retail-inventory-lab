@@ -3,6 +3,19 @@ source: ../inventory-lab/inventory_lab/scenarios/retail_10n_2000sku_v1
 reference: retail_10n_2000sku_constrained_v1
 graph_name: Retail 10 nodes 2000 SKUs with shared capacity
 capacity_config: constrained_capacity
+# Authoring inputs only; preparation writes separate, ordinary protocol YAMLs.
+evaluation:
+  metrics: [total_cost, holding_cost, lost_sales_cost, lost_sales_units, fill_rate,
+            service_level, stockout_events, inventory_turns, var_95, cvar_95]
+  aggregation:
+    compute_mean: true
+    compute_std: true
+    compute_quantiles: [0.05, 0.5, 0.95]
+  protocols:
+    smoke: {num_episodes: 2, seed_start: 30001, warmup_steps: 7, measurement_steps: 14}
+    dev: {num_episodes: 16, seed_start: 31001, warmup_steps: 180, measurement_steps: 365}
+    # Reserved until policy selection is complete.
+    final: {num_episodes: 1000, seed_start: 41001, warmup_steps: 180, measurement_steps: 365}
 variants:
   constrained_holding_2x:
     dc_holding: 0.02

@@ -1,7 +1,7 @@
 # SPDX-FileCopyrightText: Copyright (c) 2026-2026, NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 # SPDX-License-Identifier: Apache-2.0
 
-"""Materialize the constrained-retail economic recipe as standalone bundles."""
+"""Prepare standalone constrained-retail bundles and evaluation protocols."""
 
 from __future__ import annotations
 
@@ -13,7 +13,7 @@ from pathlib import Path
 
 import yaml
 
-from inventory_lab.config import ScenarioReference, load_scenario_components
+from inventory_lab.config import EvaluationProtocol, ScenarioReference, load_scenario_components
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 
@@ -75,6 +75,17 @@ def prepare(recipe_path: Path, output_dir: Path) -> list[Path]:
         )
         print(f"{target}: {components.scenario.digest}")
         bundles.append(target)
+    evaluation = recipe["evaluation"]
+    protocol_dir = output_dir / "evaluation"
+    protocol_dir.mkdir()
+    for name, settings in evaluation["protocols"].items():
+        configured = dict(settings)
+        seed_start = configured.pop("seed_start")
+        configured["episode_seeds"] = list(range(seed_start, seed_start + configured["num_episodes"]))
+        configured["metrics"] = evaluation["metrics"]
+        configured["aggregation"] = evaluation["aggregation"]
+        protocol = EvaluationProtocol.model_validate(configured)
+        (protocol_dir / f"{name}.yaml").write_text(yaml.safe_dump(protocol.model_dump(), sort_keys=False))
     return bundles
 
 

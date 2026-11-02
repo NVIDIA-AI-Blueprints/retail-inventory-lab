@@ -6,7 +6,6 @@
 import csv
 import math
 from dataclasses import fields
-from pathlib import Path
 
 import pytest
 import torch
@@ -20,7 +19,6 @@ from inventory_lab.sim.rationing import proportional_rationing
 
 SCENARIO = "retail_10n_2000sku_constrained_v1"
 ORIGINAL = "retail_10n_2000sku_v1"
-REPO_ROOT = Path(__file__).resolve().parents[3]
 DAILY_CAPS = torch.tensor([
     [17731, 17731], [6258, 6258], [17731, 17731], [6258, 6258],
     [22372.35, 10325.70], [31863.65, 14706.30],
@@ -152,17 +150,24 @@ def test_dc_inventory_rationing_precedes_shared_dispatch_capacity(retail):
 @pytest.mark.parametrize("suffix,count,seed,warmup,measured", [
     ("smoke", 2, 30001, 7, 14), ("dev", 16, 31001, 180, 365), ("final", 1000, 41001, 180, 365),
 ])
-def test_evaluation_protocols_define_disjoint_seed_sets(suffix, count, seed, warmup, measured):
-    path = REPO_ROOT / f"examples/configs/evaluation/retail_10n_2000sku_constrained_{suffix}.yaml"
+def test_evaluation_protocols_define_disjoint_seed_sets(economic_scenarios, suffix, count, seed, warmup, measured):
+    path = economic_scenarios / "evaluation" / f"{suffix}.yaml"
     protocol = EvaluationProtocol.model_validate(yaml.safe_load(path.read_text()))
     assert protocol.num_episodes == count
     assert protocol.episode_seeds == list(range(seed, seed + count))
     assert (protocol.warmup_steps, protocol.measurement_steps) == (warmup, measured)
+    assert protocol.metrics == [
+        "total_cost", "holding_cost", "lost_sales_cost", "lost_sales_units", "fill_rate",
+        "service_level", "stockout_events", "inventory_turns", "var_95", "cvar_95",
+    ]
+    assert protocol.aggregation.model_dump() == {
+        "compute_mean": True, "compute_std": True, "compute_quantiles": [0.05, 0.5, 0.95],
+    }
     protocol.validate_for_execution(horizon=warmup + measured, world_size=1)
 
 
-def test_public_smoke_evaluation_replays_and_reconciles_measured_cost(retail):
-    path = REPO_ROOT / "examples/configs/evaluation/retail_10n_2000sku_constrained_smoke.yaml"
+def test_public_smoke_evaluation_replays_and_reconciles_measured_cost(retail, economic_scenarios):
+    path = economic_scenarios / "evaluation/smoke.yaml"
     protocol = EvaluationProtocol.model_validate(yaml.safe_load(path.read_text()))
 
     def evaluate():
