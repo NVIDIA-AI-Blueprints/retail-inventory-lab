@@ -69,10 +69,10 @@ jobs:
         run: |
           uv run --directory examples --frozen ruff format --check src
           uv run --directory examples --frozen ruff check src
-      - name: Evaluate baseline smoke
+      - name: Evaluate packaged scenario smoke
         run: |
           uv run --directory examples --frozen python src/s-s/evaluate.py \
-            --evaluation configs/evaluation/baseline_smoke.yaml \
+            --evaluation configs/evaluation/smoke.yaml \
             --output "${RUNNER_TEMP}/inventory-lab-example-smoke"
 
   tests:

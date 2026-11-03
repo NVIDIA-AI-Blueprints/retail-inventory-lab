@@ -17,10 +17,10 @@ from formulation import Formulation
 from inventory_lab.config import load_scenario_components
 from inventory_lab.sim.policy_inputs import configured_policy_inputs
 from inventory_lab.sim.state import SimState
-from policy import compatibility, export_bundle
 from solver import CuOptSolver
 
 from common.evaluation import write_json
+from policy import compatibility, export_bundle
 
 
 def main() -> None:
@@ -37,9 +37,7 @@ def main() -> None:
     args.output.mkdir(parents=True, exist_ok=False)
     torch.set_num_threads(1)
     config = LPConfig.read(args.policy)
-    components = load_scenario_components(
-        args.scenario, catalog_root="configs/scenarios", device="cpu"
-    )
+    components = load_scenario_components(args.scenario, device="cpu")
     graph = components.graph
     state = SimState.zeros(
         2,

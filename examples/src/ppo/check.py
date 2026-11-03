@@ -8,7 +8,7 @@ from pathlib import Path
 
 import torch
 from collection import NativeSimulator
-from inventory_lab.config import load_scenario_components
+from inventory_lab.config import DEFAULT_SCENARIO_ID, load_scenario_components
 from objective import generalised_advantage, pooled_advantage_rms, ppo_objective
 from train import collect_rollout
 
@@ -24,8 +24,13 @@ def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--checkpoint", type=Path, required=True)
     parser.add_argument("--output", type=Path, required=True)
-    parser.add_argument("--scenario", default="baseline")
-    parser.add_argument("--catalog", type=Path, default=Path("configs/scenarios"))
+    parser.add_argument("--scenario", default=DEFAULT_SCENARIO_ID)
+    parser.add_argument(
+        "--catalog",
+        type=Path,
+        default=None,
+        help="Optional custom catalog; defaults to packaged scenarios",
+    )
     args = parser.parse_args()
     args.output.mkdir(parents=True, exist_ok=False)
     torch.set_num_threads(1)

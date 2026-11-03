@@ -32,7 +32,7 @@ Use the packaged scenario catalog for built-in scenarios:
 ```python
 from inventory_lab.config import load_scenario_components
 
-components = load_scenario_components("baseline", device="cpu")
+components = load_scenario_components("constrained_economic_sku_classes", device="cpu")
 ```
 
 For project-owned scenarios, supply the appropriate `workspace_root` or

@@ -26,16 +26,11 @@ from inventory_lab.config import (
     ScenarioReference,
     SupplierModelConfig,
 )
-from inventory_lab.config.scenario import (
-    GRAPH_INPUT_FILENAMES,
-    load_scenario,
-    load_scenario_components,
-    scenario_bundle_digest,
-    scenario_components_digest,
-)
+from inventory_lab.config.scenario import GRAPH_INPUT_FILENAMES, scenario_bundle_digest, scenario_components_digest
 from inventory_lab.sim.state import build_scenario_initial_inventory_template
+from tests.scenario_fixtures import load_test_scenario, load_test_scenario_components
 
-SCENARIO_ROOT = Path(__file__).resolve().parents[2] / "inventory_lab" / "scenarios"
+SCENARIO_ROOT = Path(__file__).resolve().parents[2] / "tests" / "fixtures" / "scenarios"
 
 
 @pytest.mark.parametrize(
@@ -147,7 +142,7 @@ def test_nonexecutable_supplier_capacity_rejects_before_graph_compilation(
     monkeypatch.setattr("inventory_lab.config.scenario.compile_graph", fail_if_called)
 
     with pytest.raises(ValidationError, match="float32"):
-        load_scenario_components(ScenarioReference(path="scenario"), workspace_root=tmp_path)
+        load_test_scenario_components(ScenarioReference(path="scenario"), workspace_root=tmp_path)
 
 
 @pytest.mark.parametrize("per_sku", [False, True], ids=["scalar", "per-sku"])
@@ -179,7 +174,7 @@ def test_initial_inventory_overflow_rejects_before_graph_compilation(
 
     monkeypatch.setattr("inventory_lab.config.scenario.compile_graph", fail_if_called)
     with pytest.raises(ValidationError, match="float32"):
-        load_scenario_components(ScenarioReference(path="scenario"), workspace_root=tmp_path)
+        load_test_scenario_components(ScenarioReference(path="scenario"), workspace_root=tmp_path)
 
 
 @pytest.mark.parametrize("per_sku", [False, True], ids=["scalar", "per-sku"])
@@ -200,7 +195,7 @@ def test_initial_inventory_preserves_authored_precision_and_float32_materializat
     value = {1001: quantity} if per_sku else quantity
     initial_state = InitialStateConfig.model_validate({"inventory": {"warehouse_0": value}})
     assert initial_state.inventory["warehouse_0"] == value
-    components = load_scenario_components("baseline")
+    components = load_test_scenario_components("baseline")
     graph = components.graph
     inventory = build_scenario_initial_inventory_template(
         initial_state.inventory, components.scenario.supplier, graph, "cpu"
@@ -253,7 +248,7 @@ def test_stochastic_lead_time_requires_authored_maximum_before_graph_compilation
     monkeypatch.setattr("inventory_lab.config.scenario.compile_graph", fail_if_called)
 
     with pytest.raises(ValidationError, match="explicit clamp_max"):
-        load_scenario_components(ScenarioReference(path="scenario"), workspace_root=tmp_path)
+        load_test_scenario_components(ScenarioReference(path="scenario"), workspace_root=tmp_path)
 
 
 @pytest.mark.parametrize("child_name", ["demand", "lead_time", "objective"])
@@ -278,14 +273,19 @@ def test_nonexecutable_scenario_numbers_reject_before_graph_compilation(
     monkeypatch.setattr("inventory_lab.config.scenario.compile_graph", fail_if_called)
 
     with pytest.raises(ValidationError, match="finite float32"):
-        load_scenario_components(ScenarioReference(path="scenario"), workspace_root=tmp_path)
+        load_test_scenario_components(ScenarioReference(path="scenario"), workspace_root=tmp_path)
 
 
-@pytest.mark.parametrize("scenario_id", [
-    "baseline", "retail_18n_100sku_v1", "retail_10n_2000sku_v1",
-])
+@pytest.mark.parametrize(
+    "scenario_id",
+    [
+        "baseline",
+        "retail_18n_100sku_v1",
+        "constrained_economic_sku_classes",
+    ],
+)
 def test_packaged_supplier_models_validate(scenario_id: str) -> None:
-    supplier = load_scenario(scenario_id).supplier
+    supplier = load_test_scenario(scenario_id).supplier
     assert supplier.mode == "uncapacitated"
     assert supplier.infinite_stock is True
     assert supplier.capacity_per_period is None
@@ -301,7 +301,7 @@ def test_packaged_supplier_models_validate(scenario_id: str) -> None:
     ],
 )
 def test_packaged_execution_tensors_remain_unchanged(scenario_id: str, expected_digest: str) -> None:
-    components = load_scenario_components(scenario_id)
+    components = load_test_scenario_components(scenario_id)
     tensors = (
         components.demand_sampler.mu,
         components.demand_sampler.sigma,
@@ -331,8 +331,8 @@ def test_packaged_execution_tensors_remain_unchanged(scenario_id: str, expected_
     ],
 )
 def test_execution_digest_is_repeatable_lowercase_sha256(scenario_id: str, expected_digest: str) -> None:
-    first = load_scenario_components(scenario_id, device="cpu")
-    second = load_scenario_components(scenario_id, device="cpu")
+    first = load_test_scenario_components(scenario_id, device="cpu")
+    second = load_test_scenario_components(scenario_id, device="cpu")
 
     first_digest = scenario_components_digest(first)
     assert first_digest == scenario_components_digest(second)
@@ -341,7 +341,7 @@ def test_execution_digest_is_repeatable_lowercase_sha256(scenario_id: str, expec
 
 
 def test_execution_digest_excludes_device_and_object_identity() -> None:
-    components = load_scenario_components("baseline", device="cpu")
+    components = load_test_scenario_components("baseline", device="cpu")
     expected = scenario_components_digest(components)
 
     components.graph.device = torch.device("meta")
@@ -361,7 +361,7 @@ def test_execution_digest_excludes_device_and_object_identity() -> None:
     ],
 )
 def test_execution_digest_changes_for_every_semantic_category(category: str) -> None:
-    components = load_scenario_components("baseline", device="cpu")
+    components = load_test_scenario_components("baseline", device="cpu")
     source_digest = components.scenario.digest
     initial_digest = scenario_components_digest(components)
 
@@ -403,10 +403,8 @@ def test_unsafe_builtin_ids_are_rejected_before_lookup(scenario_id: str) -> None
 def test_safe_future_id_parses_before_catalog_resolution() -> None:
     reference = ScenarioReference(id="future_network-2")
     assert reference.id == "future_network-2"
-    with pytest.raises(ValueError, match=(
-        "Available IDs: baseline, retail_10n_2000sku_v1, retail_18n_100sku_v1"
-    )):
-        load_scenario(reference)
+    with pytest.raises(ValueError, match=("Available IDs: constrained_economic_sku_classes")):
+        load_test_scenario(reference)
 
 
 def test_reference_requires_exactly_one_source() -> None:
@@ -535,7 +533,7 @@ def test_noncanonical_lead_time_groups_fail_before_component_construction(
     lead_time_path.write_text(yaml.safe_dump(raw, sort_keys=False), encoding="utf-8")
 
     with pytest.raises(ValidationError, match="canonical lane_type spelling"):
-        load_scenario_components(ScenarioReference(path="scenario"), workspace_root=tmp_path)
+        load_test_scenario_components(ScenarioReference(path="scenario"), workspace_root=tmp_path)
 
 
 @pytest.mark.parametrize(
@@ -550,20 +548,26 @@ def test_noncanonical_lead_time_groups_fail_before_component_construction(
             "no inbound supply path",
         ),
         (
-            "demand", ("target_nodes", "retailer_0"),
-            {"mean": 5.0, "std": 1.0}, "scalar values without inbound eligibility",
+            "demand",
+            ("target_nodes", "retailer_0"),
+            {"mean": 5.0, "std": 1.0},
+            "scalar values without inbound eligibility",
         ),
         ("initial_state", ("inventory", "missing_node"), 4.0, "not in graph nodes"),
         ("initial_state", ("inventory", "retailer_0"), {9999: 4.0}, "unknown sku_id"),
         ("initial_state", ("inventory", "retailer_0"), {1010: 4.0}, "no inbound supply path"),
         ("initial_state", ("inventory", "retailer_0"), 4.0, "scalar for a partial assortment"),
         (
-            "objective", ("holding_cost", "missing_node"),
-            {"default": 4.0}, "Objective holding_cost node",
+            "objective",
+            ("holding_cost", "missing_node"),
+            {"default": 4.0},
+            "Objective holding_cost node",
         ),
         (
-            "objective", ("lost_sales_penalty", "missing_node"),
-            {"default": 4.0}, "Objective lost_sales_penalty node",
+            "objective",
+            ("lost_sales_penalty", "missing_node"),
+            {"default": 4.0},
+            "Objective lost_sales_penalty node",
         ),
         ("objective", ("holding_cost", "warehouse_0", "per_sku"), {9999: 4.0}, "unknown SKU IDs"),
         ("objective", ("lost_sales_penalty", "retailer_0", "per_sku"), {9999: 4.0}, "unknown SKU IDs"),
@@ -595,7 +599,7 @@ def test_public_loader_rejects_single_consistency_error_before_assembly(
     for component in ("CostModule", "DemandSampler", "LeadTimeModule", "build_scenario_initial_inventory_template"):
         monkeypatch.setattr(f"inventory_lab.config.scenario.{component}", must_not_assemble)
     with pytest.raises(ValueError, match=diagnostic) as error:
-        load_scenario_components(ScenarioReference(path="scenario"), workspace_root=tmp_path)
+        load_test_scenario_components(ScenarioReference(path="scenario"), workspace_root=tmp_path)
     # A valid baseline with one mutation must produce exactly the intended error.
     assert str(error.value).count("\n- ") == 1
 
@@ -650,10 +654,10 @@ def test_demand_full_assortment_requires_inbound_eligibility(
     if assortment != "full":
         diagnostic = "no inbound supply path" if per_sku else "scalar values"
         with pytest.raises(ValueError, match=f"Demand target_node 'retailer_0'.*{diagnostic}"):
-            load_scenario_components(reference, workspace_root=bundle.parent)
+            load_test_scenario_components(reference, workspace_root=bundle.parent)
         return
 
-    components = load_scenario_components(reference, workspace_root=bundle.parent)
+    components = load_test_scenario_components(reference, workspace_root=bundle.parent)
     expected = torch.zeros(2, 10)
     expected[0] = 5
     torch.testing.assert_close(components.demand_sampler.mu, expected, rtol=0, atol=0)
@@ -669,10 +673,10 @@ def test_eligible_explicit_subset_keeps_omitted_pairs_zero(demand_assortment_bun
     reference = ScenarioReference(path="scenario")
     if assortment == "disconnected":
         with pytest.raises(ValueError, match=r"retailer_0.*sku_id 1001.*no inbound supply path"):
-            load_scenario_components(reference, workspace_root=bundle.parent)
+            load_test_scenario_components(reference, workspace_root=bundle.parent)
         return
 
-    components = load_scenario_components(reference, workspace_root=bundle.parent)
+    components = load_test_scenario_components(reference, workspace_root=bundle.parent)
     expected = torch.zeros(2, 10)
     expected[0, 0] = 5
     torch.testing.assert_close(components.demand_sampler.mu, expected, rtol=0, atol=0)
@@ -698,7 +702,7 @@ def test_configured_numeric_costs_are_assembled_from_bundle(tmp_path):
         shipping_cost={"default_per_unit": 2.75},
     )
     (bundle / "objective.yaml").write_text(yaml.safe_dump(objective))
-    components = load_scenario_components(ScenarioReference(path="scenario"), workspace_root=tmp_path)
+    components = load_test_scenario_components(ScenarioReference(path="scenario"), workspace_root=tmp_path)
     graph = components.graph
     costs = components.cost_module.actual_parameters
     torch.testing.assert_close(costs.holding[graph.node_name_to_idx["warehouse_0"]], torch.full((10,), 2.25))
@@ -726,7 +730,7 @@ def test_custom_fixed_support_propagates_to_state_and_scratch(tmp_path, mean, ov
         f"E-{index}": {"mean": override} for index in range(1, 8)
     }
     (bundle / "lead_time.yaml").write_text(yaml.safe_dump(raw))
-    components = load_scenario_components(ScenarioReference(path="scenario"), workspace_root=tmp_path)
+    components = load_test_scenario_components(ScenarioReference(path="scenario"), workspace_root=tmp_path)
     graph, module = components.graph, components.lead_time_module
     state = SimState.zeros(2, graph, module.L_max, "cpu", components.initial_inventory_template)
     scratch = StepBuffers.create(2, graph, module.L_max, "cpu")
@@ -744,8 +748,12 @@ def test_custom_fixed_support_propagates_to_state_and_scratch(tmp_path, mean, ov
 @pytest.mark.parametrize(
     "relative_path",
     [
-        "scenario.yaml", "demand.yaml", "lead_time.yaml", "objective.yaml",
-        "initial_state.yaml", "supplier.yaml",
+        "scenario.yaml",
+        "demand.yaml",
+        "lead_time.yaml",
+        "objective.yaml",
+        "initial_state.yaml",
+        "supplier.yaml",
         *[f"graph/{name}" for name in sorted(GRAPH_INPUT_FILENAMES)],
     ],
 )
@@ -772,9 +780,7 @@ def test_component_loading_rejects_declared_bytes_changed_after_initial_digest(
         "inventory_lab.config.scenario.scenario_bundle_digest", digest_then_mutate
     )
     with pytest.raises(ValueError, match="Scenario bundle changed during component construction"):
-        load_scenario_components(
-            ScenarioReference(path="scenario"), workspace_root=tmp_path, device="cpu"
-        )
+        load_test_scenario_components(ScenarioReference(path="scenario"), workspace_root=tmp_path, device="cpu")
     assert digest_calls == 2
 
 
@@ -795,9 +801,7 @@ def test_component_loading_verifies_after_final_component_construction(
         build_then_mutate,
     )
     with pytest.raises(ValueError, match="Scenario bundle changed during component construction"):
-        load_scenario_components(
-            ScenarioReference(path="scenario"), workspace_root=tmp_path, device="cpu"
-        )
+        load_test_scenario_components(ScenarioReference(path="scenario"), workspace_root=tmp_path, device="cpu")
 
 
 def test_component_manifest_is_parsed_after_initial_digest(
@@ -824,7 +828,7 @@ def test_component_manifest_is_parsed_after_initial_digest(
     monkeypatch.setattr(
         "inventory_lab.config.scenario.scenario_bundle_digest", change_manifest_then_digest
     )
-    components = load_scenario_components(
+    components = load_test_scenario_components(
         ScenarioReference(path="scenario"), workspace_root=tmp_path, device="cpu"
     )
     assert components.scenario.config.demand == alternate.name

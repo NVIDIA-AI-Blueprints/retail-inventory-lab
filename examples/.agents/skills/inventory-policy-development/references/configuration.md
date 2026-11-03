@@ -1,6 +1,6 @@
 # Configuration and Common Development Operations
 
-Paths below are relative to the repository root. This is the current layout,
+Paths below are relative to the `examples/` directory unless stated otherwise. This is the current layout,
 not a replacement for the files: inspect the relevant YAML and installed public
 schemas before changing a run, and update this reference when the catalog changes.
 
@@ -8,15 +8,12 @@ schemas before changing a run, and update this reference when the catalog change
 
 | Location | Purpose and loader |
 |---|---|
-| `configs/scenarios/catalog.yaml` | Maps scenario IDs to bundles. Resolve through `load_scenario` or `load_scenario_components`; do not hand-assemble a bundle from YAML. |
-| `configs/scenarios/baseline/` | Baseline scenario bundle. |
-| `configs/scenarios/retail_18n_100sku_v1/` | 18-node, 100-SKU scenario bundle. |
-| `configs/scenarios/retail_10n_2000sku_v1/` | 10-node, 2,000-SKU scenario bundle. |
+| Packaged `constrained_economic_sku_classes` | The sole bundled scenario: 10 nodes, 2,000 SKUs, six shared capacity pools, weekly dispatch calendar, and three economic classes. Load with the native loader; preparation is unnecessary. |
 | `configs/policies/baseline_ss.yaml` | Native untuned `(s,S)` configuration, validated by `BaselineSSPolicyConfig`; instantiate with `build_policy`. |
-| `configs/training/baseline_imitation.yaml` | Full imitation recipe, read by `ImitationConfig.read` in `src/imitation/config.py`. |
-| `configs/training/baseline_imitation_smoke.yaml` | Two-epoch CPU imitation smoke, two environments, eight-day episodes. Same reader. |
-| `configs/training/baseline_ppo.yaml` | Full PPO recipe, read by `PPOConfig.read` in `src/ppo/config.py`. |
-| `configs/training/baseline_ppo_smoke.yaml` | Two-update CPU PPO smoke plus two critic warmups, two environments, eight-day episodes. Same reader. |
+| `configs/training/imitation.yaml` | Development imitation recipe, read by `ImitationConfig.read` in `src/imitation/config.py`. |
+| `configs/training/imitation_smoke.yaml` | Two-epoch CPU imitation smoke, two environments, eight-day episodes. Same reader. |
+| `configs/training/ppo.yaml` | Development PPO recipe, read by `PPOConfig.read` in `src/ppo/config.py`. |
+| `configs/training/ppo_smoke.yaml` | Two-update CPU PPO smoke plus two critic warmups, two environments, eight-day episodes. Same reader. |
 
 Each scenario bundle declares these inputs in `scenario.yaml`:
 
@@ -39,18 +36,16 @@ All files below are under `configs/evaluation/` and use native
 
 | File | Episodes | Seed labels | Warmup days | Measured days | Total days |
 |---|---:|---|---:|---:|---:|
-| `baseline_smoke.yaml` | 2 | 91001–91002 | 0 | 8 | 8 |
-| `baseline_validation.yaml` | 32 | 40001–40032 | 60 | 365 | 425 |
-| `baseline_confirmation.yaml` | 1,000 | 80001–81000 | 60 | 365 | 425 |
-| `baseline_long.yaml` | 100 | 10001–10100 | 60 | 365 | 425 |
-| `retail_18n_100sku.yaml` | 16 | 10001–10016 | 60 | 365 | 425 |
-| `retail_10n_2000sku.yaml` | 16 | 10001–10016 | 60 | 365 | 425 |
+| `smoke.yaml` | 2 | 91001–91002 | 7 | 14 | 21 |
+| `development.yaml` | 32 | 40001–40032 | 60 | 365 | 425 |
+| `confirmation.yaml` | 1,000 | 80001–81000 | 60 | 365 | 425 |
+| `constrained_economic_sku_classes.yaml` | 16 | 10001–10016 | 60 | 365 | 425 |
 
-Development checkpoint selection uses `baseline_validation.yaml`. The
+Development checkpoint selection uses `development.yaml`. The
 80001–81000 labels are reserved for final confirmation and must not select or
 tune checkpoints. Preserve explicit episode labels, batch grouping, and actual
 random streams for paired comparisons. The evaluation protocol does not choose
-a scenario: pass the matching scenario ID explicitly for a non-baseline run.
+a scenario: pass the matching scenario ID separately.
 
 ## Load and Validate at the Boundary
 
@@ -60,7 +55,7 @@ Use native scenario loading; it resolves the catalog and validates the bundle:
 from inventory_lab.config import load_scenario_components
 
 components = load_scenario_components(
-    "baseline", catalog_root="configs/scenarios", device="cpu"
+    "constrained_economic_sku_classes", device="cpu"
 )
 ```
 
@@ -79,7 +74,7 @@ policy_config = BaselineSSPolicyConfig.model_validate(
 )
 policy = build_policy(policy_config, components.graph)
 protocol = EvaluationProtocol.model_validate(
-    yaml.safe_load(Path("configs/evaluation/baseline_smoke.yaml").read_text())
+    yaml.safe_load(Path("configs/evaluation/smoke.yaml").read_text())
 )
 if protocol.measurement_steps is None:
     raise ValueError("Provide explicit evaluation measurement days")
@@ -95,12 +90,12 @@ Training readers are local to each experiment. Within `ppo/train.py`,
 `from config import PPOConfig` resolves its neighboring `config.py`; imitation
 has a different local `config.py`. Do not import an ambiguous `config` module
 from another working directory or modify `sys.path`. Use the CLI from the
-repository root to run an experiment:
+`examples/` directory to run an experiment:
 
 ```bash
-uv run --frozen python src/imitation/train.py --config configs/training/baseline_imitation_smoke.yaml --prepare-data --output runs/my-check/data
-uv run --frozen python src/imitation/train.py --config configs/training/baseline_imitation_smoke.yaml --dataset runs/my-check/data --output runs/my-check/imitation
-uv run --frozen python src/ppo/train.py --config configs/training/baseline_ppo_smoke.yaml --checkpoint runs/my-check/imitation/policy.pt --output runs/my-check/ppo
+uv run --frozen python src/imitation/train.py --config configs/training/imitation_smoke.yaml --prepare-data --output runs/my-check/data
+uv run --frozen python src/imitation/train.py --config configs/training/imitation_smoke.yaml --dataset runs/my-check/data --output runs/my-check/imitation
+uv run --frozen python src/ppo/train.py --config configs/training/ppo_smoke.yaml --checkpoint runs/my-check/imitation/policy.pt --output runs/my-check/ppo
 ```
 
 Use fresh output paths. Validate CLI overrides through the model again; do not

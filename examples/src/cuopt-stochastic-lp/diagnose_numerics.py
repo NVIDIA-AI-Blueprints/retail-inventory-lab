@@ -183,7 +183,7 @@ def main():
             }
             config = StochasticConfig.model_validate(c)
             components = load_scenario_components(
-                "retail_10n_2000sku_v1", catalog_root="configs/scenarios", device="cpu"
+                "constrained_economic_sku_classes", device="cpu"
             )
             model = Formulation(components.graph, config)
             skus = column_skus(model)

@@ -10,7 +10,7 @@ import numpy as np
 from check import fixture, oracle
 from config import LPConfig
 from formulation import Formulation
-from inventory_lab.config import load_scenario_components
+from inventory_lab.config import DEFAULT_SCENARIO_ID, load_scenario_components
 from inventory_lab.sim.policy_inputs import configured_policy_inputs
 from inventory_lab.sim.state import SimState
 from solver import CuOptSolver
@@ -37,9 +37,7 @@ def main() -> None:
         np.testing.assert_allclose(action, [5], rtol=1e-4, atol=1e-4)
         assert abs(diagnostic["planning_objective"] - 130) < 0.01
         rows.append(diagnostic)
-    components = load_scenario_components(
-        "baseline", catalog_root="configs/scenarios", device="cpu"
-    )
+    components = load_scenario_components(DEFAULT_SCENARIO_ID, device="cpu")
     state = SimState.zeros(
         2,
         components.graph,

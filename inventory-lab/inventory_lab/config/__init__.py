@@ -33,6 +33,7 @@ from .policy import (
 )
 from .runtime import ResolvedRuntime, RuntimeConfig, resolve_launcher_runtime
 from .scenario import (
+    DEFAULT_SCENARIO_ID,
     SCENARIO_COMPONENTS_DIGEST_ALGORITHM,
     SCENARIO_COMPONENTS_DIGEST_SCHEMA_VERSION,
     LoadedScenario,
@@ -54,6 +55,7 @@ from .training import (
 )
 
 __all__ = [
+    "DEFAULT_SCENARIO_ID",
     "SCENARIO_COMPONENTS_DIGEST_ALGORITHM",
     "SCENARIO_COMPONENTS_DIGEST_SCHEMA_VERSION",
     "ActionConfig",

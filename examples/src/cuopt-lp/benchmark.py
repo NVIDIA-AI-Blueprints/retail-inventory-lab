@@ -10,7 +10,7 @@ import numpy as np
 import torch
 from config import LPConfig
 from formulation import Formulation
-from inventory_lab.config import load_scenario_components
+from inventory_lab.config import DEFAULT_SCENARIO_ID, load_scenario_components
 from inventory_lab.sim.costs import CostParameters
 from inventory_lab.sim.forecast import ForecastMoments
 from inventory_lab.sim.policy_inputs import PolicyInputs
@@ -46,9 +46,7 @@ def main() -> None:
     parser.add_argument("--output", type=Path, required=True)
     args = parser.parse_args()
     args.output.mkdir(parents=True, exist_ok=False)
-    components = load_scenario_components(
-        "baseline", catalog_root="configs/scenarios", device="cpu"
-    )
+    components = load_scenario_components(DEFAULT_SCENARIO_ID, device="cpu")
     states = torch.load(args.states, weights_only=True)
     results = []
     base = (

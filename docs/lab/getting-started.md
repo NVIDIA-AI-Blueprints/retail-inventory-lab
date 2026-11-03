@@ -18,8 +18,8 @@ python -m pip install \
   "inventory-lab @ git+https://github.com/NVIDIA-AI-Blueprints/retail-inventory-lab.git#subdirectory=inventory-lab"
 ```
 
-Use `inventory-lab[torchrl]` for TorchRL integration. Packaged scenario bundles
-are included in the library; the example scripts live in the repository.
+Use `inventory-lab[torchrl]` for TorchRL integration. The packaged scenario bundle
+is included in the library; the example scripts live in the repository.
 
 ## Run a Baseline From a Checkout
 
@@ -30,12 +30,12 @@ cd examples
 uv python install 3.13
 uv sync --frozen
 uv run --frozen python src/s-s/evaluate.py \
-  --evaluation configs/evaluation/baseline_smoke.yaml \
+  --evaluation configs/evaluation/smoke.yaml \
   --output /tmp/inventory-lab-ss
 ```
 
 This untuned `(s, S)` run checks the installation without TorchRL.
-`baseline_smoke.yaml` runs two eight-day episodes; it is a workflow check,
+`smoke.yaml` runs two episodes with seven warm-up and fourteen measured days; it is a workflow check,
 not a scientific comparison. Run example commands from `examples/` so their
 relative paths resolve correctly. See the [examples guide](../../examples/README.md)
 for imitation learning and PPO workflows.

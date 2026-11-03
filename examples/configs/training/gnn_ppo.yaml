@@ -1,26 +1,27 @@
-scenario: baseline
+# Bounded CPU research recipe: 20 PPO updates after two critic warmups.
+scenario: constrained_economic_sku_classes
 seed: 42
-horizon: 425
+horizon: 91
 runtime:
   device: cpu
-  num_envs: 32
+  num_envs: 2
   world_size: 1
 protocol:
   optimizer:
     name: adam
     lr: 3.0e-05
     eps: 1.0e-08
-  checkpoint_every_updates: 20
+  checkpoint_every_updates: 5
   training:
-    rollout_length: 128
-    minibatch_size: 10240
+    rollout_length: 28
+    minibatch_size: 8000
     gamma: 0.999
     gae_lambda: 0.95
     clip_ratio: 0.1
     max_grad_norm: 0.5
     target_kl: 0.02
-    total_steps: 1638400
-    update_epochs: 4
+    total_steps: 1120
+    update_epochs: 2
     value_loss_coef: 0.5
     entropy_coef: 0.001
 critic_optimizer:

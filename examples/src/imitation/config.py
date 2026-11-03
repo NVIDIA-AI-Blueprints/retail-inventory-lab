@@ -7,7 +7,7 @@ from pathlib import Path
 from typing import Literal
 
 import yaml
-from inventory_lab.config import RuntimeConfig
+from inventory_lab.config import DEFAULT_SCENARIO_ID, RuntimeConfig
 from pydantic import BaseModel, ConfigDict, Field, PositiveInt, model_validator
 
 
@@ -53,19 +53,19 @@ class ModelSettings(BaseModel):
 
 class ImitationSettings(BaseModel):
     model_config = ConfigDict(extra="forbid")
-    train_episodes: PositiveInt = 64
-    validation_episodes: PositiveInt = 16
-    epochs: PositiveInt = 2000
-    minibatch_size: PositiveInt = 10240
+    train_episodes: PositiveInt = 8
+    validation_episodes: PositiveInt = 2
+    epochs: PositiveInt = 20
+    minibatch_size: PositiveInt = 8000
     lr: float = Field(default=3e-4, gt=0, allow_inf_nan=False)
     weight_decay: float = Field(default=1e-4, ge=0, allow_inf_nan=False)
-    validate_every: PositiveInt = 25
+    validate_every: PositiveInt = 5
     max_grad_norm: float = Field(default=1.0, gt=0, allow_inf_nan=False)
 
 
 class ImitationConfig(BaseModel):
     model_config = ConfigDict(extra="forbid")
-    scenario: str = "baseline"
+    scenario: str = DEFAULT_SCENARIO_ID
     seed: int = 42
     horizon: PositiveInt
     runtime: RuntimeConfig

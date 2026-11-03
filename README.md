@@ -13,6 +13,11 @@ operational constraints. The goal is to show how coordinated agents and
 reproducible simulation can work together to discover and evaluate solutions
 before real-world deployment.
 
+The repository packages one ready-to-run scenario,
+[`constrained_economic_sku_classes`](inventory-lab/inventory_lab/scenarios/constrained_economic_sku_classes/README.md):
+10 nodes, 2,000 SKUs, shared dispatch limits, a weekly capacity calendar, and
+three economic SKU classes. Its complete inputs ship with the library.
+
 ## Quick Start
 
 Install Arena:

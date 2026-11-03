@@ -32,7 +32,7 @@ from inventory_lab.sim.rollout import RolloutResult, run_rollout
 from inventory_lab.sim.state import SimState
 
 CONFIGS_DIR = Path(__file__).resolve().parents[2] / "tests" / "fixtures" / "configs"
-BASELINE_NETWORK = Path(__file__).resolve().parents[2] / "inventory_lab" / "scenarios" / "baseline" / "graph"
+BASELINE_NETWORK = Path(__file__).resolve().parents[2] / "tests" / "fixtures" / "scenarios" / "baseline" / "graph"
 
 
 def _load_yaml(path: Path) -> dict[str, Any]:

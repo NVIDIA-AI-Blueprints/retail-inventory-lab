@@ -12,7 +12,6 @@ import yaml
 
 from inventory_lab.config import ScenarioReference, load_scenario, load_scenario_components
 from inventory_lab.config.scenario import ScenarioCatalog
-from tests.scenario_cases import SCENARIO_CASES
 
 PACKAGE_ROOT = Path(__file__).resolve().parents[2] / "inventory_lab" / "scenarios"
 
@@ -21,14 +20,18 @@ def test_catalog_contains_selected_scenarios() -> None:
     raw = yaml.safe_load((PACKAGE_ROOT / "catalog.yaml").read_text())
     catalog = ScenarioCatalog.model_validate(raw)
     assert catalog.schema_version == 1
-    assert set(catalog.scenarios) == {"baseline", "retail_18n_100sku_v1", "retail_10n_2000sku_v1"}
-    assert load_scenario("baseline").digest == load_scenario("baseline").digest
+    assert set(catalog.scenarios) == {"constrained_economic_sku_classes"}
+    assert (
+        load_scenario("constrained_economic_sku_classes").digest
+        == load_scenario(
+            ScenarioReference(path="constrained_economic_sku_classes"), workspace_root=PACKAGE_ROOT,
+        ).digest
+    )
 
 
 @pytest.mark.parametrize(
     ("scenario_id", "compiled_graph_id"),
-    [(case[0], case[1]) for case in SCENARIO_CASES]
-    + [(name, name) for name in ("retail_18n_100sku_v1", "retail_10n_2000sku_v1")],
+    [("constrained_economic_sku_classes", "retail_10n_2000sku_constrained_v1")],
 )
 def test_public_loader_compiles_packaged_graph_csvs(scenario_id: str, compiled_graph_id: str) -> None:
     loaded = load_scenario(scenario_id)
@@ -74,6 +77,7 @@ def test_catalog_yaml_rejects_duplicate_ids(tmp_path: Path) -> None:
         load_scenario(ScenarioReference(id="duplicate"), catalog_root=tmp_path)
 
 
-def test_retired_ts1_is_not_loadable() -> None:
+@pytest.mark.parametrize("scenario_id", ["ts1", "baseline", "retail_18n_100sku_v1", "retail_10n_2000sku_v1"])
+def test_retired_scenarios_are_not_loadable(scenario_id: str) -> None:
     with pytest.raises(ValueError, match="Unknown built-in scenario ID"):
-        load_scenario("ts1")
+        load_scenario(scenario_id)

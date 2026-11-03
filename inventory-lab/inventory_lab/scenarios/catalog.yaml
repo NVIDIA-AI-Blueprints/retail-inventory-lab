@@ -1,5 +1,3 @@
 schema_version: 1
 scenarios:
-  baseline: baseline
-  retail_18n_100sku_v1: retail_18n_100sku_v1
-  retail_10n_2000sku_v1: retail_10n_2000sku_v1
+  constrained_economic_sku_classes: constrained_economic_sku_classes

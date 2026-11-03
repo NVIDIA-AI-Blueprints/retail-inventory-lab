@@ -409,7 +409,12 @@ def main() -> None:
     parser.add_argument("--config", type=Path, required=True)
     parser.add_argument("--checkpoint", type=Path, required=True)
     parser.add_argument("--output", type=Path, required=True)
-    parser.add_argument("--catalog", type=Path, default=Path("configs/scenarios"))
+    parser.add_argument(
+        "--catalog",
+        type=Path,
+        default=None,
+        help="Optional custom catalog; defaults to packaged scenarios",
+    )
     parser.add_argument("--seed", type=int)
     parser.add_argument("--device", choices=("cpu", "cuda"))
     parser.add_argument("--world-size", type=int)

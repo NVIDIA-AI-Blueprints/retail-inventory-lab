@@ -60,7 +60,7 @@ allowed actions = all lane/product pairs permitted by the network
 
 </details>
 
-This is a strict subset of $`\mathcal{E} \times \mathcal{K}`$. For the baseline\_structure
+This is a strict subset of $`\mathcal{E} \times \mathcal{K}`$. For the internal baseline\_structure test fixture
 network, $`\vert \mathcal{F}\vert  = 37`$ versus $`\vert \mathcal{E}\vert  \times \vert \mathcal{K}\vert  = 70`$.
 
 **Derived sets.** For any node $`n`$:
@@ -307,7 +307,7 @@ project = configured floor, round, or ceiling operation
 
 where $`\Pi`$ is the configured floor, round, or ceiling projection. Stochastic
 models author the inclusive integer support $`[L_{\min},L_{\max}]`$ explicitly;
-projection occurs before clipping. The baseline authors $`[1,11]`$, with
+projection occurs before clipping. The internal baseline test fixture authors $`[1,11]`$, with
 $`11=\lceil 5 + 4(1.5)\rceil`$, and therefore uses 11 pipeline buckets rather
 than the former mean-derived depth of 5. This is a model and state-shape change,
 not a performance claim. The lead time is realized at order placement: once an
@@ -942,7 +942,7 @@ A static index map $`\phi : \{1, \ldots, \vert \mathcal{F}\vert \} \to \mathcal{
 maps each position in the flat action vector to its (edge, SKU) pair. This map is computed
 once at graph compilation time.
 
-For the baseline\_structure network ($`N=5, E=7, K=10, \vert \mathcal{F}\vert =37`$) with $`B=4096`$ and
+For the internal baseline\_structure test fixture network ($`N=5, E=7, K=10, \vert \mathcal{F}\vert =37`$) with $`B=4096`$ and
 $`L_{\max}`$ determined by the lead-time distribution support, the total state tensor footprint
 per environment is $`5 \times 10 + 7 \times 10 \times L_{\max}`$ floats.
 

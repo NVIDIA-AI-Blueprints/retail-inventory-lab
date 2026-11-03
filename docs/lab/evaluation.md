@@ -26,8 +26,8 @@ horizon, runtime topology, and KPI definitions fixed across candidates. Record
 policy parameters, assets, checkpoint identity, and exploration mode separately.
 
 `EvaluationProtocol` owns explicit per-episode seeds, measurement windows, and
-metric selectors. The retail scenario READMEs link year-long protocols;
-`baseline_smoke.yaml` is a small workflow check. Seeds must be unique Python
+metric selectors. The packaged scenario README links year-long protocols;
+`smoke.yaml` is a small workflow check. Seeds must be unique Python
 integers in `0 <= seed <= 2**63 - 1`. Booleans, floats, strings, duplicates,
 and out-of-range values fail validation before rollout allocation.
 

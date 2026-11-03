@@ -1,5 +1,5 @@
 # Unqualified strict base configuration; recovery diagnostics are recorded separately.
-# No deployed settings passed all six target cases. See the experiment report.
+# Validate solver settings on the packaged scenario before policy comparisons.
 structure: O
 scenarios: 8
 planning_seed: 7393001

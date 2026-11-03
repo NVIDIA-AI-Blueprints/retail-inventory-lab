@@ -15,16 +15,16 @@ run the examples in their Python 3.13 environment:
 cd examples
 uv sync --frozen
 uv run --frozen python src/imitation/train.py \
-  --config configs/training/baseline_imitation_smoke.yaml \
+  --config configs/training/imitation_smoke.yaml \
   --prepare-data --output runs/teacher-data
 ```
 
-Follow the [CPU smoke workflow](../../examples/README.md#setup-and-cpu-smoke)
+Follow the [CPU smoke workflow](../../examples/README.md#train-and-reload-a-policy)
 to train, evaluate, and hand an imitation bundle to PPO. Smoke settings check
-execution; use the documented development and confirmation protocols for
-policy comparisons. The example [imitation](../../examples/src/imitation/README.md)
+execution; see the [development budgets](../../examples/README.md#train-and-reload-a-policy)
+and use development/confirmation protocols for policy comparisons. The example [imitation](../../examples/src/imitation/README.md)
 and [PPO](../../examples/src/ppo/README.md) guides describe bundle handoffs,
-selection, and measured results.
+and validation commands.
 
 ## Use TorchRL in a Custom Loop
 

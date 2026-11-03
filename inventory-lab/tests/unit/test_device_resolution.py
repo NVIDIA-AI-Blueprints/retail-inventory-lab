@@ -8,12 +8,13 @@ import torch
 
 from inventory_lab.config import ActionConfig, ObservationConstructionConfig, RuntimeConfig
 from inventory_lab.envs import make_scenario_vec_env
+from tests.scenario_fixtures import load_test_scenario_components
 
 
 @pytest.mark.gpu
 def test_original_unqualified_cuda_factory_reset():
     env = make_scenario_vec_env(
-        scenario="baseline", runtime=RuntimeConfig(device="cuda", num_envs=1),
+        scenario="constrained_economic_sku_classes", runtime=RuntimeConfig(device="cuda", num_envs=1),
         horizon=2, base_seed=7, action_decoder=ActionConfig(),
         observation=ObservationConstructionConfig(time_scale_steps=2),
     )
@@ -42,7 +43,7 @@ def test_setup_resolution_preserves_ordinals_and_launcher_purity(monkeypatch):
     runtime = RuntimeConfig(device="cuda", num_envs=1)
     assert resolve_launcher_runtime(runtime, launcher_environment={}).device == "cuda"
     env = make_scenario_vec_env(
-        scenario="baseline", runtime=RuntimeConfig(device="cpu", num_envs=1),
+        scenario="constrained_economic_sku_classes", runtime=RuntimeConfig(device="cpu", num_envs=1),
         horizon=2, base_seed=7, action_decoder=ActionConfig(),
         observation=ObservationConstructionConfig(time_scale_steps=2),
     )
@@ -72,7 +73,6 @@ def test_device_aliases_preserve_execution(device, policy_kind, tmp_path):
         BaselineSSPolicyConfig,
         EvaluationProtocol,
         LocalPythonPolicyConfig,
-        load_scenario_components,
         scenario_components_digest,
     )
     from inventory_lab.evaluation import run_scenario_evaluation
@@ -91,7 +91,7 @@ def test_device_aliases_preserve_execution(device, policy_kind, tmp_path):
     observations = []
     digests = []
     for index, spelling in enumerate(spellings):
-        components = load_scenario_components("baseline", device=spelling)
+        components = load_test_scenario_components("constrained_economic_sku_classes", device=spelling)
         assert components.device == device
         assert components.graph.device == torch.device(device)
         digests.append(scenario_components_digest(components))
@@ -129,14 +129,14 @@ def test_device_aliases_preserve_execution(device, policy_kind, tmp_path):
 @pytest.mark.gpu
 @pytest.mark.multi_gpu
 def test_constructed_devices_remain_bound_and_other_gpu_is_rejected():
-    from inventory_lab.config import load_scenario_components
+
     from inventory_lab.policies import BaselineSSPolicy, PolicyBuildContext, ValidatedPolicy
     from inventory_lab.sim import SimState
 
     original = torch.cuda.current_device()
     try:
         torch.cuda.set_device(1)
-        components = load_scenario_components("baseline", device="cuda")
+        components = load_test_scenario_components("constrained_economic_sku_classes", device="cuda")
         graph = components.graph
         context = PolicyBuildContext(graph, components.scenario.digest, torch.device("cuda"))
         policy = ValidatedPolicy(lambda state: torch.ones(1, graph.num_actions, device=context.device),
@@ -180,13 +180,13 @@ def test_constructed_devices_remain_bound_and_other_gpu_is_rejected():
 
 @pytest.mark.gpu
 def test_cuda_alias_torchrl_factory_and_wrong_cpu_tensors():
-    from inventory_lab.config import EvaluationProtocol, load_scenario_components
+    from inventory_lab.config import EvaluationProtocol
     from inventory_lab.envs import make_scenario_torchrl_env
     from inventory_lab.evaluation import run_scenario_evaluation
     from inventory_lab.policies import PolicyBuildContext, ValidatedPolicy
     from inventory_lab.sim import SimState
 
-    components = load_scenario_components("baseline", device="cuda:0")
+    components = load_test_scenario_components("constrained_economic_sku_classes", device="cuda:0")
     env = make_scenario_torchrl_env(
         scenario=components, runtime=RuntimeConfig(device="cuda", num_envs=1),
         horizon=2, base_seed=7, action_decoder=ActionConfig(),

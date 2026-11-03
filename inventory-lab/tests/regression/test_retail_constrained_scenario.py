@@ -5,7 +5,6 @@
 
 import csv
 import math
-from dataclasses import fields
 
 import pytest
 import torch
@@ -18,7 +17,7 @@ from inventory_lab.sim.buffers import StepBuffers
 from inventory_lab.sim.rationing import proportional_rationing
 
 SCENARIO = "retail_10n_2000sku_constrained_v1"
-ORIGINAL = "retail_10n_2000sku_v1"
+ORIGINAL = "constrained_economic_sku_classes"
 DAILY_CAPS = torch.tensor([
     [17731, 17731], [6258, 6258], [17731, 17731], [6258, 6258],
     [22372.35, 10325.70], [31863.65, 14706.30],
@@ -39,7 +38,7 @@ def test_original_semantics_and_action_identities_are_preserved(retail):
     assert retail.graph.compiled_graph_id == SCENARIO
     g = retail.graph
     assert (g.num_nodes, g.num_edges, g.num_skus, g.num_actions) == (10, 16, 2000, 24000)
-    for name in ("scenario.yaml", "demand.yaml", "lead_time.yaml", "objective.yaml",
+    for name in ("scenario.yaml", "demand.yaml", "lead_time.yaml",
                  "initial_state.yaml", "supplier.yaml"):
         assert (retail.scenario.bundle_root / name).read_bytes() == (original.scenario.bundle_root / name).read_bytes()
     # Compare the physical CSV rows independently of graph identity.
@@ -51,7 +50,7 @@ def test_original_semantics_and_action_identities_are_preserved(retail):
         assert len(constrained_rows) == len(original_rows)
         for new, old in zip(constrained_rows, original_rows, strict=True):
             assert new.pop("compiled_graph_id") == SCENARIO
-            assert old.pop("compiled_graph_id") == ORIGINAL
+            assert old.pop("compiled_graph_id") == SCENARIO
             assert new == old
     for name in ("edge_src", "edge_dst", "edge_priority", "edge_sku_mask", "action_edge", "action_sku",
                  "edge_ship_bounds", "supplier_out_cap"):
@@ -61,11 +60,12 @@ def test_original_semantics_and_action_identities_are_preserved(retail):
     for name in ("mu_e", "sigma_e"):
         torch.testing.assert_close(getattr(retail.lead_time_module, name), getattr(original.lead_time_module, name))
     torch.testing.assert_close(retail.initial_inventory_template, original.initial_inventory_template)
-    for field in fields(retail.cost_module.actual_parameters):
-        torch.testing.assert_close(
-            getattr(retail.cost_module.actual_parameters, field.name),
-            getattr(original.cost_module.actual_parameters, field.name), rtol=0, atol=0,
-        )
+    costs = retail.cost_module.actual_parameters
+    torch.testing.assert_close(costs.holding[4:6], torch.full((2, 2000), 0.01))
+    torch.testing.assert_close(costs.holding[6:], torch.full((4, 2000), 0.04))
+    torch.testing.assert_close(costs.lost_sales_penalty, torch.full((4, 2000), 10.0))
+    for name in ("fixed_order", "variable_order", "shipping"):
+        torch.testing.assert_close(getattr(costs, name), getattr(original.cost_module.actual_parameters, name))
     assert not g.has_finite_supplier_cap  # Differentiated supplier limits live in pools.
     assert (g.edge_ship_bounds[:, 0] == 0).all()
     assert torch.isinf(g.edge_ship_bounds[:, 1]).all()

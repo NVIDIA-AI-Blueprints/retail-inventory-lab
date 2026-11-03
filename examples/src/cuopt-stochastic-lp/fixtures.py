@@ -7,7 +7,7 @@ import copy
 
 import numpy as np
 import torch
-from inventory_lab.config import load_scenario_components
+from inventory_lab.config import DEFAULT_SCENARIO_ID, load_scenario_components
 from inventory_lab.graph.types import CapacityPools
 from inventory_lab.sim.costs import CostParameters
 from inventory_lab.sim.forecast import ForecastMoments
@@ -20,9 +20,7 @@ from scipy.sparse import vstack
 
 def fixture(destinations: int = 1, skus: int = 1):
     """Tiny graph fixture, with native graph/state types and infinite supplier."""
-    components = load_scenario_components(
-        "baseline", catalog_root="configs/scenarios", device="cpu"
-    )
+    components = load_scenario_components(DEFAULT_SCENARIO_ID, device="cpu")
     graph = copy.deepcopy(components.graph)
     graph.num_nodes = destinations + 1
     graph.num_edges = destinations

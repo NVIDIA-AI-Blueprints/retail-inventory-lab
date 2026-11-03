@@ -12,12 +12,7 @@ import pytest
 import torch
 import yaml
 
-from inventory_lab.config import (
-    ActualDemandConfig,
-    ActualLeadTimeConfig,
-    ObjectiveConfig,
-    load_scenario_components,
-)
+from inventory_lab.config import ActualDemandConfig, ActualLeadTimeConfig, ObjectiveConfig
 from inventory_lab.graph import compile_graph
 from inventory_lab.sim import ForecastMoments, PolicyInputs, SimState
 from inventory_lab.sim.costs import CostModule
@@ -31,6 +26,7 @@ from inventory_lab.sim.randomness import (
     make_named_generator,
 )
 from inventory_lab.sim.rollout import run_rollout
+from tests.scenario_fixtures import load_test_scenario_components
 
 CONFIGS = Path(__file__).resolve().parents[2] / "tests" / "fixtures" / "configs"
 
@@ -41,7 +37,7 @@ def _load(path: Path) -> dict[str, Any]:
 
 def _rollout(lead_scale: float | None):
     graph = compile_graph(
-        Path(__file__).resolve().parents[2] / "inventory_lab" / "scenarios" / "baseline" / "graph",
+        Path(__file__).resolve().parents[2] / "tests" / "fixtures" / "scenarios" / "baseline" / "graph",
         device="cpu",
     )
     demand = DemandSampler(
@@ -177,7 +173,7 @@ def test_omitted_provider_is_reproducible_with_named_metadata() -> None:
 
 
 def test_materialized_initial_inventory_preserves_multicycle_cpu_replay() -> None:
-    components = load_scenario_components("baseline", device="cpu")
+    components = load_test_scenario_components("baseline", device="cpu")
     kwargs = {
         "num_envs": 2,
         "episode_horizon": 2,
@@ -215,7 +211,7 @@ def test_direct_rollout_label_domain_and_cycle_mapping(
     batch_size, seeds, rows, cycles, record, monkeypatch
 ):
     seeds = list(seeds)
-    components = load_scenario_components("baseline", device="cpu")
+    components = load_test_scenario_components("baseline", device="cpu")
     policy_calls = []
     draw_batch_sizes = {"demand": [], "lead_time": []}
     for name, sampler in (
@@ -261,7 +257,7 @@ def test_direct_rollout_label_domain_and_cycle_mapping(
 @pytest.mark.parametrize("overflow", [-(2**63) - 1, 2**63])
 @pytest.mark.parametrize("position", [0, 2])
 def test_direct_rollout_rejects_label_overflow_before_simulation(overflow, position, monkeypatch):
-    components = load_scenario_components("baseline", device="cpu")
+    components = load_test_scenario_components("baseline", device="cpu")
     seeds = [11, 22, 33]
     seeds[position] = overflow
 

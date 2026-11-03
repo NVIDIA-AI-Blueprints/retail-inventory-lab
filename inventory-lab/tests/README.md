@@ -26,7 +26,7 @@ adapters and examples should delegate to it.
   helper. Its synthetic unit regression lives in `unit/test_profiler_helpers.py`.
 - `rollout_fixtures.py` and `retail_fixtures.py`: fresh component factories shared
   by regression and performance tests; no shared mutable session state.
-- `scenario_cases.py`: immutable packaged identity/dimension expectations.
+- `scenario_cases.py`: immutable internal fixture identity/dimension expectations.
 
 `unit/test_torchrl_env.py` is also copied into the disposable TorchRL endpoint
 checks; preserve this path or update the release checker in the same change.
@@ -42,21 +42,22 @@ fixed/Normal variants inline. Do not substitute one for the other.
 | --- | --- | --- |
 | Baseline graph with fixed test lead times | 5 / 7 / 10 / 37 | 5 |
 | Baseline graph with stochastic test lead times | 5 / 7 / 10 / 37 | 11 |
-| Packaged `baseline` scenario | 5 / 7 / 10 / 37 | 11 |
-| Packaged `retail_18n_100sku_v1` scenario | 18 / 32 / 100 / 2,800 | 14 |
-| Packaged `retail_10n_2000sku_v1` scenario | 10 / 16 / 2,000 / 24,000 | 14 |
+| Internal `baseline` fixture scenario | 5 / 7 / 10 / 37 | 11 |
+| Internal `retail_18n_100sku_v1` fixture scenario | 18 / 32 / 100 / 2,800 | 14 |
+| Packaged `constrained_economic_sku_classes` scenario | 10 / 16 / 2,000 / 24,000 | 14 |
 | Generated `retail_10n_2000sku_constrained_v1` workspace scenario | 10 / 16 / 2,000 / 24,000 | 14 |
 
 Explicit edge-day support and projection cases author other depths to verify
 configuration changes propagate. The obsolete composite simulator/training YAML
-fixtures are removed. Baseline and two retail bundles are maintained packaged scenarios. The shared
+fixtures are removed. Only `constrained_economic_sku_classes` is packaged. Small legacy bundles live in
+`tests/fixtures/scenarios`, reached through explicit test-only catalog helpers;
+they are excluded from the wheel and cannot resolve through the public catalog. The shared
 `economic_scenarios` fixture prepares the constrained reference and economic
 variants in temporary output directories.
 `regression/test_retail_2000sku_scenario.py` checks the three-tier assortment,
 all authored demand/inventory values, lane laws, actual shipments/costs, public
 evaluation and Gym replay.
-`regression/test_retail_constrained_scenario.py` checks inheritance from retail
-v1, the six shared dispatch pools, weekly boundaries, allocation across SKUs and
+`regression/test_retail_constrained_scenario.py` checks physical inheritance from the packaged default, the six shared dispatch pools, weekly boundaries, allocation across SKUs and
 destinations, stock-before-capacity rationing, evaluation protocols, and measured
 cost reconciliation/replay. Synthetic requests prove every pool binds without
 depending on the native primary-only heuristic to exercise alternate suppliers.
@@ -112,7 +113,7 @@ uv run --directory inventory-lab --extra dev --extra torchrl python scripts/chec
 
 The minimal gate builds/installs the wheel without TorchRL, verifies consumer
 imports/vector behavior, and verifies the actionable optional-extra error.
-The endpoint gate exercises the supported TorchRL 0.8 and 0.12 series in fresh
+The endpoint gate exercises the supported TorchRL 0.14.1 minimum and latest 0.14 series in fresh
 environments and requires adapter tests to execute without skips. Installed-wheel
 scenario loading also has a regression independent of editable source loading.
 
@@ -157,7 +158,7 @@ Run the retail comparison from the repository root:
 
 ```bash
 uv run --directory inventory-lab python scripts/benchmark_cpu_gpu.py \
-  --scenario retail_18n_100sku_v1 --cuda-device cuda:0 \
+  --scenario constrained_economic_sku_classes --cuda-device cuda:0 \
   --batch-sizes 1 8 32 128 512 \
   --horizon 365 --cycles-per-sample 3 \
   --warmups 2 --repeats 10 \
@@ -248,7 +249,7 @@ not CUDA evidence. CUDA-marked tests skip honestly when CUDA is unavailable;
 the unmarked schema test constructs and serializes a CPU payload without calling
 CUDA discovery or property APIs.
 
-External-provider timing uses packaged retail, baseline SS, 32 episodes, horizon 64,
+External-provider timing uses the internal retail test fixture, baseline SS, 32 episodes, horizon 64,
 batches 1/8/32 and seed labels 0..31. The provider returns configured moments and
 costs through the ordinary external validation boundary. Materialization timing
 uses configured baseline SS, 32/512 episodes, horizon 64, batch 32, seed labels

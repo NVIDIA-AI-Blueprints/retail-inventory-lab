@@ -8,15 +8,15 @@ from __future__ import annotations
 import pytest
 import torch
 
-from inventory_lab.config import load_scenario_components
 from inventory_lab.sim.state import INFINITE_SUPPLIER_INVENTORY, SimState
 from tests.scenario_cases import SCENARIO_CASES
+from tests.scenario_fixtures import load_test_scenario_components
 
 
 @pytest.mark.parametrize("case", SCENARIO_CASES, ids=lambda case: case[0])
 def test_selected_scenario_identity_and_semantics(case):
     scenario, graph_id, _, _, depth, digest, demand_mean = case
-    components = load_scenario_components(scenario, device="cpu")
+    components = load_test_scenario_components(scenario, device="cpu")
     assert components.scenario.digest == digest
     graph = components.graph
     assert graph.compiled_graph_id == graph_id

@@ -15,7 +15,7 @@ OBSERVATION = ObservationConstructionConfig(time_scale_steps=4)
 ACTION = ActionConfig()
 
 
-@pytest.mark.parametrize("scenario", ["baseline", "retail_18n_100sku_v1"])
+@pytest.mark.parametrize("scenario", ["constrained_economic_sku_classes"])
 @pytest.mark.parametrize("include_kpis", [False, True])
 def test_specs_and_rollout_across_episode_boundaries(scenario: str, include_kpis: bool) -> None:
     pytest.importorskip("torchrl")
@@ -75,7 +75,7 @@ def _make_env(
     observation: ObservationConstructionConfig = OBSERVATION,
 ):
     return make_scenario_torchrl_env(
-        scenario="baseline",
+        scenario="constrained_economic_sku_classes",
         runtime=RuntimeConfig(device="cpu", num_envs=2),
         horizon=4,
         base_seed=seed,
@@ -90,7 +90,7 @@ def test_from_vec_env_wraps_existing_vector_env() -> None:
     from inventory_lab.envs.torchrl_env import InventoryTorchRLEnv
 
     vec_env = make_scenario_vec_env(
-        scenario="baseline",
+        scenario="constrained_economic_sku_classes",
         runtime=RuntimeConfig(device="cpu", num_envs=2),
         horizon=4,
         base_seed=7,
@@ -361,7 +361,7 @@ def test_reset_rollout_preserves_stream_until_explicit_reseed(reseed: str) -> No
     from tensordict import TensorDict
 
     env = make_scenario_torchrl_env(
-        scenario="baseline",
+        scenario="constrained_economic_sku_classes",
         runtime=RuntimeConfig(device="cpu", num_envs=2),
         horizon=4,
         base_seed=7,
@@ -410,7 +410,7 @@ def test_adapter_initial_seed_and_explicit_override(seed_source: str) -> None:
     from inventory_lab.envs.torchrl_env import InventoryTorchRLEnv
 
     kwargs = dict(
-        scenario="baseline",
+        scenario="constrained_economic_sku_classes",
         runtime=RuntimeConfig(device="cpu", num_envs=2),
         horizon=4,
         observation=OBSERVATION,
@@ -469,7 +469,7 @@ if torch.version.cuda is not None:
 
 def _reset_mask_env(device, include_kpis):
     return make_scenario_torchrl_env(
-        scenario="retail_18n_100sku_v1",
+        scenario="constrained_economic_sku_classes",
         runtime=RuntimeConfig(device=device, num_envs=2),
         horizon=3,
         base_seed=17,

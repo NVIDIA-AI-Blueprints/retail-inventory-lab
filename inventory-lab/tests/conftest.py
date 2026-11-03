@@ -16,8 +16,8 @@ import pytest
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 CONFIGS_DIR = REPO_ROOT / "tests" / "fixtures" / "configs"
-BASELINE_NETWORK_DIR = REPO_ROOT / "inventory_lab" / "scenarios" / "baseline" / "graph"
-RETAIL_NETWORK_DIR = REPO_ROOT / "inventory_lab" / "scenarios" / "retail_18n_100sku_v1" / "graph"
+BASELINE_NETWORK_DIR = REPO_ROOT / "tests" / "fixtures" / "scenarios" / "baseline" / "graph"
+RETAIL_NETWORK_DIR = REPO_ROOT / "tests" / "fixtures" / "scenarios" / "retail_18n_100sku_v1" / "graph"
 
 
 @pytest.fixture(scope="session")

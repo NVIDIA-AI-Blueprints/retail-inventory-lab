@@ -11,7 +11,7 @@ import torch
 from benchmark import restore
 from config import LPConfig
 from formulation import Formulation
-from inventory_lab.config import load_scenario_components
+from inventory_lab.config import DEFAULT_SCENARIO_ID, load_scenario_components
 from solver import CuOptSolver
 
 from common.evaluation import sha256, write_json
@@ -28,9 +28,7 @@ def main() -> None:
     if args.output.exists():
         raise FileExistsError(args.output)
     states = torch.load(args.states, weights_only=True)
-    components = load_scenario_components(
-        "baseline", catalog_root="configs/scenarios", device="cpu"
-    )
+    components = load_scenario_components(DEFAULT_SCENARIO_ID, device="cpu")
     config = LPConfig.read(args.policy)
     solver = CuOptSolver(config, args.solver_python)
     records = []

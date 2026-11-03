@@ -16,11 +16,7 @@ import pytest
 import torch
 from pydantic import ValidationError
 
-from inventory_lab.config import (
-    BaselineSSPolicyConfig,
-    LocalPythonPolicyConfig,
-    load_scenario_components,
-)
+from inventory_lab.config import BaselineSSPolicyConfig, LocalPythonPolicyConfig
 from inventory_lab.policies import (
     BaselineSSPolicy,
     Policy,
@@ -29,11 +25,12 @@ from inventory_lab.policies import (
     build_evaluation_policy,
 )
 from inventory_lab.sim import SimState
+from tests.scenario_fixtures import load_test_scenario_components
 
 
 @pytest.fixture(scope="module")
 def components():
-    return load_scenario_components("baseline", device="cpu")
+    return load_test_scenario_components("baseline", device="cpu")
 
 
 def _config(**updates: Any) -> LocalPythonPolicyConfig:

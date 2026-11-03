@@ -27,7 +27,7 @@ from inventory_lab.config import ActionConfig
 from inventory_lab.envs.actions import decode_actions
 from inventory_lab.graph.compiler import compile_graph
 
-BASELINE_CSV_DIR = Path(__file__).resolve().parents[2] / "inventory_lab" / "scenarios" / "baseline" / "graph"
+BASELINE_CSV_DIR = Path(__file__).resolve().parents[2] / "tests" / "fixtures" / "scenarios" / "baseline" / "graph"
 
 B = 8
 

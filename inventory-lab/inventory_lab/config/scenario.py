@@ -34,6 +34,8 @@ from inventory_lab.sim.demand import DemandSampler
 from inventory_lab.sim.lead_time import LeadTimeModule
 from inventory_lab.sim.state import build_scenario_initial_inventory_template
 
+DEFAULT_SCENARIO_ID = "constrained_economic_sku_classes"
+
 SAFE_SCENARIO_ID = re.compile(r"^[a-z][a-z0-9_-]*$")
 GRAPH_INPUT_FILENAMES = frozenset(
     {

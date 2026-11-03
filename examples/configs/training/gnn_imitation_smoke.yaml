@@ -3,7 +3,7 @@ imitation:
   epochs: 2
   lr: 0.0003
   max_grad_norm: 1.0
-  minibatch_size: 40
+  minibatch_size: 4000
   train_episodes: 2
   validate_every: 1
   validation_episodes: 2
@@ -17,7 +17,7 @@ model:
   unsupported_gate_floor: 0.005
   family: per_sku_gated_gnn
   backend: pyg
-scenario: baseline
+scenario: constrained_economic_sku_classes
 seed: 42
 runtime:
   device: cpu

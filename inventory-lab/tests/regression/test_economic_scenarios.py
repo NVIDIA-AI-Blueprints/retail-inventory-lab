@@ -118,3 +118,13 @@ def test_economic_bundles_have_distinct_repeatable_digests(economic_scenarios, t
     prepare = runpy.run_path(str(REPO_ROOT / 'inventory-lab/scripts/prepare_economic_scenarios.py'))['prepare']
     for regenerated in prepare(REPO_ROOT / 'inventory-lab/scripts/scenario_inputs/economic_variants.yaml', tmp_path):
         assert scenario_bundle_digest(regenerated) == scenario_bundle_digest(economic_scenarios / regenerated.name)
+
+
+def test_generated_class_variant_matches_packaged_source(economic_scenarios):
+    source = load_scenario_components("constrained_economic_sku_classes", device="cpu")
+    assert source.scenario.digest == "f8ff8bb80f8623c290edb328648b1b113cd476ecc978fe523e0f3d0f446ec940"
+    generated = load_scenario_components(
+        ScenarioReference(path="constrained_economic_sku_classes"),
+        workspace_root=economic_scenarios, device="cpu",
+    )
+    assert generated.scenario.digest == source.scenario.digest

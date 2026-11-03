@@ -217,9 +217,7 @@ def main() -> None:
     config = PPOConfig.read(args.config)
     if config.horizon != 8 or config.runtime.world_size != 1:
         raise ValueError("These integration checks require the eight-day CPU smoke")
-    components = load_scenario_components(
-        config.scenario, catalog_root="configs/scenarios"
-    )
+    components = load_scenario_components(config.scenario)
     simulator = NativeSimulator(components, 2, 8, [5200000, 5200001])
     model, _ = load_policy_bundle(args.checkpoint)
     anchor = ImitationAnchor(model, simulator.state, max_retailer_demand=1.25)

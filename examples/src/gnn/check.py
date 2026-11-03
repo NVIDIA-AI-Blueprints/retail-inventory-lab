@@ -11,7 +11,11 @@ import json
 from pathlib import Path
 
 import torch
-from inventory_lab.config import load_scenario_components, scenario_components_digest
+from inventory_lab.config import (
+    DEFAULT_SCENARIO_ID,
+    load_scenario_components,
+    scenario_components_digest,
+)
 from inventory_lab.sim import SimState
 from inventory_lab.sim.policy_inputs import resolve_policy_inputs
 
@@ -109,7 +113,7 @@ def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--output", type=Path, required=True)
     parser.add_argument("--device", choices=("cpu", "cuda"), default="cpu")
-    parser.add_argument("--scenario", default="baseline")
+    parser.add_argument("--scenario", default=DEFAULT_SCENARIO_ID)
     parser.add_argument("--width", type=int, default=128)
     parser.add_argument(
         "--message-aggregation", choices=("mean", "edge_gated_mean"), default="mean"
@@ -123,9 +127,7 @@ def main() -> None:
     args.output.mkdir(parents=True, exist_ok=False)
     torch.set_num_threads(1)
     torch.backends.cuda.matmul.allow_tf32 = False
-    components = load_scenario_components(
-        args.scenario, catalog_root="configs/scenarios", device="cpu"
-    )
+    components = load_scenario_components(args.scenario, device="cpu")
     graph = components.graph
     state = SimState.zeros(
         2,

@@ -141,7 +141,7 @@ def run_checks() -> dict[str, object]:
         raise AssertionError("Nonfinite action accepted")
     checks.append("nonoptimal and nonfinite solution rejection")
     components = load_scenario_components(
-        "retail_10n_2000sku_v1", catalog_root="configs/scenarios", device="cpu"
+        "constrained_economic_sku_classes", device="cpu"
     )
     sampler = PlanningSampler(components)
     initial = SimState.zeros(

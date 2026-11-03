@@ -10,10 +10,10 @@ from pathlib import Path
 import numpy as np
 import torch
 from benchmark import restore
-from inventory_lab.config import load_scenario_components
-from policy import RollingLPPolicy
+from inventory_lab.config import DEFAULT_SCENARIO_ID, load_scenario_components
 
 from common.evaluation import sha256, write_json
+from policy import RollingLPPolicy
 
 
 def main() -> None:
@@ -23,12 +23,10 @@ def main() -> None:
     parser.add_argument("--solver-python", required=True)
     parser.add_argument("--output", type=Path, required=True)
     parser.add_argument("--reference", type=Path)
-    parser.add_argument("--scenario", default="baseline")
+    parser.add_argument("--scenario", default=DEFAULT_SCENARIO_ID)
     args = parser.parse_args()
     args.output.mkdir(parents=True, exist_ok=False)
-    components = load_scenario_components(
-        args.scenario, catalog_root="configs/scenarios", device="cpu"
-    )
+    components = load_scenario_components(args.scenario, device="cpu")
     snapshots = torch.load(args.states, weights_only=True)
     policy = RollingLPPolicy.load(args.bundle, components, args.solver_python)
     try:

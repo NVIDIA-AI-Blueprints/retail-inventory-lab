@@ -1,21 +1,22 @@
 # Constrained retail economics
 
-The [recipe](../../inventory-lab/scripts/scenario_inputs/economic_variants.yaml) generates a constrained reference and four
-economic variants from packaged `retail_10n_2000sku_v1`. Only the recipe and two
-[capacity CSVs](../../inventory-lab/scripts/scenario_inputs/constrained_capacity/) are tracked; complete bundles and separate
-evaluation protocols are generated under ignored `artifacts/retail_scenarios/`.
-These synthetic research scenarios are selected by workspace path.
+The default `constrained_economic_sku_classes` bundle is already packaged and
+can be loaded immediately. The optional [recipe](../../inventory-lab/scripts/scenario_inputs/economic_variants.yaml)
+creates a uniform-cost reference and four economic variants from that complete
+bundle. It copies the existing graph, including capacity constraints, and changes
+only objective rates. Generated bundles and separate evaluation protocols are
+written under ignored `artifacts/retail_scenarios/`.
 
 ## Physical assumptions
 
-The reference `retail_10n_2000sku_constrained_v1` preserves the packaged scenario's
-demand, forecasts, lead times, initial inventory, empty pipeline, routing, and
-economics. See its [network assumptions](../../inventory-lab/inventory_lab/scenarios/retail_10n_2000sku_v1/README.md).
+The generated reference `retail_10n_2000sku_constrained_v1` preserves the packaged
+scenario's demand, forecasts, lead times, initial inventory, empty pipeline,
+routing, and capacity calendar. It explicitly sets uniform reference economics. See its [network assumptions](../../inventory-lab/inventory_lab/scenarios/constrained_economic_sku_classes/README.md).
 The network has 4 suppliers, 2 DCs, 4 stores, 16 lanes, 2,000 SKUs, and 24,000
 eligible actions. Expected demand is 41,720 units/day: 20,860 per supplier
 assortment, 17,209.5 in region A, and 24,510.5 in region B.
 
-Six shared dispatch pools add these limits across all member lanes and SKUs:
+The packaged six shared dispatch pools impose these limits across all member lanes and SKUs:
 
 | Pool | Resource | Lane IDs | Days 0–4, units/day | Days 5–6, units/day |
 | --- | --- | --- | ---: | ---: |
@@ -77,7 +78,7 @@ linear demand-mean gradients. Count-weighted rates equal the balanced variant.
 Classes are an authoring convention: generated objectives use ordinary `default`
 rates and explicit `per_sku` overrides, with no runtime class registry.
 
-## Prepare and evaluate
+## Optional variant preparation
 
 From the repository root:
 
@@ -91,8 +92,11 @@ inside the output directory, expanding each recipe's `seed_start` and
 `num_episodes` into an explicit seed list. Generated files use the existing
 scenario and evaluation APIs; the recipe is only needed during preparation.
 Choose a fresh `--output-dir` for another experiment; existing destinations are
-not overwritten. `--recipe` selects an edited recipe whose input paths are
-relative to that file. Preserve generated inputs with experiment evidence.
+not overwritten. `--recipe` selects an edited recipe. Its `source` is a native scenario reference
+(`{id: constrained_economic_sku_classes}` by default); a path-based source is
+relative to the recipe directory. `reference_rates` declares uniform reference
+costs. The source bundle is never modified. Capacity is inherited directly;
+there is no separate overlay or dependency on a retired scenario. Preserve generated inputs with experiment evidence.
 
 For a CPU smoke evaluation, run this with `uv run --package inventory-lab python`
 from the repository root:
@@ -178,7 +182,8 @@ summaries in experiment code; these diagnostics add no simulator outputs.
 Optional mechanism comparisons can use complete workspace copies with supplier
 pools only, DC pools only, or constant DC limits of 18,930.45/26,961.55 units/day
 (the weekly averages). Preserve other inputs and evaluate on development seeds;
-the packaged unconstrained scenario is another reference. Freeze software,
+an unconstrained mechanism comparison can be authored as a workspace copy
+with header-only capacity CSVs. Freeze software,
 scenario/component digests, policy assets, device, precision, and execution
 settings before final evaluation.
 

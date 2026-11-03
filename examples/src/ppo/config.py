@@ -6,7 +6,12 @@
 from pathlib import Path
 
 import yaml
-from inventory_lab.config import OptimizerConfig, RuntimeConfig, TrainingProtocol
+from inventory_lab.config import (
+    DEFAULT_SCENARIO_ID,
+    OptimizerConfig,
+    RuntimeConfig,
+    TrainingProtocol,
+)
 from pydantic import BaseModel, ConfigDict, Field, PositiveInt, model_validator
 
 
@@ -20,7 +25,7 @@ class ImitationAnchorConfig(BaseModel):
 
 class PPOConfig(BaseModel):
     model_config = ConfigDict(extra="forbid")
-    scenario: str = "baseline"
+    scenario: str = DEFAULT_SCENARIO_ID
     seed: int = 42
     horizon: PositiveInt
     runtime: RuntimeConfig

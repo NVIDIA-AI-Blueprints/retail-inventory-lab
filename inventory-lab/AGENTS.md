@@ -77,7 +77,7 @@ Run the separate Python 3.13 examples project from `examples/`:
 cd examples
 uv sync --frozen
 uv run --frozen python src/s-s/evaluate.py \
-  --evaluation configs/evaluation/baseline_smoke.yaml \
+  --evaluation configs/evaluation/smoke.yaml \
   --output runs/baseline-smoke
 ```
 
@@ -113,10 +113,9 @@ task calls for them or the environment clearly supports them.
 
 - `../examples/src/` contains copyable `(s, S)`, imitation, PPO, GNN, and
   cuOpt policy workflows plus shared evaluation and bundle code.
-- `../examples/configs/` contains scenario, policy, training, and evaluation
+- `../examples/configs/` contains policy, training, and evaluation
   inputs owned by those workflows.
-- `../examples/runs/` contains curated results and bundles; new run output is
-  ignored by its local `.gitignore`.
+- `../examples/runs/` contains locally generated results and bundles ignored by Git.
 
 ## Working Rules
 

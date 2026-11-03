@@ -18,6 +18,7 @@ import torch
 import yaml
 from config import StochasticConfig
 from inventory_lab.config import (
+    DEFAULT_SCENARIO_ID,
     EvaluationProtocol,
     RuntimeConfig,
     load_scenario_components,
@@ -29,6 +30,7 @@ from inventory_lab.evaluation import (
     run_scenario_evaluation,
     save_results,
 )
+
 from policy import StochasticLPPolicy, export_bundle
 
 
@@ -45,8 +47,13 @@ def main() -> None:
     source.add_argument("--bundle", type=Path)
     parser.add_argument("--solver-python", required=True)
     parser.add_argument("--protocol", type=Path, required=True)
-    parser.add_argument("--catalog", type=Path, default=Path("configs/scenarios"))
-    parser.add_argument("--scenario", default="retail_10n_2000sku_v1")
+    parser.add_argument(
+        "--catalog",
+        type=Path,
+        default=None,
+        help="Optional custom catalog; defaults to packaged scenarios",
+    )
+    parser.add_argument("--scenario", default=DEFAULT_SCENARIO_ID)
     parser.add_argument("--episode-offset", type=int, default=0)
     parser.add_argument("--output", type=Path, required=True)
     parser.add_argument("--deadline-utc", required=True)

@@ -14,26 +14,24 @@ import numpy as np
 import torch
 from config import LPConfig
 from formulation import Formulation, LinearProgram
-from inventory_lab.config import load_scenario_components
+from inventory_lab.config import DEFAULT_SCENARIO_ID, load_scenario_components
 from inventory_lab.graph.types import CapacityPools
 from inventory_lab.sim.costs import CostParameters
 from inventory_lab.sim.forecast import ForecastMoments
 from inventory_lab.sim.policy_inputs import PolicyInputs, configured_policy_inputs
 from inventory_lab.sim.state import SimState
 from inventory_lab.sim.transition import step
-from policy import RollingLPPolicy, export_bundle
 from scipy.optimize import linprog
 from scipy.sparse import csr_matrix, vstack
 from solver import CuOptSolver, accept_solution
 
 from common.evaluation import write_json
+from policy import RollingLPPolicy, export_bundle
 
 
 def fixture(destinations: int = 1, skus: int = 1):
     """Tiny graph fixture, with native graph/state types and infinite supplier."""
-    components = load_scenario_components(
-        "baseline", catalog_root="configs/scenarios", device="cpu"
-    )
+    components = load_scenario_components(DEFAULT_SCENARIO_ID, device="cpu")
     graph = copy.deepcopy(components.graph)
     graph.num_nodes = destinations + 1
     graph.num_edges = destinations
@@ -517,9 +515,7 @@ def run_checks() -> dict:
         else:
             raise AssertionError("Nonfinite configuration accepted")
 
-    components = load_scenario_components(
-        "baseline", catalog_root="configs/scenarios", device="cpu"
-    )
+    components = load_scenario_components(DEFAULT_SCENARIO_ID, device="cpu")
     with tempfile.TemporaryDirectory() as directory:
         bundle_path = Path(directory) / "policy.json"
         export_bundle(bundle_path, config, components)

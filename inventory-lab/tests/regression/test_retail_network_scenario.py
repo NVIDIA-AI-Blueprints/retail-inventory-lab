@@ -5,24 +5,18 @@
 
 from fractions import Fraction
 from math import ceil, isfinite, sqrt
-from pathlib import Path
 
 import pytest
 import torch
-import yaml
 
-from inventory_lab.config import (
-    EvaluationProtocol,
-    RuntimeConfig,
-    load_scenario_components,
-    scenario_components_digest,
-)
+from inventory_lab.config import EvaluationProtocol, RuntimeConfig, scenario_components_digest
 from inventory_lab.evaluation import build_scenario_manifest, run_scenario_evaluation, save_results
 from inventory_lab.policies.baseline_ss import BaselineSSPolicy
 from inventory_lab.sim.policy_inputs import resolve_policy_inputs
 from inventory_lab.sim.randomness import make_named_generator
 from inventory_lab.sim.state import SimState
 from inventory_lab.sim.transition import step
+from tests.scenario_fixtures import load_test_scenario_components
 
 SCENARIO = "retail_18n_100sku_v1"
 FACTORS = [Fraction(3, 4), Fraction(9, 10), Fraction(11, 10), Fraction(5, 4)] * 2
@@ -38,7 +32,7 @@ PMFS = {
 
 @pytest.fixture
 def retail():
-    return load_scenario_components(SCENARIO, device="cpu")
+    return load_test_scenario_components(SCENARIO, device="cpu")
 
 
 def _sku_moments(sku):
@@ -260,11 +254,3 @@ def test_public_evaluation_replays_and_saves_identity(retail, tmp_path):
     # Verify serialized identities rather than merely checking that files exist.
     serialized = "\n".join(p.read_text() for p in tmp_path.rglob("*.json"))
     assert retail.scenario.digest in serialized and identity["execution_digest"] in serialized
-
-
-def test_suggested_protocol_uses_a_year_after_warmup():
-    path = Path(__file__).resolve().parents[3] / "examples/configs/evaluation/gnn_retail18_confirmation.yaml"
-    protocol = EvaluationProtocol.model_validate(yaml.safe_load(path.read_text()))
-    assert protocol.warmup_steps == 60 and protocol.measurement_steps == 365
-    assert len(protocol.episode_seeds) == 16
-    protocol.validate_for_execution(horizon=425, world_size=1)

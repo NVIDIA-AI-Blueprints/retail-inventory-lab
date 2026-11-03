@@ -9,12 +9,7 @@ from pathlib import Path
 
 import yaml
 
-from inventory_lab.config import (
-    BaselineSSPolicyConfig,
-    EvaluationProtocol,
-    RuntimeConfig,
-    load_scenario_components,
-)
+from inventory_lab.config import BaselineSSPolicyConfig, EvaluationProtocol, RuntimeConfig, load_scenario_components
 from inventory_lab.evaluation import build_scenario_manifest, run_scenario_evaluation, save_results
 from inventory_lab.policies import build_policy
 
@@ -26,16 +21,16 @@ def test_baseline_ss_standalone_inputs_execute_and_write_manifest(tmp_path: Path
         yaml.safe_load((EXAMPLES / "policies/baseline_ss.yaml").read_text())
     )
     protocol = EvaluationProtocol.model_validate(
-        yaml.safe_load((EXAMPLES / "evaluation/baseline_smoke.yaml").read_text())
+        yaml.safe_load((EXAMPLES / "evaluation/smoke.yaml").read_text())
     )
     runtime = RuntimeConfig(device="cpu", num_envs=2, world_size=1)
-    components = load_scenario_components("baseline", device="cpu")
+    components = load_scenario_components("constrained_economic_sku_classes", device="cpu")
     result = run_scenario_evaluation(
         scenario_components=components,
         policy=build_policy(policy_config, components.graph),
         runtime=runtime,
         evaluation_protocol=protocol,
-        horizon=8,
+        horizon=protocol.warmup_steps + protocol.measurement_steps,
         retain_rollout_results=False,
     )
     output = save_results(
@@ -47,7 +42,7 @@ def test_baseline_ss_standalone_inputs_execute_and_write_manifest(tmp_path: Path
             runtime=runtime,
             evaluation_protocol=protocol,
             base_seed=42,
-            horizon=8,
+            horizon=protocol.warmup_steps + protocol.measurement_steps,
         ),
     )
     assert output is not None

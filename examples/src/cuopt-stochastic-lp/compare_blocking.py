@@ -26,7 +26,7 @@ def main() -> None:
     args = parser.parse_args()
     torch.set_num_threads(1)
     components = load_scenario_components(
-        "retail_10n_2000sku_v1", catalog_root="configs/scenarios", device="cpu"
+        "constrained_economic_sku_classes", device="cpu"
     )
     snapshot = torch.load(args.states, weights_only=True)[args.day]
     initial = _restore(snapshot, components)
