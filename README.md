@@ -15,22 +15,22 @@ before real-world deployment.
 
 ## Quick Start
 
-**NOTICE AND DISCLAIMER:** This software automatically retrieves, accesses or interacts with external materials. Those retrieved materials are not distributed with this software and are governed solely by separate terms, conditions and licenses. You are solely responsible for finding, reviewing and complying with all applicable terms, conditions, and licenses, and for verifying the security, integrity and suitability of any retrieved materials for your specific use case. This software is provided "AS IS", without warranty of any kind. The author makes no representations or warranties regarding any retrieved materials, and assumes no liability for any losses, damages, liabilities or legal consequences from your use or inability to use this software or any retrieved materials. Use this software and the retrieved materials at your own risk.
+> **NOTICE AND DISCLAIMER:** This software automatically retrieves, accesses or interacts with external materials. Those retrieved materials are not distributed with this software and are governed solely by separate terms, conditions and licenses. You are solely responsible for finding, reviewing and complying with all applicable terms, conditions, and licenses, and for verifying the security, integrity and suitability of any retrieved materials for your specific use case. This software is provided "AS IS", without warranty of any kind. The author makes no representations or warranties regarding any retrieved materials, and assumes no liability for any losses, damages, liabilities or legal consequences from your use or inability to use this software or any retrieved materials. Use this software and the retrieved materials at your own risk.
 
-Install Arena:
+**Install Arena:**
 
 ```bash
 curl -LsSf https://raw.githubusercontent.com/NVIDIA-AI-Blueprints/retail-inventory-lab/refs/heads/main/install.sh | bash
 ```
 
-Configure its judge and developer credentials:
+**Configure its judge and developer credentials:**
 
 ```bash
 inventory-arena edit config
 inventory-arena edit secrets
 ```
 
-Download the example project, then start Arena and Codex from `examples/`:
+**Download the example project, then start Arena and Codex from `examples/`:**
 
 ```bash
 git clone https://github.com/NVIDIA-AI-Blueprints/retail-inventory-lab.git
@@ -80,7 +80,7 @@ Exact replay also requires a fixed execution topology and runtime; see
 
 ## Agent Architecture
 
-![A strategy becomes a draft plan, policy development, and evaluation; hosted models support agent reasoning while distributed compute runs simulation and policy updates.](docs/assets/agent-architecture.png)
+![A manager plans an inventory policy experiment, developer agents build candidate policies, a judge reviews results, and Monte Carlo evaluation measures performance in the supply chain simulator.](docs/assets/agent-architecture.png)
 
 An external manager agent turns your inventory strategy into an experiment plan
 and dispatches a developer through Arena’s Model Context Protocol (MCP) tools.
