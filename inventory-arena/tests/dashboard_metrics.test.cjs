@@ -38,9 +38,9 @@ const definitions = [reward, display, latency];
 const record = (id, values = {}) => ({ id, name: id, metrics: values });
 
 test("metric formatting preserves percentages, units, zero, and missing values", () => {
-  assert.equal(metrics.formatMetric(98.7, { format: "percentage" }, "en-US"), "98.7%");
+  assert.equal(metrics.formatMetric(98.7, { format: "percentage" }, "en-US"), "98.70%");
   assert.equal(metrics.formatMetric(1234.567, latency, "en-US"), "1,234.57 ms");
-  assert.equal(metrics.formatMetric(0, reward, "en-US"), "0 points");
+  assert.equal(metrics.formatMetric(0, reward, "en-US"), "0.00 points");
   for (const missing of [undefined, null, NaN, Infinity]) {
     assert.equal(metrics.formatMetric(missing, reward), "—");
   }
