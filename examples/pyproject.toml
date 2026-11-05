@@ -4,7 +4,7 @@ version = "0.1.0"
 requires-python = ">=3.13,<3.14"
 license = "Apache-2.0"
 dependencies = [
-    "inventory-lab",
+    "inventory-lab[torchrl]",
     "torch-geometric>=2.8.1",
 ]
 

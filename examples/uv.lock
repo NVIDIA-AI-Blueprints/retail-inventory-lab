@@ -313,12 +313,37 @@ wheels = [
 ]
 
 [[package]]
+name = "hoptorch"
+version = "0.1.4"
+source = { registry = "https://pypi.org/simple" }
+dependencies = [
+    { name = "pyvers" },
+    { name = "torch" },
+]
+sdist = { url = "https://files.pythonhosted.org/packages/5f/e4/6b4a08168cd3c9dd804df68131e1dcd7ea9507ad78d548f63d3979a34e5c/hoptorch-0.1.4.tar.gz", hash = "sha256:958e22455460342f195c63f989543da6fcc66337b2f8fca1980454209d36d450", size = 15745, upload-time = "2026-06-05T10:02:12.697Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/97/43/c038f118b0ce03385de7dcabfa64281e3387681f64668b1ee44f6b555cac/hoptorch-0.1.4-py3-none-any.whl", hash = "sha256:fc0b49e5a8b2370db8b47185fedaf91b3c6cf7f6e726079bb02aca6dbf8bb04f", size = 12527, upload-time = "2026-06-05T10:02:11.673Z" },
+]
+
+[[package]]
 name = "idna"
 version = "3.20"
 source = { registry = "https://pypi.org/simple" }
 sdist = { url = "https://files.pythonhosted.org/packages/f5/08/8eea9d4b8302028f3abb2c0813953f7aec26d33b7a8960ed760e65ff29fa/idna-3.20.tar.gz", hash = "sha256:a7db850025b95ded1eae8a46181a1a6c56c92c96f0e2b005d9ff8dc0210cab44", size = 216463, upload-time = "2026-09-17T14:11:04.752Z" }
 wheels = [
     { url = "https://files.pythonhosted.org/packages/58/a2/bb081bab032533a855d44de1d56f8e8426114ff1ba5d1f07a438a0a654f8/idna-3.20-py3-none-any.whl", hash = "sha256:ab7ae7122974553370f0bdb919e1a960b2cd1bc1ef0276416d896db81c14582c", size = 69583, upload-time = "2026-09-17T14:11:03.168Z" },
+]
+
+[[package]]
+name = "importlib-metadata"
+version = "10.1.0"
+source = { registry = "https://pypi.org/simple" }
+dependencies = [
+    { name = "zipp" },
+]
+sdist = { url = "https://files.pythonhosted.org/packages/98/f6/4eda8458eb00ec03e715c376c6b23b3def69687924c68d36d1c4003d3bc4/importlib_metadata-10.1.0.tar.gz", hash = "sha256:82b04047fa09792c1a8cfeddfe08bec79e4b13c29c8469b0d3949860f61017e8", size = 67761, upload-time = "2026-10-24T00:01:44.856Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/65/b6/495438ad95e0102aff8f6786b5474202f38cd5d4700d03a72b77977dec10/importlib_metadata-10.1.0-py3-none-any.whl", hash = "sha256:cf45ce66a929c64e994185a809c04840d0501db17e663810d993d0f4829265c7", size = 32221, upload-time = "2026-10-24T00:01:43.507Z" },
 ]
 
 [[package]]
@@ -334,6 +359,11 @@ dependencies = [
     { name = "pyyaml" },
     { name = "rich" },
     { name = "torch" },
+]
+
+[package.optional-dependencies]
+torchrl = [
+    { name = "torchrl" },
 ]
 
 [package.metadata]
@@ -362,7 +392,7 @@ name = "inventory-lab-examples"
 version = "0.1.0"
 source = { editable = "." }
 dependencies = [
-    { name = "inventory-lab" },
+    { name = "inventory-lab", extra = ["torchrl"] },
     { name = "torch-geometric" },
 ]
 
@@ -378,7 +408,7 @@ dev = [
 
 [package.metadata]
 requires-dist = [
-    { name = "inventory-lab", editable = "../inventory-lab" },
+    { name = "inventory-lab", extras = ["torchrl"], editable = "../inventory-lab" },
     { name = "scipy", marker = "extra == 'cuopt'", specifier = ">=1.17" },
     { name = "torch-geometric", specifier = ">=2.8.1" },
 ]
@@ -670,6 +700,15 @@ wheels = [
 ]
 
 [[package]]
+name = "packaging"
+version = "26.3"
+source = { registry = "https://pypi.org/simple" }
+sdist = { url = "https://files.pythonhosted.org/packages/7d/fa/3944b40b07da9ce895c0e6303a5ab7d53da063554f534556b134a54d6093/packaging-26.3.tar.gz", hash = "sha256:94edc256424af38762eb31306eed28beb9f0efc50a8837492c9d6fd6004aed79", size = 313412, upload-time = "2026-08-04T18:15:28.737Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/63/34/ba1c580383c9eada3711951fef0795c80b829a078d72188184bcab9dd527/packaging-26.3-py3-none-any.whl", hash = "sha256:d7193f7c8e4e93f444fde0262bf90af30e16fa0ad0ad44cb553c87339b23cd1c", size = 129956, upload-time = "2026-08-04T18:15:27.159Z" },
+]
+
+[[package]]
 name = "pandas"
 version = "3.0.6"
 source = { registry = "https://pypi.org/simple" }
@@ -825,6 +864,15 @@ wheels = [
 ]
 
 [[package]]
+name = "pyvers"
+version = "0.2.3"
+source = { registry = "https://pypi.org/simple" }
+sdist = { url = "https://files.pythonhosted.org/packages/62/21/9daf8da2793d112a04b46ac33ab9046c91b0af8292cd93b3cfdd07ff7169/pyvers-0.2.3.tar.gz", hash = "sha256:c4b81c3a033963245e124cdecb052783c9c4cea3bb08c051833af1c44faa6283", size = 12347, upload-time = "2026-07-09T13:58:07.046Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/2d/8d/63787e8feda59d981ebc953b6581ccab3c97cf7bfe0a6a407c07b50fc86c/pyvers-0.2.3-py3-none-any.whl", hash = "sha256:6f5b5612f2f4bd08caa49baa70fc5f875fc7da701a5385c13e244eea6b8114dd", size = 11757, upload-time = "2026-07-09T13:58:06.078Z" },
+]
+
+[[package]]
 name = "pyyaml"
 version = "6.0.3"
 source = { registry = "https://pypi.org/simple" }
@@ -947,6 +995,25 @@ wheels = [
 ]
 
 [[package]]
+name = "tensordict"
+version = "0.14.3"
+source = { registry = "https://pypi.org/simple" }
+dependencies = [
+    { name = "cloudpickle" },
+    { name = "importlib-metadata" },
+    { name = "numpy" },
+    { name = "packaging" },
+    { name = "pyvers" },
+    { name = "torch" },
+]
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/59/d7/6229ce78187e865b908d1e524de6994670f455e4da71f168b8fdb6878761/tensordict-0.14.3-cp313-cp313-macosx_14_0_arm64.whl", hash = "sha256:e66ce92ff53f3f5c32e91203c02e4cec51b72aa73335a4a27c266b1916d9aa06", size = 953134, upload-time = "2026-10-08T13:29:26.985Z" },
+    { url = "https://files.pythonhosted.org/packages/99/28/1cdc70e3766e52aae8440cfa2f6708e44a532bdddab6195c93ee45f0574b/tensordict-0.14.3-cp313-cp313-manylinux_2_28_aarch64.whl", hash = "sha256:4e67f71cfd64e44041d7a4aab9f7cd35ea3b3c8ef090a8b02edb1f3eb1ee1613", size = 596338, upload-time = "2026-10-08T13:29:28.259Z" },
+    { url = "https://files.pythonhosted.org/packages/ac/35/b844bac04ebb5cc653c9762bcbdecf5da95b147478ab77973d8bf0aa5b65/tensordict-0.14.3-cp313-cp313-manylinux_2_28_x86_64.whl", hash = "sha256:20d224c73e3fe81f6b27440ab54a0d3bfef4a75f1fcc64ead901f1ce61ab1fe2", size = 601694, upload-time = "2026-10-08T13:29:29.68Z" },
+    { url = "https://files.pythonhosted.org/packages/8b/49/16ca821dd68f83f72c269262048d5c6f85fc5bdae0ed12697d1a1ae3322c/tensordict-0.14.3-cp313-cp313-win_amd64.whl", hash = "sha256:f41a16c5e60dca5352507ed4d55b298ac09e16cf8bb080f4c17e462ae680eab2", size = 651490, upload-time = "2026-10-08T13:29:31.04Z" },
+]
+
+[[package]]
 name = "torch"
 version = "2.14.1"
 source = { registry = "https://pypi.org/simple" }
@@ -991,6 +1058,26 @@ dependencies = [
 sdist = { url = "https://files.pythonhosted.org/packages/c1/d7/f754447893b8d275d479ffbce36e35d873b3df906eb380d810d239ffe66a/torch_geometric-2.8.1.tar.gz", hash = "sha256:3d4431567fcf4865a29cfec25c52484382dd38fd46a45fb4f9d473545d64b812", size = 929429, upload-time = "2026-10-12T11:47:39.023Z" }
 wheels = [
     { url = "https://files.pythonhosted.org/packages/7c/24/486ae77b41d129b6a5035dd9f028141ec8d520c210a0c3fb803434f18b5f/torch_geometric-2.8.1-py3-none-any.whl", hash = "sha256:b628de243c0893f3435b6eca9a7bbc07f3219293ed27c974b8929aaae42e65d0", size = 1325471, upload-time = "2026-10-12T11:47:35.803Z" },
+]
+
+[[package]]
+name = "torchrl"
+version = "0.14.1"
+source = { registry = "https://pypi.org/simple" }
+dependencies = [
+    { name = "cloudpickle" },
+    { name = "hoptorch" },
+    { name = "numpy" },
+    { name = "packaging" },
+    { name = "pyvers" },
+    { name = "tensordict" },
+    { name = "torch" },
+]
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/2a/83/9fb415adaca716d721b025387482a499349c6ad2086440446d0893381d4e/torchrl-0.14.1-cp313-cp313-macosx_14_0_arm64.whl", hash = "sha256:862b92e623be338f3b40b06f71245800d5c8323805e2585a623e89b65bc77c00", size = 3683379, upload-time = "2026-10-10T12:16:04.498Z" },
+    { url = "https://files.pythonhosted.org/packages/40/e3/55fbca05d97c221dee9db2360e7ba03aba0bfd9d4a56588b25bf3dca35c1/torchrl-0.14.1-cp313-cp313-manylinux_2_28_aarch64.whl", hash = "sha256:bc7c05dfa53f49a2fe330517dcfc7f039642649c66eaa8069a0ad2cc5bbd1eb2", size = 3362453, upload-time = "2026-10-10T12:16:06.879Z" },
+    { url = "https://files.pythonhosted.org/packages/eb/e3/ff2509737698be1812de240500587a5b702e150d9b206f99468ce475bb15/torchrl-0.14.1-cp313-cp313-manylinux_2_28_x86_64.whl", hash = "sha256:ae644e278c6922cbc8a7c8165fd1a053ccb7e5104fe284afd1b901165b971a9c", size = 3375146, upload-time = "2026-10-10T12:16:08.923Z" },
+    { url = "https://files.pythonhosted.org/packages/5c/1b/a8c25b5f9d463e56e125ece54261902112f52381941912b7a07bd5ff798c/torchrl-0.14.1-cp313-cp313-win_amd64.whl", hash = "sha256:33c65744b3b2a30dc33e4809ce6be2248f2d7552cd35c8e2bfd3ec8ac3fa9a20", size = 3341132, upload-time = "2026-10-10T12:16:11.491Z" },
 ]
 
 [[package]]
@@ -1115,4 +1202,13 @@ wheels = [
     { url = "https://files.pythonhosted.org/packages/3a/8f/4db01cef62caff0d7a4593ed694fb8a41a27a11158cab80d290221f13e57/yarl-1.25.1-cp313-cp313-win_amd64.whl", hash = "sha256:1f51020b2eb8a003c84925638ec63c21a750a4bddd3a22ec8eac6a742dadf1b9", size = 101945, upload-time = "2026-09-15T19:32:11.545Z" },
     { url = "https://files.pythonhosted.org/packages/c0/5e/3ce00497c5c0babb74d4130c10c3828ccd215b4819d12020c42429f991ac/yarl-1.25.1-cp313-cp313-win_arm64.whl", hash = "sha256:b10dd0557ba422715b5206b3743192135a6022acca8baec51aa127d0a75db8fe", size = 97270, upload-time = "2026-09-15T19:32:14.127Z" },
     { url = "https://files.pythonhosted.org/packages/54/22/318c7980066769c6bcd9221ed2248294f5698811da099013098c670565ed/yarl-1.25.1-py3-none-any.whl", hash = "sha256:681c758b0490f9e96b78e5fa8e8dc6e648e9185bb6eaebe73183c33ea0c445f3", size = 63617, upload-time = "2026-09-15T19:34:59.616Z" },
+]
+
+[[package]]
+name = "zipp"
+version = "4.1.2"
+source = { registry = "https://pypi.org/simple" }
+sdist = { url = "https://files.pythonhosted.org/packages/18/05/ba1458dee0ac485b2a01071c1b88f5199fe878a485df482e10e1ef2205cc/zipp-4.1.2.tar.gz", hash = "sha256:cf474b90b07ea932637e17c6b9479de2b2882900b0d311bdaf4f5c000a15a97f", size = 27864, upload-time = "2026-10-21T18:57:04.743Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/b8/44/7bd2007260da11cccca29ba2d4c345f1287aa663db38ee7cefeabf6386a5/zipp-4.1.2-py3-none-any.whl", hash = "sha256:b30cb6cd253122169c47de245ca24a86bac2a5d3802ba15bf7ba6414eb9e144d", size = 10581, upload-time = "2026-10-21T18:57:03.79Z" },
 ]

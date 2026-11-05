@@ -172,6 +172,10 @@ class GatedActorCritic(nn.Module):
     def critic_parameters(self) -> Iterable[nn.Parameter]:
         return self.critic.parameters()
 
+    def value(self, raw_features: Tensor) -> Tensor:
+        """Bootstrap with the shared critic without running the MLP or GNN actor."""
+        return self.critic(self.encoder(raw_features)).squeeze(-1)
+
     def forward(self, raw_features: Tensor) -> tuple[Tensor, Tensor, Tensor]:
         features = self.encoder(raw_features)
         gate_logits, supported_quantity, unsupported_residual = self.actor(features)

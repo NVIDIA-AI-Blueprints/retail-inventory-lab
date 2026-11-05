@@ -29,3 +29,5 @@ critic_optimizer:
   eps: 1.0e-08
 critic_warmup_rollouts: 2
 reward_scale: 100.0
+# Check the first minibatch, every four thereafter, and the last of each epoch.
+kl_check_interval: 4

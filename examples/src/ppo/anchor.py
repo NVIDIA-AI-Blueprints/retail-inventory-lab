@@ -23,23 +23,25 @@ def masked_joint_kl(
     student_locations: Tensor,
     parent_logits: Tensor,
     parent_locations: Tensor,
-    protected_routes: Tensor,
+    route_indices: Tensor,
     quantity_std: float,
 ) -> tuple[Tensor, Tensor, Tensor]:
     """Return mean gate KL, gated quantity KL, and threshold disagreement.
 
-    Actor input tensors have shape [batch, SKU, edge]; the Boolean mask is
-    [SKU, edge]. Each returned statistic is a scalar.
+    Actor input tensors have shape [batch, SKU, edge]; route_indices contains
+    static flattened SKU/edge indices. Each returned statistic is a scalar.
     All masked routes must be supported, so their effective gate logits equal
     the raw logits. With shared fixed quantity scale and action transform, the
     joint KL(parent || student) is Bernoulli KL plus parent opening probability
     times Normal KL. The mean weights each protected route decision equally.
     Parent tensors are detached here as well as in teacher inference.
     """
-    parent_logits = parent_logits.detach()[..., protected_routes]
-    parent_locations = parent_locations.detach()[..., protected_routes]
-    student_logits = student_logits[..., protected_routes]
-    student_locations = student_locations[..., protected_routes]
+    parent_logits = parent_logits.detach().flatten(-2).index_select(-1, route_indices)
+    parent_locations = (
+        parent_locations.detach().flatten(-2).index_select(-1, route_indices)
+    )
+    student_logits = student_logits.flatten(-2).index_select(-1, route_indices)
+    student_locations = student_locations.flatten(-2).index_select(-1, route_indices)
     parent_probability = parent_logits.sigmoid()
     gate_kl = F.binary_cross_entropy_with_logits(
         student_logits, parent_probability, reduction="none"
@@ -91,6 +93,8 @@ class ImitationAnchor:
         self.protected_route_count = int(self.protected_routes.sum())
         if self.protected_route_count == 0:
             raise ValueError("imitation_anchor selected no supported eligible routes")
+        # Resolve the dynamic-size mask once, outside the minibatch hot path.
+        self.route_indices = self.protected_routes.flatten().nonzero().squeeze(-1)
         self.max_retailer_demand = max_retailer_demand
         self.teacher = copy.deepcopy(parent).requires_grad_(False).eval()
         self.quantity_std = parent.quantity_std
@@ -148,6 +152,6 @@ class ImitationAnchor:
             student_locations,
             parent_logits,
             parent_locations,
-            self.protected_routes,
+            self.route_indices,
             self.quantity_std,
         )

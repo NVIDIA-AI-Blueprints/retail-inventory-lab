@@ -62,6 +62,24 @@ currently omit shared-pool state and calendar phase from their features; running
 on this bundle does not make them capacity-aware or demonstrate optimal allocation.
 Solver dependencies are optional and are unnecessary for the first run.
 
+## Library integrations
+
+The examples reuse training and optimization libraries for their core algorithms:
+
+| Capability | Library API | Example-owned code |
+| --- | --- | --- |
+| PPO rollouts | TorchRL `Collector`, `TensorDictModule`, `ProbabilisticActor` | Native per-SKU environment view and gated action decoder |
+| PPO updates | TorchRL `ClipPPOLoss` and `generalized_advantage_estimate` | Joint per-SKU action distribution, gate entropy, distributed advantage RMS and imitation anchor |
+| Graph aggregation | PyG `MessagePassing(aggr="mean")` | Directed inventory graph features and policy architecture |
+| LP optimization | cuOpt `DataModel` and `solver.Solve` | Inventory LP formulation, scenario sampling and solution acceptance checks |
+| Imitation | PyTorch losses, Adam and distributed training | Native teacher requests and trajectory-level dataset splits |
+
+TorchRL and PyG are installed by `uv sync --frozen`. Both MLP and GNN PPO use
+the same TorchRL training path. The optional `cuopt` extra supplies SciPy for
+sparse model construction and CPU reference checks; the cuOpt GPU solver is
+installed in its separate `solver-runtime` project. See the solver READMEs for
+installation commands.
+
 Evaluation entry points default to the packaged scenario. Training configurations
 name it explicitly. For a custom scenario, create a catalog directory with a
 `catalog.yaml` containing `schema_version: 1` and a `scenarios` mapping from an ID
