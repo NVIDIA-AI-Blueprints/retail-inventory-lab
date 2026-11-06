@@ -58,6 +58,7 @@
 
 ### GitHub
 
+- [libatomic / libatomic1](https://github.com/gcc-mirror/gcc/tree/master/libatomic) ([GPL-3.0-or-later WITH GCC-exception-3.1](https://github.com/gcc-mirror/gcc/blob/master/libatomic/libatomic_i.h))
 - [Node.js](https://github.com/nodejs/node) ([MIT](https://github.com/nodejs/node/blob/main/LICENSE))
 - [npm / npx](https://github.com/npm/cli) ([Artistic-2.0](https://github.com/npm/cli/blob/latest/LICENSE))
 - [nvm](https://github.com/nvm-sh/nvm) ([MIT](https://github.com/nvm-sh/nvm/blob/v0.40.3/LICENSE.md))
@@ -264,10 +265,10 @@
 
 ### Node.js
 
-- [@agentclientprotocol/claude-agent-acp](https://www.npmjs.com/package/@agentclientprotocol/claude-agent-acp/v/0.100.0) ([Apache-2.0](https://registry.npmjs.org/%40agentclientprotocol%2Fclaude-agent-acp/0.100.0))
+- [@agentclientprotocol/claude-agent-acp](https://www.npmjs.com/package/@agentclientprotocol/claude-agent-acp/v/0.101.0) ([Apache-2.0](https://registry.npmjs.org/%40agentclientprotocol%2Fclaude-agent-acp/0.101.0))
 - [@agentclientprotocol/codex-acp](https://www.npmjs.com/package/@agentclientprotocol/codex-acp/v/2.5.0) ([Apache-2.0](https://registry.npmjs.org/%40agentclientprotocol%2Fcodex-acp/2.5.0))
 - [@awesome.me/webawesome](https://www.npmjs.com/package/@awesome.me/webawesome/v/3.2.1) ([MIT](https://registry.npmjs.org/%40awesome.me%2Fwebawesome/3.2.1))
-- [@tailwindcss/browser](https://www.npmjs.com/package/@tailwindcss/browser/v/4.3.4) ([MIT](https://registry.npmjs.org/%40tailwindcss%2Fbrowser/4.3.4))
+- [@tailwindcss/browser](https://www.npmjs.com/package/@tailwindcss/browser/v/4.3.5) ([MIT](https://registry.npmjs.org/%40tailwindcss%2Fbrowser/4.3.5))
 - [cytoscape](https://www.npmjs.com/package/cytoscape/v/3.34.0) ([MIT](https://registry.npmjs.org/cytoscape/3.34.0))
 - [cytoscape-dagre](https://www.npmjs.com/package/cytoscape-dagre/v/4.0.0) ([MIT](https://registry.npmjs.org/cytoscape-dagre/4.0.0))
 - [d3](https://www.npmjs.com/package/d3/v/7.9.0) ([ISC](https://registry.npmjs.org/d3/7.9.0))

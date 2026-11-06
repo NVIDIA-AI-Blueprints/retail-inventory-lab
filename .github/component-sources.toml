@@ -39,7 +39,7 @@ version = "User-installed or LTS selected by nvm"
 url = "https://github.com/nodejs/node"
 license = "MIT"
 evidence = "https://github.com/nodejs/node/blob/main/LICENSE"
-usage = "Required to launch ACP adapters and install upstream cuOpt skills during project init; install.sh offers installation via nvm after confirmation."
+usage = "Required to launch ACP adapters and install upstream cuOpt skills during project init; install.sh offers installation via nvm after confirmation and verifies node --version before installing Arena."
 
 [[component]]
 owner = "Third-Party"
@@ -49,7 +49,17 @@ version = "User-installed or bundled with Node.js LTS selected by nvm"
 url = "https://github.com/npm/cli"
 license = "Artistic-2.0"
 evidence = "https://github.com/npm/cli/blob/latest/LICENSE"
-usage = "Downloads and launches ACP adapters and the skills CLI for project init; installed with Node.js via nvm after confirmation."
+usage = "Downloads and launches ACP adapters and the skills CLI for project init; installed with Node.js via nvm after confirmation. install.sh verifies npx --version before installing Arena."
+
+[[component]]
+owner = "Third-Party"
+category = "GitHub"
+name = "libatomic / libatomic1"
+version = "Host distribution-provided runtime for Node.js builds linked to libatomic"
+url = "https://github.com/gcc-mirror/gcc/tree/master/libatomic"
+license = "GPL-3.0-or-later WITH GCC-exception-3.1"
+evidence = "https://github.com/gcc-mirror/gcc/blob/master/libatomic/libatomic_i.h"
+usage = "Host-installed GNU atomic runtime providing libatomic.so.1. install.sh detects Node.js loader failures and prints Debian/Ubuntu libatomic1 installation instructions. Supplied by the host OS; no library files are distributed by this repository."
 
 [[component]]
 owner = "Third-Party"
