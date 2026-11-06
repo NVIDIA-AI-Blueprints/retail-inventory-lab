@@ -33,6 +33,19 @@ the installer updates `PATH`. A private repository requires GitHub authenticatio
 if raw download access is unavailable, download `install.sh` through GitHub and
 run it locally.
 
+The installer verifies that both `node --version` and `npx --version` succeed,
+including after installing Node.js through nvm. If a minimal Debian/Ubuntu
+environment reports `libatomic.so.1` missing, install its runtime package and
+rerun the installer:
+
+```bash
+sudo apt-get update
+sudo apt-get install -y libatomic1
+```
+
+System packages require explicit installation; the installer prints the remedy
+without running it. Installing Arena and its cuOpt skills does not require a GPU.
+
 ## Update an Existing Installation
 
 Rerun the installer to update the Arena CLI. Then, from each existing Arena

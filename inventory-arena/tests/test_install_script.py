@@ -42,7 +42,8 @@ def _base_env(tmp_path: Path) -> tuple[Path, dict[str, str], Path]:
         }
     )
     _write_executable(bin_dir / "git", "#!/usr/bin/env bash\nexit 0\n")
-    _write_executable(bin_dir / "npx", "#!/usr/bin/env bash\nexit 0\n")
+    _write_executable(bin_dir / "node", "#!/bin/bash\nexit 0\n")
+    _write_executable(bin_dir / "npx", "#!/bin/bash\nexit 0\n")
     return bin_dir, env, uv_calls
 
 
@@ -136,6 +137,42 @@ fi
     )
 
 
+@pytest.mark.parametrize("tool", ["node", "npx"])
+def test_broken_node_runtime_stops_before_tool_installation(tmp_path: Path, tool: str) -> None:
+    """Loader failures are reported before uv or any prerequisite download runs."""
+    bin_dir, env, uv_calls = _base_env(tmp_path)
+    _fake_uv(bin_dir / "uv")
+    downloads = tmp_path / "downloads"
+    env["DOWNLOADS"] = str(downloads)
+    _write_executable(bin_dir / "curl", '#!/bin/bash\nprintf download > "$DOWNLOADS"\n')
+    _write_executable(
+        bin_dir / tool,
+        '#!/bin/bash\nprintf "node: libatomic.so.1: cannot open shared object file\\n" >&2\nexit 127\n',
+    )
+
+    result = subprocess.run(["/bin/bash", str(_INSTALL_SCRIPT)], env=env, capture_output=True, text=True, check=False)
+
+    assert result.returncode != 0
+    assert f"{tool} --version failed" in result.stderr
+    assert "libatomic.so.1" in result.stderr
+    assert "sudo apt-get install -y libatomic1" in result.stderr
+    assert not uv_calls.exists()
+    assert not downloads.exists()
+
+
+def test_missing_node_is_reported_when_npx_exists(tmp_path: Path) -> None:
+    """An npx launcher alone does not satisfy the runtime prerequisite."""
+    bin_dir, env, uv_calls = _base_env(tmp_path)
+    (bin_dir / "node").unlink()
+    env["PATH"] = str(bin_dir)
+
+    result = subprocess.run(["/bin/bash", str(_INSTALL_SCRIPT)], env=env, capture_output=True, text=True, check=False)
+
+    assert result.returncode != 0
+    assert "node is missing" in result.stderr
+    assert not uv_calls.exists()
+
+
 def test_installer_has_valid_bash_syntax() -> None:
     """The public installer remains valid Bash."""
     result = subprocess.run(["bash", "-n", str(_INSTALL_SCRIPT)], capture_output=True, check=False, text=True)
@@ -158,7 +195,9 @@ def test_defaults_to_the_github_agent_package(tmp_path: Path) -> None:
     )
 
     assert result.returncode == 0, result.stderr
-    expected_source = "git+https://github.com/NVIDIA-AI-Blueprints/retail-inventory-lab.git@main#subdirectory=inventory-arena"
+    expected_source = (
+        "git+https://github.com/NVIDIA-AI-Blueprints/retail-inventory-lab.git@main#subdirectory=inventory-arena"
+    )
     assert f"tool install --force {expected_source}" in uv_calls.read_text(encoding="utf-8")
     assert "next: inventory-arena edit config" in result.stdout
 
@@ -206,22 +245,49 @@ def test_declining_prerequisite_does_not_download(tmp_path: Path, missing: str, 
     assert not uv_calls.exists()
 
 
-def test_installs_npx_after_confirmation(tmp_path: Path) -> None:
+@pytest.mark.parametrize("broken_tool", [None, "node", "npx", "nvm"])
+def test_installs_npx_after_confirmation(tmp_path: Path, broken_tool: str | None) -> None:
     """Bootstrap nvm and make the installed npx available without a shell restart."""
     bin_dir, env, uv_calls = _base_env(tmp_path)
     (bin_dir / "npx").unlink()
     _fake_uv(bin_dir / "uv")
     fake_nvm = tmp_path / "nvm.sh"
-    fake_nvm.write_text('nvm() {\n  printf "%s\\n" "$*" > "$NVM_CALLS"\n  cp "$FAKE_NPX" "$TOOL_BIN/npx"\n}\n')
+    fake_nvm.write_text(
+        'nvm() {\n  printf "%s\\n" "$*" > "$NVM_CALLS"\n'
+        '  cp "$FAKE_NPX" "$TOOL_BIN/npx"\n'
+        '  cp "$FAKE_NODE" "$TOOL_BIN/node"\n'
+        '  if [[ "$BROKEN_TOOL" == nvm ]]; then\n'
+        '    printf "node: libatomic.so.1: missing\\n" >&2\n    return 127\n  fi\n}\n'
+    )
     fake_npx = tmp_path / "npx"
+    fake_node = tmp_path / "node"
     _write_executable(fake_npx, "#!/bin/bash\nexit 0\n")
-    env.update({"FAKE_NVM": str(fake_nvm), "FAKE_NPX": str(fake_npx), "NVM_CALLS": str(tmp_path / "nvm-calls")})
+    _write_executable(fake_node, "#!/bin/bash\nexit 0\n")
+    if broken_tool in {"node", "npx"}:
+        _write_executable(
+            fake_node if broken_tool == "node" else fake_npx,
+            '#!/bin/bash\nprintf "libatomic.so.1: missing\\n" >&2\nexit 127\n',
+        )
+    env.update(
+        {
+            "FAKE_NVM": str(fake_nvm),
+            "FAKE_NPX": str(fake_npx),
+            "FAKE_NODE": str(fake_node),
+            "NVM_CALLS": str(tmp_path / "nvm-calls"),
+            "BROKEN_TOOL": broken_tool or "",
+        }
+    )
     _write_executable(
         bin_dir / "curl",
         '#!/bin/bash\ncat <<\'INSTALLER\'\nmkdir -p "$NVM_DIR"\ncp "$FAKE_NVM" "$NVM_DIR/nvm.sh"\nINSTALLER\n',
     )
     status, output = _run_with_terminal(env, "yes\n")
-    assert status == 0, output
     assert "npx is missing" in output
     assert (tmp_path / "nvm-calls").read_text().strip() == "install --lts"
-    assert "tool install --force inventory-agent==1.2.3" in uv_calls.read_text()
+    if broken_tool is None:
+        assert status == 0, output
+        assert "tool install --force inventory-agent==1.2.3" in uv_calls.read_text()
+    else:
+        assert status != 0, output
+        assert "sudo apt-get install -y libatomic1" in output
+        assert not uv_calls.exists()
