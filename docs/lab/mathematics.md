@@ -1,10 +1,11 @@
 # Mathematical Appendix: Multi-Echelon Multi-SKU Inventory MDP and Policy POMDP
 
-This appendix generalizes the formulation in equations (2)–(6) of the base document
-(*Simulation-Based Reinforcement Learning for Inventory Management*, NVIDIA Retail & CPG Team)
-to an arbitrary directed supply-chain graph with multiple SKUs, per-edge shipment actions,
-stochastic lead times, and explicit supply capacity constraints. Notation is chosen so that
-each definition maps back to one of the five MDP elements.
+This appendix defines the Inventory Lab simulator's Markov decision process (MDP)
+and policy-facing partially observable Markov decision process (POMDP). It covers
+an arbitrary directed supply-chain graph with multiple SKUs, per-edge shipment
+actions, stochastic lead times, and explicit supply capacity constraints. The
+formulation is self-contained; the [equation guide](#a10-equation-guide) indexes
+the state, actions, transitions, costs, constraints, and objective defined here.
 
 ---
 
@@ -106,16 +107,9 @@ physical state = on-hand stock + in-transit shipments + current period
 **On-hand inventory.** $`\mathbf{I}_t \in \mathbb{R}_{\geq 0}^{N \times K}`$, where $`I_{n,k,t}`$
 is the on-hand stock of SKU $`k`$ at node $`n`$ after all period-$`t`$ events.
 
-This generalizes the paper's scalar $`I^w_{t}`$ and vector
-$`\mathbf{I}^r_{t} = (I^1_t, \ldots, I^K_t)`$ in equation (2) to a full node-by-SKU matrix.
-
 **Pipeline inventory.** $`\mathbf{P}_t \in \mathbb{R}_{\geq 0}^{E \times K \times L_{\max}}`$,
 where $`P_{e,k,t,\tau}`$ is the quantity of SKU $`k`$ in transit on edge $`e`$ due to arrive in
 $`\tau`$ more periods, and $`L_{\max}`$ is the maximum realizable lead time across all edges.
-
-This generalizes the paper's pipeline vectors $`\mathbf{Q}^w_{t}`$ and $`\mathbf{Q}^r_{t}`$ in
-equation (2) from per-echelon fixed-length vectors to a 3-D tensor indexed by
-(edge, SKU, remaining time).
 
 The public `SimState.pipeline` tensor stores this logical remaining-time order
 in dense storage. Transitions and full/partial resets retain its identity, so
@@ -224,9 +218,8 @@ each requested quantity >= 0
 
 where $`a_{e,k,t}`$ is the requested shipment of SKU $`k`$ along edge $`e`$.
 
-This generalizes equation (3), which defines actions as per-node order quantities
-$`(q^w_t, q^1_t, \ldots, q^K_t)`$, to per-edge per-SKU shipment decisions over the eligible
-subset $`\mathcal{F}`$.
+Actions are indexed by eligible (edge, SKU) pairs in $`\mathcal{F}`$, allowing
+separate shipment decisions for each permitted lane and product.
 
 ---
 
@@ -592,10 +585,8 @@ end-of-period stock = stock before customer demand - sales
 
 For non-demand nodes: $`I_{n,k,t} = I'_{n,k,t}`$.
 
-This generalizes the paper's equation (4),
-$`I^i_t = [I^i_{t-1} + q^i_{t-L_r} - d^i_t]^+`$, from a single-echelon scalar balance to a
-per-node per-SKU fulfillment with explicit lost-sales accounting. The paper's $`[\cdot]^+`$
-operator is decomposed into (T4a)–(T4c) so that lost sales are tracked as a named quantity.
+Equations (T4a)–(T4c) define sales, lost sales, and remaining inventory
+separately for each node and SKU, so unmet demand is tracked explicitly.
 
 **Step 9. Compute costs.** See A.6.
 
@@ -609,7 +600,7 @@ reaches $`t \geq T`$.
 
 *MDP element: objective function.*
 
-The one-period cost decomposes into five components, generalizing equation (6):
+The one-period cost decomposes into five components:
 
 **Equation (C).**
 
@@ -801,7 +792,7 @@ end-of-period stock >= 0, for every location and product
 
 ## A.8 Objective
 
-The optimal policy minimizes expected discounted cost, generalizing equation (1):
+The optimal policy minimizes expected discounted cost:
 
 **Equation (O).**
 
@@ -948,15 +939,20 @@ per environment is $`5 \times 10 + 7 \times 10 \times L_{\max}`$ floats.
 
 ---
 
-## A.10 Relationship to Base Document Equations
+## A.10 Equation Guide
 
-| Base document | This appendix | Generalization |
+All equation labels below refer to definitions in this appendix.
+
+| Model element | Equations | Section |
 |---|---|---|
-| Eq. (2): $`S_t = (I^w_{t-1}, \mathbf{Q}^w_{t-1}, \mathbf{I}^r_{t-1}, \mathbf{Q}^r_{t-1})`$ | Eq. (S): $`S_t = (\mathbf{I}_t, \mathbf{P}_t, t)`$ | Scalars/vectors $`\to`$ $`(N \times K)`$ matrix + $`(E \times K \times L_{\max})`$ tensor; fixed lead-time pipeline vectors $`\to`$ stochastic lead-time buckets |
-| Eq. (3): $`\mathbf{a}_t = (q^w_t, q^1_t, \ldots, q^K_t)`$ | Eq. (A): $`\mathbf{a}_t \in \mathbb{R}_{\geq 0}^{\vert \mathcal{F}\vert }`$ | Per-node orders $`\to`$ per-edge per-SKU shipments over eligible subset |
-| Eq. (4): $`I^i_t = [I^i_{t-1} + q^i_{t-L_r} - d^i_t]^+`$ | Eqs. (T1)–(T4c), (T7) | Scalar balance with fixed lead time $`\to`$ explicit arrivals, fulfillment, lost-sales decomposition, stochastic lead times |
-| Eq. (5): warehouse balance | Eqs. (T2), (T6a), (T7) | Single warehouse $`\to`$ any node with outbound edges; implicit rationing $`\to`$ explicit proportional rationing |
-| Eq. (6): $`c = h^w I^w_t + h^r \sum I^i_t + \text{penalties}`$ | Eq. (C) | Per-echelon aggregate $`\to`$ per-node per-SKU costs; 5 named components |
+| Physical state and inventory position | (S), (IP) | [A.2 State Variables](#a2-state-variables) |
+| Policy observation | (OBS), (OBS-P) | [Policy-facing observation](#policy-facing-observation) |
+| Shipment actions | (A) | [A.3 Decision Variables](#a3-decision-variables-action-space) |
+| Demand and lead times | (D), (L) | [A.4 Exogenous Information](#a4-exogenous-information) |
+| Arrivals, rationing, inventory, pipeline, and fulfillment | (T1), (T2), (T6a), (T6b), (T7), (T8), (T4a)–(T4c) | [A.5 Transition Function](#a5-transition-function) |
+| Period cost and reward | (C) | [A.6 One-Period Cost and Reward](#a6-one-period-cost-and-reward) |
+| Supply, shipment, shared-capacity, and inventory constraints | (X1)–(X4) | [A.7 Constraints](#a7-constraints) |
+| Expected discounted cost | (O) | [A.8 Objective](#a8-objective) |
 
 ---
 
