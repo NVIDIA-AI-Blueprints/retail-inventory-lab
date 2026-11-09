@@ -9,6 +9,7 @@ import asyncio
 import logging
 from collections.abc import Coroutine
 from dataclasses import dataclass
+from pathlib import Path
 from typing import TYPE_CHECKING, TypeVar
 
 import click
@@ -43,6 +44,7 @@ class CliContext:
 
     def prepare_runtime(self, ctx: click.Context) -> config.InventoryAgentConfig:
         """Load runtime configuration and logging for runtime commands."""
+        require_project_root()
         load_dotenv(config.ENV_FILE)
         try:
             runtime_config = config.load_config()
@@ -67,6 +69,14 @@ class CliContext:
         self._application = application
         ctx.find_root().call_on_close(lambda: asyncio.run(application.close()))
         return application
+
+
+def require_project_root() -> Path:
+    """Report an actionable CLI error when no Arena project was discovered."""
+    try:
+        return config.require_project_root()
+    except config.InventoryAgentConfigError as exc:
+        raise click.ClickException(str(exc)) from exc
 
 
 def runtime_context(ctx: click.Context) -> CliContext:

@@ -22,6 +22,8 @@ def arena_paths(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> tuple[Path, 
     """Route Arena process state and logs into a temporary directory."""
     state_root = tmp_path / "state"
     log_root = tmp_path / "logs"
+    (tmp_path / ".arena").mkdir()
+    monkeypatch.setattr(arena.config, "REPO_ROOT", tmp_path)
     monkeypatch.setattr(arena.config, "PROJECT_STATE_ROOT", state_root)
     monkeypatch.setattr(arena.config, "LOG_DIR", log_root)
     monkeypatch.setattr(arena, "_PID_FILE", state_root / "arena.pid")

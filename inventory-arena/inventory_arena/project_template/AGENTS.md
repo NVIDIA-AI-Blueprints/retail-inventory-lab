@@ -57,6 +57,10 @@ boundaries.
 - `.arena/`: project-local Arena JSON state; keep it in project history when
   committing experiment state. Slurm synchronization excludes it.
 
+The nearest ancestor containing `.arena/` determines the Arena project root,
+independently of Git boundaries. `project init` creates a tracked marker for
+empty projects. Run project commands within that directory or its descendants.
+
 For an Arena experiment with slug `<slug>`:
 
 - Read the approved plan from `plans/<slug>.md`.

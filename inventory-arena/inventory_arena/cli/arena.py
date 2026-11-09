@@ -19,7 +19,7 @@ import click
 
 from .. import config
 from ..logging import application_log_path
-from .context import runtime_context
+from .context import require_project_root, runtime_context
 from .status import _build_status_report
 
 _PID_FILE = config.ARENA_PID
@@ -105,6 +105,7 @@ def _start_arena() -> None:
 @click.command("stop")
 def stop_command() -> None:
     """Stop the detached Arena process."""
+    require_project_root()
     process = _active_process()
     if process is None:
         raise click.ClickException("Arena is not running.")

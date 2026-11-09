@@ -17,7 +17,7 @@ from rich import box
 from rich.console import Console, Group
 from rich.table import Table
 
-from .. import config
+from .context import require_project_root
 from .project_setup import (
     AGENT_LAUNCH_COMMANDS,
     AGENT_TYPES,
@@ -164,9 +164,7 @@ def project_init(arguments: tuple[str, ...]) -> None:
 @project_group.command("update")
 def project_update() -> None:
     """Reinstall managed guidance and verify detected harness MCP configs."""
-    project_root = config.REPO_ROOT.resolve()
-    if not (project_root / ".git").exists():
-        raise click.ClickException("project update must run inside an initialized Git repository")
+    project_root = require_project_root()
 
     # Replace only Inventory Agent-owned guidance while retaining custom sibling skills.
     try:
@@ -188,6 +186,7 @@ def project_update() -> None:
 @click.option("--json", "json_output", is_flag=True, help="Emit machine-readable JSON.")
 def project_status(json_output: bool) -> None:
     """Print a snapshot of the project experiment board."""
+    require_project_root()
     # Read persisted state directly without starting application services.
     from ..services.experiments.service import ExperimentService
 
@@ -201,42 +200,6 @@ def project_status(json_output: bool) -> None:
         return
 
     Console().print(_kanban_table(statuses, experiments))
-
-
-@project_group.command("clear")
-@click.option("-y", "--yes", is_flag=True, help="Skip the confirmation prompt.")
-def project_clear(yes: bool) -> None:
-    """Delete all Inventory Agent state for the current project."""
-    project_state_root = _validated_project_state_root()
-    if not project_state_root.exists():
-        click.echo(f"No Inventory Agent project state exists at {project_state_root}")
-        return
-
-    if not yes:
-        click.confirm(
-            "Permanently delete this project's experiments, subagent jobs, and judge state? "
-            "Other repository files and shared Inventory Agent configuration, secrets, logs, "
-            "and PID metadata are preserved. "
-            "Stop running Inventory Agent processes for this project before continuing.",
-            abort=True,
-        )
-
-    try:
-        shutil.rmtree(project_state_root)
-    except OSError as exc:
-        raise click.ClickException(f"unable to clear project state {project_state_root}: {exc}") from exc
-    click.echo(f"Cleared Inventory Agent project state for {config.REPO_ROOT.resolve()}\nRemoved {project_state_root}")
-
-
-def _validated_project_state_root() -> Path:
-    """Return the current project state after enforcing its deletion boundary."""
-    repo_root = config.REPO_ROOT.expanduser().resolve()
-    project_state_root = config.PROJECT_STATE_ROOT.expanduser().resolve()
-    if project_state_root != repo_root / ".arena":
-        raise click.ClickException(
-            f"refusing to clear unsafe project state path {project_state_root}; expected {repo_root / '.arena'}"
-        )
-    return project_state_root
 
 
 def _kanban_payload(

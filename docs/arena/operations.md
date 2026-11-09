@@ -144,9 +144,3 @@ updating. Refresh upstream cuOpt skills separately with `npx skills update`.
 
 Remove the CLI with `uv tool uninstall inventory-arena`. Configuration, secrets,
 logs, and project state remain on disk.
-
-To deliberately discard project workflow state, stop Arena and run
-`inventory-arena project clear`. It asks for confirmation and deletes the
-project's entire `.arena/` directory. Other repository artifacts, global
-configuration, secrets, logs, and PID metadata remain. Use `-y` only for deliberate
-noninteractive cleanup.
