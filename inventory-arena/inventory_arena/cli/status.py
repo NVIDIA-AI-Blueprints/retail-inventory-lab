@@ -15,6 +15,7 @@ from urllib.request import urlopen
 import click
 
 from .. import config
+from .context import require_project_root
 
 _HTTP_TIMEOUT_SECONDS = 2.0
 
@@ -58,6 +59,7 @@ class StatusReport:
 @click.option("--json", "json_output", is_flag=True, help="Emit machine-readable JSON.")
 def status_command(json_output: bool) -> None:
     """Inspect the running API without starting services."""
+    require_project_root()
     try:
         report = _build_status_report()
     except (FileNotFoundError, ValueError) as exc:

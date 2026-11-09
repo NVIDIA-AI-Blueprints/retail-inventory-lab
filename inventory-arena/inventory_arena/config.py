@@ -528,16 +528,28 @@ AGENT_ROOT = Path(os.environ.get(AGENT_ROOT_ENV_VAR, AGENT_ROOT_DEFAULT)).expand
 AGENT_ROOT.mkdir(mode=0o700, parents=True, exist_ok=True)
 
 
-def _find_repo_root(start: Path) -> Path:
-    """Return the nearest Git repository root, or the starting directory."""
+def _find_project_root(start: Path) -> Path | None:
+    """Return the nearest ancestor containing an Arena state directory."""
     resolved = start.expanduser().resolve()
     for candidate in (resolved, *resolved.parents):
-        if (candidate / ".git").exists():
+        if (candidate / ".arena").is_dir():
             return candidate
-    return resolved
+    return None
 
 
-REPO_ROOT = _find_repo_root(Path.cwd())
+# Global commands still need configuration paths outside initialized projects.
+# Project operations validate this provisional root before accessing state.
+REPO_ROOT = _find_project_root(Path.cwd()) or Path.cwd().resolve()
+
+
+def require_project_root() -> Path:
+    """Require an initialized Arena project before accessing its state."""
+    if not (REPO_ROOT / ".arena").is_dir():
+        raise InventoryAgentConfigError(
+            "No Arena project found. Run `inventory-arena project init AGENT_TYPE PATH` "
+            "or change into a project containing .arena/."
+        )
+    return REPO_ROOT
 
 
 def _repo_key(repo_root: Path) -> str:

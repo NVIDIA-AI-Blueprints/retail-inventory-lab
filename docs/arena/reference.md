@@ -14,7 +14,6 @@
 | `inventory-arena project init AGENT_TYPE... [PATH]` | Initialize a project with the selected agents' Arena MCP configurations and Inventory Lab dependency. |
 | `inventory-arena project update` | Reinstall bundled skills and `AGENTS.md`, then verify every detected harness MCP configuration. |
 | `inventory-arena project status [--json]` | Print a static experiment kanban snapshot. |
-| `inventory-arena project clear [-y]` | Delete the project's Arena state after confirmation; `-y` skips the prompt. |
 | `inventory-arena status [--json]` | Inspect the running API and show Dashboard and log locations. |
 
 Use `inventory-arena COMMAND --help` for command-specific options.
@@ -208,10 +207,17 @@ supported model settings.
 | `AGENT_JUDGE_INBOX_STORE` | Override judge inbox registry location |
 | `AGENT_SUBAGENT_STORE` | Override subagent registry location |
 
-Project state lives in `<repo-root>/.arena/`, with `experiments/`, `subagents/`,
-and `judge_inbox/` directories. The nearest Git root determines the project,
-even when Arena starts from a nested directory. One Arena process owns one
-project. Relative registry overrides resolve from the project root.
+Project state lives in `<project-root>/.arena/`, with `experiments/`, `subagents/`,
+and `judge_inbox/` directories. Arena searches the current directory and its
+parents for the nearest `.arena/`; the containing directory is the project root.
+Git boundaries do not determine the project. Nested projects can share a Git
+repository, and commands run inside one project's subdirectories use that same
+project. Discovery never searches child directories.
+
+Project commands require this marker and report initialization guidance when it
+is missing. Help, version, config/secrets editing, and shared logs work outside a
+project. One Arena process owns one project. Relative registry overrides resolve
+from the project root; overriding a registry does not select a different project.
 
 Machine-local PID metadata stays at
 `$AGENT_ROOT/projects/<repo-key>/arena.pid`. The key combines the checkout name
@@ -236,6 +242,8 @@ are `codex`, `claude-code`, `dcode`, `opencode`, `zed`, `cursor`, `gemini-cli`,
 and `vscode-copilot`. The path defaults to `.`. The command requires uv,
 Git, and Node.js/npm (`npx`). It creates a standalone, non-package Python project with a local `.venv`,
 `pyproject.toml`, and `uv.lock`.
+It also creates `.arena/.gitkeep`, so an initialized project stays discoverable
+after committing and cloning it, even before it has experiment records.
 It installs `inventory-lab` from the canonical remote Git repository without
 installing the generated project, parent workspace members, or local folders.
 Run project Python commands through `uv run` and keep shared dependencies in

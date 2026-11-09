@@ -78,14 +78,36 @@ def test_relative_store_override_uses_project_root(tmp_path: Path, monkeypatch: 
     assert not selected.exists()
 
 
-def test_find_repo_root_uses_nearest_git_directory(tmp_path: Path) -> None:
-    """Repository discovery works from a nested project directory."""
+def test_find_project_root_uses_nearest_arena_directory(tmp_path: Path) -> None:
+    """Nested Arena projects override outer project and Git boundaries."""
     repo_root = tmp_path / "repo"
-    nested = repo_root / "inventory-arena" / "inventory_arena"
+    project = repo_root / "examples"
+    nested = project / "src" / "policy"
     nested.mkdir(parents=True)
     (repo_root / ".git").touch()
+    (repo_root / ".arena").mkdir()
+    (project / ".arena").mkdir()
 
-    assert inventory_config._find_repo_root(nested) == repo_root
+    assert inventory_config._find_project_root(nested) == project
+    assert inventory_config._find_project_root(project) == project
+
+
+def test_project_discovery_ignores_git_and_does_not_search_children(tmp_path: Path) -> None:
+    """Neither a Git root nor a descendant Arena project selects the current folder."""
+    (tmp_path / ".git").mkdir()
+    (tmp_path / "examples" / ".arena").mkdir(parents=True)
+
+    assert inventory_config._find_project_root(tmp_path) is None
+
+
+def test_project_discovery_crosses_nested_git_boundary(tmp_path: Path) -> None:
+    """A nested Git checkout does not hide an ancestor Arena project."""
+    (tmp_path / ".arena").mkdir()
+    nested = tmp_path / "checkout"
+    nested.mkdir()
+    (nested / ".git").write_text("gitdir: elsewhere\n", encoding="utf-8")
+
+    assert inventory_config._find_project_root(nested) == tmp_path
 
 
 @pytest.mark.parametrize("escape", ["state_root", "store"])

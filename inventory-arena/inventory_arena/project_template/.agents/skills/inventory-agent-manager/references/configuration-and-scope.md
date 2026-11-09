@@ -34,10 +34,16 @@ strict validation rejects them. Refresh installed guidance with
 
 ## Project Scope
 
-The nearest Git root containing the process working directory determines the
-project. State is stored in its `.arena/`, which is Git-trackable and excluded
+The nearest ancestor containing `.arena/`, including the current directory,
+determines the project. State is stored there; it is Git-trackable and excluded
 from Slurm synchronization. Each worktree has separate state. Only PID metadata
 uses the checkout name and absolute-path hash under `AGENT_ROOT`.
+
+`project init` creates a tracked `.arena/.gitkeep` marker for an empty project.
+Project commands require a marker; they do not fall back to the current folder
+or a Git root when none is found, and they do not search child directories.
+Global config/secrets editing, logs, help, and version remain available outside
+projects. Nested Arena projects within one Git repository are independent.
 
 - `.arena/experiments/`: experiment registry.
 - `.arena/judge_inbox/`: queued and blocked judge work.
