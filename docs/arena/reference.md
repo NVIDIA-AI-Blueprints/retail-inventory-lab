@@ -210,14 +210,8 @@ supported model settings.
 Project state lives in `<project-root>/.arena/`, with `experiments/`, `subagents/`,
 and `judge_inbox/` directories. Arena searches the current directory and its
 parents for the nearest `.arena/`; the containing directory is the project root.
-Git boundaries do not determine the project. Nested projects can share a Git
-repository, and commands run inside one project's subdirectories use that same
-project. Discovery never searches child directories.
-
-Project commands require this marker and report initialization guidance when it
-is missing. Help, version, config/secrets editing, and shared logs work outside a
-project. One Arena process owns one project. Relative registry overrides resolve
-from the project root; overriding a registry does not select a different project.
+Commands run inside a project's subdirectories use that same project.
+Discovery never searches child directories.
 
 Machine-local PID metadata stays at
 `$AGENT_ROOT/projects/<repo-key>/arena.pid`. The key combines the checkout name

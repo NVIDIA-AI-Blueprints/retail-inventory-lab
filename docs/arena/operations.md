@@ -142,9 +142,5 @@ bundled skill directories and root `AGENTS.md`, preserves custom sibling skills,
 and verifies detected manager MCP configurations. Review local guidance before
 updating. Refresh upstream cuOpt skills separately with `npx skills update`.
 
-Stop a running Arena before upgrading. Project discovery uses the nearest
-`.arena/` rather than the Git root, so a nested project may select a different
-machine-local PID key after this change.
-
 Remove the CLI with `uv tool uninstall inventory-arena`. Configuration, secrets,
 logs, and project state remain on disk.
