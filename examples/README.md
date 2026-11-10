@@ -60,6 +60,9 @@ bundles and generated economic variants are separate research inputs.
 | [GNN imitation/PPO](src/gnn/README.md) | Shared imitation and PPO entry points | `training/gnn_imitation{,_smoke}.yaml`, `training/gnn_ppo{,_smoke}.yaml` | Teacher shards, `policy.pt`, evaluation |
 | [cuOpt LP](src/cuopt-lp/README.md) | `cuopt-lp/evaluate.py` | `policies/cuopt_lp.yaml`; alternative `cuopt_lp_barrier.yaml` | Portable JSON bundle, evaluation, solver diagnostics |
 
+Imitation and PPO evaluation commands share one implementation and accept both
+MLP and GNN bundles. Their existing command paths and flags remain supported.
+
 All evaluation commands accept an explicit protocol. `smoke.yaml` checks
 execution; `development.yaml`, `confirmation.yaml`, and
 `constrained_economic_sku_classes.yaml` provide longer research evaluations.

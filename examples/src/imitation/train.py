@@ -194,10 +194,7 @@ def main() -> None:
     if dataset_info["scenario_digest"] != metadata["scenario_digest"]:
         raise ValueError("Teacher dataset scenario mismatch")
     saved_config = dataset_info["config"]
-    saved_runtime = saved_config.get("runtime") or {
-        "num_envs": saved_config["global_num_envs"],
-        "world_size": saved_config["world_size"],
-    }
+    saved_runtime = saved_config["runtime"]
     if saved_config["horizon"] != config.horizon:
         raise ValueError("Teacher dataset horizon mismatch")
     for field in ("num_envs", "world_size"):

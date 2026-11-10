@@ -31,14 +31,13 @@ Inspect the entry point for the policy and evaluation protocol arguments:
 ```bash
 uv run --frozen --extra cuopt python src/cuopt-lp/evaluate.py --help
 uv run --frozen --extra cuopt python src/cuopt-lp/check.py --output runs/cuopt-lp-checks.json
-uv run --frozen --extra cuopt python src/cuopt-lp/check_decomposition.py --output runs/decomposition-checks.json
 ```
 
 Policy configurations in `configs/policies/` are research starting points.
 Use the [(s,S) workflow](../s-s/README.md) to start without a solver.
 
-The CPU decomposition check verifies separable fixtures and rejection of shared
-supplier/pool constraints. The default policy uses the coupled formulation.
+The policy solves the complete LP for each environment, retaining shared supplier
+and dispatch-pool constraints across SKUs. This also applies to custom scenarios.
 
 ## Evaluate and reload
 
@@ -82,5 +81,5 @@ Use fresh output paths; retain the matching scenario, protocol and batch size.
 | Test settings/recovery on a failed LP | `probe_solver.py PROBLEM.npz --policy configs/policies/cuopt_lp.yaml --solver-python SOLVER --output runs/lp-solver-probe` |
 
 The policy saves a failed problem only when a solve fails; probing does not
-require an archived campaign. CPU `check.py` and `check_decomposition.py` remain
-the inexpensive correctness entry points.
+require an archived campaign. CPU `check.py` remains
+the inexpensive correctness entry point.

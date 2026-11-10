@@ -17,6 +17,9 @@ Torch Geometric is installed by the examples environment. Use
 `gnn_imitation.yaml` and `gnn_ppo.yaml` for development runs; see the shared
 [budgets and limitations](../../README.md#train-and-reload-a-policy).
 
+Newly written GNN bundles use schema version 4; loaders require this current
+schema.
+
 Graph aggregation delegates to PyG's `MessagePassing(aggr="mean")`; custom code
 defines the inventory features, route masks and directed policy architecture.
 PPO uses the shared [TorchRL collector and loss](../ppo/README.md), including

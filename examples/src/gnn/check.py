@@ -271,6 +271,9 @@ def main() -> None:
     bundle = torch.load(path, weights_only=True)
     rejection_cases = [
         "schema",
+        "schema_1",
+        "schema_2",
+        "schema_3",
         "topology",
         "nonfinite",
         "normalization",
@@ -283,7 +286,7 @@ def main() -> None:
     if args.actor_normalization != "position":
         rejection_cases.append("actor_normalization")
     if args.actor_normalization == "semantic_v2":
-        rejection_cases.extend(("population_variance", "historical_schema"))
+        rejection_cases.append("population_variance")
     for name in rejection_cases:
         bad = copy.deepcopy(bundle)
         try:
@@ -299,8 +302,8 @@ def main() -> None:
                 bad["state_dict"]["actor_feature_mean"][0] += 1
             elif name == "population_variance":
                 bad["state_dict"]["actor_feature_population_variance"][0] = -1
-            elif name == "historical_schema":
-                bad["schema_version"] = 2
+            elif name.startswith("schema_"):
+                bad["schema_version"] = int(name.removeprefix("schema_"))
             elif name == "scenario":
                 bad["metadata"]["scenario_digest"] = "wrong"
                 validate_policy_bundle_for_scenario(bad, scenario_components=components)

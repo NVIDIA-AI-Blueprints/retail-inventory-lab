@@ -826,13 +826,6 @@ def _kpi_dict_to_flat_record(
     }
 
 
-def _scalar(t: Tensor) -> float:
-    """Extract a scalar float from a tensor."""
-    if t.numel() == 1:
-        return float(t.detach().cpu().item())
-    return float(t.detach().cpu().mean().item())
-
-
 _BATCH_LEVEL_KPI_KEYS = frozenset({"var_95", "cvar_95"})
 
 

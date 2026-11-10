@@ -49,7 +49,7 @@ def validate_policy_bundle(bundle: Mapping[str, Any]) -> None:
     if (
         set(bundle) != required
         or type(bundle["schema_version"]) is not int
-        or bundle["schema_version"] not in (1, 2, 3, SCHEMA_VERSION)
+        or bundle["schema_version"] != SCHEMA_VERSION
         or bundle["policy_family"] != POLICY_FAMILY
     ):
         raise ValueError("Unsupported GNN bundle fields/family/schema")
@@ -62,16 +62,12 @@ def validate_policy_bundle(bundle: Mapping[str, Any]) -> None:
         "bound_multiplier",
         "quantity_scale",
         "backend",
+        "actor_normalization",
+        "message_aggregation",
     }
-    if bundle["schema_version"] >= 2:
-        model_fields.add("actor_normalization")
-    if bundle["schema_version"] >= 4:
-        model_fields.add("message_aggregation")
     if set(config) != model_fields:
         raise ValueError("Invalid GNN model configuration fields")
-    normalization = config.get("actor_normalization", "position")
-    if normalization == "semantic_v2" and bundle["schema_version"] < 3:
-        raise ValueError("Semantic v2 normalization requires bundle schema 3")
+    normalization = config["actor_normalization"]
     feature_schema = {
         "position": GRAPH_FEATURE_SCHEMA,
         "feature_type": SHARED_FEATURE_SCHEMA,

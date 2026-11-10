@@ -9,6 +9,7 @@ import json
 import tempfile
 from pathlib import Path
 from types import SimpleNamespace
+from unittest.mock import patch
 
 import numpy as np
 import torch
@@ -415,6 +416,33 @@ def run_checks() -> dict:
     np.testing.assert_allclose(lp.row_upper[formulation.balance_rows :], [4, 8, 8])
     checks.append(
         "shared pool couples SKUs, finite per-line max, native calendar rollover at day 4"
+    )
+    # Exercise the policy boundary as well as the formulation: the shared pool
+    # must reach the solver intact, with its unequal SKU penalties and native
+    # action order. The CPU oracle replaces only the external solver process.
+    components = SimpleNamespace(
+        graph=graph,
+        scenario=SimpleNamespace(supplier=SimpleNamespace(infinite_stock=True)),
+    )
+    with patch("policy.CuOptSolver") as solver_factory:
+        solver_factory.return_value.solve.side_effect = lambda problem, **kwargs: (
+            accept_solution(problem, oracle(problem), "Optimal", config)
+        )
+        policy = RollingLPPolicy(components, config)
+        np.testing.assert_allclose(policy(state).numpy(), [[1, 3]])
+        assert policy.solver.solve.call_count == 1
+        assert policy.solver.solve.call_args.kwargs == {"state_key": (0, 0), "day": 3}
+        assert policy.records[0]["block_count"] == 1
+        policy.solver.solve.side_effect = RuntimeError("injected solve failure")
+        try:
+            policy(state)
+        except RuntimeError as error:
+            assert str(error) == "injected solve failure"
+        else:
+            raise AssertionError("A failed solve produced policy requests")
+        assert policy.failed_problem is not None and len(policy.failures) == 1
+    checks.append(
+        "complete-policy solve preserves shared capacity, native action order, warm-start key and failed-problem retention"
     )
     for status in ("TimeLimit", "PrimalInfeasible", "PrimalFeasible"):
         try:

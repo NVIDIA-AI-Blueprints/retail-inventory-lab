@@ -13,6 +13,8 @@ uv run --frozen python src/imitation/check.py --output runs/imitation-checks
 
 Use `imitation.yaml` for development training; see the shared
 [budgets and limitations](../../README.md#train-and-reload-a-policy).
-Checkpoints record graph/action ordering, normalization, weights and scenario
-identity. Reload requires the same scenario contents. Pass `policy.pt` to the
+The selected `policy.pt` records graph/action ordering, normalization, weights
+and scenario identity; curves and summaries record training progress. Teacher
+datasets use the current training config with its nested `runtime` settings.
+Reload requires the same scenario contents. Pass `policy.pt` to the
 [PPO workflow](../ppo/README.md).
