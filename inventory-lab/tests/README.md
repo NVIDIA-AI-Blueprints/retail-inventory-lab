@@ -58,9 +58,11 @@ variants in temporary output directories.
 `regression/test_retail_2000sku_scenario.py` checks the three-tier assortment,
 all authored demand/inventory values, lane laws, actual shipments/costs, public
 evaluation and Gym replay.
-`regression/test_retail_constrained_scenario.py` checks physical inheritance from the packaged default, the six shared dispatch pools, weekly boundaries, allocation across SKUs and
-destinations, stock-before-capacity rationing, evaluation protocols, and measured
-cost reconciliation/replay. Synthetic requests prove every pool binds without
+`regression/test_retail_constrained_scenario.py` loads the packaged scenario directly
+and checks the six shared dispatch pools, weekly boundaries, allocation across
+SKUs and destinations, stock-before-capacity rationing, and measured cost
+reconciliation/replay. `regression/test_economic_scenarios.py` owns generated
+bundle inheritance, economic rates, and generated evaluation-protocol checks. Synthetic requests prove every pool binds without
 depending on the native primary-only heuristic to exercise alternate suppliers.
 `regression/test_retail_network_scenario.py` independently checks retail v1
 routing, assortment, moments, initial-inventory and cost arithmetic, primary

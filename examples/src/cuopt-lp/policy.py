@@ -171,7 +171,7 @@ class RollingLPPolicy:
             build_seconds = time.perf_counter() - built
             try:
                 action, diagnostic = self.solver.solve(
-                    lp, state_key=(environment, 0), day=day
+                    lp, state_key=environment, day=day
                 )
             except Exception as exc:
                 self.failed_problem = lp
@@ -179,30 +179,22 @@ class RollingLPPolicy:
                     {
                         "day": day,
                         "environment": environment,
-                        "block_index": 0,
                         "error": repr(exc),
                         "observation_roundoff": lp.observation_roundoff,
                         "solver_attempt": self.solver.last_attempt,
                     }
                 )
                 raise
-            cleanup = diagnostic["numerical_cleanup"]
-            if cleanup:
-                cleanup["native_action_indices"] = list(cleanup["first_day_indices"])
             self.records.append(
                 {
                     "day": day,
                     "environment": environment,
-                    "block_index": 0,
-                    "block_count": 1,
                     "policy_call_index": len(self.calls),
                     "build_seconds": build_seconds,
                     "observation_roundoff": lp.observation_roundoff,
                     "rows": lp.matrix.shape[0],
                     "columns": lp.matrix.shape[1],
                     "nonzeros": lp.matrix.nnz,
-                    "joint_rows": lp.matrix.shape[0],
-                    "joint_columns": lp.matrix.shape[1],
                     "sparse_host_bytes": lp.matrix.data.nbytes
                     + lp.matrix.indices.nbytes
                     + lp.matrix.indptr.nbytes,
@@ -276,7 +268,6 @@ class RollingLPPolicy:
                         for key in (
                             "day",
                             "environment",
-                            "block_index",
                             "policy_call_index",
                             "solver_attempts",
                         )
@@ -382,7 +373,7 @@ class RollingLPPolicy:
                     [
                         index
                         for r in self.records
-                        for index in r["numerical_cleanup"]["native_action_indices"]
+                        for index in r["numerical_cleanup"]["first_day_indices"]
                     ],
                     dtype=np.int64,
                 ),
@@ -395,7 +386,6 @@ class RollingLPPolicy:
                 ),
                 day=np.array([r["day"] for r in self.records]),
                 environment=np.array([r["environment"] for r in self.records]),
-                block_index=np.array([r["block_index"] for r in self.records]),
                 policy_call_index=np.array(
                     [r["policy_call_index"] for r in self.records]
                 ),

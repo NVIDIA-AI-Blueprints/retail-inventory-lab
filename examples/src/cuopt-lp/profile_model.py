@@ -102,10 +102,9 @@ def main() -> None:
             started = time.perf_counter()
             try:
                 action, diagnostic = solver.solve(lp)
-                record["block_solves"] = [diagnostic]
+                record["solve"] = diagnostic
                 record["planning_objective"] = diagnostic["planning_objective"]
                 record["max_primal_absolute"] = diagnostic["primal_absolute"]
-                record["block_count"] = 1
                 record["request_units"] = float(action.sum(dtype=np.float64))
                 record["positive_request_lines"] = int((action > 0).sum())
                 record["positive_lines_below_one_milliunit"] = int(

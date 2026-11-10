@@ -38,6 +38,8 @@ Use the [(s,S) workflow](../s-s/README.md) to start without a solver.
 
 The policy solves the complete LP for each environment, retaining shared supplier
 and dispatch-pool constraints across SKUs. This also applies to custom scenarios.
+Diagnostics describe one solve per environment, with its native action indices;
+warm starts are keyed by environment.
 
 ## Evaluate and reload
 
@@ -86,4 +88,6 @@ their required inputs are present.
 
 The policy saves a failed problem only when a solve fails; probing does not
 require an archived campaign. CPU `check.py` remains
-the inexpensive correctness entry point.
+the inexpensive correctness entry point. `benchmark.py` validates all candidates
+before starting solves and compares cold solves with warm starts and recovery
+disabled, so each timing belongs to the requested solver method.

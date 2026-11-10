@@ -1,23 +1,21 @@
 # SPDX-FileCopyrightText: Copyright (c) 2026-2026, NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 # SPDX-License-Identifier: Apache-2.0
 
-"""Independent capacity and inheritance oracles for constrained retail."""
+"""Independent packaged-scenario capacity oracles for constrained retail."""
 
 import csv
 import math
 
 import pytest
 import torch
-import yaml
 
-from inventory_lab.config import EvaluationProtocol, RuntimeConfig, ScenarioReference, load_scenario_components
+from inventory_lab.config import EvaluationProtocol, RuntimeConfig, load_scenario_components
 from inventory_lab.evaluation import run_scenario_evaluation
 from inventory_lab.policies import BaselineSSPolicy
 from inventory_lab.sim.buffers import StepBuffers
 from inventory_lab.sim.rationing import proportional_rationing
 
-SCENARIO = "retail_10n_2000sku_constrained_v1"
-ORIGINAL = "constrained_economic_sku_classes"
+SCENARIO = "constrained_economic_sku_classes"
 DAILY_CAPS = torch.tensor([
     [17731, 17731], [6258, 6258], [17731, 17731], [6258, 6258],
     [22372.35, 10325.70], [31863.65, 14706.30],
@@ -26,49 +24,8 @@ LANES = [(1, 2), (3, 4), (5, 6), (7, 8), (9, 10, 11, 12), (13, 14, 15, 16)]
 
 
 @pytest.fixture(scope="module")
-def retail(economic_scenarios):
-    return load_scenario_components(
-        ScenarioReference(path=SCENARIO), workspace_root=economic_scenarios, device="cpu",
-    )
-
-
-def test_original_semantics_and_action_identities_are_preserved(retail):
-    original = load_scenario_components(ORIGINAL, device="cpu")
-    assert retail.scenario.digest != original.scenario.digest
-    assert retail.graph.compiled_graph_id == SCENARIO
-    g = retail.graph
-    assert (g.num_nodes, g.num_edges, g.num_skus, g.num_actions) == (10, 16, 2000, 24000)
-    for name in ("scenario.yaml", "demand.yaml", "lead_time.yaml",
-                 "initial_state.yaml", "supplier.yaml"):
-        assert (retail.scenario.bundle_root / name).read_bytes() == (original.scenario.bundle_root / name).read_bytes()
-    # Compare the physical CSV rows independently of graph identity.
-    for name in ("compiled_nodes.csv", "compiled_edges.csv", "compiled_edge_skus.csv"):
-        with (retail.scenario.bundle_root / "graph" / name).open(newline="") as stream:
-            constrained_rows = list(csv.DictReader(stream))
-        with (original.scenario.bundle_root / "graph" / name).open(newline="") as stream:
-            original_rows = list(csv.DictReader(stream))
-        assert len(constrained_rows) == len(original_rows)
-        for new, old in zip(constrained_rows, original_rows, strict=True):
-            assert new.pop("compiled_graph_id") == SCENARIO
-            assert old.pop("compiled_graph_id") == SCENARIO
-            assert new == old
-    for name in ("edge_src", "edge_dst", "edge_priority", "edge_sku_mask", "action_edge", "action_sku",
-                 "edge_ship_bounds", "supplier_out_cap"):
-        torch.testing.assert_close(getattr(g, name), getattr(original.graph, name), rtol=0, atol=0)
-    for name in ("mu", "sigma"):
-        torch.testing.assert_close(getattr(retail.demand_sampler, name), getattr(original.demand_sampler, name))
-    for name in ("mu_e", "sigma_e"):
-        torch.testing.assert_close(getattr(retail.lead_time_module, name), getattr(original.lead_time_module, name))
-    torch.testing.assert_close(retail.initial_inventory_template, original.initial_inventory_template)
-    costs = retail.cost_module.actual_parameters
-    torch.testing.assert_close(costs.holding[4:6], torch.full((2, 2000), 0.01))
-    torch.testing.assert_close(costs.holding[6:], torch.full((4, 2000), 0.04))
-    torch.testing.assert_close(costs.lost_sales_penalty, torch.full((4, 2000), 10.0))
-    for name in ("fixed_order", "variable_order", "shipping"):
-        torch.testing.assert_close(getattr(costs, name), getattr(original.cost_module.actual_parameters, name))
-    assert not g.has_finite_supplier_cap  # Differentiated supplier limits live in pools.
-    assert (g.edge_ship_bounds[:, 0] == 0).all()
-    assert torch.isinf(g.edge_ship_bounds[:, 1]).all()
+def retail():
+    return load_scenario_components(SCENARIO, device="cpu")
 
 
 def test_six_pools_have_the_authored_calendar_membership_and_rates(retail):
@@ -147,28 +104,11 @@ def test_dc_inventory_rationing_precedes_shared_dispatch_capacity(retail):
     assert actual.sum().item() == pytest.approx(10325.70, abs=0.01)
 
 
-@pytest.mark.parametrize("suffix,count,seed,warmup,measured", [
-    ("smoke", 2, 30001, 7, 14), ("dev", 16, 31001, 180, 365), ("final", 1000, 41001, 180, 365),
-])
-def test_evaluation_protocols_define_disjoint_seed_sets(economic_scenarios, suffix, count, seed, warmup, measured):
-    path = economic_scenarios / "evaluation" / f"{suffix}.yaml"
-    protocol = EvaluationProtocol.model_validate(yaml.safe_load(path.read_text()))
-    assert protocol.num_episodes == count
-    assert protocol.episode_seeds == list(range(seed, seed + count))
-    assert (protocol.warmup_steps, protocol.measurement_steps) == (warmup, measured)
-    assert protocol.metrics == [
-        "total_cost", "holding_cost", "lost_sales_cost", "lost_sales_units", "fill_rate",
-        "service_level", "stockout_events", "inventory_turns", "var_95", "cvar_95",
-    ]
-    assert protocol.aggregation.model_dump() == {
-        "compute_mean": True, "compute_std": True, "compute_quantiles": [0.05, 0.5, 0.95],
-    }
-    protocol.validate_for_execution(horizon=warmup + measured, world_size=1)
-
-
-def test_public_smoke_evaluation_replays_and_reconciles_measured_cost(retail, economic_scenarios):
-    path = economic_scenarios / "evaluation/smoke.yaml"
-    protocol = EvaluationProtocol.model_validate(yaml.safe_load(path.read_text()))
+def test_public_smoke_evaluation_replays_and_reconciles_measured_cost(retail):
+    protocol = EvaluationProtocol(
+        num_episodes=2, episode_seeds=[30001, 30002], warmup_steps=7, measurement_steps=14,
+        metrics=["total_cost", "fill_rate", "service_level"],
+    )
 
     def evaluate():
         return run_scenario_evaluation(
@@ -180,7 +120,7 @@ def test_public_smoke_evaluation_replays_and_reconciles_measured_cost(retail, ec
     first, replay = evaluate(), evaluate()
     assert first.episode_records == replay.episode_records
     assert len(first.episode_records) == 2
-    assert first.metadata["scenario_reference"] == {"path": SCENARIO}
+    assert first.metadata["scenario_reference"] == {"id": SCENARIO}
     assert first.metadata["execution_identity"]["source_scenario_digest"] == retail.scenario.digest
     for record in first.episode_records:
         costs = [record[key] for key in ("holding_cost", "lost_sales_cost", "fixed_cost",

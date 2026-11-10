@@ -39,10 +39,23 @@ distributed profiling needs the requested number of GPUs.
 | Native startup and demand-cohort summaries | `src/gnn/diagnostics.py runs/gnn-eval --bundle runs/gnn-imitation-smoke/policy.pt --training-shard runs/gnn-teacher-smoke/train-rank-000.pt --output runs/gnn-diagnostics.json` |
 | Model-only CUDA timing | `src/gnn/benchmark.py --output runs/gnn-benchmark.json` |
 | Native rollout and model CUDA profiling | `src/gnn/profile_policy.py --checkpoint runs/gnn-imitation-smoke/policy.pt --output runs/gnn-profile.json` |
-| Distributed communication profiling | `src/gnn/profile_distributed.py --checkpoint runs/gnn-imitation-smoke/policy.pt --dataset runs/gnn-teacher-smoke --world-size 2 --output runs/gnn-ddp-profile` |
 
-The distributed profile requires teacher shards prepared with the same world
-size. `export_cpu.py` exports a CPU bundle after an explicit CPU/CUDA scenario
+Distributed profiling needs two GPUs and a launcher. Prepare matching teacher
+shards, then profile the existing GNN checkpoint from the smoke workflow above:
+
+```bash
+uv run --frozen torchrun --standalone --nproc-per-node=2 src/imitation/train.py \
+  --config configs/training/gnn_imitation_smoke.yaml --device cuda --world-size 2 \
+  --prepare-data --output runs/gnn-teacher-ddp-smoke
+uv run --frozen torchrun --standalone --nproc-per-node=2 src/gnn/profile_distributed.py \
+  --checkpoint runs/gnn-imitation-smoke/policy.pt --dataset runs/gnn-teacher-ddp-smoke \
+  --world-size 2 --output runs/gnn-ddp-profile
+```
+
+This model-only profile performs no optimizer updates. It uses up to 128 rows
+from each shard and reports the actual local row count and global SKU minibatch.
+
+`export_cpu.py` exports a CPU bundle after an explicit CPU/CUDA scenario
 identity audit: `--checkpoint BUNDLE --audit AUDIT.json --scenario
 constrained_economic_sku_classes --output runs/gnn-cpu.pt`. The audit must
 contain the reviewed device differences; this tool does not create that audit.

@@ -1,7 +1,7 @@
 # SPDX-FileCopyrightText: Copyright (c) 2026-2026, NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 # SPDX-License-Identifier: Apache-2.0
 
-"""Measure communication separately from a production-shape DDP backward pass."""
+"""Measure communication separately from a fixed-shape DDP backward pass."""
 
 from __future__ import annotations
 
@@ -88,12 +88,14 @@ def main() -> None:
         dist.all_reduce(payload)
     torch.cuda.synchronize()
     allreduce_ms = (time.perf_counter() - start) * 1000 / 100
+    local_rows = len(raw)
+    global_rows = torch.tensor(local_rows, device=runtime.device)
+    dist.all_reduce(global_rows)
     report = {
         "rank": runtime.rank,
         "world_size": runtime.world_size,
-        "global_environment_batch": 32,
-        "local_training_rows": 128,
-        "global_sku_minibatch": 128 * runtime.world_size * model.actor.num_skus,
+        "local_training_rows": local_rows,
+        "global_sku_minibatch": int(global_rows) * model.actor.num_skus,
         "synthetic_loss_forward_backward_ddp_ms": backward_ms,
         "gradient_sized_allreduce_bytes": payload.numel() * payload.element_size(),
         "gradient_sized_allreduce_ms": allreduce_ms,
