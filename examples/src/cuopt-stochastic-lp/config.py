@@ -28,7 +28,7 @@ class StochasticConfig(BaseModel):
 
     model_config = ConfigDict(extra="forbid", frozen=True, allow_inf_nan=False)
     structure: Literal["O", "R"] = "O"
-    scenarios: Literal[4, 8, 16, 32] = 8
+    scenarios: int = Field(default=8, ge=1)
     planning_seed: int = Field(default=7393001, ge=0)
     method: Literal["barrier"] | None = "barrier"
     recovery_method: Literal["barrier"] | None = None

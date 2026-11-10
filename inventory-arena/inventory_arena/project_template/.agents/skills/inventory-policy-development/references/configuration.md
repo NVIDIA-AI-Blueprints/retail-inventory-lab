@@ -102,8 +102,10 @@ Inspect the project's README and each entry point's `--help` before using it.
 Do not assume every trainer exposes the same flags or that the package installs
 the examples as console commands. In a source checkout, maintained inputs are
 under `examples/configs/`, with baseline evaluation in
-`examples/ss/evaluate.py` and MLP training/evaluation under
-`examples/mlp/`. Copy only the needed inputs into a project.
+`examples/src/s-s/evaluate.py`, imitation training/evaluation under
+`examples/src/imitation/`, and PPO under `examples/src/ppo/`. GNN recipes use
+the same training entry points. The maintained command and configuration list
+is `examples/README.md`; copy only the needed inputs into a project.
 
 Run Python through `uv run` from the intended project root. The standalone
 examples accept separate scenario, policy/checkpoint, runtime, protocol, and

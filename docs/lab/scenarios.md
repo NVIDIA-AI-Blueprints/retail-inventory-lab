@@ -23,6 +23,9 @@ standalone workspace copies. Runtime, policy, training/evaluation protocols,
 and output paths remain separate from scenario truth. Small internal test
 fixtures are not public scenarios and are not installed in the wheel.
 
+The [supported examples](../../examples/README.md#supported-workflows) list the
+maintained entry points and configurations for this scenario.
+
 ## Copy a Bundle
 
 From the repository root, create a workspace scenario:

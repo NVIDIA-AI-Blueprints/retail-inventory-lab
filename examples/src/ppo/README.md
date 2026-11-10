@@ -79,3 +79,10 @@ bootstrapping across resets. Training metadata records the TorchRL version and
 latent likelihood convention. Existing policy bundles remain loadable; rerun
 training to obtain results for this backend rather than assuming bitwise parity
 with older training curves.
+
+The optional anchor has a focused CPU check using the current unanchored smoke
+run as its reference:
+
+```bash
+uv run --frozen python src/ppo/check_anchor.py --config configs/training/ppo_smoke.yaml --checkpoint runs/imitation-smoke/policy.pt --before runs/ppo-smoke --output runs/ppo-anchor-checks
+```

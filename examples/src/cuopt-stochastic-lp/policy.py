@@ -120,14 +120,12 @@ class StochasticLPPolicy:
         )
 
     def __call__(self, state: SimState) -> torch.Tensor:
-        """Return float32 [two ordered environments, native eligible actions]."""
+        """Return float32 [ordered environments, native eligible actions]."""
         started = time.perf_counter()
         batch = len(state.inventory)
         day = int(state.time_step[0])
-        if batch != 2 or not torch.all(state.time_step == day):
-            raise ValueError(
-                "Evaluation requires two ordered environments at the same day"
-            )
+        if not torch.all(state.time_step == day):
+            raise ValueError("Evaluation requires environments at the same day")
         if self.batch_size is not None and self.batch_size != batch:
             raise ValueError("Native group size cannot change")
         if day == 0 and self.previous_day is not None and self.previous_day > 0:
@@ -187,7 +185,7 @@ class StochasticLPPolicy:
                 actions.append(torch.from_numpy(action))
                 break
         self.previous_day = day
-        self.records[-1]["two_environment_call_seconds"] = time.perf_counter() - started
+        self.records[-1]["batch_call_seconds"] = time.perf_counter() - started
         return torch.stack(actions)
 
     def close(self) -> None:

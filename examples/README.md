@@ -46,16 +46,29 @@ One-epoch CPU validation peaked at about 6.3 GiB. Allow more time for GNN traini
 and reassess memory when increasing datasets. Use the annual `development.yaml`
 and `confirmation.yaml` protocols for policy comparisons.
 
-## Workflows
+## Supported workflows
 
-| Workflow | Purpose |
-| --- | --- |
-| [(s,S)](src/s-s/README.md) | Native heuristic and evaluation artifacts |
-| [Imitation](src/imitation/README.md) | Learn from native heuristic requests |
-| [PPO](src/ppo/README.md) | Improve an explicitly supplied imitation checkpoint |
-| [GNN](src/gnn/README.md) | Alternative per-SKU graph policy |
-| [cuOpt LP](src/cuopt-lp/README.md) | Optional deterministic optimization policy |
-| [cuOpt stochastic LP](src/cuopt-stochastic-lp/README.md) | Optional sampled optimization policy |
+This is the maintained list of example entry points. The packaged scenario
+catalog contains only `constrained_economic_sku_classes`. Custom workspace
+bundles and generated economic variants are separate research inputs.
+
+| Workflow | Entry points under `src/` | Configs under `configs/` | Outputs |
+| --- | --- | --- | --- |
+| [(s,S)](src/s-s/README.md) | `s-s/evaluate.py` | `policies/baseline_ss.yaml`, `evaluation/smoke.yaml` | Native evaluation and comparison evidence |
+| [MLP imitation](src/imitation/README.md) | `imitation/train.py`, `imitation/evaluate.py` | `training/imitation{,_smoke}.yaml` | Teacher shards, `policy.pt`, evaluation |
+| [MLP PPO](src/ppo/README.md) | `ppo/train.py`, `ppo/evaluate.py` | `training/ppo{,_smoke}.yaml` | Updated `policy.pt`, training curve, evaluation |
+| [GNN imitation/PPO](src/gnn/README.md) | Shared imitation and PPO entry points | `training/gnn_imitation{,_smoke}.yaml`, `training/gnn_ppo{,_smoke}.yaml` | Teacher shards, `policy.pt`, evaluation |
+| [cuOpt LP](src/cuopt-lp/README.md) | `cuopt-lp/evaluate.py` | `policies/cuopt_lp.yaml`; alternative `cuopt_lp_barrier.yaml` | Portable JSON bundle, evaluation, solver diagnostics |
+| [cuOpt stochastic LP](src/cuopt-stochastic-lp/README.md) | `cuopt-stochastic-lp/evaluate.py` | `policies/cuopt_stochastic_lp.yaml` | Portable JSON bundle, native evaluation, solver diagnostics |
+
+All evaluation commands accept an explicit protocol. `smoke.yaml` checks
+execution; `development.yaml`, `confirmation.yaml`, and
+`constrained_economic_sku_classes.yaml` provide longer research evaluations.
+The learning workflows require a teacher dataset before imitation and an
+imitation checkpoint before PPO. cuOpt requires the optional numerical extra
+and a separately provisioned GPU solver interpreter; see its workflow guide.
+The stochastic recipe still requires numerical qualification: its bounded
+GPU evaluation is currently rejected by its independent certificate check.
 
 The simulator enforces shared capacity for every policy. Per-SKU learning models
 currently omit shared-pool state and calendar phase from their features; running
@@ -79,6 +92,24 @@ the same TorchRL training path. The optional `cuopt` extra supplies SciPy for
 sparse model construction and CPU reference checks; the cuOpt GPU solver is
 installed in its separate `solver-runtime` project. See the solver READMEs for
 installation commands.
+
+## Optional diagnostics
+
+Workflow READMEs list the retained correctness, calibration, profiling, replay,
+and numerical tools. They consume current bundles and evaluation artifacts;
+they are not additional policy workflows. From `examples/`, compare or verify
+two evaluations that used the same protocol, environment grouping, and streams:
+
+```bash
+uv run --frozen python -m common.verify runs/ss-smoke runs/ppo-eval --output runs/verify.json
+uv run --frozen python -m common.comparison runs/ss-smoke runs/ppo-eval --output runs/comparison
+```
+
+CPU CI runs the packaged scenario and both MLP/GNN smoke chains. GPU solver and
+performance diagnostics remain explicit manual runs. Smoke results make no
+policy-quality or speedup claim.
+
+## Custom scenarios
 
 Evaluation entry points default to the packaged scenario. Training configurations
 name it explicitly. For a custom scenario, create a catalog directory with a

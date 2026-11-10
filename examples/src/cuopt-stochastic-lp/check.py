@@ -6,6 +6,7 @@
 import argparse
 import json
 from pathlib import Path
+from unittest.mock import patch
 
 import numpy as np
 import torch
@@ -21,6 +22,8 @@ from parent_formulation import LinearProgram
 from planning import PlanningSampler, ScenarioBank
 from scipy.sparse import csr_matrix
 from solver import accept_solution, audit_dual
+
+from policy import StochasticLPPolicy
 
 
 def _bank(
@@ -168,6 +171,7 @@ def run_checks() -> dict[str, object]:
     assert first.identity == repeated.identity
     different = sampler.sample(7393002, 0, 0, 4, 3)
     assert first.identity != different.identity
+    original_forecast = initial.policy_inputs.demand_forecast.mu[0, 0, 0].clone()
     initial.policy_inputs.demand_forecast.mu[0, 0, 0] += 1
     try:
         sampler.validate_forecasts(initial, 0)
@@ -175,10 +179,51 @@ def run_checks() -> dict[str, object]:
         pass
     else:
         raise AssertionError("Changed forecast law accepted")
+    finally:
+        initial.policy_inputs.demand_forecast.mu[0, 0, 0] = original_forecast
     checks.append(
         "native independent planning RNG, nested N/H prefixes, reproducible bank, changed-forecast rejection"
     )
+    # Keep native inputs and planning banks; stub only the GPU solver to check
+    # batching and planning ordinals independently of numerical convergence.
+    small = StochasticConfig(scenarios=2, economics=LPConfig(horizon=2))
     graph = components.graph
+    for batch in (1, 2):
+        state = SimState.zeros(
+            batch,
+            graph,
+            components.lead_time_module.L_max,
+            "cpu",
+            components.initial_inventory_template,
+        )
+        state.policy_inputs = configured_policy_inputs(
+            state,
+            components.demand_sampler,
+            components.lead_time_module,
+            components.cost_module,
+        )
+        with patch("policy.CuOptSolver") as factory:
+            factory.return_value.solve.side_effect = lambda lp, method: (
+                np.zeros(len(lp.objective)),
+                {},
+            )
+            policy = StochasticLPPolicy(components, small, "unused")
+            for day in (0, 1, 0):
+                state.time_step.fill_(day)
+                action = policy(state)
+                assert action.shape == (batch, graph.num_actions)
+                assert action.dtype == torch.float32
+            assert [row["episode_ordinal"] for row in policy.records] == (
+                list(range(batch)) * 2 + list(range(batch, 2 * batch))
+            )
+            assert (
+                policy.records[0]["bank_identity"]
+                != policy.records[-batch]["bank_identity"]
+            )
+            policy.close()
+    checks.append(
+        "one/two-environment batches with two planning paths and advancing episode ordinals"
+    )
     constraints = {
         "capacity_pool_count": len(graph.capacity_pools.pool_daily_cap),
         "finite_supplier_caps": int(torch.isfinite(graph.supplier_out_cap).sum()),

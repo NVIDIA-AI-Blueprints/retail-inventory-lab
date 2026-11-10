@@ -56,16 +56,18 @@ def main() -> None:
     parser.add_argument("--scenario", default=DEFAULT_SCENARIO_ID)
     parser.add_argument("--episode-offset", type=int, default=0)
     parser.add_argument("--output", type=Path, required=True)
-    parser.add_argument("--deadline-utc", required=True)
+    parser.add_argument("--num-envs", type=int, default=2)
+    parser.add_argument("--deadline-utc", help="Optional ISO 8601 deadline")
     args = parser.parse_args()
-    remaining = (
-        datetime.datetime.fromisoformat(args.deadline_utc).timestamp() - time.time()
-    )
-    if remaining <= 0:
-        raise TimeoutError("Campaign already ended")
-    signal.signal(signal.SIGALRM, _cancel)
-    signal.signal(signal.SIGTERM, _cancel)
-    signal.setitimer(signal.ITIMER_REAL, remaining)
+    if args.deadline_utc is not None:
+        remaining = (
+            datetime.datetime.fromisoformat(args.deadline_utc).timestamp() - time.time()
+        )
+        if remaining <= 0:
+            raise TimeoutError("Evaluation deadline has passed")
+        signal.signal(signal.SIGALRM, _cancel)
+        signal.signal(signal.SIGTERM, _cancel)
+        signal.setitimer(signal.ITIMER_REAL, remaining)
     if args.output.exists():
         raise FileExistsError(args.output)
     components = load_scenario_components(
@@ -74,13 +76,13 @@ def main() -> None:
     protocol = EvaluationProtocol.model_validate(
         yaml.safe_load(args.protocol.read_text())
     )
-    if protocol.measurement_steps is None or protocol.num_episodes % 2:
-        raise ValueError(
-            "Explicit measurement days and complete two-episode groups required"
-        )
+    if protocol.measurement_steps is None:
+        raise ValueError("Explicit measurement days required")
     horizon = protocol.warmup_steps + protocol.measurement_steps
     protocol.validate_for_execution(horizon=horizon, world_size=1)
-    runtime = RuntimeConfig(device="cpu", num_envs=2, world_size=1)
+    runtime = RuntimeConfig(device="cpu", num_envs=args.num_envs, world_size=1)
+    if protocol.num_episodes % runtime.num_envs:
+        raise ValueError("Stochastic evaluation requires complete environment groups")
     resolved = resolve_launcher_runtime(runtime)
     torch.set_num_threads(1)
     bundle = args.bundle

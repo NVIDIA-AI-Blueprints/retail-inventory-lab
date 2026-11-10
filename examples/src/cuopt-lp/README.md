@@ -39,3 +39,48 @@ Use the [(s,S) workflow](../s-s/README.md) to start without a solver.
 
 The CPU decomposition check verifies separable fixtures and rejection of shared
 supplier/pool constraints. The default policy uses the coupled formulation.
+
+## Evaluate and reload
+
+From `examples/`, after provisioning the solver:
+
+```bash
+uv run --frozen --extra cuopt python src/cuopt-lp/evaluate.py \
+  --policy configs/policies/cuopt_lp.yaml \
+  --solver-python src/cuopt-lp/solver-runtime/.venv/bin/python \
+  --evaluation configs/evaluation/smoke.yaml --output runs/cuopt-lp-smoke
+uv run --frozen --extra cuopt python src/cuopt-lp/evaluate.py \
+  --bundle runs/cuopt-lp-smoke-policy.json \
+  --solver-python src/cuopt-lp/solver-runtime/.venv/bin/python \
+  --evaluation configs/evaluation/smoke.yaml --output runs/cuopt-lp-reload
+```
+
+`cuopt_lp_barrier.yaml` is an alternative numerical configuration. `--num-envs`
+defaults to two and can be set to one for a bounded smoke run. These full-SKU
+solver evaluations can be expensive even with a short simulation protocol.
+
+## Optional diagnostics
+
+All commands below run after `uv run --frozen --extra cuopt python`.
+`RUN` and `REF` are current evaluation output directories, `STATES` is the
+`decision-states.pt` written by this policy, and `SOLVER` is the solver Python.
+Use fresh output paths; retain the matching scenario, protocol and batch size.
+
+| Purpose | Invocation under `src/cuopt-lp/` |
+| --- | --- |
+| Native cost/service summary | `analyze.py RUN --reference REF --output runs/lp-analysis.json` |
+| Paired uncertainty | `uncertainty.py RUN --reference REF --output runs/lp-uncertainty.json` |
+| Demand cohorts and routes | `subgroups.py RUN --reference REF --scenario constrained_economic_sku_classes --output runs/lp-subgroups.json` |
+| Requested quantity summaries | `order_sizes.py RUN --reference REF --scenario constrained_economic_sku_classes --output runs/lp-orders.json` |
+| Replay whole two-environment rollout groups | `replay.py --reference REF --shards RUN --evaluation configs/evaluation/smoke.yaml --output runs/lp-replay` |
+| GPU numerical oracle checks | `check_gpu.py --solver-python SOLVER --output runs/lp-gpu-check.json` |
+| Bundle reload on saved states | `check_reload.py --bundle BUNDLE --states STATES --solver-python SOLVER --output runs/lp-reload-check` |
+| Solver settings on identical states | `benchmark.py --states STATES --policy configs/policies/cuopt_lp.yaml --solver-python SOLVER --output runs/lp-benchmark` |
+| Planning horizon sensitivity | `sensitivity.py --states STATES --policy configs/policies/cuopt_lp.yaml --solver-python SOLVER --output runs/lp-sensitivity` |
+| Sparse construction and solver timing | `profile_model.py --scenario constrained_economic_sku_classes --policy configs/policies/cuopt_lp.yaml --solver-python SOLVER --output runs/lp-profile` |
+| Inspect a retained failed LP | `probe_lp.py PROBLEM.npz --solver-python SOLVER --output runs/lp-probe` |
+| Test settings/recovery on a failed LP | `probe_solver.py PROBLEM.npz --policy configs/policies/cuopt_lp.yaml --solver-python SOLVER --output runs/lp-solver-probe` |
+
+The policy saves a failed problem only when a solve fails; probing does not
+require an archived campaign. CPU `check.py` and `check_decomposition.py` remain
+the inexpensive correctness entry points.

@@ -9,6 +9,7 @@ uv run --frozen python src/imitation/train.py --config configs/training/gnn_imit
 uv run --frozen python src/imitation/train.py --config configs/training/gnn_imitation_smoke.yaml --dataset runs/gnn-teacher-smoke --output runs/gnn-imitation-smoke
 uv run --frozen python src/imitation/evaluate.py --checkpoint runs/gnn-imitation-smoke/policy.pt --evaluation configs/evaluation/smoke.yaml --output runs/gnn-eval
 uv run --frozen python src/ppo/train.py --config configs/training/gnn_ppo_smoke.yaml --checkpoint runs/gnn-imitation-smoke/policy.pt --output runs/gnn-ppo-smoke
+uv run --frozen python src/ppo/evaluate.py --checkpoint runs/gnn-ppo-smoke/policy.pt --evaluation configs/evaluation/smoke.yaml --output runs/gnn-ppo-eval
 uv run --frozen python src/gnn/check.py --output runs/gnn-checks
 ```
 
@@ -20,3 +21,25 @@ Graph aggregation delegates to PyG's `MessagePassing(aggr="mean")`; custom code
 defines the inventory features, route masks and directed policy architecture.
 PPO uses the shared [TorchRL collector and loss](../ppo/README.md), including
 joint per-SKU likelihoods and final-state bootstrapping.
+
+## Optional diagnostics
+
+These tools use current bundles and teacher shards. Commands run from
+`examples/`; use fresh output paths. CUDA checks and profiles need a GPU;
+distributed profiling needs the requested number of GPUs.
+
+| Purpose | Invocation after `uv run --frozen python` |
+| --- | --- |
+| Graph, gradients, bundle checks | `src/gnn/check.py --output runs/gnn-checks` |
+| Fit head intercepts on training data | `src/gnn/calibrate.py --checkpoint runs/gnn-imitation-smoke/policy.pt --dataset runs/gnn-teacher-smoke --output runs/gnn-calibrated` |
+| CPU/PyG reload parity on validation data | `src/gnn/check_reload.py --checkpoint runs/gnn-imitation-smoke/policy.pt --features runs/gnn-teacher-smoke/validation-rank-000.pt --max-rows 2 --output runs/gnn-reload.json` |
+| Native startup and demand-cohort summaries | `src/gnn/diagnostics.py runs/gnn-eval --bundle runs/gnn-imitation-smoke/policy.pt --training-shard runs/gnn-teacher-smoke/train-rank-000.pt --output runs/gnn-diagnostics.json` |
+| Model-only CUDA timing | `src/gnn/benchmark.py --output runs/gnn-benchmark.json` |
+| Native rollout and model CUDA profiling | `src/gnn/profile_policy.py --checkpoint runs/gnn-imitation-smoke/policy.pt --output runs/gnn-profile.json` |
+| Distributed communication profiling | `src/gnn/profile_distributed.py --checkpoint runs/gnn-imitation-smoke/policy.pt --dataset runs/gnn-teacher-smoke --world-size 2 --output runs/gnn-ddp-profile` |
+
+The distributed profile requires teacher shards prepared with the same world
+size. `export_cpu.py` exports a CPU bundle after an explicit CPU/CUDA scenario
+identity audit: `--checkpoint BUNDLE --audit AUDIT.json --scenario
+constrained_economic_sku_classes --output runs/gnn-cpu.pt`. The audit must
+contain the reviewed device differences; this tool does not create that audit.

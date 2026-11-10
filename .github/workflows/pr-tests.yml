@@ -74,6 +74,30 @@ jobs:
           uv run --directory examples --frozen python src/s-s/evaluate.py \
             --evaluation configs/evaluation/smoke.yaml \
             --output "${RUNNER_TEMP}/inventory-lab-example-smoke"
+      - name: Train and reload MLP and GNN smoke policies
+        working-directory: examples
+        run: |
+          set -euo pipefail
+          for family in mlp gnn; do
+            prefix=""
+            if [[ "$family" == gnn ]]; then prefix="gnn_"; fi
+            output="${RUNNER_TEMP}/inventory-${family}-smoke"
+            uv run --frozen python src/imitation/train.py \
+              --config "configs/training/${prefix}imitation_smoke.yaml" \
+              --prepare-data --output "${output}/teacher"
+            uv run --frozen python src/imitation/train.py \
+              --config "configs/training/${prefix}imitation_smoke.yaml" \
+              --dataset "${output}/teacher" --output "${output}/imitation"
+            uv run --frozen python src/imitation/evaluate.py \
+              --checkpoint "${output}/imitation/policy.pt" \
+              --evaluation configs/evaluation/smoke.yaml --output "${output}/imitation-eval"
+            uv run --frozen python src/ppo/train.py \
+              --config "configs/training/${prefix}ppo_smoke.yaml" \
+              --checkpoint "${output}/imitation/policy.pt" --output "${output}/ppo"
+            uv run --frozen python src/ppo/evaluate.py \
+              --checkpoint "${output}/ppo/policy.pt" \
+              --evaluation configs/evaluation/smoke.yaml --output "${output}/ppo-eval"
+          done
 
   tests:
     name: ${{ matrix.package }} / Python ${{ matrix.python-version }}

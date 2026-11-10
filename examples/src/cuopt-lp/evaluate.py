@@ -30,7 +30,7 @@ def main() -> None:
     parser.add_argument("--evaluation", type=Path, required=True)
     parser.add_argument("--output", type=Path, required=True)
     parser.add_argument("--device", choices=["cpu"], default="cpu")
-    parser.add_argument("--num-envs", type=int, choices=[2], default=2)
+    parser.add_argument("--num-envs", type=int, default=2)
     args = parser.parse_args()
     if args.output.exists():
         raise FileExistsError(args.output)
