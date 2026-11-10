@@ -14,7 +14,7 @@ without an `arena` subgroup. The Python package and state paths are unchanged.
 In a source checkout, preserve the target repository as the working directory:
 
 ```bash
-uv run --project /absolute/path/to/retail-inventory-lab/agent inventory-arena [COMMAND]
+uv run --project /absolute/path/to/retail-inventory-lab/inventory-arena inventory-arena [COMMAND]
 ```
 
 Avoid `uv run --directory inventory-arena` when project scoping matters because it changes

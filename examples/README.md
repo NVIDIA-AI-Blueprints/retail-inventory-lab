@@ -85,7 +85,7 @@ The examples reuse training and optimization libraries for their core algorithms
 | PPO updates | TorchRL `ClipPPOLoss` and `generalized_advantage_estimate` | Joint per-SKU action distribution, gate entropy, distributed advantage RMS and imitation anchor |
 | Graph aggregation | PyG `MessagePassing(aggr="mean")` | Directed inventory graph features and policy architecture |
 | LP optimization | cuOpt `DataModel` and `solver.Solve` | Inventory LP formulation and solution acceptance checks |
-| Imitation | PyTorch losses, Adam and distributed training | Native teacher requests and trajectory-level dataset splits |
+| Imitation | PyTorch losses, AdamW and distributed training | Native teacher requests and trajectory-level dataset splits |
 
 TorchRL and PyG are installed by `uv sync --frozen`. Both MLP and GNN PPO use
 the same TorchRL training path. The optional `cuopt` extra supplies SciPy for

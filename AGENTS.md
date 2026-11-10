@@ -8,7 +8,7 @@ This repository is a `uv` workspace with two primary projects:
   services, the judge, API, Dashboard, registries, and reusable project skills.
 - `inventory-lab/`: the Python package for the multi-echelon, multi-SKU
   inventory simulator, Gymnasium/TorchRL environment adapters, training
-  utilities, tracking, and Monte Carlo evaluation. Root `examples/` contains
+  utilities and Monte Carlo evaluation. Root `examples/` contains
   runnable library workflows.
 
 When editing files under `inventory-arena/`, read and follow `inventory-arena/AGENTS.md`.

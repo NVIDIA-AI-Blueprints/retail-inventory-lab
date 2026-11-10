@@ -78,7 +78,7 @@ cd examples
 uv sync --frozen
 uv run --frozen python src/s-s/evaluate.py \
   --evaluation configs/evaluation/smoke.yaml \
-  --output runs/baseline-smoke
+  --output runs/ss-smoke
 ```
 
 See `../examples/README.md` for imitation, PPO, solver policies, and artifact

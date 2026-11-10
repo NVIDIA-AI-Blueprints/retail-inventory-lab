@@ -184,8 +184,9 @@ inclusive realizable support and the pipeline depth. A normal draw is first
 transformed by the configured `integer_projection`, then clipped to that
 authored support. The internal baseline test fixture deliberately authors `[1, 11]`, where
 11 is `ceil(5 + 4 * 1.5)` from the largest configured mean and standard
-deviation. Both retail scenarios use categorical delays supported within
-`[1, 14]`.
+deviation. The packaged `constrained_economic_sku_classes` scenario uses
+categorical delays supported within `[1, 14]`. The private retail test fixture
+also uses categorical delays; it is excluded from the public catalog and wheel.
 
 Fixed actual-lead-time models may leave `clamp_max` null. In that case pipeline
 depth is the larger of the effective lower clamp and the maximum projected

@@ -237,4 +237,4 @@ compilation to `inventory_lab/config/` and `inventory_lab/graph/`.
 | `inventory-lab/inventory_lab/graph/` and `inventory-lab/inventory_lab/config/` | Compiled topology and validated scenario/caller inputs |
 | `inventory-lab/inventory_lab/envs/` | Thin Gymnasium and TorchRL adapters |
 | `inventory-lab/inventory_lab/evaluation/` | Monte Carlo execution, provenance, and result persistence |
-| `inventory-lab/inventory_lab/training/` and `inventory-lab/inventory_lab/tracking/` | Reusable policy utilities, transforms, and tracking |
+| `inventory-lab/inventory_lab/training/` | Reusable policy networks, transforms, and adapters |

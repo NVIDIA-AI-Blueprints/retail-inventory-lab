@@ -14,6 +14,8 @@ schemas before changing a run, and update this reference when the catalog change
 | `configs/training/imitation_smoke.yaml` | Two-epoch CPU imitation smoke, two environments, eight-day episodes. Same reader. |
 | `configs/training/ppo.yaml` | Development PPO recipe, read by `PPOConfig.read` in `src/ppo/config.py`. |
 | `configs/training/ppo_smoke.yaml` | Two-update CPU PPO smoke plus two critic warmups, two environments, eight-day episodes. Same reader. |
+| `configs/training/gnn_imitation{,_smoke}.yaml`, `configs/training/gnn_ppo{,_smoke}.yaml` | GNN recipes through the same imitation/PPO readers and commands. |
+| `configs/policies/cuopt_lp.yaml`, `configs/policies/cuopt_lp_barrier.yaml` | Complete deterministic LP configurations; optional numerical extra and separate GPU solver runtime. See `src/cuopt-lp/README.md`. |
 
 Each scenario bundle declares these inputs in `scenario.yaml`:
 
@@ -132,12 +134,15 @@ schema that supports only Adam/SGD.
 
 Distinguish these quantities in run descriptions:
 
-- `horizon`: days per training episode; 425 for the full recipes, 8 for smoke.
+- `horizon`: days per training episode; 91 for development recipes, 8 for smoke.
+  Development imitation uses eight training/two validation episodes and 20
+  epochs. Both model families use the same bounded CPU budgets.
 - Evaluation horizon: `warmup_steps + measurement_steps`; measurement starts
   without physically resetting the episode.
 - `protocol.training.total_steps`: PPO's global network transitions during actor
-  updates, excluding critic warmups. Full recipe: 1,638,400 = 400 updates × 32
-  environments × 128 rollout steps. Smoke: 32 = 2 × 2 × 8.
+  updates, excluding critic warmups. Development: 1,120 = 20 updates × 2
+  environments × 28 rollout steps. Smoke: 32 = 2 × 2 × 8. Both recipes add
+  two critic-warmup rollouts.
 - `rollout_length`: collection length per update, independent of episode horizon.
 - `minibatch_size` in these gated recipes: global SKU transitions. It must be
   compatible with world size and SKU count; this is not an environment count.
@@ -152,14 +157,16 @@ the evidence. Do not substitute total PPO transitions for simulated episode days
 
 ## Evaluation and Reload
 
+Use `policy.pt` for inference. GNN bundles require the current schema version 4;
+teacher datasets require the current nested `runtime` configuration. PPO writes
+training-state files used by the anchor diagnostic; no resume CLI is provided.
+
 - `src/s-s/evaluate.py` builds the native reference policy.
 - `src/imitation/evaluate.py` and `src/ppo/evaluate.py` reload an
   explicit `--checkpoint` and share native evaluation. Pass `--evaluation`,
   `--output`, and, when needed, `--scenario`, `--catalog`, `--device`, `--num-envs`.
-- `src/ppo/select.py` evaluates scheduled checkpoints against an explicit
-  development reference, then freezes a qualified bundle. Failure to qualify is
-  a real rejection, not a successful policy result.
-- Shared `evaluation.py` uses native summaries and manifest construction.
+- Shared `src/common/evaluate_policy.py` implements both learned-policy CLIs;
+  `src/common/evaluation.py` uses native summaries and manifest construction.
   Its display/selection outputs require cost, fill, service, and CVaR metrics
   with mean/std aggregation; all current protocols request these. Native cost
   SD is sample SD; do not reintroduce a different formula in the examples.

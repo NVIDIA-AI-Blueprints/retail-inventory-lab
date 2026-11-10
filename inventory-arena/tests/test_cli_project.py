@@ -360,7 +360,7 @@ def test_project_init_creates_and_commits_project(tmp_path: Path) -> None:
     assert "src/<slug>/README.md" in agents_content
     assert "retail-inventory-lab/tree/main/docs/lab" in agents_content
     assert "retail-inventory-lab/tree/main/examples" in agents_content
-    assert "retail-inventory-lab/tree/main/inventory-lab/configs/experiments" in agents_content
+    assert "retail-inventory-lab/tree/main/examples/configs" in agents_content
     skills_root = project / ".agents" / "skills"
     expected_skills = {
         "inventory-agent-manager",

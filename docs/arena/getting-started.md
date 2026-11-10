@@ -99,6 +99,12 @@ shared directory. Run project Python commands with `uv run`.
 Existing files and conflicting configuration values are preserved during init.
 For details, see [project initialization](reference.md#project-initialization).
 
+The repository example checkout already includes its guidance and MCP setup.
+From `retail-inventory-lab/examples/`, run `mkdir -p .arena` before starting
+Arena so project discovery finds it. Use `uv sync --python 3.13 --frozen` for its
+Python environment and local Inventory Lab dependency. Standalone project
+initialization above installs the remote library for a new project.
+
 ## Start Arena and Your Manager
 
 From the initialized project, run:

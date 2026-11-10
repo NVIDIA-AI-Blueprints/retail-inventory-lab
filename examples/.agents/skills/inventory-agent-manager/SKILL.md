@@ -74,8 +74,9 @@ logs, and service troubleshooting directly. These are manager-owned operational
 tasks, not worker-owned policy implementation or training. An operations request
 does not authorize unrelated experiment lifecycle changes.
 
-1. Establish the process working directory and nearest Git root. Arena uses
-   that repository root to scope experiments, subagents, and judge inbox state.
+1. Establish the process working directory and nearest ancestor containing
+   `.arena/`. Arena uses that project root to scope experiments, subagents,
+   artifact paths, and judge inbox state. Git boundaries do not select projects.
 2. Find the active configuration through `AGENT_CONFIG`. The default is
    `$AGENT_ROOT/config.yaml`, but path overrides may select another file.
 3. Establish `AGENT_ROOT` and the exported `AGENT_*` paths. The default root is

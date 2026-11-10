@@ -8,8 +8,9 @@ Arena is optional for library users.
 ## Requirements
 
 Use Python 3.11–3.13 and Git for the library. The repository examples require
-Python 3.13. A CPU supports small checks; use an NVIDIA GPU for larger batches
-and training. Examples use `uv`; package consumers can install with `pip`.
+Python 3.13. A CPU runs the checked-in smoke and bounded training recipes; use
+an NVIDIA GPU when increasing batches or training budgets. Examples use `uv`;
+package consumers can install with `pip`.
 
 ## Install the Library
 
@@ -34,10 +35,12 @@ uv run --frozen python src/s-s/evaluate.py \
   --output /tmp/inventory-lab-ss
 ```
 
-This untuned `(s, S)` run checks the installation without TorchRL.
-`smoke.yaml` runs two episodes with seven warm-up and fourteen measured days; it is a workflow check,
-not a scientific comparison. Run example commands from `examples/` so their
-relative paths resolve correctly. See the [examples guide](../../examples/README.md)
+This untuned `(s, S)` run evaluates `constrained_economic_sku_classes` through
+the native simulator. The examples environment installs TorchRL and PyG for the
+learning workflows; this heuristic does not use them. `smoke.yaml` runs two
+episodes with seven warm-up and fourteen measured days. It checks execution and
+artifact generation; it does not establish policy quality. Run example commands
+from `examples/` so their relative paths resolve correctly. See the [examples guide](../../examples/README.md)
 for imitation learning and PPO workflows.
 
 ## Inspect the Results

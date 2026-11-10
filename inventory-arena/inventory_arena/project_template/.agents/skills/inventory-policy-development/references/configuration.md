@@ -27,7 +27,8 @@ Keep editable inputs in `configs/` and generated evidence in `runs/`.
 
 ## Load and Validate at the Boundary
 
-Use the packaged scenario catalog for built-in scenarios:
+The sole packaged scenario is `constrained_economic_sku_classes`. Load it
+through the native scenario API:
 
 ```python
 from inventory_lab.config import load_scenario_components

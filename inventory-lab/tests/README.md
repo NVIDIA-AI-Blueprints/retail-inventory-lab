@@ -17,8 +17,9 @@ adapters and examples should delegate to it.
 - `regression/`: rollout/trajectory/replay contracts, retail topology and configured
   rollout correctness, evaluation, artifacts, installed packaging,
   and distributed runtime helpers.
-- `smoke/`: library and trusted local-policy workflows. This directory exists;
-  smoke markers can additionally identify short checks in other directories.
+- `smoke/`: short public-API scenario evaluation checks. Smoke markers can
+  additionally identify short checks in other directories. Trusted local-policy
+  construction and validation are covered in `unit/test_local_python_policy.py`.
 - `performance/`: actual CUDA profiling, retail batch scaling, and explicitly slow
   large-scale stress. Ordinary rollout and retail correctness moved to
   `regression/test_rollout.py` and `regression/test_retail_rollout.py`.

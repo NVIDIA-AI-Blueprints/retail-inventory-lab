@@ -41,11 +41,16 @@ inventory-arena edit secrets
 git clone https://github.com/NVIDIA-AI-Blueprints/retail-inventory-lab.git
 cd retail-inventory-lab/examples
 uv sync --python 3.13 --frozen
+mkdir -p .arena
 inventory-arena start
 codex
 ```
 
-Open [http://localhost:57341](http://localhost:57341) to monitor projects with the Arena.
+The example checkout already includes its configurations, agent guidance, and
+MCP setup. The `.arena/` directory marks it as an Arena project; create it before
+starting the service.
+
+Open [http://localhost:57341](http://localhost:57341) to monitor projects with Arena.
 
 See [Arena getting started](docs/arena/getting-started.md) for configuration details and the
 [examples guide](examples/README.md) for the included experiments.
@@ -70,7 +75,7 @@ model and scenario-defined demand, lead times, costs, and initial conditions.
 Its batched, PyTorch-native simulator exposes observations, shipment-request
 actions, rewards, and episode results through Gymnasium-compatible environments.
 
-The simulator enforces inventory, lane, storage, and capacity constraints,
+The simulator enforces inventory, lane, and shared dispatch capacity constraints,
 advances shipments, samples demand, and computes holding, lost-sales, ordering,
 and shipping costs. Rewards are the negative total cost. Heuristic policies run
 directly; learned policies can train with PyTorch or TorchRL. The

@@ -8,6 +8,7 @@ experiment configuration or separate YAML topology loader.
 
 | Import | Purpose |
 | --- | --- |
+| `inventory_lab.config.DEFAULT_SCENARIO_ID` | ID of the sole packaged scenario, `constrained_economic_sku_classes` |
 | `inventory_lab.config.load_scenario` | Validate a scenario bundle and source identity |
 | `inventory_lab.config.load_scenario_components` | Resolve graph and simulator components on a device |
 | `inventory_lab.envs.make_scenario_vec_env` | Construct a batched Gymnasium-compatible environment |

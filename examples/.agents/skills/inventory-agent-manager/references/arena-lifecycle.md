@@ -35,6 +35,9 @@ one initial developer job, then return control to the user. Include the
 approved plan path, experiment source directory, and report path from the
 experiment record. Request the full lab report at `report_md_path`, normally
 `src/<slug>/README.md`.
+Direct the developer to the final-report guidance in
+[inventory-policy-development](../../inventory-policy-development/references/experiment-report.md).
+That reference owns the report layout and evidence requirements.
 
 Use Arena's experiment tools so every worker job remains linked to its
 experiment. Never call a worker backend directly. For requested follow-up work,
@@ -64,7 +67,8 @@ Do not repeatedly query a running job.
   history remain available.
 - Use `cancel_experiment` only when the user asks. It stops active workers and
   terminates the experiment as FAIL.
-- Before `finish_experiment`, call `list_experiment_metrics`; do not assume the
+- Discover the completion tool from the active Arena schema (`finish_experiment`
+  in this version). Before calling it, use `list_experiment_metrics`; do not assume the
   default Inventory Lab catalog. Submit exactly the configured metric keys with
   finite JSON numbers read from the persisted experiment report. Respect the
   configured bounds and percentage-point units.

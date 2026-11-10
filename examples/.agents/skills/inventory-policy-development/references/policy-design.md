@@ -24,9 +24,10 @@ tensors as model buffers so device moves and serialization remain correct.
 
 ## Models and Training
 
-Start from the closest maintained example, especially `examples/mlp` for the
-TorchRL model, trainer, evaluator, and bundle boundaries. Change only what the
-hypothesis requires.
+Start from the maintained workflows in `examples/README.md`. MLP and GNN
+policies use the shared entry points under `examples/src/imitation/` and
+`examples/src/ppo/`, with model implementations under `examples/src/common/`
+and `examples/src/gnn/`. Change only what the hypothesis requires.
 
 - Keep rollout hot paths tensorized; avoid per-environment Python loops and
   repeated host/device synchronization.
@@ -42,8 +43,9 @@ hypothesis requires.
 
 ## Portable Policy Boundary
 
-A trainer checkpoint is resumable training state. A policy bundle is the
-deployable inference artifact. Do not treat them as interchangeable.
+Training-state snapshots contain optimizer or RNG state for recovery or
+diagnostics. The current examples retain PPO snapshots for diagnostics and
+provide no resume CLI. Use the deployable `policy.pt` bundle for inference.
 
 The bundle must contain or reconstruct the model configuration, learned state,
 observation/action contract, and graph assumptions needed for inference. Test

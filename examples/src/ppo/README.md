@@ -76,9 +76,9 @@ uses `functional=False` so gradients flow through the existing DDP forward.
 The focused check compares loss and gradients across both clipping thresholds,
 checks decoder-ratio equivalence and critic warmup, and verifies final-state
 bootstrapping across resets. Training metadata records the TorchRL version and
-latent likelihood convention. Existing policy bundles remain loadable; rerun
-training to obtain results for this backend rather than assuming bitwise parity
-with older training curves.
+latent likelihood convention. Loaders require the current MLP bundle schema or
+GNN schema version 4 and the matching scenario identity. Rerun training to obtain
+results for this backend; older training curves do not establish parity.
 
 The optional anchor has a focused CPU check using the current unanchored smoke
 run as its reference:

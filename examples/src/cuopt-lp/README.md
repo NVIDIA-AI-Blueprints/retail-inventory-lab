@@ -64,6 +64,10 @@ All commands below run after `uv run --frozen --extra cuopt python`.
 `RUN` and `REF` are current evaluation output directories, `STATES` is the
 `decision-states.pt` written by this policy, and `SOLVER` is the solver Python.
 Use fresh output paths; retain the matching scenario, protocol and batch size.
+`subgroups.py` requires at least 125 measured days, and `uncertainty.py` requires
+at least eight episodes; use a longer protocol such as `development.yaml` for
+these diagnostics. Other tools can use the documented smoke artifacts where
+their required inputs are present.
 
 | Purpose | Invocation under `src/cuopt-lp/` |
 | --- | --- |
