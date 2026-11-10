@@ -99,6 +99,32 @@ jobs:
               --evaluation configs/evaluation/smoke.yaml --output "${output}/ppo-eval"
           done
 
+      - name: Check recorded research examples
+        working-directory: examples
+        run: |
+          set -euo pipefail
+          uv run --frozen python -m common.check_research
+          uv run --frozen python src/ppo-graph-cuopt-refinement/check.py
+          output="${RUNNER_TEMP}/inventory-research-smoke"
+          for slug in baseline-ss-policy tuned-ss-thresholds ppo-graph-cuopt-refinement; do
+            uv run --frozen python "src/${slug}/evaluate.py" \
+              --evaluation configs/evaluation/research_smoke.yaml --output "${output}/${slug}"
+          done
+          for slug in baseline-ss-policy tuned-ss-thresholds; do
+            uv run --frozen python "src/${slug}/evaluate.py" \
+              --policy "${output}/${slug}/policy.json" \
+              --evaluation configs/evaluation/research_smoke.yaml --output "${output}/${slug}-reload"
+          done
+          uv run --frozen python src/tuned-ss-thresholds/search.py \
+            --evaluation configs/evaluation/research_smoke.yaml \
+            --validation configs/evaluation/research_validation_smoke.yaml \
+            --max-candidates 2 --finalists 1 --output "${output}/search"
+          uv run --frozen python src/ppo-graph-cuopt-refinement/train.py \
+            --config configs/training/research_ppo_smoke.yaml --output "${output}/training"
+          uv run --frozen python src/ppo-graph-cuopt-refinement/evaluate.py \
+            --checkpoint "${output}/training/policy.pt" \
+            --evaluation configs/evaluation/research_smoke.yaml --output "${output}/reload"
+
   tests:
     name: ${{ matrix.package }} / Python ${{ matrix.python-version }}
     runs-on: ubuntu-latest

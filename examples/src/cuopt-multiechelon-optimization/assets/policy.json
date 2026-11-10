@@ -1,0 +1,12 @@
+{
+  "kind": "local_python_policy",
+  "parameters": {
+    "buffer": 1.0,
+    "deadband": 0.25,
+    "family": "A1",
+    "lot": 1.0,
+    "method": 1,
+    "setup": 1.0,
+    "weekend": 1.0
+  }
+}

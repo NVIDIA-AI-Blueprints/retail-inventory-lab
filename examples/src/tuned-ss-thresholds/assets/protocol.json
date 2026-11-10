@@ -1,0 +1,58 @@
+{
+  "accounting": "finite differences diagnostic-only atol.01 rtol1e-4",
+  "assignments": "even GB300; odd RTX4000; both workers concurrent; both complete before scoring",
+  "bootstrap": "parent independent saved seed/draws",
+  "bounds": {
+    "beta": [
+      0.25,
+      4
+    ],
+    "delta": [
+      -1,
+      2
+    ]
+  },
+  "coordinate_order": [
+    "dc:availability_sensitive:delta",
+    "dc:availability_sensitive:log_beta",
+    "dc:standard:delta",
+    "dc:standard:log_beta",
+    "dc:inventory_sensitive:delta",
+    "dc:inventory_sensitive:log_beta",
+    "store:availability_sensitive:delta",
+    "store:availability_sensitive:log_beta",
+    "store:standard:delta",
+    "store:standard:log_beta",
+    "store:inventory_sensitive:delta",
+    "store:inventory_sensitive:log_beta"
+  ],
+  "duplicate": "exact normalized float64 little-endian bytes SHA256 cache; no replacement proposals or budget expansion",
+  "final": "frozen winner only; exact parent reserved manifest once; GB300",
+  "full_horizon": 545,
+  "groups": [
+    "dc:availability_sensitive",
+    "dc:standard",
+    "dc:inventory_sensitive",
+    "store:availability_sensitive",
+    "store:standard",
+    "store:inventory_sensitive"
+  ],
+  "later_rounds": "PCG64 same optimizer seed; fit best8 accumulated valid normalized vectors; population SD ddof0 floor0.10; rng.normal(mean,sigma,size=(32,12)), clip[0,1]",
+  "max_unique": 96,
+  "measurement": 365,
+  "normalization": "delta=-1+3*x; beta=exp(log(.25)+log(16)*x)",
+  "optimizer": {
+    "counter": 0,
+    "label": "sobol-and-diagonal-gaussian",
+    "literal": "tuned-ss-thresholds:v1:20261105:optimizer:sobol-and-diagonal-gaussian:0",
+    "namespace": "optimizer",
+    "seed": 4293220431
+  },
+  "proposals_per_round": 32,
+  "round1": "neutral then first31 of Sobol(scramble=True,seed=optimizer).random_base2(5)",
+  "rounds": 3,
+  "seed_hash": "bd3fea62c968db13abc852deb0e86e37546684c3e11219dc3ca3fe42ac499220",
+  "selection": "native mean cost ascending, trajectory mean fill descending, trajectory mean service descending, stable candidate ID ascending",
+  "validation": "neutral plus best7 distinct nonneutral screening candidates",
+  "warmup": 180
+}

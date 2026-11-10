@@ -1,0 +1,8 @@
+*
+!.gitignore
+!experiments/
+experiments/*
+!experiments/experiment-62612b8b-d42f-4f9f-9cc5-e93b639c1b73.json
+!experiments/experiment-841c1418-8d23-47ad-89de-0c7e51722979.json
+!experiments/experiment-e5e6a0ac-84ad-4000-b2f1-230c2b71bd61.json
+!experiments/experiment-646d4d09-732d-49aa-8770-730c9d8ff3e6.json

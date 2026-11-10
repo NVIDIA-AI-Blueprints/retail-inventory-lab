@@ -1,0 +1,18 @@
+{
+  "absolute_dual_tolerance": 0.0001,
+  "absolute_gap_tolerance": 0.0001,
+  "absolute_primal_tolerance": 0.0001,
+  "crossover": false,
+  "iteration_limit": 1000,
+  "log_to_console": false,
+  "method": 1,
+  "num_cpu_threads": 1,
+  "pdlp_precision": 0,
+  "pdlp_solver_mode": 0,
+  "presolve": 0,
+  "random_seed": 2030101585,
+  "relative_dual_tolerance": 0.0001,
+  "relative_gap_tolerance": 0.0001,
+  "relative_primal_tolerance": 0.0001,
+  "time_limit": 30.0
+}

@@ -31,6 +31,17 @@ individual file is sufficient. Scenario components include the graph, native
 modules, and initial inventory template. Scenario configuration owns simulator
 truth; runtime resources and training choices belong to the caller.
 
+### Recorded research experiments
+
+The [examples index](../../../../README.md#recorded-research-experiments) lists four
+retained historical experiments with their own plans, selected policy assets, and
+portable entry points. They are distinct from the MLP/GNN and deterministic LP
+recipes above. `research_smoke.yaml` and `research_validation_smoke.yaml` use
+independent seed labels, two warmup plus two measured days. The selected
+cohort/refill continuation uses `research_ppo{,_smoke}.yaml`; its actor and
+checkpoint format belong to that experiment, not the shared gated-policy loaders.
+Historical Arena metrics remain unchanged by new compatibility runs.
+
 ### Evaluation Protocols
 
 All files below are under `configs/evaluation/` and use native

@@ -20,7 +20,7 @@ uv run --frozen python src/s-s/evaluate.py --evaluation configs/evaluation/smoke
 The smoke protocol runs two CPU episodes with seven warmup days and fourteen
 measured days, covering two complete capacity cycles after warmup. It checks
 execution and artifact generation; it does not establish policy quality.
-`runs/` is generated locally and ignored by Git.
+`runs/.gitkeep` preserves the output directory; generated runs remain ignored by Git.
 
 ## Train and reload a policy
 
@@ -125,3 +125,20 @@ To explore alternate cost structures, follow the optional
 [economic variant generator](../docs/lab/constrained-retail-benchmark.md).
 It derives standalone bundles from the packaged scenario and preserves its
 physical constraints.
+
+## Recorded research experiments
+
+These four experiments preserve the historical Arena lineage and metrics while providing runnable selected policies. They complement the workflows above; their historical measurements do not describe the existing MLP/GNN or deterministic LP examples.
+
+| Experiment | Plan | Runnable scope |
+|---|---|---|
+| [Native baseline (s,S)](src/baseline-ss-policy/README.md) | [Plan](plans/baseline-ss-policy.md) | Native evaluation/reload |
+| [Tuned (s,S) thresholds](src/tuned-ss-thresholds/README.md) | [Plan](plans/tuned-ss-thresholds.md) | Frozen thresholds, bounded candidate search, evaluation/reload |
+| [cuOpt multi-echelon optimization](src/cuopt-multiechelon-optimization/README.md) | [Plan](plans/cuopt-multiechelon-optimization.md) | Selected a1-15 formulation, evaluation/reload; optional GPU solver |
+| [PPO cohort/refill refinement](src/ppo-graph-cuopt-refinement/README.md) | [Plan](plans/ppo-graph-cuopt-refinement.md) | Selected cohort/refill actor, PPO continuation, evaluation/reload |
+
+The historical cuOpt entry reports validation-only early closure. The PPO result missed its 5% improvement target. Reports distinguish recorded lifecycle status from research success criteria and identify unmatched comparisons.
+
+To view the four entries, use an already configured Arena installation, change into `examples/`, and run `inventory-arena start` (or `inventory-arena run` in the foreground). Open the Dashboard URL reported by `inventory-arena status`. The checked-in `.arena/experiments/` records use relative plan/report paths and contain no worker conversations or judge history. New local runtime state is ignored. Do not initialize another project over this populated directory.
+
+Selected policy assets and compact historical evidence are under each experiment's `assets/`. Large trial archives are omitted. No external archive is needed for the documented bounded commands. Full campaigns are optional and may produce different results under the current runtime; use new output paths and preserve historical leaderboard metrics.

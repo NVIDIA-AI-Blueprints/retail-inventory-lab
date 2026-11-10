@@ -1,0 +1,19 @@
+{
+  "created_at": "2026-11-05T23:47:19.840592Z",
+  "id": "experiment-646d4d09-732d-49aa-8770-730c9d8ff3e6",
+  "metrics": {
+    "cvar_95_total_cost": 18723549.2,
+    "mean_fill_rate_percentage": 96.521689,
+    "mean_service_level_percentage": 95.03178,
+    "mean_total_cost": 18643945.382,
+    "total_cost_std": 36889.58232
+  },
+  "name": "Adaptive RL inventory policy discovery \u2014 5% lower cost target",
+  "parent_id": "experiment-e5e6a0ac-84ad-4000-b2f1-230c2b71bd61",
+  "plan_md_path": "plans/ppo-graph-cuopt-refinement.md",
+  "report_md_path": "src/ppo-graph-cuopt-refinement/README.md",
+  "run_dir_path": "runs/ppo-graph-cuopt-refinement",
+  "src_dir_path": "src/ppo-graph-cuopt-refinement",
+  "status": "SUCCESS",
+  "updated_at": "2026-11-06T07:54:52.011212Z"
+}

@@ -1,5 +1,11 @@
 # Deterministic cuOpt LP
 
+## Abstract
+
+This maintained workflow demonstrates policy execution on the packaged constrained retail scenario. Bounded checks establish API, artifact, and execution compatibility; this workflow does not claim a measured policy-quality improvement.
+
+## Method
+
 This optional optimization workflow defaults to
 `constrained_economic_sku_classes`. The simulator remains authoritative for
 accepted shipments, costs, shared capacity allocation and service.
@@ -41,7 +47,7 @@ and dispatch-pool constraints across SKUs. This also applies to custom scenarios
 Diagnostics describe one solve per environment, with its native action indices;
 warm starts are keyed by environment.
 
-## Evaluate and reload
+### Evaluate and reload
 
 From `examples/`, after provisioning the solver:
 
@@ -60,7 +66,7 @@ uv run --frozen --extra cuopt python src/cuopt-lp/evaluate.py \
 defaults to two and can be set to one for a bounded smoke run. These full-SKU
 solver evaluations can be expensive even with a short simulation protocol.
 
-## Optional diagnostics
+### Optional diagnostics
 
 All commands below run after `uv run --frozen --extra cuopt python`.
 `RUN` and `REF` are current evaluation output directories, `STATES` is the
@@ -91,3 +97,25 @@ require an archived campaign. CPU `check.py` remains
 the inexpensive correctness entry point. `benchmark.py` validates all candidates
 before starting solves and compares cold solves with warm starts and recovery
 disabled, so each timing belongs to the requested solver method.
+
+## Results (KPIs)
+
+| Evidence | Result | Interpretation |
+|---|---|---|
+| Native cost, fill, service, SD and CVaR | Written to each evaluation's `metrics.json` | Depends on the selected policy and protocol |
+| Committed policy-quality comparison | Unavailable for this workflow | See the separately recorded research experiments in the examples index |
+
+Use a fresh output directory for validation. A completed smoke run demonstrates compatibility only; its short horizon is not comparable to the historical 365-day measurements.
+
+## Learnings
+
+Keep policy inputs, artifact identity, and evaluation grouping consistent. Diagnostic or training outputs alone do not establish policy quality.
+
+## Conclusions
+
+Use this workflow as an executable starting point. Evaluate under a declared research protocol before drawing cost or service conclusions.
+
+## References
+
+- [Supported commands, protocols, and experiment reports](../../README.md).
+- [Report-writing guidance](../../.agents/skills/inventory-policy-development/references/experiment-report.md).

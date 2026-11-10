@@ -1,5 +1,11 @@
 # Per-SKU graph policy
 
+## Abstract
+
+This maintained workflow demonstrates policy execution on the packaged constrained retail scenario. Bounded checks establish API, artifact, and execution compatibility; this workflow does not claim a measured policy-quality improvement.
+
+## Method
+
 The GNN is an alternative policy family for the shared imitation and PPO entry
 points. It uses the same packaged `constrained_economic_sku_classes` scenario.
 Run from `examples/`:
@@ -25,7 +31,7 @@ defines the inventory features, route masks and directed policy architecture.
 PPO uses the shared [TorchRL collector and loss](../ppo/README.md), including
 joint per-SKU likelihoods and final-state bootstrapping.
 
-## Optional diagnostics
+### Optional diagnostics
 
 These tools use current bundles and teacher shards. Commands run from
 `examples/`; use fresh output paths. CUDA checks and profiles need a GPU;
@@ -59,3 +65,25 @@ from each shard and reports the actual local row count and global SKU minibatch.
 identity audit: `--checkpoint BUNDLE --audit AUDIT.json --scenario
 constrained_economic_sku_classes --output runs/gnn-cpu.pt`. The audit must
 contain the reviewed device differences; this tool does not create that audit.
+
+## Results (KPIs)
+
+| Evidence | Result | Interpretation |
+|---|---|---|
+| Native cost, fill, service, SD and CVaR | Written to each evaluation's `metrics.json` | Depends on the selected policy and protocol |
+| Committed policy-quality comparison | Unavailable for this workflow | See the separately recorded research experiments in the examples index |
+
+Use a fresh output directory for validation. A completed smoke run demonstrates compatibility only; its short horizon is not comparable to the historical 365-day measurements.
+
+## Learnings
+
+Keep policy inputs, artifact identity, and evaluation grouping consistent. Diagnostic or training outputs alone do not establish policy quality.
+
+## Conclusions
+
+Use this workflow as an executable starting point. Evaluate under a declared research protocol before drawing cost or service conclusions.
+
+## References
+
+- [Supported commands, protocols, and experiment reports](../../README.md).
+- [Report-writing guidance](../../.agents/skills/inventory-policy-development/references/experiment-report.md).

@@ -1,0 +1,19 @@
+updates: 512
+rollout: 256
+batch: 128
+historical_streams: true
+seed: 1511309001
+cutoff_days:
+- 1400
+- 2800
+gamma: 0.999
+gae_lambda: 0.99
+lr: 0.0003
+actor_lr: 3.0e-05
+epochs: 4
+minibatch: 4096
+entropy_coeff: 0.0001
+std: 0.04
+reward_center: 51700.0
+critic_warmup: 64
+save_every: 256

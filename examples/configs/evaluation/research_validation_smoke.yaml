@@ -1,0 +1,14 @@
+num_episodes: 2
+episode_seeds:
+- 93001
+- 93002
+warmup_steps: 2
+measurement_steps: 2
+metrics:
+- total_cost
+- fill_rate
+- service_level
+- cvar_95
+aggregation:
+  compute_mean: true
+  compute_std: true

@@ -1,0 +1,64 @@
+{
+  "accounting": "warning only atol .01 rtol 1e-4",
+  "bootstrap_draws": 10000,
+  "final": [
+    32,
+    32,
+    32,
+    32,
+    32,
+    32,
+    32,
+    32,
+    32,
+    32,
+    32,
+    32,
+    32,
+    32,
+    32,
+    32,
+    32,
+    32,
+    32,
+    32,
+    32,
+    32,
+    32,
+    32,
+    32,
+    32,
+    32,
+    32,
+    32,
+    32,
+    32,
+    8
+  ],
+  "fixed_parent_mean": 19391849.6796875,
+  "max_rl_finalists": 3,
+  "measured": 365,
+  "precision": "native float32, highest matmul, TF32 matmul off/cudnn on",
+  "replay": {
+    "cost": [
+      0.001,
+      1e-06
+    ],
+    "discrete_action_fingerprint": "exact",
+    "neural": [
+      1e-06,
+      1e-06
+    ],
+    "quantity": [
+      1e-05,
+      1e-06
+    ],
+    "rate": [
+      1e-07,
+      1e-06
+    ]
+  },
+  "selection": "lowest native mean valid RL, then fill descending, service descending, stable ID",
+  "target": 18422257.195703126,
+  "warmup": 180
+}

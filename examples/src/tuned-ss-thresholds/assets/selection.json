@@ -1,0 +1,77 @@
+{
+  "frozen_before_diagnostics_and_reserved": true,
+  "protocol_sha256": "a21ecce1af561ad5b235891cb491ed6e86ca10ad50209e382c990874be26be35",
+  "seeds_sha256": "bd3fea62c968db13abc852deb0e86e37546684c3e11219dc3ca3fe42ac499220",
+  "source_sha256": {
+    "evaluate.py": "8499374b852a9d4a12579dd271458c42023b262bed4a69fefe2ec2e51041a297",
+    "policy.py": "4a720c78b6abda7ae09b0a7c31b7df01a161e3e28704dd2f10aa9731a8932662",
+    "prepare.py": "866e216fbe0f1d06301dba182a8e4b1cbb8c45fea6d0d4068280303305230607",
+    "search.py": "8002471047218ff7559be8ff049061586d001bb9eb2f14dca45323fc176de46d",
+    "worker.py": "9e4b0b7e0efb771973d25917528ce66954284fc27a3452c36ffb7cf15fa124ee"
+  },
+  "timestamp": 1793910022.675826,
+  "trials_sha256": "cf02e437d89622f4089e0ac5edc84e471850af76cf68f5150cbd9e19541a37bc",
+  "validation_ranking": [
+    "candidate-068",
+    "candidate-084",
+    "candidate-094",
+    "candidate-069",
+    "candidate-056",
+    "candidate-085",
+    "candidate-000"
+  ],
+  "winner": {
+    "fill_percentage": 85.01781087834388,
+    "id": "candidate-068",
+    "mean_total_cost": 21631669.859375,
+    "normalized": [
+      0.8372162276914454,
+      0.8775681165498206,
+      0.16539770136078774,
+      1.0,
+      0.0,
+      0.007858760936073822,
+      1.0,
+      0.35659284138229236,
+      0.31651346175394657,
+      0.44550885649310773,
+      0.526765760941948,
+      0.27447530828467404
+    ],
+    "parameters": {
+      "beta": [
+        2.848638331888323,
+        4.0,
+        0.2555070570484974,
+        0.6719246513775005,
+        0.8597775981777325,
+        0.5351077145004657
+      ],
+      "delta": [
+        1.5116486830743363,
+        -0.5038068959176367,
+        -1.0,
+        2.0,
+        -0.0504596147381603,
+        0.5802972828258441
+      ]
+    },
+    "passed": true,
+    "phase": "validation",
+    "round": 2,
+    "rows": 256,
+    "seconds": 13.543840169906616,
+    "service_percentage": 84.39776741433889,
+    "vector_hash": "c3ce3f17ef02df7bf16817883cfe520e2c7be2c101f14283adc295cbcb3c39bd",
+    "worker_results": [
+      {
+        "passed": true,
+        "pid": 2644921
+      },
+      {
+        "passed": true,
+        "pid": 2644922
+      }
+    ]
+  }
+}

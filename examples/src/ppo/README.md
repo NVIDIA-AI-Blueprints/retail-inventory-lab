@@ -1,5 +1,11 @@
 # PPO training
 
+## Abstract
+
+This maintained workflow demonstrates policy execution on the packaged constrained retail scenario. Bounded checks establish API, artifact, and execution compatibility; this workflow does not claim a measured policy-quality improvement.
+
+## Method
+
 PPO starts from an explicit imitation checkpoint and optimizes its gated
 per-SKU policy through native simulator rollouts. Run from `examples/` after
 completing the [imitation smoke workflow](../imitation/README.md):
@@ -86,3 +92,25 @@ run as its reference:
 ```bash
 uv run --frozen python src/ppo/check_anchor.py --config configs/training/ppo_smoke.yaml --checkpoint runs/imitation-smoke/policy.pt --before runs/ppo-smoke --output runs/ppo-anchor-checks
 ```
+
+## Results (KPIs)
+
+| Evidence | Result | Interpretation |
+|---|---|---|
+| Native cost, fill, service, SD and CVaR | Written to each evaluation's `metrics.json` | Depends on the selected policy and protocol |
+| Committed policy-quality comparison | Unavailable for this workflow | See the separately recorded research experiments in the examples index |
+
+Use a fresh output directory for validation. A completed smoke run demonstrates compatibility only; its short horizon is not comparable to the historical 365-day measurements.
+
+## Learnings
+
+Keep policy inputs, artifact identity, and evaluation grouping consistent. Diagnostic or training outputs alone do not establish policy quality.
+
+## Conclusions
+
+Use this workflow as an executable starting point. Evaluate under a declared research protocol before drawing cost or service conclusions.
+
+## References
+
+- [Supported commands, protocols, and experiment reports](../../README.md).
+- [Report-writing guidance](../../.agents/skills/inventory-policy-development/references/experiment-report.md).

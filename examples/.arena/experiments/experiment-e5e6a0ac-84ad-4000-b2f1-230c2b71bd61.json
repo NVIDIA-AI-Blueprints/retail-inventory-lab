@@ -1,0 +1,19 @@
+{
+  "created_at": "2026-11-05T20:32:10.530107Z",
+  "id": "experiment-e5e6a0ac-84ad-4000-b2f1-230c2b71bd61",
+  "metrics": {
+    "cvar_95_total_cost": 19492111.846153848,
+    "mean_fill_rate_percentage": 96.50022429414092,
+    "mean_service_level_percentage": 95.82416941411792,
+    "mean_total_cost": 19391849.6796875,
+    "total_cost_std": 45787.86641885725
+  },
+  "name": "cuOpt multi-echelon optimization \u2014 10% lower cost target",
+  "parent_id": "experiment-841c1418-8d23-47ad-89de-0c7e51722979",
+  "plan_md_path": "plans/cuopt-multiechelon-optimization.md",
+  "report_md_path": "src/cuopt-multiechelon-optimization/README.md",
+  "run_dir_path": "runs/cuopt-multiechelon-optimization",
+  "src_dir_path": "src/cuopt-multiechelon-optimization",
+  "status": "SUCCESS",
+  "updated_at": "2026-11-06T00:10:10.138589Z"
+}

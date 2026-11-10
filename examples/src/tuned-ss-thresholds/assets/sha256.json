@@ -1,0 +1,11 @@
+{
+  "candidates.json": "b693b8d98d5a2e1be5abd2b8221f2e5aa09b2fbe5654e5f93feeae6042158e7f",
+  "historical-metrics.json": "1deec3970e42bd66b825c19e1ce733ce91770df38597337b50d9354db786aad2",
+  "per-row-kpis.csv": "d7c520d78f1ad08f6cff8a16b710b153b31b525133ae1693a8ab04412721c120",
+  "policy.json": "4f911c806e684132b78dbbbda7ee2102f6889bed3840ff57d34eac0f26f13212",
+  "protocol.json": "a21ecce1af561ad5b235891cb491ed6e86ca10ad50209e382c990874be26be35",
+  "provenance.json": "85a8668e999fbfa0cd25b39d682c025e00e1bde423e418f64222a7731ffb968f",
+  "seeds.json": "46431c5b9613901e2d673d13d5831788da57fbbf07e19d6cfd46fe72272bbaa4",
+  "selection.json": "d91b967fc2e5d2bc2b414eca8fd24514c50be680ce70a8354efd63b3d48ff2fc",
+  "statistics.json": "fece9f042c09c73eb07c8a72c75c8c2731a7defa507fac7c6dce94b295b5dcde"
+}
