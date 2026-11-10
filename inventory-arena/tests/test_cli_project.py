@@ -17,6 +17,7 @@ from pathlib import Path
 import pytest
 from click.testing import CliRunner
 
+from inventory_arena import config
 from inventory_arena.cli import project as project_cli
 from inventory_arena.cli import project_setup
 from inventory_arena.cli.runtime import main
@@ -30,6 +31,8 @@ def isolated_git_config(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None
     """Keep project initialization independent of developer Git settings."""
     monkeypatch.setenv("GIT_CONFIG_GLOBAL", str(tmp_path / "gitconfig"))
     monkeypatch.setenv("GIT_CONFIG_NOSYSTEM", "1")
+    (tmp_path / ".arena").mkdir()
+    monkeypatch.setattr(config, "REPO_ROOT", tmp_path)
 
 
 @pytest.fixture(autouse=True)
@@ -226,7 +229,7 @@ def test_project_update_restores_claude_skill_discovery(tmp_path: Path, monkeypa
     custom_skill = project / ".agents" / "skills" / "custom" / "SKILL.md"
     custom_skill.parent.mkdir()
     custom_skill.write_text("custom workflow\n", encoding="utf-8")
-    monkeypatch.setattr(project_cli.config, "REPO_ROOT", project)
+    monkeypatch.setattr(config, "REPO_ROOT", project)
     for _ in range(2):
         updated = runner.invoke(main, ["project", "update"])
         assert updated.exit_code == 0, updated.output
@@ -250,7 +253,7 @@ def test_dcode_project_update_does_not_create_claude_skills(
     assert not (project / ".claude").exists()
 
     # Repeated updates must retain dcode's own harness identity and shared skills.
-    monkeypatch.setattr(project_cli.config, "REPO_ROOT", project)
+    monkeypatch.setattr(config, "REPO_ROOT", project)
     for _ in range(2):
         updated = runner.invoke(main, ["project", "update"])
         assert updated.exit_code == 0, updated.output
@@ -301,6 +304,7 @@ def test_project_init_creates_and_commits_project(tmp_path: Path) -> None:
     assert result.exit_code == 0, result.output
     assert {path.relative_to(project) for path in _project_paths(project)} >= {
         Path(".agents"),
+        Path(".arena/.gitkeep"),
         Path(".agents/skills"),
         Path(".agents/skills/inventory-policy-development/SKILL.md"),
         Path(".agents/skills/inventory-agent-manager/SKILL.md"),
@@ -387,6 +391,7 @@ def test_project_init_creates_and_commits_project(tmp_path: Path) -> None:
     assert _git(project, "branch", "--show-current") == "main"
     assert _git(project, "status", "--porcelain") == ""
     assert _git(project, "ls-files", ".venv") == ""
+    assert _git(project, "ls-files", ".arena/.gitkeep") == ".arena/.gitkeep"
     project_data = tomllib.loads((project / "pyproject.toml").read_text(encoding="utf-8"))
     assert project_data["project"]["dependencies"] == [project_cli._INVENTORY_LAB_REQUIREMENT]
     assert "build-system" not in project_data
@@ -432,7 +437,7 @@ def test_project_update_reinstalls_guidance_and_verifies_detected_harnesses(
     gemini_config = project / ".gemini" / "settings.json"
     gemini_config.parent.mkdir()
     gemini_config.write_text(json.dumps({"theme": "dark"}), encoding="utf-8")
-    monkeypatch.setattr(project_cli.config, "REPO_ROOT", project)
+    monkeypatch.setattr(config, "REPO_ROOT", project)
 
     result = CliRunner().invoke(main, ["project", "update"])
 
@@ -471,6 +476,7 @@ def test_project_update_rejects_conflicting_mcp_configuration(
     """Project updates report an existing Arena endpoint conflict."""
     project = tmp_path / "conflicting-project"
     project.mkdir()
+    (project / ".arena").mkdir()
     subprocess.run(["git", "init", "--quiet"], cwd=project, check=True)
     codex_config = project / ".codex" / "config.toml"
     codex_config.parent.mkdir()
@@ -478,7 +484,7 @@ def test_project_update_rejects_conflicting_mcp_configuration(
         '[mcp_servers.arena]\nurl = "http://example.test/mcp"\ndefault_tools_approval_mode = "writes"\n',
         encoding="utf-8",
     )
-    monkeypatch.setattr(project_cli.config, "REPO_ROOT", project)
+    monkeypatch.setattr(config, "REPO_ROOT", project)
 
     result = CliRunner().invoke(main, ["project", "update"])
 
@@ -963,88 +969,6 @@ def test_project_status_json_preserves_columns_and_orders_recent_first(
         "experiment-newer",
         "experiment-older",
     ]
-
-
-def test_project_clear_removes_only_current_project_state(
-    tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    """Project clear deletes scoped Arena state without touching repository or shared files."""
-    repository = tmp_path / "repository"
-    repository.mkdir()
-    repository_marker = repository / "keep.txt"
-    repository_marker.write_text("keep", encoding="utf-8")
-    agent_root = tmp_path / "agent-root"
-    shared_marker = agent_root / "keep.txt"
-    shared_marker.parent.mkdir()
-    shared_marker.write_text("shared state", encoding="utf-8")
-    pid_file = agent_root / "projects/repository-key/arena.pid"
-    pid_file.parent.mkdir(parents=True)
-    pid_file.write_text("machine-local PID metadata", encoding="utf-8")
-    project_state = repository / ".arena"
-    project_state.mkdir(parents=True)
-    for relative_path in (
-        Path("experiments/experiment-one.json"),
-        Path("subagents/subagent-run-one.json"),
-        Path("judge_inbox/event-one.json"),
-    ):
-        target = project_state / relative_path
-        target.parent.mkdir(parents=True, exist_ok=True)
-        target.write_text("state", encoding="utf-8")
-    monkeypatch.setattr(project_cli.config, "AGENT_ROOT", agent_root)
-    monkeypatch.setattr(project_cli.config, "PROJECT_STATE_ROOT", project_state)
-    monkeypatch.setattr(project_cli.config, "REPO_ROOT", repository)
-
-    result = CliRunner().invoke(main, ["project", "clear", "--yes"])
-
-    assert result.exit_code == 0, result.output
-    assert not project_state.exists()
-    assert repository_marker.read_text(encoding="utf-8") == "keep"
-    assert shared_marker.read_text(encoding="utf-8") == "shared state"
-    assert pid_file.read_text(encoding="utf-8") == "machine-local PID metadata"
-    assert f"Cleared Inventory Agent project state for {repository}" in result.output
-    assert f"Removed {project_state}" in result.output
-
-
-def test_project_clear_requires_confirmation(
-    tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    """Declining project-state deletion leaves every file intact."""
-    agent_root = tmp_path / "agent-root"
-    project_state = tmp_path / ".arena"
-    project_state.mkdir(parents=True)
-    marker = project_state / "experiments" / "experiment-one.json"
-    marker.parent.mkdir()
-    marker.write_text("state", encoding="utf-8")
-    monkeypatch.setattr(project_cli.config, "AGENT_ROOT", agent_root)
-    monkeypatch.setattr(project_cli.config, "REPO_ROOT", tmp_path)
-    monkeypatch.setattr(project_cli.config, "PROJECT_STATE_ROOT", project_state)
-
-    result = CliRunner().invoke(main, ["project", "clear"], input="n\n")
-
-    assert result.exit_code == 1
-    assert marker.read_text(encoding="utf-8") == "state"
-
-
-def test_project_clear_rejects_unsafe_state_root(
-    tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    """Project clear cannot delete the shared projects directory."""
-    agent_root = tmp_path / "agent-root"
-    projects_root = agent_root / "projects"
-    projects_root.mkdir(parents=True)
-    marker = projects_root / "keep.txt"
-    marker.write_text("keep", encoding="utf-8")
-    monkeypatch.setattr(project_cli.config, "AGENT_ROOT", agent_root)
-    monkeypatch.setattr(project_cli.config, "PROJECT_STATE_ROOT", projects_root)
-
-    result = CliRunner().invoke(main, ["project", "clear", "--yes"])
-
-    assert result.exit_code == 1
-    assert "refusing to clear unsafe project state path" in result.output
-    assert marker.read_text(encoding="utf-8") == "keep"
 
 
 def _experiment_service(tmp_path: Path) -> tuple[ExperimentService, Registry[Experiment]]:

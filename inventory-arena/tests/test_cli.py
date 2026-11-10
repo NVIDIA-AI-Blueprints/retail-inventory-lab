@@ -33,9 +33,11 @@ class _FakeApplication:
 
 
 @pytest.fixture(autouse=True)
-def fake_application(monkeypatch: pytest.MonkeyPatch) -> _FakeApplication:
+def fake_application(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> _FakeApplication:
     """Route runtime commands to a fake application."""
     application = _FakeApplication()
+    (tmp_path / ".arena").mkdir()
+    monkeypatch.setattr(config, "REPO_ROOT", tmp_path)
 
     def fake_build(
         _self: object,
@@ -64,7 +66,6 @@ def fake_application(monkeypatch: pytest.MonkeyPatch) -> _FakeApplication:
         ["project", "init", "--help"],
         ["project", "update", "--help"],
         ["project", "status", "--help"],
-        ["project", "clear", "--help"],
         ["edit", "--help"],
         ["edit", "config", "--help"],
         ["edit", "secrets", "--help"],
@@ -104,6 +105,7 @@ def test_runtime_command_reports_config_error_without_traceback(tmp_path: Path) 
 
     result = subprocess.run(
         [sys.executable, "-m", "inventory_arena.cli", "run"],
+        cwd=tmp_path,
         capture_output=True,
         check=False,
         env=env,
@@ -161,7 +163,7 @@ def test_default_command_shows_help() -> None:
     ("group_name", "commands"),
     [
         (None, {"run", "start", "restart", "stop", "logs", "project", "edit", "status"}),
-        ("project", {"init", "update", "status", "clear"}),
+        ("project", {"init", "update", "status"}),
         ("edit", {"config", "secrets"}),
     ],
 )

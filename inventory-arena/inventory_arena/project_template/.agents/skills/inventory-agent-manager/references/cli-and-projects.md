@@ -34,17 +34,11 @@ the working directory.
 | `inventory-arena project init AGENT_TYPE... [PATH]` | Idempotently initialize a project and selected Arena MCP clients. |
 | `inventory-arena project update` | Reinstall bundled skills and `AGENTS.md`, then verify detected harness MCP clients. |
 | `inventory-arena project status [--json]` | Print an experiment board or JSON. |
-| `inventory-arena project clear [-y]` | Delete current project Arena state after confirmation. |
 | `inventory-arena status [--json]` | Query a running API for health and readiness. |
 
 The edit commands honor `$EDITOR`, default to `vim`, validate private drafts,
 and atomically replace active files only after validation. Never inspect or
 populate secret values.
-
-`project clear` removes the current repository's experiments, subagent jobs,
-and judge inbox state under the repository's `.arena/`. It preserves other
-repository files, shared configuration, secrets, logs, and machine-local PID
-metadata. Stop Arena before clearing.
 
 ## Project Initialization
 

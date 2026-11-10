@@ -40,6 +40,7 @@ class Application:
     async def bootstrap(cls) -> Self:
         """Construct the Inventory Agent service runtime."""
         _LOGGER.info("Bootstrapping application.")
+        config.require_project_root()
         runtime_config = config.get_config()
         event_bus = EventBus()
         subagent_service = SubagentService.from_config(runtime_config.subagents, event_bus=event_bus)

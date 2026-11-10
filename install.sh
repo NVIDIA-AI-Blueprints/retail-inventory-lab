@@ -43,8 +43,29 @@ confirm_install() {
     esac
 }
 
+check_node_runtime() {
+    local tool version_output
+    # A binary on PATH can still fail to load in a minimal container.
+    for tool in node npx; do
+        if ! command -v "$tool" >/dev/null 2>&1; then
+            warn "$tool is missing; install a working Node.js and npm before rerunning"
+            return 1
+        fi
+        if ! version_output="$("$tool" --version 2>&1)"; then
+            warn "$tool --version failed: $version_output"
+            if [[ "$version_output" == *libatomic.so.1* ]]; then
+                warn "On Debian/Ubuntu, install the missing runtime: sudo apt-get update && sudo apt-get install -y libatomic1"
+            else
+                warn "repair your Node.js/npm installation and verify node --version and npx --version before rerunning"
+            fi
+            return 1
+        fi
+    done
+}
+
 require_npx() {
     if command -v npx >/dev/null 2>&1; then
+        check_node_runtime || return 1
         return
     fi
 
@@ -58,11 +79,16 @@ require_npx() {
     # Load nvm in this process so npx is available to the remaining installer steps.
     # shellcheck disable=SC1091
     source "$NVM_DIR/nvm.sh"
-    nvm install --lts
+    if ! nvm install --lts; then
+        warn "Node.js installation failed; resolve the diagnostic above before rerunning"
+        warn "For libatomic.so.1 errors on Debian/Ubuntu: sudo apt-get update && sudo apt-get install -y libatomic1"
+        return 1
+    fi
     if ! command -v npx >/dev/null 2>&1; then
         warn "Node.js installation completed, but npx was not found"
         return 1
     fi
+    check_node_runtime || return 1
     info "restart your shell after installation to load Node.js and npm"
 }
 

@@ -6,6 +6,7 @@
 from __future__ import annotations
 
 import asyncio
+from pathlib import Path
 
 import pytest
 
@@ -81,7 +82,7 @@ def _register_shutdown_handlers(application: core.Application) -> None:
         )
 
 
-def test_bootstrap_constructs_services_before_judge_startup(monkeypatch) -> None:
+def test_bootstrap_constructs_services_before_judge_startup(monkeypatch, tmp_path: Path) -> None:
     """Bootstrap composes services without opening an event-loop-bound MCP client."""
     services = {
         "subagents": _FakeService("subagents"),
@@ -89,6 +90,8 @@ def test_bootstrap_constructs_services_before_judge_startup(monkeypatch) -> None
         "api": _FakeService("api"),
         "judge-inbox": _FakeService("judge-inbox"),
     }
+    (tmp_path / ".arena").mkdir()
+    monkeypatch.setattr(core.config, "REPO_ROOT", tmp_path)
     captured: dict[str, object] = {}
 
     def fake_subagents(config: object, *, event_bus: EventBus) -> _FakeService:

@@ -1,10 +1,12 @@
 # Mathematical Appendix: Multi-Echelon Multi-SKU Inventory MDP and Policy POMDP
 
-This appendix generalizes the formulation in equations (2)–(6) of the base document
-(*Simulation-Based Reinforcement Learning for Inventory Management*, NVIDIA Retail & CPG Team)
-to an arbitrary directed supply-chain graph with multiple SKUs, per-edge shipment actions,
-stochastic lead times, and explicit supply capacity constraints. Notation is chosen so that
-each definition maps back to one of the five MDP elements.
+This appendix defines the Inventory Lab simulator's Markov decision process (MDP)
+and policy-facing partially observable Markov decision process (POMDP) for an
+arbitrary directed supply-chain graph. It covers multiple SKUs, per-edge
+shipment actions, stochastic lead times, and explicit supply capacity
+constraints. Each definition maps to a component of the inventory decision
+problem. [A.10](#a10-single-sku-warehouse-and-retailer-example) works through a
+single-SKU warehouse-and-retailer example using the same definitions.
 
 ---
 
@@ -106,16 +108,19 @@ physical state = on-hand stock + in-transit shipments + current period
 **On-hand inventory.** $`\mathbf{I}_t \in \mathbb{R}_{\geq 0}^{N \times K}`$, where $`I_{n,k,t}`$
 is the on-hand stock of SKU $`k`$ at node $`n`$ after all period-$`t`$ events.
 
-This generalizes the paper's scalar $`I^w_{t}`$ and vector
-$`\mathbf{I}^r_{t} = (I^1_t, \ldots, I^K_t)`$ in equation (2) to a full node-by-SKU matrix.
+For one SKU, a warehouse has a scalar inventory $`I^w_t`$ and its $`R`$ retailers
+have an inventory vector $`\mathbf{I}^r_t = (I^1_t, \ldots, I^R_t)`$. The
+node-by-SKU matrix stores these quantities for every location and product;
+see the [worked example](#a10-single-sku-warehouse-and-retailer-example).
 
 **Pipeline inventory.** $`\mathbf{P}_t \in \mathbb{R}_{\geq 0}^{E \times K \times L_{\max}}`$,
 where $`P_{e,k,t,\tau}`$ is the quantity of SKU $`k`$ in transit on edge $`e`$ due to arrive in
 $`\tau`$ more periods, and $`L_{\max}`$ is the maximum realizable lead time across all edges.
 
-This generalizes the paper's pipeline vectors $`\mathbf{Q}^w_{t}`$ and $`\mathbf{Q}^r_{t}`$ in
-equation (2) from per-echelon fixed-length vectors to a 3-D tensor indexed by
-(edge, SKU, remaining time).
+With one SKU and fixed lead times, incoming stock can be stored in pipeline
+vectors $`\mathbf{Q}^w_t`$ for the warehouse and $`\mathbf{Q}^r_t`$ for its
+retailers. The tensor $`\mathbf{P}_t`$ indexes those quantities by edge, SKU, and
+remaining time, supporting separate lanes and stochastic shipment delays.
 
 The public `SimState.pipeline` tensor stores this logical remaining-time order
 in dense storage. Transitions and full/partial resets retain its identity, so
@@ -224,9 +229,10 @@ each requested quantity >= 0
 
 where $`a_{e,k,t}`$ is the requested shipment of SKU $`k`$ along edge $`e`$.
 
-This generalizes equation (3), which defines actions as per-node order quantities
-$`(q^w_t, q^1_t, \ldots, q^K_t)`$, to per-edge per-SKU shipment decisions over the eligible
-subset $`\mathcal{F}`$.
+With one inbound lane per location and one SKU, the action can be written as
+$`(q^w_t, q^1_t, \ldots, q^R_t)`$: an order for the warehouse and each of its
+$`R`$ retailers. Indexing actions by eligible (edge, SKU) pairs in
+$`\mathcal{F}`$ supports multiple inbound lanes and products at a location.
 
 ---
 
@@ -592,10 +598,12 @@ end-of-period stock = stock before customer demand - sales
 
 For non-demand nodes: $`I_{n,k,t} = I'_{n,k,t}`$.
 
-This generalizes the paper's equation (4),
-$`I^i_t = [I^i_{t-1} + q^i_{t-L_r} - d^i_t]^+`$, from a single-echelon scalar balance to a
-per-node per-SKU fulfillment with explicit lost-sales accounting. The paper's $`[\cdot]^+`$
-operator is decomposed into (T4a)–(T4c) so that lost sales are tracked as a named quantity.
+For a single-SKU retailer $`i`$ with a fixed lead time $`L_r`$, the same balance
+is $`I^i_t = [I^i_{t-1} + \bar{q}^i_{t-L_r} - d^i_t]^+`$, where
+$`\bar{q}^i_{t-L_r}`$ is the realized shipment dispatched $`L_r`$ periods earlier,
+$`d^i_t`$ is demand, and $`[x]^+ = \max(x, 0)`$. Equations (T4a)–(T4c) express
+that balance for every node and SKU while tracking sales and lost sales
+separately.
 
 **Step 9. Compute costs.** See A.6.
 
@@ -609,7 +617,7 @@ reaches $`t \geq T`$.
 
 *MDP element: objective function.*
 
-The one-period cost decomposes into five components, generalizing equation (6):
+The one-period cost decomposes into five components:
 
 **Equation (C).**
 
@@ -801,7 +809,7 @@ end-of-period stock >= 0, for every location and product
 
 ## A.8 Objective
 
-The optimal policy minimizes expected discounted cost, generalizing equation (1):
+The optimal policy minimizes expected discounted cost:
 
 **Equation (O).**
 
@@ -948,15 +956,62 @@ per environment is $`5 \times 10 + 7 \times 10 \times L_{\max}`$ floats.
 
 ---
 
-## A.10 Relationship to Base Document Equations
+## A.10 Single-SKU Warehouse-and-Retailer Example
 
-| Base document | This appendix | Generalization |
+Consider an external supplier feeding one warehouse $`w`$, which serves $`R`$
+retailers indexed by $`i=1,\ldots,R`$. There is one SKU and one inbound lane
+per location. Supplier-to-warehouse shipments take a fixed $`L_w \geq 1`$
+periods; warehouse-to-retailer shipments take a fixed $`L_r \geq 1`$ periods.
+The warehouse has no customer demand, and retailers have no outbound lanes.
+
+Let $`q^w_t`$ and $`q^i_t`$ denote requested shipments to the warehouse and
+retailer $`i`$. Their realized quantities after rationing and capacity checks
+are $`\bar{q}^w_t`$ and $`\bar{q}^i_t`$. A shipment dispatched in period $`t`$
+arrives in period $`t+L_w`$ or $`t+L_r`$, respectively. Requests at period $`t`$
+use the pre-arrival policy observation described in A.2.
+
+On-hand stock is $`I^w_t`$ at the warehouse and
+$`\mathbf{I}^r_t=(I^1_t,\ldots,I^R_t)`$ at retailers. At the end of period
+$`t`$, fixed-delay pipeline vectors list shipments in order of their next
+arrival:
+
+```math
+\mathbf{Q}^w_t = (\bar{q}^w_{t-L_w+1},\ldots,\bar{q}^w_t),\qquad
+\mathbf{Q}^i_t = (\bar{q}^i_{t-L_r+1},\ldots,\bar{q}^i_t),\qquad
+\mathbf{Q}^r_t = (\mathbf{Q}^1_t,\ldots,\mathbf{Q}^R_t).
+```
+
+<details>
+<summary>In plain English</summary>
+
+```text
+warehouse pipeline = shipments to the warehouse, ordered from next arrival to latest arrival
+retailer pipelines = the same arrival-ordered list for each retailer
+```
+
+</details>
+
+The first entry arrives next period. Pre-episode entries encode the initial
+pipeline, or are zero when the pipeline starts empty. Retailer demand is
+$`d^i_t`$, and $`[x]^+=\max(x,0)`$.
+
+| Model component | Single-SKU example | Graph formulation |
 |---|---|---|
-| Eq. (2): $`S_t = (I^w_{t-1}, \mathbf{Q}^w_{t-1}, \mathbf{I}^r_{t-1}, \mathbf{Q}^r_{t-1})`$ | Eq. (S): $`S_t = (\mathbf{I}_t, \mathbf{P}_t, t)`$ | Scalars/vectors $`\to`$ $`(N \times K)`$ matrix + $`(E \times K \times L_{\max})`$ tensor; fixed lead-time pipeline vectors $`\to`$ stochastic lead-time buckets |
-| Eq. (3): $`\mathbf{a}_t = (q^w_t, q^1_t, \ldots, q^K_t)`$ | Eq. (A): $`\mathbf{a}_t \in \mathbb{R}_{\geq 0}^{\vert \mathcal{F}\vert }`$ | Per-node orders $`\to`$ per-edge per-SKU shipments over eligible subset |
-| Eq. (4): $`I^i_t = [I^i_{t-1} + q^i_{t-L_r} - d^i_t]^+`$ | Eqs. (T1)–(T4c), (T7) | Scalar balance with fixed lead time $`\to`$ explicit arrivals, fulfillment, lost-sales decomposition, stochastic lead times |
-| Eq. (5): warehouse balance | Eqs. (T2), (T6a), (T7) | Single warehouse $`\to`$ any node with outbound edges; implicit rationing $`\to`$ explicit proportional rationing |
-| Eq. (6): $`c = h^w I^w_t + h^r \sum I^i_t + \text{penalties}`$ | Eq. (C) | Per-echelon aggregate $`\to`$ per-node per-SKU costs; 5 named components |
+| State | $`S_t=(I^w_t,\mathbf{Q}^w_t,\mathbf{I}^r_t,\mathbf{Q}^r_t,t)`$ | (S): on-hand scalars and vectors become an $`N\times K`$ matrix; pipelines become an $`E\times K\times L_{\max}`$ tensor with realized arrival buckets. |
+| Requested actions | $`\mathbf{a}_t=(q^w_t,q^1_t,\ldots,q^R_t)`$ | (A): each eligible (edge, SKU) pair has a separate shipment request. |
+| Retailer balance | $`I^i_t=[I^i_{t-1}+\bar{q}^i_{t-L_r}-d^i_t]^+`$ | (T1), (T4a)–(T4c), (T7): arrivals, sales, lost sales, and remaining inventory are accounted for separately for every node and SKU. |
+| Warehouse balance | $`I^w_t=I^w_{t-1}+\bar{q}^w_{t-L_w}-\sum_{i=1}^R\bar{q}^i_t`$ | (T2), (T6a), (T7): every storage node receives arrivals and deducts realized outbound shipments; proportional rationing keeps deductions within available stock. |
+| Holding cost | $`c^{\mathrm{hold}}_t=h^w I^w_t+h^r\sum_{i=1}^R I^i_t`$ for warehouse holding rate $`h^w`$ and a shared retailer rate $`h^r`$ | (C): holding rates can differ by node and SKU; total cost also includes lost-sales penalties, fixed ordering, variable ordering, and shipping. |
+
+For example, a retailer with 4 units on hand, 3 arriving units, and demand of
+10 sells 7 units, loses 3 sales, and ends with zero inventory. The positive-part
+balance gives $`[4+3-10]^+=0`$; (T4a)–(T4c) also retain the sales and lost-sales
+quantities needed for costs and KPIs.
+
+The same accounting applies to multiple warehouses, multiple SKUs, and
+stochastic lead times by using the graph indices and pipeline buckets in
+A.1–A.7. In this example $`R`$ counts retailers; $`K`$ continues to count SKUs
+and equals one.
 
 ---
 
