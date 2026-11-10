@@ -59,7 +59,6 @@ bundles and generated economic variants are separate research inputs.
 | [MLP PPO](src/ppo/README.md) | `ppo/train.py`, `ppo/evaluate.py` | `training/ppo{,_smoke}.yaml` | Updated `policy.pt`, training curve, evaluation |
 | [GNN imitation/PPO](src/gnn/README.md) | Shared imitation and PPO entry points | `training/gnn_imitation{,_smoke}.yaml`, `training/gnn_ppo{,_smoke}.yaml` | Teacher shards, `policy.pt`, evaluation |
 | [cuOpt LP](src/cuopt-lp/README.md) | `cuopt-lp/evaluate.py` | `policies/cuopt_lp.yaml`; alternative `cuopt_lp_barrier.yaml` | Portable JSON bundle, evaluation, solver diagnostics |
-| [cuOpt stochastic LP](src/cuopt-stochastic-lp/README.md) | `cuopt-stochastic-lp/evaluate.py` | `policies/cuopt_stochastic_lp.yaml` | Portable JSON bundle, native evaluation, solver diagnostics |
 
 All evaluation commands accept an explicit protocol. `smoke.yaml` checks
 execution; `development.yaml`, `confirmation.yaml`, and
@@ -67,8 +66,6 @@ execution; `development.yaml`, `confirmation.yaml`, and
 The learning workflows require a teacher dataset before imitation and an
 imitation checkpoint before PPO. cuOpt requires the optional numerical extra
 and a separately provisioned GPU solver interpreter; see its workflow guide.
-The stochastic recipe still requires numerical qualification: its bounded
-GPU evaluation is currently rejected by its independent certificate check.
 
 The simulator enforces shared capacity for every policy. Per-SKU learning models
 currently omit shared-pool state and calendar phase from their features; running
@@ -84,13 +81,13 @@ The examples reuse training and optimization libraries for their core algorithms
 | PPO rollouts | TorchRL `Collector`, `TensorDictModule`, `ProbabilisticActor` | Native per-SKU environment view and gated action decoder |
 | PPO updates | TorchRL `ClipPPOLoss` and `generalized_advantage_estimate` | Joint per-SKU action distribution, gate entropy, distributed advantage RMS and imitation anchor |
 | Graph aggregation | PyG `MessagePassing(aggr="mean")` | Directed inventory graph features and policy architecture |
-| LP optimization | cuOpt `DataModel` and `solver.Solve` | Inventory LP formulation, scenario sampling and solution acceptance checks |
+| LP optimization | cuOpt `DataModel` and `solver.Solve` | Inventory LP formulation and solution acceptance checks |
 | Imitation | PyTorch losses, Adam and distributed training | Native teacher requests and trajectory-level dataset splits |
 
 TorchRL and PyG are installed by `uv sync --frozen`. Both MLP and GNN PPO use
 the same TorchRL training path. The optional `cuopt` extra supplies SciPy for
 sparse model construction and CPU reference checks; the cuOpt GPU solver is
-installed in its separate `solver-runtime` project. See the solver READMEs for
+installed in its separate `solver-runtime` project. See the [solver guide](src/cuopt-lp/README.md) for
 installation commands.
 
 ## Optional diagnostics
