@@ -266,7 +266,7 @@
 
 ### Node.js
 
-- [@agentclientprotocol/claude-agent-acp](https://www.npmjs.com/package/@agentclientprotocol/claude-agent-acp/v/0.105.0) ([Apache-2.0](https://registry.npmjs.org/%40agentclientprotocol%2Fclaude-agent-acp/0.105.0))
+- [@agentclientprotocol/claude-agent-acp](https://www.npmjs.com/package/@agentclientprotocol/claude-agent-acp/v/0.106.0) ([Apache-2.0](https://registry.npmjs.org/%40agentclientprotocol%2Fclaude-agent-acp/0.106.0))
 - [@agentclientprotocol/codex-acp](https://www.npmjs.com/package/@agentclientprotocol/codex-acp/v/2.6.0) ([Apache-2.0](https://registry.npmjs.org/%40agentclientprotocol%2Fcodex-acp/2.6.0))
 - [@awesome.me/webawesome](https://www.npmjs.com/package/@awesome.me/webawesome/v/3.2.1) ([MIT](https://registry.npmjs.org/%40awesome.me%2Fwebawesome/3.2.1))
 - [@tailwindcss/browser](https://www.npmjs.com/package/@tailwindcss/browser/v/4.3.5) ([MIT](https://registry.npmjs.org/%40tailwindcss%2Fbrowser/4.3.5))
