@@ -1,0 +1,40 @@
+# Authoring inputs only. Outputs are ordinary standalone scenario bundles.
+seed: 20261112
+presets:
+  development: {suppliers: 10, warehouses: 2, skus: 500, stores: 20}
+  representative: {suppliers: 100, warehouses: 4, skus: 3000, stores: 300}
+  upper: {suppliers: 200, warehouses: 6, skus: 5000, stores: 500}
+sourcing:
+  dual_source_fraction: 0.70
+assortment:
+  core_fraction: 0.60
+  regional_fraction: 0.30
+  selective_fraction: 0.10
+  selective_store_fraction: 0.50
+demand:
+  average_store_volume: 10430.0
+  store_size_range: [0.75, 1.25]
+  regional_popularity_range: [0.8, 1.2]
+  speeds:
+    fast: {fraction: 0.20, mean_range: [8.0, 20.0], dispersion: 12.0}
+    medium: {fraction: 0.50, mean_range: [2.0, 7.0], dispersion: 4.0}
+    slow: {fraction: 0.30, mean_range: [0.1, 1.0], dispersion: 0.5}
+economics:
+  classes:
+    availability_sensitive: {fraction: 0.20, dc_holding: 0.01, store_holding: 0.04, lost_sales: 7.5}
+    standard: {fraction: 0.60, dc_holding: 0.02, store_holding: 0.08, lost_sales: 5.0}
+    inventory_sensitive: {fraction: 0.20, dc_holding: 0.03, store_holding: 0.12, lost_sales: 2.5}
+  fixed_order: {dc: 2.0, store: 0.5}
+  transport: {primary_supplier: 0.50, alternate_supplier: 1.00, local: 0.20, backup: 0.40}
+capacity:
+  single_source_ratio: 1.0
+  primary_dual_ratio: 0.85
+  alternate_dual_ratio: 0.30
+  warehouse_weekday_ratio: 1.30
+  warehouse_weekend_ratio: 0.60
+lead_times:
+  primary_supplier: {5: 0.10, 7: 0.60, 10: 0.25, 14: 0.05}
+  alternate_supplier: {3: 0.20, 5: 0.65, 8: 0.15}
+  local: {1: 0.15, 2: 0.70, 4: 0.15}
+  backup: {2: 0.20, 3: 0.65, 5: 0.15}
+initial_stock_days: {dc: 14, store: 4}

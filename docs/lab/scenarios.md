@@ -26,6 +26,16 @@ fixtures are not public scenarios and are not installed in the wheel.
 The [supported examples](../../examples/README.md#supported-workflows) list the
 maintained entry points and configurations for this scenario.
 
+## Generate a Customer-Scale Prototype
+
+The [customer-scale generator](customer-scale-scenario.md) creates standalone
+bundles with regional assortments, mixed single/dual sourcing, economic SKU
+classes, and shared dispatch limits. Its editable recipes include development
+(10 suppliers / 2 DCs / 500 SKUs / 20 stores), representative
+(100 / 4 / 3,000 / 300), and upper-range (200 / 6 / 5,000 / 500) presets.
+Only small correctness and smoke runs are part of this prototype; full-scale
+feasibility and policy comparisons require separate experiments.
+
 ## Copy a Bundle
 
 From the repository root, create a workspace scenario:

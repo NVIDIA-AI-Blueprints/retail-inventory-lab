@@ -69,6 +69,13 @@ routing, assortment, moments, initial-inventory and cost arithmetic, primary
 and alternate shipment flow, and reproducible public evaluation. Legacy
 `scenario_cases.py` golden facts remain specific to baseline.
 
+`regression/test_customer_scenario.py` checks the optional customer-scale
+scenario generator with a tiny recipe and the development preset. It covers
+repeatable identities, supply paths and sparse assortments, demand/cost/capacity
+arithmetic, overloaded dispatch, and a two-episode 7-day warm-up / 14-day
+measurement baseline replay. It does not generate or evaluate the representative
+or upper-range presets.
+
 ## Commands and device selection
 
 Run from the repository root with supported Python 3.11–3.13 and `uv`. Install
