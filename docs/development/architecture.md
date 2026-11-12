@@ -1,10 +1,9 @@
 # Architecture
 
-The workspace has two packages. Inventory Lab owns simulation and evaluation;
-Inventory Agent provides Arena, the service runtime for external manager agents.
-The [project overview](../../README.md) shows the simulator stack and agent
-workflow with architecture diagrams.
-
+The [Inventory Simulation and Optimization Blueprint](../../README.md) consists
+of two components: Arena owns agent orchestration and experiment state;
+Inventory Lab owns simulation and evaluation. The overview shows the simulator
+stack and agent workflow with architecture diagrams.
 
 Arena consumes Inventory Lab’s simulation and evaluation contracts. Simulator
 semantics remain in Inventory Lab; Arena owns agent orchestration and experiment

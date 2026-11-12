@@ -24,7 +24,8 @@ files. Imported skill assets in `examples/.agents/` and immutable evidence in
 uv run --no-project python .github/scripts/check_source_headers.py
 ```
 
-Inventory Lab is a `uv` workspace with two primary projects:
+The Inventory Simulation and Optimization Blueprint contains two components,
+Arena and Inventory Lab. Its `uv` workspace and examples are organized as follows:
 
 - `inventory-arena/` contains Arena services, the judge, Dashboard, and bundled skills.
 - `inventory-lab/` contains the simulator, Gymnasium and TorchRL adapters,
