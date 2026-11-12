@@ -275,4 +275,4 @@
 - [d3](https://www.npmjs.com/package/d3/v/7.9.0) ([ISC](https://registry.npmjs.org/d3/7.9.0))
 - [dompurify](https://www.npmjs.com/package/dompurify/v/3.4.12) ([(MPL-2.0 OR Apache-2.0)](https://registry.npmjs.org/dompurify/3.4.12))
 - [marked](https://www.npmjs.com/package/marked/v/18.0.6) ([MIT](https://registry.npmjs.org/marked/18.0.6))
-- [skills](https://www.npmjs.com/package/skills/v/1.8.0) ([MIT](https://registry.npmjs.org/skills/1.8.0))
+- [skills](https://www.npmjs.com/package/skills/v/1.8.1) ([MIT](https://registry.npmjs.org/skills/1.8.1))
