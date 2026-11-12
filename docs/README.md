@@ -1,7 +1,9 @@
 # Documentation
 
-Start with the [project overview](../README.md) to see how coordinated agents
-and reproducible simulation support algorithmic discovery.
+The [Inventory Simulation and Optimization Blueprint](../README.md) consists of
+Arena for agent orchestration and Inventory Lab for simulation and evaluation.
+Start with the overview to see how coordinated agents and reproducible
+simulation support algorithmic discovery.
 
 ## Discover Policies With Arena
 

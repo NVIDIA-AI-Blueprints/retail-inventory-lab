@@ -1,17 +1,25 @@
-# NVIDIA AI Blueprint for Retail Inventory Lab
+# Inventory Simulation and Optimization Blueprint
 
 <img src="docs/assets/inventory-agent-learning-loop.gif" alt="A coordinated team of AI agents optimizing a supply chain through a digital twin" width="100%">
 
-This NVIDIA AI Blueprint demonstrates how swarms of AI agents can tackle hard
-decision problems under uncertainty through algorithmic discovery. A simulator
-grounds the process: agents propose solutions, test them under controlled
-conditions, and use the results to refine their approach.
+The Inventory Simulation and Optimization Blueprint is an NVIDIA AI Blueprint
+for algorithmic discovery under uncertainty. AI agents propose solutions, test
+them under controlled simulation conditions, and use the results to refine
+their approach.
 
 Retail inventory optimization provides the example, with a multi-echelon,
 multi-SKU supply chain simulator capturing uncertain demand, lead times, and
 operational constraints. The goal is to show how coordinated agents and
 reproducible simulation can work together to discover and evaluate solutions
 before real-world deployment.
+
+The blueprint consists of two components:
+
+- **[Arena](inventory-arena/README.md)** orchestrates AI-agent experiments,
+  developer workers, and an automated judge, with a Dashboard for tracking
+  progress and results.
+- **[Inventory Lab](inventory-lab/README.md)** provides GPU-native inventory
+  simulation, policy training interfaces, and Monte Carlo evaluation.
 
 The repository packages one ready-to-run scenario,
 [`constrained_economic_sku_classes`](inventory-lab/inventory_lab/scenarios/constrained_economic_sku_classes/README.md):
@@ -64,7 +72,7 @@ See [Arena getting started](docs/arena/getting-started.md) for configuration det
 | 🚀 Deploy a preconfigured environment | [Nebius](docs/deployment/nebius.md) |
 | 🛠️ Develop this project | [Contributing](CONTRIBUTING.md) |
 
-## Simulator Software Stack
+## Inventory Lab Software Stack
 
 ![Heuristic and learned policies interact with the same supply chain simulator through Gymnasium environments; TorchRL supplies the learning framework.](docs/assets/simulator-software-stack.png)
 
@@ -86,7 +94,7 @@ reproducible comparisons of total cost, fill rate, lost sales, and inventory.
 Exact replay also requires a fixed execution topology and runtime; see
 [evaluation](docs/lab/evaluation.md#reproducibility).
 
-## Agent Architecture
+## Arena Architecture
 
 ![A manager plans an inventory policy experiment, developer agents build candidate policies, a judge reviews results, and Monte Carlo evaluation measures performance in the supply chain simulator.](docs/assets/agent-architecture.png)
 
@@ -103,7 +111,7 @@ run locally, remotely, or on a Slurm cluster. Model labels in the diagram are
 illustrative; configure the judge and external agents for your chosen endpoints.
 See [architecture](docs/development/architecture.md) for service boundaries.
 
-## Experiment Dashboard
+## Arena Dashboard
 
 ![Arena Dashboard showing illustrative inventory-policy experiments across Draft, Develop, Success, and Fail, with activity indicators and evaluation metrics.](docs/assets/arena-dashboard.png)
 
