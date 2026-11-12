@@ -41,14 +41,12 @@ inventory-arena edit secrets
 git clone https://github.com/NVIDIA-AI-Blueprints/retail-inventory-lab.git
 cd retail-inventory-lab/examples
 uv sync --python 3.13 --frozen
-mkdir -p .arena
 inventory-arena start
 codex
 ```
 
-The example checkout already includes its configurations, agent guidance, and
-MCP setup. The `.arena/` directory marks it as an Arena project; create it before
-starting the service.
+The example checkout includes its configurations, agent guidance, MCP setup, and
+`.arena/` with four recorded experiments to browse in the Dashboard.
 
 Open [http://localhost:57341](http://localhost:57341) to monitor projects with Arena.
 
