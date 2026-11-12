@@ -17,7 +17,7 @@ from inventory_lab.config import ActionConfig, ObservationConstructionConfig, Ru
 from inventory_lab.envs import make_scenario_vec_env
 
 env = make_scenario_vec_env(
-    scenario="baseline",
+    scenario="constrained_economic_sku_classes",
     runtime=RuntimeConfig(device="cpu", num_envs=2),
     horizon=3,
     base_seed=42,

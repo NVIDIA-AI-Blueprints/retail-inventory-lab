@@ -35,7 +35,7 @@ import yaml
 
 from inventory_lab.config.demand import ActualDemandConfig
 from inventory_lab.config.lead_time import ActualLeadTimeConfig
-from inventory_lab.config.scenario import ScenarioReference, load_scenario_components
+from inventory_lab.config.scenario import ScenarioReference
 from inventory_lab.graph.compiler import compile_graph
 from inventory_lab.sim import transition as transition_module
 from inventory_lab.sim.costs import CostParameters
@@ -45,8 +45,9 @@ from inventory_lab.sim.lead_time import LeadTimeModule
 from inventory_lab.sim.policy_inputs import PolicyInputs
 from inventory_lab.sim.state import SimState
 from inventory_lab.sim.transition import step
+from tests.scenario_fixtures import load_test_scenario_components
 
-BASELINE_CSV_DIR = Path(__file__).resolve().parents[2] / "inventory_lab" / "scenarios" / "baseline" / "graph"
+BASELINE_CSV_DIR = Path(__file__).resolve().parents[2] / "tests" / "fixtures" / "scenarios" / "baseline" / "graph"
 CONFIGS_DIR = Path(__file__).resolve().parents[2] / "tests" / "fixtures" / "configs"
 
 pytestmark = pytest.mark.filterwarnings("ignore:transition\\.step\\(\\) called without a CostModule.*:RuntimeWarning")
@@ -396,14 +397,14 @@ class TestInventoryDeduction:
         """Configured production capacity, not sentinel on-hand, limits supply."""
         bundle = tmp_path / "scenario"
         shutil.copytree(
-            Path(__file__).resolve().parents[2] / "inventory_lab" / "scenarios" / "baseline",
+            Path(__file__).resolve().parents[2] / "tests" / "fixtures" / "scenarios" / "baseline",
             bundle,
         )
         (bundle / "supplier.yaml").write_text(
             "mode: capacitated\ninfinite_stock: true\ncapacity_per_period: 150.0\n",
             encoding="utf-8",
         )
-        components = load_scenario_components(ScenarioReference(path="scenario"), workspace_root=tmp_path)
+        components = load_test_scenario_components(ScenarioReference(path="scenario"), workspace_root=tmp_path)
         graph = components.graph
         state = _fresh_state(graph, components.lead_time_module, B=2)
         supplier_idxs = torch.where(graph.supplier_mask)[0]
@@ -978,7 +979,7 @@ class TestGPUTransition:
         """Matched nonzero realizations obey independent transition/cost arithmetic."""
         results = {}
         for dev in ("cpu", gpu_device):
-            components = load_scenario_components("baseline", device=dev)
+            components = load_test_scenario_components("baseline", device=dev)
             graph = components.graph
             st = _fresh_state(graph, components.lead_time_module, B=2)
             warehouse = graph.node_id_to_idx[3]
@@ -1093,7 +1094,7 @@ def test_pipeline_reference_aliases_and_resets(depth, buffered, device, monkeypa
     from inventory_lab.sim.kpi import compute_episode_kpis
     from inventory_lab.sim.policy_inputs import resolve_policy_inputs
 
-    components = load_scenario_components("baseline", device=device)
+    components = load_test_scenario_components("baseline", device=device)
     graph = components.graph
     states = [SimState.zeros(2, graph, depth, device, components.initial_inventory_template) for _ in range(2)]
     buffers = [StepBuffers.create(2, graph, depth, device) if buffered else None for _ in states]

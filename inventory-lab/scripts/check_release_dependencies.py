@@ -21,7 +21,7 @@ import torch
 from inventory_lab.config import ActionConfig, ObservationConstructionConfig, RuntimeConfig
 from inventory_lab.envs import make_scenario_vec_env, make_scenario_torchrl_env
 assert importlib.util.find_spec("torchrl") is None, "minimal environment contains TorchRL"
-kwargs = dict(scenario="baseline", runtime=RuntimeConfig(device="cpu", num_envs=2),
+kwargs = dict(scenario="constrained_economic_sku_classes", runtime=RuntimeConfig(device="cpu", num_envs=2),
               horizon=4, base_seed=17, observation=ObservationConstructionConfig(time_scale_steps=4),
               action_decoder=ActionConfig())
 env = make_scenario_vec_env(**kwargs)
@@ -92,14 +92,14 @@ def main() -> None:
     wheels = list((run / "dist").glob("*.whl"))
     if len(wheels) != 1:
         raise RuntimeError(f"expected exactly one checkout wheel, found {wheels}")
-    endpoints = [None] if args.mode == "minimal" else ["0.8", "0.12"]
+    endpoints = [None] if args.mode == "minimal" else ["0.14.1", "0.14.*"]
     for endpoint in endpoints:
         label = endpoint or "minimal"
         python = run / label / "bin" / "python"
         execute(f"{label}-venv", ["uv", "venv", "--no-config", "--python", "3.11", str(python.parent.parent)])
         requirements = [str(wheels[0])]
         if endpoint:
-            requirements += [f"torchrl=={endpoint}.*", "pytest>=8"]
+            requirements += [f"torchrl=={endpoint}", "pytest>=8"]
         execute(f"{label}-install", ["uv", "pip", "install", "--no-config", "--python", str(python),
                                     "--torch-backend", "cpu", *requirements])
         prefix = ["uv", "run", "--no-project", "--no-config", "--python", str(python)]
@@ -119,8 +119,8 @@ def main() -> None:
             if not cases or any(case.find("skipped") is not None for case in cases):
                 raise RuntimeError(f"{endpoint}: missing tests or unexpected skips in {report}")
             boundary = [case for case in cases if case.attrib["name"].startswith("test_specs_and_rollout_")]
-            if len(boundary) != 4:
-                raise RuntimeError(f"{endpoint}: expected all four scenario/KPI boundary cases in {report}")
+            if len(boundary) != 2:
+                raise RuntimeError(f"{endpoint}: expected both scenario/KPI boundary cases in {report}")
     print(f"{args.mode} PASSED; evidence: {run}", flush=True)
 
 

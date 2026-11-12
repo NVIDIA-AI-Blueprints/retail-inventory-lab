@@ -15,6 +15,8 @@ import pytest
 import torch
 from scripts import benchmark_cpu_gpu as benchmark
 
+from tests.scenario_fixtures import load_test_scenario_components
+
 
 def test_cpu_only_benchmark_runs_full_public_workflow(tmp_path: Path) -> None:
     project_root = Path(__file__).resolve().parents[2]
@@ -23,7 +25,7 @@ def test_cpu_only_benchmark_runs_full_public_workflow(tmp_path: Path) -> None:
         [
             sys.executable,
             "scripts/benchmark_cpu_gpu.py",
-            "--scenario=baseline",
+            "--scenario=constrained_economic_sku_classes",
             "--cpu-only",
             "--batch-sizes=1",
             "--horizon=2",
@@ -45,7 +47,7 @@ def test_cpu_only_benchmark_runs_full_public_workflow(tmp_path: Path) -> None:
     assert report["scope"] == (
         "warm_cache_full_public_scenario_evaluation_with_cpu_replay"
     )
-    assert report["scenario"]["name"] == "baseline"
+    assert report["scenario"]["name"] == "constrained_economic_sku_classes"
     assert report["scenario"]["components_digest"]
     assert report["runtime"]["cuda"] is None
     assert report["workload"]["retain_rollout_results"] is False
@@ -73,6 +75,7 @@ def test_cpu_replay_exactly_matches_online_cpu_generation(
     lead_time_shape: tuple[int, ...],
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
+    monkeypatch.setattr(benchmark, "load_scenario_components", load_test_scenario_components)
     seeds = list(range(4))
     args = Namespace(horizon=4)
     replay = benchmark._generate_exogenous_replay(

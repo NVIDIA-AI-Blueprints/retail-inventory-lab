@@ -13,6 +13,11 @@ operational constraints. The goal is to show how coordinated agents and
 reproducible simulation can work together to discover and evaluate solutions
 before real-world deployment.
 
+The repository packages one ready-to-run scenario,
+[`constrained_economic_sku_classes`](inventory-lab/inventory_lab/scenarios/constrained_economic_sku_classes/README.md):
+10 nodes, 2,000 SKUs, shared dispatch limits, a weekly capacity calendar, and
+three economic SKU classes. Its complete inputs ship with the library.
+
 ## Quick Start
 
 > **NOTICE AND DISCLAIMER:** This software automatically retrieves, accesses or interacts with external materials. Those retrieved materials are not distributed with this software and are governed solely by separate terms, conditions and licenses. You are solely responsible for finding, reviewing and complying with all applicable terms, conditions, and licenses, and for verifying the security, integrity and suitability of any retrieved materials for your specific use case. This software is provided "AS IS", without warranty of any kind. The author makes no representations or warranties regarding any retrieved materials, and assumes no liability for any losses, damages, liabilities or legal consequences from your use or inability to use this software or any retrieved materials. Use this software and the retrieved materials at your own risk.
@@ -40,7 +45,10 @@ inventory-arena start
 codex
 ```
 
-Open [http://localhost:57341](http://localhost:57341) to monitor projects with the Arena.
+The example checkout includes its configurations, agent guidance, MCP setup, and
+`.arena/` with four recorded experiments to browse in the Dashboard.
+
+Open [http://localhost:57341](http://localhost:57341) to monitor projects with Arena.
 
 See [Arena getting started](docs/arena/getting-started.md) for configuration details and the
 [examples guide](examples/README.md) for the included experiments.
@@ -65,7 +73,7 @@ model and scenario-defined demand, lead times, costs, and initial conditions.
 Its batched, PyTorch-native simulator exposes observations, shipment-request
 actions, rewards, and episode results through Gymnasium-compatible environments.
 
-The simulator enforces inventory, lane, storage, and capacity constraints,
+The simulator enforces inventory, lane, and shared dispatch capacity constraints,
 advances shipments, samples demand, and computes holding, lost-sales, ordering,
 and shipping costs. Rewards are the negative total cost. Heuristic policies run
 directly; learned policies can train with PyTorch or TorchRL. The

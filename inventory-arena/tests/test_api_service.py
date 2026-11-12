@@ -720,3 +720,41 @@ def test_api_streams_all_event_bus_events(tmp_path: Path, monkeypatch) -> None:
         assert not service._event_queues
 
     asyncio.run(run())
+
+
+def test_packaged_research_experiment_dashboard(tmp_path: Path) -> None:
+    """The example Dashboard exposes four portable reports/plans with no worker history."""
+    import json
+    import shutil
+
+    examples = Path(__file__).resolve().parents[2] / "examples"
+    registry = tmp_path / ".arena" / "experiments"
+    shutil.copytree(examples / ".arena" / "experiments", registry)
+    for record_path in registry.glob("*.json"):
+        record = json.loads(record_path.read_text())
+        for key in ("plan_md_path", "report_md_path"):
+            target = tmp_path / record[key]
+            target.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(examples / record[key], target)
+    experiments = ExperimentService.from_config(registry_path=registry, repo_root=tmp_path)
+    api = APIService(
+        config=APIConfig(),
+        experiments=experiments,
+        subagents=_FakeSubagentService(),
+        judge_inbox=_FakeJudgeInbox([]),
+        event_bus=EventBus(),
+    )
+    with TestClient(api.app) as client:
+        assert client.get("/").status_code == 200
+        response = client.get("/api/experiments")
+        assert response.status_code == 200
+        entries = response.json()
+        assert len(entries) == 4
+        assert len([entry for entry in entries if entry["parent_id"] is None]) == 1
+        for entry in entries:
+            detail = client.get(f"/api/experiments/{entry['id']}")
+            assert detail.status_code == 200
+            body = detail.json()
+            assert "## Abstract" in body["report_markdown"]
+            assert "Objective" in body["plan_markdown"]
+            assert body["developer_jobs"] == []

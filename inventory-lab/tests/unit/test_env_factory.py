@@ -22,7 +22,7 @@ ACTION = ActionConfig()
 
 def test_scenario_vector_factory_needs_only_scenario_and_caller_inputs() -> None:
     env = make_scenario_vec_env(
-        scenario="baseline",
+        scenario="constrained_economic_sku_classes",
         runtime=RuntimeConfig(device="cpu", num_envs=2),
         horizon=4,
         base_seed=17,
@@ -46,7 +46,7 @@ def test_scenario_torchrl_factory_forwards_policy_input_provider() -> None:
 
     provider = Provider()
     env = make_scenario_torchrl_env(
-        scenario="baseline",
+        scenario="constrained_economic_sku_classes",
         runtime=RuntimeConfig(device="cpu", num_envs=2),
         horizon=4,
         base_seed=17,
@@ -62,7 +62,7 @@ def test_scenario_torchrl_factory_forwards_policy_input_provider() -> None:
 
 
 def test_scenario_vector_factory_uses_template_for_initial_and_reset_inventory() -> None:
-    components = load_scenario_components("baseline", device="cpu")
+    components = load_scenario_components("constrained_economic_sku_classes", device="cpu")
     env = make_scenario_vec_env(
         scenario=components,
         runtime=RuntimeConfig(device="cpu", num_envs=2),
@@ -85,7 +85,7 @@ def test_scenario_vector_factory_uses_template_for_initial_and_reset_inventory()
 
 def test_observation_time_scale_is_independent_of_runtime_horizon() -> None:
     env = make_scenario_vec_env(
-        scenario="baseline",
+        scenario="constrained_economic_sku_classes",
         runtime=RuntimeConfig(device="cpu", num_envs=2),
         horizon=365,
         base_seed=17,

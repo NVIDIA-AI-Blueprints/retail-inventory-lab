@@ -5,8 +5,8 @@
 
 import pytest
 
-from inventory_lab.config import load_scenario_components
 from inventory_lab.policies import BaselineSSPolicy
+from tests.scenario_fixtures import load_test_scenario_components
 
 
 def _dev(graph):
@@ -15,7 +15,7 @@ def _dev(graph):
 
 @pytest.fixture
 def components(device):
-    return load_scenario_components("retail_18n_100sku_v1", device=device)
+    return load_test_scenario_components("retail_18n_100sku_v1", device=device)
 
 
 @pytest.fixture

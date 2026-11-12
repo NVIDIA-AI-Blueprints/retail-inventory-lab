@@ -10,6 +10,8 @@ from pathlib import Path
 
 import pytest
 
+from tests.scenario_fixtures import load_test_scenario_components
+
 
 class _ArtifactSpy:
     """Record paths sent to a caller-owned artifact sink."""
@@ -31,11 +33,11 @@ def _run_scenario_monte_carlo(
     store_trajectories: bool = False,
     episode_seeds: list[int] | None = None,
 ):
-    from inventory_lab.config import EvaluationProtocol, RuntimeConfig, load_scenario_components
+    from inventory_lab.config import EvaluationProtocol, RuntimeConfig
     from inventory_lab.evaluation import run_scenario_evaluation
     from inventory_lab.policies import BaselineSSPolicy
 
-    components = load_scenario_components("baseline", device="cpu")
+    components = load_test_scenario_components("baseline", device="cpu")
     resolved_seeds = episode_seeds or [42, 43]
     return run_scenario_evaluation(
         scenario_components=components,
@@ -143,12 +145,12 @@ class TestArtifactPropagation:
         assert not (trajectory_dir / f"{obsolete_name}.pt").exists()
 
     def test_save_results_logs_manifest_artifact(self, tmp_path: Path) -> None:
-        from inventory_lab.config import EvaluationProtocol, RuntimeConfig, load_scenario_components
+        from inventory_lab.config import EvaluationProtocol, RuntimeConfig
         from inventory_lab.evaluation.manifest import build_scenario_manifest
         from inventory_lab.evaluation.reporting import save_results
 
         result = _run_scenario_monte_carlo()
-        components = load_scenario_components("baseline", device="cpu")
+        components = load_test_scenario_components("baseline", device="cpu")
         manifest = build_scenario_manifest(
             scenario_components=components,
             execution_identity=result.metadata["execution_identity"],

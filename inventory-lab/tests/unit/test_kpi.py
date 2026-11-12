@@ -24,7 +24,7 @@ from inventory_lab.sim.costs import CostModule
 from inventory_lab.sim.kpi import _var_cvar, compute_episode_kpis
 from inventory_lab.sim.state import SimState
 
-BASELINE_CSV_DIR = Path(__file__).resolve().parents[2] / "inventory_lab" / "scenarios" / "baseline" / "graph"
+BASELINE_CSV_DIR = Path(__file__).resolve().parents[2] / "tests" / "fixtures" / "scenarios" / "baseline" / "graph"
 CONFIGS_DIR = Path(__file__).resolve().parents[2] / "tests" / "fixtures" / "configs"
 
 # Expected KPI keys.

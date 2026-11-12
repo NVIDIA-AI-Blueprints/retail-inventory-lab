@@ -90,9 +90,7 @@ class CuOptSolver:
         self.config = config
         self.python = python
         self.last_attempt: dict = {}
-        self.initial_solutions: dict[
-            tuple[int, int], tuple[int, np.ndarray, np.ndarray]
-        ] = {}
+        self.initial_solutions: dict[int, tuple[int, np.ndarray, np.ndarray]] = {}
         self.runtime = self._start_worker()
         parameters = {
             "method": 1 if config.method == "pdlp" else 3,
@@ -212,7 +210,7 @@ class CuOptSolver:
         self,
         lp: LinearProgram,
         *,
-        state_key: tuple[int, int] | None = None,
+        state_key: int | None = None,
         day: int | None = None,
     ) -> tuple[np.ndarray, dict]:
         """Solve with optional initialization and one cold recovery attempt.

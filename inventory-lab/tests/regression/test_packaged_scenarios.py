@@ -17,7 +17,7 @@ from pathlib import Path
 def test_package_resources_contain_only_selected_catalog_bundles() -> None:
     root = resources.files("inventory_lab").joinpath("scenarios")
     names = {entry.name for entry in root.iterdir() if entry.is_dir()}
-    assert names == {"baseline", "retail_18n_100sku_v1", "retail_10n_2000sku_v1"}
+    assert names == {"constrained_economic_sku_classes"}
     for scenario_id in names:
         bundle = root.joinpath(scenario_id)
         assert bundle.joinpath("scenario.yaml").is_file()
@@ -35,9 +35,10 @@ def test_fresh_process_loads_resources_without_repository_configs(tmp_path: Path
             sys.executable,
             "-c",
             "from inventory_lab.config import load_scenario_components; "
-            "assert load_scenario_components('baseline').scenario.digest; "
-            "assert load_scenario_components('retail_18n_100sku_v1').scenario.digest; "
-            "assert load_scenario_components('retail_10n_2000sku_v1').scenario.digest",
+            "c = load_scenario_components('constrained_economic_sku_classes'); "
+            "assert c.scenario.digest == 'f8ff8bb80f8623c290edb328648b1b113cd476ecc978fe523e0f3d0f446ec940'; "
+            "assert c.graph.num_actions == 24000; "
+            "assert c.graph.capacity_pools.cycle_length == 7",
         ],
         cwd=tmp_path,
         env=environment,
@@ -70,12 +71,15 @@ def test_built_wheel_installs_and_loads_all_scenarios(tmp_path: Path) -> None:
     assert len(wheels) == 1
     with zipfile.ZipFile(wheels[0]) as archive:
         names = set(archive.namelist())
-    assert "inventory_lab/scenarios/baseline/scenario.yaml" in names
-    assert "inventory_lab/scenarios/retail_18n_100sku_v1/scenario.yaml" in names
-    assert "inventory_lab/scenarios/retail_18n_100sku_v1/README.md" in names
-    assert "inventory_lab/scenarios/retail_10n_2000sku_v1/scenario.yaml" in names
-    assert "inventory_lab/scenarios/retail_10n_2000sku_v1/README.md" in names
-    assert not any("/scenarios/ts1/" in name or "ts2" in name for name in names)
+    scenario_files = {name for name in names if name.startswith("inventory_lab/scenarios/")}
+    assert {name.split("/")[2] for name in scenario_files} == {
+        "catalog.yaml", "constrained_economic_sku_classes",
+    }
+    prefix = "inventory_lab/scenarios/constrained_economic_sku_classes/"
+    assert prefix + "scenario.yaml" in names
+    assert prefix + "README.md" in names
+    assert len([name for name in scenario_files if name.endswith(".csv")]) == 6
+    assert not any("tests/fixtures" in name for name in names)
 
     target = tmp_path / "installed"
     installed = subprocess.run(
@@ -103,9 +107,10 @@ def test_built_wheel_installs_and_loads_all_scenarios(tmp_path: Path) -> None:
             "-c",
             f"import sys; sys.path.insert(0, {str(target)!r}); "
             "from inventory_lab.config import load_scenario_components; "
-            "assert load_scenario_components('baseline').scenario.digest; "
-            "assert load_scenario_components('retail_18n_100sku_v1').scenario.digest; "
-            "assert load_scenario_components('retail_10n_2000sku_v1').scenario.digest",
+            "c = load_scenario_components('constrained_economic_sku_classes'); "
+            "assert c.scenario.digest == 'f8ff8bb80f8623c290edb328648b1b113cd476ecc978fe523e0f3d0f446ec940'; "
+            "assert c.graph.num_actions == 24000; "
+            "assert c.graph.capacity_pools.cycle_length == 7",
         ],
         cwd=tmp_path,
         text=True,

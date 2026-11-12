@@ -41,7 +41,7 @@ from inventory_lab.sim.costs import (
     CostParameters,
 )
 
-BASELINE_CSV_DIR = Path(__file__).resolve().parents[2] / "inventory_lab" / "scenarios" / "baseline" / "graph"
+BASELINE_CSV_DIR = Path(__file__).resolve().parents[2] / "tests" / "fixtures" / "scenarios" / "baseline" / "graph"
 CONFIGS_DIR = Path(__file__).resolve().parents[2] / "tests" / "fixtures" / "configs"
 
 
@@ -152,7 +152,7 @@ class TestCostParameterTensors:
         "value",
         [float("nan"), float("inf"), float("-inf"), 1e100],
     )
-    def test_objective_scalars_reject_nonexecutable_float32_values(self, cost_config, field_name, value):
+    def test_objective_rates_reject_nonexecutable_float32_values(self, cost_config, field_name, value):
         raw = cost_config.model_dump()
         if field_name in {
             "holding_cost",
@@ -160,7 +160,10 @@ class TestCostParameterTensors:
             "fixed_order_cost",
         }:
             first_key = next(iter(raw[field_name]))
-            raw[field_name][first_key] = value
+            if field_name == "fixed_order_cost":
+                raw[field_name][first_key] = value
+            else:
+                raw[field_name][first_key]["default"] = value
         else:
             raw[field_name]["default_per_unit"] = value
 
@@ -177,7 +180,7 @@ class TestCostParameterTensors:
             "shipping_cost",
         ],
     )
-    def test_objective_scalars_preserve_nonnegative_sign_rule(self, cost_config, field_name):
+    def test_objective_rates_preserve_nonnegative_sign_rule(self, cost_config, field_name):
         raw = cost_config.model_dump()
         if field_name in {
             "holding_cost",
@@ -185,7 +188,10 @@ class TestCostParameterTensors:
             "fixed_order_cost",
         }:
             first_key = next(iter(raw[field_name]))
-            raw[field_name][first_key] = -1.0
+            if field_name == "fixed_order_cost":
+                raw[field_name][first_key] = -1.0
+            else:
+                raw[field_name][first_key]["default"] = -1.0
         else:
             raw[field_name]["default_per_unit"] = -1.0
 
@@ -217,6 +223,72 @@ class TestCostParameterTensors:
 # ---------------------------------------------------------------------------
 # Component 0: Holding cost
 # ---------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("field_name", ["holding_cost", "lost_sales_penalty"])
+@pytest.mark.parametrize("rates", [2.0, {}, {1001: 2.0}, {"per_sku": {1001: 2.0}}])
+def test_sku_costs_require_an_explicit_default(cost_config, field_name, rates):
+    raw = cost_config.model_dump()
+    raw[field_name]["retailer_0"] = rates
+    with pytest.raises(ValidationError):
+        ObjectiveConfig.model_validate(raw)
+
+
+@pytest.mark.parametrize("field_name", ["holding_cost", "lost_sales_penalty"])
+@pytest.mark.parametrize("value", [-1.0, float("nan"), float("inf"), 1e100])
+def test_sku_cost_overrides_require_executable_rates(cost_config, field_name, value):
+    raw = cost_config.model_dump()
+    raw[field_name]["retailer_0"]["per_sku"] = {1001: value}
+    with pytest.raises(ValidationError):
+        ObjectiveConfig.model_validate(raw)
+
+
+def test_distinct_sku_rates_resolve_by_id_and_charge_native_costs(graph):
+    # Nonconsecutive IDs whose tensor order differs from numeric SKU order.
+    sku_ids = [2001 + 17 * index for index in reversed(range(graph.num_skus))]
+    graph = replace(graph, sku_id_to_idx={sku: index for index, sku in enumerate(sku_ids)})
+    holding = {"default": 0.5, "per_sku": {sku_ids[1]: 2.0, sku_ids[2]: 0.0}}
+    penalty = {"default": 3.0, "per_sku": {sku_ids[1]: 7.0, sku_ids[2]: 0.0}}
+    config = ObjectiveConfig(
+        reward_mode="negative_total_cost",
+        holding_cost={"retailer_0": holding},
+        lost_sales_penalty={"retailer_0": penalty},
+        fixed_order_cost={},
+        variable_order_cost={"default_per_unit": 0.0},
+        shipping_cost={"default_per_unit": 0.0},
+    )
+    module = CostModule(config, graph, device=graph.device)
+    actual = module.actual_parameters
+    retailer = graph.node_name_to_idx["retailer_0"]
+    torch.testing.assert_close(actual.holding[retailer, :2], torch.tensor([0.5, 2.0], device=graph.device))
+    torch.testing.assert_close(actual.lost_sales_penalty[0, :2], torch.tensor([3.0, 7.0], device=graph.device))
+    assert actual.holding[retailer, 2] == 0
+    assert actual.lost_sales_penalty[0, 2] == 0
+    torch.testing.assert_close(module.default_parameters.holding, actual.holding)
+    torch.testing.assert_close(module.default_parameters.lost_sales_penalty, actual.lost_sales_penalty)
+    module.default_parameters.holding.fill_(999)
+    module.default_parameters.lost_sales_penalty.fill_(999)
+
+    inventory = torch.zeros(1, graph.num_nodes, graph.num_skus, device=graph.device)
+    lost = torch.zeros(1, len(graph.retailer_indices), graph.num_skus, device=graph.device)
+    flows = torch.zeros(1, graph.num_edges, graph.num_skus, device=graph.device)
+    inventory[0, retailer, :2] = torch.tensor([4.0, 6.0], device=graph.device)
+    lost[0, 0, :2] = torch.tensor([2.0, 5.0], device=graph.device)
+    costs = module.compute(inventory, lost, flows, actual)
+    torch.testing.assert_close(costs, torch.tensor([[14.0, 41.0, 0.0, 0.0, 0.0]], device=graph.device))
+    detailed = module.compute_detailed(inventory, lost, flows, graph, actual)
+    torch.testing.assert_close(detailed.sum((1, 2)), costs)
+    torch.testing.assert_close(
+        detailed[0, retailer, :2, :2], torch.tensor([[2.0, 6.0], [12.0, 35.0]], device=graph.device),
+    )
+
+
+def test_supplier_sku_holding_is_ignored(cost_config, graph):
+    raw = cost_config.model_dump()
+    raw["holding_cost"]["supplier_0"]["per_sku"][1001] = 2.0
+    with pytest.warns(UserWarning, match="supplier.*ignored"):
+        module = CostModule(ObjectiveConfig.model_validate(raw), graph, device=graph.device)
+    assert (module.actual_parameters.holding[graph.supplier_mask] == 0).all()
 
 
 class TestHoldingCost:

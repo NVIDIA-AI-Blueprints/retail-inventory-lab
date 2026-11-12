@@ -15,16 +15,18 @@ run the examples in their Python 3.13 environment:
 cd examples
 uv sync --frozen
 uv run --frozen python src/imitation/train.py \
-  --config configs/training/baseline_imitation_smoke.yaml \
+  --config configs/training/imitation_smoke.yaml \
   --prepare-data --output runs/teacher-data
 ```
 
-Follow the [CPU smoke workflow](../../examples/README.md#setup-and-cpu-smoke)
+Follow the [CPU smoke workflow](../../examples/README.md#train-and-reload-a-policy)
 to train, evaluate, and hand an imitation bundle to PPO. Smoke settings check
-execution; use the documented development and confirmation protocols for
-policy comparisons. The example [imitation](../../examples/src/imitation/README.md)
-and [PPO](../../examples/src/ppo/README.md) guides describe bundle handoffs,
-selection, and measured results.
+execution; see the [development budgets](../../examples/README.md#train-and-reload-a-policy)
+and use development/confirmation protocols for policy comparisons. The example [imitation](../../examples/src/imitation/README.md)
+and [PPO](../../examples/src/ppo/README.md) guides describe bundle handoffs
+and validation commands. [GNN recipes](../../examples/src/gnn/README.md) use the
+same training and evaluation entry points on the sole packaged scenario,
+`constrained_economic_sku_classes`.
 
 ## Use TorchRL in a Custom Loop
 
@@ -34,7 +36,12 @@ scenario, runtime, horizon, seed, observation, and action-decoder inputs. Use
 `transform_torchrl_training_env` for configured observation and reward
 transforms. See [API entry points](reference.md#public-api-entry-points).
 
-## TorchRL Episode Randomness
+The example PPO recipe uses a separate thin per-SKU training adapter around
+native simulator transitions. It exposes detailed SKU rewards and administrative
+cutoffs for bootstrapping; see the [PPO adapter contract](../../examples/src/ppo/README.md).
+The reset and normalization contracts below describe the general library adapter.
+
+## Library TorchRL Episode Randomness
 
 TorchRL environments apply their constructor seed on the first reset.
 Ordinary `reset()` calls and Collector episode boundaries reset physical and

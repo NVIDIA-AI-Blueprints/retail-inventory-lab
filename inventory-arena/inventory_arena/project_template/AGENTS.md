@@ -74,7 +74,7 @@ Maintained upstream resources:
 - Repository: https://github.com/NVIDIA-AI-Blueprints/retail-inventory-lab
 - Documentation: https://github.com/NVIDIA-AI-Blueprints/retail-inventory-lab/tree/main/docs/lab/getting-started.md
 - Example experiments: https://github.com/NVIDIA-AI-Blueprints/retail-inventory-lab/tree/main/examples
-- Example configurations: https://github.com/NVIDIA-AI-Blueprints/retail-inventory-lab/tree/main/inventory-lab/configs/experiments
+- Example configurations: https://github.com/NVIDIA-AI-Blueprints/retail-inventory-lab/tree/main/examples/configs
 
 Never inspect or disclose secret values, and never edit experiment or subagent
 SQLite state directly. Use the owning Arena tools.

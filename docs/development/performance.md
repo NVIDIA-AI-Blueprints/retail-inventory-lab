@@ -9,7 +9,7 @@ uv run --directory inventory-lab --extra dev --extra torchrl python scripts/benc
 uv run --directory inventory-lab --extra dev --extra torchrl python scripts/benchmark_gpu_simulator.py --suite trajectories --repeats 5 --output-dir /tmp/inventory-trajectories
 ```
 
-Each suite writes `results.json` and separate warmed baseline/retail Chrome traces.
+Each suite writes `results.json` and separate warmed workload Chrome traces.
 Results include resolved lead-time configuration, GPU UUID, runtime, source HEAD,
 construction time, first-call time, at least five warmed samples, median wall and
 CUDA-event times, throughput, full relative spread `(max-min)/median`, and peak
@@ -19,7 +19,7 @@ Allocator caches are cleared between workloads, not between repetitions; the
 allocated and reserved amounts before each sample make retained storage explicit.
 OOM rows are reported as unavailable, never successful measurements.
 
-Execution covers baseline and `retail_18n_100sku_v1`, fixed and stochastic lead times, and horizons
+Execution covers `constrained_economic_sku_classes`, fixed and stochastic lead times, and horizons
 8/64. Fixed horizon-8 scaling compares batches 1/8/32 at 32 total episodes and
 128/512 at 512 total episodes. Horizon-64 and stochastic comparisons use batch
 32 and 32 episodes. Do not claim speedups between the two episode-count groups.

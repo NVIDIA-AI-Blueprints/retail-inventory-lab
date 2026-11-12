@@ -381,21 +381,6 @@ def fit_imitation(
                     ),
                     flush=True,
                 )
-            checkpoint = {
-                "model": model.state_dict(),
-                "optimizer": optimizer.state_dict(),
-                "epoch": epoch,
-                "shuffle_rng": generator.get_state(),
-                "torch_rng": torch.get_rng_state(),
-                "cuda_rng": torch.cuda.get_rng_state()
-                if train_data.features.is_cuda
-                else None,
-                "metadata": metadata,
-                "selected_epoch": selected_epoch,
-            }
-            temporary = output_dir / f"imitation-training-rank-{rank:03d}.pt.tmp"
-            torch.save(checkpoint, temporary)
-            temporary.replace(output_dir / f"imitation-training-rank-{rank:03d}.pt")
     if best_state is None:
         raise RuntimeError("No validated imitation checkpoint was produced")
     model.load_state_dict(best_state)

@@ -1,6 +1,6 @@
 # Configuration and Common Development Operations
 
-Paths below are relative to the repository root. This is the current layout,
+Paths below are relative to the `examples/` directory unless stated otherwise. This is the current layout,
 not a replacement for the files: inspect the relevant YAML and installed public
 schemas before changing a run, and update this reference when the catalog changes.
 
@@ -8,15 +8,14 @@ schemas before changing a run, and update this reference when the catalog change
 
 | Location | Purpose and loader |
 |---|---|
-| `configs/scenarios/catalog.yaml` | Maps scenario IDs to bundles. Resolve through `load_scenario` or `load_scenario_components`; do not hand-assemble a bundle from YAML. |
-| `configs/scenarios/baseline/` | Baseline scenario bundle. |
-| `configs/scenarios/retail_18n_100sku_v1/` | 18-node, 100-SKU scenario bundle. |
-| `configs/scenarios/retail_10n_2000sku_v1/` | 10-node, 2,000-SKU scenario bundle. |
+| Packaged `constrained_economic_sku_classes` | The sole bundled scenario: 10 nodes, 2,000 SKUs, six shared capacity pools, weekly dispatch calendar, and three economic classes. Load with the native loader; preparation is unnecessary. |
 | `configs/policies/baseline_ss.yaml` | Native untuned `(s,S)` configuration, validated by `BaselineSSPolicyConfig`; instantiate with `build_policy`. |
-| `configs/training/baseline_imitation.yaml` | Full imitation recipe, read by `ImitationConfig.read` in `src/imitation/config.py`. |
-| `configs/training/baseline_imitation_smoke.yaml` | Two-epoch CPU imitation smoke, two environments, eight-day episodes. Same reader. |
-| `configs/training/baseline_ppo.yaml` | Full PPO recipe, read by `PPOConfig.read` in `src/ppo/config.py`. |
-| `configs/training/baseline_ppo_smoke.yaml` | Two-update CPU PPO smoke plus two critic warmups, two environments, eight-day episodes. Same reader. |
+| `configs/training/imitation.yaml` | Development imitation recipe, read by `ImitationConfig.read` in `src/imitation/config.py`. |
+| `configs/training/imitation_smoke.yaml` | Two-epoch CPU imitation smoke, two environments, eight-day episodes. Same reader. |
+| `configs/training/ppo.yaml` | Development PPO recipe, read by `PPOConfig.read` in `src/ppo/config.py`. |
+| `configs/training/ppo_smoke.yaml` | Two-update CPU PPO smoke plus two critic warmups, two environments, eight-day episodes. Same reader. |
+| `configs/training/gnn_imitation{,_smoke}.yaml`, `configs/training/gnn_ppo{,_smoke}.yaml` | GNN recipes through the same imitation/PPO readers and commands. |
+| `configs/policies/cuopt_lp.yaml`, `configs/policies/cuopt_lp_barrier.yaml` | Complete deterministic LP configurations; optional numerical extra and separate GPU solver runtime. See `src/cuopt-lp/README.md`. |
 
 Each scenario bundle declares these inputs in `scenario.yaml`:
 
@@ -32,6 +31,17 @@ individual file is sufficient. Scenario components include the graph, native
 modules, and initial inventory template. Scenario configuration owns simulator
 truth; runtime resources and training choices belong to the caller.
 
+### Recorded research experiments
+
+The [examples index](../../../../README.md#recorded-research-experiments) lists four
+retained historical experiments with their own plans, selected policy assets, and
+portable entry points. They are distinct from the MLP/GNN and deterministic LP
+recipes above. `research_smoke.yaml` and `research_validation_smoke.yaml` use
+independent seed labels, two warmup plus two measured days. The selected
+cohort/refill continuation uses `research_ppo{,_smoke}.yaml`; its actor and
+checkpoint format belong to that experiment, not the shared gated-policy loaders.
+Historical Arena metrics remain unchanged by new compatibility runs.
+
 ### Evaluation Protocols
 
 All files below are under `configs/evaluation/` and use native
@@ -39,18 +49,16 @@ All files below are under `configs/evaluation/` and use native
 
 | File | Episodes | Seed labels | Warmup days | Measured days | Total days |
 |---|---:|---|---:|---:|---:|
-| `baseline_smoke.yaml` | 2 | 91001–91002 | 0 | 8 | 8 |
-| `baseline_validation.yaml` | 32 | 40001–40032 | 60 | 365 | 425 |
-| `baseline_confirmation.yaml` | 1,000 | 80001–81000 | 60 | 365 | 425 |
-| `baseline_long.yaml` | 100 | 10001–10100 | 60 | 365 | 425 |
-| `retail_18n_100sku.yaml` | 16 | 10001–10016 | 60 | 365 | 425 |
-| `retail_10n_2000sku.yaml` | 16 | 10001–10016 | 60 | 365 | 425 |
+| `smoke.yaml` | 2 | 91001–91002 | 7 | 14 | 21 |
+| `development.yaml` | 32 | 40001–40032 | 60 | 365 | 425 |
+| `confirmation.yaml` | 1,000 | 80001–81000 | 60 | 365 | 425 |
+| `constrained_economic_sku_classes.yaml` | 16 | 10001–10016 | 60 | 365 | 425 |
 
-Development checkpoint selection uses `baseline_validation.yaml`. The
+Development checkpoint selection uses `development.yaml`. The
 80001–81000 labels are reserved for final confirmation and must not select or
 tune checkpoints. Preserve explicit episode labels, batch grouping, and actual
 random streams for paired comparisons. The evaluation protocol does not choose
-a scenario: pass the matching scenario ID explicitly for a non-baseline run.
+a scenario: pass the matching scenario ID separately.
 
 ## Load and Validate at the Boundary
 
@@ -60,7 +68,7 @@ Use native scenario loading; it resolves the catalog and validates the bundle:
 from inventory_lab.config import load_scenario_components
 
 components = load_scenario_components(
-    "baseline", catalog_root="configs/scenarios", device="cpu"
+    "constrained_economic_sku_classes", device="cpu"
 )
 ```
 
@@ -79,7 +87,7 @@ policy_config = BaselineSSPolicyConfig.model_validate(
 )
 policy = build_policy(policy_config, components.graph)
 protocol = EvaluationProtocol.model_validate(
-    yaml.safe_load(Path("configs/evaluation/baseline_smoke.yaml").read_text())
+    yaml.safe_load(Path("configs/evaluation/smoke.yaml").read_text())
 )
 if protocol.measurement_steps is None:
     raise ValueError("Provide explicit evaluation measurement days")
@@ -95,12 +103,12 @@ Training readers are local to each experiment. Within `ppo/train.py`,
 `from config import PPOConfig` resolves its neighboring `config.py`; imitation
 has a different local `config.py`. Do not import an ambiguous `config` module
 from another working directory or modify `sys.path`. Use the CLI from the
-repository root to run an experiment:
+`examples/` directory to run an experiment:
 
 ```bash
-uv run --frozen python src/imitation/train.py --config configs/training/baseline_imitation_smoke.yaml --prepare-data --output runs/my-check/data
-uv run --frozen python src/imitation/train.py --config configs/training/baseline_imitation_smoke.yaml --dataset runs/my-check/data --output runs/my-check/imitation
-uv run --frozen python src/ppo/train.py --config configs/training/baseline_ppo_smoke.yaml --checkpoint runs/my-check/imitation/policy.pt --output runs/my-check/ppo
+uv run --frozen python src/imitation/train.py --config configs/training/imitation_smoke.yaml --prepare-data --output runs/my-check/data
+uv run --frozen python src/imitation/train.py --config configs/training/imitation_smoke.yaml --dataset runs/my-check/data --output runs/my-check/imitation
+uv run --frozen python src/ppo/train.py --config configs/training/ppo_smoke.yaml --checkpoint runs/my-check/imitation/policy.pt --output runs/my-check/ppo
 ```
 
 Use fresh output paths. Validate CLI overrides through the model again; do not
@@ -137,12 +145,15 @@ schema that supports only Adam/SGD.
 
 Distinguish these quantities in run descriptions:
 
-- `horizon`: days per training episode; 425 for the full recipes, 8 for smoke.
+- `horizon`: days per training episode; 91 for development recipes, 8 for smoke.
+  Development imitation uses eight training/two validation episodes and 20
+  epochs. Both model families use the same bounded CPU budgets.
 - Evaluation horizon: `warmup_steps + measurement_steps`; measurement starts
   without physically resetting the episode.
 - `protocol.training.total_steps`: PPO's global network transitions during actor
-  updates, excluding critic warmups. Full recipe: 1,638,400 = 400 updates × 32
-  environments × 128 rollout steps. Smoke: 32 = 2 × 2 × 8.
+  updates, excluding critic warmups. Development: 1,120 = 20 updates × 2
+  environments × 28 rollout steps. Smoke: 32 = 2 × 2 × 8. Both recipes add
+  two critic-warmup rollouts.
 - `rollout_length`: collection length per update, independent of episode horizon.
 - `minibatch_size` in these gated recipes: global SKU transitions. It must be
   compatible with world size and SKU count; this is not an environment count.
@@ -157,14 +168,16 @@ the evidence. Do not substitute total PPO transitions for simulated episode days
 
 ## Evaluation and Reload
 
+Use `policy.pt` for inference. GNN bundles require the current schema version 4;
+teacher datasets require the current nested `runtime` configuration. PPO writes
+training-state files used by the anchor diagnostic; no resume CLI is provided.
+
 - `src/s-s/evaluate.py` builds the native reference policy.
 - `src/imitation/evaluate.py` and `src/ppo/evaluate.py` reload an
   explicit `--checkpoint` and share native evaluation. Pass `--evaluation`,
   `--output`, and, when needed, `--scenario`, `--catalog`, `--device`, `--num-envs`.
-- `src/ppo/select.py` evaluates scheduled checkpoints against an explicit
-  development reference, then freezes a qualified bundle. Failure to qualify is
-  a real rejection, not a successful policy result.
-- Shared `evaluation.py` uses native summaries and manifest construction.
+- Shared `src/common/evaluate_policy.py` implements both learned-policy CLIs;
+  `src/common/evaluation.py` uses native summaries and manifest construction.
   Its display/selection outputs require cost, fill, service, and CVaR metrics
   with mean/std aggregation; all current protocols request these. Native cost
   SD is sample SD; do not reintroduce a different formula in the examples.

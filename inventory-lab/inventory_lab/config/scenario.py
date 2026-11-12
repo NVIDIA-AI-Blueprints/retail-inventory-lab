@@ -34,6 +34,8 @@ from inventory_lab.sim.demand import DemandSampler
 from inventory_lab.sim.lead_time import LeadTimeModule
 from inventory_lab.sim.state import build_scenario_initial_inventory_template
 
+DEFAULT_SCENARIO_ID = "constrained_economic_sku_classes"
+
 SAFE_SCENARIO_ID = re.compile(r"^[a-z][a-z0-9_-]*$")
 GRAPH_INPUT_FILENAMES = frozenset(
     {
@@ -604,6 +606,12 @@ def validate_scenario_consistency(scenario: LoadedScenario, graph: CompiledGraph
         for name in getattr(scenario.objective, field_name):
             if name not in node_names:
                 errors.append(f"Objective {field_name} node '{name}' not in graph nodes")
+
+    for field_name in ("holding_cost", "lost_sales_penalty"):
+        for name, rates in getattr(scenario.objective, field_name).items():
+            unknown = set(rates.per_sku) - sku_ids
+            if unknown:
+                errors.append(f"Objective {field_name} node '{name}' has unknown SKU IDs {sorted(unknown)}")
 
     edge_ids = set(graph.edge_id_to_idx)
     for edge_id in scenario.lead_time.edge_overrides:

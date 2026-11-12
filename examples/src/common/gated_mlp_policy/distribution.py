@@ -45,7 +45,9 @@ def route_log_prob_and_entropy(
         logits=effective_gate_logits(gate_logits, supported, exploration_floor),
         validate_args=False,
     )
-    quantity_distribution = Normal(quantity_loc, quantity_std, validate_args=False)
+    quantity_distribution = Normal(
+        quantity_loc, quantity_loc.new_full((), quantity_std), validate_args=False
+    )
     log_jacobian = bounds.log() + F.logsigmoid(latents) + F.logsigmoid(-latents)
     positive_log_prob = quantity_distribution.log_prob(latents) - log_jacobian
     joint = gate_distribution.log_prob(gates) + gates * positive_log_prob

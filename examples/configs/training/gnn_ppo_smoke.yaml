@@ -1,5 +1,5 @@
 horizon: 8
-scenario: baseline
+scenario: constrained_economic_sku_classes
 seed: 42
 runtime:
   device: cpu
@@ -16,7 +16,7 @@ protocol:
     gae_lambda: 0.95
     gamma: 0.999
     max_grad_norm: 0.5
-    minibatch_size: 80
+    minibatch_size: 4000
     rollout_length: 8
     target_kl: 0.02
     total_steps: 32
@@ -29,3 +29,5 @@ critic_optimizer:
   eps: 1.0e-08
 critic_warmup_rollouts: 2
 reward_scale: 100.0
+# Check the first minibatch, every four thereafter, and the last of each epoch.
+kl_check_interval: 4

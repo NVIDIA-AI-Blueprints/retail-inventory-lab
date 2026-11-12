@@ -2,14 +2,15 @@
 # SPDX-License-Identifier: Apache-2.0
 
 """GPU benchmark and bounded trajectory behavior preserved during integration."""
+
 from pathlib import Path
 
 import pytest
 import torch
 
-from inventory_lab.config import load_scenario_components
 from inventory_lab.policies import BaselineSSPolicy
 from inventory_lab.sim.rollout import run_rollout
+from tests.scenario_fixtures import load_test_scenario_components
 
 
 def _gpu_benchmark_namespace():
@@ -21,8 +22,8 @@ def _gpu_benchmark_namespace():
 def test_gpu_benchmark_matrix_keeps_scaling_work_constant():
     ns = _gpu_benchmark_namespace()
     rows = ns["workloads"]("execution")
-    assert len(rows) == 16
-    for scenario in ("baseline", "retail_18n_100sku_v1"):
+    assert len(rows) == 8
+    for scenario in ("constrained_economic_sku_classes",):
         fixed = [w for w in rows if w.scenario == scenario and not w.stochastic and w.horizon == 8]
         assert [(w.batch, w.episodes) for w in fixed] == [(1, 32), (8, 32), (32, 32), (128, 512), (512, 512)]
         assert {(w.horizon, w.stochastic) for w in rows if w.scenario == scenario and w.batch == 32} == {
@@ -78,7 +79,7 @@ def test_gpu_benchmark_trajectory_accounting_with_partial_batches(episodes, mode
 def test_gpu_benchmark_resolves_modes_and_replays_cycles(gpu_device):
     ns = _gpu_benchmark_namespace()
     for stochastic in (False, True):
-        runner = ns["Runner"](ns["Workload"]("retail_18n_100sku_v1", 2, 4, 2, stochastic))
+        runner = ns["Runner"](ns["Workload"]("constrained_economic_sku_classes", 2, 4, 2, stochastic))
         assert runner.lt._config.mode == ("stochastic" if stochastic else "fixed")
         for complete in (False, True):
             runner.prepare()
@@ -98,7 +99,7 @@ def test_gpu_benchmark_pipeline_overrides_survive_repeated_multicycle_resets(gpu
     ns = _gpu_benchmark_namespace()
     from inventory_lab.sim import transition
 
-    runner = ns["Runner"](ns["Workload"]("baseline", 2, 4, 5, depth=3))
+    runner = ns["Runner"](ns["Workload"]("constrained_economic_sku_classes", 2, 4, 5, depth=3))
     assert runner.matched_demand is None
     assert runner.matched_lead_times is None
     runner.prepare_matched_inputs()
@@ -143,7 +144,7 @@ def test_gpu_benchmark_pipeline_restores_determinism_on_failure(initial, monkeyp
     try:
         torch.use_deterministic_algorithms(initial, warn_only=True)
         with pytest.raises(RuntimeError, match="paired measurement failed"):
-            ns["benchmark_pipeline"](ns["Workload"]("baseline", 2, 2, 2, depth=3), 5)
+            ns["benchmark_pipeline"](ns["Workload"]("constrained_economic_sku_classes", 2, 2, 2, depth=3), 5)
         assert torch.are_deterministic_algorithms_enabled() is initial
         assert torch.is_deterministic_algorithms_warn_only_enabled()
     finally:
@@ -154,7 +155,7 @@ def test_gpu_benchmark_pipeline_restores_determinism_on_failure(initial, monkeyp
 @pytest.mark.parametrize("fields", [None, ("lead_times", "costs", "inventory", "actions")])
 def test_chunked_trajectories_match_full_recording(device, chunk, fields):
     """Partial chunks/batches, warmup and three reset cycles retain owned values."""
-    components = load_scenario_components("baseline", device=device)
+    components = load_test_scenario_components("baseline", device=device)
     kwargs = dict(
         num_envs=2, num_episodes=5, episode_horizon=7, warmup_steps=2,
         graph=components.graph, device=device, policy=BaselineSSPolicy(components.graph),

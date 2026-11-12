@@ -12,17 +12,18 @@ import pytest
 import torch
 import yaml
 
-from inventory_lab.config import EvaluationProtocol, RuntimeConfig, load_scenario_components
+from inventory_lab.config import EvaluationProtocol, RuntimeConfig
 from inventory_lab.config.scenario import ScenarioReference
 from inventory_lab.evaluation import run_scenario_evaluation
 from inventory_lab.policies import BaselineSSPolicy
 from inventory_lab.sim import ForecastMoments, PolicyInputs, SimState
 from inventory_lab.sim.policy_inputs import configured_policy_inputs
+from tests.scenario_fixtures import load_test_scenario_components
 
 
 @pytest.mark.parametrize("new_families", [False, True])
 def test_treatments_share_actual_random_streams_but_change_actions(tmp_path, new_families) -> None:
-    components = load_scenario_components("baseline", device="cpu")
+    components = load_test_scenario_components("baseline", device="cpu")
     if new_families:
         bundle = tmp_path / "scenario"
         shutil.copytree(components.scenario.bundle_root, bundle)
@@ -36,7 +37,7 @@ def test_treatments_share_actual_random_streams_but_change_actions(tmp_path, new
         lead.update(family="categorical", sampling_scope="edge_day", edge_overrides={})
         lead["edge_groups"] = {lane: {"probabilities": {1: 0.5, 3: 0.5}} for lane in lead["edge_groups"]}
         (bundle / "lead_time.yaml").write_text(yaml.safe_dump(lead))
-        components = load_scenario_components(ScenarioReference(path="scenario"), workspace_root=tmp_path)
+        components = load_test_scenario_components(ScenarioReference(path="scenario"), workspace_root=tmp_path)
     policy = BaselineSSPolicy(components.graph)
     protocol = EvaluationProtocol(
         num_episodes=2,

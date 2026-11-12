@@ -1,0 +1,19 @@
+{
+  "created_at": "2026-11-05T18:59:49.219040Z",
+  "id": "experiment-62612b8b-d42f-4f9f-9cc5-e93b639c1b73",
+  "metrics": {
+    "cvar_95_total_cost": 24781047.44,
+    "mean_fill_rate_percentage": 85.007422,
+    "mean_service_level_percentage": 87.528444,
+    "mean_total_cost": 24621101.086,
+    "total_cost_std": 73969.349096
+  },
+  "name": "Root BaselineSSPolicy \u2014 constrained economic SKU classes",
+  "parent_id": null,
+  "plan_md_path": "plans/baseline-ss-policy.md",
+  "report_md_path": "src/baseline-ss-policy/README.md",
+  "run_dir_path": "runs/baseline-ss-policy",
+  "src_dir_path": "src/baseline-ss-policy",
+  "status": "SUCCESS",
+  "updated_at": "2026-11-05T19:44:09.801739Z"
+}

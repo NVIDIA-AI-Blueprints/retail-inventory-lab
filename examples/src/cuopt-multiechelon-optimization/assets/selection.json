@@ -1,0 +1,79 @@
+{
+  "elapsed_seconds": 12290.723607863998,
+  "final_outcomes_used": false,
+  "ranking": [
+    {
+      "fallback_calls": 0,
+      "id": "a1-15",
+      "loop_seconds": 1804.922418169328,
+      "mean_fill_rate_percentage": 96.50022429414093,
+      "mean_service_level_percentage": 95.82416941411793,
+      "mean_total_cost": 19391849.6796875,
+      "passed": true,
+      "phase": "validation",
+      "rows": 256,
+      "solver_calls": 4360,
+      "wall_seconds": 1403.3489854079671
+    }
+  ],
+  "selected_monotonic": 548565.00670195,
+  "selection_rule": "User-directed a1-15 selection after its completed256-row validation; remaining finalist comparison superseded",
+  "source_sha256": {
+    "evaluate.py": "09289fc8823152cbe64acbaecf7b9db1d9dc1a0747f02a5da80cc053458f31de",
+    "parent_policy.py": "4a720c78b6abda7ae09b0a7c31b7df01a161e3e28704dd2f10aa9731a8932662",
+    "policy.py": "f847cbee50422339e04c1b65f8f7a6fd274833e369a083c39e554cd1851b1e7c",
+    "run.py": "09b863c37747c183845dfb9704849093b0ee3366b4937889780c2911c1d1208a"
+  },
+  "user_selection": {
+    "amended_plan_sha256": "1ea13409be30d8ec4a5af5e3b8e62fa05a07f2da1503a1553007287254ebbb71",
+    "candidate": "a1-15",
+    "finalization_job": "subagent-run-8cb42001-571a-4ad9-bcf8-8917a87ced3d",
+    "instruction": "just use the already validated leader and move on to final evaluation",
+    "other_outcomes_used_to_change_selection": false,
+    "partial_other_validation": [
+      {
+        "completed_groups": [
+          "validation-group-02",
+          "validation-group-01",
+          "validation-group-04",
+          "validation-group-00",
+          "validation-group-03",
+          "validation-group-06"
+        ],
+        "completed_rows": 192,
+        "id": "a1-09",
+        "interrupted": true,
+        "passed": false,
+        "phase": "validation",
+        "reason": "User selected a1-15; remaining validation stopped without ranking partial outcomes",
+        "wall_seconds": 970.1676606049296
+      }
+    ],
+    "selected_before_reserved": true,
+    "selection_monotonic": 548503.525718158,
+    "superseded_job": "subagent-run-53832540-45dc-48f4-af2a-d4c246643352",
+    "validation_trial_sha256": "9158711aae8e68a3d6ffa9767579b0c4dfe0cc5900f106b300723a88dd94e507"
+  },
+  "winner": {
+    "fallback_calls": 0,
+    "id": "a1-15",
+    "loop_seconds": 1804.922418169328,
+    "mean_fill_rate_percentage": 96.50022429414093,
+    "mean_service_level_percentage": 95.82416941411793,
+    "mean_total_cost": 19391849.6796875,
+    "parameters": {
+      "buffer": 1.0,
+      "deadband": 0.25,
+      "family": "A1",
+      "lot": 1.0,
+      "method": 1,
+      "setup": 1.0,
+      "weekend": 1.0
+    },
+    "passed": true,
+    "phase": "validation",
+    "rows": 256,
+    "solver_calls": 4360,
+    "wall_seconds": 1403.3489854079671
+  }
+}

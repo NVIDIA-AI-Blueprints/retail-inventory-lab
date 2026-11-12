@@ -11,7 +11,11 @@ import json
 from pathlib import Path
 
 import torch
-from inventory_lab.config import load_scenario_components, scenario_components_digest
+from inventory_lab.config import (
+    DEFAULT_SCENARIO_ID,
+    load_scenario_components,
+    scenario_components_digest,
+)
 from inventory_lab.sim import SimState
 from inventory_lab.sim.policy_inputs import resolve_policy_inputs
 
@@ -109,7 +113,7 @@ def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--output", type=Path, required=True)
     parser.add_argument("--device", choices=("cpu", "cuda"), default="cpu")
-    parser.add_argument("--scenario", default="baseline")
+    parser.add_argument("--scenario", default=DEFAULT_SCENARIO_ID)
     parser.add_argument("--width", type=int, default=128)
     parser.add_argument(
         "--message-aggregation", choices=("mean", "edge_gated_mean"), default="mean"
@@ -123,9 +127,7 @@ def main() -> None:
     args.output.mkdir(parents=True, exist_ok=False)
     torch.set_num_threads(1)
     torch.backends.cuda.matmul.allow_tf32 = False
-    components = load_scenario_components(
-        args.scenario, catalog_root="configs/scenarios", device="cpu"
-    )
+    components = load_scenario_components(args.scenario, device="cpu")
     graph = components.graph
     state = SimState.zeros(
         2,
@@ -269,6 +271,9 @@ def main() -> None:
     bundle = torch.load(path, weights_only=True)
     rejection_cases = [
         "schema",
+        "schema_1",
+        "schema_2",
+        "schema_3",
         "topology",
         "nonfinite",
         "normalization",
@@ -281,7 +286,7 @@ def main() -> None:
     if args.actor_normalization != "position":
         rejection_cases.append("actor_normalization")
     if args.actor_normalization == "semantic_v2":
-        rejection_cases.extend(("population_variance", "historical_schema"))
+        rejection_cases.append("population_variance")
     for name in rejection_cases:
         bad = copy.deepcopy(bundle)
         try:
@@ -297,8 +302,8 @@ def main() -> None:
                 bad["state_dict"]["actor_feature_mean"][0] += 1
             elif name == "population_variance":
                 bad["state_dict"]["actor_feature_population_variance"][0] = -1
-            elif name == "historical_schema":
-                bad["schema_version"] = 2
+            elif name.startswith("schema_"):
+                bad["schema_version"] = int(name.removeprefix("schema_"))
             elif name == "scenario":
                 bad["metadata"]["scenario_digest"] = "wrong"
                 validate_policy_bundle_for_scenario(bad, scenario_components=components)

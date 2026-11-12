@@ -16,13 +16,7 @@ import pytest
 import torch
 
 import inventory_lab.evaluation.monte_carlo as monte_carlo_module
-from inventory_lab.config import (
-    AggregationConfig,
-    EvaluationProtocol,
-    RuntimeConfig,
-    load_scenario_components,
-    scenario_components_digest,
-)
+from inventory_lab.config import AggregationConfig, EvaluationProtocol, RuntimeConfig, scenario_components_digest
 from inventory_lab.evaluation import run_scenario_evaluation
 from inventory_lab.evaluation.manifest import ExperimentManifest, build_scenario_manifest
 from inventory_lab.evaluation.monte_carlo import (
@@ -41,6 +35,7 @@ from inventory_lab.evaluation.reporting import save_results
 from inventory_lab.sim._trajectory import TRAJECTORY_FIELDS
 from inventory_lab.sim.kpi import _var_cvar
 from inventory_lab.sim.rollout import RolloutResult
+from tests.scenario_fixtures import load_test_scenario_components
 
 
 def _protocol(*, warmup: int = 0, measured: int | None = None) -> EvaluationProtocol:
@@ -54,7 +49,7 @@ def _protocol(*, warmup: int = 0, measured: int | None = None) -> EvaluationProt
 
 
 def test_direct_scenario_evaluation_is_reproducible_and_self_describing() -> None:
-    components = load_scenario_components("baseline", device="cpu")
+    components = load_test_scenario_components("baseline", device="cpu")
     runtime = RuntimeConfig(device="cpu", num_envs=2)
     def policy(state):
         return torch.zeros(state.inventory.shape[0], components.graph.num_actions)
@@ -91,7 +86,7 @@ def test_direct_scenario_evaluation_is_reproducible_and_self_describing() -> Non
 
 
 def test_pre_run_component_mutation_is_bound_into_execution_identity() -> None:
-    components = load_scenario_components("baseline", device="cpu")
+    components = load_test_scenario_components("baseline", device="cpu")
     original_digest = scenario_components_digest(components)
     components.initial_inventory_template.add_(1.0)
 
@@ -113,7 +108,7 @@ def test_pre_run_component_mutation_is_bound_into_execution_identity() -> None:
 
 
 def test_policy_triggered_component_mutation_fails_evaluation() -> None:
-    components = load_scenario_components("baseline", device="cpu")
+    components = load_test_scenario_components("baseline", device="cpu")
     mutated = False
 
     def mutating_policy(state):
@@ -135,7 +130,7 @@ def test_policy_triggered_component_mutation_fails_evaluation() -> None:
 
 
 def test_scenario_evaluation_rejects_invalid_measurement_window_before_rollout() -> None:
-    components = load_scenario_components("baseline", device="cpu")
+    components = load_test_scenario_components("baseline", device="cpu")
     with pytest.raises(ValueError, match="must equal horizon"):
         run_scenario_evaluation(
             scenario_components=components,
@@ -290,7 +285,7 @@ def test_batched_kpi_materialization_uses_one_cpu_transfer(
 
 
 def test_batched_kpi_records_match_per_episode_compatibility_helpers() -> None:
-    components = load_scenario_components("baseline", device="cpu")
+    components = load_test_scenario_components("baseline", device="cpu")
     graph = components.graph
     specs = [
         EpisodeSpec(episode_id=3, master_seed=17, rollout_seed=17),
@@ -363,7 +358,7 @@ def test_batched_kpi_records_match_per_episode_compatibility_helpers() -> None:
 def test_scenario_evaluation_processes_batched_kpis_on_cpu(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    components = load_scenario_components("baseline", device="cpu")
+    components = load_test_scenario_components("baseline", device="cpu")
     original_run_rollout = monte_carlo_module.run_rollout
     original_flat_record = monte_carlo_module._kpi_dict_to_flat_record
 
@@ -487,7 +482,7 @@ def test_round_robin_sharding_and_merge_are_deterministic() -> None:
 
 
 def test_four_local_episodes_fill_one_device_local_group() -> None:
-    components = load_scenario_components("baseline", device="cpu")
+    components = load_test_scenario_components("baseline", device="cpu")
     result = run_scenario_evaluation(
         scenario_components=components,
         policy=lambda state: torch.zeros(
@@ -518,7 +513,7 @@ def test_four_local_episodes_fill_one_device_local_group() -> None:
 
 
 def test_non_divisible_evaluation_uses_one_smaller_group_without_extra_rows() -> None:
-    components = load_scenario_components("baseline", device="cpu")
+    components = load_test_scenario_components("baseline", device="cpu")
     result = run_scenario_evaluation(
         scenario_components=components,
         policy=lambda state: torch.zeros(
@@ -560,7 +555,7 @@ def test_trajectory_selection_evaluation_artifact_roundtrip(tmp_path, fields, ve
 
     from inventory_lab.evaluation.reporting import save_results
 
-    components = load_scenario_components("baseline", device="cpu")
+    components = load_test_scenario_components("baseline", device="cpu")
     result = run_scenario_evaluation(
         scenario_components=components,
         policy=lambda state: torch.ones(state.inventory.shape[0], components.graph.num_actions),
@@ -586,7 +581,7 @@ def test_trajectory_selection_evaluation_artifact_roundtrip(tmp_path, fields, ve
 def test_invalid_late_trajectory_group_writes_nothing(tmp_path, corruption):
     from inventory_lab.evaluation.reporting import save_results
 
-    components = load_scenario_components("baseline", device="cpu")
+    components = load_test_scenario_components("baseline", device="cpu")
     result = run_scenario_evaluation(
         scenario_components=components,
         policy=lambda state: torch.ones(state.inventory.shape[0], components.graph.num_actions),
@@ -613,7 +608,7 @@ def test_invalid_late_trajectory_group_writes_nothing(tmp_path, corruption):
 def test_evaluation_rejects_recording_options_when_disabled(entrypoint):
     from inventory_lab.evaluation.monte_carlo import run_monte_carlo_evaluation
 
-    components = load_scenario_components("baseline", device="cpu")
+    components = load_test_scenario_components("baseline", device="cpu")
     function = run_scenario_evaluation if entrypoint == "scenario" else run_monte_carlo_evaluation
     with pytest.raises(ValueError, match="trajectory options"):
         function(scenario_components=components, policy=None, runtime=RuntimeConfig(device="cpu", num_envs=1),
@@ -631,7 +626,7 @@ def test_full_and_selective_saves_with_same_timestamp_are_isolated(tmp_path, mon
             return datetime(2026, 1, 1, tzinfo=UTC)
 
     monkeypatch.setattr(reporting, "datetime", FixedDatetime)
-    components = load_scenario_components("baseline", device="cpu")
+    components = load_test_scenario_components("baseline", device="cpu")
     result = run_scenario_evaluation(
         scenario_components=components,
         policy=lambda state: torch.ones(state.inventory.shape[0], components.graph.num_actions),
@@ -649,7 +644,7 @@ def test_full_and_selective_saves_with_same_timestamp_are_isolated(tmp_path, mon
 
 @pytest.mark.parametrize("seeds", [[2**53, 2**53 + 1], [2**63 - 2, 2**63 - 1]])
 def test_large_episode_identity_survives_evaluation_and_artifacts(tmp_path, seeds):
-    components = load_scenario_components("baseline", device="cpu")
+    components = load_test_scenario_components("baseline", device="cpu")
     runtime = RuntimeConfig(device="cpu", num_envs=2)
     protocol = EvaluationProtocol(
         num_episodes=2, episode_seeds=seeds, metrics=["total_cost"]

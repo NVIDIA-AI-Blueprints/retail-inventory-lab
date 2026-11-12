@@ -1,6 +1,7 @@
-scenario: baseline
+# Bounded CPU research recipe: 13 weekly cycles per episode; all 2,000 SKUs.
+scenario: constrained_economic_sku_classes
 seed: 42
-horizon: 425
+horizon: 91
 model:
   hidden_sizes:
   - 128
@@ -11,15 +12,15 @@ model:
   family: per_sku_gated_gnn
   backend: pyg
 imitation:
-  train_episodes: 64
-  validation_episodes: 16
-  epochs: 2000
-  minibatch_size: 10240
+  train_episodes: 8
+  validation_episodes: 2
+  epochs: 20
+  minibatch_size: 8000
   lr: 0.0003
   weight_decay: 0.0001
-  validate_every: 25
+  validate_every: 5
   max_grad_norm: 1.0
 runtime:
   device: cpu
-  num_envs: 32
+  num_envs: 2
   world_size: 1

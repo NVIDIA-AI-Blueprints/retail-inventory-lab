@@ -23,6 +23,7 @@ from inventory_lab.sim.demand import DemandSampler
 from inventory_lab.sim.lead_time import LeadTimeModule
 from inventory_lab.sim.policy_inputs import resolve_policy_inputs
 from inventory_lab.sim.transition import step as transition_step
+from tests.scenario_fixtures import load_test_scenario_components
 
 CONFIGS = Path(__file__).resolve().parents[2] / "tests" / "fixtures" / "configs"
 
@@ -34,7 +35,7 @@ def _load(path: Path) -> dict:
 @pytest.fixture
 def components():
     graph = compile_graph(
-        Path(__file__).resolve().parents[2] / "inventory_lab" / "scenarios" / "baseline" / "graph",
+        Path(__file__).resolve().parents[2] / "tests" / "fixtures" / "scenarios" / "baseline" / "graph",
         device="cpu",
     )
     demand = DemandSampler(
@@ -149,9 +150,9 @@ def _controlled_inputs(
 
 
 def test_factory_builds_graph_only_baseline_ss_policy() -> None:
-    from inventory_lab.config import BaselineSSPolicyConfig, load_scenario_components
+    from inventory_lab.config import BaselineSSPolicyConfig
 
-    graph = load_scenario_components("baseline", device="cpu").graph
+    graph = load_test_scenario_components("baseline", device="cpu").graph
     policy = build_policy(BaselineSSPolicyConfig(kind="baseline_ss_policy"), graph)
     assert isinstance(policy, BaselineSSPolicy)
     assert vars(policy).keys().isdisjoint({"demand_sampler", "cost_module", "forecast"})

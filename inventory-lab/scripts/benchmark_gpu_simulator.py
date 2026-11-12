@@ -52,7 +52,7 @@ def workloads(suite: str) -> list[Workload]:
     if suite == "execution":
         return [
             w
-            for scenario in ("baseline", "retail_18n_100sku_v1")
+            for scenario in ("constrained_economic_sku_classes",)
             for w in (
                 *[Workload(scenario, b, 32 if b <= 32 else 512, 8) for b in (1, 8, 32, 128, 512)],
                 Workload(scenario, 32, 32, 64),
@@ -61,12 +61,29 @@ def workloads(suite: str) -> list[Workload]:
             )
         ]
     if suite == "pipeline":
-        return [Workload("retail_18n_100sku_v1", b, b, 8, depth=d) for b in (32, 128, 512) for d in (1, 8, 32)]
+        return [
+            Workload("constrained_economic_sku_classes", b, b, 8, depth=d) for b in (32, 128, 512) for d in (1, 8, 32)
+        ]
     if suite == "trajectories":
-        return [Workload("retail_18n_100sku_v1", 32, e, h, trajectories=t, trajectory_chunk_size=c, trajectory_fields=f)
-                for e in (32, 128) for h in (8, 64)
-                for t, c, f in ((False, None, None), (True, None, None),
-                                (True, 4, None), (True, 4, ("inventory", "actions")))]
+        return [
+            Workload(
+                "constrained_economic_sku_classes",
+                32,
+                e,
+                h,
+                trajectories=t,
+                trajectory_chunk_size=c,
+                trajectory_fields=f,
+            )
+            for e in (32, 128)
+            for h in (8, 64)
+            for t, c, f in (
+                (False, None, None),
+                (True, None, None),
+                (True, 4, None),
+                (True, 4, ("inventory", "actions")),
+            )
+        ]
     raise ValueError(f"Unknown suite: {suite}")
 
 
@@ -463,7 +480,7 @@ def main() -> None:
         report["workloads"].append(row)
         (args.output_dir / "results.json").write_text(json.dumps(report, indent=2) + "\n")
         print(json.dumps(row), flush=True)
-    for scenario in ("baseline", "retail_18n_100sku_v1"):
+    for scenario in ("constrained_economic_sku_classes",):
         report["profiles"][scenario] = profile_workload(
             Workload(scenario, 32, 64, 8), args.output_dir / f"{scenario}-trace.json"
         )

@@ -20,7 +20,7 @@ from inventory_lab.sim.costs import CostModule
 from inventory_lab.sim.demand import DemandSampler
 from inventory_lab.sim.lead_time import LeadTimeModule
 
-BASELINE_CSV_DIR = Path(__file__).resolve().parents[1] / "inventory_lab" / "scenarios" / "baseline" / "graph"
+BASELINE_CSV_DIR = Path(__file__).resolve().parents[1] / "tests" / "fixtures" / "scenarios" / "baseline" / "graph"
 
 
 CONFIGS_DIR = Path(__file__).resolve().parents[1] / "tests" / "fixtures" / "configs"

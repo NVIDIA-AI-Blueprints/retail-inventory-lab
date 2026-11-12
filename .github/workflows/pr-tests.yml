@@ -69,11 +69,61 @@ jobs:
         run: |
           uv run --directory examples --frozen ruff format --check src
           uv run --directory examples --frozen ruff check src
-      - name: Evaluate baseline smoke
+      - name: Evaluate packaged scenario smoke
         run: |
           uv run --directory examples --frozen python src/s-s/evaluate.py \
-            --evaluation configs/evaluation/baseline_smoke.yaml \
+            --evaluation configs/evaluation/smoke.yaml \
             --output "${RUNNER_TEMP}/inventory-lab-example-smoke"
+      - name: Train and reload MLP and GNN smoke policies
+        working-directory: examples
+        run: |
+          set -euo pipefail
+          for family in mlp gnn; do
+            prefix=""
+            if [[ "$family" == gnn ]]; then prefix="gnn_"; fi
+            output="${RUNNER_TEMP}/inventory-${family}-smoke"
+            uv run --frozen python src/imitation/train.py \
+              --config "configs/training/${prefix}imitation_smoke.yaml" \
+              --prepare-data --output "${output}/teacher"
+            uv run --frozen python src/imitation/train.py \
+              --config "configs/training/${prefix}imitation_smoke.yaml" \
+              --dataset "${output}/teacher" --output "${output}/imitation"
+            uv run --frozen python src/imitation/evaluate.py \
+              --checkpoint "${output}/imitation/policy.pt" \
+              --evaluation configs/evaluation/smoke.yaml --output "${output}/imitation-eval"
+            uv run --frozen python src/ppo/train.py \
+              --config "configs/training/${prefix}ppo_smoke.yaml" \
+              --checkpoint "${output}/imitation/policy.pt" --output "${output}/ppo"
+            uv run --frozen python src/ppo/evaluate.py \
+              --checkpoint "${output}/ppo/policy.pt" \
+              --evaluation configs/evaluation/smoke.yaml --output "${output}/ppo-eval"
+          done
+
+      - name: Check recorded research examples
+        working-directory: examples
+        run: |
+          set -euo pipefail
+          uv run --frozen python -m common.check_research
+          uv run --frozen python src/ppo-graph-cuopt-refinement/check.py
+          output="${RUNNER_TEMP}/inventory-research-smoke"
+          for slug in baseline-ss-policy tuned-ss-thresholds ppo-graph-cuopt-refinement; do
+            uv run --frozen python "src/${slug}/evaluate.py" \
+              --evaluation configs/evaluation/research_smoke.yaml --output "${output}/${slug}"
+          done
+          for slug in baseline-ss-policy tuned-ss-thresholds; do
+            uv run --frozen python "src/${slug}/evaluate.py" \
+              --policy "${output}/${slug}/policy.json" \
+              --evaluation configs/evaluation/research_smoke.yaml --output "${output}/${slug}-reload"
+          done
+          uv run --frozen python src/tuned-ss-thresholds/search.py \
+            --evaluation configs/evaluation/research_smoke.yaml \
+            --validation configs/evaluation/research_validation_smoke.yaml \
+            --max-candidates 2 --finalists 1 --output "${output}/search"
+          uv run --frozen python src/ppo-graph-cuopt-refinement/train.py \
+            --config configs/training/research_ppo_smoke.yaml --output "${output}/training"
+          uv run --frozen python src/ppo-graph-cuopt-refinement/evaluate.py \
+            --checkpoint "${output}/training/policy.pt" \
+            --evaluation configs/evaluation/research_smoke.yaml --output "${output}/reload"
 
   tests:
     name: ${{ matrix.package }} / Python ${{ matrix.python-version }}

@@ -1,0 +1,47 @@
+# Paths are relative to this recipe. Rates: holding CU/unit/day; lost sales CU/unit.
+source: {id: constrained_economic_sku_classes}
+reference: retail_10n_2000sku_constrained_v1
+reference_rates: {dc_holding: 0.01, store_holding: 0.04, lost_sales: 10.0}
+# Authoring inputs only; preparation writes separate, ordinary protocol YAMLs.
+evaluation:
+  metrics: [total_cost, holding_cost, lost_sales_cost, lost_sales_units, fill_rate,
+            service_level, stockout_events, inventory_turns, var_95, cvar_95]
+  aggregation:
+    compute_mean: true
+    compute_std: true
+    compute_quantiles: [0.05, 0.5, 0.95]
+  protocols:
+    smoke: {num_episodes: 2, seed_start: 30001, warmup_steps: 7, measurement_steps: 14}
+    dev: {num_episodes: 16, seed_start: 31001, warmup_steps: 180, measurement_steps: 365}
+    # Reserved until policy selection is complete.
+    final: {num_episodes: 1000, seed_start: 41001, warmup_steps: 180, measurement_steps: 365}
+variants:
+  constrained_holding_2x:
+    dc_holding: 0.02
+    store_holding: 0.08
+    lost_sales: 10.0
+  constrained_economic_balanced:
+    dc_holding: 0.02
+    store_holding: 0.08
+    lost_sales: 5.0
+  constrained_economic_strong:
+    dc_holding: 0.04
+    store_holding: 0.16
+    lost_sales: 5.0
+  constrained_economic_sku_classes:
+    dc_holding: 0.02
+    store_holding: 0.08
+    lost_sales: 5.0
+    # Positions repeat within each consecutive block of ten SKU IDs.
+    # The remaining 60% use the standard rates above.
+    classes:
+      availability_sensitive:
+        positions: [1, 10]
+        dc_holding: 0.01
+        store_holding: 0.04
+        lost_sales: 7.5
+      inventory_sensitive:
+        positions: [2, 9]
+        dc_holding: 0.03
+        store_holding: 0.12
+        lost_sales: 2.5

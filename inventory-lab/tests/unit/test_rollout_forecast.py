@@ -30,7 +30,7 @@ def _load(path: Path) -> dict:
 
 def _kwargs() -> dict[str, Any]:
     graph = compile_graph(
-        Path(__file__).resolve().parents[2] / "inventory_lab" / "scenarios" / "baseline" / "graph",
+        Path(__file__).resolve().parents[2] / "tests" / "fixtures" / "scenarios" / "baseline" / "graph",
         device="cpu",
     )
     demand = DemandSampler(

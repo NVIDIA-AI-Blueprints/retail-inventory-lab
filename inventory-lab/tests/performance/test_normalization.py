@@ -78,7 +78,7 @@ def test_warmed_normalized_environment_step_has_no_host_reads(gpu_device, monkey
     monkeypatch.setattr(RunningMeanStdTransform, "_normalize_tensordict", profile_normalization)
 
     base = make_scenario_torchrl_env(
-        scenario="baseline", runtime=RuntimeConfig(device=str(gpu_device), num_envs=2),
+        scenario="constrained_economic_sku_classes", runtime=RuntimeConfig(device=str(gpu_device), num_envs=2),
         horizon=16, base_seed=7,
         observation=ObservationConstructionConfig(time_scale_steps=16, normalize=True),
         action_decoder=ActionConfig(method="clamp", scale=1.0, round_to_int=False),

@@ -8,14 +8,15 @@ from __future__ import annotations
 import pytest
 import torch
 
-from inventory_lab.config import EvaluationProtocol, RuntimeConfig, load_scenario_components
+from inventory_lab.config import EvaluationProtocol, RuntimeConfig
 from inventory_lab.evaluation import run_scenario_evaluation
 from inventory_lab.sim import PolicyInputs, SimState
 from inventory_lab.sim.policy_inputs import configured_policy_inputs
+from tests.scenario_fixtures import load_test_scenario_components
 
 
 def test_provider_is_forwarded_and_action_mask_is_validated() -> None:
-    components = load_scenario_components("baseline", device="cpu")
+    components = load_test_scenario_components("baseline", device="cpu")
     protocol = EvaluationProtocol(
         num_episodes=1, episode_seeds=[123], metrics=["total_cost"]
     )

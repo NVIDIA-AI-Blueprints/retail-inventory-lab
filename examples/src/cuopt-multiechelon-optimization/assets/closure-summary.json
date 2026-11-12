@@ -1,0 +1,247 @@
+{
+  "basis": "VALIDATION \u2014 user-directed early closure, not reserved final1000",
+  "components": {
+    "fixed_ordering": 1323342.625,
+    "holding": 4471010.55078125,
+    "lost_sales_penalty": 2041048.583984375,
+    "shipping": 11556447.68359375,
+    "variable_ordering": 0.0
+  },
+  "cvar_tail_count": 13,
+  "elapsed_seconds": 12522.614368440001,
+  "evaluation_processes_remaining": 0,
+  "fallback_calls": 0,
+  "groups": 8,
+  "metrics": {
+    "cvar_95_total_cost": 19492111.846153848,
+    "mean_fill_rate_percentage": 96.50022429414093,
+    "mean_service_level_percentage": 95.82416941411793,
+    "mean_total_cost": 19391849.6796875,
+    "total_cost_std": 45787.866418857244
+  },
+  "original_contract_complete": false,
+  "original_deadline": "2026-11-06T08:39:52.383785+00:00",
+  "paired_metric_differences": {
+    "cvar_95_total_cost": -2298496.769230768,
+    "mean_fill_rate_percentage": 11.482048616744578,
+    "mean_service_level_percentage": 11.433249898254871,
+    "mean_total_cost": -2232457.453125,
+    "total_cost_std": -28123.36615144105
+  },
+  "parent_components": {
+    "fixed_ordering": 1730906.80859375,
+    "holding": 2759367.64453125,
+    "lost_sales_penalty": 8075331.3359375,
+    "shipping": 9058703.37109375,
+    "variable_ordering": 0.0
+  },
+  "parent_metrics": {
+    "cvar_95_total_cost": 21790608.615384616,
+    "mean_fill_rate_percentage": 85.01817567739636,
+    "mean_service_level_percentage": 84.39091951586306,
+    "mean_total_cost": 21624307.1328125,
+    "total_cost_std": 73911.23257029829
+  },
+  "parent_subgroups": {
+    "class": {
+      "cost": [
+        3485292.177383423,
+        12816887.509277344,
+        5322127.5193481445
+      ],
+      "labels": [
+        "availability_sensitive",
+        "standard",
+        "inventory_sensitive"
+      ],
+      "pooled_fill_percentage": [
+        99.96999168900082,
+        89.63635340848006,
+        56.21103195099875
+      ],
+      "pooled_service_percentage": [
+        99.96836807041952,
+        89.73873408069349,
+        52.770029564426366
+      ]
+    },
+    "region": {
+      "cost": [
+        9140980.759765625,
+        12483326.446777344
+      ],
+      "labels": [
+        "A",
+        "B"
+      ],
+      "pooled_fill_percentage": [
+        84.71073220045292,
+        85.23400506878372
+      ],
+      "pooled_service_percentage": [
+        84.66837863869863,
+        84.11346131207192
+      ]
+    },
+    "speed": {
+      "cost": [
+        10865697.764892578,
+        9625839.751953125,
+        1132769.6202392578
+      ],
+      "labels": [
+        "fast",
+        "medium",
+        "slow"
+      ],
+      "pooled_fill_percentage": [
+        84.82232515579732,
+        85.65859459621424,
+        79.60842400739999
+      ],
+      "pooled_service_percentage": [
+        76.12404283497432,
+        82.48561135488013,
+        93.07768576983447
+      ]
+    },
+    "store": {
+      "cost": [
+        2577060.370361328,
+        3106720.7482910156,
+        3605681.6752929688,
+        4108596.1076660156
+      ],
+      "labels": [
+        "retailer_0",
+        "retailer_1",
+        "retailer_2",
+        "retailer_3"
+      ],
+      "pooled_fill_percentage": [
+        85.09725411321799,
+        84.3886523844244,
+        85.43505473050064,
+        85.05707777636201
+      ],
+      "pooled_service_percentage": [
+        85.28089950770547,
+        84.05585776969178,
+        84.4656694135274,
+        83.76125321061643
+      ]
+    }
+  },
+  "rows": 256,
+  "saved_final_groups": [],
+  "saved_final_rows": 0,
+  "sd_ddof": 1,
+  "selected_policy": "a1-15",
+  "solver_status_counts": {
+    "1": 4359,
+    "4": 1
+  },
+  "source_hashes": {
+    "evaluate.py": "09289fc8823152cbe64acbaecf7b9db1d9dc1a0747f02a5da80cc053458f31de",
+    "parent_policy.py": "4a720c78b6abda7ae09b0a7c31b7df01a161e3e28704dd2f10aa9731a8932662",
+    "policy.py": "f847cbee50422339e04c1b65f8f7a6fd274833e369a083c39e554cd1851b1e7c",
+    "run.py": "09b863c37747c183845dfb9704849093b0ee3366b4937889780c2911c1d1208a"
+  },
+  "subgroups": {
+    "class": {
+      "cost": [
+        3375938.3315429688,
+        11800824.474609375,
+        4215086.474365234
+      ],
+      "labels": [
+        "availability_sensitive",
+        "standard",
+        "inventory_sensitive"
+      ],
+      "pooled_fill_percentage": [
+        98.93479783617431,
+        97.60749104806855,
+        90.7436898238801
+      ],
+      "pooled_service_percentage": [
+        99.06013350813356,
+        97.43348851312786,
+        87.7602458797089
+      ]
+    },
+    "region": {
+      "cost": [
+        8255828.13671875,
+        11136021.24609375
+      ],
+      "labels": [
+        "A",
+        "B"
+      ],
+      "pooled_fill_percentage": [
+        96.47389909453916,
+        96.51870268160029
+      ],
+      "pooled_service_percentage": [
+        95.97109321489727,
+        95.67724475599316
+      ]
+    },
+    "speed": {
+      "cost": [
+        9414618.797851562,
+        8875669.924804688,
+        1101560.7192382812
+      ],
+      "labels": [
+        "fast",
+        "medium",
+        "slow"
+      ],
+      "pooled_fill_percentage": [
+        96.7617751530246,
+        96.79471667010053,
+        88.04612972513497
+      ],
+      "pooled_service_percentage": [
+        94.33969793450343,
+        96.06367214255137,
+        96.41464442422945
+      ]
+    },
+    "store": {
+      "cost": [
+        1714352.0522460938,
+        2007190.748046875,
+        2365954.4450683594,
+        2653655.770263672
+      ],
+      "labels": [
+        "retailer_0",
+        "retailer_1",
+        "retailer_2",
+        "retailer_3"
+      ],
+      "pooled_fill_percentage": [
+        96.52836264752506,
+        96.42851581281775,
+        96.56206911213721,
+        96.48053944834055
+      ],
+      "pooled_service_percentage": [
+        96.1139870505137,
+        95.82819937928082,
+        95.76879227311645,
+        95.58569723886986
+      ]
+    }
+  },
+  "user_waived": [
+    "remaining reserved1000 evaluation",
+    "selected-policy original diagnostics and relocated replay",
+    "new paired bootstrap/confidence assessment",
+    "full export completeness"
+  ],
+  "validation_cost_improvement_percentage": 10.323833450078467
+}

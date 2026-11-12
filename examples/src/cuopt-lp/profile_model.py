@@ -12,15 +12,14 @@ import numpy as np
 import torch
 from benchmark import restore
 from config import LPConfig
-from decomposition import SKUBlocks
 from formulation import Formulation
 from inventory_lab.config import load_scenario_components
 from inventory_lab.sim.policy_inputs import configured_policy_inputs
 from inventory_lab.sim.state import SimState
-from policy import compatibility, export_bundle
 from solver import CuOptSolver
 
 from common.evaluation import write_json
+from policy import compatibility, export_bundle
 
 
 def main() -> None:
@@ -37,9 +36,7 @@ def main() -> None:
     args.output.mkdir(parents=True, exist_ok=False)
     torch.set_num_threads(1)
     config = LPConfig.read(args.policy)
-    components = load_scenario_components(
-        args.scenario, catalog_root="configs/scenarios", device="cpu"
-    )
+    components = load_scenario_components(args.scenario, device="cpu")
     graph = components.graph
     state = SimState.zeros(
         2,
@@ -74,9 +71,6 @@ def main() -> None:
     }
     started = time.perf_counter()
     formulation = Formulation(graph, config)
-    partition = (
-        SKUBlocks(formulation, config.sku_block_size) if config.sku_block_size else None
-    )
     initialization_seconds = time.perf_counter() - started
     solver = CuOptSolver(config, args.solver_python)
     solver.parameters["log_to_console"] = args.log_solver
@@ -107,25 +101,10 @@ def main() -> None:
             }
             started = time.perf_counter()
             try:
-                blocks = (
-                    partition.split(lp)
-                    if partition
-                    else [(np.arange(graph.num_actions), lp)]
-                )
-                action = np.zeros(graph.num_actions, dtype=np.float32)
-                diagnostics = []
-                for indices, block in blocks:
-                    requested, diagnostic = solver.solve(block)
-                    action[indices] = requested
-                    diagnostics.append(diagnostic)
-                record["block_solves"] = diagnostics
-                record["planning_objective"] = sum(
-                    row["planning_objective"] for row in diagnostics
-                )
-                record["max_primal_absolute"] = max(
-                    row["primal_absolute"] for row in diagnostics
-                )
-                record["block_count"] = len(blocks)
+                action, diagnostic = solver.solve(lp)
+                record["solve"] = diagnostic
+                record["planning_objective"] = diagnostic["planning_objective"]
+                record["max_primal_absolute"] = diagnostic["primal_absolute"]
                 record["request_units"] = float(action.sum(dtype=np.float64))
                 record["positive_request_lines"] = int((action > 0).sum())
                 record["positive_lines_below_one_milliunit"] = int(

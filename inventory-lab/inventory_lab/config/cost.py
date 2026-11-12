@@ -12,7 +12,7 @@ from __future__ import annotations
 
 from typing import Literal
 
-from pydantic import BaseModel, ConfigDict, ValidationInfo, field_validator
+from pydantic import BaseModel, ConfigDict, Field, ValidationInfo, field_validator
 
 from inventory_lab.config._numeric import validate_finite_float32
 
@@ -50,19 +50,40 @@ class ShippingCostConfig(BaseModel):
         return _validate_nonnegative_cost(v, "default_per_unit")
 
 
+class SkuCostConfig(BaseModel):
+    """One node's default rate and explicit SKU overrides."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    default: float
+    per_sku: dict[int, float] = Field(default_factory=dict)
+
+    @field_validator("default")
+    @classmethod
+    def default_must_be_executable(cls, value: float) -> float:
+        return _validate_nonnegative_cost(value, "default")
+
+    @field_validator("per_sku")
+    @classmethod
+    def overrides_must_be_executable(cls, values: dict[int, float]) -> dict[int, float]:
+        for sku_id, value in values.items():
+            _validate_nonnegative_cost(value, f"per_sku SKU {sku_id}")
+        return values
+
+
 class ObjectiveConfig(BaseModel):
     """Strict simulator-owned business-cost additions for a scenario."""
 
     model_config = ConfigDict(extra="forbid")
 
     reward_mode: Literal["negative_total_cost"]
-    holding_cost: dict[str, float]
-    lost_sales_penalty: dict[str, float]
+    holding_cost: dict[str, SkuCostConfig]
+    lost_sales_penalty: dict[str, SkuCostConfig]
     fixed_order_cost: dict[str, float]
     variable_order_cost: VariableOrderCostConfig
     shipping_cost: ShippingCostConfig
 
-    @field_validator("holding_cost", "lost_sales_penalty", "fixed_order_cost")
+    @field_validator("fixed_order_cost")
     @classmethod
     def cost_maps_must_be_executable(cls, values: dict[str, float], info: ValidationInfo) -> dict[str, float]:
         field_name = info.field_name
@@ -75,5 +96,6 @@ class ObjectiveConfig(BaseModel):
 __all__ = [
     "ObjectiveConfig",
     "ShippingCostConfig",
+    "SkuCostConfig",
     "VariableOrderCostConfig",
 ]

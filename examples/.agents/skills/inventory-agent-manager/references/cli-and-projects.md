@@ -14,10 +14,10 @@ without an `arena` subgroup. The Python package and state paths are unchanged.
 In a source checkout, preserve the target repository as the working directory:
 
 ```bash
-uv run --project /absolute/path/to/retail-inventory-lab/agent inventory-arena [COMMAND]
+uv run --project /absolute/path/to/retail-inventory-lab/inventory-arena inventory-arena [COMMAND]
 ```
 
-Avoid `uv run --directory agent` when project scoping matters because it changes
+Avoid `uv run --directory inventory-arena` when project scoping matters because it changes
 the working directory.
 
 ## Commands
@@ -34,16 +34,11 @@ the working directory.
 | `inventory-arena project init AGENT_TYPE... [PATH]` | Idempotently initialize a project and selected Arena MCP clients. |
 | `inventory-arena project update` | Reinstall bundled skills and `AGENTS.md`, then verify detected harness MCP clients. |
 | `inventory-arena project status [--json]` | Print an experiment board or JSON. |
-| `inventory-arena project clear [-y]` | Delete current project Arena state after confirmation. |
 | `inventory-arena status [--json]` | Query a running API for health and readiness. |
 
 The edit commands honor `$EDITOR`, default to `vim`, validate private drafts,
 and atomically replace active files only after validation. Never inspect or
 populate secret values.
-
-`project clear` removes the current repository's experiments, subagent jobs,
-and judge inbox state under `$AGENT_ROOT/projects/`. It preserves the repository,
-shared configuration, secrets, and logs. Stop Arena before clearing.
 
 ## Project Initialization
 

@@ -10,7 +10,7 @@ import numpy as np
 import torch
 from config import LPConfig
 from formulation import Formulation
-from inventory_lab.config import load_scenario_components
+from inventory_lab.config import DEFAULT_SCENARIO_ID, load_scenario_components
 from inventory_lab.sim.costs import CostParameters
 from inventory_lab.sim.forecast import ForecastMoments
 from inventory_lab.sim.policy_inputs import PolicyInputs
@@ -37,31 +37,14 @@ def restore(snapshot: dict, components) -> SimState:
     return state
 
 
-def main() -> None:
-    parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--states", type=Path, required=True)
-    parser.add_argument("--solver-python", required=True)
-    parser.add_argument("--policy", type=Path)
-    parser.add_argument("--robustness", action="store_true")
-    parser.add_argument("--output", type=Path, required=True)
-    args = parser.parse_args()
-    args.output.mkdir(parents=True, exist_ok=False)
-    components = load_scenario_components(
-        "baseline", catalog_root="configs/scenarios", device="cpu"
-    )
-    states = torch.load(args.states, weights_only=True)
-    results = []
-    base = (
-        LPConfig.read(args.policy).model_dump()
-        if args.policy
-        else LPConfig().model_dump()
-    )
+def benchmark_configs(base: LPConfig, *, robustness: bool = False) -> list[LPConfig]:
+    """Validate the full sweep; compare cold solves without recovery fallbacks."""
     settings = [
         {"method": method, "presolve": presolve}
         for method in ("pdlp", "barrier")
         for presolve in (True, False)
     ]
-    if args.robustness:
+    if robustness:
         settings = [
             {
                 "method": "barrier",
@@ -77,10 +60,39 @@ def main() -> None:
                 (1e-9, True, 1),
             )
         ] + [{"method": "pdlp", "tolerance": 1e-6}]
-    for index, overrides in enumerate(settings):
-        if overrides["method"] == "pdlp":
-            overrides.update(recovery_method="none", barrier_iteration_limit=None)
-        config = LPConfig.model_validate(dict(base, **overrides))
+    candidates = []
+    for overrides in settings:
+        candidate = {
+            **base.model_dump(),
+            "primal_dual_initialization": False,
+            "recovery_method": "none",
+            "pdlp_recovery_mode": None,
+            "restart_worker_on_failure": False,
+            **overrides,
+        }
+        if candidate["method"] == "pdlp":
+            candidate["barrier_iteration_limit"] = None
+        else:
+            candidate["pdlp_mode"] = "default"
+        candidates.append(LPConfig.model_validate(candidate))
+    return candidates
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--states", type=Path, required=True)
+    parser.add_argument("--solver-python", required=True)
+    parser.add_argument("--policy", type=Path)
+    parser.add_argument("--robustness", action="store_true")
+    parser.add_argument("--output", type=Path, required=True)
+    args = parser.parse_args()
+    args.output.mkdir(parents=True, exist_ok=False)
+    components = load_scenario_components(DEFAULT_SCENARIO_ID, device="cpu")
+    states = torch.load(args.states, weights_only=True)
+    results = []
+    base = LPConfig.read(args.policy) if args.policy else LPConfig()
+    candidates = benchmark_configs(base, robustness=args.robustness)
+    for index, config in enumerate(candidates):
         solver = CuOptSolver(config, args.solver_python)
         formulation = Formulation(components.graph, config)
         measurements = []
@@ -106,7 +118,7 @@ def main() -> None:
         write_json(args.output / f"settings-{index}.json", results[-1])
         valid = [r["solve_seconds"] for r in measurements if "error" not in r]
         print(
-            overrides,
+            config.model_dump(),
             "median_s",
             float(np.median(valid)) if valid else None,
             flush=True,

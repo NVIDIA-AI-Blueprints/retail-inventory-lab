@@ -25,7 +25,7 @@ Run the native reference from the `examples/` directory:
 
 ```bash
 uv run --frozen python src/s-s/evaluate.py \
-  --evaluation configs/evaluation/baseline_smoke.yaml \
+  --evaluation configs/evaluation/smoke.yaml \
   --output /tmp/inventory-lab-ss
 ```
 

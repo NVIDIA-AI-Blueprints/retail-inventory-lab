@@ -12,12 +12,8 @@ import pytest
 from pydantic import ValidationError
 
 import inventory_lab.config as config
-from inventory_lab.config import (
-    ObjectiveConfig,
-    ObservationConstructionConfig,
-    ScenarioConfig,
-    load_scenario,
-)
+from inventory_lab.config import ObjectiveConfig, ObservationConstructionConfig, ScenarioConfig
+from tests.scenario_fixtures import load_test_scenario
 
 
 def test_legacy_top_level_experiment_shape_is_strictly_rejected() -> None:
@@ -68,7 +64,7 @@ def test_removed_network_module_cannot_be_imported() -> None:
 
 
 def test_scenario_objective_rejects_removed_accounting_field() -> None:
-    objective = load_scenario("baseline").objective.model_dump()
+    objective = load_test_scenario("baseline").objective.model_dump()
     objective["accounting"] = {"aggregate_on_device": True}
     with pytest.raises(ValidationError, match="accounting"):
         ObjectiveConfig.model_validate(objective)

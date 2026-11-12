@@ -28,7 +28,12 @@ def main() -> None:
     parser.add_argument("--checkpoint", type=Path, required=True)
     parser.add_argument("--audit", type=Path, required=True)
     parser.add_argument("--scenario", required=True)
-    parser.add_argument("--catalog", type=Path, default=Path("configs/scenarios"))
+    parser.add_argument(
+        "--catalog",
+        type=Path,
+        default=None,
+        help="Optional custom catalog; defaults to packaged scenarios",
+    )
     parser.add_argument("--output", type=Path, required=True)
     args = parser.parse_args()
     torch.set_num_threads(1)

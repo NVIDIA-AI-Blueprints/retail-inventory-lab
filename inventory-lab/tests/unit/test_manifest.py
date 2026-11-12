@@ -9,21 +9,17 @@ from pathlib import Path
 
 import pytest
 
-from inventory_lab.config import (
-    EvaluationProtocol,
-    RuntimeConfig,
-    load_scenario_components,
-    scenario_components_digest,
-)
+from inventory_lab.config import EvaluationProtocol, RuntimeConfig, scenario_components_digest
 from inventory_lab.evaluation.manifest import (
     ExperimentManifest,
     build_scenario_manifest,
     completed_execution_identity,
 )
+from tests.scenario_fixtures import load_test_scenario_components
 
 
 def test_scenario_manifest_round_trip(tmp_path: Path) -> None:
-    components = load_scenario_components("baseline", device="cpu")
+    components = load_test_scenario_components("baseline", device="cpu")
     protocol = EvaluationProtocol(
         num_episodes=2, episode_seeds=[11, 22], metrics=["total_cost"]
     )
@@ -47,7 +43,7 @@ def test_scenario_manifest_round_trip(tmp_path: Path) -> None:
 
 
 def test_scenario_manifest_rejects_inconsistent_completed_identity() -> None:
-    components = load_scenario_components("baseline", device="cpu")
+    components = load_test_scenario_components("baseline", device="cpu")
     protocol = EvaluationProtocol(
         num_episodes=1, episode_seeds=[11], metrics=["total_cost"]
     )

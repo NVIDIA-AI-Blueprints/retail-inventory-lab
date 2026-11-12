@@ -1,0 +1,24 @@
+# Bounded CPU research recipe: 13 weekly cycles per episode; all 2,000 SKUs.
+scenario: constrained_economic_sku_classes
+seed: 42
+horizon: 91
+model:
+  hidden_sizes:
+  - 128
+  - 128
+  quantity_std: 0.1
+  bound_multiplier: 4.0
+  unsupported_gate_floor: 0.005
+imitation:
+  train_episodes: 8
+  validation_episodes: 2
+  epochs: 20
+  minibatch_size: 8000
+  lr: 0.0003
+  weight_decay: 0.0001
+  validate_every: 5
+  max_grad_norm: 1.0
+runtime:
+  device: cpu
+  num_envs: 2
+  world_size: 1

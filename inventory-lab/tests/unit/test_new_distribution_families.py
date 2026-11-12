@@ -15,11 +15,7 @@ from pydantic import ValidationError
 
 from inventory_lab.config import ActualDemandConfig, ActualLeadTimeConfig, RuntimeConfig
 from inventory_lab.config.policy import ActionConfig, ObservationConstructionConfig
-from inventory_lab.config.scenario import (
-    ScenarioReference,
-    load_scenario_components,
-    scenario_components_digest,
-)
+from inventory_lab.config.scenario import ScenarioReference, scenario_components_digest
 from inventory_lab.envs.factory import make_scenario_vec_env
 from inventory_lab.sim.buffers import StepBuffers
 from inventory_lab.sim.demand import DemandSampler
@@ -29,6 +25,7 @@ from inventory_lab.sim.randomness import make_named_generator
 from inventory_lab.sim.rollout import run_rollout
 from inventory_lab.sim.state import SimState
 from inventory_lab.sim.transition import step
+from tests.scenario_fixtures import load_test_scenario_components
 
 
 def demand_config(mean=0.1, std=0.12**0.5, **changes):
@@ -64,7 +61,7 @@ def lead_config(pmf=None, **changes):
 def components(tmp_path, device):
     # Exercise YAML parsing, consistency checks, construction and identity as a
     # consumer does, without shipping a second example scenario in Phase 1.
-    source = Path(__file__).resolve().parents[2] / "inventory_lab/scenarios/baseline"
+    source = Path(__file__).resolve().parents[2] / "tests/fixtures/scenarios/baseline"
     bundle = tmp_path / "new-families"
     shutil.copytree(source, bundle)
     raw = yaml.safe_load((bundle / "demand.yaml").read_text())
@@ -74,7 +71,7 @@ def components(tmp_path, device):
             params["std"] = sqrt(params["mean"] + params["mean"] ** 2 / 4)
     (bundle / "demand.yaml").write_text(yaml.safe_dump(raw))
     (bundle / "lead_time.yaml").write_text(yaml.safe_dump(lead_config().model_dump(exclude_none=True)))
-    return load_scenario_components(
+    return load_test_scenario_components(
         ScenarioReference(path="new-families"),
         workspace_root=tmp_path,
         device=device,

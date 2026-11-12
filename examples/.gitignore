@@ -46,8 +46,14 @@ htmlcov/
 # Logs
 *.log
 
-# Curated run files are allowlisted in runs/.gitignore.
-# Newly generated run artifacts remain ignored by that file.
+# Keep the output directory, but never track generated runs.
+!/runs/
+/runs/*
+!/runs/.gitkeep
+
+# Selected small checkpoints are explicit example inputs.
+!/src/ppo-graph-cuopt-refinement/assets/*.pt
+!/src/ppo-graph-cuopt-refinement/assets/checkpoint-ancestry/*.pt
 
 # Consolidated skills and checked-in tool configuration
 # .agents/, .codex/, and .vscode/ are intentionally versionable.

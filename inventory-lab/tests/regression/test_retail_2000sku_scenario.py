@@ -20,7 +20,7 @@ from inventory_lab.sim.policy_inputs import resolve_policy_inputs
 from inventory_lab.sim.state import SimState
 from inventory_lab.sim.transition import step
 
-SCENARIO = "retail_10n_2000sku_v1"
+SCENARIO = "constrained_economic_sku_classes"
 FACTORS = [Fraction(3, 4), Fraction(9, 10), Fraction(11, 10), Fraction(5, 4)]
 
 
@@ -85,7 +85,7 @@ def test_all_demand_and_initial_inventory_values(retail):
     torch.testing.assert_close(retail.initial_inventory_template[4:], inventory, rtol=0, atol=0)
     assert means.sum().item() == pytest.approx(41720)
     assert retail.scenario.supplier.infinite_stock
-    assert retail.graph.capacity_pools.pool_daily_cap.numel() == 0
+    assert retail.graph.capacity_pools.pool_daily_cap.numel() == 6
 
 
 @pytest.mark.parametrize("rank", [1, 2])
@@ -182,7 +182,7 @@ def test_public_evaluation_and_gym_replay(retail):
 
 
 def test_evaluation_protocol():
-    path = Path(__file__).resolve().parents[3] / "examples/configs/evaluation/retail_10n_2000sku.yaml"
+    path = Path(__file__).resolve().parents[3] / "examples/configs/evaluation/constrained_economic_sku_classes.yaml"
     protocol = EvaluationProtocol.model_validate(yaml.safe_load(path.read_text()))
     assert protocol.warmup_steps == 60 and protocol.measurement_steps == 365
     assert len(protocol.episode_seeds) == 16

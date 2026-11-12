@@ -8,7 +8,6 @@ from __future__ import annotations
 import pytest
 import torch
 
-from inventory_lab.config import load_scenario_components
 from inventory_lab.sim.policy_inputs import resolve_policy_inputs
 from inventory_lab.sim.rollout import RolloutResult, run_rollout
 from inventory_lab.sim.state import SimState
@@ -19,12 +18,13 @@ from tests.retail_fixtures import demand_sampler as demand_sampler
 from tests.retail_fixtures import graph as graph
 from tests.retail_fixtures import lead_time_module as lead_time_module
 from tests.retail_fixtures import policy as policy
+from tests.scenario_fixtures import load_test_scenario_components
 
 
 class TestSupplyPaths:
     def test_every_action_lies_on_a_supplier_to_demand_path(self, graph):
         """Every retail action must be both supply-reachable and demand-useful."""
-        configured_demand = load_scenario_components("retail_18n_100sku_v1", device="cpu").demand_sampler
+        configured_demand = load_test_scenario_components("retail_18n_100sku_v1", device="cpu").demand_sampler
         action_pairs = set(
             zip(
                 graph.action_edge.detach().cpu().tolist(),

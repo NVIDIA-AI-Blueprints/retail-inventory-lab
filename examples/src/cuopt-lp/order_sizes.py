@@ -65,9 +65,7 @@ def main() -> None:
     args.output.mkdir(parents=True, exist_ok=False)
     torch.set_num_threads(1)
     compare(args.reference, args.candidate, identical=False)
-    components = load_scenario_components(
-        args.scenario, catalog_root="configs/scenarios", device="cpu"
-    )
+    components = load_scenario_components(args.scenario, device="cpu")
     graph = components.graph
     rows = []
     summary = []

@@ -42,7 +42,7 @@ with its experiment and only genuinely useful shared code in
 ## Workflow
 
 1. Inspect the parent policy, its evaluation context, and the closest maintained
-   example under `inventory-lab/examples/`.
+   example under `examples/`.
 2. For a new policy or numerical change, state one falsifiable hypothesis and
    the expected operational effect. For a refactor, identify the existing behavior
    that must be preserved rather than inventing a new policy hypothesis.
@@ -63,7 +63,8 @@ Write the experiment report to the user-specified path or the path supplied in
 an Arena developer prompt; otherwise use `src/<slug>/README.md`. Keep implementation under
 `src/<slug>/` and generated evaluation artifacts under `runs/<slug>/`.
 
-The completed experiment report must identify:
+Use [experiment-report.md](references/experiment-report.md) for the final report
+layout and evidence requirements. The completed experiment report must identify:
 
 - the hypothesis and exact mutation from the parent;
 - observation, action, graph, and device contracts;

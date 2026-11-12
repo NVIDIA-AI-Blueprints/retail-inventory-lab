@@ -7,7 +7,11 @@ import argparse
 from pathlib import Path
 
 import torch
-from inventory_lab.config import load_scenario_components, scenario_components_digest
+from inventory_lab.config import (
+    DEFAULT_SCENARIO_ID,
+    load_scenario_components,
+    scenario_components_digest,
+)
 from inventory_lab.policies import BaselineSSPolicy
 from inventory_lab.sim import SimState, run_rollout
 from inventory_lab.sim.policy_inputs import resolve_policy_inputs
@@ -30,7 +34,7 @@ def main() -> None:
     args.output.mkdir(parents=True, exist_ok=False)
     torch.set_num_threads(1)
     torch.manual_seed(42)
-    components = load_scenario_components("baseline", catalog_root="configs/scenarios")
+    components = load_scenario_components(DEFAULT_SCENARIO_ID)
     state = SimState.zeros(
         2,
         components.graph,
@@ -52,10 +56,13 @@ def main() -> None:
     reset()
     model = GatedActorCritic(components.graph, state)
     raw_features = model.features_from_state(state)
-    assert raw_features.shape == (2, 10, 84) and torch.isfinite(raw_features).all()
+    assert (
+        raw_features.shape[:2] == (2, components.graph.num_skus)
+        and torch.isfinite(raw_features).all()
+    )
     state.time_step.add_(100)
     assert torch.equal(raw_features, model.features_from_state(state))
-    state.inventory[:, 1, 0].add_(128)
+    state.inventory[:, components.graph.node_name_to_idx["dc_0"], 0].add_(128)
     changed = model.features_from_state(state)
     assert torch.equal(raw_features[:, 1:], changed[:, 1:])
     assert not torch.equal(raw_features[:, 0], changed[:, 0])
@@ -63,7 +70,9 @@ def main() -> None:
     assert not (
         set(map(id, model.actor_parameters())) & set(map(id, model.critic_parameters()))
     )
-    actions = torch.arange(74.0).reshape(2, 37)
+    actions = torch.arange(float(2 * components.graph.num_actions)).reshape(
+        2, components.graph.num_actions
+    )
     assert torch.equal(
         model.encoder.routes_to_flat(model.flat_to_routes(actions)), actions
     )
@@ -139,7 +148,7 @@ def main() -> None:
     write_json(
         args.output / "checks.json",
         {
-            "feature_shape": [2, 10, 84],
+            "feature_shape": list(raw_features.shape),
             "native_collector_equivalent": True,
             "independent_teacher_batch_streams": True,
             "no_arrival_date_features": True,

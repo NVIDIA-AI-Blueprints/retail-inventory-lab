@@ -13,7 +13,6 @@ from pathlib import Path
 import numpy as np
 import torch
 from config import LPConfig
-from decomposition import SKUBlocks
 from formulation import Formulation
 from inventory_lab.config import ScenarioComponents, scenario_components_digest
 from inventory_lab.sim.state import SimState
@@ -95,11 +94,6 @@ class RollingLPPolicy:
             )
         self.config = config
         self.formulation = Formulation(components.graph, config)
-        self.partition = (
-            SKUBlocks(self.formulation, config.sku_block_size)
-            if config.sku_block_size
-            else None
-        )
         self.solver = CuOptSolver(config, solver_python)
         self.records: list[dict] = []
         self.calls: list[float] = []
@@ -173,62 +167,40 @@ class RollingLPPolicy:
         requests = []
         for environment in range(len(state.inventory)):
             built = time.perf_counter()
-            joint = self.formulation.build(state, environment)
-            blocks = (
-                self.partition.split(joint)
-                if self.partition
-                else [(np.arange(self.formulation.actions), joint)]
-            )
+            lp = self.formulation.build(state, environment)
             build_seconds = time.perf_counter() - built
-            action = np.zeros(self.formulation.actions, dtype=np.float32)
-            for block_index, (indices, lp) in enumerate(blocks):
-                try:
-                    requested, diagnostic = self.solver.solve(
-                        lp, state_key=(environment, block_index), day=day
-                    )
-                except Exception as exc:
-                    self.failed_problem = lp
-                    self.failures.append(
-                        {
-                            "day": day,
-                            "environment": environment,
-                            "block_index": block_index,
-                            "error": repr(exc),
-                            "observation_roundoff": joint.observation_roundoff,
-                            "solver_attempt": self.solver.last_attempt,
-                        }
-                    )
-                    raise
-                action[indices] = requested
-                # Solver indices are local to a block; retain native action IDs
-                # for every modified first-day request in portable diagnostics.
-                cleanup = diagnostic["numerical_cleanup"]
-                if cleanup:
-                    cleanup["native_action_indices"] = indices[
-                        cleanup["first_day_indices"]
-                    ].tolist()
-                self.records.append(
+            try:
+                action, diagnostic = self.solver.solve(
+                    lp, state_key=environment, day=day
+                )
+            except Exception as exc:
+                self.failed_problem = lp
+                self.failures.append(
                     {
                         "day": day,
                         "environment": environment,
-                        "block_index": block_index,
-                        "block_count": len(blocks),
-                        "policy_call_index": len(self.calls),
-                        "build_seconds": build_seconds if block_index == 0 else 0,
-                        "observation_roundoff": (
-                            joint.observation_roundoff if block_index == 0 else {}
-                        ),
-                        "rows": lp.matrix.shape[0],
-                        "columns": lp.matrix.shape[1],
-                        "nonzeros": lp.matrix.nnz,
-                        "joint_rows": joint.matrix.shape[0],
-                        "joint_columns": joint.matrix.shape[1],
-                        "sparse_host_bytes": lp.matrix.data.nbytes
-                        + lp.matrix.indices.nbytes
-                        + lp.matrix.indptr.nbytes,
-                        **diagnostic,
+                        "error": repr(exc),
+                        "observation_roundoff": lp.observation_roundoff,
+                        "solver_attempt": self.solver.last_attempt,
                     }
                 )
+                raise
+            self.records.append(
+                {
+                    "day": day,
+                    "environment": environment,
+                    "policy_call_index": len(self.calls),
+                    "build_seconds": build_seconds,
+                    "observation_roundoff": lp.observation_roundoff,
+                    "rows": lp.matrix.shape[0],
+                    "columns": lp.matrix.shape[1],
+                    "nonzeros": lp.matrix.nnz,
+                    "sparse_host_bytes": lp.matrix.data.nbytes
+                    + lp.matrix.indices.nbytes
+                    + lp.matrix.indptr.nbytes,
+                    **diagnostic,
+                }
+            )
             requests.append(action)
         result = torch.from_numpy(np.stack(requests)).to(state.inventory.device)
         if not torch.isfinite(result).all() or (result < 0).any():
@@ -296,7 +268,6 @@ class RollingLPPolicy:
                         for key in (
                             "day",
                             "environment",
-                            "block_index",
                             "policy_call_index",
                             "solver_attempts",
                         )
@@ -402,7 +373,7 @@ class RollingLPPolicy:
                     [
                         index
                         for r in self.records
-                        for index in r["numerical_cleanup"]["native_action_indices"]
+                        for index in r["numerical_cleanup"]["first_day_indices"]
                     ],
                     dtype=np.int64,
                 ),
@@ -415,7 +386,6 @@ class RollingLPPolicy:
                 ),
                 day=np.array([r["day"] for r in self.records]),
                 environment=np.array([r["environment"] for r in self.records]),
-                block_index=np.array([r["block_index"] for r in self.records]),
                 policy_call_index=np.array(
                     [r["policy_call_index"] for r in self.records]
                 ),

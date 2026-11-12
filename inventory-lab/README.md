@@ -20,3 +20,17 @@ scenario bundles own simulator configuration; callers supply runtime, policies,
 protocols, tracking, and output routing separately.
 
 For source development, see [Contributing](../CONTRIBUTING.md) and [AGENTS.md](AGENTS.md).
+
+## Packaged scenario
+
+`constrained_economic_sku_classes` is the only built-in scenario. Its complete
+network, capacity calendar, economics, demand, and initial state ship with the
+package; no preparation script is required.
+
+```python
+from inventory_lab.config import DEFAULT_SCENARIO_ID, load_scenario_components
+
+components = load_scenario_components(DEFAULT_SCENARIO_ID, device="cpu")
+```
+
+See the [bundle assumptions](inventory_lab/scenarios/constrained_economic_sku_classes/README.md).

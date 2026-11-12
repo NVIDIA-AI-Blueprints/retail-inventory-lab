@@ -15,7 +15,7 @@ from inventory_lab.envs import make_scenario_torchrl_env
 
 def _collector_sequence(device: str, seed: int, *, reseed: str | None = None):
     env = make_scenario_torchrl_env(
-        scenario="baseline",
+        scenario="constrained_economic_sku_classes",
         runtime=RuntimeConfig(device=device, num_envs=2),
         horizon=4,
         base_seed=seed,

@@ -11,7 +11,7 @@ import statistics
 import pytest
 import torch
 
-from inventory_lab.config import EvaluationProtocol, RuntimeConfig, load_scenario_components
+from inventory_lab.config import EvaluationProtocol, RuntimeConfig
 from inventory_lab.evaluation import run_scenario_evaluation
 from inventory_lab.policies import BaselineSSPolicy
 from inventory_lab.sim.policy_inputs import resolve_policy_inputs
@@ -25,6 +25,7 @@ from tests.performance.test_rollout import (
     _timed_evaluation_trials,
 )
 from tests.profiler_helpers import assert_profile_range_has_no_sync_or_d2h
+from tests.scenario_fixtures import load_test_scenario_components
 
 
 @pytest.mark.gpu
@@ -32,7 +33,7 @@ from tests.profiler_helpers import assert_profile_range_has_no_sync_or_d2h
 def test_warmed_configured_resolver_baseline_ss_has_no_cuda_sync_or_d2h(
     gpu_device,
 ) -> None:
-    components = load_scenario_components("retail_18n_100sku_v1", device=gpu_device)
+    components = load_test_scenario_components("retail_18n_100sku_v1", device=gpu_device)
     policy = BaselineSSPolicy(components.graph)
     state = SimState.zeros(
         32,
@@ -78,7 +79,7 @@ class TestRetailMonteCarloScaling:
     """Synchronized fixed-workload CUDA scaling regression."""
 
     def test_baseline_ss_monte_carlo_batch_scaling(self, gpu_device):
-        components = load_scenario_components("retail_18n_100sku_v1", device=gpu_device)
+        components = load_test_scenario_components("retail_18n_100sku_v1", device=gpu_device)
         policy = BaselineSSPolicy(components.graph)
         protocol = EvaluationProtocol(
             num_episodes=32,
@@ -147,7 +148,7 @@ class TestRetailLargeScale:
     """Large-scale Retail GPU rollout stress test (memory / kernel surface)."""
 
     def test_large_rollout(self, gpu_device):
-        components = load_scenario_components("retail_18n_100sku_v1", device=gpu_device)
+        components = load_test_scenario_components("retail_18n_100sku_v1", device=gpu_device)
         graph = components.graph
         policy = BaselineSSPolicy(graph)
         lt_mod = components.lead_time_module
@@ -199,7 +200,7 @@ def _evaluation_case(components, batch_size, episodes, *, external=False, detail
 @pytest.mark.performance
 class TestRetailExternalProviderMonteCarloScaling:
     def test_baseline_ss_external_provider_batch_scaling(self, gpu_device):
-        components = load_scenario_components("retail_18n_100sku_v1", device=gpu_device)
+        components = load_test_scenario_components("retail_18n_100sku_v1", device=gpu_device)
         cases = []
         for batch in (1, 8, 32):
             run = _evaluation_case(components, batch, 32, external=True)
@@ -324,7 +325,7 @@ def _profile_materialization(run, monkeypatch, *, episodes, detail):
 @pytest.mark.performance
 class TestRetailMonteCarloMaterialization:
     def test_group_materialization_scaling(self, gpu_device, monkeypatch):
-        components = load_scenario_components("retail_18n_100sku_v1", device=gpu_device)
+        components = load_test_scenario_components("retail_18n_100sku_v1", device=gpu_device)
         cases = []
         for episodes in (32, 512):
             for detail in (False, True):

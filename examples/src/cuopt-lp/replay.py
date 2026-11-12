@@ -18,7 +18,7 @@ from pathlib import Path
 import numpy as np
 import pandas as pd
 import torch
-from inventory_lab.config import load_scenario_components
+from inventory_lab.config import DEFAULT_SCENARIO_ID, load_scenario_components
 
 from common.evaluation import evaluate, read_protocol, write_json
 from common.verify import native_path, validate
@@ -136,7 +136,7 @@ def main() -> None:
     parser.add_argument("--shards", type=Path, nargs="+", required=True)
     parser.add_argument("--evaluation", type=Path, required=True)
     parser.add_argument("--output", type=Path, required=True)
-    parser.add_argument("--scenario", default="baseline")
+    parser.add_argument("--scenario", default=DEFAULT_SCENARIO_ID)
     parser.add_argument("--audit-prefix", action="store_true")
     parser.add_argument("--identical-reference", action="store_true")
     args = parser.parse_args()
@@ -166,9 +166,7 @@ def main() -> None:
         ]
     )
     identity = json.loads((args.shards[0] / "handoff.json").read_text())["policy"]
-    components = load_scenario_components(
-        args.scenario, catalog_root="configs/scenarios", device="cpu"
-    )
+    components = load_scenario_components(args.scenario, device="cpu")
     evaluate(
         components=components,
         policy=ActionReplay(actions),

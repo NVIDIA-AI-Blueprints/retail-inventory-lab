@@ -1,10 +1,10 @@
 [project]
 name = "inventory-lab-examples"
 version = "0.1.0"
-requires-python = ">=3.13"
+requires-python = ">=3.13,<3.14"
 license = "Apache-2.0"
 dependencies = [
-    "inventory-lab",
+    "inventory-lab[torchrl]",
     "torch-geometric>=2.8.1",
 ]
 
@@ -31,3 +31,7 @@ dev = [
 
 [tool.ruff.lint]
 select = ["E4", "E7", "E9", "F", "I"]
+
+[tool.ruff.lint.isort]
+# Keep script-local policy imports stable even when local artifact directories exist.
+known-first-party = ["policy"]

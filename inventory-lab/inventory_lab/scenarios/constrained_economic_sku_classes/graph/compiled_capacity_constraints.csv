@@ -1,0 +1,13 @@
+compiled_graph_id,capacity_constraint_id,capacity_pool_id,bucket_start_ts,bucket_end_ts,capacity_value
+retail_10n_2000sku_constrained_v1,pool_1_high,1,2026-01-05,2026-01-10,88655
+retail_10n_2000sku_constrained_v1,pool_1_low,1,2026-01-10,2026-01-12,35462
+retail_10n_2000sku_constrained_v1,pool_2_high,2,2026-01-05,2026-01-10,31290
+retail_10n_2000sku_constrained_v1,pool_2_low,2,2026-01-10,2026-01-12,12516
+retail_10n_2000sku_constrained_v1,pool_3_high,3,2026-01-05,2026-01-10,88655
+retail_10n_2000sku_constrained_v1,pool_3_low,3,2026-01-10,2026-01-12,35462
+retail_10n_2000sku_constrained_v1,pool_4_high,4,2026-01-05,2026-01-10,31290
+retail_10n_2000sku_constrained_v1,pool_4_low,4,2026-01-10,2026-01-12,12516
+retail_10n_2000sku_constrained_v1,pool_5_high,5,2026-01-05,2026-01-10,111861.75
+retail_10n_2000sku_constrained_v1,pool_5_low,5,2026-01-10,2026-01-12,20651.40
+retail_10n_2000sku_constrained_v1,pool_6_high,6,2026-01-05,2026-01-10,159318.25
+retail_10n_2000sku_constrained_v1,pool_6_low,6,2026-01-10,2026-01-12,29412.60

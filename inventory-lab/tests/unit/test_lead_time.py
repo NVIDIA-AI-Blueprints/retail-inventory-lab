@@ -99,16 +99,6 @@ def retail_edge_day_config(retail_stochastic_config):
 
 
 @pytest.fixture
-def retail_fixed_module(retail_fixed_config, retail_graph, device):
-    return LeadTimeModule(retail_fixed_config, retail_graph, device=device)
-
-
-@pytest.fixture
-def retail_stochastic_module(retail_stochastic_config, retail_graph, device):
-    return LeadTimeModule(retail_stochastic_config, retail_graph, device=device)
-
-
-@pytest.fixture
 def retail_edge_day_module(retail_edge_day_config, retail_graph, device):
     return LeadTimeModule(retail_edge_day_config, retail_graph, device=device)
 

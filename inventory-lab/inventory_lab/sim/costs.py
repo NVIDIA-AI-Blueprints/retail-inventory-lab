@@ -15,8 +15,8 @@ where:
   c_ship  = sum_{e,k}  c_s[e,k] * a_bar[e,k,t]       (shipping, per unit)
 
 Cost parameter resolution:
-  h[n,k]   -- config.holding_cost[node_name], broadcast across K
-  p[n,k]   -- config.lost_sales_penalty[node_name], broadcast across K, retailer-indexed
+  h[n,k]   -- config.holding_cost[node_name], default with per_sku overrides
+  p[n,k]   -- config.lost_sales_penalty[node_name], default with per_sku overrides, retailer-indexed
   K_e      -- graph.edge_fixed_costs[e] (compiled, physical fixed/setup cost)
                + config.fixed_order_cost[dst_node_name] (config, business ordering overhead)
   c_v[e,k] -- config.variable_order_cost.default_per_unit (uniform default)
@@ -86,26 +86,30 @@ class CostModule:
 
         retailer_node_idxs = torch.where(graph.retailer_mask)[0].tolist()
         N_ret = len(retailer_node_idxs)
+        sku_ids = sorted(graph.sku_id_to_idx, key=graph.sku_id_to_idx.__getitem__)
 
         # ------------------------------------------------------------------
         # h[n,k]: (N, K) float32 -- holding cost per unit per node per SKU.
-        # Node-level values apply uniformly across SKUs.
+        # Authored SKU IDs are resolved in compiled tensor order.
         # Nodes not listed in config default to 0.
         # ------------------------------------------------------------------
         h = torch.zeros(N, K, dtype=torch.float32, device=self._device)
         for n_idx in range(N):
             name = graph.node_idx_to_name[n_idx]
             if name in config.holding_cost:
-                if graph.supplier_mask[n_idx] and config.holding_cost[name] != 0:
+                rates = config.holding_cost[name]
+                if graph.supplier_mask[n_idx] and (rates.default != 0 or any(rates.per_sku.values())):
                     warnings.warn(
-                        f"Holding cost for supplier node '{name}' is "
-                        f"{config.holding_cost[name]} but supplier has "
+                        f"Holding cost for supplier node '{name}' is nonzero but supplier has "
                         f"uncapacitated infinite stock — holding cost is "
                         f"meaningless and will be ignored.",
                         stacklevel=2,
                     )
                     continue
-                h[n_idx, :] = config.holding_cost[name]
+                h[n_idx, :] = torch.tensor(
+                    [rates.per_sku.get(sku_id, rates.default) for sku_id in sku_ids],
+                    dtype=h.dtype, device=self._device,
+                )
 
         # ------------------------------------------------------------------
         # p[n,k]: (N_ret, K) float32 -- lost-sales penalty per retailer SKU.
@@ -116,7 +120,11 @@ class CostModule:
         for ret_pos, n_idx in enumerate(retailer_node_idxs):
             name = graph.node_idx_to_name[n_idx]
             if name in config.lost_sales_penalty:
-                p[ret_pos, :] = config.lost_sales_penalty[name]
+                rates = config.lost_sales_penalty[name]
+                p[ret_pos, :] = torch.tensor(
+                    [rates.per_sku.get(sku_id, rates.default) for sku_id in sku_ids],
+                    dtype=p.dtype, device=self._device,
+                )
 
         # ------------------------------------------------------------------
         # K_e: (E,) float32 -- fixed cost per SKU activation on each edge.

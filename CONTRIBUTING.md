@@ -82,7 +82,7 @@ uv sync --directory examples --frozen
 uv run --directory examples --frozen ruff format --check src
 uv run --directory examples --frozen ruff check src
 uv run --directory examples --frozen python src/s-s/evaluate.py \
-  --evaluation configs/evaluation/baseline_smoke.yaml \
+  --evaluation configs/evaluation/smoke.yaml \
   --output /tmp/inventory-lab-example-smoke
 ```
 

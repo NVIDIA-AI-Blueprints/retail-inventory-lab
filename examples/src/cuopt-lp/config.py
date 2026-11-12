@@ -42,7 +42,6 @@ class LPConfig(BaseModel):
     review_alignment: Literal["synchronous", "lead_time"] = "synchronous"
     review_rule: Literal["fixed", "eoq"] = "fixed"
     eoq_scale: float = Field(default=1, gt=0, le=4)
-    sku_block_size: int = Field(default=0, ge=0)
     solver_threads: int = Field(default=1, ge=1)
     numerical_zero_tolerance: float = Field(default=0, ge=0, le=1e-6)
 

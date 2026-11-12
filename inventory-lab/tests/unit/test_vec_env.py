@@ -39,7 +39,7 @@ from inventory_lab.sim.forecast import ForecastMoments
 from inventory_lab.sim.lead_time import LeadTimeModule
 from inventory_lab.sim.policy_inputs import PolicyInputs
 
-BASELINE_CSV_DIR = Path(__file__).resolve().parents[2] / "inventory_lab" / "scenarios" / "baseline" / "graph"
+BASELINE_CSV_DIR = Path(__file__).resolve().parents[2] / "tests" / "fixtures" / "scenarios" / "baseline" / "graph"
 CONFIGS_DIR = Path(__file__).resolve().parents[2] / "tests" / "fixtures" / "configs"
 
 # ---------------------------------------------------------------------------
@@ -649,7 +649,7 @@ def test_public_cpu_decoded_overflow_preserves_state(method, round_to_int):
     from inventory_lab.envs import make_scenario_vec_env
 
     env = make_scenario_vec_env(
-        scenario="baseline", runtime=RuntimeConfig(device="cpu", num_envs=1),
+        scenario="constrained_economic_sku_classes", runtime=RuntimeConfig(device="cpu", num_envs=1),
         horizon=3, base_seed=7, observation=ObservationConstructionConfig(time_scale_steps=3),
         action_decoder=ActionConfig.model_validate({"method": method, "scale": 2.0, "round_to_int": round_to_int}),
     )

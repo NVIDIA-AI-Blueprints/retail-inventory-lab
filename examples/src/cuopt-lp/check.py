@@ -9,31 +9,31 @@ import json
 import tempfile
 from pathlib import Path
 from types import SimpleNamespace
+from unittest.mock import patch
 
 import numpy as np
 import torch
+from benchmark import benchmark_configs
 from config import LPConfig
 from formulation import Formulation, LinearProgram
-from inventory_lab.config import load_scenario_components
+from inventory_lab.config import DEFAULT_SCENARIO_ID, load_scenario_components
 from inventory_lab.graph.types import CapacityPools
 from inventory_lab.sim.costs import CostParameters
 from inventory_lab.sim.forecast import ForecastMoments
 from inventory_lab.sim.policy_inputs import PolicyInputs, configured_policy_inputs
 from inventory_lab.sim.state import SimState
 from inventory_lab.sim.transition import step
-from policy import RollingLPPolicy, export_bundle
 from scipy.optimize import linprog
 from scipy.sparse import csr_matrix, vstack
 from solver import CuOptSolver, accept_solution
 
 from common.evaluation import write_json
+from policy import RollingLPPolicy, export_bundle
 
 
 def fixture(destinations: int = 1, skus: int = 1):
     """Tiny graph fixture, with native graph/state types and infinite supplier."""
-    components = load_scenario_components(
-        "baseline", catalog_root="configs/scenarios", device="cpu"
-    )
+    components = load_scenario_components(DEFAULT_SCENARIO_ID, device="cpu")
     graph = copy.deepcopy(components.graph)
     graph.num_nodes = destinations + 1
     graph.num_edges = destinations
@@ -99,7 +99,7 @@ def oracle(lp: LinearProgram) -> np.ndarray:
 
 
 def check_initialization() -> None:
-    """Initialization must respect environment/block, day and acceptance boundaries."""
+    """Initialization must respect environment, day and acceptance boundaries."""
     graph, state = fixture()
     config = LPConfig(
         horizon=3, primal_dual_initialization=True, pdlp_recovery_mode="Fast1"
@@ -147,58 +147,76 @@ def check_initialization() -> None:
             }
 
     solver = RecordedSolver()
-    for key in ((0, 0), (1, 0), (0, 1)):
+    for key in (0, 1):
         solver.solve(problem, state_key=key, day=0)
         assert solver.received[-1] is None
-    own_primal = solver.initial_solutions[(0, 0)][1]
-    other_primal = solver.initial_solutions[(1, 0)][1]
-    solver.solve(problem, state_key=(0, 0), day=1)
+    own_primal = solver.initial_solutions[0][1]
+    other_primal = solver.initial_solutions[1][1]
+    solver.solve(problem, state_key=0, day=1)
     assert solver.received[-1][0] is own_primal
-    assert solver.initial_solutions[(1, 0)][1] is other_primal
-    assert solver.initial_solutions[(0, 1)][0] == 0
+    assert solver.initial_solutions[1][1] is other_primal
     for day in (1, 3):
-        solver.solve(problem, state_key=(0, 0), day=day)
+        solver.solve(problem, state_key=0, day=day)
         assert solver.received[-1] is None  # Repeated/reset or skipped day.
     solver.statuses = ["TimeLimit", "Optimal"]
-    solver.solve(problem, state_key=(0, 0), day=4)
+    solver.solve(problem, state_key=0, day=4)
     assert solver.received[-2] is not None and solver.received[-1] is None
     solver.statuses = ["TimeLimit", "TimeLimit"]
     try:
-        solver.solve(problem, state_key=(0, 0), day=5)
+        solver.solve(problem, state_key=0, day=5)
     except RuntimeError:
         pass
     else:
         raise AssertionError("Two rejected attempts produced an action")
-    assert (0, 0) not in solver.initial_solutions
+    assert 0 not in solver.initial_solutions
     solver.bad_dual = True
-    solver.solve(problem, state_key=(0, 0), day=6)
-    assert (0, 0) not in solver.initial_solutions
+    solver.solve(problem, state_key=0, day=6)
+    assert 0 not in solver.initial_solutions
     solver.bad_dual = False
-    solver.initial_solutions[(0, 0)] = (6, values.copy(), np.zeros(1))
-    solver.solve(problem, state_key=(0, 0), day=7)
+    solver.initial_solutions[0] = (6, values.copy(), np.zeros(1))
+    solver.solve(problem, state_key=0, day=7)
     assert solver.received[-1] is None  # Changed row dimensions cannot reuse a seed.
     solver.config = config.model_copy(update={"restart_worker_on_failure": True})
     solver.statuses = [EOFError("injected worker loss"), "Optimal"]
-    _, result = solver.solve(problem, state_key=(0, 0), day=8)
+    _, result = solver.solve(problem, state_key=0, day=8)
     assert solver.restarts == 1 and solver.received[-1] is None
     assert result["solver_attempts"][0]["worker_restarted"]
     solver.statuses = [EOFError("first"), EOFError("second")]
     try:
-        solver.solve(problem, state_key=(0, 0), day=9)
+        solver.solve(problem, state_key=0, day=9)
     except EOFError:
         pass
     else:
         raise AssertionError("Repeated worker failures produced an action")
     assert solver.restarts == 2 and len(solver.last_attempt["attempts"]) == 2
-    assert (0, 0) not in solver.initial_solutions
+    assert 0 not in solver.initial_solutions
 
 
 def run_checks() -> dict:
     config = LPConfig(horizon=3)
     checks = []
+    for policy_name in ("cuopt_lp.yaml", "cuopt_lp_barrier.yaml"):
+        base = LPConfig.read(
+            Path(__file__).resolve().parents[2] / "configs/policies" / policy_name
+        )
+        for robustness, expected_count in ((False, 4), (True, 6)):
+            candidates = benchmark_configs(base, robustness=robustness)
+            assert len(candidates) == expected_count
+            assert {candidate.method for candidate in candidates} == {"pdlp", "barrier"}
+            for candidate in candidates:
+                assert candidate.horizon == base.horizon
+                assert candidate.review_rule == base.review_rule
+                assert not candidate.primal_dual_initialization
+                assert candidate.recovery_method == "none"
+                assert candidate.pdlp_recovery_mode is None
+                assert not candidate.restart_worker_on_failure
+    checks.append(
+        "both packaged policies produce valid cold-solve benchmark and robustness sweeps"
+    )
+
     check_initialization()
     checks.append(
-        "primal/dual initialization isolates environment/block state, resets across discontinuous days, discards rejected/nonfinite seeds, and uses cold recovery"
+        "primal/dual initialization isolates environment state, resets across discontinuous days, discards rejected/nonfinite seeds, and uses cold recovery"
     )
     checks.append(
         "worker transport recovery is bounded to one configured cold retry, retains rejected attempts, and fails closed on a second worker failure"
@@ -418,6 +436,32 @@ def run_checks() -> dict:
     checks.append(
         "shared pool couples SKUs, finite per-line max, native calendar rollover at day 4"
     )
+    # Exercise the policy boundary as well as the formulation: the shared pool
+    # must reach the solver intact, with its unequal SKU penalties and native
+    # action order. The CPU oracle replaces only the external solver process.
+    components = SimpleNamespace(
+        graph=graph,
+        scenario=SimpleNamespace(supplier=SimpleNamespace(infinite_stock=True)),
+    )
+    with patch("policy.CuOptSolver") as solver_factory:
+        solver_factory.return_value.solve.side_effect = lambda problem, **kwargs: (
+            accept_solution(problem, oracle(problem), "Optimal", config)
+        )
+        policy = RollingLPPolicy(components, config)
+        np.testing.assert_allclose(policy(state).numpy(), [[1, 3]])
+        assert policy.solver.solve.call_count == 1
+        assert policy.solver.solve.call_args.kwargs == {"state_key": 0, "day": 3}
+        policy.solver.solve.side_effect = RuntimeError("injected solve failure")
+        try:
+            policy(state)
+        except RuntimeError as error:
+            assert str(error) == "injected solve failure"
+        else:
+            raise AssertionError("A failed solve produced policy requests")
+        assert policy.failed_problem is not None and len(policy.failures) == 1
+    checks.append(
+        "complete-policy solve preserves shared capacity, native action order, warm-start key and failed-problem retention"
+    )
     for status in ("TimeLimit", "PrimalInfeasible", "PrimalFeasible"):
         try:
             accept_solution(lp, solution, status, config)
@@ -517,9 +561,7 @@ def run_checks() -> dict:
         else:
             raise AssertionError("Nonfinite configuration accepted")
 
-    components = load_scenario_components(
-        "baseline", catalog_root="configs/scenarios", device="cpu"
-    )
+    components = load_scenario_components(DEFAULT_SCENARIO_ID, device="cpu")
     with tempfile.TemporaryDirectory() as directory:
         bundle_path = Path(directory) / "policy.json"
         export_bundle(bundle_path, config, components)

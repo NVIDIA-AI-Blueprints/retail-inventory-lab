@@ -3,11 +3,11 @@
 ## Dashboard and Health
 
 Read `api.host` and `api.port` from the active configuration. Defaults are
-`127.0.0.1` and `8080`:
+`127.0.0.1` and `57341`:
 
 ```bash
-curl --fail http://127.0.0.1:8080/health
-curl --fail http://127.0.0.1:8080/ready
+curl --fail http://127.0.0.1:57341/health
+curl --fail http://127.0.0.1:57341/ready
 ```
 
 Arena must remain running. For wildcard bind hosts, use `localhost` in the

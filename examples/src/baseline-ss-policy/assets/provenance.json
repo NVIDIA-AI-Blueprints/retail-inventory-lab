@@ -1,0 +1,21 @@
+{
+  "experiment_id": "experiment-62612b8b-d42f-4f9f-9cc5-e93b639c1b73",
+  "inventory_lab_revision": "dea63134141567c8faec6705204ed4759f4ceb75",
+  "scenario": "constrained_economic_sku_classes",
+  "scenario_source_digest": "f8ff8bb80f8623c290edb328648b1b113cd476ecc978fe523e0f3d0f446ec940",
+  "historical_source_sha256": {
+    "freeze.py": "cd3f2d2e8ec91cbad9c6d0ef8f50392d42672303d90b2f3380f0a1138b07e7e8",
+    "prepare_v2.py": "d9c839a97ea884be8474ac1cfc6087caecd769769d96747e99914e31f7a0f7f7",
+    "evaluate_v2.py": "f58ef503dd9a8cb2b021e764b469a626a9ab0e01940e4d7786d3785ef7893b32",
+    "preflight.py": "07bfb54bc904534e5224b54c2ad46ccd0bb89261ca6e4b150ed85052af2ca36c",
+    "verify_bundle_v2.py": "0ae342aae804184003a3fb181c0e12aefb67946d4e8687ae9a1ae8d5392a216a",
+    "evaluate.py": "5e65e0a04c1c4021b71fcf820db522554e490ec6c5382f53a03e193d1184fc90",
+    "make_report_v2.py": "b9d3ffda786fc1072bbd4e4ee2ede153f1d0c550762e43179bf0e162aa746063",
+    "analyze_v2.py": "dca23d4fedc6f0b0093cdd2964b81f22c18f0da9fd31eaef85df81dfdd64d3f7",
+    "verify_statistics_v2.py": "69c29377a0fbfdf570c41d37fcadfc8b6536ea00bd044d228fb677389928fd00",
+    "report_failure.py": "32f158b0c4cb36138288a208485fe24fe39b7b63e457be1eeeefbd6910a38641",
+    "finalize_v2.py": "ee7a6ce756313f890b1eda8d2002c5239b8f90dbeb305c765740f7b3abdbe17f"
+  },
+  "original_plan_sha256": "3d8af35113b4228e3a0fcf0a3a1da191dc499c393f5cabd5afbfa375a51707c8",
+  "historical_resolved_cpu_digest": "93e1d3839273cafa2488c622139e371b915c1656a79fdf4a2addc9b225269a50"
+}

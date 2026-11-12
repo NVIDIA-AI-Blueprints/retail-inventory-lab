@@ -7,7 +7,11 @@ import argparse
 from pathlib import Path
 
 import yaml
-from inventory_lab.config import BaselineSSPolicyConfig, load_scenario_components
+from inventory_lab.config import (
+    DEFAULT_SCENARIO_ID,
+    BaselineSSPolicyConfig,
+    load_scenario_components,
+)
 from inventory_lab.policies import build_policy
 
 from common.evaluation import evaluate, read_protocol
@@ -15,8 +19,13 @@ from common.evaluation import evaluate, read_protocol
 
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--scenario", default="baseline")
-    parser.add_argument("--catalog", type=Path, default=Path("configs/scenarios"))
+    parser.add_argument("--scenario", default=DEFAULT_SCENARIO_ID)
+    parser.add_argument(
+        "--catalog",
+        type=Path,
+        default=None,
+        help="Optional custom catalog; defaults to packaged scenarios",
+    )
     parser.add_argument(
         "--policy", type=Path, default=Path("configs/policies/baseline_ss.yaml")
     )

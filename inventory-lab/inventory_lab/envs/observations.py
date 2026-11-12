@@ -6,7 +6,7 @@
 Builds a flat observation vector per environment from simulator state tensors.
 All construction stays on GPU — no .cpu() or .numpy() calls.
 
-Feature layout (baseline scenario N=5, E=7, K=10, N_ret=2, |F|=37):
+Illustrative feature layout (small test network N=5, E=7, K=10, N_ret=2, |F|=37):
     on-hand inventory:     (N, K)    = 50  features
     pipeline summary:      (N, K)    = 50  features  (total inbound per node)
     recent lost sales:     (N_ret,K) = 20  features

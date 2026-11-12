@@ -5,19 +5,26 @@ demand, lead times, costs, supplier behavior, and initial conditions. Immutable
 scenario bundles own simulator truth. Runtime scale, policy, training/evaluation
 protocols, tracking, and output paths are separate caller inputs.
 
-## Packaged Scenarios
+## Packaged Scenario
 
-| ID | Purpose |
-| --- | --- |
-| `baseline` | Small scenario for checks and initial policy development |
-| `retail_18n_100sku_v1` | Four-echelon network, 18 locations, 100 SKUs, 32 lanes, 2,800 actions |
-| `retail_10n_2000sku_v1` | Three-tier network, 10 locations, 2,000 SKUs, 16 lanes, 24,000 actions |
+`constrained_economic_sku_classes` is the sole packaged scenario: 4 suppliers,
+2 DCs, 4 retailers, 2,000 SKUs, 16 lanes, and 24,000 actions. It includes six
+shared capacity pools, stationary negative-binomial demand, categorical lead
+times, and three economic SKU classes.
 
-See the packaged [18-node assumptions](../../inventory-lab/inventory_lab/scenarios/retail_18n_100sku_v1/README.md)
-and [2,000-SKU assumptions](../../inventory-lab/inventory_lab/scenarios/retail_10n_2000sku_v1/README.md)
-for demand laws, lead times, initial inventory, sourcing, costs, and suggested
-evaluation commands. These synthetic bundles make no guarantee that learning
-improves on the baseline. The built-in SS policy uses primary routes only.
+The complete YAML/CSV bundle is included in installed wheels. No generation
+step is required. See the [scenario assumptions](../../inventory-lab/inventory_lab/scenarios/constrained_economic_sku_classes/README.md)
+for the capacity calendar, economics, provenance, and smoke command.
+`inventory_lab.config.DEFAULT_SCENARIO_ID` exposes its ID for caller defaults;
+public environment constructors continue to require an explicit scenario.
+
+The optional [economic-variant recipe](constrained-retail-benchmark.md) creates
+standalone workspace copies. Runtime, policy, training/evaluation protocols,
+and output paths remain separate from scenario truth. Small internal test
+fixtures are not public scenarios and are not installed in the wheel.
+
+The [supported examples](../../examples/README.md#supported-workflows) list the
+maintained entry points and configurations for this scenario.
 
 ## Copy a Bundle
 
@@ -25,7 +32,7 @@ From the repository root, create a workspace scenario:
 
 ```bash
 mkdir -p scenarios
-cp -R inventory-lab/inventory_lab/scenarios/baseline scenarios/my-scenario
+cp -R inventory-lab/inventory_lab/scenarios/constrained_economic_sku_classes scenarios/my-scenario
 ```
 
 A schema-version-1 `scenario.yaml` references exactly these components:
@@ -97,6 +104,40 @@ are invalid. The compiler validates the complete schema and all identities,
 relations, numeric bounds, calendars, and memberships before allocating graph
 tensors.
 
+## Holding and lost-sales rates
+
+In `objective.yaml`, `holding_cost` and `lost_sales_penalty` map node names to
+one format: a required `default` rate and optional `per_sku` overrides. For example:
+
+```yaml
+holding_cost:
+  dc_0:
+    default: 0.02
+    per_sku: {101: 0.01, 205: 0.03}
+  retailer_0:
+    default: 0.08
+lost_sales_penalty:
+  retailer_0:
+    default: 5.0
+    per_sku: {101: 7.5, 205: 2.5}
+```
+
+The default applies to every compiled SKU without an override. Explicit zero
+rates are supported. All rates must be nonnegative and finite in float32;
+unknown override SKU IDs are rejected. Scalar node values and bare SKU mappings
+are not accepted. Fixed ordering costs remain node scalars.
+
+Holding is charged per on-hand unit per day, and lost sales per unfilled unit.
+Omitted nodes retain zero rates; supplier holding remains zero. Overrides resolve
+through graph SKU IDs, not YAML insertion order. Policies receive the resolved
+rates through existing cost tensors; there is no economic-class runtime object.
+
+The [economic scenario recipe](constrained-retail-benchmark.md) creates complete,
+standalone experiment bundles under ignored output directories. Only its compact
+recipe and preparation script are tracked, avoiding duplicate physical inputs.
+Changing authored configuration changes source digests even when resolved rates
+remain identical.
+
 ## Supplier Model
 
 The supplier model represents an external production source, not a finite
@@ -141,10 +182,11 @@ Stochastic actual-lead-time models must author a non-null `clamp_max`.
 Together with the effective `clamp_min` (1 when omitted), it defines the
 inclusive realizable support and the pipeline depth. A normal draw is first
 transformed by the configured `integer_projection`, then clipped to that
-authored support. The baseline scenario deliberately authors `[1, 11]`, where
+authored support. The internal baseline test fixture deliberately authors `[1, 11]`, where
 11 is `ceil(5 + 4 * 1.5)` from the largest configured mean and standard
-deviation. Both retail scenarios use categorical delays supported within
-`[1, 14]`.
+deviation. The packaged `constrained_economic_sku_classes` scenario uses
+categorical delays supported within `[1, 14]`. The private retail test fixture
+also uses categorical delays; it is excluded from the public catalog and wheel.
 
 Fixed actual-lead-time models may leave `clamp_max` null. In that case pipeline
 depth is the larger of the effective lower clamp and the maximum projected
