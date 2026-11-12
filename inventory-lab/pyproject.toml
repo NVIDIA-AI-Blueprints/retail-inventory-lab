@@ -16,7 +16,7 @@ dependencies = [
     # NumPy 2.5 requires Python >=3.12; match each Python version's locked minimum.
     "numpy>=2.4.6,<3; python_version < '3.12'",
     "numpy>=2.5.4,<3; python_version >= '3.12'",
-    "pydantic>=2.14.2,<3",
+    "pydantic>=2.14.3,<3",
     "pyyaml>=6.0.3,<7",
     "gymnasium>=1.4.0,<1.5",
     "rich>=15.0.0,<16",
