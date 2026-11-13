@@ -5,12 +5,14 @@
 
 from __future__ import annotations
 
+import hashlib
 import io
 import tarfile
 import tempfile
 import unittest
 import urllib.error
 import zipfile
+from dataclasses import replace
 from pathlib import Path
 from unittest.mock import patch
 
@@ -189,7 +191,7 @@ class ThirdPartyNoticesTests(unittest.TestCase):
         """Keep a complete license and copyright attribution without refetching."""
         file = notices._NoticeFile(
             "LICENSE",
-            "Copyright (c) Example Authors\nPermission is hereby granted.\n",
+            "Copyright (c) Example Authors\nCopyright (C) <year> <name of author>\nPermission is hereby granted.\n",
             "https://example.test/LICENSE",
         )
         with patch.object(notices, "_notice_files", return_value=[file]) as fetch:
@@ -197,8 +199,46 @@ class ThirdPartyNoticesTests(unittest.TestCase):
             self.assertEqual(fetch.call_count, 1)
             self.assertIn("Copyright (c) Example Authors", report)
             self.assertIn("Permission is hereby granted.", report)
+            self.assertIn("## example 1.0 (MIT)", report)
+            self.assertIn("### Attribution Statements\n\nNA", report)
+            self.assertIn("### Copyright Statements\n\n````text\nCopyright (c) Example Authors", report)
+            self.assertNotIn("<year>", report.split("### Copyright Statements", 1)[1].split("### License Text", 1)[0])
+            self.assertIn("### License Text\n\n#### LICENSE", report)
             self.assertEqual(notices.render([self.component], report), report)
             self.assertEqual(fetch.call_count, 1)
+
+    def test_attribution_documents_and_registry_contact_are_separate(self) -> None:
+        """Show upstream NOTICE text and registry attribution without claiming ownership."""
+        component = replace(self.component, attribution="Example Maintainer")
+        files = [
+            notices._NoticeFile("NOTICE", "Created by Example Team\n", "https://example.test/NOTICE"),
+            notices._NoticeFile("LICENSE", "Permission granted.\n", "https://example.test/LICENSE"),
+        ]
+        with patch.object(notices, "_notice_files", return_value=files):
+            report = notices.render([component])
+        self.assertIn("### Attribution Statements\n\nRegistry author/contact: Example Maintainer", report)
+        self.assertIn("#### NOTICE\n\nSource: https://example.test/NOTICE", report)
+        self.assertIn("### Copyright Statements\n\nNA", report)
+        self.assertIn("### License Text\n\n#### LICENSE", report)
+        self.assertEqual(report.count("Created by Example Team"), 1)
+
+    def test_legacy_notice_block_is_reformatted_without_refetching(self) -> None:
+        """Reformat the existing report while retaining its verified document text."""
+        file = notices._NoticeFile("LICENSE", "Copyright 2026 Example Team\n", "https://example.test/LICENSE")
+        old_body = (
+            "## example 1.0\n\nPackage: https://example.test/example/1.0\n\nReported license: MIT\n\n"
+            + notices._render_file(file).replace("#### LICENSE", "### LICENSE", 1)
+        )
+        key = notices._block_key(self.component)
+        digest = hashlib.sha256(old_body.encode()).hexdigest()
+        previous = f"<!-- notice:start {key} sha256={digest} -->\n{old_body}<!-- notice:end -->\n"
+        with patch.object(notices, "_notice_files") as fetch:
+            report = notices.render([self.component], previous)
+            self.assertEqual(report, notices.render([self.component], report))
+        fetch.assert_not_called()
+        self.assertIn("## example 1.0 (MIT)", report)
+        self.assertIn("Copyright 2026 Example Team", report)
+        self.assertIn("### License Text\n\n#### LICENSE", report)
 
     def test_tampered_notice_fails(self) -> None:
         """A manual edit must not silently replace upstream license text."""
