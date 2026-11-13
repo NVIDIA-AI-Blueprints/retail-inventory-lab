@@ -79,7 +79,13 @@ def _python_component(
     try:
         info = _get_json(metadata)["info"]
         license_name = _license(info)
-        attribution = str(info.get("author") or info.get("maintainer") or "").strip()
+        attribution = str(
+            info.get("author")
+            or info.get("maintainer")
+            or info.get("author_email")
+            or info.get("maintainer_email")
+            or ""
+        ).strip()
     except urllib.error.HTTPError as error:
         if error.code != 404:
             raise

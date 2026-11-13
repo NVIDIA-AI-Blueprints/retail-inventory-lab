@@ -95,6 +95,17 @@ class ComponentInventoryTests(unittest.TestCase):
             component = scanner._python_component(package, {})
         self.assertEqual(component.owner, "NVIDIA")
 
+    def test_python_uses_registry_author_contact_when_author_is_empty(self) -> None:
+        """Keep upstream attribution visible when only author_email is populated."""
+        package = {"name": "example", "version": "1", "source": {"registry": "https://pypi.org/simple"}}
+        with patch.object(
+            scanner,
+            "_get_json",
+            return_value={"info": {"license_expression": "MIT", "author_email": "Example Author <author@example.com>"}},
+        ):
+            component = scanner._python_component(package, {})
+        self.assertEqual(component.attribution, "Example Author <author@example.com>")
+
     def test_runtime_npm_references_include_cdn_and_acp(self) -> None:
         """Find dependencies that have no package.json in this repository."""
         references = scanner._NPM_REFERENCE.findall(
