@@ -230,8 +230,8 @@ def render(components: list[_Component], previous: str = "") -> str:
         "mean its code is bundled in this source release.",
         "",
         "License texts below are copied from version-specific package releases or the",
-        "upstream source links shown with each document. Upstream author data comes",
-        "from the package registry when the release notice does not identify a holder.",
+        "upstream source links shown with each document. Registry author/contact data",
+        "is shown where available; it is not proof of copyright ownership.",
         "",
     ]
     missing: list[str] = []

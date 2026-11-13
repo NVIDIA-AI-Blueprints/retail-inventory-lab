@@ -8,8 +8,8 @@ optional and development dependencies. A component's inclusion here does not
 mean its code is bundled in this source release.
 
 License texts below are copied from version-specific package releases or the
-upstream source links shown with each document. Upstream author data comes
-from the package registry when the release notice does not identify a holder.
+upstream source links shown with each document. Registry author/contact data
+is shown where available; it is not proof of copyright ownership.
 
 <!-- notice:start GitHub%7Clibatomic%20%2F%20libatomic1%7CHost%20distribution-provided%20runtime%20for%20Node.js%20builds%20linked%20to%20libatomic%7Chttps%3A%2F%2Fgithub.com%2Fgcc-mirror%2Fgcc%2Ftree%2Fmaster%2Flibatomic sha256=251710da3e819fcc200672b8bc90a28da997ee4873798455bb7e345165aa9937 -->
 ## libatomic / libatomic1 Host distribution-provided runtime for Node.js builds linked to libatomic
