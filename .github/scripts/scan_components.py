@@ -21,6 +21,8 @@ from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from pathlib import Path
 
+from third_party_notices import render as _render_notices
+
 _ROOT = Path(__file__).resolve().parents[2]
 _REPO = os.environ.get("GITHUB_REPOSITORY", "NVIDIA-AI-Blueprints/retail-inventory-lab")
 _BASE = f"https://github.com/{_REPO}/blob/main"
@@ -37,6 +39,8 @@ class _Component:
     license: str
     evidence: str
     usage: str
+    notice_files: tuple[str, ...] = ()
+    attribution: str = ""
 
 
 def _get_json(url: str) -> dict:
@@ -63,7 +67,10 @@ def _license(info: dict) -> str:
 
 
 def _python_component(
-    package: dict, direct: dict[str, list[str]], overrides: dict[tuple[str, str], dict] | None = None
+    package: dict,
+    direct: dict[str, list[str]],
+    overrides: dict[tuple[str, str], dict] | None = None,
+    notice_overrides: dict[tuple[str, str], tuple[str, ...]] | None = None,
 ) -> _Component:
     # Query the locked release, never the latest package release.
     name, version = package["name"], package["version"]
@@ -72,10 +79,18 @@ def _python_component(
     try:
         info = _get_json(metadata)["info"]
         license_name = _license(info)
+        attribution = str(
+            info.get("author")
+            or info.get("maintainer")
+            or info.get("author_email")
+            or info.get("maintainer_email")
+            or ""
+        ).strip()
     except urllib.error.HTTPError as error:
         if error.code != 404:
             raise
         license_name = "Unknown"
+        attribution = ""
 
     # Reviewed evidence applies only to the exact package version in the catalog.
     evidence = metadata
@@ -88,9 +103,33 @@ def _python_component(
     registry = package["source"].get("registry", "")
     if registry != "https://pypi.org/simple":
         usage += f"; custom index {registry}; verify wheel licenses in nSpect"
-    owner = "NVIDIA" if name.startswith("nvidia-") or name == "cuda-toolkit" else "Third-Party"
+    nvidia_prefixes = (
+        "cuda-",
+        "cudf-",
+        "cuopt-",
+        "libcudf-",
+        "libcuopt-",
+        "libkvikio-",
+        "libraft-",
+        "librmm-",
+        "nvidia-",
+        "pylibcudf-",
+        "pylibraft-",
+        "rmm-",
+    )
+    nvidia_names = {"numba-cuda", "numba-cuda-mlir", "nvtx", "rapids-logger"}
+    owner = "NVIDIA" if name.startswith(nvidia_prefixes) or name in nvidia_names else "Third-Party"
     return _Component(
-        owner, "Python", name, version, f"https://pypi.org/project/{name}/{version}/", license_name, evidence, usage
+        owner,
+        "Python",
+        name,
+        version,
+        f"https://pypi.org/project/{name}/{version}/",
+        license_name,
+        evidence,
+        usage,
+        (notice_overrides or {}).get((name, version), ()),
+        attribution,
     )
 
 
@@ -145,7 +184,10 @@ def _discover(root: Path) -> tuple[list[dict], dict[str, list[str]], dict[tuple[
     # Include every tracked examples environment and preserve alternate package versions.
     locked: dict[tuple[str, str, str], dict] = {}
     locked_names: set[str] = set()
-    lock_paths = ["uv.lock", *sorted(path for path in tracked if path.startswith("examples/") and path.endswith("/uv.lock"))]
+    lock_paths = [
+        "uv.lock",
+        *sorted(path for path in tracked if path.startswith("examples/") and path.endswith("/uv.lock")),
+    ]
     for lock_path in lock_paths:
         lock = tomllib.loads((root / lock_path).read_text())
         for package in lock["package"]:
@@ -190,6 +232,9 @@ def _main() -> None:
     catalog = tomllib.loads((_ROOT / ".github/component-sources.toml").read_text())
     components = [_Component(**entry) for entry in catalog["component"]]
     overrides = {(entry["name"], entry["version"]): entry for entry in catalog.get("python-license", [])}
+    notice_overrides = {
+        (entry["name"], entry["version"]): tuple(entry["files"]) for entry in catalog.get("python-notice", [])
+    }
     packages, direct, node = _discover(_ROOT)
 
     # Read NVIDIA source versions and license declarations from the manifests on every run.
@@ -214,14 +259,19 @@ def _main() -> None:
 
     # Fetch independent release metadata concurrently without installing or executing dependencies.
     with ThreadPoolExecutor(max_workers=8) as executor:
-        components.extend(executor.map(lambda package: _python_component(package, direct, overrides), packages))
+        components.extend(
+            executor.map(lambda package: _python_component(package, direct, overrides, notice_overrides), packages)
+        )
         components.extend(executor.map(_node_component, sorted(node.items())))
 
-    # Replace the artifact only after every query has succeeded.
+    # Render both review artifacts before writing either one.
     output = _ROOT / "COMPONENTS.md"
+    notices = _ROOT / "THIRD-PARTY.md"
+    notice_text = _render_notices(components, notices.read_text() if notices.exists() else "")
     output.write_text(_render(components))
+    notices.write_text(notice_text)
     print(
-        f"Generated {output.name}: {len(packages)} Python package/version entries, "
+        f"Generated {output.name} and {notices.name}: {len(packages)} Python package/version entries, "
         f"{len(node)} npm references, {len(catalog['component'])} catalog entries."
     )
 

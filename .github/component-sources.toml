@@ -30,6 +30,10 @@ url = "https://github.com/astral-sh/uv"
 license = "Apache-2.0 OR MIT"
 evidence = "https://github.com/astral-sh/uv#license"
 usage = "Installed by install.sh if missing, after confirmation; dependency and Python environment management."
+notice_files = [
+  "https://raw.githubusercontent.com/astral-sh/uv/main/LICENSE-APACHE",
+  "https://raw.githubusercontent.com/astral-sh/uv/main/LICENSE-MIT",
+]
 
 [[component]]
 owner = "Third-Party"
@@ -40,6 +44,7 @@ url = "https://github.com/nodejs/node"
 license = "MIT"
 evidence = "https://github.com/nodejs/node/blob/main/LICENSE"
 usage = "Required to launch ACP adapters and install upstream cuOpt skills during project init; install.sh offers installation via nvm after confirmation and verifies node --version before installing Arena."
+notice_files = ["https://raw.githubusercontent.com/nodejs/node/main/LICENSE"]
 
 [[component]]
 owner = "Third-Party"
@@ -50,6 +55,7 @@ url = "https://github.com/npm/cli"
 license = "Artistic-2.0"
 evidence = "https://github.com/npm/cli/blob/latest/LICENSE"
 usage = "Downloads and launches ACP adapters and the skills CLI for project init; installed with Node.js via nvm after confirmation. install.sh verifies npx --version before installing Arena."
+notice_files = ["https://raw.githubusercontent.com/npm/cli/latest/LICENSE"]
 
 [[component]]
 owner = "Third-Party"
@@ -60,6 +66,10 @@ url = "https://github.com/gcc-mirror/gcc/tree/master/libatomic"
 license = "GPL-3.0-or-later WITH GCC-exception-3.1"
 evidence = "https://github.com/gcc-mirror/gcc/blob/master/libatomic/libatomic_i.h"
 usage = "Host-installed GNU atomic runtime providing libatomic.so.1. install.sh detects Node.js loader failures and prints Debian/Ubuntu libatomic1 installation instructions. Supplied by the host OS; no library files are distributed by this repository."
+notice_files = [
+  "https://raw.githubusercontent.com/gcc-mirror/gcc/master/COPYING3",
+  "https://raw.githubusercontent.com/gcc-mirror/gcc/master/COPYING.RUNTIME",
+]
 
 [[component]]
 owner = "Third-Party"
@@ -70,6 +80,29 @@ url = "https://github.com/nvm-sh/nvm"
 license = "MIT"
 evidence = "https://github.com/nvm-sh/nvm/blob/v0.40.3/LICENSE.md"
 usage = "Installed after confirmation when needed to provide Node.js/npm/npx."
+notice_files = ["https://raw.githubusercontent.com/nvm-sh/nvm/v0.40.3/LICENSE.md"]
+
+# Exact-version source licenses for packages whose release archives omit notices
+# or whose wheels exceed the scanner's bounded download size.
+[[python-notice]]
+name = "cupy-cuda13x"
+version = "14.2.0"
+files = ["https://raw.githubusercontent.com/cupy/cupy/v14.2.0/LICENSE"]
+
+[[python-notice]]
+name = "dnspython"
+version = "2.9.0"
+files = ["https://raw.githubusercontent.com/rthalley/dnspython/v2.9.0/LICENSE"]
+
+[[python-notice]]
+name = "fastmcp-slim"
+version = "4.1.6"
+files = ["https://raw.githubusercontent.com/jlowin/fastmcp/v4.1.6/LICENSE"]
+
+[[python-notice]]
+name = "triton"
+version = "3.8.0"
+files = ["https://raw.githubusercontent.com/triton-lang/triton/v3.8.0/LICENSE"]
 
 # CUDA meta-package; toolkit license terms.
 [[python-license]]

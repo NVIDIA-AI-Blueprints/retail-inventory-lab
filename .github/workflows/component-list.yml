@@ -25,18 +25,20 @@ jobs:
           python-version: '3.11'
       - name: Test inventory scanner
         run: python -m unittest discover -s .github/scripts -p 'test_*.py'
-      - name: Generate component inventory
+      - name: Generate component inventory and third-party notices
         run: python .github/scripts/scan_components.py
-      - name: Save inventory for release review
+      - name: Save inventory and notices for release review
         uses: actions/upload-artifact@v7
         with:
-          name: component-inventory
-          path: COMPONENTS.md
-      - name: Check committed inventory
+          name: component-inventory-and-notices
+          path: |
+            COMPONENTS.md
+            THIRD-PARTY.md
+      - name: Check committed inventory and notices
         run: |
-          # Require the PR to include the inventory produced by its dependency inputs.
+          # Require the PR to include both reports produced by its dependency inputs.
           set -euo pipefail
-          if ! git ls-files --error-unmatch COMPONENTS.md >/dev/null 2>&1 || ! git diff --exit-code -- COMPONENTS.md; then
-            echo '::error file=COMPONENTS.md::Inventory is stale. Run uv run --no-project python .github/scripts/scan_components.py and commit COMPONENTS.md, or use the component-inventory artifact from this run.'
+          if ! git ls-files --error-unmatch COMPONENTS.md THIRD-PARTY.md >/dev/null 2>&1 || ! git diff --exit-code -- COMPONENTS.md THIRD-PARTY.md; then
+            echo '::error file=THIRD-PARTY.md::Inventory or notices are stale. Run uv run --no-project python .github/scripts/scan_components.py and commit both reports, or use the workflow artifact.'
             exit 1
           fi
