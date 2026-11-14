@@ -24,7 +24,7 @@ Check noninteractive access from the Arena machine:
 ssh -o BatchMode=yes cluster-login true
 ```
 
-For Nebius user creation and SSH-key registration, see [Deploy on Nebius](../deployment/nebius.md).
+For Nebius user creation and SSH-key registration, see [Deploy on Nebius](../../deploy/nebius/README.md).
 
 ## Prompt Your Manager
 

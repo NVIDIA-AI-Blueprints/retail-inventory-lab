@@ -92,7 +92,7 @@ def _start_arena() -> None:
             )
         report = _build_status_report()
         if report.healthy and report.ready and process.poll() is None:
-            click.echo(f"Started Arena with PID {process.pid} in {working_directory}; ready: yes.")
+            click.echo(f"Started Arena with PID {process.pid} in {working_directory}; ready: yes.", err=True)
             return
         time.sleep(0.1)
     raise click.ClickException(

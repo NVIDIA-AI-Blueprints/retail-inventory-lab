@@ -62,7 +62,8 @@ def test_start_detaches_arena_and_records_launch_directory(
     result = CliRunner().invoke(main, ["start"])
 
     assert result.exit_code == 0, result.output
-    assert "ready: yes" in result.output
+    assert result.stdout == ""
+    assert "ready: yes" in result.stderr
     assert launch["command"][-3:] == ["-m", "inventory_arena.cli", "run"]
     assert launch["cwd"] == tmp_path
     assert launch["start_new_session"] is True
@@ -129,7 +130,8 @@ def test_start_waits_for_readiness(monkeypatch, arena_paths) -> None:
     result = CliRunner().invoke(main, ["start"])
 
     assert result.exit_code == 0, result.output
-    assert "ready: yes" in result.output
+    assert result.stdout == ""
+    assert "ready: yes" in result.stderr
 
 
 @pytest.mark.parametrize("command", ["start", "restart"])

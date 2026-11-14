@@ -1,7 +1,7 @@
 # SPDX-FileCopyrightText: Copyright (c) 2026-2026, NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 # SPDX-License-Identifier: Apache-2.0
 
-"""Configure file logging for Inventory Agent processes."""
+"""Configure file and stdout logging for Inventory Agent processes."""
 
 from __future__ import annotations
 
@@ -32,7 +32,7 @@ def application_log_path() -> Path:
 def configure_logging(
     config: LoggingConfig | None = None,
 ) -> None:
-    """Route application and Uvicorn logs to their configured files."""
+    """Route application and Uvicorn logs to files and stdout."""
     config = config or LoggingConfig()
     handler_defaults = {
         "class": "concurrent_log_handler.ConcurrentRotatingFileHandler",
@@ -55,6 +55,16 @@ def configure_logging(
                 },
             },
             "handlers": {
+                "console": {
+                    "class": "logging.StreamHandler",
+                    "formatter": "default",
+                    "stream": "ext://sys.stdout",
+                },
+                "console_access": {
+                    "class": "logging.StreamHandler",
+                    "formatter": "access",
+                    "stream": "ext://sys.stdout",
+                },
                 "application": {
                     **handler_defaults,
                     "formatter": "default",
@@ -78,14 +88,18 @@ def configure_logging(
             },
             "loggers": {
                 "inventory_arena": {
-                    "handlers": ["application"],
+                    "handlers": ["application", "console"],
                     "level": "INFO",
                     "propagate": False,
                 },
-                "py.warnings": {"handlers": ["application"], "level": "WARNING", "propagate": False},
-                "uvicorn": {"handlers": ["uvicorn"], "level": "INFO", "propagate": False},
-                "uvicorn.error": {"handlers": ["uvicorn_error"], "level": "INFO", "propagate": False},
-                "uvicorn.access": {"handlers": ["uvicorn_access"], "level": "INFO", "propagate": False},
+                "py.warnings": {"handlers": ["application", "console"], "level": "WARNING", "propagate": False},
+                "uvicorn": {"handlers": ["uvicorn", "console"], "level": "INFO", "propagate": False},
+                "uvicorn.error": {"handlers": ["uvicorn_error", "console"], "level": "INFO", "propagate": False},
+                "uvicorn.access": {
+                    "handlers": ["uvicorn_access", "console_access"],
+                    "level": "INFO",
+                    "propagate": False,
+                },
             },
         }
     )
