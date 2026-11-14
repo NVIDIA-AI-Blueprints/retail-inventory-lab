@@ -17,10 +17,12 @@ An initialization exit returns an error with the log path. On readiness timeout,
 the process remains recorded: use `status` and `logs` to inspect it or `stop`
 to stop it. `status --json` emits structured health and readiness information.
 
-Use `inventory-arena run` to see startup errors in the foreground. A successful
-startup verifies service readiness; a completed job reaching the judge provides
-the end-to-end model check. For model errors, check the endpoint, model ID,
-credential-variable name, and streaming/tool-calling support in the
+Use `inventory-arena run` to stream application and API logs to stdout while
+also writing them to log files. `start` keeps the daemon's stdout detached and
+reports readiness on stderr. A successful startup verifies service readiness;
+a completed job reaching the judge provides the end-to-end model check. For
+model errors, check the endpoint, model ID, credential-variable name, and
+streaming/tool-calling support in the
 [model reference](reference.md#custom-model-endpoints).
 
 ```bash

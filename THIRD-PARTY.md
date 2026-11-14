@@ -10032,12 +10032,12 @@ Apache License
 
 <!-- notice:end -->
 
-<!-- notice:start Python%7Cdnspython%7C2.9.0%7Chttps%3A%2F%2Fpypi.org%2Fproject%2Fdnspython%2F2.9.0%2F sha256=5b3b3acb998e37b70ed863bbf92f04f603e7e6706769ce7234c494861591451d -->
-## dnspython 2.9.0 (ISC)
+<!-- notice:start Python%7Cdnspython%7C2.9.2%7Chttps%3A%2F%2Fpypi.org%2Fproject%2Fdnspython%2F2.9.2%2F sha256=015dbfcd13a70f9c742b8fcbab80bea944042d80e21bf984fb3a1459135370c7 -->
+## dnspython 2.9.2 (ISC)
 
-Package: https://pypi.org/project/dnspython/2.9.0/
+Package: https://pypi.org/project/dnspython/2.9.2/
 
-License reference: https://pypi.org/pypi/dnspython/2.9.0/json
+License reference: https://pypi.org/pypi/dnspython/2.9.2/json
 
 ### Attribution Statements
 
@@ -10053,9 +10053,9 @@ Copyright (C) Google Inc.
 
 ### License Text
 
-#### LICENSE
+#### dnspython-2.9.2.dist-info/licenses/LICENSE
 
-Source: https://raw.githubusercontent.com/rthalley/dnspython/v2.9.0/LICENSE
+Source: https://pypi.org/project/dnspython/2.9.2/ (dnspython-2.9.2.dist-info/licenses/LICENSE)
 
 ````text
 ISC License
@@ -20927,12 +20927,12 @@ License URL: https://github.com/kuimono/openapi-schema-pydantic/blob/master/LICE
 
 <!-- notice:end -->
 
-<!-- notice:start Python%7Copentelemetry-api%7C1.45.1%7Chttps%3A%2F%2Fpypi.org%2Fproject%2Fopentelemetry-api%2F1.45.1%2F sha256=bc0cf4ea76df55dc2ace7445a494e64f02cc2f388b69eedcf1e31d59a7a68525 -->
-## opentelemetry-api 1.45.1 (Apache-2.0)
+<!-- notice:start Python%7Copentelemetry-api%7C1.45.2%7Chttps%3A%2F%2Fpypi.org%2Fproject%2Fopentelemetry-api%2F1.45.2%2F sha256=fd0652c9073879417e8a8473fd2c9a8b0ebc5a14336141e741434e3a6cd5839c -->
+## opentelemetry-api 1.45.2 (Apache-2.0)
 
-Package: https://pypi.org/project/opentelemetry-api/1.45.1/
+Package: https://pypi.org/project/opentelemetry-api/1.45.2/
 
-License reference: https://pypi.org/pypi/opentelemetry-api/1.45.1/json
+License reference: https://pypi.org/pypi/opentelemetry-api/1.45.2/json
 
 ### Attribution Statements
 
@@ -20944,9 +20944,9 @@ NA
 
 ### License Text
 
-#### opentelemetry_api-1.45.1.dist-info/licenses/LICENSE
+#### opentelemetry_api-1.45.2.dist-info/licenses/LICENSE
 
-Source: https://pypi.org/project/opentelemetry-api/1.45.1/ (opentelemetry_api-1.45.1.dist-info/licenses/LICENSE)
+Source: https://pypi.org/project/opentelemetry-api/1.45.2/ (opentelemetry_api-1.45.2.dist-info/licenses/LICENSE)
 
 ````text
                                  Apache License

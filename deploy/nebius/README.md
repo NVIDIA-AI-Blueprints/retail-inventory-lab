@@ -188,7 +188,7 @@ separate checks when setting up the project's Slurm execution workflow.
 
 ## 4. Continue With the Arena Quickstart
 
-From the Devlab, follow [Get started with Arena](../arena/getting-started.md#install)
+From the Devlab, follow [Get started with Arena](../../docs/arena/getting-started.md#install)
 to install the CLI, configure models and secrets, and initialize a project.
 For the browser editor, set this before running the configuration commands:
 
@@ -200,9 +200,9 @@ Open the initialized project folder in code-server before starting the manager.
 If the template already occupies Arena's default port, choose another local
 `api.port` with `inventory-arena edit config`, and use the same port in the
 manager's MCP configuration. Start Arena from the project and open its Dashboard
-through code-server's private port preview. See [Dashboard access](../arena/operations.md#dashboard-access).
+through code-server's private port preview. See [Dashboard access](../../docs/arena/operations.md#dashboard-access).
 
-Continue with [Run experiments](../arena/experiments.md). For Slurm execution,
-follow [Configure Slurm connections](../arena/slurm.md) and give your manager
+Continue with [Run experiments](../../docs/arena/experiments.md). For Slurm execution,
+follow [Configure Slurm connections](../../docs/arena/slurm.md) and give your manager
 the setup prompt using `soperator-login` as the SSH alias. The developer verifies
 the cluster and records its settings before scaling up experiments.
