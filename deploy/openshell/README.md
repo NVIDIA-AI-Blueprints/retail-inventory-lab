@@ -18,6 +18,10 @@ flowchart LR
     Auth[(agent auth volume)] --- Manager
 ```
 
+Arena launches its ACP developer in the same sandbox as the judge, so they
+share one filesystem and network policy boundary. Separate worker sandboxes
+would require an Arena worker backend that creates and supervises them.
+
 ## Prerequisites
 
 - [Install Docker Engine](https://docs.docker.com/engine/install/).
@@ -149,8 +153,7 @@ OpenAI-compatible client still sends a dummy bearer value in this case, so the
 endpoint must tolerate it. For other authentication schemes, adapt the profile
 to the endpoint's credential type. Codex uses its own login in the mounted
 volume; it does not need an `OPENAI_API_KEY` provider. See the
-[integration plan](../../plans/inventory-arena-openshell.md) for the policy
-checklist and [OpenShell profiles](https://docs.nvidia.com/openshell/latest/how-it-works/providers/profiles)
+[OpenShell profiles](https://docs.nvidia.com/openshell/latest/how-it-works/providers/profiles)
 for other credential types.
 
 ## Create and run the sandbox
