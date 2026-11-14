@@ -17,6 +17,10 @@ from pydantic import ValidationError
 from inventory_lab.config import ActualDemandConfig, ActualLeadTimeConfig, ObjectiveConfig
 from inventory_lab.graph import compile_graph
 from inventory_lab.policies import BaselineSSPolicy, build_policy
+from inventory_lab.policies.baseline_ss import (
+    _build_all_primary_actions,
+    _build_retailer_incidence,
+)
 from inventory_lab.sim import CostParameters, ForecastMoments, PolicyInputs, SimState
 from inventory_lab.sim.costs import CostModule
 from inventory_lab.sim.demand import DemandSampler
@@ -648,3 +652,121 @@ def test_positive_demand_requires_positive_formula_costs(
         match=rf"positive-demand active {symbol} values",
     ):
         policy(state)
+
+
+@pytest.fixture
+def topology_graph(device):
+    """Small branching graph with sparse eligibility and competing supply paths."""
+    graph = compile_graph(
+        Path(__file__).resolve().parents[1] / "fixtures/scenarios/baseline/graph",
+        device=device,
+    )
+    return replace(
+        graph,
+        num_edges=6,
+        num_skus=3,
+        num_actions=11,
+        edge_src=torch.tensor([0, 0, 1, 1, 2, 1], device=device),
+        edge_dst=torch.tensor([1, 2, 2, 3, 4, 4], device=device),
+        edge_priority=torch.tensor([0, 0, 0, 0, 1, 1], device=device),
+        edge_sku_mask=torch.tensor(
+            [[1, 1, 1], [1, 0, 0], [0, 1, 0], [1, 1, 0], [1, 1, 0], [1, 0, 1]],
+            dtype=torch.bool,
+            device=device,
+        ),
+        action_edge=torch.tensor([0, 0, 0, 1, 2, 3, 3, 4, 4, 5, 5], device=device),
+        action_sku=torch.tensor([0, 1, 2, 0, 1, 0, 1, 0, 1, 0, 2], device=device),
+        inbound_edges=torch.tensor(
+            [[-1, -1], [0, -1], [1, 2], [3, -1], [4, 5]],
+            device=device,
+        ),
+    )
+
+
+@pytest.mark.parametrize("reachability", ["branching", "disconnected", "no_retailers"])
+def test_topology_tensors_match_explicit_expectations(topology_graph, reachability):
+    graph = topology_graph
+    if reachability == "disconnected":
+        graph = replace(graph, inbound_edges=torch.full_like(graph.inbound_edges, -1))
+    elif reachability == "no_retailers":
+        graph = replace(graph, retailer_indices=graph.retailer_indices[:0])
+    policy = BaselineSSPolicy(graph)
+    primary = [[-1, -1, -1], [0, 1, 2], [3, 4, -1], [5, 6, -1], [7, 8, 10]]
+    edges = [[-1, -1, -1], [0, 0, 0], [1, 2, -1], [3, 3, -1], [4, 4, 5]]
+    incidence = torch.tensor(
+        [
+            [[0, 0, 0], [0, 0, 0]],
+            [[1, 1, 0], [0, 1, 1]],
+            [[0, 0, 0], [1, 1, 0]],
+            [[1, 1, 0], [0, 0, 0]],
+            [[0, 0, 0], [1, 1, 1]],
+        ],
+        dtype=torch.bool,
+    )
+    if reachability == "disconnected":
+        primary = [[-1] * 3 for _ in range(5)]
+        edges = [[-1] * 3 for _ in range(5)]
+        incidence.zero_()
+    elif reachability == "no_retailers":
+        incidence = incidence[:, :0, :]
+    active = reachability == "branching"
+    expected = {
+        "_primary_action_idx": torch.tensor(primary),
+        "_primary_edge_idx": torch.tensor(edges),
+        "_retailer_incidence": incidence,
+        "_active_node_idx": torch.tensor([1, 1, 1, 2, 2, 3, 3, 4, 4, 4] if active else [], dtype=torch.int64),
+        "_active_sku_idx": torch.tensor([0, 1, 2, 0, 1, 0, 1, 0, 1, 2] if active else [], dtype=torch.int64),
+        "_active_action_idx": torch.tensor([0, 1, 2, 3, 4, 5, 6, 7, 8, 10] if active else [], dtype=torch.int64),
+        "_active_edge_idx": torch.tensor([0, 0, 0, 1, 2, 3, 3, 4, 4, 5] if active else [], dtype=torch.int64),
+        "_active_retailer_mask": torch.tensor(
+            [
+                [1, 0],
+                [1, 1],
+                [0, 1],
+                [0, 1],
+                [0, 1],
+                [1, 0],
+                [1, 0],
+                [0, 1],
+                [0, 1],
+                [0, 1],
+            ],
+            dtype=torch.bool,
+        )
+        if active
+        else torch.empty((0, incidence.shape[1]), dtype=torch.bool),
+    }
+    for name, value in expected.items():
+        actual = getattr(policy, name)
+        assert actual.device == graph.device
+        torch.testing.assert_close(actual.cpu(), value, rtol=0, atol=0)
+    assert policy.active_action_count == (10 if active else 0)
+
+
+def test_topology_missing_action_error(topology_graph):
+    graph = replace(
+        topology_graph,
+        action_edge=topology_graph.action_edge[1:],
+        action_sku=topology_graph.action_sku[1:],
+        num_actions=10,
+    )
+    with pytest.raises(ValueError, match="eligible primary edge/SKU is missing"):
+        _build_all_primary_actions(graph)
+
+
+@pytest.mark.parametrize("failure", ["cycle", "invalid_edge"])
+def test_topology_incidence_errors(topology_graph, failure):
+    graph = topology_graph
+    policy = BaselineSSPolicy(graph)
+    primary_edges = policy.primary_edge_idx.clone()
+    if failure == "cycle":
+        # Retailer 3's primary edge now loops back to itself.
+        sources = graph.edge_src.clone()
+        sources[3] = 3
+        graph = replace(graph, edge_src=sources)
+        message = "cycle detected in primary-supply topology"
+    else:
+        primary_edges[3, 0] = graph.num_edges
+        message = "primary action resolved to an invalid edge index"
+    with pytest.raises(ValueError, match=message):
+        _build_retailer_incidence(graph, policy.primary_action_idx, primary_edges)

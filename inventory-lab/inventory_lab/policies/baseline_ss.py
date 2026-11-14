@@ -242,11 +242,12 @@ class BaselineSSPolicy:
 
 def _build_all_primary_actions(graph: CompiledGraph) -> Tensor:
     """Map every serviceable node/SKU to its primary inbound action."""
+    # Populate on CPU to avoid a GPU operation for every scalar assignment.
     primary_map = torch.full(
         (graph.num_nodes, graph.num_skus),
         -1,
         dtype=torch.int64,
-        device=graph.device,
+        device="cpu",
     )
     action_lookup = {
         (edge_idx, sku_idx): action_idx
@@ -281,7 +282,7 @@ def _build_all_primary_actions(graph: CompiledGraph) -> Tensor:
                         f"action mapping: node={node_idx}, edge={primary_edge}, "
                         f"sku={sku_idx}"
                     ) from exc
-    return primary_map
+    return primary_map.to(graph.device)
 
 
 def _build_retailer_incidence(
@@ -290,12 +291,13 @@ def _build_retailer_incidence(
     primary_edge_idx: Tensor,
 ) -> Tensor:
     """Return ``(N, N_ret, K)`` reachability along the primary-supply tree."""
+    # Populate on CPU, then transfer the completed topology tensor once.
     incidence = torch.zeros(
         graph.num_nodes,
         graph.retailer_indices.numel(),
         graph.num_skus,
         dtype=torch.bool,
-        device=graph.device,
+        device="cpu",
     )
     primary_action = primary_action_idx.detach().cpu().tolist()
     primary_edge = primary_edge_idx.detach().cpu().tolist()
@@ -320,7 +322,7 @@ def _build_retailer_incidence(
                         f"node={node_idx}, sku={sku_idx}, edge={edge_idx}"
                     )
                 node_idx = edge_src[edge_idx]
-    return incidence
+    return incidence.to(graph.device)
 
 
 def _compute_inventory_position(
