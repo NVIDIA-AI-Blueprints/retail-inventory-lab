@@ -228,7 +228,6 @@
 - [rpds-py](https://pypi.org/project/rpds-py/2026.9.1/) ([MIT](https://pypi.org/pypi/rpds-py/2026.9.1/json))
 - [ruff](https://pypi.org/project/ruff/0.17.1/) ([MIT](https://pypi.org/pypi/ruff/0.17.1/json))
 - [scipy](https://pypi.org/project/scipy/1.18.1/) ([BSD License](https://pypi.org/pypi/scipy/1.18.1/json))
-- [setuptools](https://pypi.org/project/setuptools/84.0.0/) ([MIT](https://pypi.org/pypi/setuptools/84.0.0/json))
 - [setuptools](https://pypi.org/project/setuptools/84.2.1/) ([MIT](https://pypi.org/pypi/setuptools/84.2.1/json))
 - [six](https://pypi.org/project/six/1.17.0/) ([MIT](https://pypi.org/pypi/six/1.17.0/json))
 - [sniffio](https://pypi.org/project/sniffio/1.3.1/) ([MIT OR Apache-2.0](https://pypi.org/pypi/sniffio/1.3.1/json))
@@ -264,7 +263,7 @@
 
 ### Node.js
 
-- [@agentclientprotocol/claude-agent-acp](https://www.npmjs.com/package/@agentclientprotocol/claude-agent-acp/v/0.107.0) ([Apache-2.0](https://registry.npmjs.org/%40agentclientprotocol%2Fclaude-agent-acp/0.107.0))
+- [@agentclientprotocol/claude-agent-acp](https://www.npmjs.com/package/@agentclientprotocol/claude-agent-acp/v/0.107.3) ([Apache-2.0](https://registry.npmjs.org/%40agentclientprotocol%2Fclaude-agent-acp/0.107.3))
 - [@agentclientprotocol/codex-acp](https://www.npmjs.com/package/@agentclientprotocol/codex-acp/v/2.6.0) ([Apache-2.0](https://registry.npmjs.org/%40agentclientprotocol%2Fcodex-acp/2.6.0))
 - [@awesome.me/webawesome](https://www.npmjs.com/package/@awesome.me/webawesome/v/3.2.1) ([MIT](https://registry.npmjs.org/%40awesome.me%2Fwebawesome/3.2.1))
 - [@tailwindcss/browser](https://www.npmjs.com/package/@tailwindcss/browser/v/4.3.5) ([MIT](https://registry.npmjs.org/%40tailwindcss%2Fbrowser/4.3.5))
@@ -273,4 +272,4 @@
 - [d3](https://www.npmjs.com/package/d3/v/7.9.0) ([ISC](https://registry.npmjs.org/d3/7.9.0))
 - [dompurify](https://www.npmjs.com/package/dompurify/v/3.4.12) ([(MPL-2.0 OR Apache-2.0)](https://registry.npmjs.org/dompurify/3.4.12))
 - [marked](https://www.npmjs.com/package/marked/v/18.0.6) ([MIT](https://registry.npmjs.org/marked/18.0.6))
-- [skills](https://www.npmjs.com/package/skills/v/1.8.1) ([MIT](https://registry.npmjs.org/skills/1.8.1))
+- [skills](https://www.npmjs.com/package/skills/v/1.9.0) ([MIT](https://registry.npmjs.org/skills/1.9.0))
