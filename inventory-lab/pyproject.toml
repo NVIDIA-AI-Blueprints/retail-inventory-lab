@@ -20,7 +20,7 @@ dependencies = [
     "pyyaml>=6.0.3,<7",
     "gymnasium>=1.4.0,<1.5",
     "rich>=15.0.0,<16",
-    "pandas>=3.0.6,<4",
+    "pandas>=3.1.1,<4",
     "pyarrow>=26.0.1,<27",
 ]
 
