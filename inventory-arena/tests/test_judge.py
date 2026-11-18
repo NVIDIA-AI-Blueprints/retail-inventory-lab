@@ -87,8 +87,9 @@ def test_build_judge_graph_uses_tools_without_structured_output(monkeypatch) -> 
     prompt = " ".join(str(captured["system_prompt"]).split())
     assert "use `read_file` to read the experiment plan" in prompt
     assert "resulting experiment report" in prompt
-    assert "During every evaluation, call exactly one lifecycle tool:" in prompt
-    assert "Once a lifecycle tool succeeds, end the evaluation" in prompt
+    assert "During every review, call exactly one lifecycle tool:" in prompt
+    assert "Once a lifecycle tool succeeds, end the review" in prompt
+    assert "dispatch_experiment_evaluation" in prompt
     assert "Make no further tool calls." in prompt
     assert "finish_experiment" in prompt
     assert "cancel_experiment" in prompt

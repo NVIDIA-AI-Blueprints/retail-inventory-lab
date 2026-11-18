@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import logging
 import time
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -109,6 +110,7 @@ def run_scenario_evaluation(
     include_node_sku_records: bool = True,
     policy_input_provider: PolicyInputProvider | None = None,
     action_metric_mask: Tensor | None = None,
+    policy_factory: Callable[[], Any] | None = None,
 ) -> MonteCarloResult:
     """Evaluate directly from public Inventory Lab models, without a RunSpec."""
     return run_monte_carlo_evaluation(
@@ -126,6 +128,7 @@ def run_scenario_evaluation(
         runtime=runtime,
         resolved_runtime=resolved_runtime,
         horizon=horizon,
+        policy_factory=policy_factory,
     )
 
 
@@ -145,13 +148,19 @@ def run_monte_carlo_evaluation(
     include_node_sku_records: bool = True,
     policy_input_provider: PolicyInputProvider | None = None,
     action_metric_mask: Tensor | None = None,
+    policy_factory: Callable[[], Any] | None = None,
 ) -> MonteCarloResult:
     """Run Monte Carlo evaluation across multiple seeds.
 
     Parameters
     ----------
     policy:
-        A callable satisfying ``Policy(SimState) -> Tensor``.
+        A callable satisfying ``Policy(SimState) -> Tensor``. Pass ``None``
+        when supplying ``policy_factory``.
+    policy_factory:
+        Optional factory called once per native rollout group. Each returned
+        policy is closed after that group when it defines ``close()``. This
+        supports stateful policies and resources that cannot be copied.
     store_trajectories:
         Whether to store per-step trajectory snapshots in rollout results.
     trajectory_fields:
@@ -188,6 +197,8 @@ def run_monte_carlo_evaluation(
     returned :class:`MonteCarloResult`.
     """
     validate_trajectory_options(store_trajectories, trajectory_fields, trajectory_chunk_size)
+    if policy_factory is not None and policy is not None:
+        raise ValueError("supply either policy or policy_factory, not both")
     wall_start = time.perf_counter()
 
     resolved = resolved_runtime or resolve_launcher_runtime(runtime)
@@ -323,26 +334,34 @@ def run_monte_carlo_evaluation(
             num_envs,
         )
 
-        result = run_rollout(
-            num_envs=num_envs,
-            episode_horizon=episode_horizon,
-            device=resolved_device,
-            graph=graph,
-            policy=policy,
-            cost_module=cost_module,
-            demand_sampler=demand_sampler,
-            lead_time_module=lead_time_module,
-            num_episodes=episodes_in_group,
-            seeds=ep_seeds,
-            store_trajectories=store_trajectories,
-            trajectory_fields=trajectory_fields,
-            trajectory_chunk_size=trajectory_chunk_size,
-            initial_inventory_template=initial_inventory_template,
-            warmup_steps=resolved_warmup_steps,
-            measurement_steps=resolved_measurement_steps,
-            action_metric_mask=action_metric_mask,
-            policy_input_provider=policy_input_provider,
-        )
+        group_policy = policy_factory() if policy_factory is not None else policy
+        try:
+            result = run_rollout(
+                num_envs=num_envs,
+                episode_horizon=episode_horizon,
+                device=resolved_device,
+                graph=graph,
+                policy=group_policy,
+                cost_module=cost_module,
+                demand_sampler=demand_sampler,
+                lead_time_module=lead_time_module,
+                num_episodes=episodes_in_group,
+                seeds=ep_seeds,
+                store_trajectories=store_trajectories,
+                trajectory_fields=trajectory_fields,
+                trajectory_chunk_size=trajectory_chunk_size,
+                initial_inventory_template=initial_inventory_template,
+                warmup_steps=resolved_warmup_steps,
+                measurement_steps=resolved_measurement_steps,
+                action_metric_mask=action_metric_mask,
+                policy_input_provider=policy_input_provider,
+            )
+        finally:
+            if policy_factory is not None:
+                close = getattr(group_policy, "close", None)
+                if callable(close):
+                    close()
+
         if retain_rollout_results:
             all_rollout_results.append(result)
 

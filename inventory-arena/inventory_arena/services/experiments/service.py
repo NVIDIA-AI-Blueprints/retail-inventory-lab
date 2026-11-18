@@ -6,10 +6,12 @@
 from __future__ import annotations
 
 import asyncio
+import json
 import logging
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import TYPE_CHECKING, ClassVar
+from uuid import uuid4
 
 from typing_extensions import override
 
@@ -18,6 +20,7 @@ from ...helpers import resolve_project_path
 from ..eventbus import ApplicationService, EventBus
 from ..registry import Registry
 from ..subagents.models import EXPERIMENT_JOB_ROLE_METADATA_KEY, SubagentJob
+from .evaluation import EvaluationSpec, evaluation_input_hashes, file_sha256
 from .events import (
     ExperimentCreated,
     ExperimentDeleted,
@@ -33,6 +36,7 @@ if TYPE_CHECKING:
 EXPERIMENT_ID_METADATA_KEY = "experiment_id"
 JUDGE_ACTION_ID_METADATA_KEY = "judge_action_id"
 _DEVELOPER_ROLE = "developer"
+_EVALUATOR_ROLE = "evaluator"
 _DEVELOPER_REPORT_PROMPT = "Write the full Inventory Lab experiment report to {report_path}."
 _CANCELLATION_REPORT = """# Experiment cancelled
 
@@ -202,6 +206,15 @@ class ExperimentService(ApplicationService):
             path = data[name]
             if path is not None:
                 data[name] = resolve_project_path(self._repo_root, path).relative_to(self._repo_root)
+        if experiment.evaluation is not None:
+            evaluation = experiment.evaluation.model_dump()
+            for name in ("policy_bundle", "evaluation_protocol", "catalog", "result_path"):
+                path = evaluation[name]
+                if path is not None:
+                    evaluation[name] = resolve_project_path(self._repo_root, path).relative_to(self._repo_root)
+            for path in experiment.evaluation.input_hashes:
+                resolve_project_path(self._repo_root, path)
+            data["evaluation"] = evaluation
         return Experiment.model_validate(data)
 
     def get(self, experiment_id: str) -> Experiment:
@@ -298,7 +311,7 @@ class ExperimentService(ApplicationService):
         return [
             ExperimentStatusDetail(
                 status=status,
-                label=status.value.title(),
+                label="Evaluation" if status is ExperimentStatus.EVALUATE else status.value.title(),
                 description=status.description,
                 terminal=status in TERMINAL_EXPERIMENT_STATUSES,
                 tone=status.tone,
@@ -382,6 +395,7 @@ class ExperimentService(ApplicationService):
                 raise ExperimentActionRejectedError(
                     f"Successful experiments require all configured metrics: {', '.join(sorted(missing_metrics))}"
                 )
+            self._validate_evaluation(current, metrics)
         validated = Experiment.model_validate(
             {
                 **current.model_dump(),
@@ -424,6 +438,7 @@ class ExperimentService(ApplicationService):
                 **current.model_dump(),
                 "status": ExperimentStatus.DRAFT,
                 "metrics": {},
+                "evaluation": None,
                 "updated_at": datetime.now(UTC),
             }
         )
@@ -461,6 +476,13 @@ class ExperimentService(ApplicationService):
         lock = self._dispatch_locks.setdefault(experiment_id, asyncio.Lock())
         async with lock:
             experiment = self.get(experiment_id)
+            if any(
+                job.experiment_role == _EVALUATOR_ROLE
+                for job in self._require_subagents().list_jobs(
+                    alive_only=True, launch_metadata={EXPERIMENT_ID_METADATA_KEY: experiment_id}
+                )
+            ):
+                raise ExperimentActionRejectedError("Stop or finish the active evaluation before development.")
             job = await self._dispatch(
                 _DEVELOPER_ROLE,
                 experiment_id,
@@ -469,7 +491,151 @@ class ExperimentService(ApplicationService):
                 action_id=action_id,
             )
             self.set_status(experiment_id, ExperimentStatus.DEVELOP)
+            self._clear_evaluation(experiment_id)
             return job
+
+    async def dispatch_evaluation(
+        self,
+        experiment_id: str,
+        *,
+        policy_bundle: str,
+        scenario: str,
+        evaluation_protocol: str,
+        horizon: int,
+        device: str = "cpu",
+        num_envs: int = 1,
+        policy_seed: int = 0,
+        catalog: str | None = None,
+        action_id: str | None = None,
+    ) -> SubagentJob:
+        """Dispatch a frozen-policy evaluation using the configured worker backend.
+
+        Every attempt owns a fresh output directory and worker thread. Input
+        hashes and the request identity bind finalization to this exact attempt.
+        """
+        lock = self._dispatch_locks.setdefault(experiment_id, asyncio.Lock())
+        async with lock:
+            experiment = self.get(experiment_id)
+            if action_id is not None:
+                existing = self._require_subagents().list_jobs(
+                    launch_metadata={JUDGE_ACTION_ID_METADATA_KEY: action_id}
+                )
+                if existing:
+                    job = existing[0]
+                    if (
+                        job.launch_metadata.get(EXPERIMENT_ID_METADATA_KEY) != experiment_id
+                        or job.experiment_role != _EVALUATOR_ROLE
+                    ):
+                        raise ExperimentActionRejectedError("Judge action belongs to another experiment or role.")
+                    return job
+            if experiment.status not in {ExperimentStatus.DEVELOP, ExperimentStatus.EVALUATE}:
+                raise InvalidExperimentTransitionError(experiment_id, experiment.status, ExperimentStatus.EVALUATE)
+            if self._require_subagents().list_jobs(
+                alive_only=True, launch_metadata={EXPERIMENT_ID_METADATA_KEY: experiment_id}
+            ):
+                raise ExperimentActionRejectedError("Stop or finish active experiment work before evaluation.")
+            if experiment.run_dir_path is None or experiment.report_md_path is None:
+                raise ExperimentActionRejectedError("Experiment must have run and report paths before evaluation.")
+            bundle = self._relative_input_path(policy_bundle)
+            protocol = self._relative_input_path(evaluation_protocol)
+            catalog_path = self._relative_input_path(catalog) if catalog is not None else None
+            request_id = str(uuid4())
+            result_path = experiment.run_dir_path / f"evaluation-{request_id}" / "evaluation.json"
+            spec = EvaluationSpec(
+                request_id=request_id,
+                policy_bundle=bundle,
+                scenario=scenario,
+                evaluation_protocol=protocol,
+                horizon=horizon,
+                device=device,
+                num_envs=num_envs,
+                policy_seed=policy_seed,
+                catalog=catalog_path,
+                result_path=result_path,
+                input_hashes=evaluation_input_hashes(self._repo_root, bundle, protocol, catalog_path),
+            )
+            prompt = self._evaluation_prompt(experiment, spec)
+            # Persist intent before backend startup can create external work.
+            # A failed startup leaves a visible attempt that can be redispatched
+            # with a fresh output directory; it can never satisfy finalization.
+            experiment.evaluation = spec
+            experiment.metrics = {}
+            self._registry.save(experiment)
+            self.set_status(experiment_id, ExperimentStatus.EVALUATE)
+            self._publish(ExperimentResultsChanged(self.get(experiment_id).to_dict()))
+            job = await self._dispatch(
+                _EVALUATOR_ROLE,
+                experiment_id,
+                prompt,
+                action_id=action_id,
+                evaluation=spec,
+            )
+            return job
+
+    def _relative_input_path(self, value: str) -> Path:
+        """Normalize a caller input to a path within the owning project."""
+        return resolve_project_path(self._repo_root, value).relative_to(self._repo_root)
+
+    def _clear_evaluation(self, experiment_id: str) -> None:
+        """Invalidate evaluation evidence when development changes the candidate."""
+        current = self.get(experiment_id)
+        if current.evaluation is not None or current.metrics:
+            current.evaluation = None
+            current.metrics = {}
+            self._registry.save(current)
+            self._publish(ExperimentResultsChanged(current.to_dict()))
+
+    def _evaluation_prompt(self, experiment: Experiment, spec: EvaluationSpec) -> str:
+        """Give the evaluation worker the exact command and artifact contract."""
+        return (
+            "You are the evaluation worker for this experiment. Run the following command "
+            "from the project root, then record the command, resulting artifact path, and "
+            f"native metrics in {experiment.report_md_path}:\n\n{spec.command()}\n\n"
+            "Evaluate the frozen bundle only. Do not train, tune, edit policy files, change "
+            "the scenario or protocol, or substitute a different evaluation command. "
+            "Do not reset policy state at the warm-up boundary. Inventory Lab owns all "
+            "simulation and scoring. If execution fails, report the failure and preserve "
+            "its artifacts; return development fixes to the judge. "
+            f"The required result artifact is {spec.result_path}."
+        )
+
+    def _validate_evaluation(self, experiment: Experiment, metrics: dict[str, MetricValue]) -> None:
+        """Require complete, current native evidence before successful finalization."""
+        spec = experiment.evaluation
+        if experiment.status is not ExperimentStatus.EVALUATE or spec is None:
+            raise ExperimentActionRejectedError("Successful experiments require an explicit evaluation step.")
+        try:
+            receipt = json.loads(self.artifact_path(spec.result_path).read_text(encoding="utf-8"))
+            current_hashes = evaluation_input_hashes(
+                self._repo_root, spec.policy_bundle, spec.evaluation_protocol, spec.catalog
+            )
+            if current_hashes != spec.input_hashes:
+                raise ValueError("Evaluation inputs changed; dispatch a new evaluation.")
+            expected_execution = {
+                "horizon": spec.horizon, "device": spec.device,
+                "num_envs": spec.num_envs, "policy_seed": spec.policy_seed,
+            }
+            if (
+                receipt.get("status") != "complete"
+                or receipt.get("request_id") != spec.request_id
+                or receipt.get("scenario_reference") != spec.scenario
+                or receipt.get("protocol_sha256") != file_sha256(self.artifact_path(spec.evaluation_protocol))
+                or receipt.get("execution") != expected_execution
+            ):
+                raise ValueError("Evaluation receipt is incomplete or belongs to a different request.")
+            receipt_metrics = receipt.get("metrics")
+            if not isinstance(receipt_metrics, dict):
+                raise ValueError("Evaluation receipt has no native metrics.")
+            # Reuse strict metric validation to reject booleans, strings and NaNs.
+            checked = Experiment(name="Evaluation receipt", metrics=receipt_metrics).metrics
+            if any(key not in checked or checked[key] != value for key, value in metrics.items()):
+                raise ValueError("Final metrics must match the persisted evaluation receipt.")
+            if self._subagents is not None and self._subagents.list_jobs(
+                alive_only=True, launch_metadata={EXPERIMENT_ID_METADATA_KEY: experiment.id}
+            ):
+                raise ValueError("Finish or stop active experiment jobs before finalization.")
+        except (OSError, ValueError, TypeError, AttributeError) as exc:
+            raise ExperimentActionRejectedError(f"Invalid evaluation evidence: {exc}") from exc
 
     async def continue_job(
         self,
@@ -478,18 +644,53 @@ class ExperimentService(ApplicationService):
         prompt: str,
     ) -> SubagentJob:
         """Continue an interrupted experiment job and retain its role in job history."""
-        experiment = self.get(experiment_id)
-        subagents = self._require_subagents()
-        try:
-            original = subagents.get_job(run_id)
-        except KeyError as exc:
-            raise ValueError(f"Subagent job {run_id} is not linked to experiment {experiment_id}.") from exc
-        if original.launch_metadata.get(EXPERIMENT_ID_METADATA_KEY) != experiment_id:
-            raise ValueError(f"Subagent job {run_id} is not linked to experiment {experiment_id}.")
-        role = original.experiment_role
-        if role == _DEVELOPER_ROLE:
-            prompt = self._developer_prompt(experiment, prompt)
-        return await subagents.continue_interrupted_job(run_id, prompt)
+        lock = self._dispatch_locks.setdefault(experiment_id, asyncio.Lock())
+        async with lock:
+            experiment = self.get(experiment_id)
+            subagents = self._require_subagents()
+            try:
+                original = subagents.get_job(run_id)
+            except KeyError as exc:
+                raise ValueError(f"Subagent job {run_id} is not linked to experiment {experiment_id}.") from exc
+            if original.launch_metadata.get(EXPERIMENT_ID_METADATA_KEY) != experiment_id:
+                raise ValueError(f"Subagent job {run_id} is not linked to experiment {experiment_id}.")
+            active_jobs = subagents.list_jobs(
+                alive_only=True,
+                launch_metadata={EXPERIMENT_ID_METADATA_KEY: experiment_id},
+            )
+            if any(job.run_id != run_id for job in active_jobs):
+                raise ExperimentActionRejectedError("Stop or finish active experiment work before continuing a job.")
+
+            role = original.experiment_role
+            if role == _DEVELOPER_ROLE:
+                prompt = self._developer_prompt(experiment, prompt)
+            elif role == _EVALUATOR_ROLE:
+                spec = experiment.evaluation
+                if experiment.status is not ExperimentStatus.EVALUATE or spec is None:
+                    raise ExperimentActionRejectedError("Evaluation is no longer current; dispatch a new attempt.")
+                if original.launch_metadata.get("evaluation_request_id") != spec.request_id:
+                    raise ExperimentActionRejectedError("Evaluation job belongs to an older attempt.")
+                if self.artifact_path(spec.result_path.parent).exists():
+                    raise ExperimentActionRejectedError(
+                        "Evaluation output already exists; dispatch a new evaluation attempt."
+                    )
+                try:
+                    current_hashes = evaluation_input_hashes(
+                        self._repo_root, spec.policy_bundle, spec.evaluation_protocol, spec.catalog
+                    )
+                except (OSError, ValueError) as exc:
+                    raise ExperimentActionRejectedError(
+                        f"Evaluation inputs are unavailable; dispatch a new attempt: {exc}"
+                    ) from exc
+                if current_hashes != spec.input_hashes:
+                    raise ExperimentActionRejectedError("Evaluation inputs changed; dispatch a new attempt.")
+                prompt = self._evaluation_prompt(experiment, spec)
+
+            job = await subagents.continue_interrupted_job(run_id, prompt)
+            if role == _DEVELOPER_ROLE:
+                self.set_status(experiment_id, ExperimentStatus.DEVELOP)
+                self._clear_evaluation(experiment_id)
+            return job
 
     def _developer_prompt(self, experiment: Experiment, prompt: str) -> str:
         """Attach the experiment-owned report destination to developer work."""
@@ -535,6 +736,7 @@ class ExperimentService(ApplicationService):
         *,
         thread_id: str | None = None,
         action_id: str | None = None,
+        evaluation: EvaluationSpec | None = None,
     ) -> SubagentJob:
         """Dispatch experiment work with durable routing metadata."""
         metadata: dict[str, object] = {
@@ -554,8 +756,12 @@ class ExperimentService(ApplicationService):
                     raise ValueError(f"Judge action {action_id} belongs to another subagent role.")
                 return job
 
+        if evaluation is not None:
+            metadata["evaluation_request_id"] = evaluation.request_id
+            metadata["evaluation_result_path"] = evaluation.result_path.as_posix()
+
         job = await self._require_subagents().dispatch(
-            role,
+            _DEVELOPER_ROLE,
             prompt,
             thread_id=thread_id,
             launch_metadata=metadata,

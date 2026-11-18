@@ -38,6 +38,9 @@ with its experiment and only genuinely useful shared code in
 - When Arena is used, it owns experiment and worker lifecycle state. Do not
   recreate that lifecycle in policy code. Direct local development and checks
   remain valid when requested; recording validation evidence is not Arena state.
+- Arena's explicit evaluator runs a frozen policy bundle through Inventory Lab
+  after development. Development owns candidate changes; an evaluator must not
+  train, tune, or alter the frozen policy or evaluation protocol.
 
 ## Workflow
 
@@ -56,6 +59,14 @@ with its experiment and only genuinely useful shared code in
 6. Evaluate a candidate under the parent's evaluation context and compare it
    with both its parent and an appropriate heuristic baseline.
 7. Tune only after the candidate demonstrates full-run proof of life.
+
+For Arena development, provide the frozen bundle directory, scenario catalog ID,
+project-relative evaluation protocol YAML, positive simulation horizon, and
+runtime settings in the report so the judge can dispatch the explicit Evaluation
+stage. Smoke and development measurements remain useful validation evidence;
+the final Arena metrics come from that stage's persisted evaluation receipt.
+For an evaluator assignment, follow the dispatched CLI command and write results
+from the receipt without changing policy or protocol inputs.
 
 ## Required Evidence
 

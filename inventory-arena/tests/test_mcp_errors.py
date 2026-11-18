@@ -42,6 +42,14 @@ _CASES = [
         True,
     ),
     (
+        "dispatch_experiment_evaluation",
+        {"experiment_id": "missing", "policy_bundle": "bundle", "scenario": "test",
+         "evaluation_protocol": "protocol.yaml", "horizon": 3},
+        "experiments",
+        "dispatch_evaluation",
+        True,
+    ),
+    (
         "continue_experiment_job",
         {"experiment_id": "missing", "run_id": "missing", "prompt": "work"},
         "experiments",

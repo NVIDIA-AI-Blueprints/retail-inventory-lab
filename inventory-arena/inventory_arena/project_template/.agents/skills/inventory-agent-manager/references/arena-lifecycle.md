@@ -11,6 +11,7 @@ Experiment statuses are:
 
 - `DRAFT`: planning and approval;
 - `DEVELOP`: implementation or training;
+- `EVALUATE`: evaluation of a frozen policy bundle with explicit inputs;
 - `SUCCESS`: terminal success with a final report;
 - `FAIL`: terminal failure with a final report.
 
@@ -38,6 +39,21 @@ experiment record. Request the full lab report at `report_md_path`, normally
 Direct the developer to the final-report guidance in
 [inventory-policy-development](../../inventory-policy-development/references/experiment-report.md).
 That reference owns the report layout and evidence requirements.
+
+Development must identify a frozen policy bundle, scenario catalog ID,
+project-relative evaluation protocol YAML, positive simulation horizon, and
+runtime settings. The judge dispatches `dispatch_experiment_evaluation` once
+those inputs are ready. This moves the experiment to EVALUATE and launches a
+fresh evaluator thread through the configured developer backend. Evaluators
+run the Inventory Lab evaluation CLI without training, tuning, or modifying the
+frozen candidate or protocol. Work that requires changing them returns to DEVELOP.
+
+The experiment's `evaluation` field records its evaluation specification.
+`evaluation.result_path` identifies the project-relative receipt at
+`runs/<slug>/evaluation-<request-id>/evaluation.json`. The receipt binds metrics
+and provenance to that evaluation request; a worker's successful job status or
+report prose does not replace it. `finish_experiment` requires completed
+evaluation evidence and validates submitted metrics against the receipt.
 
 Use Arena's experiment tools so every worker job remains linked to its
 experiment. Never call a worker backend directly. For requested follow-up work,
@@ -70,7 +86,8 @@ Do not repeatedly query a running job.
 - Discover the completion tool from the active Arena schema (`finish_experiment`
   in this version). Before calling it, use `list_experiment_metrics`; do not assume the
   default Inventory Lab catalog. Submit exactly the configured metric keys with
-  finite JSON numbers read from the persisted experiment report. Respect the
+  finite JSON numbers read from `evaluation.result_path`. Verify that the
+  persisted report agrees with the receipt. Respect the
   configured bounds and percentage-point units.
 - Use `block_experiment` to attach an actionable intervention reason to an
   experiment's pending judge item.

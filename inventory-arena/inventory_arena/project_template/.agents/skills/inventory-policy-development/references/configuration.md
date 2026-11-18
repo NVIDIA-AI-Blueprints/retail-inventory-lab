@@ -118,3 +118,26 @@ simulator-owned metric definitions. An adapter must document observation,
 reward, reset/bootstrap, RNG, and action semantics; replacing it with a native
 adapter is valid only when those contracts match. Report a rejected checkpoint
 selection as a rejection rather than a successful policy result.
+
+For Arena's explicit evaluation stage, export the directory contract described
+in [policy-design.md](policy-design.md#arena-evaluator-bundles). The native CLI
+accepts separate inputs:
+
+```bash
+uv run python -m inventory_lab.evaluation \
+  --bundle runs/candidate/bundle \
+  --scenario constrained_economic_sku_classes \
+  --protocol configs/evaluation/final.yaml \
+  --horizon 365 \
+  --device cpu \
+  --num-envs 1 \
+  --policy-seed 0 \
+  --output runs/candidate/evaluation
+```
+
+Use the approved horizon and protocol rather than copying the example budget.
+Add `--catalog` for a project-owned scenario catalog. Arena dispatch supplies
+the output directory and `--request-id`; use its command unchanged for evaluator
+assignments. Do not manually fabricate or overwrite a receipt to complete an
+experiment. Development checks can run the CLI directly when authorized, but
+Arena finalization uses the receipt from its explicit evaluator job.

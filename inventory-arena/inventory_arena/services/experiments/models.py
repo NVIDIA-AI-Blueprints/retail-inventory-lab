@@ -14,6 +14,8 @@ from uuid import uuid4
 
 from pydantic import BaseModel, BeforeValidator, ConfigDict, Field
 
+from .evaluation import EvaluationSpec
+
 ExperimentStatusTone: TypeAlias = Literal["neutral", "info", "warning", "success", "danger"]
 
 
@@ -53,6 +55,7 @@ class ExperimentStatus(StrEnum):
         "neutral",
     )
     DEVELOP = ("DEVELOP", "Implement or train the approach described by the experiment plan.", "warning")
+    EVALUATE = ("EVALUATE", "Evaluate the frozen policy with Inventory Lab and persist its results.", "info")
     SUCCESS = (
         "SUCCESS",
         "Terminal state: the experiment goal was met and the final report is written.",
@@ -77,6 +80,7 @@ class Experiment(BaseModel):
     run_dir_path: Path | None = Field(default=None, description="Run directory relative to the project root.")
     report_md_path: Path | None = Field(default=None, description="Report path relative to the project root.")
     metrics: dict[str, MetricValue] = Field(default_factory=dict)
+    evaluation: EvaluationSpec | None = None
 
     def to_dict(self) -> dict[str, object]:
         """Return the JSON-compatible experiment representation."""

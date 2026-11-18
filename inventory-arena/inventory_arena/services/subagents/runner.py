@@ -15,11 +15,20 @@ from typing import TypeAlias
 
 from ...helpers import resolve_project_path
 from .backends import SubagentBackend, SubagentTurnResult
-from .models import TERMINAL_SUBAGENT_JOB_STATUSES, SubagentJob, SubagentJobStatus
+from .models import (
+    EXPERIMENT_JOB_ROLE_METADATA_KEY,
+    TERMINAL_SUBAGENT_JOB_STATUSES,
+    SubagentJob,
+    SubagentJobStatus,
+)
 
 _JOB_STATUS_POLL_INTERVAL_SECONDS = 1.0
 _RESPONSE_SLUG_LENGTH = 64
 _DEVELOPER_PROMPT_TEMPLATE = """You are a developer agent working for Inventory Agent.
+Your persisted Arena job ID is {job_id}.
+
+{task}"""
+_EVALUATOR_PROMPT_TEMPLATE = """You are an evaluation worker working for Inventory Agent.
 Your persisted Arena job ID is {job_id}.
 
 {task}"""
@@ -82,10 +91,15 @@ class SubagentJobRunner:
         """Run a subagent prompt and keep the persisted job status updated."""
         # Capacity covers the backend submission and the entire active turn.
         async with self._capacity:
-            # Developer tasks are generated internally, so attach their durable role context before dispatch.
+            # Development and evaluation share a backend but retain distinct roles.
             job = self._get_job(run_id)
             if job.subagent == "developer":
-                prompt = _DEVELOPER_PROMPT_TEMPLATE.format(job_id=job.run_id, task=prompt)
+                template = (
+                    _EVALUATOR_PROMPT_TEMPLATE
+                    if job.launch_metadata.get(EXPERIMENT_JOB_ROLE_METADATA_KEY) == "evaluator"
+                    else _DEVELOPER_PROMPT_TEMPLATE
+                )
+                prompt = template.format(job_id=job.run_id, task=prompt)
 
             # Persist the unsafe-to-redispatch boundary before calling the backend.
             _ = self._update_lifecycle(run_id, SubmissionStarted())

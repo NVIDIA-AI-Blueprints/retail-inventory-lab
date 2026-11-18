@@ -6,11 +6,13 @@
 from __future__ import annotations
 
 import asyncio
+import json
 from pathlib import Path
 
 import pytest
 from pydantic import ValidationError
 
+from evaluation_test_utils import record_evaluation
 from inventory_arena.services.eventbus import EventBus
 from inventory_arena.services.experiments import (
     Experiment,
@@ -21,6 +23,7 @@ from inventory_arena.services.experiments import (
     ExperimentStatus,
     Stop,
 )
+from inventory_arena.services.experiments.evaluation import file_sha256
 from inventory_arena.services.experiments.events import (
     ExperimentResultsChanged,
     ExperimentStatusChanged,
@@ -261,12 +264,23 @@ def test_restart_returns_terminal_experiment_to_clean_draft(tmp_path: Path) -> N
     """Restarting clears metrics and restores the plan while preserving artifacts."""
 
     async def run_test() -> None:
-        service = _service(tmp_path, subagents=_FakeSubagents())
+        registry = _experiment_registry(tmp_path / "experiments")
+        service = ExperimentService(registry=registry, repo_root=tmp_path, subagents=_FakeSubagents())
         experiment = service.create(name="Policy search", slug="policy-search")
         assert experiment.plan_md_path is not None
         experiment.plan_md_path.write_text("# Approved plan\n", encoding="utf-8")
         assert experiment.report_md_path is not None
         experiment.report_md_path.write_text("# Successful evaluation\n", encoding="utf-8")
+        record_evaluation(
+            service, registry, experiment.id,
+            {
+                "mean_total_cost": 1234.5,
+                "mean_fill_rate_percentage": 98.7,
+                "mean_service_level_percentage": 97.2,
+                "total_cost_std": 45.6,
+                "cvar_95_total_cost": 1400.0,
+            },
+        )
         finalized = service.finalize(
             experiment.id,
             status=ExperimentStatus.SUCCESS,
@@ -284,6 +298,7 @@ def test_restart_returns_terminal_experiment_to_clean_draft(tmp_path: Path) -> N
 
         assert restarted.status is ExperimentStatus.DRAFT
         assert restarted.metrics == {}
+        assert restarted.evaluation is None
         assert restarted.plan_md_path == Path("plans/policy-search.md")
         assert restarted.plan_md_path.exists()
         assert restarted.plan_md_path.read_text(encoding="utf-8") == "# Approved plan\n"
@@ -568,13 +583,24 @@ def test_service_finalizes_persisted_report_and_evaluation_results(tmp_path: Pat
 
     async def run_test() -> None:
         event_bus = EventBus()
-        service = _service(tmp_path, event_bus)
+        registry = _experiment_registry(tmp_path / "experiments")
+        service = ExperimentService(registry=registry, repo_root=tmp_path, event_bus=event_bus)
         experiment = service.create(name="Policy search", slug="policy-search")
         service.set_status(experiment.id, ExperimentStatus.DEVELOP)
         assert experiment.plan_md_path is not None
         experiment.plan_md_path.write_text("# Approved plan\n", encoding="utf-8")
         assert experiment.report_md_path is not None
         experiment.report_md_path.write_text("# Final report\n\nThe policy improved cost.\n", encoding="utf-8")
+        record_evaluation(
+            service, registry, experiment.id,
+            {
+                "mean_total_cost": 1234.5,
+                "mean_fill_rate_percentage": 98.7,
+                "mean_service_level_percentage": 97.2,
+                "total_cost_std": 45.6,
+                "cvar_95_total_cost": 1400.0,
+            },
+        )
         result_event = event_bus.wait_for(ExperimentResultsChanged)
         status_event = event_bus.wait_for(ExperimentStatusChanged)
 
@@ -605,7 +631,7 @@ def test_service_finalizes_persisted_report_and_evaluation_results(tmp_path: Pat
         assert (await result_event).payload["id"] == experiment.id
         terminal_event = await status_event
         assert terminal_event.payload["status"] == "SUCCESS"
-        assert terminal_event.payload["previous_status"] == "DEVELOP"
+        assert terminal_event.payload["previous_status"] == "EVALUATE"
         assert service.get(experiment.id) == updated
 
     asyncio.run(run_test())
@@ -733,6 +759,229 @@ def test_development_dispatch_starts_from_draft(tmp_path: Path) -> None:
         )
 
     asyncio.run(run_test())
+
+
+def _evaluation_inputs(root: Path) -> tuple[str, str]:
+    """Create small input files for service-level dispatch tests."""
+    bundle = root / "frozen bundle"
+    bundle.mkdir(exist_ok=True)
+    (bundle / "bundle.json").write_text("{}", encoding="utf-8")
+    (bundle / "loader.py").write_text("# Frozen candidate\n", encoding="utf-8")
+    protocol = root / "evaluation.yaml"
+    protocol.write_text("episode_seeds: [11, 22]\n", encoding="utf-8")
+    return bundle.name, protocol.name
+
+
+def _write_evaluation_receipt(service: ExperimentService, experiment_id: str) -> dict[str, float]:
+    """Persist the result contract returned by the native evaluation CLI."""
+    spec = service.get(experiment_id).evaluation
+    assert spec is not None
+    metrics = {
+        "mean_total_cost": 1234.5,
+        "mean_fill_rate_percentage": 98.7,
+        "mean_service_level_percentage": 97.2,
+        "total_cost_std": 45.6,
+        "cvar_95_total_cost": 1400.0,
+    }
+    receipt = {
+        "status": "complete",
+        "request_id": spec.request_id,
+        "scenario_reference": spec.scenario,
+        "protocol_sha256": file_sha256(service.artifact_path(spec.evaluation_protocol)),
+        "execution": {
+            "horizon": spec.horizon,
+            "device": spec.device,
+            "num_envs": spec.num_envs,
+            "policy_seed": spec.policy_seed,
+        },
+        "metrics": metrics,
+    }
+    result_path = service.artifact_path(spec.result_path)
+    result_path.parent.mkdir(parents=True)
+    result_path.write_text(json.dumps(receipt), encoding="utf-8")
+    return metrics
+
+
+def test_evaluation_dispatch_owns_stage_and_frozen_request(tmp_path: Path) -> None:
+    """Evaluation has a distinct job role, fresh thread, and quoted native command."""
+
+    async def run_test() -> None:
+        """Dispatch once and replay the same durable judge action."""
+        subagents = _FakeSubagents()
+        service = _service(tmp_path, subagents=subagents)
+        experiment = service.create(name="Evaluate policy", slug="evaluate-policy")
+        service.set_status(experiment.id, ExperimentStatus.DEVELOP)
+        bundle, protocol = _evaluation_inputs(tmp_path)
+
+        job = await service.dispatch_evaluation(
+            experiment.id, policy_bundle=bundle, scenario="example",
+            evaluation_protocol=protocol, horizon=3, action_id="judge:eval:0",
+        )
+        current = service.get(experiment.id)
+
+        assert current.status is ExperimentStatus.EVALUATE
+        assert current.evaluation is not None
+        assert current.metrics == {}
+        assert job.experiment_role == "evaluator"
+        assert job.subagent == "developer"
+        assert job.launch_metadata["evaluation_request_id"] == current.evaluation.request_id
+        assert job.launch_metadata["evaluation_result_path"] == current.evaluation.result_path.as_posix()
+        assert subagents.dispatches[-1]["thread_id"] is None
+        assert "python -m inventory_lab.evaluation" in job.prompt
+        assert "--bundle 'frozen bundle'" in job.prompt
+        assert "Do not train, tune, edit policy files" in job.prompt
+
+        replay = await service.dispatch_evaluation(
+            experiment.id, policy_bundle=bundle, scenario="example",
+            evaluation_protocol=protocol, horizon=3, action_id="judge:eval:0",
+        )
+        assert replay == job
+        assert len(subagents.dispatches) == 1
+
+    asyncio.run(run_test())
+
+
+@pytest.mark.parametrize("mutation", ["missing", "request", "metrics", "policy", "protocol", "execution"])
+def test_success_requires_current_complete_evaluation(tmp_path: Path, mutation: str) -> None:
+    """Missing, mismatched, or stale evidence cannot promote an experiment."""
+
+    async def run_test() -> None:
+        """Alter one evidence field and verify that promotion is rejected."""
+        subagents = _FakeSubagents()
+        service = _service(tmp_path, subagents=subagents)
+        experiment = service.create(name="Frozen policy", slug="frozen-policy")
+        service.set_status(experiment.id, ExperimentStatus.DEVELOP)
+        bundle, protocol = _evaluation_inputs(tmp_path)
+        await service.dispatch_evaluation(
+            experiment.id, policy_bundle=bundle, scenario="example",
+            evaluation_protocol=protocol, horizon=3,
+        )
+        metrics = _write_evaluation_receipt(service, experiment.id)
+        current = service.get(experiment.id)
+        assert current.evaluation is not None
+        assert current.report_md_path is not None
+        service.artifact_path(current.report_md_path).write_text("# Evaluated policy\n", encoding="utf-8")
+        receipt_path = service.artifact_path(current.evaluation.result_path)
+        if mutation == "missing":
+            receipt_path.unlink()
+        elif mutation in {"request", "execution"}:
+            receipt = json.loads(receipt_path.read_text(encoding="utf-8"))
+            if mutation == "request":
+                receipt["request_id"] = "older-attempt"
+            else:
+                receipt["execution"]["horizon"] = 9
+            receipt_path.write_text(json.dumps(receipt), encoding="utf-8")
+        elif mutation == "metrics":
+            metrics["mean_total_cost"] += 1
+        elif mutation == "policy":
+            (tmp_path / bundle / "loader.py").write_text("# Changed candidate\n", encoding="utf-8")
+        else:
+            (tmp_path / protocol).write_text("episode_seeds: [33, 44]\n", encoding="utf-8")
+
+        with pytest.raises(ExperimentActionRejectedError, match="Invalid evaluation evidence"):
+            service.finalize(experiment.id, status=ExperimentStatus.SUCCESS, metrics=metrics)
+        assert service.get(experiment.id).status is ExperimentStatus.EVALUATE
+        assert service.get(experiment.id).metrics == {}
+
+    asyncio.run(run_test())
+
+
+def test_evaluation_receipt_promotes_native_metrics(tmp_path: Path) -> None:
+    """A complete native receipt and report permit successful finalization."""
+
+    async def run_test() -> None:
+        """Finalize only after the evaluator has finished producing evidence."""
+        subagents = _FakeSubagents()
+        service = _service(tmp_path, subagents=subagents)
+        experiment = service.create(name="Completed policy", slug="completed-policy")
+        service.set_status(experiment.id, ExperimentStatus.DEVELOP)
+        bundle, protocol = _evaluation_inputs(tmp_path)
+        evaluation = await service.dispatch_evaluation(
+            experiment.id, policy_bundle=bundle, scenario="example",
+            evaluation_protocol=protocol, horizon=3,
+        )
+        metrics = _write_evaluation_receipt(service, experiment.id)
+        assert experiment.report_md_path is not None
+        service.artifact_path(experiment.report_md_path).write_text("# Final report\n", encoding="utf-8")
+
+        with pytest.raises(ExperimentActionRejectedError, match="active experiment jobs"):
+            service.finalize(experiment.id, status=ExperimentStatus.SUCCESS, metrics=metrics)
+        evaluation.status = SubagentJobStatus.DONE
+
+        completed = service.finalize(experiment.id, status=ExperimentStatus.SUCCESS, metrics=metrics)
+
+        assert completed.status is ExperimentStatus.SUCCESS
+        assert completed.metrics == metrics
+        assert completed.evaluation is not None
+        assert service.finalize(experiment.id, status=ExperimentStatus.SUCCESS, metrics=metrics) == completed
+
+    asyncio.run(run_test())
+
+
+def test_evaluation_blocks_overlapping_work_and_development_invalidates_it(tmp_path: Path) -> None:
+    """Changes to a candidate require a new evaluation after active work ends."""
+
+    async def run_test() -> None:
+        """Move from completed development through evaluation and back to fixes."""
+        subagents = _FakeSubagents()
+        service = _service(tmp_path, subagents=subagents)
+        experiment = service.create(name="Retry policy", slug="retry-policy")
+        development = await service.dispatch(experiment.id, "Implement policy.")
+        bundle, protocol = _evaluation_inputs(tmp_path)
+        with pytest.raises(ExperimentActionRejectedError, match="active experiment work"):
+            await service.dispatch_evaluation(
+                experiment.id, policy_bundle=bundle, scenario="example",
+                evaluation_protocol=protocol, horizon=3,
+            )
+        development.status = SubagentJobStatus.DONE
+        evaluation = await service.dispatch_evaluation(
+            experiment.id, policy_bundle=bundle, scenario="example",
+            evaluation_protocol=protocol, horizon=3,
+        )
+        with pytest.raises(ExperimentActionRejectedError, match="active evaluation"):
+            await service.dispatch(experiment.id, "Fix the policy.")
+        evaluation.status = SubagentJobStatus.DONE
+        await service.dispatch(experiment.id, "Fix the policy.")
+
+        current = service.get(experiment.id)
+        assert current.status is ExperimentStatus.DEVELOP
+        assert current.evaluation is None
+        assert current.metrics == {}
+
+    asyncio.run(run_test())
+
+
+def test_failed_evaluation_startup_preserves_durable_attempt(tmp_path: Path) -> None:
+    """A backend startup failure cannot leave external work without its request."""
+
+    class FailingSubagents(_FakeSubagents):
+        """Check request persistence at the point backend dispatch begins."""
+
+        async def dispatch(self, *args: object, **kwargs: object) -> SubagentJob:
+            """Fail only after confirming that the attempt is durable."""
+            current = service.get(experiment.id)
+            assert current.status is ExperimentStatus.EVALUATE
+            assert current.evaluation is not None
+            raise RuntimeError("backend unavailable")
+
+    async def run_test() -> None:
+        """Attempt dispatch and retain a recoverable evaluation request."""
+        with pytest.raises(RuntimeError, match="backend unavailable"):
+            await service.dispatch_evaluation(
+                experiment.id, policy_bundle=bundle, scenario="example",
+                evaluation_protocol=protocol, horizon=3,
+            )
+
+    service = _service(tmp_path, subagents=FailingSubagents())
+    experiment = service.create(name="Failed startup", slug="failed-startup")
+    service.set_status(experiment.id, ExperimentStatus.DEVELOP)
+    bundle, protocol = _evaluation_inputs(tmp_path)
+    asyncio.run(run_test())
+
+    current = service.get(experiment.id)
+    assert current.status is ExperimentStatus.EVALUATE
+    assert current.evaluation is not None
+    assert not service.artifact_path(current.evaluation.result_path).exists()
 
 
 def test_continuing_experiment_job_appends_role_history(tmp_path: Path) -> None:

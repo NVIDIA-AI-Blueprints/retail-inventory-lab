@@ -2,7 +2,8 @@
 
 An external manager agent turns your inventory strategy into an experiment plan
 and dispatches a developer through Arena’s MCP tools. Developers implement
-policy code, run simulator evaluations, and train models when needed. Arena
+policy code, validate it, and train models when needed. A separate evaluation
+stage runs the frozen policy through Inventory Lab before finalization. Arena
 manages experiment state, worker execution, permissions, and artifacts.
 
 ## Draft Your First Experiment
@@ -19,7 +20,16 @@ Review the goal, constraints, proposed approach, evaluation criteria, expected
 artifacts, and open questions. The experiment stays in **Draft** until you
 approve proceeding. The manager dispatches one initial developer job through
 Arena and returns control to you. The judge reviews completed jobs and requests
-follow-up work, records success or failure, or pauses for human intervention.
+follow-up development, dispatches evaluation, records success or failure, or
+pauses for human intervention.
+
+Development exports a frozen policy bundle and records the scenario, evaluation
+protocol, horizon, and runtime settings. Once those inputs are ready, the judge
+dispatches evaluation in a fresh worker thread. The evaluator uses the configured
+developer backend with an evaluator role to run Inventory Lab's evaluation CLI.
+It evaluates the supplied candidate without training, tuning, or changing its
+policy and protocol. Candidate changes return to development before another
+evaluation.
 
 ## Follow Activity in the Dashboard
 
@@ -27,7 +37,7 @@ Open the [Dashboard](http://127.0.0.1:57341/) at your configured address.
 
 | View | Use it to |
 | --- | --- |
-| **Board** | Track experiments across Draft, Develop, Success, and Fail |
+| **Board** | Track experiments across Draft, Develop, Evaluation, Success, and Fail |
 | **Leaderboard** | Compare promoted evaluation results |
 | **Lineage** | Follow parent/child experiment history |
 | **Metrics** | Explore experiment performance over time |
@@ -49,9 +59,11 @@ reproducible comparisons. Compare policies with the same evaluation protocol,
 batching, execution topology, and runtime. Read the evaluation report and its
 provenance before interpreting a lower cost as an improvement.
 
-The judge discovers the configured metric catalog and verifies the persisted
-report before promoting results. A failed developer job does not automatically
-make an experiment **Fail**: the judge decides whether to request more work,
+The judge discovers the configured metric catalog and reads the persisted
+evaluation receipt and report before promoting results. Final metrics must match
+the receipt; development smoke results and worker prose cannot replace it.
+A failed developer or evaluator job does not automatically make an experiment
+**Fail**: the judge decides whether to request more work,
 block for intervention, or end it. Reports record both successful and failed
 experiments, including what was tried and the supporting evidence.
 
@@ -71,11 +83,17 @@ plans/<slug>.md           # Goal, constraints, approach, and evaluation criteria
 src/<slug>/              # Policy code and reproduction scripts
 src/<slug>/README.md     # Final experiment report
 runs/<slug>/             # Evaluation outputs and trained weights, when applicable
+  evaluation-<request-id>/evaluation.json  # Final evaluator receipt
 ```
 
 Slugs must be unique; creation rejects existing artifact paths. The first
 experiment may omit its parent; subsequent experiments reference an existing
 parent so lineage remains traceable. Finalization preserves the plan.
+
+The experiment record's `evaluation` field preserves the requested inputs and
+`evaluation.result_path` locates the receipt. The receipt records complete
+metrics and provenance hashes for the evaluated inputs. Use those artifacts to
+check which frozen candidate and protocol produced a result.
 
 Simulation and training jobs can run locally, remotely, or on Slurm. The
 installed policy-development and Slurm skills guide agents through those

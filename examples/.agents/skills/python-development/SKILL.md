@@ -32,6 +32,10 @@ not the fewest lines or the most abstractions.
 
 ## Readability and Structure
 
+- Write human-readable Python that follows PEP 8 and the repository's formatting
+  and lint configuration. Readability, docstrings, deliberate blank lines, and
+  necessary explanatory comments are part of the implementation, not optional
+  cleanup after it works.
 - Use normal multiline Python. Avoid semicolon-packed statements, compressed
   comprehensions with side effects, and large expressions embedded in returns.
   Name intermediate quantities when they explain the calculation.

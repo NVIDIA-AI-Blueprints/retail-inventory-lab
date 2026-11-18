@@ -782,6 +782,11 @@ async function showArtifact(kind) {
   artifactDialog.open = true;
 }
 
+function jobRoleLabel(job) {
+  // Evaluation uses the developer backend while keeping a separate lifecycle role.
+  return job.launch_metadata?.experiment_job_role === "evaluator" ? "Evaluation" : job.subagent;
+}
+
 function renderJobs(title, jobs) {
   if (!jobs.length) return "";
   const newestFirst = [...jobs].sort((left, right) => new Date(right.created_at) - new Date(left.created_at));
@@ -789,7 +794,7 @@ function renderJobs(title, jobs) {
     <section class="mt-7">
       <h3 class="mb-3 text-sm font-semibold">${escapeHtml(title)}</h3>
       <div class="space-y-2">${newestFirst.map((job) => `
-        <button type="button" data-job-run-id="${escapeHtml(job.run_id)}" class="subagent-job-card group w-full flex-col items-stretch rounded-lg border border-slate-200 p-3 text-left transition hover:border-nvidia/70 hover:bg-slate-50 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-nvidia dark:border-white/10 dark:hover:border-nvidia/70 dark:hover:bg-white/[0.04]" aria-label="View details for ${escapeHtml(job.subagent)} job ${escapeHtml(job.run_id)}">
+        <button type="button" data-job-run-id="${escapeHtml(job.run_id)}" class="subagent-job-card group w-full flex-col items-stretch rounded-lg border border-slate-200 p-3 text-left transition hover:border-nvidia/70 hover:bg-slate-50 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-nvidia dark:border-white/10 dark:hover:border-nvidia/70 dark:hover:bg-white/[0.04]" aria-label="View details for ${escapeHtml(jobRoleLabel(job))} job ${escapeHtml(job.run_id)}">
           <div class="flex min-w-0 items-center gap-2">
             <span class="min-w-0 flex-1 truncate text-left font-mono text-[11px] leading-4 text-slate-400">${escapeHtml(job.run_id)}</span>
             <span class="status-pill shrink-0 ${jobStatusTone(job.status)}">${escapeHtml(job.status)}</span>
@@ -868,7 +873,7 @@ async function showJobDetail(runId, { preserveScroll = false } = {}) {
     state.selectedJobActivity = activity;
     state.selectedJobStatus = job.status;
     const judgeStatus = judgeState(judge);
-    jobDialog.label = `${job.subagent} job`;
+    jobDialog.label = `${jobRoleLabel(job)} job`;
     jobContent.innerHTML = `
       <article class="space-y-7 pb-2">
         <header>
@@ -879,6 +884,7 @@ async function showJobDetail(runId, { preserveScroll = false } = {}) {
           <p class="mt-3 break-all font-mono text-xs text-slate-400">${escapeHtml(job.run_id)}</p>
         </header>
         <dl class="grid gap-3 text-sm sm:grid-cols-2 lg:grid-cols-3">
+          <div><dt class="text-xs text-slate-400">Stage</dt><dd class="mt-1">${job.launch_metadata?.experiment_job_role === "evaluator" ? "Evaluation" : "Development"}</dd></div>
           <div><dt class="text-xs text-slate-400">Subagent</dt><dd class="mt-1">${escapeHtml(job.subagent)}</dd></div>
           <div><dt class="text-xs text-slate-400">Thread</dt><dd class="mt-1 break-all font-mono text-xs">${escapeHtml(job.thread_id ?? "None")}</dd></div>
           <div><dt class="text-xs text-slate-400">Remote job</dt><dd class="mt-1 break-all font-mono text-xs">${escapeHtml(job.remote_job_id ?? "None")}</dd></div>
@@ -978,6 +984,7 @@ async function showExperimentDetail(experimentId, { preserveScroll = false } = {
         </dl>
         ${renderArtifactActions(activity)}
         ${renderJobs("Development jobs", activity.developer_jobs)}
+        ${renderJobs("Evaluation jobs", activity.evaluator_jobs ?? [])}
       </article>`;
     if (scrollContainer) scrollContainer.scrollTop = scrollTop;
   } catch (requestError) {

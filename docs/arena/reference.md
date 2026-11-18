@@ -39,18 +39,19 @@ judge:
 experiments:
   metric_catalog:
     metrics:
-      - key: reward
-        label: Mean reward
-        format: number
-        direction: maximize
-        display_order: 0
-        leaderboard_priority: 1
-      - key: latency_ms
-        label: Evaluation latency
-        unit: ms
+      - key: mean_total_cost
+        label: Mean total cost
         format: number
         minimum: 0
         direction: minimize
+        display_order: 0
+        leaderboard_priority: 1
+      - key: mean_fill_rate_percentage
+        label: Mean fill rate
+        format: percentage
+        minimum: 0
+        maximum: 100
+        direction: maximize
         display_order: 1
         leaderboard_priority: 2
 api:
@@ -77,7 +78,9 @@ subagents:
 - `experiments` (optional): configures the metric catalog used to validate,
   persist, rank, and display experiment results. `metric_catalog.metrics` is an
   ordered list of definitions. Omitting `experiments` uses the five Inventory
-  Lab metrics; set `metrics: []` to disable result metrics.
+  Lab metrics; set `metrics: []` to disable result metrics. Configured keys must
+  be present in the evaluator receipt; configuring a key does not add a metric
+  calculation to Inventory Lab.
 - Each metric requires a lowercase underscore-separated `key`, human-readable
   `label`, `format` (`number` or `percentage`), `direction` (`minimize`,
   `maximize`, or `none`), and unique nonnegative `display_order`. Optional
@@ -95,7 +98,9 @@ subagents:
   `backup_count` defaults to `5`. Rotation uses a process-safe file lock.
 - `subagents` (required): `developer` is required and supports `codex`,
   `claude-code`, or custom `acp` backends. `max_concurrent` defaults to `4`;
-  `developer_description` is optional.
+  `developer_description` is optional. The explicit evaluation stage uses this
+  backend in a fresh thread with the evaluator role; it does not require a
+  separate evaluator configuration.
 - A custom ACP subagent requires `type: acp` and `command`. Optional fields are
   `args: []`, `env: []`, `model: null`, `model_config_id: model`, `session_mode: null`, and
   `resumable: true`. `permission_policy` defaults to `allow_once`; set it to
@@ -306,6 +311,32 @@ subagent activity and permissions, and blocked-judge recovery. Call
 `list_pending_subagent_permissions` and `resolve_subagent_permission` for the
 user's selected permission option. Query and mutation tools retain `query`
 and `mutation` tags. Expected domain errors return MCP tool errors.
+
+### Explicit evaluation
+
+`dispatch_experiment_evaluation` advances a developed candidate to `EVALUATE` and
+launches a linked evaluator job through the configured developer backend. Supply:
+
+| Argument | Meaning |
+| --- | --- |
+| `experiment_id` | Existing experiment identifier. |
+| `policy_bundle` | Project-relative frozen policy bundle directory. |
+| `scenario` | Scenario catalog ID. |
+| `evaluation_protocol` | Project-relative evaluation protocol YAML file. |
+| `horizon` | Positive episode horizon in simulation steps, including warmup. |
+| `device` | Evaluation device; defaults to `cpu`. |
+| `num_envs` | Environment batch size; defaults to `1`. |
+| `policy_seed` | Policy randomness seed; defaults to `0`. |
+| `catalog` | Optional project-relative custom scenario catalog directory. |
+
+The evaluator runs the Inventory Lab evaluation CLI without modifying the frozen
+policy or protocol. The experiment's `evaluation` field records the request and
+`evaluation.result_path` points to its receipt under
+`runs/<slug>/evaluation-<request-id>/evaluation.json`. That receipt records
+metrics and provenance for the request. `finish_experiment` requires completed
+evaluation evidence and validates the submitted metrics against the receipt.
+Read `list_experiment_metrics` first so finalization uses the configured keys and
+units. A policy or protocol revision requires development and a fresh evaluation.
 
 The [installed manager skill](../../inventory-arena/inventory_arena/project_template/.agents/skills/inventory-agent-manager/SKILL.md)
 is the authoritative agent operating contract, including dispatch and recovery

@@ -34,6 +34,11 @@ Explain what was tested and how to reproduce it:
 - Record the validation tiers actually completed and policy bundle export and
   reload evidence. For a refactor, describe the preservation checks instead of
   implying that training or policy evaluation occurred.
+- For Arena development, identify the frozen bundle directory, scenario catalog
+  ID, evaluation protocol YAML path, horizon, device, environment batch, policy
+  seed, and custom catalog path when used. These inputs let the judge dispatch
+  the explicit evaluation stage. Label final metrics as pending until its
+  receipt exists.
 
 Link configurations, checkpoints/bundles, logs, and raw results where they are
 used, with reproducible commands rather than only a narrative description.
@@ -58,6 +63,12 @@ results. Mark missing or incomparable values as unavailable with the reason;
 never substitute zero, invent measurements, or present unmatched runs as a fair
 comparison. A failed run can report partial measurements and validation outcomes
 without claiming final KPIs or successful completion.
+
+For Arena's explicit evaluation stage, link `evaluation.result_path` from the
+experiment record and copy final values from that receipt's `metrics` mapping.
+Keep its full numeric values and units. Do not promote development-only metrics
+or manually author a substitute receipt. If the candidate or protocol changes,
+the revised inputs require another evaluation before final results are valid.
 
 ## Learnings
 

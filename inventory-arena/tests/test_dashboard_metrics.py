@@ -11,9 +11,12 @@ from pathlib import Path
 import pytest
 
 
-@pytest.mark.parametrize("filename", ["dashboard_metrics.test.cjs", "dashboard_confirmation.test.cjs"])
+@pytest.mark.parametrize(
+    "filename",
+    ["dashboard_metrics.test.cjs", "dashboard_confirmation.test.cjs", "dashboard_evaluation.test.cjs"],
+)
 def test_dashboard_javascript(filename: str) -> None:
-    """Metric rendering and action confirmations pass their Node behavior tests."""
+    """Dashboard rendering and action confirmations pass their Node behavior tests."""
     test_path = Path(__file__).with_name(filename)
 
     completed = subprocess.run(

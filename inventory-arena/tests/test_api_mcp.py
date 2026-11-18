@@ -31,6 +31,7 @@ _EXPECTED_TOOLS = {
     "finish_experiment",
     "block_experiment",
     "dispatch_experiment_development",
+    "dispatch_experiment_evaluation",
     "continue_experiment_job",
     "list_subagents",
     "get_subagent_status",
@@ -118,6 +119,48 @@ def test_mcp_and_shared_operation_return_identical_results() -> None:
         assert json.loads(metrics.data) == []
 
     asyncio.run(compare_results())
+
+
+def test_mcp_dispatches_explicit_evaluation_inputs() -> None:
+    """The public tool forwards a fixed native request without a freeform prompt."""
+    experiments, subagents, judge_inbox = _services()
+    experiment = MagicMock()
+    experiment.model_dump.return_value = {"id": "experiment-1", "status": "EVALUATE"}
+    job = MagicMock()
+    job.model_dump.return_value = {"run_id": "evaluation-1"}
+    experiments.get.return_value = experiment
+    experiments.dispatch_evaluation = AsyncMock(return_value=job)
+
+    async def call_tool() -> None:
+        """Dispatch through the real MCP boundary and inspect its receipt."""
+        async with Client(build_mcp_server(experiments, subagents, judge_inbox)) as client:
+            result = await client.call_tool(
+                "dispatch_experiment_evaluation",
+                {
+                    "experiment_id": "experiment-1",
+                    "policy_bundle": "src/policy/bundle",
+                    "scenario": "constrained_economic_sku_classes",
+                    "evaluation_protocol": "configs/evaluation.yaml",
+                    "horizon": 455,
+                },
+            )
+        assert result.is_error is False
+        assert json.loads(result.data)["experiment"]["status"] == "EVALUATE"
+
+    asyncio.run(call_tool())
+    experiments.dispatch_evaluation.assert_awaited_once_with(
+        "experiment-1",
+        policy_bundle="src/policy/bundle",
+        scenario="constrained_economic_sku_classes",
+        evaluation_protocol="configs/evaluation.yaml",
+        horizon=455,
+        device="cpu",
+        num_envs=1,
+        policy_seed=0,
+        catalog=None,
+        action_id=None,
+    )
+    judge_inbox.clear_blocked_for_experiment.assert_called_once_with("experiment-1")
 
 
 def test_mcp_rejects_non_json_metric_values_before_finalization() -> None:
