@@ -1,11 +1,13 @@
 # SPDX-FileCopyrightText: Copyright (c) 2026, NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 # SPDX-License-Identifier: Apache-2.0
 
-"""Execute the Inventory Lab evaluator directly, without an agent or a shell.
+"""Execute the Inventory Lab evaluator through an explicit process or script.
 
 Each thread owns one process group and a small durable launch record. Submitted
 work is never replayed automatically after restart. A matching successful
-receipt is accepted only when the record also contains exit code zero.
+receipt is accepted only when the record also contains exit code zero. Configured
+runners receive a JSON request path and an initially absent output directory;
+Arena passes their arguments directly to subprocess execution without an agent.
 """
 
 from __future__ import annotations
@@ -24,7 +26,7 @@ from tempfile import NamedTemporaryFile
 from typing import Literal, TypeVar
 from uuid import uuid4
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 from ....helpers import resolve_project_path
 from ..models import SubagentActivityKind, SubagentJob, SubagentJobStatus
@@ -47,7 +49,7 @@ _TaskResult = TypeVar("_TaskResult")
 
 
 class EvaluationProcessRequest(BaseModel):
-    """Carry the fixed evaluator command and its project-owned artifacts."""
+    """Carry the native command, optional runner, and project-owned artifacts."""
 
     model_config = ConfigDict(extra="forbid", frozen=True)
 
@@ -55,6 +57,20 @@ class EvaluationProcessRequest(BaseModel):
     result_path: Path
     log_path: Path
     request_id: str = Field(min_length=1)
+    runner: list[str] | None = Field(default=None, min_length=1)
+
+    @field_validator("argv", "runner")
+    @classmethod
+    def validate_command_arguments(cls, value: list[str] | None) -> list[str] | None:
+        """Require explicit nonblank arguments suitable for subprocess execution."""
+        if value is not None and any(not argument.strip() or "\x00" in argument for argument in value):
+            raise ValueError("Evaluation command arguments must be nonblank and contain no NUL bytes.")
+        return value
+
+    @property
+    def request_path(self) -> Path:
+        """Locate the runner's request beside the initially absent output directory."""
+        return self.result_path.parent.with_suffix(".request.json")
 
 
 class _ProcessIdentity(BaseModel):
@@ -80,11 +96,11 @@ class _ProcessRecord(BaseModel):
 
 @dataclass(slots=True)
 class EvaluationProcessBackend:
-    """Run one fixed native evaluator CLI invocation per managed thread."""
+    """Run one native evaluator invocation through an optional configured script."""
 
     name: str = field(default="evaluator", init=False)
     description: str = field(
-        default="Run the native Inventory Lab evaluator as a managed local process.",
+        default="Run the Inventory Lab evaluator through a managed process or configured script.",
         init=False,
     )
     _workspace_root: Path = field(default_factory=Path.cwd)
@@ -317,7 +333,7 @@ class EvaluationProcessBackend:
         self._activity_sink = sink
 
     def _validate_request(self, request: EvaluationProcessRequest) -> None:
-        """Allow only the native evaluator and project-contained file paths."""
+        """Validate native evaluator inputs and separate project-owned artifacts."""
         if tuple(request.argv[: len(_COMMAND_PREFIX)]) != _COMMAND_PREFIX:
             raise ValueError("Evaluation must invoke uv run python -m inventory_lab.evaluation directly.")
         arguments = request.argv[len(_COMMAND_PREFIX) :]
@@ -338,6 +354,16 @@ class EvaluationProcessBackend:
             raise ValueError("Evaluation result_path must name evaluation.json.")
         if log_path.is_relative_to(result_path.parent):
             raise ValueError("Evaluation log must be outside the initially absent output directory.")
+        if result_path.parent.is_relative_to(log_path):
+            raise ValueError("Evaluation log must not contain the output directory.")
+        if request.runner is not None:
+            request_path = resolve_project_path(self._workspace_root, request.request_path)
+            if request_path == log_path or request_path.is_relative_to(log_path):
+                raise ValueError("Evaluation request file and log must have separate paths.")
+            if log_path.is_relative_to(request_path):
+                raise ValueError("Evaluation request file must not contain the log path.")
+            if request_path.is_relative_to(result_path.parent) or result_path.parent.is_relative_to(request_path):
+                raise ValueError("Evaluation request file must be outside the initially absent output directory.")
         if options["--request-id"] != request.request_id:
             raise ValueError("Evaluation command request ID does not match its managed request.")
         if resolve_project_path(self._workspace_root, options["--output"]) != result_path.parent:
@@ -348,15 +374,25 @@ class EvaluationProcessBackend:
 
     async def _launch(self, thread_id: str, record: _ProcessRecord) -> None:
         """Launch under the thread lock and retain ownership during cancellation."""
-        output = resolve_project_path(self._workspace_root, record.request.result_path).parent
+        request = record.request
+        output = resolve_project_path(self._workspace_root, request.result_path).parent
         if output.exists():
             raise FileExistsError(f"Evaluation output directory already exists: {output}")
-        log_path = resolve_project_path(self._workspace_root, record.request.log_path)
+        argv = request.argv
+        if request.runner is not None:
+            request_path = resolve_project_path(self._workspace_root, request.request_path)
+            request_path.parent.mkdir(parents=True, exist_ok=True)
+            # Publish the complete request before the runner starts. Exclusive
+            # creation prevents an older request from being silently reused.
+            with request_path.open("x", encoding="utf-8") as request_file:
+                request_file.write(request.model_dump_json(indent=2) + "\n")
+            argv = [*request.runner, str(request_path), str(output)]
+        log_path = resolve_project_path(self._workspace_root, request.log_path)
         log_path.parent.mkdir(parents=True, exist_ok=True)
         with log_path.open("xb") as log_file:
             launch = asyncio.create_task(
                 asyncio.create_subprocess_exec(
-                    *record.request.argv,
+                    *argv,
                     cwd=self._workspace_root,
                     stdin=asyncio.subprocess.DEVNULL,
                     stdout=log_file,

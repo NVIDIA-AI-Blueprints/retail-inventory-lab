@@ -136,9 +136,12 @@ uv run python -m inventory_lab.evaluation \
 ```
 
 Use the approved horizon and protocol rather than copying the example budget.
-Add `--catalog` for a project-owned scenario catalog. Arena builds and runs this
-command directly from its persisted evaluation request, including the output
-directory and `--request-id`. No evaluator agent constructs or executes it.
+Add `--catalog` for a project-owned scenario catalog. Arena builds this command
+in its persisted JSON request, including the output directory and `--request-id`,
+then invokes the configured project runner. The default
+`scripts/run-evaluation.sh` executes the command locally. Customize the script
+for SSH, transfers, or Slurm; it must collect native results locally before
+returning zero. No evaluator agent constructs or executes the command.
 Do not manually fabricate or overwrite a receipt to complete an experiment.
 Development checks can run the CLI directly when authorized, but Arena
 finalization uses the receipt from its explicit evaluation process.

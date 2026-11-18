@@ -25,14 +25,15 @@ pauses for human intervention.
 
 Development exports a frozen policy bundle and records the scenario, evaluation
 protocol, horizon, and runtime settings. Once those inputs are ready, the judge
-dispatches evaluation as a managed process. Arena directly executes
-`uv run python -m inventory_lab.evaluation` from a persisted request; no evaluator
-agent, model, or shell is involved. The process evaluates the supplied candidate
+dispatches evaluation as a managed process. Arena launches the configured runner
+with a persisted JSON request. The default `scripts/run-evaluation.sh` executes
+`uv run python -m inventory_lab.evaluation` locally, without an evaluator agent
+or model. The process evaluates the supplied candidate
 without training, tuning, or changing its policy and protocol. It writes native
 results and a receipt without editing the developer's report. Candidate changes
-return to development before another evaluation. Evaluation runs locally on the
-Arena host in the project's `uv` environment; remote developer and Slurm settings
-are not inherited.
+return to development before another evaluation. Customize the runner to use
+SSH, file transfers, or Slurm; developer execution settings are not inherited.
+See the [runner contract](reference.md#evaluation-runner).
 
 ## Follow Activity in the Dashboard
 
@@ -66,7 +67,8 @@ The judge discovers the configured metric catalog and reads the persisted
 evaluation receipt and developer's report independently before promoting
 results. Final metrics come from the receipt; the report may leave final
 evaluation pending without copying its final numbers. Development smoke results
-and worker prose cannot replace the receipt.
+and worker prose cannot replace the receipt. The matching runner job must also
+have finished successfully; a receipt written before runner failure is insufficient.
 A failed developer or evaluator job does not automatically make an experiment
 **Fail**: the judge decides whether to request more work,
 block for intervention, or end it. Reports record both successful and failed
@@ -88,6 +90,8 @@ plans/<slug>.md           # Goal, constraints, approach, and evaluation criteria
 src/<slug>/              # Policy code and reproduction scripts
 src/<slug>/README.md     # Final experiment report
 runs/<slug>/             # Evaluation outputs and trained weights, when applicable
+  evaluation-<request-id>.request.json  # Runner request
+  evaluation-<request-id>.log           # Runner stdout and stderr
   evaluation-<request-id>/evaluation.json  # Final evaluator receipt
 ```
 
@@ -102,8 +106,8 @@ check which frozen candidate and protocol produced a result.
 
 Development simulation and training jobs can run locally, remotely, or on Slurm.
 The installed policy-development and Slurm skills guide agents through those
-workflows. Arena's final evaluation process currently runs locally on the Arena
-host. The simulator remains the source of truth for transitions, feasibility,
+workflows. Customize the project's evaluation runner when final evaluation needs
+remote execution. The simulator remains the source of truth for transitions, feasibility,
 costs, rewards, and KPIs.
 
 For cluster access requirements and a setup prompt to give your manager, see

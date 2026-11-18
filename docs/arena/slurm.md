@@ -1,8 +1,15 @@
 # Configure Slurm Connections
 
 Arena and your manager run in the project workspace. Developer agents use SSH
-to stage files, submit Slurm jobs, and retrieve results. Cluster settings live
-in a project-local skill rather than Arena's service configuration.
+to stage files, submit Slurm jobs, and retrieve results. Record developer
+cluster settings in a project-local skill.
+
+For Arena's explicit Evaluation stage, customize the installed
+`scripts/run-evaluation.sh` to stage inputs, submit and wait for the Slurm job,
+then retrieve its complete output. The default script runs locally and does
+not inherit the developer's cluster setup. Follow the
+[evaluation runner contract](reference.md#evaluation-runner), including remote
+cancellation and receipt requirements.
 
 ## Basic Requirements
 
@@ -59,3 +66,6 @@ The manager delegates execution through Arena. The developer uses
 [`run-slurm-cluster`](../../inventory-arena/inventory_arena/project_template/.agents/skills/run-slurm-cluster/SKILL.md)
 for reusable procedures and records site details in `my-slurm-cluster` for
 future experiments. Successful SSH access alone does not verify a GPU job.
+If the explicit Evaluation stage will use the cluster, also customize the
+project's evaluation runner to apply the verified setup; recording a cluster
+skill does not change evaluation execution.

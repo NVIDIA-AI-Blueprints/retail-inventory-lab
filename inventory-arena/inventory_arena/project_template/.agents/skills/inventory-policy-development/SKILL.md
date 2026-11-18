@@ -38,10 +38,11 @@ with its experiment and only genuinely useful shared code in
 - When Arena is used, it owns experiment and worker lifecycle state. Do not
   recreate that lifecycle in policy code. Direct local development and checks
   remain valid when requested; recording validation evidence is not Arena state.
-- Arena's built-in local evaluation process runs a frozen policy bundle through
-  Inventory Lab after development. It executes the native CLI directly without
-  an evaluator agent. Development owns candidate changes and the report; the
-  evaluation process writes native result artifacts and its receipt.
+- Arena's built-in evaluation process invokes the configured project runner for
+  a frozen policy bundle after development. The installed script executes the
+  native Inventory Lab CLI locally; projects can customize it for remote
+  execution. No evaluator agent is involved. Development owns candidate changes
+  and the report; evaluation writes native result artifacts and its receipt.
 
 ## Workflow
 

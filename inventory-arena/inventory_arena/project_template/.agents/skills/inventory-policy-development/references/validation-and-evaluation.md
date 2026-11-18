@@ -32,13 +32,15 @@ and throughput or memory regressions.
 
 For Arena work, an explicit EVALUATE stage follows development. Export a frozen
 policy bundle, record its evaluation inputs, and let Arena dispatch evaluation.
-Arena runs `uv run python -m inventory_lab.evaluation` directly as a managed
-process with the persisted request's arguments, request ID, and output directory.
+Arena invokes the configured project runner as a managed process with a
+persisted JSON request and output directory. The default
+`scripts/run-evaluation.sh` runs `uv run python -m inventory_lab.evaluation`
+locally with the request's arguments and request ID.
 No evaluator agent is involved. The process writes native results and a receipt;
 policy or protocol changes, further training, and report edits belong to
-development. This final evaluation runs locally on the Arena host in the
-project's `uv` environment and does not inherit remote developer or Slurm
-settings. Use the persisted receipt at the experiment's `evaluation.result_path`
+development. A customized runner may stage inputs, use SSH or Slurm, and collect
+the complete output before returning success. Developer execution settings are
+not inherited. Use the persisted receipt at the experiment's `evaluation.result_path`
 as final evidence, including its metrics and input hashes.
 
 Compare the candidate with its direct parent and an appropriate heuristic such

@@ -13,6 +13,7 @@ import pytest
 from pydantic import ValidationError
 
 from evaluation_test_utils import record_evaluation
+from inventory_arena.config import EvaluationConfig
 from inventory_arena.services.eventbus import EventBus
 from inventory_arena.services.experiments import (
     Experiment,
@@ -787,6 +788,7 @@ def _write_evaluation_receipt(service: ExperimentService, experiment_id: str) ->
     receipt = {
         "status": "complete",
         "request_id": spec.request_id,
+        "bundle_hash": spec.bundle_hash,
         "scenario_reference": spec.scenario,
         "protocol_sha256": file_sha256(service.artifact_path(spec.evaluation_protocol)),
         "execution": {
@@ -836,8 +838,9 @@ def test_evaluation_dispatch_owns_stage_and_frozen_request(tmp_path: Path) -> No
         assert request.result_path == current.evaluation.result_path
         assert request.log_path == current.evaluation.log_path
         assert request.log_path == current.evaluation.result_path.parent.with_suffix(".log")
+        assert request.runner == current.evaluation.runner == ["bash", "scripts/run-evaluation.sh"]
         assert subagents.dispatches[-1]["subagent_name"] == "evaluator"
-        assert set(json.loads(job.prompt)) == {"argv", "result_path", "log_path", "request_id"}
+        assert set(json.loads(job.prompt)) == {"argv", "result_path", "log_path", "request_id", "runner"}
 
         replay = await service.dispatch_evaluation(
             experiment.id, policy_bundle=bundle, scenario="example",
@@ -849,7 +852,38 @@ def test_evaluation_dispatch_owns_stage_and_frozen_request(tmp_path: Path) -> No
     asyncio.run(run_test())
 
 
-@pytest.mark.parametrize("mutation", ["missing", "request", "metrics", "policy", "protocol", "execution"])
+def test_evaluation_runner_configuration_is_snapshotted_in_persisted_request(tmp_path: Path) -> None:
+    """Later configuration edits cannot change a submitted attempt's runner."""
+
+    async def run_test() -> None:
+        """Dispatch through the config factory and reload its persisted evidence."""
+        subagents = _FakeSubagents()
+        evaluation_config = EvaluationConfig(runner=["bash", "scripts/site.sh"])
+        service = ExperimentService.from_config(
+            registry_path=tmp_path / "experiments",
+            repo_root=tmp_path,
+            evaluation_config=evaluation_config,
+            subagents=subagents,  # type: ignore[arg-type]
+        )
+        experiment = service.create(name="Runner snapshot", slug="runner-snapshot")
+        service.set_status(experiment.id, ExperimentStatus.DEVELOP)
+        bundle, protocol = _evaluation_inputs(tmp_path)
+        evaluation_config.runner.append("later-config-edit")
+
+        job = await service.dispatch_evaluation(
+            experiment.id, policy_bundle=bundle, scenario="example", evaluation_protocol=protocol, horizon=3,
+        )
+
+        request = EvaluationProcessRequest.model_validate_json(job.prompt)
+        assert request.runner == ["bash", "scripts/site.sh"]
+        reloaded = _service(tmp_path).get(experiment.id)
+        assert reloaded.evaluation is not None
+        assert reloaded.evaluation.runner == request.runner
+
+    asyncio.run(run_test())
+
+
+@pytest.mark.parametrize("mutation", ["missing", "request", "metrics", "policy", "protocol", "execution", "bundle"])
 def test_success_requires_current_complete_evaluation(tmp_path: Path, mutation: str) -> None:
     """Missing, mismatched, or stale evidence cannot promote an experiment."""
 
@@ -872,10 +906,12 @@ def test_success_requires_current_complete_evaluation(tmp_path: Path, mutation: 
         receipt_path = service.artifact_path(current.evaluation.result_path)
         if mutation == "missing":
             receipt_path.unlink()
-        elif mutation in {"request", "execution"}:
+        elif mutation in {"request", "execution", "bundle"}:
             receipt = json.loads(receipt_path.read_text(encoding="utf-8"))
             if mutation == "request":
                 receipt["request_id"] = "older-attempt"
+            elif mutation == "bundle":
+                receipt["bundle_hash"] = "0" * 64
             else:
                 receipt["execution"]["horizon"] = 9
             receipt_path.write_text(json.dumps(receipt), encoding="utf-8")

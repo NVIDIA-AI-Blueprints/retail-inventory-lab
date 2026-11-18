@@ -46,6 +46,7 @@ class Application:
         subagent_service = SubagentService.from_config(runtime_config.subagents, event_bus=event_bus)
         experiment_service = ExperimentService.from_config(
             experiment_config=runtime_config.experiments,
+            evaluation_config=runtime_config.evaluation,
             subagents=subagent_service,
             event_bus=event_bus,
         )

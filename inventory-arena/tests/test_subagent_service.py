@@ -1378,7 +1378,7 @@ def test_subagent_service_lists_status_and_closes(tmp_path: Path) -> None:
             "name": "evaluator",
             "type": "process",
             "resumable": False,
-            "description": "Run the native Inventory Lab evaluator as a managed local process.",
+            "description": "Run the Inventory Lab evaluator through a managed process or configured script.",
         },
     ]
     assert service.subagent_status("developer").name == "developer"
@@ -1415,7 +1415,7 @@ def test_subagent_service_from_config_uses_default_store() -> None:
             "name": "evaluator",
             "type": "process",
             "resumable": False,
-            "description": "Run the native Inventory Lab evaluator as a managed local process.",
+            "description": "Run the Inventory Lab evaluator through a managed process or configured script.",
         },
     ]
 
@@ -1441,6 +1441,6 @@ def test_subagent_service_from_config_uses_configured_descriptions(tmp_path: Pat
             "name": "evaluator",
             "type": "process",
             "resumable": False,
-            "description": "Run the native Inventory Lab evaluator as a managed local process.",
+            "description": "Run the Inventory Lab evaluator through a managed process or configured script.",
         },
     ]
