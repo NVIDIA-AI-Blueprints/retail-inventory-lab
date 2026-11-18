@@ -12,6 +12,7 @@ from pydantic import BaseModel, Field
 from ...helpers import tool_response_json
 from ..errors import OperationError
 from .backends import SubagentPermissionError
+from .models import EXPERIMENT_JOB_ROLE_METADATA_KEY
 from .service import SubagentService
 
 if TYPE_CHECKING:
@@ -73,7 +74,10 @@ class SubagentOperations:
         jobs: list[dict[str, object]] = []
         for job in self._service.list_jobs(alive_only=alive_only):
             payload = dict[str, object](job.model_dump(mode="json"))
-            payload["resumable"] = resumable.get(job.subagent, False)
+            payload["resumable"] = (
+                resumable.get(job.subagent, False)
+                and job.launch_metadata.get(EXPERIMENT_JOB_ROLE_METADATA_KEY) != "evaluator"
+            )
             jobs.append(payload)
         return tool_response_json(jobs)
 

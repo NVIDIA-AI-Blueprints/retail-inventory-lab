@@ -10,6 +10,7 @@ import logging
 from collections.abc import Callable
 from pathlib import Path
 from types import SimpleNamespace
+from unittest.mock import AsyncMock
 
 import pytest
 
@@ -615,6 +616,40 @@ def test_subagent_service_rejects_continuing_failed_job(tmp_path: Path) -> None:
         asyncio.run(service.continue_interrupted_job(failed.run_id, "retry"))
 
 
+@pytest.mark.parametrize(
+    ("backend_name", "launch_metadata"),
+    [
+        ("evaluator", {}),
+        ("evaluator", {"experiment_job_role": "evaluator"}),
+        ("developer", {"experiment_job_role": "evaluator"}),
+    ],
+)
+def test_subagent_service_rejects_evaluation_continuation(
+    tmp_path: Path,
+    backend_name: str,
+    launch_metadata: dict[str, object],
+) -> None:
+    """Neither process jobs nor legacy evaluator agents accept continuation."""
+    registry = _registry(tmp_path / "jobs")
+    interrupted = _save_job(
+        registry,
+        subagent=backend_name,
+        thread_id="evaluation-thread-1",
+        status=SubagentJobStatus.INTERRUPTED,
+        launch_metadata=launch_metadata,
+    )
+    developer = _FakeBackend()
+    service = SubagentService(backends={"developer": developer}, registry=registry)
+
+    with pytest.raises(ValueError, match="dispatch a new evaluation attempt"):
+        asyncio.run(service.continue_interrupted_job(interrupted.run_id, "Retry evaluation."))
+
+    assert developer.prompts == []
+    assert developer.resumed_threads == []
+    assert len(service.list_jobs()) == 1
+    assert service.get_job(interrupted.run_id).resolution_run_id is None
+
+
 def test_subagent_service_passes_workspace_root_to_backend(tmp_path: Path) -> None:
     """SubagentService gives backends its configured workspace root."""
 
@@ -893,6 +928,41 @@ def test_subagent_service_interrupts_running_acp_jobs_on_restart(tmp_path: Path)
         assert backend.remote_status_requests == []
 
     asyncio.run(run_reconcile())
+
+
+@pytest.mark.parametrize("status", [SubagentJobStatus.PENDING, SubagentJobStatus.RUNNING, SubagentJobStatus.WAITING])
+@pytest.mark.parametrize("submission_started", [False, True])
+def test_subagent_service_never_replays_legacy_evaluator_agent(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    status: SubagentJobStatus,
+    submission_started: bool,
+) -> None:
+    """Restart recovery interrupts old evaluator jobs before consulting ACP."""
+    registry = _registry(tmp_path / "jobs")
+    job = _save_job(
+        registry,
+        thread_id="legacy-evaluation-thread",
+        status=status,
+        prompt="Run the evaluation command and report the metrics.",
+        launch_metadata={"experiment_job_role": "evaluator"},
+    )
+    job.submission_started = submission_started
+    registry.save(job)
+    developer = _FakeBackend()
+    reconcile = AsyncMock()
+    monkeypatch.setattr(developer, "reconcile", reconcile)
+    service = SubagentService(backends={"developer": developer}, registry=registry)
+
+    asyncio.run(service.reconcile())
+
+    reconcile.assert_not_awaited()
+    assert developer.prompts == []
+    assert developer.resumed_threads == []
+    recovered = service.get_job(job.run_id)
+    assert recovered.status is SubagentJobStatus.INTERRUPTED
+    assert "dispatch a new native evaluation" in recovered.response
+    assert len(service.list_jobs()) == 1
 
 
 def test_subagent_service_start_schedules_running_remote_jobs(tmp_path: Path) -> None:
@@ -1244,6 +1314,34 @@ def test_subagent_service_limits_active_jobs(tmp_path: Path) -> None:
     asyncio.run(run_dispatch())
 
 
+def test_subagent_service_passes_evaluation_request_without_agent_instructions(tmp_path: Path) -> None:
+    """The runner forwards structured evaluation input without a prompt wrapper."""
+
+    async def run_dispatch() -> None:
+        """Capture exactly what reaches the evaluator backend."""
+        developer = _FakeBackend()
+        evaluator = _FakeBackend()
+        service = SubagentService(
+            backends={"developer": developer, "evaluator": evaluator},
+            registry=_registry(tmp_path / "jobs"),
+        )
+        task = '{"argv":["uv","run","python","-m","inventory_lab.evaluation"]}'
+
+        job = await service.dispatch(
+            "evaluator",
+            task,
+            launch_metadata={"experiment_job_role": "evaluator"},
+        )
+        await _wait_for_job(service, job.run_id)
+
+        assert evaluator.prompts == [("thread-1", task)]
+        assert developer.prompts == []
+        assert service.get_job(job.run_id).prompt == task
+        assert service.get_job(job.run_id).status is SubagentJobStatus.DONE
+
+    asyncio.run(run_dispatch())
+
+
 def test_subagent_service_dispatch_records_failure(tmp_path: Path) -> None:
     """SubagentService persists failed dispatch records before re-raising."""
     registry = _registry(tmp_path / "jobs")
@@ -1275,9 +1373,18 @@ def test_subagent_service_lists_status_and_closes(tmp_path: Path) -> None:
     )
 
     assert service.list_subagents() == [
-        {"name": "developer", "type": "acp", "resumable": True, "description": "Developer agent"}
+        {"name": "developer", "type": "acp", "resumable": True, "description": "Developer agent"},
+        {
+            "name": "evaluator",
+            "type": "process",
+            "resumable": False,
+            "description": "Run the native Inventory Lab evaluator as a managed local process.",
+        },
     ]
     assert service.subagent_status("developer").name == "developer"
+    evaluator_status = service.subagent_status("evaluator")
+    assert evaluator_status.name == "evaluator"
+    assert evaluator_status.type == "process"
 
     asyncio.run(service.close())
 
@@ -1304,6 +1411,12 @@ def test_subagent_service_from_config_uses_default_store() -> None:
             "resumable": True,
             "description": "ACP-compatible coding agent for implementation, debugging, tests, and repository changes.",
         },
+        {
+            "name": "evaluator",
+            "type": "process",
+            "resumable": False,
+            "description": "Run the native Inventory Lab evaluator as a managed local process.",
+        },
     ]
 
 
@@ -1323,5 +1436,11 @@ def test_subagent_service_from_config_uses_configured_descriptions(tmp_path: Pat
             "type": "acp",
             "resumable": True,
             "description": "Custom developer description.",
+        },
+        {
+            "name": "evaluator",
+            "type": "process",
+            "resumable": False,
+            "description": "Run the native Inventory Lab evaluator as a managed local process.",
         },
     ]

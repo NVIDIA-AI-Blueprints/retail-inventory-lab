@@ -136,8 +136,9 @@ uv run python -m inventory_lab.evaluation \
 ```
 
 Use the approved horizon and protocol rather than copying the example budget.
-Add `--catalog` for a project-owned scenario catalog. Arena dispatch supplies
-the output directory and `--request-id`; use its command unchanged for evaluator
-assignments. Do not manually fabricate or overwrite a receipt to complete an
-experiment. Development checks can run the CLI directly when authorized, but
-Arena finalization uses the receipt from its explicit evaluator job.
+Add `--catalog` for a project-owned scenario catalog. Arena builds and runs this
+command directly from its persisted evaluation request, including the output
+directory and `--request-id`. No evaluator agent constructs or executes it.
+Do not manually fabricate or overwrite a receipt to complete an experiment.
+Development checks can run the CLI directly when authorized, but Arena
+finalization uses the receipt from its explicit evaluation process.

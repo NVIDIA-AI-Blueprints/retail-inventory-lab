@@ -114,8 +114,9 @@ test("evaluation jobs appear separately and expose their stage in job details", 
   const evaluationJob = {
     ...developerJob,
     run_id: "evaluation/run 1",
+    subagent: "evaluator",
     status: "RUNNING",
-    prompt: "Evaluate the frozen policy bundle",
+    prompt: '{"argv":["uv","run","python","-m","inventory_lab.evaluation"]}',
     launch_metadata: { experiment_job_role: "evaluator" },
   };
   const { context, requests } = detailHarness({
@@ -136,8 +137,9 @@ test("evaluation jobs appear separately and expose their stage in job details", 
 
   assert.equal(context.jobDialog.label, "Evaluation job");
   assert.match(context.jobContent.innerHTML, /Stage<\/dt><dd[^>]*>Evaluation<\/dd>/);
-  assert.match(context.jobContent.innerHTML, /Subagent<\/dt><dd[^>]*>developer<\/dd>/);
-  assert.match(context.jobContent.innerHTML, /Evaluate the frozen policy bundle/);
+  assert.match(context.jobContent.innerHTML, /Backend<\/dt><dd[^>]*>evaluator<\/dd>/);
+  assert.match(context.jobContent.innerHTML, />Execution request<\/p>/);
+  assert.match(context.jobContent.innerHTML, /inventory_lab.evaluation/);
   assert.equal(requests[1], "/proxy/8081/api/subagent-jobs/evaluation%2Frun%201");
 });
 
@@ -148,4 +150,23 @@ test("older experiment activity without evaluation jobs still renders", async ()
 
   assert.match(context.detailContent.innerHTML, /Frozen policy evaluation|experiment-1/);
   assert.equal(context.detailContent.innerHTML.includes("Evaluation jobs"), false);
+});
+
+test("older evaluator agent jobs preserve their original prompt and backend", async () => {
+  const legacyJob = {
+    run_id: "legacy-evaluation-run",
+    subagent: "developer",
+    status: "DONE",
+    prompt: "Evaluate the frozen policy bundle",
+    created_at: experiment.created_at,
+    launch_metadata: { experiment_job_role: "evaluator" },
+  };
+  const { context } = detailHarness({}, { job: legacyJob, activity: [], judge: null });
+
+  await context.showJobDetail(legacyJob.run_id);
+
+  assert.equal(context.jobDialog.label, "Evaluation job");
+  assert.match(context.jobContent.innerHTML, /Backend<\/dt><dd[^>]*>developer<\/dd>/);
+  assert.match(context.jobContent.innerHTML, />Prompt<\/p>/);
+  assert.match(context.jobContent.innerHTML, /Evaluate the frozen policy bundle/);
 });

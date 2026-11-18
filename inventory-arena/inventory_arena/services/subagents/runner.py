@@ -15,20 +15,11 @@ from typing import TypeAlias
 
 from ...helpers import resolve_project_path
 from .backends import SubagentBackend, SubagentTurnResult
-from .models import (
-    EXPERIMENT_JOB_ROLE_METADATA_KEY,
-    TERMINAL_SUBAGENT_JOB_STATUSES,
-    SubagentJob,
-    SubagentJobStatus,
-)
+from .models import TERMINAL_SUBAGENT_JOB_STATUSES, SubagentJob, SubagentJobStatus
 
 _JOB_STATUS_POLL_INTERVAL_SECONDS = 1.0
 _RESPONSE_SLUG_LENGTH = 64
 _DEVELOPER_PROMPT_TEMPLATE = """You are a developer agent working for Inventory Agent.
-Your persisted Arena job ID is {job_id}.
-
-{task}"""
-_EVALUATOR_PROMPT_TEMPLATE = """You are an evaluation worker working for Inventory Agent.
 Your persisted Arena job ID is {job_id}.
 
 {task}"""
@@ -91,31 +82,31 @@ class SubagentJobRunner:
         """Run a subagent prompt and keep the persisted job status updated."""
         # Capacity covers the backend submission and the entire active turn.
         async with self._capacity:
-            # Development and evaluation share a backend but retain distinct roles.
+            # Only agent-backed development receives natural-language context.
             job = self._get_job(run_id)
             if job.subagent == "developer":
-                template = (
-                    _EVALUATOR_PROMPT_TEMPLATE
-                    if job.launch_metadata.get(EXPERIMENT_JOB_ROLE_METADATA_KEY) == "evaluator"
-                    else _DEVELOPER_PROMPT_TEMPLATE
-                )
-                prompt = template.format(job_id=job.run_id, task=prompt)
+                prompt = _DEVELOPER_PROMPT_TEMPLATE.format(job_id=job.run_id, task=prompt)
 
             # Persist the unsafe-to-redispatch boundary before calling the backend.
             _ = self._update_lifecycle(run_id, SubmissionStarted())
             prompt_task = asyncio.create_task(backend.prompt(thread_id, prompt))
+            try:
+                # Let the backend establish its active state before polling,
+                # so a prior turn cannot win the first observation.
+                await asyncio.sleep(0)
 
-            # Let the prompt establish its active-turn state before polling the
-            # backend, so a prior turn cannot win the first observation.
-            await asyncio.sleep(0)
-
-            # Capture backend status and durable IDs while the prompt is running.
-            while not prompt_task.done():
-                await self._refresh_job_status(run_id, backend, thread_id)
-                if prompt_task.done():
-                    break
-                _ = await asyncio.wait({prompt_task}, timeout=_JOB_STATUS_POLL_INTERVAL_SECONDS)
-            await self.watch_job(run_id, backend, prompt_task, acquire_capacity=False)
+                while not prompt_task.done():
+                    await self._refresh_job_status(run_id, backend, thread_id)
+                    if prompt_task.done():
+                        break
+                    _ = await asyncio.wait({prompt_task}, timeout=_JOB_STATUS_POLL_INTERVAL_SECONDS)
+                await self.watch_job(run_id, backend, prompt_task, acquire_capacity=False)
+            except asyncio.CancelledError:
+                # A task created separately is not cancelled by asyncio.wait.
+                # Await its cleanup before releasing execution capacity.
+                prompt_task.cancel()
+                await asyncio.gather(prompt_task, return_exceptions=True)
+                raise
 
     async def _refresh_job_status(self, run_id: str, backend: SubagentBackend, thread_id: str) -> None:
         """Refresh one job status from the backend."""

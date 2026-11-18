@@ -31,12 +31,15 @@ and throughput or memory regressions.
 ## Fair Comparison
 
 For Arena work, an explicit EVALUATE stage follows development. Export a frozen
-policy bundle, record its evaluation inputs, and let Arena dispatch the evaluator.
-The evaluator runs `python -m inventory_lab.evaluation` with the supplied request
-ID and output directory. It may execute the policy and document results; policy
-or protocol changes and further training belong to development. Use the
-persisted receipt at the experiment's `evaluation.result_path` as final evidence,
-including its metrics and input hashes.
+policy bundle, record its evaluation inputs, and let Arena dispatch evaluation.
+Arena runs `uv run python -m inventory_lab.evaluation` directly as a managed
+process with the persisted request's arguments, request ID, and output directory.
+No evaluator agent is involved. The process writes native results and a receipt;
+policy or protocol changes, further training, and report edits belong to
+development. This final evaluation runs locally on the Arena host in the
+project's `uv` environment and does not inherit remote developer or Slurm
+settings. Use the persisted receipt at the experiment's `evaluation.result_path`
+as final evidence, including its metrics and input hashes.
 
 Compare the candidate with its direct parent and an appropriate heuristic such
 as `(s, S)`. Preserve the parent's evaluation context unless the experiment is

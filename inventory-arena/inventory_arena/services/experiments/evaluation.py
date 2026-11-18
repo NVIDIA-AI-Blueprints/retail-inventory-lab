@@ -35,8 +35,13 @@ class EvaluationSpec(BaseModel):
     result_path: Path
     input_hashes: dict[str, str]
 
-    def command(self) -> str:
-        """Return a shell-quoted command run from the Arena project root."""
+    @property
+    def log_path(self) -> Path:
+        """Keep process logs beside the output directory so it stays unclaimed."""
+        return self.result_path.parent.with_suffix(".log")
+
+    def argv(self) -> list[str]:
+        """Build explicit process arguments run from the Arena project root."""
         arguments = [
             "uv",
             "run",
@@ -64,7 +69,11 @@ class EvaluationSpec(BaseModel):
         ]
         if self.catalog is not None:
             arguments.extend(["--catalog", self.catalog.as_posix()])
-        return shlex.join(arguments)
+        return arguments
+
+    def command(self) -> str:
+        """Format the argument list for display without executing a shell."""
+        return shlex.join(self.argv())
 
 
 def file_sha256(path: Path) -> str:

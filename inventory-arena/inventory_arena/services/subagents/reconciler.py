@@ -10,7 +10,7 @@ from collections.abc import Callable
 from dataclasses import dataclass
 
 from .backends import SubagentBackend, SubagentReconciliation, SubagentReconciliationAction
-from .models import SubagentJob, SubagentJobStatus
+from .models import EXPERIMENT_JOB_ROLE_METADATA_KEY, SubagentJob, SubagentJobStatus
 from .runner import (
     BackendObserved,
     GetSubagentJob,
@@ -41,6 +41,23 @@ class SubagentServiceReconciler:
         # Only jobs without active runtime ownership need recovery.
         for job in self.list_jobs(True):
             if self.task_manager.owns(job.run_id):
+                continue
+
+            # Older evaluation jobs contained agent instructions. They must not
+            # be replayed through ACP after switching to explicit execution.
+            if (
+                job.launch_metadata.get(EXPERIMENT_JOB_ROLE_METADATA_KEY) == "evaluator"
+                and job.subagent != "evaluator"
+            ):
+                self.update_lifecycle(
+                    job.run_id,
+                    BackendObserved(
+                        status=SubagentJobStatus.INTERRUPTED,
+                        response="Legacy evaluator-agent job cannot be resumed; dispatch a new native evaluation.",
+                    ),
+                )
+                stats["interrupt"] += 1
+                stats["reconciled"] += 1
                 continue
 
             backend = self.backends.get(job.subagent)

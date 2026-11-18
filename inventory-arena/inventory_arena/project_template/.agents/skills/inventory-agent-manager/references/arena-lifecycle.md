@@ -44,9 +44,13 @@ Development must identify a frozen policy bundle, scenario catalog ID,
 project-relative evaluation protocol YAML, positive simulation horizon, and
 runtime settings. The judge dispatches `dispatch_experiment_evaluation` once
 those inputs are ready. This moves the experiment to EVALUATE and launches a
-fresh evaluator thread through the configured developer backend. Evaluators
-run the Inventory Lab evaluation CLI without training, tuning, or modifying the
-frozen candidate or protocol. Work that requires changing them returns to DEVELOP.
+managed process through Arena's built-in evaluator backend. Arena executes
+`uv run python -m inventory_lab.evaluation` directly from the persisted request,
+without an agent, model, shell, or developer backend. The process writes native
+evaluation results and a receipt; it does not edit the developer's report.
+Evaluation runs locally on the Arena host in the project's `uv` environment,
+without inheriting the developer's remote execution or Slurm settings.
+Work that requires changing the frozen candidate or protocol returns to DEVELOP.
 
 The experiment's `evaluation` field records its evaluation specification.
 `evaluation.result_path` identifies the project-relative receipt at
@@ -68,8 +72,12 @@ For an explicit status, result, or recovery request:
 - Use `get_subagent_job` for one persisted job and its result.
 - Use `get_subagent_status` for a configured backend's runtime status.
 - Use `stop_subagent` only when the user asks to stop active work.
-- Use `continue_experiment_job` only for an `INTERRUPTED` linked job. Preserve
-  the experiment and worker continuity reported by Arena.
+- Use `continue_experiment_job` only for an `INTERRUPTED` linked developer job.
+  Preserve the experiment and worker continuity reported by Arena. Interrupted
+  native evaluation processes and legacy evaluator-agent jobs require a fresh
+  evaluation dispatch. During startup, Arena can dispatch a pending evaluation
+  only when submission never began and no process launch record exists;
+  submitted work is never replayed automatically.
 
 Do not repeatedly query a running job.
 
@@ -86,9 +94,10 @@ Do not repeatedly query a running job.
 - Discover the completion tool from the active Arena schema (`finish_experiment`
   in this version). Before calling it, use `list_experiment_metrics`; do not assume the
   default Inventory Lab catalog. Submit exactly the configured metric keys with
-  finite JSON numbers read from `evaluation.result_path`. Verify that the
-  persisted report agrees with the receipt. Respect the
-  configured bounds and percentage-point units.
+  finite JSON numbers read from `evaluation.result_path`. Read the developer's
+  report independently; it must exist, but may leave final evaluation pending
+  without copying the receipt's final numbers. Respect the configured bounds
+  and percentage-point units.
 - Use `block_experiment` to attach an actionable intervention reason to an
   experiment's pending judge item.
 - Use `list_blocked_judge_items` to inspect judge-requested blocks and judge

@@ -64,11 +64,15 @@ never substitute zero, invent measurements, or present unmatched runs as a fair
 comparison. A failed run can report partial measurements and validation outcomes
 without claiming final KPIs or successful completion.
 
-For Arena's explicit evaluation stage, link `evaluation.result_path` from the
-experiment record and copy final values from that receipt's `metrics` mapping.
-Keep its full numeric values and units. Do not promote development-only metrics
-or manually author a substitute receipt. If the candidate or protocol changes,
-the revised inputs require another evaluation before final results are valid.
+For Arena's explicit evaluation stage, the developer owns this report and Arena's
+evaluation process writes the receipt independently. The report may leave final
+evaluation pending; copying its final numbers is optional. When adding final
+metrics, link `evaluation.result_path` from the experiment record and use that
+receipt's `metrics` mapping with full numeric values and units. The judge reads
+the receipt as the authoritative source for final metrics. Do not promote
+development-only metrics or manually author a substitute receipt. If the
+candidate or protocol changes, the revised inputs require another evaluation
+before final results are valid.
 
 ## Learnings
 

@@ -27,9 +27,11 @@ from .backends import (
     SubagentStatus,
     build_subagent_backends,
 )
+from .backends.evaluation import EvaluationProcessBackend
 from .backends.protocol import SubagentTurnState
 from .events import JobActivity, JobCancelled, JobEnd, JobScheduled, JobStart, JobStop
 from .models import (
+    EXPERIMENT_JOB_ROLE_METADATA_KEY,
     TERMINAL_SUBAGENT_JOB_STATUSES,
     SubagentActivity,
     SubagentActivityKind,
@@ -88,6 +90,7 @@ class SubagentService(ApplicationService):
         root = Path(workspace_root).expanduser().resolve()
         self._workspace_root = root
         self._backends: dict[str, SubagentBackend] = dict(backends)
+        self._backends.setdefault("evaluator", EvaluationProcessBackend())
         self._registry: Registry[SubagentJob] = registry
         self._task_manager: RunTaskManager = RunTaskManager()
         self._thread_dispatch_locks: dict[tuple[str, str], asyncio.Lock] = {}
@@ -319,6 +322,11 @@ class SubagentService(ApplicationService):
     ) -> SubagentJob:
         """Continue an interrupted job as a new run on its existing subagent thread."""
         interrupted_job = self.get_job(run_id)
+        if (
+            interrupted_job.subagent == "evaluator"
+            or interrupted_job.launch_metadata.get(EXPERIMENT_JOB_ROLE_METADATA_KEY) == "evaluator"
+        ):
+            raise ValueError("Evaluation processes cannot be continued; dispatch a new evaluation attempt.")
         if interrupted_job.status is not SubagentJobStatus.INTERRUPTED:
             raise ValueError(
                 f"Only interrupted jobs can be continued. Job {run_id} has status {interrupted_job.status.value}."

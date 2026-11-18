@@ -37,6 +37,7 @@ from inventory_arena.services.experiments.service import (
 )
 from inventory_arena.services.registry import Registry
 from inventory_arena.services.subagents import SubagentJob, SubagentJobStatus
+from inventory_arena.services.subagents.backends.evaluation import EvaluationProcessRequest
 
 
 def test_experiment_stop_event_topic() -> None:
@@ -803,7 +804,7 @@ def _write_evaluation_receipt(service: ExperimentService, experiment_id: str) ->
 
 
 def test_evaluation_dispatch_owns_stage_and_frozen_request(tmp_path: Path) -> None:
-    """Evaluation has a distinct job role, fresh thread, and quoted native command."""
+    """Evaluation dispatches a structured process request to its own backend."""
 
     async def run_test() -> None:
         """Dispatch once and replay the same durable judge action."""
@@ -823,13 +824,20 @@ def test_evaluation_dispatch_owns_stage_and_frozen_request(tmp_path: Path) -> No
         assert current.evaluation is not None
         assert current.metrics == {}
         assert job.experiment_role == "evaluator"
-        assert job.subagent == "developer"
+        assert job.subagent == "evaluator"
         assert job.launch_metadata["evaluation_request_id"] == current.evaluation.request_id
         assert job.launch_metadata["evaluation_result_path"] == current.evaluation.result_path.as_posix()
         assert subagents.dispatches[-1]["thread_id"] is None
-        assert "python -m inventory_lab.evaluation" in job.prompt
-        assert "--bundle 'frozen bundle'" in job.prompt
-        assert "Do not train, tune, edit policy files" in job.prompt
+        request = EvaluationProcessRequest.model_validate_json(job.prompt)
+        assert request.argv == current.evaluation.argv()
+        assert request.argv[:5] == ["uv", "run", "python", "-m", "inventory_lab.evaluation"]
+        assert request.argv[request.argv.index("--bundle") + 1] == "frozen bundle"
+        assert request.request_id == current.evaluation.request_id
+        assert request.result_path == current.evaluation.result_path
+        assert request.log_path == current.evaluation.log_path
+        assert request.log_path == current.evaluation.result_path.parent.with_suffix(".log")
+        assert subagents.dispatches[-1]["subagent_name"] == "evaluator"
+        assert set(json.loads(job.prompt)) == {"argv", "result_path", "log_path", "request_id"}
 
         replay = await service.dispatch_evaluation(
             experiment.id, policy_bundle=bundle, scenario="example",

@@ -26,10 +26,12 @@ Development results, smoke tests, and reported numbers
 alone do not complete the explicit evaluation stage.
 
 Obtain every metric passed to `finish_experiment` from the persisted Inventory Lab
-evaluation receipt and verify that the report agrees. Use the exact configured
-metric keys and full numeric values. Preserve units, including percentage points
-for percentage metrics. Never invent missing values or replace missing metrics
-with zero.
+evaluation receipt. The developer owns the report; the evaluation process does
+not edit it. Read both artifacts independently. The report may identify final
+evaluation as pending and does not need to copy the receipt's final numbers.
+Use the exact configured metric keys and full numeric values. Preserve units,
+including percentage points for percentage metrics. Never invent missing values
+or replace missing metrics with zero.
 
 Do not assess the quality of the code, approach, methodology, implementation
 choices, or writing. Do not reject completed work because you would have done it
@@ -72,12 +74,17 @@ Pass `device`, `num_envs`, and `policy_seed` explicitly when the approved plan
 requires nondefault values; pass `catalog` for a project-owned scenario catalog.
 Keep scenario truth separate from policy, protocol, runtime, and output inputs.
 
-The evaluator uses the configured developer backend in a fresh thread with an
-evaluator role to run `python -m inventory_lab.evaluation`. It must use the frozen policy and
+Arena's built-in evaluation process executes
+`uv run python -m inventory_lab.evaluation` directly with the persisted request's
+arguments. Evaluation does not use an agent, model, shell, or developer backend.
+It runs locally in the project's uv environment; a developer's remote execution
+or scheduler settings are not inherited. The process uses the frozen policy and
 protocol without training, tuning, or modifying them. If either needs to change,
-dispatch development before evaluating the revised candidate. Do not infer
-evaluation success from the worker's prose or job status alone: read the receipt
-and check the policy, scenario, protocol, horizon, runtime, and metric evidence.
+dispatch development before evaluating the revised candidate. Evaluation writes
+native result artifacts and the receipt;
+it does not author the developer's report. Do not infer evaluation success from
+job status alone: read the receipt and check the policy, scenario, protocol,
+horizon, runtime, and metric evidence.
 
 ## Blocking and Recovery
 

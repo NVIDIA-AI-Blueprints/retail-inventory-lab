@@ -3,7 +3,7 @@
 An external manager agent turns your inventory strategy into an experiment plan
 and dispatches a developer through Arena’s MCP tools. Developers implement
 policy code, validate it, and train models when needed. A separate evaluation
-stage runs the frozen policy through Inventory Lab before finalization. Arena
+process runs the frozen policy through Inventory Lab before finalization. Arena
 manages experiment state, worker execution, permissions, and artifacts.
 
 ## Draft Your First Experiment
@@ -25,11 +25,14 @@ pauses for human intervention.
 
 Development exports a frozen policy bundle and records the scenario, evaluation
 protocol, horizon, and runtime settings. Once those inputs are ready, the judge
-dispatches evaluation in a fresh worker thread. The evaluator uses the configured
-developer backend with an evaluator role to run Inventory Lab's evaluation CLI.
-It evaluates the supplied candidate without training, tuning, or changing its
-policy and protocol. Candidate changes return to development before another
-evaluation.
+dispatches evaluation as a managed process. Arena directly executes
+`uv run python -m inventory_lab.evaluation` from a persisted request; no evaluator
+agent, model, or shell is involved. The process evaluates the supplied candidate
+without training, tuning, or changing its policy and protocol. It writes native
+results and a receipt without editing the developer's report. Candidate changes
+return to development before another evaluation. Evaluation runs locally on the
+Arena host in the project's `uv` environment; remote developer and Slurm settings
+are not inherited.
 
 ## Follow Activity in the Dashboard
 
@@ -60,8 +63,10 @@ batching, execution topology, and runtime. Read the evaluation report and its
 provenance before interpreting a lower cost as an improvement.
 
 The judge discovers the configured metric catalog and reads the persisted
-evaluation receipt and report before promoting results. Final metrics must match
-the receipt; development smoke results and worker prose cannot replace it.
+evaluation receipt and developer's report independently before promoting
+results. Final metrics come from the receipt; the report may leave final
+evaluation pending without copying its final numbers. Development smoke results
+and worker prose cannot replace the receipt.
 A failed developer or evaluator job does not automatically make an experiment
 **Fail**: the judge decides whether to request more work,
 block for intervention, or end it. Reports record both successful and failed
@@ -95,10 +100,11 @@ The experiment record's `evaluation` field preserves the requested inputs and
 metrics and provenance hashes for the evaluated inputs. Use those artifacts to
 check which frozen candidate and protocol produced a result.
 
-Simulation and training jobs can run locally, remotely, or on Slurm. The
-installed policy-development and Slurm skills guide agents through those
-workflows. The simulator remains the source of truth for transitions,
-feasibility, costs, rewards, and KPIs.
+Development simulation and training jobs can run locally, remotely, or on Slurm.
+The installed policy-development and Slurm skills guide agents through those
+workflows. Arena's final evaluation process currently runs locally on the Arena
+host. The simulator remains the source of truth for transitions, feasibility,
+costs, rewards, and KPIs.
 
 For cluster access requirements and a setup prompt to give your manager, see
 [Configure Slurm connections](slurm.md).

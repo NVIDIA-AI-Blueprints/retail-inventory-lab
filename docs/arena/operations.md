@@ -76,11 +76,20 @@ example, to move from port `57341` to `57342`:
 
 ## Permissions and Recovery
 
-An interrupted evaluator can continue only before it creates its output
-directory and while its frozen inputs are unchanged. Once execution has created
-output, dispatch a fresh evaluation attempt so its receipt has a new request ID
-and output directory. Active experiment work must finish or stop before another
-job can continue.
+An interrupted evaluation requires a fresh dispatch with a new request ID and
+output directory. Native evaluation processes and legacy evaluator-agent jobs
+cannot be continued. During startup, Arena can dispatch a pending evaluation
+only when submission never began and no process launch record exists. Submitted
+work is never replayed automatically. Active experiment work must finish or
+stop before another job can continue. Evaluation executes the native Inventory
+Lab CLI directly and has no agent permission prompts.
+
+Each attempt writes process output to
+`runs/<slug>/evaluation-<request-id>.log`. Arena accepts completion only after a
+zero exit code and a complete receipt for that request. Cancellation and shutdown
+stop the owned process group. Restart recovery uses recorded process birth
+identity before signalling a surviving process; ownership that cannot be
+verified is reported for manual cleanup instead of guessing from a PID.
 
 Codex and Claude Code developer presets default to asking for tool permissions.
 A pending request pauses the job with **WAITING** status. Open its Dashboard
