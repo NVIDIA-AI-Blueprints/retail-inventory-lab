@@ -44,12 +44,15 @@ Development must identify a frozen policy bundle, scenario catalog ID,
 project-relative evaluation protocol YAML, positive simulation horizon, and
 runtime settings. The judge dispatches `dispatch_experiment_evaluation` once
 those inputs are ready. This moves the experiment to EVALUATE and launches a
-managed process through Arena's built-in evaluator backend. Arena executes
-`uv run python -m inventory_lab.evaluation` directly from the persisted request,
-without an agent, model, shell, or developer backend. The process writes native
-evaluation results and a receipt; it does not edit the developer's report.
-Evaluation runs locally on the Arena host in the project's `uv` environment,
-without inheriting the developer's remote execution or Slurm settings.
+managed process through Arena's built-in evaluator backend. Arena invokes the
+configured runner with a persisted JSON request and output directory. The
+default `scripts/run-evaluation.sh` executes
+`uv run python -m inventory_lab.evaluation` locally, without an agent, model, or
+developer backend. The process writes native evaluation results and a receipt;
+it does not edit the developer's report.
+The runner can be customized for SSH, transfers, or Slurm and must collect the
+complete output before returning success. It does not inherit the developer's
+execution settings. See [configuration-and-scope.md](configuration-and-scope.md#evaluation-runner).
 Work that requires changing the frozen candidate or protocol returns to DEVELOP.
 
 The experiment's `evaluation` field records its evaluation specification.
@@ -57,7 +60,8 @@ The experiment's `evaluation` field records its evaluation specification.
 `runs/<slug>/evaluation-<request-id>/evaluation.json`. The receipt binds metrics
 and provenance to that evaluation request; a worker's successful job status or
 report prose does not replace it. `finish_experiment` requires completed
-evaluation evidence and validates submitted metrics against the receipt.
+evaluation evidence and a matching runner job in `DONE`, then validates submitted
+metrics against the receipt. A receipt left by a failed runner is insufficient.
 
 Use Arena's experiment tools so every worker job remains linked to its
 experiment. Never call a worker backend directly. For requested follow-up work,
@@ -77,7 +81,9 @@ For an explicit status, result, or recovery request:
   native evaluation processes and legacy evaluator-agent jobs require a fresh
   evaluation dispatch. During startup, Arena can dispatch a pending evaluation
   only when submission never began and no process launch record exists;
-  submitted work is never replayed automatically.
+  submitted work is never replayed automatically. Arena stops its local process
+  group; a custom runner owns cancellation and cleanup of remote work. Arena
+  does not reconnect to remote jobs after interruption.
 
 Do not repeatedly query a running job.
 

@@ -330,6 +330,7 @@ def test_project_init_creates_and_commits_project(tmp_path: Path) -> None:
         Path("plans/.gitkeep"),
         Path("runs"),
         Path("runs/.gitkeep"),
+        Path("scripts/run-evaluation.sh"),
         Path("src"),
         Path("src/.gitkeep"),
         Path("AGENTS.md"),
@@ -387,11 +388,13 @@ def test_project_init_creates_and_commits_project(tmp_path: Path) -> None:
         project / ".agents" / "skills" / "run-slurm-cluster" / "scripts" / "submit_slurm_job.sh",
         os.X_OK,
     )
+    assert os.access(project / "scripts" / "run-evaluation.sh", os.X_OK)
     assert _git(project, "log", "-1", "--pretty=%s") == "Initialize Inventory Agent project"
     assert _git(project, "branch", "--show-current") == "main"
     assert _git(project, "status", "--porcelain") == ""
     assert _git(project, "ls-files", ".venv") == ""
     assert _git(project, "ls-files", ".arena/.gitkeep") == ".arena/.gitkeep"
+    assert _git(project, "ls-files", "scripts/run-evaluation.sh") == "scripts/run-evaluation.sh"
     project_data = tomllib.loads((project / "pyproject.toml").read_text(encoding="utf-8"))
     assert project_data["project"]["dependencies"] == [project_cli._INVENTORY_LAB_REQUIREMENT]
     assert "build-system" not in project_data
@@ -469,6 +472,50 @@ def test_project_update_reinstalls_guidance_and_verifies_detected_harnesses(
     assert [command[0] for command in commands] == ["init", "add"]
 
 
+@pytest.mark.parametrize("runner_kind", ["missing", "file", "symlink", "dangling_symlink"])
+def test_project_update_installs_only_missing_evaluation_runner(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    runner_kind: str,
+) -> None:
+    """Updates add the default runner and retain project-owned scripts and links."""
+    project = tmp_path / "runner-project"
+    cli_runner = CliRunner()
+    initialized = cli_runner.invoke(main, ["project", "init", "codex", str(project)])
+    assert initialized.exit_code == 0, initialized.output
+    evaluation_runner = project / "scripts" / "run-evaluation.sh"
+    evaluation_runner.unlink()
+    custom_content = "#!/usr/bin/env bash\n# Site-specific SSH and Slurm commands.\n"
+    linked_runner = tmp_path / "site-runner.sh"
+    if runner_kind == "file":
+        evaluation_runner.write_text(custom_content, encoding="utf-8")
+        evaluation_runner.chmod(0o640)
+    elif runner_kind in {"symlink", "dangling_symlink"}:
+        if runner_kind == "symlink":
+            linked_runner.write_text(custom_content, encoding="utf-8")
+        evaluation_runner.symlink_to(linked_runner)
+    monkeypatch.setattr(config, "REPO_ROOT", project)
+
+    updated = cli_runner.invoke(main, ["project", "update"])
+
+    assert updated.exit_code == 0, updated.output
+    if runner_kind == "missing":
+        assert evaluation_runner.read_bytes() == project_setup._PROJECT_TEMPLATE.joinpath(
+            "scripts", "run-evaluation.sh"
+        ).read_bytes()
+        assert os.access(evaluation_runner, os.X_OK)
+    elif runner_kind == "file":
+        assert evaluation_runner.read_text(encoding="utf-8") == custom_content
+        assert evaluation_runner.stat().st_mode & 0o777 == 0o640
+    else:
+        assert evaluation_runner.is_symlink()
+        assert evaluation_runner.readlink() == linked_runner
+        if runner_kind == "dangling_symlink":
+            assert not linked_runner.exists()
+        else:
+            assert linked_runner.read_text(encoding="utf-8") == custom_content
+
+
 def test_project_update_rejects_conflicting_mcp_configuration(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
@@ -521,6 +568,10 @@ def test_project_init_preserves_populated_directory(tmp_path: Path, fake_uv: Pat
     existing_skill = existing / ".agents" / "skills" / "inventory-policy-development" / "SKILL.md"
     existing_skill.parent.mkdir(parents=True)
     existing_skill.write_text("custom skill\n", encoding="utf-8")
+    evaluation_runner = existing / "scripts" / "run-evaluation.sh"
+    evaluation_runner.parent.mkdir()
+    evaluation_runner.write_text("custom evaluation runner\n", encoding="utf-8")
+    evaluation_runner.chmod(0o640)
 
     result = CliRunner().invoke(main, ["project", "init", "codex", str(existing)])
 
@@ -528,6 +579,8 @@ def test_project_init_preserves_populated_directory(tmp_path: Path, fake_uv: Pat
     assert marker.read_text(encoding="utf-8") == "keep"
     assert (existing / "AGENTS.md").read_text(encoding="utf-8") == "custom instructions\n"
     assert existing_skill.read_text(encoding="utf-8") == "custom skill\n"
+    assert evaluation_runner.read_text(encoding="utf-8") == "custom evaluation runner\n"
+    assert evaluation_runner.stat().st_mode & 0o777 == 0o640
     assert (existing / ".git").is_dir()
     assert (existing / ".gitignore").read_text(encoding="utf-8") == "custom-output/\n"
     project_data = tomllib.loads((existing / "pyproject.toml").read_text(encoding="utf-8"))

@@ -90,7 +90,11 @@ cd ~/inventory-discovery
 Replace `codex` with your supported manager type, or select several types.
 Initialization creates a standalone uv project, installs `inventory-lab` from
 GitHub, and adds manager MCP configuration and shared project skills. It also
-installs NVIDIA cuOpt workflow skills from the upstream repository through
+creates `scripts/run-evaluation.sh`, a minimal local evaluator runner you can
+customize for SSH, file transfers, or Slurm. See the
+[runner contract](reference.md#evaluation-runner).
+
+Initialization also installs NVIDIA cuOpt workflow skills from the upstream repository through
 `npx`; network access to GitHub and npm is required. It does not install the
 cuOpt solver itself. Bundled and cuOpt skills live in `.agents/skills/` for every
 manager; selecting `claude-code` also creates a `.claude/skills` link to that

@@ -90,7 +90,8 @@ def test_build_judge_graph_uses_tools_without_structured_output(monkeypatch) -> 
     assert "During every review, call exactly one lifecycle tool:" in prompt
     assert "Once a lifecycle tool succeeds, end the review" in prompt
     assert "dispatch_experiment_evaluation" in prompt
-    assert "does not use an agent, model, shell, or developer backend" in prompt
+    assert "Evaluation uses explicit code execution without an agent or model" in prompt
+    assert "configured project runner" in prompt
     assert "Make no further tool calls." in prompt
     assert "finish_experiment" in prompt
     assert "cancel_experiment" in prompt

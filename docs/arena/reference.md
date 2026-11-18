@@ -12,7 +12,7 @@
 | `inventory-arena edit config` | Create, edit, and validate the active YAML configuration. |
 | `inventory-arena edit secrets` | Create, edit, and validate the active dotenv file. |
 | `inventory-arena project init AGENT_TYPE... [PATH]` | Initialize a project with the selected agents' Arena MCP configurations and Inventory Lab dependency. |
-| `inventory-arena project update` | Reinstall bundled skills and `AGENTS.md`, then verify every detected harness MCP configuration. |
+| `inventory-arena project update` | Reinstall bundled guidance, add a missing evaluation runner, and verify detected harness MCP configuration. |
 | `inventory-arena project status [--json]` | Print a static experiment kanban snapshot. |
 | `inventory-arena status [--json]` | Inspect the running API and show Dashboard and log locations. |
 
@@ -54,6 +54,8 @@ experiments:
         direction: maximize
         display_order: 1
         leaderboard_priority: 2
+evaluation:
+  runner: [bash, scripts/run-evaluation.sh]
 api:
   host: 127.0.0.1
   port: 57341
@@ -88,6 +90,10 @@ subagents:
   `leaderboard_priority`. A nonempty catalog requires exactly one priority `1`
   metric. Percentage metrics require bounds within `0` through `100`, cannot
   specify a unit, and store percentage points rather than fractions.
+- `evaluation` (optional): `runner` is a nonempty command argument list that
+  defaults to `[bash, scripts/run-evaluation.sh]`. Arena appends the request JSON
+  path and local output directory. Project initialization installs the default
+  script. See the [runner contract](#evaluation-runner).
 - `api` (optional): `host` defaults to `127.0.0.1` and `port` defaults to
   `57341`. The service hosts the Dashboard, experiment API, health and readiness
   checks, SSE event stream, and manager-facing FastMCP tools at `/mcp`.
@@ -99,7 +105,7 @@ subagents:
 - `subagents` (required): `developer` is required and supports `codex`,
   `claude-code`, or custom `acp` backends. `max_concurrent` defaults to `4`;
   `developer_description` is optional. The explicit evaluation stage uses
-  Arena's built-in process backend and requires no additional configuration.
+  Arena's built-in process backend, separately configured by `evaluation`.
 - A custom ACP subagent requires `type: acp` and `command`. Optional fields are
   `args: []`, `env: []`, `model: null`, `model_config_id: model`, `session_mode: null`, and
   `resumable: true`. `permission_policy` defaults to `allow_once`; set it to
@@ -253,6 +259,13 @@ in `inventory-agent-manager`; the generated `AGENTS.md` defaults unspecified
 sessions to that manager skill while keeping the detailed contract out of
 always-loaded guidance.
 
+Initialization installs `scripts/run-evaluation.sh`, a minimal local runner for
+the explicit Evaluation stage. Customize that script for your execution
+environment, or configure `evaluation.runner` to invoke another command. Init
+preserves an existing script. `project update` adds it when missing and also
+preserves existing contents, so updating bundled guidance does not discard
+local execution settings.
+
 Initialization also installs six NVIDIA cuOpt workflow skills directly from
 [NVIDIA/cuopt](https://github.com/NVIDIA/cuopt/tree/main/skills) using
 `npx --yes skills@latest add NVIDIA/cuopt --skill ... --agent universal --yes`.
@@ -328,21 +341,77 @@ launches a linked job through Arena's built-in evaluation process. Supply:
 | `policy_seed` | Policy randomness seed; defaults to `0`. |
 | `catalog` | Optional project-relative custom scenario catalog directory. |
 
-Arena persists a typed evaluation request and directly executes
-`uv run python -m inventory_lab.evaluation` with its arguments. Evaluation uses
-no agent, model, shell, or configured developer backend. The process writes
-native results without modifying the frozen policy, protocol, or developer's
-report. Execution is local to the Arena host in the project's `uv` environment;
-it does not inherit a developer's remote execution or Slurm settings. The
-experiment's `evaluation` field records the request and
+Arena persists a typed evaluation request and launches the configured
+[runner](#evaluation-runner). The default script executes
+`uv run python -m inventory_lab.evaluation` in the project's `uv` environment.
+Evaluation uses explicit code execution, without an agent, model, or configured
+developer backend. It writes native results without modifying the frozen policy,
+protocol, or developer's report. The experiment's `evaluation` field records the request and
 `evaluation.result_path` points to its receipt under
 `runs/<slug>/evaluation-<request-id>/evaluation.json`. That receipt records
 metrics and provenance for the request. `finish_experiment` requires completed
-evaluation evidence and validates the submitted metrics against the receipt.
+evaluation evidence and a matching runner job in `DONE`, then validates the
+submitted metrics against the receipt. A receipt left by a failed runner does
+not allow finalization.
 Read `list_experiment_metrics` first so finalization uses the configured keys and
 units. The judge reads the developer's report independently; it must exist, but
 may leave final evaluation pending without copying the receipt's final numbers.
 A policy or protocol revision requires development and a fresh evaluation.
+
+### Evaluation runner
+
+Project initialization installs a local `scripts/run-evaluation.sh`. Keep this
+script as the project's execution entry point and edit it to add SSH, file
+transfers, or Slurm submission as needed. To select a different command, edit
+the active Arena configuration (`~/.inventory-agent/config.yaml` by default):
+
+```yaml
+evaluation:
+  runner: [bash, scripts/run-evaluation.sh]
+```
+
+Restart Arena after changing its configuration. The runner command is recorded
+when each evaluation is dispatched; changes to configuration apply to new
+dispatches. Existing jobs retain their recorded command. The script itself is
+project code, so avoid editing it while an evaluation is queued or running.
+
+Arena starts the runner from the project root with two appended arguments:
+
+```text
+bash scripts/run-evaluation.sh ABSOLUTE_REQUEST_JSON ABSOLUTE_OUTPUT_DIRECTORY
+```
+
+The JSON request is stored beside the output directory at
+`runs/<slug>/evaluation-<request-id>.request.json`. It contains:
+
+| Field | Meaning |
+| --- | --- |
+| `request_id` | Unique attempt ID, also supplied to the native evaluator. |
+| `argv` | Full native evaluator argument list, starting with `uv run python -m inventory_lab.evaluation`; artifact paths are project-relative. |
+| `result_path` | Project-relative local path to the expected `evaluation.json` receipt. |
+| `log_path` | Project-relative local stdout/stderr log path. |
+| `runner` | Runner command recorded for this attempt. |
+
+Resolve paths within the JSON from the project root. Only the two appended
+runner arguments are absolute paths.
+
+The default script executes `argv` and preserves its exit status. A custom
+runner must wait for evaluation to finish and return zero only after the native
+receipt and all its referenced artifacts are available in the supplied local
+output directory. Preserve the request ID, evaluation inputs, and provenance
+when staging inputs or translating paths for a remote machine. Do not create
+the native evaluator's output directory in advance; use a separate staging
+directory for transfers. Arena checks the exit status and receipt before
+accepting completion.
+
+Arena captures runner stdout and stderr in
+`runs/<slug>/evaluation-<request-id>.log` and manages the local process group.
+A remote runner owns remote job cancellation and cleanup when it receives
+`SIGTERM`. Arena allows two seconds before forcibly killing the local process
+group, so signal handling must complete remote cancellation within that grace
+period. Submitted jobs are never replayed automatically, and Arena
+does not reconnect to SSH sessions or Slurm jobs after interruption. See
+[recovery](operations.md#permissions-and-recovery) before dispatching a new attempt.
 
 The [installed manager skill](../../inventory-arena/inventory_arena/project_template/.agents/skills/inventory-agent-manager/SKILL.md)
 is the authoritative agent operating contract, including dispatch and recovery

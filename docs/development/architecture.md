@@ -102,13 +102,15 @@ advance subsequent work. The manager contract lives in
 `.agents/skills/inventory-agent-manager/`, not in this package's runtime.
 
 Developer workers are ACP-compatible subprocesses such as Codex or Claude
-Code. Evaluation jobs use a built-in process backend that executes
-`uv run python -m inventory_lab.evaluation` directly from a persisted, typed
-request. It uses `asyncio.create_subprocess_exec` with explicit arguments and
-does not invoke a model, agent, ACP session, or shell. The subagent service owns
-execution, logs, cancellation, and recovery for both kinds of jobs.
-Evaluation runs locally on the Arena host in the project's `uv` environment;
-developer ACP remote execution and Slurm settings do not apply to it.
+Code. Evaluation jobs use a built-in process backend that launches the configured
+runner from a persisted, typed request. It uses `asyncio.create_subprocess_exec`
+with explicit arguments; the default runner is a project shell script that
+executes Inventory Lab's evaluator CLI. Evaluation does not invoke a model,
+agent, or ACP session. The subagent service owns execution, logs, cancellation,
+and recovery for both kinds of jobs.
+The runner starts locally on the Arena host and may implement SSH, file
+transfers, or Slurm execution. It owns remote cleanup and result collection;
+developer ACP execution settings do not apply to it.
 Pending ACP permissions appear in the Dashboard and through MCP; jobs report
 `WAITING` until the request is resolved.
 
@@ -146,9 +148,10 @@ The manager creates a `DRAFT`, develops a falsifiable plan with the user, and
 dispatches one initial developer after approval, moving to `DEVELOP`. The
 developer exports a frozen policy bundle and explicit evaluation inputs. The
 judge dispatches evaluation through `dispatch_experiment_evaluation`, moving to
-`EVALUATE`. Arena persists the typed request and executes Inventory Lab's
-evaluation CLI with the frozen inputs. The process writes native results and
-the receipt at `evaluation.result_path` without editing the developer's report.
+`EVALUATE`. Arena persists the typed request and invokes the configured runner
+with the frozen inputs. The runner executes Inventory Lab's evaluator and
+collects native results and the receipt at `evaluation.result_path` without
+editing the developer's report.
 
 Each completed job enters the judge inbox. The judge may request development or
 evaluation work, finish the experiment successfully once the evaluation receipt

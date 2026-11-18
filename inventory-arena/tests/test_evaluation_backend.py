@@ -52,8 +52,32 @@ print('worker finished', flush=True)
 raise SystemExit(7 if mode == 'nonzero' else 0)
 """
 
+_RUNNER_SOURCE = """
+import json
+import sys
+from pathlib import Path
 
-def _request(mode: str = "success") -> EvaluationProcessRequest:
+request_path = Path(sys.argv[-2])
+output_path = Path(sys.argv[-1])
+request = json.loads(request_path.read_text())
+assert request_path.is_absolute()
+assert output_path.is_absolute()
+assert not output_path.exists()
+arguments = request['argv'][5:]
+options = dict(zip(arguments[::2], arguments[1::2]))
+assert Path(options['--output']).resolve() == output_path
+Path('runner-invocation.json').write_text(json.dumps({
+    'request': request,
+    'request_path': str(request_path),
+    'output_path': str(output_path),
+    'arguments': sys.argv[1:-2],
+    'cwd': str(Path.cwd()),
+}))
+sys.argv = ['native-evaluator', *arguments]
+""" + _WORKER_SOURCE
+
+
+def _request(mode: str = "success", *, runner: list[str] | None = None) -> EvaluationProcessRequest:
     """Build the same fixed CLI envelope used by experiment dispatch."""
     return EvaluationProcessRequest(
         argv=[
@@ -64,6 +88,7 @@ def _request(mode: str = "success") -> EvaluationProcessRequest:
         result_path=Path("evaluation-result/evaluation.json"),
         log_path=Path("evaluation.log"),
         request_id="request-1",
+        runner=runner,
     )
 
 
@@ -150,6 +175,57 @@ def test_evaluation_backend_executes_fixed_cli_and_saves_log(tmp_path: Path, mon
     assert record["return_code"] == 0
 
 
+def test_evaluation_backend_runs_configured_script_with_request_and_output(tmp_path: Path) -> None:
+    """A configured runner receives the JSON contract as two literal absolute paths."""
+    (tmp_path / "runner.py").write_text(_RUNNER_SOURCE, encoding="utf-8")
+    literal_argument = "literal; $(touch unexpected-file)"
+    request = _request(runner=[sys.executable, "runner.py", literal_argument])
+    backend = _backend(tmp_path)
+
+    async def run() -> str:
+        """Launch the real runner without replacing subprocess creation."""
+        thread_id = await backend.new()
+        result = await backend.prompt(thread_id, request.model_dump_json())
+        assert result.state == "completed"
+        assert await backend.job_status(thread_id) is SubagentJobStatus.DONE
+        return thread_id
+
+    thread_id = asyncio.run(run())
+
+    invocation = json.loads((tmp_path / "runner-invocation.json").read_text())
+    assert invocation["request"] == request.model_dump(mode="json")
+    assert invocation["request_path"] == str(tmp_path / request.request_path)
+    assert invocation["output_path"] == str(tmp_path / request.result_path.parent)
+    assert invocation["arguments"] == [literal_argument]
+    assert invocation["cwd"] == str(tmp_path)
+    assert not (tmp_path / "unexpected-file").exists()
+    assert "worker finished" in (tmp_path / "evaluation.log").read_text()
+    assert backend._read_record(thread_id).request.runner == request.runner
+
+
+@pytest.mark.parametrize("mode", ["nonzero", "missing", "malformed", "wrong-request", "failed-receipt"])
+def test_evaluation_backend_requires_valid_receipt_from_configured_runner(tmp_path: Path, mode: str) -> None:
+    """Custom execution still requires a matching complete receipt and zero exit."""
+    (tmp_path / "runner.py").write_text(_RUNNER_SOURCE, encoding="utf-8")
+    backend = _backend(tmp_path)
+    request = _request(mode, runner=[sys.executable, "runner.py"])
+
+    async def run() -> None:
+        """Reject unproven success regardless of which runner executed the command."""
+        result = await backend.prompt(await backend.new(), request.model_dump_json())
+        assert result.state == "failed"
+        assert "evaluation.log" in result.output
+
+    asyncio.run(run())
+
+
+@pytest.mark.parametrize("runner", [[], [""], ["   "], ["bash", ""], ["bash", "bad\x00argument"]])
+def test_evaluation_request_rejects_invalid_runner_arguments(runner: list[str]) -> None:
+    """Runner configuration must identify explicit arguments that subprocess accepts."""
+    with pytest.raises(ValueError):
+        _request(runner=runner)
+
+
 @pytest.mark.parametrize("mode", ["nonzero", "missing", "malformed", "wrong-request", "failed-receipt"])
 def test_evaluation_backend_rejects_failed_or_unproven_results(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, mode: str
@@ -169,14 +245,15 @@ def test_evaluation_backend_rejects_failed_or_unproven_results(
     asyncio.run(run())
 
 
+@pytest.mark.parametrize("use_runner", [False, True])
 @pytest.mark.parametrize("field", ["argv", "result_path", "log_path", "bundle", "output", "request_id", "option"])
 def test_evaluation_backend_rejects_unsafe_request_before_launch(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, field: str
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, field: str, use_runner: bool
 ) -> None:
     """Command substitution and project path escapes never reach subprocess creation."""
     calls = _install_worker(monkeypatch)
     backend = _backend(tmp_path)
-    request = _request().model_dump()
+    request = _request(runner=["bash", "runner.sh"] if use_runner else None).model_dump()
     argv = request["argv"]
     if field == "argv":
         request["argv"] = [sys.executable, "-c", "print('unexpected')"]
@@ -200,6 +277,46 @@ def test_evaluation_backend_rejects_unsafe_request_before_launch(
     assert calls == []
 
 
+@pytest.mark.parametrize("artifact", ["request", "log"])
+def test_evaluation_backend_preserves_existing_runner_artifacts(tmp_path: Path, artifact: str) -> None:
+    """A runner cannot overwrite a request or log left by an earlier attempt."""
+    (tmp_path / "runner.py").write_text(_RUNNER_SOURCE, encoding="utf-8")
+    request = _request(runner=[sys.executable, "runner.py"])
+    artifact_path = tmp_path / (request.request_path if artifact == "request" else request.log_path)
+    artifact_path.write_text("existing artifact", encoding="utf-8")
+    backend = _backend(tmp_path)
+
+    async def run() -> None:
+        """Fail the managed job before the runner can create its readiness marker."""
+        result = await backend.prompt(await backend.new(), request.model_dump_json())
+        assert result.state == "failed"
+        assert "File exists" in result.output
+
+    asyncio.run(run())
+
+    assert artifact_path.read_text(encoding="utf-8") == "existing artifact"
+    assert not (tmp_path / "runner-invocation.json").exists()
+    assert not (tmp_path / request.result_path.parent).exists()
+
+
+@pytest.mark.parametrize("escape", [False, True])
+def test_evaluation_backend_rejects_runner_request_path_conflicts(tmp_path: Path, escape: bool) -> None:
+    """Request files must neither alias the log nor follow a symlink outside the project."""
+    backend = _backend(tmp_path)
+    request = _request(runner=["bash", "runner.sh"])
+    if escape:
+        (tmp_path / request.request_path).symlink_to(tmp_path.parent / "outside-request.json")
+    else:
+        request = request.model_copy(update={"log_path": request.request_path})
+
+    async def run() -> None:
+        """Reject conflicting artifact paths before creating a process ownership record."""
+        with pytest.raises(ValueError):
+            await backend.prompt(await backend.new(), request.model_dump_json())
+
+    asyncio.run(run())
+
+
 def test_evaluation_backend_rejects_preexisting_receipt(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     """Old matching output cannot substitute for a new evaluator execution."""
     calls = _install_worker(monkeypatch)
@@ -216,6 +333,55 @@ def test_evaluation_backend_rejects_preexisting_receipt(tmp_path: Path, monkeypa
 
     asyncio.run(run())
     assert calls == []
+
+
+@pytest.mark.skipif(os.name != "posix", reason="Process groups require POSIX.")
+def test_evaluation_backend_stops_configured_runner_and_children(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A script and its local child processes share the managed cancellation boundary."""
+    (tmp_path / "runner.py").write_text(_RUNNER_SOURCE, encoding="utf-8")
+    monkeypatch.setattr(evaluation_module, "_SHUTDOWN_TIMEOUT_SECONDS", 0.1)
+    backend = _backend(tmp_path)
+    request = _request("wait", runner=[sys.executable, "runner.py"])
+
+    async def run() -> None:
+        """Cancel a real script after its child has started and verify both stop."""
+        thread_id = await backend.new()
+        task = asyncio.create_task(backend.prompt(thread_id, request.model_dump_json()))
+        await _wait_for(lambda: _running_request_ready(tmp_path))
+        process = backend._processes[thread_id]
+        child_pid = int((tmp_path / "child.pid").read_text())
+        await backend.stop(thread_id)
+        assert (await task).state == "cancelled"
+        await _wait_for(lambda: not _process_running(process.pid) and not _process_running(child_pid))
+        assert backend._read_record(thread_id).request.runner == request.runner
+
+    asyncio.run(run())
+
+
+def test_evaluation_backend_recovers_configured_runner_without_replaying(tmp_path: Path) -> None:
+    """A completed runner keeps its exact command and can finalize after service restart."""
+    (tmp_path / "runner.py").write_text(_RUNNER_SOURCE, encoding="utf-8")
+    backend = _backend(tmp_path)
+    request = _request(runner=[sys.executable, "runner.py"])
+
+    async def run() -> None:
+        """Recover the durable successful exit without starting another script."""
+        thread_id = await backend.new()
+        assert (await backend.prompt(thread_id, request.model_dump_json())).state == "completed"
+        (tmp_path / "runner.py").unlink()
+        decision = await _backend(tmp_path).reconcile(
+            SubagentJob(
+                subagent="evaluator", thread_id=thread_id, status=SubagentJobStatus.RUNNING,
+                submission_started=True, prompt=request.model_dump_json(),
+            )
+        )
+        assert decision.action is SubagentReconciliationAction.COMPLETE
+        assert decision.result is not None
+        assert decision.result.state == "completed"
+
+    asyncio.run(run())
 
 
 @pytest.mark.skipif(os.name != "posix", reason="Process groups require POSIX.")

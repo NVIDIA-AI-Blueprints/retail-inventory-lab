@@ -74,11 +74,13 @@ Pass `device`, `num_envs`, and `policy_seed` explicitly when the approved plan
 requires nondefault values; pass `catalog` for a project-owned scenario catalog.
 Keep scenario truth separate from policy, protocol, runtime, and output inputs.
 
-Arena's built-in evaluation process executes
-`uv run python -m inventory_lab.evaluation` directly with the persisted request's
-arguments. Evaluation does not use an agent, model, shell, or developer backend.
-It runs locally in the project's uv environment; a developer's remote execution
-or scheduler settings are not inherited. The process uses the frozen policy and
+Arena's built-in evaluation process executes the configured project runner with
+a JSON request and local output directory. Project initialization installs
+`scripts/run-evaluation.sh`, which runs `uv run python -m inventory_lab.evaluation`
+locally by default. The script may implement SSH, file staging, or Slurm and must
+wait for completion and collect native results locally before exiting zero.
+Evaluation uses explicit code execution without an agent or model. Developer
+execution settings are not inherited. The process uses the frozen policy and
 protocol without training, tuning, or modifying them. If either needs to change,
 dispatch development before evaluating the revised candidate. Evaluation writes
 native result artifacts and the receipt;

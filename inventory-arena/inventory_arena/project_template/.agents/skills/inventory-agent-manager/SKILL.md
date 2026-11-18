@@ -110,7 +110,9 @@ does not authorize unrelated experiment lifecycle changes.
 
 - Route policy implementation and evaluation to `inventory-policy-development`
   through Arena's linked worker jobs. Development produces the frozen bundle;
-  `dispatch_experiment_evaluation` runs the native Inventory Lab CLI directly
-  through Arena's built-in local evaluation process, without an evaluator agent.
+  `dispatch_experiment_evaluation` invokes the configured project runner through
+  Arena's built-in process backend, without an evaluator agent. The installed
+  runner executes the native Inventory Lab CLI locally and can be customized
+  for remote execution.
 - Route Slurm execution to `run-slurm-cluster` through the developer worker.
 - Use `sequential-decision-analytics` for relevant conceptual analysis.

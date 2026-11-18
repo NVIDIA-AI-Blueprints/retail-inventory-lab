@@ -32,6 +32,35 @@ custom `acp` backends. Remove obsolete `subagents.researcher` and
 strict validation rejects them. Refresh installed guidance with
 `inventory-arena project update`.
 
+## Evaluation Runner
+
+The optional Arena configuration selects one explicit execution command:
+
+```yaml
+evaluation:
+  runner: [bash, scripts/run-evaluation.sh]
+```
+
+This is the default. `project init` installs the minimal local script;
+`project update` adds it if missing and preserves existing customizations.
+The runner starts from the project root with an absolute JSON request path and
+an absolute local output directory as its two final arguments. The request
+contains `argv` for the native evaluator, `request_id`, `result_path`,
+`log_path`, and the recorded `runner` command. Paths within the JSON are
+project-relative; only the two appended arguments are absolute. Configuration
+changes apply to new dispatches after restarting Arena; avoid changing the
+script during active or queued evaluation.
+
+Customize the script for SSH, file transfers, or Slurm. It must wait for native
+evaluation, preserve the attempt's inputs and provenance, and collect the
+receipt and referenced artifacts locally before returning zero. Keep staging
+files outside the native output directory, which must be absent at evaluator
+startup. Arena captures stdout/stderr beside the output directory. It manages
+the local process group; the runner owns remote cancellation and cleanup on
+`SIGTERM`, with two seconds before Arena forcibly kills the local group.
+Remote cancellation must fit within that grace period. Interrupted remote work
+is not reconnected or replayed automatically.
+
 ## Project Scope
 
 The nearest ancestor containing `.arena/`, including the current directory,
@@ -50,6 +79,7 @@ projects. Nested Arena projects within one Git repository are independent.
 - `.arena/subagents/`: subagent registry.
 - Repository `AGENTS.md`: instructions consumed by the selected external manager.
 - Repository `.agents/skills/`: workflows consumed by supported external agents.
+- Repository `scripts/run-evaluation.sh`: customizable evaluation execution.
 
 Do not edit registry files directly. Use Arena MCP tools, the Dashboard, or
 supported CLI commands.

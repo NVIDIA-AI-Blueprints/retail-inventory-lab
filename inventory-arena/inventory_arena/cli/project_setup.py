@@ -81,9 +81,13 @@ def create_project_files(project_root: Path, agent_types: tuple[str, ...]) -> No
 
 
 def reinstall_project_guidance(project_root: Path) -> None:
-    """Refresh bundled guidance and retire merged skills, preserving custom skills."""
+    """Refresh bundled guidance and install missing project execution scripts."""
     agents_source = _PROJECT_TEMPLATE.joinpath("AGENTS.md")
     _write_text_if_changed(project_root / "AGENTS.md", agents_source.read_text(encoding="utf-8"))
+
+    # Execution scripts belong to the project once installed. In particular,
+    # retain site-specific SSH, staging, and scheduler commands during updates.
+    _copy_template_tree(_PROJECT_TEMPLATE.joinpath("scripts"), project_root / "scripts")
 
     skills_source = _PROJECT_TEMPLATE.joinpath(".agents", "skills")
     skills_target = project_root / ".agents" / "skills"
@@ -360,7 +364,7 @@ def _copy_template_tree(source: Traversable, destination: Path) -> None:
         if entry.is_dir():
             _copy_template_tree(entry, target)
             continue
-        if target.exists():
+        if target.exists() or target.is_symlink():
             continue
         target.write_bytes(entry.read_bytes())
         if target.suffix == ".sh":

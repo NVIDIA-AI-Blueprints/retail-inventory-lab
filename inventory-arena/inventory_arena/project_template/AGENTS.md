@@ -42,8 +42,10 @@ evaluation, follow the manager skill's delegation boundary for that work.
   lead times, costs, rewards, constraints, and KPIs.
 - For Arena experiments, export a frozen policy bundle and identify the scenario,
   evaluation protocol, horizon, and runtime for the explicit **Evaluation** stage.
-  Arena executes that stage directly as a local process running Inventory Lab's CLI.
-  Development smoke results do not replace its persisted receipt.
+  Arena executes that stage through `scripts/run-evaluation.sh` by default,
+  using explicit code execution. The installed script runs Inventory Lab's CLI
+  locally and can be customized for SSH, file transfers, or Slurm. Development
+  smoke results do not replace its persisted receipt.
 - Require reproducible commands, configurations, seeds, baselines, bundle
   reload evidence, failures, and comparable cost and service results. Failed or
   non-substantive output is not evidence.
@@ -56,6 +58,7 @@ boundaries.
 - `configs/`: experiment and policy configuration.
 - `plans/`: user-approved experiment plans.
 - `src/`: experiment implementations.
+- `scripts/run-evaluation.sh`: customizable evaluation execution entry point.
 - `runs/`: generated training and evaluation artifacts.
 - `.agents/skills/`: reusable project workflows and references.
 - `.arena/`: project-local Arena JSON state; keep it in project history when
@@ -64,6 +67,8 @@ boundaries.
 The nearest ancestor containing `.arena/` determines the Arena project root,
 independently of Git boundaries. `project init` creates a tracked marker for
 empty projects. Run project commands within that directory or its descendants.
+`project update` installs a missing evaluation runner and preserves an existing
+script, including local customizations.
 
 For an Arena experiment with slug `<slug>`:
 

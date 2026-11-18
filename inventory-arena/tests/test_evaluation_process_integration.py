@@ -14,7 +14,14 @@ from pathlib import Path
 
 import pytest
 
-from inventory_arena.services.experiments import Experiment, ExperimentService, ExperimentStatus
+from inventory_arena.cli.project_setup import create_project_files
+from inventory_arena.config import EvaluationConfig
+from inventory_arena.services.experiments import (
+    Experiment,
+    ExperimentActionRejectedError,
+    ExperimentService,
+    ExperimentStatus,
+)
 from inventory_arena.services.registry import Registry
 from inventory_arena.services.subagents import SubagentJob, SubagentJobStatus, SubagentService
 
@@ -52,6 +59,13 @@ def _install_local_evaluator(root: Path) -> Path:
             args = parser.parse_args()
             output = Path(args.output)
             output.mkdir(parents=True, exist_ok=False)
+            manifest_path = Path(args.bundle) / "bundle.json"
+            manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+            canonical_manifest = json.dumps(
+                {key: value for key, value in manifest.items() if value is not None},
+                sort_keys=True,
+                separators=(",", ":"),
+            )
             metrics = {
                 "mean_total_cost": 123.0,
                 "mean_fill_rate_percentage": 98.0,
@@ -62,6 +76,7 @@ def _install_local_evaluator(root: Path) -> Path:
             receipt = {
                 "status": "complete",
                 "request_id": args.request_id,
+                "bundle_hash": hashlib.sha256(canonical_manifest.encode("utf-8")).hexdigest(),
                 "scenario_reference": args.scenario,
                 "protocol_sha256": hashlib.sha256(Path(args.protocol).read_bytes()).hexdigest(),
                 "execution": {
@@ -80,12 +95,35 @@ def _install_local_evaluator(root: Path) -> Path:
 
 
 @pytest.mark.skipif(os.name != "posix", reason="The executable uv fixture uses a POSIX shebang.")
+@pytest.mark.parametrize("runner_mode", ["starter", "custom", "failed-collection"])
 def test_experiment_executes_evaluation_without_any_agent_backend(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    runner_mode: str,
 ) -> None:
     """Persist a request, execute the CLI, capture logs, and finalize from its receipt."""
+    create_project_files(tmp_path, agent_types=())
     binary_directory = _install_local_evaluator(tmp_path)
     monkeypatch.setenv("PATH", f"{binary_directory}{os.pathsep}{os.environ['PATH']}")
+    evaluation_config = EvaluationConfig()
+    if runner_mode != "starter":
+        script = tmp_path / "scripts" / "site runner.sh"
+        invocation = (
+            'bash scripts/run-evaluation.sh "$@"\nexit 9\n'
+            if runner_mode == "failed-collection"
+            else 'exec bash scripts/run-evaluation.sh "$@"\n'
+        )
+        script.write_text(
+            '#!/usr/bin/env bash\n'
+            'set -euo pipefail\n'
+            '[[ "$1" == ";literal argument" ]]\n'
+            'shift\n'
+            '[[ "$1" == /* && "$2" == /* ]]\n'
+            'echo "Custom runner invoked"\n'
+            + invocation,
+            encoding="utf-8",
+        )
+        evaluation_config.runner = ["bash", "scripts/site runner.sh", ";literal argument"]
 
     async def run_test() -> None:
         """Run the owning services with no configured developer or ACP backend."""
@@ -98,6 +136,7 @@ def test_experiment_executes_evaluation_without_any_agent_backend(
             registry=Registry(tmp_path / "experiments", record_type=Experiment, key=lambda experiment: experiment.id),
             repo_root=tmp_path,
             subagents=subagents,
+            evaluation_config=evaluation_config,
         )
         experiment = experiments.create(name="Code execution", slug="code-execution")
         experiments.set_status(experiment.id, ExperimentStatus.DEVELOP)
@@ -129,13 +168,26 @@ def test_experiment_executes_evaluation_without_any_agent_backend(
                     await asyncio.sleep(0.01)
 
             finished = await asyncio.wait_for(wait_for_completion(), timeout=10)
-            assert finished.status is SubagentJobStatus.DONE, finished.response
+            expected_status = SubagentJobStatus.FAIL if runner_mode == "failed-collection" else SubagentJobStatus.DONE
+            assert finished.status is expected_status, finished.response
             assert finished.subagent == "evaluator"
             assert [item["name"] for item in subagents.list_subagents()] == ["evaluator"]
             assert json.loads((tmp_path / "invocation.json").read_text())[1:] == spec.argv()[5:]
             assert "Direct evaluator fixture completed." in experiments.artifact_path(spec.log_path).read_text()
+            request_file = experiments.artifact_path(spec.result_path.parent.with_suffix(".request.json"))
+            request = json.loads(request_file.read_text(encoding="utf-8"))
+            assert request["request_id"] == spec.request_id
+            assert request["argv"] == spec.argv()
+            assert request["runner"] == spec.runner == evaluation_config.runner
+            if runner_mode != "starter":
+                assert "Custom runner invoked" in experiments.artifact_path(spec.log_path).read_text()
             assert report_path.read_bytes() == original_report
             receipt = json.loads(experiments.artifact_path(spec.result_path).read_text())
+            if runner_mode == "failed-collection":
+                with pytest.raises(ExperimentActionRejectedError, match="runner must finish successfully"):
+                    experiments.finalize(experiment.id, status=ExperimentStatus.SUCCESS, metrics=receipt["metrics"])
+                assert experiments.get(experiment.id).status is ExperimentStatus.EVALUATE
+                return
             completed = experiments.finalize(experiment.id, status=ExperimentStatus.SUCCESS, metrics=receipt["metrics"])
             assert completed.status is ExperimentStatus.SUCCESS
             assert completed.metrics == receipt["metrics"]

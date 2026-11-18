@@ -10,6 +10,7 @@ interface, simulation, and metric computation invoked by the worker command.
 from __future__ import annotations
 
 import hashlib
+import json
 import shlex
 from pathlib import Path
 
@@ -34,6 +35,8 @@ class EvaluationSpec(BaseModel):
     catalog: Path | None = None
     result_path: Path
     input_hashes: dict[str, str]
+    runner: list[str] | None = None
+    bundle_hash: str | None = None
 
     @property
     def log_path(self) -> Path:
@@ -80,6 +83,25 @@ def file_sha256(path: Path) -> str:
     """Hash a file without retaining the entire checkpoint in memory."""
     with path.open("rb") as stream:
         return hashlib.file_digest(stream, "sha256").hexdigest()
+
+
+def policy_bundle_identity(manifest_path: Path) -> str:
+    """Match the native receipt's canonical manifest hash without loading policy code.
+
+    The staged-policy-v1 manifest includes the hash of each policy file. Its
+    canonical JSON omits optional null fields, sorts keys, and has no whitespace.
+    Inventory Lab validates the manifest and its files during evaluation.
+    """
+    manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+    if not isinstance(manifest, dict):
+        raise ValueError("Policy bundle manifest must be a JSON object.")
+    canonical = json.dumps(
+        {key: value for key, value in manifest.items() if value is not None},
+        sort_keys=True,
+        separators=(",", ":"),
+        allow_nan=False,
+    )
+    return hashlib.sha256(canonical.encode("utf-8")).hexdigest()
 
 
 def evaluation_input_hashes(

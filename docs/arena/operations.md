@@ -81,13 +81,17 @@ output directory. Native evaluation processes and legacy evaluator-agent jobs
 cannot be continued. During startup, Arena can dispatch a pending evaluation
 only when submission never began and no process launch record exists. Submitted
 work is never replayed automatically. Active experiment work must finish or
-stop before another job can continue. Evaluation executes the native Inventory
-Lab CLI directly and has no agent permission prompts.
+stop before another job can continue. Evaluation executes the configured runner
+as code and has no agent permission prompts. The runner must handle any remote
+authentication noninteractively.
 
 Each attempt writes process output to
 `runs/<slug>/evaluation-<request-id>.log`. Arena accepts completion only after a
 zero exit code and a complete receipt for that request. Cancellation and shutdown
-stop the owned process group. Restart recovery uses recorded process birth
+stop the owned local process group. A custom SSH or Slurm runner must handle
+`SIGTERM` and cancel or clean up its remote work within the two-second grace
+period before Arena forcibly kills the local group. Arena does not
+reconnect to remote jobs after a restart. Restart recovery uses recorded process birth
 identity before signalling a surviving process; ownership that cannot be
 verified is reported for manual cleanup instead of guessing from a PID.
 
@@ -156,7 +160,9 @@ Arena leaves them untouched. Legacy DiskCache databases are not read or migrated
 Rerun the [installer](getting-started.md#install) to update the CLI from `main`.
 Then run `inventory-arena project update` in existing projects. It replaces
 bundled skill directories and root `AGENTS.md`, preserves custom sibling skills,
-and verifies detected manager MCP configurations. Review local guidance before
+installs `scripts/run-evaluation.sh` when missing, and verifies detected manager
+MCP configurations. Existing evaluation scripts and their customizations are
+preserved. Review local guidance before
 updating. Refresh upstream cuOpt skills separately with `npx skills update`.
 
 Remove the CLI with `uv tool uninstall inventory-arena`. Configuration, secrets,

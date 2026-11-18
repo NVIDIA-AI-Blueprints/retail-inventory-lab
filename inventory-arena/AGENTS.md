@@ -18,8 +18,10 @@ interactive manager, chat frontend, or manager sandbox.
 External managers connect to Arena through `/mcp`. The repository-installed
 `inventory-agent-manager` skill owns the manager contract. Developer agents run
 as managed ACP subprocesses. Evaluation runs through the built-in process
-backend in `SubagentService`, which executes Inventory Lab's evaluator CLI
-directly. Do not introduce an evaluator agent or route evaluation through ACP.
+backend in `SubagentService`, which launches the configured project runner with
+a persisted JSON request and output directory. The default runner executes
+Inventory Lab's evaluator CLI locally; projects may customize it for remote
+execution. Do not introduce an evaluator agent or route evaluation through ACP.
 
 The judge is isolated from manager conversations. It reviews completed jobs,
 reads experiment artifacts, and calls one lifecycle tool discovered through

@@ -104,9 +104,10 @@ Exact replay also requires a fixed execution topology and runtime; see
 An external manager agent turns your inventory strategy into an experiment plan
 and dispatches a developer through Arena’s Model Context Protocol (MCP) tools.
 Developer agents implement policy code, validate it, and train models when
-needed. Arena directly executes Inventory Lab's evaluation CLI as a separate
-local process to run the frozen candidate and record metrics and provenance before
-finalization. Evaluation uses explicit code execution without an evaluator agent.
+needed. Arena runs a project evaluation script to execute the frozen candidate
+and record Inventory Lab metrics and provenance before finalization. Project
+initialization installs a local runner that can be customized for SSH or Slurm.
+Evaluation uses explicit code execution without an evaluator agent.
 Arena manages experiment state, worker execution,
 permissions, and artifacts. An automated judge reviews completed jobs and
 requests follow-up work, records success or failure, or pauses for human

@@ -15,13 +15,13 @@ from uuid import uuid4
 
 from typing_extensions import override
 
-from ...config import EXPERIMENT_STORE, REPO_ROOT, ExperimentConfig, MetricCatalog, MetricDefinition
+from ...config import EXPERIMENT_STORE, REPO_ROOT, EvaluationConfig, ExperimentConfig, MetricCatalog, MetricDefinition
 from ...helpers import resolve_project_path
 from ..eventbus import ApplicationService, EventBus
 from ..registry import Registry
 from ..subagents.backends.evaluation import EvaluationProcessRequest
-from ..subagents.models import EXPERIMENT_JOB_ROLE_METADATA_KEY, SubagentJob
-from .evaluation import EvaluationSpec, evaluation_input_hashes, file_sha256
+from ..subagents.models import EXPERIMENT_JOB_ROLE_METADATA_KEY, SubagentJob, SubagentJobStatus
+from .evaluation import EvaluationSpec, evaluation_input_hashes, file_sha256, policy_bundle_identity
 from .events import (
     ExperimentCreated,
     ExperimentDeleted,
@@ -95,6 +95,7 @@ class ExperimentService(ApplicationService):
         registry: Registry[Experiment],
         repo_root: Path = REPO_ROOT,
         metric_catalog: MetricCatalog | None = None,
+        evaluation_config: EvaluationConfig | None = None,
         subagents: SubagentService | None = None,
         event_bus: EventBus | None = None,
     ) -> None:
@@ -105,6 +106,7 @@ class ExperimentService(ApplicationService):
             (metric_catalog or MetricCatalog()).model_copy(deep=True).metrics
         )
         self._subagents: SubagentService | None = subagents
+        self._evaluation_runner: tuple[str, ...] = tuple((evaluation_config or EvaluationConfig()).runner)
         self._dispatch_locks: dict[str, asyncio.Lock] = {}
         # Validate the whole loaded registry before rewriting legacy absolute paths.
         normalized = [self._normalize_paths(record) for record in registry.list_all()]
@@ -118,6 +120,7 @@ class ExperimentService(ApplicationService):
         cls,
         *,
         experiment_config: ExperimentConfig | None = None,
+        evaluation_config: EvaluationConfig | None = None,
         registry_path: Path | str | None = None,
         repo_root: Path = REPO_ROOT,
         subagents: SubagentService | None = None,
@@ -132,6 +135,7 @@ class ExperimentService(ApplicationService):
             ),
             repo_root=repo_root,
             metric_catalog=(experiment_config or ExperimentConfig()).metric_catalog,
+            evaluation_config=evaluation_config,
             subagents=subagents,
             event_bus=event_bus,
         )
@@ -509,7 +513,7 @@ class ExperimentService(ApplicationService):
         catalog: str | None = None,
         action_id: str | None = None,
     ) -> SubagentJob:
-        """Dispatch a frozen-policy evaluation as a managed local process.
+        """Dispatch a frozen-policy evaluation through the configured runner.
 
         Every attempt owns a fresh output directory and process job. Input
         hashes and the request identity bind finalization to this exact attempt.
@@ -554,6 +558,8 @@ class ExperimentService(ApplicationService):
                 catalog=catalog_path,
                 result_path=result_path,
                 input_hashes=evaluation_input_hashes(self._repo_root, bundle, protocol, catalog_path),
+                runner=list(self._evaluation_runner),
+                bundle_hash=policy_bundle_identity(self.artifact_path(bundle / "bundle.json")),
             )
             task = self._evaluation_task(spec)
             # Persist intent before backend startup can create external work.
@@ -593,6 +599,7 @@ class ExperimentService(ApplicationService):
             result_path=spec.result_path,
             log_path=spec.log_path,
             request_id=spec.request_id,
+            runner=spec.runner,
         ).model_dump_json()
 
     def _validate_evaluation(self, experiment: Experiment, metrics: dict[str, MetricValue]) -> None:
@@ -607,6 +614,8 @@ class ExperimentService(ApplicationService):
             )
             if current_hashes != spec.input_hashes:
                 raise ValueError("Evaluation inputs changed; dispatch a new evaluation.")
+            if spec.bundle_hash is not None and receipt.get("bundle_hash") != spec.bundle_hash:
+                raise ValueError("Evaluation receipt belongs to a different policy bundle.")
             expected_execution = {
                 "horizon": spec.horizon, "device": spec.device,
                 "num_envs": spec.num_envs, "policy_seed": spec.policy_seed,
@@ -630,6 +639,20 @@ class ExperimentService(ApplicationService):
                 alive_only=True, launch_metadata={EXPERIMENT_ID_METADATA_KEY: experiment.id}
             ):
                 raise ValueError("Finish or stop active experiment jobs before finalization.")
+            if spec.runner is not None:
+                # A runner may publish the receipt before finishing artifact
+                # collection. Its exit status must also confirm completion.
+                jobs = self._require_subagents().list_jobs(launch_metadata={
+                    EXPERIMENT_ID_METADATA_KEY: experiment.id,
+                    "evaluation_request_id": spec.request_id,
+                })
+                if not any(
+                    job.subagent == _EVALUATOR_ROLE
+                    and job.experiment_role == _EVALUATOR_ROLE
+                    and job.status is SubagentJobStatus.DONE
+                    for job in jobs
+                ):
+                    raise ValueError("Evaluation runner must finish successfully before finalization.")
         except (OSError, ValueError, TypeError, AttributeError) as exc:
             raise ExperimentActionRejectedError(f"Invalid evaluation evidence: {exc}") from exc
 
