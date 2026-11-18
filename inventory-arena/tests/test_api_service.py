@@ -18,14 +18,16 @@ from starlette.requests import Request
 from starlette.responses import StreamingResponse
 from starlette.routing import Mount
 
+from evaluation_test_utils import record_evaluation
 from eventbus_test_utils import wait_for_callbacks
 from inventory_arena.config import APIConfig
 from inventory_arena.services.api.events import Stop
 from inventory_arena.services.api.service import APIService, _EmbeddedUvicornServer
 from inventory_arena.services.eventbus import AssistantEvent, EventBus
-from inventory_arena.services.experiments import ExperimentStatus
+from inventory_arena.services.experiments import Experiment, ExperimentStatus
 from inventory_arena.services.experiments.service import ExperimentService
 from inventory_arena.services.inbox import JudgeBlock, JudgeInboxItem
+from inventory_arena.services.registry import Registry
 from inventory_arena.services.subagents import (
     SubagentActivity,
     SubagentActivityKind,
@@ -175,8 +177,9 @@ def _api_service(tmp_path: Path, monkeypatch) -> tuple[APIService, EventBus]:
     monkeypatch.chdir(tmp_path)
     event_bus = EventBus()
     subagents = _FakeSubagentService()
-    experiments = ExperimentService.from_config(
-        registry_path=tmp_path / "experiment-store",
+    registry = Registry(tmp_path / "experiment-store", record_type=Experiment, key=lambda item: item.id)
+    experiments = ExperimentService(
+        registry=registry,
         repo_root=tmp_path,
         subagents=subagents,  # type: ignore[arg-type]
         event_bus=event_bus,
@@ -185,16 +188,18 @@ def _api_service(tmp_path: Path, monkeypatch) -> tuple[APIService, EventBus]:
     experiments.set_status(experiment.id, ExperimentStatus.DEVELOP)
     assert experiment.report_md_path is not None
     experiment.report_md_path.write_text("# Baseline report\n", encoding="utf-8")
+    metrics = {
+        "mean_total_cost": 123.45,
+        "mean_fill_rate_percentage": 98.2,
+        "mean_service_level_percentage": 97.1,
+        "total_cost_std": 4.5,
+        "cvar_95_total_cost": 132.0,
+    }
+    record_evaluation(experiments, registry, experiment.id, metrics)
     experiments.finalize(
         experiment.id,
         status=ExperimentStatus.SUCCESS,
-        metrics={
-            "mean_total_cost": 123.45,
-            "mean_fill_rate_percentage": 98.2,
-            "mean_service_level_percentage": 97.1,
-            "total_cost_std": 4.5,
-            "cvar_95_total_cost": 132.0,
-        },
+        metrics=metrics,
     )
     job = SubagentJob(
         subagent="developer",
@@ -424,6 +429,7 @@ def test_api_serves_dashboard_experiment_queries_and_checks(tmp_path: Path, monk
         assert [item["status"] for item in experiment_statuses.json()] == [
             "DRAFT",
             "DEVELOP",
+            "EVALUATE",
             "SUCCESS",
             "FAIL",
         ]
@@ -463,6 +469,48 @@ def test_api_serves_dashboard_experiment_queries_and_checks(tmp_path: Path, monk
         assert '"name":"Inventory Agent Tools"' in mcp_initialize.text
         assert judge_initialize.status_code == 200
         assert '"name":"Inventory Agent Judge Tools"' in judge_initialize.text
+
+
+def test_api_groups_evaluation_jobs_by_role_and_reports_their_activity(tmp_path: Path, monkeypatch) -> None:
+    """Evaluation jobs retain their developer backend and separate API history."""
+    service, _ = _api_service(tmp_path, monkeypatch)
+    subagents = service._subagents
+    developer_job = next(iter(subagents.jobs.values()))  # type: ignore[attr-defined]
+    experiment_id = str(developer_job.launch_metadata["experiment_id"])
+    evaluation_job = SubagentJob(
+        subagent="developer",
+        status=SubagentJobStatus.RUNNING,
+        prompt="Evaluate the frozen policy bundle.",
+        launch_metadata={
+            "experiment_id": experiment_id,
+            EXPERIMENT_JOB_ROLE_METADATA_KEY: "evaluator",
+        },
+    )
+    unrelated_job = SubagentJob(
+        subagent="developer",
+        prompt="Evaluate another experiment.",
+        launch_metadata={
+            "experiment_id": "another-experiment",
+            EXPERIMENT_JOB_ROLE_METADATA_KEY: "evaluator",
+        },
+    )
+    subagents.jobs[evaluation_job.run_id] = evaluation_job  # type: ignore[attr-defined]
+    subagents.jobs[unrelated_job.run_id] = unrelated_job  # type: ignore[attr-defined]
+
+    with TestClient(service.app) as client:
+        response = client.get(f"/api/experiments/{experiment_id}")
+        job_response = client.get(f"/api/subagent-jobs/{evaluation_job.run_id}")
+        summaries = client.get("/api/experiments").json()
+
+    assert response.status_code == 200
+    activity = response.json()
+    assert [job["run_id"] for job in activity["developer_jobs"]] == [developer_job.run_id]
+    assert [job["run_id"] for job in activity["evaluator_jobs"]] == [evaluation_job.run_id]
+    assert activity["evaluator_jobs"][0]["subagent"] == "developer"
+    assert activity["experiment"]["is_running"] is True
+    assert summaries[0]["is_running"] is True
+    assert job_response.status_code == 200
+    assert job_response.json()["job"]["launch_metadata"][EXPERIMENT_JOB_ROLE_METADATA_KEY] == "evaluator"
 
 
 def test_api_marks_experiments_awaiting_subagent_approval(tmp_path: Path, monkeypatch) -> None:
@@ -778,3 +826,4 @@ def test_packaged_research_experiment_dashboard(tmp_path: Path) -> None:
             assert "## Abstract" in body["report_markdown"]
             assert "Objective" in body["plan_markdown"]
             assert body["developer_jobs"] == []
+            assert body["evaluator_jobs"] == []

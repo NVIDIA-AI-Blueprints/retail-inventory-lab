@@ -109,6 +109,8 @@ does not authorize unrelated experiment lifecycle changes.
 ## Related Skills
 
 - Route policy implementation and evaluation to `inventory-policy-development`
-  through the developer worker.
+  through Arena's linked worker jobs. Development produces the frozen bundle;
+  `dispatch_experiment_evaluation` runs the explicit evaluator stage using the
+  configured developer backend in an evaluator role.
 - Route Slurm execution to `run-slurm-cluster` through the developer worker.
 - Use `sequential-decision-analytics` for relevant conceptual analysis.

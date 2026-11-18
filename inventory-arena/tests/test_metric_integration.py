@@ -13,12 +13,14 @@ from unittest.mock import MagicMock
 from fastapi.testclient import TestClient
 from fastmcp import Client
 
+from evaluation_test_utils import record_evaluation
 from inventory_arena.config import InventoryAgentConfig
 from inventory_arena.services.api.mcp import build_mcp_server
 from inventory_arena.services.api.service import APIService
 from inventory_arena.services.eventbus import EventBus
-from inventory_arena.services.experiments import ExperimentService, ExperimentStatus
+from inventory_arena.services.experiments import Experiment, ExperimentService, ExperimentStatus
 from inventory_arena.services.inbox import JudgeInboxService
+from inventory_arena.services.registry import Registry
 from inventory_arena.services.subagents import SubagentService
 
 
@@ -64,9 +66,10 @@ subagents:
     judge_inbox.is_judging.return_value = False
     judge_inbox.is_blocked.return_value = False
     judge_inbox.list_blocked.return_value = []
-    experiments = ExperimentService.from_config(
-        experiment_config=runtime_config.experiments,
-        registry_path=tmp_path / "experiments",
+    registry = Registry(tmp_path / "experiments", record_type=Experiment, key=lambda item: item.id)
+    experiments = ExperimentService(
+        metric_catalog=runtime_config.experiments.metric_catalog,
+        registry=registry,
         repo_root=tmp_path,
         subagents=subagents,
         event_bus=event_bus,
@@ -77,6 +80,7 @@ subagents:
     experiments.set_status(experiment.id, ExperimentStatus.DEVELOP)
     assert experiment.report_md_path is not None
     (tmp_path / experiment.report_md_path).write_text("# Custom policy report\n", encoding="utf-8")
+    record_evaluation(experiments, registry, experiment.id, {"reward": 91.4, "latency_ms": 18.7})
     experiments.finalize(
         experiment.id,
         status=ExperimentStatus.SUCCESS,

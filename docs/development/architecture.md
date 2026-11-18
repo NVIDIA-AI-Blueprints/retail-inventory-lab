@@ -102,8 +102,9 @@ advance subsequent work. The manager contract lives in
 `.agents/skills/inventory-agent-manager/`, not in this package's runtime.
 
 Developer workers are ACP-compatible subprocesses such as Codex or Claude
-Code. The subagent service is the only component that communicates directly
-with those backends.
+Code. Evaluation jobs use the same configured backend with a distinct evaluator
+role and a fresh thread. The subagent service is the only component that
+communicates directly with those backends.
 Pending ACP permissions appear in the Dashboard and through MCP; jobs report
 `WAITING` until the request is resolved.
 
@@ -138,10 +139,19 @@ commands.
 ### Experiment Progression
 
 The manager creates a `DRAFT`, develops a falsifiable plan with the user, and
-dispatches one initial developer after approval. Each completed job enters the
-judge inbox. The judge may request one next worker, finish the experiment
-successfully, cancel it as failed, or block for human intervention. Each action
-is performed directly through Arena MCP.
+dispatches one initial developer after approval, moving to `DEVELOP`. The
+developer exports a frozen policy bundle and explicit evaluation inputs. The
+judge dispatches a separate evaluator through `dispatch_experiment_evaluation`,
+moving to `EVALUATE`. The evaluator calls Inventory Lab's evaluation CLI with
+the frozen inputs and writes the receipt at `evaluation.result_path`.
+
+Each completed job enters the judge inbox. The judge may request development or
+evaluation work, finish the experiment successfully once the evaluation receipt
+and report are complete, cancel it as failed, or block for human intervention.
+Finalization validates submitted metrics against the receipt. Arena owns the
+request and lifecycle; Inventory Lab owns policy loading, simulation, metric
+calculation, and evaluation provenance. Each lifecycle action is performed
+directly through Arena MCP.
 
 Services publish lifecycle events, expose typed models, and reconcile owned
 external state before accepting new work. Startup and shutdown remain

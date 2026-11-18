@@ -40,6 +40,9 @@ evaluation, follow the manager skill's delegation boundary for that work.
   stack.
 - Treat Inventory Lab as the source of truth for topology, transitions, demand,
   lead times, costs, rewards, constraints, and KPIs.
+- For Arena experiments, export a frozen policy bundle and identify the scenario,
+  evaluation protocol, horizon, and runtime for the explicit **Evaluation** stage.
+  Development smoke results do not replace the evaluator's persisted receipt.
 - Require reproducible commands, configurations, seeds, baselines, bundle
   reload evidence, failures, and comparable cost and service results. Failed or
   non-substantive output is not evidence.

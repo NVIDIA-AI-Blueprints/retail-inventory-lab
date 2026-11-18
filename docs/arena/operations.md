@@ -76,6 +76,12 @@ example, to move from port `57341` to `57342`:
 
 ## Permissions and Recovery
 
+An interrupted evaluator can continue only before it creates its output
+directory and while its frozen inputs are unchanged. Once execution has created
+output, dispatch a fresh evaluation attempt so its receipt has a new request ID
+and output directory. Active experiment work must finish or stop before another
+job can continue.
+
 Codex and Claude Code developer presets default to asking for tool permissions.
 A pending request pauses the job with **WAITING** status. Open its Dashboard
 job dialog and choose one of the adapter's offered options. Resolving it returns

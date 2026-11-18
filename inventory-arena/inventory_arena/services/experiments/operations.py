@@ -112,6 +112,7 @@ class ExperimentOperations:
                 ),
             },
             "developer_jobs": [job.model_dump(mode="json") for job in jobs if job.experiment_role == "developer"],
+            "evaluator_jobs": [job.model_dump(mode="json") for job in jobs if job.experiment_role == "evaluator"],
             "plan_markdown": self._experiments.read_artifact(experiment.plan_md_path),
             "report_markdown": self._experiments.read_artifact(experiment.report_md_path),
         }
@@ -302,6 +303,46 @@ class ExperimentOperations:
             "Development",
         )
 
+    async def dispatch_experiment_evaluation(
+        self,
+        experiment_id: str,
+        policy_bundle: str,
+        scenario: str,
+        evaluation_protocol: str,
+        horizon: int,
+        device: str = "cpu",
+        num_envs: int = 1,
+        policy_seed: int = 0,
+        catalog: str | None = None,
+        *,
+        action_id: str | None = None,
+    ) -> str:
+        """Dispatch the native evaluator for a frozen policy and explicit protocol."""
+        try:
+            job = await self._experiments.dispatch_evaluation(
+                experiment_id,
+                policy_bundle=policy_bundle,
+                scenario=scenario,
+                evaluation_protocol=evaluation_protocol,
+                horizon=horizon,
+                device=device,
+                num_envs=num_envs,
+                policy_seed=policy_seed,
+                catalog=catalog,
+                action_id=action_id,
+            )
+        except SubagentThreadBusyError as exc:
+            raise _thread_busy_error(exc) from exc
+        except SubagentNotConnectedError as exc:
+            raise _backend_unavailable_error(exc, stage="evaluation") from exc
+        except ExperimentNotFoundError as exc:
+            raise _not_found_error(exc.experiment_id) from exc
+        except ValueError as exc:
+            raise _dispatch_rejected_error(exc, experiment_id=experiment_id, stage="evaluation") from exc
+        if self._judge_inbox is not None:
+            self._judge_inbox.clear_blocked_for_experiment(experiment_id)
+        return _dispatch_response(self._experiments, experiment_id, job, "Evaluation")
+
     async def continue_experiment_job(
         self,
         experiment_id: str,
@@ -481,7 +522,7 @@ def _dispatch_transition_error(
 
 
 def _dispatch_rejected_error(
-    exc: ExperimentActionRejectedError,
+    exc: ValueError,
     *,
     experiment_id: str,
     stage: str,
