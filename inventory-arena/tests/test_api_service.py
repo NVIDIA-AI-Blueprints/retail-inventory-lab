@@ -452,13 +452,13 @@ def test_api_serves_dashboard_experiment_queries_and_checks(tmp_path: Path, monk
 
 
 def test_api_groups_evaluation_jobs_by_role_and_reports_their_activity(tmp_path: Path, monkeypatch) -> None:
-    """Evaluation jobs retain their developer backend and separate API history."""
+    """Process evaluations expose their backend and separate API history."""
     service, _ = _api_service(tmp_path, monkeypatch)
     subagents = service._subagents
     developer_job = next(iter(subagents.jobs.values()))  # type: ignore[attr-defined]
     experiment_id = str(developer_job.launch_metadata["experiment_id"])
     evaluation_job = SubagentJob(
-        subagent="developer",
+        subagent="evaluator",
         status=SubagentJobStatus.RUNNING,
         prompt="Evaluate the frozen policy bundle.",
         launch_metadata={
@@ -467,7 +467,7 @@ def test_api_groups_evaluation_jobs_by_role_and_reports_their_activity(tmp_path:
         },
     )
     unrelated_job = SubagentJob(
-        subagent="developer",
+        subagent="evaluator",
         prompt="Evaluate another experiment.",
         launch_metadata={
             "experiment_id": "another-experiment",
@@ -486,7 +486,7 @@ def test_api_groups_evaluation_jobs_by_role_and_reports_their_activity(tmp_path:
     activity = response.json()
     assert [job["run_id"] for job in activity["developer_jobs"]] == [developer_job.run_id]
     assert [job["run_id"] for job in activity["evaluator_jobs"]] == [evaluation_job.run_id]
-    assert activity["evaluator_jobs"][0]["subagent"] == "developer"
+    assert activity["evaluator_jobs"][0]["subagent"] == "evaluator"
     assert activity["experiment"]["is_running"] is True
     assert summaries[0]["is_running"] is True
     assert job_response.status_code == 200

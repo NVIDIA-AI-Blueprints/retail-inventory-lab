@@ -19,6 +19,7 @@ from ...config import EXPERIMENT_STORE, REPO_ROOT, ExperimentConfig, MetricCatal
 from ...helpers import resolve_project_path
 from ..eventbus import ApplicationService, EventBus
 from ..registry import Registry
+from ..subagents.backends.evaluation import EvaluationProcessRequest
 from ..subagents.models import EXPERIMENT_JOB_ROLE_METADATA_KEY, SubagentJob
 from .evaluation import EvaluationSpec, evaluation_input_hashes, file_sha256
 from .events import (
@@ -508,9 +509,9 @@ class ExperimentService(ApplicationService):
         catalog: str | None = None,
         action_id: str | None = None,
     ) -> SubagentJob:
-        """Dispatch a frozen-policy evaluation using the configured worker backend.
+        """Dispatch a frozen-policy evaluation as a managed local process.
 
-        Every attempt owns a fresh output directory and worker thread. Input
+        Every attempt owns a fresh output directory and process job. Input
         hashes and the request identity bind finalization to this exact attempt.
         """
         lock = self._dispatch_locks.setdefault(experiment_id, asyncio.Lock())
@@ -554,7 +555,7 @@ class ExperimentService(ApplicationService):
                 result_path=result_path,
                 input_hashes=evaluation_input_hashes(self._repo_root, bundle, protocol, catalog_path),
             )
-            prompt = self._evaluation_prompt(experiment, spec)
+            task = self._evaluation_task(spec)
             # Persist intent before backend startup can create external work.
             # A failed startup leaves a visible attempt that can be redispatched
             # with a fresh output directory; it can never satisfy finalization.
@@ -566,7 +567,7 @@ class ExperimentService(ApplicationService):
             job = await self._dispatch(
                 _EVALUATOR_ROLE,
                 experiment_id,
-                prompt,
+                task,
                 action_id=action_id,
                 evaluation=spec,
             )
@@ -585,19 +586,14 @@ class ExperimentService(ApplicationService):
             self._registry.save(current)
             self._publish(ExperimentResultsChanged(current.to_dict()))
 
-    def _evaluation_prompt(self, experiment: Experiment, spec: EvaluationSpec) -> str:
-        """Give the evaluation worker the exact command and artifact contract."""
-        return (
-            "You are the evaluation worker for this experiment. Run the following command "
-            "from the project root, then record the command, resulting artifact path, and "
-            f"native metrics in {experiment.report_md_path}:\n\n{spec.command()}\n\n"
-            "Evaluate the frozen bundle only. Do not train, tune, edit policy files, change "
-            "the scenario or protocol, or substitute a different evaluation command. "
-            "Do not reset policy state at the warm-up boundary. Inventory Lab owns all "
-            "simulation and scoring. If execution fails, report the failure and preserve "
-            "its artifacts; return development fixes to the judge. "
-            f"The required result artifact is {spec.result_path}."
-        )
+    def _evaluation_task(self, spec: EvaluationSpec) -> str:
+        """Serialize the exact process request without natural-language instructions."""
+        return EvaluationProcessRequest(
+            argv=spec.argv(),
+            result_path=spec.result_path,
+            log_path=spec.log_path,
+            request_id=spec.request_id,
+        ).model_dump_json()
 
     def _validate_evaluation(self, experiment: Experiment, metrics: dict[str, MetricValue]) -> None:
         """Require complete, current native evidence before successful finalization."""
@@ -665,26 +661,9 @@ class ExperimentService(ApplicationService):
             if role == _DEVELOPER_ROLE:
                 prompt = self._developer_prompt(experiment, prompt)
             elif role == _EVALUATOR_ROLE:
-                spec = experiment.evaluation
-                if experiment.status is not ExperimentStatus.EVALUATE or spec is None:
-                    raise ExperimentActionRejectedError("Evaluation is no longer current; dispatch a new attempt.")
-                if original.launch_metadata.get("evaluation_request_id") != spec.request_id:
-                    raise ExperimentActionRejectedError("Evaluation job belongs to an older attempt.")
-                if self.artifact_path(spec.result_path.parent).exists():
-                    raise ExperimentActionRejectedError(
-                        "Evaluation output already exists; dispatch a new evaluation attempt."
-                    )
-                try:
-                    current_hashes = evaluation_input_hashes(
-                        self._repo_root, spec.policy_bundle, spec.evaluation_protocol, spec.catalog
-                    )
-                except (OSError, ValueError) as exc:
-                    raise ExperimentActionRejectedError(
-                        f"Evaluation inputs are unavailable; dispatch a new attempt: {exc}"
-                    ) from exc
-                if current_hashes != spec.input_hashes:
-                    raise ExperimentActionRejectedError("Evaluation inputs changed; dispatch a new attempt.")
-                prompt = self._evaluation_prompt(experiment, spec)
+                raise ExperimentActionRejectedError(
+                    "Evaluation processes cannot be continued; dispatch a new evaluation attempt."
+                )
 
             job = await subagents.continue_interrupted_job(run_id, prompt)
             if role == _DEVELOPER_ROLE:
@@ -759,9 +738,10 @@ class ExperimentService(ApplicationService):
         if evaluation is not None:
             metadata["evaluation_request_id"] = evaluation.request_id
             metadata["evaluation_result_path"] = evaluation.result_path.as_posix()
+            metadata["evaluation_log_path"] = evaluation.log_path.as_posix()
 
         job = await self._require_subagents().dispatch(
-            _DEVELOPER_ROLE,
+            _EVALUATOR_ROLE if evaluation is not None else _DEVELOPER_ROLE,
             prompt,
             thread_id=thread_id,
             launch_metadata=metadata,

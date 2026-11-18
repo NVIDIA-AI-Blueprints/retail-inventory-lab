@@ -15,7 +15,7 @@ from fastmcp import Client
 from inventory_arena.cli import project_setup
 from inventory_arena.services.api.mcp import build_mcp_server
 from inventory_arena.services.experiments.operations import ExperimentOperations
-from inventory_arena.services.subagents import SubagentNotConnectedError
+from inventory_arena.services.subagents import SubagentJob, SubagentNotConnectedError
 
 _EXPECTED_TOOLS = {
     "list_experiments",
@@ -56,6 +56,38 @@ def _services() -> tuple[MagicMock, MagicMock, MagicMock]:
     judge_inbox = MagicMock()
     judge_inbox.list_blocked.return_value = []
     return experiments, subagents, judge_inbox
+
+
+def test_mcp_lists_process_and_legacy_evaluations_as_non_resumable() -> None:
+    """Evaluation retries require fresh requests even for old agent-backed jobs."""
+    experiments, subagents, judge_inbox = _services()
+    subagents.list_subagents.return_value = [
+        {"name": "developer", "resumable": True},
+        {"name": "evaluator", "resumable": False},
+    ]
+    subagents.list_jobs.return_value = [
+        SubagentJob(subagent="developer", prompt="Develop a candidate."),
+        SubagentJob(
+            subagent="evaluator",
+            prompt="{}",
+            launch_metadata={"experiment_job_role": "evaluator"},
+        ),
+        SubagentJob(
+            subagent="developer",
+            prompt="Evaluate the frozen candidate.",
+            launch_metadata={"experiment_job_role": "evaluator"},
+        ),
+    ]
+
+    async def inspect_jobs() -> None:
+        """Read the public job list through the manager transport."""
+        async with Client(build_mcp_server(experiments, subagents, judge_inbox)) as client:
+            result = await client.call_tool("list_subagent_jobs", {})
+
+        jobs = json.loads(result.data)
+        assert [job["resumable"] for job in jobs] == [True, False, False]
+
+    asyncio.run(inspect_jobs())
 
 
 def test_mcp_lists_stable_tool_surface_tags_and_annotations() -> None:

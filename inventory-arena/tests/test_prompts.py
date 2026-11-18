@@ -43,6 +43,9 @@ def test_judge_prompt_includes_worker_capabilities_and_paths(tmp_path: Path) -> 
     assert "finish_experiment" in prompt
     assert "dispatch_experiment_evaluation" in prompt
     assert "without training, tuning, or modifying them" in normalized_prompt
+    assert "does not use an agent, model, shell, or developer backend" in normalized_prompt
+    assert "`uv run python -m inventory_lab.evaluation` directly" in normalized_prompt
+    assert "does not need to copy the receipt's final numbers" in normalized_prompt
     assert "cancel_experiment" in prompt
     assert "block_experiment" in prompt
     assert '"report_markdown"' not in prompt

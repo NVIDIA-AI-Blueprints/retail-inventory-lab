@@ -98,9 +98,8 @@ subagents:
   `backup_count` defaults to `5`. Rotation uses a process-safe file lock.
 - `subagents` (required): `developer` is required and supports `codex`,
   `claude-code`, or custom `acp` backends. `max_concurrent` defaults to `4`;
-  `developer_description` is optional. The explicit evaluation stage uses this
-  backend in a fresh thread with the evaluator role; it does not require a
-  separate evaluator configuration.
+  `developer_description` is optional. The explicit evaluation stage uses
+  Arena's built-in process backend and requires no additional configuration.
 - A custom ACP subagent requires `type: acp` and `command`. Optional fields are
   `args: []`, `env: []`, `model: null`, `model_config_id: model`, `session_mode: null`, and
   `resumable: true`. `permission_policy` defaults to `allow_once`; set it to
@@ -315,7 +314,7 @@ and `mutation` tags. Expected domain errors return MCP tool errors.
 ### Explicit evaluation
 
 `dispatch_experiment_evaluation` advances a developed candidate to `EVALUATE` and
-launches a linked evaluator job through the configured developer backend. Supply:
+launches a linked job through Arena's built-in evaluation process. Supply:
 
 | Argument | Meaning |
 | --- | --- |
@@ -329,14 +328,21 @@ launches a linked evaluator job through the configured developer backend. Supply
 | `policy_seed` | Policy randomness seed; defaults to `0`. |
 | `catalog` | Optional project-relative custom scenario catalog directory. |
 
-The evaluator runs the Inventory Lab evaluation CLI without modifying the frozen
-policy or protocol. The experiment's `evaluation` field records the request and
+Arena persists a typed evaluation request and directly executes
+`uv run python -m inventory_lab.evaluation` with its arguments. Evaluation uses
+no agent, model, shell, or configured developer backend. The process writes
+native results without modifying the frozen policy, protocol, or developer's
+report. Execution is local to the Arena host in the project's `uv` environment;
+it does not inherit a developer's remote execution or Slurm settings. The
+experiment's `evaluation` field records the request and
 `evaluation.result_path` points to its receipt under
 `runs/<slug>/evaluation-<request-id>/evaluation.json`. That receipt records
 metrics and provenance for the request. `finish_experiment` requires completed
 evaluation evidence and validates the submitted metrics against the receipt.
 Read `list_experiment_metrics` first so finalization uses the configured keys and
-units. A policy or protocol revision requires development and a fresh evaluation.
+units. The judge reads the developer's report independently; it must exist, but
+may leave final evaluation pending without copying the receipt's final numbers.
+A policy or protocol revision requires development and a fresh evaluation.
 
 The [installed manager skill](../../inventory-arena/inventory_arena/project_template/.agents/skills/inventory-agent-manager/SKILL.md)
 is the authoritative agent operating contract, including dispatch and recovery

@@ -254,7 +254,7 @@ function metricMarkup(experiment) {
 function experimentActivity(experiment) {
   if (experiment.is_blocked) return { className: "activity-led--blocked", label: "Judge action blocked" };
   if (experiment.is_awaiting_approval) return { className: "activity-led--approval", label: "User approval required" };
-  if (experiment.is_running) return { className: "activity-led--active", label: "Active subagent" };
+  if (experiment.is_running) return { className: "activity-led--active", label: "Active work" };
   if (experiment.is_judging) return { className: "activity-led--judging", label: "Judge evaluating" };
   return { className: "", label: "No active work" };
 }
@@ -783,7 +783,7 @@ async function showArtifact(kind) {
 }
 
 function jobRoleLabel(job) {
-  // Evaluation uses the developer backend while keeping a separate lifecycle role.
+  // Persisted jobs retain their lifecycle role across backend changes.
   return job.launch_metadata?.experiment_job_role === "evaluator" ? "Evaluation" : job.subagent;
 }
 
@@ -885,7 +885,7 @@ async function showJobDetail(runId, { preserveScroll = false } = {}) {
         </header>
         <dl class="grid gap-3 text-sm sm:grid-cols-2 lg:grid-cols-3">
           <div><dt class="text-xs text-slate-400">Stage</dt><dd class="mt-1">${job.launch_metadata?.experiment_job_role === "evaluator" ? "Evaluation" : "Development"}</dd></div>
-          <div><dt class="text-xs text-slate-400">Subagent</dt><dd class="mt-1">${escapeHtml(job.subagent)}</dd></div>
+          <div><dt class="text-xs text-slate-400">Backend</dt><dd class="mt-1">${escapeHtml(job.subagent)}</dd></div>
           <div><dt class="text-xs text-slate-400">Thread</dt><dd class="mt-1 break-all font-mono text-xs">${escapeHtml(job.thread_id ?? "None")}</dd></div>
           <div><dt class="text-xs text-slate-400">Remote job</dt><dd class="mt-1 break-all font-mono text-xs">${escapeHtml(job.remote_job_id ?? "None")}</dd></div>
           <div><dt class="text-xs text-slate-400">Created</dt><dd class="mt-1">${escapeHtml(formatDate(job.created_at))}</dd></div>
@@ -895,7 +895,7 @@ async function showJobDetail(runId, { preserveScroll = false } = {}) {
         ${renderJobActivity(state.selectedJobActivity, job.status)}
         <section>
           <h3 class="text-sm font-semibold">Input</h3>
-          <p class="mt-3 text-xs font-medium uppercase tracking-wide text-slate-400">Prompt</p>
+          <p class="mt-3 text-xs font-medium uppercase tracking-wide text-slate-400">${job.subagent === "evaluator" ? "Execution request" : "Prompt"}</p>
           ${detailBlock(job.prompt)}
           <p class="mt-4 text-xs font-medium uppercase tracking-wide text-slate-400">Launch metadata</p>
           ${jsonDetailBlock(job.launch_metadata)}
@@ -1059,7 +1059,7 @@ async function stopExperiment(button) {
   const experimentId = button.dataset.stopExperimentId;
   const confirmed = await confirmAction(
     "Stop experiment?",
-    "All active subagent jobs will be cancelled and the experiment will move to Failed.",
+    "All active development and evaluation jobs will be cancelled and the experiment will move to Failed.",
     "Stop experiment",
   );
   if (!confirmed) return;

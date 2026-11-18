@@ -1,7 +1,7 @@
 # SPDX-FileCopyrightText: Copyright (c) 2026-2026, NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 # SPDX-License-Identifier: Apache-2.0
 
-"""Check that worker recovery preserves the current frozen evaluation request."""
+"""Check that interrupted evaluations require a fresh process dispatch."""
 
 from __future__ import annotations
 
@@ -11,24 +11,8 @@ from pathlib import Path
 import pytest
 
 from inventory_arena.services.experiments import ExperimentActionRejectedError, ExperimentStatus
-from inventory_arena.services.subagents import SubagentJob, SubagentJobStatus
+from inventory_arena.services.subagents import SubagentJobStatus
 from test_experiment_service import _evaluation_inputs, _FakeSubagents, _service
-
-
-class _BlockingContinuationSubagents(_FakeSubagents):
-    """Hold a continuation before job creation to expose concurrent dispatches."""
-
-    def __init__(self) -> None:
-        """Create synchronization points within the active event loop."""
-        super().__init__()
-        self.continuation_started = asyncio.Event()
-        self.continuation_release = asyncio.Event()
-
-    async def continue_interrupted_job(self, run_id: str, prompt: str) -> SubagentJob:
-        """Wait until the test permits the resumed worker to be persisted."""
-        self.continuation_started.set()
-        await self.continuation_release.wait()
-        return await super().continue_interrupted_job(run_id, prompt)
 
 
 def test_developer_continuation_cannot_overlap_evaluation(tmp_path: Path) -> None:
@@ -62,9 +46,14 @@ def test_developer_continuation_cannot_overlap_evaluation(tmp_path: Path) -> Non
     asyncio.run(run_test())
 
 
-@pytest.mark.parametrize("changed_input", ["output", "bundle", "protocol", "missing_protocol"])
-def test_evaluator_continuation_requires_unstarted_unchanged_inputs(tmp_path: Path, changed_input: str) -> None:
-    """Started or changed attempts require a fresh request and output directory."""
+@pytest.mark.parametrize("backend_name", ["evaluator", "developer"])
+@pytest.mark.parametrize("changed_input", ["unchanged", "output", "bundle", "protocol", "missing_protocol"])
+def test_evaluator_continuation_requires_fresh_dispatch(
+    tmp_path: Path,
+    backend_name: str,
+    changed_input: str,
+) -> None:
+    """Process and legacy agent evaluations cannot resume through a prompt."""
 
     async def run_test() -> None:
         """Reject recovery without creating another worker or replacing evidence."""
@@ -81,6 +70,7 @@ def test_evaluator_continuation_requires_unstarted_unchanged_inputs(tmp_path: Pa
             horizon=3,
         )
         evaluator.status = SubagentJobStatus.INTERRUPTED
+        evaluator.subagent = backend_name
         spec = service.get(experiment.id).evaluation
         assert spec is not None
         if changed_input == "output":
@@ -89,7 +79,7 @@ def test_evaluator_continuation_requires_unstarted_unchanged_inputs(tmp_path: Pa
             (tmp_path / bundle / "loader.py").write_text("# Modified policy\n", encoding="utf-8")
         elif changed_input == "protocol":
             (tmp_path / protocol).write_text("episode_seeds: [44, 55]\n", encoding="utf-8")
-        else:
+        elif changed_input == "missing_protocol":
             (tmp_path / protocol).unlink()
 
         with pytest.raises(ExperimentActionRejectedError, match="dispatch a new"):
@@ -101,12 +91,12 @@ def test_evaluator_continuation_requires_unstarted_unchanged_inputs(tmp_path: Pa
     asyncio.run(run_test())
 
 
-def test_unstarted_evaluator_continuation_serializes_with_development(tmp_path: Path) -> None:
-    """Continuation reserves its experiment until the resumed job is visible."""
+def test_interrupted_evaluator_can_be_replaced_by_fresh_dispatch(tmp_path: Path) -> None:
+    """A new evaluation gets a new request and preserves its interrupted history."""
 
     async def run_test() -> None:
-        """Hold recovery while a competing developer dispatch waits on its lock."""
-        subagents = _BlockingContinuationSubagents()
+        """Dispatch an independent process after the previous attempt stops."""
+        subagents = _FakeSubagents()
         service = _service(tmp_path, subagents=subagents)
         experiment = service.create(name="Serialized recovery", slug="serialized-recovery")
         service.set_status(experiment.id, ExperimentStatus.DEVELOP)
@@ -119,25 +109,27 @@ def test_unstarted_evaluator_continuation_serializes_with_development(tmp_path: 
             horizon=3,
         )
         evaluator.status = SubagentJobStatus.INTERRUPTED
-        continuation = asyncio.create_task(
-            service.continue_job(experiment.id, evaluator.run_id, "Continue evaluation.")
+        previous_spec = service.get(experiment.id).evaluation
+        replacement = await service.dispatch_evaluation(
+            experiment.id,
+            policy_bundle=bundle,
+            scenario="example",
+            evaluation_protocol=protocol,
+            horizon=3,
         )
-        await subagents.continuation_started.wait()
-        development = asyncio.create_task(service.dispatch(experiment.id, "Change the policy."))
-        await asyncio.sleep(0)
-        assert not development.done()
-
-        subagents.continuation_release.set()
-        resumed = await continuation
-        with pytest.raises(ExperimentActionRejectedError, match="active evaluation"):
-            await development
 
         current = service.get(experiment.id)
         assert current.status is ExperimentStatus.EVALUATE
         assert current.evaluation is not None
-        assert resumed.parent_run_id == evaluator.run_id
-        assert resumed.experiment_role == "evaluator"
-        assert resumed.launch_metadata["evaluation_request_id"] == current.evaluation.request_id
-        assert "python -m inventory_lab.evaluation" in resumed.prompt
+        assert previous_spec is not None
+        assert current.evaluation.request_id != previous_spec.request_id
+        assert current.evaluation.result_path != previous_spec.result_path
+        assert replacement.parent_run_id is None
+        assert replacement.subagent == "evaluator"
+        assert replacement.experiment_role == "evaluator"
+        assert replacement.launch_metadata["evaluation_request_id"] == current.evaluation.request_id
+        assert evaluator.status is SubagentJobStatus.INTERRUPTED
+        assert evaluator.resolution_run_id is None
+        assert len(subagents.dispatches) == 2
 
     asyncio.run(run_test())

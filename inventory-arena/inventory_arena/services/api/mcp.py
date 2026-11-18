@@ -190,7 +190,7 @@ def build_mcp_server(
         policy_seed: Annotated[int, Field(ge=0, le=2**63 - 1, strict=True)] = 0,
         catalog: Annotated[str | None, Field(description="Optional project-relative scenario catalog.")] = None,
     ) -> str:
-        """Evaluate a frozen policy in a fresh worker and persist native metrics."""
+        """Run the native evaluator directly as a managed process without an agent."""
         return await experiment_operations.dispatch_experiment_evaluation(
             experiment_id, policy_bundle, scenario, evaluation_protocol, horizon,
             device, num_envs, policy_seed, catalog,
