@@ -33,7 +33,7 @@ def test_judge_prompt_includes_worker_capabilities_and_paths(tmp_path: Path) -> 
     assert "resulting experiment report" in normalized_prompt
     assert "Do not assess the quality of the code" in normalized_prompt
     assert "Do not reject completed work because you would have done it differently" in normalized_prompt
-    assert "persisted Inventory Lab evaluation receipt" in normalized_prompt
+    assert "persisted evaluation receipt" in normalized_prompt
     assert "`evaluation.result_path`" in normalized_prompt
     assert "full numeric values" in normalized_prompt
     assert "do not edit project files" in normalized_prompt
@@ -45,7 +45,12 @@ def test_judge_prompt_includes_worker_capabilities_and_paths(tmp_path: Path) -> 
     assert "without training, tuning, or modifying them" in normalized_prompt
     assert "Evaluation uses explicit code execution without an agent or model" in normalized_prompt
     assert "configured project runner" in normalized_prompt
-    assert "`uv run python -m inventory_lab.evaluation` locally by default" in normalized_prompt
+    assert "configuration file in `config_path`" in normalized_prompt
+    assert "names to project-relative files or directories" in normalized_prompt
+    assert "independently hashes the files it evaluates" in normalized_prompt
+    assert "interpreting their tool-specific schemas" in normalized_prompt
+    assert "inventory_lab.evaluation" not in prompt
+    assert "policy_bundle" not in prompt
     assert "does not need to copy the receipt's final numbers" in normalized_prompt
     assert "cancel_experiment" in prompt
     assert "block_experiment" in prompt

@@ -306,29 +306,17 @@ class ExperimentOperations:
     async def dispatch_experiment_evaluation(
         self,
         experiment_id: str,
-        policy_bundle: str,
-        scenario: str,
-        evaluation_protocol: str,
-        horizon: int,
-        device: str = "cpu",
-        num_envs: int = 1,
-        policy_seed: int = 0,
-        catalog: str | None = None,
+        config_path: str,
+        inputs: dict[str, str] | None = None,
         *,
         action_id: str | None = None,
     ) -> str:
-        """Dispatch the native evaluator for a frozen policy and explicit protocol."""
+        """Dispatch the configured evaluator with frozen project inputs."""
         try:
             job = await self._experiments.dispatch_evaluation(
                 experiment_id,
-                policy_bundle=policy_bundle,
-                scenario=scenario,
-                evaluation_protocol=evaluation_protocol,
-                horizon=horizon,
-                device=device,
-                num_envs=num_envs,
-                policy_seed=policy_seed,
-                catalog=catalog,
+                config_path=config_path,
+                inputs=inputs,
                 action_id=action_id,
             )
         except SubagentThreadBusyError as exc:

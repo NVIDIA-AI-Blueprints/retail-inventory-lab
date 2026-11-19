@@ -92,6 +92,8 @@ def test_build_judge_graph_uses_tools_without_structured_output(monkeypatch) -> 
     assert "dispatch_experiment_evaluation" in prompt
     assert "Evaluation uses explicit code execution without an agent or model" in prompt
     assert "configured project runner" in prompt
+    assert "configuration file in `config_path`" in prompt
+    assert "interpreting their tool-specific schemas" in prompt
     assert "Make no further tool calls." in prompt
     assert "finish_experiment" in prompt
     assert "cancel_experiment" in prompt

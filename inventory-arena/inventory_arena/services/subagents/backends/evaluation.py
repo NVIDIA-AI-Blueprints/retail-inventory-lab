@@ -1,7 +1,7 @@
 # SPDX-FileCopyrightText: Copyright (c) 2026, NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 # SPDX-License-Identifier: Apache-2.0
 
-"""Execute the Inventory Lab evaluator through an explicit process or script.
+"""Execute a project evaluation runner as a managed process.
 
 Each thread owns one process group and a small durable launch record. Submitted
 work is never replayed automatically after restart. A matching successful
@@ -13,7 +13,6 @@ Arena passes their arguments directly to subprocess execution without an agent.
 from __future__ import annotations
 
 import asyncio
-import json
 import os
 import re
 import signal
@@ -26,9 +25,11 @@ from tempfile import NamedTemporaryFile
 from typing import Literal, TypeVar
 from uuid import uuid4
 
-from pydantic import BaseModel, ConfigDict, Field, field_validator
+from pydantic import BaseModel, ConfigDict, Field
 
 from ....helpers import resolve_project_path
+from ...evaluation import EvaluationRequest as EvaluationProcessRequest
+from ...evaluation import evaluation_input_hashes, validate_evaluation_result
 from ..models import SubagentActivityKind, SubagentJob, SubagentJobStatus
 from .protocol import (
     SubagentActivitySink,
@@ -40,37 +41,9 @@ from .protocol import (
     SubagentTurnResult,
 )
 
-_COMMAND_PREFIX = ("uv", "run", "python", "-m", "inventory_lab.evaluation")
-_REQUIRED_OPTIONS = frozenset({"--bundle", "--scenario", "--protocol", "--horizon", "--output", "--request-id"})
-_OPTIONAL_OPTIONS = frozenset({"--catalog", "--device", "--num-envs", "--policy-seed"})
 _SHUTDOWN_TIMEOUT_SECONDS = 2.0
 _THREAD_ID_PATTERN = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,127}\Z")
 _TaskResult = TypeVar("_TaskResult")
-
-
-class EvaluationProcessRequest(BaseModel):
-    """Carry the native command, optional runner, and project-owned artifacts."""
-
-    model_config = ConfigDict(extra="forbid", frozen=True)
-
-    argv: list[str] = Field(min_length=1)
-    result_path: Path
-    log_path: Path
-    request_id: str = Field(min_length=1)
-    runner: list[str] | None = Field(default=None, min_length=1)
-
-    @field_validator("argv", "runner")
-    @classmethod
-    def validate_command_arguments(cls, value: list[str] | None) -> list[str] | None:
-        """Require explicit nonblank arguments suitable for subprocess execution."""
-        if value is not None and any(not argument.strip() or "\x00" in argument for argument in value):
-            raise ValueError("Evaluation command arguments must be nonblank and contain no NUL bytes.")
-        return value
-
-    @property
-    def request_path(self) -> Path:
-        """Locate the runner's request beside the initially absent output directory."""
-        return self.result_path.parent.with_suffix(".request.json")
 
 
 class _ProcessIdentity(BaseModel):
@@ -96,11 +69,11 @@ class _ProcessRecord(BaseModel):
 
 @dataclass(slots=True)
 class EvaluationProcessBackend:
-    """Run one native evaluator invocation through an optional configured script."""
+    """Run one project evaluation request through its configured command."""
 
     name: str = field(default="evaluator", init=False)
     description: str = field(
-        default="Run the Inventory Lab evaluator through a managed process or configured script.",
+        default="Run the configured evaluation runner as a managed process.",
         init=False,
     )
     _workspace_root: Path = field(default_factory=Path.cwd)
@@ -144,6 +117,8 @@ class EvaluationProcessBackend:
         """Validate and execute a JSON request as a managed process group."""
         request = EvaluationProcessRequest.model_validate_json(message)
         self._validate_request(request)
+        if evaluation_input_hashes(self._workspace_root, request.config_path, request.inputs) != request.input_hashes:
+            raise ValueError("Evaluation inputs changed before the runner was launched.")
         state_path = self._state_path(thread_id)
         if self._closed:
             raise RuntimeError("Evaluation backend is closed.")
@@ -333,60 +308,38 @@ class EvaluationProcessBackend:
         self._activity_sink = sink
 
     def _validate_request(self, request: EvaluationProcessRequest) -> None:
-        """Validate native evaluator inputs and separate project-owned artifacts."""
-        if tuple(request.argv[: len(_COMMAND_PREFIX)]) != _COMMAND_PREFIX:
-            raise ValueError("Evaluation must invoke uv run python -m inventory_lab.evaluation directly.")
-        arguments = request.argv[len(_COMMAND_PREFIX) :]
-        if len(arguments) % 2:
-            raise ValueError("Evaluation options must have explicit values.")
-        options: dict[str, str] = {}
-        for option, value in zip(arguments[::2], arguments[1::2], strict=True):
-            if option not in _REQUIRED_OPTIONS | _OPTIONAL_OPTIONS or option in options:
-                raise ValueError(f"Unsupported or repeated evaluation option: {option}")
-            if not value or "\x00" in value:
-                raise ValueError(f"Invalid evaluation option value: {option}")
-            options[option] = value
-        if missing := _REQUIRED_OPTIONS - options.keys():
-            raise ValueError(f"Missing evaluation options: {', '.join(sorted(missing))}")
+        """Keep inputs and output artifacts within separate project-owned paths."""
+        output = resolve_project_path(self._workspace_root, request.result_path.parent)
         result_path = resolve_project_path(self._workspace_root, request.result_path)
         log_path = resolve_project_path(self._workspace_root, request.log_path)
+        request_path = resolve_project_path(self._workspace_root, request.request_path)
         if result_path.name != "evaluation.json":
             raise ValueError("Evaluation result_path must name evaluation.json.")
-        if log_path.is_relative_to(result_path.parent):
-            raise ValueError("Evaluation log must be outside the initially absent output directory.")
-        if result_path.parent.is_relative_to(log_path):
-            raise ValueError("Evaluation log must not contain the output directory.")
-        if request.runner is not None:
-            request_path = resolve_project_path(self._workspace_root, request.request_path)
-            if request_path == log_path or request_path.is_relative_to(log_path):
-                raise ValueError("Evaluation request file and log must have separate paths.")
-            if log_path.is_relative_to(request_path):
-                raise ValueError("Evaluation request file must not contain the log path.")
-            if request_path.is_relative_to(result_path.parent) or result_path.parent.is_relative_to(request_path):
-                raise ValueError("Evaluation request file must be outside the initially absent output directory.")
-        if options["--request-id"] != request.request_id:
-            raise ValueError("Evaluation command request ID does not match its managed request.")
-        if resolve_project_path(self._workspace_root, options["--output"]) != result_path.parent:
-            raise ValueError("Evaluation command output does not match its managed result path.")
-        for option in ("--bundle", "--protocol", "--catalog"):
-            if option in options:
-                resolve_project_path(self._workspace_root, options[option])
+        if not result_path.is_relative_to(output):
+            raise ValueError("Evaluation result must remain inside its output directory.")
+        artifacts = (output, log_path, request_path)
+        for index, artifact in enumerate(artifacts):
+            for other in artifacts[index + 1 :]:
+                if artifact.is_relative_to(other) or other.is_relative_to(artifact):
+                    raise ValueError("Evaluation output directory, log, and request file must have separate paths.")
+        for path in (request.config_path, *request.inputs.values()):
+            source = resolve_project_path(self._workspace_root, path)
+            if any(source.is_relative_to(artifact) or artifact.is_relative_to(source) for artifact in artifacts):
+                raise ValueError("Evaluation inputs must be separate from output, log, and request artifacts.")
 
     async def _launch(self, thread_id: str, record: _ProcessRecord) -> None:
         """Launch under the thread lock and retain ownership during cancellation."""
         request = record.request
-        output = resolve_project_path(self._workspace_root, request.result_path).parent
+        output = resolve_project_path(self._workspace_root, request.result_path.parent)
         if output.exists():
             raise FileExistsError(f"Evaluation output directory already exists: {output}")
-        argv = request.argv
-        if request.runner is not None:
-            request_path = resolve_project_path(self._workspace_root, request.request_path)
-            request_path.parent.mkdir(parents=True, exist_ok=True)
-            # Publish the complete request before the runner starts. Exclusive
-            # creation prevents an older request from being silently reused.
-            with request_path.open("x", encoding="utf-8") as request_file:
-                request_file.write(request.model_dump_json(indent=2) + "\n")
-            argv = [*request.runner, str(request_path), str(output)]
+        request_path = resolve_project_path(self._workspace_root, request.request_path)
+        request_path.parent.mkdir(parents=True, exist_ok=True)
+        # Publish the complete request before the runner starts. Exclusive
+        # creation prevents an older request from being silently reused.
+        with request_path.open("x", encoding="utf-8") as request_file:
+            request_file.write(request.model_dump_json(indent=2) + "\n")
+        argv = [*request.runner, str(request_path), str(output)]
         log_path = resolve_project_path(self._workspace_root, request.log_path)
         log_path.parent.mkdir(parents=True, exist_ok=True)
         with log_path.open("xb") as log_file:
@@ -427,14 +380,7 @@ class EvaluationProcessBackend:
                 output=f"Evaluation command exited with code {record.return_code}. {artifacts}",
             )
         try:
-            receipt_path = resolve_project_path(self._workspace_root, request.result_path)
-            receipt: object = json.loads(receipt_path.read_text(encoding="utf-8"))
-            if (
-                not isinstance(receipt, dict)
-                or receipt.get("status") != "complete"
-                or receipt.get("request_id") != request.request_id
-            ):
-                raise ValueError("Receipt is incomplete or belongs to another evaluation request.")
+            validate_evaluation_result(self._workspace_root, request)
         except (OSError, ValueError) as error:
             return SubagentTurnResult(
                 thread_id=thread_id,

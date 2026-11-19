@@ -23,17 +23,21 @@ Arena and returns control to you. The judge reviews completed jobs and requests
 follow-up development, dispatches evaluation, records success or failure, or
 pauses for human intervention.
 
-Development exports a frozen policy bundle and records the scenario, evaluation
-protocol, horizon, and runtime settings. Once those inputs are ready, the judge
+Development prepares a project-owned YAML or JSON evaluation config and named
+input paths. For the default Inventory Lab adapter, these identify the frozen
+policy bundle, protocol, optional catalog, and settings such as scenario and
+horizon. Once those inputs are ready, the judge
 dispatches evaluation as a managed process. Arena launches the configured runner
-with a persisted JSON request. The default `scripts/run-evaluation.sh` executes
-`uv run python -m inventory_lab.evaluation` locally, without an evaluator agent
-or model. The process evaluates the supplied candidate
-without training, tuning, or changing its policy and protocol. It writes native
-results and a receipt without editing the developer's report. Candidate changes
+with a persisted JSON request, without an evaluator agent or model. The project
+adapter owns its tool's command and settings; Arena hashes the declared inputs
+and validates a generic receipt. Evaluation consumes the supplied candidate
+without training, tuning, or changing it. It writes results and a receipt
+without editing the developer's report. Candidate changes
 return to development before another evaluation. Customize the runner to use
 SSH, file transfers, or Slurm; developer execution settings are not inherited.
 See the [runner contract](reference.md#evaluation-runner).
+Use `--evaluator custom` during initialization to start with another tool;
+[evaluation runners](evaluation-runners.md) shows a complete example.
 
 ## Follow Activity in the Dashboard
 
@@ -101,7 +105,7 @@ parent so lineage remains traceable. Finalization preserves the plan.
 
 The experiment record's `evaluation` field preserves the requested inputs and
 `evaluation.result_path` locates the receipt. The receipt records complete
-metrics and provenance hashes for the evaluated inputs. Use those artifacts to
+metrics and independently computed hashes for the config and declared inputs. Use those artifacts to
 check which frozen candidate and protocol produced a result.
 
 Development simulation and training jobs can run locally, remotely, or on Slurm.

@@ -11,7 +11,7 @@
 | `inventory-arena logs [--tail N] [-f]` | Show recent Arena entries from `arena.log`, or follow new entries. |
 | `inventory-arena edit config` | Create, edit, and validate the active YAML configuration. |
 | `inventory-arena edit secrets` | Create, edit, and validate the active dotenv file. |
-| `inventory-arena project init AGENT_TYPE... [PATH]` | Initialize a project with the selected agents' Arena MCP configurations and Inventory Lab dependency. |
+| `inventory-arena project init [--evaluator inventory-lab\|custom] AGENT_TYPE... [PATH]` | Initialize a project with selected manager MCP configurations and evaluator scripts. |
 | `inventory-arena project update` | Reinstall bundled guidance, add a missing evaluation runner, and verify detected harness MCP configuration. |
 | `inventory-arena project status [--json]` | Print a static experiment kanban snapshot. |
 | `inventory-arena status [--json]` | Inspect the running API and show Dashboard and log locations. |
@@ -82,7 +82,7 @@ subagents:
   ordered list of definitions. Omitting `experiments` uses the five Inventory
   Lab metrics; set `metrics: []` to disable result metrics. Configured keys must
   be present in the evaluator receipt; configuring a key does not add a metric
-  calculation to Inventory Lab.
+  calculation to the project's evaluation tool.
 - Each metric requires a lowercase underscore-separated `key`, human-readable
   `label`, `format` (`number` or `percentage`), `direction` (`minimize`,
   `maximize`, or `none`), and unique nonnegative `display_order`. Optional
@@ -238,20 +238,23 @@ is not rewritten.
 ## Project Initialization
 
 ```text
-inventory-arena project init AGENT_TYPE... [PATH]
+inventory-arena project init [--evaluator inventory-lab|custom] AGENT_TYPE... [PATH]
 ```
 
 Leading arguments select one or more coding-agent MCP configurations. Supported values
 are `codex`, `claude-code`, `dcode`, `opencode`, `zed`, `cursor`, `gemini-cli`,
-and `vscode-copilot`. The path defaults to `.`. The command requires uv,
-Git, and Node.js/npm (`npx`). It creates a standalone, non-package Python project with a local `.venv`,
-`pyproject.toml`, and `uv.lock`.
+and `vscode-copilot`. The path defaults to `.`. The command requires uv and
+Git; Inventory Lab initialization also requires Node.js/npm (`npx`). It creates
+a standalone, non-package Python project with `pyproject.toml`. Inventory Lab
+dependency installation creates `.venv` and `uv.lock`; custom projects create
+these when dependencies are added or a Python command first runs through uv.
 It also creates `.arena/.gitkeep`, so an initialized project stays discoverable
 after committing and cloning it, even before it has experiment records.
-It installs `inventory-lab` from the canonical remote Git repository without
-installing the generated project, parent workspace members, or local folders.
+The default `--evaluator inventory-lab` installs `inventory-lab` from the
+canonical remote Git repository without installing the generated project,
+parent workspace members, or local folders.
 Run project Python commands through `uv run` and keep shared dependencies in
-the generated `pyproject.toml`. New projects include the
+the generated `pyproject.toml`. Inventory Lab projects include the
 `inventory-agent-manager`, `inventory-policy-development`, `python-development`,
 `run-slurm-cluster`, and `sequential-decision-analytics` skills under
 `.agents/skills/`. The manager contract and its Arena lifecycle reference live
@@ -259,14 +262,20 @@ in `inventory-agent-manager`; the generated `AGENTS.md` defaults unspecified
 sessions to that manager skill while keeping the detailed contract out of
 always-loaded guidance.
 
-Initialization installs `scripts/run-evaluation.sh`, a minimal local runner for
-the explicit Evaluation stage. Customize that script for your execution
-environment, or configure `evaluation.runner` to invoke another command. Init
+Initialization installs `scripts/run-evaluation.sh`, the selected evaluator
+adapter, and `scripts/evaluation_contract.py`. The default adapter is
+`scripts/evaluate_inventory_lab.py`. Use `--evaluator custom` for neutral
+guidance and an `evaluate_custom.py` stub; it skips Inventory Lab dependencies,
+the inventory policy skill, and cuOpt skill installation. Implement the stub
+and configure a metric catalog appropriate to your tool before evaluating.
+See [evaluation runners](evaluation-runners.md) for a complete example.
+Customize the runner for your execution environment, or configure
+`evaluation.runner` to invoke another command. Init
 preserves an existing script. `project update` adds it when missing and also
 preserves existing contents, so updating bundled guidance does not discard
 local execution settings.
 
-Initialization also installs six NVIDIA cuOpt workflow skills directly from
+Inventory Lab initialization also installs six NVIDIA cuOpt workflow skills directly from
 [NVIDIA/cuopt](https://github.com/NVIDIA/cuopt/tree/main/skills) using
 `npx --yes skills@latest add NVIDIA/cuopt --skill ... --agent universal --yes`.
 The skills cover installation, multi-objective exploration, numerical optimization
@@ -282,8 +291,8 @@ project to refresh installed upstream skills.
 Initialization is additive and idempotent. It preserves existing files, merges
 missing entries into valid JSON client configuration, appends a missing Arena
 server to Codex TOML, and skips `uv init` when `pyproject.toml` already exists.
-It still runs `uv add` to ensure the remote `inventory-lab` dependency is
-present and reruns the upstream cuOpt skills installer. An existing `.gitignore`
+In Inventory Lab mode it still runs `uv add` to ensure the remote `inventory-lab`
+dependency is present and reruns the upstream cuOpt skills installer. An existing `.gitignore`
 is left unchanged; when absent, the packaged default is created.
 An existing `AGENTS.md` is also left unchanged; when absent,
 the packaged shared project guidance is created. Existing conflicting values are
@@ -332,21 +341,16 @@ launches a linked job through Arena's built-in evaluation process. Supply:
 | Argument | Meaning |
 | --- | --- |
 | `experiment_id` | Existing experiment identifier. |
-| `policy_bundle` | Project-relative frozen policy bundle directory. |
-| `scenario` | Scenario catalog ID. |
-| `evaluation_protocol` | Project-relative evaluation protocol YAML file. |
-| `horizon` | Positive episode horizon in simulation steps, including warmup. |
-| `device` | Evaluation device; defaults to `cpu`. |
-| `num_envs` | Environment batch size; defaults to `1`. |
-| `policy_seed` | Policy randomness seed; defaults to `0`. |
-| `catalog` | Optional project-relative custom scenario catalog directory. |
+| `config_path` | Project-relative YAML or JSON configuration file owned by the runner. |
+| `inputs` | Mapping from runner-defined names to project-relative input files or directories; defaults to `{}`. |
 
 Arena persists a typed evaluation request and launches the configured
-[runner](#evaluation-runner). The default script executes
-`uv run python -m inventory_lab.evaluation` in the project's `uv` environment.
+[runner](#evaluation-runner). Arena hashes the config and declared inputs but
+does not interpret tool-specific settings or construct an evaluator command.
 Evaluation uses explicit code execution, without an agent, model, or configured
-developer backend. It writes native results without modifying the frozen policy,
-protocol, or developer's report. The experiment's `evaluation` field records the request and
+developer backend. Evaluation consumes frozen inputs and writes artifacts
+without editing the developer's report. The experiment's `evaluation` field
+records the request and
 `evaluation.result_path` points to its receipt under
 `runs/<slug>/evaluation-<request-id>/evaluation.json`. That receipt records
 metrics and provenance for the request. `finish_experiment` requires completed
@@ -356,13 +360,14 @@ not allow finalization.
 Read `list_experiment_metrics` first so finalization uses the configured keys and
 units. The judge reads the developer's report independently; it must exist, but
 may leave final evaluation pending without copying the receipt's final numbers.
-A policy or protocol revision requires development and a fresh evaluation.
+A config or input revision requires development and a fresh evaluation.
 
 ### Evaluation runner
 
-Project initialization installs a local `scripts/run-evaluation.sh`. Keep this
-script as the project's execution entry point and edit it to add SSH, file
-transfers, or Slurm submission as needed. To select a different command, edit
+Project initialization installs `scripts/run-evaluation.sh`, which delegates to
+the selected project adapter. The adapter owns tool-specific settings, commands,
+and conversion of results into Arena's generic receipt. Edit the script to add
+SSH, file transfers, or Slurm submission as needed. To select a different command, edit
 the active Arena configuration (`~/.inventory-agent/config.yaml` by default):
 
 ```yaml
@@ -386,8 +391,11 @@ The JSON request is stored beside the output directory at
 
 | Field | Meaning |
 | --- | --- |
-| `request_id` | Unique attempt ID, also supplied to the native evaluator. |
-| `argv` | Full native evaluator argument list, starting with `uv run python -m inventory_lab.evaluation`; artifact paths are project-relative. |
+| `schema_version` | Request contract version, currently `1`. |
+| `request_id` | Unique attempt ID. |
+| `config_path` | Project-owned YAML or JSON config file. |
+| `inputs` | Runner-defined names mapped to input file or directory paths. |
+| `input_hashes` | Expected SHA-256 hashes of config and declared input files. |
 | `result_path` | Project-relative local path to the expected `evaluation.json` receipt. |
 | `log_path` | Project-relative local stdout/stderr log path. |
 | `runner` | Runner command recorded for this attempt. |
@@ -395,14 +403,32 @@ The JSON request is stored beside the output directory at
 Resolve paths within the JSON from the project root. Only the two appended
 runner arguments are absolute paths.
 
-The default script executes `argv` and preserves its exit status. A custom
-runner must wait for evaluation to finish and return zero only after the native
+Declare every data file, model, protocol, or other input consumed by evaluation.
+A runner must wait for evaluation to finish and return zero only after the generic
 receipt and all its referenced artifacts are available in the supplied local
-output directory. Preserve the request ID, evaluation inputs, and provenance
-when staging inputs or translating paths for a remote machine. Do not create
-the native evaluator's output directory in advance; use a separate staging
-directory for transfers. Arena checks the exit status and receipt before
-accepting completion.
+output directory. It must compute hashes from the files actually evaluated,
+rather than copying `input_hashes` from the request. Preserve the request ID and
+input identities when staging files or translating paths for a remote machine.
+Arena checks the exit status, input hashes, receipt schema, metric values, and
+local artifact references before accepting completion.
+
+The generic receipt at `evaluation.json` contains:
+
+| Field | Meaning |
+| --- | --- |
+| `schema_version` | Result contract version, currently `1`. |
+| `status` | `complete` for a successful evaluation. |
+| `request_id` | The dispatched attempt ID. |
+| `input_hashes` | Independently computed actual input hashes matching the request. |
+| `metrics` | Mapping from configured metric keys to finite JSON numbers. |
+| `artifacts` | Names mapped to existing paths relative to the local output directory. |
+| `metadata` | Optional tool-specific JSON metadata. |
+
+The installed `scripts/evaluation_contract.py` provides request loading, input
+verification, and receipt publishing without importing Arena or Inventory Lab.
+The default Lab adapter writes native output under `native/`, then publishes
+the generic receipt. See [evaluation runners](evaluation-runners.md) for its
+config and a complete example using another tool.
 
 Arena captures runner stdout and stderr in
 `runs/<slug>/evaluation-<request-id>.log` and manages the local process group.

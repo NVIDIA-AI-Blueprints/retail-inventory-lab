@@ -6,7 +6,6 @@
 from __future__ import annotations
 
 import asyncio
-import json
 import logging
 from datetime import UTC, datetime
 from pathlib import Path
@@ -17,11 +16,11 @@ from typing_extensions import override
 
 from ...config import EXPERIMENT_STORE, REPO_ROOT, EvaluationConfig, ExperimentConfig, MetricCatalog, MetricDefinition
 from ...helpers import resolve_project_path
+from ..evaluation import evaluation_input_hashes, validate_evaluation_result
 from ..eventbus import ApplicationService, EventBus
 from ..registry import Registry
-from ..subagents.backends.evaluation import EvaluationProcessRequest
 from ..subagents.models import EXPERIMENT_JOB_ROLE_METADATA_KEY, SubagentJob, SubagentJobStatus
-from .evaluation import EvaluationSpec, evaluation_input_hashes, file_sha256, policy_bundle_identity
+from .evaluation import EvaluationSpec
 from .events import (
     ExperimentCreated,
     ExperimentDeleted,
@@ -38,7 +37,7 @@ EXPERIMENT_ID_METADATA_KEY = "experiment_id"
 JUDGE_ACTION_ID_METADATA_KEY = "judge_action_id"
 _DEVELOPER_ROLE = "developer"
 _EVALUATOR_ROLE = "evaluator"
-_DEVELOPER_REPORT_PROMPT = "Write the full Inventory Lab experiment report to {report_path}."
+_DEVELOPER_REPORT_PROMPT = "Write the full experiment report to {report_path}."
 _CANCELLATION_REPORT = """# Experiment cancelled
 
 The experiment was cancelled by the user before completion."""
@@ -213,10 +212,12 @@ class ExperimentService(ApplicationService):
                 data[name] = resolve_project_path(self._repo_root, path).relative_to(self._repo_root)
         if experiment.evaluation is not None:
             evaluation = experiment.evaluation.model_dump()
-            for name in ("policy_bundle", "evaluation_protocol", "catalog", "result_path"):
-                path = evaluation[name]
-                if path is not None:
-                    evaluation[name] = resolve_project_path(self._repo_root, path).relative_to(self._repo_root)
+            for name in ("config_path", "result_path", "log_path"):
+                evaluation[name] = resolve_project_path(self._repo_root, evaluation[name]).relative_to(self._repo_root)
+            evaluation["inputs"] = {
+                name: resolve_project_path(self._repo_root, path).relative_to(self._repo_root)
+                for name, path in experiment.evaluation.inputs.items()
+            }
             for path in experiment.evaluation.input_hashes:
                 resolve_project_path(self._repo_root, path)
             data["evaluation"] = evaluation
@@ -503,14 +504,8 @@ class ExperimentService(ApplicationService):
         self,
         experiment_id: str,
         *,
-        policy_bundle: str,
-        scenario: str,
-        evaluation_protocol: str,
-        horizon: int,
-        device: str = "cpu",
-        num_envs: int = 1,
-        policy_seed: int = 0,
-        catalog: str | None = None,
+        config_path: str,
+        inputs: dict[str, str] | None = None,
         action_id: str | None = None,
     ) -> SubagentJob:
         """Dispatch a frozen-policy evaluation through the configured runner.
@@ -541,25 +536,18 @@ class ExperimentService(ApplicationService):
                 raise ExperimentActionRejectedError("Stop or finish active experiment work before evaluation.")
             if experiment.run_dir_path is None or experiment.report_md_path is None:
                 raise ExperimentActionRejectedError("Experiment must have run and report paths before evaluation.")
-            bundle = self._relative_input_path(policy_bundle)
-            protocol = self._relative_input_path(evaluation_protocol)
-            catalog_path = self._relative_input_path(catalog) if catalog is not None else None
+            configuration = self._relative_input_path(config_path)
+            declared_inputs = {name: self._relative_input_path(path) for name, path in (inputs or {}).items()}
             request_id = str(uuid4())
             result_path = experiment.run_dir_path / f"evaluation-{request_id}" / "evaluation.json"
             spec = EvaluationSpec(
                 request_id=request_id,
-                policy_bundle=bundle,
-                scenario=scenario,
-                evaluation_protocol=protocol,
-                horizon=horizon,
-                device=device,
-                num_envs=num_envs,
-                policy_seed=policy_seed,
-                catalog=catalog_path,
-                result_path=result_path,
-                input_hashes=evaluation_input_hashes(self._repo_root, bundle, protocol, catalog_path),
+                config_path=configuration,
+                inputs=declared_inputs,
+                input_hashes=evaluation_input_hashes(self._repo_root, configuration, declared_inputs),
                 runner=list(self._evaluation_runner),
-                bundle_hash=policy_bundle_identity(self.artifact_path(bundle / "bundle.json")),
+                result_path=result_path,
+                log_path=result_path.parent.with_suffix(".log"),
             )
             task = self._evaluation_task(spec)
             # Persist intent before backend startup can create external work.
@@ -594,66 +582,34 @@ class ExperimentService(ApplicationService):
 
     def _evaluation_task(self, spec: EvaluationSpec) -> str:
         """Serialize the exact process request without natural-language instructions."""
-        return EvaluationProcessRequest(
-            argv=spec.argv(),
-            result_path=spec.result_path,
-            log_path=spec.log_path,
-            request_id=spec.request_id,
-            runner=spec.runner,
-        ).model_dump_json()
+        return spec.model_dump_json()
 
     def _validate_evaluation(self, experiment: Experiment, metrics: dict[str, MetricValue]) -> None:
-        """Require complete, current native evidence before successful finalization."""
+        """Require current generic results and successful runner completion."""
         spec = experiment.evaluation
         if experiment.status is not ExperimentStatus.EVALUATE or spec is None:
             raise ExperimentActionRejectedError("Successful experiments require an explicit evaluation step.")
         try:
-            receipt = json.loads(self.artifact_path(spec.result_path).read_text(encoding="utf-8"))
-            current_hashes = evaluation_input_hashes(
-                self._repo_root, spec.policy_bundle, spec.evaluation_protocol, spec.catalog
-            )
-            if current_hashes != spec.input_hashes:
-                raise ValueError("Evaluation inputs changed; dispatch a new evaluation.")
-            if spec.bundle_hash is not None and receipt.get("bundle_hash") != spec.bundle_hash:
-                raise ValueError("Evaluation receipt belongs to a different policy bundle.")
-            expected_execution = {
-                "horizon": spec.horizon, "device": spec.device,
-                "num_envs": spec.num_envs, "policy_seed": spec.policy_seed,
-            }
-            if (
-                receipt.get("status") != "complete"
-                or receipt.get("request_id") != spec.request_id
-                or receipt.get("scenario_reference") != spec.scenario
-                or receipt.get("protocol_sha256") != file_sha256(self.artifact_path(spec.evaluation_protocol))
-                or receipt.get("execution") != expected_execution
-            ):
-                raise ValueError("Evaluation receipt is incomplete or belongs to a different request.")
-            receipt_metrics = receipt.get("metrics")
-            if not isinstance(receipt_metrics, dict):
-                raise ValueError("Evaluation receipt has no native metrics.")
-            # Reuse strict metric validation to reject booleans, strings and NaNs.
-            checked = Experiment(name="Evaluation receipt", metrics=receipt_metrics).metrics
-            if any(key not in checked or checked[key] != value for key, value in metrics.items()):
+            receipt = validate_evaluation_result(self._repo_root, spec)
+            if any(key not in receipt.metrics or receipt.metrics[key] != value for key, value in metrics.items()):
                 raise ValueError("Final metrics must match the persisted evaluation receipt.")
-            if self._subagents is not None and self._subagents.list_jobs(
-                alive_only=True, launch_metadata={EXPERIMENT_ID_METADATA_KEY: experiment.id}
-            ):
+            if self._subagents is None:
+                raise ValueError("Evaluation completion requires the owning job service.")
+            subagents = self._subagents
+            if subagents.list_jobs(alive_only=True, launch_metadata={EXPERIMENT_ID_METADATA_KEY: experiment.id}):
                 raise ValueError("Finish or stop active experiment jobs before finalization.")
-            if spec.runner is not None:
-                # A runner may publish the receipt before finishing artifact
-                # collection. Its exit status must also confirm completion.
-                jobs = self._require_subagents().list_jobs(launch_metadata={
-                    EXPERIMENT_ID_METADATA_KEY: experiment.id,
-                    "evaluation_request_id": spec.request_id,
-                })
-                if not any(
-                    job.subagent == _EVALUATOR_ROLE
-                    and job.experiment_role == _EVALUATOR_ROLE
-                    and job.status is SubagentJobStatus.DONE
-                    for job in jobs
-                ):
-                    raise ValueError("Evaluation runner must finish successfully before finalization.")
-        except (OSError, ValueError, TypeError, AttributeError) as exc:
+            jobs = subagents.list_jobs(launch_metadata={
+                EXPERIMENT_ID_METADATA_KEY: experiment.id,
+                "evaluation_request_id": spec.request_id,
+            })
+            if not any(
+                job.subagent == _EVALUATOR_ROLE
+                and job.experiment_role == _EVALUATOR_ROLE
+                and job.status is SubagentJobStatus.DONE
+                for job in jobs
+            ):
+                raise ValueError("Evaluation runner must finish successfully before finalization.")
+        except (OSError, ValueError, TypeError) as exc:
             raise ExperimentActionRejectedError(f"Invalid evaluation evidence: {exc}") from exc
 
     async def continue_job(

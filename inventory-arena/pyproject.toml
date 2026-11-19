@@ -58,6 +58,11 @@ inventory_arena = [
     "project_template/.arena/.gitkeep",
     "project_template/*/.gitkeep",
     "project_template/scripts/*.sh",
+    "project_template/scripts/*.py",
+    "project_template/configs/*.yaml",
+    "project_template_custom/AGENTS.md",
+    "project_template_custom/scripts/*",
+    "project_template_custom/configs/*.yaml",
     "services/api/static/*",
 ]
 

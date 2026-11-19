@@ -181,19 +181,17 @@ def build_mcp_server(
     @_tool_errors
     async def dispatch_experiment_evaluation(
         experiment_id: ExperimentId,
-        policy_bundle: Annotated[str, Field(description="Frozen bundle directory relative to the project root.")],
-        scenario: Annotated[str, Field(description="Inventory Lab scenario catalog ID.")],
-        evaluation_protocol: Annotated[str, Field(description="Evaluation protocol YAML path in the project.")],
-        horizon: Annotated[int, Field(gt=0, strict=True, description="Warm-up plus measurement periods.")],
-        device: str = "cpu",
-        num_envs: Annotated[int, Field(gt=0, strict=True)] = 1,
-        policy_seed: Annotated[int, Field(ge=0, le=2**63 - 1, strict=True)] = 0,
-        catalog: Annotated[str | None, Field(description="Optional project-relative scenario catalog.")] = None,
+        config_path: Annotated[
+            str, Field(description="Evaluator-owned configuration file relative to the project root."),
+        ],
+        inputs: Annotated[
+            dict[str, str] | None,
+            Field(description="Named project-relative input files or directories; the evaluator defines their names."),
+        ] = None,
     ) -> str:
-        """Run the native evaluator directly as a managed process without an agent."""
+        """Run the configured evaluator as a managed process without an agent."""
         return await experiment_operations.dispatch_experiment_evaluation(
-            experiment_id, policy_bundle, scenario, evaluation_protocol, horizon,
-            device, num_envs, policy_seed, catalog,
+            experiment_id, config_path, inputs,
         )
 
     @server.tool(tags={"mutation"}, annotations=_MUTATION_ANNOTATIONS)

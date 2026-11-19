@@ -5,34 +5,18 @@
 
 from __future__ import annotations
 
-import math
 from datetime import UTC, datetime
 from enum import StrEnum
 from pathlib import Path
-from typing import Annotated, ClassVar, Literal, Self, TypeAlias, cast
+from typing import ClassVar, Literal, Self, TypeAlias
 from uuid import uuid4
 
-from pydantic import BaseModel, BeforeValidator, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field
 
+from ..evaluation import MetricValue as MetricValue
 from .evaluation import EvaluationSpec
 
 ExperimentStatusTone: TypeAlias = Literal["neutral", "info", "warning", "success", "danger"]
-
-
-def _json_number(value: object) -> float:
-    """Reject coercible non-JSON numbers before Pydantic can normalize them."""
-    if type(value) not in (int, float):
-        raise ValueError("Metric values must be finite JSON numbers")
-    try:
-        number = float(cast(int | float, value))
-    except OverflowError:
-        raise ValueError("Metric values must be finite JSON numbers") from None
-    if not math.isfinite(number):
-        raise ValueError("Metric values must be finite JSON numbers")
-    return number
-
-
-MetricValue = Annotated[float, BeforeValidator(_json_number)]
 
 
 class ExperimentStatus(StrEnum):
@@ -55,7 +39,7 @@ class ExperimentStatus(StrEnum):
         "neutral",
     )
     DEVELOP = ("DEVELOP", "Implement or train the approach described by the experiment plan.", "warning")
-    EVALUATE = ("EVALUATE", "Evaluate the frozen policy with Inventory Lab and persist its results.", "info")
+    EVALUATE = ("EVALUATE", "Evaluate the frozen candidate with the configured runner and persist its results.", "info")
     SUCCESS = (
         "SUCCESS",
         "Terminal state: the experiment goal was met and the final report is written.",

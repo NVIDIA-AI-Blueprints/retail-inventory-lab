@@ -116,8 +116,22 @@ test("evaluation jobs appear separately and expose their stage in job details", 
     run_id: "evaluation/run 1",
     subagent: "evaluator",
     status: "RUNNING",
-    prompt: '{"argv":["uv","run","python","-m","inventory_lab.evaluation"]}',
-    launch_metadata: { experiment_job_role: "evaluator" },
+    prompt: JSON.stringify({
+      schema_version: 1,
+      request_id: "request-1",
+      config_path: "configs/accuracy.json",
+      inputs: { predictions: "data/predictions.csv" },
+      input_hashes: { "configs/accuracy.json": "a".repeat(64), "data/predictions.csv": "b".repeat(64) },
+      runner: ["bash", "scripts/run-evaluation.sh"],
+      result_path: "runs/example/evaluation-request-1/evaluation.json",
+      log_path: "runs/example/evaluation-request-1.log",
+    }),
+    launch_metadata: {
+      experiment_job_role: "evaluator",
+      evaluation_request_id: "request-1",
+      evaluation_result_path: "runs/example/evaluation-request-1/evaluation.json",
+      evaluation_log_path: "runs/example/evaluation-request-1.log",
+    },
   };
   const { context, requests } = detailHarness({
     experiment,
@@ -139,7 +153,10 @@ test("evaluation jobs appear separately and expose their stage in job details", 
   assert.match(context.jobContent.innerHTML, /Stage<\/dt><dd[^>]*>Evaluation<\/dd>/);
   assert.match(context.jobContent.innerHTML, /Backend<\/dt><dd[^>]*>evaluator<\/dd>/);
   assert.match(context.jobContent.innerHTML, />Execution request<\/p>/);
-  assert.match(context.jobContent.innerHTML, /inventory_lab.evaluation/);
+  assert.match(context.jobContent.innerHTML, /configs\/accuracy.json/);
+  assert.match(context.jobContent.innerHTML, /data\/predictions.csv/);
+  assert.match(context.jobContent.innerHTML, /runs\/example\/evaluation-request-1\/evaluation.json/);
+  assert.match(context.jobContent.innerHTML, /runs\/example\/evaluation-request-1.log/);
   assert.equal(requests[1], "/proxy/8081/api/subagent-jobs/evaluation%2Frun%201");
 });
 

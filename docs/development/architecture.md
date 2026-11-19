@@ -104,8 +104,10 @@ advance subsequent work. The manager contract lives in
 Developer workers are ACP-compatible subprocesses such as Codex or Claude
 Code. Evaluation jobs use a built-in process backend that launches the configured
 runner from a persisted, typed request. It uses `asyncio.create_subprocess_exec`
-with explicit arguments; the default runner is a project shell script that
-executes Inventory Lab's evaluator CLI. Evaluation does not invoke a model,
+with explicit arguments; the project adapter owns its evaluator CLI and config
+schema. Arena snapshots an opaque config file and named input paths, then
+validates a generic result receipt. Inventory Lab is the default project adapter.
+Evaluation does not invoke a model,
 agent, or ACP session. The subagent service owns execution, logs, cancellation,
 and recovery for both kinds of jobs.
 The runner starts locally on the Arena host and may implement SSH, file
@@ -146,11 +148,11 @@ commands.
 
 The manager creates a `DRAFT`, develops a falsifiable plan with the user, and
 dispatches one initial developer after approval, moving to `DEVELOP`. The
-developer exports a frozen policy bundle and explicit evaluation inputs. The
+developer prepares an evaluation config and frozen named input paths. The
 judge dispatches evaluation through `dispatch_experiment_evaluation`, moving to
 `EVALUATE`. Arena persists the typed request and invokes the configured runner
-with the frozen inputs. The runner executes Inventory Lab's evaluator and
-collects native results and the receipt at `evaluation.result_path` without
+with the frozen inputs. The runner executes the project's evaluation tool and
+collects its results and generic receipt at `evaluation.result_path` without
 editing the developer's report.
 
 Each completed job enters the judge inbox. The judge may request development or
@@ -158,8 +160,9 @@ evaluation work, finish the experiment successfully once the evaluation receipt
 and report are complete, cancel it as failed, or block for human intervention.
 Finalization validates submitted metrics against the receipt. The judge reads
 the developer's report independently; copying final metrics into it is optional.
-Arena owns the request and lifecycle; Inventory Lab owns policy loading,
-simulation, metric calculation, and evaluation provenance. Each lifecycle action
+Arena owns the request, lifecycle, and generic receipt validation. Project
+adapters own tool-specific commands and schemas; Inventory Lab owns policy
+loading, simulation, and metric calculation for its adapter. Each lifecycle action
 is performed directly through Arena MCP.
 
 Services publish lifecycle events, expose typed models, and reconcile owned

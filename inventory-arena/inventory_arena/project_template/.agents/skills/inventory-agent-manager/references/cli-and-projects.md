@@ -48,8 +48,8 @@ inventory-arena project init codex claude-code /path/to/project
 
 Supported agent types are `codex`, `claude-code`, `dcode`, `opencode`, `zed`,
 `cursor`, `gemini-cli`, and `vscode-copilot`. Initialization installs project
-skills and guidance, standard experiment directories, `scripts/run-evaluation.sh`, the remote
-`inventory-lab` dependency, and the selected Arena MCP configuration:
+skills and guidance, standard experiment directories, evaluation scripts,
+and the selected Arena MCP configuration:
 
 | Agent type | MCP configuration |
 | --- | --- |
@@ -64,7 +64,12 @@ skills and guidance, standard experiment directories, `scripts/run-evaluation.sh
 The operation is additive and idempotent. It preserves existing guidance,
 skills, Git configuration, and client settings. For new empty repositories it
 creates `main` and commits only when an effective Git identity exists.
-The installed evaluation script runs locally by default and is project-owned.
+The default `--evaluator inventory-lab` installs the Lab adapter, the remote
+`inventory-lab` dependency, and cuOpt workflow skills. Use
+`inventory-arena project init --evaluator custom codex /path/to/project` for
+neutral guidance and a generic evaluator stub without Lab or cuOpt dependencies.
+Implement the stub and configure the project's metric catalog before evaluating.
+The installed evaluation script is project-owned.
 Init and update preserve an existing script; update adds it if missing.
 
 Start Arena, then launch the selected external manager from the initialized

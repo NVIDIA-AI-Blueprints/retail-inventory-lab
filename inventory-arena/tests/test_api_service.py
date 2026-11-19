@@ -195,12 +195,14 @@ def _api_service(tmp_path: Path, monkeypatch) -> tuple[APIService, EventBus]:
         "total_cost_std": 4.5,
         "cvar_95_total_cost": 132.0,
     }
-    record_evaluation(experiments, registry, experiment.id, metrics)
+    record_evaluation(experiments, registry, experiment.id, metrics, jobs=subagents.jobs)
     experiments.finalize(
         experiment.id,
         status=ExperimentStatus.SUCCESS,
         metrics=metrics,
     )
+    # The remaining API fixtures focus on the developer job and its activity.
+    subagents.jobs.clear()
     job = SubagentJob(
         subagent="developer",
         status=SubagentJobStatus.DONE,

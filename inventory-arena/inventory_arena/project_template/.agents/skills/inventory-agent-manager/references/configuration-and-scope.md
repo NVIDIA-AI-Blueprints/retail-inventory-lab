@@ -45,21 +45,32 @@ This is the default. `project init` installs the minimal local script;
 `project update` adds it if missing and preserves existing customizations.
 The runner starts from the project root with an absolute JSON request path and
 an absolute local output directory as its two final arguments. The request
-contains `argv` for the native evaluator, `request_id`, `result_path`,
-`log_path`, and the recorded `runner` command. Paths within the JSON are
-project-relative; only the two appended arguments are absolute. Configuration
+contains `schema_version: 1`, `request_id`, `config_path`, named `inputs`,
+`input_hashes`, `result_path`, `log_path`, and the recorded `runner` command.
+The config is project-owned YAML or JSON; Arena does not interpret it.
+Paths within the JSON are project-relative; only the two appended arguments are
+absolute. Configuration
 changes apply to new dispatches after restarting Arena; avoid changing the
 script during active or queued evaluation.
 
-Customize the script for SSH, file transfers, or Slurm. It must wait for native
-evaluation, preserve the attempt's inputs and provenance, and collect the
-receipt and referenced artifacts locally before returning zero. Keep staging
-files outside the native output directory, which must be absent at evaluator
-startup. Arena captures stdout/stderr beside the output directory. It manages
-the local process group; the runner owns remote cancellation and cleanup on
+Customize the script for another tool, SSH, file transfers, or Slurm. It must
+evaluate the frozen inputs, independently compute their actual hashes, and
+collect `evaluation.json` and referenced artifacts locally before returning
+zero. The generic receipt contains `schema_version: 1`, `status: complete`,
+`request_id`, `input_hashes`, finite numeric `metrics`, and output-relative
+`artifacts`; `metadata` is optional. The installed
+`scripts/evaluation_contract.py` loads requests, verifies actual input files,
+and publishes receipts. A receipt and a matching successful job are both
+required for finalization. Arena captures stdout/stderr beside the output
+directory. It manages the local process group; the runner owns remote cancellation and cleanup on
 `SIGTERM`, with two seconds before Arena forcibly kills the local group.
 Remote cancellation must fit within that grace period. Interrupted remote work
 is not reconnected or replayed automatically.
+
+`project init` defaults to `--evaluator inventory-lab`, which installs the Lab
+adapter and dependencies. `--evaluator custom` installs neutral project guidance
+and an evaluator stub, without Inventory Lab or cuOpt dependencies. Implement
+the stub using the generic contract and configure the project's metric catalog.
 
 ## Project Scope
 

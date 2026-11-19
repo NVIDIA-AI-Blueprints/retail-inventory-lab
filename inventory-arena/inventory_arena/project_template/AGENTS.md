@@ -40,12 +40,13 @@ evaluation, follow the manager skill's delegation boundary for that work.
   stack.
 - Treat Inventory Lab as the source of truth for topology, transitions, demand,
   lead times, costs, rewards, constraints, and KPIs.
-- For Arena experiments, export a frozen policy bundle and identify the scenario,
-  evaluation protocol, horizon, and runtime for the explicit **Evaluation** stage.
+- For Arena experiments, export a frozen policy bundle and provide a project
+  evaluation config plus named input paths for the explicit **Evaluation** stage.
   Arena executes that stage through `scripts/run-evaluation.sh` by default,
-  using explicit code execution. The installed script runs Inventory Lab's CLI
-  locally and can be customized for SSH, file transfers, or Slurm. Development
-  smoke results do not replace its persisted receipt.
+  using explicit code execution. `scripts/evaluate_inventory_lab.py` owns the
+  Inventory Lab settings and CLI; Arena treats them as opaque project data.
+  The runner can be customized for SSH, file transfers, or Slurm. Development
+  smoke results do not replace its generic receipt and successful runner job.
 - Require reproducible commands, configurations, seeds, baselines, bundle
   reload evidence, failures, and comparable cost and service results. Failed or
   non-substantive output is not evidence.
@@ -59,6 +60,8 @@ boundaries.
 - `plans/`: user-approved experiment plans.
 - `src/`: experiment implementations.
 - `scripts/run-evaluation.sh`: customizable evaluation execution entry point.
+- `scripts/evaluate_inventory_lab.py`: default tool adapter and native results.
+- `scripts/evaluation_contract.py`: request loading, input hashing, and result publishing.
 - `runs/`: generated training and evaluation artifacts.
 - `.agents/skills/`: reusable project workflows and references.
 - `.arena/`: project-local Arena JSON state; keep it in project history when
