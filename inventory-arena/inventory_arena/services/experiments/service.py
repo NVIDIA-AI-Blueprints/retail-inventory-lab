@@ -543,13 +543,20 @@ class ExperimentService(ApplicationService):
 
         Every attempt owns a fresh output directory and process job. Input
         hashes and the request identity bind finalization to this exact attempt.
+        Completed experiments may be evaluated again without starting new
+        development; earlier receipts and jobs remain part of their history.
         """
         lock = self._dispatch_locks.setdefault(experiment_id, asyncio.Lock())
         async with lock:
             experiment = self.get(experiment_id)
             if existing := self._existing_action_job(experiment_id, _EVALUATOR_ROLE, action_id):
                 return existing
-            if experiment.status not in {ExperimentStatus.DEVELOP, ExperimentStatus.EVALUATE}:
+            if experiment.status not in {
+                ExperimentStatus.DEVELOP,
+                ExperimentStatus.EVALUATE,
+                ExperimentStatus.SUCCESS,
+                ExperimentStatus.FAIL,
+            }:
                 raise InvalidExperimentTransitionError(experiment_id, experiment.status, ExperimentStatus.EVALUATE)
             if self._require_subagents().list_jobs(
                 alive_only=True, launch_metadata={EXPERIMENT_ID_METADATA_KEY: experiment_id}

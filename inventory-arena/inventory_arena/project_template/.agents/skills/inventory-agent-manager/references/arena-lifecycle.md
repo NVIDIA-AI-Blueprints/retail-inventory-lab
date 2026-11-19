@@ -107,6 +107,12 @@ For an explicit status, result, or recovery request:
 
 Do not repeatedly query a running job.
 
+For a requested re-evaluation of a `SUCCESS` or `FAIL` experiment, call
+`dispatch_experiment` with `subagent="evaluator"` and the frozen input paths
+directly. This creates a fresh attempt, clears displayed metrics, and preserves
+old receipts and job history. Do not launch development or restart the
+experiment solely to re-evaluate it.
+
 - Use `pause_experiment` only when the user asks. It stops active workers and
   returns the experiment to DRAFT.
 - Use `restart_experiment` only when the user asks to reopen a SUCCESS or FAIL

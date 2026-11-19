@@ -1057,6 +1057,134 @@ def test_evaluation_receipt_promotes_native_metrics(tmp_path: Path) -> None:
     asyncio.run(run_test())
 
 
+@pytest.mark.parametrize("terminal_status", [ExperimentStatus.SUCCESS, ExperimentStatus.FAIL])
+def test_finished_experiment_can_be_evaluated_again_without_development(
+    tmp_path: Path,
+    terminal_status: ExperimentStatus,
+) -> None:
+    """Reevaluation clears current metrics while preserving earlier evidence and jobs."""
+
+    async def run_test() -> None:
+        """Finalize a real receipt, then create and replay a separate evaluation attempt."""
+        subagents = _FakeSubagents()
+        service = _service(tmp_path, subagents=subagents)
+        experiment = service.create(name="Evaluate again", slug="evaluate-again")
+        service.set_status(experiment.id, ExperimentStatus.DEVELOP)
+        bundle, _ = _evaluation_inputs(tmp_path)
+        previous_job = await service.dispatch(
+            experiment.id,
+            "evaluator",
+            inputs={"candidate": bundle},
+            action_id="judge:previous-evaluation",
+        )
+        metrics = _write_evaluation_receipt(service, experiment.id)
+        assert experiment.report_md_path is not None
+        report = service.artifact_path(experiment.report_md_path)
+        report.write_text("# Frozen candidate evaluation\n", encoding="utf-8")
+        previous_job.status = SubagentJobStatus.DONE
+        completed = service.finalize(experiment.id, status=terminal_status, metrics=metrics)
+        previous_spec = completed.evaluation
+        assert previous_spec is not None
+        previous_receipt = service.artifact_path(previous_spec.result_path)
+        receipt_bytes = previous_receipt.read_bytes()
+
+        replay = await service.dispatch(
+            experiment.id,
+            "evaluator",
+            inputs={"candidate": bundle},
+            action_id="judge:previous-evaluation",
+        )
+        assert replay == previous_job
+        assert service.get(experiment.id) == completed
+
+        current_job = await service.dispatch(
+            experiment.id,
+            "evaluator",
+            inputs={"candidate": bundle},
+            action_id="judge:reevaluation",
+        )
+        current = service.get(experiment.id)
+        assert current.status is ExperimentStatus.EVALUATE
+        assert current.metrics == {}
+        assert current.evaluation is not None
+        assert current.evaluation.request_id != previous_spec.request_id
+        assert current.evaluation.result_path != previous_spec.result_path
+        assert current.evaluation.inputs == previous_spec.inputs
+        assert current.evaluation.input_hashes == previous_spec.input_hashes
+        assert not service.artifact_path(current.evaluation.result_path).exists()
+        assert previous_receipt.read_bytes() == receipt_bytes
+        assert report.read_text(encoding="utf-8") == "# Frozen candidate evaluation\n"
+        assert subagents.list_jobs() == [previous_job, current_job]
+        assert all(job.experiment_role == "evaluator" for job in subagents.list_jobs())
+
+        repeated = await service.dispatch(
+            experiment.id,
+            "evaluator",
+            inputs={"candidate": bundle},
+            action_id="judge:reevaluation",
+        )
+        assert repeated == current_job
+        assert service.get(experiment.id) == current
+        assert len(subagents.dispatches) == 2
+
+    asyncio.run(run_test())
+
+
+@pytest.mark.parametrize("terminal_status", [ExperimentStatus.SUCCESS, ExperimentStatus.FAIL])
+def test_finished_experiment_reevaluation_rejects_active_work_without_mutation(
+    tmp_path: Path,
+    terminal_status: ExperimentStatus,
+) -> None:
+    """Finished status cannot bypass the existing exclusion of active experiment jobs."""
+
+    async def run_test() -> None:
+        """Keep the previous receipt and promoted metrics intact when work is active."""
+        subagents = _FakeSubagents()
+        service = _service(tmp_path, subagents=subagents)
+        experiment = service.create(name="Busy reevaluation", slug="busy-reevaluation")
+        service.set_status(experiment.id, ExperimentStatus.DEVELOP)
+        bundle, _ = _evaluation_inputs(tmp_path)
+        previous_job = await service.dispatch(experiment.id, "evaluator", inputs={"candidate": bundle})
+        metrics = _write_evaluation_receipt(service, experiment.id)
+        assert experiment.report_md_path is not None
+        service.artifact_path(experiment.report_md_path).write_text("# Previous results\n", encoding="utf-8")
+        previous_job.status = SubagentJobStatus.DONE
+        completed = service.finalize(experiment.id, status=terminal_status, metrics=metrics)
+        active_job = await subagents.dispatch(
+            "developer",
+            "Existing experiment work.",
+            launch_metadata={EXPERIMENT_ID_METADATA_KEY: experiment.id, EXPERIMENT_JOB_ROLE_METADATA_KEY: "developer"},
+        )
+
+        with pytest.raises(ExperimentActionRejectedError, match="active experiment work"):
+            await service.dispatch(experiment.id, "evaluator", inputs={"candidate": bundle})
+
+        assert service.get(experiment.id) == completed
+        assert subagents.list_jobs() == [previous_job, active_job]
+        assert len(subagents.dispatches) == 2
+
+    asyncio.run(run_test())
+
+
+def test_draft_experiment_cannot_dispatch_evaluation(tmp_path: Path) -> None:
+    """A draft still requires development before its first official evaluation."""
+
+    async def run_test() -> None:
+        """Reject an otherwise valid evaluation request without creating an attempt."""
+        subagents = _FakeSubagents()
+        service = _service(tmp_path, subagents=subagents)
+        experiment = service.create(name="Draft evaluation", slug="draft-evaluation")
+        bundle, _ = _evaluation_inputs(tmp_path)
+
+        with pytest.raises(ExperimentActionRejectedError, match="cannot transition"):
+            await service.dispatch(experiment.id, "evaluator", inputs={"candidate": bundle})
+
+        assert service.get(experiment.id) == experiment
+        assert not subagents.dispatches
+
+    asyncio.run(run_test())
+
+
 def test_evaluation_blocks_overlapping_work_and_development_invalidates_it(tmp_path: Path) -> None:
     """Changes to a candidate require a new evaluation after active work ends."""
 

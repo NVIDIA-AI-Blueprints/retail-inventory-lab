@@ -470,6 +470,7 @@ def _dispatch_transition_error(
     *,
     stage: str,
 ) -> OperationError:
+    """Explain a rejected workflow transition without excluding valid evaluation retries."""
     return OperationError(
         {
             "scheduled": False,
@@ -478,7 +479,7 @@ def _dispatch_transition_error(
             "stage": stage,
             "current_status": exc.current,
             "requested_status": exc.requested,
-            "suggested_action": "Start or resume work only from a nonterminal experiment status.",
+            "suggested_action": "Prepare a developed, frozen candidate before requesting evaluation.",
         }
     )
 
