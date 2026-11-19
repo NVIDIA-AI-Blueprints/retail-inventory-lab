@@ -34,18 +34,20 @@ def record_evaluation(
     assert experiment.run_dir_path is not None
     root = service.artifact_path(Path("."))
     candidate = experiment.run_dir_path / "fixture-candidate.txt"
-    config_path = experiment.run_dir_path / "fixture-evaluator.json"
+    evaluation_path = Path("evaluation")
+    evaluation = service.artifact_path(evaluation_path)
+    evaluation.mkdir(exist_ok=True)
     service.artifact_path(candidate).write_text("candidate\n", encoding="utf-8")
-    service.artifact_path(config_path).write_text("{}\n", encoding="utf-8")
+    (evaluation / "run.sh").write_text("#!/bin/bash\nexit 0\n", encoding="utf-8")
     result_path = experiment.run_dir_path / "fixture-evaluation" / "evaluation.json"
     spec = EvaluationSpec(
         request_id=f"fixture-{experiment_id}",
-        config_path=config_path,
+        evaluation_path=evaluation_path,
         inputs={"candidate": candidate},
         runner=["fixture-evaluator"],
         result_path=result_path,
         log_path=result_path.parent.with_suffix(".log"),
-        input_hashes=evaluation_input_hashes(root, config_path, {"candidate": candidate}),
+        input_hashes=evaluation_input_hashes(root, evaluation_path, {"candidate": candidate}),
     )
     receipt = {
         "status": "complete",

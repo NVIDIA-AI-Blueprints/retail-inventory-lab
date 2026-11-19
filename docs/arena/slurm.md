@@ -5,7 +5,7 @@ to stage files, submit Slurm jobs, and retrieve results. Record developer
 cluster settings in a project-local skill.
 
 For Arena's explicit Evaluation stage, customize the installed
-`scripts/run-evaluation.sh` to stage inputs, submit and wait for the Slurm job,
+`evaluation/run.sh` to stage inputs, submit and wait for the Slurm job,
 then retrieve its complete output. The default script runs locally and does
 not inherit the developer's cluster setup. Follow the
 [evaluation runner contract](reference.md#evaluation-runner), including remote

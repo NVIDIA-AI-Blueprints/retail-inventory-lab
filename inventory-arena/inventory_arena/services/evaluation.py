@@ -12,6 +12,7 @@ from pathlib import Path
 from typing import Annotated, Literal, cast
 
 from pydantic import (
+    AliasChoices,
     BaseModel,
     BeforeValidator,
     ConfigDict,
@@ -60,10 +61,12 @@ class _EvaluationContract(BaseModel):
 
 
 class EvaluationRequest(_EvaluationContract):
-    """Describe one runner invocation without interpreting its project config."""
+    """Describe one runner invocation without interpreting its evaluation program."""
 
     request_id: str = Field(min_length=1)
-    config_path: Path
+    evaluation_path: Path = Field(
+        default=Path("evaluation"), validation_alias=AliasChoices("evaluation_path", "config_path")
+    )
     inputs: dict[str, Path] = Field(default_factory=dict)
     input_hashes: dict[str, str]
     runner: list[str] = Field(min_length=1)
@@ -116,13 +119,21 @@ def _input_files(root: Path, path: Path, ancestors: frozenset[Path] = frozenset(
         raise ValueError(f"Evaluation input must be an existing file or directory: {path}")
 
 
-def evaluation_input_hashes(root: Path, config_path: Path, inputs: dict[str, Path]) -> dict[str, str]:
-    """Snapshot the runner config and declared inputs using project-relative paths."""
+def evaluation_input_hashes(root: Path, evaluation_path: Path, inputs: dict[str, Path]) -> dict[str, str]:
+    """Snapshot the whole evaluation program and declared project-relative inputs.
+
+    Older persisted requests may identify a single configuration file. New
+    requests identify the evaluation directory so scripts, constants, and
+    protocols are frozen together without prescribing their internal format.
+    """
     root = root.expanduser().resolve()
-    config_file = resolve_project_path(root, config_path)
-    if not config_file.is_file():
-        raise ValueError("Evaluation config must be an existing file.")
-    files = {config_file}
+    evaluation = resolve_project_path(root, evaluation_path)
+    if not evaluation.exists():
+        raise ValueError(
+            f"Evaluation path must be an existing directory or legacy configuration file: {evaluation_path}. "
+            "Initialize or restore the project's evaluation folder before dispatching."
+        )
+    files = set(_input_files(root, evaluation))
     for path in inputs.values():
         files.update(_input_files(root, path))
     return {path.relative_to(root).as_posix(): file_sha256(path) for path in sorted(files)}
@@ -139,7 +150,7 @@ def validate_evaluation_result(root: Path, request: EvaluationRequest) -> Evalua
         raise ValueError("Evaluation result belongs to another request.")
     if result.input_hashes != request.input_hashes:
         raise ValueError("Evaluation result input hashes do not match its request.")
-    if evaluation_input_hashes(root, request.config_path, request.inputs) != request.input_hashes:
+    if evaluation_input_hashes(root, request.evaluation_path, request.inputs) != request.input_hashes:
         raise ValueError("Evaluation inputs changed after the request was created.")
     for path in result.artifacts.values():
         if path.is_absolute() or ".." in path.parts:

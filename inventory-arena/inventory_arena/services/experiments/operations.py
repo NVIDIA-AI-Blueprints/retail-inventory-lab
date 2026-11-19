@@ -306,7 +306,6 @@ class ExperimentOperations:
     async def dispatch_experiment_evaluation(
         self,
         experiment_id: str,
-        config_path: str,
         inputs: dict[str, str] | None = None,
         *,
         action_id: str | None = None,
@@ -315,7 +314,6 @@ class ExperimentOperations:
         try:
             job = await self._experiments.dispatch_evaluation(
                 experiment_id,
-                config_path=config_path,
                 inputs=inputs,
                 action_id=action_id,
             )

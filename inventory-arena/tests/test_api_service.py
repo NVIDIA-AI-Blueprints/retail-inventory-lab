@@ -779,8 +779,17 @@ def test_packaged_research_experiment_dashboard(tmp_path: Path) -> None:
 
     examples = Path(__file__).resolve().parents[2] / "examples"
     registry = tmp_path / ".arena" / "experiments"
-    shutil.copytree(examples / ".arena" / "experiments", registry)
-    for record_path in registry.glob("*.json"):
+    registry.mkdir(parents=True)
+    # Pin the shipped records so local Arena runs cannot enter this fixture.
+    example_ids = (
+        "experiment-62612b8b-d42f-4f9f-9cc5-e93b639c1b73",
+        "experiment-646d4d09-732d-49aa-8770-730c9d8ff3e6",
+        "experiment-841c1418-8d23-47ad-89de-0c7e51722979",
+        "experiment-e5e6a0ac-84ad-4000-b2f1-230c2b71bd61",
+    )
+    for experiment_id in example_ids:
+        record_path = registry / f"{experiment_id}.json"
+        shutil.copy2(examples / ".arena" / "experiments" / record_path.name, record_path)
         record = json.loads(record_path.read_text())
         for key in ("plan_md_path", "report_md_path"):
             target = tmp_path / record[key]

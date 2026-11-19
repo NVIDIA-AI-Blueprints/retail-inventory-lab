@@ -34,11 +34,12 @@ Explain what was tested and how to reproduce it:
 - Record the validation tiers actually completed and policy bundle export and
   reload evidence. For a refactor, describe the preservation checks instead of
   implying that training or policy evaluation occurred.
-- For Arena development, identify the project-relative adapter `config_path`
-  and named `inputs`: `policy_bundle`, `protocol`, and optional `catalog`.
-  The Lab adapter config records scenario, horizon, device, environment batch,
-  and policy seed. These let the judge dispatch the explicit evaluation stage
-  without building a Lab command. Label final metrics as pending until its
+- For Arena development, record the named `inputs`: `policy_bundle` and optional
+  `catalog`. Reference the shared `evaluation/run.sh` settings and
+  `evaluation/protocol.yaml`; do not create an evaluator config or choose separate
+  scenario, protocol, or runtime settings per experiment. These let the judge
+  dispatch the explicit evaluation stage without building a Lab command.
+  Label final metrics as pending until its
   generic receipt and successful runner job exist.
 
 Link configurations, checkpoints/bundles, logs, and raw results where they are

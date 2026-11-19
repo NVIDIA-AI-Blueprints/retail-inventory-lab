@@ -345,7 +345,7 @@ subagents:
 
     assert isinstance(config.subagents.developer, CodexSubagentConfig)
     assert config.subagents.developer.model == "gpt-5.4"
-    assert config.evaluation.runner == ["bash", "scripts/run-evaluation.sh"]
+    assert config.evaluation.runner == ["bash", "evaluation/run.sh"]
 
 
 def test_evaluation_config_preserves_explicit_runner_arguments() -> None:

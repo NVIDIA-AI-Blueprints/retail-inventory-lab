@@ -39,9 +39,9 @@ with its experiment and only genuinely useful shared code in
   recreate that lifecycle in policy code. Direct local development and checks
   remain valid when requested; recording validation evidence is not Arena state.
 - Arena's built-in evaluation process invokes the configured project runner
-  with an opaque config and named inputs after development. The installed
-  Inventory Lab adapter executes the native CLI; projects can customize it for
-  remote execution. No evaluator agent is involved. Development owns candidate
+  with the root `evaluation/` directory and named inputs after development. The
+  installed Inventory Lab adapter executes the native CLI; projects can customize
+  it for remote execution. No evaluator agent is involved. Development owns candidate
   changes and the report; evaluation writes native artifacts and a generic receipt.
 
 ## Workflow
@@ -62,11 +62,16 @@ with its experiment and only genuinely useful shared code in
    with both its parent and an appropriate heuristic baseline.
 7. Tune only after the candidate demonstrates full-run proof of life.
 
-For Arena development, provide a YAML or JSON adapter config containing
-`scenario`, `horizon`, and runtime settings. Record its project-relative
-`config_path` and the named `inputs`: `policy_bundle`, `protocol`, and optional
-`catalog`. These let the judge dispatch the explicit Evaluation stage. Arena
-does not interpret Lab settings; `scripts/evaluate_inventory_lab.py` owns them.
+For Arena development, record the project-relative `policy_bundle` input and
+optional `catalog` input. These let the judge dispatch the explicit Evaluation
+stage. The root `evaluation/` directory owns the project-wide settings and
+protocol. Keep `SCENARIO`, `HORIZON`, `DEVICE`, `NUM_ENVS`, `POLICY_SEED`, and
+`PROTOCOL` constants in `evaluation/run.sh`; it passes them to
+`evaluation/evaluate_inventory_lab.py` as CLI flags. The installed protocol
+uses 90 warmup days and 365 measurement days, for a 455-day horizon. Do not
+create an evaluator configuration file or supply scenario, protocol, or runtime
+settings per experiment. Arena hashes the whole evaluation directory and inputs
+without interpreting Lab settings.
 Smoke and development measurements remain useful validation evidence;
 the final Arena metrics come from that stage's persisted evaluation receipt.
 The report may leave final evaluation pending. The judge reads the receipt

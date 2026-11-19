@@ -90,8 +90,13 @@ cd ~/inventory-discovery
 Replace `codex` with your supported manager type, or select several types.
 Initialization creates a standalone uv project, installs `inventory-lab` from
 GitHub, and adds manager MCP configuration and shared project skills. It also
-creates `scripts/run-evaluation.sh`, the Inventory Lab adapter, and a reusable
-request/result helper. Customize the runner for SSH, file transfers, or Slurm. See the
+creates the root `evaluation/` directory with `run.sh`, the Inventory Lab adapter,
+a reusable request/result helper, and `protocol.yaml`. Shared settings are
+constants in `run.sh`, passed to the adapter as CLI flags. The default protocol
+has 90 warmup days and 365 measurement days, for a 455-day horizon. Each
+experiment supplies only its named candidate inputs, such as `policy_bundle`;
+scenario, protocol, and runtime settings stay shared across the project.
+Customize the runner for SSH, file transfers, or Slurm. See the
 [runner contract](reference.md#evaluation-runner).
 
 Initialization also installs NVIDIA cuOpt workflow skills from the upstream repository through
@@ -113,10 +118,12 @@ The repository example checkout includes its guidance, MCP setup, and `.arena/`
 with four recorded experiments. From `retail-inventory-lab/examples/`, run
 `uv sync --python 3.13 --frozen` to set up its Python environment and local
 Inventory Lab dependency. Then run `inventory-arena project update` to install
-missing evaluation scripts and refresh bundled project guidance, including
+missing `evaluation/` files and refresh bundled project guidance, including
 `AGENTS.md` and bundled skills. Start Arena and your manager as shown below.
 Standalone project initialization above installs the remote library for a new
-project.
+project. Existing scripts and evaluator settings are preserved during update;
+migrate custom commands and any `evaluation.runner` override explicitly when
+adopting the new directory layout.
 
 ## Start Arena and Your Manager
 

@@ -110,8 +110,8 @@ does not authorize unrelated experiment lifecycle changes.
 
 - For Inventory Lab work, route policy implementation and evaluation to the
   installed `inventory-policy-development` skill through Arena's linked worker
-  jobs. Other projects use their own domain guidance. Development provides an
-  evaluation config and named input paths;
+  jobs. Other projects use their own domain guidance. Development provides
+  named candidate input paths under shared project evaluation settings;
   `dispatch_experiment_evaluation` invokes the configured project runner through
   Arena's built-in process backend, without an evaluator agent. The installed
   runner owns the tool-specific command and can be customized for remote

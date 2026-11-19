@@ -330,10 +330,10 @@ def test_project_init_creates_and_commits_project(tmp_path: Path) -> None:
         Path("plans/.gitkeep"),
         Path("runs"),
         Path("runs/.gitkeep"),
-        Path("scripts/run-evaluation.sh"),
-        Path("scripts/evaluate_inventory_lab.py"),
-        Path("scripts/evaluation_contract.py"),
-        Path("configs/evaluation.yaml"),
+        Path("evaluation/run.sh"),
+        Path("evaluation/evaluate_inventory_lab.py"),
+        Path("evaluation/evaluation_contract.py"),
+        Path("evaluation/protocol.yaml"),
         Path(".arena/project.json"),
         Path("src"),
         Path("src/.gitkeep"),
@@ -392,13 +392,14 @@ def test_project_init_creates_and_commits_project(tmp_path: Path) -> None:
         project / ".agents" / "skills" / "run-slurm-cluster" / "scripts" / "submit_slurm_job.sh",
         os.X_OK,
     )
-    assert os.access(project / "scripts" / "run-evaluation.sh", os.X_OK)
+    assert os.access(project / "evaluation" / "run.sh", os.X_OK)
     assert _git(project, "log", "-1", "--pretty=%s") == "Initialize Inventory Agent project"
     assert _git(project, "branch", "--show-current") == "main"
     assert _git(project, "status", "--porcelain") == ""
     assert _git(project, "ls-files", ".venv") == ""
     assert _git(project, "ls-files", ".arena/.gitkeep") == ".arena/.gitkeep"
-    assert _git(project, "ls-files", "scripts/run-evaluation.sh") == "scripts/run-evaluation.sh"
+    assert _git(project, "ls-files", "evaluation/run.sh") == "evaluation/run.sh"
+    assert not (project / "configs" / "evaluation.yaml").exists()
     project_data = tomllib.loads((project / "pyproject.toml").read_text(encoding="utf-8"))
     assert project_data["project"]["dependencies"] == [project_cli._INVENTORY_LAB_REQUIREMENT]
     assert "build-system" not in project_data
@@ -487,7 +488,7 @@ def test_project_update_installs_only_missing_evaluation_runner(
     cli_runner = CliRunner()
     initialized = cli_runner.invoke(main, ["project", "init", "codex", str(project)])
     assert initialized.exit_code == 0, initialized.output
-    evaluation_runner = project / "scripts" / "run-evaluation.sh"
+    evaluation_runner = project / "evaluation" / "run.sh"
     evaluation_runner.unlink()
     custom_content = "#!/usr/bin/env bash\n# Site-specific SSH and Slurm commands.\n"
     linked_runner = tmp_path / "site-runner.sh"
@@ -506,7 +507,7 @@ def test_project_update_installs_only_missing_evaluation_runner(
     if runner_kind == "missing":
         assert (
             evaluation_runner.read_bytes()
-            == project_setup._PROJECT_TEMPLATE.joinpath("scripts", "run-evaluation.sh").read_bytes()
+            == project_setup._PROJECT_TEMPLATE.joinpath("evaluation", "run.sh").read_bytes()
         )
         assert os.access(evaluation_runner, os.X_OK)
     elif runner_kind == "file":
@@ -519,6 +520,35 @@ def test_project_update_installs_only_missing_evaluation_runner(
             assert not linked_runner.exists()
         else:
             assert linked_runner.read_text(encoding="utf-8") == custom_content
+
+
+@pytest.mark.parametrize("evaluator", ["inventory-lab", "custom"])
+def test_project_update_adds_evaluation_folder_without_removing_legacy_files(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    evaluator: str,
+) -> None:
+    """The new folder is additive and leaves previous project-owned execution files intact."""
+    project = tmp_path / "older-project"
+    runner = CliRunner()
+    initialized = runner.invoke(main, ["project", "init", "--evaluator", evaluator, "codex", str(project)])
+    assert initialized.exit_code == 0, initialized.output
+    shutil.rmtree(project / "evaluation")
+    legacy_runner = project / "scripts" / "run-evaluation.sh"
+    legacy_runner.parent.mkdir(exist_ok=True)
+    legacy_runner.write_text("# Existing site-specific runner.\n", encoding="utf-8")
+    legacy_config = project / "configs" / "evaluation.yaml"
+    legacy_config.write_text("site_setting: preserve\n", encoding="utf-8")
+    monkeypatch.setattr(config, "REPO_ROOT", project)
+
+    updated = runner.invoke(main, ["project", "update"])
+
+    assert updated.exit_code == 0, updated.output
+    assert legacy_runner.read_text() == "# Existing site-specific runner.\n"
+    assert legacy_config.read_text() == "site_setting: preserve\n"
+    assert os.access(project / "evaluation" / "run.sh", os.X_OK)
+    assert (project / "evaluation" / "evaluation_contract.py").is_file()
+    assert (project / "evaluation" / "protocol.yaml").exists() is (evaluator == "inventory-lab")
 
 
 def test_project_update_rejects_conflicting_mcp_configuration(
@@ -573,7 +603,7 @@ def test_project_init_preserves_populated_directory(tmp_path: Path, fake_uv: Pat
     existing_skill = existing / ".agents" / "skills" / "inventory-policy-development" / "SKILL.md"
     existing_skill.parent.mkdir(parents=True)
     existing_skill.write_text("custom skill\n", encoding="utf-8")
-    evaluation_runner = existing / "scripts" / "run-evaluation.sh"
+    evaluation_runner = existing / "evaluation" / "run.sh"
     evaluation_runner.parent.mkdir()
     evaluation_runner.write_text("custom evaluation runner\n", encoding="utf-8")
     evaluation_runner.chmod(0o640)
@@ -621,10 +651,10 @@ def test_custom_project_init_skips_domain_dependencies_and_skills(
 
     assert result.exit_code == 0, result.output
     assert json.loads((project / ".arena" / "project.json").read_text()) == {"evaluator": "custom"}
-    assert not (project / "scripts" / "evaluate_inventory_lab.py").exists()
-    assert (project / "scripts" / "evaluate_custom.py").is_file()
-    assert (project / "scripts" / "evaluation_contract.py").is_file()
-    assert "evaluate_custom.py" in (project / "scripts" / "run-evaluation.sh").read_text()
+    assert not (project / "evaluation" / "evaluate_inventory_lab.py").exists()
+    assert (project / "evaluation" / "evaluate_custom.py").is_file()
+    assert (project / "evaluation" / "evaluation_contract.py").is_file()
+    assert "evaluate_custom.py" in (project / "evaluation" / "run.sh").read_text()
     assert "Inventory Lab" not in (project / "AGENTS.md").read_text()
     assert not (project / ".agents" / "skills" / "inventory-policy-development").exists()
     assert (project / ".agents" / "skills" / "inventory-agent-manager" / "SKILL.md").is_file()
@@ -644,23 +674,23 @@ def test_custom_project_reinitialization_and_update_preserve_selected_evaluator(
     runner = CliRunner()
     initialized = runner.invoke(main, ["project", "init", "--evaluator", "custom", "codex", str(project)])
     assert initialized.exit_code == 0, initialized.output
-    adapter = project / "scripts" / "evaluate_custom.py"
-    config_file = project / "configs" / "evaluation.yaml"
+    adapter = project / "evaluation" / "evaluate_custom.py"
+    config_file = project / "evaluation" / "custom-settings.json"
     adapter.write_text("# Project-specific adapter implementation.\n", encoding="utf-8")
     config_file.write_text("custom_setting: 7\n", encoding="utf-8")
 
     reinitialized = runner.invoke(main, ["project", "init", "codex", str(project)])
     assert reinitialized.exit_code == 0, reinitialized.output
-    (project / "scripts" / "run-evaluation.sh").unlink()
+    (project / "evaluation" / "run.sh").unlink()
     monkeypatch.setattr(config, "REPO_ROOT", project)
     updated = runner.invoke(main, ["project", "update"])
 
     assert updated.exit_code == 0, updated.output
-    assert "evaluate_custom.py" in (project / "scripts" / "run-evaluation.sh").read_text()
+    assert "evaluate_custom.py" in (project / "evaluation" / "run.sh").read_text()
     assert adapter.read_text() == "# Project-specific adapter implementation.\n"
     assert config_file.read_text() == "custom_setting: 7\n"
     assert "Inventory Lab" not in (project / "AGENTS.md").read_text()
-    assert not (project / "scripts" / "evaluate_inventory_lab.py").exists()
+    assert not (project / "evaluation" / "evaluate_inventory_lab.py").exists()
     assert not (project / ".agents" / "skills" / "inventory-policy-development").exists()
     assert not fake_npx.exists()
     assert [json.loads(line)[0] for line in fake_uv.read_text().splitlines()] == ["init"]
@@ -672,13 +702,13 @@ def test_project_init_rejects_changing_existing_evaluator_flavor(tmp_path: Path)
     runner = CliRunner()
     initialized = runner.invoke(main, ["project", "init", "--evaluator", "custom", "codex", str(project)])
     assert initialized.exit_code == 0, initialized.output
-    original_runner = (project / "scripts" / "run-evaluation.sh").read_bytes()
+    original_runner = (project / "evaluation" / "run.sh").read_bytes()
 
     result = runner.invoke(main, ["project", "init", "--evaluator", "inventory-lab", "codex", str(project)])
 
     assert result.exit_code == 1
     assert "Project already uses evaluator 'custom'" in result.output
-    assert (project / "scripts" / "run-evaluation.sh").read_bytes() == original_runner
+    assert (project / "evaluation" / "run.sh").read_bytes() == original_runner
 
 
 def test_project_init_requires_uv_before_creating_target(

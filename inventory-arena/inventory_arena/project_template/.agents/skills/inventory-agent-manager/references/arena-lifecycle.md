@@ -41,23 +41,25 @@ to the installed final-report guidance in
 That reference owns the Lab report layout and evidence requirements. Other
 projects use their own report guidance.
 
-Development must identify `config_path`, a project-relative YAML or JSON file,
-and `inputs`, a mapping from runner-defined names to project-relative files or
-directories. Declare every evaluation input, including datasets, checkpoints,
-and tool-specific protocols. The project runner owns config and input schemas;
-Arena snapshots their file hashes without interpreting them. The judge
-dispatches `dispatch_experiment_evaluation` once those inputs are ready. This
+Development must identify `inputs`, a mapping from runner-defined names to
+project-relative candidate files or directories. Declare every candidate input,
+including datasets and checkpoints. The root `evaluation/` directory owns shared
+settings, scripts, and protocols; keep settings as constants in
+`evaluation/run.sh` and pass them to the adapter as CLI flags. Do not create a
+separate evaluator config or pass shared settings per experiment. Arena hashes
+the whole evaluation directory and declared inputs without interpreting them.
+The judge dispatches `dispatch_experiment_evaluation` once those inputs are ready. This
 moves the experiment to EVALUATE and launches a managed process through Arena's
 built-in evaluator backend. Arena invokes the
 configured runner with a persisted JSON request and output directory. The
-default `scripts/run-evaluation.sh` delegates to the project's tool adapter,
+default `evaluation/run.sh` delegates to the project's tool adapter,
 without an agent, model, or developer backend. The process writes evaluation
 artifacts and a generic receipt with independently computed input hashes;
 it does not edit the developer's report.
 The runner can be customized for SSH, transfers, or Slurm and must collect the
 complete output before returning success. It does not inherit the developer's
 execution settings. See [configuration-and-scope.md](configuration-and-scope.md#evaluation-runner).
-Work that requires changing the frozen config or inputs returns to DEVELOP.
+Work that requires changing the frozen evaluation files or inputs returns to DEVELOP.
 
 The experiment's `evaluation` field records its evaluation specification.
 `evaluation.result_path` identifies the project-relative receipt at

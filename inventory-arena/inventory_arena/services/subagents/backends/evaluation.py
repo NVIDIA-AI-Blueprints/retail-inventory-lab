@@ -117,7 +117,8 @@ class EvaluationProcessBackend:
         """Validate and execute a JSON request as a managed process group."""
         request = EvaluationProcessRequest.model_validate_json(message)
         self._validate_request(request)
-        if evaluation_input_hashes(self._workspace_root, request.config_path, request.inputs) != request.input_hashes:
+        actual_hashes = evaluation_input_hashes(self._workspace_root, request.evaluation_path, request.inputs)
+        if actual_hashes != request.input_hashes:
             raise ValueError("Evaluation inputs changed before the runner was launched.")
         state_path = self._state_path(thread_id)
         if self._closed:
@@ -193,7 +194,6 @@ class EvaluationProcessBackend:
             try:
                 record = self._read_record(job.thread_id)
                 expected = EvaluationProcessRequest.model_validate_json(job.prompt)
-                self._validate_request(expected)
                 if record.request != expected:
                     raise ValueError("Saved process request does not match the managed job.")
             except (OSError, ValueError) as error:
@@ -322,7 +322,7 @@ class EvaluationProcessBackend:
             for other in artifacts[index + 1 :]:
                 if artifact.is_relative_to(other) or other.is_relative_to(artifact):
                     raise ValueError("Evaluation output directory, log, and request file must have separate paths.")
-        for path in (request.config_path, *request.inputs.values()):
+        for path in (request.evaluation_path, *request.inputs.values()):
             source = resolve_project_path(self._workspace_root, path)
             if any(source.is_relative_to(artifact) or artifact.is_relative_to(source) for artifact in artifacts):
                 raise ValueError("Evaluation inputs must be separate from output, log, and request artifacts.")
@@ -427,10 +427,13 @@ class EvaluationProcessBackend:
             temporary.unlink(missing_ok=True)
 
     def _read_record(self, thread_id: str) -> _ProcessRecord:
-        """Read a typed ownership record without trusting its artifact paths."""
-        record = _ProcessRecord.model_validate_json(self._state_path(thread_id).read_text(encoding="utf-8"))
-        self._validate_request(record.request)
-        return record
+        """Read ownership without letting changed inputs prevent process cleanup.
+
+        Only the contained sidecar path is accessed here. Launch and result
+        validation enforce request paths separately; cleanup verifies the saved
+        process identity before sending a signal.
+        """
+        return _ProcessRecord.model_validate_json(self._state_path(thread_id).read_text(encoding="utf-8"))
 
     def _lock(self, thread_id: str) -> asyncio.Lock:
         """Serialize launch and cancellation for one managed thread."""

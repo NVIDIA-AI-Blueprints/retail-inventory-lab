@@ -38,16 +38,21 @@ The optional Arena configuration selects one explicit execution command:
 
 ```yaml
 evaluation:
-  runner: [bash, scripts/run-evaluation.sh]
+  runner: [bash, evaluation/run.sh]
 ```
 
-This is the default. `project init` installs the minimal local script;
-`project update` adds it if missing and preserves existing customizations.
+This is the default. `project init` installs the root `evaluation/` directory;
+`project update` adds missing files and preserves existing customizations.
+Shared tool settings are constants in `evaluation/run.sh`, passed as CLI flags
+to its adapter. No separate evaluator configuration file is required. Dispatch
+accepts only the experiment ID and optional named inputs, so each experiment
+uses the same project settings and protocol.
 The runner starts from the project root with an absolute JSON request path and
 an absolute local output directory as its two final arguments. The request
-contains `schema_version: 1`, `request_id`, `config_path`, named `inputs`,
+contains `schema_version: 1`, `request_id`, `evaluation_path: evaluation`, named `inputs`,
 `input_hashes`, `result_path`, `log_path`, and the recorded `runner` command.
-The config is project-owned YAML or JSON; Arena does not interpret it.
+Arena hashes the entire evaluation directory and declared input files, excluding
+Python `__pycache__` directories, without interpreting their tool-specific schemas.
 Paths within the JSON are project-relative; only the two appended arguments are
 absolute. Configuration
 changes apply to new dispatches after restarting Arena; avoid changing the
@@ -59,7 +64,7 @@ collect `evaluation.json` and referenced artifacts locally before returning
 zero. The generic receipt contains `schema_version: 1`, `status: complete`,
 `request_id`, `input_hashes`, finite numeric `metrics`, and output-relative
 `artifacts`; `metadata` is optional. The installed
-`scripts/evaluation_contract.py` loads requests, verifies actual input files,
+`evaluation/evaluation_contract.py` loads requests, verifies actual input files,
 and publishes receipts. A receipt and a matching successful job are both
 required for finalization. Arena captures stdout/stderr beside the output
 directory. It manages the local process group; the runner owns remote cancellation and cleanup on
@@ -71,6 +76,10 @@ is not reconnected or replayed automatically.
 adapter and dependencies. `--evaluator custom` installs neutral project guidance
 and an evaluator stub, without Inventory Lab or cuOpt dependencies. Implement
 the stub using the generic contract and configure the project's metric catalog.
+
+Existing scripts and evaluator settings, including files from the older layout,
+are preserved during project update. Migrate custom commands and any
+`evaluation.runner` override explicitly; update does not delete or rewrite them.
 
 ## Project Scope
 
@@ -90,7 +99,7 @@ projects. Nested Arena projects within one Git repository are independent.
 - `.arena/subagents/`: subagent registry.
 - Repository `AGENTS.md`: instructions consumed by the selected external manager.
 - Repository `.agents/skills/`: workflows consumed by supported external agents.
-- Repository `scripts/run-evaluation.sh`: customizable evaluation execution.
+- Repository `evaluation/run.sh`: customizable evaluation execution.
 
 Do not edit registry files directly. Use Arena MCP tools, the Dashboard, or
 supported CLI commands.

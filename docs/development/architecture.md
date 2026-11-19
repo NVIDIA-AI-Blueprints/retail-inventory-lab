@@ -104,9 +104,14 @@ advance subsequent work. The manager contract lives in
 Developer workers are ACP-compatible subprocesses such as Codex or Claude
 Code. Evaluation jobs use a built-in process backend that launches the configured
 runner from a persisted, typed request. It uses `asyncio.create_subprocess_exec`
-with explicit arguments; the project adapter owns its evaluator CLI and config
-schema. Arena snapshots an opaque config file and named input paths, then
-validates a generic result receipt. Inventory Lab is the default project adapter.
+with explicit arguments; the project adapter owns its evaluator CLI and shared
+settings. Arena snapshots the entire root `evaluation/` directory and named
+input paths, then validates a generic result receipt. Inventory Lab is the
+default project adapter.
+The default runner is `bash evaluation/run.sh`. Shared settings are constants
+in that script, passed to its adapter as CLI flags. Dispatch supplies an
+experiment ID and optional named inputs; it has no per-experiment scenario,
+protocol, or runtime settings and no separate evaluator config file.
 Evaluation does not invoke a model,
 agent, or ACP session. The subagent service owns execution, logs, cancellation,
 and recovery for both kinds of jobs.
@@ -148,7 +153,7 @@ commands.
 
 The manager creates a `DRAFT`, develops a falsifiable plan with the user, and
 dispatches one initial developer after approval, moving to `DEVELOP`. The
-developer prepares an evaluation config and frozen named input paths. The
+developer prepares frozen named input paths for the shared evaluation runner. The
 judge dispatches evaluation through `dispatch_experiment_evaluation`, moving to
 `EVALUATE`. Arena persists the typed request and invokes the configured runner
 with the frozen inputs. The runner executes the project's evaluation tool and
