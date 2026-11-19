@@ -161,7 +161,7 @@ def test_mcp_and_shared_operation_return_identical_results() -> None:
 
 
 def test_mcp_dispatches_explicit_evaluation_inputs() -> None:
-    """The public tool forwards a fixed native request without a freeform prompt."""
+    """The public tool forwards evaluator-owned configuration and named inputs."""
     experiments, subagents, judge_inbox = _services()
     experiment = MagicMock()
     experiment.model_dump.return_value = {"id": "experiment-1", "status": "EVALUATE"}
@@ -177,10 +177,8 @@ def test_mcp_dispatches_explicit_evaluation_inputs() -> None:
                 "dispatch_experiment_evaluation",
                 {
                     "experiment_id": "experiment-1",
-                    "policy_bundle": "src/policy/bundle",
-                    "scenario": "constrained_economic_sku_classes",
-                    "evaluation_protocol": "configs/evaluation.yaml",
-                    "horizon": 455,
+                    "config_path": "configs/custom-evaluator.json",
+                    "inputs": {"checkpoint": "src/model/weights.bin", "dataset": "data/holdout"},
                 },
             )
         assert result.is_error is False
@@ -189,14 +187,8 @@ def test_mcp_dispatches_explicit_evaluation_inputs() -> None:
     asyncio.run(call_tool())
     experiments.dispatch_evaluation.assert_awaited_once_with(
         "experiment-1",
-        policy_bundle="src/policy/bundle",
-        scenario="constrained_economic_sku_classes",
-        evaluation_protocol="configs/evaluation.yaml",
-        horizon=455,
-        device="cpu",
-        num_envs=1,
-        policy_seed=0,
-        catalog=None,
+        config_path="configs/custom-evaluator.json",
+        inputs={"checkpoint": "src/model/weights.bin", "dataset": "data/holdout"},
         action_id=None,
     )
     judge_inbox.clear_blocked_for_experiment.assert_called_once_with("experiment-1")

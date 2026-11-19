@@ -120,8 +120,34 @@ adapter is valid only when those contracts match. Report a rejected checkpoint
 selection as a rejection rather than a successful policy result.
 
 For Arena's explicit evaluation stage, export the directory contract described
-in [policy-design.md](policy-design.md#arena-evaluator-bundles). The native CLI
-accepts separate inputs:
+in [policy-design.md](policy-design.md#arena-evaluator-bundles). Write a project
+adapter config such as `configs/evaluation/candidate.yaml`:
+
+```yaml
+scenario: constrained_economic_sku_classes
+horizon: 365
+device: cpu
+num_envs: 1
+policy_seed: 0
+```
+
+Use the approved horizon and protocol rather than copying this example budget.
+Record the config path and named input paths in the developer's report:
+
+```json
+{
+  "config_path": "configs/evaluation/candidate.yaml",
+  "inputs": {
+    "policy_bundle": "runs/candidate/bundle",
+    "protocol": "configs/evaluation/final.yaml"
+  }
+}
+```
+
+Add an input named `catalog` for a project-owned scenario catalog directory.
+Arena hashes this config and the declared inputs without interpreting their
+schemas. `scripts/evaluate_inventory_lab.py` owns Lab settings and invokes the
+native CLI, whose separate inputs can also be used for development checks:
 
 ```bash
 uv run python -m inventory_lab.evaluation \
@@ -135,13 +161,12 @@ uv run python -m inventory_lab.evaluation \
   --output runs/candidate/evaluation
 ```
 
-Use the approved horizon and protocol rather than copying the example budget.
-Add `--catalog` for a project-owned scenario catalog. Arena builds this command
-in its persisted JSON request, including the output directory and `--request-id`,
-then invokes the configured project runner. The default
-`scripts/run-evaluation.sh` executes the command locally. Customize the script
-for SSH, transfers, or Slurm; it must collect native results locally before
-returning zero. No evaluator agent constructs or executes the command.
+Add `--catalog` for a project-owned scenario catalog. The adapter writes native
+results under the attempt's `native/` directory, then publishes the generic
+`evaluation.json` receipt with actual input hashes and native metrics. Customize
+`scripts/run-evaluation.sh` for SSH, transfers, or Slurm; it must collect the
+complete output locally before returning zero. No evaluator agent constructs
+or executes the command.
 Do not manually fabricate or overwrite a receipt to complete an experiment.
 Development checks can run the CLI directly when authorized, but Arena
 finalization uses the receipt from its explicit evaluation process.

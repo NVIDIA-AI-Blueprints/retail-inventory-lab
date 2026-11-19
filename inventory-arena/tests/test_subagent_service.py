@@ -16,6 +16,7 @@ import pytest
 
 from eventbus_test_utils import wait_for_callbacks
 from inventory_arena.config import ACPSubagentConfig, SubagentsConfig
+from inventory_arena.services.evaluation import EvaluationRequest
 from inventory_arena.services.eventbus import AssistantEvent, EventBus
 from inventory_arena.services.registry import Registry
 from inventory_arena.services.subagents import (
@@ -1325,7 +1326,15 @@ def test_subagent_service_passes_evaluation_request_without_agent_instructions(t
             backends={"developer": developer, "evaluator": evaluator},
             registry=_registry(tmp_path / "jobs"),
         )
-        task = '{"argv":["uv","run","python","-m","inventory_lab.evaluation"]}'
+        task = EvaluationRequest(
+            request_id="evaluation-1",
+            config_path=Path("settings.json"),
+            inputs={"candidate": Path("candidate.bin")},
+            input_hashes={"settings.json": "1" * 64, "candidate.bin": "2" * 64},
+            runner=["bash", "scripts/custom-evaluator.sh"],
+            result_path=Path("runs/evaluation-1/evaluation.json"),
+            log_path=Path("runs/evaluation-1.log"),
+        ).model_dump_json()
 
         job = await service.dispatch(
             "evaluator",
@@ -1378,7 +1387,7 @@ def test_subagent_service_lists_status_and_closes(tmp_path: Path) -> None:
             "name": "evaluator",
             "type": "process",
             "resumable": False,
-            "description": "Run the Inventory Lab evaluator through a managed process or configured script.",
+            "description": "Run the configured evaluation runner as a managed process.",
         },
     ]
     assert service.subagent_status("developer").name == "developer"
@@ -1415,7 +1424,7 @@ def test_subagent_service_from_config_uses_default_store() -> None:
             "name": "evaluator",
             "type": "process",
             "resumable": False,
-            "description": "Run the Inventory Lab evaluator through a managed process or configured script.",
+            "description": "Run the configured evaluation runner as a managed process.",
         },
     ]
 
@@ -1441,6 +1450,6 @@ def test_subagent_service_from_config_uses_configured_descriptions(tmp_path: Pat
             "name": "evaluator",
             "type": "process",
             "resumable": False,
-            "description": "Run the Inventory Lab evaluator through a managed process or configured script.",
+            "description": "Run the configured evaluation runner as a managed process.",
         },
     ]

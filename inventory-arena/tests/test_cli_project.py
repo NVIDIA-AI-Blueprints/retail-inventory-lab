@@ -331,6 +331,10 @@ def test_project_init_creates_and_commits_project(tmp_path: Path) -> None:
         Path("runs"),
         Path("runs/.gitkeep"),
         Path("scripts/run-evaluation.sh"),
+        Path("scripts/evaluate_inventory_lab.py"),
+        Path("scripts/evaluation_contract.py"),
+        Path("configs/evaluation.yaml"),
+        Path(".arena/project.json"),
         Path("src"),
         Path("src/.gitkeep"),
         Path("AGENTS.md"),
@@ -500,9 +504,10 @@ def test_project_update_installs_only_missing_evaluation_runner(
 
     assert updated.exit_code == 0, updated.output
     if runner_kind == "missing":
-        assert evaluation_runner.read_bytes() == project_setup._PROJECT_TEMPLATE.joinpath(
-            "scripts", "run-evaluation.sh"
-        ).read_bytes()
+        assert (
+            evaluation_runner.read_bytes()
+            == project_setup._PROJECT_TEMPLATE.joinpath("scripts", "run-evaluation.sh").read_bytes()
+        )
         assert os.access(evaluation_runner, os.X_OK)
     elif runner_kind == "file":
         assert evaluation_runner.read_text(encoding="utf-8") == custom_content
@@ -599,6 +604,81 @@ def test_project_init_preserves_populated_directory(tmp_path: Path, fake_uv: Pat
         text=True,
     )
     assert head.returncode != 0
+
+
+def test_custom_project_init_skips_domain_dependencies_and_skills(
+    tmp_path: Path,
+    fake_uv: Path,
+    fake_npx: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Custom evaluators start without Inventory Lab, cuOpt, or an npx requirement."""
+    project = tmp_path / "custom-domain"
+    which = project_cli.shutil.which
+    monkeypatch.setattr(project_cli.shutil, "which", lambda name: None if name == "npx" else which(name))
+
+    result = CliRunner().invoke(main, ["project", "init", "--evaluator", "custom", "codex", str(project)])
+
+    assert result.exit_code == 0, result.output
+    assert json.loads((project / ".arena" / "project.json").read_text()) == {"evaluator": "custom"}
+    assert not (project / "scripts" / "evaluate_inventory_lab.py").exists()
+    assert (project / "scripts" / "evaluate_custom.py").is_file()
+    assert (project / "scripts" / "evaluation_contract.py").is_file()
+    assert "evaluate_custom.py" in (project / "scripts" / "run-evaluation.sh").read_text()
+    assert "Inventory Lab" not in (project / "AGENTS.md").read_text()
+    assert not (project / ".agents" / "skills" / "inventory-policy-development").exists()
+    assert (project / ".agents" / "skills" / "inventory-agent-manager" / "SKILL.md").is_file()
+    assert not fake_npx.exists()
+    assert [json.loads(line)[0] for line in fake_uv.read_text().splitlines()] == ["init"]
+    assert tomllib.loads((project / "pyproject.toml").read_text())["project"]["dependencies"] == []
+
+
+def test_custom_project_reinitialization_and_update_preserve_selected_evaluator(
+    tmp_path: Path,
+    fake_uv: Path,
+    fake_npx: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Existing custom projects retain their flavor and project-owned adapter files."""
+    project = tmp_path / "custom-domain"
+    runner = CliRunner()
+    initialized = runner.invoke(main, ["project", "init", "--evaluator", "custom", "codex", str(project)])
+    assert initialized.exit_code == 0, initialized.output
+    adapter = project / "scripts" / "evaluate_custom.py"
+    config_file = project / "configs" / "evaluation.yaml"
+    adapter.write_text("# Project-specific adapter implementation.\n", encoding="utf-8")
+    config_file.write_text("custom_setting: 7\n", encoding="utf-8")
+
+    reinitialized = runner.invoke(main, ["project", "init", "codex", str(project)])
+    assert reinitialized.exit_code == 0, reinitialized.output
+    (project / "scripts" / "run-evaluation.sh").unlink()
+    monkeypatch.setattr(config, "REPO_ROOT", project)
+    updated = runner.invoke(main, ["project", "update"])
+
+    assert updated.exit_code == 0, updated.output
+    assert "evaluate_custom.py" in (project / "scripts" / "run-evaluation.sh").read_text()
+    assert adapter.read_text() == "# Project-specific adapter implementation.\n"
+    assert config_file.read_text() == "custom_setting: 7\n"
+    assert "Inventory Lab" not in (project / "AGENTS.md").read_text()
+    assert not (project / "scripts" / "evaluate_inventory_lab.py").exists()
+    assert not (project / ".agents" / "skills" / "inventory-policy-development").exists()
+    assert not fake_npx.exists()
+    assert [json.loads(line)[0] for line in fake_uv.read_text().splitlines()] == ["init"]
+
+
+def test_project_init_rejects_changing_existing_evaluator_flavor(tmp_path: Path) -> None:
+    """Reinitialization cannot silently convert a customized evaluator scaffold."""
+    project = tmp_path / "custom-domain"
+    runner = CliRunner()
+    initialized = runner.invoke(main, ["project", "init", "--evaluator", "custom", "codex", str(project)])
+    assert initialized.exit_code == 0, initialized.output
+    original_runner = (project / "scripts" / "run-evaluation.sh").read_bytes()
+
+    result = runner.invoke(main, ["project", "init", "--evaluator", "inventory-lab", "codex", str(project)])
+
+    assert result.exit_code == 1
+    assert "Project already uses evaluator 'custom'" in result.output
+    assert (project / "scripts" / "run-evaluation.sh").read_bytes() == original_runner
 
 
 def test_project_init_requires_uv_before_creating_target(

@@ -38,11 +38,11 @@ with its experiment and only genuinely useful shared code in
 - When Arena is used, it owns experiment and worker lifecycle state. Do not
   recreate that lifecycle in policy code. Direct local development and checks
   remain valid when requested; recording validation evidence is not Arena state.
-- Arena's built-in evaluation process invokes the configured project runner for
-  a frozen policy bundle after development. The installed script executes the
-  native Inventory Lab CLI locally; projects can customize it for remote
-  execution. No evaluator agent is involved. Development owns candidate changes
-  and the report; evaluation writes native result artifacts and its receipt.
+- Arena's built-in evaluation process invokes the configured project runner
+  with an opaque config and named inputs after development. The installed
+  Inventory Lab adapter executes the native CLI; projects can customize it for
+  remote execution. No evaluator agent is involved. Development owns candidate
+  changes and the report; evaluation writes native artifacts and a generic receipt.
 
 ## Workflow
 
@@ -62,10 +62,12 @@ with its experiment and only genuinely useful shared code in
    with both its parent and an appropriate heuristic baseline.
 7. Tune only after the candidate demonstrates full-run proof of life.
 
-For Arena development, provide the frozen bundle directory, scenario catalog ID,
-project-relative evaluation protocol YAML, positive simulation horizon, and
-runtime settings in the report so the judge can dispatch the explicit Evaluation
-stage. Smoke and development measurements remain useful validation evidence;
+For Arena development, provide a YAML or JSON adapter config containing
+`scenario`, `horizon`, and runtime settings. Record its project-relative
+`config_path` and the named `inputs`: `policy_bundle`, `protocol`, and optional
+`catalog`. These let the judge dispatch the explicit Evaluation stage. Arena
+does not interpret Lab settings; `scripts/evaluate_inventory_lab.py` owns them.
+Smoke and development measurements remain useful validation evidence;
 the final Arena metrics come from that stage's persisted evaluation receipt.
 The report may leave final evaluation pending. The judge reads the receipt
 independently, so copying final metrics into the report is optional.

@@ -46,8 +46,7 @@ _CASES = [
     ),
     (
         "dispatch_experiment_evaluation",
-        {"experiment_id": "missing", "policy_bundle": "bundle", "scenario": "test",
-         "evaluation_protocol": "protocol.yaml", "horizon": 3},
+        {"experiment_id": "missing", "config_path": "configs/evaluation.yaml", "inputs": {"candidate": "model"}},
         "experiments",
         "dispatch_evaluation",
         True,

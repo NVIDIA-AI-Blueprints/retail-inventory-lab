@@ -21,7 +21,7 @@ from inventory_arena.services.eventbus import EventBus
 from inventory_arena.services.experiments import Experiment, ExperimentService, ExperimentStatus
 from inventory_arena.services.inbox import JudgeInboxService
 from inventory_arena.services.registry import Registry
-from inventory_arena.services.subagents import SubagentService
+from inventory_arena.services.subagents import SubagentJob, SubagentService
 
 
 def test_custom_metric_catalog_flows_through_service_rest_and_mcp(tmp_path: Path, monkeypatch) -> None:
@@ -60,7 +60,8 @@ subagents:
     runtime_config = InventoryAgentConfig.from_yaml_file(config_path)
     event_bus = EventBus()
     subagents = MagicMock(spec=SubagentService)
-    subagents.list_jobs.return_value = []
+    jobs: dict[str, SubagentJob] = {}
+    subagents.list_jobs.side_effect = lambda **filters: [] if filters.get("alive_only") else list(jobs.values())
     subagents.list_pending_permissions.return_value = []
     judge_inbox = MagicMock(spec=JudgeInboxService)
     judge_inbox.is_judging.return_value = False
@@ -80,7 +81,7 @@ subagents:
     experiments.set_status(experiment.id, ExperimentStatus.DEVELOP)
     assert experiment.report_md_path is not None
     (tmp_path / experiment.report_md_path).write_text("# Custom policy report\n", encoding="utf-8")
-    record_evaluation(experiments, registry, experiment.id, {"reward": 91.4, "latency_ms": 18.7})
+    record_evaluation(experiments, registry, experiment.id, {"reward": 91.4, "latency_ms": 18.7}, jobs=jobs)
     experiments.finalize(
         experiment.id,
         status=ExperimentStatus.SUCCESS,

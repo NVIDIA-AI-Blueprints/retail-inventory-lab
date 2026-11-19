@@ -53,7 +53,7 @@ loading it without the trainer object or in-memory training environment.
 
 ### Arena Evaluator Bundles
 
-The explicit Arena evaluator accepts a directory with a `bundle.json` manifest,
+The installed Inventory Lab evaluation adapter accepts a directory with a `bundle.json` manifest,
 an entrypoint Python module, and all files needed for inference. Keep training
 checkpoints separate from this deployable artifact. The manifest uses
 `format: staged-policy-v1`, `adapter: child`, a relative `entrypoint` path, and
@@ -61,7 +61,7 @@ a `files` mapping from relative paths to lowercase SHA-256 digests. Include the
 entrypoint, local support modules, weights, and configuration in `files`; do not
 include `bundle.json` itself. Extra files and symlinks are rejected. Use the
 installed `PolicyBundleManifest` and `verify_policy_bundle` APIs to validate
-the exported directory before handing it to Arena.
+the exported directory before declaring it as the `policy_bundle` evaluation input.
 
 The entrypoint defines `load_policy(directory)` and returns an object with
 `reset(context)` and `act(observation)` methods; `close()` is optional. Loading

@@ -16,23 +16,33 @@ from typing import Any
 import pytest
 
 import inventory_arena.services.subagents.backends.evaluation as evaluation_module
+from inventory_arena.services.evaluation import evaluation_input_hashes
 from inventory_arena.services.subagents.backends.evaluation import EvaluationProcessBackend, EvaluationProcessRequest
 from inventory_arena.services.subagents.backends.protocol import SubagentReconciliationAction
 from inventory_arena.services.subagents.models import SubagentJob, SubagentJobStatus
 
-_WORKER_SOURCE = """
+_RUNNER_SOURCE = """
 import json
-import os
 import signal
 import subprocess
 import sys
 import time
 from pathlib import Path
 
-arguments = sys.argv[1:]
-options = dict(zip(arguments[::2], arguments[1::2]))
-output = Path(options['--output'])
-mode = options['--scenario']
+request_path = Path(sys.argv[-2])
+output = Path(sys.argv[-1])
+request = json.loads(request_path.read_text())
+assert request_path.is_absolute()
+assert output.is_absolute()
+assert not output.exists()
+mode = json.loads(Path(request['config_path']).read_text())['mode']
+Path('runner-invocation.json').write_text(json.dumps({
+    'request': request,
+    'request_path': str(request_path),
+    'output_path': str(output),
+    'arguments': sys.argv[1:-2],
+    'cwd': str(Path.cwd()),
+}))
 print('worker ready', flush=True)
 if mode == 'wait':
     signal.signal(signal.SIGTERM, signal.SIG_IGN)
@@ -42,53 +52,44 @@ if mode == 'wait':
     while True:
         time.sleep(1)
 output.mkdir()
+(output / 'details.txt').write_text('Toy evaluator details')
 if mode != 'missing':
     receipt = {
-        'request_id': 'another-request' if mode == 'wrong-request' else options['--request-id'],
+        'schema_version': 1,
+        'request_id': 'another-request' if mode == 'wrong-request' else request['request_id'],
         'status': 'failed' if mode == 'failed-receipt' else 'complete',
+        'input_hashes': {} if mode == 'wrong-hashes' else request['input_hashes'],
+        'metrics': {'quality': 'high' if mode == 'invalid-metrics' else 3.25},
+        'artifacts': {'details': 'absent.txt' if mode == 'missing-artifact' else 'details.txt'},
+        'metadata': {'evaluator': 'toy'},
     }
     (output / 'evaluation.json').write_text('{' if mode == 'malformed' else json.dumps(receipt))
+if mode == 'changed-input':
+    Path(request['inputs']['dataset']).write_text('changed after launch')
 print('worker finished', flush=True)
 raise SystemExit(7 if mode == 'nonzero' else 0)
 """
 
-_RUNNER_SOURCE = """
-import json
-import sys
-from pathlib import Path
 
-request_path = Path(sys.argv[-2])
-output_path = Path(sys.argv[-1])
-request = json.loads(request_path.read_text())
-assert request_path.is_absolute()
-assert output_path.is_absolute()
-assert not output_path.exists()
-arguments = request['argv'][5:]
-options = dict(zip(arguments[::2], arguments[1::2]))
-assert Path(options['--output']).resolve() == output_path
-Path('runner-invocation.json').write_text(json.dumps({
-    'request': request,
-    'request_path': str(request_path),
-    'output_path': str(output_path),
-    'arguments': sys.argv[1:-2],
-    'cwd': str(Path.cwd()),
-}))
-sys.argv = ['native-evaluator', *arguments]
-""" + _WORKER_SOURCE
-
-
-def _request(mode: str = "success", *, runner: list[str] | None = None) -> EvaluationProcessRequest:
-    """Build the same fixed CLI envelope used by experiment dispatch."""
+def _request(root: Path, mode: str = "success", *, runner: list[str] | None = None) -> EvaluationProcessRequest:
+    """Create a generic toy evaluator with frozen config and dataset files."""
+    config = root / "evaluation-config.json"
+    config.write_text(json.dumps({"mode": mode}), encoding="utf-8")
+    dataset = root / "input.txt"
+    if not dataset.exists():
+        dataset.write_text("Toy dataset", encoding="utf-8")
+    script = root / "runner.py"
+    if not script.exists():
+        script.write_text(_RUNNER_SOURCE, encoding="utf-8")
+    inputs = {"dataset": Path("input.txt")}
     return EvaluationProcessRequest(
-        argv=[
-            "uv", "run", "python", "-m", "inventory_lab.evaluation",
-            "--bundle", "policy", "--scenario", mode, "--protocol", "protocol.yaml",
-            "--horizon", "10", "--output", "evaluation-result", "--request-id", "request-1",
-        ],
+        config_path=Path("evaluation-config.json"),
+        inputs=inputs,
+        input_hashes=evaluation_input_hashes(root, Path("evaluation-config.json"), inputs),
         result_path=Path("evaluation-result/evaluation.json"),
         log_path=Path("evaluation.log"),
         request_id="request-1",
-        runner=runner,
+        runner=[sys.executable, "runner.py"] if runner is None else runner,
     )
 
 
@@ -100,15 +101,15 @@ def _backend(root: Path) -> EvaluationProcessBackend:
 
 
 def _install_worker(monkeypatch: pytest.MonkeyPatch) -> list[tuple[tuple[str, ...], dict[str, Any]]]:
-    """Replace only the evaluator executable while keeping real process semantics."""
+    """Capture generic runner launches while keeping real process semantics."""
     real_spawn = asyncio.create_subprocess_exec
     calls: list[tuple[tuple[str, ...], dict[str, Any]]] = []
 
     async def spawn(*argv: str, **kwargs: Any) -> asyncio.subprocess.Process:
-        """Capture the fixed command and execute a tiny deterministic worker."""
+        """Run the project script with its request and output arguments."""
         calls.append((argv, kwargs))
-        assert argv[:5] == ("uv", "run", "python", "-m", "inventory_lab.evaluation")
-        return await real_spawn(sys.executable, "-c", _WORKER_SOURCE, *argv[5:], **kwargs)
+        assert argv[:2] == (sys.executable, "runner.py")
+        return await real_spawn(*argv, **kwargs)
 
     monkeypatch.setattr(evaluation_module.asyncio, "create_subprocess_exec", spawn)
     monkeypatch.setattr(evaluation_module, "_SHUTDOWN_TIMEOUT_SECONDS", 0.1)
@@ -143,7 +144,9 @@ def _process_running(pid: int) -> bool:
     return True
 
 
-def test_evaluation_backend_executes_fixed_cli_and_saves_log(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_evaluation_backend_executes_generic_runner_and_saves_log(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     """Success requires a real zero exit and the matching complete receipt."""
     calls = _install_worker(monkeypatch)
     backend = _backend(tmp_path)
@@ -151,7 +154,7 @@ def test_evaluation_backend_executes_fixed_cli_and_saves_log(tmp_path: Path, mon
     async def run() -> tuple[str, str]:
         """Run one command and inspect its final service status."""
         thread_id = await backend.new()
-        result = await backend.prompt(thread_id, _request().model_dump_json())
+        result = await backend.prompt(thread_id, _request(tmp_path).model_dump_json())
         assert await backend.job_status(thread_id) is SubagentJobStatus.DONE
         assert backend.status().state == "idle"
         return thread_id, result.state
@@ -179,7 +182,7 @@ def test_evaluation_backend_runs_configured_script_with_request_and_output(tmp_p
     """A configured runner receives the JSON contract as two literal absolute paths."""
     (tmp_path / "runner.py").write_text(_RUNNER_SOURCE, encoding="utf-8")
     literal_argument = "literal; $(touch unexpected-file)"
-    request = _request(runner=[sys.executable, "runner.py", literal_argument])
+    request = _request(tmp_path, runner=[sys.executable, "runner.py", literal_argument])
     backend = _backend(tmp_path)
 
     async def run() -> str:
@@ -203,12 +206,16 @@ def test_evaluation_backend_runs_configured_script_with_request_and_output(tmp_p
     assert backend._read_record(thread_id).request.runner == request.runner
 
 
-@pytest.mark.parametrize("mode", ["nonzero", "missing", "malformed", "wrong-request", "failed-receipt"])
+@pytest.mark.parametrize(
+    "mode",
+    ["nonzero", "missing", "malformed", "wrong-request", "failed-receipt", "wrong-hashes", "invalid-metrics",
+     "missing-artifact", "changed-input"],
+)
 def test_evaluation_backend_requires_valid_receipt_from_configured_runner(tmp_path: Path, mode: str) -> None:
     """Custom execution still requires a matching complete receipt and zero exit."""
     (tmp_path / "runner.py").write_text(_RUNNER_SOURCE, encoding="utf-8")
     backend = _backend(tmp_path)
-    request = _request(mode, runner=[sys.executable, "runner.py"])
+    request = _request(tmp_path, mode, runner=[sys.executable, "runner.py"])
 
     async def run() -> None:
         """Reject unproven success regardless of which runner executed the command."""
@@ -220,10 +227,10 @@ def test_evaluation_backend_requires_valid_receipt_from_configured_runner(tmp_pa
 
 
 @pytest.mark.parametrize("runner", [[], [""], ["   "], ["bash", ""], ["bash", "bad\x00argument"]])
-def test_evaluation_request_rejects_invalid_runner_arguments(runner: list[str]) -> None:
+def test_evaluation_request_rejects_invalid_runner_arguments(tmp_path: Path, runner: list[str]) -> None:
     """Runner configuration must identify explicit arguments that subprocess accepts."""
     with pytest.raises(ValueError):
-        _request(runner=runner)
+        _request(tmp_path, runner=runner)
 
 
 @pytest.mark.parametrize("mode", ["nonzero", "missing", "malformed", "wrong-request", "failed-receipt"])
@@ -237,7 +244,7 @@ def test_evaluation_backend_rejects_failed_or_unproven_results(
     async def run() -> None:
         """Check that every invalid completion becomes a failed managed job."""
         thread_id = await backend.new()
-        result = await backend.prompt(thread_id, _request(mode).model_dump_json())
+        result = await backend.prompt(thread_id, _request(tmp_path, mode).model_dump_json())
         assert result.state == "failed"
         assert "evaluation.log" in result.output
         assert await backend.job_status(thread_id) is SubagentJobStatus.FAIL
@@ -245,28 +252,26 @@ def test_evaluation_backend_rejects_failed_or_unproven_results(
     asyncio.run(run())
 
 
-@pytest.mark.parametrize("use_runner", [False, True])
-@pytest.mark.parametrize("field", ["argv", "result_path", "log_path", "bundle", "output", "request_id", "option"])
+@pytest.mark.parametrize(
+    "field", ["result_path", "log_path", "config_path", "input", "hashes", "output-name", "input-output"]
+)
 def test_evaluation_backend_rejects_unsafe_request_before_launch(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, field: str, use_runner: bool
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, field: str
 ) -> None:
-    """Command substitution and project path escapes never reach subprocess creation."""
+    """Escaping paths, changed inputs, and artifact collisions cannot launch work."""
     calls = _install_worker(monkeypatch)
     backend = _backend(tmp_path)
-    request = _request(runner=["bash", "runner.sh"] if use_runner else None).model_dump()
-    argv = request["argv"]
-    if field == "argv":
-        request["argv"] = [sys.executable, "-c", "print('unexpected')"]
-    elif field in {"result_path", "log_path"}:
+    request = _request(tmp_path).model_dump()
+    if field in {"result_path", "log_path", "config_path"}:
         request[field] = tmp_path.parent / "escaped-file"
-    elif field == "bundle":
-        argv[argv.index("--bundle") + 1] = "../outside-policy"
-    elif field == "output":
-        argv[argv.index("--output") + 1] = "different-output"
-    elif field == "request_id":
-        request["request_id"] = "different-request"
+    elif field == "input":
+        request["inputs"] = {"dataset": Path("../outside-input")}
+    elif field == "hashes":
+        request["input_hashes"] = {}
+    elif field == "output-name":
+        request["result_path"] = Path("evaluation-result/wrong.json")
     else:
-        argv.extend(["--unknown-command", "arbitrary"])
+        request["inputs"] = {"dataset": Path(".")}
 
     async def run() -> None:
         """Assert validation rejects the request before any child can start."""
@@ -281,7 +286,7 @@ def test_evaluation_backend_rejects_unsafe_request_before_launch(
 def test_evaluation_backend_preserves_existing_runner_artifacts(tmp_path: Path, artifact: str) -> None:
     """A runner cannot overwrite a request or log left by an earlier attempt."""
     (tmp_path / "runner.py").write_text(_RUNNER_SOURCE, encoding="utf-8")
-    request = _request(runner=[sys.executable, "runner.py"])
+    request = _request(tmp_path, runner=[sys.executable, "runner.py"])
     artifact_path = tmp_path / (request.request_path if artifact == "request" else request.log_path)
     artifact_path.write_text("existing artifact", encoding="utf-8")
     backend = _backend(tmp_path)
@@ -303,7 +308,7 @@ def test_evaluation_backend_preserves_existing_runner_artifacts(tmp_path: Path, 
 def test_evaluation_backend_rejects_runner_request_path_conflicts(tmp_path: Path, escape: bool) -> None:
     """Request files must neither alias the log nor follow a symlink outside the project."""
     backend = _backend(tmp_path)
-    request = _request(runner=["bash", "runner.sh"])
+    request = _request(tmp_path, runner=["bash", "runner.sh"])
     if escape:
         (tmp_path / request.request_path).symlink_to(tmp_path.parent / "outside-request.json")
     else:
@@ -327,7 +332,7 @@ def test_evaluation_backend_rejects_preexisting_receipt(tmp_path: Path, monkeypa
 
     async def run() -> None:
         """Fail safely before subprocess launch when the output already exists."""
-        result = await backend.prompt(await backend.new(), _request().model_dump_json())
+        result = await backend.prompt(await backend.new(), _request(tmp_path).model_dump_json())
         assert result.state == "failed"
         assert "already exists" in result.output
 
@@ -343,7 +348,7 @@ def test_evaluation_backend_stops_configured_runner_and_children(
     (tmp_path / "runner.py").write_text(_RUNNER_SOURCE, encoding="utf-8")
     monkeypatch.setattr(evaluation_module, "_SHUTDOWN_TIMEOUT_SECONDS", 0.1)
     backend = _backend(tmp_path)
-    request = _request("wait", runner=[sys.executable, "runner.py"])
+    request = _request(tmp_path, "wait", runner=[sys.executable, "runner.py"])
 
     async def run() -> None:
         """Cancel a real script after its child has started and verify both stop."""
@@ -364,7 +369,7 @@ def test_evaluation_backend_recovers_configured_runner_without_replaying(tmp_pat
     """A completed runner keeps its exact command and can finalize after service restart."""
     (tmp_path / "runner.py").write_text(_RUNNER_SOURCE, encoding="utf-8")
     backend = _backend(tmp_path)
-    request = _request(runner=[sys.executable, "runner.py"])
+    request = _request(tmp_path, runner=[sys.executable, "runner.py"])
 
     async def run() -> None:
         """Recover the durable successful exit without starting another script."""
@@ -396,7 +401,7 @@ def test_evaluation_backend_stops_worker_and_children(
     async def run() -> None:
         """Stop a SIGTERM-resistant worker after it has launched a child."""
         thread_id = await backend.new()
-        task = asyncio.create_task(backend.prompt(thread_id, _request("wait").model_dump_json()))
+        task = asyncio.create_task(backend.prompt(thread_id, _request(tmp_path, "wait").model_dump_json()))
         await _wait_for(lambda: _running_request_ready(tmp_path))
         process = backend._processes[thread_id]
         child_pid = int((tmp_path / "child.pid").read_text())
@@ -438,7 +443,7 @@ def test_evaluation_backend_stop_during_launch_keeps_process_owned(
 
         monkeypatch.setattr(evaluation_module.asyncio, "create_subprocess_exec", delayed_spawn)
         thread_id = await backend.new()
-        task = asyncio.create_task(backend.prompt(thread_id, _request("wait").model_dump_json()))
+        task = asyncio.create_task(backend.prompt(thread_id, _request(tmp_path, "wait").model_dump_json()))
         await entered.wait()
         if operation == "stop":
             stop = asyncio.create_task(backend.stop(thread_id))
@@ -471,7 +476,7 @@ def test_evaluation_backend_reconcile_does_not_replay_submitted_command(
     """Restart completes proven success and interrupts commands without a saved zero exit."""
     calls = _install_worker(monkeypatch)
     backend = _backend(tmp_path)
-    request = _request()
+    request = _request(tmp_path)
 
     async def run() -> None:
         """Simulate recovery after a finished process but before service completion."""
@@ -506,7 +511,7 @@ def test_evaluation_backend_reconcile_redispatches_only_unsubmitted_job(tmp_path
         subagent="evaluator",
         status=SubagentJobStatus.PENDING,
         submission_started=False,
-        prompt=_request().model_dump_json(),
+        prompt=_request(tmp_path).model_dump_json(),
     )
 
     decision = asyncio.run(backend.reconcile(job))
@@ -521,7 +526,7 @@ def test_evaluation_backend_reconcile_does_not_replay_existing_launch_record(tmp
     async def run() -> None:
         """Recover conservatively when a sidecar already records an attempted launch."""
         thread_id = await backend.new()
-        request = _request()
+        request = _request(tmp_path)
         backend._write_record(thread_id, evaluation_module._ProcessRecord(request=request))
         decision = await backend.reconcile(
             SubagentJob(
@@ -531,6 +536,35 @@ def test_evaluation_backend_reconcile_does_not_replay_existing_launch_record(tmp
         )
         assert decision.action is SubagentReconciliationAction.INTERRUPT
         assert "manual cleanup" in decision.reason
+
+    asyncio.run(run())
+
+
+def test_evaluation_backend_interrupts_submitted_legacy_request(tmp_path: Path) -> None:
+    """An older native CLI request cannot be interpreted or replayed as a generic runner."""
+    backend = _backend(tmp_path)
+    legacy_request = {
+        "argv": ["uv", "run", "python", "-m", "inventory_lab.evaluation"],
+        "request_id": "legacy-request",
+        "result_path": "legacy/evaluation.json",
+        "log_path": "legacy.log",
+    }
+
+    async def run() -> None:
+        """Retain the interruption boundary when a saved sidecar uses the old schema."""
+        thread_id = await backend.new()
+        state_path = backend._state_path(thread_id)
+        state_path.parent.mkdir(parents=True)
+        state_path.write_text(json.dumps({"request": legacy_request, "phase": "running"}), encoding="utf-8")
+        decision = await backend.reconcile(
+            SubagentJob(
+                subagent="evaluator", thread_id=thread_id, status=SubagentJobStatus.RUNNING,
+                submission_started=True, prompt=json.dumps(legacy_request),
+            )
+        )
+        assert decision.action is SubagentReconciliationAction.INTERRUPT
+        assert "ownership could not be verified" in decision.reason
+        assert not backend._processes
 
     asyncio.run(run())
 
@@ -546,7 +580,7 @@ def test_evaluation_backend_reconcile_kills_only_matching_process_identity(
     async def run() -> None:
         """Recover a running worker through a fresh backend instance."""
         thread_id = await backend.new()
-        request = _request("wait")
+        request = _request(tmp_path, "wait")
         task = asyncio.create_task(backend.prompt(thread_id, request.model_dump_json()))
         await _wait_for(lambda: _running_request_ready(tmp_path))
         process = backend._processes[thread_id]
@@ -575,7 +609,7 @@ def test_evaluation_backend_reconcile_never_signals_reused_process_id(
     async def run() -> None:
         """Simulate stale PID ownership while keeping a real worker alive for the assertion."""
         thread_id = await backend.new()
-        request = _request("wait")
+        request = _request(tmp_path, "wait")
         task = asyncio.create_task(backend.prompt(thread_id, request.model_dump_json()))
         await _wait_for(lambda: _running_request_ready(tmp_path))
         process = backend._processes[thread_id]

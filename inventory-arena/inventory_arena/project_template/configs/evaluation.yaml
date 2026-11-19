@@ -1,0 +1,7 @@
+# Inventory Lab adapter settings. Policy and protocol paths are named inputs in
+# dispatch_experiment_evaluation, rather than embedded in this configuration.
+scenario: constrained_economic_sku_classes
+horizon: 100
+device: cpu
+num_envs: 1
+policy_seed: 0

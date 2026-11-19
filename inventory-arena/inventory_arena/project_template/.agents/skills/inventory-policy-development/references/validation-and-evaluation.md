@@ -31,12 +31,14 @@ and throughput or memory regressions.
 ## Fair Comparison
 
 For Arena work, an explicit EVALUATE stage follows development. Export a frozen
-policy bundle, record its evaluation inputs, and let Arena dispatch evaluation.
+policy bundle, write an adapter config, record its named evaluation inputs, and
+let Arena dispatch evaluation using `config_path` and `inputs`.
 Arena invokes the configured project runner as a managed process with a
 persisted JSON request and output directory. The default
-`scripts/run-evaluation.sh` runs `uv run python -m inventory_lab.evaluation`
-locally with the request's arguments and request ID.
-No evaluator agent is involved. The process writes native results and a receipt;
+`scripts/run-evaluation.sh` delegates to `scripts/evaluate_inventory_lab.py`,
+which owns the Lab config schema and constructs the native CLI command.
+No evaluator agent is involved. The adapter keeps native results under
+`native/` and writes Arena's generic receipt with independently computed hashes;
 policy or protocol changes, further training, and report edits belong to
 development. A customized runner may stage inputs, use SSH or Slurm, and collect
 the complete output before returning success. Developer execution settings are

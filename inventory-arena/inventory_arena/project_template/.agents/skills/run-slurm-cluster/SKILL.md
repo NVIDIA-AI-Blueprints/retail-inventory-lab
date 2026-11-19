@@ -75,8 +75,9 @@ Read `references/site-and-containers.md` for new-site and container details.
    possible, sync the fix, and rerun the smallest confirming job.
 7. Scale only when the requested work needs it and environment, data, code,
    checkpoint/bundle, and evaluation paths have evidence at the smaller tier.
-   Readability refactors do not require full retraining. Use
-   `inventory-policy-development` for the appropriate validation scope.
+   Readability refactors do not require full retraining. Use the project's
+   domain guidance for validation scope; Inventory Lab projects can use
+   `inventory-policy-development` when it is installed.
 
 Keep run inputs stable while jobs are active, including on shared storage. Set
 the job working directory explicitly; a path on the editing machine is not

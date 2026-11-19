@@ -12,7 +12,7 @@ For a hosted development environment with Slurm compute, start with
 - macOS, Linux, or Windows with WSL2.
 - Git, `curl`, and access to GitHub.
 - Python 3.11–3.13 and `uv` for the Python environment.
-- Node.js/npm with `npx` for project initialization and developer integrations.
+- Node.js/npm with `npx` for Inventory Lab initialization and developer integrations.
 - A supported external manager and its credentials, plus credentials for the judge endpoint.
 
 A CPU supports small simulator checks. Use an NVIDIA GPU for larger batched
@@ -90,8 +90,8 @@ cd ~/inventory-discovery
 Replace `codex` with your supported manager type, or select several types.
 Initialization creates a standalone uv project, installs `inventory-lab` from
 GitHub, and adds manager MCP configuration and shared project skills. It also
-creates `scripts/run-evaluation.sh`, a minimal local evaluator runner you can
-customize for SSH, file transfers, or Slurm. See the
+creates `scripts/run-evaluation.sh`, the Inventory Lab adapter, and a reusable
+request/result helper. Customize the runner for SSH, file transfers, or Slurm. See the
 [runner contract](reference.md#evaluation-runner).
 
 Initialization also installs NVIDIA cuOpt workflow skills from the upstream repository through
@@ -103,10 +103,18 @@ shared directory. Run project Python commands with `uv run`.
 Existing files and conflicting configuration values are preserved during init.
 For details, see [project initialization](reference.md#project-initialization).
 
+To use another evaluation tool, initialize with
+`inventory-arena project init --evaluator custom codex ~/my-project`.
+This installs neutral guidance and an evaluator stub without Inventory Lab or
+cuOpt dependencies. Implement the stub and configure your metric catalog;
+[evaluation runners](evaluation-runners.md) includes a complete example.
+
 The repository example checkout includes its guidance, MCP setup, and `.arena/`
 with four recorded experiments. From `retail-inventory-lab/examples/`, run
 `uv sync --python 3.13 --frozen` to set up its Python environment and local
-Inventory Lab dependency, then start Arena and your manager as shown below.
+Inventory Lab dependency. Then run `inventory-arena project update` to install
+missing evaluation scripts and refresh bundled project guidance, including
+`AGENTS.md` and bundled skills. Start Arena and your manager as shown below.
 Standalone project initialization above installs the remote library for a new
 project.
 

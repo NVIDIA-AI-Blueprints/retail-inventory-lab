@@ -8,14 +8,12 @@ from __future__ import annotations
 import json
 from pathlib import Path
 
+from inventory_arena.services.evaluation import evaluation_input_hashes
 from inventory_arena.services.experiments import Experiment, ExperimentService, ExperimentStatus
-from inventory_arena.services.experiments.evaluation import (
-    EvaluationSpec,
-    evaluation_input_hashes,
-    file_sha256,
-)
+from inventory_arena.services.experiments.evaluation import EvaluationSpec
 from inventory_arena.services.experiments.models import MetricValue
 from inventory_arena.services.registry import Registry
+from inventory_arena.services.subagents import SubagentJob, SubagentJobStatus
 
 
 def record_evaluation(
@@ -23,6 +21,8 @@ def record_evaluation(
     registry: Registry[Experiment],
     experiment_id: str,
     metrics: dict[str, MetricValue],
+    *,
+    jobs: dict[str, SubagentJob],
 ) -> EvaluationSpec:
     """Seed completed evaluation evidence without running a simulator or worker.
 
@@ -33,31 +33,25 @@ def record_evaluation(
     experiment = service.get(experiment_id)
     assert experiment.run_dir_path is not None
     root = service.artifact_path(Path("."))
-    bundle = experiment.run_dir_path / "fixture-policy"
-    protocol = experiment.run_dir_path / "fixture-protocol.yaml"
-    service.artifact_path(bundle).mkdir(parents=True, exist_ok=True)
-    service.artifact_path(bundle / "bundle.json").write_text("{}\n", encoding="utf-8")
-    service.artifact_path(protocol).write_text("seeds: [1]\n", encoding="utf-8")
+    candidate = experiment.run_dir_path / "fixture-candidate.txt"
+    config_path = experiment.run_dir_path / "fixture-evaluator.json"
+    service.artifact_path(candidate).write_text("candidate\n", encoding="utf-8")
+    service.artifact_path(config_path).write_text("{}\n", encoding="utf-8")
+    result_path = experiment.run_dir_path / "fixture-evaluation" / "evaluation.json"
     spec = EvaluationSpec(
         request_id=f"fixture-{experiment_id}",
-        policy_bundle=bundle,
-        scenario="fixture/scenario",
-        evaluation_protocol=protocol,
-        horizon=2,
-        result_path=experiment.run_dir_path / "fixture-evaluation" / "evaluation.json",
-        input_hashes=evaluation_input_hashes(root, bundle, protocol, None),
+        config_path=config_path,
+        inputs={"candidate": candidate},
+        runner=["fixture-evaluator"],
+        result_path=result_path,
+        log_path=result_path.parent.with_suffix(".log"),
+        input_hashes=evaluation_input_hashes(root, config_path, {"candidate": candidate}),
     )
     receipt = {
         "status": "complete",
         "request_id": spec.request_id,
-        "scenario_reference": spec.scenario,
-        "protocol_sha256": file_sha256(service.artifact_path(protocol)),
-        "execution": {
-            "horizon": spec.horizon,
-            "device": spec.device,
-            "num_envs": spec.num_envs,
-            "policy_seed": spec.policy_seed,
-        },
+        "schema_version": 1,
+        "input_hashes": spec.input_hashes,
         "metrics": metrics,
     }
     result_path = service.artifact_path(spec.result_path)
@@ -66,4 +60,15 @@ def record_evaluation(
     experiment.evaluation = spec
     registry.save(experiment)
     service.set_status(experiment_id, ExperimentStatus.EVALUATE)
+    job = SubagentJob(
+        subagent="evaluator",
+        status=SubagentJobStatus.DONE,
+        prompt=spec.model_dump_json(),
+        launch_metadata={
+            "experiment_id": experiment_id,
+            "experiment_job_role": "evaluator",
+            "evaluation_request_id": spec.request_id,
+        },
+    )
+    jobs[job.run_id] = job
     return spec

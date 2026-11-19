@@ -11,7 +11,7 @@ Experiment statuses are:
 
 - `DRAFT`: planning and approval;
 - `DEVELOP`: implementation or training;
-- `EVALUATE`: evaluation of a frozen policy bundle with explicit inputs;
+- `EVALUATE`: explicit code execution over frozen project inputs;
 - `SUCCESS`: terminal success with a final report;
 - `FAIL`: terminal failure with a final report.
 
@@ -34,26 +34,30 @@ Use `update_experiment` only for editable metadata such as name or parent.
 After the plan is approved, use `dispatch_experiment_development` for exactly
 one initial developer job, then return control to the user. Include the
 approved plan path, experiment source directory, and report path from the
-experiment record. Request the full lab report at `report_md_path`, normally
-`src/<slug>/README.md`.
-Direct the developer to the final-report guidance in
+experiment record. Request the full experiment report at `report_md_path`,
+normally `src/<slug>/README.md`. For Inventory Lab projects, direct the developer
+to the installed final-report guidance in
 [inventory-policy-development](../../inventory-policy-development/references/experiment-report.md).
-That reference owns the report layout and evidence requirements.
+That reference owns the Lab report layout and evidence requirements. Other
+projects use their own report guidance.
 
-Development must identify a frozen policy bundle, scenario catalog ID,
-project-relative evaluation protocol YAML, positive simulation horizon, and
-runtime settings. The judge dispatches `dispatch_experiment_evaluation` once
-those inputs are ready. This moves the experiment to EVALUATE and launches a
-managed process through Arena's built-in evaluator backend. Arena invokes the
+Development must identify `config_path`, a project-relative YAML or JSON file,
+and `inputs`, a mapping from runner-defined names to project-relative files or
+directories. Declare every evaluation input, including datasets, checkpoints,
+and tool-specific protocols. The project runner owns config and input schemas;
+Arena snapshots their file hashes without interpreting them. The judge
+dispatches `dispatch_experiment_evaluation` once those inputs are ready. This
+moves the experiment to EVALUATE and launches a managed process through Arena's
+built-in evaluator backend. Arena invokes the
 configured runner with a persisted JSON request and output directory. The
-default `scripts/run-evaluation.sh` executes
-`uv run python -m inventory_lab.evaluation` locally, without an agent, model, or
-developer backend. The process writes native evaluation results and a receipt;
+default `scripts/run-evaluation.sh` delegates to the project's tool adapter,
+without an agent, model, or developer backend. The process writes evaluation
+artifacts and a generic receipt with independently computed input hashes;
 it does not edit the developer's report.
 The runner can be customized for SSH, transfers, or Slurm and must collect the
 complete output before returning success. It does not inherit the developer's
 execution settings. See [configuration-and-scope.md](configuration-and-scope.md#evaluation-runner).
-Work that requires changing the frozen candidate or protocol returns to DEVELOP.
+Work that requires changing the frozen config or inputs returns to DEVELOP.
 
 The experiment's `evaluation` field records its evaluation specification.
 `evaluation.result_path` identifies the project-relative receipt at
@@ -78,7 +82,7 @@ For an explicit status, result, or recovery request:
 - Use `stop_subagent` only when the user asks to stop active work.
 - Use `continue_experiment_job` only for an `INTERRUPTED` linked developer job.
   Preserve the experiment and worker continuity reported by Arena. Interrupted
-  native evaluation processes and legacy evaluator-agent jobs require a fresh
+  evaluation processes and legacy evaluator-agent jobs require a fresh
   evaluation dispatch. During startup, Arena can dispatch a pending evaluation
   only when submission never began and no process launch record exists;
   submitted work is never replayed automatically. Arena stops its local process
