@@ -247,8 +247,8 @@ def test_pause_stops_active_jobs_and_returns_experiment_to_draft(tmp_path: Path)
         subagents = _FakeSubagents()
         service = _service(tmp_path, subagents=subagents)
         experiment = service.create(name="Policy search", slug="policy-search")
-        first = await service.dispatch(experiment.id, "Implement the policy.")
-        second = await service.dispatch(experiment.id, "Evaluate the policy.")
+        first = await service.dispatch(experiment.id, "developer", prompt="Implement the policy.")
+        second = await service.dispatch(experiment.id, "developer", prompt="Evaluate the policy.")
 
         paused = await service.pause(experiment.id)
 
@@ -346,7 +346,7 @@ def test_delete_rejects_experiment_with_active_jobs(tmp_path: Path) -> None:
         subagents = _FakeSubagents()
         service = _service(tmp_path, subagents=subagents)
         experiment = service.create(name="Active experiment", slug="active-experiment")
-        job = await service.dispatch(experiment.id, "Develop the policy.")
+        job = await service.dispatch(experiment.id, "developer", prompt="Develop the policy.")
 
         with pytest.raises(ExperimentActionRejectedError, match=job.run_id):
             service.delete(experiment.id)
@@ -363,7 +363,7 @@ def test_cancel_stops_active_jobs_and_finishes_experiment_as_failed(tmp_path: Pa
         subagents = _FakeSubagents()
         service = _service(tmp_path, subagents=subagents)
         experiment = service.create(name="Policy search", slug="policy-search")
-        job = await service.dispatch(experiment.id, "Develop the policy.")
+        job = await service.dispatch(experiment.id, "developer", prompt="Develop the policy.")
 
         cancelled = await service.cancel(experiment.id)
 
@@ -536,12 +536,12 @@ def test_experiment_dispatch_links_jobs_and_resolves_activity(tmp_path: Path) ->
 
         development = await service.dispatch(
             experiment.id,
-            "Implement the selected policy.",
+            "developer", prompt="Implement the selected policy.",
             thread_id="developer-thread",
         )
         second_development = await service.dispatch(
             experiment.id,
-            "Run the evaluation fixes.",
+            "developer", prompt="Run the evaluation fixes.",
             thread_id="developer-thread",
         )
 
@@ -565,12 +565,12 @@ def test_experiment_dispatch_reuses_judge_action(tmp_path: Path) -> None:
 
         first = await service.dispatch(
             experiment.id,
-            "Implement policy A.",
+            "developer", prompt="Implement policy A.",
             action_id="judge:run-1:0",
         )
         second = await service.dispatch(
             experiment.id,
-            "Implement policy A.",
+            "developer", prompt="Implement policy A.",
             action_id="judge:run-1:0",
         )
 
@@ -755,7 +755,7 @@ def test_development_dispatch_starts_from_draft(tmp_path: Path) -> None:
         service = _service(tmp_path, subagents=subagents)
         experiment = service.create(name="Direct development", slug="direct-development")
 
-        development = await service.dispatch(experiment.id, "Implement the completed plan.")
+        development = await service.dispatch(experiment.id, "developer", prompt="Implement the completed plan.")
         jobs = subagents.list_jobs(launch_metadata={EXPERIMENT_ID_METADATA_KEY: experiment.id})
 
         assert service.get(experiment.id).status is ExperimentStatus.DEVELOP
@@ -782,6 +782,39 @@ def _evaluation_inputs(root: Path) -> tuple[str, str]:
     return bundle.name, protocol.relative_to(root).as_posix()
 
 
+@pytest.mark.parametrize(
+    ("subagent", "arguments", "message"),
+    [
+        ("developer", {}, "requires a nonblank prompt"),
+        ("developer", {"prompt": ""}, "requires a nonblank prompt"),
+        ("developer", {"prompt": " \n "}, "requires a nonblank prompt"),
+        ("developer", {"prompt": "Implement the policy", "inputs": {}}, "does not accept evaluator inputs"),
+        ("evaluator", {"prompt": "Evaluate the policy"}, "does not accept a prompt or thread_id"),
+        ("evaluator", {"prompt": ""}, "does not accept a prompt or thread_id"),
+        ("evaluator", {"thread_id": "old-thread"}, "does not accept a prompt or thread_id"),
+        ("researcher", {"prompt": "Search policies"}, "Unknown experiment subagent"),
+    ],
+)
+def test_dispatch_rejects_invalid_worker_arguments_before_mutation(
+    tmp_path: Path, subagent: str, arguments: dict[str, object], message: str,
+) -> None:
+    """Mixed role arguments cannot launch work or alter experiment state."""
+
+    async def run_test() -> None:
+        """Validate the shared entry point before any role-specific side effects."""
+        subagents = _FakeSubagents()
+        service = _service(tmp_path, subagents=subagents)
+        experiment = service.create(name="Dispatch arguments", slug="dispatch-arguments")
+
+        with pytest.raises(ExperimentActionRejectedError, match=message):
+            await service.dispatch(experiment.id, subagent, **arguments)
+
+        assert service.get(experiment.id) == experiment
+        assert not subagents.dispatches
+
+    asyncio.run(run_test())
+
+
 def _write_evaluation_receipt(service: ExperimentService, experiment_id: str) -> dict[str, float]:
     """Persist a tool-independent evaluation result for service validation."""
     spec = service.get(experiment_id).evaluation
@@ -806,6 +839,40 @@ def _write_evaluation_receipt(service: ExperimentService, experiment_id: str) ->
     return metrics
 
 
+@pytest.mark.parametrize("finalized", [False, True])
+def test_developer_action_replay_preserves_later_evaluation(tmp_path: Path, finalized: bool) -> None:
+    """Replaying an old dispatch cannot clear newer official evidence or final metrics."""
+
+    async def run_test() -> None:
+        """Advance past development, then retry its already recorded judge action."""
+        subagents = _FakeSubagents()
+        service = _service(tmp_path, subagents=subagents)
+        experiment = service.create(name="Replay development", slug="replay-development")
+        development = await service.dispatch(
+            experiment.id, "developer", prompt="Implement policy A.", action_id="judge:development:0",
+        )
+        development.status = SubagentJobStatus.DONE
+        bundle, _ = _evaluation_inputs(tmp_path)
+        evaluation = await service.dispatch(experiment.id, "evaluator", inputs={"candidate": bundle})
+        if finalized:
+            metrics = _write_evaluation_receipt(service, experiment.id)
+            assert experiment.report_md_path is not None
+            service.artifact_path(experiment.report_md_path).write_text("# Evaluated policy\n", encoding="utf-8")
+            evaluation.status = SubagentJobStatus.DONE
+            service.finalize(experiment.id, status=ExperimentStatus.SUCCESS, metrics=metrics)
+        current = service.get(experiment.id)
+
+        replay = await service.dispatch(
+            experiment.id, "developer", prompt="Implement policy A.", action_id="judge:development:0",
+        )
+
+        assert replay == development
+        assert service.get(experiment.id) == current
+        assert len(subagents.dispatches) == 2
+
+    asyncio.run(run_test())
+
+
 def test_evaluation_dispatch_owns_stage_and_frozen_request(tmp_path: Path) -> None:
     """Evaluation dispatches a structured process request to its own backend."""
 
@@ -817,8 +884,8 @@ def test_evaluation_dispatch_owns_stage_and_frozen_request(tmp_path: Path) -> No
         service.set_status(experiment.id, ExperimentStatus.DEVELOP)
         bundle, _ = _evaluation_inputs(tmp_path)
 
-        job = await service.dispatch_evaluation(
-            experiment.id, inputs={"candidate": bundle}, action_id="judge:eval:0",
+        job = await service.dispatch(
+            experiment.id, "evaluator", inputs={"candidate": bundle}, action_id="judge:eval:0",
         )
         current = service.get(experiment.id)
 
@@ -845,8 +912,8 @@ def test_evaluation_dispatch_owns_stage_and_frozen_request(tmp_path: Path) -> No
             "result_path", "log_path", "request_id", "runner",
         }
 
-        replay = await service.dispatch_evaluation(
-            experiment.id, inputs={"candidate": bundle}, action_id="judge:eval:0",
+        replay = await service.dispatch(
+            experiment.id, "evaluator", inputs={"candidate": bundle}, action_id="judge:eval:0",
         )
         assert replay == job
         assert len(subagents.dispatches) == 1
@@ -872,8 +939,8 @@ def test_evaluation_runner_configuration_is_snapshotted_in_persisted_request(tmp
         bundle, _ = _evaluation_inputs(tmp_path)
         evaluation_config.runner.append("later-config-edit")
 
-        job = await service.dispatch_evaluation(
-            experiment.id, inputs={"candidate": bundle},
+        job = await service.dispatch(
+            experiment.id, "evaluator", inputs={"candidate": bundle},
         )
 
         request = EvaluationProcessRequest.model_validate_json(job.prompt)
@@ -898,8 +965,8 @@ def test_success_requires_current_complete_evaluation(tmp_path: Path, mutation: 
         experiment = service.create(name="Frozen policy", slug="frozen-policy")
         service.set_status(experiment.id, ExperimentStatus.DEVELOP)
         bundle, protocol = _evaluation_inputs(tmp_path)
-        await service.dispatch_evaluation(
-            experiment.id, inputs={"candidate": bundle},
+        await service.dispatch(
+            experiment.id, "evaluator", inputs={"candidate": bundle},
         )
         metrics = _write_evaluation_receipt(service, experiment.id)
         current = service.get(experiment.id)
@@ -949,7 +1016,7 @@ def test_evaluation_dispatch_requires_project_directory(tmp_path: Path, evaluati
             (tmp_path / "evaluation").write_text("misplaced config\n", encoding="utf-8")
 
         with pytest.raises(ValueError, match="evaluation directory is missing"):
-            await service.dispatch_evaluation(experiment.id)
+            await service.dispatch(experiment.id, "evaluator")
 
         current = service.get(experiment.id)
         assert current.status is ExperimentStatus.DEVELOP
@@ -969,8 +1036,8 @@ def test_evaluation_receipt_promotes_native_metrics(tmp_path: Path) -> None:
         experiment = service.create(name="Completed policy", slug="completed-policy")
         service.set_status(experiment.id, ExperimentStatus.DEVELOP)
         bundle, _ = _evaluation_inputs(tmp_path)
-        evaluation = await service.dispatch_evaluation(
-            experiment.id, inputs={"candidate": bundle},
+        evaluation = await service.dispatch(
+            experiment.id, "evaluator", inputs={"candidate": bundle},
         )
         metrics = _write_evaluation_receipt(service, experiment.id)
         assert experiment.report_md_path is not None
@@ -998,20 +1065,20 @@ def test_evaluation_blocks_overlapping_work_and_development_invalidates_it(tmp_p
         subagents = _FakeSubagents()
         service = _service(tmp_path, subagents=subagents)
         experiment = service.create(name="Retry policy", slug="retry-policy")
-        development = await service.dispatch(experiment.id, "Implement policy.")
+        development = await service.dispatch(experiment.id, "developer", prompt="Implement policy.")
         bundle, _ = _evaluation_inputs(tmp_path)
         with pytest.raises(ExperimentActionRejectedError, match="active experiment work"):
-            await service.dispatch_evaluation(
-                experiment.id, inputs={"candidate": bundle},
+            await service.dispatch(
+                experiment.id, "evaluator", inputs={"candidate": bundle},
             )
         development.status = SubagentJobStatus.DONE
-        evaluation = await service.dispatch_evaluation(
-            experiment.id, inputs={"candidate": bundle},
+        evaluation = await service.dispatch(
+            experiment.id, "evaluator", inputs={"candidate": bundle},
         )
         with pytest.raises(ExperimentActionRejectedError, match="active evaluation"):
-            await service.dispatch(experiment.id, "Fix the policy.")
+            await service.dispatch(experiment.id, "developer", prompt="Fix the policy.")
         evaluation.status = SubagentJobStatus.DONE
-        await service.dispatch(experiment.id, "Fix the policy.")
+        await service.dispatch(experiment.id, "developer", prompt="Fix the policy.")
 
         current = service.get(experiment.id)
         assert current.status is ExperimentStatus.DEVELOP
@@ -1037,8 +1104,8 @@ def test_failed_evaluation_startup_preserves_durable_attempt(tmp_path: Path) -> 
     async def run_test() -> None:
         """Attempt dispatch and retain a recoverable evaluation request."""
         with pytest.raises(RuntimeError, match="backend unavailable"):
-            await service.dispatch_evaluation(
-                experiment.id, inputs={"candidate": bundle},
+            await service.dispatch(
+                experiment.id, "evaluator", inputs={"candidate": bundle},
             )
 
     service = _service(tmp_path, subagents=FailingSubagents())
@@ -1060,7 +1127,7 @@ def test_continuing_experiment_job_appends_role_history(tmp_path: Path) -> None:
         subagents = _FakeSubagents()
         service = _service(tmp_path, subagents=subagents)
         experiment = service.create(name="Policy search", slug="policy-search")
-        original = await service.dispatch(experiment.id, "Implement policies.")
+        original = await service.dispatch(experiment.id, "developer", prompt="Implement policies.")
 
         continued = await service.continue_job(experiment.id, original.run_id, "Finish the report.")
 
@@ -1079,7 +1146,7 @@ def test_continuing_developer_job_retains_report_destination(tmp_path: Path) -> 
         subagents = _FakeSubagents()
         service = _service(tmp_path, subagents=subagents)
         experiment = service.create(name="Policy search", slug="policy-search")
-        original = await service.dispatch(experiment.id, "Implement the policy.")
+        original = await service.dispatch(experiment.id, "developer", prompt="Implement the policy.")
         original.status = SubagentJobStatus.INTERRUPTED
 
         continued = await service.continue_job(experiment.id, original.run_id, "Finish the evaluation.")

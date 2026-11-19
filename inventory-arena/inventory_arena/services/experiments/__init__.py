@@ -15,6 +15,7 @@ from .models import (
     Experiment,
     ExperimentStatus,
     ExperimentStatusDetail,
+    ExperimentSubagent,
 )
 from .service import (
     ExperimentActionRejectedError,
@@ -36,6 +37,7 @@ __all__ = [
     "ExperimentStatus",
     "ExperimentStatusChanged",
     "ExperimentStatusDetail",
+    "ExperimentSubagent",
     "ExperimentUpdated",
     "InvalidExperimentTransitionError",
     "Stop",

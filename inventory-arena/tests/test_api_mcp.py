@@ -19,9 +19,11 @@ from langchain_core.messages import AIMessage
 from inventory_arena.cli import project_setup
 from inventory_arena.services.api.mcp import JUDGE_LIFECYCLE_TOOL_NAMES, build_judge_mcp_server, build_mcp_server
 from inventory_arena.services.eventbus import EventBus
-from inventory_arena.services.experiments.models import Experiment
+from inventory_arena.services.experiments.models import Experiment, ExperimentSubagent
 from inventory_arena.services.experiments.operations import ExperimentOperations
+from inventory_arena.services.experiments.service import ExperimentService
 from inventory_arena.services.inbox import JudgeInboxItem, JudgeInboxService
+from inventory_arena.services.registry import Registry
 from inventory_arena.services.subagents import SubagentJob, SubagentNotConnectedError
 
 _EXPECTED_TOOLS = {
@@ -37,8 +39,7 @@ _EXPECTED_TOOLS = {
     "cancel_experiment",
     "finish_experiment",
     "block_experiment",
-    "dispatch_experiment_development",
-    "dispatch_experiment_evaluation",
+    "dispatch_experiment",
     "continue_experiment_job",
     "list_subagents",
     "get_subagent_status",
@@ -126,14 +127,18 @@ def test_mcp_lists_stable_tool_surface_tags_and_annotations() -> None:
         assert set(project_setup._MUTATING_ARENA_TOOLS) == {
             item.name for item in tools if item.annotations and not item.annotations.read_only_hint
         }
-        dispatch = next(item for item in tools if item.name == "dispatch_experiment_development")
+        dispatch = next(item for item in tools if item.name == "dispatch_experiment")
         assert set(dispatch.input_schema["properties"]) == {
             "experiment_id",
+            "subagent",
             "prompt",
+            "inputs",
             "thread_id",
         }
-        evaluate = next(item for item in tools if item.name == "dispatch_experiment_evaluation")
-        assert set(evaluate.input_schema["properties"]) == {"experiment_id", "inputs"}
+        assert set(dispatch.input_schema["required"]) == {"experiment_id", "subagent"}
+        assert dispatch.input_schema["properties"]["subagent"]["enum"] == ["developer", "evaluator"]
+        assert "dispatch_experiment_development" not in tool_names
+        assert "dispatch_experiment_evaluation" not in tool_names
         finish = next(item for item in tools if item.name == "finish_experiment")
         assert set(finish.input_schema["properties"]) == {
             "experiment_id",
@@ -162,36 +167,125 @@ def test_mcp_and_shared_operation_return_identical_results() -> None:
     asyncio.run(compare_results())
 
 
-def test_mcp_dispatches_explicit_evaluation_inputs() -> None:
-    """The public tool forwards experiment inputs to the shared project evaluator."""
+@pytest.mark.parametrize("subagent", ["developer", "evaluator"])
+def test_mcp_dispatches_selected_worker_role(subagent: ExperimentSubagent) -> None:
+    """One public tool routes developer instructions and frozen evaluator inputs."""
     experiments, subagents, judge_inbox = _services()
+    inputs = {"checkpoint": "src/model/weights.bin", "dataset": "data/holdout"} if subagent == "evaluator" else None
+    prompt = "Implement the approved plan." if subagent == "developer" else None
+    thread_id = "developer-thread" if subagent == "developer" else None
     experiment = MagicMock()
-    experiment.model_dump.return_value = {"id": "experiment-1", "status": "EVALUATE"}
+    status = "EVALUATE" if subagent == "evaluator" else "DEVELOP"
+    experiment.model_dump.return_value = {"id": "experiment-1", "status": status}
     job = MagicMock()
     job.model_dump.return_value = {"run_id": "evaluation-1"}
     experiments.get.return_value = experiment
-    experiments.dispatch_evaluation = AsyncMock(return_value=job)
+    experiments.dispatch = AsyncMock(return_value=job)
 
     async def call_tool() -> None:
         """Dispatch through the real MCP boundary and inspect its receipt."""
         async with Client(build_mcp_server(experiments, subagents, judge_inbox)) as client:
             result = await client.call_tool(
-                "dispatch_experiment_evaluation",
+                "dispatch_experiment",
                 {
                     "experiment_id": "experiment-1",
-                    "inputs": {"checkpoint": "src/model/weights.bin", "dataset": "data/holdout"},
+                    "subagent": subagent,
+                    "prompt": prompt,
+                    "inputs": inputs,
+                    "thread_id": thread_id,
                 },
             )
         assert result.is_error is False
-        assert json.loads(result.data)["experiment"]["status"] == "EVALUATE"
+        payload = json.loads(result.data)
+        assert payload["experiment"]["status"] == status
+        assert ("Evaluation" if subagent == "evaluator" else "Development") in payload["message"]
 
     asyncio.run(call_tool())
-    experiments.dispatch_evaluation.assert_awaited_once_with(
+    experiments.dispatch.assert_awaited_once_with(
         "experiment-1",
-        inputs={"checkpoint": "src/model/weights.bin", "dataset": "data/holdout"},
+        subagent,
+        prompt=prompt,
+        inputs=inputs,
+        thread_id=thread_id,
         action_id=None,
     )
-    judge_inbox.clear_blocked_for_experiment.assert_called_once_with("experiment-1")
+    if subagent == "evaluator":
+        judge_inbox.clear_blocked_for_experiment.assert_called_once_with("experiment-1")
+        judge_inbox.clear_blocked_for_thread.assert_not_called()
+    else:
+        judge_inbox.clear_blocked_for_thread.assert_called_once_with(thread_id)
+        judge_inbox.clear_blocked_for_experiment.assert_not_called()
+
+
+@pytest.mark.parametrize(
+    "arguments",
+    [
+        {},
+        {"experiment_id": "experiment-1"},
+        {"subagent": "developer", "prompt": "Implement the plan."},
+        {"experiment_id": "experiment-1", "subagent": "judge", "prompt": "Implement the plan."},
+    ],
+)
+def test_mcp_dispatch_requires_an_experiment_and_supported_worker(arguments: dict[str, str]) -> None:
+    """Missing fields and unsupported worker names fail before reaching the service."""
+    experiments, subagents, judge_inbox = _services()
+    experiments.dispatch = AsyncMock()
+
+    async def call_tool() -> None:
+        """Inspect schema rejections through the actual MCP transport."""
+        async with Client(build_mcp_server(experiments, subagents, judge_inbox)) as client:
+            result = await client.call_tool("dispatch_experiment", arguments, raise_on_error=False)
+        assert result.is_error is True
+
+    asyncio.run(call_tool())
+    experiments.dispatch.assert_not_awaited()
+    judge_inbox.clear_blocked_for_thread.assert_not_called()
+    judge_inbox.clear_blocked_for_experiment.assert_not_called()
+
+
+@pytest.mark.parametrize(
+    "arguments",
+    [
+        {"subagent": "developer"},
+        {"subagent": "developer", "prompt": "   "},
+        {"subagent": "developer", "prompt": "Implement the plan.", "inputs": {}},
+        {"subagent": "evaluator", "prompt": ""},
+        {"subagent": "evaluator", "thread_id": "developer-thread"},
+    ],
+)
+def test_mcp_rejects_incompatible_worker_arguments_before_dispatch(
+    tmp_path: Path,
+    arguments: dict[str, object],
+) -> None:
+    """Invalid argument combinations cannot launch a worker, mutate state, or clear blocks."""
+    _mock_experiments, subagents, judge_inbox = _services()
+    subagents.dispatch = AsyncMock()
+    experiments = ExperimentService(
+        registry=Registry(tmp_path / "experiments", record_type=Experiment, key=lambda record: record.id),
+        repo_root=tmp_path,
+        subagents=subagents,
+    )
+    experiment = experiments.create(name="Validate arguments", slug="validate-arguments")
+    original = experiments.get(experiment.id).model_dump()
+
+    async def call_tool() -> None:
+        """Exercise the owning service's validation through one public endpoint."""
+        async with Client(build_mcp_server(experiments, subagents, judge_inbox)) as client:
+            result = await client.call_tool(
+                "dispatch_experiment",
+                {"experiment_id": experiment.id, **arguments},
+                raise_on_error=False,
+            )
+        assert result.is_error is True
+        payload = json.loads(result.content[0].text)
+        assert payload["scheduled"] is False
+        assert payload["stage"] == ("development" if arguments["subagent"] == "developer" else "evaluation")
+
+    asyncio.run(call_tool())
+    assert experiments.get(experiment.id).model_dump() == original
+    subagents.dispatch.assert_not_awaited()
+    judge_inbox.clear_blocked_for_thread.assert_not_called()
+    judge_inbox.clear_blocked_for_experiment.assert_not_called()
 
 
 def test_mcp_rejects_non_json_metric_values_before_finalization() -> None:
@@ -244,8 +338,8 @@ def test_mcp_returns_actionable_subagent_startup_errors() -> None:
     async def call_tool() -> None:
         async with Client(build_mcp_server(experiments, subagents, judge_inbox)) as client:
             result = await client.call_tool(
-                "dispatch_experiment_development",
-                {"experiment_id": "experiment-1", "prompt": "Implement the plan."},
+                "dispatch_experiment",
+                {"experiment_id": "experiment-1", "subagent": "developer", "prompt": "Implement the plan."},
                 raise_on_error=False,
             )
         assert result.is_error is True
@@ -276,9 +370,10 @@ def test_experiment_operations_clear_recovered_and_terminal_judge_blocks() -> No
     operations = ExperimentOperations(experiments, subagents, judge_inbox)
 
     async def apply_operations() -> None:
-        await operations.dispatch_experiment_development(
+        await operations.dispatch_experiment(
             "experiment-1",
-            "Retry the work.",
+            "developer",
+            prompt="Retry the work.",
             thread_id="thread-1",
         )
         await operations.cancel_experiment("experiment-1")

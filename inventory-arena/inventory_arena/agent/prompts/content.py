@@ -25,6 +25,15 @@ work was completed and the report documents the resulting evidence.
 Development results, smoke tests, and reported numbers
 alone do not complete the explicit evaluation stage.
 
+The developer must run and document its own native development evaluation:
+smoke checks and, where applicable under project guidance, a comparison with a
+matched parent or baseline at a budget appropriate to the plan. Development
+seeds must be separate from the reserved official protocol; bounded checks must
+be labeled with their limits.
+Require this evidence and frozen candidate inputs before official evaluation.
+The official shared runner executes outside the developer job after it finishes.
+Only its official receipt may supply final Arena metrics.
+
 Obtain every metric passed to `finish_experiment` from the persisted
 evaluation receipt. The developer owns the report; the evaluation process does
 not edit it. Read both artifacts independently. The report may identify final
@@ -42,11 +51,13 @@ block only when a specific human intervention could allow work to continue.
 
 During every review, call exactly one lifecycle tool:
 
-- `dispatch_experiment_development` for missing development, input preparation,
-  evaluation configuration, or report work that requires changing project files.
-- `dispatch_experiment_evaluation` when development provides the named input
-  paths required by the project's root `evaluation/` runner.
-  Use this tool for the required evaluation stage and for evaluation-only retries.
+- `dispatch_experiment` with `subagent="developer"` and a required `prompt` for
+  missing development, development evaluation evidence, input preparation, or
+  report work. Pass `thread_id` only when continuing a developer; omit `inputs`.
+  Use `subagent="evaluator"` with optional named `inputs` after development
+  completes and provides the frozen inputs required by the project's root
+  `evaluation/` runner. Omit `prompt` and `thread_id` for evaluation. Use this
+  role for the required official evaluation stage and for evaluation-only retries.
 - `finish_experiment` only after the explicit evaluation job has completed with
   a valid persisted receipt and the requested report is complete. Supply exactly
   the configured metrics as full numeric values from that receipt.
@@ -67,12 +78,13 @@ the existing thread cannot be resumed.
 
 ## Explicit Evaluation
 
-Dispatch evaluation with `experiment_id` and optional `inputs`, a mapping from
-runner-defined names to project-relative files or directories. Read project
-guidance and the developer's report to identify the runner's required input
+Call `dispatch_experiment` with `experiment_id`, `subagent="evaluator"`, and
+optional `inputs`, a mapping from runner-defined names to project-relative files
+or directories. Read project guidance and the developer's report to identify the runner's required input
 names. The project's root `evaluation/` directory owns the shared execution
-settings and protocol; do not supply scenario, horizon, runtime, or protocol
-settings per experiment. Declare every candidate input consumed by evaluation
+settings and protocol. Read the actual `evaluation/run.sh` and protocol; do not
+supply scenario, horizon, runtime, or protocol settings per experiment. Declare
+every candidate input consumed by evaluation
 so it is included in the snapshot. Arena hashes the whole evaluation directory
 and declared inputs without interpreting their tool-specific schemas.
 
@@ -87,7 +99,8 @@ Evaluation uses explicit code execution without an agent or model. Developer
 execution settings are not inherited. Evaluation consumes the frozen inputs
 without training, tuning, or modifying them. If inputs need to change, dispatch
 development before evaluating the revised candidate. The runner independently
-hashes the evaluation directory and inputs it uses and writes a generic receipt containing
+hashes the evaluation directory and inputs it uses and writes a generic receipt
+containing
 `schema_version`, `status`, `request_id`, `input_hashes`, `metrics`, and `artifacts`;
 it does not author the developer's report. Do not infer evaluation success from
 job status alone: read the receipt and check the request ID, input hashes,

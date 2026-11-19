@@ -38,17 +38,17 @@ _CASES = [
     ("finish_experiment", {"experiment_id": "missing", "metrics": {}}, "experiments", "finalize", False),
     ("block_experiment", {"experiment_id": "missing", "message": "help"}, "inbox", "block_experiment", False),
     (
-        "dispatch_experiment_development",
-        {"experiment_id": "missing", "prompt": "work"},
+        "dispatch_experiment",
+        {"experiment_id": "missing", "subagent": "developer", "prompt": "work"},
         "experiments",
         "dispatch",
         True,
     ),
     (
-        "dispatch_experiment_evaluation",
-        {"experiment_id": "missing", "inputs": {"candidate": "model"}},
+        "dispatch_experiment",
+        {"experiment_id": "missing", "subagent": "evaluator", "inputs": {"candidate": "model"}},
         "experiments",
-        "dispatch_evaluation",
+        "dispatch",
         True,
     ),
     (

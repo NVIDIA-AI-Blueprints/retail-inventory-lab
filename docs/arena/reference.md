@@ -338,15 +338,31 @@ subagent activity and permissions, and blocked-judge recovery. Call
 user's selected permission option. Query and mutation tools retain `query`
 and `mutation` tags. Expected domain errors return MCP tool errors.
 
-### Explicit evaluation
+### Dispatch experiment work
 
-`dispatch_experiment_evaluation` advances a developed candidate to `EVALUATE` and
-launches a linked job through Arena's built-in evaluation process. Supply:
+`dispatch_experiment` selects the worker role for a linked experiment job:
 
 | Argument | Meaning |
 | --- | --- |
 | `experiment_id` | Existing experiment identifier. |
-| `inputs` | Mapping from runner-defined names to project-relative input files or directories; defaults to `{}`. |
+| `subagent` | Required role: `developer` or `evaluator`. |
+| `prompt` | Required for `developer`; omit for `evaluator`. |
+| `inputs` | Optional evaluator mapping from runner-defined names to project-relative input paths; omit for `developer`. |
+| `thread_id` | Optional developer thread to continue; omit for `evaluator`. |
+
+The developer role advances the experiment to `DEVELOP`. Its assignment must
+include native development evaluation: smoke checks and, where applicable under
+project guidance, a matched parent or baseline comparison at an appropriate
+budget, using seeds separate from the reserved official protocol and clearly
+labeling bounded checks. The developer
+hands off a frozen candidate and report before official evaluation starts.
+
+### Explicit evaluation
+
+Use `dispatch_experiment` with `subagent="evaluator"` after development finishes.
+This advances the candidate to `EVALUATE` and launches the official shared
+runner as managed code outside the developer job. Pass named `inputs` when the
+runner requires them, and omit `prompt` and `thread_id`.
 
 Arena persists a typed evaluation request and launches the configured
 [runner](#evaluation-runner). Arena hashes the entire root `evaluation/` directory
@@ -361,7 +377,8 @@ records the request and
 metrics and provenance for the request. `finish_experiment` requires completed
 evaluation evidence and a matching runner job in `DONE`, then validates the
 submitted metrics against the receipt. A receipt left by a failed runner does
-not allow finalization.
+not allow finalization. Only the official receipt supplies final Arena metrics;
+the developer's measurements remain labeled development evidence.
 Read `list_experiment_metrics` first so finalization uses the configured keys and
 units. The judge reads the developer's report independently; it must exist, but
 may leave final evaluation pending without copying the receipt's final numbers.

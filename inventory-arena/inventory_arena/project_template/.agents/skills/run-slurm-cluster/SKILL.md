@@ -8,6 +8,10 @@ description: Set up site-specific Slurm access and memory, and run developer-own
 Use local edits, safe staging, an allocation probe, and validation proportional
 to the change before scaling up. Treat every cluster as site-specific.
 
+For Arena experiments, developer-owned evaluation means development checks on
+separate seeds and output paths. Official reserved evaluation runs through the
+project's shared runner after the developer finishes, including any Slurm work.
+
 ## Resolve This Skill
 
 Use the absolute `SKILL.md` path supplied by the harness. Let `SKILL_DIR` be its

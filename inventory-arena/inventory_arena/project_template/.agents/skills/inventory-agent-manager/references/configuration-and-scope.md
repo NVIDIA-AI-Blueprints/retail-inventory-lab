@@ -45,8 +45,12 @@ This is the default. `project init` installs the root `evaluation/` directory;
 `project update` adds missing files and preserves existing customizations.
 Shared tool settings are constants in `evaluation/run.sh`, passed as CLI flags
 to its adapter. No separate evaluator configuration file is required. Dispatch
-accepts only the experiment ID and optional named inputs, so each experiment
-uses the same project settings and protocol.
+uses `dispatch_experiment` with `subagent="evaluator"`, the experiment ID, and
+optional named `inputs`; omit `prompt` and `thread_id` for this role. Each
+experiment uses the same project settings and protocol, read from the actual
+`evaluation/run.sh` and protocol files. Developers must run their own native
+development evaluation on separate seeds before handoff. Official evaluation
+runs outside the developer job and alone supplies final Arena metrics.
 The runner starts from the project root with an absolute JSON request path and
 an absolute local output directory as its two final arguments. The request
 contains `schema_version: 1`, `request_id`, `evaluation_path: evaluation`, named `inputs`,

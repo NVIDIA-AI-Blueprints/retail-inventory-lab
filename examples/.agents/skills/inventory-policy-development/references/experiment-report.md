@@ -34,6 +34,18 @@ Explain what was tested and how to reproduce it:
 - Record the validation tiers actually completed and policy bundle export and
   reload evidence. For a refactor, describe the preservation checks instead of
   implying that training or policy evaluation occurred.
+- For policy implementation or training, include the developer's own native
+  development evaluation, alongside smoke and reload evidence. Record the
+  separate development protocol, seeds, fresh outputs, and matched candidate,
+  parent, and heuristic baseline settings. Disclose bounded budgets and missing
+  comparisons rather than leaving all measurement to the official stage.
+- For Arena handoff, record the frozen named `inputs`: `policy_bundle` and
+  optional `catalog`. Reference the actual shared `evaluation/run.sh` settings
+  and protocol without choosing per-experiment official settings. The judge
+  dispatches `dispatch_experiment(experiment_id=..., subagent="evaluator",
+  inputs=...)` after development. Label official metrics pending until that
+  process succeeds and publishes its receipt; the developer does not run the
+  reserved protocol or finalize the experiment.
 
 Link configurations, checkpoints/bundles, logs, and raw results where they are
 used, with reproducible commands rather than only a narrative description.
@@ -53,11 +65,27 @@ and whether higher or lower is better. Include sample counts and the dispersion,
 confidence intervals, or tail-risk summaries actually produced by evaluation.
 
 Keep the full numeric values needed by Arena visible even when also displaying
-rounded or abbreviated values. Distinguish training, smoke, and final evaluation
-results. Mark missing or incomparable values as unavailable with the reason;
+rounded or abbreviated values. Distinguish training, smoke, development, and
+official evaluation results. Mark missing or incomparable values as unavailable with the reason;
 never substitute zero, invent measurements, or present unmatched runs as a fair
 comparison. A failed run can report partial measurements and validation outcomes
 without claiming final KPIs or successful completion.
+
+Include warmup days, measurement days, and episode count beside each comparison.
+Total cost is cost per measured trajectory, averaged across episodes. Do not
+rank a 42-day cost against a 365-day cost or describe such a difference as a
+policy improvement. Match the development windows or mark the runs incomparable.
+
+For Arena's explicit evaluation stage, the developer owns this report and must
+include development results before the frozen handoff. Arena's official process
+writes its receipt independently. The report may leave official evaluation
+pending; that is separate from missing development measurements. Copying official
+numbers into the report is optional. When adding official metrics, link `evaluation.result_path` from the experiment record and use that
+receipt's `metrics` mapping with full numeric values and units. The judge reads
+the receipt as the authoritative source for final metrics. Do not promote
+development-only metrics or manually author a substitute receipt. If the
+candidate or protocol changes, the revised inputs require another evaluation
+before final results are valid.
 
 ## Learnings
 

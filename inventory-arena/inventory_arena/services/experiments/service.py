@@ -28,7 +28,7 @@ from .events import (
     ExperimentStatusChanged,
     ExperimentUpdated,
 )
-from .models import Experiment, ExperimentStatus, ExperimentStatusDetail, MetricValue
+from .models import Experiment, ExperimentStatus, ExperimentStatusDetail, ExperimentSubagent, MetricValue
 
 if TYPE_CHECKING:
     from ..subagents.service import SubagentService
@@ -473,6 +473,36 @@ class ExperimentService(ApplicationService):
     async def dispatch(
         self,
         experiment_id: str,
+        subagent: ExperimentSubagent,
+        *,
+        prompt: str | None = None,
+        inputs: dict[str, str] | None = None,
+        thread_id: str | None = None,
+        action_id: str | None = None,
+    ) -> SubagentJob:
+        """Dispatch the selected worker with arguments appropriate to its role.
+
+        Development receives instructions and may reuse a resumable thread.
+        Official evaluation receives frozen input paths and always starts a new
+        managed process. Reject mixed arguments before persisting or launching work.
+        """
+        if subagent == "developer":
+            if prompt is None or not prompt.strip():
+                raise ExperimentActionRejectedError("Developer dispatch requires a nonblank prompt.")
+            if inputs is not None:
+                raise ExperimentActionRejectedError("Developer dispatch does not accept evaluator inputs.")
+            return await self._dispatch_development(
+                experiment_id, prompt, thread_id=thread_id, action_id=action_id,
+            )
+        if subagent == "evaluator":
+            if prompt is not None or thread_id is not None:
+                raise ExperimentActionRejectedError("Evaluator dispatch does not accept a prompt or thread_id.")
+            return await self._dispatch_evaluation(experiment_id, inputs=inputs, action_id=action_id)
+        raise ExperimentActionRejectedError(f"Unknown experiment subagent: {subagent}.")
+
+    async def _dispatch_development(
+        self,
+        experiment_id: str,
         prompt: str,
         *,
         thread_id: str | None = None,
@@ -482,6 +512,8 @@ class ExperimentService(ApplicationService):
         lock = self._dispatch_locks.setdefault(experiment_id, asyncio.Lock())
         async with lock:
             experiment = self.get(experiment_id)
+            if existing := self._existing_action_job(experiment_id, _DEVELOPER_ROLE, action_id):
+                return existing
             if any(
                 job.experiment_role == _EVALUATOR_ROLE
                 for job in self._require_subagents().list_jobs(
@@ -500,7 +532,7 @@ class ExperimentService(ApplicationService):
             self._clear_evaluation(experiment_id)
             return job
 
-    async def dispatch_evaluation(
+    async def _dispatch_evaluation(
         self,
         experiment_id: str,
         *,
@@ -515,18 +547,8 @@ class ExperimentService(ApplicationService):
         lock = self._dispatch_locks.setdefault(experiment_id, asyncio.Lock())
         async with lock:
             experiment = self.get(experiment_id)
-            if action_id is not None:
-                existing = self._require_subagents().list_jobs(
-                    launch_metadata={JUDGE_ACTION_ID_METADATA_KEY: action_id}
-                )
-                if existing:
-                    job = existing[0]
-                    if (
-                        job.launch_metadata.get(EXPERIMENT_ID_METADATA_KEY) != experiment_id
-                        or job.experiment_role != _EVALUATOR_ROLE
-                    ):
-                        raise ExperimentActionRejectedError("Judge action belongs to another experiment or role.")
-                    return job
+            if existing := self._existing_action_job(experiment_id, _EVALUATOR_ROLE, action_id):
+                return existing
             if experiment.status not in {ExperimentStatus.DEVELOP, ExperimentStatus.EVALUATE}:
                 raise InvalidExperimentTransitionError(experiment_id, experiment.status, ExperimentStatus.EVALUATE)
             if self._require_subagents().list_jobs(
@@ -687,6 +709,20 @@ class ExperimentService(ApplicationService):
         for subagent_name, thread_id in sorted(threads):
             await subagents.stop_thread(subagent_name, thread_id)
 
+    def _existing_action_job(self, experiment_id: str, role: str, action_id: str | None) -> SubagentJob | None:
+        """Return a previous judge dispatch without changing newer experiment evidence."""
+        if action_id is None:
+            return None
+        jobs = self._require_subagents().list_jobs(launch_metadata={JUDGE_ACTION_ID_METADATA_KEY: action_id})
+        if not jobs:
+            return None
+        job = jobs[0]
+        if job.launch_metadata.get(EXPERIMENT_ID_METADATA_KEY) != experiment_id:
+            raise ExperimentActionRejectedError(f"Judge action {action_id} belongs to another experiment.")
+        if job.experiment_role != role:
+            raise ExperimentActionRejectedError(f"Judge action {action_id} belongs to another subagent role.")
+        return job
+
     async def _dispatch(
         self,
         role: str,
@@ -704,16 +740,6 @@ class ExperimentService(ApplicationService):
         }
         if action_id is not None:
             metadata[JUDGE_ACTION_ID_METADATA_KEY] = action_id
-            existing_jobs = self._require_subagents().list_jobs(
-                launch_metadata={JUDGE_ACTION_ID_METADATA_KEY: action_id}
-            )
-            if existing_jobs:
-                job = existing_jobs[0]
-                if job.launch_metadata.get(EXPERIMENT_ID_METADATA_KEY) != experiment_id:
-                    raise ValueError(f"Judge action {action_id} belongs to another experiment.")
-                if job.launch_metadata.get(EXPERIMENT_JOB_ROLE_METADATA_KEY) != role:
-                    raise ValueError(f"Judge action {action_id} belongs to another subagent role.")
-                return job
 
         if evaluation is not None:
             metadata["evaluation_request_id"] = evaluation.request_id

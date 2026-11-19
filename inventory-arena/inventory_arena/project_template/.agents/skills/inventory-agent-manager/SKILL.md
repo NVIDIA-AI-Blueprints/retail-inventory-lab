@@ -36,12 +36,24 @@ evaluation, cluster execution, or artifact production:
 3. Keep the experiment in DRAFT until the user approves proceeding or clearly
    asks to proceed.
 4. Dispatch exactly one initial developer job through Arena with
-   `dispatch_experiment_development`.
+   `dispatch_experiment`, `subagent="developer"`, and a required `prompt`.
 5. Return control immediately after dispatch.
+
+Require the developer to run and document its own development evaluation using
+the project's native evaluator: smoke checks plus a matched parent or baseline
+comparison when applicable under project guidance, at an appropriate budget.
+Use development seeds separate from the official protocol and label bounded
+checks clearly. The developer must complete this evidence before handing off
+frozen candidate inputs and a report; official evaluation does not replace it.
+After development finishes, the judge dispatches official evaluation through
+Arena's managed code runner, without an evaluator agent. Only that official
+receipt may supply final Arena metrics.
 
 Never perform worker-owned work locally, launch a generic subagent, or call a
 worker backend directly. Manager-owned configuration work and Arena operations
 below do not require worker dispatch.
+Repository documentation and workflow-guidance maintenance requested outside an
+experiment can be handled directly; do not create a policy worker solely for it.
 
 ### Fail-Closed Rule and Lifecycle
 
@@ -108,12 +120,13 @@ does not authorize unrelated experiment lifecycle changes.
 
 ## Related Skills
 
-- For Inventory Lab work, route policy implementation and evaluation to the
-  installed `inventory-policy-development` skill through Arena's linked worker
+- For Inventory Lab work, route policy implementation and development evaluation
+  to the installed `inventory-policy-development` skill through Arena's linked worker
   jobs. Other projects use their own domain guidance. Development provides
-  named candidate input paths under shared project evaluation settings;
-  `dispatch_experiment_evaluation` invokes the configured project runner through
-  Arena's built-in process backend, without an evaluator agent. The installed
+  its own validation evidence, frozen candidate inputs, a report, and named
+  inputs under shared project evaluation settings. After that job completes,
+  the judge uses `dispatch_experiment` with `subagent="evaluator"` to invoke the
+  project runner through Arena's built-in process backend, without an evaluator agent. The installed
   runner owns the tool-specific command and can be customized for remote
   execution. Arena validates a generic result receipt.
 - Route Slurm execution to `run-slurm-cluster` through the developer worker.

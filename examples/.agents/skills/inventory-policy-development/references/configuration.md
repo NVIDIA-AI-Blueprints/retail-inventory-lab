@@ -53,6 +53,7 @@ All files below are under `configs/evaluation/` and use native
 | `development.yaml` | 32 | 40001–40032 | 60 | 365 | 425 |
 | `confirmation.yaml` | 1,000 | 80001–81000 | 60 | 365 | 425 |
 | `constrained_economic_sku_classes.yaml` | 16 | 10001–10016 | 60 | 365 | 425 |
+| `research_confirmation.yaml` | 1,000 | Ordered historical reserved labels | 180 | 365 | 545 |
 
 Development checkpoint selection uses `development.yaml`. The
 80001–81000 labels are reserved for final confirmation and must not select or
@@ -191,3 +192,40 @@ pre-reset bootstrap. The native vector environment auto-resets and returns
 network reward; replacing the adapter without accounting for that changes the
 recipe. Custom gated features/distributions and late-window diagnostics are
 experiment logic, not substitutes for simulator truth.
+
+
+## Developer Evaluation and Arena Handoff
+
+Implementing or training a policy includes running native development evaluation
+and reporting its results. Use the maintained evaluation entry points above or
+`uv run python -m inventory_lab.evaluation --help` after exporting and reloading
+the candidate. Select an appropriate development budget, use separate seed
+labels, and write fresh outputs under `runs/<slug>/development/<run-id>/`.
+Compare candidate, parent, and heuristic baseline under matched development
+windows, random streams, grouping, and metric definitions. A bounded development
+result must state its warmup, measured days, and episode count. Total cost is per
+measured trajectory, averaged across episodes; never rank a 42-day total against
+a 365-day total as evidence that one policy is better.
+
+Official Arena evaluation is separate and follows the frozen handoff. Read the
+actual `evaluation/run.sh` and `evaluation/protocol.yaml`; their settings govern
+all candidates in this project. The examples currently retain the historical
+180-warmup/365-measured-day protocol, 1,000 ordered reserved seed labels, CUDA,
+and 32 environments. These are this project's settings, not universal skill
+defaults. Keep official seeds out of development, tuning, and checkpoint
+selection. Do not change shared settings or choose a per-experiment official
+protocol to fit a candidate's development budget.
+
+Record the frozen `policy_bundle` input and optional `catalog` in the development
+report, along with native development results and limitations. The judge then
+calls `dispatch_experiment(experiment_id=..., subagent="evaluator", inputs=...)`.
+Managed developer work uses the same tool with `subagent="developer"`, `prompt`,
+and optional `thread_id`; these lifecycle calls are manager/judge work.
+
+Arena hashes the full root `evaluation/` directory and named inputs, then runs
+its deterministic process. The default Lab adapter writes native artifacts and
+an official generic receipt. The developer does not run the reserved official
+protocol, write or replace its receipt, or finalize the experiment. Mark official
+metrics pending until the successful process receipt at
+`evaluation.result_path` exists. Pending official results do not replace the
+required development measurements in the developer's report.
