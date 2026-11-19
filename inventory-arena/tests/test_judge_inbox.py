@@ -9,6 +9,7 @@ import asyncio
 from pathlib import Path
 from typing import cast
 
+import pytest
 from langchain_core.messages import AIMessage
 
 from eventbus_test_utils import wait_for_callbacks
@@ -48,9 +49,12 @@ class _FakeJudgeGraph:
         outcome = self.outcomes.pop(0) if self.outcomes else "finish"
         if outcome == "error":
             raise RuntimeError("model unavailable")
-        if outcome == "block":
+        if outcome != "no_action":
             assert self.inbox is not None
-            self.inbox.block_experiment("experiment-1", "Restore the unavailable dependency.")
+            experiment_id = configurable["thread_id"].split(":")[1]
+            with self.inbox.apply_judge_action(experiment_id):
+                if outcome == "block":
+                    self.inbox.block_experiment(experiment_id, "Restore the unavailable dependency.")
         return {"messages": [AIMessage(content=f"{outcome} response")]}
 
 
@@ -263,6 +267,48 @@ def test_judge_model_error_creates_durable_block(tmp_path: Path) -> None:
         assert item.output is None
         assert item.error == "RuntimeError: model unavailable"
         await service.close()
+
+    asyncio.run(scenario())
+
+
+def test_judge_without_lifecycle_action_blocks_until_resumed(tmp_path: Path) -> None:
+    """An explanatory answer cannot consume an event without a successful action."""
+
+    async def scenario() -> None:
+        event_bus = EventBus()
+        graph = _FakeJudgeGraph("no_action", "finish", "finish")
+        service = _service(tmp_path, graph, event_bus)
+        await service.start()
+        try:
+            _job_end("run-1").publish(event_bus)
+            _job_end("run-2").publish(event_bus)
+            await wait_for_callbacks(event_bus)
+            await _wait_for_inbox(service)
+
+            blocked = service.get("run-1")
+            assert blocked is not None and blocked.block is not None
+            assert blocked.block.kind == "judge_error"
+            assert blocked.block.message == "Judge review ended without a successful lifecycle tool call."
+            assert blocked.consumed_at is None
+            assert [item.event_id for item in service.list_pending()] == ["run-1", "run-2"]
+            assert graph.thread_ids == ["judge:experiment-1:run-1:0"]
+            with (
+                pytest.raises(ValueError, match="not under review"),
+                service.apply_judge_action("experiment-1"),
+            ):
+                pytest.fail("A completed review must release its action allowance.")
+
+            service.resume("run-1")
+            await _wait_for_inbox(service)
+
+            assert service.list_pending() == []
+            assert graph.thread_ids == [
+                "judge:experiment-1:run-1:0",
+                "judge:experiment-1:run-1:1",
+                "judge:experiment-1:run-2:0",
+            ]
+        finally:
+            await service.close()
 
     asyncio.run(scenario())
 
