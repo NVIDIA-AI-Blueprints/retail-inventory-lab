@@ -364,6 +364,12 @@ This advances the candidate to `EVALUATE` and launches the official shared
 runner as managed code outside the developer job. Pass named `inputs` when the
 runner requires them, and omit `prompt` and `thread_id`.
 
+To re-evaluate a completed candidate, dispatch the evaluator directly from
+`SUCCESS` or `FAIL`. The new attempt clears displayed metrics, uses a fresh
+request and output directory, and preserves previous receipts and job history.
+No development job or experiment restart is required. Active experiment work
+must finish first; `DRAFT` candidates still require development before evaluation.
+
 Arena persists a typed evaluation request and launches the configured
 [runner](#evaluation-runner). Arena hashes the entire root `evaluation/` directory
 and declared inputs, excluding `__pycache__` directories, but
