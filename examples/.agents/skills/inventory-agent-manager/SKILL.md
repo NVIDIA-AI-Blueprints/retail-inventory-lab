@@ -36,12 +36,24 @@ evaluation, cluster execution, or artifact production:
 3. Keep the experiment in DRAFT until the user approves proceeding or clearly
    asks to proceed.
 4. Dispatch exactly one initial developer job through Arena with
-   `dispatch_experiment_development`.
+   `dispatch_experiment`, `subagent="developer"`, and a required `prompt`.
 5. Return control immediately after dispatch.
+
+Require the developer to run and document its own development evaluation using
+the project's native evaluator: smoke checks plus a matched parent or baseline
+comparison when applicable under project guidance, at an appropriate budget.
+Use development seeds separate from the official protocol and
+label bounded checks clearly. The developer must complete this evidence before
+handing off frozen candidate inputs and a report; official evaluation does not
+replace it. After development finishes, the judge dispatches official
+evaluation through Arena's managed code runner, without an evaluator agent.
+Only that official receipt may supply final Arena metrics.
 
 Never perform worker-owned work locally, launch a generic subagent, or call a
 worker backend directly. Manager-owned configuration work and Arena operations
 below do not require worker dispatch.
+Repository documentation and workflow-guidance maintenance requested outside an
+experiment can be handled directly; do not create a policy worker solely for it.
 
 ### Fail-Closed Rule and Lifecycle
 
@@ -108,7 +120,12 @@ does not authorize unrelated experiment lifecycle changes.
 
 ## Related Skills
 
-- Route policy implementation and evaluation to `inventory-policy-development`
-  through the developer worker.
+- Route policy implementation and development evaluation to
+  `inventory-policy-development` through the developer worker. Development
+  provides its own validation evidence, frozen inputs, a report, and named
+  candidate input paths. After that job completes, the judge uses
+  `dispatch_experiment` with `subagent="evaluator"` to run the shared `evaluation/`
+  program as managed code, without an evaluator agent. Only its official receipt supplies
+  final Arena metrics.
 - Route Slurm execution to `run-slurm-cluster` through the developer worker.
 - Use `sequential-decision-analytics` for relevant conceptual analysis.

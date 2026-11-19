@@ -119,24 +119,35 @@ reward, reset/bootstrap, RNG, and action semantics; replacing it with a native
 adapter is valid only when those contracts match. Report a rejected checkpoint
 selection as a rejection rather than a successful policy result.
 
-For Arena's explicit evaluation stage, export the directory contract described
-in [policy-design.md](policy-design.md#arena-evaluator-bundles). The root
-`evaluation/` directory owns settings shared across experiments. Keep them as
-constants in `evaluation/run.sh`, which passes them to the Lab adapter as CLI flags:
+## Development Evaluation and Official Handoff
 
-```bash
-SCENARIO="constrained_economic_sku_classes"
-HORIZON=455
-DEVICE="cpu"
-NUM_ENVS=1
-POLICY_SEED=0
-PROTOCOL="evaluation/protocol.yaml"
-```
+When implementing or training a policy, run native development evaluation after
+export and reload. Use maintained example entry points or inspect
+`uv run python -m inventory_lab.evaluation --help`. Supply the frozen bundle,
+scenario, a separate development protocol, matching horizon, explicit runtime,
+and a fresh development output directory. Use native aggregation and metrics;
+training reward or a successful export alone is insufficient evidence.
 
-The installed protocol uses 90 warmup days and 365 measurement days. All
-experiments in the project use these same settings and protocol. Do not create
-a separate evaluator config or pass scenario, protocol, or runtime settings per
-experiment. Record the candidate's named input paths in the developer's report:
+Keep development protocols under a clearly named project path such as
+`configs/evaluation/development.yaml`, with seeds disjoint from training and
+reserved official evaluation. Store generated evidence under
+`runs/<slug>/development/<run-id>/`. Match scenario, warmup, measurement, seeds,
+batch grouping, and code for candidate, parent, and heuristic comparisons.
+Record bounded windows explicitly. Total cost is per measured trajectory,
+averaged across episodes; a shorter measurement window is not evidence of a
+better policy than a historical year-long total.
+
+For Arena's official stage, use the bundle contract described in
+[policy-design.md](policy-design.md#arena-evaluator-bundles). The root
+`evaluation/` directory owns the shared official program and protocol. Read the
+actual `evaluation/run.sh` and its referenced files to identify scenario,
+horizon, device, batching, policy RNG seed, and reserved episode labels. These
+values are project settings, not universal defaults or per-experiment choices.
+Do not run the reserved protocol during development, change its settings to fit
+a candidate, or write outputs into an official attempt directory.
+
+Finish the report with development measurements, limitations, and the frozen
+candidate's named paths:
 
 ```json
 {
@@ -146,29 +157,17 @@ experiment. Record the candidate's named input paths in the developer's report:
 }
 ```
 
-Add an input named `catalog` for a project-owned scenario catalog directory.
-Arena hashes the whole evaluation directory and declared inputs without
-interpreting their schemas. `evaluation/evaluate_inventory_lab.py` invokes the
-native CLI, whose separate inputs can also be used for development checks:
+Add `catalog` for a project-owned scenario catalog. After that frozen handoff,
+the judge calls `dispatch_experiment(experiment_id=...,
+subagent="evaluator", inputs=...)`. Manager-issued development work uses the
+same tool with `subagent="developer"`, `prompt`, and optional `thread_id`.
+The developer does not dispatch official evaluation or finalize the experiment.
 
-```bash
-uv run python -m inventory_lab.evaluation \
-  --bundle runs/candidate/bundle \
-  --scenario constrained_economic_sku_classes \
-  --protocol evaluation/protocol.yaml \
-  --horizon 455 \
-  --device cpu \
-  --num-envs 1 \
-  --policy-seed 0 \
-  --output runs/candidate/evaluation
-```
-
-Add `--catalog` for a project-owned scenario catalog. The adapter writes native
-results under the attempt's `native/` directory, then publishes the generic
-`evaluation.json` receipt with actual input hashes and native metrics. Customize
-`evaluation/run.sh` for SSH, transfers, or Slurm; it must collect the
-complete output locally before returning zero. No evaluator agent constructs
-or executes the command.
-Do not manually fabricate or overwrite a receipt to complete an experiment.
-Development checks can run the CLI directly when authorized, but Arena
-finalization uses the receipt from its explicit evaluation process.
+Arena hashes the whole evaluation directory and named inputs without
+interpreting their schemas. Its deterministic worker invokes the project runner;
+the default Inventory Lab adapter executes the native evaluator, saves native
+artifacts, and publishes the generic receipt with actual input hashes. The
+runner may use SSH or Slurm and collect the complete output locally before
+returning zero. Official metrics come from this successful process's receipt at
+`evaluation.result_path`, independently of the developer's runtime and report.
+Leave them pending until available; never fabricate or overwrite a receipt.

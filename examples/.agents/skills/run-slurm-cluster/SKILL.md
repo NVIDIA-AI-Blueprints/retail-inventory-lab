@@ -8,6 +8,10 @@ description: Run developer-owned validation, training, or evaluation work on an 
 Use a local edit → safe sync → allocation probe → minimal smoke → deliberate
 scale-up loop. Treat every cluster as site-specific.
 
+For Arena experiments, developer-owned evaluation means development checks on
+separate seeds and output paths. Official reserved evaluation runs through the
+project's shared runner after the developer finishes, including any Slurm work.
+
 ## Resolve This Skill
 
 Use the absolute `SKILL.md` path supplied by the harness. Let `SKILL_DIR` be its

@@ -19,7 +19,8 @@ The policy validation tiers are:
    update, checkpointing, bundle export/reload, and evaluation.
 3. Production-shape launch smoke covering realistic topology and tensor shapes
    on the intended device.
-4. A completed serious training run followed by matched evaluation.
+4. A completed training run at the agreed budget, followed by native development
+   evaluation and an appropriate matched candidate/parent/baseline comparison.
 
 CPU smoke proves wiring. A GPU or Slurm launch smoke proves launch readiness.
 Neither proves the policy can learn or outperform a baseline.
@@ -28,30 +29,30 @@ Watch for NaN or infinite values, invalid actions, silent broadcasting, wrong
 device placement, nondeterministic reloads, missing gradients, exploding losses,
 and throughput or memory regressions.
 
-## Fair Comparison
+## Developer-Owned Evaluation
 
-For Arena work, an explicit EVALUATE stage follows development. Export a frozen
-policy bundle, record its `policy_bundle` input and optional `catalog`, and let
-Arena dispatch evaluation using the experiment ID and named `inputs`.
-Arena invokes the configured project runner as a managed process with a
-persisted JSON request and output directory. The default
-`evaluation/run.sh` delegates to `evaluation/evaluate_inventory_lab.py`,
-which constructs the native CLI command from the script's constant settings.
-The shared `evaluation/protocol.yaml` defines 90 warmup days and 365 measurement
-days, for a 455-day horizon. Do not choose separate scenario, protocol, or
-runtime settings per experiment. Arena hashes the whole evaluation directory,
-including its scripts and protocol, along with the named inputs for each attempt.
-No evaluator agent is involved. The adapter keeps native results under
-`native/` and writes Arena's generic receipt with independently computed hashes;
-policy or protocol changes, further training, and report edits belong to
-development. A customized runner may stage inputs, use SSH or Slurm, and collect
-the complete output before returning success. Developer execution settings are
-not inherited. Use the persisted receipt at the experiment's `evaluation.result_path`
-as final evidence, including its metrics and input hashes.
+When implementing or training a candidate, run native evaluation yourself;
+exporting a bundle and leaving all measurements to the official stage is not a
+complete development handoff. Use the Inventory Lab evaluator CLI or maintained
+example entry points, with simulator-owned KPIs and the reloaded candidate.
+Run smoke checks first, then choose development measurement depth appropriate to
+the agreed training budget and decision. A bounded run can demonstrate wiring
+and reveal a poor candidate without establishing production policy quality.
+
+Keep development protocols and seed labels separate from reserved official
+evaluation. Store development outputs under fresh, clearly named paths such as
+`runs/<slug>/development/<run-id>/`; never claim the official attempt's output
+directory or overwrite an official receipt. Check the project's actual
+`evaluation/run.sh` and referenced protocol to identify the reserved settings.
+Do not run those official seeds for tuning, checkpoint selection, or validation.
 
 Compare the candidate with its direct parent and an appropriate heuristic such
-as `(s, S)`. Preserve the parent's evaluation context unless the experiment is
-explicitly testing that context.
+as `(s, S)` under the same development protocol. Reuse saved baseline evidence
+only when its scenario, measured window, seeds, grouping, code, and metric
+definitions match; otherwise run a matched development baseline within the
+agreed scope or identify the missing comparison explicitly.
+
+## Fair Comparison
 
 Hold constant:
 
@@ -61,6 +62,12 @@ Hold constant:
 - cost, constraint, and KPI definitions;
 - evaluation code and bundle-loading path.
 
+State the warmup and measurement windows separately, with episode count,
+device, batch grouping, and seed labels for every comparison. Total cost is
+cost per measured trajectory, averaged across episodes. A 42-day total cannot
+be ranked against a 365-day total. Daily normalization can explain scale but
+does not correct differences in warmup, random streams, or evaluation context.
+
 Report simulator-owned KPIs rather than training reward alone. At minimum,
 include total cost, fill rate, and service level when available. Include
 dispersion and tail-risk summaries such as standard deviation, VaR, or CVaR when
@@ -69,3 +76,22 @@ the evaluation configuration produces them.
 Distinguish measured facts from interpretation. A candidate is ready for tuning
 only after a serious run completes, its bundle reloads, and matched evaluation
 shows a credible signal or yields a specific learning result worth refining.
+
+## Official Evaluation After Frozen Handoff
+
+For Arena work, finish the development report with native development results,
+limitations, and the frozen `policy_bundle` input plus optional `catalog`.
+Leave official metrics pending. The judge then calls
+`dispatch_experiment(experiment_id=..., subagent="evaluator", inputs=...)`.
+Developer jobs use that same tool with `subagent="developer"`, `prompt`, and
+optional `thread_id`; dispatch and finalization remain manager/judge work.
+
+The official worker is a deterministic process, not an agent. Arena hashes the
+whole root `evaluation/` directory and the named inputs. The project runner
+uses its shared settings and collects the complete results; the default Lab
+adapter writes native artifacts and the generic receipt. Developer runtime
+settings are not inherited. Do not choose per-experiment official settings,
+run the reserved protocol yourself, create a substitute official receipt, or
+finalize the experiment. Read the successful process receipt at
+`evaluation.result_path` when official results are available. Any later
+candidate or evaluator changes require a new official evaluation attempt.

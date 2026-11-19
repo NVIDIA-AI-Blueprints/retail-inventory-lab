@@ -137,8 +137,8 @@ def test_project_evaluator_runs_without_inventory_lab(tmp_path: Path, failure: s
         report.write_text("# Frozen candidate\n", encoding="utf-8")
         original_report = report.read_bytes()
         try:
-            job = await experiments.dispatch_evaluation(
-                experiment.id, inputs={"candidate": "candidate.txt"},
+            job = await experiments.dispatch(
+                experiment.id, "evaluator", inputs={"candidate": "candidate.txt"},
             )
             finished = await _wait_for_completion(subagents, job.run_id)
             spec = experiments.get(experiment.id).evaluation
@@ -197,8 +197,8 @@ def test_replacing_evaluator_preserves_previous_attempt(tmp_path: Path) -> None:
                 experiments.set_status(experiment.id, ExperimentStatus.DEVELOP)
                 assert experiment.report_md_path is not None
                 experiments.artifact_path(experiment.report_md_path).write_text("# Candidate\n", encoding="utf-8")
-                job = await experiments.dispatch_evaluation(
-                    experiment.id, inputs={"candidate": "candidate.txt"},
+                job = await experiments.dispatch(
+                    experiment.id, "evaluator", inputs={"candidate": "candidate.txt"},
                 )
                 finished = await _wait_for_completion(subagents, job.run_id)
                 assert finished.status is SubagentJobStatus.DONE, finished.response

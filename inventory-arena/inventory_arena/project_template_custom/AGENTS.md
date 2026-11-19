@@ -11,6 +11,14 @@ code under `src/`, configurations under `configs/`, approved plans under
 `plans/`, and generated evidence under `runs/`. Each experiment's report belongs
 at `src/<slug>/README.md`.
 
+Developers must run the project's native development evaluation before handoff:
+smoke checks and, where applicable under project guidance, a matched parent or
+baseline comparison at an appropriate budget. Use development seeds separate
+from the official protocol and label
+bounded checks. The developer hands off frozen inputs and a report; the judge
+then dispatches official evaluation as managed code outside the developer job.
+Only its official receipt supplies final Arena metrics.
+
 Evaluation is explicit code execution through the root `evaluation/run.sh`.
 Keep shared settings as constants in that script and pass them to
 `evaluation/evaluate_custom.py` as CLI flags. Implement that adapter for this
@@ -20,7 +28,8 @@ intentionally fails until that implementation exists. Use
 verify the actual declared inputs, and publish the result contract. A complete
 receipt must identify the request, actual input hashes, numeric metrics, and
 collected artifacts. Do not fabricate results or declare incomplete work done.
-Dispatch evaluation with an experiment ID and optional named input paths.
+Dispatch with `dispatch_experiment`, `subagent="evaluator"`, the experiment ID,
+and optional named `inputs`; omit `prompt` and `thread_id` for evaluation.
 Arena hashes the entire `evaluation/` directory and those inputs for each
 attempt. Do not create a separate evaluator configuration file or pass shared
 evaluation settings per experiment.

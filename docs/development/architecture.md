@@ -109,8 +109,9 @@ settings. Arena snapshots the entire root `evaluation/` directory and named
 input paths, then validates a generic result receipt. Inventory Lab is the
 default project adapter.
 The default runner is `bash evaluation/run.sh`. Shared settings are constants
-in that script, passed to its adapter as CLI flags. Dispatch supplies an
-experiment ID and optional named inputs; it has no per-experiment scenario,
+in that script, passed to its adapter as CLI flags. Evaluation dispatch selects
+`subagent="evaluator"` and supplies an experiment ID and optional named inputs;
+it has no per-experiment scenario,
 protocol, or runtime settings and no separate evaluator config file.
 Evaluation does not invoke a model,
 agent, or ACP session. The subagent service owns execution, logs, cancellation,
@@ -152,9 +153,13 @@ commands.
 ### Experiment Progression
 
 The manager creates a `DRAFT`, develops a falsifiable plan with the user, and
-dispatches one initial developer after approval, moving to `DEVELOP`. The
-developer prepares frozen named input paths for the shared evaluation runner. The
-judge dispatches evaluation through `dispatch_experiment_evaluation`, moving to
+dispatches one initial developer after approval with `dispatch_experiment` and
+`subagent="developer"`, moving to `DEVELOP`. That job must run its own native
+development evaluation, including smoke checks and, where applicable, a matched
+baseline comparison at an appropriate budget, on seeds separate from the official protocol. It
+labels bounded checks and hands off frozen named inputs and a report. After
+the developer completes, the judge calls `dispatch_experiment` with
+`subagent="evaluator"`, moving to
 `EVALUATE`. Arena persists the typed request and invokes the configured runner
 with the frozen inputs. The runner executes the project's evaluation tool and
 collects its results and generic receipt at `evaluation.result_path` without

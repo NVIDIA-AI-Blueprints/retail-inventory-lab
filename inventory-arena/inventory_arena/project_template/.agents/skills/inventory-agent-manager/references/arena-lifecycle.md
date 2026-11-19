@@ -10,8 +10,8 @@ from this reference or edit persisted state directly.
 Experiment statuses are:
 
 - `DRAFT`: planning and approval;
-- `DEVELOP`: implementation or training;
-- `EVALUATE`: explicit code execution over frozen project inputs;
+- `DEVELOP`: implementation, training, and development validation;
+- `EVALUATE`: official evaluation by managed code over frozen project inputs;
 - `SUCCESS`: terminal success with a final report;
 - `FAIL`: terminal failure with a final report.
 
@@ -31,8 +31,9 @@ Use `update_experiment` only for editable metadata such as name or parent.
 
 ## Delegation
 
-After the plan is approved, use `dispatch_experiment_development` for exactly
-one initial developer job, then return control to the user. Include the
+After the plan is approved, use `dispatch_experiment` with
+`subagent="developer"` and a required `prompt` for exactly one initial developer
+job, then return control to the user. Omit `inputs` for development. Include the
 approved plan path, experiment source directory, and report path from the
 experiment record. Request the full experiment report at `report_md_path`,
 normally `src/<slug>/README.md`. For Inventory Lab projects, direct the developer
@@ -41,6 +42,14 @@ to the installed final-report guidance in
 That reference owns the Lab report layout and evidence requirements. Other
 projects use their own report guidance.
 
+The developer assignment must include native development evaluation, not just
+implementation or training. Require smoke checks and, where applicable under
+project guidance, a comparison against a matched parent or baseline at an
+appropriate development budget.
+Development seeds must be separate from the official protocol; reports must
+identify bounded checks and their limits. The developer runs those checks,
+freezes candidate inputs, and writes the report before completing its job.
+
 Development must identify `inputs`, a mapping from runner-defined names to
 project-relative candidate files or directories. Declare every candidate input,
 including datasets and checkpoints. The root `evaluation/` directory owns shared
@@ -48,7 +57,9 @@ settings, scripts, and protocols; keep settings as constants in
 `evaluation/run.sh` and pass them to the adapter as CLI flags. Do not create a
 separate evaluator config or pass shared settings per experiment. Arena hashes
 the whole evaluation directory and declared inputs without interpreting them.
-The judge dispatches `dispatch_experiment_evaluation` once those inputs are ready. This
+After the developer job completes, the judge dispatches
+`dispatch_experiment` with `subagent="evaluator"` and the named `inputs` once
+those inputs are ready. Omit `prompt` and `thread_id` for evaluation. This
 moves the experiment to EVALUATE and launches a managed process through Arena's
 built-in evaluator backend. Arena invokes the
 configured runner with a persisted JSON request and output directory. The
@@ -67,11 +78,14 @@ The experiment's `evaluation` field records its evaluation specification.
 and provenance to that evaluation request; a worker's successful job status or
 report prose does not replace it. `finish_experiment` requires completed
 evaluation evidence and a matching runner job in `DONE`, then validates submitted
-metrics against the receipt. A receipt left by a failed runner is insufficient.
+metrics against the receipt. Only this official receipt supplies final Arena
+metrics; development measurements stay labeled as development evidence. A
+receipt left by a failed runner is insufficient.
 
 Use Arena's experiment tools so every worker job remains linked to its
 experiment. Never call a worker backend directly. For requested follow-up work,
-reuse the developer's `thread_id` when continuing the same context is
+pass the developer's `thread_id` to `dispatch_experiment` with
+`subagent="developer"` when continuing the same context is
 appropriate; otherwise start a new thread.
 
 ## Status and Recovery

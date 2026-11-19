@@ -52,6 +52,7 @@ SSH, transfers, or Slurm execution. Dispatch through Arena with this tool input:
 ```json
 {
   "experiment_id": "<existing-experiment-id>",
+  "subagent": "evaluator",
   "inputs": {
     "policy_bundle": "runs/candidate/bundle"
   }
@@ -179,6 +180,7 @@ After restarting Arena, the evaluation tool input is:
 ```json
 {
   "experiment_id": "<existing-experiment-id>",
+  "subagent": "evaluator",
   "inputs": {"predictions": "data/predictions.csv"}
 }
 ```

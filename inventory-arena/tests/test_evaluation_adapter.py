@@ -8,6 +8,7 @@ from __future__ import annotations
 import importlib.util
 import json
 import os
+import shutil
 import subprocess
 import sys
 from pathlib import Path
@@ -23,10 +24,25 @@ from inventory_arena.services.evaluation import (
     validate_evaluation_result,
 )
 
+_EXAMPLES_ROOT = Path(__file__).resolve().parents[2] / "examples"
 
-def test_default_runner_owns_all_native_settings_and_protocol(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    """The installed runner supplies fixed settings without reading a separate config file."""
+
+@pytest.fixture(params=["scaffold", "examples"])
+def evaluator_project(tmp_path: Path, request: pytest.FixtureRequest) -> str:
+    """Install either the packaged scaffold or the actual checked-in example evaluator."""
     create_project_files(tmp_path, ())
+    variant = str(request.param)
+    if variant == "examples":
+        shutil.copytree(_EXAMPLES_ROOT / "evaluation", tmp_path / "evaluation", dirs_exist_ok=True)
+    return variant
+
+
+def test_default_runner_owns_all_native_settings_and_protocol(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    evaluator_project: str,
+) -> None:
+    """Both runners supply fixed settings without reading a separate runtime config file."""
     binary_directory = tmp_path / "bin"
     binary_directory.mkdir()
     executable = binary_directory / "uv"
@@ -47,18 +63,27 @@ def test_default_runner_owns_all_native_settings_and_protocol(tmp_path: Path, mo
     assert command[-2:] == ["request.json", "output"]
     assert dict(zip(command[3:-2:2], command[4:-2:2], strict=True)) == {
         "--scenario": "constrained_economic_sku_classes",
-        "--horizon": "455",
-        "--device": "cpu",
-        "--num-envs": "1",
-        "--policy-seed": "0",
+        "--horizon": "545" if evaluator_project == "examples" else "455",
+        "--device": "cuda" if evaluator_project == "examples" else "cpu",
+        "--num-envs": "32" if evaluator_project == "examples" else "1",
+        "--policy-seed": "42" if evaluator_project == "examples" else "0",
         "--protocol": "evaluation/protocol.yaml",
     }
     assert not (tmp_path / "configs" / "evaluation.yaml").exists()
     protocol = yaml.safe_load((tmp_path / "evaluation" / "protocol.yaml").read_text())
-    assert protocol["warmup_steps"] == 90
+    assert protocol["warmup_steps"] == (180 if evaluator_project == "examples" else 90)
     assert protocol["measurement_steps"] == 365
-    assert protocol["num_episodes"] == len(set(protocol["episode_seeds"])) == 16
-    assert protocol["metrics"] == ["total_cost", "fill_rate", "service_level", "var_95", "cvar_95"]
+    episodes = 1000 if evaluator_project == "examples" else 16
+    assert protocol["num_episodes"] == len(set(protocol["episode_seeds"])) == episodes
+    if evaluator_project == "examples":
+        historical_protocol = yaml.safe_load(
+            (_EXAMPLES_ROOT / "configs" / "evaluation" / "research_confirmation.yaml").read_text()
+        )
+        # List equality preserves the historical seed order as well as its set.
+        assert protocol["episode_seeds"] == historical_protocol["episode_seeds"]
+        assert protocol == historical_protocol
+    else:
+        assert protocol["metrics"] == ["total_cost", "fill_rate", "service_level", "var_95", "cvar_95"]
 
 
 def _load_script(path: Path, name: str, monkeypatch: pytest.MonkeyPatch) -> ModuleType:
@@ -75,9 +100,9 @@ def _load_script(path: Path, name: str, monkeypatch: pytest.MonkeyPatch) -> Modu
 def adapter_project(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
+    evaluator_project: str,
 ) -> tuple[ModuleType, ModuleType, EvaluationRequest]:
     """Install the real scripts and declare small, frozen evaluator inputs."""
-    create_project_files(tmp_path, ())
     monkeypatch.chdir(tmp_path)
     contract = _load_script(tmp_path / "evaluation" / "evaluation_contract.py", "evaluation_contract", monkeypatch)
     adapter = _load_script(tmp_path / "evaluation" / "evaluate_inventory_lab.py", "evaluate_inventory_lab", monkeypatch)

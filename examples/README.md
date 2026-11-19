@@ -128,6 +128,30 @@ physical constraints.
 
 ## Recorded research experiments
 
+Arena's shared evaluation files are in `evaluation/`: `run.sh`,
+`evaluate_inventory_lab.py`, `evaluation_contract.py`, and `protocol.yaml`.
+Settings are constants in `run.sh`: scenario
+`constrained_economic_sku_classes`, a 545-day horizon, CUDA, 32 environments,
+and policy seed 42. The protocol copies the 1,000 reserved seeds from
+`configs/evaluation/research_confirmation.yaml`, with 180 warmup days and
+365 measurement days. All experiments use those same settings; standalone
+workflow commands above retain their own protocols.
+
+Developers must run their own native development evaluation: smoke checks and
+a matched parent or heuristic-baseline comparison at an appropriate budget.
+Use separate development seeds and label bounded checks. After the developer
+hands off a frozen bundle and report, the judge dispatches official evaluation
+as managed code outside the developer job. Only its official receipt supplies
+final Arena metrics.
+
+To dispatch that stage, use `dispatch_experiment` with `subagent="evaluator"`,
+the experiment ID, and `inputs: {"policy_bundle": "<project-relative-bundle>"}`;
+omit `prompt` and `thread_id`. Add `catalog` only for a custom catalog.
+Scenario, protocol, and runtime settings
+are shared project inputs rather than per-experiment arguments. Upgrade and
+restart an older running Arena before using this dispatch contract. Adding the
+evaluation folder does not rerun or replace the historical results below.
+
 These four experiments preserve the historical Arena lineage and metrics while providing runnable selected policies. They complement the workflows above; their historical measurements do not describe the existing MLP/GNN or deterministic LP examples.
 
 | Experiment | Plan | Runnable scope |

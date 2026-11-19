@@ -23,10 +23,18 @@ Arena and returns control to you. The judge reviews completed jobs and requests
 follow-up development, dispatches evaluation, records success or failure, or
 pauses for human intervention.
 
+The developer must run its own native development evaluation: smoke checks and
+a comparison with a matched parent or heuristic baseline, at a budget
+appropriate to the assignment. Development uses seeds separate from the
+reserved official protocol and labels bounded checks with their limits. The
+developer completes this evidence, exports a frozen bundle, and writes its
+report before handing off. Official evaluation runs separately after that job.
+
 The project's root `evaluation/` directory owns settings shared across its
 experiments. For the Inventory Lab adapter, `evaluation/run.sh` defines
 `SCENARIO`, `HORIZON`, `DEVICE`, `NUM_ENVS`, `POLICY_SEED`, and `PROTOCOL` as
-constants passed to the adapter as CLI flags. The installed protocol uses 90
+constants passed to the adapter as CLI flags. Read that project's script and
+protocol for its actual settings; newly initialized Lab projects default to 90
 warmup days and 365 measurement days, for a 455-day horizon. Development exports
 a frozen policy bundle and identifies its `policy_bundle` input, plus optional
 `catalog`. No separate evaluator config or per-experiment scenario, protocol, or
@@ -43,6 +51,11 @@ SSH, file transfers, or Slurm; developer execution settings are not inherited.
 See the [runner contract](reference.md#evaluation-runner).
 Use `--evaluator custom` during initialization to start with another tool;
 [evaluation runners](evaluation-runners.md) shows a complete example.
+
+Both stages use `dispatch_experiment`: `subagent="developer"` requires a `prompt`
+and may reuse `thread_id`; `subagent="evaluator"` accepts named `inputs` and omits
+`prompt` and `thread_id`. Only the official evaluator receipt can populate final
+Arena metrics.
 
 ## Follow Activity in the Dashboard
 

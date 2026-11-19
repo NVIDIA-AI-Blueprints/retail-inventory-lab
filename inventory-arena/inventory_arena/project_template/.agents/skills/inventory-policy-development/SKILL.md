@@ -33,16 +33,16 @@ with its experiment and only genuinely useful shared code in
   rewards, constraints, and KPIs.
 - Policy code owns the mapping from observations to valid actions.
 - The training framework owns collection, losses, optimization, and checkpoints.
-- The developer owns policy implementation, technical investigation,
-  validation, and artifact production.
+- The developer owns policy implementation, training, native development
+  evaluation, matched development comparisons, and the evidence report.
 - When Arena is used, it owns experiment and worker lifecycle state. Do not
   recreate that lifecycle in policy code. Direct local development and checks
   remain valid when requested; recording validation evidence is not Arena state.
-- Arena's built-in evaluation process invokes the configured project runner
-  with the root `evaluation/` directory and named inputs after development. The
-  installed Inventory Lab adapter executes the native CLI; projects can customize
-  it for remote execution. No evaluator agent is involved. Development owns candidate
-  changes and the report; evaluation writes native artifacts and a generic receipt.
+- After the developer freezes the candidate and reports development results,
+  Arena's judge dispatches official evaluation through a deterministic process.
+  The project runner owns that evaluation's settings and receipt. The developer
+  does not run reserved official seeds, write official receipts, or finalize the
+  experiment. No evaluator agent is involved.
 
 ## Workflow
 
@@ -57,25 +57,30 @@ with its experiment and only genuinely useful shared code in
    focused checks, CPU smoke, production-shape launch smoke, and a serious run.
    A readability refactor can use focused checks, local smoke, and comparison
    with pre-change artifacts; do not require full retraining merely for cleanup.
-5. For a policy candidate, export and reload the deployable bundle before evaluation.
-6. Evaluate a candidate under the parent's evaluation context and compare it
-   with both its parent and an appropriate heuristic baseline.
-7. Tune only after the candidate demonstrates full-run proof of life.
+5. Export and reload the deployable bundle, then run native development
+   evaluation yourself. Use development seeds and fresh output paths separate
+   from the official protocol and its reserved seeds.
+6. Compare the candidate with its parent and an appropriate heuristic baseline
+   under matched development settings. Disclose bounded horizons and incomplete
+   comparisons; total costs from different measurement windows are incomparable.
+7. Record the development results and limitations, freeze the handoff bundle,
+   and let the judge dispatch official evaluation. Tune using development
+   evidence, keeping the reserved official protocol out of candidate selection.
 
-For Arena development, record the project-relative `policy_bundle` input and
-optional `catalog` input. These let the judge dispatch the explicit Evaluation
-stage. The root `evaluation/` directory owns the project-wide settings and
-protocol. Keep `SCENARIO`, `HORIZON`, `DEVICE`, `NUM_ENVS`, `POLICY_SEED`, and
-`PROTOCOL` constants in `evaluation/run.sh`; it passes them to
-`evaluation/evaluate_inventory_lab.py` as CLI flags. The installed protocol
-uses 90 warmup days and 365 measurement days, for a 455-day horizon. Do not
-create an evaluator configuration file or supply scenario, protocol, or runtime
-settings per experiment. Arena hashes the whole evaluation directory and inputs
-without interpreting Lab settings.
-Smoke and development measurements remain useful validation evidence;
-the final Arena metrics come from that stage's persisted evaluation receipt.
-The report may leave final evaluation pending. The judge reads the receipt
-independently, so copying final metrics into the report is optional.
+For Arena work, read the actual `evaluation/run.sh` and its protocol to identify
+the shared official settings and reserved seeds. Do not choose per-experiment
+official settings or change that shared protocol to accommodate a candidate.
+Record the project-relative `policy_bundle` input and optional `catalog` input
+in the handoff. The judge uses
+`dispatch_experiment(experiment_id=..., subagent="evaluator", inputs=...)`;
+managed developer work uses the same tool with `subagent="developer"`, a
+`prompt`, and optional `thread_id`. These lifecycle calls belong to the manager
+and judge, not the developer's policy code.
+
+The development report must include the developer's own native measurements.
+It may leave official evaluation pending. Final Arena metrics come from the
+official process receipt; the judge reads it independently, so copying official
+metrics into the report is optional.
 
 ## Required Evidence
 

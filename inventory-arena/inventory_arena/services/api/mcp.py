@@ -17,7 +17,7 @@ from pydantic import Field
 from ...helpers import tool_response_json
 from ..errors import OperationError
 from ..experiments import ExperimentService
-from ..experiments.models import MetricValue
+from ..experiments.models import ExperimentSubagent, MetricValue
 from ..experiments.operations import ExperimentOperations
 from ..inbox import JudgeInboxService
 from ..subagents import SubagentService
@@ -165,30 +165,29 @@ def build_mcp_server(
 
     @server.tool(tags={"mutation"}, annotations=_MUTATION_ANNOTATIONS)
     @_tool_errors
-    async def dispatch_experiment_development(
+    async def dispatch_experiment(
         experiment_id: ExperimentId,
-        prompt: Prompt,
-        thread_id: ThreadId = None,
-    ) -> str:
-        """Dispatch a developer job and link it to an experiment."""
-        return await experiment_operations.dispatch_experiment_development(
-            experiment_id,
-            prompt,
-            thread_id,
-        )
-
-    @server.tool(tags={"mutation"}, annotations=_MUTATION_ANNOTATIONS)
-    @_tool_errors
-    async def dispatch_experiment_evaluation(
-        experiment_id: ExperimentId,
+        subagent: Annotated[
+            ExperimentSubagent,
+            Field(description="Worker role: developer agent or evaluator process."),
+        ],
+        prompt: Annotated[
+            str | None,
+            Field(description="Required developer instructions; omit for evaluation."),
+        ] = None,
         inputs: Annotated[
             dict[str, str] | None,
-            Field(description="Named project-relative input files or directories; the evaluator defines their names."),
+            Field(description="Evaluator-only named project-relative input files or directories."),
         ] = None,
+        thread_id: ThreadId = None,
     ) -> str:
-        """Run the configured evaluator as a managed process without an agent."""
-        return await experiment_operations.dispatch_experiment_evaluation(
-            experiment_id, inputs,
+        """Dispatch development instructions or run the project's explicit evaluator."""
+        return await experiment_operations.dispatch_experiment(
+            experiment_id,
+            subagent,
+            prompt=prompt,
+            inputs=inputs,
+            thread_id=thread_id,
         )
 
     @server.tool(tags={"mutation"}, annotations=_MUTATION_ANNOTATIONS)

@@ -41,11 +41,18 @@ def test_judge_prompt_includes_worker_capabilities_and_paths(tmp_path: Path) -> 
     assert "During every review, call exactly one lifecycle tool:" in normalized_prompt
     assert "Make no further tool calls." in normalized_prompt
     assert "finish_experiment" in prompt
-    assert "dispatch_experiment_evaluation" in prompt
+    assert "`dispatch_experiment`" in prompt
+    assert 'subagent="developer"' in prompt
+    assert 'subagent="evaluator"' in prompt
+    assert "Omit `prompt` and `thread_id` for evaluation" in normalized_prompt
+    assert "developer must run and document its own native development evaluation" in normalized_prompt
+    assert "Development seeds must be separate from the reserved official protocol" in normalized_prompt
+    assert "executes outside the developer job after it finishes" in normalized_prompt
+    assert "Only its official receipt may supply final Arena metrics" in normalized_prompt
     assert "without training, tuning, or modifying them" in normalized_prompt
     assert "Evaluation uses explicit code execution without an agent or model" in normalized_prompt
     assert "configured project runner" in normalized_prompt
-    assert "`experiment_id` and optional `inputs`" in normalized_prompt
+    assert '`experiment_id`, `subagent="evaluator"`, and optional `inputs`' in normalized_prompt
     assert "project's root `evaluation/` directory" in normalized_prompt
     assert "`evaluation/run.sh`" in normalized_prompt
     assert "do not supply scenario, horizon, runtime, or protocol settings per experiment" in normalized_prompt
@@ -56,6 +63,8 @@ def test_judge_prompt_includes_worker_capabilities_and_paths(tmp_path: Path) -> 
     assert "inventory_lab.evaluation" not in prompt
     assert "policy_bundle" not in prompt
     assert "config_path" not in prompt
+    assert "dispatch_experiment_development" not in prompt
+    assert "dispatch_experiment_evaluation" not in prompt
     assert "does not need to copy the receipt's final numbers" in normalized_prompt
     assert "cancel_experiment" in prompt
     assert "block_experiment" in prompt

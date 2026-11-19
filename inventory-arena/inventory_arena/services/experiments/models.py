@@ -17,6 +17,7 @@ from ..evaluation import MetricValue as MetricValue
 from .evaluation import EvaluationSpec
 
 ExperimentStatusTone: TypeAlias = Literal["neutral", "info", "warning", "success", "danger"]
+ExperimentSubagent: TypeAlias = Literal["developer", "evaluator"]
 
 
 class ExperimentStatus(StrEnum):

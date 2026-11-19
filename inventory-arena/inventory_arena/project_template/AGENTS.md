@@ -40,14 +40,21 @@ evaluation, follow the manager skill's delegation boundary for that work.
   stack.
 - Treat Inventory Lab as the source of truth for topology, transitions, demand,
   lead times, costs, rewards, constraints, and KPIs.
+- Developers must run native development evaluation before handoff: smoke checks
+  and a matched parent or heuristic-baseline comparison at an appropriate budget.
+  Use development seeds separate from the reserved official protocol and label
+  bounded checks. Hand off a frozen bundle and report; the judge then dispatches
+  official evaluation as managed code outside the developer job. Only the
+  official receipt supplies final Arena metrics.
 - For Arena experiments, export a frozen policy bundle and provide it as the
   `policy_bundle` input for the explicit **Evaluation** stage. Add `catalog`
   only for a project-owned scenario catalog. The project's root `evaluation/`
   directory owns shared settings and the protocol. Keep `SCENARIO`, `HORIZON`,
   `DEVICE`, `NUM_ENVS`, `POLICY_SEED`, and `PROTOCOL` as constants in
   `evaluation/run.sh`; it passes them to `evaluation/evaluate_inventory_lab.py`
-  as CLI flags. The installed protocol has 90 warmup days and 365 measurement
-  days, with a total horizon of 455 days. Do not provide separate scenario,
+  as CLI flags. Read that script and its protocol for the actual project settings.
+  Use `dispatch_experiment` with `subagent="evaluator"`, the experiment ID, and
+  named `inputs`; omit `prompt` and `thread_id` for that role. Do not provide separate scenario,
   protocol, or runtime settings per experiment or create an evaluator config file.
   Arena hashes the whole evaluation directory and declared inputs for each attempt.
   The runner can be customized for SSH, file transfers, or Slurm. Development

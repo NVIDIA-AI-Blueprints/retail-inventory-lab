@@ -18,10 +18,9 @@ from ..subagents import (
     SubagentService,
     SubagentThreadBusyError,
 )
-from .models import ExperimentStatus, MetricValue
+from .models import ExperimentStatus, ExperimentSubagent, MetricValue
 from .service import (
     EXPERIMENT_ID_METADATA_KEY,
-    ExperimentActionRejectedError,
     ExperimentNotFoundError,
     ExperimentParentRequiredError,
     ExperimentService,
@@ -264,70 +263,47 @@ class ExperimentOperations:
             ) from exc
         return "success"
 
-    async def dispatch_experiment_development(
+    async def dispatch_experiment(
         self,
         experiment_id: str,
-        prompt: str,
+        subagent: ExperimentSubagent,
+        prompt: str | None = None,
+        inputs: dict[str, str] | None = None,
         thread_id: str | None = None,
         *,
         action_id: str | None = None,
     ) -> str:
-        """Dispatch a developer job and link it to an experiment."""
+        """Dispatch one worker role through the experiment's owning service."""
+        stage = "development" if subagent == "developer" else "evaluation"
         try:
             job = await self._experiments.dispatch(
                 experiment_id,
-                prompt,
+                subagent,
+                prompt=prompt,
+                inputs=inputs,
                 thread_id=thread_id,
                 action_id=action_id,
             )
         except SubagentThreadBusyError as exc:
             raise _thread_busy_error(exc) from exc
         except InvalidExperimentTransitionError as exc:
-            raise _dispatch_transition_error(exc, stage="development") from exc
-        except ExperimentActionRejectedError as exc:
+            raise _dispatch_transition_error(exc, stage=stage) from exc
+        except ValueError as exc:
             raise _dispatch_rejected_error(
                 exc,
                 experiment_id=experiment_id,
-                stage="development",
+                stage=stage,
             ) from exc
         except SubagentNotConnectedError as exc:
-            raise _backend_unavailable_error(exc, stage="development") from exc
+            raise _backend_unavailable_error(exc, stage=stage) from exc
         except ExperimentNotFoundError as exc:
             raise _not_found_error(exc.experiment_id) from exc
-        if thread_id is not None and self._judge_inbox is not None:
-            self._judge_inbox.clear_blocked_for_thread(thread_id)
-        return _dispatch_response(
-            self._experiments,
-            experiment_id,
-            job,
-            "Development",
-        )
-
-    async def dispatch_experiment_evaluation(
-        self,
-        experiment_id: str,
-        inputs: dict[str, str] | None = None,
-        *,
-        action_id: str | None = None,
-    ) -> str:
-        """Dispatch the configured evaluator with frozen project inputs."""
-        try:
-            job = await self._experiments.dispatch_evaluation(
-                experiment_id,
-                inputs=inputs,
-                action_id=action_id,
-            )
-        except SubagentThreadBusyError as exc:
-            raise _thread_busy_error(exc) from exc
-        except SubagentNotConnectedError as exc:
-            raise _backend_unavailable_error(exc, stage="evaluation") from exc
-        except ExperimentNotFoundError as exc:
-            raise _not_found_error(exc.experiment_id) from exc
-        except ValueError as exc:
-            raise _dispatch_rejected_error(exc, experiment_id=experiment_id, stage="evaluation") from exc
         if self._judge_inbox is not None:
-            self._judge_inbox.clear_blocked_for_experiment(experiment_id)
-        return _dispatch_response(self._experiments, experiment_id, job, "Evaluation")
+            if subagent == "evaluator":
+                self._judge_inbox.clear_blocked_for_experiment(experiment_id)
+            elif thread_id is not None:
+                self._judge_inbox.clear_blocked_for_thread(thread_id)
+        return _dispatch_response(self._experiments, experiment_id, job, stage.title())
 
     async def continue_experiment_job(
         self,
