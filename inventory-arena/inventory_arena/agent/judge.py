@@ -82,6 +82,8 @@ async def build_judge_graph(
     tools = await MCPAdapter(mcp_server_url).list_tools()
 
     # Load the model.
+    if not isinstance(runtime_config.judge, config.JudgeConfig):
+        raise ValueError("The embedded judge requires an endpoint model configuration.")
     model_config = runtime_config.judge.model
     model = ChatOpenAI(
         model=model_config.name,

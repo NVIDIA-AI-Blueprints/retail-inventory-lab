@@ -13,9 +13,11 @@ from typing import Self
 
 from . import config
 from .agent import build_judge_graph
+from .agent.codex_judge import CodexJudge
 from .services.api.service import APIService
 from .services.eventbus import EventBus, Shutdown
 from .services.experiments import ExperimentService
+from .services.experiments.operations import ExperimentOperations
 from .services.inbox import JudgeInboxService
 from .services.subagents import SubagentService
 
@@ -87,12 +89,12 @@ class Application:
         )
         await self.api_service.start()
 
-        # Build the judge against Arena's live MCP endpoint.
-        judge_graph = await build_judge_graph(
-            self.mcp_server_url,
-            cwd=config.REPO_ROOT,
-        )
-        self.judge_inbox_service.set_graph(judge_graph)
+        settings = config.get_config().judge
+        if isinstance(settings, config.CodexJudgeConfig):
+            operations = ExperimentOperations(self.experiment_service, self.subagent_service, self.judge_inbox_service)
+            self.judge_inbox_service.set_graph(CodexJudge(settings, operations))
+        else:
+            self.judge_inbox_service.set_graph(await build_judge_graph(self.mcp_server_url, cwd=config.REPO_ROOT))
         await self.judge_inbox_service.start()
         object.__setattr__(self, "_started", True)
         _LOGGER.info("Services started.")

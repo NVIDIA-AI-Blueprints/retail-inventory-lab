@@ -68,7 +68,8 @@ subagents:
 
 ### Configuration fields
 
-- `judge` (required): configures the internal experiment judge.
+- `judge` (required) selects the experiment judge. For the default endpoint
+  backend (`type: deepagents` or omitted),
   `judge.model.url` and `judge.model.name` are required. `api_key_var` is optional;
   `temperature` accepts values from `0` through `2` and defaults to `0`;
   `max_retries` defaults to `3`; `timeout` defaults to `120` seconds.
@@ -110,6 +111,32 @@ subagents:
 
 The executable schema and defaults live in
 [`inventory-arena/inventory_arena/config.py`](../../inventory-arena/inventory_arena/config.py).
+
+## Local Codex judge
+
+Use this judge section to have Arena review each completed job through a fresh
+`codex exec` process using the host user's ChatGPT login. The developer backend
+can be configured independently. The optional `model` is a Codex model name.
+Omit it to use the CLI default. The timeout is in seconds.
+
+```yaml
+judge:
+  type: codex
+  timeout: 300
+  max_concurrent: 4
+```
+
+Install a Codex CLI that supports `exec --ignore-user-config`, `--ephemeral`,
+and `--output-schema` (tested with 0.166.0). Run `codex login status` as the
+user running Arena. The judge starts in a temporary directory, skips user CLI
+configuration, and uses the login stored for that Codex home. Arena sends the
+experiment snapshot, developer completion metadata, plan, report, and metric
+definitions to Codex. It validates the returned decision and applies it to
+the originating experiment. The dashboard records the decision summary.
+
+A CLI error, expired login, timeout, or invalid decision blocks the inbox item.
+After fixing the cause, choose **Rerun judge**. Changing the judge configuration
+requires an Arena restart.
 
 ## Custom Model Endpoints
 

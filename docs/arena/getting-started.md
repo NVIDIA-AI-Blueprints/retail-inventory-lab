@@ -13,7 +13,7 @@ For a hosted development environment with Slurm compute, start with
 - Git, `curl`, and access to GitHub.
 - Python 3.11–3.13 and `uv` for the Python environment.
 - Node.js/npm with `npx` for project initialization and developer integrations.
-- A supported external manager and its credentials, plus credentials for the judge endpoint.
+- A supported external manager and its credentials, plus a local Codex login or model endpoint for the judge.
 
 A CPU supports small simulator checks. Use an NVIDIA GPU for larger batched
 rollouts and training. Memory needs depend on the scenario, batch, horizon,
@@ -72,11 +72,29 @@ content. They use `$EDITOR`, defaulting to `vim`. Enter credentials in the
 secret editor. Default paths are `~/.inventory-agent/config.yaml` and
 `~/.inventory-agent/.env`.
 
-Choose the judge model endpoint and developer backend in the configuration.
+Choose the judge backend and developer backend in the configuration.
 `judge.model` configures the internal judge; external managers and coding
 agents use their own model settings. See the [Arena reference](reference.md)
 for configuration fields and [custom endpoints](reference.md#custom-model-endpoints).
 For optional judge tracing, see [LangSmith tracing](operations.md#langsmith-tracing).
+
+### Use your local Codex login for judging
+
+On the machine running Arena, sign in with ChatGPT using `codex login`.
+If `codex login status` already reports `Logged in using ChatGPT`, that account
+is ready. In `inventory-arena edit config`, replace the entire `judge` section
+with the following and keep your existing developer settings.
+
+```yaml
+judge:
+  type: codex
+```
+
+Start Arena from your project, or run `inventory-arena restart` if it is
+already running. This mode uses your Codex plan for reviews and requires no
+judge API key. Run Arena under the account and `CODEX_HOME` used for login.
+See the [Codex judge settings](reference.md#local-codex-judge) for CLI
+requirements and recovery.
 
 ## Initialize a Project
 

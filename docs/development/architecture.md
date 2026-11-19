@@ -109,13 +109,20 @@ Pending ACP permissions appear in the Dashboard and through MCP; jobs report
 
 ### Judge Boundary
 
-The judge is the only embedded agent. It uses DeepAgents for one lifecycle tool
+The default judge is the only embedded agent. It uses DeepAgents for one lifecycle tool
 call at a time, has no checkpointer or subagents, and does not share manager
 history. Its filesystem backend supplies repository access, while tool-boundary
 middleware limits the model to read-only filesystem tools (`read_file`, `ls`,
 `glob`, and `grep`), metric definitions, and lifecycle tools discovered from
 Arena MCP. The MCP client and judge graph are created when the application
 starts so their sessions remain on Arena's serving event loop.
+
+With `judge.type: codex`, the inbox supplies the completed job metadata and
+persisted experiment evidence to an ephemeral local Codex CLI process. The
+CLI returns a structured decision. Arena binds it to the originating
+experiment and uses the same experiment operations that back the MCP tools.
+The inbox persists the validated decision before applying it so a restart can
+replay it. Follow-up dispatches use the completion event ID for deduplication.
 
 ### Persistence
 

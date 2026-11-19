@@ -9,7 +9,7 @@ interactive manager, chat frontend, or manager sandbox.
 
 ## Architecture
 
-- `inventory_arena/agent/`: the isolated DeepAgents judge, its prompt, model, and middleware.
+- `inventory_arena/agent/`: the endpoint and local Codex judges, prompts, and middleware.
 - `inventory_arena/services/`: experiment, subagent, judge-inbox, API, MCP, registry, and event-bus boundaries.
 - `inventory_arena/cli/`: Click commands for Arena operation, project initialization, diagnostics, and configuration.
 - `inventory_arena/project_template/`: repository guidance, skills, and agent-specific MCP configuration installed into projects.
@@ -20,8 +20,9 @@ External managers connect to Arena through `/mcp`. The repository-installed
 as managed ACP subprocesses.
 
 The judge is isolated from manager conversations. It reviews completed jobs,
-reads experiment artifacts, and calls one lifecycle tool discovered through
-Arena's in-process MCP client. The judge inbox queues work and persists recovery
+reviews experiment artifacts, and selects one lifecycle action. The embedded
+judge calls MCP tools. The local Codex judge returns a structured verdict that
+Arena applies through experiment operations. The judge inbox queues work and persists recovery
 boundaries.
 
 Services backed by registries must keep those registries private. Other

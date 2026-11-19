@@ -430,6 +430,7 @@ class JudgeConfig(BaseModel):
 
     model_config: ClassVar[ConfigDict] = ConfigDict(extra="forbid")
 
+    type: Literal["deepagents"] = "deepagents"
     model: ModelConfig = Field(
         description="OpenAI-compatible model used for judge evaluations.",
     )
@@ -443,6 +444,17 @@ class JudgeConfig(BaseModel):
         ge=1,
         description="Maximum number of judge evaluations that may run concurrently across experiments.",
     )
+
+
+class CodexJudgeConfig(BaseModel):
+    """Run experiment reviews through the locally authenticated Codex CLI."""
+
+    model_config: ClassVar[ConfigDict] = ConfigDict(extra="forbid")
+
+    type: Literal["codex"]
+    model: str | None = Field(default=None, min_length=1)
+    timeout: float = Field(default=300, gt=0, allow_inf_nan=False)
+    max_concurrent: int = Field(default=4, ge=1)
 
 
 class APIConfig(BaseModel):
@@ -493,7 +505,7 @@ class InventoryAgentConfig(BaseModel):
 
     model_config: ClassVar[ConfigDict] = ConfigDict(extra="forbid")
 
-    judge: JudgeConfig
+    judge: JudgeConfig | CodexJudgeConfig
     experiments: ExperimentConfig = Field(default_factory=ExperimentConfig)
     api: APIConfig = Field(default_factory=APIConfig)
     logging: LoggingConfig = Field(default_factory=LoggingConfig)

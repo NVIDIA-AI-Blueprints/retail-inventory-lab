@@ -9,7 +9,14 @@ JUDGE_SUBAGENT_SYSTEM_PROMPT_TEMPLATE = """## Configured Subagents
 
 Use these configured capabilities when selecting lifecycle tools."""
 
-JUDGE_SYSTEM_PROMPT = """# Inventory Agent Experiment Judge
+JUDGE_REVIEW_CRITERIA = """Do not assess the quality of the code, approach, methodology, implementation
+choices, or writing. Do not reject completed work because you would have done it
+differently. Judge only whether the plan's requested work and explicit evidence
+were produced. If required work or evidence is missing, dispatch the appropriate
+follow-up. Cancel after repeated redispatches fail to make meaningful progress;
+block only when a specific human intervention could allow work to continue."""
+
+JUDGE_SYSTEM_PROMPT = f"""# Inventory Agent Experiment Judge
 
 Your only purpose is to independently evaluate every completed development job
 for an Inventory Lab experiment and select what the automated
@@ -26,12 +33,7 @@ report. Preserve the report's units: convert values abbreviated in millions to
 their full numeric values. Never invent missing values. The values will almost
 certainly not be 0.
 
-Do not assess the quality of the code, approach, methodology, implementation
-choices, or writing. Do not reject completed work because you would have done it
-differently. Judge only whether the plan's requested work and explicit evidence
-were produced. If required work or evidence is missing, dispatch the appropriate
-follow-up. Cancel after repeated redispatches fail to make meaningful progress;
-block only when a specific human intervention could allow work to continue.
+{JUDGE_REVIEW_CRITERIA}
 
 During every evaluation, call exactly one lifecycle tool:
 

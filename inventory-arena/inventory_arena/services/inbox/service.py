@@ -17,6 +17,7 @@ from langchain_core.messages import AIMessage
 from langsmith import tracing_context
 from typing_extensions import override
 
+from ...agent.codex_judge import CodexJudge
 from ...agent.judge import JudgeGraph
 from ...config import JUDGE_INBOX_STORE
 from ...helpers import nested_get
@@ -40,14 +41,14 @@ class JudgeInboxService(ApplicationService):
         self,
         *,
         registry: Registry[JudgeInboxItem],
-        graph: JudgeGraph | None,
+        graph: JudgeGraph | CodexJudge | None,
         experiments: ExperimentService,
         event_bus: EventBus,
         max_concurrent: int,
     ) -> None:
         super().__init__(event_bus=event_bus)
         self._registry: Registry[JudgeInboxItem] = registry
-        self._graph: JudgeGraph | None = graph
+        self._graph: JudgeGraph | CodexJudge | None = graph
         self._experiments: ExperimentService = experiments
         self._judge_slots: asyncio.Semaphore = asyncio.Semaphore(max_concurrent)
         self._experiment_tasks: dict[str, asyncio.Task[None]] = {}
@@ -58,7 +59,7 @@ class JudgeInboxService(ApplicationService):
     def from_config(
         cls,
         *,
-        graph: JudgeGraph | None = None,
+        graph: JudgeGraph | CodexJudge | None = None,
         experiments: ExperimentService,
         event_bus: EventBus,
         max_concurrent: int,
@@ -77,7 +78,7 @@ class JudgeInboxService(ApplicationService):
             max_concurrent=max_concurrent,
         )
 
-    def set_graph(self, graph: JudgeGraph) -> None:
+    def set_graph(self, graph: JudgeGraph | CodexJudge) -> None:
         """Attach the judge graph before inbox processing starts."""
         if self._started:
             raise RuntimeError("Judge graph cannot be changed after the inbox starts.")
@@ -172,6 +173,7 @@ class JudgeInboxService(ApplicationService):
             raise ValueError(f"Judge inbox item {event_id!r} is not blocked.")
 
         # Every recovery gets a fresh graph thread and retains the completed job payload.
+        item.codex_verdict = None
         item.decision_revision += 1
         item.block = None
         self._registry.save(item)
@@ -252,6 +254,28 @@ class JudgeInboxService(ApplicationService):
             "experiment": experiment.model_dump(mode="json"),
             "completed_job": completed_job,
         }
+        if isinstance(self._graph, CodexJudge):
+            if item.codex_verdict is None:
+                evidence: dict[str, object] = {
+                    **snapshot,
+                    "user_requested_retry": item.decision_revision > 0,
+                    "plan": self._experiments.read_artifact(experiment.plan_md_path),
+                    "report": self._experiments.read_artifact(experiment.report_md_path),
+                    "metric_definitions": [
+                        m.model_dump(mode="json") for m in self._experiments.list_metric_definitions()
+                    ],
+                }
+                item.codex_verdict = await self._graph.decide(evidence)
+                # Replay the same verdict if Arena stops between applying and consuming the event.
+                self._registry.save(item)
+            developer_thread = completed_job.get("thread_id")
+            await item.codex_verdict.apply(
+                self._graph.operations,
+                item.experiment_id,
+                item.event_id,
+                developer_thread if isinstance(developer_thread, str) else None,
+            )
+            return item.codex_verdict.summary
         if item.decision_revision > 0:
             prompt = (
                 "The user has indicated this problem should be resolved and resumed this task. Please retry. "

@@ -10,6 +10,8 @@ from typing import ClassVar, Literal, TypeAlias
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
+from ...agent.codex_judge import CodexVerdict
+
 JudgeBlockKind: TypeAlias = Literal[
     "judge_requested",
     "judge_error",
@@ -45,6 +47,7 @@ class JudgeInboxItem(BaseModel):
     sequence: int = Field(ge=1)
     payload: dict[str, object]
     decision: dict[str, object] | None = Field(default=None, exclude=True)
+    codex_verdict: CodexVerdict | None = Field(default=None, exclude_if=lambda value: value is None)
     decision_revision: int = Field(default=0, ge=0)
     applied_action_count: int = Field(default=0, ge=0, exclude=True)
     correction_attempts: int = Field(default=0, ge=0, exclude=True)
